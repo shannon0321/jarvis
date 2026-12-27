@@ -943,9 +943,9 @@ func (s *Service) reportNow(ctx context.Context, t Todo, machine, session, kind,
 	}
 	if !reporting {
 		if kind == upReportDone {
-			s.keepDoneReport(ctx, t, machine, session, text, now)
-			s.rememberDoneReport(t, machine, session, text, g.Evidence, now)
-			if !s.memberDone(ctx, t, machine, session) {
+			others := s.memberDone(ctx, t, machine, session)
+			s.rememberDoneReport(ctx, t, g, others)
+			if !others {
 				s.recordBriefCompletion(ctx, t, briefCompletionReport, now)
 			}
 		} else {

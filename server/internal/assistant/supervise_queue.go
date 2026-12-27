@@ -87,10 +87,9 @@ func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayM
 	}
 	next := msg
 	next.OnceID = relayMsgID(to, msg)
-	next.Signals, next.SentUp, next.MidTurn = encodeDigestSignals(groups[to].Signals), sentUp(groups[to].Signals), s.midTurnFor(ctx, to, groups[to].Signals)
+	next.setDigest(to == here.Main, groups[to].Signals)
 	if len(groups[to].Signals) > 0 {
 		next.Text = s.renderQueuedDigest(ctx, to, groups[to].Entries, &next)
-		next.Urgent = anyDecision(groups[to].Signals)
 	}
 	// Render before taking the queue lock: rendering may read other service state.
 	moved := map[string]relayMsg{}
@@ -102,7 +101,7 @@ func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayM
 		m := msg
 		m.OnceID = "" // another destination is a separate delivery
 		m.Text = s.renderQueuedDigest(ctx, target, group.Entries, &m)
-		m.Signals, m.Urgent, m.SentUp, m.MidTurn = encodeDigestSignals(list), anyDecision(list), sentUp(list), s.midTurnFor(ctx, target, list)
+		m.setDigest(target == here.Main, list)
 		moved[target] = m
 	}
 	b := &s.relays
@@ -145,6 +144,11 @@ func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayM
 
 // Read the payload that is actually queued, rather than the last in-memory digest (which may have drained).
 func (s *Service) queuedDigestSignals(to string) []superviseSignal {
+	return s.queuedDigest(to, nil)
+}
+
+// A merge targets one compatible relay. The pending notice lists both kinds.
+func (s *Service) queuedDigest(to string, review *bool) []superviseSignal {
 	// A pre-signals relay has no structured payload, so retain the legacy book's fallback without nesting the locks in
 	// the opposite order from signalReplacing (supervise.mu → relays.mu). The queue is still checked under relays.mu;
 	// if it changed meanwhile, its current structured payload wins and this snapshot is not used.
@@ -157,16 +161,19 @@ func (s *Service) queuedDigestSignals(to string) []superviseSignal {
 	if !s.relayLocked(context.Background()) {
 		return nil
 	}
+	var out []superviseSignal
 	for _, msg := range b.st.Queue[to] {
-		if msg.Tool != superviseTool {
+		if msg.Tool != superviseTool || review != nil && msg.MainReview != *review {
 			continue
 		}
-		var list []superviseSignal
+		list := legacy
 		if msg.Signals != "" {
-			_ = json.Unmarshal([]byte(msg.Signals), &list)
+			list, _ = decodeDigestSignals(msg.Signals)
+		}
+		if review != nil {
 			return list
 		}
-		return legacy
+		out = append(out, list...)
 	}
-	return nil
+	return out
 }

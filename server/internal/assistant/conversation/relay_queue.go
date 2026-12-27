@@ -10,8 +10,8 @@ type RelayHoldPolicy struct {
 }
 
 type RelayHoldInput struct {
-	Due, TurnAt, SpokeAt, DecisionSince                                           time.Time
-	OwnerInput, TurnArmed, TurnWorking, MidTurn, UrgentMidTurn, Present, Decision bool
+	Due, TurnAt, SpokeAt, DecisionSince                                            time.Time
+	OwnerInput, TurnArmed, TurnWorking, MidTurn, BypassPresence, Present, Decision bool
 }
 
 // RelayHold gives owner input priority over notices while respecting the maximum delay for decisions.
@@ -33,7 +33,7 @@ func RelayHold(now time.Time, policy RelayHoldPolicy, input RelayHoldInput) (wai
 		// Expiry releases the owner turn immediately, even while the presence window is still open.
 		return 0, true
 	}
-	if input.UrgentMidTurn || !input.Present {
+	if input.BypassPresence || !input.Present {
 		return 0, false
 	}
 	until := input.SpokeAt.Add(policy.Presence)

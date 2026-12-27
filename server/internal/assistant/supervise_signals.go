@@ -135,7 +135,6 @@ func (b *superviseBook) kindKeys(todo string, kinds ...string) []string {
 
 type superviseBook struct {
 	supervision.Queue[superviseSignal]
-	doneReports   map[workerReportKey]superviseSignal
 	legacyReviews []string // to-dos loaded with a review state of an older build (settleLegacyReviews)
 	workerFaults  map[string]string
 	afterFunc     func(time.Duration, func())
@@ -967,18 +966,18 @@ func finishedExits(t Todo, agents []proto.Session) map[string]todorecord.DoneRep
 	return out
 }
 
-// reviewFinishedExits has the supervisor review the done report of a worker that exited before its turn's end was seen,
-// under the key its report's own timer uses (rememberDoneReport), so that one report wakes once. The report is read off
-// the ledger, so a manager that restarted meanwhile still brings it. A supervisor that looked since has it already.
+// reviewFinishedExits uses the same durable report and key as the settled stop.
+// The worker may exit before the Manager sees the turn close.
 func (s *Service) reviewFinishedExits(t Todo, agents []proto.Session, now time.Time) {
 	v := t.Supervision
+	exits := finishedExits(t, agents)
 	for _, a := range t.Agents {
-		r, ok := finishedExits(t, agents)[a.SessionID]
+		r, ok := exits[a.SessionID]
 		if !ok || !a.Active() || v.State == reviewPending || v.LookedSince(r.At) {
 			continue
 		}
 		s.signal(superviseSignal{Todo: t.ID, Machine: a.MachineID, Session: a.SessionID, Kind: sigWorkerStopped, EarlyReport: true,
-			Key: supervision.EarlyReportKey(r.Turn, r.At), Epoch: v.Epoch(t), At: now, Members: true, ReportSaid: r.Text, ReportAt: r.At})
+			Key: r.Turn, Epoch: v.Epoch(t), At: now, Members: true, ReportSaid: r.Text, ReportAt: r.At, Evidence: r.Evidence, Whole: true})
 	}
 }
 

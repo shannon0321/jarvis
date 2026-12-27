@@ -121,8 +121,8 @@ func (b *relayBook) holdLocked(to string, msg relayMsg, now time.Time) time.Dura
 	hold, expired := conversation.RelayHold(now, b.holdLimits(), conversation.RelayHoldInput{
 		Due: msg.Due, OwnerInput: msg.Owner || msg.nativeFollowUp(),
 		TurnAt: turn.at, TurnArmed: armed, TurnWorking: turn.working, MidTurn: msg.MidTurn,
-		UrgentMidTurn: msg.Tool == superviseTool && msg.MidTurn && msg.Urgent,
-		SpokeAt:       spoke, Present: present, Decision: msg.decisionWaiting(), DecisionSince: msg.decisionSince(),
+		BypassPresence: msg.MainReview || msg.Tool == superviseTool && msg.MidTurn && msg.Urgent,
+		SpokeAt:        spoke, Present: present, Decision: msg.decisionWaiting(), DecisionSince: msg.decisionSince(),
 	})
 	if expired {
 		delete(b.ownerTurns, to)

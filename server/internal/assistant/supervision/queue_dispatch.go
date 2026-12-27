@@ -31,7 +31,7 @@ func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, mach
 	b.syncBatchInterval(p.Batch)
 	list := slices.Collect(maps.Values(b.Pending))
 	now := d.now()
-	if wait, ok := WaitForDigest(now, list, p); !ok || wait > time.Second {
+	if wait, ok := WaitForDigest(now, list, p); !ok || wait > 0 {
 		if ok {
 			effects.ScheduleLocked(now)
 		}
@@ -212,10 +212,25 @@ func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, mach
 		effects.DeliverLeader(ctx, ref, leaders[ref], now)
 	}
 	for _, to := range order {
-		if DeliverConversationDigest(ctx, d, to, groups[to], now, effects) {
-			mu.Lock()
-			b.ToldRecipient(to, now)
-			mu.Unlock()
+		list := groups[to]
+		// Only separate signals that can join a running Main turn. Checks
+		// and faults travel with the review in a single between-turn digest.
+		var concurrent []S
+		if to == main && slices.ContainsFunc(list, func(g S) bool { return g.SignalValue().NeedsReview() }) {
+			list = slices.DeleteFunc(list, func(g S) bool {
+				if !g.SignalValue().CanJoinTurn() {
+					return false
+				}
+				concurrent = append(concurrent, g)
+				return true
+			})
+		}
+		for _, batch := range [][]S{concurrent, list} {
+			if DeliverConversationDigest(ctx, d, to, batch, now, effects) {
+				mu.Lock()
+				b.ToldRecipient(to, now)
+				mu.Unlock()
+			}
 		}
 	}
 	if len(wait) > 0 {

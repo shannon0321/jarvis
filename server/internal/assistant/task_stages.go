@@ -47,10 +47,14 @@ func (s *Service) taskStageSessions(ctx context.Context, d DeviceSessions) {
 	}
 	s.taskPlanApproval()
 	for _, c := range d.Sessions {
-		if workerTurnFinished(c) && c.Facets != nil && c.Facets.Turn != nil && !c.Facets.Turn.Open {
+		t, ok := s.taskOf(ctx, d.MachineID, c.SessionID)
+		if !ok {
+			continue
+		}
+		if t.Supervision != nil && workerTurnFinished(c) {
 			s.workerTurnSettled(ctx, d.MachineID, c)
 		}
-		if t, ok := s.taskOf(ctx, d.MachineID, c.SessionID); ok && t.StageKind == "" {
+		if t.StageKind == "" {
 			s.restage(ctx, t.ID, nil)
 		}
 	}

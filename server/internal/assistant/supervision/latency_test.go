@@ -17,8 +17,8 @@ func TestCompletionReportsAreFinishedWorkAndAcceptance(t *testing.T) {
 
 func TestACompletionGathersShortlyButNeverLongerThanTheRoutineGather(t *testing.T) {
 	t.Parallel()
-	if got := Gather(15*time.Second, CompletionGather, true); got != 3*time.Second {
-		t.Fatalf("completion gather = %v, want 3s", got)
+	if got := Gather(15*time.Second, CompletionGather, true); got <= 0 || got >= time.Second {
+		t.Fatalf("completion gather = %v, want a subsecond window", got)
 	}
 	if got := Gather(15*time.Second, CompletionGather, false); got != 15*time.Second {
 		t.Fatalf("routine gather = %v, want 15s", got)
@@ -55,7 +55,8 @@ func TestRoutineUpdatesWaitTheRoutineWindowAndUrgentOnesDoNot(t *testing.T) {
 		want time.Duration
 	}{
 		{Signal{Kind: "check_due"}, routine},
-		{Signal{Kind: "worker_stopped", Session: "s1"}, routine},
+		{Signal{Kind: "worker_stopped", Session: "s1"}, completion},
+		{Signal{Kind: "worker_stopped", Session: "s1", EarlyReport: true}, completion},
 		{Signal{Kind: "worker_stopped", EarlyReport: true}, routine},
 		{Signal{Kind: "worker_stopped", Handoff: true}, completion},
 		{Signal{Kind: "accepted"}, completion},

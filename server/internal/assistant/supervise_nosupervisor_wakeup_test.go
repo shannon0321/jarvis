@@ -212,7 +212,8 @@ func TestNoSupervisorWorkerWakeupSurvivesBlockedMainAndBusyResume(t *testing.T) 
 			if res := s.agentTool(ctx, worker.MachineID, worker.SessionID, "report_to_supervisor", doneArgs); res.IsError {
 				t.Fatalf("report done: %+v", res)
 			}
-			reviewWaits(t, s, todo.ID)
+			// The idle worker's report raises the real stop. Only mark its review ready.
+			s.reviewStoppedWorkers(ctx, todoNow(s, todo.ID))
 			s.sendDigest(ctx)
 
 			// While Main is blocked on its native question, the supervision wakeup must stay queued and never drop.

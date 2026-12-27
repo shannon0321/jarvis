@@ -139,7 +139,6 @@ func (s *Service) agentWorks(ctx context.Context, t Todo, mid, sid string, at ti
 	if s.supervise.workerFaults[t.ID] == sid {
 		delete(s.supervise.workerFaults, t.ID)
 	}
-	delete(s.supervise.doneReports, workerReportKey{t.ID, mid, sid})
 	s.supervise.mu.Unlock()
 	if t.Supervision != nil {
 		go s.retractWorkerStops(t.ID, mid, sid, time.Now())
@@ -305,7 +304,16 @@ func (s *Service) taskTurnEndedOutcome(ctx context.Context, machine, sid string)
 	return result, unreachable
 }
 
-// taskTurnSettled is taskTurnEnded once the turn stayed still: after its sleep, or afterSettle's timer.
+// afterTaskEnd separates direct reviews from the notification quiet window.
+// Settlement rechecks the current assignment, worker activity and transcript.
+func (s *Service) afterTaskEnd(ctx context.Context, machine, sid string) {
+	delay := s.settleDelay(ctx)
+	if t, ok := s.openTodoOfAgent(s.canonical(machine), sid); ok && s.directReview(t) && s.isMain(ctx, t.Supervision.Supervisor) {
+		delay = min(delay, supervision.CompletionGather) // let a trailing answer or interaction reach the row
+	}
+	time.AfterFunc(delay, func() { s.taskTurnSettled(ctx, machine, sid) })
+}
+
 func (s *Service) taskTurnSettled(ctx context.Context, machine, sid string) {
 	if looked, open := s.lookedOnly(ctx, machine, sid); looked || open {
 		return
@@ -529,7 +537,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 				}
 				s.tasks.mu.Unlock()
 				if moved && s.takeTaskAnswerRetry(machine, sid) {
-					s.afterSettle(context.WithoutCancel(ctx), s.taskTurnSettled, machine, sid)
+					s.afterTaskEnd(context.WithoutCancel(ctx), machine, sid)
 				}
 				return settleLater
 			}

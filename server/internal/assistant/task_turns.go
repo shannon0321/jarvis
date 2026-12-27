@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
 	"github.com/shannon0321/jarvis/server/internal/assistant/workerror"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
@@ -1112,23 +1113,35 @@ func workerTurnFinished(row proto.Session) bool {
 }
 
 // workerTurnSettled also handles a worker in a group whose peers are still working.
-func (s *Service) workerTurnSettled(ctx context.Context, machine string, row proto.Session) {
-	s.workerTurnSettledAt(ctx, machine, row, time.Now())
+func (s *Service) workerTurnSettled(ctx context.Context, machine string, row proto.Session) bool {
+	return s.workerTurnSettledAt(ctx, machine, row, time.Now())
 }
 
-func (s *Service) workerTurnSettledAt(ctx context.Context, machine string, row proto.Session, at time.Time) {
-	turn := workerTurn(row)
-	if turn == nil || turn.Open || turn.ID == "" || !workerTurnFinished(row) {
-		return
+func (s *Service) workerTurnSettledAt(ctx context.Context, machine string, row proto.Session, at time.Time) bool {
+	if !workerTurnFinished(row) {
+		return false
 	}
-	t, ok := s.openTodoOfAgent(s.canonical(machine), row.SessionID)
-	if !ok || t.Supervision == nil || isTodoSupervisorTurn(t, machine, row.SessionID) ||
-		turn.StartedAt.Before(t.CreatedAt) || (t.ReopenedAt != nil && turn.StartedAt.Before(*t.ReopenedAt)) ||
-		s.completionChildrenRunning(machine, row) {
-		return
+	machine = s.canonical(machine)
+	t, ok := s.openTodoOfAgent(machine, row.SessionID)
+	if !ok || t.Supervision == nil || isTodoSupervisorTurn(t, machine, row.SessionID) {
+		return false
 	}
 	row.MachineID = machine
-	s.workerStopAt(ctx, t, row, s.workerTurnKey(t, row), row.LastText, false, at)
+	key := s.workerTurnKey(t, row)
+	if turn := workerTurn(row); turn == nil || turn.Open || turn.ID == "" {
+		// Some runtimes keep the native turn open across idle stretches. A
+		// report from this stretch and the idle row together prove completion.
+		if _, ok := s.reportedTurn(t, row, key); !ok {
+			return false
+		}
+	} else if turn.StartedAt.Before(t.CreatedAt) || t.ReopenedAt != nil && turn.StartedAt.Before(*t.ReopenedAt) {
+		return false
+	}
+	if s.completionChildrenRunning(machine, row) {
+		return false
+	}
+	s.workerStopAt(ctx, t, row, key, row.LastText, false, at)
+	return true
 }
 
 func (s *Service) workerStop(ctx context.Context, t Todo, row proto.Session, key, text string, early bool) {
@@ -1152,44 +1165,48 @@ func (s *Service) workerStopAt(ctx context.Context, t Todo, row proto.Session, k
 		s.noteWorkerFault(t.ID, row.SessionID)
 		g = s.routeFaultByClass(ctx, t, g, row)
 	}
-	s.supervise.mu.Lock()
-	report := s.supervise.doneReports[workerReportKey{t.ID, row.MachineID, row.SessionID}]
-	s.supervise.mu.Unlock()
-	if report.Key == key || supervision.SameWorkerTurn(report.Key, key) {
-		g.ReportSaid, g.Evidence, g.ReportAt = report.Detail, report.Evidence, report.At
+	if report, ok := s.reportedTurn(t, row, key); ok {
+		g.ReportSaid, g.Evidence, g.ReportAt = report.Text, report.Evidence, report.At
+		if g.Kind == sigWorkerStopped && !early {
+			g.Key = report.Turn
+		}
 	}
 	s.signal(g)
 }
 
-type workerReportKey struct{ todo, machine, session string }
+// reportedTurn binds a report to the Manager's work stretch even when the
+// native turn loses its open-stretch suffix on close.
+func (s *Service) reportedTurn(t Todo, row proto.Session, key string) (todorecord.DoneReport, bool) {
+	// The native key below proves the turn independently of the node's wall clock.
+	r, ok := t.FinishedBy(s.canonical(row.MachineID), row.SessionID, proto.Session{})
+	return r, ok && !r.At.Before(s.taskStretch(t)) && supervision.SameWorkerTurn(r.Turn, key)
+}
 
-func (s *Service) rememberDoneReport(t Todo, machine, session, text string, evidence []string, now time.Time) {
-	ctx := context.Background()
-	row, ok := s.session(ctx, machine, session)
-	if !ok {
+func (s *Service) rememberDoneReport(ctx context.Context, t Todo, g superviseSignal, others bool) {
+	machine, session, now := s.canonical(g.Machine), g.Session, g.At
+	row, live := s.session(ctx, machine, session)
+	key := s.workerTurnKey(t, row)
+	s.keepDoneReport(ctx, t, machine, session, todorecord.DoneReport{
+		At: now.UTC(), Turn: key, Text: clip(g.Detail, 1200), Evidence: g.Evidence,
+	})
+	if live && !others && taskAgentSettled(row) && s.workerTurnSettled(ctx, machine, row) {
 		return
 	}
-	key := s.workerTurnKey(t, row)
-	ref := workerReportKey{t.ID, machine, session}
+	// A worker that continues working after reporting can still require an
+	// early review. A settled worker is handled by the session update itself.
 	epoch := t.Supervision.Epoch(t)
-	b := &s.supervise
-	b.mu.Lock()
-	if b.doneReports == nil {
-		b.doneReports = make(map[workerReportKey]superviseSignal)
-	}
-	b.doneReports[ref] = superviseSignal{Key: key, Detail: text, Evidence: evidence, At: now}
-	after := b.afterFunc
-	b.mu.Unlock()
+	s.supervise.mu.Lock()
+	after := s.supervise.afterFunc
+	s.supervise.mu.Unlock()
+	ctx = context.WithoutCancel(ctx)
 	supervision.Schedule(after, time.Minute, func() {
-		b.mu.Lock()
-		report := b.doneReports[ref]
-		b.mu.Unlock()
-		if !report.At.Equal(now) {
+		current, open := s.openTodoOfAgent(machine, session)
+		if !open || current.ID != t.ID || current.Supervision == nil || current.Supervision.Epoch(current) != epoch ||
+			!current.Supervision.Control.Reported[s.sessionKey(machine, session)].At.Equal(now) {
 			return
 		}
-		current, open := s.openTodoOfAgent(s.canonical(machine), session)
 		row, live := s.session(ctx, machine, session)
-		if !open || current.ID != t.ID || current.Supervision == nil || current.Supervision.Epoch(current) != epoch || !live || row.PendingInteractions != 0 {
+		if !live || row.PendingInteractions != 0 {
 			return
 		}
 		if wakeKey, early, ok := supervision.DoneReportWake(s.workerTurnKey(current, row), key, now, taskAgentSettled(row), s.completionChildrenRunning(machine, row)); ok {

@@ -66,8 +66,8 @@ func (s *Service) sendDigest(ctx context.Context) {
 }
 
 const (
-	replyWait  = 3 * time.Second // what a digest waits for the last replies of the workers it tells of, together
-	replyItems = 20              // the end of a transcript a last reply is looked for in: notices can follow it
+	replyWait  = 550 * time.Millisecond // one shared budget for enriching stops with their full replies
+	replyItems = 20                     // the end of a transcript a last reply is looked for in: notices can follow it
 )
 
 // lastReply is what the Agent that stop is about said last, empty when it cannot be read now. A closeout is a supervisor
@@ -272,7 +272,12 @@ func (d *digestRun) Durable(list []superviseSignal) bool {
 	return true
 }
 
-func (r *digestRun) Queued(to string) []superviseSignal { return r.s.queuedDigestSignals(to) }
+func needsReview(g superviseSignal) bool { return supervision.Signal(g).NeedsReview() }
+
+func (r *digestRun) Queued(to string, list []superviseSignal) []superviseSignal {
+	review := to == r.settings.Main && slices.ContainsFunc(list, needsReview)
+	return r.s.queuedDigest(to, &review)
+}
 
 // Send projects a structured digest onto the existing relay protocol and commits delivery.
 func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.SuperviseEntry, kept []superviseSignal, now time.Time, replace bool) bool {
@@ -280,7 +285,8 @@ func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.Super
 	b := &s.supervise
 	msg := relayMsg{From: superviseTool, FromTitle: "督办", Tool: superviseTool, At: now.UTC()}
 	msg.Text = s.renderQueuedDigest(ctx, to, entries, &msg)
-	msg.Signals, msg.Urgent, msg.SentUp, msg.MidTurn = encodeDigestSignals(kept), anyDecision(kept), sentUp(kept), s.midTurnFor(ctx, to, kept)
+	msg.setDigest(to == here.Main, kept)
+	targetMachine := cmp.Or(s.conversationMachine(ctx, to, ""), here.MachineID)
 	if replace {
 		if !s.replaceQueuedSupervise(to, msg) {
 			return false
@@ -289,8 +295,8 @@ func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.Super
 		b.SetQueuedLocked(to, kept)
 		b.mu.Unlock()
 		s.publish(ctx)
-		if msg.MidTurn {
-			s.drainAfter(here.MachineID, to, 0)
+		if msg.MidTurn || msg.MainReview {
+			s.drainAfter(targetMachine, to, 0)
 		}
 		return true
 	}
@@ -298,10 +304,6 @@ func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.Super
 		s.logf("supervise: %d signal(s) to conversation %s", len(entries), short(to))
 	} else {
 		s.logf("supervise: %d signal(s) to the main conversation", len(entries))
-	}
-	targetMachine := s.conversationMachine(ctx, to, "")
-	if targetMachine == "" {
-		targetMachine = here.MachineID
 	}
 	c, ok := s.session(ctx, targetMachine, to)
 	if !ok || c.Starting || !msg.nativeFollowUp() && (s.relayBusy(targetMachine, c) || s.relayWaits(to, msg)) {
@@ -357,7 +359,9 @@ func (b *superviseBook) forgetQueued(to, raw string) {
 // in the urgent gap.
 func (s *Service) queueDigest(to string, msg relayMsg, kept []superviseSignal) bool {
 	b := &s.supervise
-	msg.Signals = encodeDigestSignals(kept)
+	if msg.Signals == "" {
+		msg.setDigest(s.isMain(context.Background(), to), kept)
+	}
 	if n, err := s.queueRelayDurable(to, msg); err == nil && n > 0 {
 		b.mu.Lock()
 		b.SetQueuedLocked(to, kept)
@@ -404,6 +408,9 @@ func (s *Service) replaceQueuedSupervise(to string, msg relayMsg) bool {
 	previousPending := maps.Clone(b.st.SupervisePending)
 	q := slices.Clone(previousQueue[to])
 	for i := range q {
+		if q[i].MainReview != msg.MainReview {
+			continue
+		}
 		// A withdrawn or doubtful head still owns the outcome of its original send. Let drainRelays check its durable
 		// doubt and remove it before a replacement can replay any of the same signals under a new message id (#5732).
 		if q[i].Tool == superviseTool && (q[i].Withdrawn || !q[i].DoubtedAt.IsZero()) {
@@ -687,7 +694,12 @@ func (s *Service) supervising(id string) bool { return s.turns.Held(id) }
 
 func (s *Service) heldConversations() []string { return s.turns.HeldIDs() }
 
-// midTurnFor admits completions and input requests on capable Main turns.
-func (s *Service) midTurnFor(ctx context.Context, to string, list []superviseSignal) bool {
-	return to != "" && to == s.settings(ctx).Main && slices.ContainsFunc(list, func(g superviseSignal) bool { return supervision.Signal(g).Completion() || g.Kind == sigWorkerInput })
+// setDigest binds one relay to the same delivery policy at admission, merge and recheck.
+// A worker review waits for idle. An urgent question can still use negotiated input.
+func (m *relayMsg) setDigest(main bool, list []superviseSignal) {
+	m.Signals, m.Urgent, m.SentUp = encodeDigestSignals(list), anyDecision(list), sentUp(list)
+	m.MainReview = main && slices.ContainsFunc(list, needsReview)
+	m.MidTurn = main && !m.MainReview && slices.ContainsFunc(list, func(g superviseSignal) bool {
+		return supervision.Signal(g).CanJoinTurn()
+	})
 }

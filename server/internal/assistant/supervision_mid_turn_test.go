@@ -69,7 +69,7 @@ func mainSessions(d midTurnNodes) []proto.Session {
 func queueForMain(t *testing.T, s *Service, g superviseSignal) {
 	t.Helper()
 	list := []superviseSignal{g}
-	msg := relayMsg{Tool: superviseTool, Text: "📋 Supervision report", At: time.Now(), MidTurn: s.midTurnFor(context.Background(), midTurnMain, list)}
+	msg := relayMsg{Tool: superviseTool, Text: "📋 Supervision report", At: time.Now()}
 	if !s.queueDigest(midTurnMain, msg, list) {
 		t.Fatal("the digest was not queued")
 	}
@@ -168,6 +168,8 @@ func TestMainTakesWorkerInputAndCompletionsButNotRoutineChecks(t *testing.T) {
 		want bool
 	}{
 		{midTurnMain, []superviseSignal{finished(todo)}, true},
+		{midTurnMain, []superviseSignal{{Kind: sigWorkerStopped, Session: "worker"}}, false},
+		{midTurnMain, []superviseSignal{question, {Kind: sigWorkerStopped, Session: "worker"}}, false},
 		{midTurnMain, []superviseSignal{{Todo: todo.ID, Kind: sigAccepted}}, true},
 		{midTurnMain, []superviseSignal{question, finished(todo)}, true},
 		{midTurnMain, []superviseSignal{question}, true},
@@ -176,8 +178,10 @@ func TestMainTakesWorkerInputAndCompletionsButNotRoutineChecks(t *testing.T) {
 		{"side-conversation", []superviseSignal{question}, false},
 		{"side-conversation", []superviseSignal{finished(todo)}, false},
 	} {
-		if got := s.midTurnFor(ctx, c.to, c.list); got != c.want {
-			t.Errorf("midTurnFor(%s, %+v) = %v, want %v", c.to, c.list, got, c.want)
+		var msg relayMsg
+		msg.setDigest(s.isMain(ctx, c.to), c.list)
+		if msg.MidTurn != c.want {
+			t.Errorf("mid-turn delivery for %s, %+v = %v, want %v", c.to, c.list, msg.MidTurn, c.want)
 		}
 	}
 }

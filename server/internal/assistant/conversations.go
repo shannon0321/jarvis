@@ -201,8 +201,9 @@ type relayMsg struct {
 	// Interject: this supervision message contains a validated decision_reply for a pending round; the node may bring
 	// it into a running assistant turn and move foreground work to the background. It is never persisted in the relay queue.
 	Interject bool `json:"interject,omitempty"`
-	// MidTurn: this supervision message carries a completion report for the main conversation, so a drain may put it into
-	// that conversation's running turn (supervision.MidTurnOpen); it waits for the turn to end anywhere else.
+	// MainReview skips the owner's presence window once their turn ends.
+	MainReview bool `json:"main_review,omitempty"`
+	// MidTurn allows negotiated delivery of a question or announcement into Main's running turn.
 	MidTurn bool `json:"mid_turn,omitempty"`
 	// SentUp: this supervision message carries what a supervisor Agent sends up (signalrule.SentUp), so it goes into the
 	// conversation's own input queue while that works. A message queued without it is routine.
@@ -627,8 +628,9 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 		}
 	}
 	s.availInput(machine, to, relayKind(msg), time.Now()) // a notice has no message source of its own
+	var signals []superviseSignal
 	if msg.Tool == superviseTool {
-		signals, _ := decodeDigestSignals(msg.Signals)
+		signals, _ = decodeDigestSignals(msg.Signals)
 		targets := s.runTargets(signals, to)
 		if !midTurn {
 			s.holdPushes(ctx, to, targets.HoldIDs()...)
@@ -643,6 +645,11 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 		ctx = withTurnInput(ctx, turnctx.Input{ID: onceID, Origin: turnctx.Owner, Kind: proto.SourceConversation, Title: source.Title,
 			Owner: &turnctx.OwnerInput{MessageID: q.MessageID, Text: q.Text, At: q.At, Conversation: q.Conversation, Via: q.Via}})
 	}
+	for _, g := range signals {
+		if supervision.Signal(g).WorkerReview() {
+			s.logf("supervise: dispatch_attempt task=%s signal=%s age_ms=%d queued=%t", g.Todo, g.Kind, time.Since(g.At).Milliseconds(), !msg.QueuedAt.IsZero())
+		}
+	}
 	err = s.call(ctx, machine, DeviceAssistantSend, params, nil)
 	if err != nil {
 		if msg.Tool == superviseTool && !midTurn && !relayInDoubt(err) { // in doubt, drainRelays lets go once it knows it did not go in
@@ -652,7 +659,6 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 	}
 	s.relayDelivered(ctx, to, msg)
 	if msg.Tool == superviseTool {
-		signals, _ := decodeDigestSignals(msg.Signals)
 		s.consumeDueChecks(ctx, signals)
 	}
 	if msg.nativeFollowUp() {

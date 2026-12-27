@@ -105,7 +105,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 			(sess.Status != prev || sess.Rev != was.Rev || sess.LastText != was.LastText || !sess.UpdatedAt.Equal(was.UpdatedAt)) &&
 			s.takeTaskAnswerRetry(machine, sess.SessionID):
 			ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
-			s.inOrder(func() { s.afterSettle(context.Background(), s.taskTurnSettled, ref.MachineID, ref.SessionID) })
+			s.inOrder(func() { s.afterTaskEnd(context.Background(), ref.MachineID, ref.SessionID) })
 		}
 		// A stopped assistant session whose rev or last text advances (for example after an unexported runtime turn
 		// flushes to disk with final persisted item ids) registers its latest persona-view blocks without waiting for

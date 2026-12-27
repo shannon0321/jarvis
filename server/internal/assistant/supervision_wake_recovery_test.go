@@ -718,14 +718,10 @@ func TestStaleDoneReportFromEarlierStretchDoesNotAffectNewReactiveStretch(t *tes
 		t.Fatalf("stale Stretch 1 done-report timer woke Stretch 2: pending=%d", pendingSignals(fx.s))
 	}
 
-	// Even if a stale doneReports entry for Stretch 1 were present, Stretch 2's stop must not attach Stretch 1's text.
-	fx.s.supervise.mu.Lock()
-	fx.s.supervise.doneReports[workerReportKey{fx.todo.ID, "box", fx.worker.SessionID}] = superviseSignal{
-		Key:    supervision.WorkerTurnKey("t0", true, stretch1, fx.todo.CreatedAt, true),
-		Detail: "Stretch 1 stale report",
-		At:     stretch1,
+	// The first report is still in the ledger. The second stretch must not inherit it.
+	if r := todoNow(fx.s, fx.todo.ID).Supervision.Control.Reported["box/"+fx.worker.SessionID]; r.Text != "Stretch 1 stale report" {
+		t.Fatal("missing prior report in the ledger")
 	}
-	fx.s.supervise.mu.Unlock()
 
 	fx.worker.Status, fx.worker.State = proto.StatusIdle, proto.StateIdle
 	fx.worker.LastText = "Stretch 2 real output."

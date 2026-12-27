@@ -159,8 +159,7 @@ func digestWait(now time.Time, pending []superviseSignal, p superviseTimings) (t
 	return digestWaitWithBatch(now, pending, p, 0)
 }
 
-// A worker's ordinary turn end and a due check wait the routine window, an acceptance or a hand-off's result
-// supervision.CompletionGather, a decision or a line sent above nothing. Only its own recipient's hold (BatchUntil) keeps it longer: a message to another recipient never does.
+// Worker reviews can advance a routine digest. Only the recipient's own hold can defer routine news.
 func TestDigestWait(t *testing.T) {
 	now := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
 	review := superviseSignal{Kind: sigWorkerStopped, At: now}
@@ -175,9 +174,9 @@ func TestDigestWait(t *testing.T) {
 	}{
 		{"none", nil, 0, false},
 		{"a worker's finished turn", []superviseSignal{review}, superviseGather, true},
-		{"a bound worker's finished turn", []superviseSignal{turnEnd}, superviseGather, true},
+		{"a bound worker's finished turn", []superviseSignal{turnEnd}, supervision.CompletionGather, true},
 		{"a due check", []superviseSignal{{Kind: sigCheckDue, At: now}}, superviseGather, true},
-		{"a later routine signal rides the first one's window", []superviseSignal{{Kind: sigCheckDue, At: now.Add(-10 * time.Second)}, turnEnd}, superviseGather - 10*time.Second, true},
+		{"a worker review advances an older routine digest", []superviseSignal{{Kind: sigCheckDue, At: now.Add(-10 * time.Second)}, turnEnd}, supervision.CompletionGather, true},
 		{"a fault", []superviseSignal{turnEnd, {Kind: sigWorkerFault, At: now}}, 0, true},
 		{"a line sent above", []superviseSignal{turnEnd, {Kind: sigWorkerStopped, SupervisorUp: true, At: now}}, 0, true},
 		{"an accepted to-do", []superviseSignal{{Kind: sigAccepted, At: now}}, supervision.CompletionGather, true},

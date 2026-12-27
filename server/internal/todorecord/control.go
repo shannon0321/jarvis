@@ -37,11 +37,12 @@ type DeliveryReceipt struct {
 	Revision   int    `json:"revision"`
 }
 
-// DoneReport is a worker's report that its work is done: when, the turn it was made in (WorkerTurnKey) and its words.
+// DoneReport binds a worker's completion evidence to the stretch it reported on.
 type DoneReport struct {
-	At   time.Time `json:"at"`
-	Turn string    `json:"turn,omitempty"`
-	Text string    `json:"text,omitempty"`
+	At       time.Time `json:"at"`
+	Turn     string    `json:"turn,omitempty"`
+	Text     string    `json:"text,omitempty"`
+	Evidence []string  `json:"evidence,omitempty"`
 }
 
 func (c Control) Processed(event string) bool {

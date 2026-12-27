@@ -24,7 +24,7 @@ type ConversationDeliveryEffects[S QueuedSignal[S]] interface {
 	Restore([]S)
 	RecordTold(context.Context, []S, []S)
 	Durable([]S) bool
-	Queued(string) []S
+	Queued(string, []S) []S
 	Send(context.Context, string, []prompts.SuperviseEntry, []S, time.Time, bool) bool
 }
 
@@ -81,7 +81,7 @@ func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain
 		return false
 	}
 
-	queued := effects.Queued(to)
+	queued := effects.Queued(to, kept)
 	if len(queued) > 0 {
 		all := MergeQueuedSignals(queued, kept)
 		var allEntries []prompts.SuperviseEntry

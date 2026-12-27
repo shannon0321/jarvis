@@ -481,9 +481,7 @@ func withoutLooks(v *Supervision) {
 
 // keepDoneReport writes worker machine/session's done report into task t's ledger (Control.Reported). updated_at stays: it
 // names the review a task waits for, and a report is none.
-func (s *Service) keepDoneReport(ctx context.Context, t Todo, machine, session, text string, now time.Time) {
-	row, _ := s.session(ctx, machine, session)
-	report := todorecord.DoneReport{At: now.UTC(), Turn: s.workerTurnKey(t, row), Text: clip(text, 1200)}
+func (s *Service) keepDoneReport(ctx context.Context, t Todo, machine, session string, report todorecord.DoneReport) {
 	s.supervise.writeMu.Lock()
 	defer s.supervise.writeMu.Unlock()
 	cur, ok := s.todoNow(t.ID)
