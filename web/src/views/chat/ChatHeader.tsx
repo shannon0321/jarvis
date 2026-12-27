@@ -19,7 +19,7 @@ export const TakeoverAction = lazy(() => import("./TakeoverAction"));
  *  before the name, and the way to Main at the end. It takes session controls independently of transcript updates. A terminal in the
  *  conversation's place has a way back to it here. */
 export const Header = memo(function Header({
-  session, title, machineName, main, onSearch, view, onView, onTerminal, onShell, shellOpen, chatWaits, terminalWaits, onDetails,
+  session, title, machineName, main, onSearch, view, onView, onTerminal, onShell, shellOpen, chatWaits, terminalWaits,
 }: {
   /** None while it is not read yet, and for one the hub no longer has: its name is no button then. */
   session?: Session;
@@ -40,8 +40,6 @@ export const Header = memo(function Header({
   chatWaits?: boolean;
   /** The terminal waits on a dialog (lib/session-view.ts terminalWaits, #7343). */
   terminalWaits?: boolean;
-  /** Shows an Agent's details, or puts them away. */
-  onDetails?: () => void;
 }) {
   const preferTab = useHerdrTabName();
   // the name of the row that opened it; with several assistants, whose it is: a phone hides the sidebar's head
@@ -57,7 +55,7 @@ export const Header = memo(function Header({
             : main ? <MainTitle session={session} name={name} machineName={machineName} onSearch={onSearch} onShell={onShell} shellOpen={shellOpen} />
               : <AgentTitle session={session} name={name} detail={sessionTitleDetail(session, preferTab)} machineName={machineName} onSearch={onSearch}
                 view={view} onView={onView} onTerminal={onTerminal} onShell={onShell} shellOpen={shellOpen} terminalWaits={terminalWaits}
-                background={backgroundCount(session)} onDetails={onDetails} />}
+                background={backgroundCount(session)} />}
         </div>
         <div className="contents">
           {back && (

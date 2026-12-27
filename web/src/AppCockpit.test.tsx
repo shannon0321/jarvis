@@ -13,13 +13,14 @@ const media = vi.hoisted(() => {
   return state;
 });
 vi.mock("./views/PersonaAssistant", () => ({ PersonaAssistant: () => <div data-main-chat data-chat-dock><RailToggle /><RailFold /><MainTray /><textarea data-composer-input /><DispatchAnchors /></div> }));
-vi.mock("./views/chat/ChatView", async (load) => ({ ...(await load<typeof import("./views/chat/ChatView")>()), ChatView: ({ sid, embedded }: { sid: string; embedded?: boolean }) => <div data-transcript={sid}>{!embedded && <><RailToggle /><RailFold /></>}</div> }));
+vi.mock("./views/chat/ChatView", async (load) => ({ ...(await load<typeof import("./views/chat/ChatView")>()), ChatView: ({ sid, embedded }: { sid: string; embedded?: boolean }) => <div data-transcript={sid}>{!embedded && <><RailToggle /><RailFold /><Ring sid={sid} /></>}</div> }));
 vi.mock("./views/Machines", () => ({ Machines: () => <button data-machines-page>Machines</button> }));
 vi.mock("./views/Settings", () => ({ Settings: () => <button data-settings-page>Settings</button> }));
 vi.mock("./lib/store", async (load) => ({ ...(await load<typeof import("./lib/store")>()), connect: () => {}, disconnect: () => {} }));
 import { t } from "./i18n";
 import { openTask } from "./lib/handoff";
 import { setLit } from "./lib/lit";
+import { ContextRing } from "./views/chat/ConversationBar";
 import { ChatDockCards } from "./views/chat/ChatDock";
 import { RailFold, RailToggle } from "./views/cockpit/RailStrip";
 import { TaskAnchorLine, useDispatchAnchors } from "./views/cockpit/TaskAnchor";
@@ -32,7 +33,7 @@ import { FOCUS_DECISION_EVENT, type FocusDecisionDetail } from "./lib/entity-ref
 import { loadPages } from "./lib/lazy-page";
 import { getPanel, openPanel } from "./lib/panel";
 import { navigate } from "./lib/router";
-import { getState, refresh, reset } from "./lib/store";
+import { getSession, getState, refresh, reset } from "./lib/store";
 import type { Todo } from "./lib/todos";
 import type { ExternalDecision } from "./lib/types";
 import { App } from "./App";
@@ -47,6 +48,10 @@ await loadPages();
 const at = "2026-11-10T08:00:00Z";
 const session = { machine_id: "mac", session_id: "s1", title: "Release worker", cwd: "/code", status: "working", state: "working", updated_at: at };
 const todo: Todo = { id: "t1", title: "Ship the release", created_at: at, updated_at: at, origin: "main", agents: [{ machine_id: "mac", session_id: "s1", linked_at: at }], view: todoView("agent_running") };
+function Ring({ sid }: { sid: string }) {
+  const row = getSession("mac", sid);
+  return row && <ContextRing session={row} main={false} />;
+}
 function DispatchAnchors() {
   const anchors = useDispatchAnchors(dispatched);
   return anchors.map((anchor, index) => <TaskAnchorLine key={index} {...anchor} />);
@@ -244,27 +249,25 @@ describe("the sidebar and an Agent in the middle", () => {
     expect(document.querySelector("[data-agent-live-strip]")).toBeNull();
   });
 
-  it("folds the rail to a live summary strip on an Agent page and opens Option A inspector in a floating sheet", async () => {
+  it("opens a folded Agent inspector from the ring without a header strip", async () => {
     await open("/s/mac/s1");
     await press("\\", { ctrlKey: true, code: "Backslash" });
     expect(column()).toBeNull();
-    expect(strip()?.closest("[data-agent-fold-strip]")).not.toBeNull();
-    expect(strip()?.textContent).toBe(t("lib-work-groups.in_progress"));
+    expect(strip()).toBeNull();
     // it opens the floating column on the Agent's live inspector, without changing the middle address
-    await follow(strip()!);
+    await follow(document.querySelector<HTMLElement>("[data-context-value]")!);
     expect([column()?.dataset.rail, Boolean(column()?.querySelector("[data-agent-inspector]")), column()?.querySelector("[data-page-back]")?.textContent]).toEqual(["floating", true, todo.title]);
     expect(address()).toBe("/s/mac/s1");
   });
 
-  it("the strip shows the Agent live summary on an Agent page and the task at hand in Main, never a question", async () => {
+  it("the folded strip names the task at hand only in Main, never a question", async () => {
     const goal: Todo = { ...todo, id: "goal", title: "Collector", agents: [] };
     const asks: Todo = { ...todo, id: "asks", title: "Another task" };
     answers["/api/v1/todos"] = { todos: [goal, { ...todo, part_of: "goal" }, { ...asks, agents: [] }] };
     ask({ ...decision("d0", "Which colour?"), todo_id: "asks" });
     setRail("strip");
     await open("/s/mac/s1");
-    expect(strip()?.closest("[data-agent-fold-strip]")).not.toBeNull();
-    expect(strip()?.textContent).toBe(t("lib-work-groups.in_progress"));
+    expect(strip()).toBeNull();
     answers["/api/v1/todos"] = { todos: [asks] };
     await act(() => refresh());
     await go({ name: "persona" });
@@ -476,7 +479,7 @@ describe("from anywhere to anywhere", () => {
     expect(card()?.textContent).toContain("Which day?");
     expect(card()!.closest("[inert]")).toBeNull();
     expect(seen()).toEqual(["/"]);
-    // the column keeps its task on Main and never shows the Agent 32px live strip on Main
+    // The column keeps its task on Main.
     expect(column()?.dataset.task).toBe(stood);
     expect(document.querySelector("[data-agent-live-strip]")).toBeNull();
     expect(card()!.contains(document.activeElement)).toBe(true);

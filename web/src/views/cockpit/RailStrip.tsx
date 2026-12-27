@@ -7,12 +7,10 @@ import { shownQuestion, useCockpit } from "../../lib/cockpit";
 import { useAway } from "../../lib/decision-echo";
 import { useColumn } from "../../lib/entry";
 import { needAt, type MissionRow } from "../../lib/mission";
-import { openInspector } from "../../lib/panel";
 import { chordKeys } from "../../lib/shortcuts";
 import { cx } from "../../ui/atoms";
 import { Icon, NavIcon } from "../../ui/icons";
 import { PageBar, usePhonePage } from "../../ui/PageHead";
-import { AgentStripContent, useAgentLiveSummary } from "./AgentLiveStrip";
 import "./cockpit.css";
 import { useLookOf, useMission } from "./mission-context";
 import { useRailControls } from "./rail-context";
@@ -35,8 +33,8 @@ export function RailToggle() {
 
 /** The folded rail, under the header. */
 export function RailFold() {
-  const { shown, stands } = useRailControls();
-  return shown && !stands ? <Strip /> : null;
+  const { shown, stands, agent } = useRailControls();
+  return shown && !stands && !agent ? <Strip /> : null;
 }
 
 /** One sentence, the task at hand, in a line of its own under the bar, so that what scrolls ends at an edge. It opens the rail, and it
@@ -45,31 +43,14 @@ export function RailFold() {
 function Strip() {
   const { fresh, active, waiting, tasks, needs, online } = useMission();
   const lookOf = useLookOf();
-  const { floating, show, agent } = useRailControls();
+  const { floating, show } = useRailControls();
   const { task } = useColumn();
   const bar = useContext(PageBar);
-  const phone = bar?.phone !== undefined;
-  const live = useAgentLiveSummary(agent);
   const { openNeed, trayFolded } = useCockpit();
   const away = useAway();
 
-  // On an Agent page (never on Main Chat): show the Agent's live summary strip (1024px medium & 390px phone).
-  // On a phone, hide when a brand-new blank session has zero telemetry to keep maximum chat height.
-  if (agent && live) {
-    if (phone && !live.summary.hasTelemetry) return null;
-    return (
-      <div data-strip data-agent-fold-strip className={cx("flex h-8 shrink-0 border-b border-line/70 text-label text-ink-3 [@media(pointer:coarse)]:h-11", floating && "invisible")}>
-        <button type="button" data-rail-strip data-strip-message aria-haspopup="dialog" aria-label={t("cockpit.inspector_open")} onClick={() => openInspector(task ?? null)}
-          className="flex min-w-0 flex-1 items-center gap-2 px-4 text-left transition-colors duration-(--dur-touch) focus-ring-inset hover:bg-hover-2">
-          <AgentStripContent summary={live.summary} />
-        </button>
-      </div>
-    );
-  }
-
-  // Main chat (or non-Agent page): task at hand, never an Agent live strip. The question open in Main's tray (DecisionDock.tsx)
-  // says its task there, so neither that task is said here, nor a goal over it that waits for nothing else.
-  const asked = agent || trayFolded ? [] : needs.filter(({ action }) => !away(action));
+  // A question open in Main's tray already names its task.
+  const asked = trayFolded ? [] : needs.filter(({ action }) => !away(action));
   const open = shownQuestion(asked, openNeed), others = asked.filter((need) => need !== open);
   const said = ({ id }: MissionRow) => Boolean(open?.todo && (id === open.todo.id || needAt(id, [open], tasks) && !needAt(id, others, tasks)));
   const row = [tasks.get(task?.id ?? ""), ...fresh, ...[...active].sort((a, b) => b.movedAt - a.movedAt), ...waiting].find((row): row is MissionRow => Boolean(row && !said(row)));
@@ -80,7 +61,7 @@ function Strip() {
   const says = broken ? t("cockpit.parts_failed", { count: broken }) : word;
   // Main's line names one of the tasks under way: how many others there are and, where the line says no failure, how many
   // failed, a goal's by its parts
-  const more = agent || active.length < 2 ? 0 : active.filter(({ id }) => id !== row.id).length;
+  const more = active.length < 2 ? 0 : active.filter(({ id }) => id !== row.id).length;
   const lost = !more || state === "failed" ? 0
     : active.reduce((sum, one) => sum + ((one.group ? partsOf(one, tasks, online).failed : 0) || Number(lookOf(one).state === "failed")), 0);
 

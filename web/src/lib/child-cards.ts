@@ -3,11 +3,23 @@
 // own row and placed by when the child started: in the exchange that was going on then, after the last step that started
 // before it, inside that exchange's folded work (super rule 2), the way `withNestedSubagents` places a nested subagent.
 // What a card says is views/chat/ChildSessionCard.tsx's (loaded with the card); this is what the chat needs to place it.
+import { stateOf } from "./format";
+import type { AgentStatus } from "./work-groups";
 import { codexChildThread } from "./agent-kind";
 import { codexActivity as upcastCodexActivity, codexTaskName } from "./turn-upcast";
 import { exchangeSteps } from "./turn-segments";
 import { stepPosition, type ChatLine, type Step } from "./timeline-types";
 import type { Session } from "./types";
+
+/** How a child is going, by its own row: running while it works or waits on the user (or its background work runs),
+ *  failed with a turn error, stopped when it was interrupted, completed otherwise. */
+export function childStatus(s: Session): AgentStatus {
+  const own = stateOf(s);
+  if (own === "working" || own === "needs_you" || s.background_working) return "running";
+  if (s.turn_error) return "failed";
+  if (s.status === "interrupted") return "stopped";
+  return "completed";
+}
 
 /** The id a child session's card stands under among an exchange's steps, and the call it is known by (`data-tool-use`,
  *  the chat's jump to it). */

@@ -294,9 +294,9 @@ describe("folded, or without room, it floats", () => {
     await click(row("goal"));
     await click(row("t1"));
     expect(seen()).toEqual(["/", "floating", "t1", "Collector"]);
-    // into its Agent the page alone, whose strip shows its live summary; Back is the task over Main again, after a reload too
+    // The Agent opens without a strip. Back still returns to the task over Main after a reload.
     await click(person());
-    expect([seen(), strip()!.textContent]).toEqual([["/s/mac/s1"], t("lib-work-groups.in_progress")]);
+    expect([seen(), strip()]).toEqual([["/s/mac/s1"], null]);
     await reload();
     expect(seen()).toEqual(["/s/mac/s1"]);
     await step(-1);

@@ -17,7 +17,6 @@ import { ErrorNotice } from "../../ui/ErrorNotice";
 import { PageHead } from "../../ui/PageHead";
 import { useShownOffline } from "../ManagerParts";
 import "./cockpit.css";
-import { AgentLiveStrip } from "./AgentLiveStrip";
 import { DrawnTick, Glide } from "./Glide";
 import { useMission, useRailClock } from "./mission-context";
 import type { AgentRef } from "./rail-context";
@@ -38,7 +37,7 @@ export function MissionRail({ agent, className }: { agent?: AgentRef; className?
   const now = useRailClock();
 
   // what is listed: a time that ticks or an Agent's next step moves nothing
-  const order = [...[fresh, active, waiting, done, reminders].map((rows) => rows.map(({ id }) => id)), whole, Boolean(agent)].join("|");
+  const order = [...[fresh, active, waiting, done, reminders].map((rows) => rows.map(({ id }) => id)), whole].join("|");
   // a failed read or an offline assistant leaves an empty list that says nothing about the work
   const offline = useShownOffline();
   // what has just finished stands at the head of what is in progress for a moment
@@ -52,7 +51,6 @@ export function MissionRail({ agent, className }: { agent?: AgentRef; className?
       <PageHead><h2 className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink">{t("cockpit.palette_tasks")}</h2></PageHead>
       <Glide order={order} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <div data-rail-scroll className="min-h-0 flex-1 scroll-p-ring overflow-x-clip overflow-y-auto overscroll-contain scrollbar-none">
-          <AgentLiveStrip agent={agent} />
           <div className="px-2 pt-2 pb-6">
           <Zone id="active" title={t("cockpit.zone_active")} rows={listed} pinnedCount={pinned(listed)} ground
             render={(row) => fresh.includes(row) ? <FreshRow key={row.id} row={row} now={now} hold={mission.hold} /> : line(row)} />

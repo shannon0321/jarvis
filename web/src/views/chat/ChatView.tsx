@@ -20,7 +20,6 @@ import { ChatDeliveryTail, DraftRefusalDialog } from "./ChatDeliveryTail";
 import { ChatEdges, useChatColumn } from "./ChatColumn";
 import { ChatDock, ChatDockCards, ChatDockNotices, DecisionTail } from "./ChatDock";
 import { Header } from "./ChatHeader";
-import { useRailControls } from "../cockpit/rail-context";
 import { useChatProgress } from "./ChatProgress";
 import { ChatSearchDialog, useChatSearchControls } from "./ChatSearchControls";
 import { ChatSessionNotices } from "./ChatSessionNotices";
@@ -80,7 +79,6 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
   const focus = useChatDockFocus(view, fine, narrow, Boolean(embedded));
   const cards = useChatCards(mid, sid, session, { embedded, isMain, narrow });
   const { interactions } = cards;
-  const rail = useRailControls();
 
   const { tr, items, latest, tailItems } = useChatTranscript(mid, sid, session, { launching, embedded, mainCache });
   const messages = useChatMessages(mid, sid, tailItems);
@@ -114,7 +112,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
     mid, sid, role, embedded, session, handedOn, detailLoading: detail.loading,
     tr, items, projection, scroll, locateItem: search.locateItem, cards, terminal, subagents, localSendTimes,
   });
-  useEffect(() => (isMain || embedded ? undefined : provideBackgroundChat(mid, sid, { stopLoop, jumpToCall: jump })), [isMain, embedded, mid, sid, stopLoop, jump]);
+  useEffect(() => (embedded ? undefined : provideBackgroundChat(mid, sid, { stopLoop, jumpToCall: jump })), [embedded, mid, sid, stopLoop, jump]);
 
   const voice = useChatVoice(mid, sid, session, { isMain, embedded, offline: offlineLine, items: tailItems });
   const { personaName, voiceOwner, voiceState, voiceCall, voiceLabel, voiceEntry } = voice;
@@ -151,7 +149,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
     children: cards.children,
     openTerminal,
   }), [tr.items, tr.hasMore, composer.slashTarget, delivery.compact, compactDisabled, cards.team, cards.sideControl, cards.children, openTerminal]);
-  useEffect(() => (isMain || embedded ? undefined : provideInspectorChat(mid, sid, inspectorState)), [isMain, embedded, mid, sid, inspectorState]);
+  useEffect(() => (embedded ? undefined : provideInspectorChat(mid, sid, inspectorState)), [embedded, mid, sid, inspectorState]);
 
   const starting = Boolean(launching) && !tr.items.length && !tr.preview && state !== "working";
   const opening = isMain && !tr.items.length && outgoing > 0;
@@ -176,7 +174,6 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
             shellOpen={shell.open}
             chatWaits={!chatVisible && (interactions.length > 0 || state === "needs_you")}
             terminalWaits={terminalWaits(session, interactions)}
-            onDetails={!isMain && !embedded && session ? rail.inspect : undefined}
           />
         )}
         <ChatTerminalFacets session={session} terminal={terminal} />

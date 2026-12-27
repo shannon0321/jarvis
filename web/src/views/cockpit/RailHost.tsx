@@ -11,7 +11,7 @@ import { address, type Column } from "../../lib/entry";
 import { lazyPage } from "../../lib/lazy-page";
 import type { MissionNeed } from "../../lib/mission";
 import { panelLabel } from "../../lib/page-name";
-import { backTo, leaveColumn } from "../../lib/panel";
+import { backTo, inspectedSession, leaveColumn } from "../../lib/panel";
 import { registerShortcut } from "../../lib/shortcuts";
 import { getSession, getState, withTaskRows } from "../../lib/store";
 import { cx, Loading } from "../../ui/atoms";
@@ -61,10 +61,6 @@ export function NeedShortcut() {
   return null;
 }
 
-/** Whether the right column shows the focused Agent's Option A live inspector. */
-export const showsInspector = (column: Column, agent?: AgentRef): boolean =>
-  Boolean(agent && !column.panel && (column.inspector || column.task === undefined));
-
 /** What the column's own bar says: from a panel to inspector/task/list, from inspector to its task/list,
  *  from a prerequisite or cross-goal jump back to the task that opened it, from a part to its goal,
  *  from a task to the list of all. */
@@ -82,14 +78,14 @@ function useBar(column: Column, agent?: AgentRef): Bar {
   const all = t("cockpit.palette_tasks");
   const live = t("cockpit.inspector_title");
   if (panel) {
-    const onInspector = Boolean(inspector || (agent && task === undefined));
+    const onInspector = inspectedSession({ task, inspector }, agent);
     return {
       name: panelLabel(panel),
       under: onInspector ? live : task ? title || t("assistant-tasks.task_fallback") : all,
-      back: () => backTo({ task, ...(inspector && { inspector: true }) }),
+      back: () => backTo({ task, ...(inspector && { inspector }) }),
     };
   }
-  if (showsInspector(column, agent)) {
+  if (inspectedSession(column, agent)) {
     return {
       name: live,
       under: task ? title || t("assistant-tasks.task_fallback") : all,
@@ -108,12 +104,12 @@ interface RailProps { column: Column; agent?: AgentRef }
 /** One page of the column. `bar`: a phone's, which leads where the history does. `hidden`: it is there, out of sight. */
 export function ColumnPage({ column, agent, bar, hidden }: RailProps & { bar?: Bar | null; hidden?: boolean }) {
   const own = useBar(column, agent), { task, panel, over = 0, at } = column;
-  const inspecting = showsInspector(column, agent);
-  const page = panel ? panelName(panel) : inspecting ? `inspector:${agent!.mid}/${agent!.sid}` : task?.id ?? "list";
+  const inspecting = inspectedSession(column, agent);
+  const page = panel ? panelName(panel) : inspecting ? `inspector:${inspecting.mid}/${inspecting.sid}` : task?.id ?? "list";
   const body = (
     <PageBoundary bar page={page}>
       <Suspense fallback={<><EmptyHead /><div className="flex flex-1 items-center justify-center"><Loading /></div></>}>
-        {panel ? <PanelBody panel={panel} /> : inspecting ? <AgentInspector agent={agent!} task={task} /> : task ? <TaskPage id={task.id} title={task.title} agent={agent} /> : <MissionRail agent={agent} className="flex flex-1" />}
+        {panel ? <PanelBody panel={panel} /> : inspecting ? <AgentInspector agent={inspecting} task={task} /> : task ? <TaskPage id={task.id} title={task.title} agent={agent} /> : <MissionRail agent={agent} className="flex flex-1" />}
       </Suspense>
     </PageBoundary>
   );
@@ -127,7 +123,7 @@ export function ColumnPage({ column, agent, bar, hidden }: RailProps & { bar?: B
 /** Beside the page, as wide as its left edge was dragged and no wider than leaves the page its least (lib/layout.ts). */
 export function StandingRail({ column, agent }: RailProps) {
   const id = useId();
-  const inspecting = showsInspector(column, agent);
+  const inspecting = inspectedSession(column, agent);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape" && !e.defaultPrevented && inspecting && column.was && !document.querySelector("[role=dialog],[role=menu]")) {
       e.preventDefault();
@@ -149,6 +145,7 @@ export function FloatingRail({ column, agent, bar }: RailProps & { bar: Bar | nu
   const box = useRef<HTMLDivElement>(null);
   const [opener] = useState(() => document.activeElement);
   const { panel } = column, phone = bar !== null;
+  const inspecting = inspectedSession(column, agent);
   useEscapeClose(!panel, () => goBack(1 + overlayDepth()));
   useEffect(() => {
     const el = box.current!;
@@ -161,14 +158,14 @@ export function FloatingRail({ column, agent, bar }: RailProps & { bar: Bar | nu
     const down = (e: PointerEvent) => {
       const at = e.target as Element;
       // a dialog or a menu opened from it stands over it: a press there leaves it where it is
-      if (!box.current?.contains(at) && !at.closest("[data-rail-toggle], [role=dialog], [role=menu]")) leaveColumn();
+      if (!box.current?.contains(at) && !at.closest("[data-rail-toggle], [data-context-value], [role=dialog], [role=menu]")) leaveColumn();
     };
     document.addEventListener("pointerdown", down);
     return () => document.removeEventListener("pointerdown", down);
   }, [phone]);
   return (
-    <div {...nears} ref={box} data-rail={phone ? "page" : "floating"} data-task={showsInspector(column, agent) ? undefined : column.task?.id} role="dialog" aria-modal={phone || undefined} aria-label={panel ? panelLabel(panel) : showsInspector(column, agent) ? t("cockpit.inspector_title") : t("cockpit.rail")} tabIndex={-1}
-      className={phone ? cx("z-30 bg-canvas!", PHONE_PAGE, (panel || !column.task || showsInspector(column, agent)) && CLEAR_OF_EDGE)
+    <div {...nears} ref={box} data-rail={phone ? "page" : "floating"} data-task={inspecting ? undefined : column.task?.id} role="dialog" aria-modal={phone || undefined} aria-label={panel ? panelLabel(panel) : inspecting ? t("cockpit.inspector_title") : t("cockpit.rail")} tabIndex={-1}
+      className={phone ? cx("z-30 bg-canvas!", PHONE_PAGE, (panel || !column.task || inspecting) && CLEAR_OF_EDGE)
         : cx("absolute top-14 right-3 bottom-3 z-20 flex max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[18px] bg-canvas shadow-sheet outline-none", panel ? "w-130" : "w-93")}>
       <ColumnPage column={column} agent={agent} bar={bar} />
     </div>

@@ -184,10 +184,10 @@ describe("a goal", () => {
     expect(await beside(`machine-1/${id}`)).toBe("todo_billing-1");
     expect(host.querySelector("[data-agent-inspector]")).not.toBeNull();
     expect(host.querySelector("[data-page-back]")!.textContent).toBe("① 定账单明细接口");
-    // clicking Back turns smoothly to its task page with the 32px live summary strip at top
+    // Back leads directly to the task heading.
     await act(async () => host.querySelector<HTMLButtonElement>("[data-page-back]")!.click());
     await settle();
-    expect(host.querySelector("[data-agent-live-strip]")).not.toBeNull();
+    expect(host.querySelector("[data-agent-live-strip]")).toBeNull();
     expect(host.querySelector("[data-page-back]")!.textContent).toBe("账单中心改版");
     expect(host.querySelector("[data-task-heading] [data-mark]")!.getAttribute("data-mark")).toBe("done");
     expect(host.querySelector(`[data-task-people] [data-agent-row="machine-1/${id}"]`)!.getAttribute("aria-current")).toBe("true");
@@ -251,7 +251,7 @@ describe("beside an Agent", () => {
     await act(async () => host.querySelector<HTMLButtonElement>("[data-page-back]")!.click());
     await settle();
     expect(host.querySelector("[data-page-back]")?.textContent).toBe("账单中心改版");
-    expect(host.querySelector("[data-agent-live-strip]")).not.toBeNull();
+    expect(host.querySelector("[data-agent-live-strip]")).toBeNull();
     expect(await beside(supervisor)).toBe("todo_retry");
     expect(await beside(several_tasks)).toBe("todo_disk");
     expect(await beside(finished)).toBe("todo_search");
@@ -261,7 +261,7 @@ describe("beside an Agent", () => {
     expect(host.querySelector("[data-page-back]")?.textContent).toBe(t("cockpit.palette_tasks"));
     await act(async () => host.querySelector<HTMLButtonElement>("[data-page-back]")!.click());
     await settle();
-    expect(host.querySelector("[data-agent-live-strip]")).not.toBeNull();
+    expect(host.querySelector("[data-agent-live-strip]")).toBeNull();
     expect(ZONES.map((id) => rows(id).length)).toEqual([13, 5, 6, 4]);
   });
 

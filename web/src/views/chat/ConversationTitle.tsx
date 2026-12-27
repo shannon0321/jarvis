@@ -94,7 +94,7 @@ export const MainTitle = memo(function MainTitle({ session, name, machineName, o
 });
 
 /** An Agent's. */
-export const AgentTitle = memo(function AgentTitle({ session, name, detail, machineName, onSearch, view, onView, onTerminal, onShell, shellOpen, terminalWaits, background, onDetails }: {
+export const AgentTitle = memo(function AgentTitle({ session, name, detail, machineName, onSearch, view, onView, onTerminal, onShell, shellOpen, terminalWaits, background }: {
   session: Session;
   name: string;
   /** What else it is called, on hover. */
@@ -111,8 +111,6 @@ export const AgentTitle = memo(function AgentTitle({ session, name, detail, mach
   terminalWaits?: boolean;
   /** How many of its background tasks run. */
   background?: number;
-  /** Shows what there is to say of it beside the conversation; an archived one has only what is on record. */
-  onDetails?: () => void;
 }) {
   const { machine_id: mid, session_id: sid, cwd } = session;
   const features = useStore((s) => s.features), pinned = useStore((s) => isPinned(session, s.pins)), muted = useStore((s) => isMuted(session, s.mutes));
@@ -146,8 +144,8 @@ export const AgentTitle = memo(function AgentTitle({ session, name, detail, mach
         ...agentMenuGroups(session, {
           pinned, muted, features, hasDispatch: Boolean(findDispatchTarget(session)),
           restore: archived && { key: "restore", label: t("chat-chatview.restore"), icon: "undo", onSelect: () => void restoreAgent(archived, appArchiveDeps) },
-          onRename: phone && onDetails ? undefined : () => setRenaming(true),
-          onDetails: onDetails ?? (() => setInfo(true)), detailsHint: background ? t("chat-title.background", { count: background }) : undefined,
+          onRename: phone && rail.shown && !archived ? undefined : () => setRenaming(true),
+          onDetails: () => setInfo(true), detailsHint: background ? t("chat-title.background", { count: background }) : undefined,
         }),
       )}>
       <RenameDialog open={renaming} onClose={() => setRenaming(false)} session={session} />

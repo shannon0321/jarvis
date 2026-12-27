@@ -82,7 +82,7 @@ export interface UnifiedGoalTreeProps {
   now: number;
   lookup: SessionLookup;
   agent?: AgentRef;
-  /** Optional header units (e.g. Option A 32 px AgentLiveStrip + task heading) participating in the same DEPTH transaction. */
+  /** The heading and wait chain move with the tree. */
   header?: ReactNode;
   headerKey?: string;
   /** Content standing below the tree (criteria, details) that glides in lockstep with the tree's bottom edge. */
@@ -769,7 +769,7 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
 
   const heldKeys = useMemo(() => new Set(held.keys()), [held]);
 
-  // Pure personal reminders with zero agents and zero supervision still participate in `<Glide tree>` for header/strip motion.
+  // Pure personal reminders with zero agents and zero supervision still participate in `<Glide tree>` for heading motion.
   const hasTree = checked || effective.workers.length > 0 || effective.runningHelpers.length > 0 || effective.waitingHelpers.length > 0 || effective.doneHelpers.length > 0 || effective.endedWorkers.length > 0;
   if (!hasTree) {
     return (

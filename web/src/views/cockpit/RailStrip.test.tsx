@@ -95,9 +95,9 @@ describe("the line under Main's header", () => {
     expect(line()).toBe(`Task p${t("cockpit.parts_failed", { count: 1 })}`);
   });
 
-  it("is as it was beside an Agent's page, which has no tray", async () => {
-    await draw([task("a")], [question("a", 1)], { mid: "mac", sid: "main" });
-    expect(line()).toBe(needs("a"));
+  it("keeps the area below an Agent title clear even while the Agent works", async () => {
+    await draw([task("a")], [], { mid: "mac", sid: "a" });
+    expect(line()).toBeNull();
   });
 
   /** The count after the line's words, or null without one; and what it says failed, in red. */
@@ -135,11 +135,5 @@ describe("the line under Main's header", () => {
     expect(line()).toContain("Task p");
     expect(more()!.textContent).toBe("+1");
     expect(failure()).toBe(t("cockpit.parts_failed", { count: 1 }));
-  });
-
-  it("counts nothing beside an Agent's page: the number is Main's line", async () => {
-    await draw([task("a"), task("b")], [], { mid: "mac", sid: "main" });
-    expect(line()).not.toBeNull();
-    expect(more()).toBeNull();
   });
 });

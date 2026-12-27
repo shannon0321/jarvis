@@ -376,7 +376,12 @@ a new screen reuses the one beside it.
   press shows the files there.
 - It is one line of 28 px at every width, whatever it says: the message box never moves with a word under it. It is flat: words on the page,
   no frame, no ground at rest, 12 px between the parts, 10 in a narrow box. The parts of the place have a small mark before them.
-- The permission alone is a symbol without a word (the owner, 2026-12-25): the one its row in the menu has, an open padlock for Full access.
+- In a conversation the 18 px ring next to the model opens Session info in the right column or on its own phone page.
+  The arc is blue, orange from 80% or during compaction, and red from 90% or on a mismatch. A broken circle means
+  the share is unknown. Its tip and spoken label give token counts and rollover state without a percentage.
+  Main starts on Tasks. Task pages have no session status button.
+  Session info groups subagents and background tasks once each, with finished work folded and empty groups hidden.
+- The permission is the symbol its row in the menu has, an open padlock for Full access.
   Its tip says its name and what it means. Full access is red, and the modes that act or plan by themselves have their own colour.
 - What gives way, in this order: the branch, which a narrow box (under 520 px, a phone) never has; there the size of the whole row, 12 px to
   11, or 10.5 on the narrowest, and the room between the parts with it; the directory, then the computer, which end in "…" after a few

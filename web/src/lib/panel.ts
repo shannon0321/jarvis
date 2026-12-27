@@ -3,7 +3,7 @@
 // a step in it is a new one, and Back or its "‹" leads out of it again. One file, diff or link gives its place to the next.
 import { useSyncExternalStore } from "react";
 import { goBack, onOverlayEntry, overlayDepth } from "./back-close";
-import { column, sayColumn, stepColumn, useColumn, type Column, type TaskStep } from "./entry";
+import { column, sayColumn, stepColumn, useColumn, type Column, type SessionStep, type TaskStep } from "./entry";
 import type { DiffScope } from "./comments";
 
 /** A diff opened straight at a line (a comment's card, lib/comments.ts): which diff, which file, which line. */
@@ -125,14 +125,21 @@ export function turnColumn(task: TaskStep | null) {
   if (!panelHeld(() => turnColumn(task))) stepColumn({ task });
 }
 
-/** Turns the column to the focused Agent's live inspector, keeping `task` as where Back leads. */
-export function openInspector(task: TaskStep | null | undefined = column().task) {
-  if (panelHeld(() => openInspector(task))) return;
-  stepColumn({ ...(task !== undefined ? { task } : {}), inspector: true });
+/** An explicit choice also works in Main and in chats inside a side panel. */
+export function openInspector(session: SessionStep) {
+  if (panelHeld(() => openInspector(session))) return;
+  stepColumn({ task: column().task ?? null, inspector: session });
+}
+
+/** A direct Agent visit starts on its inspector. Main starts on tasks. */
+export function inspectedSession({ panel, inspector, task }: Column, agent?: SessionStep) {
+  if (panel) return;
+  if (typeof inspector === "object") return inspector;
+  return inspector || task === undefined ? agent : undefined;
 }
 
 const shows = ({ task, inspector, panel }: Pick<Column, "task" | "inspector" | "panel">) =>
-  panel ? JSON.stringify(panel) : inspector ? `inspector:${task?.id ?? ""}` : task?.id ?? "";
+  panel ? JSON.stringify(panel) : inspector ? JSON.stringify([inspector, task?.id]) : task?.id ?? "";
 /** Has the column show `to`, which lies under what it shows: the entry that shows it is gone back to, else this one does. */
 export function backTo(to: Pick<Column, "task" | "inspector" | "panel">) {
   if (panelHeld(() => backTo(to))) return;

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextProgress } from "./context-progress";
-import { foregroundTools, liveStripSummary } from "./agent-live-summary";
+import { foregroundTools } from "./foreground-tools";
 import { inspectorBackgroundItems, inspectorSubagents } from "./agent-inspector";
 import { helpersAtWork } from "./background-work";
 import type { Item, Session } from "./types";
@@ -140,33 +139,18 @@ describe("inspectorSubagents & Model B helpersAtWork parity", () => {
   });
 });
 
-describe("liveStripSummary", () => {
-  it("leaves the context percentage to the composer and reports foreground, background and idle state", () => {
-    const now = Date.parse("2026-12-25T10:10:00Z");
-    const busy = baseSession({
-      facets: { context_telemetry: { used_tokens: 340_000, limit_tokens: 850_000 } },
-      background: [{ id: "b1", kind: "shell", command: "tail -f /tmp/hub.log" }],
-      subagents: [{ id: "sa1", session_id: "s1@sa1", description: "Research", running: true }],
-    });
-    const summary = liveStripSummary(busy, [{ id: "c1", label: "go test ./internal/hub", startedAt: now - 72_000, isCommand: true }], now);
-    expect(summary).toMatchObject({
-      backgroundActive: 1,
-      subagentsActive: 1,
-      hasTelemetry: true,
-      foreground: { kind: "tool", text: "go test ./internal/hub", waiting: false },
-    });
-
-    const high = baseSession({ facets: { context_telemetry: { used_tokens: 920_000, limit_tokens: 1_000_000 } } });
-    expect(contextProgress(busy).percent).toBe(40);
-    expect(contextProgress(high).percent).toBe(92);
-    expect(summary).not.toHaveProperty("contextPercent");
-
-    const blank = baseSession({ status: "idle", state: "idle" });
-    expect(liveStripSummary(blank, [], now)).toMatchObject({
-      foreground: undefined,
-      backgroundActive: 0,
-      subagentsActive: 0,
-      hasTelemetry: false,
-    });
+it("keeps each subagent once and carries child failures and receipt-only outcomes into the inspector", () => {
+  const parent = baseSession({
+    subagents: [{ id: "review", session_id: "s1@review", type: "Reviewer", status: "waiting" }],
+    facets: { background_tasks: { items: [
+      { id: "review", kind: "subagent", title: "Reviewer", status: "running", can_stop: false },
+      { id: "audit", kind: "subagent", title: "Audit", status: "failed", can_stop: false },
+    ] } },
   });
+  const child = baseSession({ session_id: "child", parent_session_id: "s1", status: "idle", state: "idle", turn_error: "Timeout" });
+  const rows = inspectorSubagents(parent, [child], [child]);
+  expect(rows.total).toBe(3);
+  expect(rows.waiting[0]).toMatchObject({ title: "Reviewer", embedded: true });
+  expect(rows.ended.map((row) => [row.id, row.status])).toEqual([["child", "failed"], ["audit", "failed"]]);
+  expect(inspectorBackgroundItems(parent)).toEqual({ running: [], waiting: [], ended: [] });
 });

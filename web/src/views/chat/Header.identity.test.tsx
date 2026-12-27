@@ -77,9 +77,9 @@ describe("the main conversation's header", () => {
 });
 
 describe("an Agent's header", () => {
-  const onDetails = vi.fn(), home = vi.fn();
+  const home = vi.fn();
   const show = (page: Bar | null) => act(() => root.render(<PageBar.Provider value={page}><RailContext.Provider value={rail}>
-    <Header session={{ ...session, session_id: "a", assistant: false }} title="Release worker" machineName="Example computer" main={false} onDetails={onDetails} />
+    <Header session={{ ...session, session_id: "a", assistant: false }} title="Release worker" machineName="Example computer" main={false} />
   </RailContext.Provider></PageBar.Provider>));
   const has = (selector: string) => host.querySelector(selector) !== null;
 
@@ -93,6 +93,7 @@ describe("an Agent's header", () => {
     expect(home).toHaveBeenCalledOnce();
     await act(async () => host.querySelector<HTMLButtonElement>("button[data-chat-title]")!.click());
     await act(async () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((row) => row.textContent === t("chat-title.details"))!.click());
-    expect(onDetails).toHaveBeenCalledOnce();
+    await act(async () => vi.dynamicImportSettled());
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(t("chat-sessioninfo.copy_session_id"));
   });
 });

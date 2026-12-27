@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, sessionPath } from "../../lib/api";
 import { contextProgress } from "../../lib/context-progress";
-import { contextFacts } from "./ContextUsageDialog";
+import { contextFacts } from "./ContextFacts";
 import { isMainSession } from "../../lib/conversation-role";
 import { ago, externalLink, resumeCommand, shortPath } from "../../lib/format";
 import { openLink } from "../../lib/links";
@@ -38,8 +38,8 @@ interface SessionInfo {
 }
 
 /** How full the context is, and for Main what comes then; in words once it is. The count alone while the Manager names no limit. */
-function contextText({ used, limit, percent, reading, label, rollover, compacts }: ReturnType<typeof contextProgress>) {
-  if (percent == null || !limit || used == null) return reading.state ? label : tokens(used);
+function contextText({ used, limit, percent, reading, status, rollover, compacts }: ReturnType<typeof contextProgress>) {
+  if (percent == null || !limit || used == null) return reading.state ? status : tokens(used);
   if (percent === 100) return t(rollover ? "chat-sessioninfo.context_full_switches" : compacts ? "chat-sessioninfo.context_full_compacts" : "chat-sessioninfo.context_full");
   return t(rollover ? "chat-sessioninfo.context_switches" : "chat-sessioninfo.context_of", { percent, used: formatTokens(used), limit: formatTokens(limit) });
 }

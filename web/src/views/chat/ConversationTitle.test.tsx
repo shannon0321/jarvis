@@ -29,7 +29,7 @@ const agent = (x: Partial<Session> = {}): Session => ({
   status: "idle", state: "idle", agent: "claude", launcher: "claude", model: "claude-opus-5-5", effort: "max", pane_id: "p1", permission_mode: "default", ...x,
 }) as Session;
 const main = { machine_id: "dev", session_id: "m1", title: "Chat", cwd: "/home/u/.persona/assistant", status: "idle", state: "idle", assistant: true, agent: "claude", launcher: "claude", model: "claude-opus-5-5", effort: "high", permission_mode: "auto" } as Session;
-const does = { onSearch: vi.fn(), onView: vi.fn(), onTerminal: vi.fn(), onShell: vi.fn(), onDetails: vi.fn() };
+const does = { onSearch: vi.fn(), onView: vi.fn(), onTerminal: vi.fn(), onShell: vi.fn() };
 
 let host: HTMLDivElement;
 let root: Root;
@@ -59,8 +59,8 @@ afterEach(() => {
 });
 
 async function showAgent(s: Session, props: Partial<ComponentProps<typeof AgentTitle>> = {}) {
-  const { onSearch, onView, onTerminal, onDetails } = does;
-  act(() => root.render(<AgentTitle key={s.session_id} session={s} name={s.title} machineName="Dev box" view="chat" {...{ onSearch, onView, onTerminal, onDetails }} {...props} />));
+  const { onSearch, onView, onTerminal } = does;
+  act(() => root.render(<AgentTitle key={s.session_id} session={s} name={s.title} machineName="Dev box" view="chat" {...{ onSearch, onView, onTerminal }} {...props} />));
   await flush();
 }
 async function showMain() {
@@ -94,7 +94,7 @@ describe("an Agent's", () => {
     await open();
     await choose("文件和 Git");
     expect(getPanel()).toMatchObject({ kind: "files", mid: "dev", sid: "a1", cwd: s.cwd });
-    for (const [row, called] of [["终端", does.onView], ["在对话里找", does.onSearch], ["详情", does.onDetails]] as const) {
+    for (const [row, called] of [["终端", does.onView], ["在对话里找", does.onSearch]] as const) {
       await open();
       await choose(row);
       expect(called).toHaveBeenCalledOnce();
@@ -130,7 +130,7 @@ describe("an Agent's", () => {
   });
 
   it("shows what is on record of one that has no page of details, an archived one", async () => {
-    await showAgent(agent({ archived: true }), { onDetails: undefined });
+    await showAgent(agent({ archived: true }));
     await open();
     await choose("详情");
     await act(async () => vi.dynamicImportSettled());
@@ -159,7 +159,7 @@ describe("an Agent's on a phone", () => {
     act(() => root.render(
       <PageBar.Provider value={{ name: "Release notes", under: "Main chat", phone: {} }}>
         <RailContext.Provider value={{ shown, stands: false, floating: false, toggle, show: () => {}, openTerminal: () => {} }}>
-          <AgentTitle session={agent()} name="Release notes" machineName="Dev box" view="chat" onSearch={does.onSearch} onView={does.onView} onTerminal={does.onTerminal} onDetails={does.onDetails} {...props} />
+          <AgentTitle session={agent()} name="Release notes" machineName="Dev box" view="chat" onSearch={does.onSearch} onView={does.onView} onTerminal={does.onTerminal} {...props} />
         </RailContext.Provider>
       </PageBar.Provider>));
     await flush();
@@ -178,7 +178,7 @@ describe("an Agent's on a phone", () => {
   });
 
   it("keeps the renaming where there is no page of details", async () => {
-    await showPhone({ onDetails: undefined }, false);
+    await showPhone({}, false);
     expect(words().some((word) => word?.startsWith(t("agentmenus.rename")))).toBe(true);
     expect(words()).not.toContain("任务");
   });

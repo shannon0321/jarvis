@@ -1,11 +1,12 @@
 // Pure projection model for the lazy right-rail Agent Live Inspector (Option A):
 // 3-tier background items (running / waiting / ended) and 3-tier CLI internal subagents (Model A + Model B).
 import { t } from "../i18n";
+import { childStatus } from "./child-cards";
 import { sessionTitle, stateOf } from "./format";
 import { overviewBackgroundTasks } from "./session-overview-data";
-import { backgroundDurationMs, backgroundStatus, backgroundTitle, loopCadence, loopNext, loopTask, modelChipLabel, subagentTitle } from "./tasks";
+import { backgroundDurationMs, backgroundStatus, backgroundTitle, loopCadence, loopNext, loopTask, modelChipLabel, nestedSubagentStatus, subagentTitle } from "./tasks";
 import { sessionTimer } from "./turn-upcast";
-import type { BackgroundTask, BackgroundTaskItem, LoopInfo, Session, Subagent, Workflow } from "./types";
+import type { BackgroundTask, BackgroundTaskItem, LoopInfo, Session, Workflow } from "./types";
 import { waitLine, waitOf } from "./waits";
 import { tsMs, type AgentStatus } from "./work-groups";
 import { otherBackground, recentWorkflows, workflowName } from "./workflows";
@@ -32,7 +33,7 @@ export interface InspectorBackgroundItem {
 
 export interface InspectorSubagentItem {
   id: string;
-  sessionId: string;
+  sessionId?: string;
   parentId?: string;
   tier: LiveTier;
   depth: number;
@@ -40,9 +41,8 @@ export interface InspectorSubagentItem {
   model?: string;
   doing?: string;
   startedAt?: number;
-  status?: string;
-  /** True for Model A (embedded session.subagents), false for Model B (folded child Session row). */
-  embedded: boolean;
+  status?: AgentStatus;
+  embedded?: boolean;
 }
 
 function toAgentStatus(status: string | undefined): AgentStatus | undefined {
@@ -189,88 +189,57 @@ export function inspectorBackgroundItems(
   return { running, waiting, ended };
 }
 
-function subagentTierOf(agent: Subagent, child?: Session): LiveTier {
-  if (child) {
-    const st = stateOf(child);
-    if (st === "needs_you" || (st !== "working" && waitOf(child) !== undefined)) return "waiting";
-    if (st === "working" || Boolean(child.background_working)) return "running";
-    return "ended";
+/** The same child may appear in the chat, a session list and the background snapshot.
+ *  Prefer its inspectable row. A background receipt alone has no chat link. */
+export function inspectorSubagents(session: Session | undefined, listed: readonly Session[], children: readonly Session[]) {
+  const rows = new Map<string, InspectorSubagentItem>();
+  const known = new Set<string>();
+  for (const agent of session?.subagents ?? []) {
+    const status = nestedSubagentStatus(agent);
+    const tier = agent.status === "waiting" ? "waiting" : status === "running" ? "running" : "ended";
+    known.add(agent.session_id);
+    rows.set(agent.id, {
+      id: agent.id, sessionId: agent.session_id, parentId: agent.parent_id, embedded: true,
+      title: subagentTitle(agent), status, tier, depth: 0,
+      model: agent.model ? modelChipLabel(agent.model) : undefined,
+      doing: tier !== "ended" ? agent.last_tool?.summary || agent.last_tool?.name : undefined,
+      startedAt: tsMs(agent.started_at) ?? undefined,
+    });
   }
-  if (agent.status === "waiting") return "waiting";
-  return agent.running ? "running" : "ended";
-}
-
-/** Merges Model A embedded subagents and Model B folded child sessions (preserving child.model & child.activity),
- *  classified into running / waiting / ended with tree depth preserved. */
-export function inspectorSubagents(
-  session: Session | undefined,
-  listed: readonly Session[],
-  children: readonly Session[],
-): { running: InspectorSubagentItem[]; waiting: InspectorSubagentItem[]; ended: InspectorSubagentItem[]; total: number } {
-  if (!session) return { running: [], waiting: [], ended: [], total: 0 };
-  const embedded = session.subagents ?? [];
-  const embeddedIds = new Set(embedded.map((a) => a.session_id));
-
-  const childMap = new Map<string, Session>();
-  for (const row of listed) childMap.set(row.session_id, row);
-  for (const child of children) {
-    if (!child.folded_as && (child.is_subagent || child.parent_session_id || child.parent_thread_id)) {
-      childMap.set(child.session_id, child);
+  for (const child of [...listed, ...children]) {
+    const id = child.session_id;
+    if (known.has(id) || child.folded_as || !(child.is_subagent || child.parent_session_id || child.parent_thread_id || child.root_session_id)) continue;
+    const status = childStatus(child);
+    const state = stateOf(child);
+    const wait = waitOf(child);
+    const tier = state === "needs_you" || (state !== "working" && wait) ? "waiting" : status === "running" ? "running" : "ended";
+    rows.set(id, {
+      id, sessionId: id, parentId: child.parent_session_id, embedded: false,
+      title: sessionTitle(child), status, tier, depth: 0,
+      model: child.model ? modelChipLabel(child.model) : undefined,
+      doing: tier !== "ended" ? child.activity?.trim() || waitLine(wait, Date.now()) || undefined : undefined,
+      startedAt: tsMs(child.started_at ?? child.updated_at) ?? undefined,
+    });
+  }
+  for (const task of session?.facets?.background_tasks?.items ?? []) {
+    if (task.kind !== "subagent" || rows.has(task.id) || known.has(task.id)) continue;
+    const status = toAgentStatus(task.status);
+    rows.set(task.id, {
+      id: task.id, title: task.title && task.title !== task.id ? task.title : t("lib-tasks.kind_agent"),
+      status, tier: status === "running" ? "running" : "ended", depth: 0,
+      startedAt: tsMs(task.started_at) ?? undefined,
+    });
+  }
+  for (const row of rows.values()) {
+    let parent = row.parentId;
+    const seen = new Set([row.id]);
+    while (parent && rows.has(parent) && !seen.has(parent) && row.depth < 4) {
+      seen.add(parent);
+      row.depth++;
+      parent = rows.get(parent)?.parentId;
     }
   }
-
-  type Entry = { agent: Subagent; child?: Session; embedded: boolean; tier: LiveTier };
-  const all: Entry[] = [
-    ...embedded.map((agent): Entry => ({ agent, embedded: true, tier: subagentTierOf(agent) })),
-    ...[...childMap.values()]
-      .filter((child) => !embeddedIds.has(child.session_id))
-      .map((child): Entry => {
-        const agent: Subagent = {
-          id: child.session_id,
-          session_id: child.session_id,
-          parent_id: child.parent_session_id,
-          description: sessionTitle(child),
-          running: stateOf(child) === "working" || stateOf(child) === "needs_you" || Boolean(child.background_working),
-          started_at: child.started_at ?? child.updated_at,
-          model: child.model,
-          ...(child.activity?.trim() ? { last_tool: { id: "", name: "", summary: child.activity.trim() } } : {}),
-        };
-        return { agent, child, embedded: false, tier: subagentTierOf(agent, child) };
-      }),
-  ];
-
-  const byId = new Map(all.map((e) => [e.agent.id, e]));
-  const depthOf = (id: string, seen = new Set<string>()): number => {
-    const entry = byId.get(id);
-    const parent = entry?.agent.parent_id;
-    if (!parent || parent === id || !byId.has(parent) || seen.has(id)) return 0;
-    seen.add(id);
-    return Math.min(4, depthOf(parent, seen) + 1);
-  };
-
-  const newest = (e: Entry) => tsMs(e.agent.started_at) ?? 0;
-  const sortOrder = (a: Entry, b: Entry) => newest(b) - newest(a);
-  const toItem = (e: Entry): InspectorSubagentItem => {
-    const doing = e.tier !== "ended"
-      ? (e.agent.last_tool?.summary || e.agent.last_tool?.name || (e.child ? waitLine(waitOf(e.child), Date.now()) : undefined)) || undefined
-      : undefined;
-    return {
-      id: e.agent.id,
-      sessionId: e.agent.session_id,
-      parentId: e.agent.parent_id,
-      tier: e.tier,
-      depth: depthOf(e.agent.id),
-      title: subagentTitle(e.agent),
-      model: e.agent.model ? modelChipLabel(e.agent.model) : undefined,
-      doing,
-      startedAt: tsMs(e.agent.started_at) ?? undefined,
-      status: e.agent.status,
-      embedded: e.embedded,
-    };
-  };
-
-  const running = all.filter((e) => e.tier === "running").sort(sortOrder).map(toItem);
-  const waiting = all.filter((e) => e.tier === "waiting").sort(sortOrder).map(toItem);
-  const ended = all.filter((e) => e.tier === "ended").sort(sortOrder).map(toItem);
-  return { running, waiting, ended, total: all.length };
+  const sorted = [...rows.values()].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
+  const tier = (value: LiveTier) => sorted.filter((row) => row.tier === value);
+  return { running: tier("running"), waiting: tier("waiting"), ended: tier("ended"), total: sorted.length };
 }

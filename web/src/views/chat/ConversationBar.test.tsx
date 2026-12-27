@@ -4,7 +4,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getPanel, openPanel } from "../../lib/panel";
+import { column } from "../../lib/entry";
+import { getPanel } from "../../lib/panel";
 import { resetModelListsForTests } from "../../lib/session-models";
 import { getState, reset } from "../../lib/store";
 import type { Session } from "../../lib/types";
@@ -30,7 +31,7 @@ let root: Root;
 beforeEach(() => {
   reset();
   resetModelListsForTests();
-  openPanel(null);
+  history.replaceState(null, "", "/");
   Object.assign(getState(), { features: ["assistant_model_pick"], assistant: { machine_id: "dev", launcher: "claude", main: "m1", conversations: [] } });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -46,6 +47,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
 });
 
@@ -57,6 +59,7 @@ const row = () => host.querySelector<HTMLElement>("[data-composer-bar]")!;
 const place = () => host.querySelector<HTMLElement>("[data-composer-place]");
 /** The values as they stand, left to right, one without words by its symbol; a press in brackets. */
 const values = () => [...host.querySelector("[data-composer-setup]")!.children].map((el) => {
+  if (el.hasAttribute("data-context-value")) return "[ring]";
   const press = el.tagName === "BUTTON", said = (press ? el : el.querySelector("[aria-hidden]")!).textContent || el.querySelector("svg")!.dataset.icon;
   return press ? `[${said}]` : said;
 });
@@ -68,33 +71,51 @@ describe("an Agent's row", () => {
     expect(place()!.querySelector("[data-place-part=computer]")?.tagName).toBe("BUTTON");
     const folder = place()!.querySelector<HTMLButtonElement>("[data-place-part=directory]")!;
     expect(folder.title).toBe("Dev box\n~/app\n~/app/web\n文件和 Git");
-    expect(values()).toEqual(["[上下文]", "[Opus 5.5]", "[最高]", "[palm]"]);
+    expect(values()).toEqual(["[ring]", "[Opus 5.5]", "[最高]", "[palm]"]);
     act(() => folder.click());
     expect(getPanel()).toMatchObject({ kind: "files", mid: "dev", sid: "a1", cwd: agent.cwd });
   });
 
   it("is there to be read while its computer is out of reach", async () => {
     await show({ ...agent, permission_mode: "bypassPermissions" }, { away: true });
-    expect(values()).toEqual(["[上下文]", "Opus 5.5", "最高", "unlock"]);
+    expect(values()).toEqual(["[ring]", "Opus 5.5", "最高", "unlock"]);
   });
 
-  it("retains a single context value with compact narrow copy across provisional, confirmed and rolled-over sessions", async () => {
+  it("shows only a ring and never fills it from provisional counts", async () => {
     const context = () => host.querySelector<HTMLButtonElement>("[data-context-value]")!;
+    await show(agent);
+    expect(context().textContent).toBe("");
+    expect(context().title).toContain("用量未知");
+    expect(context().querySelector("svg")?.getAttribute("width")).toBe("18");
     await show({ ...agent, facets: { context_telemetry: { state: "awaiting_confirmation", limit_tokens: 1000, used_tokens: 700 } } });
-    expect(context().querySelector("[data-context-full]")?.textContent).toBe("等待确认");
-    expect(context().querySelector("[data-context-compact]")?.textContent).toBe("待确认");
-    expect(context().getAttribute("aria-label")).toBe("上下文 · 等待确认");
+    expect(context().querySelector("[data-share]")).toBeNull();
+    expect(context().title).toBe("会话信息 · 上下文 · 700 tokens · 等待确认");
     await show({ ...agent, facets: { context_telemetry: { state: "effective", limit_tokens: 1000, used_tokens: 350 } } });
-    expect(context().textContent).toBe("35%");
-    await act(async () => { context().click(); await vi.dynamicImportSettled(); });
-    expect(document.querySelector("[data-context-details]")?.textContent).toContain("350 / 1,000");
+    expect(context().textContent).toBe("");
+    expect(context().title).toBe("会话信息 · 上下文 · 350 / 1,000 tokens");
+    expect(context().getAttribute("aria-label")).toBe(context().title);
+    expect(context().querySelector("[stroke-dashoffset]")?.getAttribute("stroke-dashoffset")).toBe("65");
+    act(() => context().click());
+    expect(column().inspector).toEqual({ mid: "dev", sid: "a1" });
+    expect(document.querySelector("[role=dialog]")).toBeNull();
     await show({ ...main, facets: { context_telemetry: { state: "effective", limit_kind: "main_rollover", used_tokens: 500, limit_tokens: 400 } } }, { main: true });
-    expect(context().querySelector("[data-context-full]")?.textContent).toBe("准备换段");
-    expect(context().querySelector("[data-context-compact]")?.textContent).toBe("换段");
-    expect(context().getAttribute("aria-label")).toBe("上下文 · 准备换段");
-    expect(document.querySelector("[data-context-details]")).toBeNull();
+    expect(context().textContent).toBe("");
+    expect(context().getAttribute("aria-label")).toContain("500 / 400 tokens · 本轮结束后换段");
+    expect(context().querySelector("[stroke-dashoffset]")?.getAttribute("stroke-dashoffset")).toBe("0");
+    expect(context().classList.contains("text-red")).toBe(true);
     expect(host.querySelectorAll("[data-context-value]")).toHaveLength(1);
   });
+
+  it.each([[79, "text-status-working"], [80, "text-[var(--hue-orange)]"], [89, "text-[var(--hue-orange)]"], [90, "text-red"]] as const)(
+    "colors the context ring at %i tokens without percentage text", async (used, tone) => {
+      await show({ ...agent, facets: { context_telemetry: { state: "effective", used_tokens: used, limit_tokens: 100 } } });
+      const button = host.querySelector<HTMLButtonElement>("[data-context-value]")!;
+      expect(button.classList.contains(tone)).toBe(true);
+      expect(button.textContent).toBe("");
+      expect(button.title).not.toContain("%");
+      expect(button.getAttribute("aria-label")).toBe(button.title);
+    },
+  );
 
   it("leaves the caret in the message box", async () => {
     await show(agent);
@@ -116,7 +137,7 @@ describe("the main conversation's row", () => {
     act(() => dir.click());
     expect(getPanel()).toBeNull();
     expect(place()!.querySelector("button")?.title).toBe("Dev box");
-    expect(values()).toEqual(["[上下文]", "[Opus 5.5]", "[高]", "[sparkles]"]);
+    expect(values()).toEqual(["[ring]", "[Opus 5.5]", "[高]", "[sparkles]"]);
     expect([setupIn(host), modeIn(host)]).toEqual(["Opus 5.5 · 高", "自动审批"]);
   });
 

@@ -1,8 +1,7 @@
 import { formatNumber, t } from "../../i18n";
 import { contextSource } from "../../lib/context-policy";
-import { contextProgress } from "../../lib/context-progress";
+import type { contextProgress } from "../../lib/context-progress";
 import type { Session } from "../../lib/types";
-import { Dialog } from "../../ui/atoms";
 
 type Progress = ReturnType<typeof contextProgress>;
 
@@ -57,25 +56,5 @@ export function ContextFacts({ session, progress }: { session: Session; progress
         </div>
       ))}
     </dl>
-  );
-}
-
-export function ContextUsageDialog({ open, onClose, session, main }: { open: boolean; onClose: () => void; session: Session; main: boolean }) {
-  const progress = contextProgress(session, main);
-  const { label, percent, used, limit, pending, mismatch } = progress;
-  const detail = mismatch ? t("context-policy.difference") : pending ? t("context-policy.awaiting")
-    : percent == null ? t("context-policy.no_limit") : progress.rollover ? t("context-policy.until_rollover")
-    : progress.compacts ? t("context-policy.until_compact") : t("context-policy.until_full");
-  return (
-    <Dialog open={open} onClose={onClose} title={t("context-policy.title")}>
-      <div data-context-details>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 tabular-nums">
-          <strong className="text-title text-ink">{label}</strong>
-          {used != null && <span className="text-meta text-ink-2">{t("chat-sessioninfo.tokens", { value: percent != null && limit ? `${formatNumber(used)} / ${formatNumber(limit)}` : formatNumber(used) })}</span>}
-        </div>
-        <p className="mt-1 text-label text-ink-2">{detail}</p>
-        <ContextFacts session={session} progress={progress} />
-      </div>
-    </Dialog>
   );
 }

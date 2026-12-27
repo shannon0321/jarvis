@@ -451,12 +451,12 @@ function Shell() {
 
   // ── the right column ──
   const at = pane ? `${pane.mid}/${pane.sid}` : route.name;
-  // the Agent whose conversation has the middle: Option A shows its live inspector or 32px live strip beside the task tree
+  // The Agent in the middle owns the task selection. Main leaves the list in place.
   const agent = useMemo(() => pane && isConversation(route) ? { mid: pane.mid, sid: pane.sid } : undefined, [pane?.mid, pane?.sid, route.name]); // eslint-disable-line react-hooks/exhaustive-deps
   const rail = useRail(column, { apart: route.name === "terminal", maximized, bare: useNothingListed(), agent });
   const [terminal, setTerminal] = useState<InteractiveTerminalWait | null>(null);
-  const railControls = useMemo(() => ({ shown: rail.shown, stands: rail.stands, floating: rail.floating, agent, toggle: rail.toggle, show: rail.show, inspect: rail.inspect, openTerminal: setTerminal }),
-    [rail.shown, rail.stands, rail.floating, agent, rail.toggle, rail.show, rail.inspect]);
+  const railControls = useMemo(() => ({ shown: rail.shown, stands: rail.stands, floating: rail.floating, agent, toggle: rail.toggle, show: rail.show, openTerminal: setTerminal }),
+    [rail.shown, rail.stands, rail.floating, agent, rail.toggle, rail.show]);
   const settings = route.name === "settings";
   // a task has no page of its own: it turns the column, and so does the old address of the list of all
   useEffect(() => onOpenBeside((to) => {

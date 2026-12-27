@@ -1,6 +1,6 @@
-// Live chat-owned state shared from an open Agent ChatView to the right-rail AgentInspector and AgentLiveStrip:
+// Live chat-owned state shared from the open conversation to its right-hand inspector:
 // live transcript items (for foreground running tools, compaction timestamp and loaded changes), slash-command target,
-// compaction action, and optional team / side-session panels. Provided while the Agent chat is mounted.
+// compaction action, and optional team / side-session panels. Provided while the chat is mounted.
 import { useSyncExternalStore } from "react";
 import type { SlashTarget } from "./cli-slash-commands";
 import type { Item, Session } from "./types";

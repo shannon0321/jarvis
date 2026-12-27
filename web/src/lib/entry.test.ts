@@ -189,13 +189,14 @@ describe("the right column", () => {
     openAgentBeside("mac", "s1");
     let down = 140;
     columnScroll(() => down);
-    openInspector();
-    expect([column().task, column().inspector, column().over]).toEqual([A, true, 1]);
+    const session = { mid: "mac", sid: "s1" };
+    openInspector(session);
+    expect([column().task, column().inspector, column().over]).toEqual([A, session, 1]);
     down = 45;
     openPanel(file);
-    expect([column().task, column().inspector, column().panel, column().over]).toEqual([A, true, file, 2]);
+    expect([column().task, column().inspector, column().panel, column().over]).toEqual([A, session, file, 2]);
     await step(closePanel);
-    expect([column().task, column().inspector, column().panel, column().at]).toEqual([A, true, undefined, 45]);
+    expect([column().task, column().inspector, column().panel, column().at]).toEqual([A, session, undefined, 45]);
     await step(() => backTo({ task: A }));
     expect([column().task, column().inspector, column().at]).toEqual([A, undefined, 140]);
     columnScroll(undefined);

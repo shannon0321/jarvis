@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
-// Option A right-rail Agent Live Inspector & 32px sticky AgentLiveStrip behavioral tests:
-// - Owner hard boundary: Main Chat NEVER renders the 32px live summary strip
-// - Path A-1: Direct Agent entry lands in AgentInspector with ‹ Task (or ‹ Tasks for independent Agent)
-// - Path A-2: Tree openAgentBeside keeps tree + shows 32px sticky strip → 1-click ColumnTurn into AgentInspector → Back/Esc returns
-// - 4 live telemetry blocks (context meter + collapsed breakdown, foreground sanitized commands + jumpToCall,
-//   3-tier background commands with 700ms DrawnTick hold & dual folding, 3-tier Model A + Model B internal subagents)
-// - Zero-data auto-hide (0px empty blocks) & quiet copyable footer.
+// Session info opens from the composer in Main and Agent chats. The real column owns Back and Escape.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,8 +13,7 @@ vi.hoisted(() => {
 
 import { t } from "../../i18n";
 import { provideBackgroundChat } from "../../lib/background-panel";
-import { column, useColumn } from "../../lib/entry";
-import { openAgentBeside } from "../../lib/handoff";
+import { useColumn } from "../../lib/entry";
 import { provideInspectorChat } from "../../lib/inspector-chat";
 import { getPanel } from "../../lib/panel";
 import { resetPathPresence } from "../../lib/path-presence";
@@ -29,7 +22,8 @@ import { useSubagentLink } from "../../lib/subagent-link";
 import type { ContextTelemetry, Item, Machine, Session } from "../../lib/types";
 import { type Bar, PageBar } from "../../ui/PageHead";
 import { AgentInspector, peripheralScreenTarget } from "./AgentInspector";
-import { AgentLiveStrip } from "./AgentLiveStrip";
+import { ContextRing } from "../chat/ConversationBar";
+import { RailContext, type AgentRef } from "./rail-context";
 import { MissionProvider } from "./mission-context";
 import { ColumnPage, StandingRail } from "./RailHost";
 import { TurnToItsTask } from "./use-agent-tasks";
@@ -91,53 +85,60 @@ const settle = async () => {
   }
 };
 
-describe("Owner hard boundary: 32px AgentLiveStrip", () => {
-  it("NEVER renders on Main Chat (neither when agent is undefined nor when agent points to Main)", async () => {
-    await act(async () => root.render(<AgentLiveStrip agent={undefined} />));
-    expect(host.querySelector("[data-agent-live-strip]")).toBeNull();
+function RailHarness({ agent }: { agent?: AgentRef }) {
+  const col = useColumn();
+  const session = getState().sessions.m1.find((row) => row.session_id === (agent?.sid ?? "main-chat"))!;
+  return (
+    <MissionProvider>
+      <RailContext.Provider value={{ shown: true, stands: true, floating: false, agent, toggle: () => {}, show: () => {}, openTerminal: () => {} }}>
+        <ContextRing session={session} main={!agent} />
+        {agent && col.task === undefined && <TurnToItsTask agent={agent} />}
+        <StandingRail column={col} agent={agent} />
+      </RailContext.Provider>
+    </MissionProvider>
+  );
+}
+const ring = () => host.querySelector<HTMLButtonElement>("[data-context-value]")!;
 
-    await act(async () => root.render(<AgentLiveStrip agent={{ mid: "m1", sid: "main-chat" }} />));
-    expect(host.querySelector("[data-agent-live-strip]")).toBeNull();
-  });
-
-  it("renders fixed 32px sticky bar ONLY when focused on a specific Agent and opens Option A inspector on click", async () => {
+describe("the composer opens Session info", () => {
+  it("keeps Main on tasks until the ring is pressed, then groups live and past work under its rollover reading", async () => {
     upsertSession(baseSession({
-      status: "working",
-      state: "working",
-      facets: { context_telemetry: { used_tokens: 340_000, limit_tokens: 850_000 } },
-      background: [{ id: "bg1", kind: "shell", command: "tail -f /tmp/hub.log" }],
-      subagents: [{ id: "sub1", session_id: "s1@sub1", description: "Explorer", running: true }],
-    }));
-    const release = provideInspectorChat("m1", "s1", {
-      items: [
-        { id: "u1", seq: 1, role: "user", kind: "text", text: "Test" },
-        { id: "c1", seq: 2, role: "assistant", kind: "tool_use", tool_use_id: "call_1", tool_name: "Bash", tool_input: { command: "go test ./internal/hub" }, facets: { tool: { name: "Bash", kind: "execute" } } },
+      session_id: "main-chat", assistant: true,
+      facets: {
+        context_telemetry: { state: "effective", limit_kind: "main_rollover", used_tokens: 500, limit_tokens: 400 },
+        background_tasks: { items: [{ id: "watch", title: "Watch tests", detail_command: "npm test", kind: "async_command", status: "running", can_stop: false }] },
+      },
+      subagents: [
+        { id: "one", session_id: "main-chat@one", type: "Reviewer", running: true },
+        { id: "two", session_id: "main-chat@two", description: "Check links", status: "failed" },
+        { id: "three", session_id: "main-chat@three", description: "Read docs", status: "completed" },
       ],
-      hasEarlier: false,
-      children: [],
+    }));
+    await act(async () => root.render(<RailHarness />));
+    await settle();
+    expect(host.querySelector("[data-mission-rail]")).not.toBeNull();
+    expect(ring().textContent).toBe("");
+    expect(ring().getAttribute("aria-expanded")).toBe("false");
+    await act(async () => ring().click());
+    await settle();
+    expect(ring().getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelectorAll("[data-agent-inspector]")).toHaveLength(1);
+    expect(host.querySelector("[data-overview-outlook]")?.textContent).toBe(t("chat-modelpill.context_rollover"));
+    expect(host.querySelector("[data-inspector-background]")?.textContent).toContain("npm test");
+    expect(host.querySelector("[data-inspector-subagents]")?.textContent).toContain("Reviewer");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-sub-ended-toggle]")!.click());
+    expect(host.querySelector('[data-inspector-subagent="two"] .text-red')?.closest("button")?.textContent).toContain(t("chat-sessionoverview.task_failed"));
+    expect(host.querySelector('[data-inspector-subagent="three"] .text-green')).not.toBeNull();
+    await act(async () => {
+      const pop = new Promise<void>((done) => addEventListener("popstate", () => done(), { once: true }));
+      ring().click();
+      await pop;
     });
-    try {
-      openAgentBeside("m1", "s1");
-      await act(async () => root.render(<AgentLiveStrip agent={{ mid: "m1", sid: "s1" }} />));
-      const strip = host.querySelector<HTMLElement>("[data-agent-live-strip]")!;
-      expect(strip).not.toBeNull();
-      expect(strip.className).toContain("h-8");
-      expect(strip.className).toContain("sticky");
-      expect(strip.textContent).not.toContain("40%"); // the composer owns the compact percentage
-      expect(strip.textContent).toContain("go test ./internal/hub");
-      expect(strip.textContent).toContain("1 后台");
-      expect(strip.textContent).toContain("1 子代理");
-
-      await act(async () => strip.querySelector<HTMLButtonElement>("[data-agent-live-open]")!.click());
-      expect(column().inspector).toBe(true);
-    } finally {
-      release();
-    }
+    await settle();
+    expect(host.querySelector("[data-mission-rail]")).not.toBeNull();
   });
-});
 
-describe("Option A A-1 & A-2 drilldown in StandingRail", () => {
-  it("supports A-2 tree → 32px bar → Inspector → Esc back to tree, and A-1 direct Agent → Inspector → ‹ Task", async () => {
+  it("returns from the Agent inspector to its task, reopens with the ring and closes on Escape", async () => {
     const todo = { id: "t1", title: "Release Sync", created_at: "2026-12-25T09:00:00Z", updated_at: "2026-12-25T10:00:00Z", agents: [{ machine_id: "m1", session_id: "s1" }] };
     Object.assign(getState(), { todos: [todo] });
     upsertSession(baseSession({
@@ -145,17 +146,6 @@ describe("Option A A-1 & A-2 drilldown in StandingRail", () => {
       facets: { context_telemetry: { used_tokens: 200_000, limit_tokens: 500_000 } },
     }));
 
-    function RailHarness({ agent }: { agent?: { mid: string; sid: string } }) {
-      const col = useColumn();
-      return (
-        <MissionProvider>
-          {agent && col.task === undefined && <TurnToItsTask agent={agent} />}
-          <StandingRail column={col} agent={agent} />
-        </MissionProvider>
-      );
-    }
-
-    // A-1: Direct open of Agent s1 lands straight in AgentInspector with ‹ Release Sync
     history.replaceState(null, "", "/s/m1/s1");
     await act(async () => root.render(<RailHarness agent={{ mid: "m1", sid: "s1" }} />));
     await settle();
@@ -163,14 +153,12 @@ describe("Option A A-1 & A-2 drilldown in StandingRail", () => {
     expect(host.querySelector("[data-agent-live-strip]")).toBeNull();
     expect(host.querySelector("[data-page-back]")?.textContent).toBe("Release Sync");
 
-    // Click ‹ Release Sync → slides back to TaskPage with 32px AgentLiveStrip
     await act(async () => host.querySelector<HTMLButtonElement>("[data-page-back]")!.click());
     await settle();
     expect(host.querySelector("[data-agent-inspector]")).toBeNull();
-    expect(host.querySelector("[data-agent-live-strip]")).not.toBeNull();
+    expect(host.querySelector("[data-agent-live-strip]")).toBeNull();
 
-    // A-2: Click 32px strip → enters AgentInspector (with column.was = task)
-    await act(async () => host.querySelector<HTMLButtonElement>("[data-agent-live-open]")!.click());
+    await act(async () => ring().click());
     await settle();
     expect(host.querySelector("[data-agent-inspector]")).not.toBeNull();
 
@@ -184,11 +172,6 @@ describe("Option A A-1 & A-2 drilldown in StandingRail", () => {
     });
     await settle();
     expect(host.querySelector("[data-agent-inspector]")).toBeNull();
-    expect(host.querySelector("[data-agent-live-strip]")).not.toBeNull();
-
-    // Switch middle screen to Main Chat (agent = undefined) → 32px bar MUST disappear completely!
-    await act(async () => root.render(<RailHarness agent={undefined} />));
-    await settle();
     expect(host.querySelector("[data-agent-live-strip]")).toBeNull();
   });
 });
@@ -469,7 +452,7 @@ describe("a running desktop, browser or phone tool gets its computer's live scre
     expect(target("browser_run", undefined, [{ ...devbox, id: "m-mac", browser: { enabled: true, screen_sharing: true } }])).toMatchObject({ locked: false, missingPerms: [] });
   });
 
-  it("says it once a computer, under its first tool, with a new-tab link; the 32px strip stays as it was", async () => {
+  it("says it once a computer, under its first tool, with a new-tab link in Session info", async () => {
     Object.assign(getState(), { machines: [devbox, mac] });
     upsertSession(baseSession({ status: "working", state: "working" }));
     const release = provideInspectorChat("m1", "s1", {
@@ -483,7 +466,7 @@ describe("a running desktop, browser or phone tool gets its computer's live scre
       children: [],
     });
     try {
-      await act(async () => root.render(<><AgentInspector agent={{ mid: "m1", sid: "s1" }} /><AgentLiveStrip agent={{ mid: "m1", sid: "s1" }} /></>));
+      await act(async () => root.render(<AgentInspector agent={{ mid: "m1", sid: "s1" }} />));
       await settle();
       // Bash has none; the Mac's second tool adds no row of its own.
       expect(rows().map(rowTool)).toEqual(["browse"]);
@@ -493,7 +476,6 @@ describe("a running desktop, browser or phone tool gets its computer's live scre
       expect(link.getAttribute("href")).toBe("/screen/m-mac");
       expect(link.target).toBe("_blank");
       expect(link.rel).toBe("noopener noreferrer");
-      expect(host.querySelector("[data-agent-live-strip]")?.querySelector("a")).toBeNull();
     } finally {
       release();
     }

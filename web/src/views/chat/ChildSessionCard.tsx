@@ -9,31 +9,20 @@ import { memo, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { sessionAgent, agentName, codexChildThread } from "../../lib/agent-kind";
 import { codexTaskText } from "../../lib/turn-upcast";
-import { childCall, childCardKey } from "../../lib/child-cards";
+import { childCall, childCardKey, childStatus } from "../../lib/child-cards";
 import { readChildDetail, type ChildDetail } from "../../lib/child-detail";
-import { stateOf } from "../../lib/format";
 import { effortTitle } from "../../lib/session-actions";
 import { getSession, useStore } from "../../lib/store";
 import { modelChipLabel } from "../../lib/tasks";
 import { useChildRow } from "../../lib/use-child-sessions";
 import { toolWords } from "../../lib/turn-labels";
 import type { Session } from "../../lib/types";
-import { tsMs, workDuration, type AgentStatus } from "../../lib/work-groups";
+import { tsMs, workDuration } from "../../lib/work-groups";
 import { Collapse } from "../../ui/atoms";
 import { useChatContext } from "./chat-context";
 import { useExpanded } from "./expanded";
 import { compactText, SubagentResult } from "./SubagentCard";
 import { ModelChip, RunningFor, TaskCard } from "./TaskCard";
-
-/** How a child is going, by its own row: running while it works or waits on the user (or its background work runs),
- *  failed with a turn error, stopped when it was interrupted, completed otherwise. */
-export function childStatus(s: Session): AgentStatus {
-  const own = stateOf(s);
-  if (own === "working" || own === "needs_you" || s.background_working) return "running";
-  if (s.turn_error) return "failed";
-  if (s.status === "interrupted") return "stopped";
-  return "completed";
-}
 
 /** The efforts a card's model chip names (cindy's badge levels); any other value is left out. */
 const EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);

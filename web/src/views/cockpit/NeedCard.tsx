@@ -3,6 +3,7 @@ import { useColumn } from "../../lib/entry";
 import type { InteractiveTerminalWait } from "../../lib/interactive-terminals";
 import { useShownManager } from "../../lib/manager-choice";
 import type { MissionNeed } from "../../lib/mission";
+import { inspectedSession } from "../../lib/panel";
 import { hasProof } from "../../lib/proof";
 import { A2APairingTray } from "../assistant/A2APairingTray";
 import PersonalTaskActionRow from "../assistant/PersonalTaskActionRow";
@@ -14,7 +15,6 @@ import { TodoActionPanel } from "../TodoActionPanel";
 import { useMissionPart } from "./mission-context";
 import { ProofStrip, readProof } from "./ProofStrip";
 import { useRailControls } from "./rail-context";
-import { showsInspector } from "./RailHost";
 import { Recovery } from "./Recovery";
 
 /** The task a card shows the proof of: not for a reminder, nor for work that broke off or never began, which ask nothing
@@ -27,7 +27,7 @@ export function NeedBody({ need, onTerminal }: { need: MissionNeed; onTerminal: 
   const manager = useShownManager();
   const todo = judged(need), column = useColumn(), { stands, floating, agent } = useRailControls();
   // the column beside the card may show the same task's page, where its proof stands already
-  const onPage = todo && (stands || floating) && column.task?.id === todo.id && !column.panel && !showsInspector(column, agent);
+  const onPage = todo && (stands || floating) && column.task?.id === todo.id && !column.panel && !inspectedSession(column, agent);
   // the asks behind this one are read ahead, so that each comes whole
   const needs = useMissionPart((mission) => mission.needs);
   useEffect(() => needs.forEach((other) => {

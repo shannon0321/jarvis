@@ -10,7 +10,10 @@ vi.hoisted(() => {
   window.matchMedia = ((query: string) => ({ matches: query.startsWith("(max-width"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
   Element.prototype.scrollIntoView ??= () => {};
 });
-const Head = ({ id }: { id: string }) => <div data-conversation={id}><SidebarButton /><RailToggle /><HomeButton /><RailFold /></div>;
+function Head({ id }: { id: string }) {
+  const row = getSession("mac", id);
+  return <div data-conversation={id}><SidebarButton /><RailToggle /><HomeButton /><RailFold />{row && <ContextRing session={row} main={false} />}</div>;
+}
 vi.mock("./views/PersonaAssistant", () => ({ PersonaAssistant: () => <Head id="main" /> }));
 vi.mock("./views/chat/ChatView", async (load) => ({ ...(await load<typeof import("./views/chat/ChatView")>()), ChatView: ({ sid }: { sid: string }) => <Head id={sid} /> }));
 vi.mock("./views/Machines", () => ({ Machines: () => <PageHead>Machines</PageHead> }));
@@ -24,11 +27,12 @@ import { setRail } from "./lib/cockpit";
 import { showSidebar } from "./lib/handoff";
 import { getPanel, openPanel } from "./lib/panel";
 import { navigate } from "./lib/router";
-import { refresh, reset } from "./lib/store";
+import { getSession, refresh, reset } from "./lib/store";
 import type { Todo } from "./lib/todos";
 import { todoView } from "./test-support/todo-view";
 import { Dialog, Menu } from "./ui/atoms";
 import { HomeButton, PageHead } from "./ui/PageHead";
+import { ContextRing } from "./views/chat/ConversationBar";
 import { RailFold, RailToggle } from "./views/cockpit/RailStrip";
 import { SidebarButton } from "./views/ShellSwitch";
 import "./views/cockpit/TaskBrief";
@@ -218,10 +222,10 @@ describe("one page at a time", () => {
   });
 
   const line = () => page().querySelector("[data-rail-strip]")?.textContent;
-  it("the line under an Agent's bar shows its live telemetry when active and opens Option A inspector", async () => {
+  it("the Agent ring opens its inspector as a phone page without an extra status strip", async () => {
     await open("/s/mac/s1");
-    expect(line()).toContain(t("lib-work-groups.in_progress"));
-    await press(page().querySelector("[data-rail-strip]"));
+    expect(line()).toBeUndefined();
+    await press(page().querySelector("[data-context-value]"));
     expect(page().querySelector("[data-agent-inspector]")).not.toBeNull();
     expect(back()?.textContent).toBe("Release worker");
   });

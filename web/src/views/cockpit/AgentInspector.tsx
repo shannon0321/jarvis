@@ -1,5 +1,4 @@
-// Option A: Single-rail, zero-tab "Agent Live" inspector page.
-// Renders in the right column (StandingRail / FloatingRail / phone full page) for the focused Agent:
+// Session info in the right column or phone page for the selected conversation.
 // 1. Context usage (Manager limit_tokens, /compact, default-collapsed breakdown)
 // 2. Foreground running commands / wait / interactive terminal (sanitized commandName, jumpToCall)
 // 3. Background commands & tasks (3-tier running / waiting / ended inside one flat Glide, 700ms DrawnTick, 2s log tail)
@@ -10,14 +9,15 @@ import "./AgentInspector.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatList, formatNumber, t } from "../../i18n";
 import { api, credentialOwner, errorText, sessionPath } from "../../lib/api";
-import { foregroundTools, type ForegroundCommand } from "../../lib/agent-live-summary";
 import { inspectorBackgroundItems, inspectorSubagents, type InspectorBackgroundItem, type InspectorSubagentItem } from "../../lib/agent-inspector";
 import { useBackgroundChat } from "../../lib/background-panel";
 import { useCLISlashCommands } from "../../lib/cli-slash-commands";
 import { isCompaction } from "../../lib/compaction";
 import { missingPermissions, screenPath, showsScreen } from "../../lib/computer";
-import { sessionContextCompacting } from "../../lib/context-usage";
+import { contextProgress } from "../../lib/context-progress";
+import { conversationRole } from "../../lib/conversation-role";
 import { below, joinPath } from "../../lib/files";
+import { foregroundTools, type ForegroundCommand } from "../../lib/foreground-tools";
 import { baseName, sessionCanRename, sessionTitle, shortPath, stateOf } from "../../lib/format";
 import { useInspectorChat } from "../../lib/inspector-chat";
 import { machineWithHub } from "../../lib/mesh";
@@ -26,7 +26,6 @@ import { usePathLinks } from "../../lib/path-presence";
 import { parseCallArgs, personaToolAddress, toolString } from "../../lib/persona-tool-address";
 import { navigate } from "../../lib/router";
 import { stopBackgroundTask } from "../../lib/session-actions";
-import { overviewContextReading } from "../../lib/session-overview-data";
 import { stateName } from "../../lib/state-labels";
 import { getSession, useStore } from "../../lib/store";
 import { followChildSession, followSubagentLink } from "../../lib/subagent-link";
@@ -227,6 +226,7 @@ function useOrderedWithHold<T extends { id: string }>(
 export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskStep | null }) {
   const { mid, sid } = agent;
   const session = useStore(() => getSession(mid, sid));
+  const main = useStore((s) => conversationRole(s, mid, sid, session) === "main");
   const machines = useStore((s) => s.machines);
   const machineName = machineWithHub(mid, machines);
   const chat = useInspectorChat(mid, sid);
@@ -339,21 +339,21 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
   const bgSpins = !fgSpins && bg.running.length > 0;
   const subSpins = !fgSpins && !bgSpins && subs.running.length > 0;
 
-  const renames = phone && sessionCanRename(session);
+  const renames = phone && !main && sessionCanRename(session);
   const pathText = [shortPath(cwd), session.branch].filter(Boolean).join(" · ");
 
   // Key on OverviewContext's rendered structural sections so arriving telemetry figures glide the card below smoothly
   // instead of jumping 113 px (G4, insp-context), while leaving noop text/timestamp updates zero-motion.
-  const ctxReading = overviewContextReading(session);
-  const ctxCompacting = sessionContextCompacting(session);
+  const progress = contextProgress(session, main);
+  const { reading: ctxReading } = progress;
   const ctxSig = [
-    Object.values(ctxReading).some((v) => v != null),
     ctxReading.state ?? "",
-    ctxReading.used_tokens != null && Boolean(ctxReading.limit_tokens),
+    progress.percent != null,
+    progress.rollingOver,
     Boolean(ctxReading.compact_threshold_tokens),
     Boolean(ctxReading.segments?.length),
     session.output_tokens != null,
-    ctxCompacting,
+    progress.compacting,
     Boolean(lastCompacted || (session.compaction?.state === "done" && session.compaction.finished_at)),
     Boolean(compactAvailable && chat?.onCompact),
     presentRules.length,
@@ -417,6 +417,7 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
             <div data-flip="insp-context">
               <OverviewContext
                 session={session}
+                progress={progress}
                 lastCompacted={lastCompacted}
                 onCompact={compactAvailable ? chat?.onCompact : undefined}
                 compactDisabled={chat?.compactDisabled}
@@ -494,7 +495,7 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
                     onOpen={(item) => {
                       if (!current()) return;
                       if (item.embedded) followSubagentLink(mid, `${sid}@${item.id}`);
-                      else followChildSession(mid, item.sessionId, sid);
+                      else if (item.sessionId) followChildSession(mid, item.sessionId, sid);
                       if (mediaMatches(NARROW)) leaveColumn();
                     }}
                   />
@@ -780,15 +781,16 @@ function BackgroundSection({ mid, sid, bg, topActive, settledEnded, heldDone, wa
     const onOpen = item.kind === "workflow" && item.workflow
       ? () => onOpenRun(item.workflow!.task_id)
       : item.opensDetail ? () => onOpenTask(item.id) : undefined;
-    const badge = !isRunning && !fresh && !isWaiting ? statusWord(item.status) : undefined;
+    const badge = !isRunning && !isWaiting ? statusWord(item.status) : undefined;
     const showCommand = Boolean(item.command && normalizeLine(item.command) !== normalizeLine(item.title));
     const content = (
       <>
         <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
-          {fresh ? <DrawnTick />
+          {item.status === "failed" ? <Icon name="alertCircle" size={14} className="text-red" />
+            : fresh && item.status === "completed" ? <DrawnTick />
             : isWaiting ? <Icon name="clock" size={13} className="text-status-waiting" />
               : isRunning && spins && index === 0 ? <Spinner size={12} className="text-status-working" />
-                : <Icon name={iconName} size={14} className={cx(item.status === "failed" ? "text-red" : "text-ink-3")} />}
+                : <Icon name={iconName} size={14} className="text-ink-3" />}
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span data-flip-title className="line-clamp-2 break-words text-meta text-ink" title={item.title}>{item.title}</span>
@@ -870,6 +872,7 @@ function BackgroundSection({ mid, sid, bg, topActive, settledEnded, heldDone, wa
       {!allEndedOnly && (
         <div data-flip="bg-heading" data-zone="insp-live" className="mb-1 flex items-center justify-between gap-2 px-1">
           <h3 className="text-label font-medium text-ink-2">{t("chat-sessionoverview.background_section")}</h3>
+          {bg.running.length > 0 && <span className="text-submeta tabular-nums text-ink-2">{t("chat-sessionoverview.running_count", { count: bg.running.length })}</span>}
         </div>
       )}
 
@@ -967,15 +970,17 @@ function SubagentsSection({ subs, topRunning, settledEnded, heldDone, waitingOpe
       >
         <button
           type="button"
-          data-rail-stop
+          data-rail-stop={item.sessionId ? "" : undefined}
+          disabled={!item.sessionId}
           onClick={() => onOpen(item)}
-          className="flex min-h-8 w-full items-start gap-2 rounded-control px-1.5 py-1.5 text-left transition-colors hover:bg-hover focus-ring-inset [@media(pointer:coarse)]:min-h-11"
+          className="flex min-h-8 w-full items-start gap-2 rounded-control px-1.5 py-1.5 text-left transition-colors enabled:hover:bg-hover focus-ring-inset [@media(pointer:coarse)]:min-h-11"
         >
           <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
-            {fresh ? <DrawnTick />
-              : isWaiting ? <Icon name="clock" size={12} className="text-status-waiting" />
-                : isRunning ? (spins && index === 0 ? <Spinner size={12} className="text-status-working" /> : <span aria-hidden className="size-2 rounded-full bg-status-working" />)
-                  : <Icon name="check" size={12} className="text-ink-3" />}
+            {isWaiting ? <Icon name="clock" size={12} className="text-status-waiting" />
+              : isRunning ? (spins && index === 0 ? <Spinner size={12} className="text-status-working" /> : <span aria-hidden className="size-2 rounded-full bg-status-working" />)
+              : item.status === "failed" ? <Icon name="alertCircle" size={14} className="text-red" />
+              : item.status === "completed" ? (fresh ? <DrawnTick /> : <Icon name="check" size={14} className="text-green" />)
+              : <Icon name="stop" size={12} className="text-ink-3" />}
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex min-w-0 items-baseline gap-1.5">
@@ -985,10 +990,10 @@ function SubagentsSection({ subs, topRunning, settledEnded, heldDone, waitingOpe
             {item.doing && <span data-flip-sub data-subagent-doing className="truncate text-submeta text-ink-3">{item.doing}</span>}
           </span>
           {isRunning ? (
-            <LiveClock since={item.startedAt} />
+            <><span className="sr-only">{t("chat-sessionoverview.task_running")}</span><LiveClock since={item.startedAt} /></>
           ) : (
-            <span className="mt-0.5 shrink-0 text-submeta text-ink-3">
-              {isWaiting ? stateName("waiting") : t("chat-sessionoverview.ended")}
+            <span className={cx("mt-0.5 shrink-0 text-submeta", item.status === "failed" ? "text-red" : "text-ink-3")}>
+              {isWaiting ? stateName("waiting") : statusWord(item.status) || t("chat-sessionoverview.ended")}
             </span>
           )}
         </button>
@@ -1002,7 +1007,7 @@ function SubagentsSection({ subs, topRunning, settledEnded, heldDone, waitingOpe
         <div data-flip="sub-heading" data-zone="insp-live" className="mb-1 flex items-center justify-between gap-2 px-1">
           <h3 className="text-label font-medium text-ink-2">{t("chat-sessionoverview.subagents")}</h3>
           {subs.running.length > 0 && (
-            <span className="rounded-chip bg-field px-1.5 py-0.5 text-submeta font-medium whitespace-nowrap text-ink-2 tabular-nums">
+            <span className="text-submeta tabular-nums text-ink-2">
               {t("chat-sessionoverview.running_count", { count: subs.running.length })}
             </span>
           )}

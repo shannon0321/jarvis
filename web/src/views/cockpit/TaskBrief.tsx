@@ -32,7 +32,6 @@ import { PartBoundary } from "../PartBoundary";
 import { TodoDetail, TodoDetailPending } from "../todos/TodoDetail";
 import { GateCard } from "../todos/TodoGate";
 import { useTodoDetail } from "../todos/use-todo-detail";
-import { AgentLiveStrip, useAgentLiveSummary } from "./AgentLiveStrip";
 import { useMission, useRailClock } from "./mission-context";
 import type { AgentRef } from "./rail-context";
 import { ReminderActions } from "./Reminders";
@@ -131,7 +130,6 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   };
   // what it waits for, and until when, is said below by whoever waits; under the band, that it waits goes without saying
   const end = state === "waits" && waits ? "" : state === "waits" || state === "away" ? word : state === "done" ? clock(todoClosedAt(todo)) : state === "undone" && closedEnd(row);
-  const hasLiveStrip = Boolean(useAgentLiveSummary(agent));
 
   const body = (
     <div data-task-body className="flex min-w-0 flex-col gap-5 px-2.5 pt-3 pb-6">
@@ -150,7 +148,6 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
 
   const header = (
     <>
-      <AgentLiveStrip agent={agent} />
       <div data-flip="task-heading" className="ut-u">
         <div data-task-heading className="flex items-start gap-2.5 px-4.5 pt-3.5 pb-3.5">
         <span className="mt-0.5 shrink-0"><Mark calm state={failed ? "failed" : state} /></span>
@@ -169,7 +166,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
       <div data-flip="task-waiting" className="ut-u"><WaitChain chain={chain} now={now} /></div>
     </>
   );
-  const headerKey = `${hasLiveStrip ? "strip" : "main"} wait:${waits}`;
+  const headerKey = `wait:${waits}`;
 
   return <>
     <PageHead><span aria-hidden className={cx("min-w-0 flex-1 truncate text-meta font-semibold text-ink transition-opacity duration-(--dur-state)", !gone && "basis-0! opacity-0")}>{todo.title}</span></PageHead>

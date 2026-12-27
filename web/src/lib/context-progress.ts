@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { formatNumber, t } from "../i18n";
 import { sessionContextCompacting } from "./context-usage";
 import { overviewContextReading } from "./session-overview-data";
 import type { Session } from "./types";
@@ -15,11 +15,17 @@ export function contextProgress(session: Session, main = false, legacyCount?: nu
   const rollover = reading.limit_kind ? reading.limit_kind === "main_rollover" : main;
   const compacts = reading.limit_kind ? reading.limit_kind === "regular_compaction" : !main && Boolean(reading.compact_threshold_tokens);
   const compacting = sessionContextCompacting(session);
-  const label = mismatch ? t("chat-modelpill.context_mismatch") : pending ? t("chat-modelpill.context_wait")
-    : compacting ? t("chat-modelpill.context_compacting") : percent === 100 && rollover ? t("chat-modelpill.context_rollover")
-    : percent == null ? t("chat-modelpill.context_unknown") : `${percent}%`;
-  const compactLabel = mismatch ? t("chat-modelpill.context_mismatch_short") : pending ? t("chat-modelpill.context_wait_short")
-    : compacting ? t("chat-modelpill.context_compacting_short") : percent === 100 && rollover ? t("chat-modelpill.context_rollover_short")
-    : label;
-  return { reading, used, limit, percent, label, compactLabel, compacting, compacts, rollover, pending, mismatch };
+  const rollingOver = percent === 100 && rollover && !compacting;
+  const status = mismatch ? t("chat-modelpill.context_mismatch") : pending ? t("chat-modelpill.context_wait")
+    : compacting ? t("chat-modelpill.context_compacting") : rollingOver ? t("chat-modelpill.context_rollover")
+    : percent == null ? t("chat-modelpill.context_unknown") : undefined;
+  return { reading, used, limit, percent, status, compacting, compacts, rollover, rollingOver, pending, mismatch };
+}
+
+export function contextLabel({ percent, status, used, limit }: ReturnType<typeof contextProgress>) {
+  const count = used == null ? undefined : t("chat-modelpill.context_tokens", {
+    value: percent != null && limit ? `${formatNumber(used)} / ${formatNumber(limit)}` : formatNumber(used),
+  });
+  const value = [count, status].filter(Boolean).join(" · ");
+  return t("chat-modelpill.context_label", { value });
 }

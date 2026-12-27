@@ -10,13 +10,13 @@ vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 });
 import { setToken } from "../../lib/api";
-import { childCardKey } from "../../lib/child-cards";
+import { childCardKey, childStatus } from "../../lib/child-cards";
 import { emptyTaskIndex } from "../../lib/tasks";
 import { reset, upsertSession } from "../../lib/store";
 import type { Item, Session } from "../../lib/types";
 import { ChatContext, type ChatContextValue } from "./chat-context";
 import { toolWords } from "../../lib/turn-labels";
-import { ChildSessionCard, childMeta, childModelChip, childStatus, knownEffort } from "./ChildSessionCard";
+import { ChildSessionCard, childMeta, childModelChip, knownEffort } from "./ChildSessionCard";
 import { forgetExpanded } from "./expanded";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

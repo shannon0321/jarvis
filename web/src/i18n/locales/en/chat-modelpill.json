@@ -20,14 +20,11 @@
   "undo_pick": "Undo pick",
   "provider_gone": "This provider isn't on this computer anymore",
   "pick_dropped": "{launcher} can't run Persona chats, so this chat is back on the default",
-  "context_label": "Context · {value}",
+  "context_label": "Session info · Context · {value}",
+  "context_tokens": "{value} tokens",
   "context_wait": "Pending",
-  "context_wait_short": "Wait",
   "context_mismatch": "Mismatch",
-  "context_mismatch_short": "Check",
   "context_compacting": "Compacting",
-  "context_compacting_short": "Compact",
-  "context_rollover": "Next segment",
-  "context_rollover_short": "Next",
-  "context_unknown": "Context"
+  "context_rollover": "New segment after this turn",
+  "context_unknown": "Usage unknown"
 }

@@ -1,15 +1,9 @@
-// Lightweight first-screen projection for the 32px sticky AgentLiveStrip and narrow RailStrip:
-// unfinished foreground tool calls (with sanitized short command names) and one-line telemetry summary.
-import { t } from "../i18n";
-import { backgroundWork } from "./background-work";
-import { sessionContextCompacting } from "./context-usage";
-import { baseName, stateOf } from "./format";
+import { baseName } from "./format";
 import { describeTool, isKindTitle } from "./tool-registry";
 import { personaCall, pickSubject, toolWords } from "./turn-labels";
 import { exchangeSteps, segments } from "./turn-segments";
-import { commandText, itemFacets, sessionTimer } from "./turn-upcast";
+import { commandText, itemFacets } from "./turn-upcast";
 import type { Item, Session } from "./types";
-import { waitLine, waitOf } from "./waits";
 import { commandCallName, isCommandCall, tsMs } from "./work-groups";
 
 export interface ForegroundCommand {
@@ -22,19 +16,6 @@ export interface ForegroundCommand {
   /** Start time in ms from the tool_use item timestamp. */
   startedAt?: number;
   isCommand: boolean;
-}
-
-export interface LiveStripSummary {
-  compacting: boolean;
-  foreground?: {
-    kind: "terminal" | "tool" | "working" | "waiting";
-    text: string;
-    startedAt?: number;
-    waiting: boolean;
-  };
-  backgroundActive: number;
-  subagentsActive: number;
-  hasTelemetry: boolean;
 }
 
 function isAsideTool(use: Item): boolean {
@@ -113,46 +94,4 @@ export function foregroundTools(items: readonly Item[] | undefined, session: Ses
     out.push({ id: callId, label, detail, startedAt: started, isCommand });
   }
   return out;
-}
-
-/** Compact one-line summary for the 32px sticky AgentLiveStrip and narrow RailStrip. */
-export function liveStripSummary(
-  session: Session | undefined,
-  fgTools: readonly ForegroundCommand[],
-  now: number,
-  turnPhaseText?: string,
-): LiveStripSummary {
-  if (!session) {
-    return { compacting: false, backgroundActive: 0, subagentsActive: 0, hasTelemetry: false };
-  }
-  const compacting = sessionContextCompacting(session);
-
-  let foreground: LiveStripSummary["foreground"];
-  const term = session.facets?.interactive_terminal;
-  if (term) {
-    foreground = { kind: "terminal", text: term.command || t("cockpit.need_terminal"), waiting: true };
-  } else if (fgTools.length > 0) {
-    const first = fgTools[0]!;
-    foreground = { kind: "tool", text: first.label, startedAt: first.startedAt, waiting: false };
-  } else if (stateOf(session) === "working") {
-    const text = session.activity?.trim() || session.facets?.turn_thinking_preview?.trim() || turnPhaseText || t("lib-work-groups.in_progress");
-    foreground = { kind: "working", text, startedAt: tsMs(session.activity_at) ?? undefined, waiting: false };
-  } else {
-    const wait = waitOf(session);
-    if (wait) {
-      const text = waitLine(wait, now);
-      if (text) foreground = { kind: "waiting", text, waiting: true };
-    }
-  }
-
-  const work = backgroundWork(session);
-  const timer = sessionTimer(session) ? 1 : 0;
-  const backgroundActive = (work?.tasks ?? 0) + (work?.workflows ?? 0) + timer;
-  const subagentsActive = work?.subagents ?? 0;
-  const endedBg = (session.background_ended?.length ?? 0) + (session.workflows?.filter((w) => !w.running).length ?? 0);
-  const endedSub = (session.subagents?.filter((a) => !a.running).length ?? 0);
-  const hasTelemetry = compacting || foreground != null
-    || backgroundActive > 0 || endedBg > 0 || subagentsActive > 0 || endedSub > 0;
-
-  return { compacting, foreground, backgroundActive, subagentsActive, hasTelemetry };
 }

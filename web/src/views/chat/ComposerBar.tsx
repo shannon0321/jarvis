@@ -20,7 +20,7 @@ export function ComposerBar({ place, children }: { place?: ReactNode; children?:
   const narrow = useMedia(NARROW);
   useTight(row);
   return (
-    <div ref={row} data-composer-bar className="relative mt-1.5 flex min-w-0 items-center gap-x-3 pr-1.5 pl-3 text-label text-ink-3 [--pad:.5em] @max-[520px]/composer:-mx-2 @max-[520px]/composer:gap-x-0 @max-[520px]/composer:px-0 @max-[520px]/composer:[--pad:.25em] @max-[520px]/composer:data-tight:text-submeta @max-[520px]/composer:data-tight:[--pad:.2em] @max-[340px]/composer:-mx-3 @max-[340px]/composer:[--pad:.15em]">
+    <div ref={row} data-composer-bar className="relative mt-1.5 flex min-w-0 items-center gap-x-3 pr-1.5 pl-3 text-label text-ink-3 [--pad:.5em] @max-[520px]/composer:-mx-2 @max-[520px]/composer:gap-x-0 @max-[520px]/composer:px-0 @max-[520px]/composer:[--pad:.25em] @max-[520px]/composer:data-tight:text-submeta @max-[520px]/composer:data-tight:[--pad:.2em] @max-[420px]/composer:-mx-3 @max-[420px]/composer:data-tight:[--pad:1px]">
       {narrow && <ComposerQuota />}
       {place}
       <div data-composer-setup className="flex min-h-7 max-w-[calc(100%-15rem)] min-w-0 items-center first:ml-auto first:max-w-full @max-[520px]/composer:max-w-none">{children}</div>
@@ -54,7 +54,7 @@ function useTight(row: RefObject<HTMLDivElement | null>) {
  *  word beside it, and that is enough for a browser to end that word in "…" too. */
 export const YIELDS = "shrink-[1000000]";
 
-const VALUE = "flex h-7 items-center justify-center gap-1 rounded-chip px-(--pad) leading-7 whitespace-nowrap";
+const VALUE = "flex h-7 items-center justify-center gap-1 rounded-chip px-(--pad) @max-[420px]/composer:gap-0.5 leading-7 whitespace-nowrap";
 
 /** One value of the row. `onOpen` opens its choice; without it there is nothing to choose, and the words are only there to be read. */
 export function BarValue({ label, title, tone, shrinks = "shrink-0 pointer-coarse:min-w-11", arrow = true, open, onOpen, popup = "menu", disabled, buttonRef, children, ...data }: {
@@ -69,7 +69,7 @@ export function BarValue({ label, title, tone, shrinks = "shrink-0 pointer-coars
   arrow?: boolean;
   open?: boolean;
   onOpen?: (e: MouseEvent<HTMLButtonElement>) => void;
-  popup?: "menu" | "dialog";
+  popup?: "menu" | "dialog" | false;
   disabled?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
   children: ReactNode;
@@ -114,7 +114,7 @@ function PlacePart({ mark, word, title, onOpen, className, part }: {
   part: "computer" | "directory" | "branch";
 }) {
   const shape = cx(
-    "flex h-7 min-w-0 items-center gap-1 rounded-chip px-(--pad) leading-7 whitespace-nowrap",
+    "flex h-7 min-w-0 items-center gap-1 rounded-chip px-(--pad) @max-[420px]/composer:gap-0.5 leading-7 whitespace-nowrap",
     onOpen && "touch-hit pointer-coarse:min-w-11 motion-safe:transition-colors duration-(--dur-touch) hover:bg-hover hover:text-ink focus-visible:z-10",
     className,
   );
@@ -135,9 +135,9 @@ export function BarPlace({ computer, computerMark = "machine", directory, branch
 }) {
   if (!computer && !directory) return null;
   return (
-    <div data-composer-place className={cx("flex max-w-full grow basis-0 items-center", computer && directory ? "min-w-35 @max-[340px]/composer:min-w-22" : "min-w-11")}>
+    <div data-composer-place className={cx("flex max-w-full grow basis-0 items-center", computer && directory ? "min-w-35 @max-[420px]/composer:min-w-34 @max-[340px]/composer:min-w-22" : "min-w-11")}>
       {computer && <PlacePart part="computer" mark={computerMark} word={computer} title={computer} onOpen={onComputer} />}
-      {directory && <PlacePart part="directory" mark="folder" word={directory} title={title} onOpen={onOpen} className={cx(YIELDS, "@max-[520px]/composer:min-w-17! @max-[340px]/composer:min-w-11!")} />}
+      {directory && <PlacePart part="directory" mark="folder" word={directory} title={title} onOpen={onOpen} className={cx(YIELDS, "@max-[520px]/composer:min-w-17! @max-[420px]/composer:min-w-16! @max-[340px]/composer:min-w-11!")} />}
       {branch && <PlacePart part="branch" mark="branch" word={branch} className="max-w-40 min-w-0 shrink-[1000000] @max-[520px]/composer:hidden" />}
     </div>
   );

@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { formatNumber, t } from "../../i18n";
-import { contextProgress } from "../../lib/context-progress";
+import type { contextProgress } from "../../lib/context-progress";
 import { errorText } from "../../lib/api";
 import { ago, baseName } from "../../lib/format";
 import { formatTokens as abbreviateTokens } from "../../lib/tokens";
-import { ContextFacts } from "./ContextUsageDialog";
+import { ContextFacts } from "./ContextFacts";
 import type { Session } from "../../lib/types";
 import { Collapse, cx, toast, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -95,8 +95,9 @@ function ContextRow({ part, inBar, full }: { part: ContextPart; inBar?: boolean;
   );
 }
 
-export function OverviewContext({ session, lastCompacted, onCompact, compactDisabled, rules, openRule }: {
+export function OverviewContext({ session, progress, lastCompacted, onCompact, compactDisabled, rules, openRule }: {
   session: Session;
+  progress: ReturnType<typeof contextProgress>;
   lastCompacted?: string;
   onCompact?: () => Promise<unknown>;
   compactDisabled?: boolean;
@@ -108,10 +109,7 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
   const last = session.compaction?.state === "done" ? session.compaction.finished_at : undefined;
   const compactedAt = last && Date.parse(last) >= Date.parse(lastCompacted ?? last) ? last : lastCompacted;
   const now = useNow(60_000, Boolean(compactedAt));
-  const progress = contextProgress(session);
-  const { reading, used, limit, percent: share, label, compacts, compacting, pending: awaiting, mismatch } = progress;
-  if (!Object.values(reading).some((value) => value != null) && session.output_tokens == null && !onCompact && !compacting && !compactedAt && !rules.length) return null;
-
+  const { reading, used, limit, percent: share, status, rollover, rollingOver, compacts, compacting, pending: awaiting, mismatch } = progress;
   // A long turn can pass the Manager's limit. CSS fits the segments to the bar.
   const full = share == null ? undefined : limit;
   const singleFill = share != null && share >= 90 ? "bg-red" : share != null && share >= 80 ? "bg-amber" : blue;
@@ -148,7 +146,8 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
     || (mcp.count > 0 && mcp.names.length > 0) || (memory.count > 0 && memory.names.length > 0)
     || (skills.count > 0 && skills.names.length > 0) || rules.length > 0;
 
-  const ahead = compacting ? t("chat-sessioninsights.compacting") : share != null && used != null && limit && used < limit
+  const explanation = t(rollover ? "context-policy.until_rollover" : compacts ? "context-policy.until_compact" : "context-policy.until_full");
+  const ahead = rollingOver ? status : compacting ? t("chat-sessioninsights.compacting") : share != null && used != null && limit && used < limit
     ? t(compacts ? "chat-sessionoverview.left_compacts" : "chat-sessionoverview.left", { tokens: formatTokens(limit - used) }) : undefined;
   const lastCompact = compactedAt && t("chat-sessionoverview.last_compact", { time: ago(compactedAt, now) });
   const outlookText = ahead ?? lastCompact;
@@ -170,19 +169,20 @@ export function OverviewContext({ session, lastCompacted, onCompact, compactDisa
           </span>
         )}
       </div>
+      {share == null && !awaiting && !mismatch && !compacting && <p className="mt-1.5 text-label text-ink-3">{limit ? status : t("context-policy.no_limit")}</p>}
       {(awaiting || mismatch) && (
         <div className="mt-1.5 flex items-start gap-1.5 text-label" data-overview-context-state={mismatch ? "mismatch" : "pending"}>
           <Icon name={mismatch ? "alertCircle" : "clock"} size={13} className={cx("mt-0.5 shrink-0", mismatch ? "text-red" : "text-ink-3")} />
           <div className="min-w-0">
-            <p className={cx("font-medium", mismatch ? "text-red" : "text-ink-2")}>{label}</p>
+            <p className={cx("font-medium", mismatch ? "text-red" : "text-ink-2")}>{status}</p>
             <p className="mt-0.5 text-ink-3">{t(mismatch ? "context-policy.difference" : "context-policy.awaiting")}</p>
           </div>
         </div>
       )}
       {used != null && full && share != null && (
-        <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-ink-3/15" role="progressbar"
+        <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-ink-3/15" role="progressbar" title={explanation}
           aria-label={t("chat-sessioninfo.context")} aria-valuenow={share} aria-valuemin={0} aria-valuemax={100}
-          aria-valuetext={share < 100 ? t("chat-sessionoverview.used", { percent: share }) : t(compacts ? "chat-sessionoverview.full_compacts" : "chat-sessionoverview.full")}>
+          aria-valuetext={rollingOver ? status : share < 100 ? t("chat-sessionoverview.used", { percent: share }) : t(compacts ? "chat-sessionoverview.full_compacts" : "chat-sessionoverview.full")}>
           {(inBar.length ? inBar : [{ key: "used", label: "", tokens: used, color: singleFill }]).map((part) => (
             <span key={part.key} data-overview-segment-fill={part.label_kind ?? part.key}
               className={cx("overview-context-fill", part.color)} style={{ width: `${100 * part.tokens / full}%` }} />

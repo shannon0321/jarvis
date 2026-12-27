@@ -6,14 +6,15 @@ import { overlayDepth, pageState, takeOverlayEntry } from "./back-close";
 import { stripBase } from "./base";
 import type { Panel } from "./panel";
 
+export interface SessionStep { mid: string; sid: string }
 export interface TaskStep { id: string; title: string }
 
 /** The right column. `task`: the one it shows; null: the list of all; without it nobody has said, and an Agent's page
- *  shows its live inspector while resolving its task. `inspector`: the Agent live inspector stands in the column, with
+ *  shows its live inspector while resolving its task. `inspector`: the selected session, or true for the focused Agent, with
  *  `task` naming where Back leads. `panel`: what stands on that. `over`: how many entries the column has put on its page's
  *  own; where it has no room beside the page, it lies over it while there are some. `was`: what the entry right under shows,
  *  while that is the same page's. `at`: how far down it was when something was opened from here. */
-export interface Column { task?: TaskStep | null; inspector?: boolean; panel?: Panel; over?: number; was?: Omit<Column, "was">; at?: number }
+export interface Column { task?: TaskStep | null; inspector?: boolean | SessionStep; panel?: Panel; over?: number; was?: Omit<Column, "was">; at?: number }
 
 /** What lies under a page: the address it was opened from, the task that stood beside that and what lay on it, or that this one was
  *  picked in the sidebar; and how many entries under the page's own both that and Main are. */
