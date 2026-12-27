@@ -359,7 +359,8 @@ a new screen reuses the one beside it.
 
 ### 3.1 Chat surfaces
 
-- On desktop, either edge of the conversation shows a neutral line on hover or keyboard focus. Dragging moves both edges equally.
+- On desktop, the resize grips sit in the side margins, leaving 14 px beside the text for selection. Hover or keyboard focus
+  reveals a neutral line in the center of each grip. Dragging moves both edges equally.
   Arrow keys adjust the width, Home and End reach its limits, and a double-click or Enter restores 720 px. The choice stays in this
   browser across conversations. A narrower pane only limits what fits on screen. The message navigator stays in the right margin.
 

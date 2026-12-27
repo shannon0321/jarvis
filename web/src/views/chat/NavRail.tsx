@@ -155,11 +155,16 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
       setHeight(Math.max(0, scroller.clientHeight - M.padding * 2));
       const content = chatContent(scroller);
       lastContentWidth.current = content.clientWidth;
-      // The navigator fits between the resize edge and the scrollbar, never inside the conversation.
+      // The grip is positioned relative to a box the width of the text. Use the wider strip beside it.
+      const scrollbar = (scroller.offsetWidth - scroller.clientWidth) / 2;
       const margin = (scroller.clientWidth - content.clientWidth) / 2;
-      const gap = Math.min(M.edgeGap, Math.max(M.endInset, margin - M.width - M.endInset));
-      setRight((scroller.offsetWidth - scroller.clientWidth) / 2 + gap);
-      setWidth(Math.min(M.width, margin - gap - M.endInset));
+      const grip = scroller.closest(".chat-layout")?.querySelector<HTMLElement>("[data-chat-edges] > :last-child");
+      const inside = grip ? grip.offsetLeft - content.clientWidth : 0;
+      const outside = margin - inside - (grip?.offsetWidth ?? 0);
+      const gap = Math.min(M.edgeGap, Math.max(M.endInset, outside - M.width - M.endInset));
+      const tight = inside > outside - gap;
+      setRight(scrollbar + (tight ? margin - inside : gap));
+      setWidth(Math.min(M.width, (tight ? inside : outside - gap) - M.endInset));
       const top = scroller.getBoundingClientRect().top;
       const scrollTop = scroller.scrollTop;
       let nextLast: { id: string; line: HTMLElement; row: HTMLElement; top: number } | null = null;

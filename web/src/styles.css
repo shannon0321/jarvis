@@ -521,17 +521,23 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
   margin-inline: auto;
   width: min(var(--chat-column-width), 100cqi - 2 * var(--chat-gutter));
 }
+/* Keep the whole grip in the margin. Leave room for the native scrollbar even at the widest setting. */
+.chat-edge {
+  --reach: min(6.5 * var(--spacing), (100cqi - 100%) / 2 - 2.5 * var(--spacing));
+  width: calc(var(--reach) - 3.5 * var(--spacing));
+}
+.chat-edge:first-child { left: calc(-1 * var(--reach)); }
+.chat-edge:last-child { right: calc(-1 * var(--reach)); }
 .chat-edge::after {
   content: "";
   position: absolute;
+  left: 50%;
   inset-block: calc(4 * var(--spacing));
   width: 1px;
   background: var(--line-strong);
   opacity: 0;
   transition: opacity var(--dur-touch) var(--ease-out-strong);
 }
-.chat-edge:first-child::after { left: 0; }
-.chat-edge:last-child::after { right: 0; }
 .chat-edge:is(:hover, :active, :focus-visible)::after { opacity: 1; }
 /* The keyboard focus ring (AGENTS/design/DESIGN_SYSTEM.md 2.9, AGENTS/07 rule 12): one outline for every button, link and
    summary, from these tokens (--focus-ring-color is set only by a surface that needs another colour: the accent). It
