@@ -1,17 +1,30 @@
 package proto
 
+// Equal compares context policies by their token counts. An empty policy inherits both fields.
+func (p *ContextPolicy) Equal(other *ContextPolicy) bool {
+	if p == nil {
+		p = &ContextPolicy{}
+	}
+	if other == nil {
+		other = &ContextPolicy{}
+	}
+	equal := func(a, b *int) bool { return a == b || a != nil && b != nil && *a == *b }
+	return equal(p.ContextWindowTokens, other.ContextWindowTokens) && equal(p.AutoCompactTokens, other.AutoCompactTokens)
+}
+
 // CatalogSpec describes one launcher's discovery sources and selection policy.
 type CatalogSpec struct {
-	Source            CatalogSource     `json:"source"`
-	FallbackSource    *CatalogSource    `json:"fallback_source,omitempty"`
-	SupplementSource  *CatalogSource    `json:"supplement_source,omitempty"`
-	WatchFiles        []string          `json:"watch_files,omitempty"`
-	AllowTypedModel   *bool             `json:"allow_typed_model,omitempty"`
-	Closed            bool              `json:"closed,omitempty"`
-	DefaultModel      string            `json:"default_model,omitempty"`
-	Aliases           map[string]string `json:"aliases,omitempty"`
-	Policy            *CatalogPolicy    `json:"policy,omitempty"`
-	CheckFlagOverride bool              `json:"check_flag_override,omitempty"`
+	ContextModels     map[string]ModelContextCapability `json:"context_models,omitempty"`
+	Source            CatalogSource                     `json:"source"`
+	FallbackSource    *CatalogSource                    `json:"fallback_source,omitempty"`
+	SupplementSource  *CatalogSource                    `json:"supplement_source,omitempty"`
+	WatchFiles        []string                          `json:"watch_files,omitempty"`
+	AllowTypedModel   *bool                             `json:"allow_typed_model,omitempty"`
+	Closed            bool                              `json:"closed,omitempty"`
+	DefaultModel      string                            `json:"default_model,omitempty"`
+	Aliases           map[string]string                 `json:"aliases,omitempty"`
+	Policy            *CatalogPolicy                    `json:"policy,omitempty"`
+	CheckFlagOverride bool                              `json:"check_flag_override,omitempty"`
 }
 
 func (s CatalogSpec) TypedModel() *bool {

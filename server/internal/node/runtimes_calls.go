@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -329,13 +330,19 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		err := n.sends.onceReplacing(cmp.Or(opts.ClientMsgID, opts.OnceID), previous, func() error {
 			row, _ := h.row(p.SessionID)
 			switchable := runtimeSwitchSession(h, row)
-			if switchable || retry != nil {
+			if switchable || retry != nil || opts.ContextBindingFingerprint != "" {
 				unlock, err := n.inputTurn(ctx, p.SessionID)
 				if err != nil {
 					return err
 				}
 				defer unlock()
 				row, _ = h.row(p.SessionID)
+			}
+			if opts.ContextBindingFingerprint != "" {
+				binding := contextpolicy.Binding(row)
+				if binding == nil || binding.Fingerprint != opts.ContextBindingFingerprint {
+					return rpc.NotSent(contextpolicy.Refuse(contextpolicy.StaleBinding))
+				}
 			}
 			var after echoAfter
 			if opts.ClientMsgID != "" {

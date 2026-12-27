@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,7 +13,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -151,16 +154,18 @@ func (s *Service) preparePeerLaunch(ctx context.Context, m Device, run agents.Ru
 	}
 	l, _ := s.managedNamed(ctx, run.Launcher)
 	run.Model = cmp.Or(run.Model, l.Model)
-	run.Model, err = s.validateSelection(ctx, m.ID, models.SelectionRequest{
+	run.Apply(params)
+	fillPurposeContext(params, defaults)
+	if err := s.resolveLaunchSelection(ctx, m.ID, models.SelectionRequest{
 		Launcher: run.Launcher, Model: run.Model, Effort: run.Effort, ExplicitModel: named.Model,
 		ExplicitLauncher: named.Launcher, RequireDefault: true, AdmitLauncher: admit, DefaultChoices: own.choices(),
-	})
-	if err != nil {
+	}, params); err != nil {
 		return err
 	}
-	run.Apply(params)
 	params["launch"] = (ModelPurpose{ID: "agent.new", Kind: "launcher"}).launch()
-	binding := ModelBinding{Provider: provider, Model: run.Model, Effort: run.Effort}
+	model, _ := params["model"].(string)
+	effort, _ := params["effort"].(string)
+	binding := ModelBinding{Provider: provider, Model: model, Effort: effort}
 	if defaults.Provider == provider {
 		binding.PermissionMode = defaults.PermissionMode
 	}
@@ -174,9 +179,23 @@ func (s *Service) preparePeerLaunch(ctx context.Context, m Device, run agents.Ru
 	return nil
 }
 
+func fillPurposeContext(params map[string]any, binding ModelBinding) {
+	if contextpolicy.Empty(binding.ContextPolicy) || params["context_tier"] != nil {
+		return
+	}
+	if launcher, ok := strings.CutPrefix(binding.Provider, "launcher."); ok {
+		params["context_tier"] = ModelTier{Launcher: launcher, Model: binding.Model, ContextPolicy: binding.ContextPolicy}
+	}
+}
+
 func (s *Service) validateSelection(ctx context.Context, machine string, req models.SelectionRequest) (string, error) {
+	selection, err := s.resolveSelection(ctx, machine, req)
+	return selection.Model, err
+}
+
+func (s *Service) resolveSelection(ctx context.Context, machine string, req models.SelectionRequest) (models.Selection, error) {
 	if err := s.launcherScopeErr(ctx, machine, req.Launcher); err != nil {
-		return "", err
+		return models.Selection{}, err
 	}
 	if req.Model != "" {
 		req.Remembered = s.isCustomModel(ctx, machine, req.Launcher, req.Model)
@@ -199,4 +218,79 @@ func managedStartSessionID(agent string) string {
 	default:
 		return ""
 	}
+}
+
+// resolveLaunchSelection fills the wire binding once placement and model selection are known.
+func (s *Service) resolveLaunchSelection(ctx context.Context, machine string, req models.SelectionRequest, params map[string]any) error {
+	raw, err := json.Marshal(params["context_policy"])
+	if err != nil {
+		return contextpolicy.Refuse(contextpolicy.OutOfRange)
+	}
+	policy, err := contextpolicy.Decode(raw)
+	if err != nil {
+		return err
+	}
+	tier, _ := params["context_tier"].(ModelTier)
+	delete(params, "context_tier")
+	delete(params, "context_policy")
+	delete(params, "context_binding")
+	selected, err := s.selectLaunchContext(ctx, machine, req, policy, tier)
+	if err != nil {
+		return err
+	}
+	if selected.Model != "" {
+		params["model"] = selected.Model
+	}
+	if binding := selected.ContextBinding; binding != nil {
+		params["context_binding"] = binding
+		params["context_policy"] = binding.Policy
+		params["effort"] = binding.Effort
+	}
+	return nil
+}
+
+func (s *Service) selectLaunchContext(ctx context.Context, machine string, req models.SelectionRequest, policy *proto.ContextPolicy, tier ModelTier) (models.Selection, error) {
+	managed, _ := s.managedNamed(ctx, req.Launcher)
+	if tier.Launcher != req.Launcher {
+		tier = ModelTier{}
+	}
+	req.ContextPeer = s.nodeContextPolicy(machine)
+	req.ReadContext = req.ContextPeer || !contextpolicy.Empty(policy) || !contextpolicy.Empty(tier.ContextPolicy) ||
+		!contextpolicy.Empty(managed.ContextPolicy) || len(managed.ModelContextPolicies) != 0
+	if !req.ReadContext {
+		return s.resolveSelection(ctx, machine, req)
+	}
+	req.ContextLayers = func(row proto.AgentModel) []contextpolicy.Layer {
+		var tierPolicy *proto.ContextPolicy
+		if tier.Model == "" || contextModelMatches(row, tier.Model, req.Model) {
+			tierPolicy = tier.ContextPolicy
+		}
+		var byModel *proto.ContextPolicy
+		for _, id := range append([]string{req.Model, row.ID, row.Resolved}, row.Aliases...) {
+			if configured, ok := managed.ModelContextPolicies[id]; id != "" && ok {
+				byModel = &configured
+				break
+			}
+		}
+		return []contextpolicy.Layer{
+			{Policy: policy, Source: contextpolicy.Override}, {Policy: tierPolicy, Source: contextpolicy.TierDefault},
+			{Policy: byModel, Source: contextpolicy.LauncherModelDefault}, {Policy: managed.ContextPolicy, Source: contextpolicy.LauncherDefault},
+		}
+	}
+	return s.resolveSelection(ctx, machine, req)
+}
+
+func (s *Service) startTakesContext(ctx context.Context, machine, launcher string, params map[string]any) bool {
+	managed, _ := s.managedNamed(ctx, launcher)
+	return s.nodeContextPolicy(machine) || params["context_policy"] != nil || params["context_tier"] != nil ||
+		!contextpolicy.Empty(managed.ContextPolicy) || len(managed.ModelContextPolicies) != 0
+}
+
+func (s *Service) nodeContextPolicy(machine string) bool {
+	nodes, _ := s.physicalDevices().(nodeAnnouncer)
+	return nodes != nil && nodes.NodeAnnounced(machine, nodeproto.ContextPolicy)
+}
+
+func contextModelMatches(row proto.AgentModel, candidate, selected string) bool {
+	return candidate == selected || contextpolicy.MatchesModel(row, candidate) || proto.SameLauncherModel(candidate, cmp.Or(row.Resolved, row.ID, selected))
 }

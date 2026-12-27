@@ -31,6 +31,7 @@ type BridgeHooks struct {
 	Slash         []CatalogHook[SlashProjection]
 	Session       func(*proto.Session)
 	Managed       ManagedRoleHooks
+	Context       ContextHooks
 }
 
 // ManagedRoleHooks connects the shared role lifecycle to native startup and
@@ -48,7 +49,7 @@ func NewBridge(hooks BridgeHooks) Bridge {
 	return Bridge{hooks: BridgeHooks{
 		PriorityInput: hooks.PriorityInput,
 		Models:        slices.Clone(hooks.Models), Slash: slices.Clone(hooks.Slash),
-		Session: hooks.Session, Managed: hooks.Managed,
+		Session: hooks.Session, Managed: hooks.Managed, Context: hooks.Context,
 	}}
 }
 

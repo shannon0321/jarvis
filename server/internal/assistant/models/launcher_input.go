@@ -3,6 +3,7 @@ package models
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models/importenv"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
@@ -20,6 +22,10 @@ import (
 )
 
 type LauncherInput struct {
+	ContextPolicy        *proto.ContextPolicy                     `json:"context_policy"`
+	ModelContextPolicies *map[string]proto.ContextPolicy          `json:"model_context_policies"`
+	ContextModels        *map[string]proto.ModelContextCapability `json:"context_models"`
+
 	ExpectedRevision       string   `json:"-"`
 	Kind                   string   `json:"kind"`
 	Agent                  string   `json:"agent"`
@@ -131,6 +137,30 @@ func CheckEnv(raw string) error {
 var exportPrefix = lazyre.New(`^export\s+`)
 
 func (in LauncherInput) CheckProvider() error {
+	if err := contextpolicy.ValidateValues(in.ContextPolicy); err != nil {
+		return err
+	}
+	if in.ModelContextPolicies != nil {
+		for model, policy := range *in.ModelContextPolicies {
+			if !proto.ValidModelID(model) {
+				return contextpolicy.Refuse(contextpolicy.OutOfRange)
+			}
+			if err := contextpolicy.ValidateValues(&policy); err != nil {
+				return err
+			}
+		}
+	}
+	if in.ContextModels != nil {
+		for model, capability := range *in.ContextModels {
+			if !proto.ValidModelID(model) {
+				return contextpolicy.Refuse(contextpolicy.OutOfRange)
+			}
+			if err := contextpolicy.ValidateCapability(capability); err != nil {
+				return err
+			}
+		}
+	}
+
 	if in.Models != nil {
 		seen := map[string]bool{}
 		for _, m := range *in.Models {
@@ -207,6 +237,24 @@ func (in LauncherInput) CheckProvider() error {
 
 // applyProvider writes the #2455 fields given into s (headers apart: they are sealed by the caller).
 func (in LauncherInput) applyProvider(s *StoredLauncher) {
+	if in.ContextPolicy != nil {
+		s.ContextPolicy = in.ContextPolicy
+		if contextpolicy.Empty(s.ContextPolicy) {
+			s.ContextPolicy = nil
+		}
+	}
+	if in.ModelContextPolicies != nil {
+		s.ModelContextPolicies = *in.ModelContextPolicies
+	}
+	if in.ContextModels != nil {
+		var catalog proto.CatalogSpec
+		if s.Catalog != nil {
+			catalog = *s.Catalog
+		}
+		catalog.ContextModels = *in.ContextModels
+		s.Catalog = &catalog
+	}
+
 	str := func(dst *string, v *string) {
 		if v != nil {
 			*dst = strings.TrimSpace(*v)
@@ -418,6 +466,11 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 		l.KeySealed = in.KeyRefSealed
 	}
 	in.applyProvider(&l)
+	if in.ContextPolicy != nil || in.ModelContextPolicies != nil || in.ContextModels != nil {
+		if err := validateDeclaredContext(l); err != nil {
+			return StoredLauncher{}, err
+		}
+	}
 	if l.CatalogOnly && (len(l.Args) > 0 || l.Kind == "api" || l.AgentType() != "claude" || !l.MessagesBase() || l.BaseURL == "" || !slices.ContainsFunc(l.Models, func(m proto.ProviderModel) bool { return m.ID == l.Model })) {
 		return StoredLauncher{}, i18n.Err("assistant-models_launchers.err_model_required")
 	}
@@ -465,6 +518,40 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 	l.APIKey, l.Headers, l.HasHeaders, l.Env, l.HasEnv = "", "", false, "", false
 	l.Withheld, l.Rev = false, ""
 	return l, nil
+}
+
+func validateDeclaredContext(l StoredLauncher) error {
+	policies := l.ModelContextPolicies
+	if l.Kind == "api" {
+		if !contextpolicy.Empty(l.ContextPolicy) {
+			return contextpolicy.Refuse(contextpolicy.Unsupported)
+		}
+		for _, policy := range policies {
+			if !contextpolicy.Empty(&policy) {
+				return contextpolicy.Refuse(contextpolicy.Unsupported)
+			}
+		}
+	}
+	if l.Catalog == nil {
+		return nil
+	}
+	for _, model := range slices.Sorted(maps.Keys(l.Catalog.ContextModels)) {
+		capability := l.Catalog.ContextModels[model]
+		policy, explicit := policies[model]
+		if !explicit && model != l.Model {
+			continue
+		}
+		effort := l.Effort
+		if i := slices.IndexFunc(l.Models, func(m proto.ProviderModel) bool { return m.ID == model }); i >= 0 {
+			effort = cmp.Or(l.Models[i].DefaultEffort, effort)
+		}
+		if _, err := contextpolicy.Bind(l.Name, model, effort, l.Revision(), &capability,
+			contextpolicy.Layer{Policy: &policy, Source: contextpolicy.LauncherModelDefault},
+			contextpolicy.Layer{Policy: l.ContextPolicy, Source: contextpolicy.LauncherDefault}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // keyGiven: a key or reference that is there (nil and blank are not).

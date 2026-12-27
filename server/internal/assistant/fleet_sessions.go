@@ -23,6 +23,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnpush"
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -62,6 +63,14 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		list[i].MachineID, list[i].OwnerNeedsYou = machine, false
 		// A node from before titles were stripped first sends a clipped injected tag as the title.
 		list[i].Title = transcript.Title(list[i].Title)
+		prev := before[list[i].SessionID]
+		known, sample := prev.NativeContext, contextpolicy.Native(list[i])
+		if known != nil && sample != nil && contextpolicy.Identity(known) == contextpolicy.Identity(sample) &&
+			(sample.Sequence < known.Sequence || sample.Cycle < known.Cycle) {
+			facets := *list[i].Facets
+			facets.NativeContext, facets.ContextBinding = known, prev.ContextBinding
+			list[i].Facets = &facets
+		}
 	}
 	for _, sess := range list {
 		// Any agent (herdr or headless, started by Persona or not) finishing a turn may notify the phone.
@@ -180,6 +189,8 @@ func (s *Service) reconnectedTurnEnd(machine string, sess proto.Session, observe
 // turnPrev is what setSessions reads of a session's previous row: the turn's starts and ends are against it. Only
 // these fields, not the whole row: a session is about 1.5 KB, and the manager would keep a copy of every list.
 type turnPrev struct {
+	NativeContext          *proto.NativeObservation
+	ContextBinding         *proto.LaunchBinding
 	Status                 string
 	WokeByTask, Background bool // Background: it ran background work (BackgroundWorking)
 	Rev                    int64
@@ -211,7 +222,8 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	for i := range list { // by index: a range value copies every (large) session it passes
 		sess := &list[i]
 		next[sess.SessionID] = turnPrev{Status: sess.Status, WokeByTask: sess.WokeByTask, Rev: sess.Rev,
-			LastText: sess.LastText, UpdatedAt: sess.UpdatedAt, Launcher: sess.Launcher, Background: sess.BackgroundWorking}
+			LastText: sess.LastText, UpdatedAt: sess.UpdatedAt, Launcher: sess.Launcher, Background: sess.BackgroundWorking,
+			NativeContext: contextpolicy.Native(*sess), ContextBinding: contextpolicy.Binding(*sess)}
 	}
 	for i := range unsure {
 		p := next[unsure[i].SessionID]
@@ -487,7 +499,7 @@ func contextLimit(cfg Settings, machine string, row proto.Session) int {
 	if row.Assistant && row.SessionID == cfg.Main && machine == cfg.mainRouteMachine() {
 		return rollover.SessionTargetFromProto(machine, cfg.Main, row, mainCompactWindowOf(cfg)).FullAt()
 	}
-	_, limit := harnesspolicy.CheckpointUsage(row)
+	_, limit := harnesspolicy.LegacyContextUsage(row)
 	return limit
 }
 
@@ -556,11 +568,24 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		if list[i].Assistant && list[i].Space == "" {
 			list[i].Space = identity.SpaceOf(list[i].Cwd)
 		}
-		if f := list[i].Facets; f != nil && f.ContextTelemetry != nil {
+		native := contextpolicy.Native(list[i]) != nil || contextpolicy.Binding(list[i]) != nil
+		if f := list[i].Facets; f != nil && (native || f.ContextTelemetry != nil) {
 			if list[i].Assistant && cfg.Main == "" {
 				cfg, _ = s.settingsLastGood(context.Background()) // as the rollover reads them (SessionsChanged)
 			}
-			turnmodel.ApplyContextLimit(&list[i], contextLimit(cfg, machine, list[i]))
+			if native {
+				row := &list[i]
+				facets, reading := *row.Facets, contextpolicy.Project(*row)
+				if row.Assistant && row.SessionID == cfg.Main && machine == cfg.mainRouteMachine() {
+					reading.LimitTokens, reading.LimitKind = 0, ""
+					if limit := contextLimit(cfg, machine, *row); limit > 0 {
+						reading.LimitTokens, reading.LimitKind = int64(limit), contextpolicy.MainRollover
+					}
+				}
+				facets.ContextTelemetry, row.Facets = &reading, &facets
+			} else {
+				turnmodel.ApplyContextLimit(&list[i], contextLimit(cfg, machine, list[i]))
+			}
 		}
 		if t := shown[list[i].SessionID].Title; t != "" && list[i].Assistant {
 			list[i].Title = t // "MMDD | type | topic", the user's own, "Persona" for the main one (titles.go)

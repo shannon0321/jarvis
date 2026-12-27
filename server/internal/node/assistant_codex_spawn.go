@@ -119,7 +119,11 @@ func (n *Node) spawnCodexWithMode(id, cwd, launcher string, resume bool, mode st
 		return nil, err
 	}
 	compaction := n.assistantCompactionPolicy(launcher, cwd, "", execution)
-	args, personaMCPOnly := n.codexAssistantArgs(key, n.dir, compaction.codexLimit())
+	legacyLimit := compaction.codexLimit()
+	if execution.ContextBinding != nil && execution.ContextBinding.Policy.AutoCompactTokens != nil {
+		legacyLimit = 0
+	}
+	args, personaMCPOnly := n.codexAssistantArgs(key, n.dir, legacyLimit)
 	args = append(args, skillscope.ForAssistant(n.nativeHarness("codex").SkillScope(), skillscope.Layout{Home: n.home, Cwd: root, Getenv: os.Getenv}).Args...)
 	if instructions := n.assistantCompactInstructions(id); instructions != "" {
 		args = append(args, codexCompactPromptArgs(instructions)...)

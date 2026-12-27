@@ -8,13 +8,15 @@ import (
 	"errors"
 	"os"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // modelExecution is non-secret per-turn execution metadata supplied by the hub.
 type modelExecution struct {
-	Source modelhttp.Source `json:"ModelSource,omitzero"`
+	ContextBinding *proto.LaunchBinding `json:",omitempty"`
+	Source         modelhttp.Source     `json:"ModelSource,omitzero"`
 
 	Strict bool `json:",omitempty"` // scheduled execution never substitutes another model or agent
 	Model  string
@@ -154,4 +156,25 @@ func (n *Node) assistantModelDecision(ctx context.Context, id string) (string, m
 // strictProtectedExecution identifies owner-facing conversations without changing worker/task retry policy.
 func strictProtectedExecution(m modelExecution) bool {
 	return m.IsMain || m.FollowsSetting
+}
+
+// checkContextBinding verifies a Manager binding against the current Node catalog.
+func (n *Node) checkContextBinding(ctx context.Context, launcher, kind, model, effort string, b *proto.LaunchBinding) error {
+	if b == nil {
+		return nil
+	}
+	catalog, err := n.launcherModelChannel(ctx, launcher, kind, false)
+	if err != nil {
+		return contextpolicy.Refuse(contextpolicy.Unverified)
+	}
+	for _, row := range catalog.Models {
+		if contextpolicy.MatchesModel(row, model) {
+			if err := contextpolicy.Verify(b, launcher, model, effort, catalog.CatalogFingerprint, row.ContextCapability); err != nil {
+				return err
+			}
+			_, err := n.nativeHarness(catalog.Agent).Bridge().BindContext(b)
+			return err
+		}
+	}
+	return contextpolicy.Refuse(contextpolicy.StaleBinding)
 }

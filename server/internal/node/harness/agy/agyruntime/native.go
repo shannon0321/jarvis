@@ -14,6 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	"github.com/shannon0321/jarvis/server/internal/launcherdiag"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
@@ -38,7 +39,9 @@ type ServerProfile struct {
 	ReadOnly      bool
 	NativeHistory bool
 	// Window is the checkpoint window in tokens; 0 keeps the owner's preset.
-	Window uint32
+	Window          uint32
+	ContextPreset   string
+	CompactOverride string
 	// Assistant: the session is one of the assistant's conversations, whose skills the node may confine (skillscope).
 	Assistant bool
 	// Bypass lets the CLI run Persona's own tools without an approval round
@@ -52,12 +55,15 @@ func (p ServerProfile) grantsBeyond(want ServerProfile) bool { return p.Bypass &
 
 // native is the protocol connection a session's turns run on.
 type native struct {
-	id           string
-	server       Server
-	conn         *acp.Conn
-	profile      ServerProfile
-	conversation string
-	a2a          bool
+	id                string
+	server            Server
+	conn              *acp.Conn
+	profile           ServerProfile
+	conversation      string
+	contextGeneration string
+	contextExport     int // newest exported sequence applied, under Runtime.mu
+	contextCycles     int // checkpoint count in that export
+	a2a               bool
 	// unlisted: the reply that opened the conversation named no model (startListed).
 	unlisted bool
 	// tools is the Persona catalog the CLI listed when the server started.
@@ -228,7 +234,7 @@ func (r *Runtime) startServer(ctx context.Context, s row, profile ServerProfile)
 	if err != nil {
 		return nil, err
 	}
-	n := &native{id: s.SessionID, server: server, profile: profile}
+	n := &native{id: s.SessionID, server: server, profile: profile, contextGeneration: identity.NewUUID()}
 	n.used.Touch(time.Now())
 	n.conn = acp.Start(server.Output(), server.Input(), stopper{server}, &handler{r: r, n: n})
 	opening, opened := context.WithTimeout(ctx, openLimit)
@@ -294,6 +300,10 @@ func (r *Runtime) open(ctx context.Context, n *native, s row) error {
 		return errors.New("Antigravity returned an invalid conversation ID")
 	}
 	n.conversation = state.SessionID
+	if r.cfg.ContextHistory != nil && s.Conversation == n.conversation {
+		baseline := r.cfg.ContextHistory(n.conversation)
+		n.contextExport, n.contextCycles = baseline.Sequence, baseline.Cycles
+	}
 	catalog := catalogOf(state.Models)
 	n.unlisted = len(catalog.Models) == 0
 	if state.Models != nil {

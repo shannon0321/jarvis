@@ -171,6 +171,10 @@ func (r *Runtime) launch(ctx context.Context, row launch, persistent bool) (*wor
 	if err != nil {
 		return nil, err
 	}
+	contextLaunch, err := harness.MessagesContext().Bind(row.Binding)
+	if err != nil {
+		return nil, err
+	}
 	var matcher *assetrecovery.Matcher
 	if persistent && l.CatalogOnly {
 		policy, enabled, err := launchpolicy.ReadRestrictedAssetRecovery(r.policyRoot(), l.Name)
@@ -188,6 +192,8 @@ func (r *Runtime) launch(ctx context.Context, row launch, persistent bool) (*wor
 	spec := LaunchSpec{Binary: l.Binary, Cwd: row.Cwd, Stderr: stderr}
 	spec.Args = append(spec.Args, l.Args...)
 	spec.Env = append(spec.Env, l.Env...)
+	spec.Env = append(spec.Env, contextLaunch.Env...)
+	spec.Args = append(spec.Args, contextLaunch.Argv...)
 	spec.Args = append(spec.Args, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
 		"--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio")
 	if row.ResumeID != "" {
@@ -205,7 +211,7 @@ func (r *Runtime) launch(ctx context.Context, row launch, persistent bool) (*wor
 	spec.Args = append(spec.Args, harnesspolicy.Claude.Args(row.Mode)...)
 	spec.Args = append(spec.Args, harnesspolicy.ClaudeTaskWorkerArgs(row.Mode, persistent && row.TaskWorker)...)
 	for _, arg := range []struct{ flag, value string }{
-		{"--model", row.Model}, {"--effort", row.Effort},
+		{"--model", cmp.Or(contextLaunch.Model, row.Model)}, {"--effort", row.Effort},
 		{"--plugin-dir", r.cfg.PluginDir},
 	} {
 		if arg.value != "" && !(arg.flag == "--effort" && arg.value == "auto") {

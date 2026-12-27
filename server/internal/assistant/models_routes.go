@@ -34,6 +34,10 @@ func pauseStatus(l i18n.Lang, p ai.Pause) string {
 	}
 }
 
+func carriesContextPolicy(p ModelPurpose) bool {
+	return p.ID == "assistant" || p.ID == purposeMain || p.ID == "agent.new"
+}
+
 // modelPurpose is purpose id as Settings › Model configuration shows it: what it is set to, what it runs on, and how that stands.
 func (s *Service) modelPurpose(ctx context.Context, id string, providers []ModelProvider) (ModelPurpose, error) {
 	p, err := s.modelPurposeDef(ctx, id)
@@ -93,6 +97,9 @@ func (s *Service) modelPurpose(ctx context.Context, id string, providers []Model
 	}
 	if p.Kind == "launcher" {
 		p.Fields = append(p.Fields, "effort", "permission_mode")
+		if carriesContextPolicy(p) {
+			p.Fields = append(p.Fields, "context_policy")
+		}
 	}
 	if len(p.ConfigDirs) > 0 {
 		p.Fields = append(p.Fields, "config_dir")

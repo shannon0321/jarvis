@@ -25,6 +25,7 @@ import (
 const conversationSegmentsKey = "assistant.segments"
 
 type logicalSwitchRequest struct {
+	ContextPolicy  *proto.ContextPolicy `json:"context_policy,omitempty"`
 	handoff        json.RawMessage
 	snapshot       *proto.SessionHandoff
 	OperationID    string `json:"operation_id"`
@@ -169,6 +170,15 @@ func (s *Service) logicalSwitchRoutes() {
 	})
 }
 
+func (s *Service) logicalContextParams(ctx context.Context, p logicalSwitchRequest, params map[string]any) error {
+	if params == nil {
+		params = map[string]any{"launcher": p.Launcher, "model": p.Model, "effort": p.Effort}
+	}
+	params["context_policy"] = p.ContextPolicy
+	configured, _ := s.resolveModel(ctx, purposeMain)
+	return s.resolveNewChatContext(ctx, p.MachineID, params, configured, true, p.Model != "")
+}
+
 func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p logicalSwitchRequest) (any, error) {
 	st, ok := s.store().(logicalSwitchStore)
 	if !ok {
@@ -215,6 +225,9 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 		}
 	}
 	if _, err := s.logicalTarget(ctx, p.MachineID, p.Launcher); err != nil {
+		return nil, err
+	}
+	if err := s.logicalContextParams(ctx, p, nil); err != nil {
 		return nil, err
 	}
 	if c == nil {
@@ -417,6 +430,11 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		params := map[string]any{"operation_id": logicalNodeOperation(c, op.OperationID), "launcher": p.Launcher, "model": p.Model, "effort": p.Effort, "permission_mode": p.PermissionMode, "is_main": c.SessionID == s.settings(ctx).Main}
 		if method == "assistant.segment.prepare" {
 			putMainCompactWindow(s.settings(ctx), params)
+			if err := s.logicalContextParams(ctx, p, params); err != nil {
+				_ = st.ResolveConversationSwitch(ctx, c.MachineID, c.SessionID, op.OperationID, "rejected", err.Error())
+				s.logicalChanged()
+				return err
+			}
 			row, _ := s.session(ctx, c.MachineID, c.SessionID)
 			cwd, err := s.prepareSpace(ctx, p.MachineID, row.Space)
 			if err != nil {

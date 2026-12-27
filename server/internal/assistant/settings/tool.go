@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/readview"
@@ -29,6 +30,7 @@ func (q Query) Active() bool { return q.Prefix != "" || q.Window.Active() }
 type Entry struct {
 	assistantwire.Setting
 	Get       func(context.Context) (string, error)
+	Details   func(context.Context) any
 	Prepare   func(context.Context, string, json.RawMessage) (*Change, error)
 	Title     func(i18n.Lang) string
 	NoCurrent bool
@@ -187,9 +189,16 @@ func (d *Domain[P]) Tool(ctx context.Context, call assistantwire.ToolCall, args 
 		if entry.Key == a.Key {
 			text, err := d.apply(ctx, entry, a.Action, a.Value, a.DryRun)
 			if err != nil {
+				if refusal, ok := contextpolicy.RefusalResult(err); ok {
+					return refusal
+				}
 				return proto.TextResult(i18n.English(err), true)
 			}
-			return proto.TextResult(text, false)
+			result := proto.TextResult(text, false)
+			if entry.Details != nil && !a.DryRun && (a.Action == "get" || a.Action == "set") {
+				result.StructuredContent, _ = json.Marshal(entry.Details(ctx))
+			}
+			return result
 		}
 	}
 	if a.DryRun {

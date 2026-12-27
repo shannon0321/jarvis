@@ -3,19 +3,39 @@ package rollover
 import (
 	"fmt"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // SessionTargetFromProto constructs a SessionTarget from a proto.Session row and main compact window.
 func SessionTargetFromProto(machine, sessionID string, row proto.Session, mainCompactWindow int) SessionTarget {
-	used, window := harnesspolicy.CheckpointUsage(row)
-	return SessionTarget{
+	target := SessionTarget{
 		Busy:      row.Starting || row.PendingInteractions > 0 || len(row.Queued) > 0 || row.Compaction != nil && row.Compaction.State == proto.CompactionRunning,
 		MachineID: machine, SessionID: sessionID, Agent: row.Agent, Launcher: row.Launcher, Model: row.Model, Effort: row.Effort,
-		PermissionMode: row.PermissionMode, Status: row.Status, ContextTokens: used,
-		ContextWindow: window, MainCompactWindow: mainCompactWindow,
+		PermissionMode: row.PermissionMode, Status: row.Status,
 	}
+	if o := contextpolicy.Native(row); o != nil || contextpolicy.Binding(row) != nil {
+		t := contextpolicy.Project(row)
+		target.NativeContext = true
+		target.NativeIdentity = contextpolicy.Identity(o)
+		if t.UsedTokens != nil {
+			target.ContextTokens = int(*t.UsedTokens)
+		}
+		if t.LimitTokens > 0 {
+			target.ContextWindow = int(t.LimitTokens)
+			target.PeakContextTokens = int(o.PeakUsedTokens)
+		}
+	} else {
+		target.ContextTokens, target.ContextWindow = harnesspolicy.LegacyContextUsage(row)
+		target.MainCompactWindow = mainCompactWindow
+	}
+	return target
+}
+
+func crossingUsage(target SessionTarget, observedTurns int) ContextUsage {
+	target.ContextTokens = max(target.ContextTokens, target.PeakContextTokens)
+	return EstimateUsage(target, observedTurns)
 }
 
 // EffectiveContextWindow returns the effective token ceiling for the main conversation.
@@ -35,6 +55,9 @@ func EffectiveContextWindow(sessionWindow, mainCompactWindow int) int {
 
 // FullAt is how many tokens of context the conversation takes before it goes on in a fresh segment.
 func (t SessionTarget) FullAt() int {
+	if t.NativeContext {
+		return harnesspolicy.MainRolloverTokens(t.ContextWindow)
+	}
 	return harnesspolicy.MainRolloverTokens(EffectiveContextWindow(t.ContextWindow, t.MainCompactWindow))
 }
 
@@ -42,6 +65,9 @@ func (t SessionTarget) FullAt() int {
 // token count is reported.
 func EstimateUsage(target SessionTarget, observedTurns int) ContextUsage {
 	used, full, unit := target.ContextTokens, target.FullAt(), "tokens"
+	if target.NativeContext && (used <= 0 || full <= 0) {
+		return ContextUsage{}
+	}
 	if used <= 0 {
 		used, full, unit = max(target.TurnCount, observedTurns), fullTurns, "turns"
 	}

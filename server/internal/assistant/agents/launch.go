@@ -13,6 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -23,10 +24,13 @@ import (
 
 // Run holds launch settings selected by the caller or resolved from an Agent preset.
 type Run struct {
-	Launcher string `json:"launcher"`
-	Model    string `json:"model,omitempty"`
-	Effort   string `json:"effort,omitempty"`
-	Speed    string `json:"speed,omitempty"`
+	ContextPolicy     *proto.ContextPolicy `json:"context_policy,omitempty"`
+	TierContextPolicy *proto.ContextPolicy `json:"tier_context_policy,omitempty"`
+	ContextTierModel  string               `json:"context_tier_model,omitempty"`
+	Launcher          string               `json:"launcher"`
+	Model             string               `json:"model,omitempty"`
+	Effort            string               `json:"effort,omitempty"`
+	Speed             string               `json:"speed,omitempty"`
 }
 
 // Named records which selections the caller made and whether it acts for the owner.
@@ -39,6 +43,18 @@ func (r Run) Apply(params map[string]any) {
 			params[k] = v
 		}
 	}
+	if r.ContextPolicy != nil {
+		params["context_policy"] = r.ContextPolicy
+	}
+	if r.TierContextPolicy != nil {
+		params["context_tier"] = assistantwire.ModelTier{Launcher: r.Launcher, Model: r.ContextTierModel, ContextPolicy: r.TierContextPolicy}
+	}
+}
+
+func (r Run) sameSelection(current Run) bool {
+	policiesMatch := r.ContextPolicy.Equal(current.ContextPolicy) && r.TierContextPolicy.Equal(current.TierContextPolicy)
+	r.ContextPolicy, r.TierContextPolicy, current.ContextPolicy, current.TierContextPolicy = nil, nil, nil, nil
+	return policiesMatch && r == current
 }
 
 const maxPeerTitle = 60
@@ -46,20 +62,21 @@ const maxPeerTitle = 60
 // Start records the settings and outcome of an Agent started with a2a_create.
 type Start struct {
 	SpawnContract
-	ParentTask  string `json:"parent_task,omitempty"`
-	FanoutLimit int    `json:"fanout_limit,omitempty"`
-	CWD         string `json:"cwd"`
-	CreateDir   bool   `json:"create_dir,omitempty"`
-	Repo        string `json:"repo,omitempty"` // the repository it works on, for the owner's rules
-	Launcher    string `json:"launcher,omitempty"`
-	ByMain      bool   `json:"by_main,omitempty"` // Main makes the start, for the owner (a handover can give Main another session before it goes)
-	Tier        string `json:"tier,omitempty"`    // the Agent preset the caller named
-	Model       string `json:"model,omitempty"`
-	Effort      string `json:"effort,omitempty"`
-	Run         Run    `json:"run,omitzero"` // the resolved launcher and model settings
-	Label       string `json:"label,omitempty"`
-	Role        string `json:"role,omitempty"` // the derived role the Agent is born with (tool_policy's extends)
-	Pending     bool   `json:"pending"`
+	ContextPolicy *proto.ContextPolicy `json:"context_policy,omitempty"`
+	ParentTask    string               `json:"parent_task,omitempty"`
+	FanoutLimit   int                  `json:"fanout_limit,omitempty"`
+	CWD           string               `json:"cwd"`
+	CreateDir     bool                 `json:"create_dir,omitempty"`
+	Repo          string               `json:"repo,omitempty"` // the repository it works on, for the owner's rules
+	Launcher      string               `json:"launcher,omitempty"`
+	ByMain        bool                 `json:"by_main,omitempty"` // Main makes the start, for the owner (a handover can give Main another session before it goes)
+	Tier          string               `json:"tier,omitempty"`    // the Agent preset the caller named
+	Model         string               `json:"model,omitempty"`
+	Effort        string               `json:"effort,omitempty"`
+	Run           Run                  `json:"run,omitzero"` // the resolved launcher and model settings
+	Label         string               `json:"label,omitempty"`
+	Role          string               `json:"role,omitempty"` // the derived role the Agent is born with (tool_policy's extends)
+	Pending       bool                 `json:"pending"`
 	// Detached: the a2a_create call stopped waiting before the start ended, so a failure is sent to its caller as a
 	// notice (a2aBounce).
 	Detached bool `json:"detached,omitempty"`
@@ -68,7 +85,9 @@ type Start struct {
 	Ran   string `json:"ran,omitempty"`
 }
 
-func (l *Start) pick() Run { return Run{Launcher: l.Launcher, Model: l.Model, Effort: l.Effort} }
+func (l *Start) pick() Run {
+	return Run{Launcher: l.Launcher, Model: l.Model, Effort: l.Effort, ContextPolicy: l.ContextPolicy}
+}
 
 // ResolveRun uses a named preset, an explicit launcher, or the verified session's own run.
 func ResolveRun(pick, tier Run, caller proto.Session) (Run, error) {
@@ -79,6 +98,10 @@ func ResolveRun(pick, tier Run, caller proto.Session) (Run, error) {
 		pick.Launcher = tier.Launcher
 		pick.Model = cmp.Or(pick.Model, tier.Model)
 		pick.Effort = cmp.Or(pick.Effort, tier.Effort)
+		pick.TierContextPolicy = tier.TierContextPolicy
+		if pick.TierContextPolicy != nil {
+			pick.ContextTierModel = tier.Model
+		}
 		if pick.Model == tier.Model {
 			pick.Speed = tier.Speed
 		}
@@ -104,21 +127,22 @@ func ResolveRun(pick, tier Run, caller proto.Session) (Run, error) {
 }
 
 type a2aCreateArgs struct {
-	Prompt      string `json:"prompt"`
-	Title       string `json:"title"`
-	Machine     string `json:"machine_id"`
-	CWD         string `json:"cwd"`
-	CreateDir   bool   `json:"create_dir"`
-	Repo        string `json:"repo"`
-	Launcher    string `json:"launcher"`
-	Tier        string `json:"tier"`
-	Model       string `json:"model"`
-	Effort      string `json:"effort"`
-	Scope       string `json:"scope"`
-	Deliverable string `json:"deliverable"`
-	MaxTurns    *int   `json:"max_turns"`
-	FanoutLimit *int   `json:"fanout_limit"`
-	Role        string `json:"role"`
+	ContextPolicy json.RawMessage `json:"context_policy"`
+	Prompt        string          `json:"prompt"`
+	Title         string          `json:"title"`
+	Machine       string          `json:"machine_id"`
+	CWD           string          `json:"cwd"`
+	CreateDir     bool            `json:"create_dir"`
+	Repo          string          `json:"repo"`
+	Launcher      string          `json:"launcher"`
+	Tier          string          `json:"tier"`
+	Model         string          `json:"model"`
+	Effort        string          `json:"effort"`
+	Scope         string          `json:"scope"`
+	Deliverable   string          `json:"deliverable"`
+	MaxTurns      *int            `json:"max_turns"`
+	FanoutLimit   *int            `json:"fanout_limit"`
+	Role          string          `json:"role"`
 }
 
 // a2aCreated is what a2a_create answers: the new peer session, which a2a_send reaches.
@@ -136,6 +160,10 @@ type a2aCreated struct {
 func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AConfig, c Caller, args json.RawMessage) (*message, error) {
 	var a a2aCreateArgs
 	if err := a2aDecode(args, &a); err != nil {
+		return nil, err
+	}
+	policy, err := contextpolicy.Decode(a.ContextPolicy)
+	if err != nil {
 		return nil, err
 	}
 	if !a2aValidText(a.Prompt) {
@@ -182,7 +210,7 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 	if err := s.validateLaunchDirectory(ctx, dev, cwd, a.CreateDir); err != nil {
 		return nil, err
 	}
-	start := &Start{SpawnContract: contract, CWD: cwd, CreateDir: a.CreateDir, Repo: strings.TrimSpace(a.Repo), Launcher: strings.TrimSpace(a.Launcher), Tier: strings.TrimSpace(a.Tier),
+	start := &Start{SpawnContract: contract, ContextPolicy: policy, CWD: cwd, CreateDir: a.CreateDir, Repo: strings.TrimSpace(a.Repo), Launcher: strings.TrimSpace(a.Launcher), Tier: strings.TrimSpace(a.Tier),
 		Model: strings.TrimSpace(a.Model), Effort: a.Effort, Label: label, Pending: true, ByMain: s.visibility.Main(ctx, c.Ref)}
 	if a.FanoutLimit != nil {
 		start.FanoutLimit = limit
@@ -390,7 +418,7 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 		if err != nil {
 			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, err.Error(), false)
 		}
-		if run.Launcher != "" && run != current {
+		if run.Launcher != "" && !run.sameSelection(current) {
 			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, "The active tier changed while the Agent was queued; call a2a_create again.", false)
 		}
 		run = current

@@ -366,6 +366,23 @@
       ],
       "type": "object"
     },
+    "ContextBoundaryWire": {
+      "properties": {
+        "post_tokens": {
+          "type": "integer"
+        },
+        "pre_tokens": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "trigger": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "ContextBreakdownWire": {
       "properties": {
         "auto_compact_threshold": {
@@ -428,6 +445,17 @@
       ],
       "type": "object"
     },
+    "ContextPolicyWire": {
+      "properties": {
+        "auto_compact_tokens": {
+          "type": "integer"
+        },
+        "context_window_tokens": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "ContextSegmentWire": {
       "properties": {
         "allocation": {
@@ -465,11 +493,20 @@
     },
     "ContextTelemetryWire": {
       "properties": {
+        "auto_compact_at_tokens": {
+          "type": "integer"
+        },
+        "basis": {
+          "type": "string"
+        },
         "cache_write_tokens": {
           "type": "integer"
         },
         "cached_input_tokens": {
           "type": "integer"
+        },
+        "compact_boundary": {
+          "$ref": "#/$defs/ContextBoundaryWire"
         },
         "compact_threshold_tokens": {
           "type": "integer"
@@ -479,6 +516,9 @@
         },
         "input_tokens": {
           "type": "integer"
+        },
+        "limit_kind": {
+          "type": "string"
         },
         "limit_tokens": {
           "type": "integer"
@@ -495,10 +535,54 @@
           },
           "type": "array"
         },
+        "state": {
+          "type": "string"
+        },
+        "usable_window_tokens": {
+          "type": "integer"
+        },
         "used_tokens": {
           "type": "integer"
         }
       },
+      "type": "object"
+    },
+    "ContextTokenRangeWire": {
+      "properties": {
+        "max": {
+          "type": "integer"
+        },
+        "min": {
+          "type": "integer"
+        },
+        "step": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "type": "object"
+    },
+    "ContextWindowChoiceWire": {
+      "properties": {
+        "native_model": {
+          "type": "string"
+        },
+        "native_setting": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer"
+        },
+        "usable_tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tokens"
+      ],
       "type": "object"
     },
     "DelegateWire": {
@@ -1648,6 +1732,48 @@
       ],
       "type": "object"
     },
+    "LaunchBindingWire": {
+      "properties": {
+        "auto_compact_source": {
+          "type": "string"
+        },
+        "capability": {
+          "$ref": "#/$defs/ModelContextCapabilityWire"
+        },
+        "catalog_fingerprint": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "launcher": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "policy": {
+          "$ref": "#/$defs/ContextPolicyWire"
+        },
+        "window_choice": {
+          "$ref": "#/$defs/ContextWindowChoiceWire"
+        },
+        "window_source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "catalog_fingerprint",
+        "launcher",
+        "model",
+        "policy"
+      ],
+      "type": "object"
+    },
     "LoopInfoWire": {
       "properties": {
         "cron": {
@@ -1748,6 +1874,59 @@
       ],
       "type": "object"
     },
+    "ModelContextCapabilityWire": {
+      "properties": {
+        "auto_compact": {
+          "$ref": "#/$defs/ContextTokenRangeWire"
+        },
+        "auto_compact_percent": {
+          "type": "integer"
+        },
+        "compact_window_offset": {
+          "type": "integer"
+        },
+        "contract": {
+          "type": "string"
+        },
+        "default_window_tokens": {
+          "type": "integer"
+        },
+        "defaults": {
+          "$ref": "#/$defs/ContextPolicyWire"
+        },
+        "efforts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "meter_basis": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "usable_percent": {
+          "type": "integer"
+        },
+        "version": {
+          "type": "string"
+        },
+        "window": {
+          "$ref": "#/$defs/ContextTokenRangeWire"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/ContextWindowChoiceWire"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ModelPickWire": {
       "properties": {
         "effort": {
@@ -1839,6 +2018,65 @@
       "required": [
         "archived",
         "state"
+      ],
+      "type": "object"
+    },
+    "NativeObservationWire": {
+      "properties": {
+        "auto_compact_at_tokens": {
+          "type": "integer"
+        },
+        "auto_compact_enabled": {
+          "type": "boolean"
+        },
+        "basis": {
+          "type": "string"
+        },
+        "binding_fingerprint": {
+          "type": "string"
+        },
+        "compact_boundary": {
+          "$ref": "#/$defs/ContextBoundaryWire"
+        },
+        "cycle": {
+          "type": "integer"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "native_model": {
+          "type": "string"
+        },
+        "native_thread": {
+          "type": "string"
+        },
+        "nominal_window_tokens": {
+          "type": "integer"
+        },
+        "peak_used_tokens": {
+          "type": "integer"
+        },
+        "selected_window_tokens": {
+          "type": "integer"
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "usable_window_tokens": {
+          "type": "integer"
+        },
+        "used_tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "native_thread",
+        "generation",
+        "sequence",
+        "cycle"
       ],
       "type": "object"
     },
@@ -2481,6 +2719,9 @@
         "context": {
           "$ref": "#/$defs/ContextMeterWire"
         },
+        "context_binding": {
+          "$ref": "#/$defs/LaunchBindingWire"
+        },
         "context_telemetry": {
           "$ref": "#/$defs/ContextTelemetryWire"
         },
@@ -2489,6 +2730,9 @@
         },
         "interactive_terminal": {
           "$ref": "#/$defs/InteractiveTerminalWire"
+        },
+        "native_context": {
+          "$ref": "#/$defs/NativeObservationWire"
         },
         "plan": {
           "$ref": "#/$defs/SessionPlanWire"
@@ -3943,6 +4187,7 @@
         "error_code": {
           "type": "string"
         },
+        "error_details": {},
         "input_id": {
           "type": "string"
         },

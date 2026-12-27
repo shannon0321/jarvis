@@ -230,13 +230,14 @@ const (
 // a tier, the New Agent form shows it. Title is the kind of work it is for as people call it, in the user's language:
 // Settings › Models names it so, never by its id.
 type ModelTier struct {
-	Launcher       string `json:"launcher"`
-	Model          string `json:"model,omitempty"`
-	Effort         string `json:"effort,omitempty"`
-	Speed          string `json:"speed,omitempty"`
-	PermissionMode string `json:"permission_mode,omitempty"`
-	Description    string `json:"description,omitempty"`
-	Title          string `json:"title,omitempty"`
+	ContextPolicy  *proto.ContextPolicy `json:"context_policy,omitempty"`
+	Launcher       string               `json:"launcher"`
+	Model          string               `json:"model,omitempty"`
+	Effort         string               `json:"effort,omitempty"`
+	Speed          string               `json:"speed,omitempty"`
+	PermissionMode string               `json:"permission_mode,omitempty"`
+	Description    string               `json:"description,omitempty"`
+	Title          string               `json:"title,omitempty"`
 }
 
 // Summary is what the tier runs on, in a line: its launcher, then the model, effort, speed and permission mode it sets.
@@ -275,20 +276,33 @@ func (t ModelTier) Apply(launcher, model, effort *string) bool {
 // binding an older hub stored with the main chat's "runtime" ("cli" or "agentsdk") reads without it, as the CLI every
 // assistant conversation runs on; the key is gone from the next write.
 type ModelBinding struct {
-	Provider       string `json:"provider,omitempty"`
-	Model          string `json:"model,omitempty"`
-	Effort         string `json:"effort,omitempty"`
-	PermissionMode string `json:"permission_mode,omitempty"`
+	ContextPolicy  *proto.ContextPolicy `json:"context_policy,omitempty"`
+	Provider       string               `json:"provider,omitempty"`
+	Model          string               `json:"model,omitempty"`
+	Effort         string               `json:"effort,omitempty"`
+	PermissionMode string               `json:"permission_mode,omitempty"`
 	// ConfigDir is the main chat's only: the Claude profile its new conversations start in (#4633). None is Persona's
 	// own profile (the default); "legacy" is this computer's existing Claude Code setup. Kept across a provider change;
 	// an existing conversation keeps the profile it was started in.
 	ConfigDir string `json:"config_dir,omitempty"`
 }
 
+// Equal compares the configured model and context settings by value.
+func (b ModelBinding) Equal(other ModelBinding) bool {
+	if !b.ContextPolicy.Equal(other.ContextPolicy) {
+		return false
+	}
+	b.ContextPolicy, other.ContextPolicy = nil, nil
+	return b == other
+}
+
 func (b ModelBinding) LauncherPicker() map[string]any {
 	out := map[string]any{"provider": strings.TrimPrefix(b.Provider, "launcher."), "model": b.Model, "effort": b.Effort}
 	if b.PermissionMode != "" {
 		out["permission_mode"] = b.PermissionMode
+	}
+	if b.ContextPolicy != nil {
+		out["context_policy"] = b.ContextPolicy
 	}
 	return out
 }

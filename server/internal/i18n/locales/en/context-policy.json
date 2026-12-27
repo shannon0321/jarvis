@@ -1,0 +1,8 @@
+{
+  "context_policy_unsupported": "The selected launcher and model cannot apply {field}.",
+  "context_policy_out_of_range": "The requested {field} is outside the supported token range.",
+  "context_policy_unverified": "The selected launcher and model have no verified binding for {field}.",
+  "context_policy_requires_rebind": "Apply this context policy when the Agent can safely rebind its native session.",
+  "context_policy_stale_binding": "The context binding has changed. Refresh the launcher and model selection before retrying.",
+  "context_policy_rebind": "Apply context settings on resume. Requested values {requested}."
+}

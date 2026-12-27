@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -15,6 +16,9 @@ import (
 // list, the tier models, the transport and the names of what the owner types on the card. A header's or variable's
 // value and a computer's key never travel in the call (secretInArguments): the owner types each on the native card.
 type launcherFields struct {
+	ContextPolicy        *proto.ContextPolicy            `json:"context_policy"`
+	ModelContextPolicies *map[string]proto.ContextPolicy `json:"model_context_policies"`
+
 	Models        *[]launcherModel `json:"models"`
 	SmallModel    *string          `json:"small_model"`
 	SubagentModel *string          `json:"subagent_model"`
@@ -117,6 +121,7 @@ func (f launcherFields) needsCard() bool {
 
 // apply writes the settings given into in; a models row starts from the saved model with its ID.
 func (f launcherFields) apply(in *LauncherInput, old *StoredLauncher) {
+	in.ContextPolicy, in.ModelContextPolicies = f.ContextPolicy, f.ModelContextPolicies
 	if f.SmallModel != nil {
 		in.SmallModel = *f.SmallModel
 	}
@@ -166,6 +171,33 @@ func sealedState(sealed string) string {
 
 // withEditorFields adds the editor's settings a provider has (not empty) to its summary.
 func withEditorFields(l StoredLauncher, out map[string]any) map[string]any {
+	reports := map[string]contextpolicy.Report{}
+	if l.ContextPolicy != nil {
+		out["context_policy"] = l.ContextPolicy
+		reports[""] = contextpolicy.Describe(contextpolicy.LauncherDefault, *l.ContextPolicy, nil, nil, nil)
+	}
+	if len(l.ModelContextPolicies) != 0 {
+		out["model_context_policies"] = l.ModelContextPolicies
+		for model, policy := range l.ModelContextPolicies {
+			reports[model] = contextpolicy.Describe(contextpolicy.LauncherModelDefault, policy, nil, nil, nil)
+		}
+	}
+	if l.Catalog != nil && len(l.Catalog.ContextModels) != 0 {
+		out["context_models"] = l.Catalog.ContextModels
+		for model, capability := range l.Catalog.ContextModels {
+			policy := l.ModelContextPolicies[model]
+			resolved, window, compact := contextpolicy.Inherit(
+				contextpolicy.Layer{Policy: &policy, Source: contextpolicy.LauncherModelDefault},
+				contextpolicy.Layer{Policy: l.ContextPolicy, Source: contextpolicy.LauncherDefault},
+				contextpolicy.Layer{Policy: capability.Defaults, Source: contextpolicy.DirectoryDefault})
+			report := contextpolicy.Describe(contextpolicy.LauncherModelDefault, resolved, nil, nil, &capability)
+			report.WindowSource, report.AutoCompactSource = window, compact
+			reports[model] = report
+		}
+	}
+	if len(reports) != 0 {
+		out["context"] = reports
+	}
 	for k, v := range map[string]any{"small_model": l.SmallModel, "subagent_model": l.SubagentModel, "opus_model": l.OpusModel, "sonnet_model": l.SonnetModel,
 		"haiku_model": l.HaikuModel, "fable_model": l.FableModel, "proxy": l.Proxy, "no_proxy": l.NoProxy, "effort": l.Effort, "subagent_force": l.SubagentForce,
 		"timeout_ms": l.TimeoutMS, "compact_window": l.CompactWindow, "max_context": l.MaxContext} {

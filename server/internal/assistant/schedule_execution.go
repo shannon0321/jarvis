@@ -217,30 +217,30 @@ func (s *Service) patchTaskExecution(ctx context.Context, t *schedule.Task, raw 
 	// Old clients echo launcher/effort during unrelated saves, without the revision used by
 	// execution-aware clients. Preserve an equal effective binding rather than creating new pins.
 	if changed && raw["model_revision"] == nil && raw["model"] == nil && raw["cwd"] == nil && raw["execution_machine_id"] == nil && string(patch.Provider) != "null" && string(patch.Effort) != "null" {
-		if b != old.Binding {
+		if !b.Equal(old.Binding) {
 			p := ModelPurpose{ID: "task." + t.ID, Kind: "launcher", CategoryID: "assistant", Parent: "assistant", MachineID: s.taskMachine(ctx, *t)}
 			base, _, err := s.modelBaseline(ctx, p)
 			if err != nil {
 				return nil, err
 			}
-			if mergeModel(base, b) == mergeModel(base, old.Binding) {
+			if mergeModel(base, b).Equal(mergeModel(base, old.Binding)) {
 				b = old.Binding
 			}
 		}
-		changed = b != old.Binding
+		changed = !b.Equal(old.Binding)
 	}
 	source := t.ContinuesSource()
-	if taskExecutionNeedsOwnChat(*t, b) || source && b != (ModelBinding{}) && (wasFresh || b != old.Binding) {
+	if taskExecutionNeedsOwnChat(*t, b) || source && b != (ModelBinding{}) && (wasFresh || !b.Equal(old.Binding)) {
 		return nil, i18n.Err("assistant-schedule.execution_own_chat")
 	}
 	// Echoing the stored execution fields with a selected prompt leaves its
 	// destination and model unchanged, even if the computer is offline.
-	if !changed || (t.PromptSelections && !destinationChanged && b == old.Binding) {
+	if !changed || (t.PromptSelections && !destinationChanged && b.Equal(old.Binding)) {
 		return nil, nil
 	}
 	if source {
 		// Clearing overrides restores the source conversation's context, even while its computer is offline.
-		if b == old.Binding {
+		if b.Equal(old.Binding) {
 			return nil, nil
 		}
 		return &modelRecord{Revision: old.Revision + 1, Binding: b}, nil
@@ -291,7 +291,7 @@ func (s *Service) patchTaskExecution(ctx context.Context, t *schedule.Task, raw 
 		// An explicit empty computer still restores inheritance.
 		t.ExecutionMachineID = p.MachineID
 	}
-	if b == old.Binding {
+	if b.Equal(old.Binding) {
 		return nil, nil
 	}
 	return &modelRecord{Revision: old.Revision + 1, Binding: b}, nil

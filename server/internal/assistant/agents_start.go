@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -40,10 +42,15 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 		params = map[string]any{}
 	}
 	delete(params, "external")
+	delete(params, "context_tier")
+	delete(params, "context_binding")
 	if launcher, _ := params["launcher"].(string); proto.IsExternalLauncher(launcher) {
 		return nil, badRequest(i18n.Err("external-adapter.purpose_unsupported"), s.appLang(ctx, p.Lang))
 	}
 	if resume, _ := params["resume_session_id"].(string); resume != "" {
+		if params["context_policy"] != nil {
+			return nil, badRequest(contextpolicy.Refuse(contextpolicy.RequiresRebind), s.appLang(ctx, p.Lang))
+		}
 		if err := checkStartSpeed(params, startAgent{}, resume); err != nil {
 			return nil, badRequest(err, s.appLang(ctx, p.Lang))
 		}
@@ -76,6 +83,14 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 			}
 		}
 		if name, _ := params["launcher"].(string); name != "" {
+			if s.startTakesContext(ctx, p.MachineID, name, params) {
+				model, _ := params["model"].(string)
+				effort, _ := params["effort"].(string)
+				if err := s.resolveLaunchSelection(ctx, p.MachineID, models.SelectionRequest{Launcher: name, Model: model, Effort: effort,
+					ExplicitLauncher: own.launcher != "", ExplicitModel: own.model != "" || own.tier != ""}, params); err != nil {
+					return nil, badRequest(err, s.appLang(ctx, p.Lang))
+				}
+			}
 			if err := s.launcherScopeErr(ctx, p.MachineID, name); err != nil {
 				return nil, err // a provider out of this computer's scope (models_launchers_scope.go)
 			}

@@ -21,6 +21,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/rulefiles"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -355,7 +356,7 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 		return proto.Session{}, err
 	}
 	params := map[string]any{"cwd": cwd, "launcher": p.Launcher, "text": p.Text, "images": p.Images, "permission_mode": p.PermissionMode,
-		"effort": p.Effort, "is_main": main}
+		"effort": p.Effort, "is_main": main, "context_policy": p.ContextPolicy}
 	params["model_source"] = s.startModelSource(ctx, p, main)
 	if p.TaskExecution {
 		params["task_execution"] = true
@@ -420,7 +421,15 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 			return proto.Session{}, err
 		}
 	}
-	if err := s.validateChatSelection(ctx, machine, params, p.Launcher != "", p.Model != ""); err != nil {
+	var configured ModelBinding
+	if p.GuestTools == nil {
+		if p.TaskModel != nil && p.TaskExecution {
+			configured = *p.TaskModel
+		} else {
+			configured, _ = s.resolveModel(ctx, purpose)
+		}
+	}
+	if err := s.resolveNewChatContext(ctx, machine, params, configured, p.Launcher != "", p.Model != ""); err != nil {
 		return proto.Session{}, refusePick(http.StatusBadRequest, err)
 	}
 	// Guest conversations do not inherit the owner's profile.
@@ -999,7 +1008,8 @@ func badRequest(err error, l ...i18n.Lang) error {
 	if len(l) > 0 {
 		msg = i18n.Localize(err, l[0])
 	}
-	return &rpc.Error{Code: CodeBadRequest, Message: msg}
+	code, data := contextpolicy.ErrorDetails(err)
+	return &rpc.Error{Code: cmp.Or(code, CodeBadRequest), Message: msg, Data: data}
 }
 
 // appLang is the language an app's request came in (a bus call's lang), else the user's.
@@ -1331,6 +1341,31 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 		return nil
 	}
 	return err
+}
+
+func (s *Service) resolveNewChatContext(ctx context.Context, machine string, params map[string]any, configured ModelBinding, explicitLauncher, explicitModel bool) error {
+	launcher, _ := params["launcher"].(string)
+	model, _ := params["model"].(string)
+	effort, _ := params["effort"].(string)
+	fillPurposeContext(params, configured)
+	if proto.IsExternalLauncher(launcher) || launcher == "" {
+		raw, _ := json.Marshal(params["context_policy"])
+		policy, err := contextpolicy.Decode(raw)
+		if err != nil {
+			return err
+		}
+		if !contextpolicy.Empty(policy) {
+			return contextpolicy.Refuse(contextpolicy.Unsupported)
+		}
+		delete(params, "context_policy")
+		return nil
+	}
+	if effort == "auto" {
+		effort = ""
+	}
+	return s.resolveLaunchSelection(withLauncherPurpose(ctx, "assistant"), machine, models.SelectionRequest{
+		Launcher: launcher, Model: model, Effort: effort, ExplicitLauncher: explicitLauncher, ExplicitModel: explicitModel,
+	}, params)
 }
 
 func (s *Service) validateChatSelection(ctx context.Context, machine string, params map[string]any, explicitLauncher, explicitModel bool) error {

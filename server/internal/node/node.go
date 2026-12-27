@@ -25,6 +25,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/backoff"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extension/mcprun"
 	"github.com/shannon0321/jarvis/server/internal/gitworktree"
@@ -958,6 +959,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		HTTP           *quota.Request       `json:"http,omitempty"`
 		Async          bool                 `json:"async"`
 		Title          *string              `json:"title"`
+		ContextPolicy  json.RawMessage      `json:"context_policy"`
+		ContextBinding *proto.LaunchBinding `json:"context_binding"`
 		PermissionMode string               `json:"permission_mode"`
 		PlanThen       string               `json:"plan_then"` // session.start in plan mode: the mode after its plan (planthen.go)
 		Effort         string               `json:"effort"`
@@ -1007,6 +1010,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 	}
 	if devicewire.IsSessionStart(method) && p.ResumeOutsideHealth && p.ResumeSessionID != "" && !n.resumeOutsideHealth(ctx, p.ResumeSessionID) {
+		if p.ContextBinding != nil {
+			return nil, contextpolicy.Refuse(contextpolicy.RequiresRebind)
+		}
 		if err := n.checkStartHost(p.Host); err != nil {
 			return nil, err
 		}
@@ -1474,6 +1480,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		list := n.sessionList(ctx, true)
 		return map[string]any{"sessions": list, "update_busy": reload.HostWork(AssistantsBusy() || n.runtimeHost.CompanionsBusy() || n.switches().underway(), n.starts.listed(nil))}, nil
 	case "session.start":
+		if err := contextpolicy.VerifyRequest(p.ContextPolicy, p.ContextBinding); err != nil {
+			return nil, err
+		}
+		if err := n.checkContextBinding(ctx, p.Launcher, p.AgentType, p.Model, p.Effort, p.ContextBinding); err != nil {
+			return nil, err
+		}
 		if err := n.guardAgentDirectory(ctx, p.Cwd); err != nil {
 			return nil, err
 		}
@@ -1610,7 +1622,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if p.TabName != nil {
 			tab = *p.TabName
 		}
-		rp := runtimeStartParams{Async: p.Async, CreateDir: p.CreateDir && p.ResumeSessionID == "", Cwd: p.Cwd, Prompt: p.Prompt, Launcher: p.Launcher, Model: p.Model, PermissionMode: p.PermissionMode, ManagedRole: p.ManagedRole, TaskWorker: p.ModelSource.TaskWorker(),
+		rp := runtimeStartParams{ContextBinding: p.ContextBinding, Async: p.Async, CreateDir: p.CreateDir && p.ResumeSessionID == "", Cwd: p.Cwd, Prompt: p.Prompt, Launcher: p.Launcher, Model: p.Model, PermissionMode: p.PermissionMode, ManagedRole: p.ManagedRole, TaskWorker: p.ModelSource.TaskWorker(),
 			Effort: p.Effort, WorkspaceID: p.WorkspaceID, DesktopProjectID: p.DesktopProjectID, Resume: p.ResumeSessionID, AgentType: p.AgentType, ClientMsgID: p.ClientMsgID, Images: runtimeImages, RequireLauncher: p.RequireLauncher, FirstInputDeferred: p.FirstInputDeferred}
 		if p.ResumeSessionID == "" && runtimeIDRe.MatchString(p.SessionID) {
 			// The id the hub named for a new session goes to a runtime too (#8130), so a start whose answer never comes
@@ -1621,6 +1633,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return n.creationResult(resumed, err, p.ResumeSessionID, p.CreationID, p.Incarnation, taskSpace)
 		}
 		if p.ResumeSessionID == "" {
+			if p.ContextBinding != nil && isCodexAppLauncher(p.Launcher) {
+				return nil, contextpolicy.Refuse(contextpolicy.Unsupported)
+			}
 			if s, err, ok := n.startInCodexApp(ctx, rp, p.NameHint); ok { // a new chat in the Codex App (codexapp_new.go)
 				return n.creationResult(s, err, p.ResumeSessionID, p.CreationID, p.Incarnation, taskSpace)
 			}
@@ -1628,6 +1643,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if s, err, ok := n.runtimeStart(withStartHost(ctx, p.Host), rp); ok {
 				return n.creationResult(s, err, p.ResumeSessionID, p.CreationID, p.Incarnation, taskSpace)
 			}
+		}
+		if p.ContextBinding != nil {
+			return nil, contextpolicy.Refuse(contextpolicy.Unsupported)
 		}
 		if err := n.checkStartHost(p.Host); err != nil {
 			return nil, err
@@ -1702,6 +1720,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case assistantwire.DeviceAssistantAnswerAgain:
 		return nil, refusal(assistantwire.CodeAnswerAgainChanged, "", nil)
 	case "assistant.send":
+		if err := contextpolicy.VerifyRequest(p.ContextPolicy, p.ContextBinding); err != nil {
+			return nil, err
+		}
+		if err := n.checkContextBinding(withLauncherPurpose(ctx, "assistant"), p.Launcher, p.AgentType, p.Model, p.Effort, p.ContextBinding); err != nil {
+			return nil, err
+		}
 		if p.ResumeOnly && !n.assistantResumable(p.SessionID) {
 			return nil, fmt.Errorf("conversation %s is gone", p.SessionID)
 		}
@@ -1745,7 +1769,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		sctx = withClientMsgID(sctx, opts.ClientMsgID) // a runtime's message goes under it (assistant_runtime.go)
 		sctx = supervisioninput.With(sctx, p.MessageSource, p.MidTurn)
 		send := func() (string, error) {
-			return n.assistantSend(sctx, p.SessionID, p.Cwd, p.Launcher, p.Text, p.Images, p.PermissionMode, p.Effort, modelExecution{Source: p.ModelSource, Strict: p.TaskExecution, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, ServiceTier: p.ServiceTier, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Runtime: n.externalRuntime(p.SessionID, p.Launcher, p.Runtime), External: p.External, IsMain: p.IsMain, MainCompactWindow: p.MainCompact, FollowsSetting: p.FollowsSetting, ConfigDir: p.ConfigDir, Origin: p.Origin, OriginKnown: p.OriginKnown, OriginDecisionRequired: true, Public: p.Public, Interject: p.Interject})
+			return n.assistantSend(sctx, p.SessionID, p.Cwd, p.Launcher, p.Text, p.Images, p.PermissionMode, p.Effort, modelExecution{ContextBinding: p.ContextBinding, Source: p.ModelSource, Strict: p.TaskExecution, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, ServiceTier: p.ServiceTier, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Runtime: n.externalRuntime(p.SessionID, p.Launcher, p.Runtime), External: p.External, IsMain: p.IsMain, MainCompactWindow: p.MainCompact, FollowsSetting: p.FollowsSetting, ConfigDir: p.ConfigDir, Origin: p.Origin, OriginKnown: p.OriginKnown, OriginDecisionRequired: true, Public: p.Public, Interject: p.Interject})
 		}
 		if p.NewSessionID == "" && p.SessionID == "" && opts.ClientMsgID != "" {
 			// A new conversation's first message with its client_msg_id (one a person's own app opened, the manager's
@@ -1845,6 +1869,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "session.send", proto.MethodSessionSendUnseen:
 		var opts sendOpts
 		_ = json.Unmarshal(params, &opts)
+		if opts.ContextBindingFingerprint != "" {
+			return nil, rpc.NotSent(contextpolicy.Refuse(contextpolicy.StaleBinding))
+		}
 		opts.modelPick = modelPick
 		if opts.modelPick == nil && opts.ApplySwitch {
 			opts.modelPick = n.terminalCodexPick(ctx, p.SessionID, p.Text, p.Images)

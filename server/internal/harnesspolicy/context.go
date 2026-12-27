@@ -11,9 +11,9 @@ func MainRolloverTokens(effectiveWindow int) int {
 	return min(MainRolloverTrigger, (effectiveWindow*3+3)/4)
 }
 
-// CheckpointUsage returns occupied tokens and the smallest known ceiling for the
+// LegacyContextUsage returns occupied tokens and the smallest known ceiling for the
 // active native session. A zero ceiling leaves the choice to the caller.
-func CheckpointUsage(row proto.Session) (used, window int) {
+func LegacyContextUsage(row proto.Session) (used, window int) {
 	used, window = int(row.ContextTokens), int(row.ContextWindow)
 	limit := func(n int) {
 		if n > 0 && (window <= 0 || n < window) {

@@ -613,14 +613,14 @@ func pickTaskAgent(agents []proto.Session) proto.Session {
 // (routedFromAssistant); an agent closed after a stretch of work is resumed first (that can take minutes: it goes on in
 // the background). What it says about it: "sent to the agent" or "being sent".
 func (s *Service) sendToTask(ctx context.Context, t Todo, text string) (string, error) {
-	res, err := s.sendTaskInput(ctx, t, text, false, true, "")
+	res, err := s.sendTaskInput(ctx, t, text, false, true, "", nil)
 	if err != nil {
 		return "", err
 	}
 	return res.Content[0].Text, nil
 }
 
-func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, rework bool, inputID string) (proto.ToolResult, error) {
+func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, rework bool, inputID string, binding *proto.LaunchBinding) (proto.ToolResult, error) {
 	if _, err := s.forMember(context.Background(), t); err != nil {
 		return proto.ToolResult{}, err
 	}
@@ -663,7 +663,7 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, 
 		}
 	}
 	if resumeStopped {
-		return s.resumeStoppedTaskAgent(ctx, t, c, text, inputID)
+		return s.resumeStoppedTaskAgent(ctx, t, c, text, inputID, binding)
 	}
 	receipt := func(text, delivery string, err error) (proto.ToolResult, error) {
 		if delivery == "" && err != nil {
@@ -672,6 +672,9 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, 
 		return toolreg.WorkResult(text, agents.AgentSendReceipt(c, inputID, delivery, ""), err)
 	}
 	params := sendParamsWithInputID(c.SessionID, text, inputID)
+	if binding != nil {
+		params["context_binding_fingerprint"] = binding.Fingerprint
+	}
 	delivery := ""
 	send := func(ctx context.Context) error {
 		// The user may complete or reopen the task during session lookup or before an offline send starts.
@@ -722,7 +725,7 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, 
 
 // resumeStoppedTaskAgent resumes only an explicit rework of a recorded herdr leader task. The ordinary guarded
 // resume path supplies context compaction, stop provenance, the task workspace, and the resume note on the card.
-func (s *Service) resumeStoppedTaskAgent(ctx context.Context, t Todo, c proto.Session, text, inputID string) (proto.ToolResult, error) {
+func (s *Service) resumeStoppedTaskAgent(ctx context.Context, t Todo, c proto.Session, text, inputID string, binding *proto.LaunchBinding) (proto.ToolResult, error) {
 	am, ok := s.device(ctx, c.MachineID)
 	if !ok {
 		return proto.ToolResult{}, errors.New("its machine is offline")
@@ -730,7 +733,11 @@ func (s *Service) resumeStoppedTaskAgent(ctx context.Context, t Todo, c proto.Se
 	if err := s.resumeAllowed(ctx, t.Origin, am, c, nil); err != nil {
 		return proto.ToolResult{}, err
 	}
-	return s.resumeAndSend(ctx, t.Origin, am, c, false, sendParamsWithInputID(c.SessionID, text, inputID), "rework of this task", text, "", nil)
+	params := sendParamsWithInputID(c.SessionID, text, inputID)
+	if binding != nil {
+		putAgentContext(params, binding)
+	}
+	return s.resumeAndSend(ctx, t.Origin, am, c, false, params, "rework of this task", text, "", nil)
 }
 
 // acceptanceGates checks pending decisions, current criteria and delivery before any acceptance; asker says a

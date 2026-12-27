@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
@@ -87,6 +88,7 @@ type connection struct {
 }
 
 type launch struct {
+	Binding                                                              *proto.LaunchBinding
 	Isolated, TaskWorker                                                 bool
 	ID, NativeID, Launcher, Cwd, Model, Mode, Effort, ResumeID, ResumeAt string
 	Fork                                                                 bool
@@ -321,46 +323,47 @@ func (c *connection) publish() {
 }
 
 type params struct {
-	CancelQueued     bool          `json:"cancel_queued"`
-	WaitForIdle      bool          `json:"wait_for_idle"`
-	ID               string        `json:"session_id"`
-	TaskID           string        `json:"task_id"`
-	ResumeID         string        `json:"resume_session_id"`
-	Launcher         string        `json:"launcher"`
-	Cwd              string        `json:"cwd"`
-	WorkspaceID      string        `json:"workspace_id"`
-	Text             string        `json:"text"`
-	Context          string        `json:"context"`
-	Prompt           string        `json:"prompt"`
-	Title            string        `json:"title"`
-	Images           []proto.Image `json:"images"`
-	ClientMsgID      string        `json:"client_msg_id"`
-	Model            *string       `json:"model"`
-	Effort           string        `json:"effort"`
-	Mode             string        `json:"permission_mode"`
-	Readonly         bool          `json:"readonly"`
-	TaskWorker       bool          `json:"task_worker"`
-	OnlyIdle         bool          `json:"only_idle"`
-	ItemID           string        `json:"item_id"`
-	At               string        `json:"at_item_id"`
-	Occurrence       int           `json:"occurrence"`
-	PromptsAfter     *int          `json:"prompts_after"`
-	Restore          string        `json:"restore"`
-	MessageUUID      string        `json:"message_uuid"`
-	SinceSeq         int           `json:"since_seq"`
-	AfterSeq         *int          `json:"after_seq"`
-	BeforeSeq        int           `json:"before_seq"`
-	FromSeq          int           `json:"from_seq"`
-	ThroughSeq       int           `json:"through_seq"`
-	Limit            int           `json:"limit"`
-	Turns            int           `json:"turns"`
-	VisibleExchanges bool          `json:"visible_exchanges"`
-	History          string        `json:"history"`
-	Since            time.Time     `json:"since"`
-	Until            time.Time     `json:"until"`
-	Cursor           string        `json:"cursor"`
-	Refresh          bool          `json:"refresh"`
-	LazyImages       bool          `json:"lazy_images"`
+	ContextBinding   *proto.LaunchBinding `json:"context_binding"`
+	CancelQueued     bool                 `json:"cancel_queued"`
+	WaitForIdle      bool                 `json:"wait_for_idle"`
+	ID               string               `json:"session_id"`
+	TaskID           string               `json:"task_id"`
+	ResumeID         string               `json:"resume_session_id"`
+	Launcher         string               `json:"launcher"`
+	Cwd              string               `json:"cwd"`
+	WorkspaceID      string               `json:"workspace_id"`
+	Text             string               `json:"text"`
+	Context          string               `json:"context"`
+	Prompt           string               `json:"prompt"`
+	Title            string               `json:"title"`
+	Images           []proto.Image        `json:"images"`
+	ClientMsgID      string               `json:"client_msg_id"`
+	Model            *string              `json:"model"`
+	Effort           string               `json:"effort"`
+	Mode             string               `json:"permission_mode"`
+	Readonly         bool                 `json:"readonly"`
+	TaskWorker       bool                 `json:"task_worker"`
+	OnlyIdle         bool                 `json:"only_idle"`
+	ItemID           string               `json:"item_id"`
+	At               string               `json:"at_item_id"`
+	Occurrence       int                  `json:"occurrence"`
+	PromptsAfter     *int                 `json:"prompts_after"`
+	Restore          string               `json:"restore"`
+	MessageUUID      string               `json:"message_uuid"`
+	SinceSeq         int                  `json:"since_seq"`
+	AfterSeq         *int                 `json:"after_seq"`
+	BeforeSeq        int                  `json:"before_seq"`
+	FromSeq          int                  `json:"from_seq"`
+	ThroughSeq       int                  `json:"through_seq"`
+	Limit            int                  `json:"limit"`
+	Turns            int                  `json:"turns"`
+	VisibleExchanges bool                 `json:"visible_exchanges"`
+	History          string               `json:"history"`
+	Since            time.Time            `json:"since"`
+	Until            time.Time            `json:"until"`
+	Cursor           string               `json:"cursor"`
+	Refresh          bool                 `json:"refresh"`
+	LazyImages       bool                 `json:"lazy_images"`
 }
 
 func (c *connection) request(ctx context.Context, method string, raw json.RawMessage) (any, error) {
@@ -541,7 +544,7 @@ func (c *connection) start(ctx context.Context, p params) (any, error) {
 	if _, err := l.selection(model, p.Effort); err != nil {
 		return nil, err
 	}
-	start := launch{Isolated: l.CatalogOnly, TaskWorker: p.TaskWorker, ID: id, ResumeID: p.ResumeID, Cwd: p.Cwd, Launcher: l.Name, Model: model, Mode: p.Mode, Effort: p.Effort}
+	start := launch{Binding: p.ContextBinding, Isolated: l.CatalogOnly, TaskWorker: p.TaskWorker, ID: id, ResumeID: p.ResumeID, Cwd: p.Cwd, Launcher: l.Name, Model: model, Mode: p.Mode, Effort: p.Effort}
 	s := c.newSession(start)
 	s.row.WorkspaceID = p.WorkspaceID
 	s.op.Lock()
@@ -615,6 +618,9 @@ func (c *connection) resume(ctx context.Context, p params) (any, error) {
 	if archived {
 		return nil, refuse("conversation_archived")
 	}
+	if p.ContextBinding != nil && !contextpolicy.Equal(p.ContextBinding, previous.Binding) && !offline {
+		return nil, contextpolicy.Refuse(contextpolicy.RequiresRebind)
+	}
 	if p.Launcher != "" && p.Launcher != previous.Launcher {
 		if !offline {
 			return nil, refuse("agent_busy")
@@ -636,6 +642,7 @@ func (c *connection) resume(ctx context.Context, p params) (any, error) {
 	if offline {
 		s.mu.Lock()
 		s.launch.Launcher = cmp.Or(p.Launcher, s.launch.Launcher)
+		s.launch.Binding = cmp.Or(p.ContextBinding, s.launch.Binding)
 		s.row.Launcher = s.launch.Launcher
 		s.mu.Unlock()
 		if err := c.open(s); err != nil {
@@ -705,6 +712,7 @@ func (c *connection) open(s *session) error {
 	}
 	s.mu.Lock()
 	s.worker, s.activePermission = w, ""
+	harness.StartContext(&s.row, cmp.Or(l.NativeID, l.ID), l.Binding)
 	if w.limits.ID != "" {
 		s.launch.Isolated = true
 		s.launch.Model = w.limits.ID

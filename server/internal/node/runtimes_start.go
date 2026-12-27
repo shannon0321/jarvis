@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
 	"github.com/shannon0321/jarvis/server/internal/node/sessionplace"
@@ -82,7 +83,13 @@ func (n *Node) runtimeStart(ctx context.Context, p runtimeStartParams) (*proto.S
 		return nil, errRuntimeAway("Antigravity"), true
 	}
 	if h == nil {
+		if p.ContextBinding != nil {
+			return nil, contextpolicy.Refuse(contextpolicy.Unsupported), true
+		}
 		return nil, nil, false
+	}
+	if p.ContextBinding != nil && h.builtin == "" {
+		return nil, contextpolicy.Refuse(contextpolicy.Unsupported), true
 	}
 	if p.CreateDir && p.Resume == "" {
 		resolved, err := n.resolveStartDir(ctx, p.Cwd, true, false)
@@ -137,6 +144,9 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		if v != "" {
 			params[k] = v
 		}
+	}
+	if p.ContextBinding != nil {
+		params["context_binding"] = p.ContextBinding
 	}
 	if h.builtin == "claude" && p.TaskWorker {
 		params["task_worker"] = true
@@ -287,6 +297,14 @@ func (n *Node) runtimeResume(ctx context.Context, p runtimeStartParams) (*proto.
 		return nil, refusal("runtime_session", "The session's runtime cannot resume its existing conversation.", nil), true
 	}
 	p.Cwd = cmp.Or(row.Cwd, p.Cwd)
+	binding := cmp.Or(p.ContextBinding, contextpolicy.Binding(row))
+	if binding != nil && h.builtin == "" {
+		return nil, contextpolicy.Refuse(contextpolicy.Unsupported), true
+	}
+	if p.ContextBinding != nil && !contextpolicy.Equal(p.ContextBinding, contextpolicy.Binding(row)) &&
+		(row.Status != proto.StatusOffline || len(row.Queued) > 0 || row.PendingInteractions > 0) {
+		return nil, contextpolicy.Refuse(contextpolicy.RequiresRebind), true
+	}
 	if h.builtin != "" {
 		p.Launcher = cmp.Or(p.Launcher, row.Launcher, h.builtin)
 		if n.structuredLauncher(p.Launcher, "") != h.builtin {
@@ -310,6 +328,9 @@ func (n *Node) runtimeResume(ctx context.Context, p runtimeStartParams) (*proto.
 	params := sessiontools.RuntimeResumePayload(p.Resume, p.Cwd, p.Prompt, p.Model, p.Effort, p.ClientMsgID, p.Images)
 	if p.Model == "" {
 		delete(params, "model")
+	}
+	if binding != nil {
+		params["context_binding"] = binding
 	}
 	if h.builtin != "" {
 		params["launcher"] = p.Launcher

@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -83,7 +84,7 @@ func (d *Domain) entry(u Use) settings.Entry {
 	}
 	about := prompts.RenderModelUseSetting(prompts.ModelUseSetting{Name: d.deps.Name(i18n.En, u.ID), Parent: parent,
 		ReadOnly: !u.Own, Launcher: u.Kind == "launcher", ConfigDir: u.ConfigDirs})
-	return settings.Entry{
+	entry := settings.Entry{
 		Setting: assistantwire.Setting{Key: u.key(), Title: d.deps.Name(i18n.En, u.ID), Actions: actions, About: about, Value: value},
 		Get:     func(ctx context.Context) (string, error) { return d.get(ctx, u) },
 		Title:   func(l i18n.Lang) string { return d.deps.Name(l, u.ID) },
@@ -98,6 +99,10 @@ func (d *Domain) entry(u Use) settings.Entry {
 			return nil, fmt.Errorf("%s does not take %q (it takes %s)", u.key(), action, strings.Join(actions, ", "))
 		},
 	}
+	if u.ContextPolicy {
+		entry.Details = func(ctx context.Context) any { return d.deps.ContextReport(ctx, u.ID) }
+	}
+	return entry
 }
 
 // schema is the JSON Schema of what set takes (of a use without a binding of its own: what test takes).
@@ -114,6 +119,15 @@ func (u Use) schema() json.RawMessage {
 			modes = append(modes, m)
 		}
 		props["permission_mode"] = map[string]any{"enum": modes}
+	}
+	if u.ContextPolicy {
+		props["context_policy"] = map[string]any{
+			"type": []string{"object", "null"},
+			"properties": map[string]any{
+				"context_window_tokens": map[string]any{"type": "integer", "minimum": 1},
+				"auto_compact_tokens":   map[string]any{"type": "integer", "minimum": 1},
+			},
+		}
 	}
 	if u.ConfigDirs {
 		props["config_dir"] = map[string]any{"enum": []any{ConfigDirPrivate, ConfigDirLegacy, nil}}
@@ -177,6 +191,9 @@ func (u Use) value(b Binding) (json.RawMessage, error) {
 	if u.Kind == "launcher" {
 		v["permission_mode"] = orNull(b.PermissionMode)
 	}
+	if u.ContextPolicy {
+		v["context_policy"] = b.ContextPolicy
+	}
 	if u.ConfigDirs {
 		v["config_dir"] = cmp.Or(b.ConfigDir, ConfigDirPrivate)
 	}
@@ -190,6 +207,7 @@ type setValue struct {
 	Model          json.RawMessage `json:"model"`
 	Effort         json.RawMessage `json:"effort"`
 	PermissionMode json.RawMessage `json:"permission_mode"`
+	ContextPolicy  json.RawMessage `json:"context_policy"`
 	ConfigDir      json.RawMessage `json:"config_dir"`
 	Runtime        json.RawMessage `json:"runtime"`
 	Inherit        *bool           `json:"inherit"`
@@ -206,21 +224,24 @@ func (u Use) patch(raw json.RawMessage) (Patch, error) {
 		return Patch{}, fmt.Errorf("value must be an object of only the fields to change (describe shows its schema): %v", err)
 	}
 	in := Patch{Revision: v.Revision, Provider: v.Provider, Model: v.Model, Effort: v.Effort, PermissionMode: v.PermissionMode,
-		ConfigDir: v.ConfigDir, Runtime: v.Runtime}
+		ConfigDir: v.ConfigDir, Runtime: v.Runtime, ContextPolicy: v.ContextPolicy}
 	if v.Inherit != nil {
 		if !*v.Inherit {
 			return Patch{}, errors.New("inherit takes only true")
 		}
-		if v.Provider != nil || v.Model != nil || v.Effort != nil || v.PermissionMode != nil {
-			return Patch{}, errors.New("inherit clears provider, model, effort and permission_mode itself: send it without them")
+		if v.Provider != nil || v.Model != nil || v.Effort != nil || v.PermissionMode != nil || v.ContextPolicy != nil {
+			return Patch{}, errors.New("send inherit without provider, model, effort, permission_mode or context_policy")
 		}
 		null := json.RawMessage("null")
 		in.Provider, in.Model, in.Effort = null, null, null
 		if u.Kind == "launcher" {
 			in.PermissionMode = null
 		}
+		if u.ContextPolicy {
+			in.ContextPolicy = null
+		}
 	}
-	if in.Provider == nil && in.Model == nil && in.Effort == nil && in.PermissionMode == nil && in.ConfigDir == nil && in.Runtime == nil {
+	if in.Provider == nil && in.Model == nil && in.Effort == nil && in.PermissionMode == nil && in.ConfigDir == nil && in.Runtime == nil && in.ContextPolicy == nil {
 		return Patch{}, errors.New("value names nothing to change")
 	}
 	if v.Revision != nil && *v.Revision < 0 {
@@ -272,7 +293,7 @@ func (d *Domain) set(ctx context.Context, u Use, raw json.RawMessage) (*settings
 	if err != nil {
 		return nil, u.refusal(err)
 	}
-	if r.out.binding == r.facts.Override {
+	if r.out.binding.Equal(r.facts.Override) {
 		return &settings.Change{Summary: u.key() + " is unchanged."}, nil
 	}
 	before, after := r.facts.Effective, r.out.effective
@@ -380,6 +401,9 @@ func (d *Domain) ownerCard(ctx context.Context, u Use, card func(i18n.Lang) stri
 
 // refusal is a failed preparation or update as the model reads it: in English, with what to do instead.
 func (u Use) refusal(err error) error {
+	if code, _ := contextpolicy.ErrorDetails(err); code != "" {
+		return err
+	}
 	var f *Failure
 	if !errors.As(err, &f) {
 		return fmt.Errorf("%s: %w", u.key(), err)

@@ -7,10 +7,60 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func TestContextPolicyBridgeNativeDestinations(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		hooks  ContextHooks
+		window int
+		choice *proto.ContextWindowChoice
+		offset int
+		want   string
+	}{
+		{"messages", MessagesContext(), 1000000, &proto.ContextWindowChoice{Tokens: 1000000, NativeModel: "fixture[1m]"}, 33000,
+			`{"Model":"fixture[1m]","Argv":["--autocompact","400000"],"Env":["CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000"],"Thread":null,"Preset":""}`},
+		{"thread", AppServerContext(), 600000, nil, 0,
+			`{"Model":"","Argv":null,"Env":null,"Thread":{"model_auto_compact_token_limit":367000,"model_context_window":600000},"Preset":""}`},
+		{"acp", ACPContext(), 900000, &proto.ContextWindowChoice{Tokens: 900000, NativeSetting: "900K", UsableTokens: 786432}, 0,
+			`{"Model":"","Argv":null,"Env":["AGY_CLI_AUTO_COMPACT_OVERRIDE=367000"],"Thread":null,"Preset":"900K"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bridge := NewBridge(BridgeHooks{Context: tc.hooks})
+			cap := proto.ModelContextCapability{
+				Contract: tc.hooks.Contract, Evidence: "fixture", Version: "1.2.3", CompactWindowOffset: tc.offset,
+				AutoCompact: &proto.ContextTokenRange{Min: 100000, Max: 800000}, MeterBasis: contextpolicy.BasisTotal,
+			}
+			if tc.choice != nil {
+				cap.Windows = []proto.ContextWindowChoice{*tc.choice}
+			} else {
+				cap.Window = &proto.ContextTokenRange{Min: 200000, Max: 900000}
+			}
+			if !bridge.SupportsContext(cap) {
+				t.Fatalf("bridge rejects %+v", cap)
+			}
+			policy := proto.ContextPolicy{ContextWindowTokens: new(tc.window), AutoCompactTokens: new(367000)}
+			binding, err := contextpolicy.Bind("fixture", "fixture", "", "revision", &cap, contextpolicy.Layer{Policy: &policy})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := bridge.BindContext(binding)
+			got, _ := json.Marshal(out)
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("projected %s, %v", got, err)
+			}
+			cap.Contract = "other"
+			if bridge.SupportsContext(cap) {
+				t.Fatal("a catalog for another bridge contract was accepted")
+			}
+		})
+	}
+}
 
 func TestBridgeProjectsCanonicalOutput(t *testing.T) {
 	t.Parallel()

@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/jsonsubset"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -74,6 +75,10 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 				problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("%s: part_of should be a string", at)))
 			}
 		}
+		contextRequest, contextErr := takeContextPolicy(fields)
+		if contextErr != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", at, contextErr))
+		}
 		for problem := range jsonsubset.Violations(itemSchema, raw, at) {
 			problems = append(problems, schemaProblem(problem))
 		}
@@ -83,7 +88,19 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 				problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("%s: role should be a string", at)))
 			}
 		}
+		var workerPolicies []*proto.ContextPolicy
 		if hasWorkers {
+			if list, ok := workers.([]any); ok {
+				workerPolicies = make([]*proto.ContextPolicy, len(list))
+				for j, rawWorker := range list {
+					field, _ := rawWorker.(map[string]any)
+					workerPolicy, err := takeContextPolicy(field)
+					if err != nil {
+						problems = append(problems, fmt.Errorf("%s worker %d: %w", at, j+1, err))
+					}
+					workerPolicies[j] = workerPolicy
+				}
+			}
 			fields["workers"] = workers
 		}
 		if hasPolicy {
@@ -101,6 +118,12 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 		}
 		data, _ := json.Marshal(raw)
 		err := json.Unmarshal(data, &tasks[i])
+		tasks[i].ContextPolicy = contextRequest
+		for j, workerPolicy := range workerPolicies {
+			if j < len(tasks[i].Workers) {
+				tasks[i].Workers[j].ContextPolicy = workerPolicy
+			}
+		}
 		if err != nil && len(problems) == before {
 			problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("%s: %w", at, err)))
 		}
@@ -110,6 +133,16 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 		return nil, nil, problems
 	}
 	return tasks, parent, problems
+}
+
+func takeContextPolicy(fields map[string]any) (*proto.ContextPolicy, error) {
+	value, exists := fields["context_policy"]
+	if !exists {
+		return nil, nil
+	}
+	delete(fields, "context_policy")
+	raw, _ := json.Marshal(value)
+	return contextpolicy.Decode(raw)
 }
 
 // schemaProblem is a schema violation with its refusal code: over a length or a count is too long, any other is an

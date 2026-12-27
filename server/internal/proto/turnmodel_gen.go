@@ -429,6 +429,8 @@ type SessionFacets struct {
 	Artifacts           []ArtifactFacet         `json:"artifacts,omitempty"`
 	Context             *ContextMeter           `json:"context,omitempty"`
 	ContextTelemetry    *ContextTelemetry       `json:"context_telemetry,omitempty"`
+	NativeContext       *NativeObservation      `json:"native_context,omitempty"`
+	ContextBinding      *LaunchBinding          `json:"context_binding,omitempty"`
 	BackgroundTasks     *BackgroundTaskSnapshot `json:"background_tasks,omitempty"`
 	Progress            *SessionProgress        `json:"progress,omitempty"`
 	Turn                *TurnState              `json:"turn,omitempty"`
@@ -468,13 +470,94 @@ type SessionPlan struct {
 	At      time.Time   `json:"at"`
 }
 
+// ContextPolicy: requested token values. Omitted fields inherit independently.
+type ContextPolicy struct {
+	ContextWindowTokens *int `json:"context_window_tokens,omitempty"`
+	AutoCompactTokens   *int `json:"auto_compact_tokens,omitempty"`
+}
+
+type ContextTokenRange struct {
+	Min  int `json:"min"`
+	Max  int `json:"max"`
+	Step int `json:"step,omitempty"`
+}
+
+type ContextWindowChoice struct {
+	Tokens        int    `json:"tokens"`
+	NativeModel   string `json:"native_model,omitempty"`
+	NativeSetting string `json:"native_setting,omitempty"`
+	UsableTokens  int    `json:"usable_tokens,omitempty"`
+}
+
+type ModelContextCapability struct {
+	Contract            string                `json:"contract,omitempty"`
+	Version             string                `json:"version,omitempty"`
+	Evidence            string                `json:"evidence,omitempty"`
+	Reason              string                `json:"reason,omitempty"`
+	Window              *ContextTokenRange    `json:"window,omitempty"`
+	Windows             []ContextWindowChoice `json:"windows,omitempty"`
+	AutoCompact         *ContextTokenRange    `json:"auto_compact,omitempty"`
+	UsablePercent       int                   `json:"usable_percent,omitempty"`
+	AutoCompactPercent  int                   `json:"auto_compact_percent,omitempty"`
+	CompactWindowOffset int                   `json:"compact_window_offset,omitempty"`
+	MeterBasis          string                `json:"meter_basis,omitempty"`
+	DefaultWindowTokens int                   `json:"default_window_tokens,omitempty"`
+	Defaults            *ContextPolicy        `json:"defaults,omitempty"`
+	Efforts             []string              `json:"efforts,omitempty"`
+}
+
+type LaunchBinding struct {
+	Fingerprint        string                  `json:"fingerprint"`
+	CatalogFingerprint string                  `json:"catalog_fingerprint"`
+	Launcher           string                  `json:"launcher"`
+	Model              string                  `json:"model"`
+	Effort             string                  `json:"effort,omitempty"`
+	Policy             ContextPolicy           `json:"policy"`
+	WindowSource       string                  `json:"window_source,omitempty"`
+	AutoCompactSource  string                  `json:"auto_compact_source,omitempty"`
+	Capability         *ModelContextCapability `json:"capability,omitempty"`
+	WindowChoice       *ContextWindowChoice    `json:"window_choice,omitempty"`
+}
+
+type ContextBoundary struct {
+	Source     string `json:"source,omitempty"`
+	Trigger    string `json:"trigger,omitempty"`
+	PreTokens  *int64 `json:"pre_tokens,omitempty"`
+	PostTokens *int64 `json:"post_tokens,omitempty"`
+}
+
+type NativeObservation struct {
+	NativeThread         string           `json:"native_thread"`
+	BindingFingerprint   string           `json:"binding_fingerprint,omitempty"`
+	Generation           string           `json:"generation"`
+	Sequence             int              `json:"sequence"`
+	Cycle                int              `json:"cycle"`
+	NativeModel          string           `json:"native_model,omitempty"`
+	Basis                string           `json:"basis,omitempty"`
+	Evidence             string           `json:"evidence,omitempty"`
+	UsedTokens           *int64           `json:"used_tokens,omitempty"`
+	SelectedWindowTokens int64            `json:"selected_window_tokens,omitempty"`
+	NominalWindowTokens  int64            `json:"nominal_window_tokens,omitempty"`
+	PeakUsedTokens       int64            `json:"peak_used_tokens,omitempty"`
+	UsableWindowTokens   int64            `json:"usable_window_tokens,omitempty"`
+	AutoCompactAtTokens  int64            `json:"auto_compact_at_tokens,omitempty"`
+	AutoCompactEnabled   *bool            `json:"auto_compact_enabled,omitempty"`
+	CompactBoundary      *ContextBoundary `json:"compact_boundary,omitempty"`
+}
+
 type ContextTelemetry struct {
 	UsedTokens             *int64 `json:"used_tokens,omitempty"`
 	ContextWindow          int64  `json:"context_window,omitempty"`
 	CompactThresholdTokens int64  `json:"compact_threshold_tokens,omitempty"`
 	// Where this conversation is full: it compacts there, or goes on in a fresh segment. Every share of its context is a
 	// share of this. Set by the Manager.
-	LimitTokens int64 `json:"limit_tokens,omitempty"`
+	LimitTokens         int64            `json:"limit_tokens,omitempty"`
+	Basis               string           `json:"basis,omitempty"`
+	LimitKind           string           `json:"limit_kind,omitempty"`
+	State               string           `json:"state,omitempty"`
+	UsableWindowTokens  int64            `json:"usable_window_tokens,omitempty"`
+	AutoCompactAtTokens int64            `json:"auto_compact_at_tokens,omitempty"`
+	CompactBoundary     *ContextBoundary `json:"compact_boundary,omitempty"`
 	// Uncached input tokens in the latest request.
 	InputTokens       *int64           `json:"input_tokens,omitempty"`
 	CachedInputTokens *int64           `json:"cached_input_tokens,omitempty"`
@@ -606,6 +689,13 @@ var turnModelDefs = map[string]func() any{
 	"UnhandledEventSample":   func() any { return new(UnhandledEventSample) },
 	"InteractiveTerminal":    func() any { return new(InteractiveTerminal) },
 	"SessionPlan":            func() any { return new(SessionPlan) },
+	"ContextPolicy":          func() any { return new(ContextPolicy) },
+	"ContextTokenRange":      func() any { return new(ContextTokenRange) },
+	"ContextWindowChoice":    func() any { return new(ContextWindowChoice) },
+	"ModelContextCapability": func() any { return new(ModelContextCapability) },
+	"LaunchBinding":          func() any { return new(LaunchBinding) },
+	"ContextBoundary":        func() any { return new(ContextBoundary) },
+	"NativeObservation":      func() any { return new(NativeObservation) },
 	"ContextTelemetry":       func() any { return new(ContextTelemetry) },
 	"ContextSegment":         func() any { return new(ContextSegment) },
 	"BackgroundTaskSnapshot": func() any { return new(BackgroundTaskSnapshot) },

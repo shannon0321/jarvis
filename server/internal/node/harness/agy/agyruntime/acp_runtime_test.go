@@ -974,8 +974,8 @@ func TestTheMainWindowIsBoundedOnlyByItsModelsRoom(t *testing.T) {
 		{"a main window its model holds passes through", session(true, 1_000_000, 2_097_152, "agy"), 1_000_000},
 		{"a main window above its model's room is bounded by it", session(true, 2_000_000, 1_048_576, "agy"), 1_048_576 - 65_536},
 		{"a main window on a model of unknown size is kept", session(true, 1_000_000, 0, "agy"), 1_000_000},
-		{"a main conversation without its own window keeps the default", session(true, 0, 2_097_152, "agy"), 900_000},
-		{"another session keeps the default", session(false, 0, 2_097_152, "agy"), 900_000},
+		{"a main conversation without a window lets the runtime select it", session(true, 0, 2_097_152, "agy"), 0},
+		{"another session without a window lets the runtime select it", session(false, 0, 2_097_152, "agy"), 0},
 		{"another session's preset keeps its bound", session(false, 0, 2_097_152, "owner-1m"), 960_000},
 		{"a main conversation following the owner's preset keeps its bound", session(true, 0, 2_097_152, "owner-1m"), 960_000},
 	} {
@@ -1326,7 +1326,7 @@ func TestWorkspaceReadsMatchThroughLinks(t *testing.T) {
 	}
 }
 
-func TestANewSessionStartsWithTheCheckpointWindowItsModelNeeds(t *testing.T) {
+func TestANewSessionKeepsTheNativeWindowDefault(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, nil)
 		id, agent := f.started(t, nil)
@@ -1347,8 +1347,8 @@ func TestANewSessionStartsWithTheCheckpointWindowItsModelNeeds(t *testing.T) {
 		if err := start.wait(t); err != nil {
 			t.Fatal(err)
 		}
-		if next.profile.Window != 900_000 {
-			t.Fatalf("second server window = %d, want the 900000 default for a 1M model", next.profile.Window)
+		if next.profile.Window != 0 || next.profile.ContextPreset != "" || next.profile.CompactOverride != "" {
+			t.Fatalf("second server overrides native defaults: %+v", next.profile)
 		}
 		f.close()
 	})

@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,9 +12,11 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/workerror"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -86,6 +89,92 @@ func (s *Service) applyAgentSettingsOnly(ctx context.Context, machine, self stri
 		return "", err
 	}
 	return agentguard.SettingsOnlyReceipt(agentLabel(c), am.Name, model, effort), nil
+}
+
+// agentContextSelection resolves the exact launcher, model and effort before any send is queued.
+func (s *Service) agentContextSelection(ctx context.Context, am Device, c proto.Session, model, effort string, policy *proto.ContextPolicy, stopped bool) (*proto.LaunchBinding, error) {
+	if !s.nodeContextPolicy(am.ID) || c.Launcher == "" {
+		return nil, contextpolicy.Refuse(contextpolicy.Unsupported)
+	}
+	previous := contextpolicy.Binding(c)
+	if previous != nil {
+		model, effort = cmp.Or(model, previous.Model), cmp.Or(effort, previous.Effort)
+		pinned, _, _ := contextpolicy.Inherit(contextpolicy.Layer{Policy: policy}, contextpolicy.Layer{Policy: &previous.Policy})
+		if model == previous.Model && effort == previous.Effort && pinned.Equal(&previous.Policy) {
+			if contextpolicy.Project(c).State == contextpolicy.Mismatch {
+				return nil, contextpolicy.Refuse(contextpolicy.StaleBinding)
+			}
+			return previous, nil
+		}
+		policy = &pinned
+	}
+	if c.RequestedModel != nil {
+		model = cmp.Or(model, *c.RequestedModel)
+	}
+	model, effort = cmp.Or(model, c.Model), cmp.Or(effort, c.Effort)
+	params := map[string]any{"context_policy": policy}
+	if err := s.resolveLaunchSelection(ctx, am.ID, models.SelectionRequest{Launcher: c.Launcher, Model: model, Effort: effort,
+		ExplicitLauncher: true, ExplicitModel: model != ""}, params); err != nil {
+		return nil, err
+	}
+	if !stopped || c.BackgroundWorking || len(c.Queued) != 0 || c.PendingInteractions != 0 {
+		return nil, contextpolicy.Refuse(contextpolicy.RequiresRebind)
+	}
+	binding, _ := params["context_binding"].(*proto.LaunchBinding)
+	return binding, nil
+}
+
+func putAgentContext(params map[string]any, binding *proto.LaunchBinding) {
+	params["launcher"], params["model"], params["effort"] = binding.Launcher, binding.Model, binding.Effort
+	params["context_policy"], params["context_binding"] = binding.Policy, binding
+}
+
+func (s *Service) applyAgentContextOnly(ctx context.Context, machine, self string, am Device, c proto.Session, binding *proto.LaunchBinding, combined bool, args json.RawMessage) (proto.ToolResult, error) {
+	if combined {
+		return proto.ToolResult{}, contextpolicy.Refuse(contextpolicy.RequiresRebind)
+	}
+	ctx, err := s.supervisoryAction(ctx, machine, self, am.ID, c.SessionID)
+	if err != nil {
+		return proto.ToolResult{}, err
+	}
+	if _, err := s.ownerAction(ctx, machine, self, am.ID, c.SessionID); err != nil {
+		return proto.ToolResult{}, err
+	}
+	if contextpolicy.Equal(binding, contextpolicy.Binding(c)) {
+		return agentContextReceipt(c, binding), nil
+	}
+	delegated, err := s.resumeCheck(ctx, self, am, c, nil, s.isMain(ctx, self))
+	if err != nil {
+		return proto.ToolResult{}, err
+	}
+	requested, _ := json.Marshal(binding.Policy)
+	change := i18n.T(s.lang(ctx), "context-policy.context_policy_rebind", i18n.Args{
+		"requested": i18n.Verbatim(string(requested)),
+	})
+	if ok, err := s.confirmOutbound(ctx, machine, self, "agent_send", change, agentLabel(c)+" · "+am.Name+"\n\n"+change, args); err != nil {
+		return proto.ToolResult{}, err
+	} else if !ok {
+		return proto.ErrorResult(proto.ToolErrorDeclined, "The user declined on the phone: nothing was changed.", 0), nil
+	}
+	params := resumeParams(c, "", delegated)
+	putAgentContext(params, binding)
+	var result struct {
+		Session proto.Session `json:"session"`
+	}
+	if err := s.sessionDriver(am.ID).Resume(ctx, params, &result); err != nil {
+		return proto.ToolResult{}, err
+	}
+	return agentContextReceipt(result.Session, binding), nil
+}
+
+func agentContextReceipt(row proto.Session, binding *proto.LaunchBinding) proto.ToolResult {
+	data, _ := json.Marshal(struct {
+		Delivery string               `json:"delivery"`
+		Context  contextpolicy.Report `json:"context"`
+	}{"none", contextpolicy.Describe(contextpolicy.Override, binding.Policy, binding, contextpolicy.Native(row), binding.Capability)})
+	result := proto.TextResult(string(data), false)
+	result.StructuredContent = data
+	return result
 }
 
 func (s *Service) nodeTakesAgentSendSettings(machine string) bool {
@@ -218,7 +307,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	inputID, _ := params["client_msg_id"].(string)
 	full := contextFull(c) // resumeAllowed let only a compactable one through
 	startParams := resumeParams(c, text, delegated)
-	for _, key := range []string{"model", "effort", "agent_send_settings"} {
+	for _, key := range []string{"model", "effort", "agent_send_settings", "launcher", "context_policy", "context_binding"} {
 		if value, ok := params[key]; ok {
 			startParams[key] = value
 		}
@@ -260,7 +349,13 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		send := maps.Clone(params)
 		delete(send, "model")
 		delete(send, "effort")
+		delete(send, "context_policy")
+		delete(send, "context_binding")
+		delete(send, "launcher")
 		delete(send, "agent_send_settings") // The resumed process already took the settings.
+		if binding, ok := startParams["context_binding"].(*proto.LaunchBinding); ok {
+			send["context_binding_fingerprint"] = binding.Fingerprint
+		}
 		send["compact_if_full"] = true
 		var sent agentSendReply
 		err = s.call(sctx, am.ID, DeviceSessionSend, send, &sent)

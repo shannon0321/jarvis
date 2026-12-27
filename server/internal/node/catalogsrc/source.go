@@ -22,9 +22,10 @@ import (
 )
 
 type Dependencies struct {
-	Exec     func(context.Context, []string, []string) ([]byte, error)
-	Protocol func(context.Context, bool) (proto.LauncherModels, error)
-	Env      map[string]string
+	Exec            func(context.Context, []string, []string) ([]byte, error)
+	Protocol        func(context.Context, bool) (proto.LauncherModels, error)
+	SupportsContext func(proto.ModelContextCapability) bool
+	Env             map[string]string
 }
 
 type Reader struct{ deps Dependencies }
@@ -145,6 +146,7 @@ func (r Reader) Read(ctx context.Context, spec modelcatalog.CatalogSpec, refresh
 		out.Models[0].Default = true
 	}
 	out.AllowTypedModel = cmp.Or(spec.TypedModel(), out.AllowTypedModel)
+	r.contextCapabilities(ctx, &out, spec.ContextModels)
 	return out, nil
 }
 

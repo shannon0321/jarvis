@@ -19,7 +19,10 @@ import (
 func (s *Service) newModelConfig() *modelconfig.Domain {
 	uses := make([]modelconfig.Use, 0, len(modelPurposes))
 	for _, p := range modelPurposes {
-		uses = append(uses, modelconfig.Use{ID: p.ID, Kind: p.Kind, Parent: p.Parent, Own: p.Parent == "" || ownModelRecord(p.ID), ConfigDirs: len(p.ConfigDirs) > 0})
+		uses = append(uses, modelconfig.Use{
+			ID: p.ID, Kind: p.Kind, Parent: p.Parent, Own: p.Parent == "" || ownModelRecord(p.ID),
+			ConfigDirs: len(p.ConfigDirs) > 0, ContextPolicy: carriesContextPolicy(p),
+		})
 	}
 	return modelconfig.New(modelconfig.Dependencies{
 		Read: func(ctx context.Context, id string) (modelconfig.Purpose, error) {
@@ -28,7 +31,7 @@ func (s *Service) newModelConfig() *modelconfig.Domain {
 			return modelUse{s, p, providers}, err
 		},
 		Lock: &s.models.mu, Once: withEffortMemo, NotFound: errModelPurposeNotFound, Conflict: errModelConflict, ModelID: checkModelID,
-		Uses: uses, Name: purposeName, Language: s.lang, Now: time.Now,
+		Uses: uses, Name: purposeName, Language: s.lang, Now: time.Now, ContextReport: s.purposeContextSettingsDetails,
 		Approve: func(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
 			if c, ok := ctx.Value(toolCallerKey{}).(toolCaller); ok {
 				ix.MachineID, ix.SessionID = c.machine, c.conversation

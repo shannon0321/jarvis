@@ -149,11 +149,12 @@ type ModelPrice struct {
 
 // AgentModel is one model of the list: Claude Code's initialize, Codex's model/list.
 type AgentModel struct {
-	ExplicitOnly bool   `json:"explicit_only,omitempty"`
-	ID           string `json:"id"` // what --model takes (Claude's aliases too: opus, sonnet…)
-	Name         string `json:"name"`
-	CompactName  string `json:"compact_name,omitempty"`
-	Description  string `json:"description,omitempty"`
+	ContextCapability *ModelContextCapability `json:"context_capability,omitempty"`
+	ExplicitOnly      bool                    `json:"explicit_only,omitempty"`
+	ID                string                  `json:"id"` // what --model takes (Claude's aliases too: opus, sonnet…)
+	Name              string                  `json:"name"`
+	CompactName       string                  `json:"compact_name,omitempty"`
+	Description       string                  `json:"description,omitempty"`
 	// Resolved: the model an alias stands for with this launcher's settings (opus → its model id).
 	Resolved string `json:"resolved,omitempty"`
 	// ResolvedOffered: the gateway's own catalog also lists Resolved verbatim as a selectable ID.
@@ -198,14 +199,16 @@ type LauncherEnv struct {
 // ManagedLauncher is a launcher kept by the hub (Settings › Models): what `personad launch <name>` sets before it runs claude.
 // The key only goes to nodes (in memory), never to the app.
 type ManagedLauncher struct {
-	Catalog    *CatalogSpec `json:"catalog,omitempty"`
-	Kind       string       `json:"kind,omitempty"`  // launcher (default) or api
-	Agent      string       `json:"agent,omitempty"` // claude (default), codex, or agy
-	API        string       `json:"api,omitempty"`   // messages, responses, or chat for direct API providers
-	Name       string       `json:"name"`
-	BaseURL    string       `json:"base_url"`
-	Model      string       `json:"model"`
-	SmallModel string       `json:"small_model,omitempty"`
+	ContextPolicy        *ContextPolicy           `json:"context_policy,omitempty"`
+	ModelContextPolicies map[string]ContextPolicy `json:"model_context_policies,omitempty"`
+	Catalog              *CatalogSpec             `json:"catalog,omitempty"`
+	Kind                 string                   `json:"kind,omitempty"`  // launcher (default) or api
+	Agent                string                   `json:"agent,omitempty"` // claude (default), codex, or agy
+	API                  string                   `json:"api,omitempty"`   // messages, responses, or chat for direct API providers
+	Name                 string                   `json:"name"`
+	BaseURL              string                   `json:"base_url"`
+	Model                string                   `json:"model"`
+	SmallModel           string                   `json:"small_model,omitempty"`
 	// SubagentModel is CLAUDE_CODE_SUBAGENT_MODEL; "" keeps the model (the old behaviour).
 	SubagentModel string `json:"subagent_model,omitempty"`
 	// CustomModel is the gateway's /model extra entry (ANTHROPIC_CUSTOM_MODEL_OPTION) and how it reads.

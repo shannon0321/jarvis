@@ -10,6 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -41,6 +42,13 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		mode = startupMode[0]
 	}
 	params := map[string]any{"cwd": cwd}
+	config, err := codex.ThreadContextConfig(c.p.model.ContextBinding, "")
+	if err != nil {
+		return err
+	}
+	if len(config) > 0 {
+		params["config"] = config
+	}
 	if mode != "" {
 		approval, sandbox := codexPolicy(mode)
 		params["approvalPolicy"], params["sandbox"] = approval, sandbox
@@ -75,6 +83,11 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	c.speedModel = res.Model
 	c.serviceTier = codex.ServiceTier(res.ServiceTier)
 	c.mu.Unlock()
+	c.p.mu.Lock()
+	row := proto.Session{}
+	harness.StartContext(&row, res.Thread.ID, c.p.model.ContextBinding)
+	c.p.liveContext = row.Facets
+	c.p.mu.Unlock()
 	n.mu.Lock()
 	c.p.id = res.Thread.ID
 	if res.Thread.Path != "" {
@@ -240,7 +253,17 @@ func (c *codexConn) compact(ctx context.Context) error {
 }
 
 // compacted: Codex compacted the thread; the user's compaction, if one was running, is done.
-func (c *codexConn) compacted() {
+func (c *codexConn) compacted(turn, item string) {
+	c.mu.Lock()
+	boundary := c.contextEvents.Boundary(c.turnID, turn, item)
+	c.mu.Unlock()
+	if boundary {
+		c.p.mu.Lock()
+		at := harness.ContextPositionOf(proto.Session{Facets: c.p.liveContext})
+		c.p.observeContextLocked(at, proto.NativeObservation{CompactBoundary: &proto.ContextBoundary{Source: "thread.compacted"}})
+		c.p.mu.Unlock()
+		c.p.ownerOr(c.n).notifySessionsSoon()
+	}
 	c.p.ownerOr(c.n).contextCompacted(c.p.id) // the snapshots it had seen were summarized away (assistant_context.go)
 	c.p.mu.Lock()
 	manual := c.p.manual

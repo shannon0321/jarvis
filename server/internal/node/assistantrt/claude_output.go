@@ -17,7 +17,7 @@ type ClaudeOutput interface {
 	Started()
 	InvalidInventory()
 	Init(version string, tools []string)
-	Compacted(tokens int)
+	Compacted(proto.ContextBoundary)
 	Tasks(json.RawMessage)
 	Control(ControlResponse)
 	Command(id, state string)
@@ -26,7 +26,7 @@ type ClaudeOutput interface {
 	MessageStart(ClaudeRequest)
 	Delta(text string, showText, hasToken bool)
 	MessageStop()
-	Result(failed bool, result string)
+	Result(failed bool, result string, models map[string]int64)
 }
 
 type ClaudeRequest struct {
@@ -64,9 +64,14 @@ type claudeEvent struct {
 		} `json:"message"`
 	} `json:"event"`
 	Compact struct {
-		Post int `json:"post_tokens"`
+		Trigger string `json:"trigger"`
+		Pre     *int64 `json:"pre_tokens"`
+		Post    *int64 `json:"post_tokens"`
 	} `json:"compact_metadata"`
-	UsageReport     json.RawMessage                   `json:"usage_report"`
+	UsageReport json.RawMessage `json:"usage_report"`
+	ModelUsage  map[string]struct {
+		Window int64 `json:"contextWindow"`
+	} `json:"modelUsage"`
 	ParentToolUseID *string                           `json:"parent_tool_use_id"`
 	IsError         bool                              `json:"is_error"`
 	Result          string                            `json:"result"`
@@ -101,7 +106,9 @@ func ReadClaudeOutput(r io.Reader, shellReady string, out ClaudeOutput) error {
 			case "init":
 				out.Init(ev.Version, ev.Tools)
 			case "compact_boundary":
-				out.Compacted(ev.Compact.Post)
+				if ev.ParentToolUseID == nil && !ev.Replay {
+					out.Compacted(proto.ContextBoundary{Source: "system.compact_boundary", Trigger: ev.Compact.Trigger, PreTokens: ev.Compact.Pre, PostTokens: ev.Compact.Post})
+				}
 			case "background_tasks_changed":
 				out.Tasks(ev.Tasks)
 			}
@@ -129,7 +136,11 @@ func ReadClaudeOutput(r io.Reader, shellReady string, out ClaudeOutput) error {
 				ev.Result = answer
 			}
 			answer = ""
-			out.Result(ev.IsError, ev.Result)
+			models := make(map[string]int64, len(ev.ModelUsage))
+			for id, usage := range ev.ModelUsage {
+				models[id] = usage.Window
+			}
+			out.Result(ev.IsError, ev.Result, models)
 		}
 	}
 	return sc.Err()

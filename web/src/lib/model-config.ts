@@ -4,8 +4,10 @@ import { MANAGER_HEADER } from "./manager-choice";
 import { api, enc } from "./api";
 import type { ProviderAPI, ProviderModel } from "./providers";
 import type { ModelCandidates } from "./model-candidates";
+import type { ContextPolicy } from "./turn-model-wire";
 
 export interface ModelBinding {
+  context_policy?: ContextPolicy;
   provider?: string;
   model?: string;
   effort?: string;
@@ -96,6 +98,7 @@ export function usageTokens(u: Pick<Partial<ModelUsage>, "input_tokens" | "outpu
 
 /** A tier of the model profile in use (GET /model-config): what the Agents of one kind of task start on. */
 export interface ModelTier {
+  context_policy?: ContextPolicy;
   name: string;
   launcher: string;
   model?: string;

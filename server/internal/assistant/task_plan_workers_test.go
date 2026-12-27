@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/planwire/plandecode"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -32,6 +35,41 @@ func teamService(t *testing.T) (*Service, *fakeHub) {
 	f.startReply = func(_ map[string]any, sess *proto.Session) { sess.SessionID = fmt.Sprintf("agent-%06d", f.agents) }
 	f.setSessions("mac", proto.Session{SessionID: "m0", MachineID: "mac", Status: proto.StatusIdle})
 	return s, f
+}
+
+func TestContextPolicyMultiWorkerIsolation(t *testing.T) {
+	task := teamPlan()
+	task["context_policy"] = map[string]int{"context_window_tokens": 1000000}
+	workers := task["workers"].([]map[string]any)
+	workers[0]["context_policy"] = map[string]int{"auto_compact_tokens": 367000}
+	workers[1]["context_policy"] = map[string]int{"context_window_tokens": 400000}
+	raw, err := json.Marshal(map[string]any{"tasks": []any{task}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, _, problems := plandecode.Decode(raw, prompts.Tool("task_plan").InputSchema, false)
+	if len(problems) != 0 || len(tasks) != 1 {
+		t.Fatalf("task plan: %v", problems)
+	}
+	plan := planTaskOf(tasks[0])
+	if *plan.ContextPolicy.AutoCompactTokens != 367000 || *plan.ContextPolicy.ContextWindowTokens != 1000000 {
+		t.Fatalf("first worker = %+v", plan.ContextPolicy)
+	}
+	if got := planWorkerTask(plan, plan.Workers[1]).ContextPolicy; got.AutoCompactTokens != nil || *got.ContextWindowTokens != 400000 {
+		t.Fatalf("second worker inherited its sibling's settings: %+v", got)
+	}
+	if got := planWorkerTask(plan, plan.Workers[2]).ContextPolicy; got.AutoCompactTokens != nil || *got.ContextWindowTokens != 1000000 {
+		t.Fatalf("third worker inherited its sibling's settings: %+v", got)
+	}
+	workers[1]["context_policy"] = map[string]string{"auto_compact_tokens": ""}
+	raw, _ = json.Marshal(map[string]any{"tasks": []any{task}})
+	_, _, problems = plandecode.Decode(raw, prompts.Tool("task_plan").InputSchema, false)
+	if len(problems) != 1 {
+		t.Fatalf("malformed worker override: %v", problems)
+	}
+	if code, _ := contextpolicy.ErrorDetails(problems[0]); code != contextpolicy.OutOfRange {
+		t.Fatalf("malformed worker code = %q", code)
+	}
 }
 
 // A task planned for several Agents is one to-do with one supervisor: its own Agent and the others are its members, each

@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
@@ -116,16 +117,30 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		n.prefixObserver().Request(p.id, c.turnModel(), fmt.Sprint(ev.TokenUsage.Total.Tokens), ev.TokenUsage.Reading())
 		if input := ev.TokenUsage.Last.Input; input != nil {
 			c.noteRequest(*input, ev.TokenUsage.Window, c.turnModel())
+			c.mu.Lock()
+			valid := c.contextEvents.Accept(c.turnID, ev.TurnID, ev.TokenUsage.Total.Tokens, *input)
+			model := c.speedModel
+			c.mu.Unlock()
+			if valid {
+				p.mu.Lock()
+				row := proto.Session{Facets: p.liveContext, Model: model}
+				at := harness.ContextPositionOf(row)
+				updated := p.observeContextLocked(at, codex.ContextSample(row, ev.TokenUsage.Reading()))
+				p.mu.Unlock()
+				if updated {
+					n.notifySessionsSoon()
+				}
+			}
 		}
 	case appserver.ThreadCompacted:
-		c.compacted()
+		c.compacted(ev.TurnID, "")
 	case appserver.ItemCompleted:
 		c.mu.Lock()
 		delete(c.files, ev.Item.ID)
 		delete(c.mcpCalls, ev.Item.ID)
 		c.mu.Unlock()
 		if ev.Item.Type == "contextCompaction" {
-			c.compacted()
+			c.compacted(ev.TurnID, ev.Item.ID)
 		}
 		if ev.Item.Type == "agentMessage" {
 			if ix, ok := ev.AsyncQuestion(p.id, p.cwd, time.Now(), nodeclient.HookTimeout); ok && thread != "" && ev.ThreadID == thread {

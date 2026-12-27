@@ -49,11 +49,10 @@ type Profile struct {
 }
 
 func Profiles() []Profile {
-	overview := BridgeHooks{Session: turnmodel.ApplyOverview}
 	profiles := []Profile{
-		{ID: "claude", Hooks: overview, Route: StartClaude, HerdrIntegration: true, SidechainFiles: true, SkillScope: skillscope.Claude, CompactionHook: true},
-		{ID: "codex", Hooks: overview, Route: StartCodex, HerdrIntegration: true, NativeTitle: true, TerminalTurn: true, TerminalExitConfirmation: true, SkillScope: skillscope.Codex},
-		{ID: "agy", Hooks: overview, Route: StartRuntime, HerdrIntegration: true, SkillScope: skillscope.Agy},
+		{ID: "claude", Hooks: BridgeHooks{Session: turnmodel.ApplyOverview, Context: MessagesContext()}, Route: StartClaude, HerdrIntegration: true, SidechainFiles: true, SkillScope: skillscope.Claude, CompactionHook: true},
+		{ID: "codex", Hooks: BridgeHooks{Session: turnmodel.ApplyOverview, Context: AppServerContext()}, Route: StartCodex, HerdrIntegration: true, NativeTitle: true, TerminalTurn: true, TerminalExitConfirmation: true, SkillScope: skillscope.Codex},
+		{ID: "agy", Hooks: BridgeHooks{Session: turnmodel.ApplyOverview, Context: ACPContext()}, Route: StartRuntime, HerdrIntegration: true, SkillScope: skillscope.Agy},
 		{ID: "runtime", Route: StartRuntime},
 	}
 	for i := range profiles {

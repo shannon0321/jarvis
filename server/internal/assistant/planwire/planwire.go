@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Parent identifies a plan's parent. A legacy per-task ID names the parent
@@ -18,6 +19,7 @@ type Parent struct {
 
 // Task is one task of a task_plan call. A field it does not have is refused by name, never read.
 type Task struct {
+	ContextPolicy *proto.ContextPolicy            `json:"context_policy"`
 	Resources     []assistantwire.ResourceRequest `json:"resources"`
 	Title         string                          `json:"title"`
 	Prompt        string                          `json:"prompt"` // the whole assignment
@@ -48,13 +50,14 @@ type Task struct {
 // Worker is one Agent of a task that several Agents work on together: a role, the part of the work it does and the
 // criteria of the task it answers for (by number or text). Machine, Cwd and Tier default to the task's.
 type Worker struct {
-	Title     string   `json:"title"`
-	Prompt    string   `json:"prompt"`
-	Machine   string   `json:"machine,omitempty"`
-	Cwd       string   `json:"cwd,omitempty"`
-	CreateDir bool     `json:"create_dir,omitempty"`
-	Tier      string   `json:"tier,omitempty"`
-	DoneWhen  []string `json:"done_when,omitempty"`
+	ContextPolicy *proto.ContextPolicy `json:"context_policy,omitempty"`
+	Title         string               `json:"title"`
+	Prompt        string               `json:"prompt"`
+	Machine       string               `json:"machine,omitempty"`
+	Cwd           string               `json:"cwd,omitempty"`
+	CreateDir     bool                 `json:"create_dir,omitempty"`
+	Tier          string               `json:"tier,omitempty"`
+	DoneWhen      []string             `json:"done_when,omitempty"`
 }
 
 // Rejected formats validation problems from a rejected task_plan call.

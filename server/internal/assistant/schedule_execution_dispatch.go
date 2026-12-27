@@ -9,8 +9,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -66,7 +66,7 @@ func (s *Service) outgrown(ctx context.Context, t schedule.Task, machine, id str
 	if !ok {
 		return false
 	}
-	used, _ := harnesspolicy.CheckpointUsage(c)
+	used, _ := contextpolicy.Usage(c)
 	if !t.Outgrew(used) {
 		return false
 	}

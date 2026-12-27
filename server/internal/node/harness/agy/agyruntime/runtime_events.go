@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -418,6 +419,10 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		return
 	}
 	u := note.Update
+	var snapshot agy.ContextSnapshot
+	if u.Kind == acp.UpdateUsage && r.cfg.ContextHistory != nil {
+		snapshot = r.cfg.ContextHistory(n.conversation)
+	}
 	id := n.id
 	now := time.Now().UTC()
 	r.mu.Lock()
@@ -548,6 +553,16 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			}
 		}
 	case acp.UpdateUsage:
+		if r.natives[id] == n && current.SessionID != "" && (t == nil || !t.draining) {
+			live = applyContextHistoryLocked(&current, n, snapshot) || live
+			setNativeContext(&current, n)
+			row := (*proto.Session)(&current.sessionRow)
+			if n.contextExport == 0 && u.Used >= 0 {
+				sample := proto.NativeObservation{Basis: "native_usage", UsedTokens: proto.Int64(u.Used), UsableWindowTokens: u.Size,
+					Evidence: "acp.usage_update"}
+				live = harness.ObserveContext(row, harness.ContextPositionOf(*row), sample) || live
+			}
+		}
 		if t != nil {
 			answered := t.open && !t.holding
 			r.closeSegmentLocked(id, t)
@@ -653,6 +668,10 @@ func (r *Runtime) releaseTurn(id string, t *turn) {
 // reported is recorded, and the next accepted input becomes the active turn.
 func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err error) {
 	r.discoverInput(id, t)
+	var snapshot agy.ContextSnapshot
+	if r.cfg.ContextHistory != nil {
+		snapshot = r.cfg.ContextHistory(t.n.conversation)
+	}
 	now := time.Now().UTC()
 	r.mu.Lock()
 	if !slices.Contains(r.turns[id], t) { // released before the prompt's reply
@@ -665,6 +684,9 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	r.turns[id] = slices.DeleteFunc(r.turns[id], func(other *turn) bool { return other == t })
 	current := r.sessions[id]
 	before := current
+	if r.natives[id] == t.n {
+		applyContextHistoryLocked(&current, t.n, snapshot)
+	}
 	var failure *turnFailure
 	switch {
 	case err != nil:

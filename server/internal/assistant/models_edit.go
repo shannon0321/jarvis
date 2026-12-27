@@ -8,8 +8,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings/modelconfig"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
@@ -211,6 +213,14 @@ func (s *Service) validateModel(ctx context.Context, p ModelPurpose, b ModelBind
 	if err := s.checkBindingEffort(ctx, p, b, provider); err != nil {
 		return err
 	}
+	if carriesContextPolicy(p) && !contextpolicy.Empty(b.ContextPolicy) {
+		if p.Kind != "launcher" {
+			return contextpolicy.Refuse(contextpolicy.Unsupported)
+		}
+		if _, err := s.purposeContextSelection(ctx, p, b); err != nil {
+			return err
+		}
+	}
 	if b.PermissionMode != "" {
 		if p.Kind != "launcher" {
 			return i18n.Err("assistant-models.err_permission_mode_launcher_only")
@@ -282,6 +292,48 @@ func (s *Service) validateModel(ctx context.Context, p ModelPurpose, b ModelBind
 		}
 	}
 	return nil
+}
+
+func (s *Service) purposeContextSelection(ctx context.Context, p ModelPurpose, b ModelBinding) (models.Selection, error) {
+	launcher, _ := strings.CutPrefix(b.Provider, "launcher.")
+	tier := ModelTier{Launcher: launcher, Model: b.Model, Effort: b.Effort, ContextPolicy: b.ContextPolicy}
+	if p.launch() == "headless" {
+		ctx = withLauncherPurpose(ctx, "assistant")
+	}
+	if p.MachineID == "" {
+		return s.tierContext(ctx, tier)
+	}
+	return s.selectLaunchContext(ctx, p.MachineID, models.SelectionRequest{
+		Launcher: launcher, Model: b.Model, Effort: b.Effort, ExplicitLauncher: true, ExplicitModel: b.Model != "",
+	}, nil, tier)
+}
+
+func (s *Service) purposeContextSettingsDetails(ctx context.Context, id string) any {
+	p, err := s.modelPurposeDef(ctx, id)
+	if err != nil {
+		return nil
+	}
+	b, err := s.resolveModel(ctx, id)
+	if err != nil {
+		return nil
+	}
+	requested, _, _ := contextpolicy.Inherit(contextpolicy.Layer{Policy: b.ContextPolicy})
+	selected, err := s.purposeContextSelection(ctx, p, b)
+	var sample *proto.NativeObservation
+	if id == purposeMain && selected.ContextBinding != nil {
+		cfg := s.settings(ctx)
+		row, _ := s.session(ctx, cfg.mainRouteMachine(), cfg.Main)
+		if contextpolicy.Equal(selected.ContextBinding, contextpolicy.Binding(row)) {
+			sample = contextpolicy.Native(row)
+		}
+	}
+	report := contextpolicy.Describe(contextpolicy.TierDefault, requested, selected.ContextBinding, sample, selected.ContextCapability)
+	if code, _ := contextpolicy.ErrorDetails(err); code != "" {
+		report.Reason = code
+	}
+	return struct {
+		Context contextpolicy.Report `json:"context"`
+	}{report}
 }
 
 // providerModelUses are the current configurable purposes assigned to provider: a provider in use is not deleted underneath them.

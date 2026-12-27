@@ -1,4 +1,4 @@
-Interrupt alone stops. Add text for a follow-up. Text alone resumes when allowed.
+Stop, follow up, or resume. Context overrides require a stopped Agent and owner approval.
 
 ```json
 {
@@ -12,15 +12,13 @@ Interrupt alone stops. Add text for a follow-up. Text alone resumes when allowed
     "session_id": {
       "type": "string"
     },
-    "text": {
-      "type": "string",
-      "description": "the message, required unless interrupting without replacement text"
-    },
-    "interrupt": {
-      "type": "boolean",
-      "description": "stop the current turn"
-    },
-    "next_check_in": {"type": "string", "description": "when you want to check on the worker again, such as 30m"}
+    "text": {"type": "string"},
+    "interrupt": {"type": "boolean"},
+    "context_policy": {"type": "object", "properties": {
+      "context_window_tokens": {"type": "integer", "minimum": 1},
+      "auto_compact_tokens": {"type": "integer", "minimum": 1}
+    }},
+    "next_check_in": {"type": "string"}
   }
 }
 ```

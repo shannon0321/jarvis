@@ -71,7 +71,7 @@ func checkStartSpeed(params map[string]any, agent startAgent, resume string) err
 // when the machine disappeared, preserving that path's existing early return before speed validation; the resolved
 // params are still returned then so callers can read the configured permission mode.
 func (s *Service) resolveFitPlanTask(ctx context.Context, t *PlanTask) (startAgent, map[string]any, bool, error) {
-	params := map[string]any{"launcher": t.Launcher, "model": t.Model, "effort": t.Effort, "speed": t.Speed, "tier": t.Tier}
+	params := map[string]any{"launcher": t.Launcher, "model": t.Model, "effort": t.Effort, "speed": t.Speed, "tier": t.Tier, "context_policy": t.ContextPolicy}
 	own, err := s.resolveStart(ctx, params)
 	if err != nil {
 		return startAgent{}, nil, false, err
@@ -116,15 +116,12 @@ func (s *Service) validateTaskSelection(ctx context.Context, machine string, own
 	launcher, _ := params["launcher"].(string)
 	model, _ := params["model"].(string)
 	effort, _ := params["effort"].(string)
-	selected, err := s.validateSelection(ctx, machine, models.SelectionRequest{
+	err := s.resolveLaunchSelection(ctx, machine, models.SelectionRequest{
 		Launcher: s.startLauncher(ctx, launcher), Model: model, Effort: effort,
 		ExplicitLauncher: own.launcher != "", ExplicitModel: own.model != "" || own.tier != "",
-	})
+	}, params)
 	if err != nil {
 		return proto.RefuseWork(proto.WorkErrorInvalidArguments, err)
-	}
-	if selected != "" {
-		params["model"] = selected
 	}
 	return nil
 }

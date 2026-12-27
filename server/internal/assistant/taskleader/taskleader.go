@@ -82,11 +82,12 @@ type ReadArgs struct {
 
 // SendArgs is the supervisor's agent_send: one of its workers and the message.
 type SendArgs struct {
-	NextCheckIn string `json:"next_check_in"`
-	TodoID      string `json:"todo_id"`
-	SessionID   string `json:"session_id"` // the member of a to-do with several
-	Text        string `json:"text"`
-	Interrupt   bool   `json:"interrupt"`
+	ContextPolicy json.RawMessage `json:"context_policy"`
+	NextCheckIn   string          `json:"next_check_in"`
+	TodoID        string          `json:"todo_id"`
+	SessionID     string          `json:"session_id"` // the member of a to-do with several
+	Text          string          `json:"text"`
+	Interrupt     bool            `json:"interrupt"`
 	// Summary: for the owner's to-do page, what the supervisor checked and why it sends this; "" when it gave none.
 	Summary string `json:"summary"`
 }
@@ -123,14 +124,14 @@ func DecodeRead(raw json.RawMessage) (ReadArgs, error) {
 func DecodeSend(raw json.RawMessage) (SendArgs, error) {
 	var a SendArgs
 	if err := strict(raw, &a); err != nil {
-		return a, fmt.Errorf("agent_send takes todo_id, session_id, text, interrupt and summary for a worker you supervise (%v)", err)
+		return a, fmt.Errorf("agent_send takes todo_id, session_id, text, interrupt, context_policy, next_check_in and summary (%v)", err)
 	}
 	a.TodoID, a.SessionID, a.Text = strings.TrimSpace(a.TodoID), strings.TrimSpace(a.SessionID), strings.TrimSpace(a.Text)
 	a.Summary = strings.Join(strings.Fields(a.Summary), " ")
 	switch {
 	case a.TodoID == "":
 		return a, errors.New("todo_id is required: the worker's to-do, as its supervision message names it")
-	case a.Text == "" && !a.Interrupt:
+	case a.Text == "" && !a.Interrupt && len(a.ContextPolicy) == 0:
 		return a, errors.New("text is empty")
 	case len(a.Text) > SendMax:
 		return a, fmt.Errorf("text is longer than %d bytes: say it shorter, or put the detail in a file the worker can read", SendMax)

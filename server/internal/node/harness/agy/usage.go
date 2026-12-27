@@ -214,6 +214,21 @@ func (h *Projection) Model() (string, time.Time) { return h.usage.model, h.usage
 // ContextWindow returns the model context window recorded in the transcript, or 0 if none was recorded.
 func (h *Projection) ContextWindow() int { return h.usage.contextWindow }
 
+// ContextSnapshot contains the checkpoint and occupation in one native export.
+type ContextSnapshot struct {
+	Sequence int
+	Cycles   int
+	Used     int
+	Pre      int
+	Model    string
+	Window   int
+}
+
+func (h *Projection) NativeContext() ContextSnapshot {
+	return ContextSnapshot{Sequence: h.seq, Cycles: h.usage.compactions,
+		Used: h.usage.contextTokens, Pre: h.usage.checkpointPreTokens, Model: h.usage.model, Window: h.usage.contextWindow}
+}
+
 // Apply fills the transcript-owned state, without overwriting the runtime's controls or turn error.
 func (h *Projection) Apply(s *proto.Session, pane bool) {
 	h.ApplyWithPolicy(s, pane, ContextPolicy{})

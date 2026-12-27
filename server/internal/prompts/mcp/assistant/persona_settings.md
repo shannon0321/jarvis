@@ -1,4 +1,4 @@
-Change Persona's settings in conversation. `list` gives domains, `list` with `prefix` their keys; `describe` a key before changing it for schema, risk, and rollback; `get` reads one. `set`, `add`, and `remove` apply immediately with a receipt (`dry_run: true` previews, `revert` undoes via `revert_token`), while secret inputs use native owner cards (never ask for secrets in chat). Change only what was asked; call tool_info("persona_settings") for risk levels, model uses, and standing authorizations.
+List domains or keys by prefix. Describe before changing. Writes apply at once with a revert token. Use native cards for secrets and keep secrets out of chat. Change only what the owner asked and preserve standing authorization quotes and scope. Test checks a provider for a model group without saving. Context settings take positive token counts and report sources and native confirmation. Omit fields to inherit.
 
 ```json
 {

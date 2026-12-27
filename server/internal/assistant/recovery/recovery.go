@@ -451,7 +451,7 @@ func (d *Domain) restore(ctx context.Context, to setup) error {
 		if err != nil {
 			return err
 		}
-		if saved != want {
+		if !saved.Equal(want) {
 			if err := d.deps.SetBinding(ctx, id, revision, want); err != nil {
 				return err
 			}

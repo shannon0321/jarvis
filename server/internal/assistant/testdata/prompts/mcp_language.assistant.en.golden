@@ -514,7 +514,7 @@
   },
   {
     "name": "agent_send",
-    "description": "Message, steer, interrupt, assign work to, or update model/effort on an existing coding Agent (or relay text-only to a Persona conversation). Pass task to assign new work or join an open supervised to-do sharing one done_when (task.todo_id); plain text to an Agent whose last task is closed reopens it, and interrupt: true without text stops a turn cleanly. Use task_plan for brand-new Agents or separate parallel lanes, and call tool_info(\"agent_send\") for resuming, handoffs, and attachments.",
+    "description": "Message an Agent or assign task. Resume with task unless it holds your open one. Queued text follows the turn. Check held, expired or unconfirmed input. Conversations take text alone. Settings require owner approval.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -522,24 +522,37 @@
       ],
       "properties": {
         "session_id": {
-          "type": "string",
-          "description": "Agent session or conversation id."
+          "type": "string"
         },
         "text": {
           "type": "string",
-          "description": "The message; empty only to interrupt or set model/effort."
+          "description": "Omit to interrupt or apply settings."
         },
         "interrupt": {
           "type": "boolean",
-          "description": "Stop its turn, drop queued input."
+          "description": "Stop and drop queued input."
         },
         "model": {
           "type": "string",
-          "description": "Owner-approved; alone, updates an idle Agent."
+          "description": "Alone, updates an idle Agent."
         },
         "effort": {
-          "type": "string",
-          "description": "Owner-approved."
+          "type": "string"
+        },
+        "context_policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Token overrides. Omit fields to inherit. Rebind when stopped.",
+          "properties": {
+            "context_window_tokens": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "auto_compact_tokens": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
         },
         "attachments": {
           "type": "array",
@@ -547,7 +560,7 @@
           "items": {
             "type": "integer"
           },
-          "description": "Owner's files this turn, from 1."
+          "description": "Owner's turn files (1-based)."
         },
         "handoff": {
           "type": "object",
@@ -559,7 +572,7 @@
             "until"
           ],
           "additionalProperties": false,
-          "description": "Have it check your stopped to-do todo_id; receiving_todo_id is its own, head a full SHA, check ≤200 chars, until e.g. 36h.",
+          "description": "Receiver checks stopped todo_id. Give its to-do, full SHA, check (≤200c) and duration.",
           "properties": {
             "todo_id": {
               "type": "string"
@@ -584,7 +597,7 @@
             "null"
           ],
           "additionalProperties": false,
-          "description": "Assignment (done_when joins text); omit for a reply.",
+          "description": "Assignment. done_when joins text.",
           "properties": {
             "check_in": {
               "type": "string",
@@ -600,23 +613,22 @@
               "items": {
                 "type": "string"
               },
-              "description": "Checkable results, ≤300 characters each."
+              "description": "Checkable results (≤300c)."
             },
             "todo_id": {
               "type": "string",
-              "description": "Open to-do to join."
+              "description": "Open to-do."
             },
             "replace_leader": {
               "type": "string",
-              "description": "With todo_id: idle leader or sole executor, [machine/]session_id (8+)."
+              "description": "Idle leader or sole executor of todo_id ([machine/]session_id, 8+)."
             },
             "part_of": {
               "type": "string",
               "description": "Related task; default its last, \"\": none."
             },
             "supervisor": {
-              "type": "boolean",
-              "description": "true: Supervisor Agent for the request, else as is."
+              "type": "boolean"
             }
           }
         }
@@ -787,7 +799,7 @@
   },
   {
     "name": "persona_settings",
-    "description": "Change Persona's settings in conversation. `list` gives domains, `list` with `prefix` their keys; `describe` a key before changing it for schema, risk, and rollback; `get` reads one. `set`, `add`, and `remove` apply immediately with a receipt (`dry_run: true` previews, `revert` undoes via `revert_token`), while secret inputs use native owner cards (never ask for secrets in chat). Change only what was asked; call tool_info(\"persona_settings\") for risk levels, model uses, and standing authorizations.",
+    "description": "List domains or keys by prefix. Describe before changing. Writes apply at once with a revert token. Use native cards for secrets and keep secrets out of chat. Change only what the owner asked and preserve standing authorization quotes and scope. Test checks a provider for a model group without saving. Context settings take positive token counts and report sources and native confirmation. Omit fields to inherit.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -858,7 +870,7 @@
   },
   {
     "name": "task_plan",
-    "description": "Dispatch coding Agents on tracked deliverables in the owner's language with explicit machine, cwd, and checkable done_when criteria (receipt means queued, not running). Omit part_of for one standalone Agent; set part_of (and optional group for goal → group → task) from batch 1 for 2+ parallel or staged Agents, with supervisor: true for 3+ subtasks or ongoing roles. Use agent_send for same-directory follow-ups or a collaborator sharing one done_when, and prefer task_plan over bare a2a_create for deliverables. Call tool_info(\"task_plan\") for \u003clauncher\u003e/\u003cmodel\u003e overrides, effects/phase, worktrees, and examples.",
+    "description": "Queue work in the owner's language. Give each task a scope and done_when. Group parallel or staged work under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. For same-directory follow-up or shared results use agent_send(task.todo_id). Model settings require owner approval.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -868,19 +880,18 @@
       "properties": {
         "part_of": {
           "type": "string",
-          "description": "For 2+ tasks of one goal (parent todo_ ID or title); follow-up: prior task."
+          "description": "Parent or prior todo_ ID or title. Omit for standalone."
         },
         "group": {
           "type": "string",
           "maxLength": 256,
           "pattern": "\\S",
-          "description": "Topic under root part_of."
+          "description": "Topic under part_of."
         },
         "tasks": {
           "type": "array",
           "minItems": 1,
           "maxItems": 8,
-          "description": "Slots #1-#8.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -896,12 +907,12 @@
                 "minLength": 1,
                 "maxLength": 4096,
                 "pattern": "\\S",
-                "description": "Short label, no model or machine."
+                "description": "Short label without model or machine."
               },
               "prompt": {
                 "type": "string",
                 "pattern": "\\S",
-                "description": "Goal, limits, facts. Repo/owner rules are added."
+                "description": "Goal, limits and facts. Rules are added."
               },
               "machine": {
                 "type": "string",
@@ -909,20 +920,18 @@
                 "description": "machines_list ID."
               },
               "repo": {
-                "type": "string",
-                "description": "Repo (rules)."
+                "type": "string"
               },
               "cwd": {
                 "type": "string",
-                "description": "Runs here; no auto-worktree."
+                "description": "Set the working directory explicitly."
               },
               "create_dir": {
                 "type": "boolean",
                 "description": "Mkdir cwd (1 lvl)."
               },
               "supervisor": {
-                "type": "boolean",
-                "description": "true: 3+ subtasks or ongoing."
+                "type": "boolean"
               },
               "done_when": {
                 "type": "array",
@@ -940,12 +949,25 @@
               "model": {
                 "type": "string",
                 "maxLength": 256,
-                "pattern": "^\\s*(~?[A-Za-z0-9][A-Za-z0-9._/:@\\[\\]-]*)?\\s*$",
-                "description": "Owner override."
+                "pattern": "^\\s*(~?[A-Za-z0-9][A-Za-z0-9._/:@\\[\\]-]*)?\\s*$"
               },
               "effort": {
-                "type": "string",
-                "description": "Owner override."
+                "type": "string"
+              },
+              "context_policy": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Token counts. Omit fields to inherit.",
+                "properties": {
+                  "context_window_tokens": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "auto_compact_tokens": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
               },
               "todo_id": {
                 "type": "string",
@@ -979,8 +1001,7 @@
                 "enum": [
                   "verify",
                   "effect"
-                ],
-                "description": "verify checks; effect follows."
+                ]
               },
               "effects": {
                 "type": "array",
@@ -1030,8 +1051,7 @@
                 "type": "string",
                 "enum": [
                   "wake"
-                ],
-                "description": "wake caller on end."
+                ]
               },
               "attachments": {
                 "type": "array",
@@ -2053,7 +2073,7 @@
   },
   {
     "name": "a2a_create",
-    "description": "Start a peer Agent (returns its address; Main wakes when a standalone peer's first turn ends). Use task_plan for supervised work, a2a_send for warm peers. Defaults: your computer, cwd and run settings (remote needs cwd). Prefer a tier; Agents need an approved launcher.",
+    "description": "Start a peer and get its address. Main wakes after a standalone peer's first turn. Use task_plan for supervision and a2a_send for warm peers. Prefer a tier and an approved launcher. Defaults follow yours. Remote peers need cwd and an approved launcher.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -2064,16 +2084,14 @@
         "prompt": {
           "type": "string",
           "maxLength": 12000,
-          "description": "The whole assignment."
+          "description": "Full assignment."
         },
         "title": {
           "type": "string",
-          "maxLength": 60,
-          "description": "One line."
+          "maxLength": 60
         },
         "machine_id": {
-          "type": "string",
-          "description": "Default yours."
+          "type": "string"
         },
         "cwd": {
           "type": "string",
@@ -2081,11 +2099,11 @@
         },
         "create_dir": {
           "type": "boolean",
-          "description": "Create cwd's last folder if missing."
+          "description": "Create one cwd level."
         },
         "repo": {
           "type": "string",
-          "description": "Its repository, when cwd is not one."
+          "description": "Repository if cwd is outside it."
         },
         "launcher": {
           "type": "string",
@@ -2093,30 +2111,43 @@
         },
         "tier": {
           "type": "string",
-          "description": "A listed preset."
+          "description": "Listed preset."
         },
         "model": {
           "type": "string",
-          "description": "Exact listed id, with any vendor/ or [1m]; omit for default."
+          "description": "Exact listed ID, including vendor/ or [1m]."
         },
         "effort": {
           "type": "string",
-          "description": "A level the model lists, such as high."
+          "description": "Listed effort."
+        },
+        "context_policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Owner-approved token counts. Omit to inherit.",
+          "properties": {
+            "context_window_tokens": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "auto_compact_tokens": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
         },
         "scope": {
           "type": "string",
-          "maxLength": 1000,
-          "description": "Its assigned scope."
+          "maxLength": 1000
         },
         "deliverable": {
           "type": "string",
-          "maxLength": 1000,
-          "description": "What it must hand back."
+          "maxLength": 1000
         },
         "max_turns": {
           "type": "integer",
           "minimum": 1,
-          "description": "Inputs, the opening one included."
+          "description": "Input count including the first."
         },
         "fanout_limit": {
           "type": "integer",

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
 	"github.com/shannon0321/jarvis/server/internal/node/applaunch"
@@ -100,6 +101,21 @@ func (n *Node) launcherModelChannel(ctx context.Context, name, agentType string,
 	if err != nil {
 		return catalog, err
 	}
+	if !assistantLauncherPurpose(ctx) && slices.ContainsFunc(catalog.Models, func(row proto.AgentModel) bool {
+		return row.ContextCapability != nil
+	}) && n.structuredLauncher(name, catalog.Agent) == "" {
+		driver, _ := n.startRuntime(name)
+		if driver == nil || driver.builtin == "" {
+			catalog.Models = slices.Clone(catalog.Models)
+			for i := range catalog.Models {
+				if cap := catalog.Models[i].ContextCapability; cap != nil {
+					unsupported := *cap
+					unsupported.Evidence, unsupported.Reason = "", contextpolicy.Unsupported
+					catalog.Models[i].ContextCapability = &unsupported
+				}
+			}
+		}
+	}
 	return n.nativeHarness(catalog.Agent).Bridge().Models(ctx, catalog)
 }
 
@@ -130,6 +146,10 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 			}
 			reader := catalogsrc.New(catalogsrc.Dependencies{
 				Env: n.catalogEnvironment(name, spec),
+				SupportsContext: func(cap proto.ModelContextCapability) bool {
+					native := n.nativeHarness(kind)
+					return native != nil && native.Bridge().SupportsContext(cap)
+				},
 				Exec: func(ctx context.Context, argv, unsetEnv []string) ([]byte, error) {
 					cmd, err := n.launcherCmd(ctx, name, unsetEnvSetup(unsetEnv), argv...)
 					if err != nil {
@@ -191,7 +211,10 @@ func (n *Node) catalogSpec(name, given string) (modelcatalog.CatalogSpec, string
 	case remote && managed.CatalogOnly:
 		spec = modelcatalog.CatalogSpec{Source: modelcatalog.Source{Kind: "static", Models: modelcatalog.Declared(managed).Models},
 			Closed: true, DefaultModel: managed.Model}
-	case remote && managed.Catalog != nil:
+		if managed.Catalog != nil {
+			spec.ContextModels = managed.Catalog.ContextModels
+		}
+	case remote && managed.Catalog != nil && managed.Catalog.Source.Kind != "":
 		spec = *managed.Catalog
 	case local && declared.Catalog != nil:
 		spec = *declared.Catalog
@@ -201,6 +224,9 @@ func (n *Node) catalogSpec(name, given string) (modelcatalog.CatalogSpec, string
 		}
 		if remote {
 			spec.CheckFlagOverride = false
+			if managed.Catalog != nil {
+				spec.ContextModels = managed.Catalog.ContextModels
+			}
 		}
 	}
 	if spec.Policy == nil {

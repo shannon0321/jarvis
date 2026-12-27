@@ -38,6 +38,7 @@ type ownSetting struct {
 	change func(ctx context.Context, action string, v json.RawMessage) (*ownChange, error)
 	// noCurrent: list leaves the value out (reading it costs a call to another computer); get still reads it.
 	noCurrent bool
+	details   func(context.Context) any
 	meta      settings.Meta // what describe says beyond the definition, and the read a revert_token takes back
 }
 
@@ -96,16 +97,13 @@ func (s *Service) ownSettings() []ownSetting {
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.mainBackgroundFolded(ctx)), nil },
 			set: s.setMainBackgroundFolded},
 		{Setting: Setting{Key: "assistant.main_compact_window", Title: "Main chat compaction window", Actions: getSet,
-			About: "400000 (the default): the main conversation is compacted at about this many tokens (and sent /compact when " +
-				"idle at 75% of it) instead of its model's whole window, when it runs on a launcher Persona manages that declares " +
-				"a larger one; fewer tokens re-read every turn and rewritten after a long pause, while early details stay in the " +
-				"task ledger and the old conversation. 0: the launcher's window, as for every other conversation and Agent. " +
-				"Applies from the main conversation's next message while it is idle",
+			About: "Legacy launch window for managed Main conversations. 400000 by default, or 0 to follow the launcher. " +
+				"Main's rollover uses the confirmed native compaction threshold and usable window.",
 			Value: "0, or a whole number of tokens, 100000–10000000"},
 			get: func(ctx context.Context) (string, error) {
 				return fmt.Sprint(mainCompactWindowOf(s.settings(ctx))), nil
 			},
-			set: s.setMainCompactWindow},
+			set: s.setMainCompactWindow, details: s.mainContextSettingsDetails},
 		{Setting: Setting{Key: "assistant.meeting_transcription_default", Title: "Meeting transcription", Actions: getSet,
 			About: prompts.RenderMeetingTranscriptionSetting(), Value: "device or hub"},
 			get: s.getMeetingTranscriptionDefault, set: s.setMeetingTranscriptionDefault},
@@ -219,7 +217,7 @@ func (s *Service) ownSettings() []ownSetting {
 				"changes or removes one tier, in every profile unless profiles names some (a switch then keeps it)",
 			Value: settings.ModelTiersValue},
 			get: s.getModelTiers,
-			set: s.setModelTiers},
+			set: s.setModelTiers, details: s.tierContextSettingsDetails},
 		{Setting: Setting{Key: admissionSettingsKey, Title: "Execution Agent admission gate", Actions: getSet,
 			About: "the lines an execution Agent's start is checked against on every computer: enabled, load_per_core, min_memory_bytes, " +
 				"max_claude_procs (and the hub machine's own hub_* lines, per-machine overrides), and the per-direction cap. " +
@@ -322,7 +320,7 @@ func (r settingsRegistry) Entries() []settings.Entry {
 	out := make([]settings.Entry, 0, len(own))
 	for _, entry := range own {
 		out = append(out, settings.Entry{
-			Setting: entry.Setting, Get: entry.get, NoCurrent: entry.noCurrent, Meta: entry.meta,
+			Setting: entry.Setting, Get: entry.get, Details: entry.details, NoCurrent: entry.noCurrent, Meta: entry.meta,
 			Title:   func(l i18n.Lang) string { return settingTitle(l, entry) },
 			Prepare: entry.prepare,
 		})

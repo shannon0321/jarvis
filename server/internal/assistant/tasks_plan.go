@@ -23,6 +23,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire/plandecode"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -33,13 +34,23 @@ import (
 // planTaskOf is a task as task_plan's arguments have it (planwire), as the plan keeps it. Its todo_id is the todo to
 // run on (PlanTask.ReuseTodo); the plan's own todo_id, the todo a started task became, is the hub's to set.
 func planTaskOf(w planwire.Task) PlanTask {
-	t := PlanTask{Title: w.Title, Prompt: w.Prompt, Machine: w.Machine, MachinePolicy: strings.TrimSpace(w.MachinePolicy), Cwd: w.Cwd, CreateDir: w.CreateDir, DoneWhen: w.DoneWhen,
+	t := PlanTask{ContextPolicy: w.ContextPolicy, Title: w.Title, Prompt: w.Prompt, Machine: w.Machine, MachinePolicy: strings.TrimSpace(w.MachinePolicy), Cwd: w.Cwd, CreateDir: w.CreateDir, DoneWhen: w.DoneWhen,
 		Role: w.Role, Tier: w.Tier, Model: w.Model, Effort: w.Effort, ReuseTodo: strings.TrimSpace(w.TodoID), Supersedes: strings.TrimSpace(w.Supersedes),
 		PartOf: w.PartOf, After: w.After, OnDone: w.OnDone, Resources: w.Resources,
 		AutoSupervisor: w.Supervisor, Phase: w.Phase, Effects: slices.Compact(slices.Sorted(slices.Values(w.Effects))),
 		Workers: slices.Clone(w.Workers), RepoHint: strings.TrimSpace(w.Repo)}
+	for i := range t.Workers {
+		worker := &t.Workers[i]
+		if strings.TrimSpace(worker.Tier) == "" || strings.TrimSpace(worker.Tier) == strings.TrimSpace(w.Tier) {
+			policy, _, _ := contextpolicy.Inherit(contextpolicy.Layer{Policy: worker.ContextPolicy}, contextpolicy.Layer{Policy: w.ContextPolicy})
+			if !contextpolicy.Empty(&policy) {
+				worker.ContextPolicy = &policy
+			}
+		}
+	}
 	if len(t.Workers) > 0 { // the first worker is the task's own Agent: where it runs is where the task runs
 		first := t.Workers[0]
+		t.ContextPolicy = first.ContextPolicy
 		t.Machine, t.Cwd, t.Tier = cmp.Or(strings.TrimSpace(first.Machine), t.Machine), cmp.Or(strings.TrimSpace(first.Cwd), t.Cwd), cmp.Or(strings.TrimSpace(first.Tier), t.Tier)
 		t.CreateDir = first.CreateDir || t.CreateDir
 	}
@@ -118,6 +129,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		t.Reroute = nil
 		t.Title, t.Prompt, t.Cwd = strings.TrimSpace(t.Title), strings.TrimSpace(t.Prompt), strings.TrimSpace(t.Cwd)
 		t.Model, t.Tier, t.Effort = strings.TrimSpace(t.Model), strings.TrimSpace(t.Tier), strings.TrimSpace(t.Effort)
+		problems = appendTaskError(problems, i, contextpolicy.ValidateValues(t.ContextPolicy))
 		problems = appendTaskError(problems, i, t.checkRole())
 		problems = appendTaskError(problems, i, t.checkWorkers())
 		problems = appendTaskError(problems, i, t.normalizeMachinePolicy())
@@ -341,6 +353,9 @@ func (t *PlanTask) checkWorkers() error {
 	seen := map[string]bool{}
 	for j := range t.Workers {
 		w := &t.Workers[j]
+		if err := contextpolicy.ValidateValues(w.ContextPolicy); err != nil {
+			return fmt.Errorf("worker %d: %w", j+1, err)
+		}
 		w.Title, w.Prompt = strings.TrimSpace(w.Title), strings.TrimSpace(w.Prompt)
 		w.Machine, w.Cwd, w.Tier = strings.TrimSpace(w.Machine), strings.TrimSpace(w.Cwd), strings.TrimSpace(w.Tier)
 		a, err := membership.NewAssignment(w.Title, w.DoneWhen, 0, criteria)
@@ -365,6 +380,7 @@ func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
 	d, own := t, t.storedLaunch() // as the plan keeps it: what its own Agent's start filled in from a tier or a policy is that one's
 	d.Launcher, d.Model, d.Effort, d.Speed, d.Permission, d.Ultracode = own.launcher, own.model, own.effort, own.speed, own.permission, own.ultracode
 	d.Machine, d.Cwd, d.Tier = cmp.Or(w.Machine, t.Machine), cmp.Or(w.Cwd, t.Cwd), cmp.Or(w.Tier, own.tier)
+	d.ContextPolicy = w.ContextPolicy
 	d.CreateDir = w.CreateDir || (t.CreateDir && d.Machine == t.Machine && d.Cwd == t.Cwd)
 	if d.Machine != t.Machine || d.Tier != own.tier { // a launcher and mode fitted to the task's computer are its own
 		d.Permission, d.defaulted = "", false

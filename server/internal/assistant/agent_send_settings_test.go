@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/workerror"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -29,6 +30,24 @@ func modeCalls(f *fakeHub, sid string) []map[string]any {
 		}
 	}
 	return out
+}
+
+func TestContextPolicySettingsOnlyRefusesAnOldPeerBeforeEffects(t *testing.T) {
+	s, f, accepted := acceptedPlanTask(t, nil)
+	longRow(f, proto.StatusDone, "done")
+	args, err := json.Marshal(map[string]any{
+		"session_id": longAgent, "context_policy": map[string]int{"auto_compact_tokens": 367000},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.sendFromTool(t.Context(), "server", "conv1", args)
+	if code, _ := contextpolicy.ErrorDetails(err); code != contextpolicy.Unsupported {
+		t.Fatalf("settings-only admission = %v", err)
+	}
+	if len(modeCalls(f, longAgent)) != 0 || len(sentToAgent(f)) != 0 || todoNow(s, accepted.ID).DoneAt == nil {
+		t.Fatal("a refused context policy changed the Agent or its task")
+	}
 }
 
 func TestAgentSendSettingsOnlyOnIdleClosedTodoDoesNotReopen(t *testing.T) {

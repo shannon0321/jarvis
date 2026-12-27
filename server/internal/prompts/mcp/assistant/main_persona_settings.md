@@ -1,4 +1,4 @@
-Persona's own settings, changed in conversation. `list` gives domains, `list` with `prefix` (e.g. `models.`) their keys; `describe` a key before changing it for value schema, risk, checks, and rollback; `get` reads one. `set`, `add`, and `remove` apply immediately with a receipt (`revert_token` undoes via `revert`); risk `self` probes live and auto-rolls back on failure. Connections, launcher gateways/keys, and secret inputs use native owner cards (never ask for or send secrets in chat); change only what the owner asked, and call tool_info("persona_settings") for `launchers`, `tool_policy`, `hooks`, `connections.a2a`, and standing authorizations.
+List domains or keys by prefix. Describe before changing, including `launchers` and `connections.a2a`. Writes apply at once with a revert token. Self changes require a probe and revert if the next turn fails. Wait for native cards for connections, launcher gateways or secrets. Keep secrets out of chat. Change only what the owner asked and preserve authorization quotes and scope. Context settings take positive token counts and report sources and native confirmation. Omit fields to inherit.
 
 ```json
 {
@@ -11,8 +11,8 @@ Persona's own settings, changed in conversation. `list` gives domains, `list` wi
       "type": ["string", "number", "integer", "boolean", "object", "array", "null"],
       "description": "set: the new value; add: the item; test: what describe says; revert: the revert_token"
     },
-    "id": {"type": "string", "description": "remove: which item (from get)"},
-    "dry_run": {"type": "boolean", "description": "check a change without saving it"}
+    "id": {"type": "string", "description": "Item ID from get"},
+    "dry_run": {"type": "boolean", "description": "Validate without saving"}
   },
   "additionalProperties": false
 }

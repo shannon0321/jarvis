@@ -120,10 +120,11 @@ type sendOpts struct {
 	DismissNotice bool `json:"dismiss_notice"`
 	// Launcher (and its model) resumes a session that is not running when nothing on this machine says which
 	// launcher it ran with: the hub sends "New Agent"'s (hub/send.go). A recorded or inferred launcher wins.
-	Launcher         string `json:"launcher"`
-	Model            string `json:"model"`
-	Effort           string `json:"effort"`
-	ModelFingerprint string `json:"model_fingerprint"`
+	Launcher                  string `json:"launcher"`
+	Model                     string `json:"model"`
+	Effort                    string `json:"effort"`
+	ModelFingerprint          string `json:"model_fingerprint"`
+	ContextBindingFingerprint string `json:"context_binding_fingerprint"`
 	// ApplySwitch: the user's own message from the chat of a session with a pending launcher switch, which carries the
 	// switch out before it is typed (launcher_switch.go). Without it (any other sender) the message goes on the launcher
 	// the agent runs on and the switch keeps waiting.

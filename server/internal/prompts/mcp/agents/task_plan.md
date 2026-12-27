@@ -1,4 +1,4 @@
-Dispatch coding Agents on tracked deliverables in the owner's language with explicit machine, cwd, and checkable done_when criteria (receipt means queued, not running). Omit part_of for one standalone Agent; set part_of (and optional group for goal → group → task) from batch 1 for 2+ parallel or staged Agents, with supervisor: true for 3+ subtasks or ongoing roles. Use agent_send for same-directory follow-ups or a collaborator sharing one done_when, and prefer task_plan over bare a2a_create for deliverables. Call tool_info("task_plan") for <launcher>/<model> overrides, effects/phase, worktrees, and examples.
+Queue work in the owner's language. Give each task a scope and done_when. Group parallel or staged work under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. For same-directory follow-up or shared results use agent_send(task.todo_id). Model settings require owner approval.
 
 ```json
 {
@@ -6,28 +6,24 @@ Dispatch coding Agents on tracked deliverables in the owner's language with expl
   "additionalProperties": false,
   "required": ["tasks"],
   "properties": {
-    "part_of": {"type": "string", "description": "For 2+ tasks of one goal (parent todo_ ID or title); follow-up: prior task."},
-    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Topic under root part_of."},
+    "part_of": {"type": "string", "description": "Parent or prior todo_ ID or title. Omit for standalone."},
+    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Topic under part_of."},
     "tasks": {
       "type": "array",
       "minItems": 1,
       "maxItems": 8,
-      "description": "Slots #1-#8.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["title", "prompt", "machine", "done_when"],
         "properties": {
-          "title": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "description": "Short label, no model or machine."},
-          "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits, facts. Repo/owner rules are added."},
+          "title": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "description": "Short label without model or machine."},
+          "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits and facts. Rules are added."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID."},
-          "repo": {"type": "string", "description": "Repo (rules)."},
-          "cwd": {"type": "string", "description": "Runs here; no auto-worktree."},
+          "repo": {"type": "string"},
+          "cwd": {"type": "string", "description": "Set the working directory explicitly."},
           "create_dir": {"type": "boolean", "description": "Mkdir cwd (1 lvl)."},
-          "supervisor": {
-            "type": "boolean",
-            "description": "true: 3+ subtasks or ongoing."
-          },
+          "supervisor": {"type": "boolean"},
           "done_when": {
             "type": "array",
             "minItems": 1,
@@ -37,10 +33,17 @@ Dispatch coding Agents on tracked deliverables in the owner's language with expl
           },
           "tier": {"type": "string", "description": "machines_list tier."},
           "model": {
-            "type": "string", "maxLength": 256, "pattern": "^\\s*(~?[A-Za-z0-9][A-Za-z0-9._/:@\\[\\]-]*)?\\s*$",
-            "description": "Owner override."
+            "type": "string", "maxLength": 256, "pattern": "^\\s*(~?[A-Za-z0-9][A-Za-z0-9._/:@\\[\\]-]*)?\\s*$"
           },
-          "effort": {"type": "string", "description": "Owner override."},
+          "effort": {"type": "string"},
+          "context_policy": {
+            "type": "object", "additionalProperties": false,
+            "description": "Token counts. Omit fields to inherit.",
+            "properties": {
+              "context_window_tokens": {"type": "integer", "minimum": 1},
+              "auto_compact_tokens": {"type": "integer", "minimum": 1}
+            }
+          },
           "todo_id": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
             "description": "Rerun this to-do (no live Agent)."
@@ -60,7 +63,7 @@ Dispatch coding Agents on tracked deliverables in the owner's language with expl
             "items": {"type": "string", "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"},
             "description": "Wait on todo_/#1-#8."
           },
-          "phase": {"type": "string", "enum": ["verify", "effect"], "description": "verify checks; effect follows."},
+          "phase": {"type": "string", "enum": ["verify", "effect"]},
           "effects": {"type": "array", "items": {"type": "string", "enum": ["merge", "push", "deploy-test", "deploy-production", "send", "delete", "spend"]}, "description": "Irreversible actions asked."},
           "resources": {
             "type": "array",
@@ -76,9 +79,7 @@ Dispatch coding Agents on tracked deliverables in the owner's language with expl
               }
             }
           },
-          "on_done": {
-            "type": "string", "enum": ["wake"], "description": "wake caller on end."
-          },
+          "on_done": {"type": "string", "enum": ["wake"]},
           "attachments": {
             "type": "array",
             "maxItems": 8,

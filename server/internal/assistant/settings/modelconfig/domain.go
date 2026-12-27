@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -61,7 +63,8 @@ type Use struct {
 	// Own: it keeps a record of its own (a category, or a use set apart from its category); otherwise it follows Parent.
 	Own bool
 	// ConfigDirs: it chooses the profile its new conversations start in.
-	ConfigDirs bool
+	ConfigDirs    bool
+	ContextPolicy bool
 }
 
 type Dependencies struct {
@@ -76,7 +79,8 @@ type Dependencies struct {
 	// ModelID refuses what is not a model ID (a launcher purpose passes its model to the agent as --model).
 	ModelID func(string) error
 	// Uses are the built-in uses; each gets a models.<id> key.
-	Uses []Use
+	Uses          []Use
+	ContextReport func(context.Context, string) any
 	// Name is a built-in use's name in a language.
 	Name     func(i18n.Lang, string) string
 	Language func(context.Context) i18n.Lang
@@ -181,6 +185,9 @@ func (d *Domain) plan(ctx context.Context, p Purpose, in Patch) (planned, *Failu
 	}
 	if present(in.PermissionMode) && f.Kind != "launcher" {
 		return bad(i18n.Err("assistant-models.err_permission_mode_launcher_only"))
+	}
+	if present(in.ContextPolicy) && !slices.Contains(f.Fields, "context_policy") {
+		return bad(contextpolicy.Refuse(contextpolicy.Unsupported))
 	}
 	b, err := in.Apply(f.Override)
 	if err != nil {

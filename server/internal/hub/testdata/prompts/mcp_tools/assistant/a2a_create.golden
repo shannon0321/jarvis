@@ -1,6 +1,6 @@
 {
   "name": "a2a_create",
-  "description": "Start a peer Agent (returns its address; Main wakes when a standalone peer's first turn ends). Use task_plan for supervised work, a2a_send for warm peers. Defaults: your computer, cwd and run settings (remote needs cwd). Prefer a tier; Agents need an approved launcher.",
+  "description": "Start a peer and get its address. Main wakes after a standalone peer's first turn. Use task_plan for supervision and a2a_send for warm peers. Prefer a tier and an approved launcher. Defaults follow yours. Remote peers need cwd and an approved launcher.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
@@ -11,16 +11,14 @@
       "prompt": {
         "type": "string",
         "maxLength": 12000,
-        "description": "The whole assignment."
+        "description": "Full assignment."
       },
       "title": {
         "type": "string",
-        "maxLength": 60,
-        "description": "One line."
+        "maxLength": 60
       },
       "machine_id": {
-        "type": "string",
-        "description": "Default yours."
+        "type": "string"
       },
       "cwd": {
         "type": "string",
@@ -28,11 +26,11 @@
       },
       "create_dir": {
         "type": "boolean",
-        "description": "Create cwd's last folder if missing."
+        "description": "Create one cwd level."
       },
       "repo": {
         "type": "string",
-        "description": "Its repository, when cwd is not one."
+        "description": "Repository if cwd is outside it."
       },
       "launcher": {
         "type": "string",
@@ -40,30 +38,43 @@
       },
       "tier": {
         "type": "string",
-        "description": "A listed preset."
+        "description": "Listed preset."
       },
       "model": {
         "type": "string",
-        "description": "Exact listed id, with any vendor/ or [1m]; omit for default."
+        "description": "Exact listed ID, including vendor/ or [1m]."
       },
       "effort": {
         "type": "string",
-        "description": "A level the model lists, such as high."
+        "description": "Listed effort."
+      },
+      "context_policy": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Owner-approved token counts. Omit to inherit.",
+        "properties": {
+          "context_window_tokens": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "auto_compact_tokens": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
       },
       "scope": {
         "type": "string",
-        "maxLength": 1000,
-        "description": "Its assigned scope."
+        "maxLength": 1000
       },
       "deliverable": {
         "type": "string",
-        "maxLength": 1000,
-        "description": "What it must hand back."
+        "maxLength": 1000
       },
       "max_turns": {
         "type": "integer",
         "minimum": 1,
-        "description": "Inputs, the opening one included."
+        "description": "Input count including the first."
       },
       "fanout_limit": {
         "type": "integer",

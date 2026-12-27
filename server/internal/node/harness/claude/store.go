@@ -31,25 +31,26 @@ const storedFor = 7 * 24 * time.Hour
 
 // stored is one session in State.
 type stored struct {
-	Isolated    bool              `json:"isolated,omitempty"`
-	TaskWorker  bool              `json:"task_worker,omitempty"`
-	Session     string            `json:"session_id"`
-	Native      string            `json:"native_id,omitempty"` // the Claude session it goes on in, when not its own
-	Fork        *pendingFork      `json:"pending_fork,omitempty"`
-	Launcher    string            `json:"launcher"`
-	Cwd         string            `json:"cwd"`
-	Workspace   string            `json:"workspace_id,omitempty"`
-	Title       string            `json:"title,omitempty"`
-	TitleSource proto.TitleSource `json:"title_source,omitempty"`
-	TitleManual bool              `json:"title_manual,omitempty"`
-	Mode        string            `json:"permission_mode,omitempty"`
-	Model       string            `json:"model,omitempty"`
-	Effort      string            `json:"effort,omitempty"`
-	Archived    bool              `json:"archived,omitempty"`
-	LastStatus  string            `json:"last_status,omitempty"`
-	TurnError   string            `json:"turn_error,omitempty"`
-	StartedAt   time.Time         `json:"started_at"`
-	UpdatedAt   time.Time         `json:"updated_at"`
+	Binding     *proto.LaunchBinding `json:"context_binding,omitempty"`
+	Isolated    bool                 `json:"isolated,omitempty"`
+	TaskWorker  bool                 `json:"task_worker,omitempty"`
+	Session     string               `json:"session_id"`
+	Native      string               `json:"native_id,omitempty"` // the Claude session it goes on in, when not its own
+	Fork        *pendingFork         `json:"pending_fork,omitempty"`
+	Launcher    string               `json:"launcher"`
+	Cwd         string               `json:"cwd"`
+	Workspace   string               `json:"workspace_id,omitempty"`
+	Title       string               `json:"title,omitempty"`
+	TitleSource proto.TitleSource    `json:"title_source,omitempty"`
+	TitleManual bool                 `json:"title_manual,omitempty"`
+	Mode        string               `json:"permission_mode,omitempty"`
+	Model       string               `json:"model,omitempty"`
+	Effort      string               `json:"effort,omitempty"`
+	Archived    bool                 `json:"archived,omitempty"`
+	LastStatus  string               `json:"last_status,omitempty"`
+	TurnError   string               `json:"turn_error,omitempty"`
+	StartedAt   time.Time            `json:"started_at"`
+	UpdatedAt   time.Time            `json:"updated_at"`
 	// Uncertain are the client IDs of inputs nobody knows Claude took: a repeat of one is told so by the next runner
 	// too, never sent as new.
 	Uncertain []string `json:"uncertain_inputs,omitempty"`
@@ -97,7 +98,7 @@ func (r *Runtime) restored(v stored) *session {
 	if !validUUID(v.Session) || v.Native != "" && !validUUID(v.Native) {
 		return nil
 	}
-	s := r.newSession(launch{Isolated: v.Isolated, TaskWorker: v.TaskWorker, ID: v.Session, NativeID: v.Native, Launcher: v.Launcher, Cwd: v.Cwd,
+	s := r.newSession(launch{Binding: v.Binding, Isolated: v.Isolated, TaskWorker: v.TaskWorker, ID: v.Session, NativeID: v.Native, Launcher: v.Launcher, Cwd: v.Cwd,
 		Model: v.Model, Mode: v.Mode, Effort: v.Effort})
 	s.native, s.stored = true, true
 	if f := v.Fork; f != nil && (r.cfg.Transcript == nil || r.transcriptPath(s) == "") {
@@ -118,6 +119,9 @@ func (r *Runtime) restored(v stored) *session {
 	s.row.Title, s.row.TitleSource, s.row.TitleManual = v.Title, v.TitleSource, v.TitleManual
 	s.row.Status, s.row.UpdatedAt, s.row.TurnError = v.LastStatus, v.UpdatedAt, v.TurnError
 	s.goOffline()
+	if v.Binding != nil {
+		s.setFacets(func(f *proto.SessionFacets) { f.ContextBinding = v.Binding })
+	}
 	s.row.SetStartedAt(v.StartedAt)
 	return s
 }
@@ -153,7 +157,7 @@ func (s *session) goOffline() {
 // record is s as State keeps it; s.mu is held.
 func (s *session) record() stored {
 	row, l := s.row, s.launch
-	rec := stored{Isolated: l.Isolated, TaskWorker: l.TaskWorker, Session: row.SessionID, Native: l.NativeID, Launcher: l.Launcher, Cwd: row.Cwd, Workspace: row.WorkspaceID,
+	rec := stored{Binding: l.Binding, Isolated: l.Isolated, TaskWorker: l.TaskWorker, Session: row.SessionID, Native: l.NativeID, Launcher: l.Launcher, Cwd: row.Cwd, Workspace: row.WorkspaceID,
 		Title: row.Title, TitleSource: row.TitleSource, TitleManual: row.TitleManual, Mode: l.Mode, Model: l.Model,
 		Effort: l.Effort, Archived: row.Archived, LastStatus: s.lastStatus(), TurnError: row.TurnError, StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
 	if l.Fork && s.pending == nil {

@@ -30,6 +30,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -1455,6 +1456,13 @@ func (s *Service) leaderAgentSend(ctx context.Context, lead TodoAgent, args json
 	if err != nil {
 		return proto.ToolResult{}, err
 	}
+	policy, err := contextpolicy.Decode(a.ContextPolicy)
+	if err != nil {
+		return proto.ToolResult{}, err
+	}
+	if contextpolicy.Empty(policy) && a.Text == "" && !a.Interrupt {
+		return proto.ToolResult{}, errors.New("text is empty")
+	}
 	w, err := s.leaderWorker(ctx, lead, a.TodoID)
 	if err != nil {
 		return proto.ToolResult{}, err
@@ -1469,6 +1477,27 @@ func (s *Service) leaderAgentSend(ctx context.Context, lead TodoAgent, args json
 	agent, ok := workerAgent(onlyMember(w, member))
 	if !ok || !agent.Active() || !s.currentLeaderWorker(ctx, lead, w, agent) {
 		return proto.ToolResult{}, errLeaderScope
+	}
+	var binding *proto.LaunchBinding
+	if !contextpolicy.Empty(policy) {
+		if a.Interrupt {
+			return proto.ToolResult{}, contextpolicy.Refuse(contextpolicy.RequiresRebind)
+		}
+		m, online := s.device(ctx, agent.MachineID)
+		c, listed := s.session(ctx, agent.MachineID, agent.SessionID)
+		if !online || !listed {
+			return proto.ToolResult{}, contextpolicy.Refuse(contextpolicy.Unverified)
+		}
+		binding, err = s.agentContextSelection(ctx, m, c, "", "", policy, stoppedAgent(c) || agentguard.ExitedTerminal(c))
+		if err != nil {
+			return proto.ToolResult{}, err
+		}
+		if a.Text == "" {
+			return s.applyAgentContextOnly(ctx, lead.MachineID, lead.SessionID, m, c, binding, a.NextCheckIn != "", args)
+		}
+		if !contextpolicy.Equal(binding, contextpolicy.Binding(c)) || c.PendingInteractions != 0 {
+			return proto.ToolResult{}, contextpolicy.Refuse(contextpolicy.RequiresRebind)
+		}
 	}
 	var nextCheck, floorNote = time.Time{}, ""
 	if a.NextCheckIn != "" {
@@ -1514,16 +1543,18 @@ func (s *Service) leaderAgentSend(ctx context.Context, lead TodoAgent, args json
 			return s.currentLeaderWorker(ctx, lead, w, agent)
 		})
 	}
-	if res, handled, err := s.leaderAnswerWorkerQuestion(ctx, lead, w, agent, a.Text); handled {
-		return res, err
+	if binding == nil {
+		if res, handled, err := s.leaderAnswerWorkerQuestion(ctx, lead, w, agent, a.Text); handled {
+			return res, err
+		}
 	}
 	sent, err := s.sendTaskInput(ownerfence.WithObserver(ctx, s.ownerInputRef(lead.MachineID, lead.SessionID)),
-		onlyMember(w, member), a.Text, false, true, "agent-send-"+randomHex(16))
+		onlyMember(w, member), a.Text, false, true, "agent-send-"+randomHex(16), binding)
 	if errors.Is(err, errTaskAgentsStopped) {
 		return proto.ToolResult{}, fmt.Errorf("worker %s was stopped by the owner and cannot receive messages. The main conversation handles new dispatch", w.ID)
 	}
 	if err != nil {
-		return sent, fmt.Errorf("the message to worker %s did not go: %v", w.ID, err)
+		return sent, fmt.Errorf("the message to worker %s did not go: %w", w.ID, err)
 	}
 	sent.Content[0].Text = fmt.Sprintf("Worker %s (%q): %s.", w.ID, w.Title, sent.Content[0].Text)
 	return sent, nil

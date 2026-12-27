@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
@@ -456,6 +457,14 @@ func (n *Node) decorateState(s *proto.Session, managesModel bool) (sessions.Reco
 		s.StartedByPersona = true
 		s.Launcher = st.Launcher
 		s.SetCreationID(st.CreationID)
+		if st.ContextBinding != nil && contextpolicy.Binding(*s) == nil {
+			var facets proto.SessionFacets
+			if s.Facets != nil {
+				facets = *s.Facets
+			}
+			facets.ContextBinding = st.ContextBinding
+			s.Facets = &facets
+		}
 		s.OffLauncher = n.offLauncher(s.SessionID) // its claude not started by Persona's command (offlauncher.go)
 		if st.TaskExecution {
 			classifyTaskTurnFailure(s)

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -789,11 +790,18 @@ func (d *decoder) setContext(used, window int, request *usage) {
 	if used > 0 {
 		s.row.ContextTokens = proto.Tokens32(used)
 	}
-	if d.w != nil && d.w.limits.ContextWindow > 0 {
-		window = d.w.limits.ContextWindow
+	if request != nil && used > 0 {
+		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{
+			Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(int64(used))})
 	}
 	if window > 0 {
+		o := contextpolicy.Native(s.row)
 		s.row.ContextWindow = proto.Tokens32(window)
+		if o != nil && o.UsableWindowTokens > 0 && int64(window) != o.UsableWindowTokens &&
+			int64(window) != o.NominalWindowTokens && int64(window) != o.SelectedWindowTokens {
+			harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{
+				UsableWindowTokens: int64(window), Evidence: "result.modelUsage"})
+		}
 	}
 	s.setFacets(func(f *proto.SessionFacets) {
 		meter := proto.ContextMeter{Source: proto.ContextSourceReported}
@@ -836,6 +844,7 @@ func (d *decoder) system(child string, e envelope, line []byte) (bool, string) {
 	case "init":
 		if child == "" && validUUID(e.SessionID) && e.SessionID != s.transcript() {
 			s.launch.NativeID = e.SessionID
+			harness.StartContext(&s.row, e.SessionID, s.launch.Binding)
 			d.saveState = true
 		}
 		s.overviewControl = claudeplugin.VersionAtLeast(e.Version, overviewControlVersion)
@@ -852,8 +861,17 @@ func (d *decoder) system(child string, e envelope, line []byte) (bool, string) {
 	case "compact_boundary":
 		if child == "" {
 			s.row.Compaction = nil
+			boundary := &proto.ContextBoundary{Source: "system.compact_boundary", Trigger: e.Compact.Trigger}
+			if e.Compact.Pre > 0 {
+				boundary.PreTokens = proto.Int64(int64(e.Compact.Pre))
+			}
+			if e.Compact.Post > 0 {
+				boundary.PostTokens = proto.Int64(int64(e.Compact.Post))
+			}
+			harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{CompactBoundary: boundary})
+			s.row.ContextTokens = proto.Tokens32(e.Compact.Post)
+			d.setContext(e.Compact.Post, 0, nil)
 		}
-		d.setContext(e.Compact.Post, 0, nil)
 		d.append(s, child, e.UUID, proto.Item{Role: "system", Kind: proto.KindNotice,
 			Compact: &proto.Compact{Trigger: e.Compact.Trigger, PreTokens: e.Compact.Pre},
 			Facets: &proto.ItemFacets{Notice: &proto.NoticeFacet{Code: proto.NoticeCodeCompacted, Severity: proto.NoticeSeverityInfo},
@@ -1053,12 +1071,14 @@ func (d *decoder) result(child string, e envelope) {
 		s.row.Model = model
 	}
 	window := 0
+	var nativeModel string
 	uses := make([]proto.TokenUsage, 0, len(e.ModelUsage))
 	for _, id := range slices.Sorted(maps.Keys(e.ModelUsage)) {
 		u := e.ModelUsage[id]
 		uses = append(uses, usage{u.Input, u.Output, u.CacheRead, u.CacheWrite}.tokens(e.UUID, id))
 		if id == model || len(e.ModelUsage) == 1 {
 			window = u.Window
+			nativeModel = id
 		}
 	}
 	if len(uses) == 0 && e.Usage != nil {
@@ -1099,6 +1119,10 @@ func (d *decoder) result(child string, e envelope) {
 		s.launch.ResumeID, s.launch.ResumeAt, s.launch.Fork = "", "", false
 		s.pending = nil
 	}
+	if !failed && !interrupted && window > 0 {
+		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{
+			NativeModel: nativeModel, SelectedWindowTokens: int64(window), Evidence: "result.modelUsage"})
+	}
 	d.setContext(0, window, nil)
 	for _, u := range uses {
 		s.row.OutputTokens += int(max(u.Output, 0))
@@ -1118,7 +1142,7 @@ func (d *decoder) result(child string, e envelope) {
 		d.keepLogged(s.record())
 	}
 	if !failed && s.overviewControl && s.modelResult == nil {
-		go d.sampleOverview(s, d.w, s.row.Facets.Context)
+		go d.sampleOverview(s, d.w, s.row.Facets.Context, harness.ContextPositionOf(s.row))
 	}
 	if s.modelResult != nil {
 		select {

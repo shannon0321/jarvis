@@ -12,6 +12,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assetrecovery"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
@@ -442,6 +443,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 				s.row.Compaction = &proto.Compaction{State: proto.CompactionRunning, StartedAt: r.cfg.Clock.Now().UTC()}
 			} else {
 				s.row.Compaction = nil
+				s.noteContextBoundary(e.TurnID, e.Item.ID)
 			}
 		}
 		if s.turn != "" && s.turn == e.TurnID {
@@ -469,6 +471,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		s.tokenUsage(e)
 	case "thread/compacted":
 		s.row.Compaction = nil
+		s.noteContextBoundary(e.TurnID, "")
 		r.upsertLocked(s, -1, proto.Item{TS: r.cfg.Clock.Now().UTC(), Role: "system", Kind: proto.KindNotice,
 			Facets: &proto.ItemFacets{TurnID: e.TurnID, Notice: &proto.NoticeFacet{Code: proto.NoticeCodeCompacted}}})
 	case "item/commandExecution/terminalInteraction", "process/exited", "backgroundEvent":
@@ -633,6 +636,13 @@ func (p *companion) reasoningDeltaLocked(s *companionSession, summary bool, e na
 func (s *companionSession) tokenUsage(event nativeEvent) {
 	last := event.TokenUsage.Last
 	telemetry := event.TokenUsage.Reading()
+	tokens := int64(-1)
+	if telemetry.UsedTokens != nil {
+		tokens = *telemetry.UsedTokens
+	}
+	if s.contextEvents.Accept(cmp.Or(s.turn, s.lastTurn), event.TurnID, event.TokenUsage.Total.Tokens, tokens) {
+		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), ContextSample(s.row, telemetry))
+	}
 	if total := event.TokenUsage.Total.Tokens; total > s.usageTotal {
 		s.usageTotal = total
 		if s.turn != "" && event.TurnID == s.turn {

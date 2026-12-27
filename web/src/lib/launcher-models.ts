@@ -11,6 +11,7 @@ import type { ModelBinding } from "./model-config";
 import type { PanelPrice } from "./model-panel";
 import { EFFORTS } from "./session-actions";
 import type { Launcher, ModelCatalogEntry, Session } from "./types";
+import type { ModelContextCapability } from "./turn-model-wire";
 
 export interface AgentModel extends ModelCatalogEntry {
   /** What a start sends as `model` (Claude Code's aliases too: opus, sonnet…). */
@@ -25,6 +26,7 @@ export interface AgentModel extends ModelCatalogEntry {
   /** Thinking efforts it takes, weakest first; none: no effort setting. */
   efforts?: string[];
   default_effort?: string;
+  context_capability?: ModelContextCapability;
   /** Native speed choices (Codex serviceTiers), preserved rather than inferred from the model name. */
   service_tiers?: Session["service_tiers"];
   /** An ID the user typed before that ran here, remembered on the hub for this computer and launcher (#1644): listed

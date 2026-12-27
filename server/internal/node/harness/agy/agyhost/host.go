@@ -4,6 +4,7 @@ package agyhost
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -73,7 +74,9 @@ type Profile struct {
 	// Window is the session's checkpoint window in tokens. The server gets the
 	// smallest contextWindow preset that holds it and the exact threshold in
 	// AutoCompactOverrideEnv; 0 keeps the owner's.
-	Window uint32
+	Window          uint32
+	ContextPreset   string
+	CompactOverride string
 	// Assistant: one of the assistant's conversations, whose skills follow the node's skill scope (Config.SkillMask).
 	Assistant bool
 	// Bypass is a session that allows every action: the CLI runs Persona's own tools without asking, so no approval
@@ -158,8 +161,12 @@ func hostEnvironment(home string, profile Profile) []string {
 	if runtime.GOOS == "darwin" {
 		env = append(env, darwinPath(home, os.Getenv("PATH")))
 	}
-	if profile.Window > 0 {
-		env = append(env, AutoCompactOverrideEnv+"="+strconv.FormatUint(uint64(profile.Window), 10))
+	override := profile.CompactOverride
+	if override == "" && profile.Window > 0 {
+		override = strconv.FormatUint(uint64(profile.Window), 10)
+	}
+	if override != "" {
+		env = append(env, AutoCompactOverrideEnv+"="+override)
 	}
 	return env
 }
@@ -405,7 +412,7 @@ func writeSettings(path, owner string, profile Profile) error {
 			return err
 		}
 	}
-	if preset := ContextWindowPreset(profile.Window); preset != "" {
+	if preset := cmp.Or(profile.ContextPreset, ContextWindowPreset(profile.Window)); preset != "" {
 		settings["contextWindow"] = preset
 	}
 	return writeJSON(path, settings)

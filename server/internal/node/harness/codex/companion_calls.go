@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
@@ -19,41 +20,42 @@ import (
 )
 
 type runtimeParams struct {
-	answer           bool          // internal reply to an async question, never decoded from the wire
-	OwnerInput       bool          `json:"owner_input"`
-	WaitForIdle      bool          `json:"wait_for_idle"`
-	SessionID        string        `json:"session_id"`
-	ResumeID         string        `json:"resume_session_id"`
-	Launcher         string        `json:"launcher"`
-	Cwd              string        `json:"cwd"`
-	Text             string        `json:"text"`
-	Prompt           string        `json:"prompt"`
-	Title            string        `json:"title"`
-	MessageID        string        `json:"client_msg_id"`
-	Images           []proto.Image `json:"images"`
-	Model            string        `json:"model"`
-	Effort           string        `json:"effort"`
-	Mode             string        `json:"permission_mode"`
-	ReadOnly         bool          `json:"readonly"`
-	OnlyIdle         bool          `json:"only_idle"`
-	Assistant        bool          `json:"assistant"`
-	Since            int           `json:"since_seq"`
-	After            *int          `json:"after_seq"`
-	Before           int           `json:"before_seq"`
-	From             int           `json:"from_seq"`
-	Through          int           `json:"through_seq"`
-	Turns            int           `json:"turns"`
-	VisibleExchanges bool          `json:"visible_exchanges"`
-	Limit            int           `json:"limit"`
-	LazyImages       bool          `json:"lazy_images"`
-	History          string        `json:"history"`
-	ItemID           string        `json:"item_id"`
-	AtItem           string        `json:"at_item_id"`
-	NumTurns         int           `json:"num_turns"`
-	Occurrence       int           `json:"occurrence"`
-	PromptsAfter     *int          `json:"prompts_after"`
-	Restore          string        `json:"restore"`
-	Roots            []string      `json:"roots"`
+	ContextBinding   *proto.LaunchBinding `json:"context_binding"`
+	answer           bool                 // internal reply to an async question, never decoded from the wire
+	OwnerInput       bool                 `json:"owner_input"`
+	WaitForIdle      bool                 `json:"wait_for_idle"`
+	SessionID        string               `json:"session_id"`
+	ResumeID         string               `json:"resume_session_id"`
+	Launcher         string               `json:"launcher"`
+	Cwd              string               `json:"cwd"`
+	Text             string               `json:"text"`
+	Prompt           string               `json:"prompt"`
+	Title            string               `json:"title"`
+	MessageID        string               `json:"client_msg_id"`
+	Images           []proto.Image        `json:"images"`
+	Model            string               `json:"model"`
+	Effort           string               `json:"effort"`
+	Mode             string               `json:"permission_mode"`
+	ReadOnly         bool                 `json:"readonly"`
+	OnlyIdle         bool                 `json:"only_idle"`
+	Assistant        bool                 `json:"assistant"`
+	Since            int                  `json:"since_seq"`
+	After            *int                 `json:"after_seq"`
+	Before           int                  `json:"before_seq"`
+	From             int                  `json:"from_seq"`
+	Through          int                  `json:"through_seq"`
+	Turns            int                  `json:"turns"`
+	VisibleExchanges bool                 `json:"visible_exchanges"`
+	Limit            int                  `json:"limit"`
+	LazyImages       bool                 `json:"lazy_images"`
+	History          string               `json:"history"`
+	ItemID           string               `json:"item_id"`
+	AtItem           string               `json:"at_item_id"`
+	NumTurns         int                  `json:"num_turns"`
+	Occurrence       int                  `json:"occurrence"`
+	PromptsAfter     *int                 `json:"prompts_after"`
+	Restore          string               `json:"restore"`
+	Roots            []string             `json:"roots"`
 }
 
 type nativeThread struct {
@@ -382,6 +384,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 				return nil, &rpc.Error{Code: "unsupported"}
 			}
 			if existing.row.Status == proto.StatusOffline {
+				p.ContextBinding = cmp.Or(p.ContextBinding, contextpolicy.Binding(existing.row))
 				s.row.SessionID = existing.row.SessionID
 				s.history = existing.history
 				s.revision = existing.revision
@@ -396,6 +399,10 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 				s.row.Title, s.row.TitleSource, s.row.TitleManual = existing.row.Title, existing.row.TitleSource, existing.row.TitleManual
 				s.row.SetStartedAt(existing.row.StartedAt())
 				break
+			}
+			if p.ContextBinding != nil && !contextpolicy.Equal(p.ContextBinding, contextpolicy.Binding(existing.row)) {
+				r.mu.Unlock()
+				return nil, contextpolicy.Refuse(contextpolicy.RequiresRebind)
 			}
 			if profile.Name != existing.row.Launcher ||
 				p.Mode != "" && p.Mode != existing.row.PermissionMode ||
@@ -445,9 +452,9 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 		approval, sandbox := nativePolicy(p.Mode)
 		params["approvalPolicy"], params["sandbox"] = approval, sandbox
 	}
-	config := map[string]any{}
-	if p.Effort != "" && p.Effort != "auto" {
-		config["model_reasoning_effort"] = p.Effort
+	config, err := ThreadContextConfig(p.ContextBinding, p.Effort)
+	if err != nil {
+		return nil, err
 	}
 	if len(config) != 0 {
 		params["config"] = config
@@ -483,6 +490,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 		return nil, &rpc.Error{Code: "fork_mismatch"}
 	}
 	r.mu.Lock()
+	harness.StartContext(&s.row, thread.ID, p.ContextBinding)
 	if s.row.SourceThreadID = thread.ID; !s.nameLocked(thread.Name) {
 		s.promptTitleLocked(cmp.Or(thread.Preview, p.Prompt, p.Text)) // a new thread's first message is the one it starts with
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -41,6 +42,7 @@ type Request struct {
 
 // PendingRollover is a deferred cutover armed mid-turn and executed after turn end.
 type PendingRollover struct {
+	NativeIdentity    contextpolicy.NativeIdentity
 	ContextPercent    int
 	Epoch             int64
 	Expired           bool
@@ -82,6 +84,8 @@ type RolloverState struct {
 
 // SessionTarget describes the current main conversation session and its context telemetry.
 type SessionTarget struct {
+	NativeIdentity    contextpolicy.NativeIdentity
+	NativeContext     bool
 	Epoch             int64
 	Busy              bool
 	MachineID         string
@@ -93,6 +97,7 @@ type SessionTarget struct {
 	PermissionMode    string
 	Status            string
 	ContextTokens     int
+	PeakContextTokens int
 	ContextWindow     int
 	MainCompactWindow int
 	TurnCount         int
@@ -127,6 +132,7 @@ type RolloverAck struct {
 
 // CutoverRequest carries everything the host needs to atomically create and activate the successor session.
 type CutoverRequest struct {
+	NativeIdentity contextpolicy.NativeIdentity
 	Checkpoint
 	Epoch             int64
 	RolloverID        string

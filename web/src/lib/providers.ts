@@ -60,6 +60,9 @@ function metaOf(m: ReportedMeta): ReportedMeta {
 /** GET /api/v1/launchers' managed launcher (hub LauncherView): never key/header/env values, only
  *  has_key / has_headers / has_env and header_names; the device scope's fields (lib/provider-scope.ts) when present. */
 export interface ProviderView extends ScopeView {
+  context_policy?: import("./turn-model-wire").ContextPolicy;
+  model_context_policies?: Record<string, import("./turn-model-wire").ContextPolicy>;
+  context_models?: Record<string, import("./turn-model-wire").ModelContextCapability>;
   name: string;
   /** The name it shows, in any language (one added from a preset gets the provider's). */
   display_name?: string;

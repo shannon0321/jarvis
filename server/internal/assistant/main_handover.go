@@ -12,6 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -187,17 +188,19 @@ func (h rolloverHost) CreateAndSwitchMain(ctx context.Context, req rollover.Cuto
 	cur, known := h.s.session(ctx, req.MachineID, req.PreviousSessionID)
 	launcher, model, effort := rollover.InheritExecution(hasPick, pick.Launcher, pick.Model, pick.Effort, cur)
 	cfg := h.s.settings(ctx)
-	if !known || cfg.Main != req.PreviousSessionID || cfg.mainRouteMachine() != req.MachineID {
+	if !known || cfg.Main != req.PreviousSessionID || cfg.mainRouteMachine() != req.MachineID ||
+		contextpolicy.Identity(contextpolicy.Native(cur)) != req.NativeIdentity {
 		return rollover.CutoverResult{}, errors.New("main conversation changed before cutover")
 	}
+	launcher, model, effort = cmp.Or(launcher, cur.Launcher, sessionEngineAgent(cur)), cmp.Or(model, cur.Model), cmp.Or(effort, cur.Effort)
+	policy := rolloverContextPolicy(cur, launcher, model)
 	handoff, err := json.Marshal(mainHandoff{Summary: req.Seed, Rollover: true})
 	if err != nil {
 		return rollover.CutoverResult{}, err
 	}
 	_, err = h.s.beginLogicalSwitch(ctx, req.MachineID, req.PreviousSessionID, logicalSwitchRequest{
 		OperationID: req.RolloverID, ExpectedEpoch: req.Epoch, MachineID: h.s.logicalExecutionMachine(ctx, req.MachineID, req.PreviousSessionID),
-		Launcher: cmp.Or(launcher, cur.Launcher, sessionEngineAgent(cur)),
-		Model:    cmp.Or(model, cur.Model), Effort: cmp.Or(effort, cur.Effort),
+		Launcher: launcher, Model: model, Effort: effort, ContextPolicy: policy,
 		PermissionMode: cur.PermissionMode, handoff: handoff, snapshot: req.Snapshot,
 	})
 	if err == nil || req.Auto || req.Epoch != 1 || !rollover.LegacySegmentPeer(err) {
@@ -206,8 +209,26 @@ func (h rolloverHost) CreateAndSwitchMain(ctx context.Context, req rollover.Cuto
 	return h.switchLegacyMain(ctx, req, cur, pick, hasPick, launcher, model, effort)
 }
 
+func rolloverContextPolicy(row proto.Session, launcher, model string) *proto.ContextPolicy {
+	b := contextpolicy.Binding(row)
+	if b == nil || b.Launcher != launcher || !proto.SameLauncherModel(b.Model, model) {
+		return nil
+	}
+	var policy proto.ContextPolicy
+	if b.WindowSource == contextpolicy.Override {
+		policy.ContextWindowTokens = b.Policy.ContextWindowTokens
+	}
+	if b.AutoCompactSource == contextpolicy.Override {
+		policy.AutoCompactTokens = b.Policy.AutoCompactTokens
+	}
+	if contextpolicy.Empty(&policy) {
+		return nil
+	}
+	return &policy
+}
+
 func (h rolloverHost) switchLegacyMain(ctx context.Context, req rollover.CutoverRequest, cur proto.Session, pick modelPick, hasPick bool, launcher, model, effort string) (rollover.CutoverResult, error) {
-	newSess, err := h.s.startConversationOn(ctx, StartParams{MachineID: req.MachineID, Launcher: launcher, Model: model, Effort: effort, PermissionMode: cur.PermissionMode, Origin: OriginUser}, true)
+	newSess, err := h.s.startConversationOn(ctx, StartParams{MachineID: req.MachineID, Launcher: launcher, Model: model, Effort: effort, PermissionMode: cur.PermissionMode, Origin: OriginUser, ContextPolicy: rolloverContextPolicy(cur, launcher, model)}, true)
 	if err != nil {
 		return rollover.CutoverResult{}, err
 	}

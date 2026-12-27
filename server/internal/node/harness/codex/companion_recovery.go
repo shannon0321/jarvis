@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assetrecovery"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -24,6 +26,7 @@ type activeRecovery struct {
 }
 
 type recoverySnapshot struct {
+	binding    *proto.LaunchBinding
 	sessionID  string
 	launcher   string
 	threadID   string
@@ -93,6 +96,7 @@ func (r *Runtime) runRestrictedAssetRecovery(ctx context.Context, s *companionSe
 		return
 	}
 	snap := recoverySnapshot{
+		binding:    contextpolicy.Binding(s.row),
 		sessionID:  s.row.SessionID,
 		launcher:   s.row.Launcher,
 		threadID:   s.row.SourceThreadID,
@@ -214,14 +218,21 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 		approval, sandbox := nativePolicy(snap.mode)
 		params["approvalPolicy"], params["sandbox"] = approval, sandbox
 	}
-	if snap.effort != "" && snap.effort != "auto" {
-		params["config"] = map[string]any{"model_reasoning_effort": snap.effort}
+	config, err := ThreadContextConfig(snap.binding, snap.effort)
+	if err != nil {
+		r.mu.Lock()
+		s.rebuildingThread = false
+		r.mu.Unlock()
+		return "", err
+	}
+	if len(config) > 0 {
+		params["config"] = config
 	}
 
 	stepCtx, cancel := context.WithTimeout(ctx, restrictedRecoveryStepTimeout)
 	defer cancel()
 	var started threadReply
-	err := app.wire.Call(stepCtx, "thread/start", params, &started)
+	err = app.wire.Call(stepCtx, "thread/start", params, &started)
 
 	r.mu.Lock()
 	s.rebuildingThread = false
@@ -247,6 +258,8 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 	delete(app.threads, snap.threadID)
 	app.threads[started.Thread.ID] = s
 	s.row.SourceThreadID = started.Thread.ID
+	harness.StartContext(&s.row, started.Thread.ID, snap.binding)
+	s.contextEvents, s.usageTotal = ContextEvents{}, 0
 	s.threadPermission = threadPermission(started)
 	if snap.model != "" {
 		s.row.Model = snap.model

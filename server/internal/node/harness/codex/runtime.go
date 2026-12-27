@@ -84,6 +84,7 @@ type companionSession struct {
 	lastTurn                                           string
 	turnUsage                                          []proto.TokenUsage
 	usageTotal                                         int64
+	contextEvents                                      ContextEvents
 	items                                              []proto.Item
 	history                                            string
 	revision                                           int

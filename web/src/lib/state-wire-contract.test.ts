@@ -50,6 +50,18 @@ it("clears omitted compact state while keeping detail outside that projection", 
   expect(sessionFromSummary(detail, cleared)).toEqual({ ...cleared, queued: detail.queued });
 });
 
+it("keeps the confirmed Manager context projection with its native generation", () => {
+  const { sessions: [, row] } = sample<{ sessions: Session[] }>(sessions, "session_turn_facets");
+  expect(row.facets?.context_telemetry).toMatchObject({
+    basis: "total",
+    state: "effective",
+    limit_tokens: 367000,
+    used_tokens: 128450,
+  });
+  expect(row.facets?.native_context?.cycle).toBe(2);
+  expect(row.facets?.native_context?.binding_fingerprint).toBe(row.facets?.context_binding?.fingerprint);
+});
+
 it("reads decision and interaction references independently of their presentation", () => {
   const { decisions: [linked, unlinked] } = sample<{ decisions: ExternalDecision[] }>(requests, "external_decision_references");
   expect(new Set([linked.id, linked.dedupe_key, linked.todo_id, linked.external_ref, linked.inbox_item_id]).size).toBe(5);

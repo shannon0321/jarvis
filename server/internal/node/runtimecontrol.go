@@ -163,6 +163,7 @@ func launcherModelsOf(h *runtimeConn, name string) (proto.LauncherModels, bool) 
 
 // runtimeStartParams are what session.start passes to a runtime.
 type runtimeStartParams struct {
+	ContextBinding                *proto.LaunchBinding
 	Async                         bool
 	CreateDir                     bool
 	Cwd, Prompt, Launcher         string

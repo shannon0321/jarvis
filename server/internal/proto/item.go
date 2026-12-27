@@ -640,15 +640,16 @@ type WorkReceipt struct {
 	SessionTitle string `json:"session_title,omitempty"`
 	InputID      string `json:"input_id,omitempty"`
 	// InteractionID identifies an answer that did not enqueue a conversation input.
-	InteractionID string   `json:"interaction_id,omitempty"`
-	At            string   `json:"at,omitempty"`
-	Delivery      string   `json:"delivery,omitempty"`
-	Reason        string   `json:"reason,omitempty"`
-	TodoID        string   `json:"todo_id,omitempty"`
-	PlanID        string   `json:"plan_id,omitempty"`
-	TodoIDs       []string `json:"todo_ids,omitempty"`
-	Count         int      `json:"count,omitempty"`
-	ErrorCode     string   `json:"error_code,omitempty"`
+	InteractionID string          `json:"interaction_id,omitempty"`
+	At            string          `json:"at,omitempty"`
+	Delivery      string          `json:"delivery,omitempty"`
+	Reason        string          `json:"reason,omitempty"`
+	TodoID        string          `json:"todo_id,omitempty"`
+	PlanID        string          `json:"plan_id,omitempty"`
+	TodoIDs       []string        `json:"todo_ids,omitempty"`
+	Count         int             `json:"count,omitempty"`
+	ErrorCode     string          `json:"error_code,omitempty"`
+	ErrorDetails  json.RawMessage `json:"error_details,omitempty"`
 	// QueuedBehind: a task queued for a busy Agent waits behind this to-do; its message goes by itself once that closes.
 	// Delivery reads accepted. Absent from older managers, and dropped by older nodes.
 	QueuedBehind string `json:"queued_behind,omitempty"`

@@ -2,12 +2,15 @@ package rollover
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -292,6 +295,75 @@ func TestFreshUsageCrossingSurvivesANativeResetBeforeIdle(t *testing.T) {
 		synctest.Wait()
 		if len(h.cutovers) != 1 {
 			t.Fatal("missing checkpoint after native reset")
+		}
+	})
+}
+
+func TestNativeContextReplayAcrossCheckpointsAndRollover(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		row := proto.Session{SessionID: "main", Status: proto.StatusWorking}
+		harness.StartContextGeneration(&row, "thread", "generation", nil)
+		if report := contextpolicy.Project(row); report.State != contextpolicy.AwaitingConfirmation || report.LimitTokens != 0 {
+			t.Fatalf("unconfirmed projection = %+v", report)
+		}
+		replay := func(used int64) {
+			t.Helper()
+			sample := proto.NativeObservation{UsedTokens: proto.Int64(used), Basis: contextpolicy.BasisTotal,
+				UsableWindowTokens: 950000, AutoCompactAtTokens: 367000, AutoCompactEnabled: proto.Bool(true)}
+			if !harness.ObserveContext(&row, harness.ContextPositionOf(row), sample) {
+				t.Fatal("current sample was rejected")
+			}
+			wire, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row = proto.Session{}
+			if err := json.Unmarshal(wire, &row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		replay(128450)
+		report := contextpolicy.Project(row)
+		if report.State != contextpolicy.Effective || *report.UsedTokens*100/report.LimitTokens != 35 {
+			t.Fatalf("expected 35%% of the native trigger: %+v", report)
+		}
+		target := SessionTargetFromProto("box", "main", row, 400000)
+		if target.FullAt() != 275250 {
+			t.Fatalf("Main threshold = %d", target.FullAt())
+		}
+		h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: target}}
+		d := New(Dependencies{Host: h})
+		for cycle := 1; cycle <= 2; cycle++ {
+			replay(275250)
+			before := harness.ContextPositionOf(row)
+			if !harness.ObserveContext(&row, before, proto.NativeObservation{CompactBoundary: &proto.ContextBoundary{Source: "fixture"}}) {
+				t.Fatal("compaction missing")
+			}
+			if harness.ObserveContext(&row, before, proto.NativeObservation{UsedTokens: proto.Int64(367001)}) {
+				t.Fatal("accepted a pre-compaction sample")
+			}
+			if o := contextpolicy.Native(row); o.Cycle != cycle || o.UsedTokens != nil {
+				t.Fatalf("compaction state = %+v", o)
+			}
+			replay(128450)
+			if reading := contextpolicy.Project(row); *reading.UsedTokens*100/reading.LimitTokens != 35 {
+				t.Fatalf("first fresh sample after compaction = %+v", reading)
+			}
+			// The Manager first sees each cycle after the native inventory has coalesced the crossing.
+			h.main = SessionTargetFromProto("box", "main", row, 400000)
+			d.ObserveUsage(t.Context(), "box", "main", []proto.Session{row}, 400000)
+		}
+		row.Status = proto.StatusIdle
+		h.main = SessionTargetFromProto("box", "main", row, 400000)
+		d.OnTurnEnded(t.Context(), "box", "main")
+		if len(h.asked) != 1 {
+			t.Fatal("Main lost the crossing when native context reset")
+		}
+		<-time.After(91 * time.Second)
+		synctest.Wait()
+		if len(h.cutovers) != 1 {
+			t.Fatalf("cutovers = %d", len(h.cutovers))
 		}
 	})
 }

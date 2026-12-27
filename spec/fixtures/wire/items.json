@@ -621,6 +621,64 @@
     }
   },
   {
+    "name": "items_context_policy_refusal",
+    "description": "Context policy refusals identify the rejected field and value.",
+    "source": [
+      "server/internal/proto/item.go: WorkReceipt",
+      "server/internal/assistant/tools.go: withRefusalReceipt"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "has_more": false,
+      "items": [
+        {
+          "id": "entry_refused#0",
+          "seq": 11,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "assistant",
+          "kind": "tool_use",
+          "tool_use_id": "call_refused",
+          "tool_name": "mcp__persona__agent_send",
+          "tool_input": {
+            "session_id": "agent_example",
+            "context_policy": {
+              "auto_compact_tokens": 0
+            }
+          }
+        },
+        {
+          "id": "entry_refused#1",
+          "seq": 12,
+          "ts": "2026-01-02T03:04:05Z",
+          "role": "user",
+          "kind": "tool_result",
+          "text": "The requested context policy is outside the supported range.",
+          "tool_use_id": "call_refused",
+          "is_error": true,
+          "work_receipt": {
+            "v": 1,
+            "tool": "agent_send",
+            "error_code": "context_policy_out_of_range",
+            "error_details": {
+              "field": "auto_compact_tokens",
+              "requested": 0
+            }
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/1/is_error": true,
+        "/items/1/work_receipt/delivery": null,
+        "/items/1/work_receipt/error_details/field": "auto_compact_tokens",
+        "/items/1/work_receipt/error_details/requested": 0
+      }
+    }
+  },
+  {
     "name": "items_work_queued",
     "description": "A task for a busy Agent is accepted and waits behind its current to-do.",
     "source": [

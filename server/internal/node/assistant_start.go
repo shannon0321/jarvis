@@ -17,6 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/extension/sandbox"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -240,6 +241,11 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 			return nil, sourceErr
 		}
 	}
+	launchContext, err := harness.MessagesContext().Bind(execution.ContextBinding)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, launchContext.Argv...)
 	compaction := n.assistantCompactionPolicy(launcher, cwd, settings, execution)
 	if hooks == "" && n.launcherOwnSettings(startCtx, launcher) != "" {
 		compaction.ownSettings = ""
@@ -250,7 +256,7 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 		n.logger.Printf("assistant %s: starts with every tool loaded: %s refused tool search for model %q", short(id), launcher, execution.Model)
 	}
 	var settingsErr error
-	settings, settingsErr = n.assistantCompactionSettings(id, cwd, settings, compaction)
+	settings, settingsErr = n.assistantCompactionSettings(id, cwd, settings, compaction, launchContext.Env...)
 	if settingsErr != nil {
 		return nil, settingsErr
 	}
@@ -287,7 +293,7 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 	if model != "" {
 		model = n.claudeModelArg(launcher, model) // no tier alias for a gateway (#10365); "" its default
 	}
-	if model != "" {
+	if model = cmp.Or(launchContext.Model, model); model != "" {
 		args = append(args, "--model", model)
 	}
 	// bypassPermissions only takes as a flag at start; the other modes are set with a control request (syncAssistantModes).
@@ -313,7 +319,7 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 		startEnv = append(startEnv, toolSearchEnv+"="+toolSearch.env)
 	}
 	env := identity.Environment(shellcmd.WithoutEnv(os.Environ(), []string{toolSearchEnv}), append(startEnv, compaction.env()...)...)
-	env = n.claudeProcessEnv(env, configDir)
+	env = identity.Environment(n.claudeProcessEnv(env, configDir), launchContext.Env...)
 	gateEnv, releaseGates := n.assistantLarkEnv(cwd, id) // its addresses at the gate proxy go with the process
 	if guest {
 		releaseGates()
@@ -377,6 +383,9 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 		stderrDone: make(chan struct{}), born: time.Now(), lastActive: time.Now(), mode: startMode, canBypass: startMode == proto.ModeBypass, model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution),
 		instructions: instructions, personaMCPOnly: !legacyMCP, origin: execution.Origin, declaredWindow: compaction.declared(),
 		toolSearch: toolSearch, endpoint: compaction.endpoint}
+	row := proto.Session{}
+	harness.StartContext(&row, id, execution.ContextBinding)
+	p.liveContext = row.Facets
 	kept := n.keepAssistant(p)
 	go watchAssistantStderr(n.logger, p, pipes.Stderr)
 	liveAssistants.Track(p)

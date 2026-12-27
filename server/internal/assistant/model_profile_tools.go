@@ -25,6 +25,9 @@ func (s *Service) applyStartTier(ctx context.Context, params map[string]any) err
 	speed, _ := params["speed"].(string)
 	mode, _ := params["permission_mode"].(string)
 	if t.Apply(&launcher, &model, &effort) {
+		if t.ContextPolicy != nil {
+			params["context_tier"] = t
+		}
 		if speed == "" && (model == "" || model == t.Model) {
 			speed = t.Speed
 		}

@@ -303,6 +303,8 @@
         "artifacts": {"type": "array", "items": {"$ref": "#/$defs/ArtifactFacet"}},
         "context": {"$ref": "#/$defs/ContextMeter"},
         "context_telemetry": {"$ref": "#/$defs/ContextTelemetry"},
+        "native_context": {"$ref": "#/$defs/NativeObservation"},
+        "context_binding": {"$ref": "#/$defs/LaunchBinding"},
         "background_tasks": {"$ref": "#/$defs/BackgroundTaskSnapshot"},
         "progress": {"$ref": "#/$defs/SessionProgress"},
         "turn": {"$ref": "#/$defs/TurnState"},
@@ -354,6 +356,99 @@
       },
       "required": ["entries", "at"]
     },
+    "ContextPolicy": {
+      "type": "object",
+      "description": "Requested token values. Omitted fields inherit independently.",
+      "properties": {
+        "context_window_tokens": {"type": "integer", "minimum": 1, "x-go-pointer": true},
+        "auto_compact_tokens": {"type": "integer", "minimum": 1, "x-go-pointer": true}
+      }
+    },
+    "ContextTokenRange": {
+      "type": "object",
+      "properties": {
+        "min": {"type": "integer", "minimum": 1},
+        "max": {"type": "integer", "minimum": 1},
+        "step": {"type": "integer", "minimum": 1}
+      },
+      "required": ["min", "max"]
+    },
+    "ContextWindowChoice": {
+      "type": "object",
+      "properties": {
+        "tokens": {"type": "integer", "minimum": 1},
+        "native_model": {"type": "string"},
+        "native_setting": {"type": "string"},
+        "usable_tokens": {"type": "integer", "minimum": 1}
+      },
+      "required": ["tokens"]
+    },
+    "ModelContextCapability": {
+      "type": "object",
+      "properties": {
+        "contract": {"type": "string"},
+        "version": {"type": "string"},
+        "evidence": {"type": "string"},
+        "reason": {"type": "string"},
+        "window": {"$ref": "#/$defs/ContextTokenRange"},
+        "windows": {"type": "array", "items": {"$ref": "#/$defs/ContextWindowChoice"}},
+        "auto_compact": {"$ref": "#/$defs/ContextTokenRange"},
+        "usable_percent": {"type": "integer", "minimum": 1, "maximum": 100},
+        "auto_compact_percent": {"type": "integer", "minimum": 1, "maximum": 100},
+        "compact_window_offset": {"type": "integer", "minimum": 0},
+        "meter_basis": {"type": "string"},
+        "default_window_tokens": {"type": "integer", "minimum": 1},
+        "defaults": {"$ref": "#/$defs/ContextPolicy"},
+        "efforts": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "LaunchBinding": {
+      "type": "object",
+      "properties": {
+        "fingerprint": {"type": "string"},
+        "catalog_fingerprint": {"type": "string"},
+        "launcher": {"type": "string"},
+        "model": {"type": "string"},
+        "effort": {"type": "string"},
+        "policy": {"$ref": "#/$defs/ContextPolicy"},
+        "window_source": {"type": "string"},
+        "auto_compact_source": {"type": "string"},
+        "capability": {"$ref": "#/$defs/ModelContextCapability"},
+        "window_choice": {"$ref": "#/$defs/ContextWindowChoice"}
+      },
+      "required": ["fingerprint", "catalog_fingerprint", "launcher", "model", "policy"]
+    },
+    "ContextBoundary": {
+      "type": "object",
+      "properties": {
+        "source": {"type": "string"},
+        "trigger": {"type": "string"},
+        "pre_tokens": {"type": "integer", "minimum": 0, "x-go-type": "int64", "x-go-pointer": true},
+        "post_tokens": {"type": "integer", "minimum": 0, "x-go-type": "int64", "x-go-pointer": true}
+      }
+    },
+    "NativeObservation": {
+      "type": "object",
+      "properties": {
+        "native_thread": {"type": "string"},
+        "binding_fingerprint": {"type": "string"},
+        "generation": {"type": "string"},
+        "sequence": {"type": "integer", "minimum": 0},
+        "cycle": {"type": "integer", "minimum": 0},
+        "native_model": {"type": "string"},
+        "basis": {"type": "string"},
+        "evidence": {"type": "string"},
+        "used_tokens": {"type": "integer", "minimum": 0, "x-go-type": "int64", "x-go-pointer": true},
+        "selected_window_tokens": {"type": "integer", "minimum": 1, "x-go-type": "int64"},
+        "nominal_window_tokens": {"type": "integer", "minimum": 1, "x-go-type": "int64"},
+        "peak_used_tokens": {"type": "integer", "minimum": 1, "x-go-type": "int64"},
+        "usable_window_tokens": {"type": "integer", "minimum": 1, "x-go-type": "int64"},
+        "auto_compact_at_tokens": {"type": "integer", "minimum": 1, "x-go-type": "int64"},
+        "auto_compact_enabled": {"type": "boolean", "x-go-pointer": true},
+        "compact_boundary": {"$ref": "#/$defs/ContextBoundary"}
+      },
+      "required": ["native_thread", "generation", "sequence", "cycle"]
+    },
     "ContextTelemetry": {
       "type": "object",
       "properties": {
@@ -361,6 +456,12 @@
         "context_window": {"type": "integer", "x-go-type": "int64"},
         "compact_threshold_tokens": {"type": "integer", "x-go-type": "int64"},
         "limit_tokens": {"type": "integer", "x-go-type": "int64", "description": "Where this conversation is full: it compacts there, or goes on in a fresh segment. Every share of its context is a share of this. Set by the Manager."},
+        "basis": {"type": "string"},
+        "limit_kind": {"type": "string"},
+        "state": {"type": "string"},
+        "usable_window_tokens": {"type": "integer", "x-go-type": "int64"},
+        "auto_compact_at_tokens": {"type": "integer", "x-go-type": "int64"},
+        "compact_boundary": {"$ref": "#/$defs/ContextBoundary"},
         "input_tokens": {"type": "integer", "x-go-type": "int64", "x-go-pointer": true, "description": "Uncached input tokens in the latest request."},
         "cached_input_tokens": {"type": "integer", "x-go-type": "int64", "x-go-pointer": true},
         "cache_write_tokens": {"type": "integer", "x-go-type": "int64", "x-go-pointer": true},

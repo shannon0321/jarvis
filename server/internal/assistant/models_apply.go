@@ -36,6 +36,9 @@ func (s *Service) applyModel(ctx context.Context, id string, params map[string]a
 		s.logf("model config %s: %q is no model id, running %s's default", id, clip(b.Model, 80), b.Provider)
 		b.Model = ""
 	}
+	if id == "agent.new" {
+		fillPurposeContext(params, b)
+	}
 	if model, _ := params["model"].(string); strings.TrimSpace(model) != "" {
 		b.Model = strings.TrimSpace(model) // this call's pick: finishModel refuses one that is no model id
 	} else {
@@ -145,6 +148,7 @@ func (s *Service) finishModel(ctx context.Context, id string, params map[string]
 	// The profile and permission mode new conversations start in are not what a running process runs on (#4633): choosing one restarts nothing.
 	b.ConfigDir = ""
 	b.PermissionMode = ""
+	b.ContextPolicy = nil // runtime context has an independent binding and lifetime
 	raw, _ := json.Marshal(b)
 	sum := sha256.Sum256(append([]byte(s.modelBindingFingerprint(ctx, b)), raw...))
 	params["model_fingerprint"] = hex.EncodeToString(sum[:])

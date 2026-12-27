@@ -1,6 +1,6 @@
 {
   "name": "task_plan",
-  "description": "Dispatch coding Agents on tracked deliverables in the owner's language with explicit machine, cwd, and checkable done_when criteria (receipt means queued, not running). Omit part_of for one standalone Agent; set part_of (and optional group for goal → group → task) from batch 1 for 2+ parallel or staged Agents, with supervisor: true for 3+ subtasks or ongoing roles. Use agent_send for same-directory follow-ups or a collaborator sharing one done_when, and prefer task_plan over bare a2a_create for deliverables. Call tool_info(\"task_plan\") for \u003clauncher\u003e/\u003cmodel\u003e overrides, effects/phase, worktrees, and examples.",
+  "description": "Queue work in the owner's language. Give each task a scope and done_when. Group parallel or staged work under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. For same-directory follow-up or shared results use agent_send(task.todo_id). Model settings require owner approval.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
@@ -10,19 +10,18 @@
     "properties": {
       "part_of": {
         "type": "string",
-        "description": "For 2+ tasks of one goal (parent todo_ ID or title); follow-up: prior task."
+        "description": "Parent or prior todo_ ID or title. Omit for standalone."
       },
       "group": {
         "type": "string",
         "maxLength": 256,
         "pattern": "\\S",
-        "description": "Topic under root part_of."
+        "description": "Topic under part_of."
       },
       "tasks": {
         "type": "array",
         "minItems": 1,
         "maxItems": 8,
-        "description": "Slots #1-#8.",
         "items": {
           "type": "object",
           "additionalProperties": false,
@@ -38,12 +37,12 @@
               "minLength": 1,
               "maxLength": 4096,
               "pattern": "\\S",
-              "description": "Short label, no model or machine."
+              "description": "Short label without model or machine."
             },
             "prompt": {
               "type": "string",
               "pattern": "\\S",
-              "description": "Goal, limits, facts. Repo/owner rules are added."
+              "description": "Goal, limits and facts. Rules are added."
             },
             "machine": {
               "type": "string",
@@ -51,20 +50,18 @@
               "description": "machines_list ID."
             },
             "repo": {
-              "type": "string",
-              "description": "Repo (rules)."
+              "type": "string"
             },
             "cwd": {
               "type": "string",
-              "description": "Runs here; no auto-worktree."
+              "description": "Set the working directory explicitly."
             },
             "create_dir": {
               "type": "boolean",
               "description": "Mkdir cwd (1 lvl)."
             },
             "supervisor": {
-              "type": "boolean",
-              "description": "true: 3+ subtasks or ongoing."
+              "type": "boolean"
             },
             "done_when": {
               "type": "array",
@@ -82,12 +79,25 @@
             "model": {
               "type": "string",
               "maxLength": 256,
-              "pattern": "^\\s*(~?[A-Za-z0-9][A-Za-z0-9._/:@\\[\\]-]*)?\\s*$",
-              "description": "Owner override."
+              "pattern": "^\\s*(~?[A-Za-z0-9][A-Za-z0-9._/:@\\[\\]-]*)?\\s*$"
             },
             "effort": {
-              "type": "string",
-              "description": "Owner override."
+              "type": "string"
+            },
+            "context_policy": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Token counts. Omit fields to inherit.",
+              "properties": {
+                "context_window_tokens": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "auto_compact_tokens": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
             },
             "todo_id": {
               "type": "string",
@@ -121,8 +131,7 @@
               "enum": [
                 "verify",
                 "effect"
-              ],
-              "description": "verify checks; effect follows."
+              ]
             },
             "effects": {
               "type": "array",
@@ -172,8 +181,7 @@
               "type": "string",
               "enum": [
                 "wake"
-              ],
-              "description": "wake caller on end."
+              ]
             },
             "attachments": {
               "type": "array",

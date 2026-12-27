@@ -8,7 +8,9 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 const defaultMainCompactWindow = assistantwire.DefaultMainCompactWindow
@@ -16,6 +18,21 @@ const defaultMainCompactWindow = assistantwire.DefaultMainCompactWindow
 func validMainCompactWindow(w int) bool { return conversation.ValidMainWindow(w) }
 
 func mainCompactWindowOf(v Settings) int { return conversation.MainWindow(v.MainCompactWindow) }
+
+func (s *Service) mainContextSettingsDetails(ctx context.Context) any {
+	cfg := s.settings(ctx)
+	row, _ := s.session(ctx, cfg.mainRouteMachine(), cfg.Main)
+	binding := contextpolicy.Binding(row)
+	var policy proto.ContextPolicy
+	var capability *proto.ModelContextCapability
+	if binding != nil {
+		policy, capability = binding.Policy, binding.Capability
+	}
+	return struct {
+		LegacyWindow int                  `json:"main_compact_window"`
+		Context      contextpolicy.Report `json:"context"`
+	}{mainCompactWindowOf(cfg), contextpolicy.Describe("main", policy, binding, contextpolicy.Native(row), capability)}
+}
 
 // putMainCompactWindow puts the window in effect into p, a start or message for the main conversation (its is_main);
 // another conversation's carries none.

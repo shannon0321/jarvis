@@ -20,9 +20,12 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	claudecontext "github.com/shannon0321/jarvis/server/internal/node/harness/claude"
 	"github.com/shannon0321/jarvis/server/internal/node/harnesscaps"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/node/supervisioninput"
@@ -30,6 +33,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
 
@@ -117,6 +121,8 @@ type assistantProc struct {
 	deltaSent      string // the partial text last sent (partialGrewLocked, flushPartial)
 	deltaArmed     bool   // a trailing send of the partial text is on its way (flushPartial)
 	inventory      assistantrt.TaskInventory
+	liveContext    *proto.SessionFacets
+	contextReading bool
 	context        int    // tokens in the conversation's context at its last request (claude), or after a compaction
 	compacting     bool   // an explicit compaction is running
 	manual         bool   // an explicit /compact: its end is reported
@@ -352,6 +358,12 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	}
 	// External authority and the raw runtime must be checked before guest/resume normalization can replace options.
 	requested := executionOption(options)
+	if resume && requested.ContextBinding != nil && !contextpolicy.Equal(requested.ContextBinding, st.ContextBinding) {
+		return "", contextpolicy.Refuse(contextpolicy.RequiresRebind)
+	}
+	if st.ContextBinding != nil && launcher != "" && launcher != st.ContextBinding.Launcher {
+		return "", contextpolicy.Refuse(contextpolicy.RequiresRebind)
+	}
 	public := requested.Public // audience belongs to this input, even when launcher normalization replaces execution
 	requestedLauncher := launcherOr(launcher, st.Launcher)
 	if proto.IsExternalLauncher(requestedLauncher) || requested.External != nil {
@@ -435,6 +447,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		launcher, options = own, nil // the model picked for the other launcher is not this one's
 	}
 	execution := executionOption(options)
+	execution.ContextBinding = cmp.Or(execution.ContextBinding, st.ContextBinding)
 	execution.Public = public
 	execution.Origin = origin
 	// A new conversation has no legacy origin to recover. A resumed one gets here only with the manager's explicit
@@ -485,11 +498,11 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if execution.IsMain && (onRuntime != nil && onRuntime.agent() == agyAgent || n.runtimes.agyOf(id).Conversation != "") {
 			execution.MainCompactWindow = max(mainWindow, 0) // the runtime bounds it by the model's window
 		}
-		return n.assistantSendRuntime(ctx, onRuntime, id, cwd, rl, text, images, mode, execution.Public, execution.Strict, execution.IsMain, execution.MainCompactWindow, selected, execution.Model, eff, interject)
+		return n.assistantSendRuntime(ctx, onRuntime, id, cwd, rl, text, images, mode, execution.Public, execution.Strict, execution.IsMain, execution.MainCompactWindow, selected, execution.Model, eff, execution.ContextBinding, interject)
 	}
 	if len(options) == 0 || (execution.Fingerprint == "" && execution.Model == "") {
 		if launcher == "" || launcher == st.Launcher {
-			execution = modelExecution{Source: execution.Source, Strict: execution.Strict, Model: st.Model, Effort: st.ModelEffort, UseEffort: st.ModelFingerprint != "", Fingerprint: st.ModelFingerprint, Origin: origin, FollowsSetting: execution.FollowsSetting || st.FollowsSetting}
+			execution = modelExecution{ContextBinding: execution.ContextBinding, Source: execution.Source, Strict: execution.Strict, Model: st.Model, Effort: st.ModelEffort, UseEffort: st.ModelFingerprint != "", Fingerprint: st.ModelFingerprint, Origin: origin, FollowsSetting: execution.FollowsSetting || st.FollowsSetting}
 		}
 	}
 	if launcher != "" && st.Launcher != "" && launcher != st.Launcher && execution.Fingerprint == "" {
@@ -499,6 +512,10 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	execution.Public = public
 	if effort != "" {
 		execution.Effort = effort
+	}
+	if binding := execution.ContextBinding; binding != nil {
+		execution.Model, execution.Effort, execution.UseEffort = binding.Model, binding.Effort, true
+		effort = binding.Effort
 	}
 	if err := execution.checkModel(); err != nil {
 		return "", err
@@ -516,7 +533,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		return "", err
 	}
 	execution.IsMain = isMain && guest == nil
-	protected := strictProtectedExecution(execution) || n.recoveryProtected(id)
+	protected := execution.ContextBinding != nil || strictProtectedExecution(execution) || n.recoveryProtected(id)
 	if recovery == nil && id != "" && protected {
 		// Discard a pre-upgrade fallback hold/marker. The manager's current model choice is authoritative,
 		// even while that model is still quota-limited; do not probe or substitute another execution.
@@ -750,13 +767,14 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 		n.noteModes(id, mode, effort)
 	}
-	if st, known := n.state.Get(id); !known || st.Launcher != launcher || st.Cwd != cwd || st.Model != execution.Model || st.ModelFingerprint != execution.Fingerprint || st.ModelEffort != execution.Effort || st.Origin != origin || st.OriginKnown != execution.OriginKnown || st.ModelSource != execution.Source || st.IsMain != execution.IsMain || st.MainCompactWindow != execution.MainCompactWindow || st.ConfigDir != execution.ConfigDir || st.FollowsSetting != execution.FollowsSetting || hasInput && st.TaskExecution != execution.Strict || !resume && !hasInput {
+	if st, known := n.state.Get(id); !known || st.Launcher != launcher || st.Cwd != cwd || !contextpolicy.Equal(st.ContextBinding, execution.ContextBinding) || st.Model != execution.Model || st.ModelFingerprint != execution.Fingerprint || st.ModelEffort != execution.Effort || st.Origin != origin || st.OriginKnown != execution.OriginKnown || st.ModelSource != execution.Source || st.IsMain != execution.IsMain || st.MainCompactWindow != execution.MainCompactWindow || st.ConfigDir != execution.ConfigDir || st.FollowsSetting != execution.FollowsSetting || hasInput && st.TaskExecution != execution.Strict || !resume && !hasInput {
 		started := st.StartedAt
 		if started.IsZero() {
 			started = time.Now().UTC()
 		}
 		st.Launcher, st.Cwd, st.StartedAt = launcher, cwd, started
 		st.Model, st.ModelFingerprint, st.ModelEffort = execution.Model, execution.Fingerprint, execution.Effort
+		st.ContextBinding = execution.ContextBinding
 		st.Origin = origin
 		st.OriginKnown = execution.OriginKnown
 		st.ModelSource = execution.Source
@@ -955,14 +973,19 @@ func (o claudeAssistantOutput) Init(version string, tools []string) {
 	}
 }
 
-func (o claudeAssistantOutput) Compacted(tokens int) {
+func (o claudeAssistantOutput) Compacted(boundary proto.ContextBoundary) {
 	n, p := o.process.ownerOr(o.startedBy), o.process
 	p.mu.Lock()
-	p.context = tokens
+	if boundary.PostTokens != nil {
+		p.context = int(*boundary.PostTokens)
+	}
+	at := harness.ContextPositionOf(proto.Session{Facets: p.liveContext})
+	p.observeContextLocked(at, proto.NativeObservation{CompactBoundary: &boundary})
 	manual := p.manual
 	p.manual = false
 	p.mu.Unlock()
 	n.contextCompacted(p.id)
+	n.notifySessionsSoon()
 	if manual {
 		n.compactionEnded(p.id, "")
 	}
@@ -1019,6 +1042,8 @@ func (o claudeAssistantOutput) MessageStart(request assistantrt.ClaudeRequest) {
 	if request.Valid {
 		if request.Tokens > 0 {
 			p.context = request.Tokens
+			at := harness.ContextPositionOf(proto.Session{Facets: p.liveContext})
+			p.observeContextLocked(at, proto.NativeObservation{NativeModel: request.Model, Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(int64(request.Tokens))})
 		}
 		if request.Model != "" {
 			p.replyModel, p.repliedAt = request.Model, time.Now()
@@ -1028,7 +1053,7 @@ func (o claudeAssistantOutput) MessageStart(request assistantrt.ClaudeRequest) {
 	if request.Valid && request.Tokens > 0 {
 		n.prefixObserver().Request(p.id, request.Model, request.ID, request.Usage)
 	}
-	if resumed {
+	if resumed || request.Valid && request.Tokens > 0 {
 		n.notifySessionsSoon()
 	}
 	if had {
@@ -1063,7 +1088,7 @@ func (o claudeAssistantOutput) MessageStop() {
 	n.emitDelta(p.id, text)
 }
 
-func (o claudeAssistantOutput) Result(failed bool, result string) {
+func (o claudeAssistantOutput) Result(failed bool, result string, models map[string]int64) {
 	n, p := o.process.ownerOr(o.startedBy), o.process
 	n.ttft.clearPending(p.id)
 	var kinds []string
@@ -1082,6 +1107,12 @@ func (o claudeAssistantOutput) Result(failed bool, result string) {
 		}
 	}
 	p.mu.Lock()
+	if !failed && !transcript.ClaudeInterruptDiagnostic(result) {
+		if window := models[p.replyModel]; window > 0 {
+			at := harness.ContextPositionOf(proto.Session{Facets: p.liveContext})
+			p.observeContextLocked(at, proto.NativeObservation{NativeModel: p.replyModel, SelectedWindowTokens: window, Evidence: "result.modelUsage"})
+		}
+	}
 	manual := p.manual
 	p.manual = false
 	p.compacting = false
@@ -1107,7 +1138,43 @@ func (o claudeAssistantOutput) Result(failed bool, result string) {
 	if !recovering {
 		n.notifySessionsSoon() // not here on the reader: a long build held up the control answers a send waits on
 		go n.checkTurnUsage(p)
+		if !failed {
+			p.readClaudeContext(n)
+		}
 	}
+}
+
+func (p *assistantProc) observeContextLocked(at harness.ContextPosition, sample proto.NativeObservation) bool {
+	row := proto.Session{Facets: p.liveContext}
+	if harness.ObserveContext(&row, at, sample) {
+		p.liveContext = row.Facets
+		return true
+	}
+	return false
+}
+
+func (p *assistantProc) readClaudeContext(n *Node) {
+	p.mu.Lock()
+	if p.contextReading || !claudecontext.HasContextUsage(p.claudeVersion) {
+		p.mu.Unlock()
+		return
+	}
+	p.contextReading = true
+	at := harness.ContextPositionOf(proto.Session{Facets: p.liveContext})
+	p.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), assistantControlTimeout)
+		defer cancel()
+		raw, err := p.controlAnswer(ctx, map[string]any{"subtype": "get_context_usage", "detail": "summary"})
+		sample, ok := claudecontext.DecodeContextUsage(raw)
+		p.mu.Lock()
+		p.contextReading = false
+		changed := err == nil && ok && !p.busy && p.observeContextLocked(at, sample)
+		p.mu.Unlock()
+		if changed {
+			p.ownerOr(n).notifySessionsSoon()
+		}
+	}()
 }
 
 // stopUnreadAssistant stops a process whose stdout the node can no longer read (a line longer than the scanner's
@@ -1230,6 +1297,7 @@ func (n *Node) assistantSessions() []proto.Session {
 		updated := p.lastActive
 		turnError := p.turnError
 		turnErrorKind, pendingRestart := p.turnErrorKind, p.pendingRestart
+		liveContext := p.liveContext
 		var queued []string
 		if busy {
 			queued = p.queue.Texts() // typed while it works and not taken yet (assistant_queue.go)
@@ -1272,6 +1340,14 @@ func (n *Node) assistantSessions() []proto.Session {
 		}
 		if p.agent == "codex" && p.cx != nil {
 			p.cx.speedRow(&s)
+		}
+		if liveContext != nil {
+			var facets proto.SessionFacets
+			if s.Facets != nil {
+				facets = *s.Facets
+			}
+			facets.ContextBinding, facets.NativeContext = liveContext.ContextBinding, liveContext.NativeContext
+			s.Facets = &facets
 		}
 		n.decorate(&s)
 		out = append(out, s)

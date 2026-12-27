@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/ai"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -170,6 +171,9 @@ func mergeModel(base, over ModelBinding) ModelBinding {
 		base = ModelBinding{Provider: over.Provider, ConfigDir: base.ConfigDir}
 	}
 	if over.Model != "" {
+		if over.Model != base.Model {
+			base.ContextPolicy = nil
+		}
 		base.Model = over.Model
 	}
 	if over.Effort != "" {
@@ -180,6 +184,10 @@ func mergeModel(base, over ModelBinding) ModelBinding {
 	}
 	if over.ConfigDir != "" {
 		base.ConfigDir = over.ConfigDir
+	}
+	if over.ContextPolicy != nil {
+		policy, _, _ := contextpolicy.Inherit(contextpolicy.Layer{Policy: over.ContextPolicy}, contextpolicy.Layer{Policy: base.ContextPolicy})
+		base.ContextPolicy = &policy
 	}
 	return base
 }

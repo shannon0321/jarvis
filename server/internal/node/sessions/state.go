@@ -35,7 +35,8 @@ type State struct {
 }
 
 type Record struct {
-	ModelSource modelhttp.Source `json:"model_source,omitzero"`
+	ContextBinding *proto.LaunchBinding `json:"context_binding,omitempty"`
+	ModelSource    modelhttp.Source     `json:"model_source,omitzero"`
 
 	SegmentRetired   bool            `json:"segment_retired,omitempty"`
 	SegmentOperation string          `json:"segment_operation,omitempty"`

@@ -29,6 +29,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/terminalwait"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
@@ -614,6 +615,26 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	}
 	responding := proto.Session{MachineID: "m1", SessionID: "responding", UpdatedAt: now,
 		Facets: &proto.SessionFacets{TurnPhase: proto.TurnPhaseResponding}}
+	window, compact := 1000000, 367000
+	capability := &proto.ModelContextCapability{Contract: "fixture_context_v1", Version: "1.2.3", Evidence: "fixture",
+		Window:      &proto.ContextTokenRange{Min: 200000, Max: window},
+		AutoCompact: &proto.ContextTokenRange{Min: 100000, Max: 950000}, UsablePercent: 95, MeterBasis: contextpolicy.BasisTotal}
+	binding, err := contextpolicy.Bind("example", "example-model", "high", "example-revision", capability, contextpolicy.Layer{
+		Policy: &proto.ContextPolicy{ContextWindowTokens: &window, AutoCompactTokens: &compact}, Source: contextpolicy.Override,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	responding.Facets.ContextBinding = binding
+	responding.Facets.NativeContext = &proto.NativeObservation{
+		NativeThread: "example-thread", Generation: "example-generation", BindingFingerprint: binding.Fingerprint,
+		Sequence: 6, Cycle: 2, Basis: contextpolicy.BasisTotal, NativeModel: "example-model",
+		UsedTokens: proto.Int64(128450), SelectedWindowTokens: int64(window),
+		UsableWindowTokens: 950000, AutoCompactAtTokens: int64(compact), AutoCompactEnabled: proto.Bool(true),
+		CompactBoundary: &proto.ContextBoundary{Source: "fixture", Trigger: "auto", PreTokens: proto.Int64(369000), PostTokens: proto.Int64(120000)},
+	}
+	reading := contextpolicy.Project(responding)
+	responding.Facets.ContextTelemetry = &reading
 	add("sessions", "session_turn_facets", "Sessions relay their foreground turn phases, typed checklist, context meter, and subagent state.",
 		"sessions", httpJSON(map[string]any{"sessions": []proto.Session{typed, responding}}),
 		map[string]any{"/sessions/0/facets/plan/entries/0/status": "completed", "/sessions/0/facets/context/used": 250,
@@ -622,8 +643,12 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 			"/sessions/0/facets/context_telemetry/segments/1/allocation": "deferred", "/sessions/0/facets/context_telemetry/segments/1/item_count": 1,
 			"/sessions/0/facets/turn_phase": "thinking", "/sessions/0/facets/turn_thinking_preview": "Reviewing the example",
 			"/sessions/0/facets/background_tasks/items/0/can_stop": true, "/sessions/0/subagents/0/status": "completed",
-			"/sessions/1/facets/turn_phase": "responding"},
-		"server/internal/proto/session.go: Session", "server/internal/proto/turnmodel_gen.go: SessionFacets")
+			"/sessions/1/facets/turn_phase": "responding", "/sessions/1/facets/context_binding/policy/context_window_tokens": 1000000,
+			"/sessions/1/facets/native_context/cycle": 2, "/sessions/1/facets/context_telemetry/state": "effective",
+			"/sessions/1/facets/context_telemetry/used_tokens": 128450, "/sessions/1/facets/context_telemetry/limit_tokens": 367000,
+			"/sessions/1/facets/context_telemetry/compact_boundary/post_tokens": 120000},
+		"server/internal/proto/session.go: Session", "server/internal/proto/turnmodel_gen.go: SessionFacets",
+		"server/internal/contextpolicy/observation.go: Project")
 	nativeCLI := proto.Session{MachineID: "m1", SessionID: "cli", Agent: "codex", PaneID: "w1:p2",
 		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Terminal: true, NativeSlashCommands: true, Sandbox: "read-only",
 			Harness: &proto.HarnessCapabilities{SendWhileBusy: proto.SendWhileBusyNativeSteer, SlashCommands: true, ModelSwitchPolicy: proto.ModelSwitchPolicyNextTurn}}}
@@ -782,6 +807,17 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		httpJSON(map[string]any{"items": []proto.Item{refusedUse, refused}, "has_more": false}),
 		map[string]any{"/items/1/is_error": true, "/items/1/work_receipt/error_code": "leader_busy", "/items/1/work_receipt/delivery": nil},
 		"server/internal/proto/item.go: WorkRefusal", "server/internal/turnmodel/work_receipt.go: MCPReceipt.ForTool")
+	contextUse := refusedUse
+	contextUse.ToolInput = json.RawMessage(`{"session_id":"agent_example","context_policy":{"auto_compact_tokens":0}}`)
+	contextRefusal := refused
+	contextRefusal.Text = "The requested context policy is outside the supported range."
+	contextRefusal.WorkReceipt = &proto.WorkReceipt{V: 1, Tool: "agent_send", ErrorCode: "context_policy_out_of_range",
+		ErrorDetails: json.RawMessage(`{"field":"auto_compact_tokens","requested":0}`)}
+	add("items", "items_context_policy_refusal", "Context policy refusals identify the rejected field and value.", "items",
+		httpJSON(map[string]any{"items": []proto.Item{contextUse, contextRefusal}, "has_more": false}),
+		map[string]any{"/items/1/is_error": true, "/items/1/work_receipt/error_details/field": "auto_compact_tokens",
+			"/items/1/work_receipt/error_details/requested": 0, "/items/1/work_receipt/delivery": nil},
+		"server/internal/proto/item.go: WorkReceipt", "server/internal/assistant/tools.go: withRefusalReceipt")
 	waiting := item("entry_queued#1", 12, "user", proto.KindToolResult, "Queued for worker on box.")
 	waiting.ToolUseID = refusedUse.ToolUseID
 	waiting.WorkReceipt = &proto.WorkReceipt{V: 1, Tool: "agent_send", MachineID: "box", SessionID: "worker", InputID: "input-example",

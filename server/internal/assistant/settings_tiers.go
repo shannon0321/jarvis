@@ -14,6 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tiersync"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -82,6 +83,15 @@ func (s *Service) setModelTiers(ctx context.Context, value json.RawMessage) (*ow
 	}); err != nil {
 		return nil, err
 	}
+	checkContext := func(ctx context.Context) error {
+		return proposal.CheckContext(func(tier ModelTier) error {
+			_, err := s.tierContext(ctx, tier)
+			return err
+		})
+	}
+	if err := checkContext(ctx); err != nil {
+		return nil, err
+	}
 	if proposal.Unchanged() {
 		return &ownChange{summary: "Nothing to change: tier " + edit.Tier + " is already like that in every profile named."}, nil
 	}
@@ -89,6 +99,9 @@ func (s *Service) setModelTiers(ctx context.Context, value json.RawMessage) (*ow
 		return nil, errors.New("no database on this hub")
 	}
 	return &ownChange{applyChecksProposal: true, cardText: proposal.Card, apply: func(ctx context.Context) (string, error) {
+		if err := checkContext(ctx); err != nil {
+			return "", err
+		}
 		var bindings []tiersync.Binding // read before the save, while the old tier still names them
 		if edit.ApplyToIdleSessions {
 			bindings = s.tierBindings(ctx, s.supervisionTiers(ctx), edit.Tier)
@@ -100,6 +113,51 @@ func (s *Service) setModelTiers(ctx context.Context, value json.RawMessage) (*ow
 		sync := tiersync.New(tiersync.Dependencies{Sessions: tierSessions{s}})
 		return out + "\n" + sync.Apply(ctx, edit.Tier, s.supervisionTiers(ctx)[edit.Tier], bindings).Line(), nil
 	}}, nil
+}
+
+func (s *Service) tierContext(ctx context.Context, tier ModelTier) (models.Selection, error) {
+	req := models.SelectionRequest{Launcher: tier.Launcher, Model: tier.Model, Effort: tier.Effort,
+		ExplicitLauncher: true, ExplicitModel: tier.Model != ""}
+	var admission = contextpolicy.Refuse(contextpolicy.Unverified)
+	for _, machine := range slices.Compact(slices.Sorted(slices.Values(s.launcherComputers(ctx, tier.Launcher)))) {
+		if machine == "" || !s.nodeContextPolicy(machine) {
+			continue
+		}
+		selected, err := s.selectLaunchContext(ctx, machine, req, nil, tier)
+		if err == nil {
+			return selected, nil
+		}
+		admission = err
+	}
+	return models.Selection{}, admission
+}
+
+func (s *Service) tierContextSettingsDetails(ctx context.Context) any {
+	profiles, _, err := s.readModelProfiles(ctx)
+	if err != nil {
+		return nil
+	}
+	out := map[string]map[string]contextpolicy.Report{}
+	for _, profile := range profiles.Profiles {
+		tiers := map[string]contextpolicy.Report{}
+		for name, tier := range profile.Tiers {
+			managed, _ := s.managedNamed(ctx, tier.Launcher)
+			if contextpolicy.Empty(tier.ContextPolicy) && (managed.Catalog == nil || len(managed.Catalog.ContextModels) == 0) {
+				continue
+			}
+			selected, err := s.tierContext(ctx, tier)
+			requested, _, _ := contextpolicy.Inherit(contextpolicy.Layer{Policy: tier.ContextPolicy})
+			report := contextpolicy.Describe(contextpolicy.TierDefault, requested, selected.ContextBinding, nil, selected.ContextCapability)
+			if code, _ := contextpolicy.ErrorDetails(err); code != "" {
+				report.Reason = code
+			}
+			tiers[name] = report
+		}
+		if len(tiers) > 0 {
+			out[profile.ID] = tiers
+		}
+	}
+	return map[string]any{"context": out}
 }
 
 // tierBindings are the worker and supervisor sessions of the open tasks that run on tier name under tiers.

@@ -1,41 +1,44 @@
-Message, steer, interrupt, assign work to, or update model/effort on an existing coding Agent (or relay text-only to a Persona conversation). Pass task to assign new work or join an open supervised to-do sharing one done_when (task.todo_id); plain text to an Agent whose last task is closed reopens it, and interrupt: true without text stops a turn cleanly. Use task_plan for brand-new Agents or separate parallel lanes, and call tool_info("agent_send") for resuming, handoffs, and attachments.
+Message an Agent or assign task. Resume with task unless it holds your open one. Queued text follows the turn. Check held, expired or unconfirmed input. Conversations take text alone. Settings require owner approval.
 
 ```json
 {
   "type": "object",
   "required": ["session_id"],
   "properties": {
-    "session_id": {
-      "type": "string",
-      "description": "Agent session or conversation id."
-    },
+    "session_id": {"type": "string"},
     "text": {
       "type": "string",
-      "description": "The message; empty only to interrupt or set model/effort."
+      "description": "Omit to interrupt or apply settings."
     },
     "interrupt": {
       "type": "boolean",
-      "description": "Stop its turn, drop queued input."
+      "description": "Stop and drop queued input."
     },
     "model": {
       "type": "string",
-      "description": "Owner-approved; alone, updates an idle Agent."
+      "description": "Alone, updates an idle Agent."
     },
-    "effort": {
-      "type": "string",
-      "description": "Owner-approved."
+    "effort": {"type": "string"},
+    "context_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Token overrides. Omit fields to inherit. Rebind when stopped.",
+      "properties": {
+        "context_window_tokens": {"type": "integer", "minimum": 1},
+        "auto_compact_tokens": {"type": "integer", "minimum": 1}
+      }
     },
     "attachments": {
       "type": "array",
       "maxItems": 8,
       "items": { "type": "integer" },
-      "description": "Owner's files this turn, from 1."
+      "description": "Owner's turn files (1-based)."
     },
     "handoff": {
       "type": "object",
       "required": ["todo_id", "receiving_todo_id", "head", "check", "until"],
       "additionalProperties": false,
-      "description": "Have it check your stopped to-do todo_id; receiving_todo_id is its own, head a full SHA, check ≤200 chars, until e.g. 36h.",
+      "description": "Receiver checks stopped todo_id. Give its to-do, full SHA, check (≤200c) and duration.",
       "properties": {
         "todo_id": { "type": "string" },
         "receiving_todo_id": { "type": "string" },
@@ -47,7 +50,7 @@ Message, steer, interrupt, assign work to, or update model/effort on an existing
     "task": {
       "type": ["object", "null"],
       "additionalProperties": false,
-      "description": "Assignment (done_when joins text); omit for a reply.",
+      "description": "Assignment. done_when joins text.",
       "properties": {
         "check_in": {"type": "string", "description": "First check, default 20m."},
         "title": {
@@ -58,23 +61,20 @@ Message, steer, interrupt, assign work to, or update model/effort on an existing
           "type": "array",
           "maxItems": 6,
           "items": { "type": "string" },
-          "description": "Checkable results, ≤300 characters each."
+          "description": "Checkable results (≤300c)."
         },
         "todo_id": {
           "type": "string",
-          "description": "Open to-do to join."
+          "description": "Open to-do."
         },
         "replace_leader": {
           "type": "string",
-          "description": "With todo_id: idle leader or sole executor, [machine/]session_id (8+)."
+          "description": "Idle leader or sole executor of todo_id ([machine/]session_id, 8+)."
         },
         "part_of": {
           "type": "string", "description": "Related task; default its last, \"\": none."
         },
-        "supervisor": {
-          "type": "boolean",
-          "description": "true: Supervisor Agent for the request, else as is."
-        }
+        "supervisor": {"type": "boolean"}
       }
     }
   }

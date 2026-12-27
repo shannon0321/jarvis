@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -38,6 +39,7 @@ type Domain struct {
 	observedSession   string
 	observedMachine   string
 	observedEpoch     int64
+	observedNative    contextpolicy.NativeIdentity
 	lastRolloverAt    time.Time
 	lastHardTriggerAt time.Time
 	putOffAt          time.Time // when a turn under way last refused the brief of an automatic one
@@ -156,6 +158,7 @@ func (d *Domain) RequestRollover(ctx context.Context, machine, sessionID string,
 		ID:                newRolloverID(),
 		ContextPercent:    EstimateUsage(target, 0).Percent,
 		Epoch:             target.Epoch,
+		NativeIdentity:    target.NativeIdentity,
 		MachineID:         target.MachineID,
 		PreviousSessionID: target.SessionID,
 		Reason:            textfmt.ClipBytes(textfmt.OneLine(textfmt.StripTerminalEscapes(req.Reason)), 200),
@@ -204,7 +207,7 @@ func (d *Domain) cutOver(ctx context.Context, p PendingRollover) CutoverOutcome 
 		Reason: p.Reason, ContextPercent: p.ContextPercent, Brief: p.Brief})
 	var res CutoverResult
 	if err == nil {
-		res, err = d.host.CreateAndSwitchMain(ctx, CutoverRequest{Checkpoint: checkpoint, Epoch: p.Epoch, RolloverID: p.ID,
+		res, err = d.host.CreateAndSwitchMain(ctx, CutoverRequest{Checkpoint: checkpoint, Epoch: p.Epoch, NativeIdentity: p.NativeIdentity, RolloverID: p.ID,
 			MachineID: p.MachineID, PreviousSessionID: p.PreviousSessionID, Auto: p.Auto})
 	}
 	if err != nil {
@@ -212,7 +215,9 @@ func (d *Domain) cutOver(ctx context.Context, p PendingRollover) CutoverOutcome 
 		// Reuse the brief on the next idle edge, without sending another prompt.
 		if p.Auto && busy(err) {
 			d.mu.Lock()
-			d.pending.CuttingOver = false
+			if d.pending != nil && d.pending.ID == p.ID {
+				d.pending.CuttingOver = false
+			}
 			d.mu.Unlock()
 			return CutoverOutcome{}
 		}

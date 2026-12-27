@@ -997,18 +997,19 @@ func writeSessionLists(w http.ResponseWriter, lists []stampedList, canonical boo
 }
 
 type sessionStartRequest struct {
-	MachineID        string        `json:"machine_id"`
-	Cwd              string        `json:"cwd"`
-	CreateDir        bool          `json:"create_dir,omitempty"`
-	Launcher         string        `json:"launcher"`
-	AgentType        string        `json:"agent_type,omitempty"`
-	Model            string        `json:"model,omitempty"` // picked in "New agent" for this start; empty: applyModel's
-	Prompt           string        `json:"prompt"`
-	ClientMsgID      string        `json:"client_msg_id,omitempty"`
-	Images           []proto.Image `json:"images,omitempty"`
-	ResumeSessionID  string        `json:"resume_session_id"`
-	WorkspaceID      string        `json:"workspace_id"`
-	DesktopProjectID string        `json:"desktop_project_id"`
+	ContextPolicy    json.RawMessage `json:"context_policy,omitempty"`
+	MachineID        string          `json:"machine_id"`
+	Cwd              string          `json:"cwd"`
+	CreateDir        bool            `json:"create_dir,omitempty"`
+	Launcher         string          `json:"launcher"`
+	AgentType        string          `json:"agent_type,omitempty"`
+	Model            string          `json:"model,omitempty"` // picked in "New agent" for this start; empty: applyModel's
+	Prompt           string          `json:"prompt"`
+	ClientMsgID      string          `json:"client_msg_id,omitempty"`
+	Images           []proto.Image   `json:"images,omitempty"`
+	ResumeSessionID  string          `json:"resume_session_id"`
+	WorkspaceID      string          `json:"workspace_id"`
+	DesktopProjectID string          `json:"desktop_project_id"`
 	// Host: the machine's enabled engine host to open in (herdr, orca, paseo…; #2576); empty: its default host.
 	// Checked by the node (an older node ignores it and starts in its engine).
 	Host           string `json:"host,omitempty"`

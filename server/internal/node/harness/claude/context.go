@@ -5,6 +5,9 @@ import (
 	"path"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -24,9 +27,11 @@ func (i *contextInventory) add(name string) {
 }
 
 type contextUsage struct {
-	Window           int64 `json:"maxTokens"`
-	CompactAt        int64 `json:"autoCompactThreshold"`
-	CompactionActive bool  `json:"isAutoCompactEnabled"`
+	Used             *int64 `json:"totalTokens"`
+	RawWindow        int64  `json:"rawMaxTokens"`
+	Window           int64  `json:"maxTokens"`
+	CompactAt        int64  `json:"autoCompactThreshold"`
+	CompactionActive *bool  `json:"isAutoCompactEnabled"`
 	MCPTools         []struct {
 		Name   string `json:"name"`
 		Loaded *bool  `json:"isLoaded"`
@@ -52,7 +57,7 @@ func (u contextUsage) apply(t *proto.ContextTelemetry) {
 		t.ContextWindow = u.Window
 	}
 	t.CompactThresholdTokens = 0
-	if u.CompactionActive {
+	if u.CompactionActive != nil && *u.CompactionActive {
 		t.CompactThresholdTokens = u.CompactAt
 	}
 	inventory := map[string]*contextInventory{
@@ -103,16 +108,45 @@ func (u contextUsage) apply(t *proto.ContextTelemetry) {
 	}
 }
 
-func (c *connection) sampleOverview(s *session, w *worker, meter *proto.ContextMeter) {
+func HasContextUsage(version string) bool {
+	return claudeplugin.VersionAtLeast(version, overviewControlVersion)
+}
+
+func DecodeContextUsage(raw json.RawMessage) (proto.NativeObservation, bool) {
+	var usage contextUsage
+	if json.Unmarshal(raw, &usage) != nil || usage.Window <= 0 {
+		return proto.NativeObservation{}, false
+	}
+	return usage.observation(), true
+}
+
+func (u contextUsage) observation() proto.NativeObservation {
+	var threshold int64
+	if u.CompactionActive != nil && *u.CompactionActive {
+		threshold = u.CompactAt
+	}
+	return proto.NativeObservation{Basis: contextpolicy.BasisTotal,
+		UsedTokens: u.Used, UsableWindowTokens: u.Window, NominalWindowTokens: u.RawWindow,
+		AutoCompactAtTokens: threshold, AutoCompactEnabled: u.CompactionActive, Evidence: "get_context_usage"}
+}
+
+func (c *connection) sampleOverview(s *session, w *worker, meter *proto.ContextMeter, pos harness.ContextPosition) {
 	raw, err := w.control(c.ctx, c.cfg.ControlTimeout, map[string]any{"subtype": "get_context_usage", "detail": "summary"})
 	var native contextUsage
 	if err != nil || json.Unmarshal(raw, &native) != nil {
 		return
 	}
 	s.mu.Lock()
-	if s.worker != w || s.turn != "" || s.row.Facets == nil || s.row.Facets.Context != meter {
+	if s.worker != w || s.turn != "" || s.row.Facets == nil || s.row.Facets.Context != meter || harness.ContextPositionOf(s.row) != pos {
 		s.mu.Unlock()
 		return
+	}
+	harness.ObserveContext(&s.row, pos, native.observation())
+	if native.Window > 0 {
+		s.row.ContextWindow = proto.Tokens32(int(native.Window))
+	}
+	if native.Used != nil {
+		s.row.ContextTokens = proto.Tokens32(int(*native.Used))
 	}
 	s.setFacets(func(f *proto.SessionFacets) {
 		telemetry := proto.ContextTelemetry{
@@ -124,10 +158,6 @@ func (c *connection) sampleOverview(s *session, w *worker, meter *proto.ContextM
 		}
 		if f.ContextTelemetry != nil {
 			telemetry.CacheWriteTokens = f.ContextTelemetry.CacheWriteTokens
-		}
-		if w.limits.ContextWindow > 0 {
-			native.Window = int64(w.limits.ContextWindow)
-			native.CompactAt = max(0, min(native.CompactAt, native.Window-int64(w.limits.MaxOutputTokens)))
 		}
 		native.apply(&telemetry)
 		f.ContextTelemetry = &telemetry

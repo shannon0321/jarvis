@@ -115,6 +115,13 @@ export interface ConnectionChoiceWire {
   hint: string;
 }
 
+export interface ContextBoundaryWire {
+  post_tokens?: number;
+  pre_tokens?: number;
+  source?: string;
+  trigger?: string;
+}
+
 export interface ContextBreakdownWire {
   auto_compact_threshold?: number;
   conversation?: number;
@@ -136,6 +143,11 @@ export interface ContextMeterWire {
   window?: number;
 }
 
+export interface ContextPolicyWire {
+  auto_compact_tokens?: number;
+  context_window_tokens?: number;
+}
+
 export interface ContextSegmentWire {
   allocation?: string;
   exact: boolean;
@@ -147,16 +159,35 @@ export interface ContextSegmentWire {
 }
 
 export interface ContextTelemetryWire {
+  auto_compact_at_tokens?: number;
+  basis?: string;
   cache_write_tokens?: number;
   cached_input_tokens?: number;
+  compact_boundary?: ContextBoundaryWire;
   compact_threshold_tokens?: number;
   context_window?: number;
   input_tokens?: number;
+  limit_kind?: string;
   limit_tokens?: number;
   output_tokens?: number;
   reasoning_tokens?: number;
   segments?: ContextSegmentWire[];
+  state?: string;
+  usable_window_tokens?: number;
   used_tokens?: number;
+}
+
+export interface ContextTokenRangeWire {
+  max: number;
+  min: number;
+  step?: number;
+}
+
+export interface ContextWindowChoiceWire {
+  native_model?: string;
+  native_setting?: string;
+  tokens: number;
+  usable_tokens?: number;
 }
 
 export interface DelegateWire {
@@ -508,6 +539,19 @@ export interface ItemWire {
   work_receipt?: WorkReceiptWire;
 }
 
+export interface LaunchBindingWire {
+  auto_compact_source?: string;
+  capability?: ModelContextCapabilityWire;
+  catalog_fingerprint: string;
+  effort?: string;
+  fingerprint: string;
+  launcher: string;
+  model: string;
+  policy: ContextPolicyWire;
+  window_choice?: ContextWindowChoiceWire;
+  window_source?: string;
+}
+
 export interface LoopInfoWire {
   cron?: string;
   interval_seconds?: number;
@@ -541,6 +585,23 @@ export interface MessageSourceWire {
   turn_id?: string;
 }
 
+export interface ModelContextCapabilityWire {
+  auto_compact?: ContextTokenRangeWire;
+  auto_compact_percent?: number;
+  compact_window_offset?: number;
+  contract?: string;
+  default_window_tokens?: number;
+  defaults?: ContextPolicyWire;
+  efforts?: string[];
+  evidence?: string;
+  meter_basis?: string;
+  reason?: string;
+  usable_percent?: number;
+  version?: string;
+  window?: ContextTokenRangeWire;
+  windows?: ContextWindowChoiceWire[];
+}
+
 export interface ModelPickWire {
   effort?: string;
   launcher: string;
@@ -571,6 +632,25 @@ export interface NativeArchiveWire {
   archived: boolean;
   error?: string;
   state: string;
+}
+
+export interface NativeObservationWire {
+  auto_compact_at_tokens?: number;
+  auto_compact_enabled?: boolean;
+  basis?: string;
+  binding_fingerprint?: string;
+  compact_boundary?: ContextBoundaryWire;
+  cycle: number;
+  evidence?: string;
+  generation: string;
+  native_model?: string;
+  native_thread: string;
+  nominal_window_tokens?: number;
+  peak_used_tokens?: number;
+  selected_window_tokens?: number;
+  sequence: number;
+  usable_window_tokens?: number;
+  used_tokens?: number;
 }
 
 export interface NativeRefWire {
@@ -774,9 +854,11 @@ export interface SessionFacetsWire {
   artifacts?: ArtifactFacetWire[];
   background_tasks?: BackgroundTaskSnapshotWire;
   context?: ContextMeterWire;
+  context_binding?: LaunchBindingWire;
   context_telemetry?: ContextTelemetryWire;
   diagnostics?: SessionDiagnosticsWire;
   interactive_terminal?: InteractiveTerminalWire;
+  native_context?: NativeObservationWire;
   plan?: SessionPlanWire;
   progress?: SessionProgressWire;
   start_phase?: string;
@@ -1229,6 +1311,7 @@ export interface WorkReceiptWire {
   count?: number;
   delivery?: string;
   error_code?: string;
+  error_details?: unknown;
   input_id?: string;
   interaction_id?: string;
   machine_id?: string;

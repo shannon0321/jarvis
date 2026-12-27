@@ -15,6 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -52,7 +53,7 @@ func LauncherSetting() assistantwire.Setting {
 	return assistantwire.Setting{Key: "launchers", Title: "Managed launchers", Actions: []string{"list", "get", "add", "set", "sync", "remove", "test", "restore", "import"},
 		DryRun: assistantwire.DryRunCardPreview,
 		About:  "Managed gateways and model counts, hidden shell launchers and shell alias imports. Add, remove, import, base_url, key, header and env changes require a native owner card.",
-		Value:  "{name, display_name?, share?, scope_machines?, own_service?, catalog_only?, delivery?, base_url?, key_mode?, models?, tier models, proxy?, timeout_ms?, header_names?, env_names?, machine_key_modes?}; add also needs model (share: selected defaults own_service to use unless set); test takes {name, models?} (up to 8, at once, 8 s each); restore {name}; import {machine, alias?, hide_aliases?}. Never supply credentials."}
+		Value:  "{name, display_name?, share?, scope_machines?, own_service?, catalog_only?, delivery?, base_url?, key_mode?, models?, tier models, context_policy?, model_context_policies?, proxy?, timeout_ms?, header_names?, env_names?, machine_key_modes?}; context policies take positive integer context_window_tokens and auto_compact_tokens; omit either to inherit. Add also needs model (share: selected defaults own_service to use unless set); test takes {name, models?} (up to 8, at once, 8 s each); restore {name}; import {machine, alias?, hide_aliases?}. Never supply credentials."}
 }
 
 // Only public fields travel in the settings tool. In particular neither
@@ -151,6 +152,13 @@ func launcherJSON(value any) string {
 	return string(b)
 }
 
+func launcherResult(value any) proto.ToolResult {
+	result := launcherJSON(value)
+	out := proto.TextResult(result, false)
+	out.StructuredContent = json.RawMessage(result)
+	return out
+}
+
 func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCall, raw json.RawMessage, c LauncherControl, lang i18n.Lang) proto.ToolResult {
 	var asked struct {
 		Action string `json:"action"`
@@ -177,7 +185,7 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 		for _, l := range list {
 			out = append(out, launcherSummary(l))
 		}
-		return proto.TextResult(launcherJSON(d.withHidden(ctx, map[string]any{"launchers": out})), false)
+		return launcherResult(d.withHidden(ctx, map[string]any{"launchers": out}))
 	}
 	i := slices.IndexFunc(list, func(l StoredLauncher) bool { return l.Name == v.Name })
 	var old *StoredLauncher
@@ -187,7 +195,7 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 		return proto.TextResult("launcher_not_managed", true)
 	}
 	if action == "get" {
-		return proto.TextResult(launcherJSON(d.launcherDetail(ctx, *old)), false)
+		return launcherResult(d.launcherDetail(ctx, *old))
 	}
 	if action == "add" && (old != nil || c.Taken(ctx, list, v.Name)) {
 		return proto.TextResult("launcher_name_taken", true)
@@ -199,15 +207,23 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 	if action == "sync" {
 		return d.syncResult(ctx, c, *old)
 	}
-	if action != "remove" && c.Validate(ctx, v.pending(in)) != nil { // what the owner will type stands in
-		return proto.TextResult("invalid_launcher_settings", true)
+	if action != "remove" {
+		if err := c.Validate(ctx, v.pending(in)); err != nil { // what the owner will type stands in
+			if refusal, ok := contextpolicy.RefusalResult(err); ok {
+				return refusal
+			}
+			return proto.TextResult("invalid_launcher_settings", true)
+		}
 	}
 	if action == "set" && v.Base == nil && v.KeyMode == "" && !v.needsCard() && !approval.OwnerRequired(ctx) {
 		saved, err := c.Save(ctx, in, old)
 		if err != nil {
+			if refusal, ok := contextpolicy.RefusalResult(err); ok {
+				return refusal
+			}
 			return proto.TextResult("launcher_update_failed", true)
 		}
-		return proto.TextResult(launcherJSON(map[string]any{"before": launcherSummary(*old), "after": launcherSummary(saved)}), false)
+		return launcherResult(map[string]any{"before": launcherSummary(*old), "after": launcherSummary(saved)})
 	}
 	if action == "add" && v.KeyMode == "" {
 		v.KeyMode = "owner"
@@ -225,6 +241,9 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 	} else {
 		proposed, err = d.PrepareLauncher(v.pending(in), old, pendingSeal)
 		if err != nil {
+			if refusal, ok := contextpolicy.RefusalResult(err); ok {
+				return refusal
+			}
 			return proto.TextResult("invalid_launcher_settings", true)
 		}
 	}
@@ -288,6 +307,9 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 			if errors.Is(err, approval.ErrStale) {
 				return "", err
 			}
+			if code, details := contextpolicy.ErrorDetails(err); code != "" {
+				return launcherJSON(map[string]any{"saved": false, "code": code, "details": details}), nil
+			}
 			return "", errors.New("launcher_save_failed")
 		}
 		updated, err := d.syncLauncher(ctx, c, saved)
@@ -300,7 +322,11 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 	if err != nil {
 		return proto.TextResult("launcher_approval_failed", true)
 	}
-	return proto.TextResult(out.Text, false)
+	result := proto.TextResult(out.Text, false)
+	if json.Valid([]byte(out.Text)) {
+		result.StructuredContent = json.RawMessage(out.Text)
+	}
+	return result
 }
 
 // Rehydrate the Web editor's required replacement fields; all optional

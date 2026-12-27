@@ -296,6 +296,8 @@ export interface SessionFacets {
   artifacts?: ArtifactFacet[];
   context?: ContextMeter;
   context_telemetry?: ContextTelemetry;
+  native_context?: NativeObservation;
+  context_binding?: LaunchBinding;
   background_tasks?: BackgroundTaskSnapshot;
   progress?: SessionProgress;
   turn?: TurnState;
@@ -335,6 +337,83 @@ export interface SessionPlan {
   at: string;
 }
 
+/**
+ * Requested token values. Omitted fields inherit independently.
+ */
+export interface ContextPolicy {
+  context_window_tokens?: number;
+  auto_compact_tokens?: number;
+}
+
+export interface ContextTokenRange {
+  min: number;
+  max: number;
+  step?: number;
+}
+
+export interface ContextWindowChoice {
+  tokens: number;
+  native_model?: string;
+  native_setting?: string;
+  usable_tokens?: number;
+}
+
+export interface ModelContextCapability {
+  contract?: string;
+  version?: string;
+  evidence?: string;
+  reason?: string;
+  window?: ContextTokenRange;
+  windows?: ContextWindowChoice[];
+  auto_compact?: ContextTokenRange;
+  usable_percent?: number;
+  auto_compact_percent?: number;
+  compact_window_offset?: number;
+  meter_basis?: string;
+  default_window_tokens?: number;
+  defaults?: ContextPolicy;
+  efforts?: string[];
+}
+
+export interface LaunchBinding {
+  fingerprint: string;
+  catalog_fingerprint: string;
+  launcher: string;
+  model: string;
+  effort?: string;
+  policy: ContextPolicy;
+  window_source?: string;
+  auto_compact_source?: string;
+  capability?: ModelContextCapability;
+  window_choice?: ContextWindowChoice;
+}
+
+export interface ContextBoundary {
+  source?: string;
+  trigger?: string;
+  pre_tokens?: number;
+  post_tokens?: number;
+}
+
+export interface NativeObservation {
+  native_thread: string;
+  binding_fingerprint?: string;
+  generation: string;
+  sequence: number;
+  cycle: number;
+  native_model?: string;
+  basis?: string;
+  evidence?: string;
+  used_tokens?: number;
+  selected_window_tokens?: number;
+  nominal_window_tokens?: number;
+  peak_used_tokens?: number;
+  usable_window_tokens?: number;
+  auto_compact_at_tokens?: number;
+  auto_compact_enabled?: boolean;
+  compact_boundary?: ContextBoundary;
+}
+
 export interface ContextTelemetry {
   used_tokens?: number;
   context_window?: number;
@@ -344,6 +423,12 @@ export interface ContextTelemetry {
    * a share of this. Set by the Manager.
    */
   limit_tokens?: number;
+  basis?: string;
+  limit_kind?: string;
+  state?: string;
+  usable_window_tokens?: number;
+  auto_compact_at_tokens?: number;
+  compact_boundary?: ContextBoundary;
   /** Uncached input tokens in the latest request. */
   input_tokens?: number;
   cached_input_tokens?: number;

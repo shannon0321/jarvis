@@ -56,6 +56,7 @@ type codexConn struct {
 	serviceTier         string
 	serviceTierRevision uint64
 	models              map[string]codex.ModelEfforts
+	contextEvents       codex.ContextEvents
 	loop                codexCompactionLoop // the running turn's compactions that made no room (#10278)
 }
 

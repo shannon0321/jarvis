@@ -16,12 +16,23 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/launcherdiag"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func writeLauncherSettingsError(w http.ResponseWriter, status int, err error) {
+	if code, details := contextpolicy.ErrorDetails(err); code != "" {
+		body := apierr.CodeBody(w, http.StatusBadRequest, code, err)
+		body["details"] = details
+		apierr.WriteBody(w, http.StatusBadRequest, body)
+		return
+	}
+	apierr.Write(w, status, err)
+}
 
 func (s *Service) launcherRoutes() {
 	s.handle("GET /api/v1/launchers", func(w http.ResponseWriter, r *http.Request) {
@@ -161,7 +172,7 @@ func (s *Service) launcherRoutes() {
 			}
 		}
 		if err := s.validateLauncher(ctx, in); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
+			writeLauncherSettingsError(w, http.StatusBadRequest, err)
 			return
 		}
 		if taken(in.Name) {
@@ -178,7 +189,7 @@ func (s *Service) launcherRoutes() {
 			if errors.Is(err, models.ErrAPITransport) || errors.Is(err, models.ErrChatTransport) || errors.Is(err, models.ErrChatLaunchSettings) || errors.Is(err, models.ErrRuntimeHeaders) || errors.Is(err, models.ErrScopeEmpty) {
 				status = http.StatusBadRequest
 			}
-			apierr.Write(w, status, err)
+			writeLauncherSettingsError(w, status, err)
 			return
 		}
 		out := map[string]any{"launcher": s.withKeyMachines(ctx, []LauncherView{s.launcherView(l)})[0]}
@@ -212,7 +223,7 @@ func (s *Service) launcherRoutes() {
 			in.Agent = old.Agent
 		}
 		if err := s.validateLauncher(r.Context(), in); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
+			writeLauncherSettingsError(w, http.StatusBadRequest, err)
 			return
 		}
 		if old == nil {
@@ -229,7 +240,7 @@ func (s *Service) launcherRoutes() {
 			if errors.Is(err, models.ErrChatProtocolChange) || errors.Is(err, models.ErrAPITransport) || errors.Is(err, models.ErrChatTransport) || errors.Is(err, models.ErrChatLaunchSettings) || errors.Is(err, models.ErrRuntimeHeaders) || errors.Is(err, models.ErrScopeEmpty) {
 				status = http.StatusBadRequest
 			}
-			apierr.Write(w, status, err)
+			writeLauncherSettingsError(w, status, err)
 			return
 		}
 		apierr.WriteJSON(w, map[string]any{"launcher": s.withKeyMachines(r.Context(), []LauncherView{s.launcherView(saved)})[0]})

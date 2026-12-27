@@ -26,9 +26,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/deeplink"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -281,8 +281,9 @@ func refusalReceipt(tool string, handler assistantToolHandler) assistantToolHand
 // (the model reads the English result).
 func withRefusalReceipt(tool string, lang i18n.Lang, res proto.ToolResult, err error) (proto.ToolResult, error) {
 	if err != nil && len(res.StructuredContent) == 0 && (tool == "agent_send" || tool == "task_plan") {
-		return toolreg.WorkResult("", proto.WorkReceipt{V: 1, Tool: tool, ErrorCode: proto.WorkRefusalCode(err),
-			Reason: clip(oneLine(i18n.Localize(err, lang)), 240)}, err)
+		code, details := contextpolicy.ErrorDetails(err)
+		return toolreg.WorkResult("", proto.WorkReceipt{V: 1, Tool: tool, ErrorCode: cmp.Or(code, proto.WorkRefusalCode(err)),
+			ErrorDetails: details, Reason: clip(oneLine(i18n.Localize(err, lang)), 240)}, err)
 	}
 	return res, err
 }
@@ -323,18 +324,24 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		RawTask json.RawMessage     `json:"task"`
 		Handoff *taskHandoffRequest `json:"handoff"`
 		// Attachments: the user's pictures and files, by their paths on this conversation's computer (#2437).
-		Attachments []int  `json:"attachments"`
-		Model       string `json:"model"`
-		Effort      string `json:"effort"`
+		Attachments   []int           `json:"attachments"`
+		Model         string          `json:"model"`
+		Effort        string          `json:"effort"`
+		ContextPolicy json.RawMessage `json:"context_policy"`
 		// Interrupt cuts the current turn. Nonempty text is a separate follow-up.
 		Interrupt bool `json:"interrupt"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return proto.ToolResult{}, fmt.Errorf("arguments: %w", err)
 	}
+	policy, err := contextpolicy.Decode(a.ContextPolicy)
+	if err != nil {
+		return proto.ToolResult{}, err
+	}
+	setsContext := !contextpolicy.Empty(policy)
 	a.Task = givenTask(a.RawTask)
 	onlyText := a.Task == nil && a.Handoff == nil && strings.TrimSpace(a.Model) == "" && strings.TrimSpace(a.Effort) == "" &&
-		len(a.Attachments) == 0
+		len(a.Attachments) == 0 && !setsContext
 	if cv, cerr := s.ownSpaceConversation(ctx, self, a.SessionID, false); cerr == nil { // an assistant conversation (agents_list kind conversations)
 		if err := s.guardRefusal(ctx, machine, self, "conversation_send"); err != nil { // the guard's name for it, as stored
 			return proto.ToolResult{}, err
@@ -365,20 +372,30 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		return proto.ToolResult{}, proto.RefuseWork(proto.WorkErrorViewOnly, fmt.Errorf("this Agent is view-only: %s", c.ReadOnlyReason))
 	}
 	a.Model, a.Effort = strings.TrimSpace(a.Model), strings.TrimSpace(a.Effort)
-	settingsOnly := strings.TrimSpace(a.Text) == "" && (a.Model != "" || a.Effort != "")
+	settingsOnly := strings.TrimSpace(a.Text) == "" && (a.Model != "" || a.Effort != "" || setsContext)
 	if !settingsOnly && strings.TrimSpace(a.Text) == "" {
 		return proto.ToolResult{}, fmt.Errorf("text is empty")
 	}
 	if err := s.checkAgentSendSettings(ctx, am, c, a.Model, a.Effort, settingsOnly); err != nil {
 		return proto.ToolResult{}, err
 	}
-	if !settingsOnly && (a.Model != "" || a.Effort != "") && (a.Handoff != nil || exitText(a.Text)) {
+	if !settingsOnly && (a.Model != "" || a.Effort != "" || setsContext) && (a.Handoff != nil || exitText(a.Text)) {
 		return proto.ToolResult{}, fmt.Errorf("model and effort require a regular work message")
 	}
 	// A terminal Agent that ended without an owner's Stop takes only the owner's own message on its node: for this
 	// tool it is stopped too, and resume brings it back (exitedTerminal).
 	stopped := stoppedAgent(c) || agentguard.ExitedTerminal(c)
+	var binding *proto.LaunchBinding
+	if setsContext || (a.Model != "" || a.Effort != "") && contextpolicy.Binding(c) != nil {
+		binding, err = s.agentContextSelection(ctx, am, c, a.Model, a.Effort, policy, stopped)
+		if err != nil {
+			return proto.ToolResult{}, err
+		}
+	}
 	if settingsOnly {
+		if setsContext || binding != nil {
+			return s.applyAgentContextOnly(ctx, machine, self, am, c, binding, a.Task != nil || a.Handoff != nil || len(a.Attachments) > 0, args)
+		}
 		reply, err := s.applyAgentSettingsOnly(ctx, machine, self, am, c, a.Model, a.Effort, stopped, a.Task != nil || a.Handoff != nil || len(a.Attachments) > 0, args)
 		return proto.TextResult(reply, false), err
 	}
@@ -559,6 +576,16 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		params["agent_send_settings"] = true
 		params["model"], params["effort"] = a.Model, a.Effort
 	}
+	if binding != nil {
+		if stopped {
+			putAgentContext(params, binding)
+		} else {
+			delete(params, "agent_send_settings")
+			delete(params, "model")
+			delete(params, "effort")
+			params["context_binding_fingerprint"] = binding.Fingerprint
+		}
+	}
 	inputID := ""
 	switch {
 	case handoff != nil:
@@ -679,7 +706,11 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 }
 
 func agentSendFailure(c proto.Session, inputID string, cause, err error) (proto.ToolResult, error) {
-	return toolreg.WorkResult("", agents.SendFailureReceipt(c, inputID, cause, sendUnknown(cause)), err)
+	receipt := agents.SendFailureReceipt(c, inputID, cause, sendUnknown(cause))
+	if code, details := contextpolicy.ErrorDetails(cause); code != "" {
+		receipt.ErrorCode, receipt.ErrorDetails = code, details
+	}
+	return toolreg.WorkResult("", receipt, err)
 }
 
 // agentStartTimeout bounds the wait for a startAgent answer: the node creates the session and launches the agent
@@ -1261,7 +1292,7 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 		if sandbox := agentguard.Sandbox(c); sandbox != "" {
 			fmt.Fprintf(&b, " · sandbox=%s", sandbox)
 		}
-		if used, limit := harnesspolicy.CheckpointUsage(c); used > 0 && limit > 0 { // full where its CLI compacts it
+		if used, limit := contextpolicy.Usage(c); used > 0 && limit > 0 { // full where its CLI compacts it
 			fmt.Fprintf(&b, " · context=%d%%", min(100, used*100/limit))
 		}
 		if t, ok := todos[[2]string{r.Machine.ID, c.SessionID}]; ok {

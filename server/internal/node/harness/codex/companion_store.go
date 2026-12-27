@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -28,23 +29,24 @@ const storedFor = 7 * 24 * time.Hour
 
 // stored is one session in State.
 type stored struct {
-	Session      string               `json:"session_id"`
-	Thread       string               `json:"thread"`
-	Launcher     string               `json:"launcher"`
-	Cwd          string               `json:"cwd"`
-	Title        string               `json:"title,omitempty"`
-	TitleSource  proto.TitleSource    `json:"title_source,omitempty"`
-	TitleManual  bool                 `json:"title_manual,omitempty"`
-	Mode         string               `json:"permission_mode,omitempty"`
-	Model        string               `json:"model,omitempty"`
-	Effort       string               `json:"effort,omitempty"`
-	Switch       *proto.PendingSwitch `json:"pending_switch,omitempty"`
-	Archived     bool                 `json:"archived,omitempty"`
-	ResumeOnSend bool                 `json:"resume_on_send,omitempty"`
-	LastStatus   string               `json:"last_status,omitempty"`
-	TurnError    string               `json:"turn_error,omitempty"`
-	StartedAt    time.Time            `json:"started_at"`
-	UpdatedAt    time.Time            `json:"updated_at"`
+	ContextBinding *proto.LaunchBinding `json:"context_binding,omitempty"`
+	Session        string               `json:"session_id"`
+	Thread         string               `json:"thread"`
+	Launcher       string               `json:"launcher"`
+	Cwd            string               `json:"cwd"`
+	Title          string               `json:"title,omitempty"`
+	TitleSource    proto.TitleSource    `json:"title_source,omitempty"`
+	TitleManual    bool                 `json:"title_manual,omitempty"`
+	Mode           string               `json:"permission_mode,omitempty"`
+	Model          string               `json:"model,omitempty"`
+	Effort         string               `json:"effort,omitempty"`
+	Switch         *proto.PendingSwitch `json:"pending_switch,omitempty"`
+	Archived       bool                 `json:"archived,omitempty"`
+	ResumeOnSend   bool                 `json:"resume_on_send,omitempty"`
+	LastStatus     string               `json:"last_status,omitempty"`
+	TurnError      string               `json:"turn_error,omitempty"`
+	StartedAt      time.Time            `json:"started_at"`
+	UpdatedAt      time.Time            `json:"updated_at"`
 	// Unknown are the message IDs nobody knows the app-server took: a repeat of one is told so by the next runner too.
 	Unknown []string `json:"unknown_deliveries,omitempty"`
 }
@@ -88,6 +90,9 @@ func (r *Runtime) restored(v stored) *companionSession {
 	s.row.SessionID, s.history, s.row.SourceThreadID = v.Session, v.Session, v.Thread
 	s.row.Title, s.row.TitleSource, s.row.TitleManual = v.Title, v.TitleSource, v.TitleManual
 	s.row.PermissionMode, s.row.Model, s.row.Effort, s.row.PendingSwitch = v.Mode, v.Model, v.Effort, v.Switch
+	if v.ContextBinding != nil {
+		s.row.Facets = &proto.SessionFacets{ContextBinding: v.ContextBinding}
+	}
 	s.row.Archived = v.Archived
 	s.row.Status, s.row.UpdatedAt, s.row.TurnError = v.LastStatus, v.UpdatedAt, v.TurnError
 	s.goOffline(r.cfg.Clock.Now().UTC())
@@ -142,7 +147,7 @@ func (s *companionSession) record() stored {
 		}
 	}
 	slices.Sort(unknown)
-	return stored{Unknown: unknown, Session: row.SessionID, Thread: row.SourceThreadID, Launcher: row.Launcher, Cwd: row.Cwd,
+	return stored{ContextBinding: contextpolicy.Binding(row), Unknown: unknown, Session: row.SessionID, Thread: row.SourceThreadID, Launcher: row.Launcher, Cwd: row.Cwd,
 		Title: row.Title, TitleSource: row.TitleSource, TitleManual: row.TitleManual, Mode: row.PermissionMode,
 		Model: row.Model, Effort: row.Effort, Switch: row.PendingSwitch, Archived: row.Archived,
 		LastStatus: s.lastStatus(), TurnError: row.TurnError,
@@ -217,8 +222,18 @@ func (r *Runtime) withThread(ctx context.Context, s *companionSession, call func
 
 // resumeInputThread reloads the saved conversation in its existing launcher process.
 func (r *Runtime) resumeInputThread(ctx context.Context, s *companionSession, thread string) error {
+	r.mu.Lock()
+	config, err := ThreadContextConfig(contextpolicy.Binding(s.row), "")
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	params := map[string]any{"threadId": thread, "excludeTurns": true}
+	if len(config) > 0 {
+		params["config"] = config
+	}
 	var reply threadReply
-	if err := s.process.wire.Call(ctx, "thread/resume", map[string]any{"threadId": thread, "excludeTurns": true}, &reply); err != nil {
+	if err := s.process.wire.Call(ctx, "thread/resume", params, &reply); err != nil {
 		return err
 	}
 	r.mu.Lock()

@@ -24,6 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/taskworkspace"
 )
 
@@ -35,12 +36,13 @@ type PlanReroute = tasks.Reroute
 
 // PlanTask is one task of a plan, as the assistant proposed it and the user may have edited it.
 type PlanTask struct {
-	Causal    hookwire.CausalContext          `json:"causal,omitzero"`
-	Resources []assistantwire.ResourceRequest `json:"resources,omitempty"`
-	CheckIn   string                          `json:"check_in,omitempty"`
-	Title     string                          `json:"title"`
-	Prompt    string                          `json:"prompt"`
-	Machine   string                          `json:"machine"`
+	ContextPolicy *proto.ContextPolicy            `json:"context_policy,omitempty"`
+	Causal        hookwire.CausalContext          `json:"causal,omitzero"`
+	Resources     []assistantwire.ResourceRequest `json:"resources,omitempty"`
+	CheckIn       string                          `json:"check_in,omitempty"`
+	Title         string                          `json:"title"`
+	Prompt        string                          `json:"prompt"`
+	Machine       string                          `json:"machine"`
 	// MachinePolicy defaults to fixed; only explicit flexible tasks may move to another machine.
 	MachinePolicy string `json:"machine_policy,omitempty"`
 	Cwd           string `json:"cwd"`

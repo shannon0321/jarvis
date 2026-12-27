@@ -98,6 +98,13 @@ func Agy(ctx context.Context, root, program, instance string, h AgyHooks) (drive
 			}
 			return history.Items(), nil
 		},
+		ContextHistory: func(id string) agydriver.ContextSnapshot {
+			history, err := reader.Summary(agydriver.Ref{Root: agyruntime.ConversationRoot(data, managed, id), Conversation: id})
+			if err != nil {
+				return agydriver.ContextSnapshot{}
+			}
+			return history.NativeContext()
+		},
 		Window: func(id, launcher, model string) int {
 			if window := h.Window(id, launcher, model); window > 0 {
 				return window
@@ -116,7 +123,7 @@ func Agy(ctx context.Context, root, program, instance string, h AgyHooks) (drive
 				return nil, err
 			}
 			return hosts.Start(ctx, session, cwd, launch, &agyhost.Binding{SessionID: session, Ticket: ticket},
-				agyhost.Profile{NativeHistory: profile.NativeHistory, ReadOnly: profile.ReadOnly, Bypass: profile.Bypass, Window: profile.Window, Assistant: profile.Assistant})
+				agyhost.Profile{NativeHistory: profile.NativeHistory, ReadOnly: profile.ReadOnly, Bypass: profile.Bypass, Window: profile.Window, ContextPreset: profile.ContextPreset, CompactOverride: profile.CompactOverride, Assistant: profile.Assistant})
 		},
 	})
 	return driver, hosts.StopAll, nil

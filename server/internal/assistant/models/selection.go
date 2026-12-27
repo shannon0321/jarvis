@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
@@ -19,23 +20,32 @@ type SelectionRequest struct {
 	Remembered, RequireDefault      bool
 	AdmitLauncher                   func() error
 	DefaultChoices                  string
+	ReadContext                     bool
+	ContextPeer                     bool
+	ContextLayers                   func(proto.AgentModel) []contextpolicy.Layer
 }
 
 // CatalogReader uses the picker's freshness window when checking a miss.
 type CatalogReader func(ctx context.Context, reprobe bool) (proto.LauncherModels, error)
 
+type Selection struct {
+	Model             string
+	ContextCapability *proto.ModelContextCapability
+	ContextBinding    *proto.LaunchBinding
+}
+
 // ValidateSelection admits the launcher, then checks the exact catalog used by the picker.
-func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogReader) (string, error) {
+func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogReader) (Selection, error) {
 	if req.AdmitLauncher != nil {
 		if err := req.AdmitLauncher(); err != nil {
-			return "", err
+			return Selection{}, err
 		}
 	}
-	if req.Model == "" && req.Effort == "" && !req.RequireDefault {
-		return "", nil
+	if req.Model == "" && req.Effort == "" && !req.RequireDefault && !req.ReadContext {
+		return Selection{}, nil
 	}
 	if req.Model != "" && !proto.ValidModelID(req.Model) {
-		return "", i18n.Err("assistant-models.err_model_invalid", i18n.Args{"model": req.Model})
+		return Selection{}, i18n.Err("assistant-models.err_model_invalid", i18n.Args{"model": req.Model})
 	}
 	initial, cancel := context.WithTimeout(ctx, 10*time.Second)
 	catalog, err := read(initial, false)
@@ -50,25 +60,25 @@ func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogRe
 		cancel()
 	}
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return Selection{}, ctx.Err()
 	}
 	if catalog.Locked != "" && req.ExplicitModel {
-		return "", i18n.Err("assistant-model_pick.err_locked", i18n.Args{"launcher": req.Launcher})
+		return Selection{}, i18n.Err("assistant-model_pick.err_locked", i18n.Args{"launcher": req.Launcher})
 	}
 	if req.RequireDefault && model == "" && req.Model == "" {
-		return "", i18n.ErrEnglish("assistant-models.err_selection_default", i18n.Args{"launcher": req.Launcher, "models": candidateModels(catalog.Models), "choices": req.DefaultChoices})
+		return Selection{}, i18n.ErrEnglish("assistant-models.err_selection_default", i18n.Args{"launcher": req.Launcher, "models": candidateModels(catalog.Models), "choices": req.DefaultChoices})
 	}
 	if row.ID == "" && req.Model != "" {
 		// A known closed catalog stays closed even when it was empty or its refresh failed.
 		unknown := catalog.AllowTypedModel == nil && (err != nil || len(catalog.Models) == 0)
 		if !unknown && (!modelcatalog.TypedModel(catalog) || !req.Remembered && !(req.ExplicitLauncher && req.ExplicitModel)) {
-			return "", i18n.ErrEnglish("assistant-models.err_selection_unlisted", i18n.Args{"model": req.Model, "launcher": req.Launcher, "models": candidateModels(catalog.Models)})
+			return Selection{}, i18n.ErrEnglish("assistant-models.err_selection_unlisted", i18n.Args{"model": req.Model, "launcher": req.Launcher, "models": candidateModels(catalog.Models)})
 		}
 		model = req.Model
 	}
 	policy := modelcatalog.ForLauncher(req.Launcher, catalog.Agent).Catalog
 	if !req.ExplicitModel && (row.ExplicitOnly || policy.RequiresExplicit(req.Model, row.ID, row.Resolved)) {
-		return "", i18n.ErrEnglish("assistant-models.err_selection_explicit", i18n.Args{"model": cmp.Or(model, req.Model)})
+		return Selection{}, i18n.ErrEnglish("assistant-models.err_selection_explicit", i18n.Args{"model": cmp.Or(model, req.Model)})
 	}
 	if req.Effort != "" {
 		levels := row.Efforts
@@ -84,13 +94,31 @@ func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogRe
 			levels = modelcatalog.Efforts(levels)
 		}
 		if !modelcatalog.LevelWord(req.Effort) || !slices.Contains(levels, req.Effort) {
-			return "", i18n.ErrEnglish("assistant-models_launchers.err_effort_model", i18n.Args{"effort": req.Effort, "model": model, "levels": strings.Join(levels, ", ")})
+			return Selection{}, i18n.ErrEnglish("assistant-models_launchers.err_effort_model", i18n.Args{"effort": req.Effort, "model": model, "levels": strings.Join(levels, ", ")})
 		}
 	}
-	if req.Model == "" && !req.RequireDefault {
-		return "", nil
+	selected := Selection{Model: model, ContextCapability: row.ContextCapability}
+	if req.ContextLayers != nil {
+		layers := req.ContextLayers(row)
+		if !req.ContextPeer {
+			requested, _, _ := contextpolicy.Inherit(layers...)
+			if !contextpolicy.Empty(&requested) {
+				return Selection{}, contextpolicy.Refuse(contextpolicy.Unsupported)
+			}
+		} else {
+			bindingModel := cmp.Or(model, req.Model)
+			bindingEffort := cmp.Or(req.Effort, row.DefaultEffort)
+			selected.ContextBinding, err = contextpolicy.Bind(req.Launcher, bindingModel, bindingEffort,
+				catalog.CatalogFingerprint, row.ContextCapability, layers...)
+			if err != nil {
+				return Selection{}, err
+			}
+		}
 	}
-	return model, nil
+	if req.Model == "" && !req.RequireDefault && selected.ContextBinding == nil {
+		selected.Model = ""
+	}
+	return selected, nil
 }
 
 func candidateModels(rows []proto.AgentModel) string {

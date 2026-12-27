@@ -318,7 +318,7 @@ func (c assistantCompaction) env() []string {
 	return env
 }
 
-func (n *Node) assistantCompactionSettings(id, cwd, settings string, c assistantCompaction) (string, error) {
+func (n *Node) assistantCompactionSettings(id, cwd, settings string, c assistantCompaction, launchEnv ...string) (string, error) {
 	s := map[string]any{}
 	if settings != "" {
 		var err error
@@ -359,7 +359,7 @@ func (n *Node) assistantCompactionSettings(id, cwd, settings string, c assistant
 	if env == nil {
 		env = map[string]any{}
 	}
-	for _, kv := range c.env() {
+	for _, kv := range append(c.env(), launchEnv...) {
 		k, v, _ := strings.Cut(kv, "=")
 		env[k] = v
 	}

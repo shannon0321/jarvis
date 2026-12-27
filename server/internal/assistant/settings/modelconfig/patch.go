@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -26,6 +27,7 @@ type Patch struct {
 	Model          json.RawMessage `json:"model"`
 	Effort         json.RawMessage `json:"effort"`
 	PermissionMode json.RawMessage `json:"permission_mode"`
+	ContextPolicy  json.RawMessage `json:"context_policy"`
 	// Runtime is accepted and ignored, whatever its value: an older app still sends the main chat's "cli" or
 	// "agentsdk", and every assistant conversation runs on Claude Code's CLI.
 	Runtime json.RawMessage `json:"runtime"`
@@ -47,6 +49,17 @@ func (in Patch) Apply(b Binding) (Binding, error) {
 		}
 		if provider != b.Provider {
 			b.Model, b.Effort, b.PermissionMode = "", "", ""
+			b.ContextPolicy = nil
+		}
+	}
+	if in.ContextPolicy != nil {
+		policy, err := contextpolicy.Decode(in.ContextPolicy)
+		if err != nil {
+			return b, err
+		}
+		b.ContextPolicy = policy
+		if contextpolicy.Empty(policy) {
+			b.ContextPolicy = nil
 		}
 	}
 	for _, f := range []struct {

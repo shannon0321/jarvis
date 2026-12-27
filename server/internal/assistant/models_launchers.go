@@ -60,6 +60,10 @@ type storedLauncher = models.StoredLauncher
 
 // LauncherView is one launcher for the app: where it comes from, which machines have it; never the key.
 type LauncherView struct {
+	ContextPolicy        *proto.ContextPolicy                    `json:"context_policy,omitempty"`
+	ModelContextPolicies map[string]proto.ContextPolicy          `json:"model_context_policies,omitempty"`
+	ContextModels        map[string]proto.ModelContextCapability `json:"context_models,omitempty"`
+
 	Kind                   string                  `json:"kind,omitempty"`
 	Agent                  string                  `json:"agent,omitempty"`
 	AgentType              string                  `json:"agent_type,omitempty"` // the CLI it starts, Claude Code too (proto.Launcher)
@@ -135,7 +139,11 @@ type LauncherView struct {
 
 // launcherView is a managed launcher for the app: never the key or the headers.
 func launcherView(l storedLauncher) LauncherView {
-	return LauncherView{Kind: l.Kind, Agent: l.Agent, AgentType: l.AgentType(), API: l.API, Name: l.Name, DisplayName: l.DisplayName, Source: "persona", BaseURL: l.BaseURL, Model: l.Model, SmallModel: l.SmallModel,
+	var contextModels map[string]proto.ModelContextCapability
+	if l.Catalog != nil {
+		contextModels = l.Catalog.ContextModels
+	}
+	return LauncherView{ContextPolicy: l.ContextPolicy, ModelContextPolicies: l.ModelContextPolicies, ContextModels: contextModels, Kind: l.Kind, Agent: l.Agent, AgentType: l.AgentType(), API: l.API, Name: l.Name, DisplayName: l.DisplayName, Source: "persona", BaseURL: l.BaseURL, Model: l.Model, SmallModel: l.SmallModel,
 		SubagentModel: l.SubagentModel, CustomModel: l.CustomModel, CustomModelName: l.CustomModelName,
 		CustomModelDescription: l.CustomModelDescription, Args: l.Args, HasKey: l.KeySealed != "", Auth: l.Auth,
 		Models: l.Models, OpusModel: l.OpusModel, SonnetModel: l.SonnetModel, HaikuModel: l.HaikuModel, FableModel: l.FableModel,

@@ -276,7 +276,8 @@
     "description": "Sessions relay their foreground turn phases, typed checklist, context meter, and subagent state.",
     "source": [
       "server/internal/proto/session.go: Session",
-      "server/internal/proto/turnmodel_gen.go: SessionFacets"
+      "server/internal/proto/turnmodel_gen.go: SessionFacets",
+      "server/internal/contextpolicy/observation.go: Project"
     ],
     "derived": true,
     "decoder": "sessions",
@@ -388,7 +389,72 @@
           "updated_at": "2026-01-02T03:04:05Z",
           "pending_interactions": 0,
           "facets": {
-            "turn_phase": "responding"
+            "turn_phase": "responding",
+            "context_telemetry": {
+              "used_tokens": 128450,
+              "context_window": 950000,
+              "compact_threshold_tokens": 367000,
+              "limit_tokens": 367000,
+              "basis": "total",
+              "limit_kind": "regular_compaction",
+              "state": "effective",
+              "usable_window_tokens": 950000,
+              "auto_compact_at_tokens": 367000,
+              "compact_boundary": {
+                "source": "fixture",
+                "trigger": "auto",
+                "pre_tokens": 369000,
+                "post_tokens": 120000
+              }
+            },
+            "native_context": {
+              "native_thread": "example-thread",
+              "binding_fingerprint": "3d1391bdbaf346644a98a9630a894ceb9bba5ffda8aec6935139bcd51e9e4462",
+              "generation": "example-generation",
+              "sequence": 6,
+              "cycle": 2,
+              "native_model": "example-model",
+              "basis": "total",
+              "used_tokens": 128450,
+              "selected_window_tokens": 1000000,
+              "usable_window_tokens": 950000,
+              "auto_compact_at_tokens": 367000,
+              "auto_compact_enabled": true,
+              "compact_boundary": {
+                "source": "fixture",
+                "trigger": "auto",
+                "pre_tokens": 369000,
+                "post_tokens": 120000
+              }
+            },
+            "context_binding": {
+              "fingerprint": "3d1391bdbaf346644a98a9630a894ceb9bba5ffda8aec6935139bcd51e9e4462",
+              "catalog_fingerprint": "example-revision",
+              "launcher": "example",
+              "model": "example-model",
+              "effort": "high",
+              "policy": {
+                "context_window_tokens": 1000000,
+                "auto_compact_tokens": 367000
+              },
+              "window_source": "call",
+              "auto_compact_source": "call",
+              "capability": {
+                "contract": "fixture_context_v1",
+                "version": "1.2.3",
+                "evidence": "fixture",
+                "window": {
+                  "min": 200000,
+                  "max": 1000000
+                },
+                "auto_compact": {
+                  "min": 100000,
+                  "max": 950000
+                },
+                "usable_percent": 95,
+                "meter_basis": "total"
+              }
+            }
           },
           "started_by_jarvis": false
         }
@@ -409,6 +475,12 @@
         "/sessions/0/facets/turn_phase": "thinking",
         "/sessions/0/facets/turn_thinking_preview": "Reviewing the example",
         "/sessions/0/subagents/0/status": "completed",
+        "/sessions/1/facets/context_binding/policy/context_window_tokens": 1000000,
+        "/sessions/1/facets/context_telemetry/compact_boundary/post_tokens": 120000,
+        "/sessions/1/facets/context_telemetry/limit_tokens": 367000,
+        "/sessions/1/facets/context_telemetry/state": "effective",
+        "/sessions/1/facets/context_telemetry/used_tokens": 128450,
+        "/sessions/1/facets/native_context/cycle": 2,
         "/sessions/1/facets/turn_phase": "responding"
       }
     }

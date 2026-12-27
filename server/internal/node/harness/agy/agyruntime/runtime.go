@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/imagefit"
 	"github.com/shannon0321/jarvis/server/internal/keylock"
@@ -49,6 +50,7 @@ type RuntimeConfig struct {
 	CheckPresence  func(string, string) error
 	QuerySQLite    func(context.Context, string, string, any) error
 	History        func(string) ([]proto.Item, error)
+	ContextHistory func(string) agy.ContextSnapshot
 	Start          func(ctx context.Context, id, cwd, launcher, ticket string, profile ServerProfile) (Server, error)
 	RefreshBinding func(ctx context.Context, id, ticket string) error
 	// IdleTTL is how long a session's server may sit idle before it is stopped (idle.go); 0 keeps it as long as the
@@ -100,36 +102,37 @@ type Runtime struct {
 }
 
 type parameters struct {
-	ID           string        `json:"session_id"`
-	Name         string        `json:"name"`
-	Launcher     string        `json:"launcher"`
-	ResumeID     string        `json:"resume_session_id"`
-	Cwd          string        `json:"cwd"`
-	Prompt       string        `json:"prompt"`
-	Text         string        `json:"text"`
-	WaitForIdle  bool          `json:"wait_for_idle"`
-	Priority     bool          `json:"interject_background"`
-	Automatic    bool          `json:"supervision_delivery"`
-	Context      string        `json:"context"`
-	Images       []proto.Image `json:"images"`
-	Model        string        `json:"model"`
-	Effort       string        `json:"effort"`
-	Mode         string        `json:"mode"`
-	Perm         string        `json:"permission_mode"`
-	Title        string        `json:"title"`
-	Window       *uint32       `json:"main_compact_window"`
-	Main         bool          `json:"is_main"`
-	Readonly     bool          `json:"readonly"`
-	CancelQueued bool          `json:"cancel_queued"`
-	Retire       bool          `json:"retire"`
-	Refresh      bool          `json:"refresh"`
-	Deferred     bool          `json:"first_input_deferred"`
-	Assistant    bool          `json:"assistant"`
-	At           string        `json:"at_item_id"`
-	MessageID    string        `json:"client_msg_id"`
-	Occurrence   int           `json:"occurrence"`
-	PromptsAfter *int          `json:"prompts_after"`
-	Restore      string        `json:"restore"`
+	ContextBinding *proto.LaunchBinding `json:"context_binding"`
+	ID             string               `json:"session_id"`
+	Name           string               `json:"name"`
+	Launcher       string               `json:"launcher"`
+	ResumeID       string               `json:"resume_session_id"`
+	Cwd            string               `json:"cwd"`
+	Prompt         string               `json:"prompt"`
+	Text           string               `json:"text"`
+	WaitForIdle    bool                 `json:"wait_for_idle"`
+	Priority       bool                 `json:"interject_background"`
+	Automatic      bool                 `json:"supervision_delivery"`
+	Context        string               `json:"context"`
+	Images         []proto.Image        `json:"images"`
+	Model          string               `json:"model"`
+	Effort         string               `json:"effort"`
+	Mode           string               `json:"mode"`
+	Perm           string               `json:"permission_mode"`
+	Title          string               `json:"title"`
+	Window         *uint32              `json:"main_compact_window"`
+	Main           bool                 `json:"is_main"`
+	Readonly       bool                 `json:"readonly"`
+	CancelQueued   bool                 `json:"cancel_queued"`
+	Retire         bool                 `json:"retire"`
+	Refresh        bool                 `json:"refresh"`
+	Deferred       bool                 `json:"first_input_deferred"`
+	Assistant      bool                 `json:"assistant"`
+	At             string               `json:"at_item_id"`
+	MessageID      string               `json:"client_msg_id"`
+	Occurrence     int                  `json:"occurrence"`
+	PromptsAfter   *int                 `json:"prompts_after"`
+	Restore        string               `json:"restore"`
 }
 
 func NewRuntime(cfg RuntimeConfig) *Runtime {
@@ -490,25 +493,28 @@ func (r *Runtime) reserveSetup(ctx context.Context, id string, n *native) (func(
 	}
 }
 
-// profileFor is the server policy a session's next turn needs. Models with
-// at least a million context tokens keep a 900,000-token checkpoint window
-// and leave room for output. The main conversation's own window
-// (assistant.main_compact_window) is bounded only by that room.
+// profileFor keeps the legacy configured window and applies the two independent
+// settings from the session's pinned binding at the next server start.
 func (r *Runtime) profileFor(s row) ServerProfile {
 	window, configured := s.Window, s.Main && s.Window > 0
 	if window == 0 && r.cfg.Window != nil {
 		window = uint32(max(r.cfg.Window(s.SessionID, s.Launcher, s.Model), 0))
 	}
-	if size := uint32(max(int64(cmp.Or(s.ContextWindow, r.knownContextWindow(s))), 0)); size >= 1_000_000 {
-		if window == 0 {
-			window = 900_000
-		}
+	if size := uint32(max(int64(cmp.Or(s.ContextWindow, r.knownContextWindow(s))), 0)); size >= 1_000_000 && window != 0 {
 		if !configured {
 			window = min(window, 960_000)
 		}
 		window = min(window, size-65_536)
 	}
-	return ServerProfile{ReadOnly: s.PermissionMode == proto.ModePlan, Bypass: s.PermissionMode == proto.ModeBypass, Window: window, Assistant: s.Assistant}
+	p := ServerProfile{ReadOnly: s.PermissionMode == proto.ModePlan, Bypass: s.PermissionMode == proto.ModeBypass, Window: window, Assistant: s.Assistant}
+	if binding := contextpolicy.Binding(proto.Session(s.sessionRow)); binding != nil {
+		launch, _ := harness.ACPContext().Bind(binding) // verified before the binding becomes part of the row
+		p.ContextPreset = launch.Preset
+		if len(launch.Env) > 0 {
+			_, p.CompactOverride, _ = strings.Cut(launch.Env[0], "=")
+		}
+	}
+	return p
 }
 
 // knownContextWindow is the context size the CLI reported for the model a
@@ -537,10 +543,37 @@ func (r *Runtime) knownContextWindow(s row) int32 {
 }
 
 func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
+	if _, err := harness.ACPContext().Bind(p.ContextBinding); err != nil {
+		return row{}, err
+	}
 	if p.ResumeID != "" {
 		s, err := r.lookup(ctx, p.ResumeID)
 		if err != nil {
 			return s, err
+		}
+		if p.ContextBinding != nil && !contextpolicy.Equal(p.ContextBinding, contextpolicy.Binding(proto.Session(s.sessionRow))) {
+			release, err := r.reserveSetup(ctx, s.SessionID, nil)
+			if err != nil {
+				return s, err
+			}
+			defer release()
+			s, err = r.lookup(ctx, s.SessionID)
+			if err != nil {
+				return s, err
+			}
+			if running(s) || hasRuntimeWork(s) || s.Archived || s.PendingInteractions > 0 || len(s.Queued) > 0 ||
+				p.Prompt != "" || len(p.Images) != 0 {
+				return s, contextpolicy.Refuse(contextpolicy.RequiresRebind)
+			}
+			setContextBinding(&s, p.ContextBinding)
+			s.Model, s.Effort = p.ContextBinding.Model, p.ContextBinding.Effort
+			n, err := r.attachReserved(ctx, s, r.profileFor(s), matchProfile)
+			if err != nil {
+				return s, err
+			}
+			s.setConversation(n.conversation)
+			setNativeContext(&s, n)
+			return s, r.update(s)
 		}
 		if p.Prompt == "" && len(p.Images) == 0 {
 			return s, nil
@@ -579,6 +612,9 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 		if filepath.Clean(s.Cwd) != filepath.Clean(p.Cwd) || s.Archived {
 			return row{}, errors.New("Antigravity session already exists in another workspace or is archived")
 		}
+		if p.ContextBinding != nil && !contextpolicy.Equal(p.ContextBinding, contextpolicy.Binding(proto.Session(s.sessionRow))) {
+			return row{}, contextpolicy.Refuse(contextpolicy.StaleBinding)
+		}
 		return s, nil
 	}
 	now := time.Now().UTC()
@@ -587,6 +623,7 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 		Status: proto.StatusIdle, UpdatedAt: now, StartedByPersona: true,
 		Model: p.Model, Effort: p.Effort, PermissionMode: p.Perm,
 	}}
+	setContextBinding(&s, p.ContextBinding)
 	if p.Window != nil {
 		s.Window = *p.Window
 	}
@@ -598,6 +635,7 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 		return row{}, err
 	}
 	s.setConversation(n.conversation)
+	setNativeContext(&s, n)
 	if p.Model != "" || p.Effort != "" {
 		sample, found := r.catalogFor(s.Launcher)
 		if !found { // no server has listed a model yet, this one neither
@@ -656,6 +694,7 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	}
 	r.mu.Unlock()
 	s.setConversation(n.conversation)
+	setNativeContext(&s, n)
 	if s.StartPhase() != "" {
 		r.startPhase(s.SessionID, proto.StartToolsReady)
 	}

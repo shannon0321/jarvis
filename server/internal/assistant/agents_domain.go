@@ -299,7 +299,7 @@ type agentLaunches struct{ s *Service }
 
 func (a agentLaunches) Tier(ctx context.Context, tier string) (agents.Run, error) {
 	t, err := a.s.tierModel(ctx, tier)
-	return agents.Run{Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, Speed: t.Speed}, err
+	return agents.Run{Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, Speed: t.Speed, TierContextPolicy: t.ContextPolicy}, err
 }
 func (a agentLaunches) Presets(ctx context.Context, machine string, byMain bool) agents.PresetList {
 	return a.s.machinePresets(ctx, machine, byMain)

@@ -103,7 +103,7 @@ func (n *Node) runtimeAssistantCwd(id, cwd string, st sessions.Record) string {
 // assistantSendRuntime is assistantSend on a runtime (h, nil when it is not connected): a new conversation is started
 // there (session.start with assistant). The message carries any notices or recovery due on a private turn, the
 // permission mode and the memory directory. Its first turn also maps any installed gated commands.
-func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd, launcher, text string, images []proto.Image, mode string, public, strict, isMain bool, mainCompactWindow int, selected []assistantskills.Entry, pickedModel, pickedEffort string, interject bool) (string, error) {
+func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd, launcher, text string, images []proto.Image, mode string, public, strict, isMain bool, mainCompactWindow int, selected []assistantskills.Entry, pickedModel, pickedEffort string, binding *proto.LaunchBinding, interject bool) (string, error) {
 	hasInput := strings.TrimSpace(text) != "" || len(images) != 0
 	if id != "" && hasInput && n.runtimes.compacting(id) {
 		return "", runtimeCompactingRefusal(ctx)
@@ -112,6 +112,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	cwd = n.runtimeAssistantCwd(id, cwd, st)
 	if launcher == "" {
 		launcher = st.Launcher
+	}
+	if binding != nil {
+		pickedModel, pickedEffort = binding.Model, binding.Effort
 	}
 	if pickedModel == "" {
 		if m, ok := n.managedLauncher(launcher); ok && m.Model != "" {
@@ -142,6 +145,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if startedNew {
 		start := assistantrt.CompanionStart{Cwd: cwd, PermissionMode: mode, Model: choice}
 		startParams := start.Arguments()
+		if binding != nil {
+			startParams["context_binding"] = binding
+		}
 		if h.id() == agyRuntimeID {
 			startParams["launcher"] = launcher
 		}
@@ -161,6 +167,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 		st.Launcher, st.Cwd = launcher, cwd
 		st.IsMain, st.MainCompactWindow = isMain, mainCompactWindow
+		st.ContextBinding = binding
 		if hasInput {
 			st.TaskExecution = strict
 		}

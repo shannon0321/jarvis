@@ -25,6 +25,14 @@ Dispatch workers to subtasks in your supervised request and return their to-do I
           "tier": {"type": "string", "description": "Preset from machines_list."},
           "model": {"type": "string", "description": "Owner override."},
           "effort": {"type": "string", "description": "Owner override."},
+          "context_policy": {
+            "type": "object", "additionalProperties": false,
+            "description": "Owner override in tokens. Omit fields to inherit.",
+            "properties": {
+              "context_window_tokens": {"type": "integer", "minimum": 1},
+              "auto_compact_tokens": {"type": "integer", "minimum": 1}
+            }
+          },
           "done_when": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string"}, "description": "Checkable results."},
           "todo_id": {"type": "string", "description": "Reusable open todo_ ID in your tree."},
           "after": {"type": "array", "items": {"type": "string"}, "description": "Prerequisite todo_ IDs in your tree or slots #1–#8 in this plan."},

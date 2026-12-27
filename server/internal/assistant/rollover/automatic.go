@@ -23,6 +23,15 @@ func (d *Domain) ObserveUsage(ctx context.Context, machine, main string, rows []
 			continue
 		}
 		target := SessionTargetFromProto(machine, main, row, window)
+		if target.NativeContext {
+			current, ok := d.host.MainSession(ctx)
+			if !ok || !sameTarget(current, machine, main) || current.NativeIdentity != target.NativeIdentity {
+				return
+			}
+			d.mu.Lock()
+			d.observeEpochLocked(current)
+			d.mu.Unlock()
+		}
 		d.mu.Lock()
 		pending := d.pending
 		ready := pending != nil && pending.Auto && pending.PreviousSessionID == main && !pending.CuttingOver && (pending.Expired || !pending.Brief.Empty())
@@ -33,14 +42,14 @@ func (d *Domain) ObserveUsage(ctx context.Context, machine, main string, rows []
 				return
 			}
 		} else {
-			sample := EstimateUsage(target, 0)
+			sample := crossingUsage(target, 0)
 			if pending != nil || !sample.Full() {
 				return
 			}
 			// A later inventory can already contain a reset counter by the
 			// time the async idle check runs. Pin the actual crossing now.
 			current, ok := d.host.MainSession(ctx)
-			if !ok || !sameTarget(current, machine, main) {
+			if !ok || !sameTarget(current, machine, main) || current.NativeIdentity != target.NativeIdentity {
 				return
 			}
 			d.mu.Lock()
@@ -59,8 +68,10 @@ func (d *Domain) ObserveUsage(ctx context.Context, machine, main string, rows []
 }
 
 func (d *Domain) observeEpochLocked(target SessionTarget) {
-	if d.observedSession != target.SessionID || d.observedEpoch != target.Epoch || d.observedMachine != target.MachineID {
+	if d.observedSession != target.SessionID || d.observedEpoch != target.Epoch || d.observedMachine != target.MachineID ||
+		d.observedNative != target.NativeIdentity {
 		d.observedSession, d.observedEpoch, d.observedMachine = target.SessionID, target.Epoch, target.MachineID
+		d.observedNative = target.NativeIdentity
 		d.observedTurns = 0
 		d.crossing = ContextUsage{}
 		d.lastHardTriggerAt = time.Time{}
@@ -81,7 +92,7 @@ func (d *Domain) automatic(ctx context.Context, machine, session string, countTu
 	if countTurn {
 		d.observedTurns++
 	}
-	usage := EstimateUsage(target, d.observedTurns)
+	usage := crossingUsage(target, d.observedTurns)
 	// AGY and other native backends can reset usage before the turn-end
 	// notification. Retain the crossing for this epoch, never the next one.
 	if d.pending == nil && usage.Full() {
@@ -109,7 +120,7 @@ func (d *Domain) automatic(ctx context.Context, machine, session string, countTu
 	usage, d.crossing = d.crossing, ContextUsage{}
 	id := newRolloverID()
 	d.lastHardTriggerAt = now
-	d.pending = &PendingRollover{ID: id, MachineID: target.MachineID, PreviousSessionID: session, Epoch: target.Epoch, Auto: true,
+	d.pending = &PendingRollover{ID: id, MachineID: target.MachineID, PreviousSessionID: session, Epoch: target.Epoch, NativeIdentity: target.NativeIdentity, Auto: true,
 		ContextPercent: usage.Percent, Reason: fmt.Sprintf("automatic rollover at %d%% (%s)", usage.Percent, usage.Metric)}
 	d.briefTimer = time.AfterFunc(briefTimeout, func() { d.expireBrief(context.Background(), id) })
 	d.mu.Unlock()
