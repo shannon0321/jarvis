@@ -41,6 +41,11 @@ async function check(page, width, theme) {
   await rail.waitFor();
   const drawn = () => content.evaluate((el) => getComputedStyle(el).getPropertyValue("--chat-column-width"));
   const initial = await drawn();
+  const box = await content.boundingBox();
+  const waitForWidth = (width) => page.waitForFunction((w) => {
+    const el = document.querySelector("main [data-chat-content]");
+    return el.getBoundingClientRect().width === w && getComputedStyle(el).getPropertyValue("--chat-column-width") === `${w}px`;
+  }, width);
   const { x, y } = await reply.evaluate((el) => {
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -62,7 +67,6 @@ async function check(page, width, theme) {
 
   for (const side of [-1, 1]) {
     const edge = side < 0 ? edges.first() : edges.last();
-    const box = await content.boundingBox();
     const start = side < 0 ? x : box.x + box.width;
     const hit = await edge.boundingBox();
     const clearance = side < 0 ? start - hit.x - hit.width : hit.x - start;
@@ -86,11 +90,11 @@ async function check(page, width, theme) {
       await page.reload();
       await reply.waitFor();
       await rail.waitFor();
-      assert.equal(await drawn(), `${box.width - 48}px`);
+      await waitForWidth(box.width - 48);
     }
     // The original boundary now sits 24px outside the narrower column.
     await page.mouse.dblclick(start, y);
-    assert.equal(await drawn(), initial);
+    await waitForWidth(box.width);
     console.log(`PASS ${theme} ${side < 0 ? "left" : "right"} ${clearance}px clear, hover at 18px, drag and reset at 24px`);
   }
 
