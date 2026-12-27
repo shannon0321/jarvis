@@ -10,9 +10,9 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
-	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -74,20 +74,10 @@ func (s *Service) agentLaunchers(ctx context.Context) (agentLaunchers, error) {
 	return agentLaunchers{binding: b, profile: p}, err
 }
 
-// has: the owner has Agents start on launcher, with model when one is given.
-func (a agentLaunchers) has(launcher, model string) bool {
-	if a.binding.Provider == launcherProvider(launcher) && (model == "" || a.binding.Model == model) {
-		return true
-	}
-	return a.profile != nil && slices.ContainsFunc(slices.Collect(maps.Values(a.profile.Tiers)), func(t ModelTier) bool {
-		return t.Launcher == launcher && (model == "" || t.Model == model)
-	})
-}
-
-// admit refuses a launcher that the owner does not have Agents start on. Main may name any other for the owner: it is
-// not asked then (agents.Named.Launcher, nameTaskLauncher).
+// admit checks the launchers an Agent can select from the owner's configuration.
 func (a agentLaunchers) admit(launcher string) error {
-	if a.profile == nil || a.has(launcher, "") {
+	if a.profile == nil || a.binding.Provider == launcherProvider(launcher) ||
+		slices.ContainsFunc(slices.Collect(maps.Values(a.profile.Tiers)), func(t ModelTier) bool { return t.Launcher == launcher }) {
 		return nil
 	}
 	return a.refusal(launcher)
@@ -127,37 +117,25 @@ func (a agentLaunchers) choices() string {
 	return " (" + strings.Join(out, "; ") + ")"
 }
 
-// retryList is "; <what> a, b" for a refusal: each value once and at most 12; "" when none is known.
-func retryList(what string, values []string) string {
-	var once []string
-	for _, v := range values {
-		if !slices.Contains(once, v) {
-			once = append(once, v)
-		}
-	}
-	if len(once) == 0 {
-		return ""
-	}
-	if more := len(once) - 12; more > 0 {
-		once = append(once[:12], fmt.Sprintf("and %d more", more))
-	}
-	return "; " + what + " " + strings.Join(once, ", ")
-}
-
 func (s *Service) preparePeerLaunch(ctx context.Context, m Device, run agents.Run, named agents.Named, params map[string]any) error {
 	own, err := s.agentLaunchers(ctx)
 	if err != nil {
 		return err
 	}
-	if named.Launcher { // the owner's word opens a launcher to one start, not a computer to a launcher its scope refuses
-		cwd, _ := params["cwd"].(string)
-		err = s.settings(ctx).LaunchPolicy.Admit(launchpolicy.Dispatch{Machine: m.ID, Home: m.Home, Cwd: cwd,
-			Launcher: run.Launcher, Tags: launchpolicy.TaskTags("worker", false, "", "")})
-	} else {
-		err = own.admit(run.Launcher)
+	if launcher, model, split := strings.Cut(run.Model, "/"); split && named.Model && !named.Launcher &&
+		s.launcherSomewhere(ctx, m.ID, launcher) {
+		catalog, _ := s.askLauncherModels(ctx, m.ID, run.Launcher, false)
+		if !models.ListedModel(catalog.Models, run.Model, false) {
+			run.Launcher, run.Model, named.Launcher = launcher, model, true
+		}
 	}
-	if err != nil {
-		return err
+	admit := func() error {
+		if named.ByMain && named.Launcher {
+			cwd, _ := params["cwd"].(string)
+			return s.settings(ctx).LaunchPolicy.Admit(launchpolicy.Dispatch{Machine: m.ID, Home: m.Home, Cwd: cwd,
+				Launcher: run.Launcher, Tags: launchpolicy.TaskTags("worker", false, "", "")})
+		}
+		return own.admit(run.Launcher)
 	}
 	provider, defaults := launcherProvider(run.Launcher), own.binding
 	if h, unavailable := s.launcherUnusableFor(ctx, m.ID, run.Launcher, run.Model); unavailable {
@@ -168,35 +146,18 @@ func (s *Service) preparePeerLaunch(ctx context.Context, m Device, run agents.Ru
 	if err != nil {
 		return err
 	}
-	if named.Effort && !s.acceptsEffort(ctx, m.ID, run.Launcher, run.Effort) {
-		taken := slices.DeleteFunc(modelcatalog.Efforts(proto.EffortWords), func(e string) bool { return !s.acceptsEffort(ctx, m.ID, run.Launcher, e) })
-		return fmt.Errorf("effort %q is not one that launcher %q takes%s", run.Effort, run.Launcher, retryList("it takes:", taken))
-	}
-	aliases, defaultModel := s.launcherModelResolution(ctx, m.ID, run.Launcher)
 	if defaults.Provider == provider {
 		run.Model = cmp.Or(run.Model, defaults.Model)
 	}
-	l, _ := s.managedNamed(ctx, run.Launcher) // one kept in Persona runs its own model, not its CLI's default
-	run.Model = cmp.Or(run.Model, l.Model, defaultModel)
-	model, offered := s.resolveLauncherModel(ctx, m.ID, run.Launcher, run.Model)
-	if !offered {
-		if l.CatalogOnly {
-			return catalogRefusal(l, run.Model)
-		}
-		// A CLI's own list leaves out models it runs by their id. One the owner configured for this launcher is offered.
-		if run.Model != l.Model && !own.has(run.Launcher, run.Model) {
-			return fmt.Errorf("model %q is not available on launcher %q%s", run.Model, run.Launcher,
-				retryList("it lists:", s.declaredLauncherModels(ctx, m.ID, run.Launcher)))
-		}
-		model = run.Model
-	}
-	if err := agents.CheckModel(model, aliases[model], named.Model); err != nil {
-		if model == "" {
-			return fmt.Errorf("%w%s%s", err, retryList("it lists:", s.declaredLauncherModels(ctx, m.ID, run.Launcher)), own.choices())
-		}
+	l, _ := s.managedNamed(ctx, run.Launcher)
+	run.Model = cmp.Or(run.Model, l.Model)
+	run.Model, err = s.validateSelection(ctx, m.ID, models.SelectionRequest{
+		Launcher: run.Launcher, Model: run.Model, Effort: run.Effort, ExplicitModel: named.Model,
+		ExplicitLauncher: named.Launcher, RequireDefault: true, AdmitLauncher: admit, DefaultChoices: own.choices(),
+	})
+	if err != nil {
 		return err
 	}
-	run.Model = model
 	run.Apply(params)
 	params["launch"] = (ModelPurpose{ID: "agent.new", Kind: "launcher"}).launch()
 	binding := ModelBinding{Provider: provider, Model: run.Model, Effort: run.Effort}
@@ -213,13 +174,20 @@ func (s *Service) preparePeerLaunch(ctx context.Context, m Device, run agents.Ru
 	return nil
 }
 
-// catalogRefusal: a catalog-only launcher takes its ids character for character, so they are named for the retry.
-func catalogRefusal(l storedLauncher, model string) error {
-	ids := make([]string, len(l.Models))
-	for i, m := range l.Models {
-		ids[i] = m.ID
+func (s *Service) validateSelection(ctx context.Context, machine string, req models.SelectionRequest) (string, error) {
+	if err := s.launcherScopeErr(ctx, machine, req.Launcher); err != nil {
+		return "", err
 	}
-	return fmt.Errorf("model %q is not available on launcher %q; it accepts exactly one of: %s", model, l.Name, strings.Join(ids, ", "))
+	if req.Model != "" {
+		req.Remembered = s.isCustomModel(ctx, machine, req.Launcher, req.Model)
+	}
+	return models.ValidateSelection(ctx, req, func(ctx context.Context, refresh bool) (proto.LauncherModels, error) {
+		catalog, err := s.askLauncherModels(ctx, machine, req.Launcher, refresh)
+		if catalog.CatalogFingerprint == "" {
+			catalog.Agent = cmp.Or(s.launcherCLISeen(ctx, machine, req.Launcher), catalog.Agent)
+		}
+		return catalog, err
+	})
 }
 
 func managedStartSessionID(agent string) string {

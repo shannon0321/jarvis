@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistant/replylang"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rulefiles"
@@ -434,6 +435,9 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 			return proto.Session{}, err
 		}
 	}
+	if err := s.validateChatSelection(ctx, machine, params, p.Launcher != "", p.Model != ""); err != nil {
+		return proto.Session{}, refusePick(http.StatusBadRequest, err)
+	}
 	// Guest conversations do not inherit the owner's profile.
 	fromSetting := p.GuestTools == nil && s.withNewConversationProfile(ctx, machine, params)
 	used, _ := params["launcher"].(string)
@@ -459,12 +463,6 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	if _, asked := params["config_dir"]; asked && used != "" && used != "claude" {
 		if agent := s.launcherCLI(ctx, machine, used); agent != "" && agent != "claude" {
 			delete(params, "config_dir")
-		}
-	}
-	if model, _ := params["model"].(string); p.Model != "" && model == p.Model {
-		// A launcher that sets its own --model, or whose agent takes none, would not run it (model_pick.go).
-		if err := s.pickedModelRefusal(ctx, machine, used, model, p.Effort); err != nil {
-			return proto.Session{}, refusePick(http.StatusBadRequest, err)
 		}
 	}
 	if p.TaskExecution {
@@ -1307,22 +1305,9 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	// One picked for this message that can't run the assistant is refused, saying why. Otherwise keep the conversation's
 	// binding intact: finishMainChatModel owns rediscovery and explicitly configured substitutes for a launcher that is
 	// gone or no longer compatible. Replacing it with launcherNow here would bypass that policy before it can run.
-	if l != "" {
-		model, _ := p["model"].(string)
-		fit, refusal := s.mainChatFit(ctx, machine, l)
-		switch {
-		case fit == mainChatRefused && asked:
+	if l != "" && asked {
+		if fit, refusal := s.mainChatFit(ctx, machine, l); fit == mainChatRefused {
 			return refusal
-		case fit == mainChatFits && model != "" && !picked:
-			resolved, ok := s.resolveLauncherModel(ctx, machine, l, model)
-			if !ok {
-				s.logf("[%s] %s: model %s is not in %s's list any more, using its default", machine, short(sid), model, l)
-				delete(p, "model")
-				leaveLauncherNote(ctx, i18n.T(lang, "assistant-start.model_missing", i18n.Args{"model": model, "launcher": l}))
-			} else if resolved != "" && resolved != model {
-				// The gateway echoed a routed name for an older node's row: send the launcher's clean declared id.
-				p["model"] = resolved
-			}
 		}
 	}
 	pickedLauncher := l != ""
@@ -1344,7 +1329,28 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 			return err
 		}
 	}
-	_, err := s.finishMainChatModel(ctx, machine, purpose, p, pickedLauncher)
+	if _, err := s.finishMainChatModel(ctx, machine, purpose, p, pickedLauncher); err != nil {
+		return err
+	}
+	return s.validateChatSelection(ctx, machine, p, asked, picked)
+}
+
+func (s *Service) validateChatSelection(ctx context.Context, machine string, params map[string]any, explicitLauncher, explicitModel bool) error {
+	launcher, _ := params["launcher"].(string)
+	if launcher == "" || proto.IsExternalLauncher(launcher) {
+		return nil
+	}
+	model, _ := params["model"].(string)
+	effort, _ := params["effort"].(string)
+	if effort == "auto" {
+		effort = "" // An active session can reset to its model's own effort.
+	}
+	selected, err := s.validateSelection(withLauncherPurpose(ctx, "assistant"), machine, models.SelectionRequest{
+		Launcher: launcher, Model: model, Effort: effort, ExplicitLauncher: explicitLauncher, ExplicitModel: explicitModel,
+	})
+	if err == nil && selected != "" {
+		params["model"] = selected
+	}
 	return err
 }
 
@@ -1379,7 +1385,10 @@ func (s *Service) sendOnPick(ctx context.Context, machine, sid string, p map[str
 	if err := s.otherKindPick(ctx, machine, sid, pick.Launcher); err != nil {
 		return err
 	}
-	return preservePermissionMode(p, func() error { return s.applyPick(ctx, p, pick) })
+	if err := preservePermissionMode(p, func() error { return s.applyPick(ctx, p, pick) }); err != nil {
+		return err
+	}
+	return s.validateChatSelection(ctx, machine, p, true, pick.Model != "")
 }
 
 // startedByTask: sid is a conversation a scheduled task started (origin task), also once it is no task's current

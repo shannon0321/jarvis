@@ -220,7 +220,7 @@ func withProviderModels(res proto.LauncherModels, l PresetProvider) proto.Launch
 // `models`), then those of the plugin preset behind it (managed: its preset or gateway; ~/.zshrc: the gateway the
 // node read from it).
 func (d *Domain) PresetModels(ctx context.Context, lang i18n.Lang, machine, name string, res proto.LauncherModels) proto.LauncherModels {
-	if proto.IsExternalLauncher(name) || res.Agent != "" && res.Agent != "claude" {
+	if proto.IsExternalLauncher(name) || !modelcatalog.ForLauncher(name, cmp.Or(res.Agent, "claude")).Catalog.ProviderPresets {
 		return res
 	}
 	presets := d.Presets(ctx, lang)

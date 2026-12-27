@@ -96,7 +96,7 @@ func TestEveryEntryPointTakesTheSameLevels(t *testing.T) {
 			return tool(t, s, "persona_settings", fmt.Sprintf(`{"action":"set","key":"model_profiles.tiers","value":{"tier":"deep","launcher":%q,"effort":%q}}`, launcher, level))
 		}, true},
 		"a peer's start": {func(t *testing.T, s *Service, launcher, level string) error {
-			return s.preparePeerLaunch(t.Context(), Device{ID: "server", Name: "server"}, agents.Run{Launcher: launcher, Effort: level}, agents.Named{Effort: true}, map[string]any{})
+			return s.preparePeerLaunch(t.Context(), Device{ID: "server", Name: "server"}, agents.Run{Launcher: launcher, Effort: level}, agents.Named{}, map[string]any{})
 		}, false},
 		"a message that changes an Agent's model": {func(t *testing.T, s *Service, launcher, level string) error {
 			return s.checkAgentSendSettings(t.Context(), Device{ID: "server", Name: "server"}, proto.Session{SessionID: "a1", Agent: clis[launcher], Launcher: launcher, Efforts: []string{"low"}}, "m-new", level, true)
@@ -346,9 +346,6 @@ func scheduledRunKeepsItsLevel(t *testing.T, model string) {
 		t.Fatalf("save with model %q: %d %s", model, r.Code, r.Body)
 	}
 	f.answerNode("launchers.models", func(string, json.RawMessage) (any, error) { return nil, errors.New("the CLI did not answer") })
-	s.models.cacheMu.Lock() // as after the manager started again
-	s.models.cacheAt, s.models.declared, s.models.efforts, s.models.aliases, s.models.have, s.models.defaults = nil, nil, nil, nil, nil, nil
-	s.models.cacheMu.Unlock()
 	for _, v := range s.taskViews(t.Context()) {
 		if task, _ := s.scheduledTask(t.Context(), v.ID); task.Title == "Check" {
 			if ex, err := s.taskExecution(t.Context(), task, true); err != nil || ex.Effort != "persistent" {

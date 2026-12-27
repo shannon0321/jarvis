@@ -250,6 +250,10 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if withDefaults { // only what the task left open, after the fit, which may itself have filled some in
 		s.applyStartExtras(ctx, t, caller, defaults, fit.agent, params, presetNote)
 	}
+	if err := s.validateTaskSelection(ctx, m.ID, own, params); err != nil {
+		return "", "", err
+	}
+	t.Model, _ = params["model"].(string)
 	if t.MachinePolicy == machineFixed {
 		r, bad := s.launcherUnusableFor(ctx, m.ID, s.startLauncher(ctx, t.Launcher), t.Model)
 		// A generic failure of an earlier start does not establish a launcher-wide problem.

@@ -872,10 +872,10 @@ func (r *Runtime) models(ctx context.Context, p runtimeParams, check bool) (any,
 		return fallback(err)
 	}
 	for _, m := range rows {
-		if m.Hidden || m.modelID() == "" {
+		if m.Hidden || m.ModelID() == "" {
 			continue
 		}
-		model := m.row()
+		model := m.Row()
 		if profile.Gateway && model.ID == profile.Model {
 			model = profile.Catalog.GatewayEfforts(model)
 		}

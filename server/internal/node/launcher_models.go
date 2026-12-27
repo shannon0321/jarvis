@@ -4,26 +4,22 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
-	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/modelhttp"
+	"github.com/shannon0321/jarvis/server/internal/node/applaunch"
+	"github.com/shannon0321/jarvis/server/internal/node/catalogsrc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 )
-
-// The models a launcher's CLI offers, for every model picker: the list its own /model menu shows. That list is in no
-// config file (settings.json and config.toml hold the default model and the gateway; the CLI makes the list from its
-// aliases and what its gateway answers), so the launcher's driver asks the CLI itself (launchers.models), run the way
-// the launcher runs it. Nothing is sent to a model. The node adds what a driver does not see: a managed provider's
-// gateway models (launcher_gateway_models.go: the CLI's answer has them only when its discovery cache was that
-// gateway's), the model a launcher's own settings start with (launcher_models_default.go), and a launcher that fixes
-// its model.
 
 // launcherModelsTimeout covers a slow ~/.zshrc, the CLI's start and the gateway's /models.
 var launcherModelsTimeout = modelcatalog.ProbeTimeout
@@ -66,9 +62,12 @@ func (n *Node) launcherModelsKey(name, agent string) string {
 // catalogEfforts are the efforts in the catalog that launcher name, which runs kind, last answered with: whoever offers a
 // level to pick has read it. Its driver is asked where nothing is kept any more (modelcatalog.Cache keeps a day).
 func (n *Node) catalogEfforts(ctx context.Context, name, kind string) (efforts []string) {
-	catalog, kept := n.modelCatalogCache().Peek(n.launcherModelsKey(name, kind), n.executionFingerprint(name, modelExecution{}), false)
-	if res, _ := launcherModelsOf(n.launcherDriver(name, kind), name); !kept && res.Agent == kind {
-		catalog, _ = n.launcherModels(ctx, name, kind, false)
+	if known := n.agentKindOf(name, ""); known != "" && known != kind {
+		return nil
+	}
+	catalog, _ := n.launcherModels(ctx, name, kind, false)
+	if catalog.Agent != kind {
+		return nil
 	}
 	for _, m := range catalog.Models {
 		efforts = append(efforts, m.Efforts...)
@@ -87,7 +86,7 @@ func (n *Node) warmLauncherModels(ctx context.Context) {
 				return
 			}
 			// Never open a personal CLI for background model discovery.
-			if _, managed := n.managedCatalog(l.Name); managed || cmp.Or(l.Agent, "claude") == "claude" {
+			if _, managed := n.managedCatalog(l.Name); managed || modelcatalog.ForLauncher(l.Name, l.Agent).Spec.CheckFlagOverride {
 				continue
 			}
 			_, _ = n.launcherModels(ctx, l.Name, l.Agent, false)
@@ -101,139 +100,195 @@ func (n *Node) launcherModelChannel(ctx context.Context, name, agentType string,
 	if err != nil {
 		return catalog, err
 	}
-	return n.nativeHarness(catalog.Agent).Bridge().Models(ctx, modelcatalog.Project(name, catalog))
+	return n.nativeHarness(catalog.Agent).Bridge().Models(ctx, catalog)
 }
 
 func (n *Node) launcherModels(ctx context.Context, name, agentType string, refresh bool) (proto.LauncherModels, error) {
 	if !shellcmd.NameRe.MatchString(name) {
 		return proto.LauncherModels{}, fmt.Errorf("invalid launcher %q", name)
 	}
-	if l, ok := n.managedCatalog(name); ok && l.CatalogOnly {
-		return modelcatalog.Declared(l), nil
-	}
 	if proto.IsExternalLauncher(name) {
 		return n.externalLauncherModels(ctx, name, refresh)
 	}
-	if isCodexAppLauncher(name) {
-		return n.codexAppLauncherModels(), nil
-	}
-	h := n.launcherDriver(name, agentType)
-	if h == nil { // the host has just started, or the driver is gone: what it said last, never another program's answer
-		kind := n.agentKindOf(name, agentType)
-		if kept, ok := n.modelCatalogCache().Peek(n.launcherModelsKey(name, kind), n.executionFingerprint(name, modelExecution{}), false); ok && !refresh {
-			return kept, nil
+	spec, kind, revision := n.catalogSpec(name, agentType)
+	key := n.launcherModelsKey(name, kind)
+	var h *runtimeConn
+	if spec.Source.Kind == "protocol" {
+		h = n.launcherDriver(name, kind)
+		if h != nil && h.builtin == "" {
+			key += "\x00" + h.id()
 		}
-		return proto.LauncherModels{}, errDriverAway(ctx, kind)
 	}
-	res, _ := launcherModelsOf(h, name)
-	h.mu.Lock()
-	supported := h.hello.Caps.Models
-	h.mu.Unlock()
-	if !supported {
-		return res, nil // what the runtime said with its launchers
-	}
-	key := n.launcherModelsKey(name, res.Agent)
-	if h.builtin == "" {
-		key += "\x00" + h.id() // two runtimes of the owner's may offer a launcher of one name
-	}
-	return n.modelCatalogCache().Read(ctx, key, n.executionFingerprint(name, modelExecution{}), refresh, launcherModelsTimeout,
+	return n.modelCatalogCache().Read(ctx, key, revision, refresh, launcherModelsTimeout,
 		func(ctx context.Context, refresh bool) (proto.LauncherModels, error) {
-			if err := n.ensureManaged(ctx, name); err != nil {
-				return proto.LauncherModels{}, err
-			}
-			// A provider kept in Persona has its gateway's models; any other launcher whose CLI takes the model as an argument
-			// can fix that argument, or name a model in settings of its own.
-			managed, isManaged := n.managedLauncher(name)
-			argument := !isManaged && h.builtin != "" && harness.FamilyOf(res.Agent) == harnesspolicy.FamilyStreamJSON
-			var gateway []proto.AgentModel
-			var locked string
-			var wg sync.WaitGroup
-			wg.Go(func() {
-				if isManaged {
-					gateway = n.gatewayModels(ctx, managed)
-				} else if argument {
-					if _, err := n.launcherModelCheck(withLauncherPurpose(ctx, "assistant"), name, modelCheckProbe); err != nil {
-						locked = err.Error()
-					}
+			if spec.Source.Kind != "static" {
+				if err := n.ensureManaged(ctx, name); err != nil {
+					return proto.LauncherModels{}, err
 				}
+			}
+			reader := catalogsrc.New(catalogsrc.Dependencies{
+				Env: n.catalogEnvironment(name, spec),
+				Exec: func(ctx context.Context, argv []string) ([]byte, error) {
+					cmd, err := n.launcherCmd(ctx, name, "", argv...)
+					if err != nil {
+						return nil, err
+					}
+					return catalogsrc.Output(cmd)
+				},
+				Protocol: func(ctx context.Context, refresh bool) (proto.LauncherModels, error) {
+					out, ok := launcherModelsOf(h, name)
+					if !ok {
+						return out, errDriverAway(ctx, kind)
+					}
+					h.mu.Lock()
+					supported := h.hello.Caps.Models
+					h.mu.Unlock()
+					if supported {
+						var err error
+						out, err = n.liveRuntimeModels(ctx, h, name, refresh, out)
+						if err != nil {
+							return out, err
+						}
+					}
+					if spec.CheckFlagOverride && h.builtin != "" {
+						if _, err := n.launcherModelCheck(withLauncherPurpose(ctx, "assistant"), name, modelCheckProbe); err != nil {
+							out.Locked = err.Error()
+						}
+						out.Models = n.launcherSettingsModelDefault(ctx, name, os.TempDir(), out.Models)
+					}
+					return out, nil
+				},
 			})
-			out, err := n.liveRuntimeModels(ctx, h, name, refresh, res)
-			wg.Wait()
-			if err != nil && len(gateway) == 0 {
-				return out, err
+			out, err := reader.Read(ctx, spec, refresh)
+			out.Agent, out.CatalogFingerprint = cmp.Or(out.Agent, kind), revision
+			if out.Locked != "" {
+				out.AllowTypedModel = new(false)
 			}
-			if argument {
-				out.Models = n.launcherSettingsModelDefault(ctx, name, os.TempDir(), out.Models)
-			}
-			out.Agent, out.Models, out.Locked = res.Agent, withGatewayModels(out.Models, gateway), locked
-			return out, nil
+			return modelcatalog.Policy(*spec.Policy).Project(name, out), err
 		})
 }
 
-// knownLauncher: asking a launcher for its models runs it under the login shell, so only what this machine offers as a
-// launcher is asked. One the hub's hub.json names (a wrapper the node may not list) is the hub's to vouch for.
-// runnableLauncher: what the hub asks about a launcher (its probe, gateway, models, whether it forwards --model) runs it in
-// a login shell as `( name … )`, so it is asked only of a launcher this machine offers (knownLauncher) or one the hub's
-// hub.json names (configured). Any other word would run as a command: `reboot` (#1185).
-func (n *Node) runnableLauncher(ctx context.Context, name string, configured bool) error {
-	if proto.IsExternalLauncher(name) {
-		_, err := n.externalInventoryTarget(ctx, name, false)
-		return err
+func (n *Node) catalogSpec(name, given string) (modelcatalog.CatalogSpec, string, string) {
+	declared, local := n.declaredLauncher(name)
+	managed, remote := n.managedCatalog(name)
+	kind := n.agentKindOf(name, given)
+	switch {
+	case local:
+		kind = declared.Agent()
+	case remote:
+		kind = managed.AgentType()
+	case kind == "":
+		if res, ok := launcherModelsOf(n.launcherDriver(name, ""), name); ok {
+			kind = res.Agent
+		}
+		kind = cmp.Or(kind, "claude")
 	}
-	if configured || n.knownLauncher(ctx, name) {
+	profile := modelcatalog.ForLauncher(name, kind)
+	spec := profile.Spec
+	switch {
+	case remote && managed.CatalogOnly:
+		spec = modelcatalog.CatalogSpec{Source: modelcatalog.Source{Kind: "static", Models: modelcatalog.Declared(managed).Models},
+			Closed: true, DefaultModel: managed.Model}
+	case remote && managed.Catalog != nil:
+		spec = *managed.Catalog
+	case local && declared.Catalog != nil:
+		spec = *declared.Catalog
+	default:
+		if !remote || !managed.MessagesBase() || managed.BaseURL == "" {
+			spec.SupplementSource = nil
+		}
+		if remote {
+			spec.CheckFlagOverride = false
+		}
+	}
+	if spec.Policy == nil {
+		spec.Policy = new(proto.CatalogPolicy(profile.Catalog))
+	}
+	if spec.Source.Kind == "" {
+		spec.Source.Kind = "protocol"
+	}
+	if local || spec.Source.Kind == "exec" {
+		spec.DefaultModel = cmp.Or(spec.DefaultModel, declared.Model, managed.Model)
+	}
+	if spec.AllowTypedModel == nil && profile.Spec.AllowTypedModel != nil {
+		spec.AllowTypedModel = profile.Spec.AllowTypedModel
+	}
+	expand := func(path string) string {
+		path = os.Expand(path, func(key string) string {
+			name, fallback, _ := strings.Cut(key, ":-")
+			return cmp.Or(os.Getenv(name), fallback)
+		})
+		if strings.HasPrefix(path, "~/") {
+			return filepath.Join(n.home, path[2:])
+		}
+		return path
+	}
+	spec.WatchFiles = slices.Clone(spec.WatchFiles)
+	for i, path := range spec.WatchFiles {
+		spec.WatchFiles[i] = expand(path)
+	}
+	if local {
+		spec.WatchFiles = append(spec.WatchFiles, filepath.Join(n.dir, applaunch.Filename), filepath.Join(n.dir, applaunch.LegacyFilename))
+	}
+	spec.Source.Path = expand(spec.Source.Path)
+	spec.Source.DefaultFrom = expand(spec.Source.DefaultFrom)
+	if source := spec.SupplementSource; source != nil && source.Kind == "file" {
+		copy := *source
+		copy.Path, copy.DefaultFrom = expand(source.Path), expand(source.DefaultFrom)
+		spec.SupplementSource = &copy
+	}
+	launcherCache.Lock()
+	path := cmp.Or(launcherCache.scripts[name], launcherCache.native[name])
+	if own := launcherCache.settings[name]; own != "" {
+		spec.WatchFiles = append(spec.WatchFiles, expand(own))
+	}
+	launcherCache.Unlock()
+	if local {
+		path, _ = exec.LookPath(expand(declared.Command[0]))
+	} else {
+		binary := nativePath(name)
+		if binary == "" && kind != name {
+			binary = nativePath(kind)
+		}
+		if path != "" && binary != "" && path != binary {
+			spec.WatchFiles = append(spec.WatchFiles, path)
+		}
+		path = cmp.Or(binary, path)
+	}
+	return spec, kind, catalogsrc.Fingerprint(spec, path, managed.Rev, os.Getenv(modelhttp.SourceHostsEnv))
+}
+
+func (n *Node) catalogEnvironment(name string, spec modelcatalog.CatalogSpec) map[string]string {
+	if spec.Source.Kind != "http" && (spec.SupplementSource == nil || spec.SupplementSource.Kind != "http") {
 		return nil
 	}
-	return fmt.Errorf("unknown launcher %q", name)
-}
-
-func (n *Node) knownLauncher(ctx context.Context, name string) bool {
-	if proto.IsExternalLauncher(name) {
-		_, err := n.externalInventoryTarget(ctx, name, false)
-		return err == nil
+	env := map[string]string{}
+	for _, pair := range os.Environ() {
+		if key, value, ok := strings.Cut(pair, "="); ok {
+			env[key] = value
+		}
 	}
-	if name == "" {
-		return false
+	if l, ok := n.managedLauncher(name); ok {
+		if spec.Source.AuthMode != "messages_env" && (spec.SupplementSource == nil || spec.SupplementSource.AuthMode != "messages_env") {
+			for _, pair := range managedEnv(l) {
+				if key, value, ok := strings.Cut(pair, "="); ok {
+					env[key] = value
+				}
+			}
+			return env
+		}
+		ours := claudeProvider.Environment(l, "", "", false)
+		// A managed source uses its own credentials and headers.
+		for key, value := range n.userSettingsEnv(map[string]any{"CLAUDE_CONFIG_DIR": ours["CLAUDE_CONFIG_DIR"]}) {
+			switch value.(type) {
+			case string, bool, float64:
+				env[key] = fmt.Sprint(value)
+			}
+		}
+		for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"} {
+			delete(env, key)
+		}
+		maps.Copy(env, ours)
 	}
-	if _, ok := n.managedLauncher(name); ok {
-		return true
-	}
-	if isCodexAppLauncher(name) {
-		_, offered := n.withCodexAppLauncher(nil)
-		return offered
-	}
-	if shellLauncherNames()[name] || slices.ContainsFunc(n.runtimes.launchers(), func(l proto.Launcher) bool { return l.Name == name }) {
-		return true // the shell's last list will do: no login shell to wait for when the models are kept anyway
-	}
-	list, err := n.launchers(ctx)
-	if err != nil {
-		return false
-	}
-	return slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Name == name })
-}
-
-// launcherModelsAgent is the agent the launcher runs: agentType, the user's word for it, else what the node knows of it. A
-// known Codex launcher keeps its protocol even when its shell probe fails.
-func (n *Node) launcherModelsAgent(ctx context.Context, name, agentType string) string {
-	switch {
-	case agentType != "":
-		return agentType
-	case name == "claude":
-		return "claude"
-	}
-	if m, ok := n.managedLauncher(name); ok {
-		return m.AgentType()
-	}
-	if n.agentKindOf(name, "") == agyAgent {
-		return agyAgent
-	}
-	if _, ok := n.codexLauncher(ctx, name); ok {
-		return "codex"
-	}
-	if res, ok := n.runtimeLauncherModels(name); ok { // a runtime's launcher (DSH): not run by a shell
-		return res.Agent
-	}
-	if d := n.launcherProbeCached(ctx, name); d.Agent != "" {
-		return d.Agent
-	}
-	return "claude" // a probe that failed: as claude, like every other start
+	return env
 }

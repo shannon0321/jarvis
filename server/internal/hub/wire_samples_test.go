@@ -365,13 +365,13 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 			LastKnownGood: onProbation.LastKnownGood}}), map[string]any{"/reverted": true, "/recovery/current/launcher": "example-old",
 			"/recovery/can_revert": false}, "server/internal/assistantwire/recovery.go")
 	add("launcher_models", "normalized_effort_catalog", "A node advertises an ordered model catalog with effort choices and compatible native IDs.", "launcher_models",
-		httpJSON(proto.LauncherModels{Agent: "example", DisplayName: "Example launcher", CatalogOrder: true, SupportsStartEffort: true, Models: []proto.AgentModel{
+		httpJSON(proto.LauncherModels{Agent: "example", DisplayName: "Example launcher", CatalogOrder: true, SupportsStartEffort: true, AllowTypedModel: new(false), CatalogFingerprint: "0123456789abcdef0123456789abcdef", Models: []proto.AgentModel{
 			{ID: "example-low", Name: "Example model", CompactName: "Example", Family: "example", Efforts: []string{"low", "high"}, DefaultEffort: "low",
 				Aliases: []string{"example-high"}, Variants: map[string]string{"low": "example-low", "high": "example-high"}},
 			{ID: "secondary", Name: "Secondary", Secondary: true},
 		}}),
 		map[string]any{"/catalog_order": true, "/display_name": "Example launcher", "/models/0/family": "example", "/models/0/compact_name": "Example",
-			"/models/0/variants/high": "example-high", "/models/1/secondary": true},
+			"/models/0/variants/high": "example-high", "/models/1/secondary": true, "/allow_typed_model": false, "/catalog_fingerprint": "0123456789abcdef0123456789abcdef"},
 		"server/internal/proto/launcher.go: LauncherModels")
 	ws := func(v any) json.RawMessage {
 		c := &client{out: make(chan []byte, 1)}

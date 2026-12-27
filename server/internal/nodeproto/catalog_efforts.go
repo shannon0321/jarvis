@@ -5,4 +5,7 @@ package nodeproto
 // Code's, and refuses any other with every message, so a manager keeps none for it.
 const CatalogEfforts = "catalog_efforts_v1"
 
-func init() { Announced = append(Announced, CatalogEfforts) }
+// CatalogRevisions lets a caller read current local fingerprints through launchers.list.
+const CatalogRevisions = "catalog_revisions_v1"
+
+func init() { Announced = append(Announced, CatalogEfforts, CatalogRevisions) }

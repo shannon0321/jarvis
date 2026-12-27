@@ -55,6 +55,9 @@ func codexStartWaitFromEnv() time.Duration {
 
 // codexArgv is how a Codex launcher runs: plain codex, or an alias's words; ok false when the launcher is not Codex's.
 func (n *Node) codexArgv(launcher string) ([]string, bool) {
+	if l, ok := n.declaredLauncher(launcher); ok && l.Agent() == "codex" {
+		return l.Command, true
+	}
 	launcherCache.Lock()
 	words, ok := launcherCache.codex[launcher]
 	launcherCache.Unlock()

@@ -473,7 +473,7 @@ func (s *Service) machineLauncherRoutes() {
 		ctx, cancel := context.WithTimeout(withLauncherPurpose(r.Context(), r.URL.Query().Get("purpose")), modelcatalog.ManagerReadTimeout)
 		defer cancel()
 		mid, name := r.PathValue("mid"), r.PathValue("name")
-		device, ok := s.device(ctx, mid)
+		_, ok := s.device(ctx, mid)
 		if !ok {
 			apierr.Write(w, http.StatusNotFound, errUnknownMachine)
 			return
@@ -481,12 +481,12 @@ func (s *Service) machineLauncherRoutes() {
 		if host := r.URL.Query().Get("host"); launcherPurpose(ctx) == "" && host != "" && checkStartHostName(host) == nil {
 			ctx = context.WithValue(ctx, launcherModelHostKey{}, host)
 		}
-		res, err := s.pickerNodeModels(ctx, device, name, r.URL.Query().Get("refresh") == "1")
+		res, err := s.askLauncherModels(ctx, mid, name, r.URL.Query().Get("refresh") == "1")
 		if err != nil {
 			writeLauncherModelsErr(w, err)
 			return
 		}
-		apierr.WriteJSON(w, s.withCustomModels(ctx, mid, name, modelcatalog.Project(name, s.pickerModelRows(ctx, mid, name, res))))
+		apierr.WriteJSON(w, s.withCustomModels(ctx, mid, name, res))
 	})
 	s.customModelRoutes()
 	s.handle("GET /api/v1/launchers/presets", func(w http.ResponseWriter, r *http.Request) {
@@ -576,7 +576,7 @@ func (s *Service) providerModels(w http.ResponseWriter, r *http.Request) {
 	apierr.WriteJSON(w, struct {
 		proto.LauncherModels
 		Machine string `json:"machine"`
-	}{s.withCustomModels(ctx, machine, name, modelcatalog.Project(name, res)), machine})
+	}{s.withCustomModels(ctx, machine, name, res), machine})
 }
 
 // writeLauncherModelsErr answers a failed /model list: a node too old to list them is 404 like an older hub (the apps

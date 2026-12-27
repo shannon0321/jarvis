@@ -467,17 +467,9 @@ func (s *Service) applyExternalScope(ctx context.Context, id string, params map[
 }
 
 // launchersChanged consumes the generic node event without blocking its read loop.
-// Model caches are machine-scoped; the existing snapshot refresher owns persistence.
+// The launcher snapshot refresher owns persistence.
 func (s *Service) launchersChanged(machine string) {
 	c := &s.models
-	c.cacheMu.Lock()
-	for key := range c.cacheAt {
-		if strings.HasPrefix(key, machine+"\x00") {
-			delete(c.cacheAt, key)
-			delete(c.have, key)
-		}
-	}
-	c.cacheMu.Unlock()
 	c.zshrcMu.Lock()
 	if c.zshrcRefreshing {
 		c.zshrcRefreshAgain = true

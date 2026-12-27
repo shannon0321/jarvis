@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,9 +29,8 @@ type Run struct {
 	Speed    string `json:"speed,omitempty"`
 }
 
-// Named says which settings of a Run the call or its tier named; the others are the calling Agent's own. Launcher: Main
-// named it for the owner, who may have any that is set up, while an Agent keeps to those the owner has Agents start on.
-type Named struct{ Model, Effort, Launcher bool }
+// Named records which selections the caller made and whether it acts for the owner.
+type Named struct{ Model, Launcher, ByMain bool }
 
 // Apply puts the selected settings on a session.start request. Model configuration fills the remaining fields.
 func (r Run) Apply(params map[string]any) {
@@ -301,24 +299,6 @@ func (s *Domain) resolveRun(ctx context.Context, start *Start, caller proto.Sess
 	return ResolveRun(start.pick(), tier, caller)
 }
 
-// CheckModel keeps automatic launches on known, non-premium models. A named model or an active preset may opt in.
-func CheckModel(model, resolved string, explicit bool) error {
-	if model == "" {
-		return fmt.Errorf("%w: the launcher has no known default model; name a model or an active tier", errA2AInvalid)
-	}
-	if !explicit {
-		for _, name := range []string{model, resolved} {
-			parts := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
-				return r == '-' || r == '.' || r == '_' || r == '/' || r == ':'
-			})
-			if slices.Contains(parts, "fable") || slices.Contains(parts, "astra") {
-				return fmt.Errorf("%w: %s requires a named model or an active tier that specifies it", errA2AInvalid, model)
-			}
-		}
-	}
-	return nil
-}
-
 // a2aCreateResult waits for the start of m's Agent and says how it went: the new session, or why it did not start.
 // When it stops waiting first, it marks the start detached, so that a failure later reaches the caller as a notice.
 func (s *Domain) a2aCreateResult(ctx context.Context, st Store, m *message) (a2aCreated, error) {
@@ -416,7 +396,7 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 		run = current
 	}
 	named := Named{Model: m.Start.Model != "" || m.Start.Tier != "" && run.Model != "",
-		Effort: m.Start.Effort != "" || m.Start.Tier != "" && run.Effort != "", Launcher: m.Start.ByMain && m.Start.Launcher != ""}
+		Launcher: m.Start.Launcher != "", ByMain: m.Start.ByMain}
 	if err := s.launches.Prepare(ctx, dev, run, named, request); err != nil {
 		return s.a2aLaunched(ctx, st, m, proto.Session{}, true, err.Error(), false)
 	}

@@ -11,7 +11,6 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	pickercatalog "github.com/shannon0321/jarvis/server/internal/assistant/modelcatalog"
-	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -407,107 +406,36 @@ func (s *Service) assistantLaunchersOf(ctx context.Context, machine string, pick
 	return out, nil
 }
 
-// launcherHasModel: whether the launcher offers model (its id or what an alias resolves to), from its list as it was
-// a few minutes ago at most, or the user typed it for this launcher and machine before (models_custom.go). Unknown (an
-// agent with no list, a failed call) counts as yes.
 func (s *Service) launcherHasModel(ctx context.Context, machine, launcher, model string) bool {
-	_, ok := s.resolveLauncherModel(ctx, machine, launcher, model)
-	return ok
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res, err := s.askLauncherModels(ctx, machine, launcher, false)
+	return listsModel(res, model) || res.AllowTypedModel == nil && (err != nil || len(res.Models) == 0) ||
+		modelcatalog.TypedModel(res) && s.isCustomModel(ctx, machine, launcher, model)
 }
 
-// resolveLauncherModel is model as the launcher's own spelling, and whether the launcher offers it at all. An unknown
-// list (an agent with no list, a failed call) counts as yes and keeps model. An exact id passes as it is; a transcript
-// echo the gateway rewrote — routed under a prefix, or with/without the 1M marker — folds to the declared id (or stays,
-// as a remembered typed id). A model in no list and no remembered id is not offered: ok false.
-func (s *Service) resolveLauncherModel(ctx context.Context, machine, launcher, model string) (string, bool) {
-	if l, ok := s.managedNamed(ctx, launcher); ok && l.CatalogOnly {
-		id := cmp.Or(model, l.Model)
-		return id, slices.ContainsFunc(l.Models, func(m proto.ProviderModel) bool { return m.ID == id })
-	}
-	set := s.launcherModelSet(ctx, machine, launcher)
-	if set == nil {
-		return model, true
-	}
-	if set[model] {
-		return model, true
-	}
-	declared := s.declaredLauncherModels(ctx, machine, launcher)
-	base := proto.TrimModelWindow(model)
-	for _, d := range declared {
-		if strings.EqualFold(base, proto.TrimModelWindow(d)) || proto.SameLauncherModel(model, d) {
-			if s.isCustomModel(ctx, machine, launcher, model) {
-				return model, true
+// launcherModelResolution reads aliases from the same catalog used to select models.
+func (s *Service) launcherModelResolution(ctx context.Context, machine, launcher string) (map[string]string, string) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res, _ := s.askLauncherModels(ctx, machine, launcher, false)
+	aliases := make(map[string]string)
+	defaultModel := ""
+	for _, row := range res.Models {
+		target := cmp.Or(row.Resolved, row.ID)
+		if target != row.ID {
+			aliases[row.ID] = target
+		}
+		for _, alias := range row.Aliases {
+			if alias != target {
+				aliases[alias] = target
 			}
-			return d, true
+		}
+		if row.Default && defaultModel == "" {
+			defaultModel = target
 		}
 	}
-	if norm := proto.NormalizeSessionModel(model, declared); norm != model && set[norm] {
-		return norm, true
-	}
-	if s.isCustomModel(ctx, machine, launcher, model) {
-		return model, true
-	}
-	return "", false
-}
-
-// declaredLauncherModels is every id the launcher declared in its cached list (ids, resolved ids, folded aliases). The
-// list is read through launcherModelSet first, so it is there; unknown is nil.
-func (s *Service) declaredLauncherModels(ctx context.Context, machine, launcher string) []string {
-	key := launcherModelCacheKey(ctx, machine, launcher)
-	c := &s.models
-	c.cacheMu.Lock()
-	if c.cacheAt != nil && time.Since(c.cacheAt[key]) < 5*time.Minute {
-		out := c.declared[key]
-		c.cacheMu.Unlock()
-		return out
-	}
-	c.cacheMu.Unlock()
-	s.launcherModelSet(ctx, machine, launcher)
-	c.cacheMu.Lock()
-	defer c.cacheMu.Unlock()
-	return c.declared[key]
-}
-
-// launcherModelSet is the launcher's own /model list on machine (ids and what aliases resolve to), as it was a few
-// minutes ago at most; nil when it is not known (an agent with no list, a failed call).
-func (s *Service) launcherModelSet(ctx context.Context, machine, launcher string) map[string]bool {
-	key := launcherModelCacheKey(ctx, machine, launcher)
-	c := &s.models
-	c.cacheMu.Lock()
-	if c.cacheAt != nil && time.Since(c.cacheAt[key]) < 5*time.Minute {
-		set := c.have[key]
-		c.cacheMu.Unlock()
-		return set
-	}
-	c.cacheMu.Unlock()
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	res, err := s.askLauncherModels(cctx, machine, launcher, false)
-	if err != nil {
-		return nil
-	}
-	set, declared, aliases, defaultModel := models.CatalogIndex(res)
-	if len(set) == 0 {
-		return nil
-	}
-	c.cacheMu.Lock()
-	if c.cacheAt == nil {
-		c.cacheAt, c.have = map[string]time.Time{}, map[string]map[string]bool{}
-	}
-	if c.declared == nil {
-		c.declared, c.efforts = map[string][]string{}, map[string][]string{}
-	}
-	if c.aliases == nil {
-		c.aliases, c.defaults = map[string]map[string]string{}, map[string]string{}
-	}
-	c.cacheAt[key], c.have[key], c.declared[key] = time.Now(), set, declared
-	c.efforts[key] = nil
-	for _, m := range res.Models {
-		c.efforts[key] = append(c.efforts[key], m.Efforts...)
-	}
-	c.aliases[key], c.defaults[key] = aliases, defaultModel
-	c.cacheMu.Unlock()
-	return set
+	return aliases, defaultModel
 }
 
 // acceptsEffort is modelcatalog.Accepts for launcher name on machine ("": on a computer it may run on), whose CLI is the
@@ -528,10 +456,10 @@ func (s *Service) acceptsEffort(ctx context.Context, machine, name, effort strin
 
 // listsEffort: a model that launcher name lists on machine has the level effort.
 func (s *Service) listsEffort(ctx context.Context, machine, name, effort string) bool {
-	s.launcherModelSet(ctx, machine, name)
-	s.models.cacheMu.Lock()
-	defer s.models.cacheMu.Unlock()
-	return slices.Contains(s.models.efforts[launcherModelCacheKey(ctx, machine, name)], effort)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res, _ := s.askLauncherModels(ctx, machine, name, false)
+	return slices.ContainsFunc(res.Models, func(row proto.AgentModel) bool { return slices.Contains(row.Efforts, effort) })
 }
 
 // checkAnswerEffort is acceptsEffort for a launcher that answers on machine without an Agent: in a conversation of the
@@ -613,60 +541,60 @@ func (s *Service) launcherComputers(ctx context.Context, name string) []string {
 	return machines
 }
 
-// launcherModelResolution reads the alias and default relationships alongside launcherModelSet's cached ids. A failed
-// or empty model read is unknown, not proof that a reply from another model belongs to this binding.
-func (s *Service) launcherModelResolution(ctx context.Context, machine, launcher string) (map[string]string, string) {
-	key := launcherModelCacheKey(ctx, machine, launcher)
-	c := &s.models
-	c.cacheMu.Lock()
-	if c.cacheAt != nil && time.Since(c.cacheAt[key]) < 5*time.Minute {
-		aliases, defaultModel := c.aliases[key], c.defaults[key]
-		c.cacheMu.Unlock()
-		return aliases, defaultModel
-	}
-	c.cacheMu.Unlock()
-	if set := s.launcherModelSet(ctx, machine, launcher); set == nil {
-		return nil, ""
-	}
-	c.cacheMu.Lock()
-	defer c.cacheMu.Unlock()
-	return c.aliases[key], c.defaults[key]
-}
-
-// askLauncherModels is machine's node's /model list of launcher name (node/launcher_models.go), with the models of
-// the plugin gateway behind it, one row per model (oneRowPerModel).
+// askLauncherModels supplies the same projected native rows to admission and the picker.
 func (s *Service) askLauncherModels(ctx context.Context, machine, name string, refresh bool) (proto.LauncherModels, error) {
-	res, err := s.launcherModelRows(ctx, machine, name, refresh)
-	if err != nil {
-		return res, err
-	}
-	return s.pickerModelRows(ctx, machine, name, res), nil
-}
-
-func (s *Service) pickerModelRows(ctx context.Context, machine, name string, res proto.LauncherModels) proto.LauncherModels {
-	if l, ok := s.managedNamed(ctx, name); ok && l.CatalogOnly {
-		return modelcatalog.Declared(l.ManagedLauncher)
-	}
-	res.Models = slices.Clone(res.Models)
-	return builtinModels.PickerRows(s.oneRowPerModel(ctx, name, s.presetModels(ctx, machine, name, res)))
-}
-
-func (s *Service) pickerNodeModels(ctx context.Context, d Device, name string, refresh bool) (proto.LauncherModels, error) {
-	if err := s.launcherScopeErr(ctx, d.ID, name); err != nil {
+	if err := s.launcherScopeErr(ctx, machine, name); err != nil {
 		return proto.LauncherModels{}, err
 	}
-	if s.models.picker == nil || !d.Online || proto.IsExternalLauncher(name) {
-		return s.launcherModelRows(ctx, d.ID, name, refresh)
-	}
-	host, _ := ctx.Value(launcherModelHostKey{}).(string)
-	key := strings.Join([]string{d.ID, name, launcherPurpose(ctx), host}, "\x00")
 	managed, _ := s.managedNamed(ctx, name)
-	configured, _ := s.configuredLauncher(ctx, d.ID, name)
-	revision := strings.Join([]string{d.Version, d.ClaudeVersion, managed.Revision(), configured.AgentType}, "\x00")
-	return s.models.picker.Read(ctx, key, revision, refresh, modelcatalog.NodeRPCReadTimeout,
-		func(probe context.Context, refresh bool) (proto.LauncherModels, error) {
-			return s.launcherModelRows(probe, d.ID, name, refresh)
-		})
+	if managed.CatalogOnly {
+		out := modelcatalog.Declared(managed.ManagedLauncher)
+		out.CatalogFingerprint = managed.Revision()
+		return modelcatalog.Project(name, out), nil
+	}
+	d, _ := s.device(ctx, machine)
+	nodes, announced := s.physicalDevices().(nodeAnnouncer)
+	load := func(ctx context.Context, refresh bool) (proto.LauncherModels, error) {
+		return s.launcherModelRows(ctx, machine, name, refresh)
+	}
+	project := func(res proto.LauncherModels, err error) (proto.LauncherModels, error) {
+		if err != nil {
+			if managed.Catalog != nil {
+				res.AllowTypedModel = cmp.Or(res.AllowTypedModel, managed.Catalog.TypedModel())
+			}
+			return res, err
+		}
+		res.Models = slices.Clone(res.Models)
+		if res.AllowTypedModel == nil || *res.AllowTypedModel {
+			res = s.oneRowPerModel(ctx, name, s.presetModels(ctx, machine, name, res))
+		}
+		res = builtinModels.PickerRows(res)
+		policy := modelcatalog.ForLauncher(name, res.Agent).Catalog
+		if res.CatalogFingerprint == "" || policy.ProviderPresets {
+			res = policy.Project(name, res)
+		}
+		return res, nil
+	}
+	if s.models.picker == nil || !d.Online || proto.IsExternalLauncher(name) {
+		return project(load(ctx, refresh))
+	}
+	var current struct {
+		Revisions       map[string]string `json:"catalog_revisions"`
+		AllowTypedModel *bool             `json:"allow_typed_model"`
+	}
+	if announced && nodes.NodeAnnounced(machine, nodeproto.CatalogRevisions) {
+		if err := s.call(ctx, machine, DeviceLaunchersList, s.launcherParams(ctx, machine, name, map[string]any{"catalog_revision_only": true}), &current); err != nil {
+			return proto.LauncherModels{}, err
+		}
+	}
+	fingerprint := current.Revisions[name]
+	host, _ := ctx.Value(launcherModelHostKey{}).(string)
+	key := strings.Join([]string{machine, name, launcherPurpose(ctx), host}, "\x00")
+	configured, _ := s.configuredLauncher(ctx, machine, name)
+	revision := strings.Join([]string{fingerprint, managed.Revision(), configured.AgentType}, "\x00")
+	res, err := s.models.picker.Read(ctx, key, revision, refresh, modelcatalog.NodeRPCReadTimeout, load)
+	res.AllowTypedModel = cmp.Or(res.AllowTypedModel, current.AllowTypedModel)
+	return project(res, err)
 }
 
 // launcherModelRows reads the target node's rows before the picker merges gateway models, routes and aliases.

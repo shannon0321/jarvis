@@ -288,15 +288,7 @@ func TestProtectedSendClearsLegacyRecoverySwitch(t *testing.T) {
 				from: modelExecution{Model: "primary-model"}, to: modelExecution{Model: "fallback-model"}, at: at, until: until}}
 			n.unavailable = map[string]time.Time{unavailableKey("claude", "primary-model"): time.Now().Add(time.Hour)}
 			sentinel := errors.New("stop after confirmed assistantSend return")
-			probeKey := n.home + "\x00claude\x00primary-model"
-			modelProbeCache.Lock()
-			modelProbeCache.results[probeKey] = modelProbeResult{at: time.Now(), agent: "claude", err: sentinel}
-			modelProbeCache.Unlock()
-			t.Cleanup(func() {
-				modelProbeCache.Lock()
-				delete(modelProbeCache.results, probeKey)
-				modelProbeCache.Unlock()
-			})
+			keepModelProbe(t, n, "claude", "primary-model", sentinel)
 			st, _ := n.state.Get(id)
 			_, err := n.assistantSend(context.Background(), id, st.Cwd, "claude", "next message", nil, "", "", modelExecution{Model: "primary-model", IsMain: true})
 			if !errors.Is(err, sentinel) {
@@ -330,17 +322,8 @@ func TestTaskExecutionSkipsConversationRecoveryAtRPCBoundary(t *testing.T) {
 			// A persisted marker can survive a restart without an in-memory fallback hold.
 			n.putModelRecovery(id, &proto.ModelRecovery{From: "primary-model", To: "fallback-model", Reason: proto.ModelRecoveryReasonQuota})
 			primary, fallback := errors.New("primary model reached"), errors.New("fallback model reached")
-			modelProbeCache.Lock()
-			for model, err := range map[string]error{"primary-model": primary, "fallback-model": fallback} {
-				modelProbeCache.results[n.home+"\x00claude\x00"+model] = modelProbeResult{at: time.Now(), agent: "claude", err: err}
-			}
-			modelProbeCache.Unlock()
-			t.Cleanup(func() {
-				modelProbeCache.Lock()
-				delete(modelProbeCache.results, n.home+"\x00claude\x00primary-model")
-				delete(modelProbeCache.results, n.home+"\x00claude\x00fallback-model")
-				modelProbeCache.Unlock()
-			})
+			keepModelProbe(t, n, "claude", "primary-model", primary)
+			keepModelProbe(t, n, "claude", "fallback-model", fallback)
 			st, _ := n.state.Get(id)
 			_, err := nodeCall(t, n, "assistant.send", map[string]any{
 				"session_id": id, "cwd": st.Cwd, "launcher": "claude", "model": "primary-model",
@@ -491,15 +474,7 @@ func TestProtectedSendWithoutLegacyRecoveryKeepsSharedAvailability(t *testing.T)
 	key := unavailableKey("claude", "primary-model")
 	n.unavailable = map[string]time.Time{key: time.Now().Add(time.Hour)}
 	sentinel := errors.New("configured model selected")
-	probeKey := n.home + "\x00claude\x00primary-model"
-	modelProbeCache.Lock()
-	modelProbeCache.results[probeKey] = modelProbeResult{at: time.Now(), agent: "claude", err: sentinel}
-	modelProbeCache.Unlock()
-	t.Cleanup(func() {
-		modelProbeCache.Lock()
-		delete(modelProbeCache.results, probeKey)
-		modelProbeCache.Unlock()
-	})
+	keepModelProbe(t, n, "claude", "primary-model", sentinel)
 	st, _ := n.state.Get(id)
 	_, err := n.assistantSend(context.Background(), id, st.Cwd, "claude", "next request", nil, "", "", modelExecution{Model: "primary-model", IsMain: true})
 	if !errors.Is(err, sentinel) {

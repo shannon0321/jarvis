@@ -1,58 +1,126 @@
 {
   "agy": {
     "display_name": "Antigravity",
-    "model_catalog": {
-      "collapse_named_aliases": true,
-      "compact_names": [
-        { "pattern": "(?i)^Gemini [0-9.]+ (.+)$", "label": "$1" },
-        { "pattern": "(?i)^Claude (.+)$", "label": "$1" },
-        { "pattern": "(?i)^GPT[- ]([0-9.]+ .+)$", "label": "$1" }
-      ],
-      "effort_variant_suffixes": [
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "variant_separator": "-"
+    "catalog": {
+      "source": {
+        "kind": "exec",
+        "argv": [
+          "models"
+        ],
+        "parser": "tsv",
+        "timeout_ms": 15000
+      },
+      "allow_typed_model": false,
+      "policy": {
+        "collapse_named_aliases": true,
+        "compact_names": [
+          {
+            "pattern": "(?i)^Gemini [0-9.]+ (.+)$",
+            "label": "$1"
+          },
+          {
+            "pattern": "(?i)^Claude (.+)$",
+            "label": "$1"
+          },
+          {
+            "pattern": "(?i)^GPT[- ]([0-9.]+ .+)$",
+            "label": "$1"
+          }
+        ],
+        "effort_variant_suffixes": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "variant_separator": "-",
+        "explicit_only": [
+          "(?i)(^|[-._/:])(fable|astra)($|[-._/:\\[])"
+        ]
+      },
+      "watch_files": [
+        "~/.gemini/antigravity-cli/settings.json"
+      ]
     }
   },
   "claude": {
     "display_name": "Claude Code",
-    "model_catalog": {
-      "default_efforts": ["low", "medium", "high", "max"],
-      "default_effort": "high",
-      "compact_names": [
-        { "pattern": "(?i)^Claude (.+)$", "label": "$1" }
-      ],
-      "series_rules": [
-        {
-          "pattern": "^claude-(?P<tier>[a-z]+)-(?P<version>[0-9]{1,2}(?:-[0-9]{1,2})?)(?:-[0-9]{8})?(?:\\[[^]]+\\])?$",
-          "key": "claude:$tier",
-          "label": "Claude $tier",
-          "versioned_label": true,
-          "ranks": [
-            "claude:fable",
-            "claude:opus",
-            "claude:sonnet",
-            "claude:haiku"
-          ]
+    "catalog": {
+      "source": {
+        "kind": "protocol"
+      },
+      "allow_typed_model": true,
+      "policy": {
+        "provider_presets": true,
+        "fold_aliases": {
+          "window_suffix": "[1m]",
+          "standard_window": 200000,
+          "extended_window": 1000000,
+          "keep_separate": ["opusplan"],
+          "base_url_env": "ANTHROPIC_BASE_URL",
+          "native_host": "api.anthropic.com"
         },
-        {
-          "pattern": "^claude-(?P<version>[0-9]{1,2}(?:-[0-9]{1,2})?)-(?P<tier>[a-z]+)(?:-[0-9]{8})?$",
-          "key": "claude:$tier",
-          "label": "Claude $tier",
-          "versioned_label": true,
-          "ranks": [
-            "claude:fable",
-            "claude:opus",
-            "claude:sonnet",
-            "claude:haiku"
-          ]
-        }
-      ]
+        "default_efforts": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "compact_names": [
+          {
+            "pattern": "(?i)^Claude (.+)$",
+            "label": "$1"
+          }
+        ],
+        "series_rules": [
+          {
+            "pattern": "^claude-(?P<tier>[a-z]+)-(?P<version>[0-9]{1,2}(?:-[0-9]{1,2})?)(?:-[0-9]{8})?(?:\\[[^]]+\\])?$",
+            "key": "claude:$tier",
+            "label": "Claude $tier",
+            "versioned_label": true,
+            "ranks": [
+              "claude:fable",
+              "claude:opus",
+              "claude:sonnet",
+              "claude:haiku"
+            ]
+          },
+          {
+            "pattern": "^claude-(?P<version>[0-9]{1,2}(?:-[0-9]{1,2})?)-(?P<tier>[a-z]+)(?:-[0-9]{8})?$",
+            "key": "claude:$tier",
+            "label": "Claude $tier",
+            "versioned_label": true,
+            "ranks": [
+              "claude:fable",
+              "claude:opus",
+              "claude:sonnet",
+              "claude:haiku"
+            ]
+          }
+        ],
+        "explicit_only": [
+          "(?i)(^|[-._/:])(fable|astra)($|[-._/:\\[])"
+        ]
+      },
+      "check_flag_override": true,
+      "watch_files": [
+        "~/.claude/settings.json"
+      ],
+      "supplement_source": {
+        "kind": "http",
+        "base_url_env": "ANTHROPIC_BASE_URL",
+        "path": "/v1/models?limit=1000",
+        "format": "anthropic_messages",
+        "auth_mode": "messages_env",
+        "enable_env": "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+        "exclude_host": "anthropic.com",
+        "id_filter": "(?i)(claude|anthropic)",
+        "window_suffix": "[1m]",
+        "timeout_ms": 10000
+      }
     }
   },
   "claude-desktop": {
@@ -60,27 +128,52 @@
   },
   "codex": {
     "display_name": "Codex",
-    "model_catalog": {
-      "compact_names": [
-        { "pattern": "(?i)^GPT[- ]([0-9.]+ .+)$", "label": "$1" }
-      ],
-      "default_efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "default_effort": "xhigh",
-      "series_rules": [
-        {
-          "pattern": "^gpt-(?P<version>[0-9]+(?:\\.[0-9]+)*)(?:-(?P<tier>[a-z][a-z0-9-]*))?$",
-          "key": "gpt:$tier",
-          "label": "GPT $tier"
-        }
+    "catalog": {
+      "source": {
+        "kind": "protocol"
+      },
+      "allow_typed_model": true,
+      "policy": {
+        "compact_names": [
+          {
+            "pattern": "(?i)^GPT[- ]([0-9.]+ .+)$",
+            "label": "$1"
+          }
+        ],
+        "default_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "default_effort": "xhigh",
+        "series_rules": [
+          {
+            "pattern": "^gpt-(?P<version>[0-9]+(?:\\.[0-9]+)*)(?:-(?P<tier>[a-z][a-z0-9-]*))?$",
+            "key": "gpt:$tier",
+            "label": "GPT $tier"
+          }
+        ],
+        "explicit_only": [
+          "(?i)(^|[-._/:])(fable|astra)($|[-._/:\\[])"
+        ]
+      },
+      "watch_files": [
+        "${CODEX_HOME:-~/.codex}/models_cache.json",
+        "${CODEX_HOME:-~/.codex}/config.toml"
       ]
     }
   },
   "codex-app": {
-    "display_name": "Codex App"
+    "display_name": "Codex App",
+    "catalog": {
+      "source": {
+        "kind": "file",
+        "format": "codex_models_cache",
+        "path": "${CODEX_HOME:-~/.codex}/models_cache.json",
+        "default_from": "${CODEX_HOME:-~/.codex}/config.toml"
+      },
+      "allow_typed_model": false
+    }
   }
 }

@@ -562,8 +562,9 @@ func TestAStartKeepsThatMainNamedItsLauncher(t *testing.T) {
 			if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
 				t.Fatal(err)
 			}
-			if len(h.named) != 1 || h.named[0].Launcher != tc.want || !h.named[0].Model {
-				t.Fatalf("the start said %+v, want the launcher named: %v", h.named, tc.want)
+			want := Named{Model: true, Launcher: tc.launcher != "", ByMain: tc.main}
+			if len(h.named) != 1 || h.named[0] != want || (h.named[0].Launcher && h.named[0].ByMain) != tc.want {
+				t.Fatalf("the start said %+v, want %+v with owner launcher admission %v", h.named, want, tc.want)
 			}
 		})
 	}

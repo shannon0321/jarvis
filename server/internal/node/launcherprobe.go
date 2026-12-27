@@ -423,3 +423,33 @@ func killGroupOnCancel(cmd *exec.Cmd) {
 	}
 	cmd.WaitDelay = 2 * time.Second
 }
+
+// launcherModelsAgent is the agent the launcher runs: agentType, the user's word for it, else what the node knows of it. A
+// known Codex launcher keeps its protocol even when its shell probe fails.
+func (n *Node) launcherModelsAgent(ctx context.Context, name, agentType string) string {
+	switch {
+	case agentType != "":
+		return agentType
+	case name == "claude":
+		return "claude"
+	}
+	if m, ok := n.managedLauncher(name); ok {
+		return m.AgentType()
+	}
+	if local, ok := n.declaredLauncher(name); ok {
+		return local.Agent()
+	}
+	if n.agentKindOf(name, "") == agyAgent {
+		return agyAgent
+	}
+	if _, ok := n.codexLauncher(ctx, name); ok {
+		return "codex"
+	}
+	if res, ok := n.runtimeLauncherModels(name); ok { // a runtime's launcher (DSH): not run by a shell
+		return res.Agent
+	}
+	if d := n.launcherProbeCached(ctx, name); d.Agent != "" {
+		return d.Agent
+	}
+	return "claude" // a probe that failed: as claude, like every other start
+}

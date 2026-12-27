@@ -36,9 +36,9 @@ func TestAssistantLauncherModelsAreScopedAndCachedSeparately(t *testing.T) {
 			t.Fatalf("%s: %d %s", purpose, r.Code, r.Body.String())
 		}
 		ctx := withLauncherPurpose(context.Background(), purpose)
-		set := s.launcherModelSet(ctx, "server", "claude")
-		if !set[want] || len(set) != 1 {
-			t.Fatalf("%s cached models: %v", purpose, set)
+		catalog, _ := s.askLauncherModels(ctx, "server", "claude", false)
+		if len(catalog.Models) != 1 || catalog.Models[0].ID != want {
+			t.Fatalf("%s catalog: %v", purpose, catalog.Models)
 		}
 	}
 }
@@ -161,7 +161,7 @@ func TestAssistantFollowupKeepsModelFromAssistantCatalog(t *testing.T) {
 		return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: model}}}, nil
 	})
 	// Visiting New Agent first must not poison a conversation's carried model on its next ordinary message.
-	if !s.launcherModelSet(ctx, "server", "shared")["engine-model"] {
+	if !catalogOffers(s, ctx, "server", "shared", "engine-model") {
 		t.Fatal("Agent catalog was not primed")
 	}
 	p, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "side", Params: map[string]any{"text": "Continue"}})
@@ -189,7 +189,7 @@ func TestAssistantLauncherResolutionUsesScopedCatalog(t *testing.T) {
 				return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: "default", Resolved: model, Default: true}}}, nil
 			})
 			if primeAgent {
-				s.launcherModelSet(context.Background(), "server", "shared")
+				s.askLauncherModels(context.Background(), "server", "shared", false)
 			}
 			aliases, model := s.launcherModelResolution(withLauncherPurpose(context.Background(), "assistant"), "server", "shared")
 			if model != "shell-model" || aliases["default"] != "shell-model" {
@@ -230,7 +230,7 @@ func TestAssistantReadinessReplyUsesAssistantAliases(t *testing.T) {
 		return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: "default", Resolved: model, Default: true}}}, nil
 	})
 	ctx := context.Background()
-	s.launcherModelSet(ctx, "server", "shared")
+	s.askLauncherModels(ctx, "server", "shared", false)
 	sess := proto.Session{Launcher: "shared", Model: "shell-model", Status: proto.StatusDone, State: proto.StateIdle, LastText: "Completed", UpdatedAt: time.Now()}
 	binding := ModelBinding{Provider: "launcher.shared", Model: "default"}
 	if !s.readinessReplySucceeded(ctx, "server", "shared", sess, binding, "binding", nil) {
@@ -240,4 +240,9 @@ func TestAssistantReadinessReplyUsesAssistantAliases(t *testing.T) {
 	if s.readinessReplySucceeded(ctx, "server", "shared", sess, binding, "binding", nil) {
 		t.Fatal("another execution catalog's reply validated the assistant")
 	}
+}
+
+func catalogOffers(s *Service, ctx context.Context, machine, launcher, model string) bool {
+	catalog, err := s.askLauncherModels(ctx, machine, launcher, false)
+	return err == nil && listsModel(catalog, model)
 }

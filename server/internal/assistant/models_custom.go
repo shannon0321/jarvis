@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -104,7 +106,7 @@ func (s *Service) rememberCustomModel(ctx context.Context, machine, launcher, mo
 	lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	res, err := s.askLauncherModels(lctx, machine, launcher, false) // the node keeps its list a while
 	cancel()
-	if err == nil && (!takesTypedModel(res) || listsModel(res, model)) {
+	if err == nil && (!modelcatalog.TypedModel(res) || listsModel(res, model)) {
 		return
 	}
 	b := &s.models
@@ -148,30 +150,15 @@ func (s *Service) forgetCustomModel(ctx context.Context, machine, launcher, mode
 	return s.putSetting(ctx, launchersCustomModelsKey, kept)
 }
 
-// takesTypedModel: res being a launcher's /model list, a model typed for that launcher would reach its agent: the
-// agent is Claude Code or Codex (the node starts no other one with a model, control.go) and the launcher sets no
-// --model of its own over it (Locked). The other agents' lists are empty, which tells the apps to show no model row.
-func takesTypedModel(res proto.LauncherModels) bool {
-	return res.Locked == "" && (res.Agent == "claude" || res.Agent == "codex")
-}
-
-// listsModel: model is one of res's ids, what one of its aliases resolves to, or a spelling folded into one of its rows
-// (proto.AgentModel.Aliases: a pick saved as "opus" before its row became the concrete model's, #10365). A gateway echo
-// of a listed model (routed under a prefix, or with/without the 1M marker) counts too (proto.SameLauncherModel), so it
-// is not remembered again as a typed id.
 func listsModel(res proto.LauncherModels, model string) bool {
-	return slices.ContainsFunc(res.Models, func(m proto.AgentModel) bool {
-		return m.ID == model || m.Family == model || m.Resolved == model || slices.Contains(m.Aliases, model) ||
-			proto.SameLauncherModel(model, m.ID) || proto.SameLauncherModel(model, m.Resolved) ||
-			slices.ContainsFunc(m.Aliases, func(a string) bool { return proto.SameLauncherModel(model, a) })
-	})
+	return models.ListedModel(res.Models, model, modelcatalog.TypedModel(res))
 }
 
 // withCustomModels adds the ids remembered for launcher name on machine to its /model list, after its own entries
 // and without the ones it lists itself (custom: true; no efforts: they are not known). A list of a launcher that takes
 // no typed model is left as it is.
 func (s *Service) withCustomModels(ctx context.Context, machine, name string, res proto.LauncherModels) proto.LauncherModels {
-	if proto.IsExternalLauncher(name) || !takesTypedModel(res) {
+	if proto.IsExternalLauncher(name) || !modelcatalog.TypedModel(res) {
 		return res
 	}
 	custom := s.customModels(ctx, machine, name)

@@ -81,9 +81,8 @@ func (n *Node) launcherScript(name, setup string) string {
 	return setup + n.programScript(name, nativePath(name))
 }
 
-// declaredLaunchers adds to list the launchers this computer's owner declares for app-server CLIs (applaunch), with
-// their commands by name.
-func (n *Node) declaredLaunchers(list []proto.Launcher) ([]proto.Launcher, map[string][]string) {
+// declaredLaunchers adds the launchers this computer's owner declares.
+func (n *Node) declaredLaunchers(list []proto.Launcher) []proto.Launcher {
 	declared, err := applaunch.Load(n.dir)
 	if err != nil {
 		log.Printf("node: %v", err)
@@ -91,13 +90,21 @@ func (n *Node) declaredLaunchers(list []proto.Launcher) ([]proto.Launcher, map[s
 	return applaunch.Merge(list, declared)
 }
 
-// declaredCommand is the command declared for launcher name, nil for any other.
-func (n *Node) declaredCommand(name string) []string {
-	if n == nil {
-		return nil
+func (n *Node) declaredLauncher(name string) (applaunch.Launcher, bool) {
+	if n != nil {
+		list, _ := applaunch.Load(n.dir)
+		for _, l := range list {
+			if l.Name == name {
+				return l, true
+			}
+		}
 	}
-	_, commands := n.declaredLaunchers(nil)
-	return commands[name]
+	return applaunch.Launcher{}, false
+}
+
+func (n *Node) declaredCommand(name string) []string {
+	l, _ := n.declaredLauncher(name)
+	return l.Command
 }
 
 // programScript is launcherScript for the program at path; "" is what the shell makes of name.

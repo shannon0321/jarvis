@@ -12,6 +12,5 @@
   "launcher_other_kind": "{launcher} runs {launcher_agent}, but this conversation runs on {conversation_agent} and can't change it, so this message wasn't sent. Pick a {conversation_agent} launcher, or start a new conversation on {launcher}.",
   "launcher_no_substitute": "{launcher} is unavailable on {machine}, and no configured substitute can run this assistant chat there, so this message wasn’t sent. Choose a launcher in Model configuration › Main chat.",
   "launcher_swapped": "{launcher} can’t run assistant chats on {machine}, so this runs on {to}",
-  "launcher_swapped_model": "{launcher} can’t run assistant chats on {machine}, so this runs on {to} with its default model ({model} isn’t in its list)",
-  "model_missing": "{model} is no longer available from {launcher}, so this message uses its default model"
+  "launcher_swapped_model": "{launcher} can’t run assistant chats on {machine}, so this runs on {to} with its default model ({model} isn’t in its list)"
 }

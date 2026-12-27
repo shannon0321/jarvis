@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -83,6 +84,9 @@ func (s *Service) resolveFitPlanTask(ctx context.Context, t *PlanTask) (startAge
 	if err != nil {
 		return startAgent{}, nil, false, err
 	}
+	if err := s.validateTaskSelection(ctx, m.ID, own, params); err != nil {
+		return startAgent{}, nil, false, err
+	}
 	return fit, params, true, nil
 }
 
@@ -106,4 +110,21 @@ func (s *Service) fitPlanTask(ctx context.Context, t *PlanTask) (startAgent, str
 	}
 	configuredMode, _ := params["permission_mode"].(string)
 	return fit, configuredMode, checkStartSpeed(params, fit, "")
+}
+
+func (s *Service) validateTaskSelection(ctx context.Context, machine string, own startPick, params map[string]any) error {
+	launcher, _ := params["launcher"].(string)
+	model, _ := params["model"].(string)
+	effort, _ := params["effort"].(string)
+	selected, err := s.validateSelection(ctx, machine, models.SelectionRequest{
+		Launcher: s.startLauncher(ctx, launcher), Model: model, Effort: effort,
+		ExplicitLauncher: own.launcher != "", ExplicitModel: own.model != "" || own.tier != "",
+	})
+	if err != nil {
+		return proto.RefuseWork(proto.WorkErrorInvalidArguments, err)
+	}
+	if selected != "" {
+		params["model"] = selected
+	}
+	return nil
 }

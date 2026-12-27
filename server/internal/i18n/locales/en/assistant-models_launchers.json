@@ -28,6 +28,7 @@
   "err_in_use": "This provider is still used by {uses}. Switch them in Model config first",
   "list_sep": ", ",
   "err_node_outdated": "The personad on this machine is too old to list models. Redeploy it",
+  "from_gateway": "From gateway",
   "err_no_models": "This provider has no models to list",
   "err_api_no_models": "A direct API connection has no models to list",
   "err_no_provider": "No such provider",

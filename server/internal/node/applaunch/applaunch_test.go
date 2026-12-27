@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -65,18 +64,34 @@ func TestLoadRefusesTheWholeFileOverOneMistake(t *testing.T) {
 	}
 }
 
+func TestLoadMergesLegacyAndCurrentDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	for file, data := range map[string]string{
+		LegacyFilename: `{"legacy":{"command":["legacy"]},"shared":{"command":["before"]}}`,
+		Filename:       `{"shared":{"command":["after"],"protocol_family":"acp"}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := Load(dir)
+	if err != nil || len(list) != 2 || list[0].Agent() != "codex" || list[1].Agent() != "agy" || list[1].Command[0] != "after" {
+		t.Fatalf("Load = %+v, %v", list, err)
+	}
+}
+
 func TestMergeListsDeclarationsAsCodexLaunchers(t *testing.T) {
 	discovered := []proto.Launcher{{Name: "claude"}, {Name: "agent", Source: "zshrc"}}
-	list, commands := Merge(discovered, []Launcher{{Name: "agent", Command: []string{"agent", "-q"}, DisplayName: "Agent"}})
+	list := Merge(discovered, []Launcher{{Name: "agent", Command: []string{"agent", "-q"}, DisplayName: "Agent"}})
 	want := []proto.Launcher{{Name: "claude"},
 		{Name: "agent", Agent: "codex", Source: "path", DisplayName: "Agent", PromptOptional: true}}
-	if !reflect.DeepEqual(list, want) || !slices.Equal(commands["agent"], []string{"agent", "-q"}) || len(commands) != 1 {
-		t.Fatalf("Merge = %+v, %+v", list, commands)
+	if !reflect.DeepEqual(list, want) {
+		t.Fatalf("Merge = %+v", list)
 	}
 	if discovered[1].Source != "zshrc" {
 		t.Fatal("Merge changed the discovered list")
 	}
-	if list, commands := Merge(discovered, nil); !reflect.DeepEqual(list, discovered) || len(commands) != 0 {
-		t.Fatalf("with nothing declared: %+v %+v", list, commands)
+	if list := Merge(discovered, nil); !reflect.DeepEqual(list, discovered) {
+		t.Fatalf("with nothing declared: %+v", list)
 	}
 }

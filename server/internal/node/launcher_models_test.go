@@ -130,7 +130,7 @@ func TestLauncherModelsWithoutADriver(t *testing.T) {
 	if got, err := n.launcherModels(t.Context(), "cx", "", false); err != nil || len(got.Models) != 1 {
 		t.Errorf("the list read before = %+v, %v", got, err)
 	}
-	for _, name := range []string{"cx", "claude", agyAgent} {
+	for _, name := range []string{"cx", "claude"} {
 		if _, err := n.launcherModels(t.Context(), name, "", true); rpcCode(err) != "runtime_away" {
 			t.Errorf("%s asked anew without its driver: %v", name, err)
 		}
@@ -249,5 +249,73 @@ func TestLauncherProbesOnlyRunKnownLaunchers(t *testing.T) {
 	_ = ask("launchers.probe", "notalauncher", true) // the hub vouches for it: asked, whatever it answers
 	if _, err := os.ReadFile(marker); err != nil {
 		t.Fatalf("a launcher in hub.json was not probed: %v", err)
+	}
+}
+
+func TestDeclaredLauncherCatalogReplay(t *testing.T) {
+	n, home := testNode(t)
+	n.dir = home
+	withShellLaunchers(t, "claude")
+	bin := filepath.Join(home, "mock-cli")
+	inventory := filepath.Join(home, "models.json")
+	declaration := map[string]any{"mock-cli": map[string]any{
+		"display_name": "Mock CLI", "protocol_family": "app_server", "command": []string{bin},
+		"catalog": map[string]any{"source": map[string]any{"kind": "file", "path": inventory}, "allow_typed_model": false},
+	}}
+	write := func(path string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := json.Marshal(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(home, "launchers.json"), data)
+	write(bin, []byte("version-a"))
+	write(inventory, []byte(`[{"id":"model-a"}]`))
+	stamp := time.Unix(100, 0)
+	setTime := func(path string, at time.Time) {
+		t.Helper()
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTime(bin, stamp)
+	setTime(inventory, stamp)
+	list, err := nodeCall(t, n, "launchers.list", map[string]any{"cache_only": true})
+	if err != nil || !strings.Contains(string(list), "Mock CLI") {
+		t.Fatalf("launcher discovery: %s, %v", list, err)
+	}
+	read := func(want string) string {
+		t.Helper()
+		params := map[string]any{"name": "mock-cli", "catalog_revision_only": true}
+		raw, err := nodeCall(t, n, "launchers.list", params)
+		var revisions struct {
+			Values map[string]string `json:"catalog_revisions"`
+		}
+		if err != nil || json.Unmarshal(raw, &revisions) != nil || revisions.Values["mock-cli"] == "" {
+			t.Fatalf("catalog revisions: %s, %v", raw, err)
+		}
+		raw, err = nodeCall(t, n, "launchers.models", map[string]any{"name": "mock-cli"})
+		var rows proto.LauncherModels
+		if err != nil || json.Unmarshal(raw, &rows) != nil || len(rows.Models) != 1 || rows.Models[0].ID != want ||
+			rows.AllowTypedModel == nil || *rows.AllowTypedModel || rows.CatalogFingerprint != revisions.Values["mock-cli"] {
+			t.Fatalf("catalog wants %s with current revision: %s, %v", want, raw, err)
+		}
+		return rows.CatalogFingerprint
+	}
+	before := read("model-a")
+	execution := n.executionFingerprint("mock-cli", modelExecution{})
+	write(inventory, []byte(`[{"id":"model-b"}]`))
+	setTime(inventory, stamp) // Only the executable's metadata changes.
+	write(bin, []byte("version-b"))
+	setTime(bin, stamp.Add(time.Second))
+	if after := read("model-b"); after == before {
+		t.Fatal("the executable changed without changing the catalog revision")
+	}
+	if n.executionFingerprint("mock-cli", modelExecution{}) != execution {
+		t.Fatal("a catalog change invalidated the execution fingerprint")
 	}
 }

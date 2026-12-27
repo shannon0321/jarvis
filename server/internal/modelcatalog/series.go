@@ -10,28 +10,15 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// SeriesRule describes how a native catalog encodes related versions.
-type SeriesRule struct {
-	Pattern        string   `json:"pattern"`
-	Label          string   `json:"label"`
-	Key            string   `json:"key"`
-	Ranks          []string `json:"ranks,omitempty"`
-	VersionedLabel bool     `json:"versioned_label,omitempty"`
-
-	re *regexp.Regexp // Pattern, compiled once when engines.json loads (Policy.compile)
-}
-
-// CompactNameRule projects a catalog display name for narrow controls.
-type CompactNameRule struct {
-	Pattern string `json:"pattern"`
-	Label   string `json:"label"`
-
-	re *regexp.Regexp // Pattern, compiled once when engines.json loads (Policy.compile)
-}
+type SeriesRule = proto.CatalogSeriesRule
+type CompactNameRule = proto.CatalogCompactNameRule
 
 func applyCompactNames(rows []proto.AgentModel, rules []CompactNameRule) {
 	for _, rule := range rules {
-		pattern := rule.re
+		pattern, err := regexp.Compile(rule.Pattern)
+		if err != nil {
+			continue
+		}
 		for i := range rows {
 			row := &rows[i]
 			if row.CompactName != "" {
@@ -50,7 +37,10 @@ func applySeries(rows []proto.AgentModel, rules []SeriesRule, versionedOnly bool
 		if versionedOnly && !rule.VersionedLabel {
 			continue
 		}
-		pattern := rule.re
+		pattern, err := regexp.Compile(rule.Pattern)
+		if err != nil {
+			continue
+		}
 		for i := range rows {
 			row := &rows[i]
 			if row.Series != nil && !rule.VersionedLabel {

@@ -36,11 +36,15 @@
         }
       ],
       "supports_start_effort": true,
-      "catalog_order": true
+      "catalog_order": true,
+      "allow_typed_model": false,
+      "catalog_fingerprint": "0123456789abcdef0123456789abcdef"
     },
     "expected": {
       "accepted": true,
       "fields": {
+        "/allow_typed_model": false,
+        "/catalog_fingerprint": "0123456789abcdef0123456789abcdef",
         "/catalog_order": true,
         "/display_name": "Example launcher",
         "/models/0/compact_name": "Example",

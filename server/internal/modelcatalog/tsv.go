@@ -1,4 +1,4 @@
-package agy
+package modelcatalog
 
 import (
 	"bufio"
@@ -9,8 +9,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// ModelList parses the model and label columns of agy's model catalog.
-func ModelList(r io.Reader) ([]proto.AgentModel, error) {
+// TSVModels parses the model and label columns of a tab-separated catalog.
+func TSVModels(r io.Reader) ([]proto.AgentModel, error) {
 	var models []proto.AgentModel
 	seen := map[string]bool{}
 	scanner := bufio.NewScanner(r)

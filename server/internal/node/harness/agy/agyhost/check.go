@@ -11,7 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/launcherdiag"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
-	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -71,7 +71,7 @@ func (m *Manager) models(ctx context.Context, launch Launch, dir string, profile
 
 func modelCheck(cancelled, err error, output, diagnostic string) proto.LauncherCheck {
 	if cancelled == nil && err == nil {
-		if models, e := agy.ModelList(strings.NewReader(output)); e == nil && len(models) > 0 {
+		if models, e := modelcatalog.TSVModels(strings.NewReader(output)); e == nil && len(models) > 0 {
 			return proto.LauncherCheck{OK: true}
 		}
 	}

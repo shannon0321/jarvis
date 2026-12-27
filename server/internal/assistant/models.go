@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
@@ -254,14 +253,6 @@ type modelsState struct {
 
 	secret *secretkey.Box // secret.key; a key made for this run only in tests
 	picker *modelcatalog.Cache
-
-	cacheMu  sync.Mutex
-	cacheAt  map[string]time.Time
-	have     map[string]map[string]bool   // machine \x00 launcher → its models (ids and what aliases resolve to)
-	declared map[string][]string          // machine \x00 launcher → every id the launcher declared (ids, resolved, aliases)
-	efforts  map[string][]string          // machine \x00 launcher → the thinking levels its models list
-	aliases  map[string]map[string]string // machine \x00 launcher → alias id → its resolved id
-	defaults map[string]string            // machine \x00 launcher → its default model's resolved or own id
 
 	customMu    sync.Mutex // one change of the remembered typed ids at a time (models_custom.go)
 	requestedMu sync.Mutex // one change of the extensions' requested candidate lists at a time (model_candidates.go)

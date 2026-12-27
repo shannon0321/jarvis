@@ -349,10 +349,6 @@ func TestExternalLaunchersChangedRefreshesColdDirectoryWithoutBlocking(t *testin
 	f.launcherList = []proto.Launcher{{Name: "claude"}}
 	f.mu.Unlock()
 	_ = s.zshrcLaunchers(t.Context(), true)
-	s.models.cacheMu.Lock()
-	s.models.cacheAt = map[string]time.Time{"server\x00" + l.Name: time.Now(), "other\x00" + l.Name: time.Now()}
-	s.models.have = map[string]map[string]bool{"server\x00" + l.Name: {"old": true}, "other\x00" + l.Name: {"keep": true}}
-	s.models.cacheMu.Unlock()
 	gate := make(chan struct{})
 	f.mu.Lock()
 	f.launcherGate = gate
@@ -364,13 +360,6 @@ func TestExternalLaunchersChangedRefreshesColdDirectoryWithoutBlocking(t *testin
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("node read loop waited for the directory: %v", elapsed)
-	}
-	s.models.cacheMu.Lock()
-	_, invalidated := s.models.cacheAt["server\x00"+l.Name]
-	_, untouched := s.models.cacheAt["other\x00"+l.Name]
-	s.models.cacheMu.Unlock()
-	if invalidated || !untouched {
-		t.Fatal("model-cache invalidation was not machine-scoped")
 	}
 	// A second event arriving while the first refresh runs must schedule another pass.
 	s.NodeEvent("server", "launchers.changed", json.RawMessage(`{}`))

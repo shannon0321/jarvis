@@ -50,10 +50,10 @@ func TestManagedLauncherNamedLikeARuntimeProviderIsNotTheRuntimes(t *testing.T) 
 
 // A managed Antigravity launcher is started by the runtime's underlying agy launcher. Its model picker uses that same
 // runtime, despite the managed name taking precedence for ordinary launchers.
-func TestManagedAgyLauncherUsesUnderlyingRuntimeModels(t *testing.T) {
+func TestManagedAgyLauncherWithProtocolCatalog(t *testing.T) {
 	withShellLaunchers(t, "claude")
 	n, _ := runtimeNode(t)
-	n.setManaged([]proto.ManagedLauncher{{Name: "agy", Agent: "agy", BaseURL: "https://gw.example", Model: "managed-model"}})
+	n.setManaged([]proto.ManagedLauncher{{Name: "agy", Agent: "agy", BaseURL: "https://gw.example", Model: "managed-model", Catalog: &proto.CatalogSpec{Source: proto.CatalogSource{Kind: "protocol"}}}})
 	hello := paseoEngineHello()
 	hello["runtime"], hello["agent"], hello["launcher"] = "agy", "agy", "agy"
 	hello["caps"].(map[string]any)["models"] = true

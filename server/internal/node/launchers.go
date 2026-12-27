@@ -108,7 +108,7 @@ func (n *Node) launchers(ctx context.Context, refresh ...bool) ([]proto.Launcher
 	fresh := time.Since(launcherCache.at) < time.Minute
 	launcherCache.Unlock()
 	if !forced && fresh && cached != nil {
-		return cached, nil
+		return n.declaredLaunchers(cached), nil
 	}
 
 	type discovery struct {
@@ -141,13 +141,7 @@ func (n *Node) launchers(ctx context.Context, refresh ...bool) ([]proto.Launcher
 		for name := range paths {
 			delete(aliases, name)
 		}
-		list, declared := n.declaredLaunchers(list)
-		for name, command := range declared {
-			codex[name] = command
-			delete(settings, name)
-			delete(scripts, name)
-			delete(aliases, name)
-		}
+
 		launcherCache.Lock()
 		launcherCache.at, launcherCache.list, launcherCache.codex, launcherCache.settings = time.Now(), list, codex, settings
 		launcherCache.codexAliases = aliases
@@ -180,12 +174,16 @@ func (n *Node) launchers(ctx context.Context, refresh ...bool) ([]proto.Launcher
 			if forced {
 				return nil, err
 			}
-			return lastLaunchers(err)
+			list, err := lastLaunchers(err)
+			if err == nil {
+				list = n.declaredLaunchers(list)
+			}
+			return list, err
 		}
 		got := shared.Val.(discovery)
 		// An ordinary cache hit shared through the group cannot satisfy a forced request for newer data.
 		if !forced || got.generation != observed {
-			return got.list, nil
+			return n.declaredLaunchers(got.list), nil
 		}
 	}
 }
@@ -343,7 +341,6 @@ func codexAliasNames(out string) map[string]bool {
 // one) and starts a refresh in the background when the list is missing or old.
 func (n *Node) cachedLaunchers() []proto.Launcher {
 	launcherCache.Lock()
-	defer launcherCache.Unlock()
 	if (launcherCache.list == nil || time.Since(launcherCache.at) >= time.Minute) && !launcherCache.fetching {
 		launcherCache.fetching = true
 		go func() {
@@ -353,7 +350,9 @@ func (n *Node) cachedLaunchers() []proto.Launcher {
 			launcherCache.Unlock()
 		}()
 	}
-	return launcherCache.list
+	cached := launcherCache.list
+	launcherCache.Unlock()
+	return n.declaredLaunchers(cached)
 }
 
 // inferLauncher names the launcher of a claude Persona did not start (typed in a terminal), from the
@@ -626,4 +625,46 @@ func parseLaunchers(out string) []proto.Launcher {
 		list = append(list, l)
 	}
 	return list
+}
+
+// runnableLauncher: what the hub asks about a launcher (its probe, gateway, models, whether it forwards --model) runs it in
+// a login shell as `( name … )`, so it is asked only of a launcher this machine offers (knownLauncher) or one the hub's
+// hub.json names (configured). Any other word would run as a command: `reboot` (#1185).
+func (n *Node) runnableLauncher(ctx context.Context, name string, configured bool) error {
+	if proto.IsExternalLauncher(name) {
+		_, err := n.externalInventoryTarget(ctx, name, false)
+		return err
+	}
+	if configured || n.knownLauncher(ctx, name) {
+		return nil
+	}
+	return fmt.Errorf("unknown launcher %q", name)
+}
+
+func (n *Node) knownLauncher(ctx context.Context, name string) bool {
+	if proto.IsExternalLauncher(name) {
+		_, err := n.externalInventoryTarget(ctx, name, false)
+		return err == nil
+	}
+	if name == "" {
+		return false
+	}
+	if _, ok := n.managedLauncher(name); ok {
+		return true
+	}
+	if isCodexAppLauncher(name) {
+		_, offered := n.withCodexAppLauncher(nil)
+		return offered
+	}
+	if _, local := n.declaredLauncher(name); local {
+		return true
+	}
+	if shellLauncherNames()[name] || slices.ContainsFunc(n.runtimes.launchers(), func(l proto.Launcher) bool { return l.Name == name }) {
+		return true // the shell's last list will do: no login shell to wait for when the models are kept anyway
+	}
+	list, err := n.launchers(ctx)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Name == name })
 }

@@ -1,0 +1,144 @@
+package models
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+type SelectionRequest struct {
+	Launcher, Model, Effort         string
+	ExplicitLauncher, ExplicitModel bool
+	Remembered, RequireDefault      bool
+	AdmitLauncher                   func() error
+	DefaultChoices                  string
+}
+
+type CatalogReader func(ctx context.Context, refresh bool) (proto.LauncherModels, error)
+
+// ValidateSelection admits the launcher, then checks the exact catalog used by the picker.
+func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogReader) (string, error) {
+	if req.AdmitLauncher != nil {
+		if err := req.AdmitLauncher(); err != nil {
+			return "", err
+		}
+	}
+	if req.Model == "" && req.Effort == "" && !req.RequireDefault {
+		return "", nil
+	}
+	if req.Model != "" && !proto.ValidModelID(req.Model) {
+		return "", i18n.Err("assistant-models.err_model_invalid", i18n.Args{"model": req.Model})
+	}
+	initial, cancel := context.WithTimeout(ctx, 10*time.Second)
+	catalog, err := read(initial, false)
+	cancel()
+	model, row := matchSelection(catalog.Models, req.Model, req.Remembered, modelcatalog.TypedModel(catalog))
+	if row.ID == "" && req.Model != "" {
+		reprobe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if next, refreshErr := read(reprobe, true); refreshErr == nil {
+			catalog, err = next, nil
+			model, row = matchSelection(catalog.Models, req.Model, req.Remembered, modelcatalog.TypedModel(catalog))
+		}
+		cancel()
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if catalog.Locked != "" && req.ExplicitModel {
+		return "", i18n.Err("assistant-model_pick.err_locked", i18n.Args{"launcher": req.Launcher})
+	}
+	if req.RequireDefault && model == "" && req.Model == "" {
+		return "", i18n.ErrEnglish("assistant-models.err_selection_default", i18n.Args{"launcher": req.Launcher, "models": candidateModels(catalog.Models), "choices": req.DefaultChoices})
+	}
+	policy := modelcatalog.ForLauncher(req.Launcher, catalog.Agent).Catalog
+	if !req.ExplicitModel && (row.ExplicitOnly || policy.RequiresExplicit(req.Model, row.ID, row.Resolved)) {
+		return "", i18n.ErrEnglish("assistant-models.err_selection_explicit", i18n.Args{"model": cmp.Or(model, req.Model)})
+	}
+	if row.ID == "" && req.Model != "" {
+		// A known closed catalog stays closed even when it was empty or its refresh failed.
+		unknown := catalog.AllowTypedModel == nil && (err != nil || len(catalog.Models) == 0)
+		if !unknown && (!modelcatalog.TypedModel(catalog) || !req.Remembered && !(req.ExplicitLauncher && req.ExplicitModel)) {
+			return "", i18n.ErrEnglish("assistant-models.err_selection_unlisted", i18n.Args{"model": req.Model, "launcher": req.Launcher, "models": candidateModels(catalog.Models)})
+		}
+		model = req.Model
+	}
+	if req.Effort != "" {
+		levels := row.Efforts
+		if len(levels) == 0 {
+			engine, _ := harnesspolicy.EngineOf(catalog.Agent)
+			levels = engine.EffortLevels()
+			if catalog.Agent == "" {
+				levels = slices.Clone(proto.EffortWords)
+			}
+			for _, offered := range catalog.Models {
+				levels = append(levels, offered.Efforts...)
+			}
+			levels = modelcatalog.Efforts(levels)
+		}
+		if !modelcatalog.LevelWord(req.Effort) || !slices.Contains(levels, req.Effort) {
+			return "", i18n.ErrEnglish("assistant-models_launchers.err_effort_model", i18n.Args{"effort": req.Effort, "model": model, "levels": strings.Join(levels, ", ")})
+		}
+	}
+	if req.Model == "" && !req.RequireDefault {
+		return "", nil
+	}
+	return model, nil
+}
+
+func candidateModels(rows []proto.AgentModel) string {
+	var ids []string
+	for _, row := range rows {
+		for _, id := range []string{row.ID, row.Resolved} {
+			if id != "" && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return strings.Join(ids, ", ")
+}
+
+// ListedModel is an offered row ID or an equivalent spelling reported by a gateway.
+func ListedModel(rows []proto.AgentModel, model string, equivalent bool) bool {
+	_, row := matchSelection(rows, model, false, equivalent)
+	return row.ID != ""
+}
+
+func matchSelection(rows []proto.AgentModel, model string, remembered, equivalent bool) (string, proto.AgentModel) {
+	for _, row := range rows {
+		switch {
+		case model == "" && row.Default:
+			return cmp.Or(row.Resolved, row.ID), row
+		case model != "" && (row.ID == model || row.Resolved == model):
+			return model, row
+		}
+		for _, id := range row.Variants {
+			if id != "" && id == model {
+				return model, row
+			}
+		}
+	}
+	if model != "" {
+		for _, row := range rows {
+			if slices.Contains(row.Aliases, model) {
+				return model, row
+			}
+			if row.Family == model {
+				return row.ID, row
+			}
+			if equivalent && (proto.SameLauncherModel(model, row.ID) || proto.SameLauncherModel(model, row.Resolved)) {
+				if remembered {
+					return model, row
+				}
+				return row.ID, row
+			}
+		}
+	}
+	return "", proto.AgentModel{}
+}

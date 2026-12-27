@@ -25,25 +25,20 @@ const (
 	ManagerReadTimeout = NodeRPCReadTimeout + time.Second
 )
 
-// Policy turns native model entries into the shared picker catalog.
-type Policy struct {
-	CollapseNamedAliases  bool              `json:"collapse_named_aliases,omitempty"`
-	SeriesRules           []SeriesRule      `json:"series_rules,omitempty"`
-	CompactNames          []CompactNameRule `json:"compact_names,omitempty"`
-	DefaultEfforts        []string          `json:"default_efforts,omitempty"`
-	DefaultEffort         string            `json:"default_effort,omitempty"`
-	EffortVariantSuffixes []string          `json:"effort_variant_suffixes,omitempty"`
-	VariantSeparator      string            `json:"variant_separator,omitempty"`
-}
+type Policy proto.CatalogPolicy
+
+type CatalogSpec = proto.CatalogSpec
+type Source = proto.CatalogSource
 
 type Profile struct {
 	DisplayName string `json:"display_name"`
-	Catalog     Policy `json:"model_catalog"`
+	Catalog     Policy
+	Spec        CatalogSpec
 }
 
 type profileDeclaration struct {
-	DisplayName string  `json:"display_name"`
-	Catalog     *Policy `json:"model_catalog"`
+	DisplayName string       `json:"display_name"`
+	Spec        *CatalogSpec `json:"catalog"`
 }
 
 //go:embed engines.json
@@ -55,8 +50,8 @@ var profiles = func() map[string]profileDeclaration {
 		panic(err)
 	}
 	for id, profile := range entries {
-		if profile.Catalog != nil {
-			if err := profile.Catalog.compile(); err != nil {
+		if profile.Spec != nil && profile.Spec.Policy != nil {
+			if err := Policy(*profile.Spec.Policy).validate(); err != nil {
 				panic(fmt.Errorf("%s: %w", id, err))
 			}
 		}
@@ -70,15 +65,24 @@ func Builtin(id string) Profile { return ForLauncher(id, id) }
 func ForLauncher(name, engine string) Profile {
 	entry := profiles[name]
 	out := Profile{DisplayName: entry.DisplayName}
-	if policy := cmp.Or(entry.Catalog, profiles[engine].Catalog); policy != nil {
-		out.Catalog = *policy
+	if spec := cmp.Or(entry.Spec, profiles[engine].Spec); spec != nil {
+		out.Spec = *spec
+	}
+	if engineSpec := profiles[engine].Spec; out.Spec.Policy == nil && engineSpec != nil {
+		out.Spec.Policy = engineSpec.Policy
+	}
+	if out.Spec.Policy != nil {
+		out.Catalog = Policy(*out.Spec.Policy)
+	}
+	if out.Spec.Source.Kind == "" {
+		out.Spec.Source.Kind = "protocol"
 	}
 	return out
 }
 
 func (p Policy) Configured() bool {
-	return p.CollapseNamedAliases || p.SeriesRules != nil || p.CompactNames != nil || p.DefaultEfforts != nil ||
-		p.DefaultEffort != "" || p.EffortVariantSuffixes != nil || p.VariantSeparator != ""
+	return p.ProviderPresets || p.FoldAliases != nil || p.CollapseNamedAliases || p.SeriesRules != nil || p.CompactNames != nil || p.DefaultEfforts != nil ||
+		p.DefaultEffort != "" || p.EffortVariantSuffixes != nil || p.VariantSeparator != "" || len(p.ExplicitOnly) > 0
 }
 
 func DisplayName(launcher, engine, reported string) string {
@@ -92,7 +96,10 @@ func DisplayName(launcher, engine, reported string) string {
 // catalog leaves with a name, a wrapper's with its own id: the engine's projection after it would call it after the engine,
 // and with it every wrapper of one computer.
 func Project(launcher string, catalog proto.LauncherModels) proto.LauncherModels {
-	policy := ForLauncher(launcher, catalog.Agent).Catalog
+	return ForLauncher(launcher, catalog.Agent).Catalog.Project(launcher, catalog)
+}
+
+func (policy Policy) Project(launcher string, catalog proto.LauncherModels) proto.LauncherModels {
 	catalog.DisplayName = cmp.Or(DisplayName(launcher, catalog.Agent, catalog.DisplayName), launcher)
 	if len(catalog.Models) == 0 {
 		return catalog
@@ -108,29 +115,60 @@ func Project(launcher string, catalog proto.LauncherModels) proto.LauncherModels
 		catalog.Models = policy.collapseAliases(catalog.Models)
 		applySeries(catalog.Models, policy.SeriesRules, true)
 	}
+	for _, pattern := range policy.ExplicitOnly {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			continue
+		}
+		for i := range catalog.Models {
+			row := &catalog.Models[i]
+			row.ExplicitOnly = row.ExplicitOnly || re.MatchString(row.ID) || re.MatchString(row.Resolved)
+		}
+	}
 	catalog.SupportsStartEffort = catalog.Locked == "" && (catalog.SupportsStartEffort || slices.ContainsFunc(catalog.Models, func(m proto.AgentModel) bool { return len(m.Efforts) > 0 }))
 	return catalog
+}
+
+func (p Policy) RequiresExplicit(ids ...string) bool {
+	for _, pattern := range p.ExplicitOnly {
+		for _, id := range ids {
+			if matched, _ := regexp.MatchString(pattern, id); matched {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TypedModel reports the declared capability, including its legacy engine default.
+func TypedModel(res proto.LauncherModels) bool {
+	if res.Locked != "" {
+		return false
+	}
+	allowed := cmp.Or(res.AllowTypedModel, Builtin(res.Agent).Spec.AllowTypedModel)
+	return allowed != nil && *allowed
 }
 
 func (p Policy) SupportsEffort() bool {
 	return len(p.DefaultEfforts) != 0 || len(p.EffortVariantSuffixes) != 0
 }
 
-// compile checks a declared policy and compiles its rules' patterns, once, for every projection that applies them.
-func (p *Policy) compile() error {
-	for i := range p.SeriesRules {
-		re, err := regexp.Compile(p.SeriesRules[i].Pattern)
-		if err != nil {
+// validate checks the rules in an embedded policy.
+func (p Policy) validate() error {
+	for _, rule := range p.SeriesRules {
+		if _, err := regexp.Compile(rule.Pattern); err != nil {
 			return err
 		}
-		p.SeriesRules[i].re = re
 	}
-	for i := range p.CompactNames {
-		re, err := regexp.Compile(p.CompactNames[i].Pattern)
-		if err != nil {
+	for _, rule := range p.CompactNames {
+		if _, err := regexp.Compile(rule.Pattern); err != nil {
 			return err
 		}
-		p.CompactNames[i].re = re
+	}
+	for _, pattern := range p.ExplicitOnly {
+		if _, err := regexp.Compile(pattern); err != nil {
+			return err
+		}
 	}
 	for _, levels := range [][]string{p.DefaultEfforts, p.EffortVariantSuffixes} {
 		for _, level := range levels {
@@ -179,10 +217,11 @@ func (p Policy) ProviderModel(model proto.ProviderModel) proto.AgentModel {
 // aliases and remembered custom IDs cannot extend a closed list.
 func Declared(l proto.ManagedLauncher) proto.LauncherModels {
 	p := ForLauncher(l.Name, l.AgentType()).Catalog
-	res := proto.LauncherModels{Agent: l.AgentType(), SupportsStartModel: true, CatalogOrder: true}
+	res := proto.LauncherModels{Agent: l.AgentType(), SupportsStartModel: true, CatalogOrder: true, AllowTypedModel: new(false)}
 	for _, pm := range l.Models {
 		m := p.ProviderModel(pm)
 		m.Default = pm.ID == l.Model
+		m.ExplicitOnly = p.RequiresExplicit(m.ID)
 		res.Models = append(res.Models, m)
 		res.SupportsStartEffort = res.SupportsStartEffort || len(m.Efforts) > 0
 	}

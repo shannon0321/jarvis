@@ -4,22 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
-
-var modelProbeCache = struct {
-	sync.Mutex
-	results map[string]modelProbeResult
-}{results: map[string]modelProbeResult{}}
-
-type modelProbeResult struct {
-	at    time.Time
-	agent string
-	err   error
-}
 
 // launcherModelCheck verifies argument forwarding without contacting a model API.
 // A fixed --model flag must not silently win over the user's purpose-specific choice.
@@ -65,13 +52,6 @@ func (n *Node) launcherModelCheck(ctx context.Context, name, model string) (stri
 		}
 		return agent, err
 	}
-	key := n.home + "\x00" + name + "\x00" + model
-	modelProbeCache.Lock()
-	cached, ok := modelProbeCache.results[key]
-	modelProbeCache.Unlock()
-	if ok && time.Since(cached.at) < 10*time.Minute {
-		return cached.agent, cached.err
-	}
 	probe, err := n.keptProbe(ctx, name, "--model", model) // kept and renewed with the message's other probes (#9097)
 	agent := probe.Agent
 	switch {
@@ -84,12 +64,6 @@ func (n *Node) launcherModelCheck(ctx context.Context, name, model string) (stri
 	case err == nil:
 		err = forwardedModel(probe, model)
 	}
-	modelProbeCache.Lock()
-	if len(modelProbeCache.results) > 256 {
-		modelProbeCache.results = map[string]modelProbeResult{}
-	}
-	modelProbeCache.results[key] = modelProbeResult{at: time.Now(), agent: agent, err: err}
-	modelProbeCache.Unlock()
 	return agent, err
 }
 

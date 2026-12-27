@@ -101,9 +101,7 @@ func TestModelChangeWhileBusyGoesToTheRunningProcess(t *testing.T) {
 			withFakeHub(t, n)
 			// The model check would run this machine's claude through its login shell; on one where that doesn't start
 			// (the hub) the send failed there, before the hold this is about.
-			modelProbeCache.Lock()
-			modelProbeCache.results[n.home+"\x00claude\x00new"] = modelProbeResult{at: time.Now(), agent: "claude"}
-			modelProbeCache.Unlock()
+			keepModelProbe(t, n, "claude", "new", nil)
 			old := modelExecution{Model: "old", Fingerprint: "before"}
 			in := &stdinBuf{}
 			p := &assistantProc{id: testThread, agent: "claude", launcher: "claude", cwd: t.TempDir(), stdin: in, exited: make(chan struct{}), born: time.Now(),

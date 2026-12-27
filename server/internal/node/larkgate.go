@@ -37,7 +37,7 @@ func (n *Node) toolGate() *gates.Gate {
 	n.gateOnce.Do(func() {
 		var guarded []string // what Persona reads again while it runs, with no approval card over it
 		if n.dir != "" {
-			for _, name := range []string{"hooks", "roles", applaunch.Filename, launchpolicy.Filename} {
+			for _, name := range []string{"hooks", "roles", applaunch.Filename, applaunch.LegacyFilename, launchpolicy.Filename} {
 				guarded = append(guarded, filepath.Join(n.dir, name))
 			}
 		}

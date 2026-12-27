@@ -25,6 +25,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/keylock"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
 	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
@@ -830,7 +831,10 @@ func (n *Node) launcherEnv(name string) map[string]any {
 	}
 	out := map[string]any{"env": managedEnv(l), "clear": envClearFor(l), "args": l.Args, "agent": l.AgentType(), "model": l.Model}
 	if l.CatalogOnly {
-		l.Models = verifiedMessagesModels(l)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		env := claudeProvider.Environment(l, "", "", false)
+		l.Models = modelcatalog.Verified(l.Models, modelcatalog.MessagesModels(ctx, modelhttp.GatewayClient(env), env["ANTHROPIC_BASE_URL"], env))
 		if len(l.Models) == 0 {
 			return map[string]any{"error": "invalid_model"}
 		}

@@ -66,14 +66,19 @@ type MessageModel struct {
 
 // MessagesModels only sends credentials owned by the selected launcher.
 func MessagesModels(ctx context.Context, client *http.Client, base string, ours map[string]string) []MessageModel {
-	token, key := ours["ANTHROPIC_AUTH_TOKEN"], ours["ANTHROPIC_API_KEY"]
-	if token == "" && key == "" {
+	if ours["ANTHROPIC_AUTH_TOKEN"] == "" && ours["ANTHROPIC_API_KEY"] == "" {
 		return nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models?limit=1000", nil)
 	if err != nil {
 		return nil
 	}
+	return ReadMessagesModels(req, client, ours)
+}
+
+// ReadMessagesModels applies Messages headers and projects native capabilities.
+func ReadMessagesModels(req *http.Request, client *http.Client, ours map[string]string) []MessageModel {
+	token, key := ours["ANTHROPIC_AUTH_TOKEN"], ours["ANTHROPIC_API_KEY"]
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

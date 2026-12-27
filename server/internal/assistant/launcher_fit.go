@@ -3,11 +3,11 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -261,13 +261,14 @@ func (s *Service) nameTaskLauncher(ctx context.Context, sid string, m Device, t 
 	if err := s.applyTaskTier(ctx, &runs); err != nil {
 		return err
 	}
-	if s.launcherModelSet(ctx, m.ID, s.startLauncher(ctx, runs.Launcher))[t.Model] {
+	catalog, _ := s.askLauncherModels(ctx, m.ID, s.startLauncher(ctx, runs.Launcher), false)
+	if models.ListedModel(catalog.Models, t.Model, false) {
 		return nil
 	}
 	if !s.isMain(ctx, sid) { // only the owner's Agents launcher and tiers, with a profile in use or without
 		own, err := s.agentLaunchers(ctx)
-		if err == nil && !own.has(name, "") {
-			err = own.refusal(name)
+		if err == nil {
+			err = own.admit(name)
 		}
 		if err != nil {
 			return err
@@ -293,40 +294,11 @@ func (s *Service) launcherSomewhere(ctx context.Context, machine, name string) b
 	if _, ok := launcherNamed(here, name); ok {
 		return true
 	}
-	return slices.ContainsFunc(s.zshrcLaunchers(ctx, false), func(z zshrcLaunchers) bool {
+	seen, _ := s.zshrcLaunchersLastSeen(ctx)
+	return slices.ContainsFunc(seen, func(z zshrcLaunchers) bool {
 		_, ok := launcherNamed(z.Launchers, name)
 		return ok
 	})
-}
-
-// taskModelRefusal refuses the model a caller named for a task when launcher, which runs the task on machine, would be sent
-// a name it cannot run: one that a catalog-only launcher does not list, or, where the launcher was not named with it, one
-// that only other launchers of the computer list. A model that no list has passes: a CLI runs more ids than it lists.
-func (s *Service) taskModelRefusal(ctx context.Context, machine, launcher, model string, named bool) error {
-	if model == "" || s.launcherHasModel(ctx, machine, launcher, model) {
-		return nil
-	}
-	if l, _ := s.managedNamed(ctx, launcher); l.CatalogOnly {
-		return proto.RefuseWork(proto.WorkErrorInvalidArguments, catalogRefusal(l, model))
-	}
-	own, err := s.agentLaunchers(ctx)
-	if err != nil || named || own.has(launcher, model) {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	list, _ := s.launchersHere(ctx, machine)
-	var with []string
-	for _, l := range list {
-		if l.Name != launcher && s.launcherModelSet(ctx, machine, l.Name) != nil && s.launcherHasModel(ctx, machine, l.Name, model) {
-			with = append(with, l.Name)
-		}
-	}
-	if with == nil {
-		return nil
-	}
-	return proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf(`launcher %q runs this task and does not list model %q; on %s these do: %s. Give model as "<launcher>/%s" to say which one runs it`,
-		launcher, model, machine, strings.Join(with, ", "), model))
 }
 
 // launchersHere is what machine can start, as pickerLaunchers lists it: its own launchers but the hidden ones, the

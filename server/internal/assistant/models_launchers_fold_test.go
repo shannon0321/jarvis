@@ -11,6 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -47,6 +48,7 @@ func rowsText(models []proto.AgentModel) []string {
 // One row per model (#10365): the rows of one launcher that run the same model with the same window fold into one, the
 // concrete model's on a gateway provider; Default, other routes and other windows stay apart.
 func TestFoldModels(t *testing.T) {
+	rules := *modelcatalog.Builtin("claude").Catalog.FoldAliases
 	plain := []proto.AgentModel{
 		{ID: "default", Name: "Default (recommended)", Resolved: "claude-opus-5-5", Default: true},
 		{ID: "opus", Name: "Opus 5.5", Resolved: "claude-opus-5-5"},
@@ -108,7 +110,7 @@ func TestFoldModels(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			in := slices.Clone(c.models)
-			got := rowsText(foldModels(in, c.concrete, c.declared))
+			got := rowsText(foldModels(in, c.concrete, c.declared, rules))
 			if !slices.Equal(got, c.want) {
 				t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 			}
@@ -119,13 +121,13 @@ func TestFoldModels(t *testing.T) {
 	}
 
 	// The folded row keeps the first member's description and the efforts of the first that has any.
-	got := foldModels(gatewayCatalog(), true, nil)[1]
+	got := foldModels(gatewayCatalog(), true, nil, *modelcatalog.Builtin("claude").Catalog.FoldAliases)[1]
 	if got.Description != "Custom Opus model (claude-opus-5-5)" || fmt.Sprint(got.Efforts) != "[low medium high]" || got.DefaultEffort != "high" {
 		t.Fatalf("folded row: %+v", got)
 	}
 	reordered := gatewayCatalog()
 	reordered[1], reordered[4] = reordered[4], reordered[1] // haiku first, without efforts
-	if got := foldModels(reordered, true, nil)[1]; got.ID != "claude-opus-5-5" || fmt.Sprint(got.Efforts) != "[low medium high]" ||
+	if got := foldModels(reordered, true, nil, rules)[1]; got.ID != "claude-opus-5-5" || fmt.Sprint(got.Efforts) != "[low medium high]" ||
 		fmt.Sprint(got.Aliases) != "[haiku fable sonnet opus]" {
 		t.Fatalf("another order: %+v", got)
 	}
@@ -134,7 +136,7 @@ func TestFoldModels(t *testing.T) {
 // Rows of one list that still read the same are told apart by the route their ID goes through; the one without keeps
 // the plain name, Default and rows with names of their own are left alone.
 func TestRouteNames(t *testing.T) {
-	models := foldModels(gatewayCatalog(), true, nil)
+	models := foldModels(gatewayCatalog(), true, nil, *modelcatalog.Builtin("claude").Catalog.FoldAliases)
 	models = append(models, proto.AgentModel{ID: "anthropic/claude-fable-5-2", Name: "Fable 5.2"})
 	for _, c := range []struct {
 		lang i18n.Lang

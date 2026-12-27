@@ -10,6 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -79,7 +80,7 @@ func TestPeerLaunchUsesOnlyAnEnabledAndAvailableModel(t *testing.T) {
 		{"inherited", agents.Run{Launcher: "codex-custom", Model: "custom-example", Effort: "xhigh"}, false, "", "custom-example"},
 		{"outside profile", agents.Run{Launcher: "claude", Model: "example"}, true, "not the Agents' launcher", ""},
 		{"unavailable model", agents.Run{Launcher: "codex-custom", Model: "missing"}, true, "not available", ""},
-		{"a tier's model", agents.Run{Launcher: "codex-custom", Model: "newer-example"}, false, "", "newer-example"},
+		{"a tier's model", agents.Run{Launcher: "codex-custom", Model: "newer-example"}, false, "not available", ""},
 		{"a tier's model on another launcher", agents.Run{Launcher: "agy", Model: "newer-example"}, true, "not available", ""},
 		{"premium alias", agents.Run{Launcher: "codex-custom", Model: "premium"}, false, "requires a named model", ""},
 		{"explicit premium", agents.Run{Launcher: "codex-custom", Model: "premium"}, true, "", "premium"},
@@ -89,7 +90,7 @@ func TestPeerLaunchUsesOnlyAnEnabledAndAvailableModel(t *testing.T) {
 			params := map[string]any{}
 			err := s.preparePeerLaunch(t.Context(), machine, tc.run, agents.Named{Model: tc.explicit}, params)
 			if tc.want != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
+				if err == nil || !strings.Contains(i18n.English(err), tc.want) {
 					t.Fatalf("want %q, got %v", tc.want, err)
 				}
 				return
@@ -135,17 +136,17 @@ func TestMainNamesAPeersLauncherForTheOwner(t *testing.T) {
 		{"an Agent names it", "server", agents.Run{Launcher: "relay", Model: "relay-large"}, false, `not the Agents' launcher or one of an active tier; choose an active tier (tier "quick": agy; tier "ui": agy/agy-example; the Agents' launcher: agy)`, ""},
 		{"Main names it", "server", agents.Run{Launcher: "relay", Model: "relay-large", Effort: "high"}, true, "", "relay-large"},
 		{"with the launcher's own model", "server", agents.Run{Launcher: "relay"}, true, "", "relay-large"},
-		{"another launcher's model", "server", agents.Run{Launcher: "relay", Model: "agy-example"}, true, `"agy-example" is not available on launcher "relay"`, ""},
-		{"a catalog-only launcher", "server", agents.Run{Launcher: "relay-closed", Model: "closed"}, true, "exactly one of: vendor/closed", ""},
+		{"explicit model on an open launcher", "server", agents.Run{Launcher: "relay", Model: "agy-example"}, true, "", "agy-example"},
+		{"a catalog-only launcher", "server", agents.Run{Launcher: "relay-closed", Model: "closed"}, true, "It lists: vendor/closed", ""},
 		{"a computer that refuses it", "box", agents.Run{Launcher: "relay", Model: "relay-large"}, true, "relay", ""},
 		{"a tier's launcher where the computer refuses it", "box", agents.Run{Launcher: "agy", Model: "agy-example"}, true, "agy", ""},
 		{"a launcher that is not there", "server", agents.Run{Launcher: "elsewhere"}, true, "elsewhere", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			params := map[string]any{"cwd": "/code/app"}
-			err := s.preparePeerLaunch(t.Context(), Device{ID: tc.machine, Name: tc.machine}, tc.run, agents.Named{Model: tc.run.Model != "", Launcher: tc.byMain}, params)
+			err := s.preparePeerLaunch(t.Context(), Device{ID: tc.machine, Name: tc.machine}, tc.run, agents.Named{Model: tc.run.Model != "", Launcher: tc.byMain, ByMain: tc.byMain}, params)
 			if tc.want != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
+				if err == nil || !strings.Contains(i18n.English(err), tc.want) {
 					t.Fatalf("want %q, got %v", tc.want, err)
 				}
 				return
@@ -456,7 +457,7 @@ func TestPeerLaunchNamesACatalogOnlyLaunchersExactIDs(t *testing.T) {
 	}
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.wrapped", Model: "vendor/model-a[1m]"})
 	err := s.preparePeerLaunch(t.Context(), Device{ID: "server"}, agents.Run{Launcher: "wrapped", Model: "model-a"}, agents.Named{Model: true}, map[string]any{})
-	if err == nil || !strings.Contains(err.Error(), `accepts exactly one of: vendor/model-a[1m], vendor/model-b`) {
+	if err == nil || !strings.Contains(i18n.English(err), `It lists: vendor/model-a[1m], vendor/model-b`) {
 		t.Fatalf("refusal of a misspelt catalog id: %v", err)
 	}
 	params := map[string]any{}

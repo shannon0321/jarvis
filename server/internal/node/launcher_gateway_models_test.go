@@ -12,8 +12,11 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
+	"github.com/shannon0321/jarvis/server/internal/node/catalogsrc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+const gatewayDiscoveryVar = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"
 
 // gatewayFixture is a gateway that lists models and records what it was sent.
 func gatewayFixture(t *testing.T) (*httptest.Server, *http.Header, *int) {
@@ -67,7 +70,7 @@ func TestGatewayModelsFollowsClaudeCodeDiscovery(t *testing.T) {
 	srv, got, _ := gatewayFixture(t)
 	n := gatewayNode(t, `{"env":{"`+gatewayDiscoveryVar+`":"1"}}`)
 	l := proto.ManagedLauncher{Name: "gw", BaseURL: srv.URL + "/v1", APIKey: "sk-test", Headers: "x-team: blue"}
-	models := n.gatewayModels(context.Background(), l)
+	models := gatewayModels(t, n, context.Background(), l)
 	if want := []string{"claude-opus-4-8", "anthropic-compat/glm-5.3", "claude-opus-5-5", "vendor/claude-x"}; !slices.Equal(modelIDs(models), want) {
 		t.Fatalf("models %v, want %v", modelIDs(models), want)
 	}
@@ -78,7 +81,7 @@ func TestGatewayModelsFollowsClaudeCodeDiscovery(t *testing.T) {
 		t.Fatalf("headers: %v", *got)
 	}
 	l.Auth = "bearer"
-	n.gatewayModels(context.Background(), l)
+	gatewayModels(t, n, context.Background(), l)
 	if got.Get("Authorization") != "Bearer sk-test" || got.Get("x-api-key") != "" {
 		t.Fatalf("bearer headers: %v", *got)
 	}
@@ -93,7 +96,7 @@ func TestGatewayModelsUserAgent(t *testing.T) {
 		{"user-agent:", ""},
 	} {
 		l := proto.ManagedLauncher{Name: "gw", BaseURL: srv.URL, APIKey: "sk-test", Headers: tc.headers}
-		if models := n.gatewayModels(context.Background(), l); len(models) == 0 {
+		if models := gatewayModels(t, n, context.Background(), l); len(models) == 0 {
 			t.Fatal("gateway returned no models")
 		}
 		if ua := got.Get("User-Agent"); ua != tc.want {
@@ -124,7 +127,7 @@ func TestGatewayModelsOnlyWhenDiscoveryIsOn(t *testing.T) {
 			proto.ManagedLauncher{Name: "gw", BaseURL: srv.URL, APIKey: "sk-test", Agent: "codex"}},
 	} {
 		n := gatewayNode(t, tc.settings)
-		if got := n.gatewayModels(context.Background(), tc.l); got != nil {
+		if got := gatewayModels(t, n, context.Background(), tc.l); got != nil {
 			t.Errorf("%s: %v", tc.name, modelIDs(got))
 		}
 	}
@@ -134,7 +137,7 @@ func TestGatewayModelsOnlyWhenDiscoveryIsOn(t *testing.T) {
 	// The provider's own env turns it on too.
 	n := gatewayNode(t, ``)
 	on := proto.ManagedLauncher{Name: "gw", BaseURL: srv.URL, APIKey: "sk-test", Env: gatewayDiscoveryVar + "=true"}
-	if got := n.gatewayModels(context.Background(), on); len(got) == 0 {
+	if got := gatewayModels(t, n, context.Background(), on); len(got) == 0 {
 		t.Fatal("provider env on: no models")
 	}
 }
@@ -146,28 +149,12 @@ func TestGatewayModelsIgnoresAFailedList(t *testing.T) {
 	}))
 	defer srv.Close()
 	n := gatewayNode(t, `{"env":{"`+gatewayDiscoveryVar+`":"1"}}`)
-	if got := n.gatewayModels(context.Background(), proto.ManagedLauncher{Name: "gw", BaseURL: srv.URL, APIKey: "k"}); got != nil {
+	if got := gatewayModels(t, n, context.Background(), proto.ManagedLauncher{Name: "gw", BaseURL: srv.URL, APIKey: "k"}); got != nil {
 		t.Fatalf("got %v", modelIDs(got))
 	}
 }
 
-// The gateway's models go after the CLI's list, without those it has already (by id or as an alias resolves, with or
-// without [1m]), so a list the CLI made from its cache of this gateway is not doubled.
-func TestWithGatewayModelsAddsWhatIsMissing(t *testing.T) {
-	cli := []proto.AgentModel{
-		{ID: "default", Default: true},
-		{ID: "opus", Resolved: "claude-opus-5-5[1m]"},
-		{ID: "claude-opus-4-8", Description: "From gateway"},
-	}
-	gw := []proto.AgentModel{{ID: "claude-opus-5-5"}, {ID: "claude-opus-4-8"}, {ID: "anthropic-compat/glm-5.3"}, {ID: "anthropic-compat/glm-5.3"}}
-	if got, want := modelIDs(withGatewayModels(cli, gw)), []string{"default", "opus", "claude-opus-4-8", "anthropic-compat/glm-5.3"}; !slices.Equal(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	if got := withGatewayModels(cli, nil); len(got) != len(cli) {
-		t.Fatalf("nothing from the gateway: %v", modelIDs(got))
-	}
-}
-
+// A gateway's exact runnable ID supplies evidence for an alias resolving to it.
 func TestLauncherModelsCarriesOnlyExactGatewayEvidence(t *testing.T) {
 	n, _ := testNode(t)
 	listingDriver(t, n, "claude", func(string, bool) (proto.LauncherModels, error) {
@@ -229,12 +216,17 @@ func TestLauncherModelsCarriesOnlyExactGatewayEvidence(t *testing.T) {
 	}
 }
 
-// Anthropic's own API is not a gateway: Claude Code asks it for no list, and neither does the node.
-func TestGatewayModelsSkipsAnthropicsOwnAPI(t *testing.T) {
-	for base, want := range map[string]bool{"https://api.anthropic.com": true, "https://API.Anthropic.com/v1": true,
-		"https://gw.example.com": false, "https://anthropic.example.com": false} {
-		if got := firstPartyHost(base); got != want {
-			t.Errorf("%s: %v", base, got)
-		}
+func gatewayModels(t *testing.T, n *Node, ctx context.Context, l proto.ManagedLauncher) []proto.AgentModel {
+	t.Helper()
+	n.setManaged([]proto.ManagedLauncher{l})
+	spec, _, _ := n.catalogSpec(l.Name, l.AgentType())
+	if spec.SupplementSource == nil {
+		return nil
 	}
+	spec.Source, spec.SupplementSource = *spec.SupplementSource, nil
+	out, err := catalogsrc.New(catalogsrc.Dependencies{Env: n.catalogEnvironment(l.Name, spec)}).Read(ctx, spec, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.Models
 }

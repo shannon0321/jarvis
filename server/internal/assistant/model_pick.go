@@ -441,7 +441,7 @@ func (s *Service) resolvePickForDelivery(ctx context.Context, machine string, pa
 	}
 	ctx, cancel := context.WithTimeout(withLauncherPurpose(ctx, "assistant"), 10*time.Second)
 	defer cancel()
-	if res, err := s.launcherModelRows(ctx, machine, name, false); err == nil && res.Locked == "" {
+	if res, err := s.askLauncherModels(ctx, machine, name, false); err == nil && res.Locked == "" {
 		if id, parameter, ok := modelcatalog.ResolveNativeModel(res.Models, policy, model, effort); ok {
 			params["model"], params["effort"] = id, parameter
 		}
@@ -477,7 +477,7 @@ func (s *Service) pickedModelRefusal(ctx context.Context, machine, launcher, mod
 		if _, _, ok := modelcatalog.ResolveNativeModel(res.Models, policy, model, effort); !ok {
 			return &rpc.Error{Code: assistantwire.CodeLauncherModelUnavailable, Message: i18n.T(s.lang(ctx), "rpc-errors.launcher_model_unavailable", i18n.Args{"model": model}), Data: assistantwire.LauncherModelUnavailableData(model)}
 		}
-	case model != "" && !takesTypedModel(res) && !listsModel(res, model):
+	case model != "" && !modelcatalog.TypedModel(res) && !listsModel(res, model):
 		return refusePick(http.StatusBadRequest, i18n.Err("assistant-model_pick.err_no_model", i18n.Args{"launcher": launcher}))
 	}
 	return nil

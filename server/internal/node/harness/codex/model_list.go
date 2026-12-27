@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Thinking effort of a Codex thread Persona drives through its app-server: a session listed
@@ -25,11 +24,7 @@ import (
 // terminal route, subagents, the Codex App's own chats and a compatible CLI keep refusing both (modes.go).
 
 // codexModelEfforts is what model/list says about a model's efforts.
-type ModelEfforts struct {
-	Levels  []string            // weakest first; empty: it takes none
-	Default string              // what it runs with when the thread sets none
-	Tiers   []proto.ServiceTier // native model/list speed choices
-}
+type ModelEfforts = modelcatalog.CachedModelEfforts
 
 // listModels is what an App-Server answers model/list with, at most pages of it. Its rows are written like the ones the
 // CLI keeps in models_cache.json.
@@ -64,7 +59,7 @@ func ReadModels(ctx context.Context, call func(context.Context, string, any, any
 	}
 	models := make(map[string]ModelEfforts, len(rows))
 	for _, m := range rows {
-		levels, def, tiers := m.efforts()
+		levels, def, tiers := m.Efforts()
 		for _, k := range []string{m.Model, m.ID} {
 			if k != "" {
 				models[k] = ModelEfforts{Levels: modelcatalog.Efforts(levels), Default: def, Tiers: tiers}

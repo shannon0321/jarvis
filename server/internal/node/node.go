@@ -992,6 +992,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		NewSessionID   string               `json:"new_session_id"` // assistant.send: start the new conversation under this id
 		Raw            json.RawMessage      `json:"-"`
 
+		CatalogRevisionOnly bool `json:"catalog_revision_only"`
+
 		Runtime  string                   `json:"runtime"` // external admission only; never selects a native runtime
 		External *proto.ExternalExecution `json:"external"`
 
@@ -1338,6 +1340,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		n.refreshAgyUsage(ctx, "", agyUsagePollCooldown)
 		return n.usageSnapshot(), nil
 	case "launchers.list":
+		if p.CatalogRevisionOnly {
+			if !shellcmd.NameRe.MatchString(p.Name) {
+				return nil, fmt.Errorf("invalid launcher %q", p.Name)
+			}
+			spec, _, revision := n.catalogSpec(p.Name, p.AgentType)
+			return map[string]any{"catalog_revisions": map[string]string{p.Name: revision}, "allow_typed_model": spec.TypedModel()}, nil
+		}
 		if p.Source == proto.ExternalLauncherSource {
 			return n.externalLauncherList(ctx, p.Refresh)
 		}
@@ -1374,7 +1383,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			}
 		}
 		shell, rcFile := launcherShell()
-		out := map[string]any{"launchers": typedLaunchers(ls, n.launcherPersonaMCP), "shell": shell, "rc_file": rcFile}
+		revisions := make(map[string]string, len(ls))
+		for _, launcher := range ls {
+			_, _, revisions[launcher.Name] = n.catalogSpec(launcher.Name, launcher.Agent)
+		}
+		out := map[string]any{"launchers": typedLaunchers(ls, n.launcherPersonaMCP), "shell": shell, "rc_file": rcFile, "catalog_revisions": revisions}
 		if p.Host != "" {
 			out["host"] = p.Host // answered for that host: a terminal's (or an engine away), whose launchers these are
 		}

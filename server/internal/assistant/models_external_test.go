@@ -179,7 +179,7 @@ func TestExternalPickFailureKeepsSelectionAndNeverFallsBack(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, l := externalPickFixture(t)
 			pick := pickExternal(t, s, l, "vendor/model-one")
-			if !s.launcherModelSet(withLauncherPurpose(t.Context(), "assistant"), "server", l.Name)[pick.Model] {
+			if !catalogOffers(s, withLauncherPurpose(t.Context(), "assistant"), "server", l.Name, pick.Model) {
 				t.Fatal("the model metadata cache was not primed")
 			}
 			changed := externalTestLauncher()
@@ -820,7 +820,7 @@ func TestExternalAgentKindChecksNeverReadTheOrdinaryShell(t *testing.T) {
 						pickExternal(t, s, l, "vendor/model-one")
 					}
 					f.setSessions("server", proto.Session{SessionID: "main", MachineID: "server", Assistant: true, Agent: agent, Launcher: "gw"})
-					if !s.launcherModelSet(withLauncherPurpose(t.Context(), "assistant"), "server", l.Name)["vendor/model-one"] {
+					if !catalogOffers(s, withLauncherPurpose(t.Context(), "assistant"), "server", l.Name, "vendor/model-one") {
 						t.Fatal("the model metadata cache was not primed")
 					}
 					var ordinary atomic.Int32
@@ -875,7 +875,7 @@ func TestExternalAgentKindChecksNeverReadTheOrdinaryShell(t *testing.T) {
 func TestExternalAgentKindCacheDoesNotGrantScope(t *testing.T) {
 	s, f, l := externalPickFixture(t)
 	f.setSessions("server", proto.Session{SessionID: "main", MachineID: "server", Assistant: true, Agent: "claude", Launcher: "gw"})
-	if !s.launcherModelSet(withLauncherPurpose(t.Context(), "assistant"), "server", l.Name)["vendor/model-one"] {
+	if !catalogOffers(s, withLauncherPurpose(t.Context(), "assistant"), "server", l.Name, "vendor/model-one") {
 		t.Fatal("the model metadata cache was not primed")
 	}
 	_, err := s.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: "main", Params: map[string]any{

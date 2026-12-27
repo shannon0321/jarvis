@@ -229,11 +229,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		// What it runs on the computer it lands on (#2640): a default that computer lacks is swapped now, so the card
 		// names the launcher that will run and its why says so; a launcher this plan names that it lacks is refused.
 		if m, ok := s.machineByName(ctx, t.Machine); ok {
-			own := t.launchPick()
 			fit, configuredMode, err := s.fitPlanTask(ctx, t)
-			if err == nil {
-				err = s.taskModelRefusal(ctx, m.ID, s.startLauncher(ctx, cmp.Or(t.Launcher, preview.Launcher)), own.model, own.launcher != "")
-			}
 			if err != nil {
 				problems = appendTaskError(problems, i, err)
 				continue
@@ -402,10 +398,7 @@ func (s *Service) workerPlacementProblems(ctx context.Context, i int, t PlanTask
 		} else if m, _ := s.machineByName(ctx, d.Machine); assistantWorkspace(m, d.Cwd) {
 			err = i18n.Err("rpc-errors.agent_assistant_workspace")
 		} else {
-			own := d.launchPick()
-			if err = s.applyTaskTier(ctx, &d); err == nil {
-				err = s.taskModelRefusal(ctx, m.ID, s.startLauncher(ctx, d.Launcher), own.model, own.launcher != "")
-			}
+			_, _, err = s.fitPlanTask(ctx, &d)
 			if err == nil {
 				err = s.taskWorkflow.ValidateDirectory(ctx, d.Machine, d.Cwd, d.CreateDir)
 			}

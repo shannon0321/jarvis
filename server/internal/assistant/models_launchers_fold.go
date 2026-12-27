@@ -3,27 +3,16 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
 	modeldomain "github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
-
-// One row per model in a launcher's /model list (#10365). Claude
-// Code lists each tier alias as a row of its own, and a gateway provider whose tiers all name one model (Persona fills
-// the tiers it leaves empty with its model) showed "Opus 5.5" four times, then a fifth time for the same model behind
-// another route of the gateway. The manager folds the list once, for every picker on every client; the node's list,
-// which its fallback order reads, stays as Claude Code gives it.
-
-// standardContextWindow: the window Claude Code counts for a model whose name has no "[1m]" (node/launcherenv.go).
-const standardContextWindow = 200000
-
-// unfoldedAliases run another model than the one they resolve to some of the time (opusplan: Opus in plan mode, Sonnet
-// otherwise), so they stay rows of their own.
-var unfoldedAliases = []string{"opusplan"}
 
 // foldModels is a launcher's /model list (in its order) with the rows that run the same model with the same context
 // window on it folded into one row, at its first member's place. The Default row stays as it is: it sends no model and
@@ -31,13 +20,13 @@ var unfoldedAliases = []string{"opusplan"}
 // provider whose gateway is not Anthropic's API: a pick then sends a model ID the gateway serves, not a tier alias),
 // else its first member's; its name the first member's own (not an ID), its efforts and speeds the first member's that
 // has any. Every other spelling of its members (IDs and what they resolve to) is in Aliases, and still picks it
-// (listsModel, launcherModelSet). declared: the context windows the provider gives its models (none for a launcher
+// (listsModel). declared: the context windows the provider gives its models (none for a launcher
 // Persona does not manage). Rows are never folded across routes ("kiro/x" and "x" are different IDs) or windows.
-func foldModels(models []proto.AgentModel, concrete bool, declared []proto.ProviderModel) []proto.AgentModel {
+func foldModels(models []proto.AgentModel, concrete bool, declared []proto.ProviderModel, rules proto.CatalogAliasFold) []proto.AgentModel {
 	members := map[string][]int{}
 	var order []string
 	for i, m := range models {
-		k, ok := modelFoldKey(m, declared)
+		k, ok := modelFoldKey(m, declared, rules)
 		if !ok {
 			continue
 		}
@@ -73,16 +62,16 @@ func foldModels(models []proto.AgentModel, concrete bool, declared []proto.Provi
 // modelFoldKey is what a row runs on its launcher: the model (what an alias resolves to, without "[1m]") and the
 // context window it runs with (the provider's declared one, else 1M for a "[1m]" name, else 0: Claude Code's own).
 // false for a row that never folds: the Default row, a typed ID, one with no ID, an unfoldedAliases one.
-func modelFoldKey(m proto.AgentModel, declared []proto.ProviderModel) (string, bool) {
-	alias, _ := strings.CutSuffix(strings.ToLower(m.ID), "[1m]")
-	if m.ID == "" || m.Default || m.Custom || slices.Contains(unfoldedAliases, alias) {
+func modelFoldKey(m proto.AgentModel, declared []proto.ProviderModel, rules proto.CatalogAliasFold) (string, bool) {
+	alias, _ := strings.CutSuffix(strings.ToLower(m.ID), rules.WindowSuffix)
+	if m.ID == "" || m.Default || m.Custom || slices.Contains(rules.KeepSeparate, alias) {
 		return "", false
 	}
 	id := m.Resolved
 	if id == "" {
 		id = m.ID
 	}
-	base, marked := strings.CutSuffix(id, "[1m]")
+	base, marked := strings.CutSuffix(id, rules.WindowSuffix)
 	w := 0
 	for _, pm := range declared {
 		if pm.ID == id || pm.ID == base {
@@ -92,8 +81,8 @@ func modelFoldKey(m proto.AgentModel, declared []proto.ProviderModel) (string, b
 	}
 	// a provider's model over 200K runs as "<id>[1m]" with its own window (node sdkModel), so both spellings count it;
 	// a "[1m]" name counts 1M whatever is declared below that
-	if marked && w <= standardContextWindow {
-		w = modeldomain.ContextWindow1M
+	if marked && w <= rules.StandardWindow {
+		w = rules.ExtendedWindow
 	}
 	return base + "\x00" + strconv.Itoa(w), true
 }
@@ -180,7 +169,8 @@ func routeNames(models []proto.AgentModel, lang i18n.Lang) {
 
 // oneRowPerModel is res's list folded (foldModels) and told apart (routeNames) for launcher name.
 func (s *Service) oneRowPerModel(ctx context.Context, name string, res proto.LauncherModels) proto.LauncherModels {
-	if len(res.Models) < 2 {
+	rules := modelcatalog.ForLauncher(name, res.Agent).Catalog.FoldAliases
+	if rules == nil || len(res.Models) < 2 {
 		return res
 	}
 	var declared []proto.ProviderModel
@@ -189,26 +179,26 @@ func (s *Service) oneRowPerModel(ctx context.Context, name string, res proto.Lau
 	// chat), so its /model list carries the same tier alias rows.
 	if l, ok := s.managedNamed(ctx, name); ok && (l.Kind != "api" || messagesAPI(l.API)) {
 		declared = l.Models
-		concrete = !proto.AnthropicAPI(s.effectiveBaseURL(l))
+		base, err := url.Parse(strings.TrimSpace(s.effectiveBaseURL(l, *rules)))
+		concrete = err != nil || !strings.EqualFold(base.Hostname(), rules.NativeHost)
 	}
-	res.Models = foldModels(res.Models, concrete, declared)
+	res.Models = foldModels(res.Models, concrete, declared, *rules)
 	routeNames(res.Models, s.requestCtxLang(ctx))
 	return res
 }
 
-// effectiveBaseURL is the gateway l's launches reach: its env's ANTHROPIC_BASE_URL over its own Base URL (the node's
-// providerEnv), Anthropic's API for none.
-func (s *Service) effectiveBaseURL(l storedLauncher) string {
+// effectiveBaseURL is the provider URL after applying the declared environment override.
+func (s *Service) effectiveBaseURL(l storedLauncher, rules proto.CatalogAliasFold) string {
 	base := l.LaunchBaseURL()
 	if l.EnvSealed != "" {
 		if env, err := s.openKey(l.EnvSealed); err == nil {
-			if v, ok := modeldomain.EnvValue(env, "ANTHROPIC_BASE_URL"); ok {
+			if v, ok := modeldomain.EnvValue(env, rules.BaseURLEnv); ok {
 				base = v
 			}
 		}
 	}
 	if base == "" {
-		return "https://" + proto.AnthropicAPIHost
+		return "https://" + rules.NativeHost
 	}
 	return base
 }

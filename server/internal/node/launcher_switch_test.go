@@ -33,7 +33,22 @@ func finishedTurn(cwd string) []string {
 		`{"type":"system","subtype":"turn_duration","uuid":"d1","parentUuid":"a1","durationMs":1000}`}
 }
 
-// knownProbes keeps a start from running a login shell to look at launchers it does not know (codexFunctionLauncher).
+func keepModelProbe(t *testing.T, n *Node, name, model string, err error) {
+	t.Helper()
+	args := []string{"--model", model}
+	key := keptProbeKey(n.home, name, args)
+	stamp, _ := shellStamp(n.home, name)
+	profileProbes.Lock()
+	profileProbes.got[key] = profileProbe{at: time.Now(), stamp: stamp, probe: Probe{Agent: "claude", Args: args}, err: err}
+	profileProbes.Unlock()
+	t.Cleanup(func() {
+		profileProbes.Lock()
+		delete(profileProbes.got, key)
+		profileProbes.Unlock()
+	})
+}
+
+// knownProbes keeps a start from running a login shell to look at launchers it does not know.
 func knownProbes(t *testing.T, names ...string) {
 	t.Helper()
 	probeCache.Lock()
@@ -340,9 +355,7 @@ func TestLauncherSwitchRefusals(t *testing.T) {
 		{"a locked model", func(t *testing.T, n *Node, f *fakeHerdr, home, cwd string) {
 			withShellLaunchers(t, "fixed")
 			knownProbes(t, "fixed")
-			modelProbeCache.Lock()
-			modelProbeCache.results[n.home+"\x00fixed\x00opus"] = modelProbeResult{at: time.Now(), agent: "claude", err: fmt.Errorf("fixed passes its own --model")}
-			modelProbeCache.Unlock()
+			keepModelProbe(t, n, "fixed", "opus", fmt.Errorf("fixed passes its own --model"))
 		}, map[string]any{"launcher": "fixed", "model": "opus"}, proto.CodeSwitchModelLocked},
 		{"a Codex agent", func(t *testing.T, n *Node, f *fakeHerdr, home, cwd string) {
 			f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")}, nil))
