@@ -941,7 +941,11 @@ func TestWorktreeReclaimRPCLeavesUnsafeCheckouts(t *testing.T) {
 		t.Skip("run with PERSONA_TEST_TMPDIR outside /tmp to exercise the allowlist")
 	}
 	w := worktreeNode(t)
-	w.home = pathutil.Real(scratch)
+	w.home = mkdir(t, filepath.Join(pathutil.Real(scratch), "home"))
+	linkedHome := filepath.Join(pathutil.Real(scratch), "home-link")
+	if err := os.Symlink(w.home, linkedHome); err != nil {
+		t.Fatal(err)
+	}
 	w.repo = mkdir(t, filepath.Join(w.home, "proj"))
 	runPullGit(t, w.repo, "init", "--initial-branch=main")
 	pullFixture{}.commit(t, w.repo, "app.txt", "one\n")
@@ -961,6 +965,16 @@ func TestWorktreeReclaimRPCLeavesUnsafeCheckouts(t *testing.T) {
 	}
 	merged := add(herdrRoot, "merged")
 	replayed := add(siblingRoot, "replayed")
+	// Git can record the checkout using the spelling under a linked home.
+	registeredReplay := filepath.Join(linkedHome, ".worktrees", "proj", "replayed")
+	write(filepath.Join(w.repo, ".git", "worktrees", "replayed", "gitdir"), filepath.Join(registeredReplay, ".git")+"\n")
+
+	directTarget := add(siblingRoot, "direct-target")
+	directLink := filepath.Join(siblingRoot, "direct-link")
+	if err := os.Symlink(directTarget, directLink); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(w.repo, ".git", "worktrees", "direct-target", "gitdir"), filepath.Join(directLink, ".git")+"\n")
 	unmerged := add(siblingRoot, "unmerged")
 	dirty := add(herdrRoot, "dirty")
 	ignored := add(herdrRoot, "ignored")
@@ -1004,6 +1018,9 @@ func TestWorktreeReclaimRPCLeavesUnsafeCheckouts(t *testing.T) {
 		Worktrees: machine.WorktreeDependencies{
 			Agents: reclaimInventory{live: filepath.Join(live, "subdir"), space: space},
 			GitTimed: func(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
+				if dir == live || dir == directLink {
+					t.Errorf("started Git inspection in protected checkout %s: %v", dir, args)
+				}
 				if slices.Contains(args, "remove") || slices.Contains(args, "-d") || slices.Contains(args, "-D") {
 					mutations = append(mutations, slices.Clone(args))
 				}
@@ -1022,12 +1039,12 @@ func TestWorktreeReclaimRPCLeavesUnsafeCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := ret.([]string)
-	want := []string{merged, replayed}
+	want := []string{merged, registeredReplay}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("reclaimed %v, want %v, Git mutations %v", got, want, mutations)
 	}
-	for _, path := range []string{w.repo, unmerged, dirty, ignored, hidden, recent, live, protected, space, outside, release, temporary} {
+	for _, path := range []string{w.repo, unmerged, dirty, ignored, hidden, recent, live, protected, space, outside, release, temporary, directLink, directTarget} {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("protected checkout %s: %v", path, err)
 		}

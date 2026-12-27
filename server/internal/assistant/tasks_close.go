@@ -232,7 +232,7 @@ func (s *Service) reclaimOrphanWorktrees(ctx context.Context, now time.Time) {
 	}
 	machines := map[string]*proto.WorktreeReclaim{}
 	for _, d := range devices.List() {
-		if d.Reachable && !s.isWorkMachine(d.ID) && nodes.NodeAnnounced(d.ID, nodeproto.WorktreeReclaim) {
+		if d.Reachable && nodes.NodeAnnounced(d.ID, nodeproto.WorktreeReclaim) {
 			machines[d.ID] = &proto.WorktreeReclaim{Protected: []string{}}
 		}
 	}

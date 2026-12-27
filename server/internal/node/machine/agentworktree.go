@@ -350,9 +350,13 @@ func reclaimableWorktreePath(dir, root, home string) bool {
 }
 
 func (n *Service) reclaimWorktree(ctx context.Context, dir, home string, protected []string) bool {
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() || !idlereap.WorktreeQuiet(n.now(), info.ModTime()) ||
-		slices.ContainsFunc(protected, func(p string) bool { return pathutil.WithinFolder(p, pathutil.Real(dir)) }) {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || !idlereap.WorktreeQuiet(n.now(), info.ModTime()) {
+		return false
+	}
+	realDir := pathutil.Real(dir)
+	if slices.ContainsFunc(protected, func(p string) bool { return pathutil.WithinFolder(p, realDir) }) ||
+		n.AgentRunsIn(realDir) {
 		return false
 	}
 	gitDir, err := n.absGit(ctx, dir, "--git-dir")
@@ -372,10 +376,10 @@ func (n *Service) reclaimWorktree(ctx context.Context, dir, home string, protect
 	if !listed || !filepath.IsAbs(root) {
 		return false
 	}
-	realDir, realRoot := pathutil.Real(dir), pathutil.Real(root)
+	realRoot := pathutil.Real(root)
 	if !reclaimableWorktreePath(realDir, realRoot, home) ||
 		!slices.ContainsFunc(linkedWorktreePaths(out), func(path string) bool {
-			return pathutil.Real(path) == realDir && (path == realDir || reclaimableWorktreePath(path, root, n.home))
+			return pathutil.Real(path) == realDir
 		}) {
 		return false
 	}
@@ -433,12 +437,14 @@ func quietWorktreeFiles(ctx context.Context, dir, gitDir string, now time.Time) 
 }
 
 func (n *Service) worktreeMainRef(ctx context.Context, root string) string {
+	refs := []string{"refs/heads/main", "refs/heads/master"}
 	if ref, err := n.git(ctx, root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
-		if branch, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/remotes/origin/"); ok {
-			return "refs/heads/" + branch
+		ref = strings.TrimSpace(ref)
+		if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok {
+			refs = append([]string{"refs/heads/" + branch, ref}, refs...)
 		}
 	}
-	for _, ref := range []string{"refs/heads/main", "refs/heads/master"} {
+	for _, ref := range refs {
 		if _, err := n.git(ctx, root, "show-ref", "--verify", "--quiet", ref); err == nil {
 			return ref
 		}

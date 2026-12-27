@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -141,11 +142,23 @@ func TestCollectMachineStorageHotspotsCoversCategories(t *testing.T) {
 	}
 }
 
-func TestStorageReportsDirtyUnmergedCheckoutOutsideAllowlist(t *testing.T) {
+func TestStorageReportsDirtyUnmergedCheckoutThroughLinkedParent(t *testing.T) {
 	deps, home, _ := testStorageDeps(t)
 	repo := filepath.Join(home, "repo")
 	release := filepath.Join(home, "swarm-release", "staging")
 	writeStorageFile(t, filepath.Join(release, "output"), 1234)
+	linkedHome := filepath.Join(t.TempDir(), "home-link")
+	if err := os.Symlink(home, linkedHome); err != nil {
+		t.Fatal(err)
+	}
+	linkedRelease := filepath.Join(linkedHome, "swarm-release", "staging")
+	leafLink := filepath.Join(home, "checkout-link")
+	leafTarget := filepath.Join(home, "unlisted")
+	writeStorageFile(t, filepath.Join(leafTarget, "output"), 5678)
+	if err := os.Symlink(leafTarget, leafLink); err != nil {
+		t.Fatal(err)
+	}
+	deps.home = linkedHome
 	deps.worktreeDirs = []string{repo}
 	deps.runCmd = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		if name != "git" || args[0] != "-C" {
@@ -153,9 +166,12 @@ func TestStorageReportsDirtyUnmergedCheckoutOutsideAllowlist(t *testing.T) {
 		}
 		switch strings.Join(args[2:], " ") {
 		case "worktree list --porcelain -z":
-			return []byte("worktree " + repo + "\x00\x00worktree " + release + "\x00\x00"), nil
+			return []byte("worktree " + repo + "\x00\x00worktree " + linkedRelease + "\x00\x00worktree " +
+				release + "\x00\x00worktree " + leafLink + "\x00\x00"), nil
 		case "symbolic-ref --quiet refs/remotes/origin/HEAD":
 			return []byte("refs/remotes/origin/main\n"), nil
+		case "show-ref --verify --quiet refs/heads/main":
+			return nil, nil
 		case "merge-base --is-ancestor HEAD refs/heads/main":
 			return nil, errors.New("diverged")
 		case "rev-list --count --merges refs/heads/main..HEAD":
@@ -170,13 +186,48 @@ func TestStorageReportsDirtyUnmergedCheckoutOutsideAllowlist(t *testing.T) {
 		}
 	}
 	report, partial := scanGitWorktreesHotspot(t.Context(), deps, 4)
-	if partial || len(report.Items) != 1 || report.Cleanable || report.ReclaimableBytes != 0 {
+	if partial || len(report.Items) != 1 || report.Cleanable || report.Bytes != 1234 || report.ReclaimableBytes != 0 {
 		t.Fatalf("unexpected storage report %+v", report)
 	}
 	item := report.Items[0]
-	if item.Path != storageTilde(home, release) || item.Bytes != 1234 ||
+	if item.Path != storageTilde(linkedHome, linkedRelease) || item.Bytes != 1234 ||
 		!strings.Contains(item.Detail, "dirty=1 unmerged=1 report_only") {
 		t.Fatalf("incomplete worktree finding %+v", item)
+	}
+}
+
+func TestWorktreeMainRefUsesFirstExistingRef(t *testing.T) {
+	const local, remote = "refs/heads/trunk", "refs/remotes/origin/trunk"
+	const main, master = "refs/heads/main", "refs/heads/master"
+	for _, test := range []struct {
+		name    string
+		present []string
+		want    string
+	}{
+		{"local origin default", []string{local, remote, main, master}, local},
+		{"remote origin default", []string{remote, main, master}, remote},
+		{"local main", []string{main, master}, main},
+		{"local master", []string{master}, master},
+		{"no verified ref", nil, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			node := &Service{worktrees: WorktreeDependencies{GitTimed: func(_ context.Context, _ string, _ time.Duration, args ...string) (string, error) {
+				if slices.Equal(args, []string{"symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"}) {
+					return remote + "\n", nil
+				}
+				if len(args) == 4 && slices.Equal(args[:3], []string{"show-ref", "--verify", "--quiet"}) {
+					if slices.Contains(test.present, args[3]) {
+						return "", nil
+					}
+					return "", errors.New("missing ref")
+				}
+				t.Fatalf("unexpected Git command %v", args)
+				return "", nil
+			}}}
+			if got := node.worktreeMainRef(t.Context(), "/repo"); got != test.want {
+				t.Errorf("main ref = %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 

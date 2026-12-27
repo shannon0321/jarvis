@@ -34,6 +34,7 @@ func scanGitWorktreesHotspot(ctx context.Context, deps storageDeps, maxDepth int
 	var items []proto.StorageHotspotItem
 	var totalBytes, staleBytes int64
 	prunableRepos, seen := map[string]bool{}, map[string]bool{}
+	home := pathutil.Real(deps.home)
 	repoDirs := append([]string{}, deps.worktreeDirs...)
 	budget := storageMaxWalkEntries
 	cutoff := deps.now().Add(-storageStaleWorktreeAge)
@@ -45,14 +46,15 @@ func scanGitWorktreesHotspot(ctx context.Context, deps storageDeps, maxDepth int
 	}}}
 	partial := false
 	add := func(wt discoveredWorktree, pruneSource bool) {
-		if seen[wt.path] {
+		path := pathutil.Real(wt.path)
+		if seen[path] {
 			return
 		}
 		if ctx.Err() != nil || len(items) == storageMaxWorktreeScans {
 			partial = true
 			return
 		}
-		seen[wt.path] = true
+		seen[path] = true
 		sz, _, done := boundedDirSize(ctx, wt.path, maxDepth, &budget)
 		partial = partial || !done
 		totalBytes += sz
@@ -72,7 +74,7 @@ func scanGitWorktreesHotspot(ctx context.Context, deps storageDeps, maxDepth int
 				_, unmerged = git.worktreeIntegration(ctx, wt.path, main)
 			}
 			detail = fmt.Sprintf("%s dirty=%d unmerged=%d", detail, dirty, unmerged)
-			if !reclaimableWorktreePath(wt.path, pathutil.Real(wt.repoRoot), pathutil.Real(deps.home)) || dirty != 0 || unmerged != 0 {
+			if !reclaimableWorktreePath(path, pathutil.Real(wt.repoRoot), home) || dirty != 0 || unmerged != 0 {
 				detail += " report_only"
 			} else if stale {
 				staleBytes += sz
@@ -113,9 +115,6 @@ func scanGitWorktreesHotspot(ctx context.Context, deps storageDeps, maxDepth int
 		first, _, _ := strings.Cut(out, "\x00")
 		repo, _ := strings.CutPrefix(first, "worktree ")
 		for _, path := range linkedWorktreePaths(out) {
-			if seen[path] || path != pathutil.Real(path) {
-				continue
-			}
 			if info, err := os.Lstat(path); err == nil && info.IsDir() {
 				add(discoveredWorktree{label: filepath.Base(path), path: path, repoRoot: repo, modTime: info.ModTime()}, false)
 			}

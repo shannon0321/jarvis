@@ -401,12 +401,16 @@ func (s *Service) doneTaskAgents(p idlereap.ClosedTodo) []doneTaskAgent {
 type reclaimFleet struct{ *fleetDevs }
 
 func (reclaimFleet) NodeAnnounced(machine, capability string) bool {
-	return machine == "box" && capability == nodeproto.WorktreeReclaim
+	return machine != "old" && capability == nodeproto.WorktreeReclaim
 }
 
-func TestWorktreeReclaimSendsOpenTodoReferences(t *testing.T) {
+func TestWorktreeReclaimSendsOnlyLocalTodoReferencesToEachCapableMachine(t *testing.T) {
 	fleet := reclaimFleet{newFleetDevs()}
-	fleet.add("box", "box").call = func(string, json.RawMessage) (any, error) { return []string{}, nil }
+	answer := func(string, json.RawMessage) (any, error) { return []string{}, nil }
+	work := fleet.add("box", "box")
+	work.trust, work.call = "work", answer
+	fleet.add("personal", "personal").call = answer
+	fleet.add("away", "away").away = true
 	fleet.add("old", "old")
 	service := New(Options{Hub: newFakeHub(), Devices: fleet, Logf: testLogf(t)})
 	ctx := t.Context()
@@ -419,21 +423,39 @@ func TestWorktreeReclaimSendsOpenTodoReferences(t *testing.T) {
 			Agents: []TodoAgent{{MachineID: "box", Cwd: "/checkouts/recent"}}},
 		{ID: "old", DoneAt: new(now.Add(-24 * time.Hour)),
 			Agents: []TodoAgent{{MachineID: "box", Cwd: "/checkouts/old"}}},
+		{ID: "personal", Agents: []TodoAgent{{MachineID: "personal", Cwd: "/personal/checkout"}}},
 	} {
 		edit.Put(todo.ID, &todo)
 	}
 	edit.Close()
 	service.reclaimOrphanWorktrees(ctx, now)
-	calls := fleet.callsTo("box", proto.MethodWorktreeReclaim)
-	if len(calls) != 1 || len(fleet.callsTo("old", proto.MethodWorktreeReclaim)) != 0 {
-		t.Fatalf("expected reclaim only on the capable node: %v", calls)
-	}
-	var req proto.WorktreeReclaim
-	if err := json.Unmarshal(calls[0], &req); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(req.Directories, []string{"/checkouts/old", "/checkouts/open/subdir", "/checkouts/recent", "workspace-id"}) ||
-		!slices.Equal(req.Protected, []string{"/checkouts/open/subdir", "/checkouts/recent", "workspace-id"}) {
-		t.Fatalf("wrong reclaim inventory: %+v", req)
+	for _, test := range []struct {
+		id                     string
+		directories, protected []string
+	}{
+		{"box", []string{"/checkouts/old", "/checkouts/open/subdir", "/checkouts/recent", "workspace-id"},
+			[]string{"/checkouts/open/subdir", "/checkouts/recent", "workspace-id"}},
+		{"personal", []string{"/personal/checkout"}, []string{"/personal/checkout"}},
+		{"away", nil, nil},
+		{"old", nil, nil},
+	} {
+		calls := fleet.callsTo(test.id, proto.MethodWorktreeReclaim)
+		if test.directories == nil {
+			if len(calls) != 0 {
+				t.Errorf("%s received reclaim with no reachable capable node: %s", test.id, calls)
+			}
+			continue
+		}
+		if len(calls) != 1 {
+			t.Errorf("%s received %d reclaim calls, want 1", test.id, len(calls))
+			continue
+		}
+		var req proto.WorktreeReclaim
+		if err := json.Unmarshal(calls[0], &req); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(req.Directories, test.directories) || !slices.Equal(req.Protected, test.protected) {
+			t.Errorf("%s received wrong reclaim inventory: %+v", test.id, req)
+		}
 	}
 }
