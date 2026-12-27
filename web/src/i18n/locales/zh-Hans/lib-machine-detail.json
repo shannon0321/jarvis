@@ -4,7 +4,6 @@
   "uptime_days": "{d} 天",
   "uptime_hours_minutes": "{h} 小时 {m} 分钟",
   "uptime_minutes": "{m} 分钟",
-  "no_space": "不在空间里",
   "cores_other": "{count} 核",
   "conn_local": "hub 所在的机器，直接运行 node",
   "conn_ssh": "hub 通过 ssh {host} 接入",

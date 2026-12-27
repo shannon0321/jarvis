@@ -1,7 +1,6 @@
 // Space page (`/space/<machine>/<space name>`, iOS SpaceView, Android #89): one space of one machine — its
 // running agents (a row opens the chat), the todos it and its agents hang on, and what the space's ⋯ in the sidebar
-// offers (mark all seen, rename, pin, mute, then "New agent" / Git / copy the path). Reached from a space's
-// name on the machine page and from "Open space page" in a space's menu of the Agents list.
+// offers (mark all seen, rename, pin, mute, then "New agent" / Git / copy the path).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isSpaceMuted, unreadOf } from "../lib/agent-filter";
 import { machineWithHub } from "../lib/mesh";
@@ -22,7 +21,7 @@ import { Tag } from "./assistant/parts";
 import { useLookOf, useMissionPart } from "./cockpit/mission-context";
 import { Mark } from "./cockpit/Row";
 import { RenameSpaceDialog } from "./chat/SessionDialogs";
-import { AgentRow } from "./machines/AgentRow";
+import { AgentRow } from "./space/AgentRow";
 import { Empty } from "./session/files/parts";
 import { t } from "../i18n";
 import { markAllSeenLabel, stateCount } from "../lib/state-labels";
@@ -32,8 +31,7 @@ export function SpacePage({ mid, space }: { mid: string; space: string }) {
   const lookOf = useLookOf();
   const rows = useMissionPart((mission) => mission.tasks);
   const loaded = useStore((s) => s.loaded);
-  // The computer's agents, read as its page reads them (MachineDetail): a hub that pages its Agents list pushes no
-  // sessions, so the store has none of them. A child session folds into its parent (#5120): never a row of its own.
+  // A hub that pages its Agents list pushes no sessions. Read the full list with children folded into their parents.
   const full = useFullAgentSessions();
   const sessions = useMemo(() => full.sessions.filter((s) => s.machine_id === mid), [full.sessions, mid]);
   const pins = useStore((s) => s.pins);

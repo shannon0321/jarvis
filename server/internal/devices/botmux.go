@@ -9,8 +9,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
-// botmuxKey is where a machine's own choice is kept. hub.json's machines[].botmux is only the default now: the switch
-// "Also show botmux sessions" (the web's machine page header, iOS's Engine) answers for one machine.
+// botmuxKey stores the per-machine choice that overrides machines[].botmux.
 func botmuxKey(machine string) string { return "botmux/" + machine }
 
 // botmux is whether the machine's node lists botmux's sessions: what the user chose for this machine, else hub.json's

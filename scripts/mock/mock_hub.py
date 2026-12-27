@@ -1242,8 +1242,6 @@ if os.environ.get("MOCK_TREE"):
                                  minutes, "「%s」这一步做完了，结果写在最后一条回复里。" % title, **extra))
             if title == "调学习率预热":
                 TREE_MUTED.append("%s/%s" % (mid, sid))
-# "Show botmux sessions too" per machine (PUT /api/v1/machines/{mid}/botmux); unset is on, as on a real hub.
-BOTMUX_ON: dict = {}
 # MOCK_BOTMUX=1: a botmux session that needs you, with botmux's reason and its Feishu topic
 # (attention_reason, external_url), a working one with only the topic, and one botmux stopped on an error
 # (failure_reason).
@@ -20643,8 +20641,6 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"apps": COMPUTER_APPS.get(p.split("/")[4], [])})
         if p.startswith("/api/v1/machines/") and p.endswith("/computer/clipboard") and os.environ.get("MOCK_SCREEN") == "fake":
             return self.send_json({"text": FAKE_SCREEN["clipboard"]})  # the Mac's clipboard through its node (#1343)
-        if p.startswith("/api/v1/machines/") and p.endswith("/botmux"):  # "Show botmux sessions too" (#2575): on by default
-            return self.send_json({"on": BOTMUX_ON.get(p.split("/")[4], True)})
         if p.startswith("/api/v1/machines/") and p.endswith("/computer"):  # the plugin cua (MOCK_COMPUTER)
             machine = next((m for m in MACHINES if m["id"] == p.split("/")[4]), None)
             if machine is None or "computer" not in machine:
@@ -20772,7 +20768,6 @@ class H(BaseHTTPRequestHandler):
             ARCHIVE_CLOSE["mode"] = q.get("close", [""])[0]
             return self.send_json({"close": ARCHIVE_CLOSE["mode"], "archived": [x["session_id"] for x in ARCHIVED_AGENTS]})
         if p == "/mock/reset":  # MachinePagesTests: each test starts from the same machines
-            BOTMUX_ON.clear()
             TAB_NAMES.clear()  # TerminalsRenameUITests: the tabs' own names again
             machine_alerts.reset()  # cleaned caches and launcher checks (#8037)
             wire_reset()
@@ -22007,11 +22002,6 @@ class H(BaseHTTPRequestHandler):
                 try: send({"type": "machines", "machines": out_machines()})
                 except Exception: pass
             return self.send_json(machine["computer"])
-        if self.command == "PUT" and p.startswith("/api/v1/machines/") and p.endswith("/botmux"):
-            body = json.loads(self.last_body or b"{}")
-            if not isinstance(body.get("on"), bool): return self.send_json({"error": "需要 on"}, 400)
-            BOTMUX_ON[p.split("/")[4]] = body["on"]
-            return self.send_json({"on": body["on"]})
         if os.environ.get("MOCK_LARK_NATIVE_OLK") and (p == "/test/lark-encryption/reset" or p == "/api/v1/lark/encryption/unlock" or p.endswith(("/encryption/covers", "/encryption/prepare", "/encrypted-messages"))):
             body = json.loads(self.last_body or b"{}")
             if p == "/test/lark-encryption/reset":

@@ -1,10 +1,8 @@
 // Machine details: the pure part of the page — ranges, the metric charts' scales, gaps, ticks and
-// the hover read-out, the number formats, the agents by space and the system facts. MachineDetail.tsx only draws.
+// the hover read-out, the number formats and the system facts. MachineDetail.tsx only draws.
 import { formatDate, t } from "../i18n";
-import { stateOf, tabLabel } from "./format";
-import type { Machine, Session } from "./types";
+import type { Machine } from "./types";
 import type { MachineComputer } from "./computer";
-import { stateCount } from "./state-labels";
 
 // ── wire types (GET /api/v1/machines/{id}/metrics, AGENTS/protocol/protocol.md) ──
 
@@ -294,47 +292,6 @@ export type Level = "normal" | "warning" | "critical";
 export function level(v: number | undefined, warn: number, crit: number): Level {
   if (v === undefined) return "normal";
   return v >= crit ? "critical" : v >= warn ? "warning" : "normal";
-}
-
-// ── agents by space ──
-
-export interface SpaceGroup {
-  key: string;
-  name: string;
-  sessions: Session[];
-  counts: { needs: number; working: number; unread: number };
-}
-
-/** A machine's live agents (not the assistant's conversations), by herdr space in herdr's order (space, then tab),
- * agents outside any space last. */
-export function agentsBySpace(sessions: Session[]): SpaceGroup[] {
-  const live = sessions.filter((s) => !s.assistant && stateOf(s) !== "offline");
-  const map = new Map<string, SpaceGroup & { index: number }>();
-  for (const s of live) {
-    const key = s.space_id || "";
-    if (!map.has(key)) map.set(key, { key, name: s.space_id ? s.space_name || s.space_id : t("lib-machine-detail.no_space"), sessions: [], counts: { needs: 0, working: 0, unread: 0 }, index: s.space_id ? (s.space_index ?? 0) : Number.MAX_SAFE_INTEGER });
-    const g = map.get(key)!;
-    g.sessions.push(s);
-    const st = stateOf(s);
-    if (st === "needs_you") g.counts.needs++;
-    else if (st === "working") g.counts.working++;
-    else if (st === "unread") g.counts.unread++;
-  }
-  const bySlot = (a: Session, b: Session) => (a.slot_index ?? 0) - (b.slot_index ?? 0) || a.session_id.localeCompare(b.session_id);
-  return [...map.values()]
-    .sort((a, b) => a.index - b.index || a.name.localeCompare(b.name))
-    .map(({ index: _index, ...g }) => ({ ...g, sessions: g.sessions.sort(bySlot) }));
-}
-
-/** "1 needs you · 2 working" for a space's header; "" when all are quiet. */
-export function countsText(c: SpaceGroup["counts"]): string {
-  return [c.needs && stateCount("needs_you", c.needs), c.working && stateCount("working", c.working), c.unread && stateCount("unread", c.unread)].filter(Boolean).join(" · ");
-}
-
-/** The tab label and, for anything but Claude Code, which agent it is: "#2 · Codex". */
-export function agentMeta(s: Session): string {
-  const agent = s.agent && s.agent !== "claude" ? s.agent_label || (s.agent === "codex" ? "Codex" : s.agent) : "";
-  return [tabLabel(s), agent].filter(Boolean).join(" · ");
 }
 
 // ── system ──

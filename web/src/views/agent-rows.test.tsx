@@ -24,7 +24,7 @@ import { HandoffCards, taskHandoffs } from "./assistant/Handoff";
 import { MissionProvider } from "./cockpit/mission-context";
 import { MissionRail } from "./cockpit/MissionRail";
 import { TaskPage } from "./cockpit/TaskBrief";
-import { AgentRow } from "./machines/AgentRow";
+import { AgentRow } from "./space/AgentRow";
 import { Palette } from "./Palette";
 import { SidebarRail } from "./SidebarRail";
 import { SessionRow } from "./SidebarRows";
@@ -90,7 +90,7 @@ it.each<[string, () => ReactNode, string[]]>([
   ["a goal: its parts, and who has each with the step they are at", () => <TaskPage id="goal" title="" />, ["The goal", ...STATES.map((state) => `Task of ${state}`), "Title of working"]],
   ...agents.map((s): [string, () => ReactNode, string[]] => [`a task beside its Agent that is ${s.session_id}`, () => <TaskPage key={s.session_id} id={`on-${s.session_id}`} title="" agent={{ mid: "mac", sid: s.session_id }} />, [s.title, helper.title]]),
   ["the cards of a dispatch in Main", () => tasks.slice(0, STATES.length).map((todo) => <HandoffCards key={todo.id} handoffs={taskHandoffs(todo, undefined, "created", {})} />), titles(sessions)],
-  ["a computer's Agents, and a project's", () => agents.map((s) => <AgentRow key={s.session_id} s={s} />), titles(agents)],
+  ["a space's Agents", () => agents.map((s) => <AgentRow key={s.session_id} s={s} />), titles(agents)],
   ["the archive", () => <AgentArchives />, titles(agents)],
 ])("%s: titles, and neither what an Agent said nor the folder made up for it", async (surface, node, named) => {
   const read = await drawn(node());

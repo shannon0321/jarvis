@@ -2,12 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   coresNow,
   loadAxis,
-  agentMeta,
-  agentsBySpace,
   bytesAxis,
   bytesBin,
   connectionText,
-  countsText,
   hm,
   isEmpty,
   level,
@@ -29,7 +26,6 @@ import {
   type DetailMachine,
   type DetailPoint,
 } from "./machine-detail";
-import type { Session } from "./types";
 
 const MB = 1 << 20;
 const GB = 1 << 30;
@@ -195,33 +191,6 @@ describe("formats", () => {
     expect(level(75, 75, 90)).toBe("warning");
     expect(level(92, 75, 90)).toBe("critical");
     expect(level(undefined, 75, 90)).toBe("normal");
-  });
-});
-
-const sess = (id: string, over: Partial<Session> = {}): Session => ({ machine_id: "m", session_id: id, title: id, cwd: "/x", status: "idle", state: "idle", ...over });
-
-describe("agents by space", () => {
-  it("group live agents by space in herdr's order, loose ones last, the assistant left out", () => {
-    const groups = agentsBySpace([
-      sess("b2", { space_id: "w2", space_name: "blog", space_index: 2, slot_index: 2 }),
-      sess("loose", { state: "working" }),
-      sess("a1", { space_id: "w1", space_name: "weather", space_index: 1, slot_index: 1, state: "needs_you" }),
-      sess("b1", { space_id: "w2", space_name: "blog", space_index: 2, slot_index: 1, state: "working" }),
-      sess("gone", { space_id: "w1", space_name: "weather", space_index: 1, state: "offline" }),
-      sess("helper", { assistant: true, space_id: "w1", space_index: 1 }),
-    ]);
-    expect(groups.map((g) => g.name)).toEqual(["weather", "blog", "不在空间里"]);
-    expect(groups[1].sessions.map((s) => s.session_id)).toEqual(["b1", "b2"]);
-    expect(groups[0].sessions.map((s) => s.session_id)).toEqual(["a1"]);
-    expect(groups[0].counts).toEqual({ needs: 1, working: 0, unread: 0 });
-    expect(countsText(groups[1].counts)).toBe("1 个工作中");
-    expect(countsText({ needs: 0, working: 0, unread: 0 })).toBe("");
-  });
-
-  it("label the tab and a non-Claude agent", () => {
-    expect(agentMeta(sess("x", { slot_name: "2", agent: "codex" }))).toBe("#2 · Codex");
-    expect(agentMeta(sess("x", { slot_name: "widget", agent: "claude" }))).toBe("widget");
-    expect(agentMeta(sess("x", { agent: "dsh", agent_label: "DSH" }))).toBe("DSH");
   });
 });
 

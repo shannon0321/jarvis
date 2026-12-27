@@ -73,6 +73,12 @@ export function interactionAgentName(raw: string | undefined | null, label?: str
   return raw && raw !== "claude" ? agentName(raw, label) : "";
 }
 
+/** A space row keeps the reported label next to the tab and omits the default agent. */
+export function spaceAgentName({ agent, agent_label }: Session): string {
+  if (!agent || agent === "claude") return "";
+  return agent_label || (agent === "codex" ? t("agent-mark.codex") : agent);
+}
+
 /** A cached transcript can outlive the row that supplied its engine. */
 export function sessionIDEngine(sid?: string): string | undefined {
   const prefix = sid?.split("-", 1)[0];

@@ -13,9 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 )
 
-// settingsWritePrefixes are the paths of the manager routes the web app's settings forms write through: Settings
-// (Models, Connections), the main chat's recovery card, the Machines page's resources and botmux switch (the devices
-// manager's) and the Agents display.
+// settingsWritePrefixes covers settings routes used by the web app and the per-machine botmux route.
 var settingsWritePrefixes = []string{
 	"/api/v1/model-config/", "/api/v1/launchers", "/api/v1/assistant/knowledge/", "/api/v1/assistant/saved-prompts",
 	"/api/v1/agents/display-settings", "/api/v1/ui/prefs", "/api/v1/resources", "/api/v1/a2a/peers", "/api/v1/a2a/discover",

@@ -156,9 +156,8 @@ func (o Owned) botmux() Entry {
 		Schema:    json.RawMessage(botmuxSchema),
 		Raw:       func(ctx context.Context) (json.RawMessage, error) { return json.Marshal(read(ctx)) }}
 	return ownedEntry("machines.botmux", "assistant-settings_owned.title_machines_botmux",
-		"per computer of this manager, whether its Agents list shows botmux's sessions as well (the switch \"Also show botmux "+
-			"sessions\" on the computer's page; off also stops running botmux there). A computer's own choice wins over "+
-			"hub.json's machines[].botmux, the default. get lists the computers with theirs",
+		"per computer of this manager, whether its Agents list shows botmux's sessions as well (off also stops running "+
+			"botmux there). A computer's own choice wins over hub.json's machines[].botmux, the default. get lists the computers with theirs",
 		`{"machine_id": from get, "on": true or false}, or a list of them`, []string{"get", "set"}, meta, get,
 		func(ctx context.Context, _ string, raw json.RawMessage) (*Change, error) {
 			var want []botmuxRow

@@ -22,10 +22,8 @@ const { Spark } = await import("./Machines");
 const { MachineMetricsSummary } = await import("./machines/MachineMetricsSummary");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// The machine cards and a machine's page on a hub that pages its Agents list (`sessions_list`, audit item 3). Such a hub
-// pushes no sessions over the socket (AGENTS/protocol/protocol.md "Bounded Agents lists"), so the store holds none of a
-// computer's agents: the pages read them as the Agents list does (lib/sessions.ts useFullAgentSessions) and, until that
-// read is in, say so rather than "No agents running" / "Agent 0". An older hub's pushed lists count as before.
+// Machine cards count live Agents and space pages list them, whether the hub pages or pushes sessions.
+// A computer's detail page can render independently of both.
 describe("paging", () => {
   isolateBlock();
 
@@ -76,8 +74,8 @@ describe("paging", () => {
 
   const counts = { total: rows.length, machine: { mac: 4, nas: 1 }, project: {}, group: {}, state: { idle: 2, working: 1, offline: 1, needs_you: 1 }, revision: "r1" };
 
-  // the complete list's read (summary=0): answered, failed, or held until the test lets it fail
-  let full: "ok" | "fail" | "hold";
+  // Answer the complete list read (summary=0) or hold it until the test lets it fail.
+  let full: "ok" | "hold";
 
   let held: (() => void)[];
 
@@ -91,7 +89,6 @@ describe("paging", () => {
       if (url.searchParams.has("counts")) return Promise.resolve(json(counts));
       if (url.searchParams.get("summary") === "0") {
         fullReads++;
-        if (full === "fail") return Promise.resolve(json({ error: "boom" }, 500));
         if (full === "hold") return new Promise((done) => held.push(() => done(json({ error: "boom" }, 500))));
         return Promise.resolve(json(page(rows)));
       }
@@ -104,6 +101,7 @@ describe("paging", () => {
       "/api/v1/interactions": { interactions: [] },
       "/api/v1/machines/mac/metrics": { metrics: { points: [] } },
       "/api/v1/machines/mac/launchers": { launchers: [] },
+      "/api/v1/machines/mac/botmux": { on: true },
     };
     return Promise.resolve(path in answers ? json(answers[path]) : json({ error: "not found" }, 404));
   }
@@ -125,10 +123,6 @@ describe("paging", () => {
   const card = (name: string) => [...host.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === name);
 
   const footer = (name: string) => card(name)?.querySelector("[data-agents]");
-
-  const agentsBox = () => host.querySelector("p[data-agents]");
-
-  const agentsHeading = () => [...host.querySelectorAll("h2")].find((h) => h.textContent === "Agent")?.parentElement?.textContent ?? "";
 
   async function hello(features: string[]) {
     act(() => connect());
@@ -186,40 +180,29 @@ describe("paging", () => {
       expect(footer("NAS")?.getAttribute("data-agents")).toBe("failed");
       expect(host.textContent).not.toContain("没有在跑的 Agent");
     });
+  });
 
-    it("lists a computer's agents on its page, by its count", async () => {
-      await hello(["sessions_list", "sessions_lookup"]);
-      history.replaceState(null, "", "/machines/mac");
-      act(() => root.render(<MachineDetail mid="mac" />));
-      await flush();
-      expect(agentsHeading()).toBe("Agent2");
-      expect(host.textContent).toContain("任务 m1");
-      expect(host.textContent).toContain("任务 m2");
-      expect(host.textContent).not.toContain("任务 m3"); // stopped
-      expect(host.textContent).not.toContain("任务 p1"); // a Persona conversation
-      expect(agentsBox()).toBeNull();
-    });
-
-    it("gives a computer's page no count, and no 'No agents running', while they can't be read", async () => {
-      full = "fail";
-      await hello(["sessions_list", "sessions_lookup"]);
-      act(() => root.render(<MachineDetail mid="mac" />));
-      await flush();
-      expect(agentsHeading()).toBe("Agent");
-      expect(agentsBox()?.getAttribute("data-agents")).toBe("failed");
-      expect(agentsBox()?.textContent).toBe("没能读到这台电脑的 Agent，稍后会再试。");
-    });
+  it.each([
+    { mode: "paged", features: ["sessions_list", "sessions_lookup"] },
+    { mode: "pushed", features: [] },
+  ])("shows machine details without listing or requesting $mode sessions", async ({ features }) => {
+    await hello(features);
+    history.replaceState(null, "", "/machines/mac");
+    await act(async () => root.render(<MachineDetail mid="mac" />));
+    const headings = [...host.querySelectorAll("h2")].map((h) => h.textContent);
+    expect(headings).toEqual(expect.arrayContaining(["MacBook", "监控", "系统", "启动器"]));
+    expect(headings).not.toContain("Agent");
+    expect(host.querySelector('a[href^="/s/"], a[href^="/space/"]')).toBeNull();
+    expect(host.textContent).not.toContain("botmux");
+    expect(fullReads).toBe(0);
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).not.toContain("/api/v1/machines/mac/botmux");
   });
 
   describe("a space's page on a hub that pages its Agents list", () => {
     const space = () => act(() => root.render(<SpacePage mid="mac" space="weather" />));
 
-    it("lists the space's agents, which the computer's page links to", async () => {
+    it("lists the space's agents when opened directly", async () => {
       await hello(["sessions_list", "sessions_lookup"]);
-      history.replaceState(null, "", "/machines/mac");
-      act(() => root.render(<MachineDetail mid="mac" />));
-      await flush();
-      expect(host.querySelector('a[href="/space/mac/weather"]')).not.toBeNull();
       history.replaceState(null, "", "/space/mac/weather");
       space();
       await flush();
@@ -266,9 +249,6 @@ describe("paging", () => {
       expect(footer("MacBook")?.textContent).toBe("2 个 Agent，1 个在工作");
       expect(footer("NAS")?.textContent).toBe("1 个 Agent");
       expect(fullReads).toBe(0);
-      act(() => root.render(<MachineDetail mid="mac" />));
-      await flush();
-      expect(agentsHeading()).toBe("Agent2");
     });
   });
 });

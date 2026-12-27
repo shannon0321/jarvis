@@ -1,7 +1,6 @@
-// An Agent's row in a list of a computer's or a project's Agents: its state, title and tab, and why it stopped if it did. It opens its chat.
+import { spaceAgentName } from "../../lib/agent-kind";
 import { useHerdrTabName } from "../../lib/agents-display";
-import { sessionTitle, stateOf } from "../../lib/format";
-import { agentMeta } from "../../lib/machine-detail";
+import { sessionTitle, stateOf, tabLabel } from "../../lib/format";
 import { href, onLinkClick } from "../../lib/router";
 import { rowReason } from "../../lib/row-line";
 import { endedTaskDone, markSessionAlertViewed, sessionAbnormallyEnded } from "../../lib/session-list-state";
@@ -19,7 +18,7 @@ export function AgentRow({ s }: { s: Session }) {
   const taskDone = useStore((store) => st !== "needs_you" && alert === "alert" && endedTaskDone(s, store.todos));
   const interruptedLabel = useInterruptedLabel(s, demoted);
   const to = { name: "session" as const, mid: s.machine_id, sid: s.session_id };
-  const meta = agentMeta(s);
+  const meta = [tabLabel(s), spaceAgentName(s)].filter(Boolean).join(" · ");
   const why = rowReason(s) || interruptedLabel;
   const markState = demoted && st === "unread" ? "idle" : st;
   return (

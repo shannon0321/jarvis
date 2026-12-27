@@ -1,22 +1,17 @@
-// Machine details (/machines/<id>, iOS MachineDetailView): one page, the most used on top — how the
-// computer is (online, system, which hub when there are several), its agents by herdr space (a row opens the chat),
-// its values now, CPU / memory / network / load over 1, 6 or 24 hours (hover a chart to read a moment, all follow) and
-// each core now (Linux), the system, the launchers. A Mac the hub's extension cua is on for gets "Computer control" after that, and "Browser" (ego lite) while ego is on.
+// Machine details show connection status, usage, monitoring, controls, system facts and launchers.
 // A Mac whose live screen can be shown (showsScreen) gets "View screen" in the top bar, the page's one way to it: it stays in view
 // while the page scrolls, and does not wait for Cua Driver, which the screen does not use.
 import { MoveToManager } from "../ManagerParts";
 import { offlineManagerOf, useRoster } from "../../lib/managers";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, enc, errorText, isAbort } from "../../lib/api";
-import { ago, stateOf } from "../../lib/format";
+import { ago } from "../../lib/format";
 import { agentName } from "../../lib/agent-kind";
 import {
-  agentsBySpace,
   bytesAxis,
   bytesBin,
   connectionText,
   coresNow,
-  countsText,
   isEmpty,
   level,
   load as loadText,
@@ -43,25 +38,21 @@ import { computerIcon } from "../../lib/computer-icon";
 import { openPanel } from "../../lib/panel";
 import { href, onLinkClick } from "../../lib/router";
 import { getState, refresh, useStore } from "../../lib/store";
-import { useFullAgentSessions } from "../../lib/sessions";
-import type { Launcher, MachineLinkSwitch, Session } from "../../lib/types";
+import type { Launcher, MachineLinkSwitch } from "../../lib/types";
 import { Button, cx, EASE, IconButton, Loading, toast } from "../../ui/atoms";
 import { PageHead } from "../../ui/PageHead";
 import { SegmentedTrack } from "../../ui/Segmented";
 import { Notice } from "../../ui/ErrorNotice";
-import { AgentRow } from "./AgentRow";
 import { Icon } from "../../ui/icons";
 import { Presence } from "../../ui/StatusMark";
 import { StateGlyph } from "../../ui/icons/StateGlyph";
 import { ProviderName } from "../../ui/ProviderName";
-import { Chevron } from "../../ui/icons/IconTurn";
 import { MetricChart, type ChartSeries } from "./MetricChart";
 import { MachineDeploy } from "./MachineDeploy";
 import { Way } from "./MachineMetricsSummary";
 import { homeUser, LinkSwitch } from "./LinkSwitch";
 import { BrowserSection } from "./BrowserSection";
 import { ComputerSection } from "./ComputerSection";
-import { BotmuxSwitch } from "./BotmuxSwitch";
 import { NodeHealth } from "./NodeHealth";
 import { UsageSection } from "./UsageSection";
 import { MachineExtensionSections } from "../extensions/ExtensionSlots";
@@ -125,10 +116,6 @@ export function MachineDetail({ mid }: { mid: string }) {
   const machines = useStore((s) => s.machines) as DetailMachine[];
   const loaded = useStore((s) => s.loaded);
   const canSourceMachines = useStore((s) => s.features.includes(WIRING_SOURCE_MACHINES_FEATURE));
-  // Its agents, read as the Agents list reads them: a hub that pages that list pushes no sessions, so the store has none
-  // of this computer's. A child session folds into its parent (#5120): never an agent of the computer of its own.
-  const full = useFullAgentSessions();
-  const sessions = useMemo(() => full.sessions.filter((s) => s.machine_id === mid), [full.sessions, mid]);
   const m = machines.find((x) => x.id === mid);
   const online = m?.online ?? false;
   const expectedDisconnect = m ? machineDeployment(m).expectedDisconnect : false;
@@ -139,8 +126,6 @@ export function MachineDetail({ mid }: { mid: string }) {
   const [launchers, setLaunchers] = useState<MachineLauncher[] | null>(null);
   const [launcherError, setLauncherError] = useState("");
   const [reconnecting, setReconnecting] = useState(false);
-  // the spaces whose whole list of Agents is open (the others show their first rows and one line)
-  const [whole, setWhole] = useState<ReadonlySet<string>>(new Set());
   const alive = useRef(true);
   useEffect(() => () => void (alive.current = false), []);
 
@@ -227,8 +212,6 @@ export function MachineDetail({ mid }: { mid: string }) {
   const selfHub = useStore((s) => s.mesh.find((x) => x.self)?.hub_id);
   const ownHub = !m?.hub_id || !selfHub || m.hub_id === selfHub; // one of this hub's own computers
   const connFailure = m && !expectedDisconnect && !goneWith ? classifyConnection(m) : null;
-  const groups = useMemo(() => (online ? agentsBySpace(sessions) : []), [online, sessions]);
-  const agentCount = groups.reduce((n, g) => n + g.sessions.length, 0);
   const hub = hubLabel(m, machines);
   const route = routeText(m, machines);
   const system = data?.metrics.system ?? m?.system;
@@ -296,8 +279,6 @@ export function MachineDetail({ mid }: { mid: string }) {
                     {hub}
                   </span>
                 )}
-                {/* botmux, one click away (#2842) */}
-                <BotmuxSwitch key={m.id} machineID={m.id} />
               </div>
               <p className="mt-0.5 truncate text-[12px] text-ink-3" title={systemLine(system, m)}>
                 {systemLine(system, m)}
@@ -353,63 +334,6 @@ export function MachineDetail({ mid }: { mid: string }) {
           className="mx-4 mb-3.5"
         />
         <MachineDeploy machine={m} className="mb-3.5" />
-      </section>
-
-      {/* agents */}
-      <section>
-        {/* until its agents are read, how many there are is unknown: no count, and no "No agents running" */}
-        <Heading title="Agent" count={online && full.loaded ? agentCount : undefined} />
-        {groups.length === 0 ? (
-          <p className="rounded-card bg-surface px-4 py-3 text-[12.5px] text-ink-3 shadow-card" data-agents={online ? (full.loaded ? "yes" : full.error ? "failed" : "loading") : undefined}>
-            {!online ? t("machines-machinedetail.agents_offline") : full.loaded ? t("machines-machinedetail.no_agents") : full.error ? t("machines-machinedetail.agents_failed_detail") : t("machines-machinedetail.agents_loading")}
-          </p>
-        ) : (
-          <div className="flex flex-col gap-2.5">
-            {groups.map((g, gi) => {
-              const { rows, rest } = spaceRows(g.sessions, g.counts.needs);
-              const open = whole.has(g.key);
-              return (
-                <div key={g.key} className="overflow-hidden rounded-card bg-surface shadow-card" style={{ animation: `fade-up 420ms ${EASE} ${Math.min(gi, 6) * 50}ms both` }}>
-                  <div className="flex items-center gap-2 border-b border-line px-4 py-2">
-                    <Icon name={g.key ? "layers" : "agent"} size={13} className="shrink-0 text-ink-3" />
-                    {g.key ? (
-                      // a space's name opens its page (/space/…); agents outside any space have none
-                      <a
-                        href={href({ name: "space", mid, space: g.name })}
-                        onClick={(e) => onLinkClick(e, { name: "space", mid, space: g.name })}
-                        className="flex min-w-0 items-center gap-0.5 truncate rounded-[5px] text-[12.5px] font-medium text-ink hover:text-accent-ink"
-                        title={t("machines-machinedetail.open_space", { name: g.name })}
-                      >
-                        <span className="truncate">{g.name}</span>
-                        <Icon name="chevronRight" size={11} className="shrink-0 text-ink-3" />
-                      </a>
-                    ) : (
-                      <span className="truncate text-[12.5px] font-medium text-ink">{g.name}</span>
-                    )}
-                    <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink-3">{countsText(g.counts)}</span>
-                    <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{g.sessions.length}</span>
-                  </div>
-                  <div className="divide-y divide-line">
-                    {(open ? [...rows, ...rest] : rows).map((s) => (
-                      <AgentRow key={s.session_id} s={s} />
-                    ))}
-                  </div>
-                  {rest.length > 0 && (
-                    <button type="button" aria-expanded={open} onClick={() => setWhole((was) => { const next = new Set(was); if (!next.delete(g.key)) next.add(g.key); return next; })}
-                      className="touch-hit flex h-8 w-full items-center gap-3 border-t border-line px-4 text-left text-label text-ink-3 tabular-nums focus-ring-inset hover:bg-hover hover:text-ink [@media(pointer:coarse)]:h-11">
-                      {/* the room of a row's state mark, so the words stand under the Agents' names */}
-                      <span aria-hidden className="w-4 shrink-0" />
-                      <span className="flex items-center gap-1.5">
-                        {open ? t("cockpit.show_less") : t("machines-machinedetail.more_agents", { count: rest.length })}
-                        <Chevron open={open} from="down" />
-                      </span>
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
       </section>
 
       {/* its token usage, then how busy it is, then what it can do (#4973, as in the apps) */}
@@ -531,18 +455,6 @@ export function MachineDetail({ mid }: { mid: string }) {
       <MachineExtensionSections mid={mid} heading={(title, right) => <Heading title={title} right={right} />} />
     </Page>
   );
-}
-
-/** Rows a space shows before the rest fold into one line; one that asks is never folded. */
-const SPACE_ROWS = 6;
-
-/** A space's Agents, those that ask first, then those at work: what shows, and what one line stands for. One left over is
- *  simply shown. */
-function spaceRows(sessions: readonly Session[], needs: number): { rows: Session[]; rest: Session[] } {
-  const rank = (s: Session) => { const st = stateOf(s); return st === "needs_you" ? 0 : st === "working" ? 1 : 2; };
-  const sorted = [...sessions].sort((a, b) => rank(a) - rank(b));
-  const cap = Math.max(SPACE_ROWS, needs);
-  return sorted.length > cap + 1 ? { rows: sorted.slice(0, cap), rest: sorted.slice(cap) } : { rows: sorted, rest: [] };
 }
 
 /** A section a link names (/machines/<id>#computer, #browser): in view as soon as it is on the page. */
