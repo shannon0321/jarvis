@@ -15,6 +15,7 @@ Tell the owner the outcome, the evidence and anything still pending. Use the con
 - **A redesign or a clean-up**: compare before and after. Whatever disappeared needs the owner's word, even when every test passes.
 - **Stored state, delivery, permissions or money**: a second reader who did not write it checks the exact commit. If a review stalls, another Agent reviews that same commit.
 - **A release**: the live system runs the new version and the path a person takes works.
+- **A task worktree**: before accepting a code task, confirm any worktree the Agent created for it has been removed once merged and clean (`git worktree remove` and `git branch -d`, never `--force` or `-D`); never force-remove dirty or unmerged work.
 
 ## Event-driven closeout routing
 

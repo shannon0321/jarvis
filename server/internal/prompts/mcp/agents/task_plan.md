@@ -6,7 +6,7 @@ Dispatch in owner's language (receipt=queued). 1 standalone Agent: omit part_of.
   "additionalProperties": false,
   "required": ["tasks"],
   "properties": {
-    "part_of": {"type": "string", "description": "Required for 2+ tasks of one goal (parent todo_ ID or new title); follow-up: earlier task."},
+    "part_of": {"type": "string", "description": "For 2+ tasks of one goal (parent todo_ ID or title); follow-up: prior task."},
     "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Topic under root part_of."},
     "tasks": {
       "type": "array",
@@ -22,7 +22,7 @@ Dispatch in owner's language (receipt=queued). 1 standalone Agent: omit part_of.
           "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits, facts. Repo/owner rules are added."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID."},
           "repo": {"type": "string", "description": "Repo (rules)."},
-          "cwd": {"type": "string", "description": "Outside Assistant dir."},
+          "cwd": {"type": "string", "description": "Runs here; no auto-worktree."},
           "create_dir": {"type": "boolean", "description": "Mkdir cwd (1 lvl)."},
           "supervisor": {
             "type": "boolean",

@@ -188,6 +188,22 @@ describe("the panel's providers", () => {
     expect(provider(p, "claude").models?.at(-1)).toMatchObject({ id: "vendor/new", efforts: EFFORTS });
     expect(p.state.current).toEqual({ provider: "claude", model: "vendor/new" });
   });
+
+  it("uses server-declared allow_typed_model to enable custom CLIs and disable closed catalogs", () => {
+    const custom: Launcher = { name: "acme", agent: "acme", display_name: "Acme" };
+    const closedClaude: Launcher = { name: "closed-cc", agent: "claude", display_name: "Closed" };
+    const p = newAgentPanel({
+      launchers: [custom, closedClaude],
+      listOf: (name) => (name === "acme"
+        ? { list: { agent: "acme", allow_typed_model: true, models: [{ id: "acme-1", name: "Acme 1", default: true }] } }
+        : { list: { ...claudeList, allow_typed_model: false } }),
+      choice: none,
+      configured: null,
+      runs: "acme",
+    });
+    expect(provider(p, "acme").typable).toBe(true);
+    expect(provider(p, "closed-cc").typable).toBeUndefined();
+  });
 });
 
 describe("the row lit and the state", () => {

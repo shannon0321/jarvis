@@ -268,6 +268,26 @@ describe("手动输入的模型 ID（#1644）", () => {
     expect(typedModelOffered("claude", { ...claude, locked: "固定了模型" })).toBe(false);
   });
 
+  it("prefers server-declared allow_typed_model over legacyHarness fallback", () => {
+    const openCustom: LauncherModels = { agent: "acme", models: [], allow_typed_model: true };
+    const closedClaude: LauncherModels = { ...claude, allow_typed_model: false };
+    const closedAgy: LauncherModels = { agent: "agy", models: [], allow_typed_model: false };
+    expect(takesTypedModel("acme", openCustom)).toBe(true);
+    expect(typedModelOffered("acme", openCustom)).toBe(true);
+    expect(typedModelOffered("acme", { ...openCustom, locked: "--model" })).toBe(false);
+    expect(takesTypedModel("claude", closedClaude)).toBe(false);
+    expect(typedModelOffered("claude", closedClaude)).toBe(false);
+    expect(takesTypedModel("agy", closedAgy)).toBe(false);
+    expect(typedModelOffered("agy", closedAgy)).toBe(false);
+    // Older hub omitting allow_typed_model still falls back to legacyHarness.
+    expect(typedModelOffered("claude", claude)).toBe(true);
+    expect(typedModelOffered("acme", { agent: "acme", models: [] })).toBe(false);
+    expect(startPicks({ agent: "acme", list: openCustom, model: "acme/pro-1", effort: "" })).toEqual({ model: "acme/pro-1" });
+    expect(startPicks({ agent: "acme", list: { ...openCustom, locked: "--model" }, model: "acme/pro-1", effort: "" })).toEqual({});
+    expect(startPicks({ agent: "claude", list: closedClaude, model: "acme/coder-9", effort: "" })).toEqual({});
+    expect(startPicks({ agent: "agy", list: closedAgy, model: "acme/coder-9", effort: "" })).toEqual({});
+  });
+
   it("keeps an unlisted pick in the start; never a bad one, a locked launcher's, or with an older hub", () => {
     expect(startPicks({ agent: "claude", list: claude, model: "acme/coder-9", effort: "high" })).toEqual({ model: "acme/coder-9", effort: "high" });
     expect(startPicks({ agent: "codex", list: codex, model: "gpt-next-preview", effort: "" })).toEqual({ model: "gpt-next-preview" });

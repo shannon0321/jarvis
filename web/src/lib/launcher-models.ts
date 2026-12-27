@@ -53,6 +53,8 @@ export interface LauncherModels {
   /** The launcher accepts an effort on creation for models whose levels it lists. */
   supports_start_effort?: boolean;
   catalog_order?: boolean;
+  /** Whether this launcher accepts a manually entered model ID. Absent on older hubs: fall back to legacyHarness. */
+  allow_typed_model?: boolean;
 }
 
 /** What "Model configuration" runs when a launcher picker is left alone (GET /machines/{mid}/launchers's `default`, #2455):
@@ -152,11 +154,14 @@ export function listedModel<M extends Pick<AgentModel, "id" | "aliases">>(models
   return models.find((m) => m.id === id) ?? models.find((m) => m.aliases?.includes(id));
 }
 
-/** Engines whose pickers accept a manually entered model ID (#1644). */
-export const takesTypedModel = (agent: string) => legacyHarness(agent).typedModel === true;
+/** Whether a launcher accepts a manually entered model ID (#1644): prefer the server's declared `allow_typed_model`,
+ *  falling back to `legacyHarness` only when an older hub omits it (or the list could not be read). */
+export const takesTypedModel = (agent: string, list?: LauncherModels | null): boolean =>
+  list?.allow_typed_model ?? legacyHarness(agent).typedModel === true;
 
 /** A fixed launcher keeps its model. */
-export const typedModelOffered = (agent: string, list: LauncherModels | null | undefined) => !list?.locked && takesTypedModel(agent);
+export const typedModelOffered = (agent: string, list: LauncherModels | null | undefined): boolean =>
+  !list?.locked && takesTypedModel(agent, list);
 
 /** Forgets one model ID typed for `launcher` on `mid` (#1644, the list's "Forget"): the hub stops listing it. */
 export function forgetCustomModel(mid: string, launcher: string, model: string, opts: { manager?: string } = {}): Promise<unknown> {

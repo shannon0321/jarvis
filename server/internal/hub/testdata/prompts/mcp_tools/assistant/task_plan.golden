@@ -10,7 +10,7 @@
     "properties": {
       "part_of": {
         "type": "string",
-        "description": "Required for 2+ tasks of one goal (parent todo_ ID or new title); follow-up: earlier task."
+        "description": "For 2+ tasks of one goal (parent todo_ ID or title); follow-up: prior task."
       },
       "group": {
         "type": "string",
@@ -56,7 +56,7 @@
             },
             "cwd": {
               "type": "string",
-              "description": "Outside Assistant dir."
+              "description": "Runs here; no auto-worktree."
             },
             "create_dir": {
               "type": "boolean",

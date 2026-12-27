@@ -14,6 +14,7 @@ The answer to a supervisor's `accept` says which it was. When the task stays ope
 
 - `evidence` gives every current `done_when` criterion once: its `criterion` number (its one-based position, as digests and `todo_get` print them) and a `proof` (a command and its output, a link, or what you observed). Numbers read from a list that changed since are refused: read the task and review again.
 - The delivery gate checks linked issues for closure. Verify any required PR, CI or deployment evidence yourself and cite the result in the relevant criterion. Leave the task open while required work remains.
+- Before accepting a code task, confirm any worktree the Agent created for it has been removed once merged and clean (`git worktree remove` and `git branch -d`, never `--force` or `-D`); never force-remove dirty or unmerged work.
 - `also_done`: up to 6 lines on what was done beyond the brief; the task's page lists them after the criteria.
 - The conclusion card carries the task's link (its PR, or the Agent's chat). When the owner opted in at Start, an accepted task closes its idle Agent's tab; report whether it was closed, skipped or still pending, and never close the tab yourself.
 - In your reply give each criterion as met, not met or dropped, then what was also done.

@@ -60,3 +60,10 @@ test("a launcher advertises the efforts it accepts at start", () => {
   expect(startPicks({ ...options, effort: "high" })).toEqual({ effort: "high" });
   expect(startPicks({ ...options, effort: "low" })).toEqual({});
 });
+
+test("a launcher advertises whether it accepts a manually entered model ID", () => {
+  expect(startPicks({ agent: "custom-harness", model: "vendor/model-1", effort: "", list: { agent: "custom-harness", models: [], allow_typed_model: true } }))
+    .toEqual({ model: "vendor/model-1" });
+  expect(startPicks({ agent: "custom-harness", model: "vendor/model-1", effort: "", list: { agent: "custom-harness", models: [], allow_typed_model: false } }))
+    .toEqual({});
+});
