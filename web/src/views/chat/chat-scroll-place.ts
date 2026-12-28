@@ -1,4 +1,8 @@
+import { number, shape, string } from "../../lib/wire-guards";
 import { escapeChatLine } from "./chat-line-element";
+
+/** A message, a reply or a stretch of work, by the name it keeps, and its offset under the view's top. */
+interface Part { name: string; offset: number }
 
 /** A row held at an offset under the view's top. */
 export interface RowPlace {
@@ -9,6 +13,8 @@ export interface RowPlace {
   /** The chat line `node` is in and that line's own offset, to find the place again once `node` is replaced. */
   line?: string;
   lineOffset: number;
+  /** What of that line `node` is in. After a reload it finds the place where the line does not: what was opened over it is closed again. */
+  part?: Part;
   /** Taken from where the reader scrolled to, rather than asked for. */
   reading: boolean;
   /** In a place kept for a return: the newest message the reader knew of. */
@@ -20,15 +26,29 @@ export type Place = { kind: "end" } | RowPlace;
 
 export const END: Place = { kind: "end" };
 
-/** Where each conversation was when another page took the middle. It opens there again, whichever way it is come back
- *  to; the end is not kept. */
-const places = new Map<string, Place>();
+/** Where each conversation was when another page took the middle, or the browser took this one away. It opens there again,
+ *  whichever way it is come back to, after a reload too: its tab keeps the place. The end is not kept. */
+const PLACE = "persona.chatPlace.";
+interface KeptPlace { line: string; offset: number; part?: Part; newest?: string }
+const isPart = shape<Part>({ name: string, offset: number });
+const isKept = shape<KeptPlace>({ line: string, offset: number }, { part: isPart, newest: string });
+
 export function leaveAt(sid: string, place: Place, newest?: string) {
-  // what it held is gone with the page: the line it was in, and how far under the view's top, find it again
-  if (place.kind === "row" && place.line) places.set(sid, { kind: "row", line: place.line, lineOffset: place.lineOffset, offset: place.lineOffset, reading: false, newest });
-  else places.delete(sid);
+  try {
+    // what it held is gone with the page: the line it was in, and how far under the view's top, find it again
+    if (place.kind === "row" && place.line) {
+      const kept: KeptPlace = { line: place.line, offset: place.lineOffset, part: place.part, newest };
+      sessionStorage.setItem(PLACE + sid, JSON.stringify(kept));
+    } else sessionStorage.removeItem(PLACE + sid);
+  } catch { /* full or blocked: it opens at its end */ }
 }
-export const leftAt = (sid: string) => places.get(sid) ?? END;
+export function leftAt(sid: string): Place {
+  try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(PLACE + sid) ?? "null");
+    if (isKept(kept)) return { kind: "row", line: kept.line, lineOffset: kept.offset, offset: kept.offset, part: kept.part, reading: false, newest: kept.newest };
+  } catch { /* nothing that can be read */ }
+  return END;
+}
 
 export function rowOffset(scroller: HTMLElement, row: Element | Range): number {
   return row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
@@ -52,12 +72,21 @@ function firstStartInView(row: Element, viewTop: number): Element {
   return at;
 }
 
-/** Holds `node` at `offset`, with the line it is in. */
+const PART = "[data-items], [data-group-id]";
+const partName = (part: HTMLElement) => part.dataset.groupId ?? part.dataset.items!.split(" ")[0]!;
+
+/** Holds `node` at `offset`, with the line and the part of it that it is in. */
 export function rowPlace(scroller: HTMLElement, node: Element | Range, offset: number, reading = false): RowPlace {
-  const line = (node instanceof Range ? node.startContainer.parentElement : node)?.closest<HTMLElement>("[data-line]");
+  const inside = node instanceof Range ? node.startContainer.parentElement : node;
+  const line = inside?.closest<HTMLElement>("[data-line]");
   const row = line?.firstElementChild;
-  const lineOffset = row ? offset + rowOffset(scroller, row) - rowOffset(scroller, node) : offset;
-  return { kind: "row", node, offset, line: line?.dataset.line, lineOffset, reading };
+  let part: HTMLElement | undefined; // the outermost: a step goes with the stretch it is in
+  for (let at = inside?.closest<HTMLElement>(PART); at && line?.contains(at); at = at.parentElement?.closest<HTMLElement>(PART)) part = at;
+  const offsetOf = (el: Element) => offset + rowOffset(scroller, el) - rowOffset(scroller, node);
+  return {
+    kind: "row", node, offset, line: line?.dataset.line, lineOffset: row ? offsetOf(row) : offset,
+    part: part && { name: partName(part), offset: offsetOf(part) }, reading,
+  };
 }
 
 /** Where the reader is: what starts first in the view. A place without a row when none is drawn there yet (a long jump
@@ -83,5 +112,10 @@ export function locatePlace(scroller: HTMLElement, place: RowPlace): { node: Ele
   if (place.node && isDrawn(place.node)) return { node: place.node, offset: place.offset };
   if (place.line === undefined) return;
   const row = scroller.querySelector(`[data-line="${escapeChatLine(place.line)}"]`)?.firstElementChild;
-  if (row && row.getBoundingClientRect().height + place.lineOffset >= 0) return { node: row, offset: place.lineOffset };
+  if (!row) return;
+  const { part } = place;
+  const drawn = part && !place.node && [...row.querySelectorAll<HTMLElement>(PART)].find((el) => partName(el) === part.name);
+  // work whose steps were read is folded after a reload: it stands at the top itself
+  if (drawn) return { node: drawn, offset: drawn.getBoundingClientRect().height + part.offset > 0 ? part.offset : 0 };
+  if (row.getBoundingClientRect().height + place.lineOffset >= 0) return { node: row, offset: place.lineOffset };
 }

@@ -3,6 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SEARCH_PAGES } from "../../lib/chat-search";
 import type { Item } from "../../lib/types";
 import { pullOut } from "../cockpit/pull-out";
 import { END, leaveAt, leftAt } from "./chat-scroll-place";
@@ -35,6 +36,7 @@ let isMain = false;
 let root: Root;
 let host: HTMLDivElement;
 let view: ReturnType<typeof useChatScroll>;
+let drawnBy = useChatScroll;
 let metrics: { top: number; height: number; viewport: number; rowStart: number };
 const observers = new Set<TestResizeObserver>();
 
@@ -53,7 +55,7 @@ class TestResizeObserver {
 function Probe({ tr: options, earlier, drawn = true, rowKey }: Scenario) {
   const [, setHistoryWindow] = useState(0);
   const tr = { ...transcript, ...options };
-  view = useChatScroll({
+  view = drawnBy({
     sid, isMain, tr,
     earlier: {
       liveItems: tr.items, liveHasMore: true, stretches: empty, stretchDays: empty,
@@ -293,7 +295,11 @@ describe("a conversation left for another page", () => {
     sid = "a";
     leaveAt("a", { kind: "row", line: "example", lineOffset: 30, offset: 12, reading: true });
   };
-  afterEach(() => leaveAt("a", END));
+  afterEach(() => {
+    act(() => root.unmount());
+    sessionStorage.clear();
+    root = createRoot(host);
+  });
 
   it("opens where it was once that line is drawn", () => {
     leave();
@@ -330,9 +336,36 @@ describe("a conversation left for another page", () => {
     expect(loadEarlier).toHaveBeenCalledTimes(2);
   });
 
+  it("waits for the first read and for every older page, however slow, before it takes the line for gone", () => {
+    leave();
+    show({ tr: { items: [], loading: true, firstRead: false }, drawn: false });
+    act(() => vi.advanceTimersByTime(30_000));
+    const tr = { items: [], authoritative: true };
+    for (let page = 0; page < 3; page++) {
+      show({ tr, earlier: { hasMore: true }, drawn: false });
+      show({ tr, earlier: { hasMore: true, loadingEarlier: true }, drawn: false });
+      act(() => vi.advanceTimersByTime(30_000));
+    }
+    expect(view.away).toBe(true);
+    show();
+    expect(offset()).toBe(30);
+  });
+
+  it("reads back a bounded number of pages, and then goes to the end", () => {
+    leave();
+    const tr = { items: [], authoritative: true };
+    for (let page = 0; page < 2 * SEARCH_PAGES; page++) {
+      show({ tr, earlier: { hasMore: true }, drawn: false });
+      show({ tr, earlier: { hasMore: true, loadingEarlier: true }, drawn: false });
+    }
+    expect(loadEarlier).toHaveBeenCalledTimes(SEARCH_PAGES);
+    show({ tr, earlier: { hasMore: true }, drawn: false });
+    act(() => vi.advanceTimersByTime(4_000));
+    expect(view.isFollowing()).toBe(true);
+  });
+
   it("says there is a new message only when one came meanwhile", () => {
     sid = "a";
-    leaveAt("a", END); // the test before leaves its own
     show();
     wheel(-30);
     scroll(380);
@@ -341,6 +374,64 @@ describe("a conversation left for another page", () => {
     const came = { items: [firstItem, { ...firstItem, id: "came", seq: 11 }] };
     expect(again(came)).toBe(true);
     expect(again(came)).toBe(true); // still not read
+  });
+
+  describe("and a page that is loaded again", () => {
+    const gone: Root[] = [];
+    /** The browser takes the page away: nothing of it is unmounted, its memory goes, and the next one starts from what is stored. */
+    const reload = async (end: () => void) => {
+      end();
+      gone.push(root);
+      host.remove();
+      vi.resetModules();
+      drawnBy = (await import("./use-chat-scroll")).useChatScroll;
+      host = document.body.appendChild(document.createElement("div"));
+      root = createRoot(host);
+    };
+    const pagehide = () => void window.dispatchEvent(new Event("pagehide"));
+    const hidden = () => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    beforeEach(() => { sid = "a"; });
+    afterEach(() => {
+      act(() => gone.splice(0).forEach((page) => page.unmount()));
+      drawnBy = useChatScroll;
+    });
+
+    it.each([["reloads", pagehide], ["is discarded in the background", hidden]])("opens at the row that was read when it %s", async (_, end) => {
+      show();
+      wheel(-30);
+      scroll(370);
+      expect(offset()).toBe(30);
+      await reload(end);
+      metrics.top = 0;
+      metrics.rowStart = 700; // more of the conversation is above it now
+      show({ tr: { items: [], loading: true }, drawn: false });
+      expect(view.away).toBe(true);
+      show();
+      expect(offset()).toBe(30);
+      expect(view.newSince).toBe(false);
+    });
+
+    it("opens at the end when it was read there, whatever place an earlier page left", async () => {
+      leave();
+      show();
+      act(() => view.toEnd());
+      await reload(pagehide);
+      show();
+      expect(view.isFollowing()).toBe(true);
+      expect(metrics.top).toBe(maxTop());
+    });
+
+    it("opens at the end when what the tab kept cannot be read", async () => {
+      leave();
+      const [key] = Object.keys(sessionStorage);
+      for (const broken of ["{", "null", "{\"line\":3}"]) {
+        sessionStorage.setItem(key!, broken);
+        expect(leftAt("a")).toEqual(END);
+      }
+    });
   });
 
   it("leaves another one's at its own end: that one never had the line", () => {

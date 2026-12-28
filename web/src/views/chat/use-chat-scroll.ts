@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { SEARCH_PAGES } from "../../lib/chat-search";
 import { NO_HOVER, useMedia } from "../../lib/viewport";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { useLanding } from "../cockpit/pull-out";
@@ -14,7 +15,7 @@ import type { Stitched } from "./useEarlierStretches";
 import type { Transcript } from "./useTranscript";
 
 type ScrollOptions = {
-  /** The conversation, when it has the page: its place is kept while another page has the middle. */
+  /** The conversation, when it has the page: its place is kept while another page has the middle, and through a reload. */
   sid?: string;
   isMain: boolean;
   tr: Transcript;
@@ -202,23 +203,26 @@ export function useChatScroll({
     return () => sizes.disconnect();
   }, [scrollEl, ownsScroll, settle]);
 
+  useEffect(() => setFollowing.current?.(opened.kind === "end"), [opened]);
+
+  // Back at a place further up than the page kept of the conversation: read back to it, SEARCH_PAGES pages at most. A line that
+  // has not come while nothing is on its way is not in the conversation any more: the chat goes to its end.
+  const { hasMore, loadingEarlier, loadEarlier } = earlier;
+  const readBack = useRef(0);
   useEffect(() => {
-    setFollowing.current?.(opened.kind === "end");
-    if (opened.kind === "end") return;
+    if (opened.kind === "end" || !tr.firstRead || loadingEarlier) return;
+    const missing = () => place.current === opened && !opened.node;
+    if (missing() && sought.current !== opened && scroller.current?.clientHeight && tr.authoritative && hasMore && readBack.current < SEARCH_PAGES) {
+      readBack.current++;
+      void loadEarlier({ continueCollapsed: true });
+    }
     const late = window.setTimeout(() => {
-      if (place.current !== opened || opened.node) return;
+      if (!missing()) return;
       follow(true);
       settle();
     }, GIVE_UP_MS * 2);
     return () => clearTimeout(late);
-  }, [opened, follow, settle]);
-
-  // Back at a place further up than the page kept of the conversation: read back to it.
-  const { hasMore, loadingEarlier, loadEarlier } = earlier;
-  useEffect(() => {
-    if (opened.kind === "end" || opened.node || place.current !== opened || sought.current === opened) return;
-    if (scroller.current?.clientHeight && tr.authoritative && hasMore && !loadingEarlier) void loadEarlier({ continueCollapsed: true });
-  }, [opened, tr.authoritative, hasMore, loadingEarlier, loadEarlier]);
+  }, [opened, tr.firstRead, tr.authoritative, hasMore, loadingEarlier, loadEarlier, follow, settle]);
 
   const lastId = (tr.latestItems ?? tr.items).at(-1)?.id;
   /** The newest message the reader was told of. */
@@ -230,7 +234,19 @@ export function useChatScroll({
   }, [lastId, isFollowing]);
   const unread = useRef(false);
   unread.current = newSince;
-  useLayoutEffect(() => sid ? () => leaveAt(sid, place.current, unread.current ? undefined : newest.current) : undefined, [sid]);
+  useLayoutEffect(() => {
+    if (!sid) return;
+    const leave = () => leaveAt(sid, place.current, unread.current ? undefined : newest.current);
+    // The page can be loaded again by itself, and one out of sight can go without another word.
+    const hidden = () => { if (document.visibilityState === "hidden") leave(); };
+    addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      removeEventListener("pagehide", leave);
+      document.removeEventListener("visibilitychange", hidden);
+      leave();
+    };
+  }, [sid]);
 
   // Words sent from a task's window land at the end. From further up the chat glides there, over one screen at most, so
   // it is there before they are. Ahead of the effect that settles on what was sent.

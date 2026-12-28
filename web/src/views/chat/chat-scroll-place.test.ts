@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it } from "vitest";
-import { locatePlace, readingPlace } from "./chat-scroll-place";
+import { afterEach, describe, expect, it } from "vitest";
+import { leaveAt, leftAt, locatePlace, readingPlace, type RowPlace } from "./chat-scroll-place";
 
 /** Builds nested boxes whose places come from `data-box="top,height"`, in the scroller's own coordinates. */
 function scroller(html: string): HTMLElement {
@@ -14,7 +14,7 @@ function scroller(html: string): HTMLElement {
   for (const node of [el, ...el.querySelectorAll("*")]) node.getBoundingClientRect = () => box(node);
   return el;
 }
-afterEach(() => document.body.replaceChildren());
+afterEach(() => { document.body.replaceChildren(); sessionStorage.clear(); });
 
 const TALL = `
   <div data-line="first"><section data-box="0,100"></section></div>
@@ -58,4 +58,34 @@ it("has no place once the work being read was folded away with it", () => {
   el.querySelector("#read")!.remove();
   el.querySelector('[data-line="long"] > section')!.setAttribute("data-box", "100,200");
   expect(locatePlace(el, place)).toBeUndefined();
+});
+
+describe("a place come back to after a reload", () => {
+  /** An exchange: a message, a stretch of work with its steps opened or not, and the reply under it. */
+  const exchange = (opened: boolean) => {
+    const work = opened ? 1030 : 30, steps = '<div data-items="call#0 result#0" data-box="530,500"></div>';
+    return scroller(`<div data-line="seg"><section data-box="0,${work + 2100}">
+      <div data-items="in#0" data-box="0,100"></div>
+      <div data-group-id="work-7.0" data-box="100,${work}">${opened ? steps : ""}</div>
+      <div data-items="out#0" data-box="${work + 100},2000"><p id="read" data-box="${work + 700},400"></p></div>
+    </section></div>`);
+  };
+  /** Left at `top` with the work opened, and found again where it is folded. */
+  const reopened = (top: number) => {
+    const before = exchange(true);
+    before.scrollTop = top;
+    leaveAt("s", readingPlace(before));
+    const after = exchange(false);
+    return { after, at: locatePlace(after, leftAt("s") as RowPlace) };
+  };
+
+  it("has the words that were read where they were, with the work over them folded again", () => {
+    const { after, at } = reopened(1750); // 20 px into the paragraph
+    expect(at).toEqual({ node: after.querySelector('[data-items="out#0"]'), offset: -620 });
+  });
+
+  it("has the work whose steps were read, folded, at the top of the view", () => {
+    const { after, at } = reopened(600);
+    expect(at).toEqual({ node: after.querySelector("[data-group-id]"), offset: 0 });
+  });
 });
