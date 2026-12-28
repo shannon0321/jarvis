@@ -97,17 +97,7 @@ func (d *DB) NorthStarWeeklyTodoAgents(ctx context.Context) ([]TodoAgentRow, boo
 
 // NorthStarWeeklyArchiveCount reads only the activity timestamps the age metric uses.
 func (d *DB) NorthStarWeeklyArchiveCount(ctx context.Context, cutoff time.Time) (int, error) {
-	ready, err := northStarWeeklySchema(ctx, d, "session_archives", "archived", "session_updated_at")
-	if err != nil {
-		return 0, err
-	}
-	query := `SELECT session_updated_at FROM session_archives WHERE archived = 1`
-	if !ready {
-		// The CLI also reads pre-migration databases without opening them for writes.
-		query = `SELECT item.value ->> '$.session.updated_at' FROM settings, json_each(settings.value) AS item
-			WHERE settings.key = 'sessions.archived' AND item.value ->> '$.archived' = 1`
-	}
-	rows, err := d.Query(ctx, query)
+	rows, err := d.Query(ctx, `SELECT session_updated_at FROM session_archives WHERE archived = 1`)
 	if err != nil {
 		return 0, err
 	}

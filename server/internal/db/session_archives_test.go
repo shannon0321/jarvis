@@ -2,12 +2,10 @@ package db
 
 import (
 	"encoding/json"
-	"io/fs"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -37,19 +35,9 @@ func storedSettingValue(t *testing.T, d *DB, key string) string {
 	return value
 }
 
-func TestSessionArchivesBackfillAndLegacySettings(t *testing.T) {
+func TestSessionArchivesTakeOverTheirCopies(t *testing.T) {
 	ctx := t.Context()
-	previous := fstest.MapFS{}
-	if err := fs.WalkDir(migrations, "migrations/manager", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || entry.Name() >= "20261225192016_session_archives.sql" {
-			return err
-		}
-		body, err := fs.ReadFile(migrations, path)
-		previous[path] = &fstest.MapFile{Data: body}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	previous, ddl := migrationsBefore(t, "manager", "_session_archives.sql")
 	path := filepath.Join(t.TempDir(), "manager.sqlite")
 	old, err := openFile(ctx, path, ManagerSet, "rwc")
 	if err != nil {
@@ -80,9 +68,6 @@ func TestSessionArchivesBackfillAndLegacySettings(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := old.NorthStarWeeklyArchiveCount(ctx, closed); err != nil || count != 1 {
-		t.Fatalf("pre-migration archive count: %d %v", count, err)
-	}
 	stale := visibility
 	stale.Archived, stale.ChangedAt = false, at.Truncate(time.Second)
 	if err := old.PutSetting(ctx, sessionArchivesSetting, map[string]any{
@@ -103,6 +88,9 @@ func TestSessionArchivesBackfillAndLegacySettings(t *testing.T) {
 	defer d.Close()
 	if err := d.migrateFrom(ctx, migrations); err != nil {
 		t.Fatal(err)
+	}
+	if left, err := d.SettingsPrefix(ctx, sessionArchivesSetting); err != nil || len(left) != 0 {
+		t.Fatalf("copies left after the table took them over: %d %v", len(left), err)
 	}
 	if count, err := d.NorthStarWeeklyArchiveCount(ctx, at); err != nil || count != 0 {
 		t.Fatalf("archive exactly at the age cutoff: %d %v", count, err)
@@ -137,20 +125,14 @@ func TestSessionArchivesBackfillAndLegacySettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Replaying the migration itself leaves the primary row alone even if the mirror differs.
-	ddl, err := fs.ReadFile(migrations, "migrations/manager/20261225192016_session_archives.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.Exec(ctx, string(ddl)); err != nil {
+	// Replaying the migration itself leaves the row alone even if a copy differs.
+	if _, err := d.Exec(ctx, ddl); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err = d.SessionArchive(ctx, row.MachineID, row.SessionID)
 	if err != nil || !ok || !got.Archived || got.ChangedAt != at {
 		t.Fatalf("migration replay replaced primary visibility: ok=%v err=%v row=%+v", ok, err, got)
 	}
-	legacyVisibility := storedSettingValue(t, d, sessionArchivesSetting)
-	legacyNative := storedSettingValue(t, d, nativeArchivesSetting)
 	visibility.Archived, visibility.ClosedAt, visibility.ForcedWaitStatus = false, time.Time{}, ""
 	native.Archived, native.State, native.Error, native.Via = false, "done", "", "demo"
 	if err := d.PutSessionArchives(ctx, []SessionArchive{visibility}, &native); err != nil {
@@ -162,21 +144,6 @@ func TestSessionArchivesBackfillAndLegacySettings(t *testing.T) {
 	if got, ok, err := d.NativeSessionArchive(ctx, native.MachineID, native.SessionID); err != nil || !ok || got != native {
 		t.Fatalf("normalized native update: ok=%v err=%v row=%+v", ok, err, got)
 	}
-	d.Close()
-	old, err = openFile(ctx, path, ManagerSet, "rw")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer old.Close()
-	if err := old.migrateFrom(ctx, previous); err != nil {
-		t.Fatal(err)
-	}
-	if storedSettingValue(t, old, sessionArchivesSetting) != legacyVisibility {
-		t.Fatal("archive write changed the legacy visibility setting")
-	}
-	if storedSettingValue(t, old, nativeArchivesSetting) != legacyNative {
-		t.Fatal("archive write changed the legacy native setting")
-	}
 }
 
 func TestSessionArchivesIgnoreNonObjectSettings(t *testing.T) {
@@ -186,23 +153,16 @@ func TestSessionArchivesIgnoreNonObjectSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	ddl, err := fs.ReadFile(migrations, "migrations/manager/20261225192016_session_archives.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, ddl := migrationsBefore(t, "manager", "_session_archives.sql")
 	for _, value := range []any{nil, "", []string{"demo"}} {
 		if err := d.PutSettings(ctx, map[string]any{sessionArchivesSetting: value, nativeArchivesSetting: value}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.Exec(ctx, string(ddl)); err != nil {
+		if _, err := d.Exec(ctx, ddl); err != nil {
 			t.Fatalf("backfill from %T: %v", value, err)
 		}
-		legacy := storedSettingValue(t, d, nativeArchivesSetting)
 		if err := d.PutNativeSessionArchive(ctx, NativeSessionArchive{MachineID: "demo", SessionID: "demo-session", State: "pending"}); err != nil {
 			t.Fatal(err)
-		}
-		if storedSettingValue(t, d, nativeArchivesSetting) != legacy {
-			t.Fatalf("native write changed the %T legacy setting", value)
 		}
 	}
 }

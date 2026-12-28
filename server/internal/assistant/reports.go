@@ -141,8 +141,6 @@ func (st todoStage) otherPRFacts() []TodoPRStatus {
 	return out
 }
 
-const reportStagesKey = "assistant.todo_stages"
-
 // empty: st keeps nothing (its row can go).
 func keptPRs(prs []string, pr string) []string {
 	out := append(slices.DeleteFunc(slices.Clone(prs), func(p string) bool { return p == pr }), pr)

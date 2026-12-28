@@ -1733,6 +1733,13 @@ func replaceTestTodoItems(edit todo.Edit, items map[string]*Todo) {
 	}
 }
 
+// Where memStore keeps the records that have a table of their own in the database.
+const (
+	agentNamingKey  = "agent.naming.v1"
+	reportStagesKey = "assistant.todo_stages"
+	acceptanceKey   = "assistant.acceptance"
+)
+
 func (m *memStore) AgentName(ctx context.Context, machine, session string) (json.RawMessage, error) {
 	return m.assistantRecord(ctx, agentNamingKey, agentNameKey(machine, session))
 }

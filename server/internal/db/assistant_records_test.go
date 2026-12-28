@@ -3,31 +3,14 @@ package db
 import (
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/fstest"
 )
 
-func TestNormalizedAssistantTablesBackfillAndLegacySettings(t *testing.T) {
+func TestAssistantTablesTakeOverTheirCopies(t *testing.T) {
 	ctx := t.Context()
-	previous := fstest.MapFS{}
-	var migration []byte
-	if err := fs.WalkDir(migrations, "migrations/manager", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		body, err := fs.ReadFile(migrations, path)
-		if strings.HasSuffix(path, "_normalized_assistant_tables.sql") {
-			migration = body
-		} else {
-			previous[path] = &fstest.MapFile{Data: body}
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	previous, migration := migrationsBefore(t, "manager", "_normalized_assistant_tables.sql")
 	path := filepath.Join(t.TempDir(), "manager.sqlite")
 	old, err := openFile(ctx, path, ManagerSet, "rwc")
 	if err != nil {
@@ -76,7 +59,7 @@ func TestNormalizedAssistantTablesBackfillAndLegacySettings(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := old.Exec(ctx, string(migration)); err != nil {
+		if _, err := old.Exec(ctx, migration); err != nil {
 			t.Fatalf("backfill of %s: %v", invalid, err)
 		}
 		for _, tc := range tests {
@@ -117,16 +100,18 @@ func TestNormalizedAssistantTablesBackfillAndLegacySettings(t *testing.T) {
 				}
 			}
 			check(tc.initial)
-			before := storedSettingValue(t, old, tc.key)
+			if left, err := d.SettingsPrefix(ctx, tc.key); err != nil || len(left) != 0 {
+				t.Fatalf("copies left after the table took them over: %d %v", len(left), err)
+			}
 			if err := tc.put(d, tc.replacement); err != nil {
 				t.Fatal(err)
 			}
 			check(tc.replacement)
-			if storedSettingValue(t, old, tc.key) != before {
-				t.Fatalf("update changed legacy setting %s", tc.key)
+			// Migration replay preserves newer rows even when a copy differs.
+			if err := d.PutSetting(ctx, tc.key, map[string]json.RawMessage{tc.id: tc.initial}); err != nil {
+				t.Fatal(err)
 			}
-			// Migration replay preserves newer rows even when the legacy value differs.
-			if _, err := d.Exec(ctx, string(migration)); err != nil {
+			if _, err := d.Exec(ctx, migration); err != nil {
 				t.Fatal(err)
 			}
 			check(tc.replacement)
@@ -136,15 +121,11 @@ func TestNormalizedAssistantTablesBackfillAndLegacySettings(t *testing.T) {
 		t.Fatalf("settled acceptance is active: %d, %v", len(active), err)
 	}
 	for _, tc := range tests[1:] {
-		before := storedSettingValue(t, old, tc.key)
 		if err := tc.put(d, nil); err != nil {
 			t.Fatal(err)
 		}
 		if row, err := tc.read(d); err != nil || row != nil {
 			t.Fatalf("normalized deletion from %s: %s, %v", tc.table, row, err)
-		}
-		if storedSettingValue(t, old, tc.key) != before {
-			t.Fatalf("deletion changed legacy setting %s", tc.key)
 		}
 	}
 }

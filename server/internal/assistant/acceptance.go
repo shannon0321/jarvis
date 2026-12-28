@@ -19,10 +19,7 @@ import (
 // board and the web app show it. "Pass" (the button, a reply saying so, or the web Accept button) marks the task verified; any other reply to the card is written into the todo's
 // decisions and sent to the agent that did the work. One still not accepted is asked again the next morning.
 
-const (
-	acceptanceKey       = "assistant.acceptance"
-	outsideDecisionsKey = "assistant.outside_decisions"
-)
+const outsideDecisionsKey = "assistant.outside_decisions"
 
 // decisionAgentReply is preserved when reading historical supervision cards.
 type decisionAgentReply struct {

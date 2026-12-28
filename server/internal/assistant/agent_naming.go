@@ -18,13 +18,11 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-const agentNamingKey = "agent.naming.v1"
-
 type agentNameRecord = agentnaming.Record
 
 type agentNamingBook struct {
 	mu        sync.Mutex
-	writeMu   sync.Mutex // serializes naming record read-modify-write, including the rollback mirror
+	writeMu   sync.Mutex // serializes naming record read-modify-write
 	records   map[[2]string]agentNameRecord
 	pending   map[string][]proto.Session
 	running   bool

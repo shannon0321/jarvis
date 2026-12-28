@@ -60,22 +60,7 @@ func TestDroppingTheUnusedTablesLeavesTheRestAlone(t *testing.T) {
 	} {
 		t.Run(c.part, func(t *testing.T) {
 			ctx := t.Context()
-			names, err := fs.Glob(migrations, "migrations/"+c.part+"/*.sql")
-			if err != nil {
-				t.Fatal(err)
-			}
-			older, drop := fstest.MapFS{}, ""
-			for _, name := range names {
-				body, err := migrations.ReadFile(name)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if strings.HasSuffix(name, "_drop_unused_tables.sql") {
-					drop = string(body)
-					break
-				}
-				older[name] = &fstest.MapFile{Data: body}
-			}
+			older, drop := migrationsBefore(t, c.part, "_drop_unused_tables.sql")
 			d, err := openFile(ctx, filepath.Join(t.TempDir(), c.part+".sqlite"), c.sets, "rwc")
 			if err != nil {
 				t.Fatal(err)
@@ -119,6 +104,67 @@ func TestDroppingTheUnusedTablesLeavesTheRestAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The settings migration deletes the keys it names and no other, whatever they hold.
+func TestDeletingTheOldSettingsLeavesTheRestAlone(t *testing.T) {
+	ctx := t.Context()
+	older, body := migrationsBefore(t, "manager", "_delete_old_settings.sql")
+	d, err := openFile(ctx, filepath.Join(t.TempDir(), "manager.sqlite"), ManagerSet, "rwc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := d.migrateFrom(ctx, older); err != nil {
+		t.Fatal(err)
+	}
+	named := regexp.MustCompile(`(?m)^    '(\S+)',?$`).FindAllStringSubmatch(body, -1)
+	if len(named) != 18 {
+		t.Fatalf("the migration names %d settings; 5 copies and 13 unused ones are approved", len(named))
+	}
+	stays := []string{"assistant", "assistant.owner", "botmux/box", "bots.feishu", "sessions.archived.other"}
+	for _, m := range named {
+		if err := d.PutSetting(ctx, m[1], map[string]string{"kept": "nothing"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range stays {
+		if err := d.PutSetting(ctx, key, "stays"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.Exec(ctx, body); err != nil {
+		t.Fatal(err)
+	}
+	left, err := d.SettingsPrefix(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(left)); !slices.Equal(got, stays) {
+		t.Fatalf("settings left: %v, want %v", got, stays)
+	}
+}
+
+// migrationsBefore are part's migrations older than the one whose name ends in suffix, and that one's statements.
+func migrationsBefore(t *testing.T, part, suffix string) (fstest.MapFS, string) {
+	t.Helper()
+	names, err := fs.Glob(migrations, "migrations/"+part+"/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := fstest.MapFS{}
+	for _, name := range names {
+		body, err := migrations.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(name, suffix) {
+			return older, string(body)
+		}
+		older[name] = &fstest.MapFile{Data: body}
+	}
+	t.Fatalf("no %s migration ends in %s", part, suffix)
+	return nil, ""
 }
 
 // schemaAndRows are the table and the statement of every schema object by its name, and every table's row count.
