@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
@@ -162,9 +163,16 @@ func taskAgentsSettled(t Todo, agents []proto.Session) bool {
 }
 
 func taskAgentSettled(c proto.Session) bool {
+	return taskAgentSettledAt(c, time.Now())
+}
+
+func taskAgentSettledAt(c proto.Session, now time.Time) bool {
 	if c.Status != proto.StatusDone && c.Status != proto.StatusIdle ||
 		c.State == proto.StateWorking || c.State == proto.StateNeedsYou ||
 		c.PendingInteractions > 0 || c.BackgroundWorking || c.BackgroundWaiting || backgroundRunning(c) {
+		return false
+	}
+	if sessionwait.HasOneShotTimer(&c, now) {
 		return false
 	}
 	w := c.Work

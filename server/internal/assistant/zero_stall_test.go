@@ -877,3 +877,72 @@ func TestParentGoalWithOpenPartsIsNotFlaggedTaskStalled(t *testing.T) {
 		t.Fatalf("after last child part closed with parent left open: want task_stalled, got %+v", pendingFaults(s, parent.ID))
 	}
 }
+
+func TestWorkerWaitingOnOneShotTimerIsNotStopped(t *testing.T) {
+	s, f, todo, w := zeroStallTask(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Add(time.Minute)
+	withTimer := func(spec *proto.TimerSpec) proto.Session {
+		row := workerRow(w, proto.StatusDone, now)
+		row.Facets = &proto.SessionFacets{
+			Turn:   &proto.TurnState{ID: "turn-timer", StartedAt: now.Add(-time.Second)},
+			Timers: []proto.TaskFacet{{Status: proto.TaskStatusScheduled, Timer: spec}},
+		}
+		return row
+	}
+
+	// A 90s one-shot timer causes no worker_stopped wake and no stallWatch wake.
+	row := withTimer(&proto.TimerSpec{NextAt: now.Add(90 * time.Second), Prompt: "check build"})
+	if s.workerTurnSettledAt(ctx, w.MachineID, row, now) {
+		t.Fatal("90s one-shot timer triggered worker_stopped")
+	}
+	f.setSessions(w.MachineID, row)
+	s.superviseWatch(ctx, now)
+	s.superviseWatch(ctx, now.Add(60*time.Second))
+	if got := pendingFaults(s, todo.ID); len(got) != 0 {
+		t.Fatalf("90s one-shot timer caused stall fault: %+v", got)
+	}
+
+	// Once the timer passes (past late = 5m) with no new turn, the worker settles and wakes the supervisor once.
+	after := now.Add(90*time.Second + 5*time.Minute + time.Second)
+	if !s.workerTurnSettledAt(ctx, w.MachineID, row, after) {
+		t.Fatal("expired one-shot timer with no new turn did not settle worker")
+	}
+
+	// A repeating cron timer leaves standing patrols reporting each round.
+	cronRow := withTimer(&proto.TimerSpec{NextAt: now.Add(5 * time.Minute), Cron: "*/5 * * * *", Prompt: "patrol"})
+	if !s.workerTurnSettledAt(ctx, w.MachineID, cronRow, now) {
+		t.Fatal("repeating cron timer should still allow worker_stopped")
+	}
+}
+
+func TestOneLostWorkerEmitsOneSignalWithSessionError(t *testing.T) {
+	s, f, todo, w := zeroStallTask(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	working := workerRow(w, proto.StatusWorking, now)
+	lost := workerRow(w, proto.StatusOffline, now)
+	lost.TurnError = "upstream gateway closed stream"
+
+	s.setSessions(w.MachineID, []proto.Session{working})
+	s.setSessions(w.MachineID, []proto.Session{lost})
+	fleetSettled(s)
+
+	faults := pendingFaults(s, todo.ID)
+	g, ok := faults[supervision.StallWorkerOffline]
+	if !ok || !strings.Contains(g.Detail, "upstream gateway closed stream") {
+		t.Fatalf("pending faults = %+v, want worker_offline carrying session TurnError", faults)
+	}
+	// A subsequent orphan check and stallWatch pass must not emit a second supervisor wake for the same loss.
+	clearPending(s)
+	f.setSessions(w.MachineID, lost)
+	s.orphanWatch(ctx, now)
+	s.orphanWatch(ctx, now.Add(10*time.Minute))
+	if sig, ok := s.orphanSignal(todoNow(s, todo.ID)); ok {
+		t.Fatalf("orphanSignal emitted duplicate fault after workerLostIf: %+v", sig)
+	}
+	s.superviseWatch(ctx, now.Add(30*time.Second))
+	if dup := pendingFaults(s, todo.ID); len(dup) != 0 {
+		t.Fatalf("stallWatch emitted duplicate supervisor fault after workerLostIf: %+v", dup)
+	}
+}

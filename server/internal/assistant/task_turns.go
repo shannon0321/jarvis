@@ -1106,10 +1106,14 @@ func workerTurn(row proto.Session) *proto.TurnState {
 }
 
 func workerTurnFinished(row proto.Session) bool {
+	return workerTurnFinishedAt(row, time.Now())
+}
+
+func workerTurnFinishedAt(row proto.Session, now time.Time) bool {
 	if row.Status == proto.StatusInterrupted && row.TurnError != "" {
 		row.Status = proto.StatusDone
 	}
-	return taskAgentSettled(row)
+	return taskAgentSettledAt(row, now)
 }
 
 // workerTurnSettled also handles a worker in a group whose peers are still working.
@@ -1118,7 +1122,7 @@ func (s *Service) workerTurnSettled(ctx context.Context, machine string, row pro
 }
 
 func (s *Service) workerTurnSettledAt(ctx context.Context, machine string, row proto.Session, at time.Time) bool {
-	if !workerTurnFinished(row) {
+	if !workerTurnFinishedAt(row, at) {
 		return false
 	}
 	machine = s.canonical(machine)

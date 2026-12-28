@@ -14,6 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/channels"
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
@@ -903,13 +904,21 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 		f.Undelivered, supervisor = waiting.Delivery.Since, waiting.Delivery.To
 	}
 	finished := finishedExits(t, agents) // no loss: their done reports are reviewed
+	activeAgents := slices.DeleteFunc(slices.Clone(agents), func(c proto.Session) bool {
+		_, done := finished[c.SessionID]
+		return done
+	})
 	f.Live, f.Lost = supervision.WorkerFacts(supervision.CountActive(t.Agents, func(a TodoAgent) bool {
 		_, done := finished[a.SessionID]
 		return bound(a) && !done
-	}), pending, slices.DeleteFunc(slices.Clone(agents), func(c proto.Session) bool {
-		_, done := finished[c.SessionID]
-		return done
-	}))
+	}), pending, activeAgents)
+	if f.Live == 0 && f.Lost == "" {
+		for _, c := range activeAgents {
+			if sessionwait.HasOneShotTimer(&c, now) {
+				f.Live++
+			}
+		}
+	}
 	_, gone := s.orphanOf(t.ID) // its computer has been away for longer than it is waited for: nothing is left unknown
 	// A computer that connected a moment ago lists its Agents once it has found them. Waited for once per loss, not once
 	// per connection: a worker that is gone for good is told on a computer that keeps reconnecting too, and once.
@@ -958,8 +967,11 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 	if undelivered && st.Reason == supervision.StallSupervisorGone {
 		g.Detail = supervision.UndeliveredDetail(st, supervision.Signal(waiting), now)
 	}
+	s.supervise.mu.Lock()
+	alreadyFaulted := s.supervise.workerFaults[t.ID] != ""
+	s.supervise.mu.Unlock()
 	switch {
-	case act == supervision.StallWakeSupervisor && !orphaned: // an orphaned task's session_gone is that wake (orphanSignal)
+	case act == supervision.StallWakeSupervisor && !orphaned && !(alreadyFaulted && f.Lost != ""): // an orphaned task's session_gone or workerLostIf is that wake
 		g.FaultKind = cmp.Or(f.Lost, g.FaultKind)
 		s.signal(g)
 	case act == supervision.StallEscalateMain && (st.Reason != supervision.StallSupervisorGone || f.SupervisorLive || !s.supervisorGone(ctx, supervisor, false)):
@@ -1070,8 +1082,10 @@ func (s *Service) workerLostIf(machine string, was turnPrev, sess proto.Session,
 				return // it reported done first: finishedExits
 			}
 			if lead, led := todoSupervisorAgent(t); ok && t.Supervision != nil && !(led && lead.SessionID == id) && !s.isTodoHelperSession(t, machine, id) && s.supervise.lost.Allow(machine+"/"+id, now, supervision.LostCooldown) {
+				s.noteWorkerFault(t.ID, id)
+				detail := cmp.Or(strings.TrimSpace(sess.TurnError), strings.TrimSpace(sess.StartError), "its worker Agent went "+strings.TrimPrefix(kind, "worker_")+" mid-run")
 				s.signal(superviseSignal{Todo: t.ID, Machine: machine, Session: id, Kind: sigWorkerFault, FaultKind: kind, At: now,
-					Key: kind + ":" + id + "@" + now.UTC().Format(time.RFC3339), Detail: "its worker Agent went " + strings.TrimPrefix(kind, "worker_") + " mid-run"})
+					Key: kind + ":" + id + "@" + now.UTC().Format(time.RFC3339), Detail: detail})
 			}
 		})
 	}

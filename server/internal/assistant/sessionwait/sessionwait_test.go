@@ -240,3 +240,32 @@ func TestAWaitNeverStandsBesideATurn(t *testing.T) {
 		}
 	}
 }
+
+func TestHasOneShotTimerDistinguishesOneShotFromRepeatingAndExpired(t *testing.T) {
+	t.Parallel()
+	oneShot := idle(timer(90*time.Second, "check deploy"))
+	if !HasOneShotTimer(&oneShot, now) {
+		t.Fatal("active 90s one-shot timer should be true")
+	}
+	if HasOneShotTimer(&oneShot, now.Add(90*time.Second+late)) {
+		t.Fatal("expired one-shot timer past late should be false")
+	}
+	cron := idle(func(s *proto.Session) {
+		s.Facets = &proto.SessionFacets{Timers: []proto.TaskFacet{{
+			Status: proto.TaskStatusScheduled,
+			Timer:  &proto.TimerSpec{NextAt: now.Add(time.Minute), Cron: "*/5 * * * *", Prompt: "patrol"},
+		}}}
+	})
+	if HasOneShotTimer(&cron, now) {
+		t.Fatal("repeating cron timer should not count as one-shot")
+	}
+	interval := idle(func(s *proto.Session) {
+		s.Facets = &proto.SessionFacets{Timers: []proto.TaskFacet{{
+			Status: proto.TaskStatusScheduled,
+			Timer:  &proto.TimerSpec{NextAt: now.Add(time.Minute), IntervalS: 300, Prompt: "patrol"},
+		}}}
+	})
+	if HasOneShotTimer(&interval, now) {
+		t.Fatal("repeating interval timer should not count as one-shot")
+	}
+}

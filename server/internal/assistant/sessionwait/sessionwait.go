@@ -113,6 +113,21 @@ func rests(s *proto.Session) bool {
 	return s.State == proto.StateIdle || s.State == proto.StateUnread || s.State == proto.StateUnknown
 }
 
+// HasOneShotTimer reports whether s rests on an active one-shot timer it set itself (not a repeating cron or interval
+// patrol) whose fire time has not gone past late. A worker waiting on such a timer is not stopped.
+func HasOneShotTimer(s *proto.Session, now time.Time) bool {
+	if s == nil || s.Facets == nil {
+		return false
+	}
+	for _, t := range s.Facets.Timers {
+		if t.Timer != nil && t.Status == proto.TaskStatusScheduled && t.Timer.IntervalS == 0 && t.Timer.Cron == "" &&
+			!t.Timer.NextAt.IsZero() && now.Before(t.Timer.NextAt.Add(late)) {
+			return true
+		}
+	}
+	return false
+}
+
 // timers are the times s set itself, the soonest first; a cron's next one is not known. One long past its time woke nobody.
 func timers(s *proto.Session, now time.Time) []proto.TimerSpec {
 	var out []proto.TimerSpec
