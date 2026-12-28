@@ -1,7 +1,7 @@
 {
   "signed_out": "这个浏览器的登录已失效，可能在「设置 › 设备」里被撤销了。请重新连接。",
   "link_token_invalid": "登录链接已失效，请重新获取。",
-  "title_profile": "Persona 的资料",
+  "title_profile": "助手的资料",
   "title_inbox": "收件箱",
   "title_routines": "定时任务",
   "title_todos": "待办",
@@ -23,5 +23,6 @@
   "title_agent_archives": "已归档的 Agent",
   "new_version": "新版本已就绪",
   "new_version_reload": "立即刷新",
-  "title_request": "请求"
+  "title_request": "请求",
+  "title_welcome": "欢迎"
 }

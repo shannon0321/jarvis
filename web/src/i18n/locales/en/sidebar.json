@@ -6,7 +6,7 @@
   "nav_terminal": "Terminals",
   "nav_settings": "Settings",
   "search": "Search",
-  "persona_chats": "Persona chats",
+  "persona_chats": "{assistant} chats",
   "new_agent": "New agent",
   "no_folder": "Not in any folder",
   "earlier": "Earlier",
@@ -56,11 +56,12 @@
   "resize_label": "Drag to resize the sidebar",
   "resize_title": "Drag to resize, double-click to reset",
   "assistants": "Assistants",
-  "switched_to": "Switched to {name}",
+  "switched_to": "Switched to {assistant}",
   "switcher_label_waiting": "{name}. Another assistant has something waiting for you",
   "codex_waiting": "Waiting for its first message",
   "interrupted_muted": "Interrupted",
   "supervisor_tag": "Supervisor of: {title}",
   "supervisor_mark": "Supervisor",
-  "assistant_profile": "Assistant profile"
+  "assistant_profile": "Assistant profile",
+  "owner_assistant": "{person}'s assistant"
 }

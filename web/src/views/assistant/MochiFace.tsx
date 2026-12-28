@@ -1,19 +1,22 @@
 // 团子, the default look until the butler (ui/butler) took its place: the white blob of the app icon of its days (public/mochi.png), waving
-// on its paper disc (a dark disc in the dark), outlined in ink, with its orange cheek. It is drawn in the icon's 1024 px coordinates
-// moved into the disc, so the two stay one picture. It keeps the icon's colors (the
+// on its paper (dark in the dark), a rounded square like every assistant, outlined in ink, with its orange cheek. It is drawn in the icon's
+// 1024 px coordinates moved into the square, so the two stay one picture. It keeps the icon's colors (the
 // --mochi-* tokens in styles.css), not the page's accent; asleep (offline) it turns gray with its eyes shut
 // (--mochi-sleep-*), its outline and shadow from their own tokens so the dark disc keeps its ink edge (#12090). Each
 // state reads from its first frame alone; the motion runs in face-motion.ts (Web Animations) and stops with reduced motion.
 import { useId } from "react";
 import type { PersonaState } from "../../lib/persona";
+import { ASSISTANT_SHAPE } from "../../ui/AssistantAvatar";
 import { cx } from "../../ui/atoms";
 import { useFaceMotion } from "./face-motion";
 
-/** Icon pixels into the disc: a little larger than the icon's square, so the body fills the circle. */
+/** The square's corner, as round as every assistant's (26 %). */
+const CORNER = 266;
+/** Icon pixels into the square: a little larger than the icon's square, so the body fills it. */
 const SCALE = 1.16;
 const ORIGIN = [545, 548] as const;
 const INTO_DISC = `translate(512 512) scale(${SCALE}) translate(${-ORIGIN[0]} ${-ORIGIN[1]})`;
-/** Where the body rocks from (its bottom middle), in the disc. */
+/** Where the body rocks from (its bottom middle), in the square. */
 const PIVOT = `${512 + (500 - ORIGIN[0]) * SCALE}px ${512 + (780 - ORIGIN[1]) * SCALE}px`;
 /** Below this the motion lines and the gloss go and the eyes and cheek grow, so the face still reads. */
 const COMPACT_BELOW = 36;
@@ -40,7 +43,7 @@ export function MochiFace({ size, state = "idle", className }: { size: number; s
   const lines = state === "idle" || state === "needs_you" ? [1, 1, 1] : state === "working" ? [1, 0.35, 0.35] : [];
   const motion = useFaceMotion<SVGSVGElement>(`${state} ${compact}`);
   return (
-    <svg ref={motion} viewBox="0 0 1024 1024" width={size} height={size} aria-hidden className={cx("shrink-0 rounded-full", className)} style={{ width: size, height: size }}>
+    <svg ref={motion} viewBox="0 0 1024 1024" width={size} height={size} aria-hidden className={cx("shrink-0", ASSISTANT_SHAPE, className)} style={{ width: size, height: size }}>
       <defs>
         <linearGradient id={`${id}d`} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" style={{ stopColor: "var(--mochi-disc-top)" }} />
@@ -54,11 +57,11 @@ export function MochiFace({ size, state = "idle", className }: { size: number; s
           <feGaussianBlur stdDeviation="17" />
         </filter>
         <clipPath id={`${id}c`}>
-          <circle cx="512" cy="512" r="512" />
+          <rect width="1024" height="1024" rx={CORNER} />
         </clipPath>
       </defs>
       <g clipPath={`url(#${id}c)`}>
-        <circle cx="512" cy="512" r="512" fill={`url(#${id}d)`} />
+        <rect width="1024" height="1024" fill={`url(#${id}d)`} />
         {state === "working" && (
           <g className="mochi-spin">
             <circle
@@ -103,7 +106,7 @@ export function MochiFace({ size, state = "idle", className }: { size: number; s
         )}
       </g>
       {state === "needs_you" && (
-        <circle cx="512" cy="512" r={512 - ring / 2} fill="none" stroke="var(--mochi-needs-you)" strokeWidth={ring} className="mochi-pulse" />
+        <rect x={ring / 2} y={ring / 2} width={1024 - ring} height={1024 - ring} rx={CORNER - ring / 2} fill="none" stroke="var(--mochi-needs-you)" strokeWidth={ring} className="mochi-pulse" />
       )}
     </svg>
   );

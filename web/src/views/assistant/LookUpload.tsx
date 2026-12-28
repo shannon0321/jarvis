@@ -1,5 +1,5 @@
 // Making an avatar from an image (#2404): the dialog the avatar picker's
-// Upload card opens. Pick an image (or drop one), crop it square with the avatar's circle over it — drag to move; the
+// Upload card opens. Pick an image (or drop one), crop it square with the avatar's rounded square over it — drag to move; the
 // slider, the wheel or a pinch to zoom; arrow keys and + / − from the keyboard — name it, and the hub makes a package
 // of it and chooses it. The geometry, the export and the request are lib/look-upload.ts; the picker (Persona.tsx)
 // opens this and takes the answer.
@@ -322,7 +322,7 @@ function useWidth(ref: React.RefObject<HTMLElement | null>): number {
 }
 
 /**
- * The square the avatar is cut from, with its circle drawn over it: the crop is drawn into a canvas at the box's own
+ * The square the avatar is cut from, with its rounded square drawn over it: the crop is drawn into a canvas at the box's own
  * resolution (sharp at any zoom, the first frame of a GIF, exactly what is sent), and moved by dragging, zoomed by the
  * wheel or a pinch, and from the keyboard by the arrow keys and + / −.
  */
@@ -433,7 +433,8 @@ function CropBox({ image, crop, setCrop, disabled, over, hintId }: { image: Pick
       )}
     >
       <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 size-full" />
-      <span aria-hidden className="crop-ring pointer-events-none absolute inset-0" />
+      {/* the shape the picture will wear (ui/AssistantAvatar ASSISTANT_SHAPE), over the utility's circle */}
+      <span aria-hidden className="crop-ring pointer-events-none absolute inset-0 rounded-[26%]!" />
     </div>
   );
 }

@@ -635,9 +635,21 @@ interface LauncherHealth {
   checked_at?: string;
 }
 
+/** The owner of the screen as their assistant knows them (GET /assistant `owner`, lib/owner.ts). `name` is in effect ("" for none) and
+ *  `chosen` says whether one was ever saved in the app; `hue` is one they share with their assistant on every screen. */
+export interface AssistantOwner {
+  name: string;
+  /** A data URL; left out when there is none. */
+  photo?: string;
+  hue: string;
+  chosen: boolean;
+}
+
 export interface AssistantInfo {
   /** The manager that answered, including the default whose request carried no manager header. */
   manager?: string;
+  /** Left out by a manager from before it. */
+  owner?: AssistantOwner;
   machine_id: string;
   main_machine_id?: string;
   launcher?: string;

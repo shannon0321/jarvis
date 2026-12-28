@@ -1,0 +1,6 @@
+/* A person is a circle and an assistant a rounded square (ui/Faces.tsx), and the two of one installation are on one colour (`--who`, a hue
+   of the page). White letters read on a person's circle in both schemes (theme-contrast.test.ts). */
+.person-avatar { display: inline-flex; flex: none; align-items: center; justify-content: center; border-radius: 999px; background: color-mix(in srgb, var(--who) 88%, #000000); color: #ffffff; font-weight: 600; line-height: 1; user-select: none; }
+.dark .person-avatar { background: color-mix(in srgb, var(--who) 60%, #000000); }
+.assistant-face { display: inline-flex; flex: none; overflow: hidden; background: color-mix(in srgb, var(--who) 20%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--who) 34%, transparent); }
+.dark .assistant-face { background: color-mix(in srgb, var(--who) 34%, var(--page)); }

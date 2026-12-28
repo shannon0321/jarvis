@@ -11,9 +11,11 @@
   "hint_devices": "已登录的手机、浏览器，连新设备",
   "hint_rules": "你定下的长期规矩，所有 Agent 照办",
   "group_basic": "基础设置",
-  "group_yours": "你的 Persona",
+  "group_yours": "你和你的助手",
   "tab_connections": "外部助手",
   "hint_connections": "管理能接收你委托的助手、连接方式和访问权限。",
   "tab_wiring": "能力与流转",
-  "hint_wiring": "工具与 MCP、钩子、收件箱与记录"
+  "hint_wiring": "工具与 MCP、钩子、收件箱与记录",
+  "tab_names": "名字",
+  "hint_names": "你的名字和助手的名字"
 }

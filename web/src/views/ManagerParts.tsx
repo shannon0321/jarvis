@@ -2,21 +2,15 @@
 // The switcher itself is views/AssistantSwitcher.tsx.
 import { useRef, useState } from "react";
 import { t } from "../i18n";
-import { managerOrder, multiManager, useRoster, type Manager } from "../lib/managers";
+import { managerOrder, multiManager, shownName, useRoster, type Manager } from "../lib/managers";
 import { useShownManager } from "../lib/manager-choice";
 import { ago } from "../lib/format";
 import { api, enc, errorText } from "../lib/api";
 import { Button, Menu, toast, useMenu } from "../ui/atoms";
-import { useAssistantIdentity } from "../lib/assistant-identity";
-import { usePersona } from "./assistant/Persona";
+import { useAssistantName } from "../lib/assistant-identity";
 
-/** The header names the same current assistant as the sidebar, including a single assistant and reloads.
- *  An older hub without a roster keeps the chosen look's name. */
-export function useAssistantTitle(): string {
-  const identity = useAssistantIdentity();
-  const persona = usePersona();
-  return identity?.name || persona.name;
-}
+/** The header names the same current assistant as the sidebar, including a single assistant and reloads. */
+export const useAssistantTitle = useAssistantName;
 
 /** What a composer says for a conversation of manager id while it is offline (several managers only): "<name> · last
  *  synced …"; undefined when it is online, unknown, or the hub has one manager. Such a conversation can't be sent to,
@@ -26,8 +20,8 @@ export function useManagerOffline(id: string | undefined): string | undefined {
   if (!id || !multiManager(roster)) return undefined;
   const m = roster.managers.find((x) => x.id === id);
   if (!m || m.online || m.installing) return undefined;
-  const when = ago(m.last_seen);
-  return when ? t("settings-managers.offline_composer", { name: m.name, time: when }) : t("settings-managers.offline_composer_never", { name: m.name });
+  const when = ago(m.last_seen), name = shownName(m);
+  return when ? t("settings-managers.offline_composer", { name, time: when }) : t("settings-managers.offline_composer_never", { name });
 }
 
 /** The current assistant while it is offline (several assistants only), and what the pages say of it. */
@@ -52,13 +46,13 @@ export function useShownOffline(): ShownOffline | null {
   if (!multiManager(roster)) return null;
   const m = roster.managers.find((x) => x.id === shown);
   if (!m || m.online || m.installing) return null;
-  const when = ago(m.last_seen);
+  const when = ago(m.last_seen), name = shownName(m);
   return {
     manager: m,
     isDefault: m.id === roster.default,
-    composer: when ? t("settings-managers.offline_composer", { name: m.name, time: when }) : t("settings-managers.offline_composer_never", { name: m.name }),
-    body: t("settings-managers.offline_body", { name: m.name }),
-    title: t("settings-managers.offline_page_title", { name: m.name }),
+    composer: when ? t("settings-managers.offline_composer", { name, time: when }) : t("settings-managers.offline_composer_never", { name }),
+    body: t("settings-managers.offline_body", { name }),
+    title: t("settings-managers.offline_page_title", { name }),
     note: when ? t("settings-managers.offline_page_body", { time: when }) : t("settings-managers.offline_page_body_never"),
   };
 }
@@ -77,7 +71,7 @@ export function MoveToManager({ machineId, manager, movable = true }: { machineI
     setBusy(true);
     try {
       await api(`/managers/${enc(to.id)}/machines`, { method: "POST", json: { machine_id: machineId } });
-      toast(t("settings-managers.moved", { name: to.name }), "ok");
+      toast(t("settings-managers.moved", { name: shownName(to) }), "ok");
     } catch (e) {
       toast(t("settings-managers.move_failed", { error: errorText(e) }), "error");
     } finally {
@@ -99,7 +93,7 @@ export function MoveToManager({ machineId, manager, movable = true }: { machineI
           header={t("settings-managers.move_title")}
           items={managerOrder(roster).map((m) => ({
             key: m.id,
-            label: m.name,
+            label: shownName(m),
             checked: m.id === owner,
             hint: m.online ? undefined : t("settings-managers.move_offline"),
             disabled: m.id === owner,

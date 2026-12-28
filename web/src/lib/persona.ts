@@ -1,6 +1,7 @@
 import { legacyBuiltins } from "./compatibility";
-// Persona's look (avatar): its name, its face and how it moves in each state. The page draws two itself, the butler (ui/butler), who is the
-// default, and 团子 (views/assistant/MochiFace); the others are packages on the hub or an extension's (GET /looks, files under /personas/{id}/{file}).
+// Persona's look (avatar): its name, its face and how it moves in each state. The page draws them itself where it can: the butler (ui/butler), who
+// is the default, seven more faces beside him (ui/assistant-faces) and 团子 (views/assistant/MochiFace); the others are packages on the hub or an
+// extension's (GET /looks, files under /personas/{id}/{file}).
 // The choice is the user's, kept on the hub (PUT /looks/current) so
 // every device shows the same one; localStorage keeps the last one for the first paint and for older hubs.
 // The pure parts (checks, which file, which state) are here; the views and the list are views/assistant/Persona.tsx.
@@ -12,9 +13,14 @@ import { stateName } from "./state-labels";
 export const BUILTIN_PERSONA = "persona";
 /** 团子, the default before him. A hub from before does not list it, and there it is not offered. */
 export const MOCHI_PERSONA = "persona-mochi";
+/** The faces beside the butler that the page draws itself (ui/assistant-faces.ts), in the hub's order. A hub from before does not list them, and
+ *  then they are not offered. */
+export const FACE_PERSONAS = ["persona-bob", "persona-beard", "persona-headphones", "persona-hood", "persona-glasses", "persona-robot", "persona-cap"] as const;
+export type FacePersona = (typeof FACE_PERSONAS)[number];
+export const isFacePersona = (id: string): id is FacePersona => (FACE_PERSONAS as readonly string[]).includes(id);
 /** Retired bundled IDs stay reserved so a package cannot hijack an existing user's selection. */
 export const RETIRED_PERSONAS = ["persona-visor", "persona-circuit", "persona-pixel", "persona-facet", "persona-blob"] as const;
-const RESERVED: readonly string[] = [BUILTIN_PERSONA, MOCHI_PERSONA, ...RETIRED_PERSONAS, ...legacyBuiltins];
+const RESERVED: readonly string[] = [BUILTIN_PERSONA, MOCHI_PERSONA, ...FACE_PERSONAS, ...RETIRED_PERSONAS, ...legacyBuiltins];
 
 function isRetiredPersona(id: string): boolean {
   return (RETIRED_PERSONAS as readonly string[]).includes(id) || legacyBuiltins.includes(id);
@@ -27,7 +33,7 @@ export function normalizePersonaChoice(id: string): string {
 
 /** Whether a choice is drawn by the page rather than a package. */
 export function isBuiltinPersona(id: string): boolean {
-  return id === BUILTIN_PERSONA || id === MOCHI_PERSONA;
+  return id === BUILTIN_PERSONA || id === MOCHI_PERSONA || isFacePersona(id);
 }
 
 /** Whether 团子 can be chosen: the hub lists it; without a list (a hub from before /looks) the choice is this browser's own. */

@@ -11,7 +11,8 @@ import type { AssistantInfo, Session } from "../../lib/types";
 vi.mock("../../lib/api", async (original) => ({ ...(await original<typeof import("../../lib/api")>()), api: () => new Promise(() => undefined) }));
 const main = vi.hoisted(() => ({ pose: "idle" as PersonaState }));
 vi.mock("../../lib/main-pose", () => ({ useMainPose: () => main.pose }));
-vi.mock("./PersonaPicker", () => ({ PersonaPicker: () => null, PersonaDot: ({ state }: { state: string }) => <i data-figure={state} /> }));
+// the figure the portrait draws says which state it shows; the row of states below draws its own
+vi.mock("../../ui/butler/ButlerFilm", () => ({ ButlerFilm: ({ state }: { state: string }) => <i data-figure={state} /> }));
 import { Profile } from "./Profile";
 
 let host: HTMLDivElement;
@@ -32,7 +33,8 @@ it.each(PERSONA_STATES.map(({ id }) => id))("%s: the figure and the word are one
   const conversations = ["main", "other"].map((session_id) => ({ session_id, machine_id: "box", title: "", cwd: "/a", state: "working", status: "working" }) as Session);
   Object.assign(getState(), { assistant: { machine_id: "box", main: "main", conversations } satisfies AssistantInfo });
   act(() => root.render(<Profile />));
-  expect(host.querySelector("[data-figure]")!.getAttribute("data-figure")).toBe(pose);
-  const words = PERSONA_STATES.filter(({ id }) => id === "thinking" || id === "working").filter(({ title }) => host.textContent!.includes(title)).map(({ id }) => id);
+  const head = host.querySelector("[data-profile-head]")!;
+  expect(head.querySelector("[data-figure]")!.getAttribute("data-figure")).toBe(pose);
+  const words = PERSONA_STATES.filter(({ id }) => id === "thinking" || id === "working").filter(({ title }) => head.textContent!.includes(title)).map(({ id }) => id);
   expect(words).toEqual(pose === "thinking" || pose === "working" ? [pose] : []);
 });

@@ -11,8 +11,6 @@
   "err_installing": "它还没装好，装好后才能改名或设为默认",
   "err_name": "名字要 1 到 40 个字",
   "err_forbidden": "这台设备没有修改权限",
-  "name": "名字",
-  "save": "保存",
   "new_code": "新的安装码",
   "done": "完成",
   "code_for": "安装「{name}」",
@@ -35,5 +33,6 @@
   "moved": "已移到「{name}」",
   "move_failed": "没移成：{error}",
   "move_offline": "离线",
-  "machine_offline": "它的助手「{name}」离线，助手回来后这台电脑会恢复在线。"
+  "machine_offline": "它的助手「{name}」离线，助手回来后这台电脑会恢复在线。",
+  "err_reserved": "这是应用的名字，请给助手另起一个。"
 }

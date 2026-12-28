@@ -8,10 +8,12 @@ const viewport = vi.hoisted(() => ({ phone: false }));
 vi.hoisted(() => {
   window.matchMedia = ((query: string) => ({ get matches() { return /min-width/.test(query) ? !viewport.phone : viewport.phone; }, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
+const answered = vi.hoisted(() => ({ assistant: null as unknown }));
 vi.mock("../lib/store", async (original) => ({
   ...(await original<typeof import("../lib/store")>()),
-  useStore: (select: (state: { features: string[]; machines: unknown[]; conn: string; link: { networkUp: boolean; restarting: boolean }; hubName: string; mesh: unknown[] }) => unknown) => select({ features: [], machines: [], conn: "online", link: { networkUp: true, restarting: false }, hubName: "", mesh: [] }),
+  useStore: (select: (state: { features: string[]; machines: unknown[]; conn: string; link: { networkUp: boolean; restarting: boolean }; hubName: string; mesh: unknown[]; assistant: unknown }) => unknown) => select({ features: [], machines: [], conn: "online", link: { networkUp: true, restarting: false }, hubName: "", mesh: [], assistant: answered.assistant }),
 }));
+vi.mock("./names/NamesSettings", () => ({ NamesSettings: () => <div data-page="names" /> }));
 vi.mock("./settings/NotificationSettings", () => ({ NotificationSettings: () => <div data-page="notifications" /> }));
 vi.mock("./settings/KnowledgeRules", () => ({ KnowledgeRules: () => <div data-page="rules" /> }));
 vi.mock("./settings/KnowledgeSettings", () => ({
@@ -43,6 +45,7 @@ let root: Root;
 beforeAll(async () => { await loadPages(); await loadPages(); });
 beforeEach(() => {
   viewport.phone = false;
+  answered.assistant = null;
   localStorage.clear();
   host = document.createElement("div");
   document.body.append(host);
@@ -68,6 +71,23 @@ describe("Settings category navigation", () => {
     expect([...nav().querySelectorAll('[role="group"]')].map((g) => g.getAttribute("aria-label"))).toEqual([t("settings-nav.group_basic"), t("settings-nav.group_yours")]);
     expect(host.querySelector('[data-settings-group="appearance"]')).toBeTruthy();
     expect(host.querySelector('[data-settings-group="this-browser"]')).toBeTruthy();
+  });
+
+  it("lists Names first of yours once the manager keeps the owner's name, and opens it", async () => {
+    answered.assistant = { conversations: [], owner: { name: "Alice", hue: "orange", chosen: true } };
+    await mount("/settings");
+    const yours = nav().querySelector(`[role="group"][aria-label="${t("settings-nav.group_yours")}"]`)!;
+    expect(yours.querySelector("button")!.textContent).toBe(t("settings-nav.tab_names"));
+    await act(async () => category(t("settings-nav.tab_names")).click());
+    expect(host.querySelector('[data-page="names"]')).toBeTruthy();
+    expect(location.search).toBe("?tab=names");
+  });
+
+  it("opens General for an address naming Names under a manager that keeps no owner", async () => {
+    answered.assistant = { conversations: [] };
+    await mount("/settings?tab=names");
+    expect(host.querySelector('[data-page="names"]')).toBeNull();
+    expect(nav().querySelector('[aria-current="page"]')?.textContent).toBe(t("settings-nav.tab_general"));
   });
 
   it("opens the root for a category that no longer exists", async () => {

@@ -15,7 +15,7 @@ wins. The binding rules are in `AGENTS/07-frontend-development.md` (design rules
 | A chip, a badge, a count, a state mark | 3.6; principle 4 for what a number counts |
 | A card, a dialog or another surface | 3.2 |
 | An empty, loading or failed state | 3.8 |
-| The butler, the app icon or a tab's icon | 3.9 |
+| The butler and the other faces, the app icon or a tab's icon | 3.9 |
 | A confirmation or an Undo | 4.3 |
 | Words: labels, errors, notifications | 5 |
 | A colour, font, radius, size or animation | 2 |
@@ -620,7 +620,10 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
 - `CountBadge` (`ui/CountBadge.tsx`): tones `needs` (`--attention` on `--field`), `neutral` and `accent`; nothing at
   zero, "99+" past 99, 18 px high (16 px `dense`); the exact number is spoken unless the host's label already says it.
 - `StatusMark` is the one place an agent's state is drawn; `StateTally` is a folded group's tally.
-- `AgentMark`, `BrandMark`, `AssistantAvatar` (a disc with the name's first letter).
+- `AgentMark`, `BrandMark`, `AssistantAvatar` (a rounded square with the name's first letter).
+- **Shape tells who.** A person is a circle (a photo, else two letters of their name), an assistant a rounded square (`ASSISTANT_SHAPE`, 26 %),
+  whatever it wears: one of the eight faces, a monogram, an uploaded picture, 团子. The two of one installation are on one colour, the
+  owner's `hue` (`ui/Faces.tsx`). An assistant named beside colleagues says whose it is. Offline, its eyes are shut.
   An agent named by its kind reads the same everywhere (`spec/fixtures/agent-names/names.json`). Permission mode names
   come from `spec/fixtures/permission-modes/names.json`.
 - Chips are text-only and read as their text.
@@ -655,17 +658,19 @@ Toasts (`toast(text, tone, action?)`): one stack of at most three; 2.8 s, 5.2 s 
 mouse pointer or focus on one holds its time. At every width they sit in the part a soft keyboard leaves visible, 4 px
 over the dock or an open sheet's footer (`--toast-lift`, `ui/toast-lift.tsx`).
 
-### 3.9 The butler
+### 3.9 The butler and the other faces
 
-The product has one face, a butler in pixels (the owner's choice of 2026-12-25, `odc_0173e1cfb9dd`): black coat, white shirt, and a bow tie that
-is his one sign and the only orange on him. He is the only thing drawn in pixels; whatever stands round him is calm lines, flat ground and
-letters. He is not an icon: a row, a button or a task has a mark of 2.8, and Main's row its bubble.
+The product's own face is a butler in pixels (the owner's choice of 2026-12-25, `odc_0173e1cfb9dd`): black coat, white shirt, and a bow tie that
+is his one sign and the only orange on him. The owner can give the assistant one of seven more pixel faces instead (`ui/assistant-faces.ts`,
+sixteen pixels, told apart by outline first); nothing else is drawn in pixels, and whatever stands round them is calm lines, flat ground and
+letters. A face is not an icon: a row, a button or a task has a mark of 2.8, and Main's row its bubble.
 
 | Where | Drawing | Size |
 | --- | --- | --- |
 | The head of the left column, the dock, a phone's bar; an exported picture | the head, 16 pixels | 32; 16 |
 | An empty Main | the figure from the waist up, 24 pixels | 72 |
 | His own page (`/assistant`) | the figure on a tile of 128, on its lower edge (another look is as large, so that nothing moves when one is chosen); his five states below | 96; 48 |
+| The Names and welcome pages, the lines a colleague reads | a face on a rounded square of the owner's hue: the butler's head or one of the seven | 64; 32 |
 | The app icon, the sign-in page | the figure rising from the lower edge of `#1f1e1d`, four fifths of it, in both themes | |
 | A browser's tab | the head, light and dark; with the letter while something waits (the count stands in the title; a badge would hide his face) | 16 and 32 |
 
@@ -692,8 +697,8 @@ letters. He is not an icon: a row, a button or a task has a mark of 2.8, and Mai
   open chat tells him of a call, and Main's row does on every other page (`lib/main-pose.ts`). The word on his own page is that of his pose.
 - What moves at 32 px has to be more than a pixel: there a dot is 2 px of the page, and ivory gloves on a light ground are not seen without black round them.
 - The icon files in `web/public/` are made from the drawing; after a change of it: `UPDATE_ICONS=1 npx vitest run src/ui/butler/app-icons.test.ts`.
-- Another look (a picture the owner uploaded, an extension's, or 团子, the default before him) takes his place everywhere but in the
-  installed app's icon, and stands in a circle.
+- Another look (one of the seven faces, a picture the owner uploaded, an extension's, or 团子, the default before him) takes his place
+  everywhere but in the installed app's icon, in a rounded square. The seven stand still; only whoever wears one, or chooses, loads them.
 
 ## 4. Interaction patterns
 

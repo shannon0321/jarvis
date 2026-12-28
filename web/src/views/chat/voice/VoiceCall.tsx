@@ -7,6 +7,7 @@
 import { useMemo, useState } from "react";
 import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
+import { useAssistantName } from "../../../lib/assistant-identity";
 import { isMainSession } from "../../../lib/conversation-role";
 import { openAgent } from "../../../lib/handoff";
 import { agentLabel } from "../../../lib/mentions";
@@ -17,7 +18,6 @@ import { useVoiceCall, useVoiceSnapshot, useVoiceState, voiceCalls, type VoiceOw
 import { endNote, unavailableNote } from "../../../lib/voice/notes";
 import { Button, Dialog, toast } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
-import { usePersona } from "../../assistant/Persona";
 import { interruptConversation } from "../chat-session-requests";
 import { CaptionRow, VoiceBar } from "./VoiceBar";
 import type { VoiceUnavailableWhy } from "./VoiceParts";
@@ -90,20 +90,20 @@ export function VoiceAway({ owner }: { owner: VoiceOwner }) {
   const { mid, sid } = owner;
   const call = useVoiceCall(owner);
   const live = useVoiceState(owner) === "live";
-  const persona = usePersona();
+  const assistantName = useAssistantName();
   const isMain = useStore((s) => isMainSession(s.assistant, sid));
   const session = useStore(() => getSession(mid, sid));
   const interactions = useStore((s) => s.interactions);
   const cards = useMemo(() => interactions.filter((ix) => ix.machine_id === mid && ix.session_id === sid), [interactions, mid, sid]);
   if (!call) return null;
-  const name = isMain ? persona.name : session ? agentLabel(session) : "Agent";
+  const name = isMain ? assistantName : session ? agentLabel(session) : "Agent";
   return (
     <section data-voice-away aria-label={t("voice.voice_chat")} className="mx-auto flex w-full max-w-[640px] shrink-0 flex-col gap-1 px-4 pt-2">
       <button type="button" onClick={() => isMain ? navigate({ name: "persona" }) : openAgent(mid, sid)} className="touch-hit flex h-7 max-w-full items-center gap-1 self-center rounded-control px-2 text-label text-ink-3 focus-ring-inset hover:bg-hover hover:text-ink">
         <span className="min-w-0 truncate">{t("voice.away", { name })}</span>
         <Icon name="chevronRight" size={13} className="shrink-0" />
       </button>
-      {live ? <VoiceBar call={call} session={session} cards={cards} label={name} persona={persona.name}
+      {live ? <VoiceBar call={call} session={session} cards={cards} label={name} persona={assistantName}
         onStopAgent={() => void interruptConversation(mid, sid).catch((e) => toast(t("chat-chatview.interrupt_failed", { error: errorText(e) }), "error"))} />
         : <VoiceEnded owner={owner} />}
     </section>

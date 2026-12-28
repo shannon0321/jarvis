@@ -13,6 +13,7 @@ export const paneTitle = (s: State, mid: string, sid: string, preferTab?: boolea
 export function pageTitle(route: Route, extension?: string): string {
   switch (route.name) {
     case "profile": return t("app.title_profile");
+    case "welcome": return t("app.title_welcome");
     case "inbox": return t("app.title_inbox");
     case "request": return t("app.title_request");
     case "routines": return t("app.title_routines");

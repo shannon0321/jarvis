@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from persona_identity import CONTEXT_TAG_PATTERN, FILE_TAG_PATTERN
+from persona_identity import CONTEXT_TAG_PATTERN, FILE_TAG_PATTERN, FORMER_NAME
 
 PORT = int(os.environ.get("PORT", "18760"))
 # MOCK_TEAM=1 (#5180) builds on MOCK_TAB_PANES's tab of three: it adds a worker's request, a third worker and a stopped pane.
@@ -2274,6 +2274,8 @@ def assistant_state(space="", archived=False):
                    agent_auto_naming=cfg["agent_auto_naming"], agent_auto_naming_max=cfg["agent_auto_naming_max"],
                    agent_auto_naming_interval_hours=cfg["agent_auto_naming_interval_hours"],
                    **({} if os.environ.get("MOCK_RECENT_TASK_CHATS") == "absent" else {"recent_task_chats": cfg["recent_task_chats"]}))
+    if MOCK_OWNER != "none" and not os.environ.get("MOCK_LEGACY_HUB"):
+        out["owner"] = dict(OWNER)
     if cfg["notes"] is not None:
         out["notes"] = cfg["notes"]
     if isinstance(cfg.get("timezone_picked"), bool):  # once a client said so, as the hub (#1855)
@@ -3231,16 +3233,79 @@ def is_read_only(h):
     return False
 
 
+# The owner of the screen (GET /assistant `owner`, PUT /assistant/owner; a manager from before names has neither).
+# MOCK_OWNER=new: a fresh install, where no name was ever chosen and the built-in assistant is unnamed (the hub's
+# placeholder); MOCK_OWNER=none: a manager from before names.
+MOCK_OWNER = os.environ.get("MOCK_OWNER", "")
+OWNER = {"name": "Alice", "hue": "orange", "chosen": MOCK_OWNER != "new"}
+PLACEHOLDER_ASSISTANT = "助手"
+
+
+def name_refusal(name):
+    """The code a name is refused with, a person's or an assistant's (trimmed); "" when it can be taken."""
+    if not name or len(name) > 40 or re.search(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]", name):
+        return "bad_name"
+    return "reserved_name" if name.lower() in ("persona", FORMER_NAME) else ""
+
+
+def photo_ok(photo):
+    """A square JPEG of 64 to 512 px in at most 32 KB, as a data URL: the header alone is read."""
+    head = "data:image/jpeg;base64,"
+    if not isinstance(photo, str) or not photo.startswith(head):
+        return False
+    try:
+        data = base64.b64decode(photo[len(head):], validate=True)
+    except ValueError:
+        return False
+    if len(data) > 32 * 1024 or data[:2] != b"\xff\xd8":
+        return False
+    at = 2
+    while at + 9 <= len(data) and data[at] == 0xff:
+        if 0xc0 <= data[at + 1] <= 0xc2:  # start of frame: height, width
+            height, width = int.from_bytes(data[at + 5:at + 7], "big"), int.from_bytes(data[at + 7:at + 9], "big")
+            return height == width and 64 <= width <= 512
+        at += 2 + int.from_bytes(data[at + 2:at + 4], "big")
+    return False
+
+
+def owner_route(h, method, p, raw):
+    """PUT /api/v1/assistant/owner {name?, photo?}: a field left out stays, photo "" takes it away; answers the owner
+    and pushes assistant_owner, as the manager."""
+    if p != "/api/v1/assistant/owner" or method != "PUT":
+        return False
+    if MOCK_OWNER == "none":
+        return h.send_json({"error": "not found"}, 404) or True
+    body = json.loads(raw or b"{}")
+    name = str(body.get("name") or "").strip()
+    if "name" in body and name_refusal(name):
+        return h.send_json({"error": "that name can't be used", "code": name_refusal(name)}, 400) or True
+    photo = body.get("photo")
+    if photo and not photo_ok(photo):
+        return h.send_json({"error": "a photo is a square JPEG of 64 to 512 px, at most 32 KB", "code": "bad_photo"}, 400) or True
+    if "name" in body:
+        OWNER.update(name=name, chosen=True)
+    if photo:
+        OWNER["photo"] = photo
+    elif "photo" in body:
+        OWNER.pop("photo", None)
+    _push_live({"type": "assistant_owner", "owner": dict(OWNER), "manager": MANAGERS["default"]})
+    return h.send_json(dict(OWNER)) or True
+
+
 # The managers' roster: the hub's own assistant (the default), one on another computer, one offline,
 # one still installing. MOCK_MANAGER_COMMANDS=1 adds the install commands to a new code's answer; MOCK_MANAGERS=0 is a
 # hub from before the roster (404); MOCK_MANAGERS=1 only the hub's own (one manager: a one-row switcher without Default, no grouping).
 # MOCK_MANAGER_HIDDEN=1: 工作 is the default and has every computer, and the hub's own is kept out of the switcher (#9055).
+# the hub's own assistant: named, but on a fresh install (MOCK_OWNER=new) the placeholder
+BUILTIN_ASSISTANT = PLACEHOLDER_ASSISTANT if MOCK_OWNER == "new" else "Friday"
+
+
 def _managers_seed():
     if os.environ.get("MOCK_MANAGERS") == "1":
-        return [{"id": "assistant", "name": "助手", "online": True, "builtin": True, "host": "server", "os": "linux", "arch": "amd64",
+        return [{"id": "assistant", "name": BUILTIN_ASSISTANT, "online": True, "builtin": True, "host": "server", "os": "linux", "arch": "amd64",
                  "deploy": "child", "version": "1.0.0", "since": ago(hours=5)}]
     return [
-        {"id": "assistant", "name": "助手", "online": True, "builtin": True, "host": "server", "os": "linux", "arch": "amd64",
+        {"id": "assistant", "name": BUILTIN_ASSISTANT, "online": True, "builtin": True, "host": "server", "os": "linux", "arch": "amd64",
          "deploy": "child", "version": "1.0.0", "since": ago(hours=5)},
         {"id": "m-3fa21c", "name": "工作", "online": True, "host": "MacBook", "os": "darwin", "arch": "arm64",
          "deploy": "service", "version": "1.0.0", "since": ago(minutes=42),
@@ -3271,7 +3336,9 @@ def roster_entry(m, needs_you=None):
     """A manager as the roster has it: default, its inbox's Needs you count, and for the built-in one whether the user
     asked to keep it out of the switcher (hide) and whether that is in effect (hidden: not the default, no computer,
     nothing in its inbox that needs the user; hub/managers.go, #9055)."""
-    out = dict(m, **({"default": True} if m["id"] == MANAGERS["default"] else {}),
+    # an assistant kept under the placeholder or the app's name has no name of its own yet
+    unnamed = m.get("name", "") == PLACEHOLDER_ASSISTANT or name_refusal(m.get("name", "")) == "reserved_name"
+    out = dict(m, **({"unnamed": True} if unnamed else {}), **({"default": True} if m["id"] == MANAGERS["default"] else {}),
                **({"inbox_needs_you": needs_you[m["id"]]} if needs_you and m["id"] in needs_you else {}))
     if m.get("builtin") and MANAGERS.get("hide"):
         out["hide"] = True
@@ -3537,8 +3604,8 @@ def managers_route(h, method, p):
     body = json.loads(getattr(h, "last_body", b"") or b"{}")
     if p == "/api/v1/managers" and method == "POST":
         name = str(body.get("name") or "").strip()
-        if not name or len(name) > 40:
-            return h.send_json({"error": "name must be 1-40 characters"}, 400) or True
+        if name_refusal(name):
+            return h.send_json({"error": "name must be 1-40 characters and not the app's", "code": name_refusal(name)}, 400) or True
         mid = "m-" + uuid.uuid4().hex[:6]
         out, until = _manager_code(h, mid)
         m = {"id": mid, "name": name, "online": False, "installing": until}
@@ -3566,8 +3633,8 @@ def managers_route(h, method, p):
                 return h.send_json({"error": "the built-in assistant is the default or has a computer", "code": "builtin_in_use"}, 409) or True
         if "name" in body:
             name = str(body.get("name") or "").strip()
-            if not name or len(name) > 40:
-                return h.send_json({"error": "name must be 1-40 characters"}, 400) or True
+            if name_refusal(name):
+                return h.send_json({"error": "name must be 1-40 characters and not the app's", "code": name_refusal(name)}, 400) or True
             m["name"] = name
         if body.get("default") is True: MANAGERS["default"] = m["id"]
         elif body.get("default") is False:
@@ -14897,7 +14964,12 @@ _LOOKS_ARG = os.environ.get("MOCK_LOOKS", "")
 LOOKS_ROOT = (os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "schema", "extension", "examples", "example-looks")
               if _LOOKS_ARG == "example" else _LOOKS_ARG)
 LOOK_CHOICE = {"id": os.environ.get("MOCK_LOOK") or None, "updated_at": "2026-11-05T12:00:00Z"}
-BUILTIN_LOOKS = [("persona", "管家", {"en": "Butler"}), ("persona-mochi", "团子", {"en": "Mochi"})]
+# the butler, seven more faces the app draws (a hub from before lists neither) and 团子
+FACE_LOOKS = [("persona-bob", "波波头", {"en": "Bob cut"}), ("persona-beard", "大胡子", {"en": "Beard"}),
+              ("persona-headphones", "耳机", {"en": "Headphones"}), ("persona-hood", "兜帽", {"en": "Hood"}),
+              ("persona-glasses", "眼镜", {"en": "Glasses"}), ("persona-robot", "机器人", {"en": "Robot"}),
+              ("persona-cap", "鸭舌帽", {"en": "Cap"})]
+BUILTIN_LOOKS = [("persona", "管家", {"en": "Butler"})] + ([] if os.environ.get("MOCK_LEGACY_HUB") else FACE_LOOKS) + [("persona-mochi", "团子", {"en": "Mochi"})]
 RETIRED_LOOK_IDS = {"persona-visor", "persona-circuit", "persona-pixel", "persona-facet", "persona-blob"}
 
 
@@ -15049,7 +15121,7 @@ def look_uploads_route(handler, method, p, raw):
 
 
 def looks_list():
-    out = [{"id": i, "source": "builtin", "name": n, "names": ns, "app_icon": i} for i, n, ns in BUILTIN_LOOKS]
+    out = [{"id": i, "source": "builtin", "name": n, "names": ns, "app_icon": i if i == "persona-mochi" else "persona"} for i, n, ns in BUILTIN_LOOKS]
     ext = _ext_looks()
     for p in personas() + ext_look_personas():
         m = p["manifest"]
@@ -21494,6 +21566,7 @@ class H(BaseHTTPRequestHandler):
         if looks_route(self, self.command, p, self.last_body): return
         if machine_rename_route(self, self.command, p, self.last_body): return
         if manager_moves_route(self, self.command, p, self.last_body): return
+        if owner_route(self, self.command, p, self.last_body): return
         if managers_route(self, self.command, p): return
         if providers_route(self, self.command, p, parse_qs(urlparse(self.path).query), self.last_body): return
         if chat_pins_route(self, p, parse_qs(urlparse(self.path).query)): return

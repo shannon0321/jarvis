@@ -2,12 +2,10 @@
 // The header shares the sidebar identity; offline restrictions keep their multi-assistant gate.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chooseManager, noteShownIdentity, resetManagerChoice } from "../lib/manager-choice";
 import { resetRoster, setRoster, type ManagerList } from "../lib/managers";
 import { useAssistantTitle, useManagerOffline, useShownOffline } from "./ManagerParts";
-
-vi.mock("./assistant/Persona", () => ({ usePersona: () => ({ name: "Chosen look" }) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const DEFAULT = { id: "assistant", name: "Only assistant", online: true, default: true, builtin: true };
@@ -36,11 +34,15 @@ afterEach(() => {
   resetManagerChoice();
 });
 describe("assistant conversation identity", () => {
-  it("uses the remembered head during a reload, then the chosen look on an old hub", () => {
+  it("uses the remembered head during a reload, then Persona on a hub with no assistant to name", () => {
     act(() => { noteShownIdentity({ id: "assistant", name: "Remembered assistant" }); root.render(<Chrome />); });
     expect(host.querySelector("h1")?.textContent).toBe("Remembered assistant");
     render({ default: "assistant", managers: [] });
-    expect(host.querySelector("h1")?.textContent).toBe("Chosen look");
+    expect(host.querySelector("h1")?.textContent).toBe("Persona");
+  });
+  it("calls an assistant that was never named Persona, not by the hub's stand-in", () => {
+    render({ default: "assistant", managers: [{ ...DEFAULT, name: "助手", unnamed: true }] });
+    expect(host.querySelector("h1")?.textContent).toBe("Persona");
   });
   it("names the single assistant, including offline, without adding offline restrictions", () => {
     render({ default: "assistant", managers: [DEFAULT] });

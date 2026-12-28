@@ -164,6 +164,7 @@ export interface PlaceInput {
 
 /** Settings' pages, listed only once something is typed: what each is called and the other words that find it. */
 export const SETTINGS_WORDS: Readonly<Record<Tab, { names: readonly string[]; words: string }>> = {
+  names: { names: ["names", "name", "名字"], words: "assistant profile avatar face photo 助手 头像 形象 照片" }, // i18n-ignore
   general: { names: ["general", "通用"], words: "appearance language theme 外观 语言 主题" }, // i18n-ignore
   notifications: { names: ["notifications", "通知"], words: "notification sound 提示音" }, // i18n-ignore
   models: { names: ["models", "model", "模型"], words: "provider quota 额度" }, // i18n-ignore

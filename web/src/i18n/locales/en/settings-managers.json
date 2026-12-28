@@ -12,8 +12,6 @@
   "err_installing": "It isn't installed yet. Rename it or make it the default once it is",
   "err_name": "Names are 1 to 40 characters",
   "err_forbidden": "This device isn't allowed to make changes",
-  "name": "Name",
-  "save": "Save",
   "new_code": "New install code",
   "done": "Done",
   "code_for": "Install “{name}”",
@@ -36,5 +34,6 @@
   "moved": "Moved to “{name}”",
   "move_failed": "Couldn't move it: {error}",
   "move_offline": "Offline",
-  "machine_offline": "Its assistant “{name}” is offline. It comes back online once the assistant is back."
+  "machine_offline": "Its assistant “{name}” is offline. It comes back online once the assistant is back.",
+  "err_reserved": "That's the app's name. Give your assistant one of its own."
 }

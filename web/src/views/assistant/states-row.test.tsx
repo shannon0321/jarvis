@@ -10,7 +10,7 @@ import { FILM_MS } from "../../ui/butler/films";
 vi.mock("../../lib/api", async (original) => ({ ...(await original<typeof import("../../lib/api")>()), api: () => new Promise(() => undefined) }));
 const playing = vi.hoisted(() => new Map<string, boolean>());
 vi.mock("../../ui/butler/ButlerFilm", () => ({ ButlerFilm: ({ state, playing: on }: { state: string; playing: boolean }) => (playing.set(state, on), <i data-film={state} />) }));
-import { PersonaPicker } from "./PersonaPicker";
+import { States } from "./Profile";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -27,7 +27,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  act(() => root.render(<PersonaPicker />));
+  act(() => root.render(<States name="Persona" />));
 });
 afterEach(() => {
   act(() => root.unmount());

@@ -45,12 +45,13 @@ describe("settings location", () => {
   });
   it("shows every category once, in two groups", () => {
     expect(TAB_GROUPS.flatMap((group) => group.tabs)).toEqual([...TABS]);
-    expect(TAB_GROUPS.map((group) => [group.label, group.tabs.length])).toEqual([[t("settings-nav.group_basic"), 4], [t("settings-nav.group_yours"), 3]]);
+    expect(TAB_GROUPS.map((group) => [group.label, group.tabs.length])).toEqual([[t("settings-nav.group_basic"), 4], [t("settings-nav.group_yours"), 4]]);
+    expect(TAB_GROUPS[1].tabs[0]).toBe("names");
     expect(TAB_INFO.rules.icon).toBe("bookmark");
     expect(TAB_INFO.wiring.icon).toBe("sliders");
   });
-  it("scopes model, capability and connection settings to the selected assistant", () => {
-    expect([...ASSISTANT_TABS]).toEqual(["models", "wiring", "connections"]);
+  it("scopes names, model, capability and connection settings to the selected assistant", () => {
+    expect([...ASSISTANT_TABS]).toEqual(["names", "models", "wiring", "connections"]);
     expect(settingsAt("?tab=wiring&section=hooks")).toEqual({ tab: "wiring", sub: null, section: null });
     expect(settingsHref("wiring", null, false)).toBe("/settings?tab=wiring");
     expect(settingsAt("?tab=connections&connection=lab")).toMatchObject({ tab: "connections", sub: "lab" });

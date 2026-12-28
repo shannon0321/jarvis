@@ -1,20 +1,28 @@
 // Persona's look in the page (avatar; the app's PersonaStore / PersonaViews /
 // PersonaPicker): the looks the hub offers (GET /looks: the built-in ones, its packages and the extensions'), the one
 // chosen — the user's, kept on the hub so every device shows it — and its face (a still avatar). The butler, the default, is drawn
-// by the page (ui/butler) and also shows while a chosen package is not there. An older hub without /looks gets the
-// packages from /personas and the choice stays this browser's.
-import { useEffect, useState, useSyncExternalStore } from "react";
+// by the page (ui/butler) and also shows while a chosen package is not there; seven more faces (ui/assistant-faces) and 团子 are
+// drawn by the page too. An older hub without /looks gets the packages from /personas and the choice stays this browser's.
+import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { api, ApiError, errorText, getToken, isTransient } from "../../lib/api";
-import { avatarFile, BUILTIN_PERSONA, isBuiltinPersona, localized, lookPackages, MOCHI_PERSONA, normalizePersonaChoice, offersMochi, personaFileURL, personaFiles, usablePersonas, withChosenReady, type LookCurrent, type LookView, type PersonaInfo, type PersonaState } from "../../lib/persona";
+import { useAssistantIdentity } from "../../lib/assistant-identity";
+import { lazyPage } from "../../lib/lazy-page";
+import { shownName, useRoster } from "../../lib/managers";
+import { hueOf, useOwner } from "../../lib/owner";
+import { avatarFile, BUILTIN_PERSONA, isBuiltinPersona, isFacePersona, lookPackages, MOCHI_PERSONA, normalizePersonaChoice, offersMochi, personaFileURL, personaFiles, usablePersonas, withChosenReady, type FacePersona, type LookCurrent, type LookView, type PersonaInfo, type PersonaState } from "../../lib/persona";
+import { AssistantAvatar, ASSISTANT_SHAPE } from "../../ui/AssistantAvatar";
 import { isResumed } from "../../lib/reconnect";
 import { onHubEvent } from "../../lib/store";
 import type { UploadAnswer } from "../../lib/look-upload";
 import { cx } from "../../ui/atoms";
 import { Butler } from "../../ui/butler/Butler";
-import { currentLanguage, t } from "../../i18n";
+import { t } from "../../i18n";
 import { MOCHI_ICON, setLookIcon } from "../../lib/look-icon";
 
 const CHOSEN_KEY = "persona.persona";
+
+// the seven faces are drawn in a chunk of their own, which only whoever wears one, or looks at them, loads
+const Face = lazyPage(() => import("../../ui/Faces").then((m) => m.AssistantFace));
 
 interface PersonaStoreState {
   list: PersonaInfo[];
@@ -195,6 +203,16 @@ export function choosePersona(choice: string) {
   });
 }
 
+/** Choosing for a Save, which says when it did not go through: the hub's choice first, the page's after. */
+export async function saveLook(choice: string): Promise<void> {
+  const id = normalizePersonaChoice(choice);
+  if (!synced) return choosePersona(id);
+  const since = choices;
+  await api("/looks/current", { method: "PUT", json: { id } });
+  unsent = false;
+  setPS({ chosen: takeChoice(id, since) });
+}
+
 /** Where the choices stand: taken as a request that makes the hub choose (an upload, a delete) leaves. */
 export function choiceMark(): number {
   return choices;
@@ -268,18 +286,24 @@ export function usePersonaStore(): PersonaStoreState {
 export interface CurrentPersona {
   /** The package on screen; null: one the page draws. */
   info: PersonaInfo | null;
-  /** 团子 is on screen. With neither, it is the butler: the default, and what stands in for a chosen look that is not there. */
+  /** 团子 is on screen. With none of info, mochi and face it is the butler: the default, and what stands in for a chosen look that is not there. */
   mochi: boolean;
-  name: string;
+  /** One of the seven faces the page draws (ui/assistant-faces.ts) is on screen. */
+  face: FacePersona | null;
   chosen: string;
 }
 
-/** The look on screen: the chosen package once the hub listed it, else one the page draws (named Persona). */
+/** The id of the look on screen: the chosen one, or the butler standing in for one that is not there. */
+export const shownLook = (look: Pick<CurrentPersona, "info" | "mochi" | "face">): string => look.face ?? (look.mochi ? MOCHI_PERSONA : (look.info?.id ?? BUILTIN_PERSONA));
+
+/** One of the seven is on screen: chosen, and on a hub that lists it. Until its list is in, the remembered choice stands. */
+const faceShown = (s: PersonaStoreState): FacePersona | null => isFacePersona(s.chosen) && (!s.looks || s.looks.some((l) => l.id === s.chosen)) ? s.chosen : null;
+
+/** The look on screen: the chosen package once the hub listed it, else one the page draws. */
 export function usePersona(): CurrentPersona {
   const s = usePersonaStore();
   const info = isBuiltinPersona(s.chosen) ? null : (s.list.find((p) => p.id === s.chosen) ?? null);
-  const name = info ? localized(info.manifest.name, info.manifest.names, currentLanguage()) : "Persona";
-  return { info, mochi: mochiShown(s), name, chosen: s.chosen };
+  return { info, mochi: mochiShown(s), face: faceShown(s), chosen: s.chosen };
 }
 
 /** Whether the page is dark now (the theme's class on <html>), for the dark avatar. */
@@ -296,17 +320,24 @@ export function useDarkPage(): boolean {
 }
 
 /**
- * The look on screen, still. A picture stands in a circle: the package's avatar at the size it needs (its SVG, its dark one on a
- * dark page), or 团子's. The butler stands free, in the pose of `state` where he is small. With `persona` given (a card in the
- * picker), that package's, or `fallback` when its file does not load.
+ * The look on screen, still. A picture stands in a rounded square: the package's avatar at the size it needs (its SVG, its dark one on a
+ * dark page), or 团子's, or one of the seven faces on the owner's colour, its eyes shut while `state` is offline. The butler stands free,
+ * in the pose of `state` where he is small. With `persona` given (a tile in the picker), that package's, or `fallback` when its file
+ * does not load.
  */
 export function PersonaAvatar({ size, state, persona, fallback, className }: { size: number; state?: PersonaState; persona?: PersonaInfo | null; fallback?: React.ReactNode; className?: string }) {
   const current = usePersona();
+  const hue = hueOf(useOwner()?.hue);
   const dark = useDarkPage();
   const p = persona === undefined ? current.info : persona;
   const [broken, setBroken] = useState(false);
   const file = p ? avatarFile(p.manifest, size * Math.max(2, Math.ceil(typeof devicePixelRatio === "number" ? devicePixelRatio : 2)), dark) : undefined;
   useEffect(() => setBroken(false), [p?.id, p?.rev]);
+  if (persona === undefined && current.face) return (
+    <Suspense fallback={<span aria-hidden className={cx("inline-block shrink-0 bg-inset", ASSISTANT_SHAPE, className)} style={{ width: size, height: size }} />}>
+      <Face face={current.face} hue={hue} size={size} asleep={state === "offline"} className={className} />
+    </Suspense>
+  );
   const none = !p || !file || broken;
   if (none && persona !== undefined) return <>{fallback}</>;
   if (none && (broken || !current.mochi)) return <Butler size={size} state={state} className={className} />;
@@ -319,8 +350,16 @@ export function PersonaAvatar({ size, state, persona, fallback, className }: { s
       onError={() => setBroken(true)}
       width={size}
       height={size}
-      className={cx("shrink-0 rounded-full object-cover", className)}
+      className={cx("shrink-0 object-cover", ASSISTANT_SHAPE, className)}
       style={{ width: size, height: size }}
     />
   );
+}
+
+/** The assistant on screen, as it looks everywhere: the hub's own wears the chosen look, another one its monogram. */
+export function AssistantMark({ size, state, className }: { size: number; state?: PersonaState; className?: string }) {
+  const identity = useAssistantIdentity();
+  const roster = useRoster();
+  if (identity && roster && identity.id !== roster.default) return <AssistantAvatar id={identity.id} name={shownName(identity)} isDefault={false} size={size} className={className} />;
+  return <PersonaAvatar size={size} state={state} className={className} />;
 }

@@ -265,12 +265,16 @@ export function setAssistantName(name: () => string) {
   assistantName = name;
 }
 
+/** The placeholders that hold somebody's name: the assistant's, and a `{person}`'s. */
+const NAMED = /\{(assistant|person)\}/;
+
 /** Chinese puts a space between a Latin word and a Chinese one, none between two Chinese ones: where a name written in
- *  Chinese meets Chinese words, the space the catalog holds for `{assistant}` goes. */
-function closeUp(text: string, name: string): string {
-  if (/^\p{Script=Han}/u.test(name)) text = text.replace(/(\p{Script=Han}|[，。：；！？、「」（）]) (?=\{assistant\})/gu, "$1");
-  if (/\p{Script=Han}$/u.test(name)) text = text.replace(/(\{assistant\}) (?=\p{Script=Han})/gu, "$1");
-  return text;
+ *  Chinese meets Chinese words, the space the catalog holds beside its placeholder goes. */
+function closeUp(text: string, vars: Vars): string {
+  const name = (slot: string) => String(vars[slot] ?? "");
+  return text
+    .replace(/(\p{Script=Han}|[，。：；！？、「」（）]) (?=\{(assistant|person)\})/gu, (all, word: string, slot: string) => (/^\p{Script=Han}/u.test(name(slot)) ? word : all))
+    .replace(/(\{(assistant|person)\}) (?=\p{Script=Han})/gu, (all, at: string, slot: string) => (/\p{Script=Han}$/u.test(name(slot)) ? at : all));
 }
 
 /**
@@ -283,9 +287,9 @@ export function t(key: string, vars?: Vars): string {
   // would shadow that language's unsuffixed entry (count_items vs the English count_items_other).
   const text = lookup(lang, key, vars) ?? lookup(FALLBACK_LANG, key, vars) ?? lookup(SOURCE_LANG, key, vars);
   if (text === undefined) return missing(key);
-  if (!text.includes("{assistant}")) return interpolate(text, vars);
+  if (!NAMED.test(text)) return interpolate(text, vars);
   const named = { assistant: assistantName(), ...vars };
-  return interpolate(closeUp(text, String(named.assistant)), named);
+  return interpolate(closeUp(text, named), named);
 }
 
 /** An unknown key's text: the key. Under test, a key asked for before the rest is in throws instead: in the build,

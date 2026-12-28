@@ -5,7 +5,7 @@ import { availableConversation } from "./conversation-deleted";
 import { removeStoredValue, storedValue, storeValue } from "./compatibility";
 import { feedCacheScope, fingerprint, scopedKey } from "./feed-cache";
 import { decodeSessionRows } from "./session-row-decoder";
-import type { AssistantInfo } from "./types";
+import type { AssistantInfo, AssistantOwner } from "./types";
 import { boolean, record, shape, string } from "./wire-guards";
 
 const VERSION = 1;
@@ -18,9 +18,11 @@ export interface AssistantSnapshot {
 }
 
 const key = (page: string) => scopedKey(feedCacheScope(), `${PREFIX}${fingerprint(page)}`);
+/** The owner the answer carries (lib/owner.ts reads it too). */
+export const isOwner = shape<AssistantOwner>({ name: string, hue: string, chosen: boolean }, { photo: string });
 const isAssistantHeader = shape<Omit<AssistantInfo, "conversations">>({ machine_id: string }, {
   manager: string, main_machine_id: string, launcher: string, cwd: string, main: string, timezone: string,
-  notes: string, notes_effective: string, main_background_folded: boolean,
+  notes: string, notes_effective: string, main_background_folded: boolean, owner: isOwner,
 });
 
 /** page is the explicit manager, or "" for the default whose roster identity may not be known yet. */

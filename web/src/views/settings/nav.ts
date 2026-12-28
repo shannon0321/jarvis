@@ -18,6 +18,7 @@ export const TAB_INFO: Record<Tab, { label: string; icon: IconName; hint: string
   notifications: { label: t("settings-nav.tab_notifications"), icon: "bell", hint: t("settings-nav.hint_notifications") },
   models: { label: t("settings-nav.tab_models"), icon: "layers", hint: t("settings-nav.hint_models") },
   devices: { label: t("settings-nav.tab_devices"), icon: "key", hint: t("settings-nav.hint_devices") },
+  names: { label: t("settings-nav.tab_names"), icon: "person", hint: t("settings-nav.hint_names") },
   rules: { label: t("settings-nav.tab_rules"), icon: "bookmark", hint: t("settings-nav.hint_rules") },
   wiring: { label: t("settings-nav.tab_wiring"), icon: "sliders", hint: t("settings-nav.hint_wiring") },
   connections: { label: t("settings-nav.tab_connections"), icon: "link", hint: t("settings-nav.hint_connections") },
@@ -32,12 +33,12 @@ export const TABS = Object.keys(TAB_INFO) as Tab[];
 /** The categories in the two groups that the wide list and the phone's first page show them in. */
 export const TAB_GROUPS: { label: string; tabs: Tab[] }[] = [
   { label: t("settings-nav.group_basic"), tabs: ["general", "notifications", "models", "devices"] },
-  { label: t("settings-nav.group_yours"), tabs: ["rules", "wiring", "connections"] },
+  { label: t("settings-nav.group_yours"), tabs: ["names", "rules", "wiring", "connections"] },
 ];
 
-/** The current assistant's pages: they read and write that assistant only (its model providers and configuration), and
+/** The current assistant's pages: they read and write that assistant only (its names, its model providers and configuration), and
  *  an item opened in one goes back to its list when the pick changes. */
-export const ASSISTANT_TABS: ReadonlySet<Tab> = new Set<Tab>(["models", "wiring", "connections"]);
+export const ASSISTANT_TABS: ReadonlySet<Tab> = new Set<Tab>(["names", "models", "wiring", "connections"]);
 
 /** The category and item a URL's query names; `tab` is null when it names none (the phone's list). */
 export function settingsAt(search: string, hash = ""): { tab: Tab | null; sub: string | null; section: SettingsSection | null } {

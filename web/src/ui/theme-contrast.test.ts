@@ -62,6 +62,17 @@ describe("default palette contrast", () => {
       })).filter(Boolean);
       expect(short).toEqual([]);
     });
+    // a person's circle is on their hue (ui/faces.css), and their two letters on it are white
+    it(`${scheme}: a person's letters read on every hue's circle`, () => {
+      const faces = readFileSync(new URL("./faces.css", import.meta.url), "utf8");
+      const share = Number(new RegExp(`^${scheme === "dark" ? "\\.dark " : ""}\\.person-avatar \\{[^}]*var\\(--who\\) (\\d+)%`, "m").exec(faces)![1]) / 100;
+      const hues = new RegExp(`^${scheme === "light" ? ":root" : "\\.dark"} \\{ (--hue-red[^}]+)\\}`, "m").exec(css)![1];
+      const short = ["red", "orange", "amber", "green", "teal", "blue", "purple", "pink", "gray"].flatMap((hue) => {
+        const ratio = contrast("#ffffff", mix(new RegExp(`--hue-${hue}: (#[0-9a-f]{6})`).exec(hues)![1], "#000000", 1 - share));
+        return ratio < 4.5 ? [`--hue-${hue}: ${ratio.toFixed(2)}`] : [];
+      });
+      expect(short).toEqual([]);
+    });
     // the owner, 2026-12-25: back to the black and grey of before, a brown ground and an orange open row are ugly
     it(`${scheme}: no ground has a hue of its own, the entry that is open neither`, () => {
       const most = scheme === "light" ? 13 : 4;

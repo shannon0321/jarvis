@@ -30,7 +30,7 @@ import { ApiError } from "../lib/api";
 import { parse } from "../lib/router";
 import { chooseManager, noteShownIdentity, pickedName, resetManagerChoice, shownManager } from "../lib/manager-choice";
 import { loadRoster, resetRoster, setRoster, type ManagerList } from "../lib/managers";
-import { connect, flushPushes, getState, reset } from "../lib/store";
+import { connect, flushPushes, getState, patchAssistant, reset } from "../lib/store";
 import type { Interaction, Session } from "../lib/types";
 import { needsYouLabel } from "../lib/needs-you";
 import type { Todo } from "../lib/todos";
@@ -206,7 +206,7 @@ describe("the sidebar's assistant switcher", () => {
     await choose("工作");
     expect(shownManager()).toBe("m-1");
     expect(navigate).toHaveBeenCalledWith({ name: "persona" });
-    expect(toast).toHaveBeenCalledWith("已切换到 工作", "ok");
+    expect(toast).toHaveBeenCalledWith("已切换到工作", "ok");
     expect(head().textContent).toContain("工作");
     // an offline one can be picked too: its pages show what was last read
     await open();
@@ -453,5 +453,42 @@ describe("the sidebar's assistant switcher", () => {
     expect(head().textContent).toContain("连接断开");
     expect(head().querySelector("[data-avatar-status]")).toBeNull();
     expectDescribedStatus("连接断开");
+  });
+
+  const owned = (name: string) => Object.assign(getState(), { assistant: { manager: "assistant", machine_id: "box", conversations: [], owner: { name, hue: "orange", chosen: true } } });
+  const whose = () => head().querySelector("[data-assistant-owner]")?.textContent;
+
+  it("says under the name whose assistant it is, while there is nothing wrong to say there", async () => {
+    owned("Alice");
+    await render();
+    expect(whose()).toBe(t("sidebar.owner_assistant", { person: "Alice" }));
+    act(() => setRoster({ ...ROSTER, managers: ROSTER.managers.map((m) => m.id === "assistant" ? { ...m, online: false } : m) }));
+    await flush();
+    expect(whose()).toBeUndefined();
+    expect(head().querySelector("[data-assistant-line]")!.textContent).toContain("离线");
+  });
+
+  it("puts no space after a name written in Chinese, and keeps it after a Latin one", async () => {
+    owned("王小明");
+    await render();
+    expect(whose()).toBe("王小明的助手");
+    act(() => patchAssistant({ owner: { name: "Alice", hue: "orange", chosen: true } }));
+    await flush();
+    expect(whose()).toBe("Alice 的助手");
+  });
+
+  it("says nothing of an owner without a name", async () => {
+    owned("");
+    await render();
+    expect(whose()).toBeUndefined();
+  });
+
+  it("calls an assistant that was never named Persona, in the head and in the list", async () => {
+    setRoster({ ...ROSTER, managers: ROSTER.managers.map((m) => m.id === "assistant" ? { ...m, unnamed: true } : m) });
+    await render();
+    expect(head().textContent).toContain("Persona");
+    expect(head().textContent).not.toContain("助手");
+    await open();
+    expect([...document.body.querySelectorAll<HTMLElement>("[role=menuitemradio]")][0].textContent).toContain("Persona");
   });
 });

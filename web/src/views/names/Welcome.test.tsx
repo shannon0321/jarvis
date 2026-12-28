@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+// The welcome page: when it opens by itself, and what starting saves. Through the real store and router, on a made-up hub.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const hub = vi.hoisted(() => ({
+  calls: [] as { method: string; path: string; json?: Record<string, unknown> }[],
+  owner: undefined as Record<string, unknown> | undefined,
+  name: "Friday",
+  unnamed: false,
+}));
+vi.mock("../../lib/api", async (original) => ({
+  ...(await original<typeof import("../../lib/api")>()),
+  api: async (path: string, init?: { method?: string; json?: Record<string, unknown> }) => {
+    const method = init?.method ?? "GET";
+    hub.calls.push({ method, path, json: init?.json });
+    if (path === "/assistant") return { manager: "assistant", machine_id: "box", conversations: [], ...(hub.owner && { owner: { ...hub.owner } }) };
+    if (path === "/assistant/owner") {
+      Object.assign(hub.owner!, init!.json, { chosen: true });
+      return { ...hub.owner };
+    }
+    if (path === "/managers") return { default: "assistant", managers: [{ id: "assistant", name: hub.name, online: true, default: true, ...(hub.unnamed && { unnamed: true }) }] };
+    if (path === "/managers/assistant") {
+      hub.name = String(init!.json!.name);
+      hub.unnamed = false;
+      return { manager: { id: "assistant", name: hub.name, online: true } };
+    }
+    if (path === "/looks") return { looks: [{ id: "persona", source: "builtin", name: "Butler", app_icon: "persona" }], current: { id: null, effective: "persona" } };
+    return {};
+  },
+}));
+
+import { t } from "../../i18n";
+import { loadPages } from "../../lib/lazy-page";
+import { resetManagerChoice } from "../../lib/manager-choice";
+import { loadRoster, resetRoster } from "../../lib/managers";
+import { useWelcome } from "../../lib/owner";
+import { navigate, useRoute } from "../../lib/router";
+import { getState, refreshAssistant, reset } from "../../lib/store";
+import { Welcome } from "./Welcome";
+
+let host: HTMLDivElement;
+let root: Root;
+const flush = async () => { for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve(); }); };
+/** The shell, as far as this goes: the welcome decision on whatever page is showing. */
+function Shell() {
+  const route = useRoute();
+  useWelcome(route);
+  return route.name === "welcome" ? <Welcome /> : <p data-route={route.name} />;
+}
+async function load(path: string) {
+  history.replaceState(null, "", path);
+  root = createRoot(host);
+  await act(async () => root.render(<Shell />));
+}
+const answered = async () => {
+  await act(async () => { await refreshAssistant(); await loadRoster(); });
+  await act(async () => loadPages());
+  await flush();
+};
+const at = () => location.pathname + location.search;
+const start = () => host.querySelector<HTMLButtonElement>('[data-testid="welcome-start"]')!;
+const field = (which: "you" | "assistant") => host.querySelector<HTMLInputElement>(`input[data-name="${which}"]`)!;
+async function type(which: "you" | "assistant", text: string) {
+  const input = field(which);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const writes = () => hub.calls.filter((c) => c.method !== "GET").map((c) => [c.method, c.path, c.json]);
+
+/** The page closed and opened again: nothing read is kept but what the browser stored. */
+async function reopen(path: string) {
+  act(() => root.unmount());
+  reset();
+  resetRoster();
+  await load(path);
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  reset();
+  resetRoster();
+  resetManagerChoice();
+  Object.assign(hub, { calls: [], owner: { name: "Alice", hue: "orange", chosen: false }, name: "Friday", unnamed: false });
+  host = document.createElement("div");
+  document.body.append(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+describe("the welcome page", () => {
+  it("opens in place of Main chat once in a browser, when no name was ever chosen", async () => {
+    await load("/");
+    expect(at()).toBe("/");
+    await answered();
+    expect(at()).toBe("/welcome");
+    await reopen("/");
+    await answered();
+    expect(at()).toBe("/");
+  });
+
+  it("opens for an assistant that has no name of its own, though the owner's is chosen", async () => {
+    hub.owner = { name: "Alice", hue: "orange", chosen: true };
+    hub.name = "助手";
+    hub.unnamed = true;
+    await load("/");
+    await answered();
+    expect(at()).toBe("/welcome");
+    expect(field("assistant").value).toBe("");
+  });
+
+  it("stays away when both have a name, and from a manager that keeps no owner", async () => {
+    hub.owner = { name: "Alice", hue: "orange", chosen: true };
+    await load("/");
+    await answered();
+    expect(at()).toBe("/");
+    hub.owner = undefined;
+    await reopen("/");
+    await answered();
+    expect(at()).toBe("/");
+  });
+
+  it("never covers a link that was opened, on Main chat later either", async () => {
+    await load("/settings");
+    await answered();
+    expect(at()).toBe("/settings");
+    act(() => navigate({ name: "persona" }));
+    await answered();
+    expect(at()).toBe("/");
+  });
+
+  it("leaves alone whoever went elsewhere before the answer came", async () => {
+    await load("/");
+    act(() => navigate({ name: "settings" }));
+    await answered();
+    expect(at()).toBe("/settings");
+    act(() => navigate({ name: "persona" }));
+    await flush();
+    expect(at()).toBe("/");
+  });
+
+  it("goes by the manager's fresh answer, not by what was painted from before", async () => {
+    Object.assign(getState(), { assistant: { manager: "assistant", machine_id: "box", conversations: [], owner: { name: "Alice", hue: "orange", chosen: false } }, assistantSnapshotManager: "assistant" });
+    hub.owner = { name: "Alice", hue: "orange", chosen: true };
+    await load("/");
+    await flush();
+    expect(at()).toBe("/");
+    await answered();
+    expect(at()).toBe("/");
+  });
+
+  it("saves the owner's name as it stands and the assistant's, and goes to Main chat", async () => {
+    hub.name = "助手";
+    hub.unnamed = true;
+    await load("/");
+    await answered();
+    expect(start().disabled).toBe(true);
+    expect(start().textContent).toBe(t("names.start"));
+    await type("assistant", "Friday");
+    expect(start().textContent).toBe(t("names.start_with", { assistant: "Friday" }));
+    expect(start().disabled).toBe(false);
+    const back = new Promise((done) => addEventListener("popstate", done, { once: true }));
+    await act(async () => start().click());
+    await act(async () => { await back; });
+    await flush();
+    expect(writes()).toEqual([["PUT", "/assistant/owner", { name: "Alice" }], ["PATCH", "/managers/assistant", { name: "Friday" }]]);
+    expect(at()).toBe("/");
+  });
+});

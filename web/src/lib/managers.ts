@@ -12,6 +12,8 @@ import { onHubEvent } from "./store";
 export interface Manager {
   id: string;
   name: string;
+  /** Its name is the hub's placeholder or a reserved one, not one anybody gave it (left out otherwise, and by an older hub). */
+  unnamed?: boolean;
   online: boolean;
   default?: boolean;
   /** The assistant the hub runs itself. */
@@ -77,6 +79,9 @@ export async function renewCode(id: string, name: string, fresh: boolean): Promi
   }
 }
 
+/** What an assistant is called on every screen: the product's name for one that was never given a name of its own (`unnamed`). */
+export const shownName = (manager: { name: string; unnamed?: boolean }): string => manager.unnamed ? "Persona" : manager.name;
+
 /** Names are 1–40 characters (hub/managers.go managerName). */
 export const NAME_MAX = 40;
 
@@ -121,6 +126,8 @@ export function managerError(e: unknown): string {
         return t("settings-managers.err_gone");
       case "installing":
         return t("settings-managers.err_installing");
+      case "reserved_name":
+        return t("settings-managers.err_reserved");
     }
     if (e.status === 400) return t("settings-managers.err_name");
     if (e.status === 403) return t("settings-managers.err_forbidden");
@@ -227,10 +234,13 @@ export function setRoster(next: ManagerList | null) {
  *  default, and only an installed current manager: an empty or installing-only roster must not show a stale one. */
 function noteCurrentAssistant() {
   const picked = chosenManager();
-  if (picked && roster) notePickedName(roster.managers.find((m) => m.id === picked)?.name ?? null);
+  if (picked && roster) {
+    const manager = roster.managers.find((m) => m.id === picked);
+    notePickedName(manager ? shownName(manager) : null);
+  }
   if (!roster) return;
   const current = installedManagers(roster).find((m) => m.id === shownManager());
-  noteShownIdentity(current ? { id: current.id, name: current.name } : null);
+  noteShownIdentity(current ? { id: current.id, name: shownName(current) } : null);
 }
 onManagerChoice(noteCurrentAssistant);
 

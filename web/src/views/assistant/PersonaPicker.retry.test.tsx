@@ -31,7 +31,7 @@ afterEach(() => {
 const retry = () => [...host.querySelectorAll("button")].find((button) => button.textContent === "重试");
 
 it("retries a failed look list, prevents duplicate retries, and shows the recovered looks", async () => {
-  await act(async () => root.render(<PersonaPicker />));
+  await act(async () => root.render(<PersonaPicker value="persona" onPick={() => {}} onUploaded={() => {}} onGone={() => {}} />));
   expect(pending).toHaveLength(1);
   expect(host.querySelectorAll('[role="radio"]')).toHaveLength(1);
 

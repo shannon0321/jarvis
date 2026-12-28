@@ -26,7 +26,7 @@ import { api, ApiError, enc, errorText } from "../../lib/api";
 import { readinessChanged } from "../../lib/readiness";
 import { clock, secondsLeft } from "../../lib/connect-device";
 import { useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
-import { useRoster } from "../../lib/managers";
+import { shownName, useRoster } from "../../lib/managers";
 import { useStore } from "../../lib/store";
 import { documentPage, visiblePoll } from "../../lib/visible-poll";
 import type { Machine } from "../../lib/types";
@@ -218,7 +218,7 @@ export function AddComputer({ open, onClose, again, confirm }: { open: boolean; 
         <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-field text-ink-3">
           <Icon name="machine" size={19} />
         </span>
-        <p className="max-w-[340px] text-[13px] leading-relaxed text-ink-2">{t("machines-addcomputer.assistant_offline", { name: offline.manager.name })}</p>
+        <p className="max-w-[340px] text-[13px] leading-relaxed text-ink-2">{t("machines-addcomputer.assistant_offline", { name: shownName(offline.manager) })}</p>
       </div>
     );
   } else if (!code && !confirm) {

@@ -11,9 +11,9 @@ import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { canCopyImage } from "../../lib/clipboard";
 import { errorText, imageURL } from "../../lib/api";
+import { useAssistantName } from "../../lib/assistant-identity";
 import type { ForwardChat } from "../../lib/forward";
 import { forwardDraftOf } from "../../lib/forward-draft";
-import { managerOf, useRoster } from "../../lib/managers";
 import type { MessagePick } from "../../lib/message-pick";
 import { exportMessages, exportSubtitle, pageHeight, pagePlan, type ExportMessage, type Slice } from "../../lib/pick-export";
 import { getSession } from "../../lib/store";
@@ -23,7 +23,7 @@ import { SessionMark } from "../../ui/AgentMark";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { ReplyPicturesExport } from "../../ui/ReplyImages";
-import { PersonaAvatar, usePersona } from "../assistant/Persona";
+import { AssistantMark } from "../assistant/Persona";
 import type { ExportRequest } from "./Picking";
 
 /** The picture's width, a phone's, in CSS px. */
@@ -58,9 +58,8 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
   const [plan, setPlan] = useState<{ slices: Slice[][]; heights: number[] } | null>(null);
   const measure = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const roster = useRoster();
-  const persona = usePersona();
-  const brand = (roster ? managerOf(roster, roster.default)?.name : "") || persona.name;
+  // the assistant's name, whatever it wears, on the replies it wrote and at the foot
+  const brand = useAssistantName();
   const chat = request.chat;
   const agent = chat.assistant ? brand : chat.session ? agentLabel(chat.session) : "";
   const scale = useMemo(scaleNow, []);
@@ -161,7 +160,7 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
   };
 
   // What is drawn: the heading, each message, the foot; once measured, the pages built from them.
-  const blocks = messages ? exportBlocks(messages, chat, heading, exportSubtitle(messages, agent)) : [];
+  const blocks = messages ? exportBlocks(messages, chat, heading, exportSubtitle(messages, agent), brand) : [];
   const foot = (n: number, of: number) => <ExportFoot name={brand} page={of > 1 ? `${n}/${of}` : undefined} />;
   const sheet = (
     <div aria-hidden className="pointer-events-none fixed top-0" style={{ left: -10000 }} data-export-sheet>
@@ -261,7 +260,7 @@ async function settle(box: HTMLElement): Promise<void> {
 }
 
 /** The heading (with `heading`), then each message, as blocks the pages are built from. */
-function exportBlocks(messages: ExportMessage[], chat: ForwardChat, heading: boolean, subtitle: string): React.ReactNode[] {
+function exportBlocks(messages: ExportMessage[], chat: ForwardChat, heading: boolean, subtitle: string, assistant: string): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   if (heading) {
     out.push(
@@ -271,11 +270,11 @@ function exportBlocks(messages: ExportMessage[], chat: ForwardChat, heading: boo
       </div>,
     );
   }
-  for (const m of messages) out.push(<ExportMessageView key={m.id} message={m} chat={chat} />);
+  for (const m of messages) out.push(<ExportMessageView key={m.id} message={m} chat={chat} assistant={assistant} />);
   return out;
 }
 
-function ExportMessageView({ message: m, chat }: { message: ExportMessage; chat: ForwardChat }) {
+function ExportMessageView({ message: m, chat, assistant }: { message: ExportMessage; chat: ForwardChat; assistant: string }) {
   if (m.role === "user") {
     return (
       <div data-export-block className="ml-auto flex flex-col items-end gap-1.5" style={{ maxWidth: "80%" }}>
@@ -294,8 +293,8 @@ function ExportMessageView({ message: m, chat }: { message: ExportMessage; chat:
   return (
     <div data-export-block className="flex flex-col gap-1">
       <span className="flex items-center gap-1.5 text-label font-semibold text-ink-3">
-        {m.role === "persona" ? <PersonaAvatar size={16} /> : m.role === "agent" && session ? <SessionMark s={session} size={16} /> : <Icon name="chat" size={14} />}
-        {m.author}
+        {m.role === "persona" ? <AssistantMark size={16} /> : m.role === "agent" && session ? <SessionMark s={session} size={16} /> : <Icon name="chat" size={14} />}
+        {m.role === "persona" ? assistant : m.author}
       </span>
       <ReplyPicturesExport.Provider value>
         <div data-answer className="[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.72]!">
@@ -306,11 +305,11 @@ function ExportMessageView({ message: m, chat }: { message: ExportMessage; chat:
   );
 }
 
-/** The foot of each page: Persona's mark (the assistant's face and name, "(Persona)" after it), and which page. */
+/** The foot of each page: the assistant's face and name ("(Persona)" after it, the app's name), and which page. */
 function ExportFoot({ name, page }: { name: string; page?: string }) {
   return (
     <div className="flex items-center justify-center gap-1.5 text-label text-ink-3">
-      <PersonaAvatar size={16} />
+      <AssistantMark size={16} />
       <span className="font-semibold">{name}</span>
       {name.trim().toLowerCase() !== "persona" && <span className="opacity-70">(Persona)</span>}
       {page && <span className="tabular-nums">· {page}</span>}

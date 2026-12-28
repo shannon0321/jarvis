@@ -1,6 +1,6 @@
-// The head of the left column: the current assistant, whose menu has the pages, its own profile and Settings, and, where there are
-// several assistants or hubs, those to change to. The remembered identity stands there while the roster loads or a temporary read
-// fails; a hub without a roster has the product's mark in its place. The current pick is kept per hub (lib/manager-choice.ts),
+// The head of the left column: the current assistant and whose it is, whose menu has the pages, its own profile and Settings, and, where
+// there are several assistants or hubs, those to change to. The remembered identity stands there while the roster loads or a temporary
+// read fails; a hub without a roster has the product's mark in its place. The current pick is kept per hub (lib/manager-choice.ts),
 // including while its roster loads after a reload.
 import { memo, useId, useState } from "react";
 import { t } from "../i18n";
@@ -9,8 +9,9 @@ import { BREATHING, connStatus, phaseTone, type ConnPhase } from "../lib/connect
 import { chooseManager, useShownManager } from "../lib/manager-choice";
 import { NONE_WAITING, useWaitingManagers } from "../lib/manager-attention";
 import { needsYouLabel } from "../lib/needs-you";
-import { loadRoster, managerError, managerOf, managerOrder, multiManager, renewCode, statusLine, switcherLine, switcherManagers, useRoster, type InstallCode, type Manager, type Tone } from "../lib/managers";
+import { loadRoster, managerError, managerOf, managerOrder, multiManager, renewCode, shownName, statusLine, switcherLine, switcherManagers, useRoster, type InstallCode, type Manager, type Tone } from "../lib/managers";
 import { useMainPose } from "../lib/main-pose";
+import { useOwner } from "../lib/owner";
 import { refreshReadiness } from "../lib/readiness";
 import { navigate, type Route } from "../lib/router";
 import { routeAfterSwitch, sidebarActiveKey } from "../lib/persona-nav";
@@ -41,7 +42,7 @@ function switchAssistant(m: Manager, route: Route) {
   const to = routeAfterSwitch(route);
   if (to) navigate(to);
   void refreshReadiness({ force: true });
-  toast(t("sidebar.switched_to", { name: m.name }), "ok");
+  toast(t("sidebar.switched_to", { assistant: shownName(m) }), "ok");
 }
 
 type Connection = { phase: ConnPhase; online: number; total: number };
@@ -54,7 +55,8 @@ export function useAssistantLine({ phase, online, total }: Connection, now = Dat
   const record = managerOf(useRoster(), useShownManager());
   const known = record?.installing ? null : record;
   const own = known && phase === "online";
-  return { name: useAssistantIdentity()?.name ?? "Persona", known, own: Boolean(own), line: own ? switcherLine(known, now) : connStatus(phase, online, total) };
+  const identity = useAssistantIdentity();
+  return { name: identity ? shownName(identity) : "Persona", known, own: Boolean(own), line: own ? switcherLine(known, now) : connStatus(phase, online, total) };
 }
 
 // The status dot's colours, matching AssistantAvatar's (its disc is replaced by the look's face for the default
@@ -112,12 +114,12 @@ function useAssistantList(route: Route, waiting: ReadonlySet<string>, open: bool
   // a manager still installing: its install commands, with the code this page has while it lasts, else a new one
   const showCode = async (m: Manager) => {
     const kept = codes.get(m.id);
-    if (kept && Date.parse(kept.expires_at) > Date.now()) return setShown({ id: m.id, name: m.name, code: kept, fresh: true });
+    if (kept && Date.parse(kept.expires_at) > Date.now()) return setShown({ id: m.id, name: shownName(m), code: kept, fresh: true });
     setAsking(true);
     try {
       const r = await renewCode(m.id, m.name, true);
       codes.set(r.id, r.code);
-      setShown({ id: r.id, name: m.name, code: r.code, fresh: true });
+      setShown({ id: r.id, name: shownName(m), code: r.code, fresh: true });
       void loadRoster();
     } catch (e) {
       toast(managerError(e), "error");
@@ -133,10 +135,10 @@ function useAssistantList(route: Route, waiting: ReadonlySet<string>, open: bool
   const listed = roster ? switcherManagers(roster) : [];
   const row = (m: Manager): MenuItem => ({
     key: `assistant:${m.id}`,
-    label: m.name,
+    label: shownName(m),
     tag: several && m.id === roster?.default ? t("settings-managers.default") : undefined,
     detail: switcherLine(m, now),
-    lead: <AssistantAvatar id={m.id} name={m.name} isDefault={m.id === roster?.default} size={28} status={statusLine(m, now).tone} ring="ring-surface" />,
+    lead: <AssistantAvatar id={m.id} name={shownName(m)} isDefault={m.id === roster?.default} size={28} status={statusLine(m, now).tone} ring="ring-surface" />,
     // an offline one: the whole row faded (avatar, name and line), still chosen like the others
     dim: !m.online && !m.installing,
     ...(m.installing ? {} : { radio: true, checked: m.id === current, waiting: m.id !== current && waiting.has(m.id) ? needsYouLabel() : undefined }),
@@ -170,6 +172,7 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, pag
   const statusId = useId();
   const { name, known, line } = useAssistantLine({ phase, online, total }, now);
   const me = useAssistantIdentity();
+  const owner = useOwner()?.name.trim();
   const linked = phase === "online";
   const othersWaiting = [...waiting].some((id) => id !== current);
   // a mark on its face, and a line under the name, only where something is wrong: the assistant, or the hub out of reach
@@ -200,7 +203,7 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, pag
           isDefaultAssistant ? (
             <DefaultAssistantFace tone={tone} waiting={othersWaiting} />
           ) : (
-            <AssistantAvatar id={me.id} name={me.name} isDefault={false} size={FACE} status={tone} waiting={othersWaiting} />
+            <AssistantAvatar id={me.id} name={shownName(me)} isDefault={false} size={FACE} status={tone} waiting={othersWaiting} />
           )
         ) : (
           <AppMark size={FACE} />
@@ -215,6 +218,8 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, pag
             {!linked && <span aria-hidden data-conn-dot className={cx("size-1.5 shrink-0 rounded-full", phaseTone(phase).color)} style={phaseTone(phase).breathing ? BREATHING : undefined} />}
             <span className="min-w-0 truncate">{wrong}</span>
           </span>}
+          {/* whose assistant it is, unless the line has a problem to tell */}
+          {owner && !(wrong && shown) && <span data-assistant-owner className="-mt-0.5 block truncate text-submeta text-ink-3">{t("sidebar.owner_assistant", { person: owner })}</span>}
         </span></>}
       </button>
       {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} width={240} items={[

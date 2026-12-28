@@ -9,6 +9,7 @@ import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo,
 import { lazyPage } from "../lib/lazy-page";
 import { install, useInstall, type InstallState } from "../lib/pwa";
 import { useStore } from "../lib/store";
+import { useOwner } from "../lib/owner";
 import { Button, cx, Loading } from "../ui/atoms";
 import { Icon, type IconName } from "../ui/icons";
 import { SegmentedTrack } from "../ui/Segmented";
@@ -30,6 +31,7 @@ import { t } from "../i18n";
  *  name it themselves): model providers and external connections. */
 const ASSISTANT_PREFIXES = ["/launchers", "/a2a"];
 const Connections = lazy(() => import("./settings/Connections").then((m) => ({ default: m.Connections })));
+const NamesSettings = lazyPage(() => import("./names/NamesSettings").then((m) => m.NamesSettings));
 const KnowledgeRules = lazy(() => import("./settings/KnowledgeRules").then((m) => ({ default: m.KnowledgeRules })));
 const ModelsPage = lazyPage(() => import("./settings/models/ModelsPage").then((m) => m.ModelsPage));
 const NotificationSettings = lazyPage(() => import("./settings/NotificationSettings").then((m) => m.NotificationSettings));
@@ -58,7 +60,9 @@ export function Settings() {
     setAt((was) => (was.tab === now.tab && was.sub === now.sub && was.section === now.section ? was : now));
   }, [entry]);
   const listed = phone && !at.tab;
-  const tab: Tab = at.tab ?? "general";
+  const answered = useStore((s) => Boolean(s.assistant)), named = Boolean(useOwner());
+  // a manager from before names has no Names page: an address that names it opens General
+  const tab: Tab = at.tab === "names" && answered && !named ? "general" : at.tab ?? "general";
   // one scroller shows the list and every page: each keeps its own spot, and Back to the list lands where it was.
   // A purpose opens in a dialog over the Models page, not a page: the key leaves it out, so opening and closing it
   // leave the page where it was.
@@ -133,6 +137,7 @@ export function Settings() {
             </div>
           ) : (
             <div key={ASSISTANT_TABS.has(tab) ? `${tab}@${picked ?? ""}` : tab} className="mx-auto max-w-[760px] px-5 py-6 sm:px-8">
+              {tab === "names" && <Suspense fallback={<Loading />}><NamesSettings /></Suspense>}
               {tab === "general" && <General onOpenRules={() => drill("rules")} />}
               {tab === "notifications" && <Suspense fallback={<Loading />}><NotificationSettings /></Suspense>}
               {tab === "models" && <Suspense fallback={<Loading />}><ModelsPage purpose={sub} onPurpose={(id) => pick("models", id)} /></Suspense>}
@@ -148,10 +153,11 @@ export function Settings() {
   );
 }
 
-/** The categories this server has: Capabilities only where it serves them. */
+/** The categories this server has: Capabilities only where it serves them, Names only where the assistant keeps the owner's name. */
 function useTabGroups() {
   const wired = useStore((s) => s.features.includes(WIRING_FEATURE));
-  return wired ? TAB_GROUPS : TAB_GROUPS.map((group) => ({ ...group, tabs: group.tabs.filter((k) => k !== "wiring") }));
+  const named = Boolean(useOwner());
+  return TAB_GROUPS.map((group) => ({ ...group, tabs: group.tabs.filter((k) => (wired || k !== "wiring") && (named || k !== "names")) }));
 }
 
 /** The desktop category list. */

@@ -1,9 +1,12 @@
-// An assistant's avatar (AGENTS/design/DESIGN_SYSTEM.md 3.8): a disc in its color with the
+// An assistant's avatar (AGENTS/design/DESIGN_SYSTEM.md 3.6): a rounded square in its color with the
 // first letter of its name, the same rule on every client (lib/managers.ts avatarColor). Decorative: the name is
 // always beside it, or the control that holds it says it. Optional marks: `status` at its foot (online, offline,
 // installing) and `waiting` at its head (another assistant has something for the user).
 import { avatarColor, avatarInitial, type Tone } from "../lib/managers";
 import { cx } from "./atoms";
+
+/** An assistant is a rounded square whatever it wears, and a person a circle: shape tells who. */
+export const ASSISTANT_SHAPE = "rounded-[26%]";
 
 // installing is orange here: on a blue avatar the list's accent dot would not show
 const STATUS: Record<Tone, string> = { green: "bg-green", grey: "bg-line-strong", accent: "bg-orange" };
@@ -12,7 +15,7 @@ export function AssistantAvatar({ id, name, isDefault, size = 24, status, waitin
   id: string;
   name: string;
   isDefault: boolean;
-  /** The disc's diameter in px; the letter and the marks follow it. */
+  /** The square's side in px; the letter and the marks follow it. */
   size?: number;
   status?: Tone;
   waiting?: boolean;
@@ -24,7 +27,7 @@ export function AssistantAvatar({ id, name, isDefault, size = 24, status, waitin
   return (
     <span aria-hidden data-assistant-avatar={id} className={cx("relative inline-flex shrink-0", className)} style={{ width: size, height: size }}>
       <span
-        className="flex size-full items-center justify-center rounded-full font-semibold text-surface select-none"
+        className={cx("flex size-full items-center justify-center font-semibold text-surface select-none", ASSISTANT_SHAPE)}
         style={{ background: avatarColor(id, isDefault), fontSize: Math.round(size * 0.44), lineHeight: 1 }}
       >
         {avatarInitial(name)}

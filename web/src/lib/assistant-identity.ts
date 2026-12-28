@@ -4,10 +4,7 @@
 import { createElement, type ComponentType } from "react";
 import { setAssistantName } from "../i18n";
 import { chosenManager, pickedName, shownIdentity, shownManager, useChosenManager, useShownIdentity, useShownManager, type ShownIdentity } from "./manager-choice";
-import { currentRoster, managerOf, useRoster, type ManagerList } from "./managers";
-
-/** What an assistant is called: "Persona" while it has no name of its own (the hub says so with `unnamed`). */
-const shownName = (m: { name: string; unnamed?: boolean }) => (m.unnamed ? "Persona" : m.name);
+import { currentRoster, managerOf, shownName, useRoster, type ManagerList } from "./managers";
 
 /** The current assistant as the app shows it: the roster's, or before the roster is read the remembered one. */
 function identityOf(roster: ManagerList | null, current: string, remembered: ShownIdentity | null, picked: string | null): ShownIdentity | null {

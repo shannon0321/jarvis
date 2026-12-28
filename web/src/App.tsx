@@ -33,6 +33,7 @@ import { useTabLookup } from "./lib/tab-lookup";
 import { mediaMatches, NARROW, PHONE, useKeyboardFrame, useMedia } from "./lib/viewport";
 import { connect, disconnect, reset, type State, useHubUnreachable, useStore } from "./lib/store";
 import { watchRoster } from "./lib/managers";
+import { useWelcome } from "./lib/owner";
 import { t } from "./i18n";
 import { Button, Collapse, cx, Loading, Spinner, Toasts } from "./ui/atoms";
 import { Empty } from "./views/session/files/parts";
@@ -87,6 +88,7 @@ const MachineDetail = lazyPage(() => import("./views/machines/MachineDetail").th
 const SpacePage = lazyPage(() => import("./views/SpacePage").then((m) => m.SpacePage), { routes: ["space"] });
 const Settings = lazyPage(() => import("./views/Settings").then((m) => m.Settings), { routes: ["settings"] });
 const Profile = lazyPage(() => import("./views/assistant/Profile").then((m) => m.Profile), { routes: ["profile"] });
+const Welcome = lazyPage(() => import("./views/names/Welcome").then((m) => m.Welcome), { routes: ["welcome"] });
 const Routines = lazyPage(() => import("./views/assistant/Routines").then((m) => m.Routines), { routes: ["routines"] });
 const InboxPage = lazyPage(() => import("./views/inbox/InboxPage").then((m) => m.InboxPage), { routes: ["inbox"] });
 const ExternalDelegations = lazyPage(() => import("./views/todos/ExternalDelegations").then((m) => m.ExternalDelegations));
@@ -422,6 +424,7 @@ function Shell() {
   const [newAgent, setNewAgent] = useState(false);
   const [preset, setPreset] = useState<NewAgentPreset | null>(null);
   useEffect(() => preloadPages(), []);
+  useWelcome(now);
   useEffect(() => onOpenNewAgent((p) => {
     if (openFolderAgentDraft(p)) {
       setNewAgent(false);
@@ -510,6 +513,7 @@ function Shell() {
     case "settings": main = <Settings />; break;
     case "request": main = <RequestPage id={route.id} />; break;
     case "profile": main = <Profile />; break;
+    case "welcome": main = <Welcome />; break;
     case "routines": main = <Routines />; break;
     case "inbox": main = <InboxPage />; break;
     case "agent-archives": main = <AgentArchives />; break;

@@ -128,6 +128,8 @@ export const APP_SCHEMES = new Set(["persona", LEGACY_SCHEME]);
 export const canonicalAppURL = (url: string): string => url.replace(/^jarvis:\/\//i, "persona://");
 export const isAppLink = (url: string): boolean => APP_SCHEMES.has(/^([a-z]+):\/\//i.exec(url)?.[1]?.toLowerCase() ?? "");
 export const PERSONA_SERVERS = new Set(["persona", "jarvis"]);
+/** Whether a name is the app's own, which nobody takes, a person or an assistant. */
+export const isProductName = (name: string) => PERSONA_SERVERS.has(name.trim().toLowerCase());
 export const CLIENT_HEADERS = ["X-Persona-Client", "X-Jarvis-Client"] as const;
 export const OP_HEADERS = ["X-Persona-Op-Id", "X-Jarvis-Op-Id"] as const;
 export const CSRF_HEADERS = ["X-Persona-CSRF", "X-Jarvis-CSRF"] as const;

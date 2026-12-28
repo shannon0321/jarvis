@@ -27,6 +27,8 @@ export type Route =
   // paging back when it is further up
   | { name: "persona"; at?: string }
   | { name: "profile" }
+  // the two names, before anything else (views/names)
+  | { name: "welcome" }
   | { name: "routines" }
   | { name: "inbox" }
   | { name: "machines" }
@@ -76,6 +78,7 @@ export function parse(path: string, search = ""): Route {
   if (p[0] === "requests" && p[1]) return { name: "request", id: p[1] };
   if (p[0] === "overview") return { name: "home" };
   if (p[0] === "assistant") return { name: "profile" };
+  if (p[0] === "welcome") return { name: "welcome" };
   if (p[0] === "routines") return { name: "routines" };
   if (p[0] === "inbox" && !p[1]) return { name: "inbox" };
   // the delegated tasks, also under the old addresses of the removed Outbox page (/outbox/a2a, /outbox?view=a2a)
@@ -139,6 +142,8 @@ export function routePath(r: Route): string {
       return r.at ? `/?at=${encodeURIComponent(r.at)}` : "/";
     case "profile":
       return "/assistant";
+    case "welcome":
+      return "/welcome";
     case "routines":
       return "/routines";
     case "inbox":

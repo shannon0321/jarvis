@@ -130,6 +130,14 @@ describe("Settings' own pages in 前往", () => {
     Object.assign(getState(), { features: [] });
     expect(render("hooks")).not.toContain("能力与流转");
   });
+
+  it("offer Names only where the manager keeps the owner's name", () => {
+    Object.assign(getState(), { assistant: { machine_id: "m1", conversations: [] } });
+    expect(options(render("names")).map((o) => o.words)).not.toContain("名字 设置");
+    Object.assign(getState(), { assistant: { machine_id: "m1", conversations: [], owner: { name: "Alice", hue: "orange", chosen: true } } });
+    expect(first("names")).toEqual({ picked: true, words: "名字 设置" });
+    Object.assign(getState(), { assistant: null });
+  });
 });
 
 describe("a page's words", () => {

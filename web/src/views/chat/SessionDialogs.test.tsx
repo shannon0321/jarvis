@@ -10,7 +10,6 @@ import type { Session } from "../../lib/types";
 import { CloseAgentDialog } from "./CloseAgentDialog";
 import { RenameDialog, RenameSpaceDialog } from "./SessionMenuDialogs";
 import { afterBack, onOverlayEntry } from "../../lib/back-close";
-import { RenameAssistantDialog } from "../assistant/RenameAssistantDialog";
 import { isolateBlock } from "../../test-support/shared-suite";
 
 const mediaStub = await vi.hoisted(async () => (await import("../../test-support/shared-suite")).installMediaStub());
@@ -296,17 +295,14 @@ describe("rename", () => {
     });
   });
 
-  it.each([
-    ["the space", session.space_name!, () => <RenameSpaceDialog session={session} open onClose={closed} />],
-    ["the assistant", "Atlas", () => <RenameAssistantDialog manager={{ id: "m-1", name: "Atlas", online: true }} currentName="Atlas" open onClose={closed} />],
-  ] as const)("keeps a new name of %s on Escape", async (_of, old, dialog) => {
+  it("keeps a new name of the space on Escape", async () => {
     const leave = () => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
-    await act(async () => root.render(dialog()));
+    await act(async () => root.render(<RenameSpaceDialog session={session} open onClose={closed} />));
     await type("New name");
     await leave();
     expect(closed).not.toHaveBeenCalled();
     expect(document.querySelector<HTMLInputElement>("[role=dialog] input")!.value).toBe("New name");
-    await type(old);
+    await type(session.space_name!);
     await leave();
     expect(closed).toHaveBeenCalledTimes(1);
   });

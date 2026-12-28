@@ -1,7 +1,7 @@
 {
   "signed_out": "This browser was signed out. It may have been removed in Settings › Devices. Connect again.",
   "link_token_invalid": "This sign-in link is invalid. Get a new link.",
-  "title_profile": "Persona profile",
+  "title_profile": "Assistant profile",
   "title_inbox": "Inbox",
   "title_routines": "Scheduled tasks",
   "title_todos": "To-dos",
@@ -23,5 +23,6 @@
   "title_agent_archives": "Archived agents",
   "new_version": "A new version is ready",
   "new_version_reload": "Reload now",
-  "title_request": "Request"
+  "title_request": "Request",
+  "title_welcome": "Welcome"
 }

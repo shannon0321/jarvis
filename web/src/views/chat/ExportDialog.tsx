@@ -7,11 +7,11 @@ import { createRoot } from "react-dom/client";
 import { t } from "../../i18n";
 import { agentName, sessionAgent } from "../../lib/agent-kind";
 import { api, enc, errorText, sessionPath } from "../../lib/api";
+import { useAssistantName } from "../../lib/assistant-identity";
 import { exportFileName, ExportStopped, localTime, readConversation, transcriptMarkdown, type ExportWords } from "../../lib/chat-export";
 import { bytes } from "../../lib/format";
 import type { Item, ItemsPage, Session } from "../../lib/types";
 import { Button, copyText, Dialog, Spinner, toast } from "../../ui/atoms";
-import { usePersona } from "../assistant/Persona";
 
 const text = (key: string, vars?: Record<string, string | number>) => t(`chat-export.${key}`, vars);
 
@@ -54,14 +54,14 @@ export interface ExportTarget {
 }
 
 export function ExportDialog({ open, target, onClose }: { open: boolean; target: ExportTarget; onClose: () => void }) {
-  const persona = usePersona();
+  const assistantName = useAssistantName();
   const { session, title, machineName, assistant } = target;
   const [work, setWork] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [reading, setReading] = useState<Reading>({ state: "reading", count: 0 });
   const workId = useId();
   const who = sessionAgent(session);
-  const agent = assistant ? persona.name : agentName(who.agent, who.label);
+  const agent = assistant ? assistantName : agentName(who.agent, who.label);
 
   useEffect(() => {
     if (!open) return;
@@ -80,7 +80,7 @@ export function ExportDialog({ open, target, onClose }: { open: boolean; target:
         const markdown = transcriptMarkdown(
           items,
           { title, agent, computer: machineName, folder: session.cwd, exported: localTime(new Date().toISOString()) },
-          { work, partial, words: exportWords(persona.name) },
+          { work, partial, words: exportWords(assistantName) },
         );
         const first = items.find((i) => i.ts && localTime(i.ts))?.ts;
         setReading({ state: "ready", markdown, messages: messageCount(items), partial, from: first ? localTime(first) : "" });
@@ -93,7 +93,7 @@ export function ExportDialog({ open, target, onClose }: { open: boolean; target:
     return () => {
       stopped = true;
     };
-  }, [open, work, attempt, session.machine_id, session.session_id, session.cwd, title, agent, machineName, persona.name]);
+  }, [open, work, attempt, session.machine_id, session.session_id, session.cwd, title, agent, machineName, assistantName]);
 
   const ready = reading.state === "ready" ? reading : null;
   const download = () => {

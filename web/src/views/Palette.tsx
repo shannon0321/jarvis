@@ -15,6 +15,7 @@ import { appCommands, commandKeys, filterCommands, matchPaletteWords, orderGroup
 import { useNavPages } from "./SidebarParts";
 import { TAB_INFO, TABS, WIRING_FEATURE } from "./settings/nav";
 import { settingsHref } from "../lib/settings-href";
+import { useOwner } from "../lib/owner";
 import { useLookOf, useMission } from "./cockpit/mission-context";
 import { Mark } from "./cockpit/Row";
 import type { EvidenceSnippet } from "../lib/agent-chatlist-filter";
@@ -189,9 +190,11 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   );
   // Settings' own pages, found by name once something is typed: Capabilities only where the server serves it
   const wired = useStore((s) => s.features.includes(WIRING_FEATURE)), phone = useMedia(PHONE);
+  // the Names page is there only with a manager that keeps the owner's name
+  const named = Boolean(useOwner());
   const settingsPlaces = useMemo<PlaceInput[]>(
-    () => TABS.filter((k) => wired || k !== "wiring").map((k) => ({ key: `settings:${k}`, title: TAB_INFO[k].label, icon: TAB_INFO[k].icon, to: settingsHref(k, null, phone), within: t("sidebar.nav_settings"), ...SETTINGS_WORDS[k] })),
-    [wired, phone],
+    () => TABS.filter((k) => (wired || k !== "wiring") && (named || k !== "names")).map((k) => ({ key: `settings:${k}`, title: TAB_INFO[k].label, icon: TAB_INFO[k].icon, to: settingsHref(k, null, phone), within: t("sidebar.nav_settings"), ...SETTINGS_WORDS[k] })),
+    [wired, named, phone],
   );
   const rows = useRef<(HTMLButtonElement | null)[]>([]);
   const list = useRef<HTMLDivElement>(null);
