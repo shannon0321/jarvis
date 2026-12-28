@@ -53,6 +53,7 @@ func SupervisorProfile() RoleToolProfile {
 		SchemaOverrides: map[string]json.RawMessage{
 			"agent_read":           json.RawMessage(`"leader_agent_read"`),
 			"ask_escalate":         json.RawMessage(`"leader_ask_escalate"`), // Main's queueing of open questions is not theirs
+			"task_review":          json.RawMessage(`"leader_task_review"`),  // nor is closing a task unmet, or granting more rework rounds
 			"agent_send":           json.RawMessage(`"leader_agent_send"`),
 			"report_to_supervisor": json.RawMessage(`"leader_report_to_supervisor"`),
 			"machine_exec":         json.RawMessage(`"leader_machine_exec"`),

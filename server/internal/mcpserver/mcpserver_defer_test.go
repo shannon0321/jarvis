@@ -211,6 +211,7 @@ func TestAgyDefersSupervisorConditionsBehindPersonaCall(t *testing.T) {
 		"ask_escalate":         "leader_ask_escalate",
 		"report_to_supervisor": "leader_report_to_supervisor",
 		"machine_exec":         "leader_machine_exec",
+		"task_review":          "leader_task_review",
 	}
 	for _, name := range slices.Concat(supCore, []string{"machine_exec"}, assistantwire.ConditionTools) {
 		tmpl := name
@@ -267,7 +268,7 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 
 	supOverrides := map[string]string{
 		"agent_read": "leader_agent_read", "agent_send": "leader_agent_send", "ask_escalate": "leader_ask_escalate",
-		"report_to_supervisor": "leader_report_to_supervisor", "machine_exec": "leader_machine_exec",
+		"report_to_supervisor": "leader_report_to_supervisor", "machine_exec": "leader_machine_exec", "task_review": "leader_task_review",
 	}
 	var supTools []proto.Tool
 	for _, name := range slices.Concat(assistantwire.ManagedSupervisorTools(), []string{"machine_exec"}, assistantwire.ConditionTools) {

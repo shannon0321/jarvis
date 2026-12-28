@@ -224,11 +224,21 @@ func TestSupervisionTextClaimsAreInTheSchemas(t *testing.T) {
 	}
 }
 
-// The supervisor Agent can set its own check and its instructions explain the acceptance and owner-choice gates.
+// The supervisor Agent's review tool takes what Main's takes, but for closing a task undone and granting more rework
+// rounds. Its instructions explain the acceptance and owner-choice gates.
 func TestTheSupervisorsTextsAgreeWithItsLimits(t *testing.T) {
 	for _, tool := range leaderToolList() {
-		if tool.Name == "task_review" && !schemaWords(t, tool.InputSchema)["wait"] {
-			t.Error("a supervisor's task_review cannot record an outside wait")
+		if tool.Name != "task_review" {
+			continue
+		}
+		own, lacks := schemaWords(t, tool.InputSchema), []string{}
+		for word := range schemaWords(t, prompts.Tool("task_review").InputSchema) {
+			if !own[word] {
+				lacks = append(lacks, word)
+			}
+		}
+		if slices.Sort(lacks); !slices.Equal(lacks, []string{"approve_question", "cannot", "close", "outcome", "unwanted", "why"}) {
+			t.Errorf("a supervisor's task_review lacks %v of Main's", lacks)
 		}
 	}
 	if text := promptTexts()["task_leader"]; !strings.Contains(text, "task_review gates delivery") ||

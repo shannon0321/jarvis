@@ -30,7 +30,7 @@ Use rework on an accepted task to reopen it and send the correction to the origi
   }
   ```
 - **Delivery pending**: when coding is finished but merge/deploy/payment is still pending, park with `wait` rather than accepting early, so the task stays visible until delivered.
-- **Waiting on other to-dos (Main only)**: pass `after: ["todo_..."]` with `in` and `summary` (also holds a task whose supervisor has an open question until every named to-do closes or `in` arrives).
+- **Waiting on other to-dos**: pass `after: ["todo_..."]` with `in` and `summary`: the check comes as soon as every named to-do closes, or when `in` arrives. Only Main's also holds a task whose supervisor has an open question.
 - **Refused on open questions** (except Main's `after`): resolve or escalate the open question instead.
 
 ## `close` (Main only)
