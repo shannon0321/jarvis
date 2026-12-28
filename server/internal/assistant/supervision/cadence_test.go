@@ -8,6 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
 func TestADueCheckOfAProgressingWorkerStaysSilentUntilTheCap(t *testing.T) {
@@ -87,15 +88,39 @@ func TestADueCheckSaysWhatMovedSinceTheLastLook(t *testing.T) {
 	}
 	moved := look.Add(5 * time.Minute)
 	criteria := []db.TodoCriterion{{Criterion: "Build passes", State: "met", At: &moved}, {Criterion: "Docs updated", State: "pending"}}
-	got := LookDelta(d.NextState, []proto.Session{worker}, criteria, now)
-	if got == nil || got.Since != "25m" || got.Entries != 20 || got.Tokens != 800 || got.Active != "2m" || !slices.Equal(got.Moved, []int{1}) {
+	got := LookDelta((todorecord.Control{Liveness: d.NextState}).LastCheckLook(), []proto.Session{worker}, criteria, now)
+	if got == nil || got.Since != "25m" || got.Tokens != 800 || got.Active != "2m" || !slices.Equal(got.Moved, []int{1}) {
 		t.Fatalf("delta = %+v", got)
 	}
-	if LookDelta(nil, []proto.Session{worker}, criteria, now) != nil {
+	if LookDelta(todorecord.CheckLook{}, []proto.Session{worker}, criteria, now) != nil {
 		t.Fatal("a check with no recorded look invented one")
 	}
-	older := &LivenessState{Samples: map[string]LivenessSample{"box/w1": {Seq: 25}}, CheckedAt: look}
-	if got := LookDelta(older, []proto.Session{worker}, nil, now); got == nil || got.Entries != 5 {
+	older := &LivenessState{Samples: map[string]LivenessSample{"box/w1": {Seq: 25, OutputTokens: 200}}, CheckedAt: look}
+	if got := LookDelta((todorecord.Control{Liveness: older}).LastCheckLook(), []proto.Session{worker}, nil, now); got == nil || got.Tokens != 700 {
 		t.Fatalf("a state an older build kept = %+v, want its samples as the look", got)
+	}
+}
+
+func TestALegacyCheckCannotCountAnAGYRevisionAsEntries(t *testing.T) {
+	t.Parallel()
+	look := time.Date(2026, 12, 28, 2, 27, 24, 0, time.UTC)
+	written := time.Date(2026, 12, 28, 3, 6, 24, 419808000, time.UTC)
+	const codexBefore, codexAfter = 12000, 12002
+	state := SnapshotLiveness([]proto.Session{
+		{MachineID: "box", SessionID: "rollout", Agent: "codex", Rev: codexBefore},
+		{MachineID: "box", SessionID: "idle", Agent: "agy", Rev: 1<<51 + look.UnixMicro()},
+	}, look)
+	sessions := []proto.Session{
+		{MachineID: "box", SessionID: "rollout", Agent: "codex", Rev: codexAfter},
+		{MachineID: "box", SessionID: "idle", Agent: "agy", Rev: 1<<51 + look.UnixMicro()},
+		{MachineID: "box", SessionID: "attached", Agent: "agy", Rev: 1<<51 + written.UnixMicro()},
+	}
+	// The old calculation subtracted an absent baseline from the full AGY
+	// file clock and added the two bytes from the Codex rollout.
+	if old := sessions[2].Rev + codexAfter - codexBefore; old != 4050226998105058 {
+		t.Fatalf("incident arithmetic = %d", old)
+	}
+	if got := LookDelta((todorecord.Control{Liveness: state}).LastCheckLook(), sessions, nil, look.Add(39*time.Minute)); got == nil || got.Entries != 0 {
+		t.Fatalf("a revision cannot prove transcript entries: %+v", got)
 	}
 }

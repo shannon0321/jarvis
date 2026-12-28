@@ -549,11 +549,12 @@ type SuperviseEntry struct {
 
 // SuperviseLook is what moved on a task since its supervisor last looked at it.
 type SuperviseLook struct {
-	Since   string // how long ago that look was
-	Entries int    // new transcript entries of its workers
-	Tokens  int    // output tokens they wrote meanwhile
-	Active  string // how long ago a worker last moved ("": not known)
-	Moved   []int  // the criteria (1-based) whose reading was recorded since
+	Since             string // how long ago that look was
+	Entries           int    // verified new worker transcript entries
+	EntriesIncomplete bool   // one or more workers had no verifiable count
+	Tokens            int    // output tokens they wrote meanwhile
+	Active            string // how long ago a worker last moved ("": not known)
+	Moved             []int  // the criteria (1-based) whose reading was recorded since
 }
 
 // SuperviseFresh is fresh_required criterion number N of a closeout: for Minutes more minutes Main's accept takes the

@@ -3322,6 +3322,8 @@ Every batch of items (WebSocket `items` events, HTTP `/items` responses, the nod
 
 - `history`: this transcript's identity (inode + crc32 of the first line + rewrite count; for a Claude session that has been rewound, add `.r<number of abandoned branches>`, see "Rewinding to a message"; historical supervision rounds leave the identity unchanged). A change means the file was replaced / truncated and rewritten / had turns rewound; the client drops its local content and fetches again.
 - `to_seq`: the last line read in this batch (including lines with no item); `from_seq`: the line this batch continues after (only present for continuation batches: resends, live pushes, `after_seq`). The batch covers lines `from_seq + 1` through `to_seq`, so `from_seq` is the continuation cursor, not the first returned item's seq.
+- Supervision can request `source_rows` with a strict read of canonical rows. It measures the actual entries in a
+  complete source snapshot. The history token identifies the generation in which the snapshots can be compared.
 - A client tracks `covered` (the last line it has received continuously from the start): when `from_seq <= covered`, advance `covered` to `to_seq`; when `from_seq > covered`, a batch was lost in between.
   Read what is missing: what follows `covered` (`after_seq=covered`), or the newest page and then forward to it. The web's
   `useTranscript` waits 1.5 seconds for the push that fills the hole, then reads the newest page, merges it and reads

@@ -188,7 +188,11 @@ func (r *Runtime) read(s *companionSession, method string, p runtimeParams) (any
 			items[i] = transcript.LightItem(item)
 		}
 	}
-	return map[string]any{"items": items, "history": s.history, "from_seq": start, "to_seq": end, "has_more": hasMore, "more_after": moreAfter}, nil
+	result := map[string]any{"items": items, "history": s.history, "from_seq": start, "to_seq": end, "has_more": hasMore, "more_after": moreAfter}
+	if p.StrictRead && p.SourceRows {
+		result["strict_read"] = true
+	}
+	return result, nil
 }
 
 func (p *companion) restoreLocked(s *companionSession, turns []nativeTurn) []nativeItem {

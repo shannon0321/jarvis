@@ -4,10 +4,12 @@ import (
 	"maps"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// LivenessSample records the last observed transcript and heartbeat watermark of one worker session.
+// LivenessSample records a worker's revision and heartbeat. Seq is the
+// historical JSON name for the revision, which has no unit of entry count.
 type LivenessSample struct {
 	Seq          int64     `json:"seq,omitempty"`
 	OutputTokens int       `json:"output_tokens,omitempty"`
@@ -32,7 +34,7 @@ func (l LivenessState) Clone() LivenessState {
 	return l
 }
 
-// SampleOf extracts the transcript sequence, output tokens, and latest heartbeat from a session row.
+// SampleOf extracts the transcript revision, output tokens, and latest heartbeat from a session row.
 func SampleOf(c proto.Session) LivenessSample {
 	at := c.UpdatedAt
 	if c.ActivityAt != nil && c.ActivityAt.After(at) {
@@ -44,8 +46,7 @@ func SampleOf(c proto.Session) LivenessSample {
 	return LivenessSample{Seq: c.Rev, OutputTokens: c.OutputTokens, ActivityAt: at}
 }
 
-// SnapshotLiveness captures a fresh baseline (DeferCount = 0) when arming a new check deadline.
-func SnapshotLiveness(sessions []proto.Session, at time.Time) *LivenessState {
+func livenessSamples(sessions []proto.Session) map[string]LivenessSample {
 	samples := make(map[string]LivenessSample, len(sessions))
 	for _, c := range sessions {
 		if c.SessionID == "" {
@@ -53,9 +54,13 @@ func SnapshotLiveness(sessions []proto.Session, at time.Time) *LivenessState {
 		}
 		samples[SessionLivenessKey(c)] = SampleOf(c)
 	}
-	if !at.IsZero() {
-		at = at.UTC()
-	}
+	return samples
+}
+
+// SnapshotLiveness captures a combined look and liveness baseline.
+func SnapshotLiveness(sessions []proto.Session, at time.Time) *LivenessState {
+	samples := livenessSamples(sessions)
+	at = at.UTC()
 	return &LivenessState{Samples: samples, CheckedAt: at, Look: maps.Clone(samples), LookAt: at}
 }
 
@@ -66,10 +71,41 @@ func SessionLivenessKey(c proto.Session) string {
 	return c.SessionID
 }
 
-// ResetLiveness baselines liveness samples and clears consecutive deferrals when arming a fresh check.
+// WorkerCount binds an observed entry count to one task assignment.
+type WorkerCount struct {
+	LinkedAt time.Time                  `json:"linked_at"`
+	Count    conversationlog.EntryCount `json:"count"`
+}
+
+// CheckLook is the supervisor's baseline, independent of the sampling cadence.
+type CheckLook struct {
+	At      time.Time                 `json:"at"`
+	Samples map[string]LivenessSample `json:"samples,omitempty"`
+	Counts  map[string]WorkerCount    `json:"counts,omitempty"`
+}
+
+func (c *Control) RecordLook(sessions []proto.Session, at time.Time) {
+	c.Look = &CheckLook{At: at.UTC(), Samples: livenessSamples(sessions)}
+}
+
 func (c *Control) ResetLiveness(sessions []proto.Session, at time.Time) {
-	if len(sessions) == 0 && c.Liveness == nil {
-		return
+	c.RecordLook(sessions, at)
+	if len(sessions) > 0 || c.Liveness != nil {
+		c.Liveness = &LivenessState{Samples: maps.Clone(c.Look.Samples), CheckedAt: c.Look.At}
 	}
-	c.Liveness = SnapshotLiveness(sessions, at)
+}
+
+// LastCheckLook reads the recorded look, including ledgers persisted before
+// the look had its own record. Such ledgers contain no transcript positions.
+func (c Control) LastCheckLook() CheckLook {
+	switch {
+	case c.Look != nil:
+		return *c.Look
+	case c.Liveness == nil:
+		return CheckLook{}
+	case !c.Liveness.LookAt.IsZero():
+		return CheckLook{At: c.Liveness.LookAt, Samples: c.Liveness.Look}
+	default:
+		return CheckLook{At: c.Liveness.CheckedAt, Samples: c.Liveness.Samples}
+	}
 }

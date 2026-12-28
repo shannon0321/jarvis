@@ -1549,17 +1549,14 @@ func (s *Service) leaderAgentSend(ctx context.Context, lead TodoAgent, args json
 	}
 	defer func() {
 		if err == nil && !nextCheck.IsZero() {
-			var snap []proto.Session
-			if cur, ok := s.session(ctx, agent.MachineID, agent.SessionID); ok {
-				cur.MachineID = agent.MachineID
-				snap = []proto.Session{cur}
-			}
+			current, _ := s.todoNow(w.ID)
+			agents := s.cachedCheckWorkers(current)
 			_, armed, checkErr := s.updateSupervisionGuarded(ctx, w.ID, func(current Todo) bool {
 				return current.DoneAt == nil && current.Supervision != nil && current.Supervision.Supervisor == leaderRef(lead.MachineID, lead.SessionID)
 			}, func(v *Supervision) bool {
 				nextCheck, floorNote = supervision.FloorCheckIn(nextCheck, time.Now(), v.ExpectMinutes)
 				v.NextCheckAt, v.CheckNote = &nextCheck, ""
-				v.Control.ResetLiveness(snap, time.Now().UTC())
+				v.Control.ResetLiveness(agents, time.Now().UTC())
 				return true
 			})
 			if checkErr != nil {

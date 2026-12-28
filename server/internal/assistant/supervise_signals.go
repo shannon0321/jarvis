@@ -726,7 +726,11 @@ func (s *Service) deferCheckDueIfHealthy(ctx context.Context, t Todo, agents []p
 	if !decision.Defer {
 		return false
 	}
-	_, changed, err := s.updateSupervisionAt(ctx, t.ID, now, func(cur *Supervision) bool {
+	_, changed, err := s.updateSupervisionGuardedAt(ctx, t.ID, now, func(current Todo) bool {
+		return current.DoneAt == nil && current.Supervision != nil && current.Supervision.NextCheckAt != nil &&
+			supervisionCheckKey(current.Supervision, current) == supervisionCheckKey(v, t) &&
+			sameCheckWorkers(t, current)
+	}, func(cur *Supervision) bool {
 		return supervision.ApplyDefer(&cur.NextCheckAt, &cur.Control.Liveness, cur.Parking(), parkDate, due, decision)
 	})
 	if err != nil {

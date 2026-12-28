@@ -348,7 +348,8 @@ func (s *Service) failPlanSupervision(ctx context.Context, todo Todo, t *PlanTas
 
 // supervisePlanTask records the supervision of a task the plan started: its supervisor, done_when and estimate.
 func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, t *PlanTask, scoped *supervisorPlan) error {
-	checkAt, err := supervision.PlanCheckAt(t.CheckIn, time.Now())
+	armedAt := time.Now().UTC()
+	checkAt, err := supervision.PlanCheckAt(t.CheckIn, armedAt)
 	if err != nil {
 		return err
 	}
@@ -356,7 +357,9 @@ func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, 
 	if scoped != nil {
 		guard = func(todo Todo) bool { return s.supervisorMayWrite(todo, scoped.root, scoped.caller) }
 	}
-	_, updated, err := s.updateSupervisionGuarded(ctx, id, guard, func(v *Supervision) bool {
+	current, _ := s.todoNow(id)
+	agents := s.cachedCheckWorkers(current)
+	_, updated, err := s.updateSupervisionGuardedAt(ctx, id, armedAt, guard, func(v *Supervision) bool {
 		if v.Assigned() {
 			supervisor = v.Supervisor // a transfer that won before this write stays authoritative
 		} else if scoped != nil {
@@ -372,6 +375,7 @@ func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, 
 			v.SupervisorSource = "plan"
 		}
 		v.Control.Readonly, v.Control.Liveness = false, nil
+		v.Control.RecordLook(agents, armedAt)
 		v.AutoSupervisor = t.AutoSupervisor
 		return true
 	})

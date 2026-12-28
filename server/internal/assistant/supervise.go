@@ -355,6 +355,9 @@ func (s *Service) writeSupervisionChange(ctx context.Context, id string, now tim
 		*w.follow = s.publishClose(id, *closed, *w.close)
 	}
 	s.todosChanged(ctx)
+	if v.NextCheckAt != nil && v.Control.Look != nil && (control.Look == nil || !v.Control.Look.At.Equal(control.Look.At)) {
+		go s.observeCheckLook(s.runCtx(), id, v.Control.Look.At)
+	}
 	return *v, true, nil
 }
 

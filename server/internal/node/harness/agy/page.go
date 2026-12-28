@@ -58,6 +58,8 @@ type PageParams struct {
 	UserInputs       bool   `json:"user_inputs"`
 	FoldWork         bool   `json:"fold_work"`
 	FoldRange        bool   `json:"fold_range"`
+	StrictRead       bool   `json:"strict_read"`
+	SourceRows       bool   `json:"source_rows"`
 }
 
 func LightItems(items []proto.Item) []proto.Item {
@@ -170,7 +172,18 @@ func (h Projection) Page(p PageParams) any {
 	if p.FoldWork {
 		items = transcript.FoldWork(items)
 	}
-	return withSpan(map[string]any{"items": items, "has_more": start > 0}, span, false)
+	result := withSpan(map[string]any{"items": items, "has_more": start > 0}, span, false)
+	if p.StrictRead && p.SourceRows {
+		if p.BeforeSeq > 0 {
+			result["to_seq"] = min(h.seq, p.BeforeSeq-1)
+		}
+		if start > 0 {
+			span.From = items[0].Seq - 1
+		}
+		result["from_seq"] = span.From
+		result["strict_read"] = true
+	}
+	return result
 }
 
 func withSpan(m map[string]any, sp transcript.Span, continues bool) map[string]any {

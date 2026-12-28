@@ -934,6 +934,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		LazyImages              bool          `json:"lazy_images"`
 		UserInputs              bool          `json:"user_inputs"`
 		StrictRead              bool          `json:"strict_read"`
+		SourceRows              bool          `json:"source_rows"`
 		FoldWork                bool          `json:"fold_work"`
 		FoldRange               bool          `json:"fold_range"`
 		FromSeq                 int           `json:"from_seq"`
@@ -2230,6 +2231,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		read := n.file
 		if p.StrictRead {
 			read = n.exportFile
+			if p.SourceRows {
+				read = n.sourceItemsFile
+			}
 		}
 		f, err := read(p.SessionID)
 		if err != nil {

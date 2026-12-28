@@ -382,7 +382,7 @@ func (s *Service) repeatSent(ctx context.Context, h *handedTask, text string) st
 	if h.todo.Supervision != nil {
 		supervisor = h.todo.Supervision.Supervisor
 	}
-	agents := s.taskAgents(ctx, h.todo)
+	agents := s.cachedCheckWorkers(h.todo)
 	_, moved, err := s.updateSupervisionGuarded(ctx, h.todo.ID, func(cur Todo) bool {
 		v := cur.Supervision
 		return cur.DoneAt == nil && v != nil && v.Supervisor == supervisor && v.Parking() == nil

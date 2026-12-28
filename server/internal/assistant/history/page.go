@@ -104,6 +104,7 @@ type Params struct {
 	FromID           string `json:"from_id"`
 	ThroughID        string `json:"through_id"`
 	Strict           bool   `json:"strict_read"`
+	SourceRows       bool   `json:"source_rows,omitempty"`
 	UserInputs       bool   `json:"user_inputs"`
 	TurnTelemetry    int    `json:"turn_telemetry"`
 }

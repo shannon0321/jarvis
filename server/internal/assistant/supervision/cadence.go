@@ -27,18 +27,10 @@ func FloorCheckIn(next, now time.Time, expectMinutes int) (at time.Time, note st
 		"still wakes you at once if the worker stalls, faults or stops.", int(floor/time.Minute))
 }
 
-// LookDelta is what moved on a task since its supervisor's last look (LivenessState.Look, taken when it armed the
-// check), as the liveness samples and the criteria readings show it at now: its workers' new transcript entries and
-// output, how long ago one last moved, and the criteria (1-based) whose reading was recorded since. nil when no look
-// is recorded.
-func LookDelta(state *LivenessState, sessions []proto.Session, criteria []db.TodoCriterion, now time.Time) *prompts.SuperviseLook {
-	if state == nil {
-		return nil
-	}
-	look, lookAt := state.Look, state.LookAt
-	if lookAt.IsZero() { // a state an older build kept: its samples are the look until the first deferral
-		look, lookAt = state.Samples, state.CheckedAt
-	}
+// LookDelta reports worker output, latest activity and criterion readings
+// since the supervisor's look. The transcript reader supplies entry counts.
+func LookDelta(look todorecord.CheckLook, sessions []proto.Session, criteria []db.TodoCriterion, now time.Time) *prompts.SuperviseLook {
+	lookAt := look.At
 	if lookAt.IsZero() {
 		return nil
 	}
@@ -46,9 +38,9 @@ func LookDelta(state *LivenessState, sessions []proto.Session, criteria []db.Tod
 	var active time.Time
 	for _, c := range sessions {
 		cur := SampleOf(c)
-		was := look[todorecord.SessionLivenessKey(c)]
-		out.Entries += int(max(cur.Seq-was.Seq, 0))
-		out.Tokens += max(cur.OutputTokens-was.OutputTokens, 0)
+		if was, ok := look.Samples[todorecord.SessionLivenessKey(c)]; ok {
+			out.Tokens += max(cur.OutputTokens-was.OutputTokens, 0)
+		}
 		if cur.ActivityAt.After(active) {
 			active = cur.ActivityAt
 		}

@@ -428,7 +428,15 @@ func (n *Node) agyContentCall(method, id string, p agy.PageParams) (any, error, 
 			projection = n.agyEchoed(id, ref.Conversation, h)
 		}
 	}
-	projection = agy.WithLiveItems(projection, ref, id, n.agyLiveItems(id))
+	var live []proto.Item
+	if p.StrictRead && p.SourceRows {
+		if projection == nil || projection.ModTime().IsZero() {
+			return nil, n.readErr(id, os.ErrNotExist), true
+		}
+	} else {
+		live = n.agyLiveItems(id)
+	}
+	projection = agy.WithLiveItems(projection, ref, id, live)
 	switch method {
 	case "session.item", "session.image":
 		var out any

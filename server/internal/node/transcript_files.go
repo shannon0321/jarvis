@@ -340,6 +340,15 @@ func (n *Node) file(id string) (*transcript.File, error) {
 	return n.transcriptFile(id)
 }
 
+// sourceItemsFile reads the canonical source of item rows, including a
+// verified native SQLite snapshot when that is the transcript's owner.
+func (n *Node) sourceItemsFile(id string) (*transcript.File, error) {
+	if indexed, err := n.indexedCodexFile(id); err != nil || indexed != nil {
+		return indexed, err
+	}
+	return n.exportFile(id)
+}
+
 func (n *Node) exportFile(id string) (*transcript.File, error) {
 	unsupported := func() error {
 		return refusal(proto.CodeNodeOutdated, "The transcript is a database history projection.", nil)

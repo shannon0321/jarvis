@@ -104,12 +104,28 @@ func TestStrictExportRefusesCachedDatabaseProjectionAfterRefreshFailure(t *testi
 	if id == "" || !strings.Contains(text, "original projected text") {
 		t.Fatal("did not build the test projection")
 	}
+	request, _ := json.Marshal(map[string]any{"session_id": id, "strict_read": true, "source_rows": true})
+	value, err := n.handle(t.Context(), "session.items", request)
+	if err != nil {
+		t.Fatalf("fresh indexed source did not provide canonical rows: %v", err)
+	}
+	page, ok := value.(map[string]any)
+	if !ok || page["strict_read"] != true || page["to_seq"] != 4 {
+		t.Fatalf("fresh indexed page coverage: %+v", value)
+	}
+	rows := page["items"].([]proto.Item)
+	if len(rows) != 2 || rows[0].Text != "original projected text" || rows[1].Kind != proto.KindTurnDuration {
+		t.Fatalf("fresh indexed page rows: %+v", rows)
+	}
 	db := filepath.Join(home, "thread_history_1.sqlite")
 	if err := os.WriteFile(db, []byte("unreadable database fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := n.refreshCodexAppHistory(id); err == nil {
 		t.Fatal("test did not force a projection refresh failure")
+	}
+	if _, err := n.handle(t.Context(), "session.items", request); err == nil {
+		t.Fatal("an indexed source acknowledged canonical rows after refresh failed")
 	}
 	for _, method := range []string{"session.items", "session.item"} {
 		params, _ := json.Marshal(map[string]any{"session_id": id, "strict_read": true, "item_id": "u0"})

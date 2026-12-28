@@ -54,6 +54,7 @@ func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayM
 	if err := json.Unmarshal([]byte(msg.Signals), &signals); err != nil || len(signals) == 0 {
 		return msg, false, true
 	}
+	original := slices.Clone(signals)
 	signals = slices.DeleteFunc(signals, func(g superviseSignal) bool { return !g.Deliverable() })
 	if len(signals) == 0 {
 		return msg, true, false
@@ -70,7 +71,7 @@ func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayM
 				}
 			}
 		}
-		e, ok := s.digestEntry(ctx, g, web)
+		e, ok := s.digestEntryWithDeferral(ctx, g, web, msg.TriedAt.IsZero())
 		return e, ok, false
 	}, func(g superviseSignal) string {
 		// A reassigned worker needs the ordinary dispatcher instead of its old conversation.
@@ -84,6 +85,15 @@ func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayM
 	}
 	if len(groups) == 0 {
 		return msg, true, false
+	}
+	if !msg.TriedAt.IsZero() && len(groups) == 1 && slices.EqualFunc(original, groups[to].Signals, func(a, b superviseSignal) bool {
+		return a.id() == b.id() && a.Key == b.Key && a.Epoch == b.Epoch && slices.Equal(a.Cards, b.Cards)
+	}) {
+		// Rechecking the route preserves the envelope for these occurrences.
+		return msg, false, false
+	}
+	if !msg.TriedAt.IsZero() {
+		return msg, false, true
 	}
 	next := msg
 	next.OnceID = relayMsgID(to, msg)
@@ -108,11 +118,6 @@ func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayM
 	b.mu.Lock()
 	q := b.st.Queue[to]
 	if len(q) == 0 || q[0] != msg {
-		b.mu.Unlock()
-		return msg, false, true
-	}
-	// Do not change the identity or destination of a send that may already have landed.
-	if !msg.TriedAt.IsZero() && (next.Text != msg.Text || len(groups) > 1 || len(groups[to].Signals) == 0) {
 		b.mu.Unlock()
 		return msg, false, true
 	}

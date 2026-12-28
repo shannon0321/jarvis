@@ -174,6 +174,7 @@ type Control struct {
 	ProcessedEvents map[string]DeliveryReceipt              `json:"processed_events,omitempty"`
 	Execution       map[string]assistantwire.ExecutionPause `json:"execution,omitempty"`
 	Liveness        *LivenessState                          `json:"liveness,omitempty"`
+	Look            *CheckLook                              `json:"check_look,omitempty"`
 	Readonly        bool                                    `json:"readonly,omitempty"`
 	// Reported are the workers' done reports, by machine/session: a worker's exit after one is the end of its work.
 	Reported map[string]DoneReport  `json:"reported,omitempty"`
@@ -193,6 +194,11 @@ func (c Control) Clone() Control {
 	c.Reported = maps.Clone(c.Reported)
 	c.Inputs = maps.Clone(c.Inputs)
 	c.Answers = slices.Clone(c.Answers)
+	if c.Look != nil {
+		look := *c.Look
+		look.Samples, look.Counts = maps.Clone(look.Samples), maps.Clone(look.Counts)
+		c.Look = &look
+	}
 	if c.Liveness != nil {
 		l := c.Liveness.Clone()
 		c.Liveness = &l

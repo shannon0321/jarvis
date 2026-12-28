@@ -301,3 +301,43 @@ func TestQueuedDigestRefreshKeepsPersistedDeliveryID(t *testing.T) {
 func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, list []superviseSignal, web string, now time.Time) bool {
 	return supervision.DeliverConversationDigest(ctx, s.supervisionFlow, to, list, now, &digestRun{s: s, settings: here, web: web})
 }
+
+func TestQueuedDigestRetriesFrozenCheckAndFaultUnderTheirOriginalID(t *testing.T) {
+	s, f, tasks := queuedDigestFixture(t, "Check the digest")
+	ctx := t.Context()
+	now := time.Now()
+	due := now.Add(-time.Minute)
+	if _, _, err := s.updateSupervisionAt(ctx, tasks[0].ID, due, func(v *Supervision) bool {
+		v.NextCheckAt = &due
+		v.Control.RecordLook(nil, due)
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checks := watchSignals(todoNow(s, tasks[0].ID), nil, now)
+	if len(checks) != 1 {
+		t.Fatalf("due checks = %+v", checks)
+	}
+	signals := []superviseSignal{checks[0], {Todo: tasks[0].ID, Kind: sigWorkerFault,
+		FaultKind: "turn_error", Key: "interrupted", Detail: "Capacity unavailable"}}
+	s.relays.mu.Lock()
+	msg := s.relays.st.Queue["conv1"][0]
+	msg.Text = "6 new transcript entries; the worker could not continue (Capacity unavailable)."
+	msg.TriedAt, msg.Looks = now.Add(-time.Minute), relayLookLimit
+	msg.setDigest(true, signals)
+	msg.OnceID = relayMsgID("conv1", msg)
+	s.relays.st.Queue["conv1"][0] = msg
+	s.relays.mu.Unlock()
+
+	tries := relayTries(f, "conv1")
+	drainQueuedDigest(t, s, f)
+	if got := triesOf(f, tries); len(got) != 1 || got[0] != msg.OnceID {
+		t.Fatalf("retry delivery IDs = %q, want %q", got, msg.OnceID)
+	}
+	if got := f.notices(); len(got) != 1 || !strings.Contains(got[0], msg.Text) {
+		t.Fatalf("retry must carry the frozen count and fault: %q", got)
+	}
+	if s.queuedFor("conv1") != 0 {
+		t.Fatal("delivered digest remains in the queue")
+	}
+}

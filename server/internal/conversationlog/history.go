@@ -6,6 +6,12 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+// EntryCount is the cardinality of a complete source history snapshot.
+type EntryCount struct {
+	History string `json:"history"`
+	Entries int    `json:"entries"`
+}
+
 var ErrConversationHistoryChanged = errors.New("conversation history changed during read")
 
 // ConversationHistory is durable source coverage, separate from payload completeness.

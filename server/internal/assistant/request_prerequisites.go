@@ -282,6 +282,9 @@ func (s *Service) armStartedCheck(ctx context.Context, t PlanTask, now time.Time
 			v.State = supervision.ResumedState(v.Round) // its review gets ParkEndedAt (writeSupervisionChange)
 		}
 		v.NextCheckAt, v.Control.Liveness = &at, nil
+		if v.Control.Look == nil {
+			v.Control.RecordLook(nil, now)
+		}
 		return true
 	}); err != nil {
 		s.logf("task %s: arm its first check: %v", t.TodoID, err)

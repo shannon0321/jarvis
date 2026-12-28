@@ -285,9 +285,19 @@ func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.Super
 	s, here := r.s, r.settings
 	b := &s.supervise
 	msg := relayMsg{From: superviseTool, FromTitle: "督办", Tool: superviseTool, At: now.UTC()}
-	msg.Text = s.renderQueuedDigest(ctx, to, entries, &msg)
 	msg.setDigest(to == here.Main, kept)
 	targetMachine := cmp.Or(s.conversationMachine(ctx, to, ""), here.MachineID)
+	var c proto.Session
+	var ok, queue bool
+	if !replace {
+		c, ok = s.session(ctx, targetMachine, to)
+		queue = !ok || c.Starting || !msg.nativeFollowUp() && (s.relayBusy(targetMachine, c) || s.relayWaits(to, msg))
+		if !queue && !s.addCheckCounts(ctx, entries, kept) {
+			r.Restore(kept)
+			return false
+		}
+	}
+	msg.Text = s.renderQueuedDigest(ctx, to, entries, &msg)
 	if replace {
 		if !s.replaceQueuedSupervise(to, msg) {
 			return false
@@ -306,8 +316,7 @@ func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.Super
 	} else {
 		s.logf("supervise: %d signal(s) to the main conversation", len(entries))
 	}
-	c, ok := s.session(ctx, targetMachine, to)
-	if !ok || c.Starting || !msg.nativeFollowUp() && (s.relayBusy(targetMachine, c) || s.relayWaits(to, msg)) {
+	if queue {
 		if !s.queueDigest(to, msg, kept) {
 			return false
 		}
@@ -505,6 +514,10 @@ func (s *Service) todoReadyDigestEntry(ctx context.Context, g superviseSignal) (
 }
 
 func (s *Service) digestEntry(ctx context.Context, g superviseSignal, web string) (prompts.SuperviseEntry, bool) {
+	return s.digestEntryWithDeferral(ctx, g, web, true)
+}
+
+func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal, web string, deferCheck bool) (prompts.SuperviseEntry, bool) {
 	if supervision.RetiredPRSignal(g.Kind, g.Key) {
 		return prompts.SuperviseEntry{}, false
 	}
@@ -636,14 +649,230 @@ func (s *Service) digestEntry(ctx context.Context, g superviseSignal, web string
 		if v.NextCheckAt == nil || supervisionCheckKey(v, t) != g.Key {
 			return prompts.SuperviseEntry{}, false
 		}
+		e.Detail = v.CheckNote
+		if !deferCheck {
+			break
+		}
 		agents := s.taskAgents(ctx, t)
 		if s.deferCheckDueIfHealthy(ctx, t, agents, maxTime(time.Now(), g.At)) {
 			return prompts.SuperviseEntry{}, false
 		}
-		e.Detail, e.Look = v.CheckNote, supervision.LookDelta(v.Control.Liveness, agents, v.Criteria, time.Now())
+		look := v.Control.LastCheckLook()
+		if look.At.IsZero() {
+			break
+		}
+		current, ok := s.todoNow(t.ID)
+		if !ok || current.Supervision == nil || current.Supervision.NextCheckAt == nil ||
+			supervisionCheckKey(current.Supervision, current) != g.Key {
+			return prompts.SuperviseEntry{}, false
+		}
+		agents = slices.DeleteFunc(agents, func(agent proto.Session) bool {
+			worker, ok := checkWorker(current, agent.MachineID, agent.SessionID)
+			prior, priorOK := checkWorker(t, agent.MachineID, agent.SessionID)
+			return !ok || !priorOK || !worker.LinkedAt.Equal(prior.LinkedAt)
+		})
+		e.Look = renderCheckLook(current, agents)
 	}
 	e.Terminals = s.terminals.Supervision(web, t.ID, g.Machine, g.Session) // tty-exec terminals waiting for the user, never input
 	return e, true
+}
+
+// A transcript hint has one read deadline across a digest. Its I/O never
+// shares the context that commits a deadline or a delivery receipt.
+const checkTranscriptBudget = time.Second
+
+func workerPositionKey(worker TodoAgent) string {
+	return todorecord.SessionLivenessKey(proto.Session{MachineID: worker.MachineID, SessionID: worker.SessionID})
+}
+
+func checkWorker(t Todo, machine, session string) (TodoAgent, bool) {
+	for _, worker := range t.Agents {
+		if worker.MachineID == machine && worker.SessionID == session && worker.Active() && !isTodoSupervisorRow(t, worker) {
+			return worker, true
+		}
+	}
+	return TodoAgent{}, false
+}
+
+func (s *Service) cachedCheckWorkers(t Todo) []proto.Session {
+	var agents []proto.Session
+	for worker := range activeTaskLinks(t) {
+		if worker.Supervisor {
+			continue
+		}
+		if agent, ok := s.rawNodeSession(worker.Machine, worker.Session); ok {
+			agent.MachineID = worker.Machine
+			agents = append(agents, agent)
+		}
+	}
+	return agents
+}
+
+func pendingLook(t Todo) *todorecord.CheckLook {
+	if t.DoneAt == nil && t.Supervision != nil && t.Supervision.NextCheckAt != nil {
+		return t.Supervision.Control.Look
+	}
+	return nil
+}
+
+// observeCheckLook samples established workers after the look is durable.
+func (s *Service) observeCheckLook(parent context.Context, id string, at time.Time) {
+	ctx, cancel := context.WithTimeout(parent, checkTranscriptBudget)
+	defer cancel()
+	t, _ := s.todoNow(id)
+	if look := pendingLook(t); look == nil || !look.At.Equal(at) {
+		return
+	}
+	counts := make(map[string]todorecord.WorkerCount)
+	for _, worker := range t.Agents {
+		if ctx.Err() != nil {
+			break
+		}
+		if !worker.Active() || isTodoSupervisorRow(t, worker) || worker.LinkedAt.After(at) || !s.stillCheckWorker(id, worker) {
+			continue
+		}
+		if count, ok := s.transcriptHistory.TranscriptCount(ctx, worker.MachineID, worker.SessionID); ok {
+			counts[workerPositionKey(worker)] = todorecord.WorkerCount{Count: count, LinkedAt: worker.LinkedAt}
+		}
+	}
+	s.saveCheckCounts(ctx, id, at, counts)
+}
+
+func (s *Service) saveCheckCounts(ctx context.Context, id string, at time.Time, counts map[string]todorecord.WorkerCount) {
+	if len(counts) == 0 || ctx.Err() != nil {
+		return
+	}
+	unlock := s.lockTodoLedger()
+	defer unlock()
+	t, _ := s.todoNow(id)
+	look := pendingLook(t)
+	if look == nil || !look.At.Equal(at) {
+		return
+	}
+	v := t.Supervision.Clone()
+	if v.Control.Look.Counts == nil {
+		v.Control.Look.Counts = make(map[string]todorecord.WorkerCount)
+	}
+	changed := false
+	for _, worker := range t.Agents {
+		key := workerPositionKey(worker)
+		count, known := counts[key]
+		if known && worker.Active() && !isTodoSupervisorRow(t, worker) && worker.LinkedAt.Equal(count.LinkedAt) {
+			v.Control.Look.Counts[key] = count
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	if err := s.persistSupervision(ctx, v.Row(id)); err != nil {
+		s.logf("supervise: record transcript counts: %v", err)
+		return
+	}
+	edit := s.todos.Edit()
+	edit.Item(id).Supervision.Control.Look = v.Control.Look
+	edit.Close()
+}
+
+func (s *Service) stillCheckWorker(id string, worker TodoAgent) bool {
+	current, _ := s.todoNow(id)
+	link, ok := checkWorker(current, worker.MachineID, worker.SessionID)
+	return current.DoneAt == nil && ok && link.LinkedAt.Equal(worker.LinkedAt)
+}
+
+// addCheckCounts observes optional counts only while composing a fresh
+// routine digest. Its rendered envelope is then independent of the sources.
+func (s *Service) addCheckCounts(ctx context.Context, entries []prompts.SuperviseEntry, signals []superviseSignal) bool {
+	if slices.ContainsFunc(signals, func(signal superviseSignal) bool { return signal.Kind != sigCheckDue }) {
+		return true
+	}
+	read, cancel := context.WithTimeout(ctx, checkTranscriptBudget)
+	defer cancel()
+	type measurement struct {
+		task     Todo
+		lookAt   time.Time
+		total    int
+		complete bool
+	}
+	measured := make([]measurement, len(signals))
+	for i, g := range signals {
+		if entries[i].Look == nil || read.Err() != nil {
+			continue
+		}
+		t, _ := s.todoNow(g.Todo)
+		look := pendingLook(t)
+		if look != nil && supervisionCheckKey(t.Supervision, t) == g.Key {
+			total, complete := s.checkTranscriptCounts(read, t, *look)
+			measured[i] = measurement{t, look.At, total, complete}
+		}
+	}
+	for i, g := range signals {
+		t, ok := s.todoNow(g.Todo)
+		if !ok || t.DoneAt != nil || t.Supervision == nil || t.Supervision.NextCheckAt == nil ||
+			supervisionCheckKey(t.Supervision, t) != g.Key {
+			return false
+		}
+		entries[i].Look = renderCheckLook(t, s.cachedCheckWorkers(t))
+		m := measured[i]
+		if look := pendingLook(t); look != nil && look.At.Equal(m.lookAt) && sameCheckWorkers(m.task, t) {
+			entries[i].Look.Entries, entries[i].Look.EntriesIncomplete = m.total, !m.complete
+		}
+	}
+	return true
+}
+
+func renderCheckLook(t Todo, agents []proto.Session) *prompts.SuperviseLook {
+	look := t.Supervision.Control.LastCheckLook()
+	look.Samples = maps.Clone(look.Samples)
+	for _, worker := range t.Agents {
+		if worker.LinkedAt.After(look.At) {
+			delete(look.Samples, workerPositionKey(worker))
+		}
+	}
+	out := supervision.LookDelta(look, agents, t.Supervision.Criteria, time.Now())
+	if out != nil {
+		out.EntriesIncomplete = slices.ContainsFunc(t.Agents, func(worker TodoAgent) bool {
+			return worker.Active() && !isTodoSupervisorRow(t, worker)
+		})
+	}
+	return out
+}
+
+func (s *Service) checkTranscriptCounts(ctx context.Context, task Todo, look todorecord.CheckLook) (int, bool) {
+	total, complete := 0, true
+	for _, worker := range task.Agents {
+		if !worker.Active() || isTodoSupervisorRow(task, worker) {
+			continue
+		}
+		before, known := look.Counts[workerPositionKey(worker)]
+		if !known || !worker.LinkedAt.Equal(before.LinkedAt) || ctx.Err() != nil || !s.stillCheckWorker(task.ID, worker) {
+			complete = false
+			continue
+		}
+		after, ok := s.transcriptHistory.TranscriptCount(ctx, worker.MachineID, worker.SessionID)
+		if !ok || before.Count.History != after.History || after.Entries < before.Count.Entries {
+			complete = false
+			continue
+		}
+		total += after.Entries - before.Count.Entries
+	}
+	return total, complete
+}
+
+func sameCheckWorkers(before, after Todo) bool {
+	for _, task := range []Todo{before, after} {
+		for _, worker := range task.Agents {
+			if !worker.Active() || isTodoSupervisorRow(task, worker) {
+				continue
+			}
+			prior, was := checkWorker(before, worker.MachineID, worker.SessionID)
+			next, remains := checkWorker(after, worker.MachineID, worker.SessionID)
+			if !was || !remains || !prior.LinkedAt.Equal(next.LinkedAt) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // handedOverEntry says where each to-do stands now that a lost supervisor Agent gave back; nothing when no conversation

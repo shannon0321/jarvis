@@ -48,6 +48,8 @@ type runtimeParams struct {
 	VisibleExchanges bool                 `json:"visible_exchanges"`
 	Limit            int                  `json:"limit"`
 	LazyImages       bool                 `json:"lazy_images"`
+	StrictRead       bool                 `json:"strict_read"`
+	SourceRows       bool                 `json:"source_rows"`
 	History          string               `json:"history"`
 	ItemID           string               `json:"item_id"`
 	AtItem           string               `json:"at_item_id"`
