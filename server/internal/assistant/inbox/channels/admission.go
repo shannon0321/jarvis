@@ -76,8 +76,9 @@ type admission struct {
 	prev, done chan struct{}
 }
 
-// Receive accepts one owner message and schedules it behind its thread's last
-// accepted message. Authorization and decoding precede durable admission.
+// Receive accepts one owner message and schedules it behind the last message
+// accepted for the same thread, or for the channel's own conversation when it
+// has none. Authorization and decoding precede durable admission.
 func (d *Domain) Receive(ctx context.Context, p assistantwire.ChannelReceive) error {
 	var m channel.Message
 	if err := json.Unmarshal(p.Message, &m); err != nil {
@@ -109,23 +110,16 @@ func (d *Domain) Receive(ctx context.Context, p assistantwire.ChannelReceive) er
 }
 
 func (d *Domain) reserve(id, thread string, generation uint64) *admission {
-	a := &admission{key: admissionKey{channel: id, thread: strings.TrimSpace(thread), generation: generation}}
-	if a.key.thread == "" {
-		return a
-	}
+	key := admissionKey{channel: id, thread: strings.TrimSpace(thread), generation: generation}
 	if d.receiving == nil {
 		d.receiving = map[admissionKey]chan struct{}{}
 	}
-	a.prev = d.receiving[a.key]
-	a.done = make(chan struct{})
-	d.receiving[a.key] = a.done
+	a := &admission{key: key, prev: d.receiving[key], done: make(chan struct{})}
+	d.receiving[key] = a.done
 	return a
 }
 
 func (d *Domain) rollback(a *admission) {
-	if a.done == nil {
-		return
-	}
 	if a.prev == nil {
 		delete(d.receiving, a.key)
 	} else {
@@ -134,23 +128,22 @@ func (d *Domain) rollback(a *admission) {
 }
 
 func (d *Domain) run(a *admission, m channel.Message, action string) {
-	if a.done != nil {
-		defer func() {
-			d.receipts.LockReceipts()
-			defer d.receipts.UnlockReceipts()
-			if d.receiving[a.key] == a.done {
-				delete(d.receiving, a.key)
-			}
-			close(a.done)
-		}()
-	}
+	defer func() {
+		d.receipts.LockReceipts()
+		defer d.receipts.UnlockReceipts()
+		if d.receiving[a.key] == a.done {
+			delete(d.receiving, a.key)
+		}
+		close(a.done)
+	}()
 	if a.prev != nil {
 		<-a.prev
 	}
 	d.Route(a.key.channel, m, action, a.key.generation)
 }
 
-// PendingThreadsLocked reports the number of thread queues under the receipt lock.
+// PendingThreadsLocked reports the number of threads with messages on their way, the channel's own conversation
+// counted as one, under the receipt lock.
 func (d *Domain) PendingThreadsLocked() int { return len(d.receiving) }
 
 // Route offers an admitted message to commands, then pending asks, then its conversation.
