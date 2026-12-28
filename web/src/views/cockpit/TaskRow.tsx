@@ -11,6 +11,7 @@ import { closedWord, needAt, taskAnchorIds, type MissionRow, type TaskLook } fro
 import { prLink } from "../../lib/pr-link";
 import { useStore } from "../../lib/store";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
+import { supervisionBy } from "../../lib/todo-supervisor";
 import { closedUndone, heldDelivery, todoClosedAt } from "../../lib/todos";
 import { waitChainOf } from "../../lib/wait-chain";
 import { lasted, waitLine } from "../../lib/waits";
@@ -58,11 +59,13 @@ export function TaskRow({ row, now, agent, mark, end }: { row: MissionRow; now: 
 
 /** Who checks a goal's parts, pale at the end of its row as at the end of a part's (BatonLine.tsx). */
 function GoalChecker({ todo, todos }: { todo: MissionRow["todo"]; todos: ReturnType<typeof useScopedTodos> }) {
-  const lookup = useTodoLookup(), check = todo && goalCheck(todo, todos);
+  const lookup = useTodoLookup();
+  const assistant = useStore((s) => s.assistant);
+  const check = todo && goalCheck(todo, todos, assistant);
   if (!check?.count) return null;
-  const { lead } = check, session = lead && lookup(lead.machine_id, lead.session_id);
+  const { lead, conversation } = check, session = lead && lookup(lead.machine_id, lead.session_id);
   return (
-    <span role="img" aria-label={t(lead ? "todos.verdict_by_agent" : "todos.verdict_by_main")} data-goal-checks={lead ? agentKey(lead) : "main"} className="ck-checks">
+    <span role="img" aria-label={lead ? t("todos.verdict_by_agent") : supervisionBy(conversation)} data-goal-checks={lead ? agentKey(lead) : conversation?.is_main ? "main" : conversation?.conversation_id ?? ""} className="ck-checks">
       {!lead ? <Icon name="main" size={14} /> : session ? <SessionMark s={session} size={14} decorative /> : <AgentMark agent={lead.agent} size={14} decorative />}
     </span>
   );

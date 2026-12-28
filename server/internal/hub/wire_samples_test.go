@@ -186,6 +186,14 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		}{}
 	case "todo_dependencies":
 		target = &assistantwire.TodoSummary{}
+	case "todo_supervision_attribution":
+		target = &struct {
+			Todo struct {
+				assistant.Todo
+				View assistantwire.TodoSummary `json:"view"`
+			} `json:"todo"`
+			assistantwire.TodoItemDetail
+		}{}
 	case "todo_supervision", "todo_relations":
 		target = &struct {
 			Todos []assistant.Todo `json:"todos"`
@@ -539,6 +547,34 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 			}},
 		}}}), map[string]any{"/todos/0/supervision/execution_pauses/0/session_id": "example-worker",
 			"/todos/0/supervision/execution_pauses/0/count": 8}, "server/internal/assistantwire/execution.go: ExecutionPause")
+	for _, c := range []struct {
+		name string
+		by   assistantwire.TodoConversationRef
+	}{
+		{"todo_main_acceptance", assistantwire.TodoConversationRef{ConversationID: "main", IsMain: true}},
+		{"todo_scheduled_acceptance", assistantwire.TodoConversationRef{ConversationID: "scheduled-audit", MachineID: "example-host", Title: "Nightly report audit"}},
+	} {
+		const criterion = "The report includes a total"
+		verdict := assistantwire.TodoVerdict{At: now, Kind: assistantwire.TodoVerdictKindVerified, Final: true, Criteria: []int{1},
+			By: assistantwire.TodoActor{Kind: assistantwire.TodoActorKindPersona, Conversation: &c.by}}
+		add("todos", c.name, "Task detail names the conversation that accepted the task and checked its criterion.", "todo_supervision_attribution",
+			httpJSON(map[string]any{
+				"todo": struct {
+					assistant.Todo
+					View assistantwire.TodoSummary `json:"view"`
+				}{
+					Todo: assistant.Todo{ID: "todo_audit", Title: "Audit the report", CreatedAt: now.Add(-time.Hour), UpdatedAt: now, DoneAt: &now, DoneBy: "review",
+						Agents: []assistant.TodoAgent{{MachineID: "example-host", SessionID: "example-worker", LinkedAt: now.Add(-time.Hour), ReleasedAt: &now}},
+						Supervision: &assistant.Supervision{Supervisor: c.by.ConversationID, State: "accepted", DoneWhen: []string{criterion},
+							Criteria: []db.TodoCriterion{{Criterion: criterion, State: "met", At: &now, By: "supervisor:" + c.by.ConversationID, Evidence: "The total matches the report."}}}},
+					View: assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseDone, Section: assistantwire.TodoListSectionDone, Reason: assistantwire.TodoReasonCompleted, SupervisingConversation: &c.by},
+				},
+				"supervision": assistantwire.TodoSupervisionLog{Verdict: &verdict, Log: []assistantwire.TodoVerdict{verdict},
+					CriterionConversations: map[string]assistantwire.TodoConversationRef{criterion: c.by}},
+			}), map[string]any{"/todo/view/supervising_conversation/is_main": c.by.IsMain, "/supervision/verdict/by/conversation/conversation_id": c.by.ConversationID,
+				"/supervision/criterion_conversations/The report includes a total/is_main": c.by.IsMain},
+			"server/internal/assistantwire/todo_view_gen.go: TodoItemDetail and TodoSummary")
+	}
 	add("todos", "todo_conditions", "Task cards show safe observations and resource grants in FIFO order.", "todo_conditions",
 		httpJSON(map[string]any{"todos": []assistant.Todo{{ID: "todo_build", Title: "Build the example",
 			Supervision: &assistant.Supervision{ControlPhase: "waiting_external"},

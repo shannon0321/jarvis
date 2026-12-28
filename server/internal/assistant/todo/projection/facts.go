@@ -94,6 +94,8 @@ type Facts struct {
 	Loc *time.Location `json:"-"`
 	// SupervisorGone: its supervisor is an Agent the stall watch reads as gone (supervision.SupervisorAlive).
 	SupervisorGone bool `json:"-"`
+	// SupervisingConversation identifies the Persona conversation assigned to supervise the work.
+	SupervisingConversation *assistantwire.TodoConversationRef `json:"-"`
 	// Recovery is who can recover each linked run's turn error (workerror.RecoverableBy), by session id; a run it does
 	// not name is its supervisor's to recover.
 	Recovery map[string]string `json:"-"`

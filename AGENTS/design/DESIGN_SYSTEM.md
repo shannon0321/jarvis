@@ -929,7 +929,8 @@ tests read and a preview can serve.
   time it cannot know**: what a compact range holds is told apart once it is opened, and until then these lines have none.
 - **A voice call goes on over other pages** (`VoiceAway`), with its bar and the way back. It ends only by being ended.
 - **A claim is not a check**: what an Agent reports of its own work, what its supervisor found and what Main accepted are
-  three wordings and three ticks, all from `checkStanding` (`lib/supervision.ts`), which reads who recorded each criterion. A count of
+  distinct wordings and marks from `checkStanding` (`lib/supervision.ts`) and the recorded criterion author. A separate
+  Persona conversation is named with a link to its chat. A count of
   one never holds the other: "checked 1/3 · reported 2".
 - **Reminders** are the personal to-dos with no reminder or a future one, the soonest first. Completing and rescheduling
   take the place of the time while a row is pointed at. At its time a reminder asks from the tray too, and keeps its line.
@@ -969,7 +970,8 @@ tests read and a preview can serve.
     to an arrow that shuts them, at the same width. They open
     by themselves where they hold the Agent in the middle, and the root's also where nothing under it is at work; a press stands.
   - *Who checks it is what they concluded* (`lib/supervision-log.ts`): sent back in which round and why, waiting for whom, checked, closed. Who, when
-    and when they look next stand under it. Until something is concluded that is the whole line. The manager works the verdicts out of what was
+    and when they look next stand under it. Main is named only for its own conversation. A separate Persona conversation is named
+    with a link to its chat. Until something is concluded that is the whole line. The manager works the verdicts out of what was
     recorded. A reply to a worker's question shows the answer with its time. Other instructions stay in the Agent's conversation.
   - *A goal has that line while anybody checks a part of it*: the latest verdict on a part, with the part's name, until something is concluded
     of the whole; under it who checks its parts (a supervisor Agent on the goal, else Main) and how many are open under them.

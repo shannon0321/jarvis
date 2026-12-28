@@ -269,6 +269,11 @@ export interface TodoSummary {
   attention?: TodoAttention;
   actions?: TodoAction[];
   next_actor?: TodoNextActor;
+  /**
+   * The Persona conversation assigned to supervise the task or give its pending final acceptance, if any. Absent when
+   * neither applies or on an older manager.
+   */
+  supervising_conversation?: TodoConversationRef;
   /** Tasks whose completion or release this task waits for. */
   waiting_on?: TodoDependency[];
   /** Open tasks waiting for this task. */
@@ -400,12 +405,26 @@ export type TodoActorKind = "owner" | "persona" | "lead" | "run" | "hub" | "exte
 export const TODO_ACTOR_KINDS = ["owner", "persona", "lead", "run", "hub", "extension"] as const;
 
 /**
+ * A Persona conversation identified by the manager. Its title and computer are supplied where known.
+ */
+export interface TodoConversationRef {
+  conversation_id: string;
+  /** Whether the conversation is the manager's current Main. */
+  is_main: boolean;
+  machine_id?: string;
+  /** The display title of a conversation other than Main. */
+  title?: string;
+}
+
+/**
  * Who an entry is by; never a runtime, engine, model or folder.
  */
 export interface TodoActor {
   kind: TodoActorKind;
   /** The run, when kind is run and the hub knows which one. */
   run?: TodoRunRef;
+  /** The acting Persona conversation, when the ledger identifies one. */
+  conversation?: TodoConversationRef;
 }
 
 /**
@@ -666,6 +685,8 @@ export interface TodoVerdict {
  * What the supervision of a to-do came to.
  */
 export interface TodoSupervisionLog {
+  /** The Persona conversations that recorded the current checks, keyed by exact criterion text. */
+  criterion_conversations?: Record<string, TodoConversationRef>;
   /**
    * The verdict that stands now: the one the to-do's state rests on, else the last thing its supervisor did or said.
    * Absent while nobody has ruled on what was handed in, and when there is none.

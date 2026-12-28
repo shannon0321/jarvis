@@ -27,7 +27,8 @@ const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOStr
 const agent = (id: string, patch: Partial<TodoAgent> = {}) => ({ machine_id: "box", session_id: id, linked_at: at(100), title: "", ...patch }) as TodoAgent;
 const helper = (id: string, minutes: number, patch: Partial<TodoAgent> = {}) => agent(id, { source: "spawned", via: "box/work", linked_at: at(minutes), ...patch });
 const session = (id: string, patch: Partial<Session> = {}) => ({ machine_id: "box", session_id: id, title: id, cwd: "/w", state: "working", status: "working", model: "claude-opus-5-6", updated_at: at(1), ...patch }) as Session;
-const main = { kind: "persona" as const }, lead = { kind: "run" as const, run: { machine_id: "box", session_id: "lead" } };
+const main = { kind: "persona" as const, conversation: { conversation_id: "main", is_main: true } };
+const lead = { kind: "run" as const, run: { machine_id: "box", session_id: "lead" } };
 const said = (kind: string, minutes: number, patch: Partial<TodoVerdict> = {}) => ({ at: at(minutes), kind, by: main, ...patch }) as TodoVerdict;
 const task = (patch: Partial<Todo> = {}): Todo => ({ id: "t", title: "Export the bills", origin: "main", created_at: at(200), updated_at: at(1), view: todoView("agent_running"), agents: [agent("work")],
   supervision: { supervisor: "main", done_when: ["It ships"] }, supervision_log: { log: [] }, ...patch }) as Todo;
@@ -166,9 +167,9 @@ describe("the tree", () => {
     expect([tree()[0].slice(1), host.querySelectorAll("[data-spinner]").length]).toEqual([["live", "Build box · w · Opus 5.6", ""], 1]);
   });
 
-  it("puts Main at Root when no supervisor Agent is assigned, and over a goal shows who checks its parts", async () => {
+  it("keeps the root when no supervisor is named and shows who checks a goal's parts", async () => {
     await open(task({ supervision: undefined, supervision_log: undefined }), [session("work")]);
-    expect([line().dataset.supervisor, tree()[0][0]]).toEqual(["main", "1"]);
+    expect([line().dataset.supervisor, tree()[0][0]]).toEqual(["", "1"]);
     const part = task({ id: "part", title: "Its part", part_of: "t", supervision_log: undefined });
     await open(task({ agents: [] }), [session("work")], [{ ...part, supervision: undefined } as Todo]);
     expect([line().dataset.supervisor, first()[2]]).toEqual(["main", t("todos.verdict_by_main")]);
@@ -217,6 +218,88 @@ describe("its first line", () => {
     expect(q<HTMLAnchorElement>("[data-task-team] a")!.href).toBe(gate.link);
     expect([q("[data-task-evidence]"), host.textContent!.split(gate.summary).length - 1]).toEqual([null, 1]);
   });
+
+  it.each([
+    ["todo_main_acceptance", "Main supervises", "Checked by Main chat", null],
+    ["todo_scheduled_acceptance", "Supervised by Nightly report audit", "Checked by Nightly report audit", "/s/example-host/scheduled-audit"],
+  ])("replays the %s response into the verdict and criterion links", async (name, supervised, checked, destination) => {
+    await initI18n("en");
+    try {
+      const samples = JSON.parse(readFileSync("../spec/fixtures/wire/todos.json", "utf8")) as
+        { name: string; input: { todo: Todo; supervision: TodoSupervisionLog } }[];
+      const input = samples.find((sample) => sample.name === name)!.input;
+      vi.mocked(fetch).mockImplementation(async (url) =>
+        Response.json(String(url).endsWith(`/todos/${input.todo.id}`) ? input : {}));
+      await open({ ...input.todo, light: true });
+      expect(q("[data-verdict-line]")?.textContent).toBe("Accepted");
+      expect(q("[data-verdict-meta]")?.textContent).toBe(`${supervised} · ${clock(input.supervision.verdict!.at)}`);
+      await click(q("[data-testid=todo-section-criteria] button[aria-expanded]"));
+      const recorder = q("[data-testid=review-recorder]")!;
+      expect(recorder.textContent).toBe(checked);
+      expect([line().getAttribute("href"), recorder.getAttribute("href")]).toEqual([destination, destination]);
+      if (destination) {
+        expect(host.textContent).not.toMatch(/Main supervises|Checked by Main chat/);
+        for (const link of [line(), recorder]) {
+          history.replaceState(null, "", "/");
+          await click(link);
+          expect(location.pathname).toBe(destination);
+        }
+      }
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  });
+
+  it("shows the assigned conversation before a verdict is entered", async () => {
+    const conversation = { conversation_id: "schedule", is_main: false, machine_id: "box", title: "Nightly report audit" };
+    await open(task({ view: todoView("agent_running", { supervising_conversation: conversation }),
+      supervision: { supervisor: "schedule" }, supervision_log: { log: [] } }));
+    expect([line().getAttribute("href"), first()[2]]).toEqual(["/s/box/schedule", t("todos.supervised_by", { title: conversation.title })]);
+  });
+
+  it("links the historical reviewer while Main supervises a rehomed open task", async () => {
+    const side = { conversation_id: "schedule", is_main: false, machine_id: "box", title: "Nightly report audit" };
+    const verdict = said("rework", 5, { by: { kind: "persona", conversation: side } });
+    await open(task({ supervision: { supervisor: "main", state: "rework" }, supervision_log: { verdict, log: [verdict] } }));
+    expect(first()[2]).toContain(t("todos.verdict_by_main"));
+    expect(line().getAttribute("href")).toBeNull();
+    const review = q<HTMLAnchorElement>('a[href="/s/box/schedule"]')!;
+    expect(review.textContent).toBe(t("todos.recorded_by_conversation", { title: side.title }));
+    await click(review);
+    expect(location.pathname).toBe("/s/box/schedule");
+  });
+
+  it("uses the known assignment for a legacy verdict and leaves a deleted conversation without a link", async () => {
+    const verdict = said("verified", 3, { final: true, by: { kind: "persona" } });
+    const closed = { done_at: at(1), view: todoView("completed"), supervision: { supervisor: "main", state: "accepted" as const } };
+    await open(task({ ...closed, supervision_log: { verdict, log: [verdict] } }));
+    expect(first()[2]).toContain(t("todos.verdict_by_main"));
+    const deleted = { ...verdict, by: { kind: "persona", conversation: { conversation_id: "gone", is_main: false } } };
+    await open(task({ ...closed, supervision_log: { verdict: deleted, log: [deleted] } }));
+    expect([line().tagName, first()[2]]).toEqual(["DIV", [t("todos.verdict_by_persona"), clock(verdict.at)].join(" · ")]);
+    history.replaceState(null, "", "/s/box/other");
+    await click(line());
+    expect(location.pathname).toBe("/s/box/other");
+  });
+
+  it.each([main.conversation, { conversation_id: "schedule", is_main: false, machine_id: "box", title: "Nightly report audit" }])(
+    "keeps the supervisor Agent link when $conversation_id has the final acceptance", async (conversation) => {
+      const verdict = said("verified", 2, { by: lead });
+      await open(task({ view: todoView("finished_unseen", { supervising_conversation: conversation }),
+        agents: [agent("work"), agent("lead", { source: "leader" })],
+        supervision: { supervisor: "box/lead", state: "ready_for_main_closeout" }, supervision_log: { verdict, log: [verdict] } }));
+      expect(line().dataset.supervisor).toBe("box/lead");
+      expect(first()[1]).toBe(t(conversation.is_main ? "todos.verdict_closeout" : "todos.verdict_checked"));
+      if (!conversation.is_main) {
+        const closeout = q<HTMLAnchorElement>('a[href="/s/box/schedule"]')!;
+        expect(closeout.textContent).toBe(t("todos.verdict_closeout_conversation", { title: "Nightly report audit" }));
+        await click(closeout);
+        expect(location.pathname).toBe("/s/box/schedule");
+      }
+      await click(line());
+      expect(location.pathname).toBe("/s/box/lead");
+    },
+  );
 
   it.each(["en", "zh-Hans"] as const)("links the inherited reviewer of accepted work in %s, even without the parent row", async (lang) => {
     await initI18n(lang);

@@ -933,6 +933,7 @@ describe("members", () => {
   });
 
   const single = todo("single", "Fix the typo", {
+    view: todoView("agent_running", { supervising_conversation: { conversation_id: "main", is_main: true } }),
     agents: [agent("m1", "s-solo", { title: "Solo agent" })],
     supervision: { supervisor: "main", done_when: ["Typo gone"], criteria: [{ criterion: "Typo gone", state: "met", evidence: "diff read", at: iso(1000), by: "supervisor:main" }] },
   });
@@ -1037,7 +1038,7 @@ describe("members", () => {
   });
 
   describe("an old-style to-do with one Agent and no part", () => {
-    it("is one line for Main and one for its Agent: no part, no numbers, no check mark", async () => {
+    it("shows a legacy task and its Agent without guessing which conversation checked it", async () => {
       await open("single");
       await unfoldDetails();
       expect(q("[data-testid=review-criterion-owners]")).toBeNull();
@@ -1045,7 +1046,7 @@ describe("members", () => {
       expect(q("[data-testid=review-criterion-number]")).toBeNull();
       expect(q("[data-testid=review-check-kind]")).toBeNull();
       expect([...document.querySelectorAll<HTMLElement>("[data-agent-row]")].map((el) => [el.textContent, el.title])).toEqual([["Desk computer", "Solo agent"]]);
-      expect(q("[data-testid=review-recorder]")?.textContent).toBe("主对话核实");
+      expect(q("[data-testid=review-recorder]")?.textContent).toBe("Persona 核实");
       expect(q("[data-testid=review-accepted-by]")).toBeNull();
     });
   });
@@ -1722,7 +1723,8 @@ describe("supervisor", () => {
     const line = () => document.querySelector<HTMLButtonElement>("[data-supervisor]")!;
 
     it("is Main's until a supervisor Agent is there, and leads to whichever it is", async () => {
-      seed({ todos: [{ ...release, agents: [], supervision: { supervisor: "main" }, supervisor_pending: true }] });
+      seed({ assistant: { machine_id: "m1", main: "main", conversations: [] },
+        todos: [{ ...release, agents: [], supervision: { supervisor: "main" }, supervisor_pending: true }] });
       await open("root");
       expect([line().dataset.supervisor, line().textContent]).toEqual(["main", "主对话督办"]);
       seed({ todos: [release] });
@@ -1734,7 +1736,8 @@ describe("supervisor", () => {
 
     it("leads to Main where Main supervises it", async () => {
       history.replaceState(null, "", "/s/m1/s-lead");
-      seed({ todos: [{ ...release, agents: [], supervision: { supervisor: "main", supervisor_source: "explicit" } }] });
+      seed({ assistant: { machine_id: "m1", main: "main", conversations: [] },
+        todos: [{ ...release, agents: [], supervision: { supervisor: "main", supervisor_source: "explicit" } }] });
       await act(async () => root.render(<TaskDetails selectedId="root" />));
       await act(async () => line().click());
       expect(location.pathname).toBe("/");

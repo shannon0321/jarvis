@@ -154,9 +154,9 @@ describe("a task without parts", () => {
     expect(q("[data-verdict-meta]")!.textContent).toBe([t("todos.verdict_asked", { time: clock(at) }), t("todos.verdict_questions", { count: 2 })].join(" · "));
     await click(checks());
     expect(getCockpit()).toMatchObject({ openNeed: expect.stringContaining("one"), summoned: true, trayFolded: false });
-    // without a dedicated supervisor Agent, Main sits at Root and shows the question once
+    // without a named supervisor, the root still shows the question once
     await open([task("t", { agents: [link("work")] })], needs, [question("three", "work")]);
-    expect([mark(heading()), ends(), checks()!.dataset.supervisor]).toEqual(["needs", undefined, "main"]);
+    expect([mark(heading()), ends(), checks()!.dataset.supervisor]).toEqual(["needs", undefined, ""]);
     expect(q("[data-verdict-line]")!.textContent).toBe(t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: "Question three?" }));
     await click(checks());
     expect(getCockpit().openNeed).toContain("three");
@@ -509,9 +509,9 @@ describe("a goal", () => {
     // without a supervisor Agent Main checks what is not an Agent's
     await open([goal, page, kept], sessions);
     expect([checks()!.dataset.supervisor, line()[2]]).toEqual(["main", [t("todos.verdict_by_main"), t("todos.verdict_parts", { count: 1 }), clock(page.supervision!.reviews![0].at)].join(" · ")]);
-    // and a goal without a dedicated supervisor Agent still puts Main at Root of the unified tree
+    // without a recorded assignment, the root names Persona without choosing a conversation
     await open([goal, next], sessions);
-    expect(checks()!.dataset.supervisor).toBe("main");
+    expect([checks()!.dataset.supervisor, line()[2]]).toEqual(["", t("todos.verdict_by_persona")]);
   });
 });
 

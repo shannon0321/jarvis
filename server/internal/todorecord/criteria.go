@@ -6,6 +6,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 )
 
+// CriterionBySupervisor prefixes the recorded reference of a supervisor who checked a criterion.
+const CriterionBySupervisor = "supervisor:"
+
 // Check is one declared check as the ledger keeps it. It belongs to the criterion with exactly this text.
 type Check struct {
 	Criterion string `json:"criterion"`

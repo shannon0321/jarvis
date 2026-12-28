@@ -57,7 +57,9 @@ func (r *reading) place() placement {
 	own := r.own()
 	own.WaitingOn, own.Unblocks = r.f.WaitingOn, r.f.Unblocks
 	own.NextActor = r.actor(own)
-	return r.withSteps(own)
+	out := r.withSteps(own)
+	out.SupervisingConversation = r.f.SupervisingConversation
+	return out
 }
 
 // own places the to-do by its own facts, rows 1 to 14.

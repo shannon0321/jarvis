@@ -12,11 +12,13 @@ import { clock, shortDuration } from "../../lib/format";
 import { jumpToDispatchMessage, openAgentBeside, openTask, showMain } from "../../lib/handoff";
 import { litBy, setLit } from "../../lib/lit";
 import { mainHasIt, type MissionNeed, type MissionRow } from "../../lib/mission";
+import { navigate } from "../../lib/router";
 import { useModelLists } from "../../lib/session-models";
 import { stateName } from "../../lib/state-labels";
 import { useStore } from "../../lib/store";
 import { timeMs } from "../../lib/times";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
+import { sideConversationRoute, supervisingConversation, supervisionBy } from "../../lib/todo-supervisor";
 import type { TodoAgent } from "../../lib/todos";
 import { waitChainOf, type WaitUpstream } from "../../lib/wait-chain";
 import { waitLine } from "../../lib/waits";
@@ -118,6 +120,7 @@ export function BatonLine({ row, why, baton, need, now, waits }: { row: MissionR
 
 function BatonHolder({ row, why, baton: { has, works, checks, turns: under, since }, need, now }: { row: MissionRow; why: string; baton: Baton; need?: MissionNeed; now: number }) {
   const lookup = useTodoLookup(), machines = useStore((s) => s.machines);
+  const assistant = useStore((s) => s.assistant);
   useModelLists();
   const holds = has === "works" || has === "nobody" ? works : has === "checks" && checks !== "main" ? checks : undefined;
   // nothing turns beside one that is not there any more
@@ -126,6 +129,9 @@ function BatonHolder({ row, why, baton: { has, works, checks, turns: under, sinc
   const [was, setWas] = useState({ has, fresh: false });
   if (was.has !== has) setWas({ has, fresh: true });
   const todo = row.todo!, sup = todo.supervision;
+  const conversation = supervisingConversation(todo, assistant);
+  const to = sideConversationRoute(conversation);
+  const recoveringInMain = mainHasIt(todo) && conversation?.is_main !== false;
   const session = (agent: TodoAgent) => lookup(agent.machine_id, agent.session_id);
   const computer = (agent: TodoAgent) => machines.find((m) => m.id === agent.machine_id);
   const facts = (agent: TodoAgent) => runsOn(agent, session(agent), computer(agent)?.name ?? "");
@@ -140,25 +146,34 @@ function BatonHolder({ row, why, baton: { has, works, checks, turns: under, sinc
     if (has === "outside" && row.place?.nudge) return [waitLine(row.wait, now, t("cockpit.nudge")), "text-attention"];
     // where nothing can say what it waits for, who it was with stands, and for how long nothing has moved
     if (has !== "checks") return [why || (works && computer(works)?.online === false ? t("cockpit.computer_offline", { name: computer(works)!.name }) : dots(runs, long))];
-    if (mainHasIt(todo)) return [t("cockpit.with_main")];
-    if (sup?.state === "ready_for_main_closeout") return [dots(t(turns ? "cockpit.baton_main_closes" : "cockpit.baton_main_to_close"), long)];
-    if (checks === "main") return [dots(t(turns ? "cockpit.baton_main_checks" : "cockpit.baton_main_to_check"), long)];
+    if (recoveringInMain) return [t("cockpit.with_main")];
+    if (checks === "main") {
+      if (sup?.state === "ready_for_main_closeout") {
+        const title = conversation?.title;
+        if (title) return [dots(t("todos.verdict_closeout_conversation", { title }), long)];
+        if (conversation?.is_main) return [dots(t(turns ? "cockpit.baton_main_closes" : "cockpit.baton_main_to_close"), long)];
+        return [dots(t("todos.verdict_closeout_ready"), long)];
+      }
+      if (!conversation?.is_main) return [dots(supervisionBy(conversation), long)];
+      return [dots(t(turns ? "cockpit.baton_main_checks" : "cockpit.baton_main_to_check"), long)];
+    }
     return [turns ? t("cockpit.baton_agent_checks", { round: (sup?.round ?? 0) + 1 }) : dots(t("cockpit.baton_agent_to_check"), long)];
   })();
   const called = useAgentTitle(holds?.machine_id, holds?.session_id ?? "");
   const go = () => {
     if (has === "owner" && need) revealNeed(need.key);
     else if (holds) openAgentBeside(holds.machine_id, holds.session_id);
-    else if (has === "outside") openTask(row.id, row.title);
+    else if (has === "checks" && to) navigate(to);
+    else if (has === "outside" || has === "checks" && !recoveringInMain && !conversation?.is_main) openTask(row.id, row.title);
     else if (!works || !jumpToDispatchMessage({ ...works, todo })) showMain(); // where Main gave it out
   };
-  const done = timeMs(sup?.pending_since ?? sup?.progress?.at), who = holds ? [called, dots(...facts(holds))] : [has === "checks" && t("sidebar.main_chat")];
+  const done = timeMs(sup?.pending_since ?? sup?.progress?.at), who = holds ? [called, dots(...facts(holds))] : [has === "checks" && (recoveringInMain || conversation?.is_main) && t("sidebar.main_chat")];
   return (
     <button type="button" data-baton={has} data-flip-sub="" data-agent-row={holds && agentKey(holds)} data-ask={has === "owner" && need ? "" : undefined} aria-label={dots(...who, words)} title={[...who, words].filter(Boolean).join("\n")} onClick={go} className="ck-holder">
       {works && <span data-side="works" data-slot={has === "works" || has === "nobody" ? "left" : "right"} title={has === "checks" ? dots(...own, dots(t("cockpit.turn_handed_in"), done > 0 && clock(done))) : undefined} className="ck-side">
         {has === "checks" && <Icon name="check" size={11} className="ck-tick" />}{session(works) ? <SessionMark s={session(works)!} size={14} decorative /> : <AgentMark agent={works.agent} size={14} decorative />}
       </span>}
-      {checks && <span data-side="checks" data-slot={has === "checks" ? "left" : has === "works" || has === "nobody" ? "right" : "out"} title={has === "checks" ? undefined : checks === "main" ? t("todos.verdict_by_main") : dots(t("todos.verdict_by_agent"), ...facts(checks))} className="ck-side">
+      {checks && <span data-side="checks" data-slot={has === "checks" ? "left" : has === "works" || has === "nobody" ? "right" : "out"} title={has === "checks" ? undefined : checks === "main" ? supervisionBy(conversation) : dots(t("todos.verdict_by_agent"), ...facts(checks))} className="ck-side">
         {checks === "main" ? <Icon name="main" size={14} /> : session(checks) ? <SessionMark s={session(checks)!} size={14} decorative /> : <AgentMark agent={checks.agent} size={14} decorative />}
       </span>}
       {turns && <span key={`turns ${has}`} data-fresh={was.fresh || undefined} role="img" aria-label={stateName("working")} className="ck-turns"><Spinner size={10} className="text-status-working" /></span>}

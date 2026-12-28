@@ -21,6 +21,7 @@ import { litBy, setLit, useIsLit } from "../../lib/lit";
 import { mainHasIt, needAt, taskAnchorIds, type MissionNeed, type MissionRow } from "../../lib/mission";
 import { safeHref } from "../../lib/peer-a2a";
 import { placeOf, placePaths } from "../../lib/session-place";
+import { href, onLinkClick } from "../../lib/router";
 import { stateName } from "../../lib/state-labels";
 import { useStore } from "../../lib/store";
 import type { TaskReview } from "../../lib/supervision";
@@ -30,7 +31,7 @@ import { timeMs } from "../../lib/times";
 import { ownerAgent } from "../../lib/todo-members";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
 import type { TodoPlace } from "../../lib/todo-place";
-import { handedIn } from "../../lib/todo-supervisor";
+import { handedIn, sideConversationRoute, supervisingConversation, supervisionBy } from "../../lib/todo-supervisor";
 import type { TodoSupervisionLog } from "../../lib/todo-view-wire";
 import type { SessionLookup, Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
@@ -79,10 +80,11 @@ export function treeRootRenderKey({ todo, checks, goal, asks, log, reading }: {
     : verdict ? `${verdict.kind}:${verdict.at}:${verdict.says ?? ""}` : of ? `${of.kind}:${part!.todoId}:${part!.review.at}` : kind === "handed_in" ? "handed_in" : "";
   const link = verdict?.kind === "waiting" ? Boolean(safeHref(verdict.link)) : false;
   const recorded = Boolean(sup?.state || sup?.runs?.length || sup?.reviews?.length);
-  return [checks ? agentKey(checks.agent) : "main", kind, says, link ? "L" : "", !says && reading && recorded ? "R" : ""].join(":");
+  return JSON.stringify([checks && agentKey(checks.agent), todo.view?.supervising_conversation ?? goal?.conversation,
+    verdict?.by, kind, says, link, !says && reading && recorded]);
 }
 
-/** Root node of the unified tree: Supervisor Agent if assigned, else Main Conversation acting as supervisor. */
+/** Root node of the unified tree: who supervises the task and what they concluded. */
 export function TreeRoot({ todo, checks, goal, asks, log, reading, place, now, named, busy, current, runs, lookup, online, fold, onExpandAll, onCollapseAll }: {
   todo: Todo; checks?: AgentPart; goal?: GoalCheck; asks: readonly MissionNeed[]; log?: TodoSupervisionLog; reading: boolean;
   place: TodoPlace; now: number; named: ReturnType<typeof calledIn>; busy: boolean; current: boolean;
@@ -96,15 +98,28 @@ export function TreeRoot({ todo, checks, goal, asks, log, reading, place, now, n
   const part = !need && !verdict && sup?.state !== "ready_for_main_closeout" && !handedIn(todo) ? goal?.latest : undefined;
   const of = part && concluded(part.review);
   const kind = need ? "asks_owner" : verdict ? verdict.kind === "escalated" && verdict.by.kind !== "run" ? "asks_owner" : verdict.kind : of?.kind ?? (going && handedIn(todo) ? "handed_in" : "none");
-  const who = t(verdict?.by.kind === "hub" ? "todos.verdict_by_hub" : checks ? "todos.verdict_by_agent" : "todos.verdict_by_main");
+  const supervisor = supervisingConversation(todo, main) ?? goal?.conversation;
+  const reviewer = verdict?.by.conversation;
+  const closing = sup?.state === "ready_for_main_closeout";
+  const conversation = todo.done_at ? reviewer ?? supervisor : supervisor;
+  const extra = need ? undefined : closing && checks ? supervisor :
+    reviewer && (checks || reviewer.conversation_id !== conversation?.conversation_id) ? reviewer : undefined;
+  const extraRoute = sideConversationRoute(extra);
+  const extraLabel = extra?.title && t(closing ? "todos.verdict_closeout_conversation" :
+    verdict?.kind === "verified" || verdict?.kind === "rework" ? "todos.recorded_by_conversation" : "todos.verdict_from_conversation", { title: extra.title });
+  const to = !need && !checks ? sideConversationRoute(conversation) : undefined;
+  const onOpen = need ? () => revealNeed(need.key) : checks ? () => openAgentBeside(checks.agent.machine_id, checks.agent.session_id)
+    : conversation?.is_main ? showMain : undefined;
+  const who = verdict?.by.kind === "hub" ? t("todos.verdict_by_hub") : checks ? t("todos.verdict_by_agent") : supervisionBy(conversation);
   const words = verdict && verdictWords(verdict, named);
-  const says = need ? t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need.ask }) : sup?.state === "ready_for_main_closeout" ? t("todos.verdict_closeout")
+  const says = need ? t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need.ask }) : closing
+    ? t(supervisor?.is_main ? "todos.verdict_closeout" : extraLabel ? "todos.verdict_checked" : "todos.verdict_closeout_ready")
     : words ? verdict.kind === "closed" && words.says || verdictLine(verdict, words) : of ? t("todos.verdict_line", { word: of.word, says: part!.title }) : kind === "handed_in" ? t("todos.verdict_handed_in") : undefined;
   const next = timeMs(sup?.next_check_at), again = verdict && last?.kind === "heartbeat" && timeMs(last.at) > timeMs(verdict.at) ? last.at : undefined;
   const looks = going && !need && (checks?.at === "works" ? checks.does || t("todos.verdict_now") : sup?.run_started_at && t("todos.verdict_now"));
   const meta = need ? dots([asker(need), need.at > 0 && t("todos.verdict_asked", { time: clock(need.at) }), asks.length > 1 && t("todos.verdict_questions", { count: asks.length })])
     : dots([who, Boolean(goal?.count) && t("todos.verdict_parts", { count: goal!.count }),
-      verdict ? checks && verdict.by.kind === "persona" ? t("todos.verdict_main_at", { time: clock(verdict.at) }) : clock(verdict.at) : part && clock(part.review.at),
+      verdict ? checks && reviewer?.is_main ? t("todos.verdict_main_at", { time: clock(verdict.at) }) : clock(verdict.at) : part && clock(part.review.at),
       looks || again && t("todos.verdict_again", { time: clock(again) }), going && next > now && waitEnd({ kind: "check", until: sup?.next_check_at }, now), going && place.gate?.watched && t("todos.gate_watched")]);
 
   function asker({ session, action }: MissionNeed): string | undefined {
@@ -120,20 +135,17 @@ export function TreeRoot({ todo, checks, goal, asks, log, reading, place, now, n
   const hasMenu = Boolean(onExpandAll && onCollapseAll && !link);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuBtn = useRef<HTMLButtonElement>(null);
-
-  return (
-    <div className="ut-root-wrap">
-      <button
-        type="button"
-        data-supervisor={checks ? agentKey(checks.agent) : "main"}
-        data-ask={need ? "" : undefined}
-        data-rail-stop
-        data-has-menu={hasMenu ? "" : undefined}
-        aria-current={current || undefined}
-        className="ut-root-row"
-        onClick={() => need ? revealNeed(need.key) : checks ? openAgentBeside(checks.agent.machine_id, checks.agent.session_id) : showMain()}
-        title={[says, dots([who, ...runs ?? []])].filter(Boolean).join("\n")}
-      >
+  const attrs = {
+    "data-supervisor": checks ? agentKey(checks.agent) : conversation?.is_main ? "main" : conversation?.conversation_id ?? "",
+    "data-ask": need ? "" : undefined,
+    "data-rail-stop": to || onOpen ? "" : undefined,
+    "data-has-menu": hasMenu ? "" : undefined,
+    "aria-current": current || undefined,
+    className: "ut-root-row",
+    title: [says, dots([who, ...runs ?? []])].filter(Boolean).join("\n"),
+  };
+  const body = (
+    <>
         <span className="ut-socket" data-trunk-anchor="" aria-hidden>
           {checks ? (leadSession ? <SessionMark s={leadSession} size={14} decorative /> : <AgentMark agent={checks.agent.agent} size={14} decorative />) : <Icon name="main" size={14} />}
         </span>
@@ -146,11 +158,20 @@ export function TreeRoot({ todo, checks, goal, asks, log, reading, place, now, n
           )}
           <span className={cx("flex min-w-0 items-center tabular-nums", says ? "text-label leading-4 text-ink-3" : "min-h-6 text-card-title leading-5 font-medium text-ink-2", !says && reading && recorded && "mb-3")}>
             {!says && <span className="mr-1.5 shrink-0">{looks && !busy ? <Mark state="live" calm={current || !online} /> : <VerdictMark kind={kind} />}</span>}
-            <span data-verdict-meta data-flip-title={!says ? "" : undefined} className="min-w-0 truncate">{meta}</span>
+            <span data-verdict-meta data-flip-title={!says ? "" : undefined} className={cx("min-w-0", to ? "[overflow-wrap:anywhere]" : "truncate")}>{meta}</span>
             {going && !need && place.nudge && <span className="ml-1.5 shrink-0 font-medium text-attention">{t("todos.gate_nudge")}</span>}
           </span>
         </span>
-      </button>
+    </>
+  );
+
+  return (
+    <div className="ut-root-wrap">
+      {to ? <a {...attrs} href={href(to)} onClick={(e) => onLinkClick(e, to)}>{body}</a> :
+        onOpen ? <button type="button" {...attrs} onClick={onOpen}>{body}</button> : <div {...attrs}>{body}</div>}
+      {extraLabel && (extraRoute ? <a href={href(extraRoute)} onClick={(e) => onLinkClick(e, extraRoute)}
+        className="touch-hit text-link ml-9 mr-3 inline-block text-label [overflow-wrap:anywhere]">{extraLabel}</a> :
+        <span className="ml-9 mr-3 block text-label text-ink-3 [overflow-wrap:anywhere]">{extraLabel}</span>)}
       {fold && <FoldDots {...fold} />}
       {link && <a href={link} target="_blank" rel="noreferrer noopener" className="touch-hit absolute top-1.5 right-2.5 rounded-chip text-label leading-5 text-accent-ink hover:underline">{t("todos.gate_open")}</a>}
       {hasMenu && (

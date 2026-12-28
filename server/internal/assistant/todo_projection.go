@@ -98,10 +98,18 @@ func (s *Service) todoFactsOf(ctx context.Context, list []listedTodo) []projecti
 	facts, closeout := make([]projection.Facts, len(list)), s.closeoutStates(ctx, list)
 	briefs := s.briefLinksNow().of
 	dependencies := s.todoViewDependencies(ctx, list)
+	conversation := s.supervisionConversations(ctx, main.SessionID)
 	for i := range list {
 		t := &list[i]
 		linked := hasParkInteractionLink(t.Supervision)
 		facts[i] = projectionFacts(*t, sessions, loc)
+		if v := t.Supervision; v != nil {
+			ref := v.Supervisor
+			if t.AwaitingMain() {
+				ref = s.closeoutTarget(ctx, t.Todo)
+			}
+			facts[i].SupervisingConversation = conversation(ref)
+		}
 		facts[i].Closeout = closeout[t.ID]
 		facts[i].WaitingOn, facts[i].Unblocks = dependencies.waiting[t.ID], dependencies.unblocks[t.ID]
 		facts[i].Queued = dependencies.queued[t.ID] || t.LaunchState == assistantwire.TodoLaunchQueued

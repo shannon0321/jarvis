@@ -217,6 +217,18 @@ func (s *Service) titleHinted(machine, id, hint string) {
 
 type shownTitle struct{ title, machine string }
 
+func (s *Service) shownConversationTitle(ctx context.Context, id string) shownTitle {
+	b := &s.titles
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s.titlesLocked(ctx) {
+		if t := b.m[id]; t != nil && t.Title != "" {
+			return shownTitle{t.Title, t.MachineID}
+		}
+	}
+	return shownTitle{}
+}
+
 // conversationTitles are the titles to show, by session id; false while they could not be read.
 func (s *Service) conversationTitles() (map[string]shownTitle, bool) {
 	b := &s.titles

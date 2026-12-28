@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"slices"
@@ -13,6 +15,107 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func TestTodoDetailNamesMainAndScheduledReviewers(t *testing.T) {
+	const criterion = "The report includes a total"
+	for _, want := range []assistantwire.TodoConversationRef{
+		{ConversationID: "conv1", IsMain: true},
+		{ConversationID: "scheduled-audit", MachineID: "server", Title: "Nightly report audit"},
+	} {
+		t.Run(want.ConversationID, func(t *testing.T) {
+			ctx := t.Context()
+			s, f := newQuietServiceOn(t, todoTestDB(t))
+			freezeDigestTimers(ctx, s)
+			secretary(f)
+			if !want.IsMain {
+				f.setSessions("server",
+					proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true},
+					proto.Session{SessionID: want.ConversationID, MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+				s.originSet(ctx, "server", want.ConversationID, OriginTask, "routine-audit", "")
+				s.titleSet("server", want.ConversationID, want.Title, titleByTask)
+			}
+			if _, err := runJSON(t, s, want.ConversationID, "agent_send", map[string]any{
+				"session_id": "sec00001", "text": "Review the report.",
+				"task": map[string]any{"title": "Audit the report", "done_when": []string{criterion}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			id := onlyTodo(s).ID
+			read := func() (*assistantwire.TodoSummary, *assistantwire.TodoSupervisionLog) {
+				t.Helper()
+				rec := httptest.NewRecorder()
+				s.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/todos/"+id, nil))
+				var out struct {
+					Todo struct {
+						View *assistantwire.TodoSummary `json:"view"`
+					} `json:"todo"`
+					assistantwire.TodoItemDetail
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != http.StatusOK || err != nil || out.Todo.View == nil || out.Supervision == nil {
+					t.Fatalf("task detail: %d %s (%v)", rec.Code, rec.Body.String(), err)
+				}
+				return out.Todo.View, out.Supervision
+			}
+			view, _ := read()
+			if got := view.SupervisingConversation; got == nil || *got != want {
+				t.Fatalf("open task's supervisor = %+v, want %+v", got, want)
+			}
+			if _, err := runJSON(t, s, want.ConversationID, "task_review", map[string]any{
+				"todo_id": id,
+				"accept":  map[string]any{"evidence": []map[string]any{{"criterion": 1, "proof": "The total matches the report."}}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, log := read()
+			v := log.Verdict
+			if v == nil || !v.Final || v.By.Kind != assistantwire.TodoActorKindPersona || v.By.Conversation == nil || *v.By.Conversation != want {
+				t.Fatalf("accepted verdict = %+v, want actor %+v", v, want)
+			}
+			if by := log.CriterionConversations[criterion]; by != want {
+				t.Fatalf("criterion recorder = %+v, want %+v", by, want)
+			}
+
+			// A supervisor Agent's pending acceptance stays with the conversation that owned the task.
+			pending := todoNow(s, id)
+			pending.DoneAt = nil
+			pending.Supervision.Above = want.ConversationID
+			pending.Supervision.Supervisor = "box/lead"
+			pending.Supervision.State = supervision.MainCloseout
+			pending.Supervision.Reviews[len(pending.Supervision.Reviews)-1].Verdict = supervision.MainCloseout
+			pending.Supervision.Control.Closeout = supervision.NewCloseout("box/lead", pending.Supervision.SpecRev, "", nil)
+			facts := s.todoFactsOf(ctx, []listedTodo{{Todo: pending}})
+			if got := facts[0].SupervisingConversation; got == nil || *got != want {
+				t.Fatalf("final acceptance goes to %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestSupervisionConversationsKeepTitlesAndRespectDurableDeletions(t *testing.T) {
+	ctx := t.Context()
+	store := todoTestDB(t)
+	s, _ := newQuietServiceOn(t, store)
+	s.titleSet("", "side", "Saved title", titleByUser)
+	s.titleSet("server", "deleted", "Deleted title", titleByUser)
+	row, err := json.Marshal(deletedConversation{Machine: "other-computer", ID: "deleted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutConversationDeletion(ctx, "other-computer", "deleted", row); err != nil {
+		t.Fatal(err)
+	}
+	read := s.supervisionConversations(ctx, "conv1")
+	for _, want := range []assistantwire.TodoConversationRef{
+		{ConversationID: "side", Title: "Saved title"}, {ConversationID: "deleted"},
+	} {
+		if got := read(want.ConversationID); got == nil || *got != want {
+			t.Errorf("conversation = %+v, want %+v", got, want)
+		}
+	}
+	if main := read("supervisor:conv1"); main == nil || !main.IsMain || main.ConversationID != "conv1" {
+		t.Errorf("legacy Main supervisor = %+v", main)
+	}
+}
 
 // supervisionTurn runs do in a supervision turn of conv1 about todo, woken by signals, and records it.
 func supervisionTurn(t *testing.T, s *Service, todo string, start time.Time, do func(), signals ...string) {
@@ -63,7 +166,7 @@ func TestALookAtAnAgentAtWorkKeepsItsSentence(t *testing.T) {
 			t.Fatalf("run %d keeps the look %+v, want %q", i, look, says)
 		}
 	}
-	log := s.supervisionLog(todoNow(s, todo.ID))
+	log := s.supervisionLog(todoNow(s, todo.ID), nil)
 	if v := log.Verdict; v == nil || v.Kind != assistantwire.TodoVerdictKindHeartbeat || v.Says != "图补完，在量首屏" || v.Until.IsZero() {
 		t.Fatalf("standing verdict = %+v", v)
 	}
@@ -83,7 +186,7 @@ func TestAMessageToAWorkerIsNotKeptAsItsRunsSummary(t *testing.T) {
 	if len(runs) != 1 || runs[0].Summary != (supervision.RunSummary{Action: supervision.EffectWorkerMessage, To: w.MachineID + "/" + w.SessionID}) {
 		t.Fatalf("stored runs = %+v", runs)
 	}
-	log := s.supervisionLog(todoNow(s, todo.ID))
+	log := s.supervisionLog(todoNow(s, todo.ID), nil)
 	if v := log.Verdict; v == nil || v.Kind != assistantwire.TodoVerdictKindSteer || v.Says != "" || v.To == nil || v.To.SessionID != w.SessionID {
 		t.Fatalf("standing verdict = %+v", v)
 	}

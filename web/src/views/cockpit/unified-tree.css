@@ -197,7 +197,7 @@
   --ut-beside: 38px;
 }
 
-.ut-root-wrap:has(> a) {
+.ut-root-wrap:has(> a[target="_blank"]) {
   --ut-beside: 52px;
 }
 
@@ -220,7 +220,7 @@
 }
 
 @media (hover: hover) {
-  .ut-root-row:hover {
+  .ut-root-row:is(button, a):hover {
     background: var(--hover);
   }
 }
@@ -837,13 +837,13 @@ div.ut-node-meta:hover {
 }
 
 /* the link's words keep their own 40 px clear */
-[data-has-dots] .ut-root-wrap:has(> a) > .ut-root-row {
+[data-has-dots] .ut-root-wrap:has(> a[target="_blank"]) > .ut-root-row {
   padding-inline-end: calc(var(--ut-dots) + var(--ut-beside) - 40px);
 }
 
 /* A finger's press is answered by a tone of ground, without movement. It stands after every hover, so a mouse's press wins too. */
 .ut-node:not([data-current]) > .ut-node-btn:active,
-.ut-root-row:not([aria-current="true"]):active,
+.ut-root-row:is(button, a):not([aria-current="true"]):active,
 .ut-branch-head:active,
 .ut-fold-dots:active,
 .ut-collab-btn:not([aria-current="true"]):active,
@@ -879,7 +879,7 @@ div.ut-node-meta:hover {
     top: 9px;
   }
   /* the link that stands where the menu would keeps to the first line */
-  .ut-root-wrap > a {
+  .ut-root-wrap > a[target="_blank"] {
     top: 10px;
   }
   .ut-root-stem {
@@ -921,7 +921,7 @@ div.ut-node-meta:hover {
   .ut-root-wrap {
     --ut-beside: 50px;
   }
-  .ut-root-wrap:has(> a) {
+  .ut-root-wrap:has(> a[target="_blank"]) {
     --ut-beside: 58px;
   }
   .ut-root-wrap > .ut-fold-dots {

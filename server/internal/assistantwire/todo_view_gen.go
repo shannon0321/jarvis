@@ -357,6 +357,9 @@ type TodoSummary struct {
 	Attention           *TodoAttention `json:"attention,omitempty"`
 	Actions             []TodoAction   `json:"actions,omitempty"`
 	NextActor           string         `json:"next_actor,omitempty"`
+	// The Persona conversation assigned to supervise the task or give its pending final acceptance, if any. Absent when
+	// neither applies or on an older manager.
+	SupervisingConversation *TodoConversationRef `json:"supervising_conversation,omitempty"`
 	// Tasks whose completion or release this task waits for.
 	WaitingOn []TodoDependency `json:"waiting_on,omitempty"`
 	// Open tasks waiting for this task.
@@ -507,11 +510,24 @@ const (
 // TodoActorKinds are the values of TodoActorKind, in order.
 var TodoActorKinds = []string{"owner", "persona", "lead", "run", "hub", "extension"}
 
+// TodoConversationRef: A Persona conversation identified by the manager. Its title and computer are supplied where
+// known.
+type TodoConversationRef struct {
+	ConversationID string `json:"conversation_id"`
+	// Whether the conversation is the manager's current Main.
+	IsMain    bool   `json:"is_main"`
+	MachineID string `json:"machine_id,omitempty"`
+	// The display title of a conversation other than Main.
+	Title string `json:"title,omitempty"`
+}
+
 // TodoActor: who an entry is by; never a runtime, engine, model or folder.
 type TodoActor struct {
 	Kind string `json:"kind"`
 	// The run, when kind is run and the hub knows which one.
 	Run *TodoRunRef `json:"run,omitempty"`
+	// The acting Persona conversation, when the ledger identifies one.
+	Conversation *TodoConversationRef `json:"conversation,omitempty"`
 }
 
 // TodoEntryVia: how an owner's answer, or a call made in their place, came in: app, a To-dos screen; card, a card one
@@ -753,6 +769,8 @@ type TodoVerdict struct {
 
 // TodoSupervisionLog: what the supervision of a to-do came to.
 type TodoSupervisionLog struct {
+	// The Persona conversations that recorded the current checks, keyed by exact criterion text.
+	CriterionConversations map[string]TodoConversationRef `json:"criterion_conversations,omitempty"`
 	// The verdict that stands now: the one the to-do's state rests on, else the last thing its supervisor did or said.
 	// Absent while nobody has ruled on what was handed in, and when there is none.
 	Verdict *TodoVerdict `json:"verdict,omitempty"`
@@ -782,26 +800,27 @@ type TodoItemDetail struct {
 
 // todoViewDefs makes a value of each definition, for tests that read examples by definition name.
 var todoViewDefs = map[string]func() any{
-	"TodoLine":           func() any { return new(TodoLine) },
-	"TodoDependency":     func() any { return new(TodoDependency) },
-	"TodoStepCount":      func() any { return new(TodoStepCount) },
-	"TodoRunRef":         func() any { return new(TodoRunRef) },
-	"OwnerAskOption":     func() any { return new(OwnerAskOption) },
-	"OwnerAsk":           func() any { return new(OwnerAsk) },
-	"TodoAttention":      func() any { return new(TodoAttention) },
-	"TodoAction":         func() any { return new(TodoAction) },
-	"TodoSummary":        func() any { return new(TodoSummary) },
-	"TodoGate":           func() any { return new(TodoGate) },
-	"TodoWait":           func() any { return new(TodoWait) },
-	"TodoCounts":         func() any { return new(TodoCounts) },
-	"TodoActor":          func() any { return new(TodoActor) },
-	"TodoTimelineEntry":  func() any { return new(TodoTimelineEntry) },
-	"TodoRound":          func() any { return new(TodoRound) },
-	"TodoTimeline":       func() any { return new(TodoTimeline) },
-	"TodoResult":         func() any { return new(TodoResult) },
-	"TodoRecap":          func() any { return new(TodoRecap) },
-	"TodoDecidePush":     func() any { return new(TodoDecidePush) },
-	"TodoVerdict":        func() any { return new(TodoVerdict) },
-	"TodoSupervisionLog": func() any { return new(TodoSupervisionLog) },
-	"TodoItemDetail":     func() any { return new(TodoItemDetail) },
+	"TodoLine":            func() any { return new(TodoLine) },
+	"TodoDependency":      func() any { return new(TodoDependency) },
+	"TodoStepCount":       func() any { return new(TodoStepCount) },
+	"TodoRunRef":          func() any { return new(TodoRunRef) },
+	"OwnerAskOption":      func() any { return new(OwnerAskOption) },
+	"OwnerAsk":            func() any { return new(OwnerAsk) },
+	"TodoAttention":       func() any { return new(TodoAttention) },
+	"TodoAction":          func() any { return new(TodoAction) },
+	"TodoSummary":         func() any { return new(TodoSummary) },
+	"TodoGate":            func() any { return new(TodoGate) },
+	"TodoWait":            func() any { return new(TodoWait) },
+	"TodoCounts":          func() any { return new(TodoCounts) },
+	"TodoConversationRef": func() any { return new(TodoConversationRef) },
+	"TodoActor":           func() any { return new(TodoActor) },
+	"TodoTimelineEntry":   func() any { return new(TodoTimelineEntry) },
+	"TodoRound":           func() any { return new(TodoRound) },
+	"TodoTimeline":        func() any { return new(TodoTimeline) },
+	"TodoResult":          func() any { return new(TodoResult) },
+	"TodoRecap":           func() any { return new(TodoRecap) },
+	"TodoDecidePush":      func() any { return new(TodoDecidePush) },
+	"TodoVerdict":         func() any { return new(TodoVerdict) },
+	"TodoSupervisionLog":  func() any { return new(TodoSupervisionLog) },
+	"TodoItemDetail":      func() any { return new(TodoItemDetail) },
 }

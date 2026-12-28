@@ -8,6 +8,17 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+func TestGoalKeepsItsOwnSupervisingConversationWhenAWorkingStepLeads(t *testing.T) {
+	main := &assistantwire.TodoConversationRef{ConversationID: "main", IsMain: true}
+	step := actorTask(proto.Session{State: proto.StateWorking, Status: proto.StatusWorking})
+	step.SupervisingConversation = &assistantwire.TodoConversationRef{ConversationID: "scheduled"}
+	goal := Facts{ID: "parent", Title: "Release", CreatedAt: hours(-6), SupervisingConversation: main, Steps: []Facts{step}}
+	view := View(goal, testNow)
+	if view.Section != assistantwire.TodoListSectionWorking || view.SupervisingConversation != main {
+		t.Fatalf("working goal's section = %q, supervisor = %+v, want %+v", view.Section, view.SupervisingConversation, main)
+	}
+}
+
 // actorTask is an open dispatched to-do with one linked run whose session is s.
 func actorTask(s proto.Session) Facts {
 	s.MachineID, s.SessionID = "m1", "w1"

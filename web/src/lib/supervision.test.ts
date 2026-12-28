@@ -98,14 +98,15 @@ describe("who recorded a criterion", () => {
     expect(recorderOf(t, "hub")).toEqual({ kind: "hub" });
     expect(recorderOf(t, "judge")).toEqual({ kind: "hub" });
     expect(recorderOf(t, "supervisor:m/lead")).toEqual({ kind: "supervisor" });
-    expect(recorderOf(t, "supervisor:conversation-1")).toEqual({ kind: "main" });
+    expect(recorderOf(t, "supervisor:conversation-1")).toEqual({ kind: "conversation" });
     expect(recorderOf(t, "agent:m/a")).toEqual({ kind: "agent", name: "Server side" });
     expect(recorderOf(t, "agent:m/b")).toEqual({ kind: "agent", name: undefined });
     expect(recorderOf(t, "agent:m/gone")).toEqual({ kind: "agent", name: undefined });
 
     expect(recorderLabel(recorderOf(t, "hub")!)).toBe("Persona 核实");
     expect(recorderLabel(recorderOf(t, "supervisor:m/lead")!)).toBe("督办核实");
-    expect(recorderLabel(recorderOf(t, "supervisor:main")!)).toBe("主对话核实");
+    expect(recorderLabel(recorderOf(t, "supervisor:conversation-1")!)).toBe("Persona 核实");
+    expect(recorderLabel(recorderOf(t, "supervisor:main", { conversation_id: "main", is_main: true })!)).toBe("主对话核实");
     expect(recorderLabel(recorderOf(t, "agent:m/b")!)).toBe("自报");
     expect(recorderLabel(recorderOf(t, "agent:m/a")!)).toBe("Server side 自报");
   });

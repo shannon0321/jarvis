@@ -6,12 +6,14 @@
 // checked everything, the root waits for the main conversation's review (`pending_review` since `pending_since`), whose
 // verdicts are the root's own reviews.
 import { t } from "../i18n";
+import { mainConversation } from "./conversation-role";
+import type { Route } from "./router";
 import { acceptanceStands, controlWaitLabel, latestReview, reviewState } from "./supervision";
 import { memberAgents } from "./todo-members";
 import { ancestorsOf } from "./todo-parts";
 import type { TodoActor } from "./todo-view-wire";
 import { isCancelled, type Todo, type TodoAgent } from "./todos";
-import type { Interaction, Session } from "./types";
+import type { AssistantInfo, Interaction, Session, TodoConversationRef } from "./types";
 
 const ref = (a: Pick<TodoAgent, "machine_id" | "session_id">) => `${a.machine_id}/${a.session_id}`;
 const ms = (iso: string | null | undefined) => {
@@ -20,6 +22,25 @@ const ms = (iso: string | null | undefined) => {
 };
 /** Still on its to-do: neither released nor dismissed. */
 const onIt = (a: TodoAgent) => !a.released_at && !a.dismissed_at;
+
+/** The current assignment, with an exact Main match for managers that sent only the ledger reference. */
+export function supervisingConversation(todo: Pick<Todo, "supervision" | "view">, assistant: AssistantInfo | null): TodoConversationRef | undefined {
+  const main = mainConversation(assistant);
+  return todo.view?.supervising_conversation ??
+    (main && main.sid === todo.supervision?.supervisor ? { conversation_id: main.sid, is_main: true } : undefined);
+}
+
+export function supervisionBy(conversation: TodoConversationRef | undefined): string {
+  if (conversation?.is_main) return t("todos.verdict_by_main");
+  return conversation?.title ? t("todos.supervised_by", { title: conversation.title }) : t("todos.verdict_by_persona");
+}
+
+/** A Persona chat with a known address, distinct from the Main page. */
+export function sideConversationRoute(conversation: TodoConversationRef | undefined): Extract<Route, { name: "session" }> | undefined {
+  if (conversation?.is_main === false && conversation.machine_id) {
+    return { name: "session", mid: conversation.machine_id, sid: conversation.conversation_id };
+  }
+}
 
 /** Who is at work now on what a Worker session did. Undefined while nobody is: how its supervision stands is the task's to say. */
 export function workerSupervision(

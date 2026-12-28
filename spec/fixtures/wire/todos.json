@@ -368,6 +368,238 @@
     }
   },
   {
+    "name": "todo_main_acceptance",
+    "description": "Task detail names the conversation that accepted the task and checked its criterion.",
+    "source": [
+      "server/internal/assistantwire/todo_view_gen.go: TodoItemDetail and TodoSummary"
+    ],
+    "derived": true,
+    "decoder": "todo_supervision_attribution",
+    "input": {
+      "supervision": {
+        "criterion_conversations": {
+          "The report includes a total": {
+            "conversation_id": "main",
+            "is_main": true
+          }
+        },
+        "verdict": {
+          "at": "2026-01-02T03:04:05Z",
+          "kind": "verified",
+          "by": {
+            "kind": "persona",
+            "conversation": {
+              "conversation_id": "main",
+              "is_main": true
+            }
+          },
+          "criteria": [
+            1
+          ],
+          "final": true
+        },
+        "log": [
+          {
+            "at": "2026-01-02T03:04:05Z",
+            "kind": "verified",
+            "by": {
+              "kind": "persona",
+              "conversation": {
+                "conversation_id": "main",
+                "is_main": true
+              }
+            },
+            "criteria": [
+              1
+            ],
+            "final": true
+          }
+        ]
+      },
+      "todo": {
+        "id": "todo_audit",
+        "title": "Audit the report",
+        "notes": "",
+        "done_at": "2026-01-02T03:04:05Z",
+        "created_at": "2026-01-02T02:04:05Z",
+        "updated_at": "2026-01-02T03:04:05Z",
+        "pinned_at": null,
+        "done_by": "review",
+        "spaces": null,
+        "agents": [
+          {
+            "machine_id": "example-host",
+            "session_id": "example-worker",
+            "linked_at": "2026-01-02T02:04:05Z",
+            "released_at": "2026-01-02T03:04:05Z",
+            "title": "",
+            "cwd": "",
+            "agent": "",
+            "source": ""
+          }
+        ],
+        "quiet": false,
+        "supervision": {
+          "supervisor": "main",
+          "done_when": [
+            "The report includes a total"
+          ],
+          "criteria": [
+            {
+              "criterion": "The report includes a total",
+              "state": "met",
+              "evidence": "The total matches the report.",
+              "at": "2026-01-02T03:04:05Z",
+              "by": "supervisor:main"
+            }
+          ],
+          "state": "accepted",
+          "round": 0,
+          "reviews": null,
+          "updated_at": "0001-01-01T00:00:00Z"
+        },
+        "view": {
+          "phase": "done",
+          "section": "done",
+          "reason": "completed",
+          "rank": 0,
+          "supervising_conversation": {
+            "conversation_id": "main",
+            "is_main": true
+          }
+        }
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/supervision/criterion_conversations/The report includes a total/is_main": true,
+        "/supervision/verdict/by/conversation/conversation_id": "main",
+        "/todo/view/supervising_conversation/is_main": true
+      }
+    }
+  },
+  {
+    "name": "todo_scheduled_acceptance",
+    "description": "Task detail names the conversation that accepted the task and checked its criterion.",
+    "source": [
+      "server/internal/assistantwire/todo_view_gen.go: TodoItemDetail and TodoSummary"
+    ],
+    "derived": true,
+    "decoder": "todo_supervision_attribution",
+    "input": {
+      "supervision": {
+        "criterion_conversations": {
+          "The report includes a total": {
+            "conversation_id": "scheduled-audit",
+            "is_main": false,
+            "machine_id": "example-host",
+            "title": "Nightly report audit"
+          }
+        },
+        "verdict": {
+          "at": "2026-01-02T03:04:05Z",
+          "kind": "verified",
+          "by": {
+            "kind": "persona",
+            "conversation": {
+              "conversation_id": "scheduled-audit",
+              "is_main": false,
+              "machine_id": "example-host",
+              "title": "Nightly report audit"
+            }
+          },
+          "criteria": [
+            1
+          ],
+          "final": true
+        },
+        "log": [
+          {
+            "at": "2026-01-02T03:04:05Z",
+            "kind": "verified",
+            "by": {
+              "kind": "persona",
+              "conversation": {
+                "conversation_id": "scheduled-audit",
+                "is_main": false,
+                "machine_id": "example-host",
+                "title": "Nightly report audit"
+              }
+            },
+            "criteria": [
+              1
+            ],
+            "final": true
+          }
+        ]
+      },
+      "todo": {
+        "id": "todo_audit",
+        "title": "Audit the report",
+        "notes": "",
+        "done_at": "2026-01-02T03:04:05Z",
+        "created_at": "2026-01-02T02:04:05Z",
+        "updated_at": "2026-01-02T03:04:05Z",
+        "pinned_at": null,
+        "done_by": "review",
+        "spaces": null,
+        "agents": [
+          {
+            "machine_id": "example-host",
+            "session_id": "example-worker",
+            "linked_at": "2026-01-02T02:04:05Z",
+            "released_at": "2026-01-02T03:04:05Z",
+            "title": "",
+            "cwd": "",
+            "agent": "",
+            "source": ""
+          }
+        ],
+        "quiet": false,
+        "supervision": {
+          "supervisor": "scheduled-audit",
+          "done_when": [
+            "The report includes a total"
+          ],
+          "criteria": [
+            {
+              "criterion": "The report includes a total",
+              "state": "met",
+              "evidence": "The total matches the report.",
+              "at": "2026-01-02T03:04:05Z",
+              "by": "supervisor:scheduled-audit"
+            }
+          ],
+          "state": "accepted",
+          "round": 0,
+          "reviews": null,
+          "updated_at": "0001-01-01T00:00:00Z"
+        },
+        "view": {
+          "phase": "done",
+          "section": "done",
+          "reason": "completed",
+          "rank": 0,
+          "supervising_conversation": {
+            "conversation_id": "scheduled-audit",
+            "is_main": false,
+            "machine_id": "example-host",
+            "title": "Nightly report audit"
+          }
+        }
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/supervision/criterion_conversations/The report includes a total/is_main": false,
+        "/supervision/verdict/by/conversation/conversation_id": "scheduled-audit",
+        "/todo/view/supervising_conversation/is_main": false
+      }
+    }
+  },
+  {
     "name": "todo_conditions",
     "description": "Task cards show safe observations and resource grants in FIFO order.",
     "source": [

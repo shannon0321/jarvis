@@ -7,18 +7,21 @@ import { checklist, type CheckKind, type ChecklistEntry } from "./supervision";
 import { criterionOwners, teamMembers } from "./todo-members";
 import { acceptanceActor } from "./todo-supervisor";
 import type { Todo } from "./todos";
+import type { TodoConversationRef } from "./types";
 
 /** Who recorded a criterion's evidence: the hub (a typed check it ran, or its judgment), the supervisor Agent, Main where
  *  it supervises the task itself, or an Agent. */
-export type Recorder = { kind: "hub" } | { kind: "supervisor" } | { kind: "main" } | { kind: "agent"; name?: string };
+export type Recorder = { kind: "hub" } | { kind: "supervisor" } | { kind: "main" } |
+  { kind: "conversation"; conversation?: TodoConversationRef } | { kind: "agent"; name?: string };
 
 /** The recorder of a criterion; undefined when the ledger names none (an older hub, or nothing recorded yet). */
-export function recorderOf(todo: Pick<Todo, "agents">, by: string | undefined): Recorder | undefined {
+export function recorderOf(todo: Pick<Todo, "agents">, by: string | undefined, conversation?: TodoConversationRef): Recorder | undefined {
+  if (conversation) return conversation.is_main ? { kind: "main" } : { kind: "conversation", conversation };
   const v = by?.trim();
   if (!v) return undefined;
   if (v === "hub" || v === "judge") return { kind: "hub" };
   // an Agent is named by its computer and session, a conversation by its ID alone
-  if (v.startsWith("supervisor:")) return { kind: v.includes("/") ? "supervisor" : "main" };
+  if (v.startsWith("supervisor:")) return v.includes("/") ? { kind: "supervisor" } : { kind: "conversation" };
   if (v.startsWith("agent:")) {
     const ref = v.slice("agent:".length);
     const agent = (todo.agents ?? []).find((a) => `${a.machine_id}/${a.session_id}` === ref);
@@ -34,6 +37,9 @@ export function recorderLabel(r: Recorder): string {
   if (r.kind === "hub") return t("todos.recorded_by_hub");
   if (r.kind === "supervisor") return t("todos.recorded_by_supervisor");
   if (r.kind === "main") return t("todos.recorded_by_main");
+  if (r.kind === "conversation") {
+    return r.conversation?.title ? t("todos.recorded_by_conversation", { title: r.conversation.title }) : t("todos.recorded_by_hub");
+  }
   return r.name ? t("todos.recorded_by_agent_named", { name: r.name }) : t("todos.recorded_by_agent");
 }
 
@@ -59,13 +65,14 @@ export interface CriterionRow extends ChecklistEntry {
 
 export function criterionRows(todo: Todo): CriterionRow[] {
   const doneWhen = todo.supervision?.done_when ?? [];
+  const conversations = todo.supervision_log?.criterion_conversations;
   const team = teamMembers(todo).length > 0;
   return checklist(todo.supervision).map((c, i) => {
     const owners = team ? criterionOwners(todo, c.criterion) : [];
     return {
       ...c,
       number: doneWhen.indexOf(c.criterion) >= 0 ? doneWhen.indexOf(c.criterion) + 1 : i + 1,
-      recorder: c.evidence || c.at ? recorderOf(todo, c.by) : undefined,
+      recorder: c.evidence || c.at ? recorderOf(todo, c.by, conversations && Object.hasOwn(conversations, c.criterion) ? conversations[c.criterion] : undefined) : undefined,
       check: checkKindOf(todo, c.criterion),
       owners: owners.length ? owners : undefined,
     };

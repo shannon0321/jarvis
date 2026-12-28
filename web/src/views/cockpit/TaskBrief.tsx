@@ -99,12 +99,13 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const gated = (group || place.nudge || place.tier === "waits") && place.gate && !group?.children.some((child) => sameWait(place, tasks.get(child.id)?.place));
   // what it waits for from upstream stands under its name (WaitChain.tsx), and no other line of the page says it again
   const machines = useStore((s) => s.machines);
+  const assistant = useStore((s) => s.assistant);
   const chain = waitChainOf(todo, row, tasks, lookup, machines, needs, online), waits = chain.waitingOn.length;
   const log = detail.todo?.done_at === todo.done_at ? detail.todo?.supervision_log : undefined;
   const team = taskTeam(log ? { ...todo, supervision_log: log } : todo, todos, { asking: asks, live: state === "live" || state === "handed" && Boolean(row.goesOn), lookup });
   const role = useMemo(() => supervisionRole(todo, todos), [todo, todos]);
   const names = useTeamNames(everyone(team), todo.title), named = calledIn(team, names);
-  const goal = group ? goalCheck(todo, todos) : undefined;
+  const goal = group ? goalCheck(todo, todos, assistant) : undefined;
   const checked = isChecked(todo, team, { goal: Boolean(group), asks: asked.length > 0, concluded: Boolean(log?.verdict), parts: goal?.count });
   // what it waits for is said by its supervisor's line, unless somebody was asked, or another task is to bring it
   const wait = taskWait(todo, now), told = todo.supervision?.state === "parked" && (!detail.todo || log?.verdict?.kind === "waiting") && !wait?.contact && !wait?.handoff;

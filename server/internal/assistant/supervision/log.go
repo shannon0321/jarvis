@@ -29,6 +29,8 @@ type LogInput struct {
 	Closed bool // the to-do is
 	// Agent reports whether ref (machine/session) is a supervisor Agent of the to-do; any other supervisor is a conversation.
 	Agent func(ref string) bool
+	// Conversation resolves the identity of a Persona conversation by ID.
+	Conversation func(id string) *assistantwire.TodoConversationRef
 }
 
 // Looked is a look at a time, as the ledger has it: who took it need not have been in a run about the to-do.
@@ -91,21 +93,40 @@ func during(run Run, at time.Time) bool {
 	return !at.Before(run.At) && at.Before(run.At.Add(time.Duration(run.DurationMs+1)*time.Millisecond))
 }
 
-// by is supervisor ref as the actor of a verdict: an Agent of the to-do's own, else Persona's main conversation.
+// by reads a supervisor from a turn, which can record either kind of supervisor as machine/session.
 func (in LogInput) by(ref string) assistantwire.TodoActor {
-	if in.Agent != nil && in.Agent(ref) {
-		return assistantwire.TodoActor{Kind: assistantwire.TodoActorKindRun, Run: runRef(ref)}
+	if run := runRef(ref); run != nil {
+		if in.Agent != nil && in.Agent(ref) {
+			return assistantwire.TodoActor{Kind: assistantwire.TodoActorKindRun, Run: run}
+		}
+		ref = run.SessionID
 	}
-	return assistantwire.TodoActor{Kind: assistantwire.TodoActorKindPersona}
+	return in.persona(ref)
+}
+
+func (in LogInput) persona(id string) assistantwire.TodoActor {
+	actor := assistantwire.TodoActor{Kind: assistantwire.TodoActorKindPersona}
+	if in.Conversation != nil {
+		actor.Conversation = in.Conversation(id)
+	}
+	return actor
+}
+
+// reviewer reads a review or an escalation, whose Agent references include the computer.
+func (in LogInput) reviewer(ref string) assistantwire.TodoActor {
+	if run := runRef(ref); run != nil {
+		return assistantwire.TodoActor{Kind: assistantwire.TodoActorKindRun, Run: run}
+	}
+	return in.persona(ref)
 }
 
 // reviewed is review r as a verdict; false for a review state that concludes nothing.
 func (in LogInput) reviewed(r TaskReview) (assistantwire.TodoVerdict, bool) {
-	v := assistantwire.TodoVerdict{At: r.At, By: assistantwire.TodoActor{Kind: assistantwire.TodoActorKindPersona}}
+	v := assistantwire.TodoVerdict{At: r.At}
 	if r.By == "hub" || r.By == "judge" {
 		v.By.Kind = assistantwire.TodoActorKindHub
-	} else if ref := runRef(r.Reviewer); ref != nil { // a conversation is named by its id alone
-		v.By = assistantwire.TodoActor{Kind: assistantwire.TodoActorKindRun, Run: ref}
+	} else {
+		v.By = in.reviewer(r.Reviewer)
 	}
 	switch r.Verdict {
 	case MainCloseout, "accepted":
@@ -179,10 +200,7 @@ func (in LogInput) ran(run Run) assistantwire.TodoVerdict {
 func (in LogInput) standing(log []assistantwire.TodoVerdict) *assistantwire.TodoVerdict {
 	if e := in.Escalation; e != nil {
 		v := assistantwire.TodoVerdict{At: e.At, Kind: assistantwire.TodoVerdictKindEscalated, Says: sentence(e.Text),
-			By: assistantwire.TodoActor{Kind: assistantwire.TodoActorKindPersona}}
-		if ref := runRef(e.From); ref != nil {
-			v.By = assistantwire.TodoActor{Kind: assistantwire.TodoActorKindRun, Run: ref}
-		}
+			By: in.reviewer(e.From)}
 		return &v
 	}
 	if in.State != "" {

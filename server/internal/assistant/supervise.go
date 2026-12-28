@@ -7,15 +7,18 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/acceptance"
+	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/signalrule"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -444,9 +447,41 @@ func (s *Service) recordSupervisionRuns(ctx context.Context, updates ...supervis
 	}
 }
 
+// supervisionConversations resolves every referenced Persona conversation once per read.
+func (s *Service) supervisionConversations(ctx context.Context, main string) func(string) *assistantwire.TodoConversationRef {
+	read := make(map[string]*assistantwire.TodoConversationRef)
+	return func(id string) *assistantwire.TodoConversationRef {
+		id = strings.TrimPrefix(id, todorecord.CriterionBySupervisor)
+		if id == "" || strings.Contains(id, "/") {
+			return nil
+		}
+		if c := read[id]; c != nil {
+			return c
+		}
+		c := &assistantwire.TodoConversationRef{ConversationID: id, IsMain: id == main}
+		if !c.IsMain && s.conversationIDAvailable(ctx, id) == nil {
+			title := s.shownConversationTitle(ctx, id)
+			machine := s.canonical(s.conversationMachine(ctx, id, title.machine))
+			if !s.sessionDeleted(ctx, machine, id) {
+				c.Title = title.title
+				if title.machine != "" {
+					c.MachineID = machine
+				} else if row, ok := s.rawNodeSession(machine, id); ok && supervision.IsAssistantSession(row) {
+					c.MachineID = machine
+					if c.Title == "" {
+						c.Title = conversation.ExplicitTitle(row)
+					}
+				}
+			}
+		}
+		read[id] = c
+		return c
+	}
+}
+
 // supervisionLog is what the supervision of to-do t came to; nil for one nobody supervises. It is read with the one to-do
 // it belongs to, never with a list, and no conversation is told it.
-func (s *Service) supervisionLog(t Todo) *assistantwire.TodoSupervisionLog {
+func (s *Service) supervisionLog(t Todo, conversation func(string) *assistantwire.TodoConversationRef) *assistantwire.TodoSupervisionLog {
 	v := t.Supervision
 	if v == nil {
 		return nil
@@ -455,6 +490,7 @@ func (s *Service) supervisionLog(t Todo) *assistantwire.TodoSupervisionLog {
 	// every to-do, looked up once for each supervisor.
 	agents := map[string]bool{}
 	in := supervision.LogInput{State: v.State, DoneWhen: v.DoneWhen, Reviews: v.Reviews, Runs: v.Runs, Answers: v.Control.Answers, Escalation: v.Escalation, Closed: t.DoneAt != nil,
+		Conversation: conversation,
 		Agent: func(ref string) bool {
 			agent, known := agents[ref]
 			if !known {
@@ -467,6 +503,9 @@ func (s *Service) supervisionLog(t Todo) *assistantwire.TodoSupervisionLog {
 		in.Looked = &supervision.Looked{At: c.At, By: v.Supervisor, Look: todorecord.Look{Says: v.CheckNote, Until: *v.NextCheckAt}}
 	}
 	log := supervision.ReadLog(in)
+	if conversation != nil {
+		log.CriterionConversations = todoread.CriterionConversations(v.Criteria, conversation)
+	}
 	return &log
 }
 

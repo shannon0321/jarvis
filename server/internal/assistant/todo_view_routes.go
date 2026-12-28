@@ -190,6 +190,9 @@ func todoActionView(t *listedTodo, canWrite bool, sessions []proto.Session) {
 		}
 	}
 	view := *t.View
+	if !canWrite {
+		view.SupervisingConversation = nil
+	}
 	view.ActionPolicyVersion = 1
 	projection.AddActions(&view, facts)
 	t.View = &view
@@ -234,7 +237,11 @@ func (s *Service) todoViewRoutes() {
 				apierr.Write(w, http.StatusInternalServerError, err)
 				return
 			}
-			detail := assistantwire.TodoItemDetail{Supervision: s.supervisionLog(t.Todo)}
+			var conversation func(string) *assistantwire.TodoConversationRef
+			if fullRole(r) {
+				conversation = s.supervisionConversations(r.Context(), s.settings(r.Context()).Main)
+			}
+			detail := assistantwire.TodoItemDetail{Supervision: s.supervisionLog(t.Todo, conversation)}
 			apierr.WriteJSON(w, todoItem{Todo: raw, TodoItemDetail: detail})
 		}
 	})

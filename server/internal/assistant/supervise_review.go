@@ -105,7 +105,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	park := a.Park
 	// Origin alone never lets an ordinary side conversation accept a task.
 	isMain, cannot := s.isMain(ctx, self), a.Outcome == outcomeCannot
-	by, reviewBy, reviewer := "supervisor:"+self, "", self // who the ledger names for what this review records; a hub acceptance says so
+	by, reviewBy, reviewer := todorecord.CriterionBySupervisor+self, "", self
 	if hubActing(ctx) {
 		by, reviewBy, reviewer = reviewerHub, reviewerHub, ""
 	}
