@@ -37,6 +37,7 @@ type DigestRoutes interface {
 	BoundLeader(Signal) (target LeaderTarget, handled, reachable bool)
 	Escalate(context.Context, Signal) (next Signal, wait bool)
 	StartSupervisor(context.Context, Signal) bool
+	Settled(Signal) bool // nobody needs to be told of it any more
 	Conversation(context.Context, Signal) string
 }
 
@@ -74,6 +75,10 @@ func DispatchDigestSignal(ctx context.Context, g Signal, now time.Time, routes D
 		g, result.Signal = next, next
 	}
 	if routes.StartSupervisor(ctx, g) {
+		return result
+	}
+	if routes.Settled(g) {
+		result.Disposition = DigestAbsorb
 		return result
 	}
 	if to := routes.Conversation(ctx, g); to != "" {

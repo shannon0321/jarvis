@@ -112,10 +112,7 @@ func (s *Service) conversationAboveIn(cfg Settings, t Todo) string {
 	if v := t.Supervision; v != nil {
 		above, supervisor, origin = v.Above, v.Supervisor, ""
 	}
-	former := func(c string) bool {
-		return slices.ContainsFunc(cfg.Former, func(f FormerMain) bool { return f.SessionID == c })
-	}
-	return autosupervise.Above(above, supervisor, origin, cfg.Main, func(c string) bool { return s.isLeaderRef(c) || former(c) })
+	return autosupervise.Above(above, supervisor, origin, cfg.Main, func(c string) bool { return s.isLeaderRef(c) || cfg.mainNow(c) != c })
 }
 
 // linkSource is the todo_agents source and via the agent of plan task t is linked with.

@@ -41,7 +41,7 @@ func (s *Service) renderQueuedDigest(ctx context.Context, to string, list []prom
 }
 
 func (s *Service) recheckDigestTo(ctx context.Context, cfg Settings, g superviseSignal) string {
-	return supervision.ResolveDigestTarget(s.routeInput(ctx, cfg, g, true, nil))
+	return s.reviewTo(cfg, g, supervision.ResolveDigestTarget(s.routeInput(ctx, cfg, g, true, nil)))
 }
 
 // Recheck structured queue entries at the last delivery boundary. Unknown task state keeps the original queue.
@@ -63,6 +63,8 @@ func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayM
 		return msg, false, true
 	}
 	here, web := s.settings(ctx), s.webBase(ctx)
+	told := func(g superviseSignal) bool { return s.toldWithTask(here, g, to) }
+	original, signals = slices.DeleteFunc(original, told), slices.DeleteFunc(signals, told)
 	groups, ready := supervision.RecheckQueued(signals, s.currentSupervisorSignal, func(g superviseSignal) (prompts.SuperviseEntry, bool, bool) {
 		if g.Kind == sigParentCloseout {
 			if t, ok := s.todoNow(g.Todo); ok && t.DoneAt == nil {

@@ -140,6 +140,9 @@ func (s *Service) rehomeSupervisedTodos(ctx context.Context) {
 			continue
 		}
 		sup := t.Supervision.Supervisor
+		if cfg.mainNow(sup) != sup {
+			continue // a replaced main conversation's: handOverFormerMainTasks moves it, and tells of the review it awaits
+		}
 		_, retiredBranch := branches[sup]
 		_, _, worker := parseLeaderRef(sup)
 		machine := s.conversationMachine(ctx, sup, "")

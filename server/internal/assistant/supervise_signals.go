@@ -133,6 +133,23 @@ func (b *superviseBook) kindKeys(todo string, kinds ...string) []string {
 	return keys
 }
 
+// takePending takes to-do todo's signals of kinds out of those that have yet to be told.
+func (s *Service) takePending(todo string, kinds ...string) (taken []superviseSignal) {
+	b := &s.supervise
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.init()
+	keys := b.kindKeys(todo, kinds...)
+	for _, key := range keys {
+		if g, ok := b.Pending[key]; ok {
+			taken = append(taken, g)
+			delete(b.Pending, key)
+		}
+	}
+	s.forgetSupervisePending(keys...)
+	return taken
+}
+
 type superviseBook struct {
 	supervision.Queue[superviseSignal]
 	legacyReviews []string // to-dos loaded with a review state of an older build (settleLegacyReviews)

@@ -151,7 +151,7 @@ func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, mach
 	leaders := map[LeaderTarget][]S{}
 	var leaderOrder []LeaderTarget
 	var wait []S     // with no main conversation, what nobody else can be told either (routeTo)
-	var absorbed []S // a supervised to-do's own signals that wake nobody (taskleader.Absorbed)
+	var absorbed []S // those that wake nobody (taskleader.Absorbed, DigestRoutes.Settled)
 	routes := effects.Prepare(ctx, there)
 	mu.Lock()
 	for _, g := range list {
@@ -192,7 +192,7 @@ func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, mach
 	}
 	if len(absorbed) > 0 { // handled: nobody is told, and they are not told again
 		effects.Retire(ctx, absorbed, DigestAbsorbed)
-		d.logf("supervise: %d signal(s) of to-dos their supervisor Agent runs wake nobody", len(absorbed))
+		d.logf("supervise: %d signal(s) wake nobody: a supervisor Agent runs their to-dos, or the next main conversation is told with them", len(absorbed))
 	}
 	if gating { // each conversation's own spacing; the main conversation hears a completion report at once
 		order = b.GateBatches(order, groups, now, mu, p, func(to string) bool { return to == main })

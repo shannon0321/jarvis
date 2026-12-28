@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,6 +28,15 @@ func (v Settings) mainRouteMachine() string {
 		return v.MainMachineID
 	}
 	return v.MachineID
+}
+
+// mainNow is conversation id, or the main conversation when id is one it replaced ("" while the owner's next message has
+// yet to start it).
+func (v Settings) mainNow(id string) string {
+	if slices.ContainsFunc(v.Former, func(f FormerMain) bool { return f.SessionID == id }) {
+		return v.Main
+	}
+	return id
 }
 
 // confirmedMainMachine upgrades an old binding using an exact assistant row.

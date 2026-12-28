@@ -5,12 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
-	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db"
@@ -31,11 +32,58 @@ import (
 // no new background route is created (#5732). The card of a task the new main supervises is put there (the old
 // conversation keeps its history). Closed tasks and the owner's own
 // to-dos are not touched.
+//
+// Between main/new or main/clear and the owner's next message there is no main conversation. The replaced one still
+// answers its Agents, but it may close no task any more, so no verdict is asked of it (reviewTo).
+
+// supervising is who supervises the to-do with ledger v: the conversation or supervisor Agent it names, else origin,
+// which handed the to-do out.
+func supervising(v *Supervision, origin string) string {
+	return strings.TrimPrefix(cmp.Or(v.Supervisor, origin), "supervisor:")
+}
+
+// asksVerdict: signal g asks whoever hears it to rule on to-do t. Its Agent stopped, all its parts are closed, or its
+// check came due while it awaits its review.
+func asksVerdict(g superviseSignal, t Todo) bool {
+	return g.Kind == sigWorkerStopped || g.Kind == sigParentCloseout || g.Kind == sigCheckDue && t.ReviewState() == reviewPending
+}
+
+// reviewTo is the conversation signal g goes to, which was routed to conversation to. One that asks for a verdict goes to
+// no main conversation that was replaced, and while such a one supervises the task it goes nowhere (""): it waits until
+// the next one has the task, unless that one is told of it then (toldWithTask).
+func (s *Service) reviewTo(cfg Settings, g superviseSignal, to string) string {
+	t, ok := s.todoNow(g.Todo)
+	if !ok || !asksVerdict(g, t) {
+		return to
+	}
+	if t.Supervision != nil {
+		if by := supervising(t.Supervision, t.Origin); cfg.mainNow(by) != by {
+			return ""
+		}
+	}
+	return cfg.mainNow(to)
+}
+
+// toldWithTask: nobody needs to hear of signal g by itself any more, as handOverTask tells the next main conversation of
+// it: its task awaits the review of a replaced one, or came from it while a stop was still queued for it (to, "" for no
+// queue).
+func (s *Service) toldWithTask(cfg Settings, g superviseSignal, to string) bool {
+	t, ok := s.todoNow(g.Todo)
+	if !ok || t.Supervision == nil || g.Kind != sigWorkerStopped && g.Kind != sigCheckDue {
+		return false
+	}
+	by := supervising(t.Supervision, t.Origin)
+	if cfg.mainNow(by) != by {
+		return t.ReviewState() == reviewPending
+	}
+	return g.Kind == sigWorkerStopped && by != "" && by == cfg.Main && cfg.mainNow(to) != to
+}
 
 // handOverMainTasks moves the open tasks of conversation from, a main conversation that was replaced, to conversation
-// to, the main one now; it answers how many moved.
+// to, the main one now; it answers how many moved. from == to: a replaced one is the main one again, and hears of the
+// reviews its tasks await, which nobody was told of meanwhile (toldWithTask).
 func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
-	if from == "" || to == "" || from == to || s.isLeaderRef(from) {
+	if from == "" || to == "" || s.isLeaderRef(from) {
 		return 0
 	}
 	if s.conditions != nil {
@@ -49,9 +97,7 @@ func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
 		if t.DoneAt != nil || t.Cancelled() {
 			continue
 		}
-		heldBy := func(v *Supervision) bool {
-			return supervision.AssignedToConversation(v.Supervisor, from) || v.Supervisor == "" && t.Origin == from
-		}
+		heldBy := func(v *Supervision) bool { return supervising(v, t.Origin) == from }
 		ledger := t.Supervision != nil && (heldBy(t.Supervision) || t.Supervision.Above == from)
 		if t.Origin != from && !ledger {
 			continue
@@ -62,6 +108,9 @@ func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
 	}
 	if moved > 0 {
 		s.logf("assistant: %d open task(s) of the replaced main conversation %s handed to %s", moved, short(from), short(to))
+		s.supervise.mu.Lock()
+		s.retryDigestLocked(0) // for the stops that waited (reviewTo)
+		s.supervise.mu.Unlock()
 	}
 	return moved
 }
@@ -105,7 +154,7 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, hel
 				return above // a leader's, or moved meanwhile
 			}
 			v.Supervisor = to
-			pending = t.ReviewState() == reviewPending
+			pending = v.State == reviewPending
 			return true
 		})
 		switch {
@@ -113,12 +162,16 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, hel
 			s.logf("task %s: hand over to the main conversation: %v", t.ID, err)
 		case changed:
 			moved, supervised = true, true
-			if pending { // the old conversation was told; the new one has not been
+			// The old conversation was told, or nobody was; the new one has not been. A stop queued for the old one counts too, as
+			// it leaves that queue (toldWithTask), unless the old one is the new one and gets it.
+			queued := slices.ContainsFunc(s.queuedDigestSignals(from), func(g superviseSignal) bool { return g.Todo == t.ID && g.Kind == sigWorkerStopped })
+			if queued && from != to || pending && !queued {
+				s.turnsTold(ctx, s.takePending(t.ID, sigWorkerStopped, sigCheckDue)) // what is still on its way says no more than this
 				s.signal(superviseSignal{Todo: t.ID, Kind: sigWorkerStopped, Key: reviewKey(&v), Detail: "the main conversation changed; this task is handed to you for review"})
 			}
 		}
 	}
-	if supervised {
+	if supervised && from != to {
 		s.taskCard(ctx, to, t.ID, wakeActive) // its card follows it (the old conversation keeps its history)
 	}
 	if moved {

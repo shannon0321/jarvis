@@ -290,6 +290,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Main != "" && in.Main != "-" && in.Main != before.Main {
 		s.handOverMainTasks(context.WithoutCancel(ctx), before.Main, in.Main) // its open tasks follow the main conversation (main_handover.go)
+		if before.mainNow(in.Main) != in.Main {
+			s.handOverMainTasks(context.WithoutCancel(ctx), in.Main, in.Main)
+		}
 	}
 	apierr.WriteJSON(w, s.view(ctx, false))
 }

@@ -497,15 +497,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	if verdict == reviewRework || cannot {
 		s.setTaskStageKind(ctx, t.ID, "unverified", "", "", false)
 	}
-	b := &s.supervise
-	b.mu.Lock()
-	b.init()
-	keys := b.kindKeys(t.ID, sigWorkerStopped, sigWorkerFault, sigCheckDue)
-	for _, key := range keys {
-		delete(b.Pending, key)
-	}
-	s.forgetSupervisePending(keys...)
-	b.mu.Unlock()
+	s.takePending(t.ID, sigWorkerStopped, sigWorkerFault, sigCheckDue)
 	// How it ended against what was asked (task_brief_result.go): each criterion of the brief, as scope changes left them.
 	var result *BriefResult
 	if verdict == reviewAccepted || verdict == reviewCancelled {

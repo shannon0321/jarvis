@@ -36,8 +36,8 @@ func (g superviseSignal) Deliverable() bool {
 // behind its turn (a message still queued takes these in too). A signal goes to its task's leader, to the background
 // supervisor for a task no leader supervises (made here on first use, supervise_background.go), or to the main
 // conversation (digestTo, supervise_leader.go); while no main conversation is set, what would go to it goes to the
-// conversation that dispatched its task (routeTo). A signal that no longer holds (answered, done, reviewed meanwhile) is
-// dropped.
+// conversation that dispatched its task (routeTo), but nothing that asks for a verdict goes to a main one that was
+// replaced (reviewTo). A signal that no longer holds (answered, done, reviewed meanwhile) is dropped.
 func (s *Service) sendDigest(ctx context.Context) {
 	b := &s.supervise
 	b.digestMu.Lock()
@@ -180,18 +180,23 @@ func (r digestRoutes) StartSupervisor(ctx context.Context, g supervision.Signal)
 	return r.s.superviseAuto(ctx, superviseSignal(g))
 }
 
+func (r digestRoutes) Settled(g supervision.Signal) bool {
+	return r.s.toldWithTask(r.settings, superviseSignal(g), "")
+}
+
 func (r digestRoutes) Conversation(ctx context.Context, g supervision.Signal) string {
 	return r.s.routeTo(ctx, r.settings, superviseSignal(g), r.available)
 }
 
 func (s *Service) routeTo(ctx context.Context, here Settings, g superviseSignal, there func(string) bool) string {
-	return supervision.ResolveRouteTarget(s.routeInput(ctx, here, g, false, there))
+	return s.reviewTo(here, g, supervision.ResolveRouteTarget(s.routeInput(ctx, here, g, false, there)))
 }
 
 // toldWithoutMain: signal g can be told now while no main conversation is set: its task leader's agent takes it
 // (leaderRoute: never the main conversation's); with that agent unreachable, the conversation above the leader does
 // (supervisorAboveTask, the decision escalateLeaderSignal makes, routed as sendDigest routes it); or a conversation does
-// (routeTo). A leader's signal with nobody above the leader to tell waits, as every signal did before (#5420).
+// (routeTo), or nobody needs to (toldWithTask). A leader's signal with nobody above the leader to tell waits, as every
+// signal did before (#5420).
 func (r *digestRun) WithoutMain(ctx context.Context, g superviseSignal, there func(string) bool) bool {
 	s, here := r.s, r.settings
 	if _, dest, ok := s.supervisorRoute(g); ok && (dest == taskleader.ToSupervisor || dest == taskleader.Absorbed) {
@@ -208,7 +213,7 @@ func (r *digestRun) WithoutMain(ctx context.Context, g superviseSignal, there fu
 		up, _ := s.supervisorAboveTask(ctx, t)
 		return up != "" && s.routeTo(ctx, here, superviseSignal{Todo: g.Todo, Kind: sigWorkerInput, SupervisorUp: true, To: up}, there) != ""
 	}
-	return s.routeTo(ctx, here, g, there) != ""
+	return s.toldWithTask(here, g, "") || s.routeTo(ctx, here, g, there) != ""
 }
 
 // dispatcherOf is the conversation that dispatched task id, while it can be told now (there): the one its ledger names
