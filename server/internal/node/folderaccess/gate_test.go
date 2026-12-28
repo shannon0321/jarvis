@@ -44,7 +44,7 @@ func TestAHeldReadIsOneForAllWhoAsk(t *testing.T) {
 	})
 }
 
-// Only a read that does not come, or one the system refuses, holds a folder back.
+// The gate distinguishes a privacy refusal from the other lookup errors.
 func TestOnlyAHeldOrRefusedReadHoldsTheFolderBack(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -57,7 +57,11 @@ func TestOnlyAHeldOrRefusedReadHoldsTheFolderBack(t *testing.T) {
 		{"refused by macOS", &fs.PathError{Op: "open", Path: "/w", Err: syscall.EPERM}, true},
 	} {
 		g := New(func(string) error { return c.err }, time.Minute)
-		if held, err := g.Held(context.Background(), "/w"); held != c.held || err != nil {
+		wantErr := c.err
+		if c.held {
+			wantErr = nil
+		}
+		if held, err := g.Held(context.Background(), "/w"); held != c.held || err != wantErr {
 			t.Errorf("%s: held %t, %v", c.name, held, err)
 		}
 	}

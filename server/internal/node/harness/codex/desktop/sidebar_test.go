@@ -2,8 +2,32 @@ package desktop
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestSidebarUsesTheWorkspaceDiscoveryResolver(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	alias, project := filepath.Join(home, "alias"), filepath.Join(home, "project")
+	private := filepath.Join(home, "Music", "saved")
+	a := &Sidebar{projects: map[string]Project{
+		"p": {Name: "Project", RootPaths: []string{alias}},
+		"m": {Name: "Archived", RootPaths: []string{private}},
+	}, order: []string{"p", "m"}}
+	seen := map[string]bool{}
+	resolve := func(path string) string {
+		seen[path] = true
+		if path == alias {
+			return project
+		}
+		return path
+	}
+	name, place := a.FolderPlacement(project, resolve)
+	if name != "Project" || place != 1 || !seen[private] {
+		t.Fatalf("folder placement = %q, %d; roots passed to resolver = %v", name, place, seen)
+	}
+}
 
 func TestCodexAppStateFindsNativeProjectsWhenSQLiteBecomesAvailable(t *testing.T) {
 	home := t.TempDir()

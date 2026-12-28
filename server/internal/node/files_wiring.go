@@ -22,7 +22,7 @@ func (n *Node) fileService() *files.Service {
 func (n *Node) fileConfig() files.Config {
 	// An Antigravity session's brain is where its transcript is read from (runtimetranscript.go), not under n.home.
 	agyData, agyManaged := agyDataRootFor(n.home), noderunner.AgyHistory(identity.DataDir(n.home))
-	return files.Config{
+	config := files.Config{
 		Home: n.home, AgentSecret: n.agentSecret, Logf: n.logf,
 		ExplainDenied: func(path string, err error) error { return explainDenied(path, n.home, err) },
 		GitCommand:    gitCmd, IgnoreCommand: fileIgnoreCommand, GitSignature: n.gitSignature,
@@ -31,6 +31,10 @@ func (n *Node) fileConfig() files.Config {
 			return agyruntime.BrainPath(path, n.home, agyData, agyManaged)
 		},
 	}
+	if n.discovery != nil {
+		config.Discovery = n.discovery
+	}
+	return config
 }
 
 func (n *Node) fileWorkspaces(ctx context.Context) (proto.WorkspacesResponse, error) {

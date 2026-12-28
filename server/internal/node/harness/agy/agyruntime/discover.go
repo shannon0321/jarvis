@@ -49,11 +49,21 @@ func readMetadata(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, 16<<20))
 }
 
-func resolveDiskCwd(data, home string, meta diskMetadata) string {
+func (r *Runtime) resolveDiskCwd(data string, meta diskMetadata) string {
 	if meta.Summary == nil {
 		return ""
 	}
-	homeDir, _ := os.Stat(home)
+	home := r.cfg.Home
+	directory := r.cfg.WorkspaceDirectory
+	if directory == nil {
+		homeDir, _ := os.Stat(home)
+		directory = func(path string) string {
+			if st, err := os.Stat(path); err == nil && st.IsDir() && (homeDir == nil || !os.SameFile(st, homeDir)) {
+				return path
+			}
+			return ""
+		}
+	}
 	for _, raw := range meta.Summary.WorkspaceURIs {
 		path := raw
 		if uri, err := url.Parse(raw); err == nil && uri.Scheme == "file" && uri.Host == "" {
@@ -71,8 +81,7 @@ func resolveDiskCwd(data, home string, meta diskMetadata) string {
 			strings.HasPrefix(base, "persona-check-") || strings.HasPrefix(base, "agy-probe-") {
 			continue
 		}
-		if dir, err := os.Stat(path); err == nil && dir.IsDir() && path != home &&
-			(homeDir == nil || !os.SameFile(dir, homeDir)) {
+		if path != home && directory(path) != "" {
 			return path
 		}
 	}
@@ -200,10 +209,10 @@ func firstInput(data, uuid string) (user, exported bool, at time.Time) {
 	return false, false, time.Time{}
 }
 
-func discoverDisk(data, home string, catalog map[string]diskMetadata) []row {
+func (r *Runtime) discoverDisk(data string, catalog map[string]diskMetadata) []row {
 	rows := make([]row, 0, len(catalog))
 	for uuid, meta := range catalog {
-		if s, ok := diskRow(data, home, uuid, meta); ok {
+		if s, ok := r.diskRow(data, uuid, meta); ok {
 			rows = append(rows, s)
 		}
 	}
@@ -216,11 +225,11 @@ func discoverDisk(data, home string, catalog map[string]diskMetadata) []row {
 	return rows
 }
 
-func diskRow(data, home, uuid string, meta diskMetadata) (row, bool) {
+func (r *Runtime) diskRow(data, uuid string, meta diskMetadata) (row, bool) {
 	if !isUUID(uuid) || meta.Summary == nil || meta.Summary.Steps <= 0 || excludedConversation(meta) {
 		return row{}, false
 	}
-	cwd := resolveDiskCwd(data, home, meta)
+	cwd := r.resolveDiskCwd(data, meta)
 	if cwd == "" {
 		return row{}, false
 	}
@@ -264,7 +273,7 @@ func (r *Runtime) attachKnownLocked(known KnownSession, catalog map[string]diskM
 	}
 	meta := catalog[cascade]
 	if !filepath.IsAbs(s.Cwd) {
-		cold, ok := diskRow(r.dataFor(cascade), r.cfg.Home, cascade, meta)
+		cold, ok := r.diskRow(r.dataFor(cascade), cascade, meta)
 		if !ok {
 			return
 		}
@@ -312,7 +321,7 @@ func (r *Runtime) refreshInventory(ctx context.Context) ([]row, error) {
 	if r.cfg.Known != nil {
 		known = r.cfg.Known()
 	}
-	rows := discoverDisk(r.cfg.Data, r.cfg.Home, catalog)
+	rows := r.discoverDisk(r.cfg.Data, catalog)
 	eligible := make(map[string]row, len(rows))
 	for _, s := range rows {
 		eligible[s.Conversation] = s

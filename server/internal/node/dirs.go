@@ -1,6 +1,8 @@
 package node
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,15 +11,25 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/node/files"
+	"github.com/shannon0321/jarvis/server/internal/pathutil"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-func (n *Node) dirs(path string) (*proto.DirList, error) {
+func (n *Node) dirs(ctx context.Context, path string) (*proto.DirList, error) {
 	if path == "" {
 		path = n.home
 	}
 	path = filepath.Clean(proto.ExpandHome(path, n.home))
-	ents, err := os.ReadDir(path)
+	fs := n.fileService()
+	real, err := fs.RealPath(pathutil.Abs(path))
+	if err != nil {
+		return nil, err
+	}
+	if err := n.folderReadable(ctx, real); err != nil {
+		return nil, err
+	}
+	ents, err := os.ReadDir(real)
 	if err != nil {
 		return nil, err
 	}
@@ -27,20 +39,20 @@ func (n *Node) dirs(path string) (*proto.DirList, error) {
 		if strings.HasPrefix(name, ".") {
 			continue
 		}
-		full := filepath.Join(path, name)
+		full := filepath.Join(real, name)
+		if files.InICloud(full) {
+			continue
+		}
 		if !e.IsDir() {
 			if e.Type()&os.ModeSymlink == 0 {
 				continue
 			}
-			if st, err := os.Stat(full); err != nil || !st.IsDir() {
+			if _, st, err := fs.DiscoveryStat(real, full); err != nil || !st.IsDir() {
 				continue
 			}
 		}
-		if strings.Contains(full, "Mobile Documents") { // never touch iCloud Drive: it hangs on locked Macs
-			continue
-		}
-		_, gerr := os.Stat(filepath.Join(full, ".git"))
-		res.Entries = append(res.Entries, proto.DirEntry{Name: name, Path: full, IsGit: gerr == nil})
+		_, _, gerr := fs.DiscoveryStat(real, filepath.Join(full, ".git"))
+		res.Entries = append(res.Entries, proto.DirEntry{Name: name, Path: filepath.Join(path, name), IsGit: gerr == nil})
 	}
 	sort.Slice(res.Entries, func(i, j int) bool {
 		return strings.ToLower(res.Entries[i].Name) < strings.ToLower(res.Entries[j].Name)
@@ -83,9 +95,8 @@ func (n *Node) dirsByUse() map[string]time.Time {
 	return last
 }
 
-// recentDirs are the directories New Agent offers as recently used: the 15 most recently used that still exist, the
-// assistant's aside. A directory reached by more than one path (a symlinked home, a bind mount, another letter case on
-// a case-insensitive disk) is one entry, under the path it was used by last and with that time (#8909).
+// recentDirs lists previously used folders, including protected folders whose
+// current availability can only be checked when the owner selects them.
 func (n *Node) recentDirs() []proto.RecentDir {
 	last := n.dirsByUse()
 	paths := make([]string, 0, len(last))
@@ -103,11 +114,17 @@ func (n *Node) recentDirs() []proto.RecentDir {
 	var out []proto.RecentDir
 	var kept []os.FileInfo
 	for _, p := range paths {
-		st, err := os.Stat(p)
-		if err != nil || !st.IsDir() || slices.ContainsFunc(kept, func(k os.FileInfo) bool { return os.SameFile(k, st) }) {
-			continue
+		_, st, err := n.fileService().DiscoveryStat("", p)
+		if errors.Is(err, files.ErrDiscoveryProtected) {
+			if slices.ContainsFunc(out, func(dir proto.RecentDir) bool { return strings.EqualFold(dir.Path, p) }) {
+				continue
+			}
+		} else {
+			if err != nil || !st.IsDir() || slices.ContainsFunc(kept, func(k os.FileInfo) bool { return os.SameFile(k, st) }) {
+				continue
+			}
+			kept = append(kept, st)
 		}
-		kept = append(kept, st)
 		out = append(out, proto.RecentDir{Path: p, Name: filepath.Base(p), LastUsed: last[p].UTC()})
 		if len(out) == 15 {
 			break

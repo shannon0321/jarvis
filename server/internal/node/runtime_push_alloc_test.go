@@ -9,9 +9,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
-	"time"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // runtimePushBudget is what a push of 300 sessions may allocate (TestRuntimeSessionsPushAllocatesOneList).
@@ -88,6 +89,25 @@ func TestRuntimeSessionsPushKeepsTheLastList(t *testing.T) {
 	}
 	if len(h.sessions) != 1 || h.sessions[0].SessionID != "other-1" || cap(h.sessions) > 2*len(h.sessions)+8 {
 		t.Errorf("kept %d sessions (capacity %d), want other-1 alone", len(h.sessions), cap(h.sessions))
+	}
+}
+
+func TestRuntimeStartAndInputPreserveThePublishedSnapshot(t *testing.T) {
+	n, _ := testNode(t)
+	n.runtimes = newRuntimeRegistry()
+	h := n.runtimes.add(nil)
+	h.hello = runtimeHello{Runtime: "fixture"}
+	h.ready = true
+	n.runtimes.setSessions(h, []proto.Session{{SessionID: "example", Status: proto.StatusDone}})
+	published := h.sessions
+
+	if _, err := n.listStarted(h, proto.Session{SessionID: "example", Status: proto.StatusIdle}, "", runtimeAgyFields{}); err != nil {
+		t.Fatal(err)
+	}
+	started := h.sessions
+	n.noteRuntimeWorking(h, "example", nil)
+	if published[0].Status != proto.StatusDone || started[0].Status != proto.StatusIdle || h.sessions[0].Status != proto.StatusWorking {
+		t.Fatalf("published status %q, started %q, current %q", published[0].Status, started[0].Status, h.sessions[0].Status)
 	}
 }
 

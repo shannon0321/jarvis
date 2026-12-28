@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/shannon0321/jarvis/server/internal/node/files"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -48,7 +49,8 @@ func (n *Node) agentDirBlocked(cwd string) bool {
 	return n.dirMatches(cwd, patterns)
 }
 
-// dirMatches: dir, or dir with its links followed, matches one of patterns, the home under either of its names.
+// dirMatches checks both the recorded path and aliases that can be read
+// before reaching a privacy boundary.
 func (n *Node) dirMatches(dir string, patterns []string) bool {
 	if len(patterns) == 0 {
 		return false
@@ -57,8 +59,11 @@ func (n *Node) dirMatches(dir string, patterns []string) bool {
 	if proto.DirPatternMatchedOn(dir, n.home, homeReal, patterns) != "" {
 		return true
 	}
-	real, err := filepath.EvalSymlinks(proto.ExpandHome(dir, n.home))
-	return err == nil && proto.DirPatternMatchedOn(real, n.home, homeReal, patterns) != ""
+	real, err := n.discoverDirectoryPath(proto.ExpandHome(dir, n.home))
+	if err != nil && !errors.Is(err, files.ErrDiscoveryProtected) && !errors.Is(err, files.ErrICloud) {
+		return false
+	}
+	return proto.DirPatternMatchedOn(real, n.home, homeReal, patterns) != ""
 }
 
 // sessionBlocked: the session is kept out by a blocked Agent folder, with the exemptions the list makes (the assistant's

@@ -4,6 +4,7 @@ package runtime
 import (
 	"cmp"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -229,17 +230,19 @@ func Modes(declared bool, rt, rtAgent string, s proto.Session, separator string)
 	return declared && !strings.Contains(s.SessionID, separator) && (s.Agent == "claude" || own)
 }
 
-// MarkInputAccepted updates an older runtime's cached projection until it lists the new turn.
-func MarkInputAccepted(rows []proto.Session, id string, before *proto.Session, at time.Time) {
+// MarkInputAccepted returns an updated snapshot until the runtime lists the new turn.
+func MarkInputAccepted(rows []proto.Session, id string, before *proto.Session, at time.Time) []proto.Session {
 	for index := range rows {
 		row := &rows[index]
 		if row.SessionID != id || row.Status == proto.StatusBlocked {
 			continue
 		}
 		if before != nil && (row.Status != before.Status || row.Rev != before.Rev || row.TurnError != before.TurnError || !row.UpdatedAt.Equal(before.UpdatedAt)) {
-			return
+			return rows
 		}
-		row.Status, row.UpdatedAt = proto.StatusWorking, at
-		return
+		next := slices.Clone(rows)
+		next[index].Status, next[index].UpdatedAt = proto.StatusWorking, at
+		return next
 	}
+	return rows
 }

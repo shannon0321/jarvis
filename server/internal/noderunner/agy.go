@@ -6,8 +6,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/files"
+	"github.com/shannon0321/jarvis/server/internal/node/folderaccess"
 	agydriver "github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyhost"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime"
@@ -75,10 +78,22 @@ func Agy(ctx context.Context, root, program, instance string, h AgyHooks) (drive
 		h.Logf("agy: retire language-server hosts: %v", err)
 	}
 	reader := agydriver.New(agydriver.Dependencies{Clock: agyClock{}})
+	var workspaceDirectory func(string) string
+	if runtime.GOOS == "darwin" {
+		fileService := files.New(files.Config{Home: home, Discovery: folderaccess.NewDiscovery(home)})
+		physicalHome, _ := filepath.EvalSymlinks(home)
+		workspaceDirectory = func(path string) string {
+			dir := fileService.DiscoveredDirectory(path)
+			if dir == physicalHome {
+				return ""
+			}
+			return dir
+		}
+	}
 	driver = agyruntime.NewRuntime(agyruntime.RuntimeConfig{
 		Instance: instance, Home: home, Data: data, ManagedData: managed, State: filepath.Join(dir, "sessions.json"), Logf: h.Logf,
 		IdleTTL: agyruntime.IdleTTL(os.Getenv), MediaBudget: agyruntime.MediaBudget(os.Getenv), OnUnhandledEvent: h.Unhandled, OnTurnCompleted: h.TurnCompleted,
-		Known: h.Known, OwnsSession: hosts.OwnsSession, CheckPresence: hosts.CheckPresence, QuerySQLite: h.QuerySQLite,
+		Known: h.Known, WorkspaceDirectory: workspaceDirectory, OwnsSession: hosts.OwnsSession, CheckPresence: hosts.CheckPresence, QuerySQLite: h.QuerySQLite,
 		RefreshBinding: hosts.RefreshBinding, Elder: h.Elder, Generation: h.Generation,
 		CheckLauncher: func(ctx context.Context, name string) proto.LauncherCheck {
 			launch, err := h.Launch(name)

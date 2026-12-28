@@ -41,7 +41,7 @@ function keepInView(list: HTMLElement, row: HTMLElement) {
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
 }
 
-export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseStart, sessions, onType, onPick, onSubmit, newFolder }: {
+export function NewAgentFolder({ open, mid, home, scope, cwd, picked, scratch, browseStart, sessions, onType, onPick, onSubmit, newFolder }: {
   open: boolean;
   /** The computer chosen. */
   mid: string;
@@ -51,6 +51,8 @@ export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseSta
   scope: string;
   /** The folder field's text. */
   cwd: string;
+  /** The field names a directory chosen for this draft. A remembered value starts as a suggestion. */
+  picked: boolean;
   /** A start in a desktop app with no folder picked (a temporary session): the field stays empty. */
   scratch: boolean;
   /** Where Browse starts when the field names no folder: "" home, or the desktop app's projects. */
@@ -66,18 +68,26 @@ export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseSta
 }) {
   const id = useId();
   const listId = `${id}-folders`;
-  // the text the field last sent up: when the folder comes back as that, it was typed, and is followed once typing pauses;
-  // anything else (a row picked, the last start's, a preset's) is followed at once
+  const key = `${scope}\n${mid}`;
+  const [tab, setTab] = useState<Tab>("recent");
+  // Follow an explicit choice immediately, or a typed path after typing pauses.
+  // A remembered path stays in the field until the owner opens Browse or picks it.
   const typed = useRef<string | null>(null);
-  const [follow, setFollow] = useState({ text: cwd, typed: false });
+  const selection = picked ? cwd : "";
+  const [follow, setFollow] = useState({ key, text: selection, typed: false });
   useEffect(() => {
-    if (typed.current !== cwd) {
-      setFollow({ text: cwd, typed: false });
+    if (!open) {
+      setFollow({ key, text: "", typed: false });
+      setTab("recent");
       return;
     }
-    const timer = setTimeout(() => setFollow({ text: cwd, typed: true }), 250);
+    if (!picked || typed.current !== selection) {
+      setFollow({ key, text: selection, typed: false });
+      return;
+    }
+    const timer = setTimeout(() => setFollow({ key, text: selection, typed: true }), 250);
     return () => clearTimeout(timer);
-  }, [cwd]);
+  }, [open, key, picked, selection]);
   const type = (text: string) => {
     typed.current = text;
     setActive(-1);
@@ -87,15 +97,15 @@ export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseSta
 
   // a folder gone into from the list, and the folder it was listed in
   const wentFrom = useRef<{ path: string; parent: string } | null>(null);
-  const following = scratch ? null : typedFolder(follow.text);
-  const listing = following?.path || browseStart;
+  const following = scratch || follow.key !== key ? null : typedFolder(follow.text);
+  const start = follow.key === key && tab === "browse" ? browseStart : "";
+  const listing = following?.path || start;
   // where to look when that is no folder: for a typed path, beside its last part; for one gone into that cannot be read,
   // the folder it was listed in, where it stays picked; for one filled in (a folder removed since), where Browse starts
   const near = following && (follow.typed ? following.near
-    : { path: wentFrom.current?.path === follow.text ? wentFrom.current.parent : browseStart, prefix: "" });
+    : { path: wentFrom.current?.path === follow.text ? wentFrom.current.parent : start, prefix: "" });
   const nearPath = near?.path;
   const nearPrefix = near?.prefix ?? "";
-  const key = `${scope}\n${mid}`;
   const [answer, setAnswer] = useState<{ key: string; dirs: Listing; prefix: string } | null>(null);
   const [failed, setFailed] = useState<{ key: string; reason: string } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -133,7 +143,6 @@ export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseSta
 
   // a computer that answered with none has none; one too old to list them, or not answered yet, has the sessions' folders
   const recents = useMemo(() => recentFolders(current?.dirs.recent === null ? [] : current?.dirs.recent, sessions), [current, sessions]);
-  const [tab, setTab] = useState<Tab>("recent");
   const [query, setQuery] = useState("");
   // another computer: Recent first, nothing filtered
   useEffect(() => {
@@ -193,7 +202,7 @@ export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseSta
         pick(row.path);
       } else if (field === "path" && typedFolder(cwd)) {
         e.preventDefault();
-        setFollow({ text: cwd, typed: true });
+        setFollow({ key, text: cwd, typed: true });
       }
     } else if (e.key === "Escape" && active >= 0) {
       e.preventDefault();
@@ -248,7 +257,10 @@ export function NewAgentFolder({ open, mid, home, scope, cwd, scratch, browseSta
                 aria-checked={shown === v}
                 data-selected={shown === v}
                 data-folder-view={v}
-                onClick={() => setTab(v)}
+                onClick={() => {
+                  if (v === "browse" && !picked && !scratch) setFollow({ key, text: cwd, typed: false });
+                  setTab(v);
+                }}
                 className={cx(
                   "relative z-[1] h-7 rounded-chip px-2.5 text-label leading-tight whitespace-nowrap transition-colors duration-150 pointer-coarse:h-9",
                   shown === v ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",

@@ -90,7 +90,7 @@ func TestReadGitPlace(t *testing.T) {
 		{"relative path", "Code/app", gitPlace{}},
 		{"empty", "", gitPlace{}},
 	} {
-		if got := readGitPlace(c.cwd); got != c.want {
+		if got := localGitMetadata().readGitPlace(c.cwd); got != c.want {
 			t.Errorf("%s: readGitPlace(%q) = %+v, want %+v", c.name, c.cwd, got, c.want)
 		}
 	}
@@ -183,7 +183,7 @@ func TestPhysicalGitPlaceResolvesSymlinks(t *testing.T) {
 		}
 	}
 	// As written, the same repository is two projects: what the sessions' records do not agree on.
-	if got := readGitPlace(linked); got.root != linked || got.worktree != linked {
+	if got := localGitMetadata().readGitPlace(linked); got.root != linked || got.worktree != linked {
 		t.Errorf("readGitPlace resolves links itself now: %+v", got)
 	}
 

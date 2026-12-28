@@ -266,7 +266,7 @@ func (n *Node) placeAnswer(s *proto.Session) {
 	n.decorate(s)
 	n.namePlace(s, "")
 	s.WorkspaceCwd = n.sessionWorkspaceCwd(s.Cwd)
-	fillGitPlace(s)
+	n.fillDiscoveredGitPlace(s, s.Cwd)
 	answer := []proto.Session{*s}
 	n.joinFolderSpaces(answer)
 	*s = answer[0]

@@ -24,6 +24,12 @@ func (wallClock) Timer(d time.Duration) (<-chan time.Time, func()) {
 	return timer.C, func() { timer.Stop() }
 }
 
+// DiscoveryPolicy bounds implicit reads to the selected folder.
+type DiscoveryPolicy interface {
+	Allows(scope, path string) bool
+	CanGitWalk(scope string) bool
+}
+
 // Config supplies the node's path policy, filesystem operations and Git commands.
 type Config struct {
 	Home         string
@@ -33,6 +39,7 @@ type Config struct {
 	RecentDirs   func() []proto.RecentDir
 	GitSignature func(context.Context, string) string
 	AfterWrite   func()
+	Discovery    DiscoveryPolicy
 	// ConversationPath maps a resolved path an agent conversation names in a profile of its own (an Antigravity
 	// session's brain under its isolated home) to where the node keeps it, and the conversation's folder the result
 	// must stay in; ok false leaves the path as it is (resolve).

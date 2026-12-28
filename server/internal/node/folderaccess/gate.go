@@ -50,9 +50,8 @@ func List(dir string) error {
 	return err
 }
 
-// Held reports that dir is kept from the node: its list did not come in time, or the system refused it. Any other
-// answer is left to whoever uses the folder next. A caller that gives up first gets ctx's error. A nil gate, on a
-// system that holds nothing back, reads nothing.
+// Held reports that dir is kept from the node: its list did not come in time, or the system refused it. It returns
+// other lookup errors to the caller. A nil gate, on a system that holds nothing back, reads nothing.
 func (g *Gate) Held(ctx context.Context, dir string) (bool, error) {
 	if g == nil {
 		return false, nil
@@ -75,7 +74,10 @@ func (g *Gate) Held(ctx context.Context, dir string) (bool, error) {
 	defer wait.Stop()
 	select {
 	case <-r.done:
-		return errors.Is(r.err, syscall.EPERM), nil
+		if errors.Is(r.err, syscall.EPERM) {
+			return true, nil
+		}
+		return false, r.err
 	case <-wait.C:
 		return true, nil
 	case <-ctx.Done():

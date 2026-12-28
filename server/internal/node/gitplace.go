@@ -18,15 +18,19 @@ type gitPlace struct{ root, worktree, branch string }
 // so is the root a host named: a host that writes it through a link would have its main checkout a linked worktree
 // of itself (physicalDirs). The assistant's own conversations are not in a project.
 func fillGitPlace(s *proto.Session) {
+	updateGitPlace(s, gitPlaces.lookup, physicalDirs.lookup)
+}
+
+func updateGitPlace(s *proto.Session, lookup, physical func(string) gitPlace) {
 	if s.Cwd == "" || s.Assistant {
 		return
 	}
 	if filepath.IsAbs(s.RepoRoot) {
-		if real := physicalDirs.lookup(s.RepoRoot).root; real != "" {
+		if real := physical(s.RepoRoot).root; real != "" {
 			s.RepoRoot = real
 		}
 	}
-	p := gitPlaces.lookup(s.Cwd)
+	p := lookup(s.Cwd)
 	if p.worktree == "" {
 		return
 	}
@@ -41,38 +45,110 @@ func fillGitPlace(s *proto.Session) {
 	}
 }
 
-// readGitPlace finds the .git nearest above cwd and reads it the way git does, without running git (this runs for every
-// listed session): a .git folder is a main checkout; a .git file points at a linked worktree's (or a submodule's) git
-// dir, whose commondir, when it has one, is the main checkout's .git. Paths are as cwd and git's files write them
-// (no symlink resolution: physicalGitPlace does that).
-func readGitPlace(cwd string) gitPlace {
+type gitMetadata struct {
+	real func(string) string
+	stat func(string) (os.FileInfo, error)
+	read func(string) ([]byte, error)
+}
+
+func localGitMetadata() gitMetadata {
+	return gitMetadata{real: realPath, stat: os.Stat, read: os.ReadFile}
+}
+
+func (n *Node) discoveryGitMetadata(scope string) gitMetadata {
+	return resolvedGitMetadata(func(path string) (string, error) {
+		return n.fileService().DiscoveryPath(scope, path)
+	})
+}
+
+func resolvedGitMetadata(resolve func(string) (string, error)) gitMetadata {
+	return gitMetadata{
+		real: func(path string) string {
+			if real, err := resolve(path); err == nil {
+				return real
+			}
+			return ""
+		},
+		stat: func(path string) (os.FileInfo, error) {
+			real, err := resolve(path)
+			if err != nil {
+				return nil, err
+			}
+			return os.Stat(real)
+		},
+		read: func(path string) ([]byte, error) {
+			real, err := resolve(path)
+			if err != nil {
+				return nil, err
+			}
+			return os.ReadFile(real)
+		},
+	}
+}
+
+func (n *Node) fillDiscoveredGitPlace(s *proto.Session, scope string) {
+	if n.discovery == nil {
+		fillGitPlace(s)
+		return
+	}
+	metadata := n.discoveryGitMetadata(scope)
+	updateGitPlace(s, func(cwd string) gitPlace {
+		return n.lookupGitMetadata(gitPlaces, cwd, scope, metadata.physicalGitPlace)
+	}, func(dir string) gitPlace {
+		return n.lookupGitMetadata(physicalDirs, dir, scope, func(path string) gitPlace { return gitPlace{root: metadata.real(path)} })
+	})
+}
+
+func (n *Node) lookupGitMetadata(cache *gitPlaceCache, path, scope string, read func(string) gitPlace) gitPlace {
+	if !n.discovery.Allows(scope, path) {
+		read = nil
+	}
+	return cache.lookupWith(path, read)
+}
+
+type gitCheckout struct {
+	worktree, gitDir, commonDir string
+}
+
+// checkout finds the .git nearest above cwd and follows the metadata layout
+// without running Git. A linked checkout can keep per-worktree and shared metadata
+// in separate directories.
+func (g gitMetadata) checkout(cwd string) gitCheckout {
 	if cwd == "" || !filepath.IsAbs(cwd) {
-		return gitPlace{}
+		return gitCheckout{}
 	}
 	for dir := filepath.Clean(cwd); ; {
 		dotGit := filepath.Join(dir, ".git")
-		if st, err := os.Stat(dotGit); err == nil {
+		if st, err := g.stat(dotGit); err == nil {
 			switch {
 			case st.IsDir():
-				return gitPlace{root: dir, worktree: dir, branch: headBranch(dotGit)}
+				return gitCheckout{worktree: dir, gitDir: dotGit}
 			case st.Mode().IsRegular():
-				gitDir := pointedGitDir(dotGit, dir)
+				gitDir := g.pointedGitDir(dotGit, dir)
 				if gitDir == "" {
-					return gitPlace{}
+					return gitCheckout{}
 				}
-				root := dir
-				if common := commonDir(gitDir); common != "" {
-					root = mainCheckout(common)
-				}
-				return gitPlace{root: root, worktree: dir, branch: headBranch(gitDir)}
+				return gitCheckout{worktree: dir, gitDir: gitDir, commonDir: g.commonDir(gitDir)}
 			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return gitPlace{}
+			return gitCheckout{}
 		}
 		dir = parent
 	}
+}
+
+func (g gitMetadata) readGitPlace(cwd string) gitPlace {
+	checkout := g.checkout(cwd)
+	if checkout.gitDir == "" {
+		return gitPlace{}
+	}
+	root := checkout.worktree
+	if checkout.commonDir != "" {
+		root = g.mainCheckout(checkout.commonDir)
+	}
+	return gitPlace{root: root, worktree: checkout.worktree, branch: g.headBranch(checkout.gitDir)}
 }
 
 // physicalGitPlace is the Git place of the physical directory cwd is (symbolic links resolved, realPath), with the
@@ -86,26 +162,30 @@ func readGitPlace(cwd string) gitPlace {
 // it, because a linked worktree's .git file still writes its git dir the way `git worktree add` was run. A session's
 // own cwd stays as its record has it; workspace_cwd is its physical directory.
 func physicalGitPlace(cwd string) gitPlace {
+	return localGitMetadata().physicalGitPlace(cwd)
+}
+
+func (g gitMetadata) physicalGitPlace(cwd string) gitPlace {
 	if cwd == "" || !filepath.IsAbs(cwd) {
 		return gitPlace{}
 	}
-	p := readGitPlace(realPath(filepath.Clean(cwd)))
+	p := g.readGitPlace(g.real(filepath.Clean(cwd)))
 	if p.worktree == "" {
 		return p
 	}
 	main := p.worktree == p.root
-	p.root = realPath(p.root)
+	p.root = g.real(p.root)
 	if main {
 		p.worktree = p.root
 	} else {
-		p.worktree = realPath(p.worktree)
+		p.worktree = g.real(p.worktree)
 	}
 	return p
 }
 
 // pointedGitDir reads a .git file ("gitdir: <path>", relative to the folder it is in).
-func pointedGitDir(file, dir string) string {
-	b, err := os.ReadFile(file)
+func (g gitMetadata) pointedGitDir(file, dir string) string {
+	b, err := g.read(file)
 	if err != nil {
 		return ""
 	}
@@ -122,8 +202,8 @@ func pointedGitDir(file, dir string) string {
 
 // commonDir is a linked worktree's shared git dir (its "commondir" file, relative to gitDir); "" for a submodule or a
 // main checkout, which have none.
-func commonDir(gitDir string) string {
-	b, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+func (g gitMetadata) commonDir(gitDir string) string {
+	b, err := g.read(filepath.Join(gitDir, "commondir"))
 	if err != nil {
 		return ""
 	}
@@ -140,19 +220,19 @@ func commonDir(gitDir string) string {
 // mainCheckout is the working tree a linked worktree's shared git dir belongs to: the folder holding a ".git" dir, a
 // submodule's checkout (git keeps a submodule's git dir under the parent's .git/modules and names its checkout in
 // core.worktree), else the bare repository itself, which has no checkout of its own.
-func mainCheckout(common string) string {
+func (g gitMetadata) mainCheckout(common string) string {
 	if filepath.Base(common) == ".git" {
 		return filepath.Dir(common)
 	}
-	if tree := coreWorktree(common); tree != "" {
+	if tree := g.coreWorktree(common); tree != "" {
 		return tree
 	}
 	return common
 }
 
 // coreWorktree is core.worktree from a git dir's config, relative to that git dir; "" when unset or unreadable.
-func coreWorktree(gitDir string) string {
-	b, err := os.ReadFile(filepath.Join(gitDir, "config"))
+func (g gitMetadata) coreWorktree(gitDir string) string {
+	b, err := g.read(filepath.Join(gitDir, "config"))
 	if err != nil {
 		return ""
 	}
@@ -180,8 +260,8 @@ func coreWorktree(gitDir string) string {
 }
 
 // headBranch is the branch HEAD names ("ref: refs/heads/<branch>"); "" when detached or unreadable.
-func headBranch(gitDir string) string {
-	b, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+func (g gitMetadata) headBranch(gitDir string) string {
+	b, err := g.read(filepath.Join(gitDir, "HEAD"))
 	if err != nil {
 		return ""
 	}

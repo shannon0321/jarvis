@@ -384,6 +384,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
             home={machine?.home ?? ""}
             scope={`${credentialOwner()}\n${manager}`}
             cwd={cwd}
+            picked={folderDialogOpen}
             scratch={false}
             browseStart=""
             sessions={sessionRecents}

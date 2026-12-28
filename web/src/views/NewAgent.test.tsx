@@ -199,6 +199,7 @@ describe("folder", () => {
   const FOLDERS: Record<string, unknown> = {
     "": HOME,
     "/home/me": HOME,
+    "/home/me/Desktop/work": { path: "/home/me/Desktop/work", parent: "/home/me/Desktop", entries: [entry("/home/me/Desktop/work", "src")] },
     "/srv/work/recent-repo": { path: "/srv/work/recent-repo", parent: "/srv/work", entries: [entry("/srv/work/recent-repo", "docs")] },
     "/srv/work": { path: "/srv/work", parent: "/srv", entries: [entry("/srv/work", "Alpha"), entry("/srv/work", "alpine"), entry("/srv/work", "beta")] },
     "/srv/work/beta": { path: "/srv/work/beta", parent: "/srv/work", entries: [entry("/srv/work/beta", "src")] },
@@ -488,16 +489,18 @@ describe("folder", () => {
   });
 
   describe("NewAgent's folder step with a folder filled in", () => {
-    it("opens on the last start's folder: Recent first, its subfolders in Browse", async () => {
-      localStorage.setItem("new.cwd.computer", "/srv/work/beta");
+    it("keeps the remembered Desktop folder without reading it until Browse opens", async () => {
+      const saved = "/home/me/Desktop/work";
+      localStorage.setItem("new.cwd.computer", saved);
       await openFolderStep();
-      expect(field().value).toBe("/srv/work/beta");
-      expect(asked.at(-1)).toBe("/srv/work/beta");
+      expect(field().value).toBe(saved);
+      expect(asked).not.toContain(saved);
       expect(view()).toBe("recent");
       expect(rows()).toEqual(["recent-repo"]);
       await showView("browse");
+      expect(asked.at(-1)).toBe(saved);
       expect(rows()).toEqual(["src"]);
-      expect(crumbs()).toEqual(["/", "srv", "work", "beta"]);
+      expect(crumbs()).toEqual(["~", "Desktop", "work"]);
     });
 
     it("marks a recent folder picked as the chosen one and stays on Recent", async () => {
@@ -511,12 +514,31 @@ describe("folder", () => {
       expect(rows()).toEqual(["docs"]);
     });
 
+    it("does not carry a picked Desktop folder to another computer", async () => {
+      const desktop = "/home/me/Desktop/work";
+      state.machines.push({ id: "second", name: "Second", online: true });
+      localStorage.setItem("new.cwd.second", desktop);
+      await openFolderStep();
+      await typeFolder(desktop);
+      await tick(300);
+      expect(asked).toContain(desktop);
+      await click(host.querySelector<HTMLElement>('[data-computer="second"]')!);
+      await tick(300);
+      expect(field().value).toBe(desktop);
+      const dirs = vi.mocked(fetch).mock.calls
+        .map(([request]) => new URL(String(request), "http://hub.invalid"))
+        .filter((url) => url.pathname.endsWith("/machines/second/dirs"));
+      expect(dirs.length).toBeGreaterThan(0);
+      expect(dirs.map((url) => url.searchParams.get("path"))).not.toContain(desktop);
+    });
+
     it("lists where browsing starts when the folder filled in is gone", async () => {
       localStorage.setItem("new.cwd.computer", "/srv/work/gone");
       await openFolderStep();
-      expect(asked.slice(-2)).toEqual(["/srv/work/gone", ""]);
+      expect(asked).not.toContain("/srv/work/gone");
       expect(view()).toBe("recent");
       await showView("browse");
+      expect(asked.slice(-2)).toEqual(["/srv/work/gone", ""]);
       expect(rows()).toEqual(["notes"]);
     });
   });

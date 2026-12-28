@@ -1104,8 +1104,6 @@ func (n *Node) hookSession(session, harness, cwd string) hookwire.SessionContext
 			info.Role = "worker"
 		}
 	}
-	place := physicalDirs.lookup(info.Cwd)
-	info.RepoRoot, info.Branch = place.worktree, place.branch
 	return info
 }
 

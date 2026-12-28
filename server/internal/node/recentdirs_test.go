@@ -54,7 +54,7 @@ func TestDirsRecentExcludesAssistantDirectories(t *testing.T) {
 	n.metas["missing"] = quickMeta{cwd: filepath.Join(home, "missing"), mtime: newest}
 	n.agents["live"] = host.Agent{Cwd: liveProject}
 
-	dirs, err := n.dirs("~")
+	dirs, err := n.dirs(t.Context(), "~")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestDirsRecentExcludesAssistantDirectories(t *testing.T) {
 	if len(n.metas) != 8 || len(n.agents) != 4 {
 		t.Fatal("directory suggestions must preserve existing session metadata and agents")
 	}
-	if _, err := n.dirs(filepath.Join(root, "assistant")); err != nil {
+	if _, err := n.dirs(t.Context(), filepath.Join(root, "assistant")); err != nil {
 		t.Fatalf("explicitly browsing the assistant directory: %v", err)
 	}
 }

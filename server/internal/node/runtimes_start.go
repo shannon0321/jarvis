@@ -10,6 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
 	"github.com/shannon0321/jarvis/server/internal/node/sessionplace"
 	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
@@ -196,15 +197,7 @@ func (n *Node) listStarted(h *runtimeConn, started proto.Session, transcript str
 	b := n.runtimes
 	b.mu.Lock()
 	h.mu.Lock()
-	found := false
-	for i := range h.sessions {
-		if h.sessions[i].SessionID == s.SessionID {
-			h.sessions[i], found = s, true
-		}
-	}
-	if !found {
-		h.setSessionsLocked(append(h.sessions, s))
-	}
+	h.setSessionsLocked(harness.UpsertSession(h.sessions, s))
 	if known {
 		if h.transcripts == nil {
 			h.transcripts = map[string]string{}
@@ -252,7 +245,7 @@ func (n *Node) listStarted(h *runtimeConn, started proto.Session, transcript str
 func (n *Node) noteRuntimeWorking(h *runtimeConn, id string, before *proto.Session) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	runtime.MarkInputAccepted(h.sessions, id, before, time.Now().UTC())
+	h.sessions = runtime.MarkInputAccepted(h.sessions, id, before, time.Now().UTC())
 }
 
 // runtimeResume addresses companion-owned sessions and stopped native conversations on disk.

@@ -249,10 +249,12 @@ func (r *Rollout) answers(ctx context.Context, s *step) error {
 }
 
 // missing is why the computer does not answer what it has to, nil when it does: the first question, and every other
-// it answered before it was sent the build.
+// it answered before it was sent the build that is still a rollout check.
 func (r *Rollout) missing(ctx context.Context, s *step) error {
-	first := r.fleet.Questions(s.Machine)[0]
-	for _, q := range append([]string{first}, slices.DeleteFunc(slices.Clone(s.Before), func(q string) bool { return q == first })...) {
+	for i, q := range r.fleet.Questions(s.Machine) {
+		if i != 0 && !slices.Contains(s.Before, q) {
+			continue
+		}
 		if err := r.ask(ctx, s.Machine, q); err != nil {
 			return err
 		}

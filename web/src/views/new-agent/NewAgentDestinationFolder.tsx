@@ -40,6 +40,7 @@ export function NewAgentDestinationFolder({ open, destination, desktop, desktopS
           home={machine?.home ?? ""}
           scope={`${credential}\n${manager}`}
           cwd={cwd}
+          picked={destination.cwdPicked}
           scratch={desktopScratch}
           browseStart={browseStart}
           sessions={destination.sessionRecents}

@@ -3,6 +3,7 @@ package files
 import (
 	"bytes"
 	"context"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -14,16 +15,19 @@ const ignoreTimeout = 3 * time.Second
 // whole listing. Outside a repository, without git, or when it takes too long nothing is marked: the tree is then
 // the same as before, never wrong. Tracked files are never reported ignored (check-ignore skips the index).
 func (n *Service) markIgnored(dir string, list []DirEntry) {
-	if len(list) == 0 {
-		return
-	}
 	var in bytes.Buffer
 	for _, e := range list {
+		if !n.allowsDiscovery(dir, filepath.Join(dir, e.Name)) {
+			continue
+		}
 		// check-ignore reads every line as a pathspec: a name such as ":!x" or ":(glob)y" would be magic it refuses,
 		// failing the whole listing. A "./" prefix makes every name a plain path (git accepts "/" on Windows too).
 		in.WriteString("./")
 		in.WriteString(e.Name)
 		in.WriteByte(0)
+	}
+	if in.Len() == 0 {
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), ignoreTimeout)
 	defer cancel()

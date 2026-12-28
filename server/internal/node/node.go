@@ -412,6 +412,8 @@ type Node struct {
 
 	// folders: asks for a folder's list before it is used, on a Mac, which can hold one back; nil elsewhere.
 	folders *folderaccess.Gate
+	// discovery limits implicit directory reads on a Mac.
+	discovery *folderaccess.Discovery
 }
 
 func New(version string) (*Node, error) {
@@ -492,7 +494,8 @@ func New(version string) (*Node, error) {
 	n.loadBlockedAgentDirs() // before the first hook or replay: the hub tells them again once connected (agentdirs.go)
 	if runtime.GOOS == "darwin" {
 		n.screenStart = n.startScreenHelper // Persona Screen, the live screen's video helper (#3954)
-		n.folders = folderaccess.New(folderaccess.List, folderaccess.Wait)
+		n.folders = folderaccess.New(n.listSelectedFolder, folderaccess.Wait)
+		n.discovery = folderaccess.NewDiscovery(home)
 	}
 	n.configureCodex(proto.CodexConfig{})
 	n.loadUsageWindows(n.bootAt)
@@ -1446,7 +1449,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		return n.launcherHTTP(ctx, p.Name, p.HTTP)
 	case "dirs.list":
-		return n.dirs(p.Path)
+		return n.dirs(ctx, p.Path)
 	case "workspaces.list":
 		return n.listWorkspaces(ctx)
 	case "workspace.resolve":

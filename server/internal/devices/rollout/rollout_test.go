@@ -28,7 +28,6 @@ type computer struct {
 	// failing[q] is how long, from now or from when it runs the new build, question q still fails (0: it answers).
 	failing map[string]time.Duration
 	broken  map[string]bool // fails before and after
-	folders []string        // questions it is asked only while on the old build, which then fail
 	ranNew  time.Time
 }
 
@@ -133,14 +132,8 @@ func (f *fleet) Update(ctx context.Context, id, version string, before func()) e
 	return nil
 }
 
-func (f *fleet) Questions(id string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []string{agents, settings, startup}
-	if c := f.get(id); c != nil && c.ranNew.IsZero() {
-		out = append(out, c.folders...)
-	}
-	return out
+func (f *fleet) Questions(string) []string {
+	return []string{agents, settings, startup}
 }
 
 func (f *fleet) Ask(_ context.Context, id, q string) error {
@@ -150,7 +143,7 @@ func (f *fleet) Ask(_ context.Context, id, q string) error {
 	if c == nil || !c.online {
 		return errors.New("offline")
 	}
-	if c.broken[q] || !c.ranNew.IsZero() && (time.Since(c.ranNew) < c.failing[q] || slices.Contains(c.folders, q)) {
+	if c.broken[q] || !c.ranNew.IsZero() && time.Since(c.ranNew) < c.failing[q] {
 		return errors.New(q + " fails on " + id)
 	}
 	return nil
@@ -357,16 +350,15 @@ func TestTheFirstFaultStopsIt(t *testing.T) {
 	}
 }
 
-// What a computer answered before is asked again after, even when it is no longer listed for it.
-func TestWhatAnsweredBeforeIsAskedAfter(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f, i := newFleet("v2", "mac", "box"), &inbox{}
-		f.computers[0].folders = []string{"folder ~/Desktop/app"}
-		run(t, f, &store{}, i)
-		pass(2 * time.Hour)
-		want(t, i.notices(), "mac MAC: folder ~/Desktop/app fails on mac")
-		want(t, f.sends(), "30m0s send mac v2", "31m0s runs mac v2")
-	})
+func TestRestoredRolloutSkipsRetiredFolderChecks(t *testing.T) {
+	t.Parallel()
+	f := newFleet("v2", "mac")
+	const old = "worktree.status ~/Music/example"
+	f.computers[0].broken[old] = true
+	r := &Rollout{fleet: f}
+	if err := r.missing(t.Context(), &step{Machine: "mac", Before: []string{agents, settings, old}}); err != nil {
+		t.Fatalf("checking after an update retried a retired question: %v", err)
+	}
 }
 
 // A computer that goes back to the old build after it took the new one stops it.

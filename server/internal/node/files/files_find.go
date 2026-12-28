@@ -145,8 +145,10 @@ func (n *Service) evictFinds(keep string) {
 }
 
 func (n *Service) listFiles(ctx context.Context, real string, limit int) (*FindResult, error) {
-	if res := n.gitFiles(ctx, real, limit); res != nil {
-		return res, nil
+	if n.config.Discovery == nil || n.config.Discovery.CanGitWalk(real) {
+		if res := n.gitFiles(ctx, real, limit); res != nil {
+			return res, nil
+		}
 	}
 	return n.walkFiles(ctx, real, limit), nil
 }
@@ -165,6 +167,7 @@ func (n *Service) gitFiles(ctx context.Context, real string, limit int) *FindRes
 	}
 	res := &FindResult{Source: "git", Files: []string{}}
 	seen := map[string]bool{}
+	parents := map[string]string{real: real}
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
@@ -183,8 +186,22 @@ func (n *Service) gitFiles(ctx context.Context, real string, limit int) *FindRes
 		}
 		seen[rel] = true
 		full := filepath.Join(real, filepath.FromSlash(rel))
-		if n.config.OffLimits(full) != nil {
+		if !n.allowsDiscovery(real, full) || n.config.OffLimits(full) != nil {
 			continue
+		}
+		if n.config.Discovery != nil {
+			parent := filepath.Dir(full)
+			resolved, ok := parents[parent]
+			if !ok {
+				if path, err := n.DiscoveryPath(real, parent); err == nil {
+					resolved = path
+				}
+				parents[parent] = resolved
+			}
+			full = filepath.Join(resolved, filepath.Base(full))
+			if resolved == "" || !n.allowsDiscovery(real, full) || n.OffLimitsResolved(full) != nil {
+				continue
+			}
 		}
 		// Not what git lists but is gone, nor a submodule's folder.
 		if st, err := os.Lstat(full); err != nil || st.IsDir() {
@@ -230,7 +247,7 @@ func (n *Service) walkFiles(ctx context.Context, real string, limit int) *FindRe
 				child = rel + "/" + name
 			}
 			full := filepath.Join(real, filepath.FromSlash(child))
-			if n.config.OffLimits(full) != nil {
+			if !n.allowsDiscovery(real, full) || n.config.OffLimits(full) != nil {
 				continue
 			}
 			if e.IsDir() { // a link to a directory is not IsDir: it is listed as a file and not entered

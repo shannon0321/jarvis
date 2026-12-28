@@ -342,7 +342,7 @@ func (n *Service) statPath(asked, cwd string) PathStat {
 	}
 	var st os.FileInfo
 	if err == nil {
-		_, st, err = n.config.StatPath(p)
+		_, st, err = n.DiscoveryStat(pathutil.Expand(cwd, "", n.config.Home), p)
 	}
 	switch {
 	case err == nil && st.IsDir():
@@ -425,7 +425,7 @@ func (n *Service) dirEntries(path, real, taskRoot string) (map[string]any, error
 		ents = slices.DeleteFunc(ents, func(e os.DirEntry) bool {
 			entry := filepath.Join(real, e.Name())
 			if e.Type()&os.ModeSymlink != 0 {
-				resolved, err := n.config.RealPath(entry)
+				resolved, err := n.DiscoveryPath(real, entry)
 				return err != nil || !pathutil.Within(taskRoot, resolved)
 			}
 			return n.config.OffLimits(entry) != nil || (!e.IsDir() && !e.Type().IsRegular())
@@ -435,7 +435,7 @@ func (n *Service) dirEntries(path, real, taskRoot string) (map[string]any, error
 	list := make([]DirEntry, min(len(all), MaxDirEntries))
 	for i := range list {
 		list[i] = all[i].DirEntry
-		if info, err := all[i].e.Info(); err == nil {
+		if info, err := n.entryInfo(real, all[i].e); err == nil {
 			list[i].Size, list[i].ModTime = info.Size(), info.ModTime()
 		}
 		if list[i].Symlink {
@@ -469,7 +469,7 @@ func (n *Service) treeOrder(real string, ents []os.DirEntry) []treeEntry {
 		d := DirEntry{Name: e.Name(), Dir: e.IsDir(), Symlink: e.Type()&os.ModeSymlink != 0}
 		var target os.FileInfo
 		if d.Symlink {
-			_, st, err := n.config.StatPath(filepath.Join(real, d.Name))
+			_, st, err := n.DiscoveryStat(real, filepath.Join(real, d.Name))
 			switch {
 			case err == nil:
 				d.Dir, target = st.IsDir(), st

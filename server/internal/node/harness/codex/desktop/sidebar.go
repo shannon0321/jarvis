@@ -114,32 +114,18 @@ func (a *Sidebar) ProjectFor(thread, cwd string) (id, name string) {
 	return id, name
 }
 
-// folderName: the App's name for the project whose folder is root (a real path, as codexProjectRoot gives a
-// repository's root); "" when no project of the App has that folder. The App's sidebar shows a project by the name it
-// keeps, which need not be the folder's: a project the user renamed, a ChatGPT project the App keeps in
-// <CODEX_HOME>/.chatgpt-projects/g-p-<id>. A folder has one name whichever chat asks: of two projects with the same
-// folder, the name that sorts first.
-func (a *Sidebar) FolderName(root string) string {
+// FolderPlacement returns the saved project name and its one-based sidebar position.
+func (a *Sidebar) FolderPlacement(root string, resolve func(string) string) (string, int) {
 	if a == nil || root == "" {
-		return ""
+		return "", 0
 	}
-	a.folders()
-	return a.names[pathutil.FolderKey(root)]
-}
-
-// folderPlace: where the App's sidebar lists the project whose folder is root (as for folderName), from 1 down its
-// project-order; 0 when no project with that folder is in the order (the order lists the projects the App's own
-// sidebar shows; a ChatGPT project is not among them). Of two projects with the same folder, the first in the order.
-func (a *Sidebar) FolderPlace(root string) int {
-	if a == nil || root == "" {
-		return 0
-	}
-	a.folders()
-	return a.places[pathutil.FolderKey(root)]
+	a.folders(resolve)
+	key := pathutil.FolderKey(root)
+	return a.names[key], a.places[key]
 }
 
 // folders reads the projects' folders once: real paths, as codexProjectRoot gives a repository's root.
-func (a *Sidebar) folders() {
+func (a *Sidebar) folders(resolve func(string) string) {
 	a.namesOnce.Do(func() {
 		a.names, a.places = map[string]string{}, map[string]int{}
 		place := map[string]int{}
@@ -154,7 +140,7 @@ func (a *Sidebar) folders() {
 				if !filepath.IsAbs(r) {
 					continue
 				}
-				k := pathutil.FolderKey(pathutil.Real(filepath.Clean(r)))
+				k := pathutil.FolderKey(resolve(filepath.Clean(r)))
 				if old, ok := a.names[k]; name != "" && (!ok || name < old) {
 					a.names[k] = name
 				}

@@ -42,18 +42,27 @@ func (n *Node) sessionWorkspaceCwd(cwd string) string {
 	if entry, ok := c.entries[path]; ok && time.Since(entry.at) < workspaceDirectoryCacheTTL {
 		return entry.cwd
 	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil || inICloud(real) {
-		real = ""
-	} else if st, err := os.Stat(real); err != nil || !st.IsDir() {
-		real = ""
-	}
+	real := n.discoverWorkspaceCwd(path)
 	// The catalog of recent session directories is bounded; discard old entries
 	// if a long-lived node has visited more paths than the recent inventory holds.
 	if c.entries == nil || len(c.entries) >= 512 {
 		c.entries = map[string]workspaceDirectoryEntry{}
 	}
 	c.entries[path] = workspaceDirectoryEntry{cwd: real, at: time.Now()}
+	return real
+}
+
+func (n *Node) discoverWorkspaceCwd(path string) string {
+	if n.discovery != nil {
+		return n.fileService().DiscoveredDirectory(path)
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil || inICloud(real) {
+		return ""
+	}
+	if st, err := os.Stat(real); err != nil || !st.IsDir() {
+		return ""
+	}
 	return real
 }
 
@@ -134,11 +143,18 @@ func (n *Node) listWorkspaces(ctx context.Context) (proto.WorkspacesResponse, er
 // the node names a session's working tree; as written when it cannot be resolved (gone, or in iCloud Drive).
 func (n *Node) catalogDir(cwd string) string {
 	if path := pathutil.Resolve(cwd, "", n.home); path != "" && !inICloud(path) {
-		if real, err := filepath.EvalSymlinks(path); err == nil && !inICloud(real) {
+		if real, err := n.discoverDirectoryPath(path); err == nil && !inICloud(real) {
 			return real
 		}
 	}
 	return cwd
+}
+
+func (n *Node) discoverDirectoryPath(path string) (string, error) {
+	if n.discovery != nil {
+		return n.fileService().DiscoveryPath("", path)
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 // resolveWorkspace validates a directory binding on the machine that owns it.
@@ -154,18 +170,12 @@ func (n *Node) resolveWorkspace(asked string, terminal bool) (proto.Workspace, e
 	if path == "" {
 		return proto.Workspace{}, fmt.Errorf("workspace path must be an absolute directory or ~/ path")
 	}
-	if inICloud(path) {
-		return proto.Workspace{}, fmt.Errorf("iCloud Drive files are not readable remotely")
-	}
-	real, err := filepath.EvalSymlinks(path)
+	real, err := n.fileService().WorkspacePath(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return proto.Workspace{}, harness.MissingDirectoryError(i18n.Default, path, false)
 		}
 		return proto.Workspace{}, fmt.Errorf("resolve workspace directory: %w", err)
-	}
-	if inICloud(real) {
-		return proto.Workspace{}, fmt.Errorf("iCloud Drive files are not readable remotely")
 	}
 	st, err := os.Stat(real)
 	if err != nil {

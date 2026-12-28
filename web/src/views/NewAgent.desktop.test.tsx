@@ -113,8 +113,7 @@ describe("New agent in the Codex App (#5726)", () => {
     expect(temporary()?.textContent).toContain("在 Codex App 的“无项目”对话里");
     expect(folderInput().value).toBe(""); // the last start's folder is not this one's
     expect(q('[data-testid="new-agent-desktop-hint"]')?.textContent).toContain("在 Codex App 里新开对话");
-    // browsing starts where the App's projects are
-    expect(listed).toContain("/Users/me/code");
+    expect(listed).not.toContain("/Users/me/code");
     type("textarea", "Check the project");
     expect(button("启动")!.disabled).toBe(false);
     act(() => button("启动")!.click());
@@ -203,6 +202,9 @@ describe("New agent in the Codex App (#5726)", () => {
   it("leaves the App's chats in no project out of where browsing starts", async () => {
     state.sessions = { mac: [desktop("/Users/me/Documents/Codex/2026-11-12/a", "codex"), desktop("/Users/me/Documents/Codex/2026-11-13/b", "codex"), desktop("/Users/me/work/svc", "codex")] };
     await open();
+    expect(listed).not.toContain("/Users/me/work");
+    await act(async () => folderView("browse").click());
+    await flush();
     expect(listed).toContain("/Users/me/work");
   });
 });

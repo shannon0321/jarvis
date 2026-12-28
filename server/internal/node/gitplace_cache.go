@@ -40,13 +40,17 @@ func newGitPlaceCache(read func(string) gitPlace) *gitPlaceCache {
 // refreshes in the background; session discovery and busy state never depend on
 // a successful metadata read. Pending entries are never evicted or duplicated.
 func (c *gitPlaceCache) lookup(cwd string) gitPlace {
+	return c.lookupWith(cwd, c.read)
+}
+
+func (c *gitPlaceCache) lookupWith(cwd string, read func(string) gitPlace) gitPlace {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e := c.entries[cwd]
 	if e != nil && (e.pending != nil || time.Since(e.at) < gitPlaceTTL) {
 		return e.place
 	}
-	if c.active >= gitPlaceReaders {
+	if read == nil || c.active >= gitPlaceReaders {
 		if e != nil {
 			return e.place
 		}
@@ -69,7 +73,7 @@ func (c *gitPlaceCache) lookup(cwd string) gitPlace {
 	e.pending = make(chan struct{})
 	c.active++
 	go func() {
-		p := c.read(cwd)
+		p := read(cwd)
 		c.mu.Lock()
 		e.place, e.at = p, time.Now()
 		close(e.pending)

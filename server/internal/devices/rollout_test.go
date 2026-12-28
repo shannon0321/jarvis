@@ -182,16 +182,16 @@ func TestABrokenTransferPassesTheComputer(t *testing.T) {
 	}
 }
 
-// On a Mac each Agent's folder is asked about too: one the new build cannot read, which it read before, stops the
-// rollout and the notice names it. A computer that is no Mac is asked about no folder.
-func TestAMacThatLosesAnAgentFolderStopsTheRollout(t *testing.T) {
+func TestMacRolloutDoesNotOpenHistoricalWorkspaces(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d, hub, box, _ := rolloutFixture(t)
 		m := d.machineByID("box")
-		const folder = "/Users/someone/Desktop/app"
 		m.mu.Lock()
 		m.info.OS = "darwin"
-		m.sessions = []proto.Session{{SessionID: "a", Cwd: folder}, {SessionID: "b", Cwd: folder}}
+		m.sessions = []proto.Session{
+			{SessionID: "a", Cwd: "/Users/someone/Desktop/project"},
+			{SessionID: "b", Cwd: "/Users/someone/Music/example"},
+		}
 		m.mu.Unlock()
 		darwin := filepath.Join(os.Getenv("PERSONA_NODE_BINARIES"), "personad-darwin-amd64")
 		copyFile(t, updatetest.VersionedProgram(t, "personad", "darwin", "amd64", "new-build"), darwin)
@@ -200,33 +200,21 @@ func TestAMacThatLosesAnAgentFolderStopsTheRollout(t *testing.T) {
 			t.Fatal(err)
 		}
 		box.expected = mac
+		var folderReads atomic.Int32
 		box.answer = func(method string) error {
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			if method == "worktree.status" && m.info.Version == "new-build" {
-				return errors.New("this computer is not letting Persona read " + folder)
+			if method == "worktree.status" {
+				folderReads.Add(1)
+				return errors.New("the computer is holding the folder for permission")
 			}
 			return nil
 		}
-		var mu sync.Mutex
-		var told []string
-		d.opts.UpdatesStopped = func(_ context.Context, machine, _, why string) error {
-			mu.Lock()
-			defer mu.Unlock()
-			told = append(told, machine+": "+why)
-			return nil
-		}
-		questions := (nodeFleet{d}).Questions("box")
-		if !slices.Contains(questions, folderQuestion+folder) || len(questions) != len((nodeFleet{d}).Questions("example-node"))+1 {
-			t.Fatalf("questions %q", questions)
-		}
+		var told atomic.Int32
+		d.opts.UpdatesStopped = func(context.Context, string, string, string) error { told.Add(1); return nil }
 		soaked(t, d)
 		time.Sleep(rollout.AnswerWait + time.Minute)
 		synctest.Wait()
-		mu.Lock()
-		defer mu.Unlock()
-		if len(told) != 1 || !strings.HasPrefix(told[0], "box: ") || !strings.Contains(told[0], folder) {
-			t.Fatalf("notices %q", told)
+		if _, commits := box.counts(); commits != 1 || folderReads.Load() != 0 || told.Load() != 0 || rolloutStep(t, d) != "" {
+			t.Fatalf("Mac commits %d, folder reads %d, notices %d, rollout stage %q", commits, folderReads.Load(), told.Load(), rolloutStep(t, d))
 		}
 		if _, commits := hub.counts(); commits != 1 {
 			t.Fatal("the hub's own machine was not updated first")
@@ -300,27 +288,6 @@ func TestAComputerThatNeverTakesTheBuildStopsNothing(t *testing.T) {
 		m.mu.Unlock()
 		if _, commits := box.counts(); commits != 1 || told.Load() != 0 || dropped != rolloutDrops || rolloutStep(t, d) != "" {
 			t.Fatalf("box commits %d, told %d, sent %d times, at %q", commits, told.Load(), dropped, rolloutStep(t, d))
-		}
-	})
-}
-
-func TestAMacRemovedSessionFolderDoesNotStopRollout(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		d, _, box, _ := rolloutFixture(t)
-		m := d.machineByID("box")
-		const gone = "/Users/someone/Desktop/removed-wt"
-		m.mu.Lock()
-		m.info.OS = "darwin"
-		m.sessions = []proto.Session{{SessionID: "a", Cwd: gone}}
-		m.mu.Unlock()
-		box.answer = func(method string) error {
-			if method == "worktree.status" {
-				return &rpc.Error{Code: proto.CodeNoFolder, Message: "missing"}
-			}
-			return nil
-		}
-		if err := (nodeFleet{d}).Ask(t.Context(), "box", folderQuestion+gone); err != nil {
-			t.Fatalf("removed folder returning CodeNoFolder stopped rollout: %v", err)
 		}
 	})
 }

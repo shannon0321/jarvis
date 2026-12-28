@@ -10,6 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/gitworktree"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
+	"github.com/shannon0321/jarvis/server/internal/pathutil"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
@@ -23,6 +24,24 @@ func (projectRootClock) WithTimeout(ctx context.Context, d time.Duration) (conte
 }
 
 func (n *Node) projectRoot(cwd string, pass map[string]string) string {
+	if !filepath.IsAbs(cwd) {
+		return ""
+	}
+	if n.discovery != nil {
+		if root, ok := pass[cwd]; ok {
+			return root
+		}
+		folder := n.sessionWorkspaceCwd(cwd)
+		if folder == "" {
+			folder = filepath.Clean(cwd)
+		}
+		root := n.lookupGitMetadata(gitPlaces, folder, "", n.discoveryGitMetadata("").physicalGitPlace).root
+		if root == "" {
+			root = folder
+		}
+		pass[cwd] = root
+		return root
+	}
 	n.projectRootsOnce.Do(func() {
 		n.projectRoots = gitworktree.NewProjectRoots(git, projectRootClock{})
 	})
@@ -83,11 +102,15 @@ func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy 
 	// and placeCodexDesktop placed it, whatever folder the App made for it (~/Documents/Codex/<date>/<name>): by its
 	// folder it was a project of its own. A subagent goes by its chat: resolveCodexHierarchy gives it its chat's place,
 	// but not when the chat is not listed (archived in the App, or read from its database without sqlite3).
-	// A project is named as the App names it when its folder is the repository's root (folderName), else by the folder,
-	// and numbered by its place in the App's sidebar (space_index, folderPlace; 0, none, for any other).
+	// A repository uses the App's project name and sidebar position when available.
 	if s.RepoRoot != "" && !app.InNoProject(chat) {
-		s.SpaceID, s.SpaceName = projectSpace+s.RepoRoot, firstNonEmpty(app.FolderName(s.RepoRoot), filepath.Base(s.RepoRoot))
-		s.SpaceIndex = int32(app.FolderPlace(s.RepoRoot))
+		resolveFolder := pathutil.Real
+		if n.discovery != nil {
+			resolveFolder = n.catalogDir
+		}
+		name, index := app.FolderPlacement(s.RepoRoot, resolveFolder)
+		s.SpaceID, s.SpaceName = projectSpace+s.RepoRoot, firstNonEmpty(name, filepath.Base(s.RepoRoot))
+		s.SpaceIndex = int32(index)
 	} else {
 		s.SpaceID, s.SpaceName = "codex-chats:"+src.home, "Codex 对话"
 	}

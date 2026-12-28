@@ -465,18 +465,19 @@ func (s *Service) machineFileRoots(ctx context.Context) proto.MachineFileRootsRe
 	}
 	seen := map[string]bool{}
 	add := func(id, label, path, kind string) {
-		if strings.TrimSpace(path) == "" {
-			return
-		}
-		res, err := s.resolveMachinePath(path, "", machinePathOptions{})
+		display, err := s.expandMachinePath(path, "")
 		if err != nil {
 			return
 		}
-		st, err := os.Stat(res.CanonicalPath)
-		if err != nil || !st.IsDir() {
+		real, st, err := s.DiscoveryStat("", display)
+		observed := err == nil && st.IsDir()
+		if !observed && !(kind == "workspace" && errors.Is(err, ErrDiscoveryProtected)) {
 			return
 		}
-		key := fold(res.CanonicalPath)
+		if !observed {
+			real = display
+		}
+		key := fold(real)
 		if seen[key] {
 			return
 		}
@@ -484,9 +485,9 @@ func (s *Service) machineFileRoots(ctx context.Context) proto.MachineFileRootsRe
 		resp.Roots = append(resp.Roots, proto.MachineFileRoot{
 			ID:     id,
 			Label:  label,
-			Path:   res.DisplayPath,
+			Path:   display,
 			Kind:   kind,
-			Exists: true,
+			Exists: observed,
 		})
 	}
 
@@ -588,7 +589,7 @@ func (s *Service) machineFileList(req proto.MachineFileListRequest) (*proto.Mach
 			Path:    entryDisplay,
 			Symlink: isSymlink,
 		}
-		if info, ierr := e.Info(); ierr == nil {
+		if info, ierr := s.entryInfo(res.CanonicalPath, e); ierr == nil {
 			item.Size = info.Size()
 			item.Mode = info.Mode().String()
 			item.Perm = uint32(info.Mode().Perm())
@@ -602,7 +603,7 @@ func (s *Service) machineFileList(req proto.MachineFileListRequest) (*proto.Mach
 			if target, rerr := os.Readlink(entryReal); rerr == nil {
 				item.LinkTarget = target
 			}
-			resolvedTarget, tst, serr := s.config.StatPath(entryReal)
+			resolvedTarget, tst, serr := s.DiscoveryStat(res.CanonicalPath, entryReal)
 			switch {
 			case serr == nil:
 				if res.RootPath != "" && !isWithinCanonicalRoot(resolvedTarget, res.RootPath) {

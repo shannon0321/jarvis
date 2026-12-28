@@ -19,7 +19,7 @@ export function useNewAgentDestination(open: boolean, preset?: NewAgentPreset | 
   const online = useMemo(() => machines.filter((m) => m.online), [machines]);
   const [mid, setMid] = useState(() => storedValue("new.machine") ?? "");
   const [cwd, setCwd] = useState("");
-  const [cwdPicked, setCwdPicked] = useState(false);
+  const [pickedFor, setPickedFor] = useState<string | null>(null);
   const [newFolderTarget, setNewFolderTarget] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceTarget | null>(null);
   const presetCwd = useRef<PresetFolder | null>(null);
@@ -28,20 +28,22 @@ export function useNewAgentDestination(open: boolean, preset?: NewAgentPreset | 
   const machine = machines.find((m) => m.id === mid);
   const manager = machine?.manager || knownDefault || defaultManager();
   const purposeManager = otherManager(machine?.manager);
+  const folderOwner = `${credential}\n${manager}\n${mid}`;
+  const cwdPicked = pickedFor === folderOwner;
   const targetOnline = online.some((m) => m.id === mid);
   const workspaceCurrent = !workspace || (workspace.owner === credential && workspace.manager === manager
     && workspace.machineId === mid && workspace.cwd === cwd && Boolean(workspace.host.trim() && workspace.workspaceId.trim()));
 
   const pickCwd = (directory: string) => {
     setCwd(directory);
-    setCwdPicked(true);
+    setPickedFor(folderOwner);
     setNewFolderTarget(null);
   };
 
   const pickNewFolder = (directory: string) => {
     const trimmed = directory.trim();
     setCwd(trimmed);
-    setCwdPicked(true);
+    setPickedFor(folderOwner);
     setNewFolderTarget(trimmed || null);
   };
 
@@ -81,7 +83,7 @@ export function useNewAgentDestination(open: boolean, preset?: NewAgentPreset | 
       pickCwd(folder.cwd);
     } else {
       setCwd(storedValue(`new.cwd.${mid}`) ?? "");
-      setCwdPicked(false);
+      setPickedFor(null);
       setNewFolderTarget(null);
     }
   }, [open, mid, purposeManager]);
@@ -93,7 +95,7 @@ export function useNewAgentDestination(open: boolean, preset?: NewAgentPreset | 
     mid, setMid, machines, machine, targetOnline, manager, purposeManager, credential,
     cwd, cwdPicked, newFolderTarget, pickCwd, pickNewFolder, sessionRecents, workspace, workspaceCurrent,
     useTemporary: () => {
-      setCwdPicked(false);
+      setPickedFor(null);
       setNewFolderTarget(null);
     },
     clearWorkspace: () => {

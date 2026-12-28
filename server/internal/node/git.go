@@ -14,6 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/node/files"
+	"github.com/shannon0321/jarvis/server/internal/pathutil"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -214,16 +217,74 @@ func parseLog(out string) []GitCommit {
 	return list
 }
 
-func (n *Node) gitStatus(ctx context.Context, cwd string) (*GitStatus, error) {
+// gitStatusRoot is shared by the panel and its watcher. Git refreshes index
+// entries outside even a positive pathspec, so a broad worktree cannot be polled.
+func (n *Node) gitStatusRoot(ctx context.Context, cwd string, timeout time.Duration) (string, error) {
 	dir, err := n.gitDir(cwd)
+	if err != nil {
+		return "", err
+	}
+	if n.discovery != nil {
+		dir, err = n.fileService().DiscoveryPath(dir, pathutil.Abs(dir))
+		if err != nil {
+			return "", err
+		}
+		var blocked error
+		resolve := func(path string) (string, error) {
+			real, err := n.fileService().DiscoveryPath(dir, path)
+			if errors.Is(err, files.ErrDiscoveryProtected) || errors.Is(err, errICloud) || errors.Is(err, errOffLimits) {
+				blocked = err
+			}
+			return real, err
+		}
+		checkout := resolvedGitMetadata(resolve).checkout(dir)
+		if checkout.gitDir != "" {
+			shared := checkout.commonDir
+			if shared == "" {
+				shared = checkout.gitDir
+			}
+			for _, path := range []string{
+				filepath.Join(checkout.gitDir, "HEAD"),
+				filepath.Join(shared, "config"),
+				filepath.Join(checkout.gitDir, "config.worktree"),
+			} {
+				_, _ = resolve(path)
+			}
+		}
+		if blocked != nil {
+			return "", blocked
+		}
+		if checkout.worktree != "" {
+			if err := n.checkGitStatusRoot(ctx, dir, checkout.worktree); err != nil {
+				return "", err
+			}
+		}
+	}
+	root, err := gitTimed(ctx, dir, timeout, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", nil
+	}
+	root = strings.TrimSpace(root)
+	return root, n.checkGitStatusRoot(ctx, dir, root)
+}
+
+func (n *Node) checkGitStatusRoot(ctx context.Context, dir, root string) error {
+	if n.discovery != nil && (!n.discovery.CanGitWalk(root) || !n.discovery.Allows(dir, root)) {
+		return refusal("git_worktree_protected", i18n.T(i18n.From(ctx), "rpc-errors.git_worktree_protected",
+			i18n.Args{"path": root}), nil)
+	}
+	return nil
+}
+
+func (n *Node) gitStatus(ctx context.Context, cwd string) (*GitStatus, error) {
+	root, err := n.gitStatusRoot(ctx, cwd, gitTimeout)
 	if err != nil {
 		return nil, err
 	}
-	root, err := git(ctx, dir, "rev-parse", "--show-toplevel")
-	if err != nil {
+	if root == "" {
 		return &GitStatus{IsRepo: false, Files: []GitFile{}, Commits: []GitCommit{}}, nil
 	}
-	st := &GitStatus{IsRepo: true, Root: strings.TrimSpace(root), Files: []GitFile{}, Commits: []GitCommit{}}
+	st := &GitStatus{IsRepo: true, Root: root, Files: []GitFile{}, Commits: []GitCommit{}}
 	out, err := git(ctx, st.Root, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all")
 	if err != nil {
 		return nil, err

@@ -526,38 +526,14 @@ func (m *Machine) deployRecord(ctx context.Context) nodeDeployRecord {
 	return record
 }
 
-// folderQuestion asks whether the node reads an Agent's folder, the folder after it (worktree.status, which answers for
-// any folder it can read, a removed one too). A held folder hangs it, so it has a shorter wait than other questions,
-// for a Mac with many held folders still to be updated in time.
-const (
-	folderQuestion = "worktree.status "
-	folderWait     = 12 * time.Second
-)
-
-// Questions are what a computer is asked before and after an update: its Agents' list, each CLI's own settings, the
-// launchers it lists, and on a Mac each Agent's folder. macOS takes an update of an unsigned node for a new program and
-// holds its folders back until allowed (AGENTS/operations/mac-node-signing.md), which nothing else here sees.
-func (f nodeFleet) Questions(id string) []string {
+// Questions are the control-plane checks before and after an update. Opening
+// a historical workspace can request macOS privacy permission by itself.
+func (f nodeFleet) Questions(_ string) []string {
 	out := []string{"sessions.list"}
 	for _, cli := range devicewire.AgentSettings {
 		out = append(out, cli.List)
 	}
-	out = append(out, "launchers.list")
-	if m := f.d.machineByID(id); m != nil {
-		var folders []string
-		m.mu.Lock()
-		if m.info.OS == "darwin" {
-			for i := range m.sessions {
-				if s := &m.sessions[i]; s.Cwd != "" && !s.IsDeleted() {
-					folders = append(folders, folderQuestion+s.Cwd)
-				}
-			}
-		}
-		m.mu.Unlock()
-		slices.Sort(folders)
-		out = append(out, slices.Compact(folders)...)
-	}
-	return out
+	return append(out, "launchers.list")
 }
 
 var cliNames = map[string]string{"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
@@ -571,28 +547,12 @@ func (f nodeFleet) Ask(ctx context.Context, id, question string) error {
 	var answer struct {
 		Sessions []proto.Session `json:"sessions"`
 	}
-	method, params := question, map[string]any{}
-	folder, isFolder := strings.CutPrefix(question, folderQuestion)
-	if isFolder {
-		method, params = "worktree.status", map[string]any{"cwd": folder}
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, folderWait)
-		defer cancel()
-	}
-	err := m.call(ctx, method, params, &answer)
+	err := m.call(ctx, question, map[string]any{}, &answer)
 	if err == nil {
-		return nil
-	}
-	var re *rpc.Error
-	if isFolder && errors.As(err, &re) && re.Code == proto.CodeNoFolder {
-		// The node stat'd the folder and found it gone; macOS TCC did not block it.
 		return nil
 	}
 	args := i18n.Args{"err": err.Error()}
 	switch {
-	case isFolder:
-		args["path"] = folder
-		return i18n.Err("devices-deploy.rollout_folder", args)
 	case question == "sessions.list":
 		return i18n.Err("devices-deploy.rollout_agents", args)
 	case question == "launchers.list":

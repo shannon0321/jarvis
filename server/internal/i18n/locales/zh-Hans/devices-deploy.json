@@ -30,7 +30,6 @@
   "rolled_back": "node 更新后仍运行旧版，可能已回滚；请检查电脑状态后手动重试",
   "rollout_gone": "发去新版本后，这台电脑没有回来",
   "rollout_late": "发去新版本 {wait}后，这台电脑跑的还是 {version}",
-  "rollout_folder": "读不到一个 Agent 的目录 {path}：{err}",
   "rollout_agents": "列不出它的 Agent：{err}",
   "rollout_settings": "读不到它的 {cli} 设置：{err}",
   "rollout_launchers": "列不出它的启动器：{err}",

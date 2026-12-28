@@ -27,6 +27,7 @@ var (
 	ErrOffLimits = ProtectedPathError("this path holds secrets and is not readable remotely")
 	// ErrLeavesConversation: a path in a conversation's own folder (Config.ConversationPath) whose links lead out of it.
 	ErrLeavesConversation = ProtectedPathError("this path leads out of its conversation's folder and is not readable remotely")
+	ErrDiscoveryProtected = errors.New("protected directory outside the selected folder")
 	// ErrTooManyLinks: more than maxLinks links on the way (a loop of links): the file tree marks such links as broken.
 	ErrTooManyLinks = errors.New("too many links")
 )
@@ -327,11 +328,31 @@ func homeRel(p, home string) (string, bool) {
 // before looking at it. A component that is not there ends the walk: the rest is joined on as written, and the error
 // is the one looking at it gave (fs.ErrNotExist, fs.ErrPermission).
 func (s *Service) RealPath(path string) (string, error) {
+	if err := s.OffLimits(path); err != nil {
+		return "", err
+	}
+	return s.realPath(path, s.OffLimitsResolved)
+}
+
+// WorkspacePath follows an explicitly named workspace's aliases and refuses
+// iCloud Drive before entering it.
+func (s *Service) WorkspacePath(path string) (string, error) {
+	return s.realPath(path, rejectICloud)
+}
+
+func rejectICloud(path string) error {
+	if InICloud(path) {
+		return ErrICloud
+	}
+	return nil
+}
+
+func (s *Service) realPath(path string, check func(string) error) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("path is not absolute: %s", path)
 	}
-	if err := s.OffLimits(path); err != nil {
-		return "", err
+	if err := rejectICloud(path); err != nil {
+		return path, err
 	}
 	vol := filepath.VolumeName(path)
 	done := vol + string(filepath.Separator)
@@ -348,7 +369,10 @@ func (s *Service) RealPath(path string) (string, error) {
 			continue
 		}
 		next := filepath.Join(done, c)
-		if err := s.OffLimitsResolved(next); err != nil {
+		if err := check(next); err != nil {
+			if errors.Is(err, ErrDiscoveryProtected) || errors.Is(err, ErrICloud) {
+				return filepath.Join(append([]string{next}, pending...)...), err
+			}
 			return "", err
 		}
 		st, err := os.Lstat(next)
@@ -358,7 +382,7 @@ func (s *Service) RealPath(path string) (string, error) {
 			// A remainder that climbs (..) could lead anywhere once cleaned, so only one below next is looked at.
 			rest := filepath.Join(append([]string{next}, pending...)...)
 			if !slices.Contains(pending, "..") {
-				if err := s.OffLimitsResolved(rest); err != nil {
+				if err := check(rest); err != nil {
 					return "", err
 				}
 			}
@@ -377,6 +401,14 @@ func (s *Service) RealPath(path string) (string, error) {
 		target, err := os.Readlink(next)
 		if err != nil {
 			return "", err
+		}
+		destination := target
+		if !filepath.IsAbs(destination) {
+			destination = filepath.Join(done, destination)
+		}
+		resolved := filepath.Join(append([]string{destination}, pending...)...)
+		if InICloud(resolved) {
+			return resolved, ErrICloud
 		}
 		if filepath.IsAbs(target) {
 			v := filepath.VolumeName(target)
@@ -431,6 +463,71 @@ func (s *Service) StatSafe(path string) (string, os.FileInfo, error) {
 	}
 	st, err := os.Stat(real)
 	return real, st, err
+}
+
+func (s *Service) allowsDiscovery(scope, path string) bool {
+	return s.config.Discovery == nil || s.config.Discovery.Allows(scope, path)
+}
+
+// DiscoveryStat inspects metadata without entering an unselected protected
+// folder, including when it is reached through a symlink.
+func (s *Service) DiscoveryStat(scope, path string) (string, os.FileInfo, error) {
+	if s.config.Discovery == nil {
+		return s.config.StatPath(path)
+	}
+	real, err := s.DiscoveryPath(scope, path)
+	if err != nil {
+		return "", nil, err
+	}
+	st, err := os.Stat(real)
+	return real, st, err
+}
+
+// DiscoveryPath resolves aliases before an implicit read. A privacy refusal
+// includes the path reached so directory rules can match that spelling.
+func (s *Service) DiscoveryPath(scope, path string) (string, error) {
+	path = pathutil.Abs(path)
+	if s.config.Discovery == nil {
+		return s.config.RealPath(path)
+	}
+	if InICloud(path) {
+		return path, ErrICloud
+	}
+	if !s.allowsDiscovery(scope, path) {
+		return path, ErrDiscoveryProtected
+	}
+	if err := s.OffLimits(path); err != nil {
+		return "", err
+	}
+	return s.realPath(path, func(path string) error {
+		if InICloud(path) {
+			return ErrICloud
+		}
+		if !s.allowsDiscovery(scope, path) {
+			return ErrDiscoveryProtected
+		}
+		return s.OffLimitsResolved(path)
+	})
+}
+
+// DiscoveredDirectory canonicalizes a recorded workspace when it can be
+// checked. Protected workspaces keep their recorded path until selected.
+func (s *Service) DiscoveredDirectory(path string) string {
+	real, st, err := s.DiscoveryStat("", path)
+	if errors.Is(err, ErrDiscoveryProtected) || errors.Is(err, ErrOffLimits) {
+		return path
+	}
+	if err != nil || !st.IsDir() {
+		return ""
+	}
+	return real
+}
+
+func (s *Service) entryInfo(scope string, entry os.DirEntry) (os.FileInfo, error) {
+	if !s.allowsDiscovery(scope, filepath.Join(scope, entry.Name())) {
+		return nil, ErrDiscoveryProtected
+	}
+	return entry.Info()
 }
 
 // ProtectsCommandPath reports whether a shell argument names a Persona credential.

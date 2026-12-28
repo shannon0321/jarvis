@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/node/files"
+	"github.com/shannon0321/jarvis/server/internal/node/folderaccess"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -62,8 +65,16 @@ func (n *Node) guardAgentDirectory(ctx context.Context, cwd string) error {
 	return nil
 }
 
-// folderReadable refuses what would use cwd while this computer does not let the node read it (folderaccess); nothing
-// was done then.
+func (n *Node) listSelectedFolder(path string) error {
+	real, err := n.fileService().WorkspacePath(path)
+	if err != nil {
+		return err
+	}
+	return folderaccess.List(real)
+}
+
+// folderReadable refuses a folder the computer holds back. The caller's own
+// operation reports ordinary errors such as a missing directory.
 func (n *Node) folderReadable(ctx context.Context, cwd string) error {
 	cwd = proto.ExpandHome(strings.TrimSpace(cwd), n.home)
 	if !filepath.IsAbs(cwd) {
@@ -71,7 +82,10 @@ func (n *Node) folderReadable(ctx context.Context, cwd string) error {
 	}
 	held, err := n.folders.Held(ctx, cwd)
 	if !held {
-		return err
+		if errors.Is(err, files.ErrICloud) || errors.Is(err, files.ErrOffLimits) {
+			return err
+		}
+		return ctx.Err()
 	}
 	program := "persona-node"
 	if n.exe != "" {

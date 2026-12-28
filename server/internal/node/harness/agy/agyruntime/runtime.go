@@ -53,6 +53,8 @@ type RuntimeConfig struct {
 	ContextHistory func(string) agy.ContextSnapshot
 	Start          func(ctx context.Context, id, cwd, launcher, ticket string, profile ServerProfile) (Server, error)
 	RefreshBinding func(ctx context.Context, id, ticket string) error
+	// WorkspaceDirectory verifies a recorded cwd without probing unselected private folders.
+	WorkspaceDirectory func(string) string
 	// IdleTTL is how long a session's server may sit idle before it is stopped (idle.go); 0 keeps it as long as the
 	// controller runs.
 	IdleTTL time.Duration

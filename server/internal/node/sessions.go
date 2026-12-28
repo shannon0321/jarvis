@@ -347,7 +347,7 @@ func (a *sessionInventory) ToolLoop(id string) *proto.ToolLoop { return a.n.tool
 func (a *sessionInventory) DecorateKeptRow(s *proto.Session) {
 	n := a.n
 	s.WorkspaceCwd = n.sessionWorkspaceCwd(s.Cwd)
-	fillGitPlace(s) // project, worktree and branch for the apps' tree (gitplace.go)
+	n.fillDiscoveredGitPlace(s, "")
 	s.SetForkSupport(n.forkable(*s))
 	if s.Capabilities != nil && s.Capabilities.Harness == nil {
 		harnesscaps.Decorate(s)

@@ -27,7 +27,7 @@ func TestBlockedGitHeadDoesNotHideWorkingSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := gitPlaces
-	gitPlaces = newGitPlaceCache(readGitPlace)
+	gitPlaces = newGitPlaceCache(localGitMetadata().readGitPlace)
 	defer func() { gitPlaces = old }()
 	const id = "0d000000-0000-4000-8000-000000002750"
 	n.agents[id] = host.Agent{Agent: "claude", Cwd: repo, AgentStatus: proto.StatusWorking}

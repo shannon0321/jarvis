@@ -261,7 +261,7 @@ func (n *Service) dirSignature(d fsWatchDir) string {
 	h := fnv.New64a()
 	for _, e := range shown {
 		fmt.Fprintf(h, "%s\x00%d\x00", e.Name(), e.Type())
-		if info, err := e.Info(); err == nil {
+		if info, err := n.entryInfo(real, e); err == nil {
 			fmt.Fprintf(h, "%d\x00%d\x00", info.Size(), info.ModTime().UnixNano())
 		}
 	}

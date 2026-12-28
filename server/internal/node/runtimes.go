@@ -296,7 +296,8 @@ func (h *runtimeConn) row(id string) (proto.Session, bool) {
 	return proto.Session{}, false
 }
 
-// setSessionsLocked replaces the list and its index together. The caller holds h.mu.
+// setSessionsLocked replaces the list and its index together. The caller holds
+// h.mu. Once published, a list's rows can be read outside the lock.
 func (h *runtimeConn) setSessionsLocked(rows []proto.Session) {
 	h.sessions = rows
 	h.rowIndex = nil

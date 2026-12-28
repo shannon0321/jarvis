@@ -32,7 +32,6 @@
   "rolled_back": "The node still runs the old version after updating and may have rolled back. Check the computer’s status and retry manually.",
   "rollout_gone": "It was sent the new build and did not come back.",
   "rollout_late": "{wait} after it was sent the new build, it still runs {version}.",
-  "rollout_folder": "It cannot read an Agent folder, {path}: {err}",
   "rollout_agents": "It cannot list its Agents: {err}",
   "rollout_settings": "It cannot read {cli}’s settings: {err}",
   "rollout_launchers": "It cannot list its launchers: {err}",

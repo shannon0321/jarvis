@@ -143,5 +143,6 @@
   "create_dir_reserved": "不能自动创建受管或保留目录 {path}（例如 worktrees、assistant 或 tracks 目录）。请选择普通项目目录。",
   "create_dir_parent_missing": "父目录 {parent} 不存在，无法自动创建 {path}。请确认路径属于这台电脑且父目录已存在。",
   "folder_unreadable": "这台电脑没有让 Persona 读取 {path}，这次操作没有执行。Mac 上更新节点后常见：请在这台 Mac 的弹窗里点「允许」，或到「系统设置 › 隐私与安全性 › 文件与文件夹」打开 {program} 的权限，然后重试。",
+  "git_worktree_protected": "读取 {path} 的 Git 状态会扫描未选中的 macOS 隐私保护目录。",
   "agy_start_timeout": "Antigravity 在 {seconds} 秒内没有打开对话，这次启动已结束。消息没有发出，请重试。"
 }
