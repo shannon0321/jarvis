@@ -29,7 +29,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
-	"github.com/shannon0321/jarvis/server/internal/taskworkspace"
 )
 
 // ---- dispatching a plan ----
@@ -208,11 +207,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 			row := s.taskTodoRow(ctx, t.ReservedTodoID, title, t.Prompt, origin, p.ID, t.Project)
 			row.PartOf, row.After = t.PartOf, t.After
 			row.RoomID, row.PublicTitle = t.RoomID, t.PublicTitle
-			if t.containerWorkspace() && len(t.Workspace.Container.SelectedRepoIDs) > 0 {
-				todo, err = s.createTaskTodoWithRepositories(ctx, row, t.Workspace.Container.SelectedRepoIDs)
-			} else {
-				todo, err = s.insertTodo(ctx, row)
-			}
+			todo, err = s.insertTodo(ctx, row)
 		}
 		if err != nil {
 			t.Error = err.Error()
@@ -926,12 +921,6 @@ func (s *Service) finishPlanStart(ctx context.Context, conversation string, t Pl
 	}
 	if perr := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
 		pt.Error = err.Error()
-		var problem *taskworkspace.Problem
-		if errors.As(err, &problem) {
-			pt.WorkspaceError = problem
-		} else if t.backendWorkspace() && t.backendRequest != nil {
-			pt.WorkspaceError = taskworkspace.Failure("engine_start_failed", "start", t.backendRequest.OperationID, "", t.Cwd)
-		}
 		pt.ErrorCode, pt.ErrorArgs, pt.RetryWith = code, args, retryWith
 		if remedied && pt.Start != nil {
 			pt.Start.State, pt.Start.Pane, pt.Start.At = remedyFailed, "", time.Now().UTC()
@@ -1260,7 +1249,6 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 	// other tasks recorded since p was read stays.
 	if err := s.patchPlanTask(ctx, p.ID, i, func(pt *PlanTask) {
 		*pt = t
-		pt.WorkspaceError = nil
 		pt.Error, pt.ErrorCode, pt.ErrorArgs, pt.RetryWith = "", "", nil, nil
 	}); err != nil {
 		s.logf("plan %s: %v", p.ID, err)

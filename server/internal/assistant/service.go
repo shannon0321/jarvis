@@ -968,7 +968,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	if err != nil {
 		return beforeNodeWrite(method, err)
 	}
-	p := DeviceCall{Device: device, Method: nodeMethod(method, params), Params: raw}
+	p := DeviceCall{Device: device, Method: method, Params: raw}
 	cctx, cancel, bounded := toolNodeContext(ctx, method) // a model's tool waits for a silent node only so long (tool_node_wait.go)
 	if err := s.admitSupervisedWrite(ctx, device, method, params); err != nil {
 		cancel()

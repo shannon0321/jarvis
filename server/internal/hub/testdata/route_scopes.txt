@@ -236,7 +236,6 @@ todos.read           GET /api/v1/todos/{id}/decisions
 -                    GET /api/v1/todos/{id}/images/{image}
 -                    GET /api/v1/todos/{id}/lifecycle
 todos.read           GET /api/v1/todos/{id}/repositories
-todos.read           GET /api/v1/todos/{id}/workspace-rules
 -                    GET /api/v1/ui/prefs
 -                    GET /api/v1/usage/days
 -                    GET /api/v1/usage/hours
@@ -329,7 +328,6 @@ assistant.ask        POST /api/v1/assistant/conversations
 -                    POST /api/v1/assistant/tasks/{id}/skip-next
 -                    POST /api/v1/assistant/wiring/dry-run
 -                    POST /api/v1/assistant/wiring/pause
-todos.write          POST /api/v1/assistant/workspace-naming/preview
 -                    POST /api/v1/auth/pair-codes
 -                    POST /api/v1/auth/password/finish
 -                    POST /api/v1/auth/password/start
@@ -462,7 +460,6 @@ todos.write          POST /api/v1/todos/{id}/decisions
 -                    POST /api/v1/todos/{id}/execution/resume
 -                    POST /api/v1/todos/{id}/retry
 -                    POST /api/v1/todos/{id}/start/answer
-todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 -                    POST {adminUploadPath}
 -                    POST {base}/catalog/preview
 -                    POST {base}/markets
@@ -520,7 +517,6 @@ todos.write          PUT /api/v1/todos/{id}/repositories
 -                    PUT /api/v1/todos/{id}/seen
 todos.write          PUT /api/v1/todos/{id}/spaces/{mid}/{space...}
 -                    PUT /api/v1/todos/{id}/thread
-todos.write          PUT /api/v1/todos/{id}/workspace-rules
 -                    PUT /api/v1/ui/prefs
 -                    PUT {base}/market-settings
 -                    PUT {base}/markets/{mid}

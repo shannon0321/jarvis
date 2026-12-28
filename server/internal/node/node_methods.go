@@ -198,7 +198,7 @@ var (
 	deliveryAliases = []methodName{nodeproto.SourceSend, nodeproto.OwnerInterrupt, nodeproto.OwnerCardAnswer}
 
 	// reservedMethodPrefixes are the namespaces handleMethod hands to a dispatcher of their own (assistantSegment,
-	// backendGit, handleUpdate, taskWorkspace, handlePlugins), before the table or after it: a table entry under one
+	// handleUpdate, handlePlugins), before the table or after it: a table entry under one
 	// would never be reached, or would take the method from its dispatcher.
-	reservedMethodPrefixes = []string{"assistant.segment.", methodGitBackendPrefix, "node.update.", "task.workspace.", "plugin.node."}
+	reservedMethodPrefixes = []string{"assistant.segment.", "node.update.", "plugin.node."}
 )

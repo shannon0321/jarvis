@@ -11,28 +11,22 @@ import (
 )
 
 const (
-	workspaceBackend   = tasks.WorkspaceBackend
-	workspaceContainer = tasks.WorkspaceContainer
-	workspaceNone      = tasks.WorkspaceNone
-	workspaceNew       = tasks.WorkspaceNew
-	workspaceExisting  = tasks.WorkspaceExisting
+	workspaceNone     = tasks.WorkspaceNone
+	workspaceNew      = tasks.WorkspaceNew
+	workspaceExisting = tasks.WorkspaceExisting
 )
 
 // Keep the existing plan API types available to Manager callers.
 type (
-	TaskWorkspace               = tasks.TaskWorkspace
-	TaskWorkspaceResolved       = tasks.TaskWorkspaceResolved
-	BackendWorkspaceSelection   = tasks.BackendWorkspaceSelection
-	ContainerWorkspaceSelection = tasks.ContainerWorkspaceSelection
-	BackendLaunchRepository     = tasks.BackendLaunchRepository
+	TaskWorkspace         = tasks.TaskWorkspace
+	TaskWorkspaceResolved = tasks.TaskWorkspaceResolved
 )
 
 func (s *Service) newTaskDomain() *tasks.Domain {
 	machines := taskMachines{s}
 	return tasks.New(tasks.Dependencies{
-		SeatStore:    storeOf[tasks.SeatStore](s),
-		BackendNodes: backendTaskNodes{s}, BackendStore: storeOf[tasks.BackendWorkspaceStore](s), BackendNaming: func() tasks.BackendWorkspacePlans { st, _ := s.store().(workspaceNamingStore); return st },
-		Delivery: taskDelivery{s}, Herdr: herdrTaskWorkspaces{s}, Machines: machines, Placement: machines, Plans: storeOf[tasks.PlanStore](s),
+		SeatStore: storeOf[tasks.SeatStore](s),
+		Delivery:  taskDelivery{s}, Herdr: herdrTaskWorkspaces{s}, Machines: machines, Placement: machines, Plans: storeOf[tasks.PlanStore](s),
 		Workspaces: taskWorkspaceNodes{s}, Now: time.Now, Logf: s.logf,
 	})
 }
@@ -76,14 +70,6 @@ func (taskWorkspaceNodes) ReadRepositoryRoot(status proto.WorktreeStatus) string
 }
 
 func (s *Service) validateTaskWorkspace(ctx context.Context, t *PlanTask) error {
-	if t.Workspace == nil {
-		if ids := s.inferredSharedBranchContainerRepos(ctx, *t); len(ids) >= 2 {
-			t.Workspace = &TaskWorkspace{Mode: workspaceContainer, Container: &ContainerWorkspaceSelection{SelectedRepoIDs: ids}}
-		}
-	}
-	if t.backendWorkspace() {
-		return s.resolveBackendTask(ctx, t)
-	}
 	if t.Agent != nil {
 		if c, ok := s.session(ctx, t.Agent.Machine, t.Agent.Session); ok && t.Cwd == c.Cwd {
 			return nil // it is there; once that folder is gone, a new Agent opens in its repository (launchTaskSeat)

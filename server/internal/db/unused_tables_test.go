@@ -19,9 +19,13 @@ import (
 // keptUnused are tables that no code names and that stay all the same: the owner's ask of 2026-12-28
 // (odc_ab153d13e670), who was offered to drop them with 42 others and said no. They are no leftovers to clean up.
 var keptUnused = map[string]string{
-	"subscriptions":            "the owner keeps it",
-	"legacy_schema_migrations": "the owner keeps it: the migrations PostgreSQL had applied before SQLite took over",
-	"a2a_spawn_turns":          "kept for rollback compatibility after its last reader was removed, until owner approval to drop",
+	"subscriptions":             "the owner keeps it",
+	"legacy_schema_migrations":  "the owner keeps it: the migrations PostgreSQL had applied before SQLite took over",
+	"a2a_spawn_turns":           "kept for rollback compatibility after its last reader was removed, until owner approval to drop",
+	"task_workspace_heads":      "empty backend task-workspace table kept for rollback compatibility until owner approval to drop",
+	"task_workspace_operations": "empty backend task-workspace table kept for rollback compatibility until owner approval to drop",
+	"todo_workspace_rules":      "empty backend task-workspace table kept for rollback compatibility until owner approval to drop",
+	"workspace_naming_plans":    "empty backend task-workspace table kept for rollback compatibility until owner approval to drop",
 }
 
 // A table whose last reader is removed is removed too: each one the migrations leave is named by code, or the owner

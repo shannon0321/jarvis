@@ -66,7 +66,7 @@ func herdrTaskHost(params map[string]any) bool {
 // that predates this change); non-herdr leaders never lose their explicit workspace_id.
 func (s *Service) withTaskSpaceStart(ctx context.Context, t PlanTask, m Device, params map[string]any) (context.Context, func(), error) {
 	root := taskSpaceRoot(t)
-	if t.backendWorkspace() || root == "" || !herdrTaskHost(params) {
+	if root == "" || !herdrTaskHost(params) {
 		return ctx, func() {}, nil
 	}
 	space, unlock, err := s.taskWorkflow.PrepareHerdrStart(ctx, root, m.ID, t.Title, t.Role == roleLeader && t.Parent == "")

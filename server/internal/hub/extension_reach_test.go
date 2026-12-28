@@ -170,8 +170,6 @@ func TestTodoRepositoryRoutesStayOnTheirManager(t *testing.T) {
 	for _, route := range []struct{ method, suffix, body string }{
 		{"GET", "/repositories", ""},
 		{"PUT", "/repositories", `{}`},
-		{"GET", "/workspace-rules", ""},
-		{"PUT", "/workspace-rules", `{"expected_revision":0,"workspace_rules":null}`},
 	} {
 		beforeA, beforeB := len(reached(a)), len(reached(b))
 		ownPath := "/api/v1/todos/todo-b" + route.suffix
@@ -299,13 +297,7 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		"GET /api/v1/todos/{id}":              "manager",
 		"GET /api/v1/todos/{id}/repositories": "manager", // associations stay with the todo's manager
 		"PUT /api/v1/todos/{id}/repositories": "manager",
-		// The Todo's owner selects the manager; sample previews use the token's own manager.
-		// The manager checks machine_id before resolving a preview or saving a plan.
-		"GET /api/v1/todos/{id}/workspace-rules":           "manager",
-		"PUT /api/v1/todos/{id}/workspace-rules":           "manager",
-		"POST /api/v1/todos/{id}/workspace-naming/preview": "manager",
-		"POST /api/v1/assistant/workspace-naming/preview":  "manager",
-		"POST /api/v1/todos":                               "manager", "PATCH /api/v1/todos/{id}": "manager",
+		"POST /api/v1/todos":                  "manager", "PATCH /api/v1/todos/{id}": "manager",
 		"POST /api/v1/todos/{id}/decisions":                 "manager",
 		"PUT /api/v1/todos/{id}/agents/{mid}/{sid}":         "path",
 		"DELETE /api/v1/todos/{id}/agents/{mid}/{sid}":      "path",

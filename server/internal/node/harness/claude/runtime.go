@@ -200,8 +200,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	closed := make(chan error, 1)
 	go func() { closed <- peer.Serve(ctx, conn) }()
 	caps := map[string]any{
-		"backend_workspace_root": true,
-		"tool_preparation":       c.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{ResumeExisting: true}),
+		"tool_preparation": c.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{ResumeExisting: true}),
 	}
 	for _, cap := range []string{"start", "send", "interrupt", "interrupt_queue", "rename", "close", "fork", "rewind", "archive", "readonly", "modes", "model", "models", "history", "check"} {
 		caps[cap] = true

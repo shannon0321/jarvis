@@ -151,10 +151,6 @@ func (n *Node) typeStartMode(ctx context.Context, launch host.Launcher, created 
 		}
 		return nil, err
 	}
-	backend := backendLaunchFrom(ctx)
-	if backend != nil {
-		cmd = cdThen(backend.executor.journal.Plan.RootPath, cmd, shells...)
-	}
 	useStartFile := n.typesStartFile(launch, shells...)
 	t := &typedStart{launch: launch, created: created, line: cmd}
 	bash := ""
@@ -183,15 +179,6 @@ func (n *Node) typeStartMode(ctx context.Context, launch host.Launcher, created 
 		// The shell parses this as part of the launch line. It exits when the CLI leaves, without reading input
 		// that could have arrived while the CLI was exiting.
 		t.line += "; exit"
-	}
-	if backend != nil {
-		if err := backend.beforeDispatch(anchor); err != nil {
-			t.done()
-			if closeOnError {
-				n.closeNewTab(ctx, launch, created, ws)
-			}
-			return nil, err
-		}
 	}
 	if err := launch.Run(ctx, created.Pane, t.line); err != nil {
 		t.done()

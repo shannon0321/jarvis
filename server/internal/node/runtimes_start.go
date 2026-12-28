@@ -155,18 +155,6 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	if len(p.Images) > 0 {
 		params["images"] = p.Images
 	}
-	if b := backendLaunchFrom(ctx); b != nil {
-		h.mu.Lock()
-		supported := h.hello.Caps.BackendWorkspaceRoot
-		h.mu.Unlock()
-		if !supported {
-			return nil, refusal("backend_workspace_unsupported", "This runtime cannot start in a prepared task directory.", nil)
-		}
-		params["backend_workspace_root"] = true
-		if err := b.beforeDispatch(p.SessionID); err != nil {
-			return nil, err
-		}
-	}
 	sentAt := time.Now()
 	if p.SessionID != "" && p.Prompt != "" {
 		n.ttft.arm(p.SessionID, sentAt, "")

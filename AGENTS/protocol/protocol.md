@@ -3711,7 +3711,7 @@ The web's file panel and Git panel refresh automatically while open (`web/src/li
 
 The manager ↔ node protocol (the `node.*`, `sessions.*`, `session.*`… RPC over ssh, Persona Link, tailcat or a member hub) carries a version and capabilities, so a device and a manager built from different commits work together. The constants live in `server/internal/nodeproto` (a pure contract package that imports nothing).
 
-- The manager's first call is `node.info`. Besides what the node is, it answers `protocol` (the node protocol it speaks, an integer), `protocol_min` (the oldest manager protocol it still answers), `program` and `executable` (`personad` or `persona-node`, and the file it runs from: an update brings the same kind of program to that file; older nodes leave both out and run personad) and `capabilities` (stable names: `sessions`, `model_configuration`, `assistant_service_tier`, `session_start_speed`, `node_update`, `engines`, `machine_uid`, `herdr_server`, `plugin_node_call`, `ultracode`, `preview`, `clipboard`, `launcher_switch`, `model_http`, `engine_switch`, `model_run`, `pane_cwd`, `node_update_idle`, `pane_new_space`, `machine_diagnose`, `start_goal`, `start_continue`, `start_answer`, `launcher_check_assistant_turn`, `assistant_tool_search_fallback`, `session_skills_v1`, `mcp_wait_v1`, `node_lanes_v1`, `task_workspace_v1`, `worktree_reclaim_v1`, `resume_outside_health`, `deny_dirs_v1`, `track_spaces_v1`, `track_inbox_v1`, `track_recordings_v1`, `rule_notice_v1`). A name is never renamed or reused; a node drops one only together with a protocol bump.
+- The manager's first call is `node.info`. Besides what the node is, it answers `protocol` (the node protocol it speaks, an integer), `protocol_min` (the oldest manager protocol it still answers), `program` and `executable` (`personad` or `persona-node`, and the file it runs from: an update brings the same kind of program to that file; older nodes leave both out and run personad) and `capabilities` (stable names: `sessions`, `model_configuration`, `assistant_service_tier`, `session_start_speed`, `node_update`, `engines`, `machine_uid`, `herdr_server`, `plugin_node_call`, `ultracode`, `preview`, `clipboard`, `launcher_switch`, `model_http`, `engine_switch`, `model_run`, `pane_cwd`, `node_update_idle`, `pane_new_space`, `machine_diagnose`, `start_goal`, `start_continue`, `start_answer`, `launcher_check_assistant_turn`, `assistant_tool_search_fallback`, `session_skills_v1`, `mcp_wait_v1`, `node_lanes_v1`, `worktree_reclaim_v1`, `resume_outside_health`, `deny_dirs_v1`, `track_spaces_v1`, `track_inbox_v1`, `track_recordings_v1`, `rule_notice_v1`). A name is never renamed or reused; a node drops one only together with a protocol bump.
 - **What the manager keeps.** The manager keeps the `node.info` a connection began with for as long as that connection lasts, and reads the node's home, data directory and `executable` from it (`devices.Summary`) rather than asking again: a node works `node.info` out whole on every call, Claude Code's version from an interactive login shell included, which takes seconds on a computer whose shell is slow to start. A task handoff names that `executable` to a terminal Agent without the Persona MCP tools; the node is asked, within a second, only when the manager holds no absolute path for it.
 - The protocol version rises only for a change an older peer cannot follow (a method whose params or results change meaning). Additions are new capabilities, and the manager checks the capability before using them.
 - The manager drives a node when `protocol >= MinVersion`, `protocol_min <= Version` (both the manager's) and the node has every required capability (today `sessions`). Otherwise the node is **incompatible**: it stays connected and shows in the machine list, but is not configured, listed or watched, and every call except `ping`, `sessions.list`, `node.info` and `node.update.*` is refused with `node_outdated` (so it can still be updated). The machine list says why in `node_incompatible`: `node_protocol_old` (update the node) or `node_protocol_new` (the node needs a newer manager).
@@ -5534,43 +5534,6 @@ not installed.
 The manager prepends a hidden `<persona-context kind="conversation-role">` header to the first user message for a delegated Worker or Supervisor Agent. Every runtime receives the same prompt. Verified terminal-only tool instructions go in the header when needed. Assignment, criteria, project facts and effective decisions stay in the message, followed by attachments. If the node has an `agent-rules.md` file in its data directory, it includes those rules as hidden context on the first message of a new Agent session.
 
 Workers report through `report_to_supervisor`. Who supervises a to-do is its own `supervisor_choice` (`agent`, `main`, or absent to follow), else that of the open to-do it is `part_of`, else its conversation; the owner sets it with `PATCH /api/v1/todos/{id}` `{"supervisor_choice": "agent" | "main" | ""}`, Main with `todo_update`. `supervision.supervisor` names who does now, a conversation id or `machine/session` for a supervisor Agent, whose row in `agents` has `source: "leader"` on the to-do it was chosen for. A supervisor Agent's `task_review(accept)` closes an ordinary part of that to-do. For the to-do itself, one that is no part, a part that declared an irreversible action or would let one that did start, and one with a decision of the owner's open, the open ledger records `ready_for_main_closeout` and wakes Main regardless of `on_done`; Main can reuse current evidence with an empty accept object. Historical work reports remain in the stored transcript. Display clients can announce `closeout.markdown.v1` in hello or REST `X-Persona-Features` for the original Markdown. Older clients receive the compatible XML form.
-
-### Backend workspace naming metadata
-
-| Node method | Input and result |
-| --- | --- |
-| `workspace.naming.resolve` | `workspacenaming.Source` → `Preview {status, sample, plan?, diagnostics[]}`. The target supplies `NodeContext`; paths may be absent on disk. Version `workspace-naming/v1`. Local format validation only, with no resource creation, Git network access or Engine call. |
-
-Legacy workspace resolution and `new/existing/none` do not call this method.
-The Assistant view field `workspace_naming_version` advertises manager
-support; an unavailable computer or unsupported method never falls back to an
-Engine naming path.
-
-## Backend task workspace RPC
-
-The optional Node capability `task_workspace_v1` supports engine-independent preparation. Hub `device.call` retains machine ownership checks and additionally
-binds the preparation plan's manager and machine to the authenticated route. It owns no preparation
-state. Requests use `taskworkspace.Request`; results use `taskworkspace.Record`. All operation IDs
-are stable and independent of transport IDs and engine workspace IDs.
-
-| Node method | Contract |
-| --- | --- |
-| `task.workspace.capabilities` | Read-only probe → `{capability: "task_workspace_v1"}`. |
-| `task.workspace.prepare` | Adopt or resume the exact saved naming plan and operation. Returns actual repository paths, private Git locations, frozen source commits, phases and structured errors. Every selected repository must be verified before ready. |
-| `task.workspace.inspect` | Read-only physical observation. It does not fetch, reset, repair or adopt an unrelated directory. |
-| `task.workspace.cancel` | Prevent the operation from preparing again; retain physical resources. |
-| `task.workspace.cleanup` | Explicit worktree cleanup using `force?` and `delete_branch?`, both false by default. Returns removed flags and retained Git paths. |
-| `task.workspace.acquire` | Register `use_id` against ready resources after physical inspection; prevent cleanup. |
-| `task.workspace.release` | Release the exact `use_id` after use stops. |
-
-The Manager checks the capability before adopting a preparation operation. Older Nodes return an
-explicit unsupported result; legacy workspace creation remains available through its original paths.
-A cancel or cleanup can reach the Node before prepare. Under the workspace and root locks, the
-Node records a durable cancelled or removed receipt only when both the root and private storage
-show that it owns no resources. A late prepare for that operation returns its recorded state.
-Uncertain storage is retained. A missing receipt from an older Node leaves cancellation unconfirmed.
-On Unix inherited subprocess locks allow reconciliation after Node death. On Windows an interrupted
-in-flight command remains unknown until its execution can be established; it is never blindly replayed.
 
 ## Agents display settings
 

@@ -33,7 +33,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
-	"github.com/shannon0321/jarvis/server/internal/taskworkspace"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -629,9 +628,6 @@ var agentStartAdoptRetry = 200 * time.Millisecond
 // missing one or a request the node refused is definite and stays an error; rpc.ErrDropped answers the same words
 // as rpc.ErrClosed (a relay passes them through), so the rpc.Error message form counts too.
 func startResultUnknown(err error) bool {
-	if p, ok := errors.AsType[*taskworkspace.Problem](err); ok {
-		return p.Code == "operation_unknown"
-	}
 	var re *rpc.Error
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
 		errors.Is(err, rpc.ErrClosed) || errors.As(err, &re) && re.Message == rpc.ErrClosed.Error()

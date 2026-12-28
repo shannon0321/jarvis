@@ -22,7 +22,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/screen"
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
-	"github.com/shannon0321/jarvis/server/internal/taskworkspace"
 )
 
 // start launches the selected agent in a new herdr tab and waits for its session: `<launcher> --session-id …` (or
@@ -129,11 +128,6 @@ func (n *Node) start(ctx context.Context, cwd, launcher, prompt, resume, workspa
 	if !proto.FasterSpeed(execution.Speed) {
 		argv, codex = n.codexLauncher(ctx, launcher)
 	}
-	if backend := backendLaunchFrom(ctx); backend != nil && codex && mode != "plan" {
-		for _, repo := range backend.executor.journal.Repositories {
-			argv = append(argv, "--add-dir", repo.CommonDir)
-		}
-	}
 	if mode == "plan" {
 		if codex {
 			if argv, err = n.codexReadonlyArgs(launcher, argv, mode); err != nil {
@@ -227,11 +221,6 @@ func (n *Node) start(ctx context.Context, cwd, launcher, prompt, resume, workspa
 	// No tier alias on the command line for a gateway provider (#10365): its model for that tier, else its default.
 	spec := claudeLaunch{Source: execution.Source, Launcher: launcher, Settings: settings, Hooks: hooks, Model: n.claudeModelArg(launcher, execution.Model),
 		Plugins: n.claudeLoadsPlugins(ctx)}
-	if backend := backendLaunchFrom(ctx); backend != nil && mode != "plan" {
-		for _, repo := range backend.executor.journal.Repositories {
-			spec.AdditionalDirs = append(spec.AdditionalDirs, repo.CommonDir)
-		}
-	}
 	lineSpec := spec
 	if execution.FastMode {
 		lineSpec.Settings, err = n.claudeFastModeSettings(ctx, launcher, settings, cwd)
@@ -317,16 +306,6 @@ func (n *Node) start(ctx context.Context, cwd, launcher, prompt, resume, workspa
 	typed.done()
 	if err != nil {
 		return nil, n.startTabFailed(ctx, launch, created, ws, id, err)
-	}
-	if b := backendLaunchFrom(ctx); b != nil && a.Cwd != b.executor.journal.Plan.RootPath {
-		if resume == "" {
-			err := b.executor.recordLaunchSession(id)
-			n.closeNewTab(ctx, launch, created, ws)
-			if err != nil {
-				return nil, err
-			}
-		}
-		return nil, taskworkspace.Failure("result_mismatch", "start", b.executor.journal.OperationID, "", b.executor.journal.Plan.RootPath)
 	}
 	n.bindPane(pane, id)
 	n.starts.recovered(id)

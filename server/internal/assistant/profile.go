@@ -17,7 +17,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/workspacenaming"
 )
 
 // The assistant's own settings (settings `assistant`): the machine its
@@ -40,10 +39,8 @@ func (s *Service) assistantRel() string {
 
 // Settings are the assistant's settings, as saved.
 type Settings struct {
-	// WorkspaceRules are used only by explicit backend preparation.
-	WorkspaceRules workspacenaming.Rules `json:"workspace_rules,omitempty"`
-	MachineID      string                `json:"machine_id"`
-	Launcher       string                `json:"launcher"`
+	MachineID string `json:"machine_id"`
+	Launcher  string `json:"launcher"`
 	// DefaultPermissionMode applies only to new non-guest conversations without an explicit mode.
 	// Empty keeps the runtime's existing default; it never changes an existing conversation.
 	DefaultPermissionMode string `json:"default_permission_mode,omitempty"`
@@ -443,8 +440,6 @@ func stateDirOn(home, dataDir, name string) string {
 }
 
 type assistantView struct {
-	WorkspaceNamingVersion  string                `json:"workspace_naming_version"`
-	EffectiveWorkspaceRules workspacenaming.Rules `json:"effective_workspace_rules"`
 	Settings
 	// Owner is who the assistant serves (assistant/owner); an extension is not told.
 	Owner *assistantwire.Owner `json:"owner,omitempty"`
@@ -511,8 +506,7 @@ func (s *Service) view(ctx context.Context, withArchived bool, space ...string) 
 	if name, ok := s.configuredAssistantLauncher(ctx); ok {
 		v.Launcher = name
 	}
-	effectiveRules, _ := workspacenaming.Effective(v.WorkspaceRules, workspacenaming.Rules{})
-	out := assistantView{WorkspaceNamingVersion: workspacenaming.Version, EffectiveWorkspaceRules: effectiveRules, Settings: v, Manager: s.managerIdentity(), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notesFor(ctx, v), MainTasksQuiet: quietOn(v.MainTasksQuiet),
+	out := assistantView{Settings: v, Manager: s.managerIdentity(), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notesFor(ctx, v), MainTasksQuiet: quietOn(v.MainTasksQuiet),
 		IdleReleaseMinutes:          v.idleReleaseMinutes(),
 		MeetingTranscriptionDefault: meetingTranscriptionDefaultOf(v), MeetingGlossary: meetingGlossaryOf(v),
 		MeetingTranscriptionExtension: meetingTranscriptionExtensionOf(v), MeetingTranscriptionReady: s.transcriptionReadyNow(),

@@ -14,7 +14,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/workspacenaming"
 )
 
 // putSettings is PUT /api/v1/assistant: what the body sets changes ("-" as main clears it); a launcher is checked
@@ -27,7 +26,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var in struct {
 		Settings
-		WorkspaceRulesPatch    json.RawMessage `json:"workspace_rules"`
 		Permission             json.RawMessage `json:"default_permission_mode"`
 		TranscriptionMode      json.RawMessage `json:"meeting_transcription_default"`
 		Glossary               json.RawMessage `json:"meeting_glossary"`
@@ -49,15 +47,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Permission != nil && !s.explicitSettingsTarget(w, r) {
 		return
-	}
-	if len(in.WorkspaceRulesPatch) > 0 {
-		if !s.explicitSettingsTarget(w, r) {
-			return
-		}
-		if _, err := workspacenaming.Patch(workspacenaming.Rules{}, in.WorkspaceRulesPatch); err != nil {
-			namingError(w, err)
-			return
-		}
 	}
 	if in.DispatchPolicy != nil && len(in.DispatchPolicy.Rules) > 0 {
 		if err := in.DispatchPolicy.validate(true, time.Now().UTC()); err != nil {
@@ -165,13 +154,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
-		if len(in.WorkspaceRulesPatch) > 0 {
-			rules, err := workspacenaming.Patch(v.WorkspaceRules, in.WorkspaceRulesPatch)
-			if err != nil {
-				return err
-			}
-			v.WorkspaceRules = rules
-		}
 		*v = s.effective(ctx, *v) // saved as they are in effect, as the hub saved them
 		v.MachineID, v.Launcher = machine, launcher
 		if in.Launcher != "" {

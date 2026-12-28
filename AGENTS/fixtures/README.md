@@ -49,7 +49,7 @@ Each domain has a reference here and a data directory at `spec/fixtures/<domain>
 | [file-types](file-types.md) | A `.ts` file's type from its bytes: TypeScript or an MPEG transport stream |
 | [review](review.md) | What the node's `git.review` answers (empty fields left out) |
 
-`assistant-launchers`, `launchers` (the launchers of a computer as the web gets them, one of each CLI), `work-reports` and `workspace-naming` hold fixtures without a separate reference. A few files directly under `spec/fixtures/` (`agent-sharing.json`, `repository-remotes.json`) are single-purpose fixtures read by their tests.
+`assistant-launchers`, `launchers` (the launchers of a computer as the web gets them, one of each CLI) and `work-reports` hold fixtures without a separate reference. A few files directly under `spec/fixtures/` (`agent-sharing.json`, `repository-remotes.json`) are single-purpose fixtures read by their tests.
 
 See also the [transcript](transcript-testdata.md), [screen](screen-testdata.md) and [AGY](agy-testdata.md)
 guides for server-side test data.

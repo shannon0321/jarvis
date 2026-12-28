@@ -334,7 +334,7 @@ func (s *Service) seatMatches(ctx context.Context, t Todo, plan *PlanTask, c pro
 		(plan.Model == "" || plan.Model == c.Model || c.RequestedModel != nil && plan.Model == *c.RequestedModel) &&
 		(plan.Effort == "" || plan.Effort == c.Effort) && (plan.Permission == "" || plan.Permission == c.PermissionMode) &&
 		plan.Tier == "" && plan.ContextPolicy == nil && plan.Speed == "" && plan.Ultracode == nil &&
-		!plan.backendWorkspace() && len(plan.Workers) == 0, nil
+		len(plan.Workers) == 0, nil
 }
 
 func (s *Service) resumeTaskSeat(ctx context.Context, t Todo, c proto.Session, req taskSeatRequest) (proto.ToolResult, bool, error) {
@@ -465,7 +465,7 @@ func (s *Service) launchTaskSeat(ctx context.Context, todo Todo, prior proto.Ses
 // homed reports whether t's Agent fills a seat, whose home is its repository's main checkout. A workspace prepared for the
 // task and a folder its start creates open as they are.
 func (t *PlanTask) homed() bool {
-	return t.seatRecord != nil && !t.backendWorkspace() && !t.CreateDir
+	return t.seatRecord != nil && !t.CreateDir
 }
 
 // home is the folder t's Agent opens in. Cwd stays the one the work is in, on whichever computer t lands.

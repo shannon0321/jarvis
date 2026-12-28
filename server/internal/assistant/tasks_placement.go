@@ -25,7 +25,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
-	"github.com/shannon0321/jarvis/server/internal/taskworkspace"
 )
 
 const (
@@ -34,7 +33,7 @@ const (
 )
 
 func (t *PlanTask) normalizeMachinePolicy() (err error) {
-	t.MachinePolicy, err = tasks.NormalizeMachinePolicy(t.MachinePolicy, t.backendWorkspace())
+	t.MachinePolicy, err = tasks.NormalizeMachinePolicy(t.MachinePolicy, false)
 	return err
 }
 
@@ -288,16 +287,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if err := s.checkRequestStart(ctx, *t); err != nil {
 		return "", "", err
 	}
-	if t.backendWorkspace() {
-		if err := s.admitBackendTask(ctx, t); err != nil {
-			return "", "", err
-		}
-		defer func() {
-			if err != nil && !startResultUnknown(err) {
-				s.releaseUnusedBackendStart(ctx, t)
-			}
-		}()
-	} else if err := s.taskWorkflow.ValidateDirectory(ctx, t.Machine, t.home(), t.CreateDir); err != nil {
+	if err := s.taskWorkflow.ValidateDirectory(ctx, t.Machine, t.home(), t.CreateDir); err != nil {
 		return "", "", err
 	}
 	prompt := t.firstWords()
@@ -309,13 +299,6 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	if len(t.Resources) != 0 {
 		prompt += "\n\n" + prompts.RenderTaskResources(t.Resources)
-	}
-	if t.backendWorkspace() {
-		rows, err := json.Marshal(t.WorkspaceResolved.Repositories)
-		if err != nil {
-			return "", "", err
-		}
-		prompt += "\n\n" + prompts.RenderWorkspaceRepositories(string(rows))
 	}
 	if t.planFirst {
 		prompt += "\n\n" + prompts.RenderPlanFirstTaskConstraint()
@@ -362,22 +345,13 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	// Prior decisions follow the assignment as user context.
 	background := ""
-	var repoPaths []string
-	if t.backendWorkspace() {
-		for _, repo := range t.WorkspaceResolved.Repositories {
-			if repo.AbsolutePath == t.Cwd {
-				continue
-			}
-			repoPaths = append(repoPaths, repo.AbsolutePath)
-		}
-	}
 	if decisions := s.todoHandoffDecisionsContext(ctx, t.TodoID); decisions != "" {
 		background = strings.TrimSpace(background + "\n\n" + decisions)
 	}
 	if background != "" {
 		prompt += "\n\n" + background
 	}
-	prompt, err = s.withStandingAuthorizations(ctx, m.ID, t.home(), prompt, repoPaths...)
+	prompt, err = s.withStandingAuthorizations(ctx, m.ID, t.home(), prompt)
 	if err != nil {
 		return "", "", err
 	}
@@ -530,10 +504,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		if err := s.checkClaimedGatewayStart(ctx, *t); err != nil {
 			return err
 		}
-		if !t.backendWorkspace() {
-			return driver.Prepare(ctx, params, &res)
-		}
-		return s.startBackendTask(ctx, t, params, &res)
+		return driver.Prepare(ctx, params, &res)
 	}
 	sentAt := time.Now()
 	err = start()
@@ -558,7 +529,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			return "", "", err
 		}
 		s.recordStartFailure(ctx, m.ID, s.startLauncher(ctx, picked), err)
-		if t.fillsSeat() && !t.backendWorkspace() && seatUncertain(err) {
+		if t.fillsSeat() && seatUncertain(err) {
 			sess, err := s.awaitLaunchedSeat(ctx, t, m, err, sentAt)
 			if err != nil {
 				return "", "", err
@@ -566,7 +537,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			t.startedAgent = cmp.Or(sess.Agent, fit.agent)
 			return m.ID, sess.SessionID, nil
 		}
-		if !t.backendWorkspace() && startResultUnknown(err) {
+		if startResultUnknown(err) {
 			if t.startWithoutReplay() {
 				if expectID != "" {
 					lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartListTimeout)
@@ -605,9 +576,6 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			}
 		}
 		return "", "", err
-	}
-	if t.backendWorkspace() && res.Session.Cwd != t.Cwd {
-		return "", "", taskworkspace.Failure("result_mismatch", "start", t.WorkspaceResolved.OperationID, "", t.Cwd)
 	}
 	if res.Session.SessionID == "" || (managedRole || legacyCatalog) && res.Session.SessionID != expectID ||
 		res.Session.MachineID != "" && res.Session.MachineID != m.ID {
@@ -727,11 +695,6 @@ func (s *Service) placeSupervisor(ctx context.Context, task *PlanTask, planned [
 					for _, entry := range plan.Tasks {
 						if entry.TodoID == row.ID && entry.Role != roleLeader {
 							sources = append(sources, supervision.PlanLocation{Machine: entry.Machine, Directory: entry.Cwd, Repository: entry.Repo})
-							if place := entry.WorkspaceResolved; place != nil {
-								for _, repo := range place.Repositories {
-									placements = append(placements, supervision.RepositoryPlace{ID: repo.RepoID, Machine: place.Machine, Directory: repo.AbsolutePath, Repository: entry.Repo})
-								}
-							}
 						}
 					}
 				}

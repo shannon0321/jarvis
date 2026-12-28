@@ -134,8 +134,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		if cause.Trust != "" {
 			t.Causal = causality.InternalChild(cause)
 		}
-		t.BackendStartDigest = ""
-		t.WorkspaceError, t.Unenforced = nil, nil
+		t.Unenforced = nil
 		if t.CheckIn != "" {
 			if _, err := parseParkUntil(t.CheckIn, time.Now()); err != nil {
 				problems = appendTaskError(problems, i, fmt.Errorf("check_in: %w", err))
@@ -165,8 +164,8 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		if !s.briefsOptional && len(t.DoneWhen) == 0 {
 			problems = appendTaskError(problems, i, briefRequired())
 		}
-		if t.Cwd == "" && t.Machine != "" && (t.who == "" || t.NewAgent != "") && !t.backendWorkspace() && !s.canInferContainerWorkspace(ctx, *t) {
-			problems = appendTaskError(problems, i, proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("cwd is required unless a container workspace can be inferred")))
+		if t.Cwd == "" && t.Machine != "" && (t.who == "" || t.NewAgent != "") {
+			problems = appendTaskError(problems, i, proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("cwd is required")))
 		}
 		if t.Model != "" && !proto.ValidModelID(t.Model) {
 			problems = appendTaskError(problems, i, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("model %q is not a model id: %s", t.Model, proto.ModelIDRule)))
@@ -421,7 +420,7 @@ func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
 			d.Launcher, d.Model = "", "" // the model is that launcher's
 		}
 	}
-	d.Workspace, d.WorkspaceResolved, d.WorkspaceInferred, d.WorkspaceError = &TaskWorkspace{Mode: workspaceNone}, nil, false, nil
+	d.Workspace, d.WorkspaceResolved, d.WorkspaceInferred = &TaskWorkspace{Mode: workspaceNone}, nil, false
 	d.Repo, d.Why, d.Reroute, d.Resources, d.RequestGate, d.After, d.Queue = "", "", nil, nil, "", nil, nil
 	d.ReservedTodoID, d.ReuseTodo, d.Supersedes, d.RelatedTo = "", "", "", nil
 	d.Agent, d.Wake, d.NewAgent, d.Follows = nil, "", "", ""

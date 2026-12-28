@@ -12,43 +12,21 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/repositorywire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
-	"github.com/shannon0321/jarvis/server/internal/workspacenaming"
 )
 
 const (
-	WorkspaceBackend   = "backend"
-	WorkspaceContainer = "container"
-	WorkspaceNew       = "new"
-	WorkspaceExisting  = "existing"
-	WorkspaceNone      = "none"
+	WorkspaceNew      = "new"
+	WorkspaceExisting = "existing"
+	WorkspaceNone     = "none"
 )
 
-// TaskWorkspace is a task-level policy, separate from its resolved checkout. The
-// object variants leave room for future repository entries without changing cwd.
+// TaskWorkspace is a task-level policy, separate from its resolved checkout.
 type TaskWorkspace struct {
-	Mode      string
-	Existing  string
-	Queue     bool
-	Branch    string
-	Backend   *BackendWorkspaceSelection
-	Container *ContainerWorkspaceSelection
-}
-
-// BackendWorkspaceSelection references a saved naming plan for the target to-do.
-type BackendWorkspaceSelection struct {
-	OperationID string `json:"operation_id"`
-	Host        string `json:"host,omitempty"`
-}
-
-// ContainerWorkspaceSelection selects a multi-repository container backend workspace:
-// saved repository IDs to plan/prepare on the target machine, an existing saved/prepared
-// container operation_id on todo_id, or both to pin a stable operation_id.
-type ContainerWorkspaceSelection struct {
-	SelectedRepoIDs []string `json:"selected_repo_ids,omitempty"`
-	OperationID     string   `json:"operation_id,omitempty"`
-	Host            string   `json:"host,omitempty"`
+	Mode     string
+	Existing string
+	Queue    bool
+	Branch   string
 }
 
 func (w *TaskWorkspace) UnmarshalJSON(raw []byte) error {
@@ -62,11 +40,9 @@ func (w *TaskWorkspace) UnmarshalJSON(raw []byte) error {
 		return nil
 	}
 	var in struct {
-		Backend   *BackendWorkspaceSelection   `json:"backend"`
-		Container *ContainerWorkspaceSelection `json:"container"`
-		Existing  string                       `json:"existing"`
-		Queue     bool                         `json:"queue"`
-		New       *struct {
+		Existing string `json:"existing"`
+		Queue    bool   `json:"queue"`
+		New      *struct {
 			Branch string `json:"branch"`
 		} `json:"new"`
 	}
@@ -76,48 +52,6 @@ func (w *TaskWorkspace) UnmarshalJSON(raw []byte) error {
 		return fmt.Errorf("invalid workspace: %w", err)
 	}
 	in.Existing = strings.TrimSpace(in.Existing)
-	if in.Backend != nil {
-		if in.Container != nil || in.New != nil || in.Existing != "" || in.Queue || !workspacenaming.ValidOperationID(in.Backend.OperationID) {
-			return fmt.Errorf("workspace.backend requires a single saved operation_id")
-		}
-		w.Mode, w.Backend = WorkspaceBackend, in.Backend
-		return nil
-	}
-	if in.Container != nil {
-		if in.New != nil || in.Existing != "" || in.Queue {
-			return fmt.Errorf("workspace must select exactly one of new, existing, none, backend, or container")
-		}
-		sel := &ContainerWorkspaceSelection{
-			OperationID: strings.TrimSpace(in.Container.OperationID),
-			Host:        strings.TrimSpace(in.Container.Host),
-		}
-		if sel.OperationID != "" && !workspacenaming.ValidOperationID(sel.OperationID) {
-			return fmt.Errorf("workspace.container.operation_id is invalid")
-		}
-		if len(in.Container.SelectedRepoIDs) > repositorywire.MaxTaskRepositories {
-			return fmt.Errorf("workspace.container.selected_repo_ids exceeds maximum of %d repositories", repositorywire.MaxTaskRepositories)
-		}
-		if len(in.Container.SelectedRepoIDs) > 0 {
-			seen := make(map[string]bool, len(in.Container.SelectedRepoIDs))
-			sel.SelectedRepoIDs = make([]string, 0, len(in.Container.SelectedRepoIDs))
-			for _, id := range in.Container.SelectedRepoIDs {
-				id = strings.TrimSpace(id)
-				if id == "" || len(id) > 80 {
-					return fmt.Errorf("workspace.container.selected_repo_ids contains an invalid repository id")
-				}
-				if seen[id] {
-					return fmt.Errorf("workspace.container.selected_repo_ids contains duplicate repository id %q", id)
-				}
-				seen[id] = true
-				sel.SelectedRepoIDs = append(sel.SelectedRepoIDs, id)
-			}
-		}
-		if len(sel.SelectedRepoIDs) == 0 && sel.OperationID == "" {
-			return fmt.Errorf("workspace.container requires selected_repo_ids or operation_id")
-		}
-		w.Mode, w.Container = WorkspaceContainer, sel
-		return nil
-	}
 	if in.Existing != "" && in.New == nil {
 		w.Mode, w.Existing, w.Queue = WorkspaceExisting, in.Existing, in.Queue
 		return nil
@@ -131,10 +65,6 @@ func (w *TaskWorkspace) UnmarshalJSON(raw []byte) error {
 
 func (w TaskWorkspace) MarshalJSON() ([]byte, error) {
 	switch w.Mode {
-	case WorkspaceBackend:
-		return json.Marshal(map[string]any{"backend": w.Backend})
-	case WorkspaceContainer:
-		return json.Marshal(map[string]any{"container": w.Container})
 	case WorkspaceExisting:
 		if w.Queue {
 			return json.Marshal(map[string]any{"existing": w.Existing, "queue": true})
@@ -148,29 +78,16 @@ func (w TaskWorkspace) MarshalJSON() ([]byte, error) {
 	return json.Marshal(w.Mode)
 }
 
-type BackendLaunchRepository struct {
-	workspacenaming.RepositoryPlan
-	ResolvedRef    string `json:"resolved_ref,omitempty"`
-	ResolvedCommit string `json:"resolved_commit,omitempty"`
-}
-
 // TaskWorkspaceResolved is the server-computed checkout or directory. WorkspaceID belongs to the engine.
 type TaskWorkspaceResolved struct {
-	BackendWorkspaceID string                    `json:"backend_workspace_id,omitempty"`
-	OperationID        string                    `json:"operation_id,omitempty"`
-	Repositories       []BackendLaunchRepository `json:"repositories,omitempty"`
-	Machine            string                    `json:"machine"`
-	Path               string                    `json:"path"`
-	Branch             string                    `json:"branch,omitempty"`
-	WorkspaceID        string                    `json:"workspace_id,omitempty"`
-	Created            bool                      `json:"created,omitempty"`
-	Reused             bool                      `json:"reused,omitempty"`
+	Machine     string `json:"machine"`
+	Path        string `json:"path"`
+	Branch      string `json:"branch,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	Created     bool   `json:"created,omitempty"`
+	Reused      bool   `json:"reused,omitempty"`
 	// Shared is retained in stored plans from automatic worktree placement.
 	Shared bool `json:"shared,omitempty"`
-}
-
-func (w *TaskWorkspace) IsBackend() bool {
-	return w != nil && (w.Mode == WorkspaceBackend || w.Mode == WorkspaceContainer)
 }
 
 type WorkspaceNode interface {

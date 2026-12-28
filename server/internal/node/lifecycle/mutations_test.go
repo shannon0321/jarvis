@@ -17,7 +17,7 @@ func TestANewStartIsNotedUntilItIsAnsweredAndHoldsUpNothing(t *testing.T) {
 		return done
 	}
 	first := admit("session.start", `{"session_id":"new-id"}`)
-	second := admit("session.start.backend_workspace", `{"session_id":"new-id"}`)
+	second := admit("session.start", `{"session_id":"new-id"}`)
 	admit("session.close", `{"session_id":"new-id"}`)()
 	if !gate.Starting("new-id") || gate.Starting("other-id") {
 		t.Fatal("the start is not noted under its own ID alone")

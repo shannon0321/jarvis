@@ -213,7 +213,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	caps := map[string]any{
 		"start": true, "send": true, "interrupt": true, "interrupt_queue": true, "assistant": true, "rename": true, "close": true, "priority_input": r.bridge.AcceptsPriorityInput(),
 		"fork": true, "archive": true, "readonly": true, "modes": true, "model": true, "models": true,
-		"history": true, "check": true, "backend_workspace_root": true, "tool_preparation": r.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{
+		"history": true, "check": true, "tool_preparation": r.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{
 			SeparateFirstInput: true, NativeCatalog: true, PrivateCache: true, ModelReadback: true, ResumeExisting: true,
 		}),
 	}

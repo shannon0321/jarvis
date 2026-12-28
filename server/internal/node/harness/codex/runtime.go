@@ -298,7 +298,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 		"name": r.executable(), "version": "app-server", "launchers": launchers,
 		"caps": map[string]any{
 			"start": true, "send": true, "steer": true, "interrupt": true, "fork": true, "rewind": true, "rename": true,
-			"archive": true, "close": true, "models": true, "check": true, "readonly": true, "backend_workspace_root": true, "child_session_refs": true,
+			"archive": true, "close": true, "models": true, "check": true, "readonly": true, "child_session_refs": true,
 			"tool_preparation": r.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{ModelReadback: true, ResumeExisting: true}),
 			"modes":            true, "model": true,
 		},

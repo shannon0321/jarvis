@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -30,24 +29,23 @@ func TestMachineCallGatesSessionStartSpeed(t *testing.T) {
 
 	for _, info := range []proto.NodeInfo{capable, without, {Version: "pre-handshake", ModelConfiguration: true}} {
 		hasCapability := slices.Contains(info.Capabilities, "session_start_speed")
-		for _, method := range []string{"session.start", devicewire.MethodStartBackendSession} {
-			for _, speed := range []string{"", "standard", "fast", "ultrafast"} {
-				m.mu.Lock()
-				m.info, m.online = info, true
-				m.mu.Unlock()
-				ctx, cancel := context.WithCancel(context.Background())
-				cancel() // an admitted call cannot reach a process in this fixture
-				params := map[string]any{"cwd": "/tmp"}
-				if speed != "" {
-					params["speed"] = speed
-				}
-				var re *rpc.Error
-				err := m.call(ctx, method, params, nil)
-				refused := errors.As(err, &re) && re.Code == proto.CodeNodeOutdated
-				want := (speed == "fast" || speed == "ultrafast") && !hasCapability
-				if refused != want {
-					t.Errorf("%s %s speed=%q: node_outdated=%v, want %v (err %v)", info.Version, method, speed, refused, want, err)
-				}
+		const method = "session.start"
+		for _, speed := range []string{"", "standard", "fast", "ultrafast"} {
+			m.mu.Lock()
+			m.info, m.online = info, true
+			m.mu.Unlock()
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel() // an admitted call cannot reach a process in this fixture
+			params := map[string]any{"cwd": "/tmp"}
+			if speed != "" {
+				params["speed"] = speed
+			}
+			var re *rpc.Error
+			err := m.call(ctx, method, params, nil)
+			refused := errors.As(err, &re) && re.Code == proto.CodeNodeOutdated
+			want := (speed == "fast" || speed == "ultrafast") && !hasCapability
+			if refused != want {
+				t.Errorf("%s %s speed=%q: node_outdated=%v, want %v (err %v)", info.Version, method, speed, refused, want, err)
 			}
 		}
 	}

@@ -229,16 +229,13 @@ const (
 // (nodeupdate.Restart), and persona-link's scheduled-task supervisor restarts it without its usual delay.
 const RestartExitCode = 75
 
-// TaskWorkspace supports explicit backend-created task workspaces.
-const TaskWorkspace = "task_workspace_v1"
-
 // AgentSendSettings lets a supervised send apply a model or effort to its existing conversation.
 const AgentSendSettings = "agent_send.settings.v1"
 
 const SessionToolPreparation = "session_tools.prepare.v1"
 
 // Announced is what a node built from this code announces.
-var Announced = []string{NativeInterrupt, InterruptQueue, AgentSendSettings, SessionToolPreparation, TaskWorkspace, SourcePermissions, OwnerControls, SessionSkills, CreationReceipt, PersonaContracts, MCPWait, Sessions, SessionEchoStatus, ModelConfiguration, AssistantConfigDir, AssistantSupervisionInstructions, AssistantServiceTier, SessionStartSpeed, TaskExecution, WorktreeReclaim, TaskInput, NodeUpdate, MachineUID, HerdrServer, PluginNodeCall, Ultracode, Preview, Clipboard, LauncherSwitch, ModelHTTP, EngineSwitch, ModelRun, PaneCwd, NodeUpdateIdle, PaneNewSpace, MachineDiagnose, StartGoal, StartContinue, LauncherCheckAssistantTurn, StartAnswer, AssistantToolSearchFallback, AgentDirsBlocked, NodeLanes, ResumeOutsideHealth, DenyDirs}
+var Announced = []string{NativeInterrupt, InterruptQueue, AgentSendSettings, SessionToolPreparation, SourcePermissions, OwnerControls, SessionSkills, CreationReceipt, PersonaContracts, MCPWait, Sessions, SessionEchoStatus, ModelConfiguration, AssistantConfigDir, AssistantSupervisionInstructions, AssistantServiceTier, SessionStartSpeed, TaskExecution, WorktreeReclaim, TaskInput, NodeUpdate, MachineUID, HerdrServer, PluginNodeCall, Ultracode, Preview, Clipboard, LauncherSwitch, ModelHTTP, EngineSwitch, ModelRun, PaneCwd, NodeUpdateIdle, PaneNewSpace, MachineDiagnose, StartGoal, StartContinue, LauncherCheckAssistantTurn, StartAnswer, AssistantToolSearchFallback, AgentDirsBlocked, NodeLanes, ResumeOutsideHealth, DenyDirs}
 
 // CreationReceipt preserves opaque creation IDs on every ordinary new-start path.
 const CreationReceipt = "creation_receipt.v1"

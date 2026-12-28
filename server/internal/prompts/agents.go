@@ -242,10 +242,6 @@ func WithConversationRole(prompt, rules string) string {
 	return render("agents/conversation_role", struct{ Rules string }{rules}) + "\n\n" + prompt
 }
 
-func RenderWorkspaceRepositories(rows string) string {
-	return render("agents/workspace_repositories", struct{ Rows string }{rows})
-}
-
 // TaskHandoff describes the scoped entries the assignment's actual launcher can use.
 type TaskHandoff struct {
 	MCP        bool   // the selected launcher has the existing scoped Persona MCP tools

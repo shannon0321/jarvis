@@ -28,7 +28,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/taskworkspace"
 )
 
 // Tasks dispatched with task_plan belong to the originating conversation. Each dispatched
@@ -78,13 +77,10 @@ type PlanTask struct {
 	Workspace         *TaskWorkspace         `json:"workspace,omitempty"`
 	WorkspaceResolved *TaskWorkspaceResolved `json:"workspace_resolved,omitempty"`
 	// Hub-owned identity for the default branch's preview, before a todo exists.
-	RelatedTo          []string               `json:"related_to,omitempty"`
-	ReservedTodoID     string                 `json:"reserved_todo_id,omitempty"`
-	BackendStartDigest string                 `json:"backend_start_digest,omitempty"`
-	WorkspaceError     *taskworkspace.Problem `json:"workspace_error,omitempty"`
-	backendRequest     *taskworkspace.Request
-	WorkspaceInferred  bool   `json:"workspace_inferred,omitempty"`
-	Launcher           string `json:"launcher,omitempty"`
+	RelatedTo         []string `json:"related_to,omitempty"`
+	ReservedTodoID    string   `json:"reserved_todo_id,omitempty"`
+	WorkspaceInferred bool     `json:"workspace_inferred,omitempty"`
+	Launcher          string   `json:"launcher,omitempty"`
 	// NamedLauncher: the launcher Main named for the task, for the owner (nameTaskLauncher). While Launcher is still that
 	// one it goes with the task to every computer; any other was fitted to, or picked on, the task's own.
 	NamedLauncher string `json:"named_launcher,omitempty"`

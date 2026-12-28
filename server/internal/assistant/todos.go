@@ -1041,7 +1041,6 @@ var errTodosUnavailable = errors.New("todos service unavailable")
 func (s *Service) todoRoutes() {
 	s.todoImageRoutes()
 	s.todoRepositoryRoutes()
-	s.workspaceNamingRoutes()
 	s.todoDecisionRoutes()
 	s.todoThreadRoutes()
 	s.todoSeenRoutes()

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire/plandecode"
@@ -112,10 +113,38 @@ func workspacePlan(t *testing.T, s *Service, choice string) *TaskPlan {
 
 func TestConcurrentTaskPlansKeepSharedRepositoryDirectory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, f := workflowPreferenceService(t)
-		seedRepoWorkflowBinding(t, s, "repo_app", "https://github.com/example/app", repository.TaskWorkflowSharedBranch)
-		f.nodes["git.status"] = func(string, json.RawMessage) (any, error) {
-			return proto.RepositoryIdentity{Version: 1, IsRepo: true, Root: "/code/app", Origin: "github.com/example/app"}, nil
+		f := newFakeHub()
+		f.sessions["box"] = nil
+		f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}}
+		f.ownModels = true
+		f.nodes = map[string]nodeAnswer{
+			"worktree.status": func(string, json.RawMessage) (any, error) {
+				return proto.WorktreeStatus{Path: "/code/app", Branch: "main"}, nil
+			},
+			"workspace.resolve": func(_ string, raw json.RawMessage) (any, error) {
+				var in struct{ Path string }
+				_ = json.Unmarshal(raw, &in)
+				return proto.Workspace{Cwd: strings.TrimSuffix(in.Path, "/"), Available: true}, nil
+			},
+			"git.status": func(string, json.RawMessage) (any, error) {
+				return proto.RepositoryIdentity{Version: 1, IsRepo: true, Root: "/code/app", Origin: "github.com/example/app"}, nil
+			},
+		}
+		s := newServiceOn(t, f, newMemRepoStore())
+		parsed, err := repository.Parse("https://github.com/example/app", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store().PutSetting(t.Context(), repositoriesKey, repositoryDocument{
+			Revision: 1,
+			Repositories: []RepositoryBinding{{
+				Identity:     parsed,
+				ID:           "repo_app",
+				TaskWorkflow: repository.TaskWorkflowSharedBranch,
+				VerifiedAt:   time.Now().UTC(),
+			}},
+		}); err != nil {
+			t.Fatal(err)
 		}
 		goTogether := make(chan struct{})
 		results := make(chan error, 2)
