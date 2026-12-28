@@ -11,8 +11,9 @@ import { address, type Column } from "../../lib/entry";
 import { lazyPage } from "../../lib/lazy-page";
 import type { MissionNeed } from "../../lib/mission";
 import { panelLabel } from "../../lib/page-name";
-import { backTo, inspectedSession, leaveColumn } from "../../lib/panel";
-import { registerShortcut } from "../../lib/shortcuts";
+import { backTo, chatBeside, inspectedSession, leaveColumn, showAllTasks } from "../../lib/panel";
+import { useRoomName } from "../../lib/rooms";
+import { EDITABLE, registerShortcut } from "../../lib/shortcuts";
 import { getSession, getState, withTaskRows } from "../../lib/store";
 import { cx, Loading } from "../../ui/atoms";
 import { returnFocus, useEscapeClose } from "../../ui/overlay";
@@ -29,6 +30,8 @@ import { revealNeed } from "./reveal-need";
 
 const TaskPage = lazyPage(() => import("./TaskBrief").then((m) => m.TaskPage), { routes: ["todos"] });
 const AgentInspector = lazyPage(() => import("./AgentInspector").then((m) => m.AgentInspector));
+const ChatTasks = lazyPage(() => import("../people/ChatTasks").then((m) => m.ChatTasks));
+const ChatPeek = lazyPage(() => import("../people/ChatPeek").then((m) => m.ChatPeek));
 const nears = {
   onPointerEnter: () => { void TaskPage.preload().catch(() => {}); void AgentInspector.preload().catch(() => {}); },
   onFocus: () => { void TaskPage.preload().catch(() => {}); void AgentInspector.preload().catch(() => {}); },
@@ -63,10 +66,11 @@ export function NeedShortcut() {
 
 /** What the column's own bar says: from a panel to inspector/task/list, from inspector to its task/list,
  *  from a prerequisite or cross-goal jump back to the task that opened it, from a part to its goal,
- *  from a task to the list of all. */
-function useBar(column: Column, agent?: AgentRef): Bar {
-  const { task, inspector, panel, was } = column;
-  const from = !was?.panel && !was?.inspector ? was?.task ?? undefined : undefined;
+ *  from a task to the list of all, from a shared chat to what it was opened from. */
+function useBar(column: Column, agent?: AgentRef, chat?: string): Bar {
+  const { task, inspector, panel, was } = column, beside = chatBeside(column, chat);
+  const besideName = useRoomName(beside?.id ?? ""), wasName = useRoomName(was?.chat?.id ?? "");
+  const from = !was?.panel && !was?.inspector && !was?.chat ? was?.task ?? undefined : undefined;
   const [title, goal, fromTitle] = useMissionPart(({ tasks }) => {
     const todo = tasks.get(task?.id ?? "")?.todo;
     return [
@@ -77,12 +81,24 @@ function useBar(column: Column, agent?: AgentRef): Bar {
   });
   const all = t("cockpit.palette_tasks");
   const live = t("cockpit.inspector_title");
+  const chatPage = (view: "peek" | "tasks", name: string) => view === "tasks" ? t("rooms-tasks.tasks_in_chat") : name || t("rooms-tasks.chat");
   if (panel) {
-    const onInspector = inspectedSession({ task, inspector }, agent);
+    const shared = column.chat, onInspector = !shared && inspectedSession({ task, inspector }, agent);
     return {
       name: panelLabel(panel),
-      under: onInspector ? live : task ? title || t("assistant-tasks.task_fallback") : all,
-      back: () => backTo({ task, ...(inspector && { inspector }) }),
+      under: shared ? chatPage(shared.view, besideName) : onInspector ? live : task ? title || t("assistant-tasks.task_fallback") : all,
+      back: () => backTo({ task, ...(inspector && { inspector }), ...(shared && { chat: shared }) }),
+    };
+  }
+  if (beside) {
+    const tasks = beside.view === "tasks";
+    // the chat's own tasks lead to all of them; anything else leads back to what it was opened from
+    const under = was?.chat ? chatPage(was.chat.view, wasName) : was?.inspector ? live : was?.task ? fromTitle || t("assistant-tasks.task_fallback")
+      : tasks ? t("rooms-tasks.all_tasks") : all;
+    return {
+      name: chatPage(beside.view, besideName),
+      under,
+      back: tasks && !was?.chat && !was?.task && !was?.inspector ? showAllTasks : () => backTo(was ?? { task: null }),
     };
   }
   if (inspectedSession(column, agent)) {
@@ -93,23 +109,27 @@ function useBar(column: Column, agent?: AgentRef): Bar {
     };
   }
   if (!task) return { name: all };
+  if (was?.chat && !goal) return { name: title ?? "", under: was.chat.view === "peek" ? chatPage("peek", wasName) : all, back: () => backTo(was) };
   if (from && from.id !== task.id && from.id !== goal?.id) {
     return { name: title ?? "", under: fromTitle || t("assistant-tasks.task_fallback"), back: () => backTo({ task: from }) };
   }
   return { name: title ?? "", under: goal?.title ?? all, back: () => backTo({ task: goal ? { id: goal.id, title: goal.title } : null }) };
 }
 
-interface RailProps { column: Column; agent?: AgentRef }
+/** `chat`: the shared chat that has the middle. */
+interface RailProps { column: Column; agent?: AgentRef; chat?: string }
 
 /** One page of the column. `bar`: a phone's, which leads where the history does. `hidden`: it is there, out of sight. */
-export function ColumnPage({ column, agent, bar, hidden }: RailProps & { bar?: Bar | null; hidden?: boolean }) {
-  const own = useBar(column, agent), { task, panel, over = 0, at } = column;
-  const inspecting = inspectedSession(column, agent);
-  const page = panel ? panelName(panel) : inspecting ? `inspector:${inspecting.mid}/${inspecting.sid}` : task?.id ?? "list";
+export function ColumnPage({ column, agent, chat, bar, hidden }: RailProps & { bar?: Bar | null; hidden?: boolean }) {
+  const own = useBar(column, agent, chat), { task, panel, over = 0, at } = column;
+  const beside = chatBeside(column, chat), inspecting = beside ? undefined : inspectedSession(column, agent);
+  const page = panel ? panelName(panel) : beside ? `chat:${beside.id}:${beside.view}` : inspecting ? `inspector:${inspecting.mid}/${inspecting.sid}` : task?.id ?? "list";
   const body = (
     <PageBoundary bar page={page}>
       <Suspense fallback={<><EmptyHead /><div className="flex flex-1 items-center justify-center"><Loading /></div></>}>
-        {panel ? <PanelBody panel={panel} /> : inspecting ? <AgentInspector agent={inspecting} task={task} /> : task ? <TaskPage id={task.id} title={task.title} agent={agent} /> : <MissionRail agent={agent} className="flex flex-1" />}
+        {panel ? <PanelBody panel={panel} />
+          : beside ? beside.view === "tasks" ? <ChatTasks key={beside.id} room={beside.id} agent={agent} /> : <ChatPeek key={beside.id} room={beside.id} />
+          : inspecting ? <AgentInspector agent={inspecting} task={task} /> : task ? <TaskPage id={task.id} title={task.title} agent={agent} /> : <MissionRail agent={agent} className="flex flex-1" />}
       </Suspense>
     </PageBoundary>
   );
@@ -121,31 +141,34 @@ export function ColumnPage({ column, agent, bar, hidden }: RailProps & { bar?: B
 }
 
 /** Beside the page, as wide as its left edge was dragged and no wider than leaves the page its least (lib/layout.ts). */
-export function StandingRail({ column, agent }: RailProps) {
+export function StandingRail({ column, agent, chat }: RailProps) {
   const id = useId();
-  const inspecting = inspectedSession(column, agent);
+  const beside = chatBeside(column, chat), inspecting = beside ? undefined : inspectedSession(column, agent);
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape" && !e.defaultPrevented && inspecting && column.was && !document.querySelector("[role=dialog],[role=menu]")) {
+    // a session and a quick look into a chat are left by Escape, a look not from a field written in
+    const leaves = inspecting || beside?.view === "peek" && !(e.target as Element).closest(EDITABLE);
+    if (e.key === "Escape" && !e.defaultPrevented && leaves && column.was && !document.querySelector("[role=dialog],[role=menu]")) {
       e.preventDefault();
       e.stopPropagation();
-      backTo({ task: column.task ?? null });
+      backTo(beside ? column.was : { task: column.task ?? null });
       return;
     }
     leaveRail(e);
   };
-  return <div {...nears} id={id} data-rail="standing" data-task={inspecting ? undefined : column.task?.id} onKeyDown={onKeyDown} className="relative flex w-[var(--column-w,372px)] min-w-75 flex-col border-l border-line bg-canvas">
-    <ColumnPage column={column} agent={agent} />
+  return <div {...nears} id={id} data-rail="standing" data-task={inspecting || beside ? undefined : column.task?.id} onKeyDown={onKeyDown} className="relative flex w-[var(--column-w,372px)] min-w-75 flex-col border-l border-line bg-canvas">
+    <ColumnPage column={column} agent={agent} chat={chat} />
     <RailResize column={id} />
   </div>;
 }
 
 /** Over the page for now: at its right edge, or on a phone all of the screen (`bar`: its), where the page under it takes no input.
  *  It takes the keyboard with it and gives it back. Esc is the way the history goes. */
-export function FloatingRail({ column, agent, bar }: RailProps & { bar: Bar | null }) {
+export function FloatingRail({ column, agent, chat, bar }: RailProps & { bar: Bar | null }) {
   const box = useRef<HTMLDivElement>(null);
   const [opener] = useState(() => document.activeElement);
   const { panel } = column, phone = bar !== null;
-  const inspecting = inspectedSession(column, agent);
+  const beside = chatBeside(column, chat), inspecting = beside ? undefined : inspectedSession(column, agent);
+  const chatName = useRoomName(beside?.id ?? "");
   useEscapeClose(!panel, () => goBack(1 + overlayDepth()));
   useEffect(() => {
     const el = box.current!;
@@ -164,10 +187,11 @@ export function FloatingRail({ column, agent, bar }: RailProps & { bar: Bar | nu
     return () => document.removeEventListener("pointerdown", down);
   }, [phone]);
   return (
-    <div {...nears} ref={box} data-rail={phone ? "page" : "floating"} data-task={inspecting ? undefined : column.task?.id} role="dialog" aria-modal={phone || undefined} aria-label={panel ? panelLabel(panel) : inspecting ? t("cockpit.inspector_title") : t("cockpit.rail")} tabIndex={-1}
-      className={phone ? cx("z-30 bg-canvas!", PHONE_PAGE, (panel || !column.task || inspecting) && CLEAR_OF_EDGE)
+    <div {...nears} ref={box} data-rail={phone ? "page" : "floating"} data-task={inspecting || beside ? undefined : column.task?.id} role="dialog" aria-modal={phone || undefined}
+      aria-label={panel ? panelLabel(panel) : beside ? beside.view === "tasks" ? t("rooms-tasks.tasks_in_chat") : chatName || t("rooms-tasks.chat") : inspecting ? t("cockpit.inspector_title") : t("cockpit.rail")} tabIndex={-1}
+      className={phone ? cx("z-30 bg-canvas!", PHONE_PAGE, (panel || !column.task || inspecting) && beside?.view !== "peek" && CLEAR_OF_EDGE)
         : cx("absolute top-14 right-3 bottom-3 z-20 flex max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[18px] bg-canvas shadow-sheet outline-none", panel ? "w-130" : "w-93")}>
-      <ColumnPage column={column} agent={agent} bar={bar} />
+      <ColumnPage column={column} agent={agent} chat={chat} bar={bar} />
     </div>
   );
 }

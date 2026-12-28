@@ -1,0 +1,19 @@
+/* What only the owner of this screen sees in a chat others read too: the one dashed frame of the page. */
+:root { --private-edge: color-mix(in oklab, var(--ink-3) 72%, transparent); }
+.room-private { background: var(--canvas); border: 1px dashed var(--private-edge); }
+/* An assistant writes in the face Main answers in (styles.css [data-answer]); Chinese has no serif face in the stack. */
+.room-written .prose-j { font-family: var(--font-serif); line-height: 1.6; letter-spacing: -.003em; }
+.room-written .prose-j:lang(zh) { font-family: var(--font-sans); letter-spacing: normal; }
+/* The box of a shared chat and its tab are one sheet: paper with a firm edge for everybody, a dashed pocket for the owner's
+   assistant alone. The tab lies one pixel over the box's edge and takes that edge away there. */
+[data-shared-composer] { --sheet: var(--float); --edge: var(--line-strong); --edge-style: solid; }
+[data-shared-composer][data-side="own"] { --sheet: var(--canvas); --edge: var(--private-edge); --edge-style: dashed; }
+[data-shared-composer] [data-composer-box], [data-shared-composer] [data-composer-box]:focus-within { background: var(--sheet); border: 1px var(--edge-style) var(--edge); }
+[data-shared-composer][data-side="all"] [data-composer-box] { border-top-left-radius: 0; }
+.room-tabs { height: 33px; margin-bottom: -1px; }
+.room-tab { height: 32px; transition: color var(--dur-touch) var(--ease-out-strong); }
+.room-tab-sheet { position: absolute; top: 0; left: 0; height: 33px; border: 1px var(--edge-style) var(--edge); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--sheet);
+  transition: transform var(--dur-state) var(--ease-out-strong), width var(--dur-state) var(--ease-out-strong); }
+.room-tab-sheet[data-ready="false"] { transition: none; }
+@media (pointer: coarse) { .room-tabs { height: 41px; } .room-tab { height: 40px; } .room-tab-sheet { height: 41px; } }
+@media (prefers-reduced-motion: reduce) { .room-tab-sheet { transition: none; } }

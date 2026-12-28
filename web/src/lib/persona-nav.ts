@@ -10,6 +10,8 @@ export function sidebarActiveKey(r: Route): string {
       return `s:${r.mid}/${r.sid}`;
     case "persona":
       return "persona";
+    case "chat":
+      return `c:${r.id}`;
     case "space":
       return `space:${r.mid}/${r.space}`;
     case "machine":
@@ -31,7 +33,7 @@ export const NAV_PAGES = ["inbox", "routines", "machines", "terminal", "home", "
 
 /**
  * Where the page goes when another assistant becomes the current one (the sidebar's switcher): a page about one thing
- * of the assistant left behind (an agent, a computer, a to-do) goes
+ * of the assistant left behind (an agent, a computer, a to-do, a chat with a colleague) goes
  * to that thing's list, which now shows the new assistant's; an agent goes to the new assistant's
  * main conversation. null: the page stays (a list, Settings), and shows the new assistant's by itself.
  */
@@ -41,6 +43,7 @@ export function routeAfterSwitch(route: Route): Route | null {
     case "tab":
     case "space":
     case "request":
+    case "chat":
       return { name: "persona" };
     case "machine":
       return { name: "machines" };

@@ -92,6 +92,9 @@ export const Composer = memo(function Composer({
   onFocusChange,
   blocked,
   voice,
+  textOnly,
+  take,
+  note,
 }: {
   draftKey: string;
   /** Prompt editing reuses selection, menus and serialization, without chat sends, uploads, history or stored drafts. */
@@ -147,6 +150,13 @@ export const Composer = memo(function Composer({
   /** Voice chat: with an empty box and an idle agent it takes the send button's place, round;
    *  otherwise it is a plain icon before send / stop. "explain": its click says why a call cannot start here. */
   voice?: VoiceOffer;
+  /** Words only (a shared chat's box for everybody): no "+", no files or pictures pasted or dropped in, and nothing the app
+   *  adds to "the composer" lands here. */
+  textOnly?: boolean;
+  /** The words as typed; true when the caller takes them elsewhere: the box is then emptied. */
+  take?: (words: string) => boolean;
+  /** A line of the caller's inside the box, over what is typed. */
+  note?: React.ReactNode;
 }) {
 
   const editingPrompt = Boolean(editor);
@@ -195,7 +205,7 @@ export const Composer = memo(function Composer({
   useLayoutEffect(() => { externalNow.current = external; });
   const registered = useRef<ComposerHandle>(null);
   useLayoutEffect(() => {
-    if (editingPrompt) return;
+    if (editingPrompt || textOnly) return;
     const handle: ComposerHandle = {
       key: draftKey,
       send: (text) => externalNow.current.send(text),
@@ -204,8 +214,9 @@ export const Composer = memo(function Composer({
       focus: () => input.current?.focus({ preventScroll: true }),
     };
     registered.current = handle;
-    return registerComposer(handle);
-  }, [draftKey, editingPrompt]);
+    const leave = registerComposer(handle);
+    return () => { registered.current = null; leave(); };
+  }, [draftKey, editingPrompt, textOnly]);
 
   // An untouched edit occupies the current history position until the owner types or recalls another entry.
   const editStart = useRef<string | null>(null);
@@ -294,7 +305,7 @@ export const Composer = memo(function Composer({
       className="relative"
       inert={loadingDraft || undefined}
       onDragOver={(e) => {
-        if (!editor && (e.dataTransfer.types.includes("Files") || dragHasEntry(e.dataTransfer))) {
+        if (!editor && !textOnly && (e.dataTransfer.types.includes("Files") || dragHasEntry(e.dataTransfer))) {
           e.preventDefault();
           setDragging(true);
         }
@@ -306,6 +317,7 @@ export const Composer = memo(function Composer({
         setDragging(false);
         if (!e.dataTransfer.files.length && !dragHasEntry(e.dataTransfer)) return; // dragged words: the browser types them
         e.preventDefault();
+        if (textOnly) return;
         if (menus.dropEntry(e)) return;
         void attachments.addFiles(e.dataTransfer.files);
       }}
@@ -348,6 +360,7 @@ export const Composer = memo(function Composer({
               </button>
             </div>
           )}
+          {note}
           {editor ? <ContextChipList refs={detachedContexts} onRemove={(id) => editor.onChange(draft, contexts.filter((r) => r.id !== id))} /> : <ContextChips draftKey={draftKey} />}
           <ForwardBars draftKey={draftKey} onRemove={() => input.current?.focus()} />
           {quote && (
@@ -394,7 +407,7 @@ export const Composer = memo(function Composer({
                 e.currentTarget.value = "";
               }}
             />
-            <ComposerPlus open={menus.plusOpen} disabled={Boolean(disabled || (editor && !mention))} uploading={uploading} onClick={menus.togglePlus} />
+            {!textOnly && <ComposerPlus open={menus.plusOpen} disabled={Boolean(disabled || (editor && !mention))} uploading={uploading} onClick={menus.togglePlus} />}
             <div data-composer-fields className="relative flex min-w-0 flex-1 flex-col justify-center py-[3px]">
               <div className="relative min-w-0">
                 <DraftSessionMentions input={input} text={draft} ranges={sessionMentions} metrics={field.fieldMetrics} imeComposing={ime.composing} />
@@ -413,11 +426,11 @@ export const Composer = memo(function Composer({
                     onFocusChange?.(true);
                   }}
                   onBlur={blur}
-                  onChange={(e) => menus.onChange(e.target.value, e.target.selectionStart)}
+                  onChange={(e) => { if (take?.(e.target.value)) clear(); else menus.onChange(e.target.value, e.target.selectionStart); }}
                   onSelect={menus.trackCaret}
                   onClick={menus.trackCaret}
                   onPaste={(e) => {
-                    const files = transferFiles(e.clipboardData);
+                    const files = textOnly ? [] : transferFiles(e.clipboardData);
                     if (!files.length) return;
                     e.preventDefault();
                     void attachments.addFiles(files, true);

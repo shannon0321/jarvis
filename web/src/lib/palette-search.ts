@@ -1,5 +1,6 @@
 // What the open palette lists (palette.ts is its state): the app's commands and their filter, terminal panes, places to go
 // to, and the order of its groups. Pure, and loaded with the palette.
+import type { ReactNode } from "react";
 import { t } from "../i18n";
 import { chordParts, SCOPE_LABEL, SHORTCUTS, DIGITS, type Platform } from "./shortcuts";
 import type { Route } from "./router";
@@ -160,6 +161,8 @@ export interface PlaceInput {
   names?: readonly string[];
   /** The page it is part of, said at the row's end. */
   within?: string;
+  /** Drawn in place of the icon: whom a chat with a colleague is with. */
+  picture?: ReactNode;
 }
 
 /** Settings' pages, listed only once something is typed: what each is called and the other words that find it. */

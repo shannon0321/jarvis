@@ -32,6 +32,7 @@ const STALE_MS = 14 * 86_400_000;
 function scopeWords(scope: string): string | null {
   const [kind, id] = scope.split(":");
   if (kind === "a2a.lease") return t("settings-scoped-device.scope_a2a_lease");
+  if (kind === "a2a.room") return t("settings-scoped-device.scope_a2a_room");
   if (kind === "a2a.callback") return id ? t("settings-scoped-device.scope_a2a_callback_peer") : t("settings-scoped-device.scope_a2a_callback");
   if (scope === "inbox.ingest") return t("settings-scoped-device.scope_inbox");
   if (scope === "decisions.write") return t("settings-scoped-device.scope_decisions");

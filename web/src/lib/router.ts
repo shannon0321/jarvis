@@ -29,6 +29,8 @@ export type Route =
   | { name: "profile" }
   // the two names, before anything else (views/names)
   | { name: "welcome" }
+  // a chat shared with a colleague (lib/rooms.ts)
+  | { name: "chat"; id: string }
   | { name: "routines" }
   | { name: "inbox" }
   | { name: "machines" }
@@ -79,6 +81,7 @@ export function parse(path: string, search = ""): Route {
   if (p[0] === "overview") return { name: "home" };
   if (p[0] === "assistant") return { name: "profile" };
   if (p[0] === "welcome") return { name: "welcome" };
+  if (p[0] === "chat" && p[1] && !p[2]) return { name: "chat", id: p[1] };
   if (p[0] === "routines") return { name: "routines" };
   if (p[0] === "inbox" && !p[1]) return { name: "inbox" };
   // the delegated tasks, also under the old addresses of the removed Outbox page (/outbox/a2a, /outbox?view=a2a)
@@ -144,6 +147,8 @@ export function routePath(r: Route): string {
       return "/assistant";
     case "welcome":
       return "/welcome";
+    case "chat":
+      return `/chat/${encodeURIComponent(r.id)}`;
     case "routines":
       return "/routines";
     case "inbox":
@@ -217,7 +222,7 @@ export const routeOf = (address: string): Route => {
 export function pageKey(r: Route): string {
   return (r.name === "session" || r.name === "tab") && r.sid ? `${r.mid}/${r.sid}` : r.name === "persona" ? r.name : routePath(r);
 }
-export const isConversation = (r: Route) => r.name === "persona" || r.name === "session" || r.name === "tab";
+export const isConversation = (r: Route) => r.name === "persona" || r.name === "session" || r.name === "tab" || r.name === "chat";
 
 /** A page a phone starts on from outside (a notification, a link) gets Main under it: the bar's Back, the browser's and the
  *  swipe from the edge then lead there. A task's address and the task list's open beside Main by themselves. */
@@ -235,8 +240,8 @@ const keepsPanel = (to: Route) => pageKey(routeOf(address())) === pageKey(to) &&
 /** What a new entry says that is opened from the page showing now. The same page at another place in it keeps its column. Main
  *  starts from the list and an Agent from its own task; every other page leaves the column as it stands. */
 function entryFor(to: Route): Record<string, unknown> {
-  const from = routeOf(address()), { task, inspector, panel } = column();
-  if (pageKey(from) === pageKey(to)) return { ...samePage(), ...withColumn({ task, ...(inspector && { inspector }), ...(keepsPanel(to) && { panel }) }) };
+  const from = routeOf(address()), { task, inspector, chat, panel } = column();
+  if (pageKey(from) === pageKey(to)) return { ...samePage(), ...withColumn({ task, ...(inspector && { inspector }), ...(chat && { chat }), ...(keepsPanel(to) && { panel }) }) };
   return { ...openedHere(from.name === "persona"), ...(!isConversation(to) && withColumn({ task })) };
 }
 

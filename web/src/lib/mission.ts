@@ -42,6 +42,8 @@ export interface MissionNeed {
   todo?: Todo;
   parent?: Todo;
   session?: { mid: string; sid: string };
+  /** The chat with a colleague it is about (lib/rooms.ts): it stands over that chat's box too, under its name. */
+  chat?: string;
 }
 
 /** One piece of work: a task (a goal with its steps is one), or an Agent at work that no open task has. */
@@ -121,6 +123,8 @@ export interface MissionInput {
   interactions: Interaction[];
   /** The computers that are offline, by id, and their names. */
   offline?: ReadonlyMap<string, string>;
+  /** The chat with a colleague a card or a question is about, if any (lib/rooms.ts). */
+  chatOf?: (action: OwnerAction) => { id: string; name: string } | undefined;
   now: number;
 }
 
@@ -385,6 +389,9 @@ export function missionOf(input: MissionInput): Mission {
   const taskOf = new Map(needsYou.entries.needsYou.flatMap((row) => row.kind === "agent" ? [] : row.asks.map((ix) => [ix.id, row.todo] as const)));
   const asked = (action: OwnerAction): MissionNeed => {
     const need = needOf(action, taskOf, byId, lookup);
+    // what a chat asks is named after the chat, whatever conversation or task it came by
+    const chat = input.chatOf?.(action);
+    if (chat) return { ...need, chat: chat.id, from: chat.name };
     const parent = need.todo?.part_of && byId.get(need.todo.part_of);
     return parent ? { ...need, parent } : need;
   };

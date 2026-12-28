@@ -3,7 +3,7 @@
 // a step in it is a new one, and Back or its "‹" leads out of it again. One file, diff or link gives its place to the next.
 import { useSyncExternalStore } from "react";
 import { goBack, onOverlayEntry, overlayDepth } from "./back-close";
-import { column, sayColumn, stepColumn, useColumn, type Column, type SessionStep, type TaskStep } from "./entry";
+import { column, sayColumn, stepColumn, useColumn, type ChatStep, type Column, type SessionStep, type TaskStep } from "./entry";
 import type { DiffScope } from "./comments";
 
 /** A diff opened straight at a line (a comment's card, lib/comments.ts): which diff, which file, which line. */
@@ -97,8 +97,8 @@ export function panelHeld(go: () => void): boolean {
  *  over then. */
 export function openPanel(p: Panel | null, itself = false) {
   if (panelHeld(() => openPanel(p, itself))) return;
-  const { task, inspector, panel } = column();
-  const base = { task, ...(inspector && { inspector }) };
+  const { task, inspector, chat, panel } = column();
+  const base = { task, ...(inspector && { inspector }), ...(chat && { chat }) };
   if (!p) return void (panel && (itself ? sayColumn(base) : backTo(base)));
   // what had the focus when the panel opened (its header button): closing gives the focus back to it (#5155). Called
   // from the click, before the panel renders, so it is never something inside the panel; a panel replacing another keeps
@@ -115,14 +115,36 @@ export function closePanel() {
 
 /** The Files panel says where it is, its folder and the file open in it, so that its entry opens it there again (#5150). */
 export function sayPlace(files: { mid: string; sid: string; cwd: string }, path: string | undefined, file: string | undefined) {
-  const { task, inspector, panel } = column();
+  const { task, inspector, chat, panel } = column();
   if (panel?.kind !== "files" || directoryPanelKey(panel) !== directoryPanelKey(files) || panel.path === path && panel.file === file) return;
-  sayColumn({ task, ...(inspector && { inspector }), panel: { ...panel, path, file } });
+  sayColumn({ task, ...(inspector && { inspector }), ...(chat && { chat }), panel: { ...panel, path, file } });
 }
 
 /** Turns the column to a task, or to the list of all. */
 export function turnColumn(task: TaskStep | null) {
   if (!panelHeld(() => turnColumn(task))) stepColumn({ task });
+}
+
+/** Shows a shared chat beside the page: a quick look into it, or (`tasks`) the tasks that came of it and who reads it. One step
+ *  in the column, like any other. */
+export function openChatBeside(id: string, view: ChatStep["view"] = "peek") {
+  if (panelHeld(() => openChatBeside(id, view))) return;
+  stepColumn({ task: column().task ?? null, chat: { id, view } });
+}
+
+/** The shared chat the column shows: the one asked for, or, beside a chat that has the middle (`middle`), its tasks while
+ *  nobody has said otherwise. */
+export function chatBeside({ panel, chat, inspector, task }: Column, middle?: string): ChatStep | undefined {
+  if (panel) return;
+  return chat ?? (middle && task === undefined && !inspector ? { id: middle, view: "tasks" } : undefined);
+}
+
+/** From a chat's tasks to all of them: a chat's page shows its own while nobody has said, so the list of all is said. */
+export function showAllTasks() {
+  if (panelHeld(showAllTasks)) return;
+  const { was } = column();
+  if (was && was.task === null && !was.chat) goBack(1 + overlayDepth());
+  else sayColumn({ task: null }, "back");
 }
 
 /** An explicit choice also works in Main and in chats inside a side panel. */
@@ -132,16 +154,16 @@ export function openInspector(session: SessionStep) {
 }
 
 /** A direct Agent visit starts on its inspector. Main starts on tasks. */
-export function inspectedSession({ panel, inspector, task }: Column, agent?: SessionStep) {
-  if (panel) return;
+export function inspectedSession({ panel, chat, inspector, task }: Column, agent?: SessionStep) {
+  if (panel || chat) return;
   if (typeof inspector === "object") return inspector;
   return inspector || task === undefined ? agent : undefined;
 }
 
-const shows = ({ task, inspector, panel }: Pick<Column, "task" | "inspector" | "panel">) =>
-  panel ? JSON.stringify(panel) : inspector ? JSON.stringify([inspector, task?.id]) : task?.id ?? "";
+const shows = ({ task, inspector, chat, panel }: Pick<Column, "task" | "inspector" | "chat" | "panel">) =>
+  panel ? JSON.stringify(panel) : chat ? JSON.stringify([chat, task?.id]) : inspector ? JSON.stringify([inspector, task?.id]) : task?.id ?? "";
 /** Has the column show `to`, which lies under what it shows: the entry that shows it is gone back to, else this one does. */
-export function backTo(to: Pick<Column, "task" | "inspector" | "panel">) {
+export function backTo(to: Pick<Column, "task" | "inspector" | "chat" | "panel">) {
   if (panelHeld(() => backTo(to))) return;
   const { was } = column();
   if (was && shows(was) === shows(to)) goBack(1 + overlayDepth());

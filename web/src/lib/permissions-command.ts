@@ -17,10 +17,14 @@ export const permissionsCommand = () => ({ word: PERMISSIONS_COMMAND, desc: t("c
 /** `/permissions` alone in the box (what the palette fills in). */
 export const isPermissionsCommand = (draft: string) => draft.trim().toLowerCase() === PERMISSIONS_COMMAND;
 
+/** A shared chat's conversation (origin "room"): a colleague's words may be behind anything it does, so it always asks
+ *  first and its mode is nobody's to pick. */
+export const modeFixed = (s: Pick<Session, "origin">) => s.origin === "room";
+
 /** Where the mode can be pressed, and so the box offers `/permissions`: a Persona conversation whatever its state,
  *  an agent with modes while it runs (Codex, a compatible CLI and read-only sources have none). */
 export function canPickPermissions(s: Session | undefined, assistant?: boolean): boolean {
-  if (!s) return false;
+  if (!s || modeFixed(s)) return false;
   return Boolean(assistant || s.assistant) || (hasModes(s) && stateOf(s) !== "offline");
 }
 

@@ -216,6 +216,7 @@ export const boundaries = [
   { name: "optional interaction card", roots: ["src/views/chat/InteractionCard.tsx"], eager: views("chat", "QuestionCard", "ElicitationCard", "PermissionCard"),
     deferred: views("chat", "CommandScreenCard", "ConnectionApproval", "CardBlockedLine", "ReadOnlyInteractionCard") },
   { name: "assistant faces", roots: ["src/main.tsx", "src/App.tsx"], deferred: ["src/ui/Faces.tsx", "src/ui/assistant-faces.ts", ...views("names", "NamesSettings", "Welcome")] },
+  { name: "shared chats", roots: ["src/main.tsx", "src/App.tsx"], deferred: ["src/lib/room-talk.ts", ...views("people", "PeopleList", "ConnectDialog", "SharedChat", "RoomTranscript")] },
   { name: "comment highlights", roots: ["src/main.tsx"], deferred: views("chat", "CommentHighlights") },
   { name: "work row", roots: ["src/main.tsx", "src/views/chat/WorkGroup.tsx", "src/views/chat/ChatView.tsx"],
     eager: views("chat", "ActionRow", "ThinkingRow", "OrphanToolResult", "PlanCard", "StepTelemetry"),

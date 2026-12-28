@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { column } from "../../lib/entry";
+import { requestPermissionPicker } from "../../lib/permissions-command";
 import { resetModelListsForTests } from "../../lib/session-models";
 import { getState, reset } from "../../lib/store";
 import type { Session } from "../../lib/types";
@@ -59,6 +60,15 @@ const values = () => [...host.querySelector("[data-composer-setup]")!.children].
   if (el.hasAttribute("data-context-value")) return "[ring]";
   const press = el.tagName === "BUTTON", said = (press ? el : el.querySelector("[aria-hidden]")!).textContent || el.querySelector("svg")!.dataset.icon;
   return press ? `[${said}]` : said;
+});
+
+describe("a shared chat's row", () => {
+  it("has the ring and the model, and no permission mode to read or to pick", async () => {
+    await show({ ...main, origin: "room" }, { main: true });
+    expect(values()).toEqual(["[ring]", expect.stringContaining("Opus"), expect.any(String)]);
+    expect(host.querySelector('[data-testid="permission-picker"]')).toBeNull();
+    expect(requestPermissionPicker("dev/m1")).toBe(false);
+  });
 });
 
 describe("an Agent's row", () => {

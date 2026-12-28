@@ -22,6 +22,7 @@
   "done_answer": "已发送",
   "done_snooze": "好，稍后再提醒你",
   "done_dismiss": "已忽略",
+  "done_release": "已发到聊天里",
   "changed": "这一项刚刚有了变化，请重新看一眼再决定",
   "not_pending": "这一项已经不需要你处理了",
   "not_delivered": "没送到，请再按一次发送",

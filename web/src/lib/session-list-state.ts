@@ -4,9 +4,10 @@ import { timeMs } from "./times";
 import type { Todo } from "./todos";
 import type { AgentState, Session } from "./types";
 
-/** Assistant chats belong to Persona. A decision only the owner can make also appears in Agents. */
+/** Assistant chats belong to Persona. A decision only the owner can make also appears in Agents. The assistant's conversation of a
+ *  chat shared with a colleague appears nowhere: its place is the chat (views/people/ChatLink.tsx). */
 export function isAgentListRow(row: Session): boolean {
-  return !row.assistant || row.owner_needs_you === true;
+  return row.origin !== "room" && (!row.assistant || row.owner_needs_you === true);
 }
 
 export function sessionListState(row: Session, state = stateOf(row)): AgentState {

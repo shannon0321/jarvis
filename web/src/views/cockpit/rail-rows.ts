@@ -3,6 +3,7 @@
 import { t } from "../../i18n";
 import { shortDuration } from "../../lib/format";
 import { openAgent, openTask } from "../../lib/handoff";
+import { navigate } from "../../lib/router";
 import { foldedState } from "../../lib/child-sessions";
 import { useScopedTodos } from "../../lib/current-assistant";
 import { agentKey, agentLabel } from "../../lib/agent-role";
@@ -54,7 +55,8 @@ export function tookWord({ todo }: MissionRow): string {
 }
 
 /** Opens what a question is about: its task, else the Agent that asks; undefined when it is about neither. */
-export function openNeedSubject({ todo, session }: MissionNeed): (() => void) | undefined {
+export function openNeedSubject({ todo, session, chat }: MissionNeed): (() => void) | undefined {
+  if (chat) return () => navigate({ name: "chat", id: chat });
   if (todo) return () => openTask(todo.id);
   if (session) return () => openAgent(session.mid, session.sid);
 }

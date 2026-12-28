@@ -24,5 +24,6 @@
   "new_version": "A new version is ready",
   "new_version_reload": "Reload now",
   "title_request": "Request",
-  "title_welcome": "Welcome"
+  "title_welcome": "Welcome",
+  "title_chat": "Chat"
 }

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { openOverlay, overlayDepth } from "./back-close";
 import { column, columnScroll, entriesOver, lastMove, onSidebar, openSidebarPage, pushInner, underEntry } from "./entry";
 import { leavePage, openAgentBeside, openTask } from "./handoff";
-import { backTo, closePanel, leaveColumn, openInspector, openPanel, sayPlace, turnColumn } from "./panel";
+import { backTo, chatBeside, closePanel, leaveColumn, openChatBeside, openInspector, openPanel, sayPlace, showAllTasks, turnColumn } from "./panel";
 import { navigate, putMainUnder } from "./router";
 
 const at = () => location.pathname + location.search;
@@ -212,4 +212,37 @@ it("a task that is on the screen already is pointed out, not opened once more", 
   rail.remove();
   openTask("a", A.title);
   expect([column().task, history.length]).toEqual([A, entries + 1]);
+});
+
+describe("a shared chat in the column", () => {
+  const room = "room_a", own = { id: room, view: "tasks" } as const;
+
+  it("is the chat's page's own until somebody says otherwise, and leads to all tasks and back", async () => {
+    navigate("/chat/room_a");
+    expect([column(), chatBeside(column(), room)]).toEqual([{}, own]);
+    showAllTasks();
+    expect([column().task, chatBeside(column(), room)]).toEqual([null, undefined]);
+    // the chat's header brings its own list over that one; "all tasks" then goes back to it
+    openChatBeside(room, "tasks");
+    expect(chatBeside(column(), room)).toEqual(own);
+    await step(showAllTasks);
+    expect([column(), chatBeside(column(), room)]).toEqual([{ task: null }, undefined]);
+  });
+
+  it("leads to all tasks, not back to itself, when its header opened it over the page's own list", () => {
+    navigate("/chat/room_a");
+    openChatBeside(room, "tasks");
+    showAllTasks();
+    expect([column().task, chatBeside(column(), room)]).toEqual([null, undefined]);
+  });
+
+  it("stays under what is opened on it, and the page opened from it says it was on it", async () => {
+    navigate("/");
+    openChatBeside(room);
+    openPanel(file);
+    await step(closePanel);
+    expect(column().chat).toEqual({ id: room, view: "peek" });
+    navigate("/chat/room_a");
+    expect(underEntry()).toMatchObject({ path: "/", chat: { id: room, view: "peek" }, on: "chat" });
+  });
 });

@@ -318,9 +318,9 @@ function itemManager(path: string): string | undefined {
 
 const CONVERSATION = /^\/assistant\/conversations\/[^/?]+/;
 // The routes that are the current assistant's as a whole: its page, conversations, scheduled tasks and memory
-// (`/assistant…`), its decision queue and answers, and its computers' token history (the
+// (`/assistant…`), its decision queue and answers, its shared chats, and its computers' token history (the
 // new-chat page's calendar, #9506; the island's `/usage` stays the default's).
-const CURRENT = /^\/(?:assistant|decisions|usage\/days|usage\/hours)(?=$|[/?])/;
+const CURRENT = /^\/(?:assistant|decisions|rooms|usage\/days|usage\/hours)(?=$|[/?])/;
 
 /** The header value for a request to path (under /api/v1), or undefined.
  *  - One conversation's routes name its manager when a page listed it, else none: the hub then sends them to the

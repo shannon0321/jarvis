@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { endedUnexpectedly, markSessionAlertViewed, resetSessionAlertViews, sessionAlertState, sessionAlertViewedStamp } from "./session-list-state";
+import { endedUnexpectedly, isAgentListRow, markSessionAlertViewed, resetSessionAlertViews, sessionAlertState, sessionAlertViewedStamp } from "./session-list-state";
 import type { Todo } from "./todos";
 import type { Session } from "./types";
 
@@ -54,5 +54,12 @@ describe("sessionAlertState", () => {
     markSessionAlertViewed(broken);
     expect([sessionAlertViewedStamp("m", "x"), sessionAlertState(broken)]).toEqual([Date.parse(at), "interrupted"]);
     expect(sessionAlertState({ ...broken, updated_at: later })).toBe("alert");
+  });
+});
+
+describe("an Agents list", () => {
+  it("has Agents, an assistant conversation only while its owner is needed, and a shared chat's never", () => {
+    const chat = agent("chat", { assistant: true, owner_needs_you: true, origin: "room" });
+    expect([agent("a"), agent("b", { assistant: true }), agent("c", { assistant: true, owner_needs_you: true }), chat].map(isAgentListRow)).toEqual([true, false, true, false]);
   });
 });

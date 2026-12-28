@@ -38,6 +38,13 @@ describe("a person", () => {
     expect(["Alice", "Alice Bob", "alice", "王小明", "张伟", "A", "  ", "🙂🙂🙂"].map(initials)).toEqual(["Al", "AB", "al", "小明", "张伟", "A", "", "🙂🙂"]);
   });
 
+  it("is one letter in a circle too small for two", async () => {
+    const host = document.createElement("div"), root = createRoot(host);
+    await act(async () => root.render(<><PersonAvatar name="Alice Bob" hue="teal" size={18} /><PersonAvatar name="王小明" hue="teal" size={16} /></>));
+    expect([...host.querySelectorAll("[data-person]")].map((one) => one.textContent)).toEqual(["A", "明"]);
+    act(() => root.unmount());
+  });
+
   it("is a photo once there is one, and letters on their colour before", async () => {
     const host = document.createElement("div"), root = createRoot(host);
     await act(async () => root.render(<PersonAvatar name="Alice" hue="teal" size={64} />));

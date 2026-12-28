@@ -1,0 +1,106 @@
+// The chat as its owner reads it: the room's lines, the owner's private conversation merged in by time, the assistants'
+// long exchanges folded, and speakers who go on under one name.
+import { describe, expect, it } from "vitest";
+import { chatLines } from "../../lib/chat-lines";
+import type { TalkLine } from "../../lib/room-talk";
+import type { Item } from "../../lib/types";
+import type { WorkNode } from "../../lib/work-groups";
+import { privateBlocks, timeline, type Block, type Row } from "./timeline";
+
+const ME = "side_a", BOB = "side_b";
+const at = (minute: number) => new Date(Date.UTC(2030, 0, 1, 12, minute)).toISOString();
+let seq = 0;
+const line = (minute: number, side: string, patch: Partial<TalkLine> = {}): TalkLine =>
+  ({ id: `line_${++seq}`, seq, kind: "said", side, at: at(minute), body: { text: `t${seq}` }, ...patch });
+const bot = (minute: number, side: string, patch: Partial<TalkLine> = {}) => line(minute, side, { assistant: true, ...patch });
+const words = (minute: number, text: string): Block => ({ kind: "words", words: { id: text, by: "owner", text, ts: at(minute) } });
+
+const shape = (rows: Row[]): string[] => rows.map((row) =>
+  row.kind === "said" ? `${row.card ? "card" : row.line.body.text}${row.joins ? "+" : ""}`
+  : row.kind === "private" ? `private(${row.words.map((one) => one.text).join(",")})`
+  : row.kind === "fold" ? `fold(${shape(row.rows).join(",")};${row.count})`
+  : row.kind);
+
+describe("the owner's private conversation", () => {
+  const item = (n: number, role: string, kind: string, more: Partial<Item> = {}) => ({ id: `i${n}`, seq: n, ts: at(n), role, kind, ...more }) as Item;
+
+  it("leaves out what only brought the room's lines in and what Persona typed, and keeps what was done and said about them", () => {
+    const items = [
+      item(1, "user", "text", { text: "the room's lines", source: { kind: "room" } as Item["source"] }),
+      item(2, "assistant", "tool_use", { tool_name: "mcp__persona__knowledge_search", tool_use_id: "t1", tool_input: { query: "x" } }),
+      item(3, "user", "tool_result", { tool_use_id: "t1", text: "one page" }),
+      item(4, "assistant", "text", { text: "Looked it up." }),
+      item(5, "user", "text", { text: "Can we promise it?" }),
+      item(6, "assistant", "text", { text: "Yes." }),
+      // Persona's own note about a task, and the answer it got
+      item(7, "user", "text", { text: "1 task needs you", injected: { kind: "system", state: "supervise", line: "1 task needs you" } as Item["injected"] }),
+      item(8, "assistant", "text", { text: "I have seen to it." }),
+    ];
+    const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
+    expect(blocks.map((block) => block.kind === "work" ? "work" : `${block.words.by}:${block.words.text}`)).toEqual(["work", "assistant:Looked it up.", "owner:Can we promise it?", "assistant:Yes.", "assistant:I have seen to it."]);
+  });
+
+  it("does not say again as a step what the assistant wrote into the chat; what it read and what failed stay", () => {
+    const used = (n: number, id: string, tool: string, result: Partial<Item> = {}) => [
+      item(n, "assistant", "tool_use", { tool_name: `mcp__persona__${tool}`, tool_use_id: id, tool_input: { text: "Both done." } }),
+      item(n + 1, "user", "tool_result", { tool_use_id: id, text: "ok", ...result }),
+    ];
+    const items = [
+      item(1, "user", "text", { text: "the room's lines", source: { kind: "room" } as Item["source"] }),
+      ...used(2, "r1", "room_read"),
+      ...used(4, "s1", "room_send", { outcome: { status: "failed" } as Item["outcome"] }),
+      ...used(6, "s2", "room_send"),
+    ];
+    const names = (node: WorkNode): string[] => node.kind === "group" ? node.children.flatMap(names) : node.step.kind === "tool" ? [node.step.use.tool_use_id!] : [];
+    const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
+    expect(blocks.flatMap((block) => block.kind === "work" ? names(block.group) : [])).toEqual(["r1", "s1"]);
+  });
+});
+
+describe("the chat's rows", () => {
+  it("put the private words where their time is, those next to each other in one frame", () => {
+    seq = 0;
+    const lines = [line(1, BOB), line(5, BOB), line(9, ME)];
+    const rows = timeline(lines, [words(3, "a"), words(4, "b"), words(20, "c")], ME, false);
+    expect(shape(rows)).toEqual(["t1", "private(a,b)", "t2", "t3", "private(c)"]);
+  });
+
+  it("keep older private words with the older lines while those are not loaded", () => {
+    seq = 0;
+    expect(shape(timeline([line(5, BOB)], [words(1, "old"), words(6, "new")], ME, true))).toEqual(["t1", "private(new)"]);
+  });
+
+  it("fold what assistants settle among themselves beyond three lines, the last left in sight", () => {
+    seq = 0;
+    const lines = [line(1, BOB), bot(2, ME), bot(3, BOB), bot(4, ME), bot(5, BOB), line(6, ME), bot(7, ME), bot(8, BOB), bot(9, ME)];
+    expect(shape(timeline(lines, [], ME, false))).toEqual(["t1", "fold(t2,t3,t4;3)", "t5", "t6", "t7", "t8", "t9"]);
+  });
+
+  it("never fold away a person, a card, a decision, a line that waits or the owner's private words", () => {
+    seq = 0;
+    const lines = [bot(1, ME), bot(2, BOB), bot(3, ME, { body: { text: "go", decided: true } }), bot(4, BOB), bot(5, ME), bot(6, BOB, { kind: "task", body: { card: "c", title: "x", state: "done" } }),
+      bot(7, ME), bot(8, BOB), bot(9, ME, { seq: undefined, held: "five_seconds" }), bot(10, BOB), bot(12, ME)];
+    expect(shape(timeline(lines, [words(11, "hm")], ME, false)).some((row) => row.startsWith("fold"))).toBe(false);
+  });
+
+  it("go on under one name within three minutes of the same speaker, and not beyond", () => {
+    seq = 0;
+    const lines = [line(1, BOB), line(3, BOB), line(10, BOB), bot(11, BOB), line(12, ME)];
+    expect(shape(timeline(lines, [], ME, false))).toEqual(["t1", "t2+", "t3", "t4", "t5"]);
+  });
+
+  it("leave words that wait for the owner's pick to their card over the box", () => {
+    seq = 0;
+    const lines = [line(1, BOB), bot(2, ME, { seq: undefined, held: "owner" }), line(3, ME, { seq: undefined, held: "five_seconds" })];
+    expect(shape(timeline(lines, [], ME, false))).toEqual(["t1", "t3"]);
+  });
+
+  it("show a kept line of ours with the choice, a card as it reads now, and a kind from a newer version", () => {
+    seq = 0;
+    const lines = [bot(1, ME, { kind: "task", body: { card: "c", title: "Check", state: "working" } }), line(2, BOB, { kind: "poll_v2" }),
+      line(3, ME, { seq: undefined, held: "for_assistant" }), bot(4, ME, { kind: "task", body: { card: "c", title: "Check", state: "done" } })];
+    const rows = timeline(lines, [], ME, false);
+    expect(rows.map((row) => row.kind)).toEqual(["said", "newer", "kept"]);
+    expect(rows[0].kind === "said" && rows[0].card?.state).toBe("done");
+  });
+});

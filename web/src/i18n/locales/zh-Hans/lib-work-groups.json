@@ -40,6 +40,8 @@
   "activity_settings": "看了设置",
   "activity_settings_change": "改了设置",
   "activity_computers": "看了电脑",
+  "activity_chat": "看了聊天",
+  "activity_chat_change": "在聊天里发了消息",
   "activity_tool": "用了工具",
   "helpers_other": "{count} 个子 Agent",
   "helpers_done": "{count} 完成",

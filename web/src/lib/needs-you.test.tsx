@@ -102,6 +102,14 @@ describe("a quiet task's agent", () => {
 });
 
 describe("computeNeedsYou pure selector (zero duplicate counting)", () => {
+  it("counts what the assistant's conversation of a shared chat asks, though no list shows that conversation", () => {
+    const chat: Session = { machine_id: MID, session_id: "chat", title: "", cwd: "", status: "working", state: "needs_you", assistant: true, origin: "room", updated_at: AT };
+    const asks: Interaction = { id: "rm", machine_id: MID, session_id: "chat", kind: "permission", tool_name: "Bash", tool_input: { command: "rm -rf old" }, created_at: AT };
+    const result = computeNeedsYou({ todos: [], sessions: [chat], interactions: [asks], decisionsNeeds: [], pairingRequests: [], now: Date.parse(AT) });
+    expect(result.actions.map((action) => [action.kind, action.id])).toEqual([["interaction", "rm"]]);
+    expect(result.count).toBe(1);
+  });
+
   it("deduplicates tasks, asking agents, decision-linked parked tasks, standalone asks, and pairings into one count", () => {
     const taskWithAgent: Todo = {
       id: "t-ask",

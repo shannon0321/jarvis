@@ -863,6 +863,15 @@ describe("runtime search", () => {
       expect(document.body.textContent).not.toContain("unfiltered");
     });
 
+    it("never finds the conversation behind a shared chat", () => {
+      const result: RuntimeSearchSnapshot = {
+        query: "needle", hits: [{ session: { ...local[0]!, assistant: true, origin: "room" }, score: 90 }, { session: local[0]!, score: 50 }], loaded: true, loading: false,
+        loadingMore: false, error: "", moreError: "", hasMore: false, total: 2, expired: false, supported: true, retryable: true,
+      };
+      const found = mergeRuntimeHits([], [], result);
+      expect([found.hits.map((hit) => hit.s.origin), found.remoteKeys.size]).toEqual([[undefined], 1]);
+    });
+
     it("opens a folded side hit at its own link and a parent hit at the parent", () => {
       const result: RuntimeSearchSnapshot = {
         query: "needle", hits: [{ session: local[0], score: 50, side: "btw" }], loaded: true, loading: false, loadingMore: false,

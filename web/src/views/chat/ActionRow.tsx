@@ -51,7 +51,7 @@ const KIND_ICON: Record<string, IconName> = {
 export const ACTIVITY_ICON: Record<Activity, IconName> = {
   read: "search", run: "terminal", edit: "pencil", web: "web", agent: "agent", plan: "todo",
   agents: "agent", agents_change: "archive", tasks: "todo", tasks_review: "todo", tasks_change: "todo", asked: "ask", report: "send",
-  knowledge: "book", knowledge_change: "book", settings: "gear", settings_change: "gear", computers: "machine", tool: "tool",
+  knowledge: "book", knowledge_change: "book", settings: "gear", settings_change: "gear", computers: "machine", chat: "chat", chat_change: "chat", tool: "tool",
 };
 
 /** A call's kind mark: what it was by its canonical kind, else by its name (a call from before kinds were sent). */

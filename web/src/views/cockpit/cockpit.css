@@ -44,10 +44,18 @@ div.ck-wait:hover, div.ck-wait:active { background: none; color: var(--ink-3); }
 /* a goal's parts, a dot for each, as many as its line has room for (BatonLine.tsx); nothing of it ever leaves its box */
 .ck-parts { display: flex; align-items: center; gap: 3px; min-width: 0; height: 20px; overflow: hidden; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .ck-row > .ck-parts { position: absolute; inset-block-end: 7px; inset-inline: 36px 10px; pointer-events: none; }
+/* whom a task is for stands at the end of its second line (views/people/TaskMarks.tsx): what else stands there shares the line
+   with it and ends before it, and the line itself takes no press */
+.ck-foot { position: absolute; inset-block-end: 7px; inset-inline: 30px 8px; display: flex; align-items: center; gap: 4px; pointer-events: none; }
+.ck-foot > :is(.ck-holder, .ck-parts) { position: static; flex: 1 1 0; min-width: 0; }
+.ck-foot > .ck-parts { margin-inline-start: 6px; }
+.ck-foot > :is(.ck-holder, .ck-badge) { pointer-events: auto; }
+.ck-badge { display: flex; flex: none; max-width: 124px; margin-inline-start: auto; }
 .ck-row:has(> .ck-checks) > .ck-parts { inset-inline-end: 30px; }
 /* on a topic's shut line the words keep their own width, which the dots leave them, and give way first */
 .ut-node-meta-line > .ck-words { flex: 0 99 auto; }
-.ck-row > .ck-checks { position: absolute; inset-block-end: 7px; inset-inline-end: 10px; display: flex; height: 20px; align-items: center; color: var(--ink-2); opacity: .5; pointer-events: none; }
+:is(.ck-row, .ck-foot) > .ck-checks { position: absolute; inset-block-end: 7px; inset-inline-end: 10px; display: flex; height: 20px; align-items: center; color: var(--ink-2); opacity: .5; pointer-events: none; }
+.ck-foot > .ck-checks { position: static; }
 /* over is green (the owner's ask, 2026-12-25) */
 .ck-parts > i { display: block; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--hue-green); transition: background-color var(--dur-state); }
 .ck-parts > i[data-part="bar"] { margin-inline-end: 1px; border-radius: 3px; transition: width var(--dur-layout) var(--ease-out-strong); }
@@ -64,8 +72,8 @@ div.ck-wait:hover, div.ck-wait:active { background: none; color: var(--ink-3); }
 @media (hover: none), (pointer: coarse) {
   .ck-open { min-height: 44px; }
   .ck-row[data-held] > .ck-open { padding-block: 10px 32px; }
-  .ck-holder, .ck-row > .ck-parts, .ck-row > .ck-checks { inset-block-end: 9px; }
-  .ck-holder, .ck-ask { pointer-events: none; }
+  .ck-holder, .ck-row > .ck-parts, .ck-row > .ck-checks, .ck-foot { inset-block-end: 9px; }
+  .ck-holder, .ck-foot > :is(.ck-holder, .ck-badge), .ck-ask { pointer-events: none; }
   .ck-wait-go { display: none; }
 }
 

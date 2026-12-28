@@ -17,6 +17,7 @@ below; mock_hub.py does not change.
             return  # off: the hub answers as it did; the help line stays
         pings = {"n": 0}
         d.feature("example")                                         # listed in the hello and /api/v1/health
+        d.hello(lambda: {"example": 1})                              # more fields of the hello
         d.drop_feature("machine_rename", when=lambda: MODE == "old")  # an older hub
         d.route("GET", "/mock/example", lambda h, req: h.send_json(pings))
         d.route("POST", r"/api/v1/example/(?P<id>[^/]+)", save)     # save(h, req): req.match["id"], req.json()
@@ -62,6 +63,8 @@ DOMAINS = [
     "extension_scene_mock",  # UI version 11's scene on a made-up Home page (#12544), MOCK_EXTENSION_SCENE
     "space_folders_mock",  # two of the MacBook's spaces with one name, in two folders (#13522), MOCK_SPACE_FOLDERS
     "inbox_flow_mock",  # the Inbox page with its deliveries (/api/v1/inbox/items…, /mock/inbox_flow), MOCK_INBOX_FLOW
+    "rooms_mock",  # shared chats with colleagues (/api/v1/rooms…, /mock/rooms), MOCK_ROOMS
+    "rooms_tasks_mock",  # the tasks and questions of the chat with Bob, MOCK_ROOM_TASKS
 ]
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -122,6 +125,7 @@ class Registry:
         self._messages = {}  # WebSocket message type -> [handler]
         self._closers = []  # (domain name, handler)
         self._features = []  # ("add" | "drop", names, when)
+        self._hellos = []
         self._resets = []
 
     # ---- mock_hub.py's side ----
@@ -183,6 +187,13 @@ class Registry:
                 out = [name for name in out if name not in names]
         return out
 
+    def hello(self):
+        """The hello's extra fields every domain adds, in registration order."""
+        out = {}
+        for fields in self._hellos:
+            out.update(fields())
+        return out
+
     def reset(self):
         """GET /mock/reset: every domain's hook, in order, after mock_hub.py's own reset."""
         for hook in self._resets:
@@ -223,6 +234,10 @@ class Domain:
     def drop_feature(self, *names, when=None):
         """Leaves `names` out of the features (when when() is true), as an older hub would."""
         self._registry._features.append(("drop", names, when))
+
+    def hello(self, fields):
+        """fields() answers more fields of the hello, asked for each connection."""
+        self._registry._hellos.append(fields)
 
     def help(self, *lines):
         """Lines for mock_hub.py --help: each "MOCK_SWITCH=values  what it does"."""

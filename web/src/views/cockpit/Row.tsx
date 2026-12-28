@@ -13,12 +13,14 @@ export { Mark, type MarkState } from "../../ui/WorkMark";
 
 /** The row opens what it names. With a mouse the second line under it is a target of its own and goes to whoever has the task, and so
  *  does the mark of one that asks, to its question (`onAsk`); a finger has the one target. */
-export function Row({ mark, title, tip, end, branch, onOpen, onAsk, ids, task, current, warn, faint, roomy }: {
+export function Row({ mark, title, tip, end, badge, branch, onOpen, onAsk, ids, task, current, warn, faint, roomy }: {
   mark: ReactNode;
   title: string;
   /** What its name does not say, for whoever points at it. */
   tip?: string;
   end?: ReactNode;
+  /** A control of its own at the end of the second line: whom the task is for. */
+  badge?: ReactNode;
   branch?: ReactNode;
   onOpen: () => void;
   onAsk?: () => void;
@@ -36,7 +38,7 @@ export function Row({ mark, title, tip, end, branch, onOpen, onAsk, ids, task, c
 }) {
   const lit = useIsLit(ids);
   return (
-    <div className="ck-row" data-held={branch ? "" : undefined} data-current={current || undefined} data-lit={lit || undefined} data-faint={faint || undefined}>
+    <div className="ck-row" data-held={branch || badge ? "" : undefined} data-current={current || undefined} data-lit={lit || undefined} data-faint={faint || undefined}>
       <button type="button" data-rail-stop data-rail-task={task} aria-current={current || undefined} title={[title, tip].filter(Boolean).join("\n")} onClick={onOpen} {...ids && litBy(ids, "rail")} className="ck-open"
         style={roomy ? { gridTemplateColumns: "16px minmax(calc(var(--spacing) * 24), 1fr) auto" } : undefined}>
         {mark}
@@ -45,7 +47,7 @@ export function Row({ mark, title, tip, end, branch, onOpen, onAsk, ids, task, c
         <span className={cx("ck-end", warn && "text-attention")} style={roomy ? { width: "100%" } : undefined}>{end}</span>
       </button>
       {onAsk && <button type="button" data-ask aria-label={t("decisions.review")} title={t("decisions.review")} onClick={onAsk} className="ck-ask" />}
-      {branch}
+      {badge ? <div className="ck-foot">{branch}<span className="ck-badge">{badge}</span></div> : branch}
     </div>
   );
 }

@@ -56,7 +56,7 @@ export function ChatDock({ focus, dockAbove, picking, onInput, pills, children, 
 }
 
 /** Everything that waits for the owner, over Main's message box; nothing at all while nothing waits. */
-function MainQuestions(props: { keyboard: boolean; onDismissKeyboard: () => void }) {
+export function MainQuestions(props: { keyboard: boolean; onDismissKeyboard: () => void }) {
   const asked = useMissionPart((mission) => mission.needs.length > 0);
   // what waited already as the chat was opened stands there with it; whatever is asked from then on comes late
   const late = useRef(!asked);

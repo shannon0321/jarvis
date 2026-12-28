@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { linkRoute } from "./links";
-import { href, parse, routePath, showsSession, type Route } from "./router";
+import { routeAfterSwitch, sidebarActiveKey } from "./persona-nav";
+import { href, isConversation, parse, routePath, showsSession, type Route } from "./router";
 
 describe("agent addresses", () => {
   it("identifies the same session at its own address and in a tab", () => {
@@ -104,4 +105,11 @@ it("canonicalizes old collaboration links without forwarding unrelated parameter
   expect(parse("/todos", "view=external&task=xa2a_old")).toEqual({ name: "todos", view: "external", task: "xa2a_old" });
   expect(href(parse("/outbox/a2a", "task=xa2a_bad%2Fpath"), "/base")).toBe("/base/todos?view=external");
   expect(href(parse("/todos", "id=todo_7&action=edit"))).toBe("/todos?id=todo_7");
+});
+
+it("opens a shared chat at its own address, as a conversation", () => {
+  const chat = parse("/chat/room_1");
+  expect(chat).toEqual({ name: "chat", id: "room_1" });
+  expect([routePath(chat), isConversation(chat), sidebarActiveKey(chat), routeAfterSwitch(chat)]).toEqual(["/chat/room_1", true, "c:room_1", { name: "persona" }]);
+  expect(parse("/chat").name).toBe("not-found");
 });

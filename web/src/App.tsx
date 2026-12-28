@@ -27,6 +27,7 @@ import { agentChatKey, noteChatShown } from "./lib/recent-chats";
 import { useHerdrTabName } from "./lib/agents-display";
 import { ago, sessionTitle, shortPath } from "./lib/format";
 import { pageTitle, paneTitle, placeAt, placeName, type Place } from "./lib/page-name";
+import { useRoomName } from "./lib/rooms";
 import { isMain, pageOn, pageUnder, type Screen, turnBetween } from "./lib/phone-pages";
 import type { Session } from "./lib/types";
 import { useTabLookup } from "./lib/tab-lookup";
@@ -59,6 +60,7 @@ import { DecisionFocus } from "./views/cockpit/DecisionFocus";
 import { MissionProvider, useNothingListed } from "./views/cockpit/mission-context";
 import { RailContext } from "./views/cockpit/rail-context";
 import { ColumnPage, FloatingRail, NeedShortcut, StandingRail } from "./views/cockpit/RailHost";
+import { ChatLink } from "./views/people/ChatLink";
 import { RailToggle } from "./views/cockpit/RailStrip";
 import { type Bar, CLEAR_OF_EDGE, EmptyHead, HomeButton, PageBar } from "./ui/PageHead";
 import { usePageTurn } from "./ui/page-turn";
@@ -89,6 +91,7 @@ const SpacePage = lazyPage(() => import("./views/SpacePage").then((m) => m.Space
 const Settings = lazyPage(() => import("./views/Settings").then((m) => m.Settings), { routes: ["settings"] });
 const Profile = lazyPage(() => import("./views/assistant/Profile").then((m) => m.Profile), { routes: ["profile"] });
 const Welcome = lazyPage(() => import("./views/names/Welcome").then((m) => m.Welcome), { routes: ["welcome"] });
+const SharedChat = lazyPage(() => import("./views/people/SharedChat").then((m) => m.SharedChat), { routes: ["chat"] });
 const Routines = lazyPage(() => import("./views/assistant/Routines").then((m) => m.Routines), { routes: ["routines"] });
 const InboxPage = lazyPage(() => import("./views/inbox/InboxPage").then((m) => m.InboxPage), { routes: ["inbox"] });
 const ExternalDelegations = lazyPage(() => import("./views/todos/ExternalDelegations").then((m) => m.ExternalDelegations));
@@ -456,7 +459,9 @@ function Shell() {
   const at = pane ? `${pane.mid}/${pane.sid}` : route.name;
   // The Agent in the middle owns the task selection. Main leaves the list in place.
   const agent = useMemo(() => pane && isConversation(route) ? { mid: pane.mid, sid: pane.sid } : undefined, [pane?.mid, pane?.sid, route.name]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rail = useRail(column, { apart: route.name === "terminal", maximized, bare: useNothingListed(), agent });
+  // a shared chat in the middle has its own column: its tasks
+  const chat = route.name === "chat" ? route.id : undefined;
+  const rail = useRail(column, { apart: route.name === "terminal", maximized, bare: useNothingListed(), agent, chat });
   const [terminal, setTerminal] = useState<InteractiveTerminalWait | null>(null);
   const railControls = useMemo(() => ({ shown: rail.shown, stands: rail.stands, floating: rail.floating, agent, toggle: rail.toggle, show: rail.show, openTerminal: setTerminal }),
     [rail.shown, rail.stands, rail.floating, agent, rail.toggle, rail.show]);
@@ -489,7 +494,8 @@ function Shell() {
 
   const draft = route.name === "agent-draft" ? folderAgentDraft(route.id) : undefined;
   const extensionTitle = useExtensionPlace(route.name === "extension" ? route.extension : "", route.name === "extension" ? route.ui : "")?.title;
-  const title = pane ? agentTitle || "Agent" : route.name === "agent-draft" ? draft?.label || "Agent" : route.name === "persona" ? "Persona" : route.name === "extension" ? pageTitle(route, extensionTitle) : ground.name;
+  const chatName = useRoomName(route.name === "chat" ? route.id : "");
+  const title = pane ? agentTitle || "Agent" : route.name === "agent-draft" ? draft?.label || "Agent" : route.name === "persona" ? "Persona" : route.name === "extension" ? pageTitle(route, extensionTitle) : chatName || ground.name;
 
   // never reached the hub: say so with a way to try again, instead of pages loading forever (kept through a retry); the
   // Agents list reads the same flag, so the two always agree
@@ -506,7 +512,7 @@ function Shell() {
         : route.name === "session" && target?.link === "ambiguous" ? <SessionChoices mid={route.mid} sid={route.sid} />
         : !pane ? (loaded && route.name === "tab" && lookup.state === "missing" ? <TabGone /> : <Loading />)
         : launch ? <StartingAgent launch={launch} />
-        : <ChatView key={`${pane.mid}/${pane.sid}`} mid={pane.mid} sid={pane.sid} starting={starting} inPage landAt={route.at} />;
+        : <ChatLink mid={pane.mid} sid={pane.sid}><ChatView key={`${pane.mid}/${pane.sid}`} mid={pane.mid} sid={pane.sid} starting={starting} inPage landAt={route.at} /></ChatLink>;
       break;
     case "agents": main = <AgentsView key={route.id ?? ""} id={route.id} />; break;
     case "terminal": main = <TerminalPage route={route} />; break;
@@ -514,6 +520,7 @@ function Shell() {
     case "request": main = <RequestPage id={route.id} />; break;
     case "profile": main = <Profile />; break;
     case "welcome": main = <Welcome />; break;
+    case "chat": main = <SharedChat key={route.id} id={route.id} />; break;
     case "routines": main = <Routines />; break;
     case "inbox": main = <InboxPage />; break;
     case "agent-archives": main = <AgentArchives />; break;
@@ -548,9 +555,9 @@ function Shell() {
           </div>
         </main>
         {agent && column.task === undefined && <TurnToItsTask agent={agent} />}
-        <SidePanel panel={narrow ? undefined : panel}>{(hidden) => <ColumnPage column={column} agent={agent} hidden={hidden} />}</SidePanel>
-        {rail.standing && <StandingRail column={column} agent={agent} />}
-        {rail.floating && <FloatingRail column={column} agent={agent} bar={phone ? bar : null} />}
+        <SidePanel panel={narrow ? undefined : panel}>{(hidden) => <ColumnPage column={column} agent={agent} chat={chat} hidden={hidden} />}</SidePanel>
+        {rail.standing && <StandingRail column={column} agent={agent} chat={chat} />}
+        {rail.floating && <FloatingRail column={column} agent={agent} chat={chat} bar={phone ? bar : null} />}
         <RightColumn page={`${at} ${narrow || maximized}`} column={narrow || maximized ? "" : panel ? "panel" : rail.standing ? "rail" : ""} />
       </div>
       {terminal && <TerminalWait terminal={terminal} onClose={() => setTerminal(null)} />}

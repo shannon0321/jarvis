@@ -79,9 +79,9 @@ export function externalOpening(s: Pick<Session, "origin"> | undefined, items: r
 /** The assistant's conversations in `rows` (its machine's, as the session list or a push brings them) that the held
  *  answer of GET /api/v1/assistant does not list (#10190): one made elsewhere while the page is open (an integration's
  *  POST /api/v1/assistant/conversations, a chat started on the phone). The list excludes archived, deleted and
- *  space-specific sessions. Reading the answer again brings the conversation with its metadata. */
+ *  space-specific sessions and the ones behind a shared chat. Reading the answer again brings the conversation with its metadata. */
 export function unlistedConversations(assistant: Pick<AssistantInfo, "main" | "conversations">, rows: readonly Session[]): string[] {
-  const candidates = rows.filter((s) => s.assistant && !s.archived && !s.deleted && !s.space);
+  const candidates = rows.filter((s) => s.assistant && s.origin !== "room" && !s.archived && !s.deleted && !s.space);
   if (!candidates.length) return [];
   const listed = new Set([assistant.main, ...assistant.conversations.map((c) => c.session_id)]);
   return candidates.filter((s) => !listed.has(s.session_id)).map((s) => s.session_id);

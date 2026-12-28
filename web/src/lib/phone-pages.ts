@@ -10,8 +10,8 @@ export interface Screen { route: Route; under?: Under; column: Column; sidebar: 
 export const isMain = (place: Place) => "route" in place && place.route.name === "persona";
 
 /** What the column shows. */
-export const placeOf = ({ task, inspector, panel }: Pick<Column, "task" | "inspector" | "panel">): Place =>
-  panel ? { panel: panel.kind } : inspector ? { panel: "inspector" } : task ? { task: task.id, title: task.title } : { panel: "tasks" };
+export const placeOf = ({ task, inspector, chat, panel }: Pick<Column, "task" | "inspector" | "chat" | "panel">): Place =>
+  panel ? { panel: panel.kind } : chat ? { chat } : inspector ? { panel: "inspector" } : task ? { task: task.id, title: task.title } : { panel: "tasks" };
 
 /** The page on top. */
 const pageOver = ({ route, sidebar }: Screen): Place => sidebar ? { panel: "sidebar" } : { route };
@@ -27,11 +27,11 @@ export function pageUnder(screen: Screen): { place: Place; steps: number } | und
 }
 function openedOn(under: Under | undefined) {
   if (!under) return undefined;
-  const { path, steps, task, on } = under;
-  return { place: on === "task" ? placeOf({ task }) : on ? { panel: on } : placeAt(path), steps };
+  const { path, steps, task, chat, on } = under;
+  return { place: on === "task" ? placeOf({ task }) : on === "chat" ? chat ? { chat } : placeAt(path) : on ? { panel: on } : placeAt(path), steps };
 }
 
-const keyOf = (place: Place) => "route" in place ? pageKey(place.route) : JSON.stringify("task" in place ? [place.task] : place.panel);
+const keyOf = (place: Place) => "route" in place ? pageKey(place.route) : JSON.stringify("task" in place ? [place.task] : "chat" in place ? [place.chat.id, place.chat.view] : place.panel);
 
 /** How the phone gets from one screen to another: not at all while the page on top is the same one, nor when the sidebar comes
  *  over it from the left or goes back there. `moved`: which way the entries went. */

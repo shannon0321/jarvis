@@ -1,0 +1,248 @@
+// The rows of a shared chat. Sides tell whose words they are: the owner and their assistant on the right, the colleague and
+// theirs on the left. Shapes tell who: a person speaks in a filled bubble under a round picture, an assistant writes on paper
+// under its face. What only the owner of this screen sees stands in a dashed frame or behind a lock, and nothing else does.
+import { memo, useState, type ReactNode } from "react";
+import { t } from "../../i18n";
+import { tRich } from "../../i18n/rich";
+import { imageURL } from "../../lib/api";
+import { clock } from "../../lib/format";
+import { openTask } from "../../lib/handoff";
+import { entryFailure, discardOutbox, retryOutbox, sendToSession, type OutboxEntry } from "../../lib/outbox";
+import { personOf, whoseAssistant } from "../../lib/rooms";
+import { saidText, sayAgain, sendAnyway, takeBack, type RoomCard as Card, type TalkLine } from "../../lib/room-talk";
+import { sameValue } from "../../lib/stable-lines";
+import type { RoomPerson, RoomRow } from "../../lib/types";
+import { sendDraft } from "../../lib/drafts";
+import { errorText } from "../../lib/api";
+import { Button, Collapse, cx, toast, useNow } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
+import { Chevron } from "../../ui/icons/IconTurn";
+import { Markdown } from "../../ui/Markdown";
+import { WorkGroup, type WorkProps } from "../chat/WorkGroup";
+import type { WorkGroupNode } from "../../lib/work-groups";
+import { RoomAvatar, RoomFace } from "./parts";
+import { RoomCard } from "./RoomCard";
+import { sharedDraft } from "./drafts";
+import type { Row, Words } from "./timeline";
+
+/** What the rows need of the owner's private conversation. */
+export interface PrivateHandles {
+  mid: string;
+  sid: string;
+  expandFold: WorkProps["expandFold"];
+}
+
+/** Says that nobody but the owner of this screen sees what follows. */
+const OnlyYou = ({ at }: { at?: string }) => (
+  <span className="flex items-center gap-2">
+    <span className="inline-flex min-w-0 items-center gap-1 text-label font-medium text-ink-3"><Icon name="lock" size={12} className="shrink-0" />{t("rooms.only_you")}</span>
+    {at && <span className="ml-auto text-label text-ink-3 tabular-nums">{clock(at)}</span>}
+  </span>
+);
+
+const Under = ({ children, ...data }: { children: ReactNode } & Record<`data-${string}`, string>) => (
+  <span {...data} className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-0.5 text-label text-ink-3">{children}</span>
+);
+const Press = ({ onClick, children, ...data }: { onClick: () => void; children: string } & Record<`data-${string}`, string>) => (
+  <button type="button" onClick={onClick} {...data} className="touch-hit rounded-chip font-medium text-ink-2 focus-ring hover:text-ink">{children}</button>
+);
+
+/** Takes a line of ours back, and puts its words in front of what the box has. */
+function withdraw(room: string, line: TalkLine) {
+  const words = saidText(line);
+  takeBack(room, line.id).then(() => { if (words) sendDraft(sharedDraft(room), { type: "unsent", text: words }); }, (e) => toast(errorText(e), "error"));
+}
+
+/** The five seconds in which a line of ours can still be taken back. */
+function Leaving({ at, onTake }: { at: string; onTake: () => void }) {
+  const seconds = Math.min(5, Math.max(1, Math.ceil((Date.parse(at) - useNow(250)) / 1000)));
+  return (
+    <Under data-leaves="">
+      <span className="flex items-center gap-1 tabular-nums"><Icon name="clock" size={11} /><span aria-hidden>{t("rooms.goes_out", { seconds })}</span><span className="sr-only">{t("rooms.goes_out_soon")}</span></span>
+      <Press data-take-back="" onClick={onTake}>{t("rooms.take_back_line")}</Press>
+    </Under>
+  );
+}
+
+interface SaidProps {
+  room: string;
+  line: TalkLine;
+  person: RoomPerson;
+  mine: boolean;
+  joins: boolean;
+  card?: Card;
+  narrow?: boolean;
+  /** The other side cannot be reached: what has not left waits for them. */
+  waitsFor?: string;
+}
+
+/** Somebody's line: a person's words, an assistant's, or a task's card. */
+export const Said = memo(function Said({ room, line, person, mine, joins, card, narrow, waitsFor }: SaidProps) {
+  const assistant = Boolean(line.assistant);
+  const waits = mine && line.seq === undefined && !line.held && !line.sending && Boolean(waitsFor);
+  const held = Boolean(line.held === "five_seconds" || line.sending || waits);
+  const corner = mine ? "rounded-tr-[6px]" : "rounded-tl-[6px]";
+  let under: ReactNode = null;
+  if (line.held === "five_seconds" && line.leaves_at) under = <Leaving at={line.leaves_at} onTake={() => withdraw(room, line)} />;
+  else if (line.sending?.failed) under = <Under data-failed=""><span className="text-red">{t("rooms.not_sent", { why: line.sending.failed })}</span><Press onClick={() => sayAgain(line.id)}>{t("rooms.try_again")}</Press><Press data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Press></Under>;
+  else if (line.sending) under = <Under data-sending=""><span>{t("rooms.sending")}</span>{!line.sending.busy && <Press data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Press>}</Under>;
+  else if (waits) under = <Under data-waits=""><span className="flex items-center gap-1"><Icon name="clock" size={11} className="text-status-waiting" />{t("rooms.waits_for", { person: waitsFor! })}</span><Press data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Press></Under>;
+  else if (line.body.decided === true) under = <Under><span className="flex min-w-0 items-start gap-1"><Icon name="check" size={11} className="mt-[3px] shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{mine ? t("rooms.decided_me") : t("rooms.decided_them", { person: person.name })}</span></span></Under>;
+  return (
+    <div data-line={line.id} data-said={assistant ? "assistant" : "person"} data-side={mine ? "ours" : "theirs"} className={cx("flex min-w-0 items-start gap-2.5", mine && "flex-row-reverse", joins && "-mt-2.5")}>
+      <span className="w-8 shrink-0">{!joins && (assistant ? <RoomFace person={person} size={32} /> : <RoomAvatar room={room} person={person} size={32} />)}</span>
+      <div className={cx("flex min-w-0 flex-col gap-1", narrow ? "max-w-[86%]" : "max-w-[78%]", mine ? "items-end" : "items-start")}>
+        {!joins ? (
+          <span className={cx("flex max-w-full min-w-0 items-baseline gap-2 px-0.5 text-label", mine && "flex-row-reverse")}>
+            {/* whose it is takes a line of its own rather than be cut */}
+            <span className={cx("flex min-w-0 flex-wrap items-baseline gap-x-1.5", mine && "justify-end")}>
+              <span className="max-w-full truncate font-semibold text-ink">{assistant ? person.assistant : person.name}</span>
+              <span className="max-w-full truncate text-ink-3 empty:hidden">{assistant ? mine ? t("rooms.your_assistant") : whoseAssistant(person) : mine ? t("rooms.you") : ""}</span>
+            </span>
+            <time dateTime={line.at} className="shrink-0 text-ink-3 tabular-nums">{clock(line.at)}</time>
+          </span>
+        ) : <span className="sr-only">{assistant ? person.assistant : person.name}</span>}
+        {card ? <RoomCard title={card.title} state={card.state} onOpen={mine && line.todo_id ? () => openTask(line.todo_id!) : undefined} className={corner} /> : (
+          <div data-held={held || undefined} className={cx("max-w-full rounded-[16px] text-[length:var(--chat-secondary)] leading-[1.6] text-ink [overflow-wrap:anywhere]", corner, assistant && "room-written", held ? "room-private px-[13px] py-[7px]" : cx("px-3.5 py-2", assistant ? "bg-surface shadow-hairline" : "bg-user-bubble"))}>
+            <Markdown text={saidText(line)} small untrusted={!mine} />
+          </div>
+        )}
+        {under}
+      </div>
+    </div>
+  );
+}, (a, b) => a.room === b.room && a.line === b.line && a.mine === b.mine && a.joins === b.joins && a.narrow === b.narrow && a.waitsFor === b.waitsFor
+  && a.card?.state === b.card?.state && a.card?.title === b.card?.title && sameValue(a.person, b.person));
+
+const PrivateLine = ({ room, me, words, mid, sid }: { room: string; me: RoomPerson; words: Words; mid: string; sid: string }) => (
+  <div data-private-words={words.by} className="flex min-w-0 items-start gap-2 text-meta leading-relaxed text-ink">
+    {words.by === "owner" ? <span className="mt-[3px] flex shrink-0"><RoomAvatar room={room} person={me} size={16} /></span>
+      : words.by === "assistant" ? <span className="mt-[3px] flex shrink-0"><RoomFace person={me} size={16} /></span>
+      : <Icon name="info" size={13} className="mt-1 ml-px shrink-0 text-ink-3" />}
+    <div className={cx("min-w-0 flex-1 [overflow-wrap:anywhere]", words.by === "assistant" && "room-written", words.by === "note" && "text-ink-3")}>
+      {words.text && <Markdown text={words.text} small mid={mid} />}
+      {words.images?.length ? (
+        <span className="mt-1 flex flex-wrap gap-1.5">
+          {words.images.map((item) => <img key={item.id} alt="" src={item.image?.data ? `data:${item.image.mime};base64,${item.image.data}` : imageURL(mid, sid, item.id)} className="size-16 rounded-chip object-cover" />)}
+        </span>
+      ) : null}
+    </div>
+  </div>
+);
+
+/** The owner and their assistant, in the middle of a shared chat and out of it. */
+export function PrivateBox({ room, me, words, own }: { room: string; me: RoomPerson; words: Words[]; own: PrivateHandles }) {
+  return (
+    <div data-private className="room-private flex min-w-0 flex-col gap-2 rounded-[14px] px-3.5 pt-2 pb-2.5">
+      <OnlyYou at={words[0]?.ts} />
+      {words.map((one) => <PrivateLine key={one.id} room={room} me={me} words={one} mid={own.mid} sid={own.sid} />)}
+    </div>
+  );
+}
+
+/** A line of ours the assistant kept, or one with a secret: why, and the owner's choice. */
+export function Kept({ room, line, me, name, own }: { room: string; line: TalkLine; me: RoomPerson; name: string; own?: PrivateHandles }) {
+  const why = line.held === "for_assistant" ? t("rooms.kept_for_assistant") : line.held === "private" ? t("rooms.kept_private") : t("rooms.kept_secret");
+  const words = saidText(line);
+  const forAssistant = () => takeBack(room, line.id).then(() => {
+    // it was meant for the assistant: it goes there as any private message
+    if (own) void sendToSession(own.mid, own.sid, { text: words });
+    else sendDraft(sharedDraft(room), { type: "unsent", text: words });
+  }, (e) => toast(errorText(e), "error"));
+  return (
+    <div data-line={line.id} data-kept={line.held} className="room-private flex min-w-0 flex-col gap-2 rounded-[14px] px-3.5 pt-2 pb-2.5">
+      <OnlyYou at={line.at} />
+      <PrivateLine room={room} me={me} words={{ id: line.id, by: "owner", text: words }} mid={own?.mid ?? ""} sid={own?.sid ?? ""} />
+      <PrivateLine room={room} me={me} words={{ id: `${line.id}:why`, by: "assistant", text: why }} mid={own?.mid ?? ""} sid={own?.sid ?? ""} />
+      <span className="flex flex-wrap items-center gap-1.5 pl-6">
+        {line.held === "for_assistant" ? <Button size="sm" onClick={() => void forAssistant()}>{t("rooms.yes_for_you")}</Button>
+          : <Button size="sm" data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Button>}
+        {line.held !== "secret" && <Button size="sm" tone="quiet" onClick={() => sendAnyway(room, line.id).catch((e) => toast(errorText(e), "error"))}>
+          {line.held === "for_assistant" ? t("rooms.send_to", { name }) : t("rooms.send_anyway")}
+        </Button>}
+      </span>
+    </div>
+  );
+}
+
+/** A private message that did not go: why, to try again or to drop it. */
+export function Unsent({ room, me, entry, own }: { room: string; me: RoomPerson; entry: OutboxEntry; own: PrivateHandles }) {
+  return (
+    <div data-private data-failed className="room-private flex min-w-0 flex-col gap-2 rounded-[14px] px-3.5 pt-2 pb-2.5">
+      <OnlyYou />
+      <PrivateLine room={room} me={me} words={{ id: entry.id, by: "owner", text: entry.text }} mid={own.mid} sid={own.sid} />
+      <Under>
+        <span className="text-red">{entryFailure(entry)}</span>
+        <Press onClick={() => void retryOutbox(own.mid, own.sid, entry.id)}>{t("rooms.try_again")}</Press>
+        <Press onClick={() => discardOutbox(own.mid, own.sid, entry.id)}>{t("rooms.discard")}</Press>
+      </Under>
+    </div>
+  );
+}
+
+/** What the owner's assistant did for this chat, on the line of folded work every conversation has, behind a lock. */
+export function Work({ group, room, own, live }: { group: WorkGroupNode; room: string; own: PrivateHandles; live?: boolean }) {
+  return (
+    <div data-trace title={t("rooms.only_you")} className="flex min-w-0 items-start gap-2 text-tool-ink">
+      <Icon name="lock" size={12} className="mt-2 shrink-0 text-ink-3" />
+      <div className="min-w-0 flex-1">
+        <WorkGroup g={group} p={{ mid: own.mid, sid: own.sid, scope: `room:${room}:`, expandFold: own.expandFold, turnLive: live }} />
+      </div>
+    </div>
+  );
+}
+
+/** What the assistants sorted out among themselves, in one line that opens. */
+export function Fold({ row, room, own }: { row: Extract<Row, { kind: "fold" }>; room: RoomRow; own?: PrivateHandles }) {
+  const [open, setOpen] = useState(false);
+  const people = row.sides.flatMap((side) => personOf(room, side) ?? []);
+  const title = people.length > 1 ? t("rooms.talked", { first: people[0].assistant, second: people[1].assistant }) : t("rooms.went_on", { name: people[0]?.assistant ?? "" });
+  return (
+    <div data-fold className="min-w-0">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="group touch-hit -mx-1.5 flex w-[calc(100%+12px)] min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-left text-[length:var(--chat-secondary)] text-tool-ink focus-ring-inset">
+        <span aria-hidden className="flex shrink-0 -space-x-1">{people.map((person) => <RoomFace key={person.side} person={person} size={16} />)}</span>
+        <span className="min-w-0 truncate transition-colors group-hover:text-ink">{title}</span>
+        <span className="shrink-0 text-label tabular-nums">{row.count}</span>
+        <Chevron open={open} from="down" size={12} />
+      </button>
+      <Collapse open={open} lazy>
+        <ul className="mt-1.5 ml-2 flex flex-col gap-1.5 border-l border-line pl-4">
+          {row.rows.map((inside) => {
+            if (inside.kind === "work") return own ? <li key={inside.key}><Work group={inside.group} room={room.id} own={own} /></li> : null;
+            if (inside.kind !== "said") return null;
+            const person = personOf(room, inside.line.side);
+            return person ? (
+              <li key={inside.key} className="flex min-w-0 gap-2 text-meta leading-relaxed text-ink-2">
+                <span className="mt-0.5 flex shrink-0"><RoomFace person={person} size={16} /></span>
+                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]"><b className="font-medium text-ink">{person.assistant}</b><Markdown text={saidText(inside.line)} small untrusted={!inside.mine} /></div>
+              </li>
+            ) : null;
+          })}
+        </ul>
+      </Collapse>
+    </div>
+  );
+}
+
+/** Who is at something right now: one word for everybody, and behind the lock what one's own assistant is doing. */
+export function Now({ room, doing, side, live, own }: { room: RoomRow; side: string; doing: string; live?: WorkGroupNode; own?: PrivateHandles }) {
+  const person = personOf(room, side);
+  if (!person) return null;
+  const name = <b className="font-medium text-ink">{person.assistant}</b>, other = room.people.find((one) => one.side !== side);
+  const words = doing === "thinking" ? tRich("rooms.now_thinking", { name })
+    : doing === "checking" ? tRich("rooms.now_checking", { name })
+    : doing === "writing" ? tRich("rooms.now_writing", { name })
+    : doing === "asking" ? tRich("rooms.now_asking", { name, person: side === room.me ? t("rooms.you_object") : person.name ?? other?.name })
+    : tRich("rooms.now_working", { name });
+  return (
+    <div data-now={doing} role="status" className="flex min-w-0 items-start gap-2 text-[length:var(--chat-secondary)] text-ink-2">
+      <span className="flex h-[26px] shrink-0 items-center gap-2"><RoomFace person={person} size={20} /><span>{words}</span></span>
+      {live && own && <div data-now-steps className="min-w-0 flex-1"><Work group={live} room={room.id} own={own} live /></div>}
+    </div>
+  );
+}
+
+/** A line that says what happened, and one of a kind this version cannot show. */
+export function Note({ children, at }: { children: string; at?: string }) {
+  return <p data-note className="self-center px-4 text-center text-label text-ink-3">{children}{at && ` · ${clock(at)}`}</p>;
+}

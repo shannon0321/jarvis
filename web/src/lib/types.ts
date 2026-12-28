@@ -820,7 +820,7 @@ export interface DecisionAction {
   label: string;
   style?: "primary" | "secondary" | "danger" | "quiet";
   /** answer: the pick is the owner's answer to a question Persona queued itself (source persona.internal). */
-  on_pick: "relay_main" | "snooze" | "dismiss" | "answer";
+  on_pick: "relay_main" | "snooze" | "dismiss" | "answer" | "release";
   confirm?: boolean;
   snooze_seconds?: number;
 }
@@ -853,6 +853,64 @@ export interface ExternalDecision extends DecisionRefWire {
   resumed_at?: string;
   created_at: string;
   updated_at: string;
+  /** The shared chat it is about (lib/rooms.ts): it stands over that chat's box too. */
+  room_id?: string;
+  /** A card that releases exact words: what they are. */
+  message?: { text: string };
+}
+
+/** A person of a shared chat and their assistant (assistantwire.RoomPerson). `look` is one of the eight faces ("" and anything else
+ *  unknown: the butler); `photo` is the hash of their picture. */
+export interface RoomPerson {
+  side: string;
+  name: string;
+  assistant: string;
+  hue: string;
+  look?: string;
+  photo?: string;
+}
+
+/** A chat shared with a colleague (assistantwire.RoomRow): the row of kind "room". A state a newer version writes is kept. */
+export interface RoomRow {
+  id: string;
+  state: "invited" | "comparing" | "open" | "closed";
+  /** My side. */
+  me: string;
+  /** The room's sides, me first. */
+  people: RoomPerson[];
+  /** The four words, while comparing. */
+  words?: string[];
+  /** The sides whose owner said that the words are the same. */
+  agreed?: string[];
+  closed_by?: "me" | "them";
+  expires_at?: string;
+  /** My assistant's conversation for this chat, once it is there. */
+  session?: { machine_id: string; session_id: string };
+  /** Grows with every change of what its lines say. */
+  rev: number;
+  /** The last line, else when it opened. */
+  at: string;
+  /** Lines of others after what I have seen. */
+  unread: number;
+  /** What an assistant is at: thinking, checking, writing, asking. */
+  now?: { side: string; doing: string }[];
+  away_since?: string;
+  muted?: boolean;
+}
+
+/** One line of a shared chat as its owner reads it (assistantwire.RoomLineView). `kind` is said, task or event, or one a newer version
+ *  writes. `held` says why a line of ours has not left: five_seconds, for_assistant, private, secret or owner. */
+export interface RoomLine {
+  id: string;
+  seq?: number;
+  kind: string;
+  side: string;
+  assistant?: boolean;
+  at: string;
+  body: Record<string, unknown>;
+  held?: string;
+  leaves_at?: string;
+  todo_id?: string;
 }
 
 /** The hub supplies one ordered cursor per answering manager. */

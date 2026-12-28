@@ -40,7 +40,7 @@ const TaskExecutionPause = lazy(() => import("../assistant/ExecutionPause").then
  *  meet is a line. Behind a line each follow the record of its supervision and the rest that was written down, at the end of which stands
  *  the order as it was given.
  *  Its lazy parts keep a failure to themselves (PartBoundary), as every section does. */
-export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, todos, related, grouped, named, children }: {
+export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, todos, related, grouped, named, holderSaid, children }: {
   todo: Todo;
   /** Its question stands above, with the way to answer it. */
   answered?: boolean;
@@ -56,12 +56,14 @@ export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, to
   grouped?: boolean;
   /** What an Agent of the task is called where a verdict was handed to it. */
   named: Parameters<typeof SupervisionLog>[0]["named"];
+  /** Whom it is with is said above, so the facts do not name them again. */
+  holderSaid?: boolean;
   children?: ReactNode;
 }) {
   const { status, stepProgress, stepTail } = todoPresentation(todo, lookup);
   // open, as its row reads, with why its Agent did not start (#3713); a card above says it already
   const failedStart = open && !answered && Boolean(todo.start_error);
-  const responsible = responsibleOf(todo);
+  const responsible = holderSaid ? undefined : responsibleOf(todo);
   // The to-do's own PR, parsed once here (the repository section's fallback for a hub without the store).
   const legacyPR = prLink(todo.pr_url);
   // stalled (Pillar 4): why (a reason this page does not know adds nothing)

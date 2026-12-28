@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { t } from "../../i18n";
 import { stateOf } from "../../lib/format";
 import { bypassNote, leavePlanTo, modeConfirmation, modeMenuItems, pickerIcon } from "../../lib/header-mode";
-import { onPermissionPicker } from "../../lib/permissions-command";
+import { modeFixed, onPermissionPicker } from "../../lib/permissions-command";
 import { BYPASS_MODE, BYPASS_WARNING, hasModes, LAUNCHER_DEFAULT, listedModesOf, modeOption, modeTitle, shownModeOf } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
 import { Menu, useMenu, type MenuItem } from "../../ui/atoms";
@@ -38,13 +38,14 @@ export const PermissionPill = memo(function PermissionPill({ session, main, away
   const button = useRef<HTMLButtonElement>(null);
   // a session that lists its own modes (#8261) always runs in one of them: no mode reported is its own approval
   const listed = !main && Boolean(listedModesOf(session));
-  const switches = main || !away && !session.archived && (hasModes(session) || listed) && stateOf(session) !== "offline";
+  const fixed = modeFixed(session);
+  const switches = !fixed && (main || !away && !session.archived && (hasModes(session) || listed) && stateOf(session) !== "offline");
   const openAt = useRef(menu.openAt);
   openAt.current = menu.openAt;
   const key = `${session.machine_id}/${session.session_id}`;
   useEffect(() => (switches ? onPermissionPicker(key, () => openAt.current(button.current)) : undefined), [switches, key]);
   const mode = !main ? shownModeOf(session) : session.permission_mode ? modeOption(session.permission_mode) : undefined;
-  if (!switches && !mode) return null;
+  if (fixed || !switches && !mode) return null;
   const words = mode?.title ?? t("chat-sessiondialogs.permission_mode");
   // a restart into Full access waits for the turn to end: the mode named is the one it runs in until then
   const tip = session.bypass_pending ? bypassNote(session, main) : mode?.id === BYPASS_MODE ? BYPASS_WARNING : mode?.detail;

@@ -4,7 +4,7 @@
 // is sent leaves the tray at once and becomes the receipt in Main (carry.ts); refused, it comes back with its choice. A worker's question
 // can be left to Main instead, as words in its box, and where there is work to check, Main can be asked to have another model look at it
 // (to-main.ts). The tray opens by itself and never takes the keyboard: a question asked for (revealNeed) does.
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../i18n";
 import { focusComposer } from "../../lib/card-keys";
@@ -145,16 +145,24 @@ async function batchDraftToMain(entries: readonly BatchHandEntry[]) {
 const cardOf = (gone: (need: MissionNeed) => boolean, { needs, open }: { needs: readonly MissionNeed[]; open?: MissionNeed }, tray: HTMLElement | null) =>
   needs.every(gone) ? tray : open && gone(open) ? tray?.querySelector<HTMLElement>("[data-open-need]") : null;
 
-/** `late`: nothing waited as the chat was opened. */
-export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boolean; keyboard: boolean; onDismissKeyboard: () => void }) {
+/** `late`: nothing waited as the chat was opened. `only`: one shared chat's questions (views/people/RoomQuestions.tsx); such a tray keeps
+ *  what it shows and whether it is folded to itself, so that it moves nothing of Main's, and leaves no question to Main. `aside`: that
+ *  chat is looked at beside the page, whose keys it takes only while the keyboard is in it. */
+export function DecisionDock({ late, keyboard, onDismissKeyboard, only, aside }: {
+  late?: boolean; keyboard: boolean; onDismissKeyboard: () => void; only?: (need: MissionNeed) => boolean; aside?: boolean;
+}) {
   // what stands in the dock: the open tray, or its one folded line
   const box = useRef<HTMLElement>(null);
-  const all = useMissionPart((mission) => mission.needs), away = useAway();
+  const every = useMissionPart((mission) => mission.needs), away = useAway();
+  const all = useMemo(() => only ? every.filter(only) : every, [every, only]);
   // a question that comes while the card of the answer before it is on its way waits until that one has landed
   const waits = useDockMoves() && !box.current;
   const needs = useMemo(() => waits ? [] : all.filter(({ action }) => !away(action)), [all, away, waits]);
   const { openTerminal } = useRailControls();
-  const { openNeed, trayFolded, summoned } = useCockpit();
+  const cockpit = useCockpit();
+  const [openHere, setOpenHere] = useState<string>(), [foldedHere, setFoldedHere] = useState(false);
+  const openNeed = only ? openHere : cockpit.openNeed, setOpen = only ? setOpenHere : setOpenNeed, setFolded = only ? setFoldedHere : foldTray;
+  const summoned = !only && cockpit.summoned;
   const items = useTrayItems(needs);
   /** The open tray. */
   const root = useRef<HTMLElement>(null);
@@ -191,7 +199,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
   useEffect(() => onMoves((ids, back) => {
     if (back) {
       look("comes", dock.current, box.current, [...document.querySelectorAll<HTMLElement>("[data-echo]")].find((card) => card.dataset.echo!.split(" ").every((id) => ids.has(id))));
-      return setOpenNeed(now.current.all.find(({ action }) => ids.has(action.id))?.key);
+      return setOpen(now.current.all.find(({ action }) => ids.has(action.id))?.key);
     }
     // the choice just made is seen on the card that goes
     flushSync(() => {});
@@ -205,15 +213,15 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
   }), [mission]);
   useEffect(() => { place.current = Math.max(0, needs.findIndex((need) => need.key === opened)); }, [needs, opened]);
   useEffect(() => {
-    const timer = setTimeout(() => setOpenNeed(opened), STAYS_MS);
+    const timer = setTimeout(() => setOpen(opened), STAYS_MS);
     return () => clearTimeout(timer);
-  }, [opened]);
+  }, [opened]); // eslint-disable-line react-hooks/exhaustive-deps -- where it is said stays the same
 
   const many = items.length > 1;
   const cards = items.flatMap(({ card }) => card ?? []);
   const chosen = items.flatMap((item) => item.chosen ? item.card! : []);
   const ready = cards.length > 0 && chosen.length === cards.length;
-  const folded = trayFolded || keyboard;
+  const folded = (only ? foldedHere : cockpit.trayFolded) || keyboard;
 
   // The keyboard. The page gives it to the card itself, never to a button of it: one more Enter after an answer must not send the
   // next. A question that was asked for gets its own keys at once (`own`: Enter allows).
@@ -274,7 +282,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
     moved.current = true;
     gone.current.back = back;
     openingCard();
-    setOpenNeed(key);
+    setOpen(key);
   };
   const step = (by: 1 | -1, aside = 0) => {
     gone.current.aside = aside;
@@ -287,7 +295,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
     next.current = undefined;
     const left = [...items.slice(at + 1), ...items.slice(0, at)].find((item) => item.card && !isChosen(item.card));
     if (left) {
-      const run = () => { moved.current = true; setOpenNeed(left.need.key); };
+      const run = () => { moved.current = true; setOpen(left.need.key); };
       next.current = { run, timer: window.setTimeout(goOn, CHOSEN_MS) };
       return;
     }
@@ -308,7 +316,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
   };
 
   const fold = () => {
-    foldTray(true);
+    setFolded(true);
     typing.current = false;
     if (hasFinePointer()) focusComposer();
   };
@@ -316,7 +324,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
     if (keyboard) onDismissKeyboard();
     moved.current = typing.current = true;
     openingCard();
-    foldTray(false);
+    setFolded(false);
   };
 
   // The tray's keys, wherever on the page nothing is being typed. While a menu is open the keys are its own, the digits and arrows it does not
@@ -325,6 +333,8 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
     const box = root.current, at = e.target instanceof Element ? e.target : document.body;
     if (!box || folded || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || composing(e)) return;
     if (escapeLayerOpen() || box.closest("[inert]") || at.closest(ELSEWHERE) || document.querySelector("[aria-modal=true], [role=menu]")) return;
+    // keys pressed in another tray are its own, and a look beside the page takes none from elsewhere
+    if (!box.contains(at) && (aside || at.closest("[data-decision-dock]"))) return;
     const near = at === document.body || at === document.documentElement || box.contains(at);
     if (e.key === "Escape" && near) fold();
     else if (e.key === "Enter" && near && many && ready && !at.closest(PRESSED)) send();
@@ -361,9 +371,9 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
   const count = t("decisions.waiting", { count: needs.length });
   const card = items[at]?.card;
   // a worker's question can be left to Main: it goes into Main's box as words, and the tray makes way for them
-  const task = askedTask(open);
+  const task = only ? undefined : askedTask(open);
   const toMain = task && (() => { void draftToMain(task, open); fold(); });
-  const batchToMain = (entries: readonly BatchHandEntry[]) => { void batchDraftToMain(entries); fold(); };
+  const batchToMain = only ? undefined : (entries: readonly BatchHandEntry[]) => { void batchDraftToMain(entries); fold(); };
 
   if (folded) return (
     <button ref={drawn} type="button" data-decision-dock="folded" aria-expanded={false} onMouseDown={(e) => e.preventDefault()} onClick={unfold}
@@ -388,7 +398,8 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
           {/* where one stands in the run its button says; how many are chosen is heard here */}
           {many && chosen.length > 0 && <span data-tray-count className="sr-only">{t("decisions.chosen_of", { chosen: chosen.length, total: items.length })}</span>}
         </h3>
-        <NeedSource key={opened} need={open} className="ck-swap" />
+        {/* a chat's own tray stands in that chat, which the source would name again */}
+        {!only && <NeedSource key={opened} need={open} className="ck-swap" />}
         {/* a list left open was the card's before: each card has its own, under a key that is not its name's beside it */}
         {task && toMain && <HandOver key={`to-main:${opened}`} task={task} action={open.action} many={many} draft={toMain} />}
         {many && <Segments items={items} opened={opened} onOpen={(key, i) => go(key, i < at)} className={cx(!toMain && "ml-auto")} />}
@@ -396,7 +407,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard }: { late?: boo
         <IconButton icon="chevron" label={t("decisions.fold")} onClick={fold} size={28} iconSize={14} className={cx("z-2", !many && !toMain && "ml-auto")} />
       </header>
       <div className="ck-deck" {...many && swipe}>
-        <DeckCard key={opened} gone={gone} data-open-need data-need={open.action.kind} tabIndex={-1} onFocusCapture={() => setOpenNeed(opened)}
+        <DeckCard key={opened} gone={gone} data-open-need data-need={open.action.kind} tabIndex={-1} onFocusCapture={() => setOpen(opened)}
           className="ck-need ck-card min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-ring pb-3 outline-none">
           <TrayCard.Provider value={{ sends: !many ? "click" : card ? "foot" : "card", onChosen: many && card ? onChosen : undefined }}><NeedBody need={open} onTerminal={openTerminal} /></TrayCard.Provider>
         </DeckCard>
@@ -455,7 +466,7 @@ function QueuePeek({ items, at, opened, onOpen, onBatchToMain }: {
   at: number;
   opened?: string;
   onOpen: (key: string, back: boolean) => void;
-  onBatchToMain: (entries: readonly BatchHandEntry[]) => void;
+  onBatchToMain?: (entries: readonly BatchHandEntry[]) => void;
 }) {
   const menu = useMenu();
   const label = t("decisions.queue", { n: at + 1, total: items.length });
@@ -481,7 +492,7 @@ function QueuePeek({ items, at, opened, onOpen, onBatchToMain }: {
       onSelect: () => onOpen(need.key, i < at),
     };
   });
-  if (handable.length >= BATCH_HAND_MIN) {
+  if (onBatchToMain && handable.length >= BATCH_HAND_MIN) {
     rows.push({
       key: "batch-to-main",
       label: t("decisions.hand_many_to_main", { count: handable.length }),

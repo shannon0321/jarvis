@@ -76,3 +76,14 @@ it("the same page under another address is no turn: its tab, a view of it, a mes
   expect(turnBetween(screen(), screen({ route: { name: "persona", at: "m1" } }), "on")).toBeUndefined();
   expect(turnBetween(at({}), { ...at({}), column: { task: task("a") } }, "on")).toBeUndefined();
 });
+
+it("a shared chat in the column is a page of its own: a quick look, or the tasks that came of it", () => {
+  const room: Route = { name: "chat", id: "room_a" }, chat = (view: "peek" | "tasks") => ({ id: "room_a", view });
+  const listed: Column = { task: null, chat: chat("tasks"), over: 1, was: {} };
+  expect([pageOn(screen({ route: room, column: listed })), under(screen({ route: room, column: listed }))]).toEqual([{ chat: chat("tasks") }, { route: room }]);
+  expect(under(screen({ route: room, column: { task: task("a"), over: 2, was: listed } }))).toEqual({ chat: chat("tasks") });
+  // from the quick look into the chat's own page: back is the look
+  expect(under(screen({ route: room, under: { path: "/", steps: 2, chat: chat("peek"), on: "chat" } }))).toEqual({ chat: chat("peek") });
+  const looked = screen({ column: { task: null, chat: chat("peek"), over: 1, was: {} } });
+  expect(turnBetween(looked, screen({ column: { task: null, chat: chat("tasks"), over: 1, was: {} } }), "on")).toBe("on");
+});

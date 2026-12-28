@@ -1,0 +1,353 @@
+// What is said in a shared chat and what its owner does there (server/internal/assistant/rooms): its lines a page at a time,
+// read again when the room's `rev` grows, the owner's own lines on their way to the server, and every change of a room.
+// lib/rooms.ts has the rooms themselves; this loads with the chat's pages.
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { t } from "../i18n";
+import { api, ApiError, credentialOwner, enc, errorText, isTransient, onCredentialChange } from "./api";
+import { BASE } from "./base";
+import { keepChoice, storedValue } from "./compatibility";
+import { issueScopedDevice, revokeDeviceToken } from "./devices";
+import { uuid } from "./format";
+import { sameValue } from "./stable-lines";
+import { useStore } from "./store";
+import type { RoomLine, RoomRow } from "./types";
+import { boolean, id, record, sequence, shape, string } from "./wire-guards";
+
+const PAGE = 50;
+/** How long after each failed try a line of ours is sent again by itself; then it says why and waits for the owner. */
+const RETRY_MS = [1_000, 3_000, 9_000];
+
+// The login this page starts with is looked at here: only a later one counts as another below.
+if (typeof localStorage !== "undefined") credentialOwner();
+
+const roomPath = (room: string, rest = "") => `/rooms/${enc(room)}${rest}`;
+const unreadable = () => new Error(t("lib-api.server_error"));
+const newId = (prefix: "room" | "line") => `${prefix}_${uuid().replaceAll("-", "").slice(0, 24)}`;
+
+// ---- lines ----
+
+const isLine = shape<RoomLine>(
+  { id, kind: id, side: id, at: string, body: record },
+  { seq: sequence, assistant: boolean, held: string, leaves_at: string, todo_id: string },
+);
+
+/** A page of lines (assistantwire.RoomLines), read at the boundary: a line that cannot be read is left out. */
+export function decodeRoomLines(value: unknown): { lines: RoomLine[]; more: boolean } | undefined {
+  if (!record(value) || !Array.isArray(value.lines) || !boolean(value.more)) return;
+  return { lines: value.lines.filter(isLine), more: value.more };
+}
+
+/** A line as a page shows it: the server's, or one of ours it does not have yet. */
+export type TalkLine = RoomLine & {
+  /** Not on the server: being asked right now (`busy`), about to be asked again, or `failed` with why. */
+  sending?: { busy: boolean; failed?: string };
+};
+
+export interface RoomCard { card: string; title: string; state: string }
+const isCard = shape<RoomCard>({ card: id, title: string, state: string });
+/** The task card a line writes, if it is one this version can read. */
+export const cardOf = (line: RoomLine): RoomCard | undefined => line.kind === "task" && isCard(line.body) ? line.body : undefined;
+/** The words of a said line ("" for any other). */
+export const saidText = (line: RoomLine): string => line.kind === "said" && string(line.body.text) ? line.body.text : "";
+
+/** The lines as the chat shows them: a task card stands where it first appeared and reads as its newest line; one taken away is gone. */
+export function foldCards(lines: readonly TalkLine[]): TalkLine[] {
+  const key = (line: TalkLine, card: RoomCard) => `${line.side}\n${card.card}`;
+  const newest = new Map<string, TalkLine>();
+  for (const line of lines) {
+    const card = cardOf(line);
+    if (card) newest.set(key(line, card), line);
+  }
+  const placed = new Set<string>();
+  return lines.flatMap((line) => {
+    const card = cardOf(line);
+    if (!card) return [line];
+    const at = key(line, card);
+    if (placed.has(at)) return [];
+    placed.add(at);
+    const now = newest.get(at)!;
+    if (cardOf(now)!.state === "gone") return [];
+    return [now === line ? line : { ...now, id: line.id, seq: line.seq, at: line.at }];
+  });
+}
+
+/** How the card of our own task reads in the chat now. */
+export function cardOfTodo(lines: readonly RoomLine[], todo: string): RoomCard | undefined {
+  const line = lines.findLast((one) => one.todo_id === todo && cardOf(one));
+  return line && cardOf(line);
+}
+
+// ---- the lines of each room ----
+
+interface Talk {
+  lines: RoomLine[];
+  /** There are older ones. */
+  more: boolean;
+  /** The room's `rev` the newest page was asked for at; undefined before a read, or after one that failed. */
+  rev?: number;
+  loading: boolean;
+  older: boolean;
+  error?: string;
+}
+const NO_TALK: Talk = { lines: [], more: false, loading: false, older: false };
+const talks = new Map<string, Talk>();
+const listeners = new Map<string, Set<() => void>>();
+/** The read of each room's newest lines now out, and whether to read again after it. */
+const reading = new Map<string, { again: boolean }>();
+
+function change(room: string, patch: Partial<Talk>): void {
+  talks.set(room, { ...(talks.get(room) ?? NO_TALK), ...patch });
+  listeners.get(room)?.forEach((listener) => listener());
+}
+
+/** The newest page joins the lines held: the older ones stay when the page goes on from them, sharing a numbered line; else
+ *  (more came than a page holds) the page stands alone. Lines that read the same keep their identity. */
+function merge(held: readonly RoomLine[], page: { lines: RoomLine[]; more: boolean }, more: boolean): { lines: RoomLine[]; more: boolean } {
+  const known = new Map(held.map((line) => [line.id, line]));
+  const lines = page.lines.map((line) => {
+    const was = known.get(line.id);
+    return was && sameValue(was, line) ? was : line;
+  });
+  const first = page.lines.find((line) => line.seq !== undefined)?.seq;
+  const goesOn = first !== undefined && page.lines.some((line) => line.seq !== undefined && known.has(line.id));
+  const older = goesOn ? held.filter((line) => line.seq !== undefined && line.seq < first) : [];
+  return { lines: [...older, ...lines], more: older.length ? more : page.more };
+}
+
+/** Reads the newest lines of `room`; a call while one is out has it read once more. */
+export async function readRoom(room: string, rev?: number): Promise<void> {
+  const out = reading.get(room);
+  if (rev !== undefined) change(room, { rev });
+  if (out) { out.again = true; return; }
+  const read = { again: false };
+  reading.set(room, read);
+  change(room, { loading: true });
+  try {
+    do {
+      read.again = false;
+      const page = decodeRoomLines(await api<unknown>(roomPath(room, `/lines?limit=${PAGE}`)));
+      if (!page) throw unreadable();
+      if (reading.get(room) !== read) return; // another login meanwhile
+      const now = talks.get(room) ?? NO_TALK;
+      change(room, { ...merge(now.lines, page, now.more), error: undefined });
+      arrived(page.lines);
+    } while (read.again);
+    reading.delete(room);
+    change(room, { loading: false });
+  } catch (e) {
+    if (reading.get(room) !== read) return;
+    reading.delete(room);
+    change(room, { loading: false, rev: undefined, error: errorText(e) });
+  }
+}
+
+/** Reads the page of lines before the ones held. */
+export async function readOlder(room: string): Promise<void> {
+  const held = talks.get(room);
+  const first = held?.lines.find((line) => line.seq !== undefined)?.seq;
+  if (!held?.more || held.older || first === undefined) return;
+  change(room, { older: true });
+  try {
+    const page = decodeRoomLines(await api<unknown>(roomPath(room, `/lines?before=${first}&limit=${PAGE}`)));
+    if (!page) throw unreadable();
+    const now = talks.get(room);
+    if (!now?.older) return; // another login meanwhile
+    const known = new Set(now.lines.map((line) => line.id));
+    change(room, { lines: [...page.lines.filter((line) => !known.has(line.id)), ...now.lines], more: page.more, older: false, error: undefined });
+  } catch (e) {
+    if (talks.get(room)?.older) change(room, { older: false, error: errorText(e) });
+  }
+}
+
+// ---- our own lines on their way ----
+
+interface Sending { id: string; room: string; text: string; at: string; failed?: string }
+const SENDING_KEY = "persona.roomSending";
+const isSending = shape<Sending>({ id, room: id, text: string, at: string }, { failed: string });
+function restored(): Sending[] {
+  try {
+    const kept: unknown = JSON.parse((typeof localStorage === "undefined" ? null : storedValue(SENDING_KEY)) ?? "[]");
+    return Array.isArray(kept) ? kept.filter(isSending) : [];
+  } catch {
+    return [];
+  }
+}
+/** Kept across a reload until the server has them: sending one again is the same line, never a second one. */
+let sending: Sending[] = restored();
+const busy = new Set<string>();
+const sendingListeners = new Set<() => void>();
+const onSending = (listener: () => void) => {
+  sendingListeners.add(listener);
+  return () => void sendingListeners.delete(listener);
+};
+
+function setSending(next: Sending[]): void {
+  sending = next;
+  keepChoice(SENDING_KEY, sending.length ? JSON.stringify(sending) : null);
+  sendingListeners.forEach((listener) => listener());
+}
+
+/** The server holds these: they are not on their way any more. */
+function arrived(lines: readonly RoomLine[]): void {
+  const held = new Set(lines.map((line) => line.id));
+  if (sending.some((line) => held.has(line.id))) setSending(sending.filter((line) => !held.has(line.id)));
+}
+
+/** Puts one line the server answered with into the room's lines. */
+function place(room: string, line: RoomLine): void {
+  const held = talks.get(room);
+  if (!held) return;
+  const at = held.lines.findIndex((one) => one.id === line.id);
+  change(room, { lines: at < 0 ? [...held.lines, line] : held.lines.with(at, line) });
+}
+
+/** A failure that says nothing of the line: the network, a restarting server or assistant, or too many at once. */
+const gap = (e: unknown) => isTransient(e) || e instanceof ApiError && (e.code === "assistant_offline" || e.status === 429);
+
+async function post(id: string, attempt = 0): Promise<void> {
+  const waiting = sending.find((line) => line.id === id);
+  if (!waiting || busy.has(id)) return;
+  busy.add(id);
+  setSending([...sending]);
+  try {
+    const answer = await api<unknown>(roomPath(waiting.room, "/lines"), { method: "POST", json: { id, text: waiting.text } });
+    if (!isLine(answer)) throw unreadable();
+    busy.delete(id);
+    place(waiting.room, answer);
+    setSending(sending.filter((line) => line.id !== id));
+  } catch (e) {
+    busy.delete(id);
+    if (!sending.some((line) => line.id === id)) return; // taken back meanwhile
+    if (gap(e) && attempt < RETRY_MS.length) {
+      setSending([...sending]);
+      setTimeout(() => void post(id, attempt + 1), RETRY_MS[attempt]);
+    } else setSending(sending.map((line) => line.id === id ? { ...line, failed: errorText(e) } : line));
+  }
+}
+for (const line of sending) if (!line.failed) void post(line.id);
+
+/** The owner's own words to everybody: on screen at once, on the server under this id however often it takes. */
+export function say(room: string, text: string): void {
+  const line = { id: newId("line"), room, text, at: new Date().toISOString() };
+  setSending([...sending, line]);
+  void post(line.id);
+}
+/** Sends again a line that failed. */
+export function sayAgain(line: string): void {
+  setSending(sending.map((one) => one.id === line ? { id: one.id, room: one.room, text: one.text, at: one.at } : one));
+  void post(line);
+}
+
+// ---- what the owner does with a room ----
+
+const act = (room: string, path: string, json: unknown = {}) => api<unknown>(roomPath(room, path), { method: "POST", json });
+
+/** Takes back a line that has not left; one the server never got is gone already. */
+export async function takeBack(room: string, line: string): Promise<void> {
+  try {
+    await act(room, `/lines/${enc(line)}`, { do: "take_back" });
+  } catch (e) {
+    if (!(e instanceof ApiError && e.code === "room_unknown" && sending.some((one) => one.id === line))) throw e;
+  }
+  setSending(sending.filter((one) => one.id !== line));
+  const held = talks.get(room);
+  if (held) change(room, { lines: held.lines.filter((one) => one.id !== line) });
+}
+/** Lets a line go that the server held back ("Send it anyway"). */
+export const sendAnyway = (room: string, line: string) => act(room, `/lines/${enc(line)}`, { do: "send" });
+/** "Same words, connect". */
+export const agreeRoom = (room: string) => act(room, "/agree");
+/** "The words differ", taking an invitation back, disconnecting, or removing a closed chat (ask first). */
+export const leaveRoom = (room: string) => act(room, "/leave");
+export const setRoomMuted = (room: string, muted: boolean) => api<unknown>(roomPath(room), { method: "PATCH", json: { muted } });
+
+const seen = new Map<string, number>();
+/** The owner has read the lines up to `seq`. */
+export function markSeen(room: string, seq: number): void {
+  if ((seen.get(room) ?? 0) >= seq) return;
+  seen.set(room, seq);
+  void api(roomPath(room), { method: "PATCH", json: { seen: seq } }).catch(() => seen.delete(room));
+}
+
+/** Where this hub can be reached, for an invitation: the address this page is open at and every other one the hub knows (the
+ *  assistant picks those a colleague can reach), and the pin of the hub's own certificate. */
+async function reach(): Promise<{ addresses: string[]; pin: string }> {
+  const known = await api<unknown>("/endpoints");
+  if (!record(known) || !Array.isArray(known.endpoints)) throw unreadable();
+  const listed = known.endpoints.flatMap((one) => record(one) && string(one.url) ? [one.url] : []);
+  return { addresses: [...new Set([`${location.origin}${BASE}`, ...listed])], pin: string(known.fp) ? known.fp : "" };
+}
+
+/** The invitation being made: its chat's id and credential stay until the server answers, so that a second try is the same one. */
+let preparing: { room: string; credential: { id: string; token: string } } | undefined;
+
+/** A new invitation: the chat's id, a credential of this hub for that chat alone, and the text to send to the colleague. */
+export async function invite(): Promise<{ id: string; invitation: string }> {
+  if (!preparing) {
+    const room = newId("room");
+    preparing = { room, credential: await issueScopedDevice(t("rooms.credential_name"), [`a2a.room:${room}`]) };
+  }
+  const { room, credential } = preparing;
+  try {
+    const answer = await api<unknown>("/rooms", { method: "POST", json: { id: room, credential: credential.token, ...await reach() } });
+    if (!record(answer) || !string(answer.invitation)) throw unreadable();
+    preparing = undefined;
+    return { id: room, invitation: answer.invitation };
+  } catch (e) {
+    if (!gap(e)) {
+      preparing = undefined;
+      await revokeDeviceToken(credential.id).catch(() => undefined);
+    }
+    throw e;
+  }
+}
+
+/** Takes a colleague's invitation; answers the chat's id. */
+export async function joinRoom(invitation: string): Promise<string> {
+  const answer = await api<unknown>("/rooms/join", { method: "POST", json: { invitation } });
+  if (!record(answer) || !id(answer.id)) throw unreadable();
+  return answer.id;
+}
+
+onCredentialChange(() => {
+  talks.clear();
+  reading.clear();
+  seen.clear();
+  busy.clear();
+  preparing = undefined;
+  setSending([]);
+  for (const set of listeners.values()) set.forEach((listener) => listener());
+});
+
+/** The lines of `room`, ours on their way last; read when first shown, whenever its `rev` grows, and after a failed read once
+ *  the connection is back. */
+export function useRoomTalk(room: RoomRow | undefined) {
+  const key = room?.id ?? "", rev = room?.rev, me = room?.me ?? "";
+  const subscribe = useCallback((listener: () => void) => {
+    let set = listeners.get(key);
+    if (!set) listeners.set(key, set = new Set());
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (!set.size) listeners.delete(key);
+    };
+  }, [key]);
+  const talk = useSyncExternalStore(subscribe, () => talks.get(key) ?? NO_TALK);
+  const waiting = useSyncExternalStore(onSending, () => sending);
+  const online = useStore((s) => s.conn === "online");
+  useEffect(() => {
+    const held = talks.get(key);
+    if (key && rev !== undefined && held?.rev !== rev && (online || !held?.error)) void readRoom(key, rev);
+  }, [key, rev, online]);
+  const lines = useMemo((): TalkLine[] => {
+    const held = new Set(talk.lines.map((line) => line.id));
+    const ours = waiting.filter((line) => line.room === key && !held.has(line.id)).map((line): TalkLine => ({
+      id: line.id, kind: "said", side: me, at: line.at, body: { text: line.text },
+      sending: { busy: busy.has(line.id), failed: line.failed },
+    }));
+    return ours.length ? [...talk.lines, ...ours] : talk.lines;
+  }, [talk.lines, waiting, key, me]);
+  const older = useCallback(() => void readOlder(key), [key]);
+  const retry = useCallback(() => void readRoom(key, rev), [key, rev]);
+  return { lines, more: talk.more, loading: talk.loading, loadingOlder: talk.older, error: talk.error, older, retry };
+}

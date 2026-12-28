@@ -81,6 +81,8 @@ export function mergeRuntimeHits(localHits: RuntimePaletteHit[], sessions: reado
   const positions = new Map(hits.map((hit, index) => [runtimeSearchKey(hit.s), index]));
   const remoteKeys = new Set<string>();
   for (const result of search.hits) {
+    // the assistant's conversation behind a shared chat is found as the chat, never itself
+    if (result.session.origin === "room") continue;
     const identity = runtimeSearchKey(result.session);
     const s = mergeRuntimeSession(result.session, local.get(identity));
     const existing = positions.get(identity), key = `s:${identity}`;

@@ -49,6 +49,8 @@
   "persona_task_update": "更新任务",
   "persona_decision_ask": "请你决定",
   "persona_escalate": "上报问题",
+  "persona_chat_read": "读聊天",
+  "persona_chat_write": "发到聊天里",
   "persona_kb_search": "查知识库",
   "persona_kb_read": "读知识库",
   "persona_kb_write": "写知识库",

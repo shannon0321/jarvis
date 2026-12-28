@@ -22,6 +22,7 @@
   "done_answer": "Answer sent.",
   "done_snooze": "OK, it comes back later.",
   "done_dismiss": "Ignored.",
+  "done_release": "Sent to the chat.",
   "changed": "This changed just now. Look again, then decide.",
   "not_pending": "This no longer waits for you.",
   "not_delivered": "Not delivered. Send it again",

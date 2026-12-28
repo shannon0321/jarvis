@@ -1,0 +1,95 @@
+// The right column beside a shared chat: the tasks that came of it, in the zones and rows of the task column (MissionRail.tsx),
+// and under them who reads the chat, muting it and disconnecting. All of it is the owner's alone: the chat shows of a task only
+// its public title and state.
+import { useState } from "react";
+import { t } from "../../i18n";
+import { errorText } from "../../lib/api";
+import { waitsForOwner, type MissionRow } from "../../lib/mission";
+import { TasksOf } from "../../lib/room-task";
+import { setRoomMuted } from "../../lib/room-talk";
+import { partnerOf, useRoom, whoseAssistant } from "../../lib/rooms";
+import { stateName } from "../../lib/state-labels";
+import type { RoomRow } from "../../lib/types";
+import { Button, Loading, toast } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
+import { lazyDialog } from "../../ui/LazyOverlay";
+import { PageHead } from "../../ui/PageHead";
+import "../cockpit/cockpit.css";
+import { Glide } from "../cockpit/Glide";
+import { useMission, useRailClock } from "../cockpit/mission-context";
+import type { AgentRef } from "../cockpit/rail-context";
+import { ReminderRow } from "../cockpit/Reminders";
+import { Zone } from "../cockpit/Row";
+import { TaskRow } from "../cockpit/TaskRow";
+import { RoomAvatar, RoomFace } from "./parts";
+
+// asked for by a press, so its code comes with the press
+const DisconnectChat = lazyDialog(() => import("./DisconnectChat").then((m) => m.DisconnectChat));
+
+/** How far down a zone the last task that waits for the owner stands: a fold begins below it. */
+const pinned = (rows: readonly MissionRow[]) => rows.findLastIndex(waitsForOwner) + 1;
+
+export function ChatTasks({ room: id, agent }: { room: string; agent?: AgentRef }) {
+  const { room, here } = useRoom(id), mission = useMission(), now = useRailClock();
+  const ofChat = (rows: readonly MissionRow[]) => rows.filter((row) => row.todo?.room_id === id);
+  const active = ofChat([...mission.fresh, ...mission.active]), waiting = ofChat(mission.waiting), done = ofChat(mission.done), reminders = ofChat(mission.reminders);
+  const some = active.length + waiting.length + done.length + reminders.length > 0;
+  const order = [active, waiting, done, reminders].map((rows) => rows.map((row) => row.id).join()).join("|");
+  const line = (row: MissionRow) => <li key={row.id} data-flip={row.id}><TaskRow row={row} now={now} agent={agent} /></li>;
+  return (
+    <section data-chat-tasks={id} aria-label={t("rooms-tasks.tasks_in_chat")} className="flex min-h-0 flex-1 flex-col">
+      <PageHead><h2 tabIndex={-1} className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink outline-none">{t("rooms-tasks.tasks_in_chat")}</h2></PageHead>
+      <Glide order={order} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div data-rail-scroll className="min-h-0 flex-1 scroll-p-ring overflow-x-clip overflow-y-auto overscroll-contain scrollbar-none">
+          <div className="px-2 pt-2 pb-6">
+            <TasksOf.Provider value={id}>
+              <Zone id="active" title={t("cockpit.zone_active")} rows={active} pinnedCount={pinned(active)} ground render={line} />
+              <Zone id="waiting" title={stateName("waiting")} rows={waiting} render={line} />
+              <Zone id="done" title={t("cockpit.done_today")} rows={done} pinnedCount={pinned(done)} home render={line} />
+              <Zone id="reminders" title={t("cockpit.reminders")} rows={reminders} pinnedCount={pinned(reminders)} render={(row) => row.todo && <ReminderRow key={row.id} todo={row.todo} due={row.asking} />} />
+            </TasksOf.Provider>
+            {!mission.loaded ? <Loading /> : !some && <p className="px-2.5 py-1 text-meta text-ink-3">{t("rooms-tasks.nothing_yet")}</p>}
+            <p data-only-you className="flex items-start gap-1.5 px-2.5 pt-2 text-label text-ink-3">
+              <Icon name="lock" size={12} className="mt-0.5 shrink-0" />{t(some ? "rooms-tasks.only_you_see_these" : "rooms-tasks.only_you_see_this")}
+            </p>
+            {room ? <Chat room={room} /> : here && <p className="px-2.5 pt-4 text-meta text-ink-3">{t("rooms-tasks.gone")}</p>}
+          </div>
+        </div>
+      </Glide>
+    </section>
+  );
+}
+
+/** Under the tasks: who reads the chat, each person beside their assistant, and what can be done about it. */
+function Chat({ room }: { room: RoomRow }) {
+  const them = partnerOf(room), [asking, setAsking] = useState(false);
+  const mute = () => void setRoomMuted(room.id, !room.muted).catch((e) => toast(errorText(e), "error"));
+  return (
+    <>
+      <div data-chat-readers className="mt-4 border-t border-line pt-3">
+        <h3 className="flex h-7 items-center gap-1.5 px-2.5 text-label font-medium text-ink-3">{t("rooms-tasks.who_reads")}<span className="font-normal tabular-nums">{room.people.length * 2}</span></h3>
+        <ul>
+          {room.people.map((person) => (
+            <li key={person.side} data-reader={person.side} className="grid grid-cols-[32px_minmax(0,1fr)_32px_minmax(0,1fr)] items-center gap-x-2.5 px-2.5 py-1.5">
+              <RoomAvatar room={room.id} person={person} size={32} />
+              <span className="truncate text-meta font-medium text-ink">{person.name}{person.side === room.me && <span className="font-normal text-ink-3"> {t("rooms-tasks.you")}</span>}</span>
+              <RoomFace person={person} size={32} />
+              <span className="min-w-0 leading-[1.35]">
+                <span className="block truncate text-meta font-medium text-ink">{person.assistant}</span>
+                <span className="block truncate text-label text-ink-3">{person.side === room.me ? t("rooms-tasks.your_assistant") : whoseAssistant(person)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {/* an invitation and the comparing of words end on their own page, and an ended chat is removed from there too (SharedChat.tsx) */}
+      {them && room.state === "open" && (
+        <div className="mt-3 flex flex-wrap gap-1 border-t border-line pt-2">
+          <Button size="sm" tone="quiet" icon={room.muted ? "bellOff" : "bell"} testId="chat-mute" onClick={mute}>{t(room.muted ? "rooms-tasks.unmute" : "rooms-tasks.mute")}</Button>
+          <Button size="sm" tone="quiet" icon="unlink" testId="chat-leave" onClick={() => setAsking(true)}>{t("rooms-tasks.disconnect", { person: them.name })}</Button>
+        </div>
+      )}
+      {asking && them && <DisconnectChat open room={room.id} person={them.name} closed={false} onClose={() => setAsking(false)} />}
+    </>
+  );
+}

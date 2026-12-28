@@ -441,7 +441,7 @@ export function toolCalls(g: WorkGroupNode): number {
  *  where `x` is a look and `x_…` something done to it; any other tool. */
 const ACTIVITIES = [
   "read", "run", "edit", "web", "agent", "plan", "agents", "agents_change", "tasks", "tasks_review", "tasks_change", "asked", "report",
-  "knowledge", "knowledge_change", "settings", "settings_change", "computers", "tool",
+  "knowledge", "knowledge_change", "settings", "settings_change", "computers", "chat", "chat_change", "tool",
 ] as const;
 export type Activity = (typeof ACTIVITIES)[number];
 

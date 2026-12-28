@@ -17,6 +17,7 @@ import { CLEAR_MAIN_FEATURE, isClearCommand, mainCommands, useMainCleared } from
 import { Button, cx, EASE, Loading, Menu, useMenu } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { ChatEdges, useChatColumn } from "./chat/ChatColumn";
+import { MainQuestions } from "./chat/ChatDock";
 import { ChatView, Header } from "./chat/ChatView";
 import { UserBubble } from "./chat/SegmentView";
 import { Composer, type Outgoing } from "./chat/Composer";
@@ -234,8 +235,9 @@ function Starter({ cleared }: { cleared?: boolean }) {
     <div {...column} className="chat-layout flex h-full flex-col" data-new-conversation>
       {/* the conversation page's own header, as it will read once the conversation is there */}
       <Header title={mainTitle} machineName="" main />
-      <div className={docked ? "relative flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 pb-[10vh]"}>
-        <div className={docked ? "contents" : "motion-arrive w-full max-w-[640px]"}>
+      {/* centred by the block's own margins, which give way where it is taller than the page: centring the column would cut its top off */}
+      <div className={docked ? "relative flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 pb-[10vh]"}>
+        <div className={docked ? "contents" : "motion-arrive my-auto w-full max-w-[640px]"}>
           {sending ? (
             // the conversation page's middle (ChatView): the message where its bubble will be, "Preparing" where the answer comes
             <div className="relative min-h-0 flex-1 overflow-y-auto" data-start-pending>
@@ -274,6 +276,8 @@ function Starter({ cleared }: { cleared?: boolean }) {
           {gate.dialog}
           {/* the box: in the page's middle, or docked at the bottom as the conversation's (ChatView's dock) while the start is on its way */}
           <div ref={box} className={docked ? "chat-column flex flex-col justify-end gap-1.5 pb-3 sm:pb-4 [@media(max-height:500px)]:pb-2" : undefined}>
+            {/* what waits for the owner is answered here too, before Main has said its first word */}
+            <div className={docked ? "contents" : "mb-2.5 flex flex-col empty:hidden"}><MainQuestions keyboard={false} onDismissKeyboard={() => {}} /></div>
             <Composer key={seed} blocked={offline ? undefined : gate.blocked} disabled={Boolean(offline) || Boolean(sending)} draftKey={newMainDraft()} placeholder={offline ? offline.composer : t("chat-chatview.ask_placeholder")} machineId={assistant?.machine_id} mention={mention} onSend={start} autoFocus commands={commands} bar={bar} />
           </div>
           {!docked && (

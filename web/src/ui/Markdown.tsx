@@ -560,6 +560,14 @@ function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"tabl
   );
 }
 
+// A colleague's words (lib/room-talk.ts): nothing in them loads by itself. A picture is a link to it, and a card or a diagram
+// stays the code it was written as.
+const untrustedComponents: Components = {
+  ...markdownComponents,
+  img: ({ src, alt }) => typeof src === "string" && src ? <a href={src} target="_blank" rel="noopener noreferrer">{alt || src}</a> : <>{alt}</>,
+  pre: ({ children }) => <CodeBlock lang={codeLanguage(children)}>{children}</CodeBlock>,
+};
+
 // A conversation's link components (paths on its machine open in the file panel), one object per machine and directory:
 // a kept tree (markdown-cache.ts) and a fresh one then use the same component types, so swapping one for the other
 // does not mount the links again.
@@ -597,8 +605,8 @@ function componentsFor(mid: string, cwd: string | undefined): Components {
 // Markdown, without the fade's spans.
 // `lineBreaks`: a reply, read line by line as it was written (#2088, `reply-breaks.ts`): a single line break is one,
 // and steps numbered on from 5 right under a line of text are a list.
-export const Markdown = memo(function Markdown({ text: raw, small, compact, mid, cwd, streaming, fade, lineBreaks, askImages, entityRefs }: { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; lineBreaks?: boolean; askImages?: boolean; entityRefs?: boolean }) {
-  const components = useMemo<Components>(() => (mid ? componentsFor(mid, cwd) : markdownComponents), [mid, cwd]);
+export const Markdown = memo(function Markdown({ text: raw, small, compact, mid, cwd, streaming, fade, lineBreaks, askImages, entityRefs, untrusted }: { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; lineBreaks?: boolean; askImages?: boolean; entityRefs?: boolean; untrusted?: boolean }) {
+  const components = useMemo<Components>(() => (untrusted ? untrustedComponents : mid ? componentsFor(mid, cwd) : markdownComponents), [mid, cwd, untrusted]);
   const text = useThrottledText(raw, Boolean(streaming));
   const motion = useReplyMotion();
   const wordFade = useWordFade(Boolean(streaming) && motion, Boolean(fade && !streaming) && motion, text);
@@ -623,7 +631,7 @@ export const Markdown = memo(function Markdown({ text: raw, small, compact, mid,
   const wantsMath = useMemo(() => hasMath(md), [md]);
   const katex = useMath(wantsMath);
   // Skip the image tree walk on text-only replies.
-  const images = md.includes("![");
+  const images = !untrusted && md.includes("![");
   const messages = md.includes("?at=");
   const local = Boolean(mid);
   const refsOn = Boolean(entityRefs);
@@ -662,8 +670,8 @@ export const Markdown = memo(function Markdown({ text: raw, small, compact, mid,
     () =>
       chunks || !markdownCache.on
         ? null
-        : cachedMarkdown(markdownKey(md, `${katex ? "katex" : ""}|${highlight ? "highlight" : ""}|${key}|${refsOn ? "refs" : ""}`, mid, cwd), { children: md, remarkPlugins, rehypePlugins, components, urlTransform }),
-    [chunks, md, katex, highlight, key, refsOn, mid, cwd, remarkPlugins, rehypePlugins, components, urlTransform],
+        : cachedMarkdown(markdownKey(md, `${katex ? "katex" : ""}|${highlight ? "highlight" : ""}|${key}|${refsOn ? "refs" : ""}|${untrusted ? "untrusted" : ""}`, mid, cwd), { children: md, remarkPlugins, rehypePlugins, components, urlTransform }),
+    [chunks, md, katex, highlight, key, refsOn, mid, cwd, untrusted, remarkPlugins, rehypePlugins, components, urlTransform],
   );
   return (
     <HighlightWanted.Provider value={fenced && inBlock}>

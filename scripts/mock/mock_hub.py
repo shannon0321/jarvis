@@ -23114,7 +23114,7 @@ class H(BaseHTTPRequestHandler):
               "build": 202611021500, "protocol": 1, "min_app_build": 0,
               **identity(), "endpoints": list(ENDPOINTS), **mesh_hello(),
               "features": features() + (["sessions_delta"] if delta else []), **restart_hello(self.path),
-              **send_state_hello()})
+              **send_state_hello(), **DOMAINS.hello()})
         restart_replay(send, self.path)  # a resumed hello: what this socket missed, right after it
 
         def close_going_away(reason=b"hub restarting"):

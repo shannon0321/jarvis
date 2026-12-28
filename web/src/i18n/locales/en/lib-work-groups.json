@@ -53,6 +53,8 @@
   "activity_settings": "checked settings",
   "activity_settings_change": "changed settings",
   "activity_computers": "checked computers",
+  "activity_chat": "read the chat",
+  "activity_chat_change": "wrote to the chat",
   "activity_tool": "used tools",
   "helpers_one": "{count} subagent",
   "helpers_other": "{count} subagents",

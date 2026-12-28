@@ -24,6 +24,8 @@ describe("/permissions", () => {
     expect(canPickPermissions(session({ agent: "codex" }))).toBe(false);
     expect(canPickPermissions(session({ state: "offline", status: "offline" }))).toBe(false);
     expect(canPickPermissions(undefined)).toBe(false);
+    // a shared chat's conversation always asks first
+    expect(canPickPermissions(session({ assistant: true, origin: "room" }), true)).toBe(false);
   });
 
   it("opens the conversation's picker, and only that one's; none: the words go as text", () => {

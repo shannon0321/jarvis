@@ -288,6 +288,9 @@ const PERSONA_TOOLS: Record<string, PersonaTool> = {
   inbox_list: { verb: "persona_inbox_read" },
   inbox_get: { verb: "persona_inbox_read" },
   inbox_mark: { verb: "persona_inbox_sort", about: "triage_note" },
+  // the chats shared with colleagues
+  room_read: { verb: "persona_chat_read", did: "chat" },
+  room_send: { verb: "persona_chat_write", did: "chat_change", about: "text" },
   // the knowledge base
   knowledge_search: { verb: "persona_kb_search", did: "knowledge" },
   knowledge_scan: { verb: "persona_kb_search", did: "knowledge", about: "match" },

@@ -1,0 +1,51 @@
+// The owner's side of a shared chat: their assistant's conversation for it, read as any conversation, with what the owner
+// writes there on its way through the outbox. It draws nothing; it reports what the chat's lines show of it.
+import { useEffect, useMemo } from "react";
+import { taggedSeen } from "../../lib/echo";
+import { observeMessageItems } from "../../lib/message-send";
+import { outboxKey, outboxMessage, restoreOutbox, settleOutbox, type OutboxEntry } from "../../lib/outbox";
+import { presentChat } from "../../lib/chat-lines";
+import { getSession, useStore } from "../../lib/store";
+import { projectInputs, type LocalInput } from "../../lib/timeline-inputs";
+import type { ChatLine } from "../../lib/timeline-types";
+import { useTranscript, type Transcript } from "../chat/useTranscript";
+import { privateBlocks, type Block } from "./timeline";
+
+export interface PrivateChat {
+  blocks: Block[];
+  /** What did not go, to try again or to drop. */
+  failed: OutboxEntry[];
+  /** The assistant's steps now, when it is at work there. */
+  working: boolean;
+  more: boolean;
+  older: () => void;
+  expandFold: Transcript["expandFold"];
+}
+
+const NO_OUTBOX: OutboxEntry[] = [];
+/** The user messages of the newest lines: what a sent message is matched with. */
+const seen = (lines: readonly ChatLine[]) => lines.slice(-4).flatMap((line) => line.kind === "segment" && line.seg.user && !line.seg.user.injected ? [line.seg.user] : []);
+
+export function PrivateFeed({ mid, sid, report }: { mid: string; sid: string; report: (chat: PrivateChat) => void }) {
+  const row = useStore(() => getSession(mid, sid));
+  const tr = useTranscript(mid, sid, { rev: row?.rev });
+  const outbox = useStore((s) => s.outbox[outboxKey(mid, sid)] ?? NO_OUTBOX);
+  const working = row?.state === "working";
+  const lines = useMemo(() => {
+    const inputs: LocalInput[] = outbox.flatMap((entry) => entry.state === "failed" ? [] : [{ clientMessageID: entry.id, localOrder: entry.at, delivery: entry.state, msg: { ...outboxMessage(entry), ts: new Date(entry.at).toISOString() } }]);
+    return presentChat(projectInputs(tr.items, inputs), { live: working, role: "assistant" }).lines;
+  }, [tr.items, outbox, working]);
+  // a sent message is on its way until the conversation has it
+  useEffect(() => {
+    if (!tr.authoritative) return;
+    restoreOutbox(mid, sid);
+    observeMessageItems(mid, sid, tr.items);
+    settleOutbox(mid, sid, [...seen(lines), ...taggedSeen(tr.items)]);
+  }, [mid, sid, tr.items, tr.authoritative, lines]);
+  const chat = useMemo((): PrivateChat => ({
+    blocks: privateBlocks(lines), failed: outbox.filter((entry) => entry.state === "failed"), working,
+    more: tr.hasMore, older: () => void tr.loadEarlier(), expandFold: tr.expandFold,
+  }), [lines, outbox, working, tr.hasMore, tr.loadEarlier, tr.expandFold]);
+  useEffect(() => report(chat), [chat, report]);
+  return null;
+}

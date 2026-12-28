@@ -67,6 +67,7 @@ describe("conversations the held answer does not list", () => {
       conv("old", { assistant: true, archived: true }), // the answer leaves archived ones out
       conv("gone", { assistant: true, deleted: true }),
       conv("health", { assistant: true, space: "health" }), // another space's
+      conv("chat", { assistant: true, origin: "room" }), // a shared chat's, which is listed nowhere
     ];
     const made = [
       conv("lark", { assistant: true, origin: "lark_agent" }), // an integration's POST /assistant/conversations

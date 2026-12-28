@@ -1,7 +1,9 @@
-// The left column (DESIGN_SYSTEM.md 3.4): the assistant, whose menu has the pages, then search and a new Agent, Main, and the Agents
-// in their groups. Folded on a wide screen it is the dock (SidebarRail.tsx).
-import { memo, useId, type KeyboardEvent } from "react";
+// The left column (DESIGN_SYSTEM.md 3.4): the assistant, whose menu has the pages, then search and a new Agent, Main, the chats
+// with colleagues where the server has them, and the Agents in their groups. Folded on a wide screen it is the dock (SidebarRail.tsx).
+import { memo, Suspense, useId, type KeyboardEvent } from "react";
 import { t } from "../i18n";
+import { lazyPage } from "../lib/lazy-page";
+import { useRooms } from "../lib/rooms";
 import type { Route } from "../lib/router";
 import { BINDINGS, chordKeys } from "../lib/shortcuts";
 import { NARROW, useMedia } from "../lib/viewport";
@@ -11,13 +13,20 @@ import { NavIcon } from "../ui/icons";
 import { PageHead, usePhonePage } from "../ui/PageHead";
 import { AgentList } from "./agents/AgentList";
 import { AssistantSwitcher } from "./AssistantSwitcher";
-import { MARK, rowClass, useActiveKey, useGo, useNavPages } from "./SidebarParts";
+import { MARK, rowClass, useActiveKey, useGo, useNavPages, type GoFn } from "./SidebarParts";
 import { CollapseButton } from "./SidebarRail";
 import { PersonaRow } from "./SidebarRows";
 import { SidebarUsage as SidebarUsageContent } from "./UsageBars";
 
 // a push of what it does not show leaves it alone
 const SidebarUsage = memo(SidebarUsageContent);
+
+const PeopleList = lazyPage(() => import("./people/PeopleList").then((m) => m.PeopleList));
+
+/** People stands between Main chat and the Agents once the assistant's server has shared chats. */
+function People({ activeKey, go }: { activeKey: string; go: GoFn }) {
+  return useRooms().here ? <Suspense fallback={null}><PeopleList activeKey={activeKey} go={go} /></Suspense> : null;
+}
 
 /** Up and down go from row to row, as in any list; Enter is the row's own. */
 function walk(e: KeyboardEvent<HTMLElement>) {
@@ -49,6 +58,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate }: { route: Ro
         </div>
         <PersonaRow active={activeKey === "persona"} seen={activeKey === "persona" && !narrow} go={go} main={main} chord={BINDINGS.persona} />
       </div>
+      <People activeKey={activeKey} go={go} />
       <AgentList activeKey={activeKey} go={go} onNavigate={onNavigate} />
       {/* subscription rate-limit windows (#2432): nothing is drawn without data */}
       <SidebarUsage />

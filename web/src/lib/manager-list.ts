@@ -18,6 +18,8 @@ export interface ManagerListOf<T extends object> {
   path: string;
   /** The key of the answer that holds the rows. */
   field: string;
+  /** Only ever pushed: no route reads the list, so a hub or manager that pushes no rows of it has none. */
+  pushed?: boolean;
   /** The window event that asks for a read by request. */
   event: string;
   decode: (row: RawRow) => T | undefined;
@@ -53,6 +55,7 @@ export class ManagerList<T extends object> {
   }
 
   subscribe(manager: string, listener: () => void): () => void {
+    this.entry(manager); // pushed rows are derived for whoever only follows them, too
     let set = this.listeners.get(manager);
     if (!set) this.listeners.set(manager, set = new Set());
     set.add(listener);
@@ -65,7 +68,7 @@ export class ManagerList<T extends object> {
   /** Reads the list again where it is read by request; pushed rows are as new as an answer would be. */
   load(manager: string): void {
     const entry = this.entries.get(manager);
-    if (!entry?.readers || rowsOn(this.of.kind) && !rowsCold(this.of.kind)) return;
+    if (!entry?.readers || this.of.pushed || rowsOn(this.of.kind) && !rowsCold(this.of.kind)) return;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     const asked = ++entry.asked;
     const current = () => asked === entry.asked && this.entries.get(manager) === entry && !rowsLoaded(this.of.kind);
@@ -121,6 +124,11 @@ export class ManagerList<T extends object> {
   }
 
   private follow(manager: string, entry: Entry<T>): void {
+    if (this.of.pushed) {
+      if (rowsLoaded(this.of.kind)) this.derive(manager);
+      else if (!rowsOn(this.of.kind)) this.publish(manager, entry, this.none.list, undefined, true, false);
+      return;
+    }
     const pushed = rowsLoaded(this.of.kind) || rowsOn(this.of.kind) && !rowsCold(this.of.kind);
     if (!pushed && entry.stop) return; // read by request already
     credentialOwner(); // the first look at a login announces it, which must not drop the read below

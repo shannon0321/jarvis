@@ -11,6 +11,7 @@ import { managerHeaderFor, useShownManager } from "../../lib/manager-choice";
 import { TODOS_RECENT_FEATURE } from "../../lib/rows/wire";
 import { clock } from "../../lib/format";
 import { flashLit } from "../../lib/lit";
+import { useTaskPeer } from "../../lib/room-task";
 import { compareTodosByCreation, todoClosedAt, type Todo } from "../../lib/todos";
 import { askOf, rowAlone, taskLook, type Mission } from "../../lib/mission";
 import { refreshTodos, useStore } from "../../lib/store";
@@ -30,6 +31,7 @@ import { ScrollFade } from "../../ui/ScrollFade";
 import { TaskWaitInfo } from "../assistant/TaskWaitInfo";
 import { useShownOffline } from "../ManagerParts";
 import { PartBoundary } from "../PartBoundary";
+import { SeenByThem, TaskOrigin } from "../people/TaskPeer";
 import { TodoDetail, TodoDetailPending } from "../todos/TodoDetail";
 import { GateCard } from "../todos/TodoGate";
 import { useTodoDetail } from "../todos/use-todo-detail";
@@ -96,6 +98,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const mission = tasks.get(todo.id), row = mission ?? rowAlone(todo, lookup, minute);
   const { group } = row, place = row.place!, { state, word } = taskLook(row, online);
   const own = needs.filter((need) => need.todo?.id === todo.id), asks = own.length > 0, ask = askOf(todo.id, needs, tasks);
+  const peer = useTaskPeer(todo);
   // that it did not start, or broke off, is said beside its name
   const asked = own.filter(({ action }) => action.kind !== "task_action" || action.action.kind === "question");
   // a reminder's own actions stand over it, due or not; one with subtasks is a task (projection/view.go personalReminder)
@@ -139,13 +142,14 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
 
   const body = (
     <div data-task-body className="flex min-w-0 flex-col gap-5 px-2.5 pt-3 pb-6">
+      {todo.room_id && <SeenByThem room={todo.room_id} todo={todo} />}
       {(reminds || gated && !told) && <div className="flex flex-col gap-3" data-task-evidence>
         {reminds && <ReminderActions todo={todo} />}
         {gated && !told && (wait ? <TaskWaitInfo todo={todo} /> : <GateCard place={place} />)}
       </div>}
       {!detail.todo ? <TodoDetailPending error={detail.error} onRetry={detail.retry} /> : (
         <PartBoundary resetKey={todo.id}>
-          <TodoDetail todo={detail.todo} answered={asks} completeAbove={reminds} grouped={Boolean(group)} named={named}
+          <TodoDetail todo={detail.todo} answered={asks} completeAbove={reminds} grouped={Boolean(group)} named={named} holderSaid={Boolean(peer?.asks && !todo.done_at)}
             owner={owner} lookup={lookup} open={place.zone !== "done"} todos={todos} related={related} onOpenTodo={openTask} />
         </PartBoundary>
       )}
@@ -159,6 +163,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
         <span className="mt-0.5 shrink-0"><Mark calm state={failed ? "failed" : state} /></span>
         <div className="min-w-0 flex-1">
           <h2 ref={title} tabIndex={-1} className="text-[16px] leading-[23px] font-semibold text-ink outline-none [overflow-wrap:anywhere]">{todo.title}</h2>
+          {peer && <TaskOrigin peer={peer} done={Boolean(todo.done_at)} />}
           {parts && <p data-task-parts-line className="mt-0.5 flex flex-wrap items-center gap-x-3 text-label leading-5 text-ink-3 tabular-nums [word-break:keep-all]"><PartsStrip counts={parts} said />{partWords(parts)}</p>}
         </div>
         {(wrong || end) && <span data-task-end className="mt-0.75 flex max-w-[45%] shrink-0 gap-2 text-label text-ink-3 tabular-nums">

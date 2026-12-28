@@ -11,6 +11,7 @@ import { machineWithHub } from "../../lib/mesh";
 import { justFinished, missionOf, taskLook, type Mission, type MissionRow, type TaskLook } from "../../lib/mission";
 import { EMPTY_MISSION as EMPTY, MissionContext, missionStore, useMissionPart, type MissionView } from "../../lib/mission-store";
 import { useNeedsYou } from "../../lib/needs-you";
+import { chatOfAction, chatPlaces, useRooms } from "../../lib/rooms";
 import { sharedClock } from "../../lib/shared-clock";
 import { useStableValue } from "../../lib/stable-lines";
 import { useStore } from "../../lib/store";
@@ -69,12 +70,14 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   const minute = useTodoMinute();
   const needsYou = useNeedsYou();
   const name = useAssistantName(); // its rows' words name the assistant
+  // which conversation is a shared chat's, and what each chat is called: what it asks is told as the chat's
+  const chats = useStableValue(chatPlaces(useRooms().rooms));
   const away = useStore((s) => JSON.stringify(s.machines.flatMap((m) => m.online === false ? [[m.id, machineWithHub(m.id, s.machines)]] : [])));
   // Recompute the rail and the badge together when the next reminder comes due.
   const mission = useMemo(() => {
-    const all = missionOf({ loaded, todos, needsYou, lookup, interactions, offline: new Map<string, string>(JSON.parse(away)), now: Date.now() });
+    const all = missionOf({ loaded, todos, needsYou, lookup, interactions, offline: new Map<string, string>(JSON.parse(away)), chatOf: (action) => chatOfAction(action, chats), now: Date.now() });
     return allRead ? all : { ...EMPTY, tasks: all.tasks };
-  }, [loaded, allRead, todos, needsYou, lookup, interactions, away, minute, name]);
+  }, [loaded, allRead, todos, needsYou, lookup, interactions, away, minute, name, chats]);
 
   // Found while drawing, so work that finished is never counted as today's for a frame before its card stands.
   const [seen, setSeen] = useState<{ mission: Mission; fresh: readonly string[]; reopened: ReadonlyMap<string, number> }>({

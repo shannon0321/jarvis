@@ -22,6 +22,7 @@ import type { EvidenceSnippet } from "../lib/agent-chatlist-filter";
 import { SESSIONS_LIST_FEATURE } from "../lib/session-list";
 import { AGENT_ARCHIVES_FEATURE } from "../lib/agent-archives";
 import { openTask } from "../lib/handoff";
+import { partnerOf, roomName, useRooms } from "../lib/rooms";
 import { scoped, useScope } from "../lib/current-assistant";
 import { rowAlone, type MissionRow } from "../lib/mission";
 import { TODOS_RECENT_FEATURE } from "../lib/rows/wire";
@@ -46,6 +47,7 @@ import { useOpenTurn } from "../ui/page-turn";
 import { BackButton, CLEAR_OF_EDGE, PHONE_PAGE, usePhonePage } from "../ui/PageHead";
 import { copyFileMention, FilesHeading, FilesNotice, FileResultRow, openFileHit, usePaletteFiles, type FileRow } from "./palette/FilesSection";
 import { AgentConditions } from "./palette/AgentConditions";
+import { RoomAvatar } from "./people/parts";
 import { useSavedSearches, type SavedSearchPanel } from "./palette/SavedSearches";
 import type { SavedAgentSearch } from "../lib/saved-agent-searches";
 import { runtimeSearchKey, useRuntimeSearch } from "./palette/RuntimeSearch";
@@ -236,6 +238,13 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     () => TABS.filter((k) => (wired || k !== "wiring") && (named || k !== "names")).map((k) => ({ key: `settings:${k}`, title: TAB_INFO[k].label, icon: TAB_INFO[k].icon, to: settingsHref(k, null, phone), within: t("sidebar.nav_settings"), ...SETTINGS_WORDS[k] })),
     [wired, named, phone],
   );
+  // the chats with colleagues, found by either name once something is typed
+  const { rooms } = useRooms();
+  const chatPlaces = useMemo<PlaceInput[]>(() => rooms.flatMap((room) => {
+    const them = partnerOf(room);
+    return them ? [{ key: `chat:${room.id}`, title: roomName(room), icon: "users" as const, picture: <RoomAvatar room={room.id} person={them} size={18} />,
+      to: { name: "chat", id: room.id } as Route, words: `${them.name} ${them.assistant}`, within: t("rooms-tasks.chat") }] : [];
+  }), [rooms]);
   const rows = useRef<(HTMLButtonElement | null)[]>([]);
   const list = useRef<HTMLDivElement>(null);
   // the listbox and its options, for the field's aria-controls / aria-activedescendant
@@ -309,7 +318,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     all.sort((a, b) => b.score - a.score || (a.kind === "session" && b.kind === "session"
       ? urgency(stateOf(a.hit.s)) - urgency(stateOf(b.hit.s)) || (agentSearch ? agentSearch.runtimeOrder(a.hit.s, b.hit.s) : byTime(b.at, a.at))
       : byTime(b.at, a.at)));
-    const go = (operators ? [] : placeHits(query ? [...places, ...settingsPlaces] : places, text)).map((h) => ({ kind: "place" as const, key: h.key, hit: h, score: h.score }));
+    const go = (operators ? [] : placeHits(query ? [...places, ...chatPlaces, ...settingsPlaces] : places, text)).map((h) => ({ kind: "place" as const, key: h.key, hit: h, score: h.score }));
     const savedRows: Row[] = !query && !saved.state.unsupported ? (saved.state.document?.searches ?? []).slice(0, 5).map((item) => ({ kind: "saved", key: `saved:${item.id}`, item })) : [];
     // every task there is, finished ones too: this is where last month's work is found
     const taskQuery = text.trim().toLowerCase().replace(/\s+/g, " ");
@@ -343,7 +352,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     let others = 0;
     const window = all.filter((row) => remoteKeys.has(row.key) || others++ < cap);
     return { rows: [...recentRows, ...savedRows, ...orderGroups<Row & { score: number }>([tasks, window, go]).flat()], more: searching ? Math.max(0, others - cap) : 0 };
-  }, [mode, text, operators, agentSearch, sessions, machines, pins, interactions, machinePanes, places, settingsPlaces, recentChats, mission, remoteTodoHits, todoLookup, saved.state.document, saved.state.unsupported, runtimeSearch.hits, runtimeSearch.loaded, runtimeSearch.supported, runtimeSearch.loading, runtimeSearch.loadingMore, runtimeSearch.hasMore, runtimeSearch.error, runtimeSearch.moreError, runtimeSearch.mergeHits, preferTab]);
+  }, [mode, text, operators, agentSearch, sessions, machines, pins, interactions, machinePanes, places, chatPlaces, settingsPlaces, recentChats, mission, remoteTodoHits, todoLookup, saved.state.document, saved.state.unsupported, runtimeSearch.hits, runtimeSearch.loaded, runtimeSearch.supported, runtimeSearch.loading, runtimeSearch.loadingMore, runtimeSearch.hasMore, runtimeSearch.error, runtimeSearch.moreError, runtimeSearch.mergeHits, preferTab]);
 
   // command mode: what other modules offer for here, then the registered commands with their shortcuts
   const commands = useMemo((): Row[] => {
@@ -540,7 +549,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
                 heading: heading ? <GroupHeading>{t("palette.group_places")}</GroupHeading> : null,
                 row: (
                   <button ref={ref} type="button" {...option} onMouseMove={() => setActive(i)} onClick={() => pick(r)} className={rowClass}>
-                    <span className="flex size-5 shrink-0 items-center justify-center"><NavIcon name={r.hit.place.icon} size={16} className="text-ink-3" /></span>
+                    <span className="flex size-5 shrink-0 items-center justify-center">{r.hit.place.picture ?? <NavIcon name={r.hit.place.icon} size={16} className="text-ink-3" />}</span>
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{r.hit.place.title}</span>
                     {r.hit.place.within && <span className={ROW_END}>{r.hit.place.within}</span>}
                   </button>
