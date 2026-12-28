@@ -498,7 +498,7 @@ func localizeFailure(body map[string]any, status int, err error, l i18n.Lang) {
 	if status == http.StatusBadRequest && (errors.As(err, &syntax) || errors.As(err, &wrongType) || errors.Is(err, io.EOF)) {
 		key = "http-status.bad_request"
 	}
-	if code == proto.CodeNoFolder || code == proto.CodeWorkdirGone {
+	if code == proto.CodeNoFolder || code == proto.CodeWorkdirGone || code == proto.CodeLaunchFailed {
 		data := map[string]any{}
 		var re *rpc.Error
 		if errors.As(err, &re) && len(re.Data) > 0 {
@@ -669,6 +669,10 @@ func Sentence(l i18n.Lang, code string, data map[string]any) string {
 			return i18n.T(l, "apierr-apierr.no_folder", i18n.Args{"machine": machine, "path": path})
 		}
 		return i18n.T(l, "apierr-apierr.no_folder_here", i18n.Args{"path": path})
+	case proto.CodeLaunchFailed:
+		launcher, _ := data["launcher"].(string)
+		detail, _ := data["detail"].(string)
+		return i18n.T(l, "rpc-errors.launch_failed", i18n.Args{"launcher": launcher, "detail": detail})
 	case proto.CodeWorkdirGone:
 		arg := func(k string) string { s, _ := data[k].(string); return s }
 		path := arg("path")

@@ -439,8 +439,11 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	if ticket == "" {
 		return nil, errors.New("app-server MCP ticket is empty")
 	}
-	app, err := r.open(ctx, r.launch(profile, p.Cwd, s.row.SessionID, ticket), s)
-	if err != nil {
+	var app *companion
+	if err := harness.Launch(ctx, r.logf, r.cfg.Dialect, s.row.SessionID, profile.Name, func(ctx context.Context) (err error) {
+		app, err = r.open(ctx, r.launch(profile, p.Cwd, s.row.SessionID, ticket), s)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	r.notify(proto.EventStartPhase, proto.StartPhaseEvent{SessionID: s.row.SessionID, Phase: proto.StartSpawned})

@@ -199,7 +199,11 @@ func (r *Runtime) startListed(ctx context.Context, s row, profile ServerProfile)
 	begun := time.Now()
 	asked := s.Model != "" || s.Effort != ""
 	for attempt := 0; ; attempt++ {
-		n, err := r.startServer(ctx, s, profile)
+		var n *native
+		err := harness.Launch(ctx, r.cfg.Logf, "agy", s.SessionID, cmp.Or(s.Launcher, "agy"), func(ctx context.Context) (err error) {
+			n, err = r.startServer(ctx, s, profile)
+			return err
+		})
 		if err != nil || !n.unlisted || !asked || attempt == len(modelWaits) || time.Since(begun)+modelWaits[attempt] > modelPatience {
 			return n, err
 		}
@@ -214,8 +218,8 @@ func (r *Runtime) startListed(ctx context.Context, s row, profile ServerProfile)
 	}
 }
 
-// startServer starts one server and bounds the native handshake so a stuck
-// server releases its session's locks.
+// startServer makes one launch (harness.Launch), whose bound ends a stuck
+// server so that it releases its session's locks.
 func (r *Runtime) startServer(ctx context.Context, s row, profile ServerProfile) (*native, error) {
 	if err := harness.CheckWorkdir(s.Cwd); err != nil {
 		return nil, harness.MissingDirectoryError(i18n.From(ctx), s.Cwd, s.Conversation != "")
@@ -233,16 +237,18 @@ func (r *Runtime) startServer(ctx context.Context, s row, profile ServerProfile)
 	n := &native{id: s.SessionID, server: server, profile: profile, contextGeneration: identity.NewUUID()}
 	n.used.Touch(time.Now())
 	n.conn = acp.Start(server.Output(), server.Input(), stopper{server}, &handler{r: r, n: n})
-	opening, opened := context.WithTimeout(ctx, harness.SessionOpenTimeout)
-	defer opened()
-	if err := r.open(opening, n, s); err != nil {
+	if err := r.open(ctx, n, s); err != nil {
 		_ = n.conn.Close()
-		if ctx.Err() == nil && opening.Err() != nil {
-			r.cfg.Logf("agy: %s: the server did not open the conversation within %s; ended", s.SessionID, harness.SessionOpenTimeout)
+		if context.Cause(ctx) == harness.ErrOpenTimeout {
 			return nil, errStartTimeout()
 		}
 		if errors.Is(err, acp.ErrClosed) && harness.CheckWorkdir(s.Cwd) != nil {
 			return nil, harness.MissingDirectoryError(i18n.From(ctx), s.Cwd, s.Conversation != "")
+		}
+		var failed *harness.FailedLaunch
+		if errors.As(err, &failed) {
+			failed.Err = r.diagnoseStart(ctx, cmp.Or(s.Launcher, "agy"), server, failed.Err)
+			return nil, failed
 		}
 		return nil, r.diagnoseStart(ctx, cmp.Or(s.Launcher, "agy"), server, err)
 	}
@@ -261,7 +267,9 @@ func (r *Runtime) open(ctx context.Context, n *native, s row) error {
 		ProtocolVersion:    acp.ProtocolVersion,
 		ClientCapabilities: acp.ClientCapabilities{Elicitation: &acp.ElicitationCapabilities{Form: &struct{}{}}},
 		ClientInfo:         acp.Implementation{Name: "persona", Version: r.cfg.Instance},
-	}, &init); err != nil {
+	}, &init); errors.Is(err, acp.ErrClosed) {
+		return &harness.FailedLaunch{Detail: err.Error(), Err: err}
+	} else if err != nil {
 		return nativeStartFailure(err)
 	}
 	n.signIns = credentialSignIns(init.AuthMethods)

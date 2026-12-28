@@ -144,5 +144,7 @@
   "create_dir_parent_missing": "Parent directory {parent} doesn't exist, so {path} couldn't be created. Check that this path belongs on this computer and its parent already exists.",
   "folder_unreadable": "This computer is not letting Persona read {path}, so nothing was done. On a Mac this is common after a node update: answer the dialog on that Mac with Allow, or turn {program} on in System Settings › Privacy & Security › Files and Folders, then try again.",
   "git_worktree_protected": "Reading Git status for {path} would scan unselected macOS privacy folders.",
-  "agy_start_timeout": "Antigravity did not open the conversation within {seconds} seconds, so this start was ended. Nothing was sent; try again."
+  "agy_start_timeout": "Antigravity did not open the conversation within {seconds} seconds, so this start was ended. Nothing was sent; try again.",
+  "launch_failed": "“{launcher}” ended before the Agent started ({detail}). Nothing was sent. Check that launcher on the computer, then try again.",
+  "launch_timed_out": "“{launcher}” did not start the Agent within {seconds} seconds, so this start was ended. Nothing was sent; try again."
 }

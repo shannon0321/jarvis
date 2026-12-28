@@ -625,6 +625,9 @@ const (
 	// start line never showed in an Orca tab and never ran (node/startevidence.go, #10588); nothing ran, the tab is
 	// closed, a retry may work (node/typedstart.go). 503, retryable.
 	CodeTerminalNotReady = "terminal_not_ready"
+	// CodeLaunchFailed: the launcher's process ended before its CLI's first frame, each time the node started it
+	// (node/harness/launch.go), or before the CLI took an input. Nothing was sent.
+	CodeLaunchFailed = "launch_failed"
 	// CodeAgentStartStalled: the agent opened but its session never became identifiable. This says nothing about
 	// launcher health and must not trigger an automatic retry or a health detour.
 	CodeAgentStartStalled = "agent_start_stalled"

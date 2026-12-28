@@ -315,7 +315,9 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	}
 }
 
+// open starts an app-server and returns it once it has answered the handshake.
 func (r *Runtime) open(ctx context.Context, launch Launch, s *companionSession) (*companion, error) {
+	begun := r.cfg.Clock.Now()
 	lifetime, cancel := context.WithCancel(r.lifetime())
 	stream, err := r.cfg.Spawner.Spawn(lifetime, launch)
 	if err != nil {
@@ -359,7 +361,15 @@ func (r *Runtime) open(ctx context.Context, launch Launch, s *companionSession) 
 		"capabilities": map[string]bool{"experimentalApi": true},
 	}, &p.contextSource); err != nil {
 		cancel()
-		return nil, err
+		var refusal *RPCError
+		switch {
+		case context.Cause(ctx) == harness.ErrOpenTimeout:
+			return nil, harness.LaunchTimedOut(launch.Profile)
+		case ctx.Err() != nil || errors.As(err, &refusal):
+			return nil, err
+		}
+		detail := "after " + r.cfg.Clock.Now().Sub(begun).Round(100*time.Millisecond).String()
+		return nil, &harness.FailedLaunch{Detail: detail, Err: harness.LaunchFailed(launch.Profile, detail)}
 	}
 	if err := p.wire.Send(map[string]string{"jsonrpc": "2.0", "method": "initialized"}); err != nil {
 		cancel()

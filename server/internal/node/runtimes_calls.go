@@ -437,7 +437,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				sessiontools.SetRuntimeRole(input, p.ToolRole, destination.toolPreparation())
 				sentAt := time.Now()
 				n.ttft.arm(destinationID, sentAt, "")
-				out, err := runtimePeerCall(ctx, destination, method, input)
+				out, err := runtime.Call(ctx, destination.peer, runtimeSendWait(row), destination.label(), method, input)
 				said, err = out, unanswered(err)
 				if err == nil && recoveryID != "" {
 					n.prefixObserver().Recovery(destinationID, recoveryID, len(sendText)-len(text))
@@ -612,6 +612,15 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		return map[string]any{"sent": true}, nil, true
 	}
 	return nil, nil, false
+}
+
+// runtimeSendWait is how long a runtime may take over a message to s: for one whose Agent does not run, or is only
+// starting, as long as over a start.
+func runtimeSendWait(s proto.Session) time.Duration {
+	if s.Starting || s.Status == proto.StatusOffline {
+		return runtimeStartTimeout
+	}
+	return runtimeCallTimeout
 }
 
 func runtimePeerCall(ctx context.Context, h *runtimeConn, method string, params any) (json.RawMessage, error) {
