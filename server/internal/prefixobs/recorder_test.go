@@ -45,8 +45,7 @@ func TestPrefixSamplesKeepContentLocalAcrossHarnesses(t *testing.T) {
 			r.Request(s.SessionID, "private-switch", "private-request", proto.ContextTelemetry{})
 			got := buf.String()
 			for _, want := range []string{
-				"prefix snapshot initial=true model_changed=false history_changed=false gap=unknown input_tokens=970 cache_read_tokens=unknown",
-				"model_changed=true history_changed=false gap=1m_5m input_tokens=980 cache_read_tokens=0",
+				"prefix snapshot model_changed=true history_changed=false gap=1m_5m input_tokens=980 cache_read_tokens=0",
 				"model_changed=false history_changed=true gap=5m_1h input_tokens=980 cache_read_tokens=400",
 				"rules_changed=true", "history_changed=true recovery_bytes=125 gap=lt_1m", "model_changed=true gap=ge_1h input_tokens=unknown",
 			} {
@@ -54,10 +53,37 @@ func TestPrefixSamplesKeepContentLocalAcrossHarnesses(t *testing.T) {
 					t.Errorf("missing %q in %s", want, got)
 				}
 			}
-			if strings.Contains(got, "private") || strings.Count(got, "prefix snapshot") != 3 || strings.Count(got, "prefix recovery") != 2 {
+			if strings.Contains(got, "private") || strings.Count(got, "prefix snapshot") != 2 || strings.Count(got, "prefix recovery") != 2 {
 				t.Fatal(got)
 			}
 		})
+	}
+}
+
+// A node samples every session it has again after each reload. None of them has changed, so a first sample is only kept
+// for the next one to be compared with.
+func TestASessionSeenForTheFirstTimeLogsNothing(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	r := New(time.Now, log.New(&buf, "", 0).Printf)
+	sessions := make([]proto.Session, 100)
+	for i := range sessions {
+		sessions[i] = proto.Session{SessionID: fmt.Sprint(i), StartedByPersona: true, Model: "one", Facets: &proto.SessionFacets{}}
+	}
+	sample := func() (lines int) {
+		buf.Reset()
+		for i := range sessions {
+			r.Session(&sessions[i])
+		}
+		return strings.Count(buf.String(), "\n")
+	}
+	if n := sample(); n != 0 {
+		t.Fatalf("%d sessions seen for the first time wrote %d lines, want none", len(sessions), n)
+	}
+	sessions[7].Model, sessions[8].SourceThreadID = "two", "another thread"
+	if n := sample(); n != 2 || !strings.Contains(buf.String(), "model_changed=true history_changed=false") ||
+		!strings.Contains(buf.String(), "model_changed=false history_changed=true") {
+		t.Fatalf("two sessions changed: %d lines, want one for each\n%s", n, buf.String())
 	}
 }
 
@@ -88,6 +114,8 @@ func TestPrefixUnknownCountersAreNotColdReads(t *testing.T) {
 	s := proto.Session{SessionID: "sample", StartedByPersona: true, Facets: &proto.SessionFacets{Context: &proto.ContextMeter{
 		Source: proto.ContextSourceEstimated, Used: 250, InputTokens: proto.Int64(250), CacheReadTokens: proto.Int64(0),
 	}}}
+	r.Session(&s)
+	s.SourceThreadID = "estimated-history"
 	r.Session(&s)
 	s.Facets.Context.Source = proto.ContextSourceReported
 	s.SourceThreadID = "reported-history"

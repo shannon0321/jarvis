@@ -126,8 +126,8 @@ func count(n *int64) string {
 	return strconv.FormatInt(*n, 10)
 }
 
-// Session samples the shared harness projection and logs the initial snapshot and changes to the model or history.
-// Each logged count describes that snapshot.
+// Session samples the shared harness projection and logs a change of its model or history. The first sample of a session
+// is no change: a node samples all it has again after each reload. Each logged count describes the snapshot.
 func (r *Recorder) Session(s *proto.Session) {
 	if (!s.Assistant && !s.StartedByPersona) || s.Archived || s.Facets == nil {
 		return
@@ -147,8 +147,8 @@ func (r *Recorder) Session(s *proto.Session) {
 	history := r.sum(s.SourceThreadID, strconv.FormatInt(s.StartedAt().UnixNano(), 10))
 	input, cached := count(t.InputTokens), count(t.CachedInputTokens)
 	d := r.change("snapshot", s.SessionID, sample{first: model, second: history, event: r.sum(turn, input, cached, count(t.OutputTokens))})
-	if d.initial || d.first || d.second {
-		r.logf("prefix snapshot initial=%t model_changed=%t history_changed=%t gap=%s input_tokens=%s cache_read_tokens=%s", d.initial, d.first, d.second, d.gap, input, cached)
+	if d.first || d.second {
+		r.logf("prefix snapshot model_changed=%t history_changed=%t gap=%s input_tokens=%s cache_read_tokens=%s", d.first, d.second, d.gap, input, cached)
 	}
 }
 
