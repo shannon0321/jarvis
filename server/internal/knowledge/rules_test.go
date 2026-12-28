@@ -188,6 +188,75 @@ func TestANewSentenceOnARulePageReplacesItAndNamesWhereTheOldOneStands(t *testin
 	}
 }
 
+// The write that replaces a rule names the text its own page still has of the old one, by the line that says it. The
+// evidence is no such text: it quotes what the owner said on a day.
+func TestAReplacedRuleIsNamedWhereItsOwnPageStillSaysIt(t *testing.T) {
+	t.Parallel()
+	const old = "Hand every review to Falcon and keep Osprey out of it."
+	for name, c := range map[string]struct {
+		edits []BodyEdit
+		want  []Copy
+	}{
+		"only the sentence is replaced": {want: []Copy{{Page: rulePage("review-model"), Line: old}}},
+		"the text is rewritten with it": {edits: []BodyEdit{{Replace: old, With: "Hand every review to Heron."}}, want: []Copy{}},
+	} {
+		s := rulesStore(t, nil)
+		article := ruleArticle("review-model", "Reviews run on Falcon, never on Osprey.", ScopeGlobal, "")
+		article.Markdown += "\n## Steps\n" + old + "\n"
+		if _, err := s.engine.Create(t.Context(), article, "test/main"); err != nil {
+			t.Fatal(err)
+		}
+		doc, err := s.engine.Document(t.Context(), rulePage("review-model"), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := s.engine.Patch(t.Context(), doc.Ref, PagePatch{Edits: c.edits,
+			Rule: &RuleWrite{Rule: "Reviews run on Heron.", Proof: "the owner: \u201cHeron reviews from now on\u201d"}}, "test/main")
+		if err != nil || result.Rule == nil || result.Rule.Action != "replaced" {
+			t.Fatalf("%s: %+v, %v", name, result, err)
+		}
+		if !strings.Contains(s.text(t, rulePage("review-model")), "\u201cReviews run on Falcon, never on Osprey.\u201d") {
+			t.Fatalf("%s: the evidence no longer quotes the old sentence", name)
+		}
+		if !slices.Equal(result.Old, c.want) {
+			t.Errorf("%s: still says the old = %+v, want %+v", name, result.Old, c.want)
+		}
+	}
+}
+
+// A long list is not read to its end: it is three places, and the two every hand-out is read with come first, whatever
+// the others say.
+func TestTheRulesPageAndAboutMeComeFirstOfThreePlaces(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{}
+	for i := range 5 {
+		name := fmt.Sprintf("copy-%d", i)
+		files["knowledge/entities/runbooks/"+name+".md"] = runbookPage(name, name, "Reviews run on Falcon, never on Osprey.")
+	}
+	s := rulesStore(t, files)
+	article := ruleArticle("review-model", "Reviews run on Falcon, never on Osprey.", ScopeGlobal, "")
+	article.Markdown += "\n## Steps\nAsk Falcon.\n"
+	if _, err := s.engine.Create(t.Context(), article, "test/main"); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.engine.Document(t.Context(), rulePage("review-model"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.engine.Patch(t.Context(), doc.Ref, PagePatch{Rule: &RuleWrite{Rule: "Reviews run on Heron.",
+		Proof: "the owner: \u201cHeron reviews from now on\u201d", AboutMe: "- reviews: Falcon, not Osprey"}}, "test/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var places []string
+	for _, c := range result.Old {
+		places = append(places, c.Page)
+	}
+	if want := []string{rulePage("review-model"), "About me", "knowledge/entities/runbooks/copy-0.md"}; !slices.Equal(places, want) {
+		t.Fatalf("still says the old = %v, want %v", places, want)
+	}
+}
+
 func TestOnlyTheOwnerChangesWhatAPageSaysOfARule(t *testing.T) {
 	t.Parallel()
 	const note = "knowledge/entities/decisions/valves.md"

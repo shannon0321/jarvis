@@ -66,7 +66,7 @@ type ChangeResult struct {
 	Lost []string `json:"no_longer_answers,omitempty"`
 	// Rules are those in force that a rule write has to answer before anything is written.
 	Rules []Rule `json:"rules_in_force,omitempty"`
-	// Old are other places that still say what a replaced rule said.
+	// Old are the places that still say what a replaced rule said, the rule's own page and About me first.
 	Old  []Copy `json:"still_says_the_old,omitempty"`
 	Hint string `json:"hint,omitempty"`
 	// Rule is what a rule write did, for the owner to be told of.
@@ -202,12 +202,8 @@ func (e *Engine) Change(ctx context.Context, c Change) (ChangeResult, error) {
 					return nil, err
 				}
 				if len(rules.old) > 0 {
-					skip := make([]string, len(states))
-					for i, s := range states {
-						skip[i] = s.Page
-					}
-					if result.Old = staleCopies(pages, c.rule.AboutMe, rules.old, skip); len(result.Old) > 0 {
-						result.Hint = "Say each once: replace what these still say with a link to the rule's page."
+					if result.Old = staleCopies(overlay, c.Paths[0], c.rule.AboutMe, rules.old); len(result.Old) > 0 {
+						result.Hint = "Say it once: rewrite these lines on the rule's own page, and on the others put a link to it in their place."
 					}
 				}
 			}

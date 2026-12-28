@@ -30,7 +30,7 @@ const (
 	maxRuleRunes = 200
 	maxDisputes  = 3
 	mostQuotes   = 3
-	mostCopies   = 12
+	mostCopies   = 3
 	ownerKind    = "user_confirmed"
 )
 
@@ -665,9 +665,11 @@ func (p rulePlan) describe(c Change, states []RuleState, today string) *RuleChan
 	return out
 }
 
-// staleCopies are the places that still say what the replaced sentences said: pages and About me that hold most of the
-// words that set a sentence apart, the whole sentence first.
-func staleCopies(pages []Page, aboutMe string, old []string, skip []string) []Copy {
+// staleCopies are the places that still say what the replaced sentences said, with own the page of the rule that replaced
+// them: own and About me first, then the pages that hold most of the words that set a sentence apart, the whole sentence
+// first. own is about the rule whatever it says, so there only words count that the rule no longer has. What a page's
+// evidence quotes was said on its day and counts nowhere.
+func staleCopies(pages []Page, own, aboutMe string, old []string) []Copy {
 	type place struct {
 		name  string
 		lines []string
@@ -676,15 +678,27 @@ func staleCopies(pages []Page, aboutMe string, old []string, skip []string) []Co
 		line  string
 	}
 	var lex *lexicon
+	var rule string
 	places := []*place{}
 	for _, p := range pages {
 		lex = cmp.Or(lex, p.lexicon)
-		if !strings.HasPrefix(p.Path, "knowledge/") || p.Metadata.Status != "current" || slices.Contains(skip, p.Path) {
+		if !strings.HasPrefix(p.Path, "knowledge/") || p.Metadata.Status != "current" {
 			continue
 		}
-		lines := []string{p.Metadata.Title, p.Metadata.Summary, p.Metadata.Rule}
+		lines := []string{p.Metadata.Title, p.Metadata.Summary}
+		if p.Path == own {
+			rule = strings.ToLower(p.Metadata.Rule)
+		} else {
+			lines = append(lines, p.Metadata.Rule)
+		}
+		evidence := false
 		for _, s := range p.Sections {
-			lines = append(lines, strings.Split(s.Text, "\n")...)
+			if s.Level <= 2 {
+				evidence = isEvidence(s)
+			}
+			if !evidence {
+				lines = append(lines, strings.Split(s.Text, "\n")...)
+			}
 		}
 		places = append(places, &place{name: p.Path, lines: lines, text: strings.ToLower(strings.Join(lines, "\n"))})
 	}
@@ -715,26 +729,28 @@ func staleCopies(pages []Page, aboutMe string, old []string, skip []string) []Co
 			rare = rare[:min(len(rare), 2)]
 		}
 		whole := bare(sentence)
+		says := func(text string, words []string) int { // how many of words, and a hundred for the whole sentence
+			n := 0
+			for _, w := range words {
+				n += min(1, Mentions(text, w))
+			}
+			if strings.Contains(bare(text), whole) {
+				n += 100
+			}
+			return n
+		}
 		for _, p := range places {
-			score := 0
-			for _, w := range rare {
-				if Mentions(p.text, w) > 0 {
-					score++
-				}
+			telling, enough := rare, max(1, min(2, len(rare)))
+			if p.name == own {
+				telling, enough = slices.DeleteFunc(slices.Clone(rare), func(w string) bool { return Mentions(rule, w) > 0 }), 1
 			}
-			if strings.Contains(bare(p.text), whole) {
-				score += 100
-			}
-			if score < max(1, min(2, len(rare))) || score <= p.score {
+			score := says(p.text, telling)
+			if score < enough || score <= p.score {
 				continue
 			}
 			best := 0
 			for _, line := range p.lines {
-				n, lower := 0, strings.ToLower(line)
-				for _, w := range rare {
-					n += min(1, Mentions(lower, w))
-				}
-				if n > best {
+				if n := says(strings.ToLower(line), telling); n > best {
 					best, p.line = n, snippet(strings.TrimSpace(line), 0, 160)
 				}
 			}
@@ -742,7 +758,10 @@ func staleCopies(pages []Page, aboutMe string, old []string, skip []string) []Co
 		}
 	}
 	places = slices.DeleteFunc(places, func(p *place) bool { return p.score == 0 })
-	slices.SortStableFunc(places, func(a, b *place) int { return cmp.Compare(b.score, a.score) })
+	first := []string{"About me", own}
+	slices.SortStableFunc(places, func(a, b *place) int {
+		return cmp.Or(cmp.Compare(slices.Index(first, b.name), slices.Index(first, a.name)), cmp.Compare(b.score, a.score))
+	})
 	out := []Copy{}
 	for _, p := range places[:min(len(places), mostCopies)] {
 		out = append(out, Copy{Page: p.name, Line: p.line})
