@@ -130,7 +130,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		case own != nil && (h == nil || sameRuntime(own, h)):
 			h = own
 		case h == nil && err != nil:
-			return "", err
+			return "", undelivered(err)
 		}
 	}
 	if h == nil {
@@ -154,7 +154,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		sessiontools.SetRuntimeRole(startParams, "assistant", h.toolPreparation())
 		s, err := n.runtimeStartWith(ctx, h, startParams)
 		if err != nil {
-			return "", err
+			return "", undelivered(err) // the message goes with the next call
 		}
 		id = s.SessionID
 		st.AwaitingFirstMessage = true
@@ -210,7 +210,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if h.builtinAgy && len(images) != 0 {
 		paths, err := n.saveImages(images)
 		if err != nil {
-			return "", err
+			return "", undelivered(err)
 		}
 		text = withAttachedImages(text, paths)
 	}

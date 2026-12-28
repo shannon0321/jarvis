@@ -389,8 +389,13 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 	kept := n.keepAssistant(p)
 	go watchAssistantStderr(n.logger, p, pipes.Stderr)
 	liveAssistants.Track(p)
-	go n.readAssistant(p, pipes.Stdout)
+	output := make(chan struct{})
+	go func() {
+		defer close(output)
+		n.readAssistant(p, pipes.Stdout)
+	}()
 	liveAssistants.WatchExit(p, cmd, p.exited, func() {
+		pipes.FinishOutput(output) // awaitStart: exited without a line printed is proof that no input ran
 		if proto.IsExternalLauncher(launcher) && !osproc.SweepGroup(cmd.Process.Pid, externalAdapterGroupSweep) {
 			n.logger.Printf("assistant %s: external process group cleanup budget exhausted", short(id))
 		}

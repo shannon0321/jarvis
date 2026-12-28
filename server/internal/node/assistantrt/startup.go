@@ -111,11 +111,15 @@ func DetachedStderr(cmd *exec.Cmd) (io.ReadCloser, func(), error) {
 	if cmd.Process != nil {
 		return nil, nil, errors.New("exec: StderrPipe after process started")
 	}
+	return detach(&cmd.Stderr)
+}
+
+func detach(stream *io.Writer) (io.ReadCloser, func(), error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, nil, err
 	}
-	cmd.Stderr = w
+	*stream = w
 	return r, func() { _ = w.Close() }, nil
 }
 

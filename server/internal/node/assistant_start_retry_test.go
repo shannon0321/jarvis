@@ -97,16 +97,22 @@ func TestAssistantSendSaysTheCommandIsMissing(t *testing.T) {
 
 // A launcher that fails for another reason is not started again: it would fail the same way, only later.
 func TestAssistantSendDoesNotRetryOtherStartFailures(t *testing.T) {
-	fakeClaudeHome(t, "echo 'personad launch opus: no persona node' >&2\nexit 1\n")
+	fakeClaudeHomeBash(t, "echo 'personad launch opus: no persona node' >&2\nexit 1\n")
 	shortStartRetries(t, 2*time.Second)
 	n := codexTestNode(t)
 	withFakeHub(t, n)
 	start := time.Now()
-	if _, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", ""); err == nil {
+	_, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "")
+	if err == nil {
 		t.Fatal("a launcher that did not start answered ok")
 	}
 	if elapsed := time.Since(start); elapsed >= 2*time.Second {
 		t.Fatalf("waited %v: a failure other than a missing command was retried", elapsed)
+	}
+	// What it printed, and that the message is still the sender's. No code: an update that comes later than the
+	// manager's reads one it does not know as a refusal for good.
+	if wire := rpc.ErrorFrom(err); wire == nil || wire.Code != "" || deliveredOf(wire) != deliveredNone || !strings.Contains(wire.Message, "no persona node") {
+		t.Fatalf("a start that ran nothing: %#v", wire)
 	}
 }
 

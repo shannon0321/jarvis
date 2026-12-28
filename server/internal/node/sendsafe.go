@@ -517,6 +517,37 @@ func unanswered(err error) error {
 	return uncertain(err)
 }
 
+// undelivered is err, the failure of a send before any Agent had its message, saying so to a caller on another machine.
+// There an error without that word reads as an answer that was lost, and what it may have delivered is never sent again:
+// one launcher that could not run kept every later main conversation from starting. What err says itself stays.
+func undelivered(err error) error {
+	if err == nil {
+		return nil
+	}
+	wire := rpc.Error{Message: err.Error()}
+	if said := rpc.ErrorFrom(err); said != nil {
+		wire = *said
+	}
+	if deliveredOf(&wire) != "" {
+		return err
+	}
+	var data map[string]any
+	if json.Unmarshal(wire.Data, &data) != nil || data == nil {
+		data = map[string]any{}
+	}
+	data["delivered"] = deliveredNone
+	wire.Data, _ = json.Marshal(data)
+	return undeliveredError{&wire, err}
+}
+
+// undeliveredError is what the caller is told first, then the failure itself, for errors.Is in this process.
+type undeliveredError struct {
+	wire *rpc.Error
+	error
+}
+
+func (e undeliveredError) Unwrap() []error { return []error{e.wire, e.error} }
+
 func maybeDelivered(err error) bool {
 	e, ok := err.(*rpc.Error)
 	return ok && deliveredOf(e) == deliveredUnknown

@@ -293,6 +293,14 @@ func assistantInputOrigin(st sessions.Record, requested modelExecution, resume b
 // assistantSend delivers a user message, starting or restarting the headless claude when needed.
 // id == "" starts a new conversation and returns its id.
 func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string, images []proto.Image, mode, effort string, options ...modelExecution) (_ string, sendErr error) {
+	// Set once a runtime or Codex is given the input: what it answers says what became of it. Claude's path fails only
+	// when no input ran (assistantrt.DeliverClaude).
+	handedOver := false
+	defer func() {
+		if !handedOver {
+			sendErr = undelivered(sendErr)
+		}
+	}()
 	clientID, _ := ctx.Value(sendTraceKey{}).(string)
 	timing := assistantSendTiming{node: n, id: proto.SendTraceID(clientID), start: time.Now()}
 	timing.mark("assistant_received", true)
@@ -498,6 +506,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if execution.IsMain && (onRuntime != nil && onRuntime.agent() == agyAgent || n.runtimes.agyOf(id).Conversation != "") {
 			execution.MainCompactWindow = max(mainWindow, 0) // the runtime bounds it by the model's window
 		}
+		handedOver = true // it says itself what failed before
 		return n.assistantSendRuntime(ctx, onRuntime, id, cwd, rl, text, images, mode, execution.Public, execution.Strict, execution.IsMain, execution.MainCompactWindow, selected, execution.Model, eff, execution.ContextBinding, interject)
 	}
 	if len(options) == 0 || (execution.Fingerprint == "" && execution.Model == "") {
@@ -860,6 +869,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			p.ownerTurn = ownerDeliveryOf(ctx) != nil
 		}
 		p.mu.Unlock()
+		handedOver = true
 		if err := p.cx.deliver(ctx, turnPrefix, text, images, selected...); err != nil {
 			p.mu.Lock()
 			p.busy = p.cx.turn() != ""
