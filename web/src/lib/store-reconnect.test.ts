@@ -332,7 +332,7 @@ describe("reconnecting", () => {
   });
   it("resumes the last broadcast within grace without refetching", () => {
     const s = online();
-    expect(s.url).toBe("ws://hub/api/v1/ws?token=tok&features=sessions_list,sessions_list_changes,sessions_delta,session_live,session_stream_v1,session_watching_v1,session_thinking_stream_v1,session_turns_v1,extension_ui_stream_v1,persona_contracts_v1,rows_v1"); // the session list comes as deltas; status lines are pushed
+    expect(s.url).toBe("ws://hub/api/v1/ws?token=tok&features=sessions_list,sessions_list_changes,sessions_delta,session_live,session_stream_v1,session_watching_v1,session_thinking_stream_v1,session_turns_v1,extension_ui_stream_v1,persona_contracts_v1,rows_v1,todos_recent_v1"); // the session list comes as deltas; status lines are pushed
     s.push({ type: "todos", event_seq: 6 });
     s.push({ type: "items", machine_id: "m", session_id: "x", items: [] });
     const seen: string[] = [];
@@ -341,7 +341,7 @@ describe("reconnecting", () => {
       fetcher.mockClear();
       s.drop();
       vi.advanceTimersByTime(600);
-      expect(last().url).toBe("ws://hub/api/v1/ws?token=tok&event_stream=s1&event_seq=6&features=sessions_list,sessions_list_changes,sessions_delta,session_live,session_stream_v1,session_watching_v1,session_thinking_stream_v1,session_turns_v1,extension_ui_stream_v1,persona_contracts_v1,rows_v1");
+      expect(last().url).toBe("ws://hub/api/v1/ws?token=tok&event_stream=s1&event_seq=6&features=sessions_list,sessions_list_changes,sessions_delta,session_live,session_stream_v1,session_watching_v1,session_thinking_stream_v1,session_turns_v1,extension_ui_stream_v1,persona_contracts_v1,rows_v1,todos_recent_v1");
       expect(last()).not.toBe(s);
       last().open();
       last().push({ type: "hello", server_version: "v1", event_stream: "s1", event_seq: 7, resumed: true });
