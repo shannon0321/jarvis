@@ -36,9 +36,11 @@ func nextTaskState(old *TaskStateNote, text string, now time.Time) *TaskStateNot
 	return &TaskStateNote{Text: text, Revision: old.revision() + 1, UpdatedAt: now.UTC()}
 }
 
+// validateTaskState refuses a note over TaskStateMaxBytes, and asks for taskStateBytes again: one trimmed to the most a
+// note takes would miss that by as little.
 func validateTaskState(text string) error {
-	if over := len(text) - TaskStateMaxBytes; over > 0 {
-		return fmt.Errorf("task state is %d bytes; the limit is %d bytes (trim %d bytes)", len(text), TaskStateMaxBytes, over)
+	if len(text) > TaskStateMaxBytes {
+		return fmt.Errorf("task state is %d bytes; the limit is %d bytes (trim %d bytes)", len(text), taskStateBytes, len(text)-taskStateBytes)
 	}
 	return nil
 }
@@ -267,7 +269,12 @@ func (s *Domain) commitState(id string) (closed bool) {
 	return true
 }
 
-const TaskStateMaxBytes = 4096
+const (
+	// taskStateBytes is what a note is asked to keep to, in the run's prompt and the tool's description as well. A model
+	// cannot count bytes and misses it by a few percent, so a note takes twice that.
+	taskStateBytes    = 4096
+	TaskStateMaxBytes = 2 * taskStateBytes
+)
 
 const (
 	TaskStateRunHead = "（At the end of this run, if the task state changed, call schedule_state_set with run_key "                                                         // i18n-ignore: English prompt delimiters, not Chinese copy

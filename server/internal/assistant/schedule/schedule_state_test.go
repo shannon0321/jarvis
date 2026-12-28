@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -27,7 +28,7 @@ func TestTaskStateNoteEdit(t *testing.T) {
 	if err := editTaskState(&task, Task{}, nil, now); err != nil || !task.FreshEachRun || task.StateNote.Revision != 1 {
 		t.Fatal("an older client cleared a continuity setting")
 	}
-	oversize, _ := json.Marshal(strings.Repeat("界", 1366))
+	oversize, _ := json.Marshal(strings.Repeat("界", 2731)) // 8193 bytes
 	if err := editTaskState(&task, Task{}, map[string]json.RawMessage{"state_text": oversize}, now); err == nil || !strings.Contains(err.Error(), "4096") {
 		t.Fatalf("oversize note: %v", err)
 	}
@@ -229,14 +230,29 @@ func TestSparseTaskEditPreservesOmissionsAndNeverWritesTheRequestOrSavedState(t 
 	}
 }
 
-// Over the limit the tool says by how much, so one trim fits.
-func TestScheduleStateSetSaysHowFarOverTheLimit(t *testing.T) {
-	args, err := json.Marshal(map[string]string{"run_key": "run_example", "text": strings.Repeat("界", 1367)}) // 4101 bytes
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = new(Domain).ToolScheduleStateSet(context.Background(), "box", "session-1", args)
-	if want := "task state is 4101 bytes; the limit is 4096 bytes (trim 5 bytes)"; err == nil || err.Error() != want {
-		t.Fatalf("got %v, want %s", err, want)
+// A model cannot count bytes: asked for 4,096 it writes a few percent more. Such a note is saved, and the notes the tool
+// does refuse are asked for 4,096 again, so the next try has the same room to miss by.
+func TestANoteALittleLongerThanAskedIsSaved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l, m := newLab(t, every30("p"))
+		l.tick(m)
+		run := l.last(m)
+		for _, size := range []int{4097, 4820, 8192} {
+			if err := l.stage(m, run, run.SessionID, strings.Repeat("x", size)); err != nil {
+				t.Errorf("a note of %d bytes: %v", size, err)
+			}
+		}
+		err := l.stage(m, run, run.SessionID, strings.Repeat("x", 8193))
+		if want := "task state is 8193 bytes; the limit is 4096 bytes (trim 4097 bytes)"; err == nil || err.Error() != want {
+			t.Errorf("a note of twice the size asked for: got %v, want %s", err, want)
+		}
+		l.node.set(run.SessionID, proto.StateIdle)
+		l.pass(5 * time.Second)
+		if got := len(l.note(m, "p")); got != 8192 {
+			t.Fatalf("saved %d bytes of the last accepted note", got)
+		}
+	})
+	if !strings.Contains(TaskStateRunTail, "up to 4096 bytes") || !strings.Contains(prompts.Tool("schedule_state_set").Description, "up to 4096 UTF-8 bytes") {
+		t.Fatal("a run is no longer asked for 4,096 bytes")
 	}
 }
