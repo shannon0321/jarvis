@@ -574,9 +574,11 @@ func (h *Hub) connectionEnded(m *Machine, why string) {
 	// The questions waiting on it are the manager's (assistant/fleet_ix.go NodeDetached).
 }
 
-// devicesGone: the manager that carries the machines disconnected. The machines show offline (why: it is not
-// there), their terminals and streams close, their questions end; when it is back it reports them again.
+// devicesGone: the manager that carries the machines disconnected. What ran on their connections ends: their terminals and
+// streams close, their questions end, and a call fails at once. The apps see the machines as they were while it restarts,
+// and offline (why: it is not there) once it has been away for devicesGoneGrace; when it is back it reports them again.
 func (h *Hub) devicesGone(owner string) {
+	until := time.Now().Add(devicesGoneGrace)
 	h.rowsHold(owner)
 	d := &h.devices
 	d.mu.Lock()
@@ -585,28 +587,50 @@ func (h *Hub) devicesGone(owner string) {
 	h.upGone(owner, conns)
 	// The hub's own stop (the manager gets its SIGTERM at the same time): the next hub shows them as they were
 	// (startDevices). A moment's wait lets the hub's stop begin first.
-	if !h.busPause(500*time.Millisecond) || h.stopping.Load() || h.busConnOf(owner) != nil || h.devicesUpFor(owner) {
+	away := func(wait time.Duration) bool { return h.busPause(wait) && !h.stopping.Load() && !h.devicesUpFor(owner) }
+	if !away(500*time.Millisecond) || h.busConnOf(owner) != nil {
 		return
 	}
-	d.mu.Lock()
-	delete(d.recEntries, owner) // it reaches none of them now (the mesh record says so)
-	d.mu.Unlock()
-	var off []*Machine
+	why := i18n.Localize(errAssistantOffline, h.userLang())
+	var gone []*Machine
 	for _, m := range h.machinesNow() {
 		m.mu.Lock()
 		if !m.managed || cmp.Or(m.owner, devicesOwner) != owner {
 			m.mu.Unlock()
 			continue
 		}
+		if m.online || m.warmUntil.After(until) { // one only still shown from an earlier restart keeps that one's deadline
+			m.warmUntil = until
+		}
+		mux := m.disconnectLocked()
 		m.mu.Unlock()
-		h.offlineLocal(m, i18n.Localize(errAssistantOffline, h.userLang()))
-		off = append(off, m)
+		m.streamsEnded(mux)
+		gone = append(gone, m)
 	}
-	for _, m := range off {
-		h.connectionEnded(m, i18n.Localize(errAssistantOffline, h.userLang()))
+	for _, m := range gone {
+		h.connectionEnded(m, why)
+	}
+	if len(gone) == 0 {
+		return
+	}
+	h.machineEntriesChanged() // seen until now (disconnectLocked)
+	if !away(time.Until(until)) {
+		return
+	}
+	d.mu.Lock()
+	delete(d.recEntries, owner) // it reaches none of them now (the mesh record says so)
+	d.mu.Unlock()
+	var off []*Machine
+	for _, m := range gone {
+		m.mu.Lock()
+		// Not one that moved to another manager since, nor one shown for longer: its manager was back and went away again.
+		if cmp.Or(m.owner, devicesOwner) == owner && !m.online && !m.warmLocked(time.Now()) {
+			m.showOfflineLocked(why)
+			off = append(off, m)
+		}
+		m.mu.Unlock()
 	}
 	if len(off) > 0 {
-		h.machineEntriesChanged() // seen until now (offlineLocal)
 		h.logf("devices: [%s] the manager is gone: %d machines offline until it is back", owner, len(off))
 		h.broadcastMachines()
 		for _, m := range off {
@@ -636,12 +660,34 @@ func (h *Hub) upGone(owner string, conns uint64) {
 // states are unknown (the caller ends what ran on its connection and tells the apps).
 func (h *Hub) offlineLocal(m *Machine, why string) {
 	m.mu.Lock()
+	mux := m.disconnectLocked()
+	m.showOfflineLocked(why)
+	m.mu.Unlock()
+	m.streamsEnded(mux)
+}
+
+// disconnectLocked: no call reaches m until its manager reports it again. It returns the streams that ran on its
+// connection, for streamsEnded once m.mu, which is held, is let go.
+func (m *Machine) disconnectLocked() *streams.Mux {
 	if m.connected { // seen until now
 		m.lastSeen = time.Now().UTC()
 	}
 	mux := m.streams
-	m.streams, m.connected = nil, false
-	m.online, m.err = false, why
+	m.streams, m.connected, m.online = nil, false, false
+	return mux
+}
+
+func (m *Machine) streamsEnded(mux *streams.Mux) {
+	m.watchesEnded()
+	if mux != nil {
+		mux.CloseAll()
+	}
+}
+
+// showOfflineLocked is what the apps see of a disconnected machine from now on: offline with error why, its sessions'
+// states unknown; m.mu is held.
+func (m *Machine) showOfflineLocked(why string) {
+	m.err = why
 	m.endWarmLocked()
 	if m.snap != nil {
 		s := *m.snap
@@ -649,11 +695,6 @@ func (h *Hub) offlineLocal(m *Machine, why string) {
 		m.snap = &s
 	}
 	m.markUnknownLocked()
-	m.mu.Unlock()
-	m.watchesEnded()
-	if mux != nil {
-		mux.CloseAll()
-	}
 }
 
 // machineConnected is the hub's part of a node's new connection (devices.connected): what it adds to the node's

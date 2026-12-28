@@ -53,7 +53,8 @@ type Machine struct {
 	// assistant).
 	connectedAt time.Time
 	// warmUntil: shown as before a restart until then — the hub's, while the manager comes back (calls wait for it in
-	// busNode), or the manager's, while the node comes back (its report's) (devices_warm.go).
+	// busNode), or the manager's, while it comes back (devicesGone: calls fail) or the node does (its report's)
+	// (devices_warm.go).
 	warmUntil time.Time
 	err       string
 	lastSeen  time.Time

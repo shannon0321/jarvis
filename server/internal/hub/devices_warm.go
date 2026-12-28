@@ -14,6 +14,9 @@ const (
 	devicesWarmKey   = "hub.devices_warm"
 	devicesWarmGrace = 30 * time.Second
 	devicesWarmStale = 2 * time.Minute
+	// devicesGoneGrace is how long the machines of a manager that went away show as they were (devicesGone). A release
+	// restarts it, and the next one reports them within seconds.
+	devicesGoneGrace = 10 * time.Second
 )
 
 // devicesWarm is the hand-over: the online machines as reported, when.
@@ -86,8 +89,8 @@ func (h *Hub) devicesWarmEnded() {
 	}
 }
 
-// warmLocked: shown as before a restart — the hub's, the manager not back yet, or the manager's (State.WarmUntil),
-// its node not back yet; m.mu is held.
+// warmLocked: shown as before a restart — the hub's or its manager's, that manager not back yet, or the manager's
+// (State.WarmUntil), its node not back yet; m.mu is held.
 func (m *Machine) warmLocked(now time.Time) bool { return !m.online && now.Before(m.warmUntil) }
 
 func (m *Machine) endWarmLocked() { m.warmUntil = time.Time{} }
