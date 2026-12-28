@@ -159,7 +159,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 			continue
 		}
 		id := t.ReuseTodo
-		reuse, err := s.reusableTodo(ctx, conversation, id, t.Role, false, scoped)
+		reuse, err := s.reusableTodo(ctx, conversation, id, *t, false, scoped)
 		if reused[id] {
 			err = fmt.Errorf("todo_id %s is already the todo of another task in this plan", id)
 		}
@@ -409,6 +409,7 @@ func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
 	d.Error, d.ErrorCode, d.ErrorArgs, d.RetryWith, d.Start = "", "", nil, nil, nil
 	d.CloseTabOnAccept, d.TerminalTarget, d.TerminalCleanup, d.TerminalAuthorized = false, taskTerminalTarget{}, "", false
 	d.Workers, d.member, d.planID, d.planIndex = nil, &w, "", 0
+	d.seatClaim, d.seatClosedAt, d.seatPrevious, d.seatWorktree = nil, nil, nil, ""
 	d.callerPick, d.startFilled, d.startNamed, d.startedAgent, d.preparedSession, d.admissionRelease = nil, startFill{}, startNamed{}, "", nil, nil
 	return d
 }

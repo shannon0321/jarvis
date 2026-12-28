@@ -154,15 +154,18 @@ func (s *Service) writeDelayedDoneCreation(ctx context.Context, todoID, machine 
 // now, or that was ever on the todo (dismissed included). Open-todo links are memory first, so the report says them at
 // once, then go to the store and are undone when it fails; the delayed done-creation path above uses the direct durable
 // write shared with the immediate start confirmations. True when any was linked, so the caller publishes every change.
+// An Agent started for a task's seat is left to that launch, which retires the Agent it replaces in the same write.
 func (s *Service) autoLinkTodos(machine string, sessions []proto.Session) bool {
 	ctx, cancel := context.WithTimeout(s.runCtx(), 3*time.Second)
 	origins := s.agents.TaskSpawnOrigins(ctx, machine, sessions, s.a2aTaskWorker)
+	seats := s.launchedSeats(ctx, machine, sessions)
 	cancel()
+	defer s.settleSeatsSoon(machine, seats)
 	startErrors := s.startErrorsOf(machine, sessions)
 	doneCreations := map[[2]string]bool{}
 	doneLinked := false
 	for _, c := range sessions {
-		if c.Status == proto.StatusOffline {
+		if c.Status == proto.StatusOffline || seats[c.SessionID] != "" {
 			continue
 		}
 		if creationID := c.CreationID(); creationID != "" {
@@ -186,7 +189,7 @@ func (s *Service) autoLinkTodos(machine string, sessions []proto.Session) bool {
 		}
 	}
 	for _, c := range sessions {
-		if c.Status == proto.StatusOffline {
+		if c.Status == proto.StatusOffline || seats[c.SessionID] != "" {
 			continue
 		}
 		key := [2]string{machine, c.SessionID}

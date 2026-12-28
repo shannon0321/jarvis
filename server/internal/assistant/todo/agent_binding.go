@@ -3,6 +3,7 @@ package todo
 import (
 	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
@@ -22,6 +23,70 @@ type AgentLinkStore interface {
 	AttachUnassignedTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent string, linkedAt time.Time) (bool, error)
 	LinkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) ([]string, error)
 	LinkTodoAgentOfDoneTask(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) ([]string, error)
+}
+
+type AgentSeatStore interface {
+	ReplaceTodoAgent(context.Context, db.TodoAgentRow, []db.TodoAgentRow, bool) error
+}
+
+// ReplaceAgent publishes one membership handoff under the same write order as BindAgent. next may have joined the to-do
+// through its workspace before its launch answered: the handoff takes that link over. A previous link that ended
+// meanwhile is left as it is, so each generation is released once.
+func (b *Book) ReplaceAgent(ctx context.Context, store AgentSeatStore, id string, next TodoAgent, previous []TodoAgent, allowDone bool) (bool, error) {
+	q := b.Read()
+	t := q.Item(id)
+	if t == nil || t.DoneAt != nil && !allowDone {
+		q.Close()
+		if t == nil {
+			return false, db.ErrTodoNotFound
+		}
+		return false, db.ErrTodoCompleted
+	}
+	if owner := q.ActiveOwner([2]string{next.MachineID, next.SessionID}); owner != "" && owner != id {
+		q.Close()
+		return false, db.ErrTodoAgentAssigned
+	}
+	rows := make([]db.TodoAgentRow, 0, len(previous))
+	leaving := make([]TodoAgent, 0, len(previous))
+	for _, current := range t.Agents {
+		if current.Active() && slices.ContainsFunc(previous, current.sameLink) {
+			leaving = append(leaving, current)
+			rows = append(rows, db.TodoAgentRow{MachineID: current.MachineID, SessionID: current.SessionID, LinkedAt: current.LinkedAt})
+		}
+	}
+	if len(leaving) == 1 {
+		next.Assignment = leaving[0].Assignment
+	}
+	q.Close()
+	if store != nil {
+		row := db.TodoAgentRow{TodoID: id, MachineID: next.MachineID, SessionID: next.SessionID,
+			Title: next.Title, Cwd: next.Cwd, Agent: next.Agent, Source: next.Source, Via: next.Via, LinkedAt: next.LinkedAt}
+		if err := store.ReplaceTodoAgent(ctx, row, rows, allowDone); err != nil {
+			return false, err
+		}
+	}
+	_, leaderChanged, err := b.publishAgentLink(id, next, false, leaving...)
+	return leaderChanged, err
+}
+
+// sameLink reports whether other is this very link of the Agent, not an earlier or later one.
+func (a TodoAgent) sameLink(other TodoAgent) bool {
+	return a.MachineID == other.MachineID && a.SessionID == other.SessionID && a.LinkedAt.Equal(other.LinkedAt)
+}
+
+// HoldsSeat reports whether link's Agent is on the to-do as link says, with none of the links it replaces left.
+func (t Todo) HoldsSeat(link TodoAgent, previous []TodoAgent) bool {
+	held := false
+	for _, a := range t.Agents {
+		switch {
+		case !a.Active():
+		case a.MachineID == link.MachineID && a.SessionID == link.SessionID:
+			held = a.Source == link.Source && a.Via == link.Via
+		case slices.ContainsFunc(previous, a.sameLink):
+			return false
+		}
+	}
+	return held
 }
 
 type agentLinkTarget struct {
@@ -65,8 +130,8 @@ func (b *Book) BindAgent(ctx context.Context, store AgentLinkStore, id string, a
 
 // Relink preserves the stored snapshot fields that the latest session report omitted.
 func (a *TodoAgent) Relink(link TodoAgent) {
-	if !a.Active() {
-		a.Assignment = nil
+	if !a.Active() || link.Assignment != nil {
+		a.Assignment = link.Assignment
 	}
 	a.ReleasedAt, a.DismissedAt = nil, nil
 	a.Source, a.Via, a.LinkedAt = link.Source, link.Via, link.LinkedAt
@@ -94,7 +159,7 @@ func (b *Book) agentLinkTargetFor(todoID string, agent TodoAgent, findWorkspace 
 	return target
 }
 
-func (b *Book) publishAgentLink(todoID string, agent TodoAgent, onlyUnassigned bool) (bool, bool, error) {
+func (b *Book) publishAgentLink(todoID string, agent TodoAgent, onlyUnassigned bool, previous ...TodoAgent) (bool, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if onlyUnassigned {
@@ -124,6 +189,21 @@ func (b *Book) publishAgentLink(todoID string, agent TodoAgent, onlyUnassigned b
 	}
 
 	if target, ok := b.todos[todoID]; ok {
+		for _, old := range previous {
+			for i := range target.Agents {
+				a := &target.Agents[i]
+				if a.MachineID == old.MachineID && a.SessionID == old.SessionID {
+					a.ReleasedAt = &agent.LinkedAt
+					leaderChanged = leaderChanged || a.Source == SourceLeader
+					key := [2]string{a.MachineID, a.SessionID}
+					if b.activeBySession[key] == todoID {
+						delete(b.activeBySession, key)
+					}
+					break
+				}
+			}
+		}
+
 		found := false
 		for i := range target.Agents {
 			if target.Agents[i].MachineID == agent.MachineID && target.Agents[i].SessionID == agent.SessionID {

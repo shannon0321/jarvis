@@ -11,7 +11,7 @@ import (
 type ScopeInput struct {
 	Root, RootParent, PartOf, Group string
 	Tree                            Subtree
-	Open                            func(string) bool
+	Open, Reusable                  func(string) bool
 	Tasks                           []ScopeTask
 }
 
@@ -41,8 +41,8 @@ func ScopeCheck(in ScopeInput) (string, error) {
 		return refuse(errors.New("group requires your supervised root as part_of; omit group to plan directly under an open parent"))
 	}
 	for i, task := range in.Tasks {
-		if id := strings.TrimSpace(task.ReuseTodo); id != "" && (id == in.Root || !in.Tree[id] || !in.Open(id)) {
-			return refuse(fmt.Errorf("task %d: todo_id %q must be an open subtask in your supervised tree", i+1, id))
+		if id := strings.TrimSpace(task.ReuseTodo); id != "" && (id == in.Root || !in.Tree[id] || !in.Reusable(id)) {
+			return refuse(fmt.Errorf("task %d: todo_id %q must be a reusable subtask in your supervised tree", i+1, id))
 		}
 		for _, id := range task.After {
 			if id = strings.TrimSpace(id); !strings.HasPrefix(id, "#") && !in.Tree[id] {

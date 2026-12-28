@@ -36,6 +36,13 @@ type PlanReroute = tasks.Reroute
 
 // PlanTask is one task of a plan, as the assistant proposed it and the user may have edited it.
 type PlanTask struct {
+	seatClaim    *tasks.Start
+	seatLaunch   db.TaskSeatLaunch
+	seatClosedAt *time.Time
+	seatPrevious []TodoAgent
+	seatWorktree string
+	seatReused   bool
+
 	ContextPolicy *proto.ContextPolicy            `json:"context_policy,omitempty"`
 	Causal        hookwire.CausalContext          `json:"causal,omitzero"`
 	Resources     []assistantwire.ResourceRequest `json:"resources,omitempty"`

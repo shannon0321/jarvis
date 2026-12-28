@@ -1,5 +1,15 @@
-(Persona: this task was worked on by an earlier coding agent{{with .Previous}}, "{{.}}"{{end}}, which has stopped and takes no messages any more{{with .PreviousID}} (its session {{.}}){{end}}. You take the task over in the same directory: look at what it left there (files, branches, the git log) before you go on.{{with .LastReply}} Its last reply was:
+{{if .Todo}}(Persona: continue task {{.Todo}}, "{{ctx .Title}}". Read it with todo_get before working. Its record holds the scope, review history, evidence and decisions. Use the same task ID in reports.{{with .Brief}} The brief is {{.}}.{{end}}
 
-{{.}}{{end}})
+{{with .Notes}}Recorded task notes:
+{{ctx .}}
 
-{{.Text}}
+{{end}}{{with .Criteria}}Recorded criteria:{{range .}}
+- {{ctx .}}{{end}}
+
+{{end}}Previous Agent{{with .Previous}} "{{ctx .}}"{{end}} (session {{.PreviousID}}).{{with .LastReply}} Its last reply was:
+
+{{ctx .}}{{end}})
+
+{{end}}{{with .Worktree}}(Persona: this Agent starts in the main checkout. The requested working checkout is {{ctx .}}. Check whether it still exists and inspect its changes before editing.)
+
+{{end}}{{.Text}}

@@ -423,7 +423,7 @@ func (s *Service) tellAgentsDecisions(ctx context.Context, todoID string, rows [
 	if !ok || t.DoneAt != nil {
 		return
 	}
-	live, _ := liveTaskAgents(s.taskAgents(ctx, t))
+	live := liveTaskAgents(s.taskAgents(ctx, t))
 	live = slices.DeleteFunc(live, func(c proto.Session) bool {
 		return s.canonical(c.MachineID) == s.canonical(exceptMachine) && c.SessionID == exceptSession
 	})

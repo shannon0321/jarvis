@@ -494,6 +494,9 @@ func TestAcceptedTaskReworkReopensWithTheOriginalAgent(t *testing.T) {
 					if err := json.Unmarshal(raw, &fields); err != nil {
 						return nil, err
 					}
+					if cause == proto.StopUser {
+						return map[string]any{"session": proto.Session{SessionID: "replacement", MachineID: "box", Cwd: row.Cwd, Agent: row.Agent}}, nil
+					}
 					resumed = fields["resume_session_id"] == worker.SessionID && fields["resume_automatic"] == true &&
 						strings.Contains(fmt.Sprint(fields["prompt"]), "Check the revised test evidence")
 					return map[string]any{"session": row}, nil
@@ -502,8 +505,9 @@ func TestAcceptedTaskReworkReopensWithTheOriginalAgent(t *testing.T) {
 			reply, err := reviewErr(s, task.ID, reworkOneGap(task.ID, "Check the revised test evidence"))
 			current, _ := s.todoNow(task.ID)
 			if cause == proto.StopUser {
-				if err == nil || !strings.Contains(err.Error(), "stopped by the owner") || current.DoneAt == nil || resumed {
-					t.Fatalf("owner stop should keep the task closed: %q, %v", reply, err)
+				if err != nil || current.DoneAt != nil || resumed || s.activeTodoOf("box", "replacement") != task.ID ||
+					len(current.Agents) != 2 || current.Agents[0].Active() {
+					t.Fatalf("owner-stopped Agent must stay stopped with its original link in history: %q, %v, %+v", reply, err, current.Agents)
 				}
 				return
 			}

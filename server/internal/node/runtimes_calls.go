@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -48,6 +49,10 @@ var runtimeClaimTimeout = 5 * time.Second
 // paseo-<agent id>), is refused with that runtime's not-found when it says it does not have it (an agent of another
 // provider archived or deleted in Paseo, opened from an old link): the node has nothing of it either, and answered with
 // its own transcript lookup's failure, a 502 the apps showed as the computer failing (#8131).
+//
+// Antigravity's runtime adds proto.NotFoundUnknownSession once it has ruled out a start of the session. The node passes
+// that on as readReason gives its own: for a read, with its records loaded, none of the session, and no start of it here
+// that the runtime may not have yet. It holds for this answer alone, as a start can come before the next one.
 func (n *Node) runtimeFor(ctx context.Context, method, id string) (*runtimeConn, error) {
 	if id == "" || !strings.HasPrefix(method, "session.") || method == "session.start" {
 		return nil, nil
@@ -87,6 +92,8 @@ func (n *Node) runtimeFor(ctx context.Context, method, id string) (*runtimeConn,
 	if !strings.HasPrefix(id, "agy-") && n.hasOwnSession(id) {
 		return nil, nil
 	}
+	// Looked up before the runtime is asked: it knows of every start that is over by now.
+	starting := n.startingSession(id) || n.runtimeHost != nil && n.runtimeHost.mutations.Starting(id)
 	var gone error
 	for _, c := range conns {
 		cctx, cancel := context.WithTimeout(ctx, runtimeClaimTimeout)
@@ -102,8 +109,23 @@ func (n *Node) runtimeFor(ctx context.Context, method, id string) (*runtimeConn,
 			gone = err
 		}
 	}
-	n.runtimes.unclaim(id, gone)
+	n.runtimes.unclaim(id, withoutUnknownSession(gone))
+	if starting || !transcriptCalls[method] || !n.recordsLoaded() || n.knownSession(id) {
+		gone = withoutUnknownSession(gone)
+	}
 	return nil, gone
+}
+
+// withoutUnknownSession is a runtime's not-found without the reason proto.NotFoundUnknownSession.
+func withoutUnknownSession(gone error) error {
+	var refusal *rpc.Error
+	var data struct {
+		Reason string `json:"reason"`
+	}
+	if !errors.As(gone, &refusal) || json.Unmarshal(refusal.Data, &data) != nil || data.Reason != proto.NotFoundUnknownSession {
+		return gone
+	}
+	return &rpc.Error{Code: refusal.Code, Message: refusal.Message}
 }
 
 // hasSession: a runtime's answer to session.items {limit: 1} says the session is its own. A page does, and so does a

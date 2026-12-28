@@ -24,7 +24,10 @@ func (s *Service) acceptLoop(ctx context.Context) {
 			return
 		case <-due.C:
 			s.goSweepDecisionDeadlines(time.Now())
-			go s.retryTaskFirstInputs(ctx)
+			go func() {
+				s.settleSeatLaunches(ctx) // before the inputs: a seat found now gets its own with it
+				s.retryTaskFirstInputs(ctx)
+			}()
 		case <-tick.C:
 			now := time.Now()
 			s.verifySupervisedAsks(ctx)

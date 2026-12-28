@@ -130,13 +130,11 @@ func RenderA2AUndelivered(n A2AUndelivered) string {
 	return render("agents/a2a_undelivered", n)
 }
 
-// TaskSuccessor is the first message of an agent Persona starts for a task whose agents have all stopped (#4754): who
-// worked on it before and its last reply, then the user's message on the task (agents/task_successor).
+// TaskSuccessor points a replacement Agent to the durable record of the task it is taking over.
 type TaskSuccessor struct {
-	Previous   string // the stopped agent's tab / title
-	PreviousID string // its session id
-	LastReply  string // its last reply, clipped; "" when there is none
-	Text       string
+	Todo, Title, Notes, Brief                       string
+	Previous, PreviousID, LastReply, Worktree, Text string
+	Criteria                                        []string
 }
 
 func RenderTaskSuccessor(t TaskSuccessor) string { return render("agents/task_successor", t) }

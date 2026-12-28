@@ -2,6 +2,7 @@ package agyhost
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -275,7 +276,44 @@ func TestRetiringLanguageServersRemovesOnlyTheirEndpoints(t *testing.T) {
 			t.Fatalf("retirement removed %s: %v", path, err)
 		}
 	}
-	if !m.OwnsSession("agy-legacy") || !m.OwnsSession("agy-current") {
-		t.Fatal("retired hosts lost their session ownership")
+	for _, id := range []string{"agy-legacy", "agy-current"} {
+		if owned, err := m.OwnsSession(id); err != nil || !owned {
+			t.Fatalf("retired host %s lost its session ownership: %v", id, err)
+		}
+	}
+}
+
+// A start that brought up nothing takes its launch record back. A disk that cannot be read says nothing either way.
+func TestAFailedStartTakesItsLaunchRecordBack(t *testing.T) {
+	root := t.TempDir()
+	m := New(Config{Root: root})
+	const id = "agy-11111111-2222-4333-8444-555555555555"
+	owned := func(m *Manager, want bool) {
+		t.Helper()
+		if got, err := m.OwnsSession(id); err != nil || got != want {
+			t.Fatalf("owned = %t, %v; want %t", got, err, want)
+		}
+	}
+	owned(m, false)
+	if err := m.DisownSession(id); err != nil {
+		t.Fatalf("a start that ended before its launch: %v", err)
+	}
+	launch := filepath.Join(root, id, "launch.json")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(launch), 0o700), os.WriteFile(launch, []byte("{}"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	owned(m, true)
+	if err := m.DisownSession(id); err != nil {
+		t.Fatal(err)
+	}
+	owned(m, false)
+	if got, err := New(Config{Root: filepath.Join(root, "a file")}).OwnsSession(id); got || err != nil {
+		t.Fatalf("no hosts at all: %t, %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(Config{Root: filepath.Join(root, "a file")}).OwnsSession(id); err == nil {
+		t.Fatal("a disk that cannot be read passed for one without a record")
 	}
 }

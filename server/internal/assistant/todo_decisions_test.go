@@ -151,8 +151,13 @@ func TestContinuationDecisionsPersistAndReachFirstPrompts(t *testing.T) {
 			t.Fatalf("startTaskAgent(retry=%v): %v", retry, err)
 		}
 	}
-	if _, err := e.s.startTaskSuccessor(ctx, todoNow(e.s, c), proto.Session{MachineID: "box", SessionID: "old", Cwd: "/code", Launcher: "claude", Agent: "claude", LastText: "做到一半"}, "用户继续"); err != nil {
-		t.Fatalf("startTaskSuccessor: %v", err)
+	if err := e.s.linkTodoAgent(ctx, c, "box", "old", "Previous worker", "/code", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	e.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "old", Cwd: "/code", Launcher: "codex", Agent: "codex",
+		Status: proto.StatusOffline, Capabilities: &proto.SessionCapabilities{StopCause: proto.StopUser}})
+	if _, err := e.s.routeToTask(ctx, todoNow(e.s, c).Origin, c, "用户继续"); err != nil {
+		t.Fatalf("routeToTask: %v", err)
 	}
 	e.f.mu.Lock()
 	starts := append([]map[string]any(nil), e.f.starts...)
@@ -164,7 +169,7 @@ func TestContinuationDecisionsPersistAndReachFirstPrompts(t *testing.T) {
 		prompt, _ := start["prompt"].(string)
 		assertContinuationDecisionPrompt(t, e.s, prompt)
 	}
-	if prompt, _ := starts[2]["prompt"].(string); !strings.HasSuffix(prompt, "用户继续") {
+	if prompt, _ := starts[2]["prompt"].(string); !strings.Contains(prompt, "用户继续") {
 		t.Fatalf("successor lost the user's text: %q", prompt)
 	}
 

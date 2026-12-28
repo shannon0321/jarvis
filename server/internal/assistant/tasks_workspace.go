@@ -30,6 +30,7 @@ type (
 func (s *Service) newTaskDomain() *tasks.Domain {
 	machines := taskMachines{s}
 	return tasks.New(tasks.Dependencies{
+		SeatStore:    storeOf[tasks.SeatStore](s),
 		BackendNodes: backendTaskNodes{s}, BackendStore: storeOf[tasks.BackendWorkspaceStore](s), BackendNaming: func() tasks.BackendWorkspacePlans { st, _ := s.store().(workspaceNamingStore); return st },
 		Delivery: taskDelivery{s}, Herdr: herdrTaskWorkspaces{s}, Machines: machines, Placement: machines, Plans: storeOf[tasks.PlanStore](s),
 		Workspaces: taskWorkspaceNodes{s}, Now: time.Now, Logf: s.logf,

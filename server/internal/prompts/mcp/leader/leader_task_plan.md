@@ -34,7 +34,7 @@ Dispatch subtasks within your supervised request. Use part_of for an open parent
             }
           },
           "done_when": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string"}, "description": "Checkable results."},
-          "todo_id": {"type": "string", "description": "Reusable open todo_ ID in your tree."},
+          "todo_id": {"type": "string", "description": "Existing todo_ ID in your tree, including an accepted task."},
           "after": {"type": "array", "items": {"type": "string"}, "description": "Prerequisite todo_ IDs in your tree or #1–#8 here."},
           "resources": {
             "type": "array", "maxItems": 8,

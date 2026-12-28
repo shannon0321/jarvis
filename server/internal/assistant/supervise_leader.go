@@ -1363,10 +1363,6 @@ func (s *Service) forMember(ctx context.Context, t Todo) (Todo, error) {
 	return onlyMember(t, m.Session), nil
 }
 
-func (s *Service) sendToMember(ctx context.Context, t Todo, session, text string) (string, error) {
-	return s.sendToTask(ctx, onlyMember(t, session), text)
-}
-
 func (s *Service) reworkMember(ctx context.Context, t Todo, session string) {
 	for _, a := range t.Agents {
 		if a.SessionID == session && a.Active() && a.Assignment != nil {

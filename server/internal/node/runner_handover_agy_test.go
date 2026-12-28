@@ -44,7 +44,9 @@ type agyMachine struct {
 	manager                *rpc.Peer
 	initializeDelay        time.Duration
 	refreshBinding         func(context.Context, string, string) error
+	hosts                  *agyhost.Manager
 	bindingDir             string
+	pull                   func() (any, error) // answers the node when it fetches a managed launcher's settings
 	mu                     sync.Mutex
 	servers                []*agyServer
 	steps                  int
@@ -54,12 +56,14 @@ type agyMachine struct {
 type agyServer struct {
 	m       *agyMachine
 	gen     string
+	id, dir string // its session, and that one's host directory
 	bypass  bool
 	in      *io.PipeWriter
 	out     *io.PipeReader
 	reply   *io.PipeWriter
 	done    chan struct{}
 	stop    sync.Once
+	delay   time.Duration // before it answers the handshake
 	mu      sync.Mutex
 	tools   string // the list that one got when the conversation opened
 	model   string
@@ -97,7 +101,7 @@ func (s *agyServer) serve(in io.Reader) {
 		}
 		switch f.Method {
 		case "initialize":
-			timer := time.NewTimer(s.m.initializeDelay)
+			timer := time.NewTimer(s.delay)
 			select {
 			case <-timer.C:
 			case <-s.done:
@@ -106,11 +110,11 @@ func (s *agyServer) serve(in io.Reader) {
 			}
 			s.answer(f.ID, map[string]any{"protocolVersion": 1})
 		case "session/new", "session/resume":
-			binding, _, err := agyhost.MCP(s.m.bindingDir)
+			binding, _, err := agyhost.MCP(s.dir)
 			if err != nil {
 				s.m.t.Error(err)
 			}
-			tools, _ := json.Marshal(s.m.n.scopedRuntimeMCP(s.m.t.Context(), sockRequest{Kind: "mcp.tools", SessionID: agyMain, SessionToolTicket: binding.Ticket}, nil))
+			tools, _ := json.Marshal(s.m.n.scopedRuntimeMCP(s.m.t.Context(), sockRequest{Kind: "mcp.tools", SessionID: s.id, SessionToolTicket: binding.Ticket}, nil))
 			s.mu.Lock()
 			s.model, s.tools = "example-high", string(tools)
 			s.mu.Unlock()
@@ -167,7 +171,8 @@ func newAgyMachine(t *testing.T) *agyMachine {
 	t.Setenv(noderunner.Env, "agy")
 	m.dir, m.state, m.data = noderunner.Dir(filepath.Dir(RuntimeSocketPath())), filepath.Join(m.home, "sessions.json"), filepath.Join(m.home, "agy")
 	hosts := filepath.Join(m.home, "hosts")
-	m.refreshBinding = agyhost.New(agyhost.Config{Root: hosts}).RefreshBinding
+	m.hosts = agyhost.New(agyhost.Config{Root: hosts})
+	m.refreshBinding = m.hosts.RefreshBinding
 	m.bindingDir = filepath.Join(hosts, agyMain)
 	for _, d := range []string{filepath.Dir(RuntimeSocketPath()), filepath.Dir(nodeclient.LaunchKeyPath()), filepath.Join(m.home, "work"), identity.AssistantDir(m.home),
 		filepath.Join(m.data, "conversations"), filepath.Join(m.data, "cache"), filepath.Join(m.data, "brain", agyMainConv, ".system_generated", "logs"), m.bindingDir} {
@@ -205,6 +210,10 @@ func (m *agyMachine) host() {
 			}, Revision: "1"}, nil
 		case "mcp.call":
 			return proto.TextResult("manager reached", false), nil
+		case "launchers.pull":
+			if m.pull != nil {
+				return m.pull()
+			}
 		}
 		return map[string]any{}, nil
 	}
@@ -215,11 +224,14 @@ func (m *agyMachine) host() {
 }
 
 type agyGeneration struct {
-	m    *agyMachine
-	drv  *agyruntime.Runtime
-	life context.Context
-	h    *runtimeConn
-	cut  func()
+	lease *noderunner.Lease
+	m     *agyMachine
+	drv   *agyruntime.Runtime
+	life  context.Context
+	h     *runtimeConn
+	cut   func()
+	// disowns is how the runner takes a failed start's launch record back; a killed one does not.
+	disowns func(string) error
 }
 
 // generation is the runner of build gen, installed when exe is the installed program.
@@ -231,25 +243,25 @@ func (m *agyMachine) generation(gen, exe string) *agyGeneration {
 	if err != nil {
 		m.t.Fatal(err)
 	}
-	g := &agyGeneration{m: m}
+	g := &agyGeneration{m: m, lease: lease, disowns: m.hosts.DisownSession}
 	g.drv = agyruntime.NewRuntime(agyruntime.RuntimeConfig{Instance: rec.Instance, Generation: gen, State: m.state, Home: m.home, Data: m.data,
 		Logf: func(string, ...any) {}, Elder: func() bool { return noderunner.Elder(m.dir, rec) },
-		RefreshBinding: m.refreshBinding,
+		RefreshBinding: m.refreshBinding, OwnsSession: m.hosts.OwnsSession, DisownSession: func(id string) error { return g.disowns(id) },
 		Start: func(_ context.Context, id, _, _, ticket string, p agyruntime.ServerProfile) (agyruntime.Server, error) {
 			binding, err := json.Marshal(agyhost.Binding{SessionID: id, Ticket: ticket})
 			if err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(filepath.Join(m.bindingDir, "launch.json"), []byte("{}"), 0o600); err != nil {
-				return nil, err
-			}
-			if err := os.WriteFile(filepath.Join(m.bindingDir, "binding.json"), binding, 0o600); err != nil {
+			dir := filepath.Join(filepath.Dir(m.bindingDir), id)
+			if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, "launch.json"), []byte("{}"), 0o600),
+				os.WriteFile(filepath.Join(dir, "binding.json"), binding, 0o600)); err != nil {
 				return nil, err
 			}
 			in, inW := io.Pipe()
 			out, outW := io.Pipe()
-			s := &agyServer{m: m, gen: gen, bypass: p.Bypass, in: inW, out: out, reply: outW, done: make(chan struct{})}
+			s := &agyServer{m: m, gen: gen, id: id, dir: dir, bypass: p.Bypass, in: inW, out: out, reply: outW, done: make(chan struct{})}
 			m.mu.Lock()
+			s.delay = m.initializeDelay
 			m.servers = append(m.servers, s)
 			m.mu.Unlock()
 			go s.serve(in)
@@ -288,6 +300,13 @@ func (g *agyGeneration) dial() {
 	synctest.Wait()
 }
 
+// end is the runner's: it leaves the host, and its record.
+func (g *agyGeneration) end() {
+	g.cut()
+	g.lease.Close()
+	synctest.Wait()
+}
+
 func (g *agyGeneration) call(method string, params map[string]any) {
 	g.m.t.Helper()
 	params["session_id"] = agyMain
@@ -295,6 +314,13 @@ func (g *agyGeneration) call(method string, params map[string]any) {
 		g.m.t.Fatalf("%s: %v", method, err)
 	}
 	synctest.Wait()
+}
+
+// opensIn is how long each server started from now on takes to open.
+func (m *agyMachine) opensIn(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initializeDelay = d
 }
 
 // open are the servers that run on the conversation now.

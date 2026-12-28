@@ -3,11 +3,11 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"errors"
 	"iter"
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/interruptbatch"
@@ -767,13 +767,8 @@ func (s *Service) taskTurnEndedAfter(ctx context.Context, machine, sid string, a
 	s.armReceiptRecheck(w, persisted)
 }
 
-// successorOpens: the owner's message on the card of closed task t (judged done or accepted, not cancelled) started
-// started, a new agent for it, after its agents had all stopped, or may have (the start's answer is unknown; started is
-// empty then). The owner asks the task for more: it is open again, and the new agent's work is the task's from now (it
-// has no send on record for closedTurnReopens, and its first turn may have started before it was linked, while the
-// task was still closed). A start that definitely failed (refused, or it never went out: rpc.ErrNotSent) asked for
-// nothing, and the task stays as it was (#7539).
-func (s *Service) successorOpens(ctx context.Context, t Todo, started proto.Session) {
+// reopenSeatedTask reopens the same accepted task once a replacement has taken its next instruction.
+func (s *Service) reopenSeatedTask(ctx context.Context, t Todo, started proto.Session) {
 	s.tasks.completionMu.Lock()
 	defer s.tasks.completionMu.Unlock()
 	if cur, ok := s.todoNow(t.ID); !ok || cur.DoneAt == nil || !sameInstant(*cur.DoneAt, *t.DoneAt) {
@@ -833,106 +828,43 @@ func (s *Service) routeToTaskAs(ctx context.Context, conversation, todoID, text,
 	if !ok || t.Origin != conversation {
 		return FeedItem{}, i18n.Err("assistant-tasks.route_no_task")
 	}
-	whole := t
 	if t, err = s.forMember(ctx, t); err != nil {
 		return FeedItem{}, err
 	}
-	agents := s.taskAgents(ctx, t)
-	if len(agents) == 0 {
-		// A failed session list is not an answer. Retry with reachability before deciding that the task genuinely has
-		// no Agent, or a transient lookup could end a decision as if the Agent were gone.
-		reachedAgents, reached := s.taskAgentsReached(ctx, t)
+	if relay != "" {
+		agents, reached := s.taskAgentsReached(ctx, t)
 		if !reached {
 			return FeedItem{}, i18n.Err("assistant-tasks.route_offline")
 		}
-		agents = reachedAgents
-	}
-	if len(agents) == 0 {
-		return FeedItem{}, agentUnavailable("assistant-tasks.route_no_agent")
-	}
-	live, last := liveTaskAgents(agents)
-	if len(live) == 0 { // every agent has stopped (read-only, #4754): the user's message starts a new one (tasks_successor.go)
-		if guard != nil {
-			cur, ok := s.todoNow(todoID)
-			if !ok || !guard(cur) {
-				return FeedItem{}, db.ErrTodoCompleted
+		live := liveTaskAgents(agents)
+		if len(live) == 0 {
+			if len(agents) == 0 {
+				return FeedItem{}, agentUnavailable("assistant-tasks.route_no_agent")
 			}
-		}
-		if relay != "" {
 			return FeedItem{}, agentUnavailable("assistant-tasks.route_agents_stopped")
 		}
-		// One new agent per task at a time: a second message while it starts (the owner's next line, or the same one
-		// sent again after the app stopped waiting) goes to the agent that start brings up, not to a second one.
-		st, ok := s.claimTaskStart(todoID)
-		if !ok {
-			return s.routeAfterStart(ctx, conversation, todoID, text, guard, st)
-		}
-		// A start that ended between the look at the agents and the claim linked its agent: the text is that one's.
-		if c, ok := s.newlyLinkedAgent(whole, todoID); ok {
-			s.endTaskStart(todoID, st, proto.Session{})
-			return s.sendToTaskAgent(ctx, conversation, todoID, c, text, relay, guard)
-		}
-		if exitText(text) { // what it would close is closed: no new agent, and a closed task stays closed (#7539)
-			s.endTaskStart(todoID, st, proto.Session{})
-			return FeedItem{}, i18n.Err("assistant-tasks.route_agents_exited")
-		}
-		started, err := s.startTaskSuccessor(ctx, t, last, text)
-		_, uncertain := errors.AsType[*uncertainTaskStart](err)
-		if hubClosedTask(&t) && (err == nil || uncertain) { // a start that never went out asked for nothing
-			s.successorOpens(ctx, t, started) // before a message that waited for the start goes to its agent
-		}
-		s.taskWorkflow.FinishStart(todoID, st, started, uncertain)
-		if err != nil {
-			return FeedItem{}, err
-		}
-		body := map[string]string{"text": text, "new_agent": started.SessionID, "new_agent_machine": started.MachineID}
-		if started.SessionID != "" { // the run it reached (#10465); a start that named no session leaves it unknown
-			body["machine_id"], body["session_id"] = started.MachineID, started.SessionID
-		}
-		it, err := s.appendFeed(ctx, conversation, feedRouted, todoID, body)
-		if err != nil { // the new agent has the text as its first message
-			return FeedItem{}, wordsSent{err}
-		}
-		return it, nil
+		return s.sendToTaskAgent(ctx, conversation, todoID, pickTaskAgent(live), text, relay, guard)
 	}
-	return s.sendToTaskAgent(ctx, conversation, todoID, pickTaskAgent(live), text, relay, guard)
-}
-
-// routeAfterStart waits for task todoID's agent start st, then sends text to the new agent it started. Only a start
-// known to have started none lets the message route again, which may start one. The wait goes
-// on when the app stops waiting, as the start does, so the text is not lost; it is bounded by taskStartWait.
-func (s *Service) routeAfterStart(ctx context.Context, conversation, todoID, text string, guard func(Todo) bool, st *tasks.Start) (FeedItem, error) {
-	c, uncertain, completed := st.Wait(taskStartWait())
-	if !completed {
-		return FeedItem{}, i18n.Err("assistant-tasks.route_starting")
+	var item FeedItem
+	result, err := s.seat(ctx, t, taskSeatRequest{text: text, mode: seatReplace, forOwner: true, guard: guard,
+		send: func(ctx context.Context, c proto.Session) error {
+			var err error
+			item, err = s.sendToTaskAgent(ctx, conversation, todoID, c, text, relay, guard)
+			return err
+		},
+	})
+	if err != nil || item.ID != "" {
+		return item, err
 	}
-	if uncertain {
-		return FeedItem{}, i18n.Err("assistant-tasks.route_waited_unconfirmed")
+	body := map[string]string{"text": text, "machine_id": result.agent.MachineID, "session_id": result.agent.SessionID}
+	if result.new {
+		body["new_agent"], body["new_agent_machine"] = result.agent.SessionID, result.agent.MachineID
 	}
-	if c.SessionID == "" {
-		return s.routeToTaskAs(context.WithoutCancel(ctx), conversation, todoID, text, "", guard)
+	item, err = s.appendFeed(ctx, conversation, feedRouted, todoID, body)
+	if err != nil {
+		return FeedItem{}, wordsSent{err}
 	}
-	s.logf("task %s: a message waited for its new agent %s/%s", todoID, c.MachineID, short(c.SessionID))
-	return s.sendToTaskAgent(context.WithoutCancel(ctx), conversation, todoID, c, text, "", guard)
-}
-
-// newlyLinkedAgent is an agent linked to task todoID since t was read, still active: one a start that ended meanwhile
-// brought up, which its machine may not list yet.
-func (s *Service) newlyLinkedAgent(t Todo, todoID string) (proto.Session, bool) {
-	cur, ok := s.todoNow(todoID)
-	if !ok {
-		return proto.Session{}, false
-	}
-	seen := map[SessionRef]bool{}
-	for _, a := range t.Agents {
-		seen[SessionRef{MachineID: a.MachineID, SessionID: a.SessionID}] = true
-	}
-	for _, a := range cur.Agents {
-		if a.ReleasedAt == nil && a.DismissedAt == nil && a.StartError == "" && !seen[SessionRef{MachineID: a.MachineID, SessionID: a.SessionID}] {
-			return proto.Session{MachineID: a.MachineID, SessionID: a.SessionID, Cwd: a.Cwd, Agent: a.Agent}, true
-		}
-	}
-	return proto.Session{}, false
+	return item, nil
 }
 
 // sendToTaskAgent sends text to c, an agent of task todoID, and keeps it in conversation's feed (routeToTaskAs).
@@ -945,6 +877,10 @@ func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID stri
 	wait := liveSendWait
 	if c.Status == proto.StatusOffline {
 		wait = 5 * time.Minute
+	}
+	compact := contextFull(c) && agentguard.Compactable(c)
+	if compact {
+		wait += compactSendWait
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait)
 	defer cancel()
@@ -964,8 +900,13 @@ func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID stri
 		s.logf("task %s: card message: %v", todoID, err)
 		return FeedItem{}, i18n.Err("assistant-tasks.route_not_kept")
 	}
-	err = s.call(sctx, c.MachineID, DeviceSessionSend, map[string]any{"session_id": c.SessionID, "text": text}, nil)
-	note.sent(sctx, err)
+	params := map[string]any{"session_id": c.SessionID, "text": text}
+	if compact {
+		params["compact_if_full"] = true
+	}
+	var sent agentSendReply
+	err = s.call(sctx, c.MachineID, DeviceSessionSend, params, &sent)
+	note.sent(sctx, err, sent)
 	if err != nil {
 		return FeedItem{}, s.dialogRefusal(ctx, c, err) // a dialog_open refusal names the agent and the dialog (#7343)
 	}

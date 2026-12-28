@@ -10,10 +10,12 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// Mutations orders recovery, input and retirement by public session ID across Node connections.
+// Mutations orders recovery, input and retirement by public session ID across Node connections. A new session's start
+// holds up none of them. It is only noted, under the ID it was asked to have (Starting).
 type Mutations struct {
-	mu   sync.Mutex
-	tail map[string]chan struct{}
+	mu       sync.Mutex
+	tail     map[string]chan struct{}
+	starting map[string]int
 }
 
 func (m *Mutations) Admit(ctx context.Context, method string, raw json.RawMessage) (func(), error) {
@@ -29,12 +31,39 @@ func (m *Mutations) Admit(ctx context.Context, method string, raw json.RawMessag
 			return nil, nil
 		}
 		_ = json.Unmarshal(raw, &target)
+		if target.Resume == "" && target.Session != "" {
+			return m.start(target.Session), nil
+		}
 		target.Session = target.Resume
 	}
 	if target.Session == "" {
 		return nil, nil
 	}
 	return m.acquire(ctx, target.Session)
+}
+
+func (m *Mutations) start(id string) (done func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.starting == nil {
+		m.starting = make(map[string]int)
+	}
+	m.starting[id]++
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.starting[id]--; m.starting[id] == 0 {
+			delete(m.starting, id)
+		}
+	}
+}
+
+// Starting reports whether a call that starts a new session as id has not been answered yet, whichever connection it
+// came on.
+func (m *Mutations) Starting(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.starting[id] > 0
 }
 
 func (m *Mutations) acquire(ctx context.Context, id string) (func(), error) {

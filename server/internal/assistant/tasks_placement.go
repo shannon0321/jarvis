@@ -17,6 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
@@ -135,7 +136,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	t.startedAgent = ""
 	t.preparedSession = nil
 	defer func() {
-		if t.preparedSession != nil && err != nil && !startResultUnknown(err) {
+		if t.preparedSession != nil && err != nil && !startResultUnknown(err) && (t.ReuseTodo == "" || !seatUncertain(err)) {
 			s.restoreUnpreparedSession(context.WithoutCancel(ctx), t, map[string]any{})
 		}
 	}()
@@ -450,7 +451,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if !managedRole && !legacyCatalog {
 		expectID = managedStartSessionID(s.launcherCLI(ctx, m.ID, s.startLauncher(ctx, picked)))
 	}
-	if expectID == "" && t.Causal.Trust != "" {
+	if expectID == "" && (t.Causal.Trust != "" || t.ReuseTodo != "") {
 		if t.preparedSession != nil {
 			expectID = t.preparedSession.LogicalID
 		} else {
@@ -471,6 +472,37 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	s.setPlanThen(ctx, m.ID, params)
 	if err := s.checkRequestStart(ctx, *t); err != nil {
 		return "", "", err
+	}
+	if t.ReuseTodo != "" {
+		launch := s.seatLaunchRecord(ctx, *t, m.ID, expectID, fit.agent)
+		// A prepared launch is known to its computer by its own ID already (SeparateFirstIntent): its first input finds
+		// the session by it.
+		if nodes, ok := s.physicalDevices().(nodeAnnouncer); ok && t.preparedSession == nil && nodes.NodeAnnounced(m.ID, nodeproto.CreationReceipt) {
+			params["creation_id"], params["incarnation"] = expectID, expectID
+		}
+		if err := s.taskWorkflow.BeginSeatLaunch(ctx, launch); err != nil {
+			if errors.Is(err, db.ErrBindingChanged) {
+				err = unconfirmedTaskSeat(err)
+			}
+			return "", "", err
+		}
+		t.seatLaunch = launch
+		defer func() {
+			if err == nil || seatUncertain(err) {
+				return // what may have come up stays reserved
+			}
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
+			defer cancel()
+			if res.Session.SessionID == "" {
+				if _, listErr := s.launchedSeat(cleanup, launch); listErr == nil {
+					err = unconfirmedTaskSeat(err) // its computer lists the Agent all the same: it can have the first input
+					return
+				}
+			}
+			if clearErr := s.taskWorkflow.EndSeatLaunch(cleanup, launch); clearErr != nil {
+				err = errors.Join(err, clearErr)
+			}
+		}()
 	}
 	start := func() error {
 		if err := s.checkClaimedGatewayStart(ctx, *t); err != nil {
@@ -504,6 +536,14 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			return "", "", err
 		}
 		s.recordStartFailure(ctx, m.ID, s.startLauncher(ctx, picked), err)
+		if t.ReuseTodo != "" && !t.backendWorkspace() && seatUncertain(err) {
+			sess, err := s.awaitLaunchedSeat(ctx, t, m, err, sentAt)
+			if err != nil {
+				return "", "", err
+			}
+			t.startedAgent = cmp.Or(sess.Agent, fit.agent)
+			return m.ID, sess.SessionID, nil
+		}
 		if !t.backendWorkspace() && startResultUnknown(err) {
 			if t.startWithoutReplay() {
 				if expectID != "" {
@@ -628,7 +668,7 @@ func (s *Service) adoptTaskStartSessionUntil(ctx context.Context, m Device, laun
 func (s *Service) updatePlanTask(ctx context.Context, planID string, i int, t PlanTask) {
 	launch := t.storedLaunch()
 	if err := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
-		pt.Machine, pt.Cwd, pt.Why = t.Machine, t.Cwd, t.Why
+		pt.Machine, pt.Cwd, pt.Why = t.Machine, cmp.Or(t.seatWorktree, t.Cwd), t.Why
 		pt.Reroute, pt.Ultracode = t.Reroute, launch.ultracode
 		pt.Workspace, pt.WorkspaceResolved, pt.MachinePolicy = t.Workspace, t.WorkspaceResolved, t.MachinePolicy
 		pt.WorkspaceInferred, pt.ReservedTodoID = t.WorkspaceInferred, t.ReservedTodoID

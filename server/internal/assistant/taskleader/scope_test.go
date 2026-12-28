@@ -20,7 +20,8 @@ func TestScopedSupervisorDispatchScope(t *testing.T) {
 		{name: "closed parent", parent: "todo_closed", problem: "closed"},
 		{name: "foreign reuse", task: ScopeTask{ReuseTodo: "todo_other"}, problem: "todo_id"},
 		{name: "root reuse", task: ScopeTask{ReuseTodo: "todo_root"}, problem: "todo_id"},
-		{name: "closed reuse", task: ScopeTask{ReuseTodo: "todo_closed"}, problem: "todo_id"},
+		{name: "owner-closed reuse", task: ScopeTask{ReuseTodo: "todo_closed"}, problem: "todo_id"},
+		{name: "finished reuse", task: ScopeTask{ReuseTodo: "todo_accepted"}, want: "todo_root"},
 		{name: "foreign prerequisite", task: ScopeTask{After: []string{" todo_other "}}, problem: "after"},
 		{name: "group below root", group: "Topic", parent: "todo_piece", problem: "group"},
 		{name: "group below seated topic", group: "Topic", rootParent: "todo_goal", problem: "group"},
@@ -36,8 +37,10 @@ func TestScopedSupervisorDispatchScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			parent, err := ScopeCheck(ScopeInput{
 				Root: "todo_root", RootParent: tc.rootParent, PartOf: tc.parent, Group: tc.group,
-				Tree: Subtree{"todo_root": true, "todo_piece": true, "todo_closed": true},
-				Open: func(id string) bool { return id != "todo_closed" }, Tasks: []ScopeTask{tc.task},
+				Tree:     Subtree{"todo_root": true, "todo_piece": true, "todo_closed": true, "todo_accepted": true},
+				Open:     func(id string) bool { return id != "todo_closed" && id != "todo_accepted" },
+				Reusable: func(id string) bool { return id != "todo_closed" },
+				Tasks:    []ScopeTask{tc.task},
 			})
 			if tc.problem != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.problem) || parent != "" {

@@ -256,6 +256,10 @@ func TestStoppedTaskUncertainStartDoesNotRepeatTheMessage(t *testing.T) {
 						t.Errorf("route returned %v; want to check the agent before sending again", err)
 					}
 				}
+				if _, err := s.routeToTask(t.Context(), "conv1", todo.ID, "A later instruction"); err == nil ||
+					!strings.Contains(i18n.Localize(err, i18n.En), "before sending again") {
+					t.Errorf("a later message replayed an unconfirmed start: %v", err)
+				}
 				if extra := len(h.arrived); extra != 0 {
 					t.Errorf("the waiting message started %d more agents", extra)
 				}
@@ -360,4 +364,44 @@ func TestStoppedTaskExitWaitsForTheStartingAgent(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestTaskSeatWaiterSendsOnlyToTheCurrentOccupant(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, h, todo := stoppedTaskOnGate(t)
+		ctx := t.Context()
+		start, claimed := s.claimTaskStart(todo.ID)
+		if !claimed {
+			t.Fatal("start claim was already held")
+		}
+		result := make(chan error, 1)
+		go func() {
+			_, err := s.routeToTask(ctx, todo.Origin, todo.ID, "Verify the current implementation.")
+			result <- err
+		}()
+		synctest.Wait()
+		old := todo.Agents[0]
+		first := proto.Session{MachineID: "box", SessionID: "first-start", Cwd: old.Cwd, Status: proto.StatusIdle}
+		current := proto.Session{MachineID: "box", SessionID: "current-seat", Cwd: old.Cwd, Status: proto.StatusIdle}
+		if err := s.linkPlanAgent(ctx, PlanTask{TodoID: todo.ID, Cwd: old.Cwd, Title: todo.Title, seatPrevious: []TodoAgent{old}},
+			first.MachineID, first.SessionID, false); err != nil {
+			t.Fatal(err)
+		}
+		firstLink := todoNow(s, todo.ID).Agents[1]
+		if err := s.linkPlanAgent(ctx, PlanTask{TodoID: todo.ID, Cwd: old.Cwd, Title: todo.Title, seatPrevious: []TodoAgent{firstLink}},
+			current.MachineID, current.SessionID, false); err != nil {
+			t.Fatal(err)
+		}
+		h.setSessions("box", current)
+		s.endTaskStart(todo.ID, start, first)
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		if sent := toSession2(h.fakeHub, current.MachineID, current.SessionID); !strings.Contains(sent, "current implementation") {
+			t.Fatalf("current occupant received %q", sent)
+		}
+		if sent := toSession2(h.fakeHub, first.MachineID, first.SessionID); sent != "" {
+			t.Fatalf("displaced occupant received %q", sent)
+		}
+	})
 }

@@ -46,13 +46,16 @@ type RuntimeConfig struct {
 	HostSignedIn   func(context.Context, string) bool
 	Window         func(string, string, string) int
 	Known          func() []KnownSession
-	OwnsSession    func(string) bool
+	OwnsSession    func(string) (bool, error)
 	CheckPresence  func(string, string) error
 	QuerySQLite    func(context.Context, string, string, any) error
 	History        func(string) ([]proto.Item, error)
 	ContextHistory func(string) agy.ContextSnapshot
 	Start          func(ctx context.Context, id, cwd, launcher, ticket string, profile ServerProfile) (Server, error)
 	RefreshBinding func(ctx context.Context, id, ticket string) error
+	// DisownSession removes the launch record that OwnsSession reports. Every server start leaves one on disk, for the
+	// runners after this one too, and a start that brings up no session takes its own back.
+	DisownSession func(string) error
 	// WorkspaceDirectory verifies a recorded cwd without probing unselected private folders.
 	WorkspaceDirectory func(string) string
 	// IdleTTL is how long a session's server may sit idle before it is stopped (idle.go); 0 keeps it as long as the
@@ -322,7 +325,7 @@ func (r *Runtime) restoreLocked(id string, s row) {
 	}
 	// The managed host's own launch record proves ownership for old inventory rows.
 	if !s.StartedByPersona && !s.discovered && !s.Main && !s.Assistant && !s.IsSubagent && s.Conversation != "" && r.cfg.OwnsSession != nil {
-		s.StartedByPersona = r.cfg.OwnsSession(s.SessionID)
+		s.StartedByPersona, _ = r.cfg.OwnsSession(s.SessionID)
 	}
 	if s.Watermark != nil {
 		r.watermarks[id] = *s.Watermark
@@ -437,11 +440,13 @@ func (r *Runtime) lookup(ctx context.Context, id string) (row, error) {
 		return s, nil
 	}
 	rows, err := r.refreshInventory(ctx)
+	unlaunched := err == nil && r.unlaunched(id)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if s, ok := r.findSessionLocked(id); ok && (r.inventoryReady || s.StartedByPersona) {
 		return s, nil
 	}
+	missing := &rpc.Error{Code: proto.CodeNotFound, Message: "Antigravity conversation is not managed by this node"}
 	if err == nil && !r.draining && epoch == r.inventoryEpoch {
 		for _, candidate := range rows {
 			if candidate.SessionID == id {
@@ -449,8 +454,22 @@ func (r *Runtime) lookup(ctx context.Context, id string) (row, error) {
 				return candidate, nil
 			}
 		}
+		if unlaunched && r.setup[id] == nil {
+			missing.Data = json.RawMessage(`{"reason":"` + proto.NotFoundUnknownSession + `"}`)
+		}
 	}
-	return row{}, &rpc.Error{Code: "not_found", Message: "Antigravity conversation is not managed by this node"}
+	return row{}, missing
+}
+
+// unlaunched reports that no start of session id can have brought up anything, as far as the disk says: no runner of
+// another generation is alive, which could be at that start, and none left a launch record. The runner comes first: one
+// that ends has written its record by then. Not under mu.
+func (r *Runtime) unlaunched(id string) bool {
+	if r.cfg.Data == "" || r.cfg.OwnsSession == nil || r.cfg.Elder != nil && r.cfg.Elder() {
+		return false
+	}
+	owned, err := r.cfg.OwnsSession(id)
+	return err == nil && !owned
 }
 
 var errInventoryChanged = errors.New("inventory ownership changed")
@@ -662,6 +681,12 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 	s.SetStartedAt(now)
 	s.SetStartPhase(proto.StartSigningIn)
 	r.startPhase(s.SessionID, s.StartPhase())
+	listed := false
+	defer func() {
+		if !listed {
+			r.abandonStart(s.SessionID)
+		}
+	}()
 	n, err := r.attachReserved(ctx, s, r.profileFor(s), matchProfile)
 	if err != nil {
 		return row{}, err
@@ -671,7 +696,6 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 	if p.Model != "" || p.Effort != "" {
 		sample, found := r.catalogFor(s.Launcher)
 		if !found { // no server has listed a model yet, this one neither
-			r.detach(n)
 			return row{}, errModelsUnread()
 		}
 		selection, _, err := sample.catalog.selection(p.Model, p.Effort, p.Effort != "")
@@ -688,6 +712,7 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 	if err := r.update(s); err != nil {
 		return row{}, err
 	}
+	listed = true
 	if inline {
 		finishSetup()
 		p.Text = p.Prompt
@@ -697,6 +722,23 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 		return r.lookup(ctx, s.SessionID)
 	}
 	return s, nil
+}
+
+// abandonStart leaves nothing of a start that ends without a session: its server stops, and the launch record goes that
+// would keep lookup from saying so. It runs under the start's setup reservation.
+func (r *Runtime) abandonStart(id string) {
+	r.mu.Lock()
+	n := r.natives[id]
+	r.mu.Unlock()
+	if n != nil {
+		r.detach(n)
+	}
+	if r.cfg.DisownSession == nil {
+		return
+	}
+	if err := r.cfg.DisownSession(id); err != nil && r.cfg.Logf != nil {
+		r.cfg.Logf("agy: %s: remove the launch record of its failed start: %v", id, err)
+	}
 }
 
 func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parameters) error {
@@ -943,7 +985,7 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 	}
 }
 
-// Busy reports a turn running, a card waiting or live work: a runner then never steps aside for a newer build.
+// Busy reports a turn running, a card waiting, live work or a start: a runner then never steps aside for a newer build.
 func (r *Runtime) Busy() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -952,5 +994,5 @@ func (r *Runtime) Busy() bool {
 			return true
 		}
 	}
-	return len(r.cards) > 0 || len(r.live) > 0 || len(r.wakes) > 0
+	return len(r.cards) > 0 || len(r.live) > 0 || len(r.wakes) > 0 || len(r.setup) > 0
 }

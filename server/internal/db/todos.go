@@ -1104,20 +1104,20 @@ func (d *DB) autoLinkTodoAgent(ctx context.Context, todoID, machineID, sessionID
 
 // LinkTodoAgentWithSource links an agent with a specific source ("manual", "space", "spawned") and via.
 func (d *DB) LinkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) ([]string, error) {
-	_, released, err := d.linkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, false, false, linkedAt)
+	_, released, err := d.linkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, false, false, linkedAt, nil)
 	return released, err
 }
 
 // LinkTodoAgentOfDoneTask links an agent to a todo that is already done (see linkTodoAgentWithSource's allowDone):
 // the agent of a task the user finished while it was still starting. Linking by hand stays refused (#2954).
 func (d *DB) LinkTodoAgentOfDoneTask(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) ([]string, error) {
-	_, released, err := d.linkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, true, false, linkedAt)
+	_, released, err := d.linkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, true, false, linkedAt, nil)
 	return released, err
 }
 
 // AttachUnassignedTodoAgent adds or reactivates a manual link without moving an agent from another to-do.
 func (d *DB) AttachUnassignedTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent string, linkedAt time.Time) (bool, error) {
-	changed, _, err := d.linkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, "", "manual", "", false, true, linkedAt)
+	changed, _, err := d.linkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, "", "manual", "", false, true, linkedAt, nil)
 	return changed, err
 }
 
@@ -1145,9 +1145,21 @@ func (d *DB) AssignedRole(ctx context.Context, machineID, sessionID string) (str
 	return role, err
 }
 
+// ReplaceTodoAgent commits the new occupant and releases the named link generations together. The occupant may be on the
+// to-do already, linked by its workspace before its launch answered: this link takes the place of that one.
+func (d *DB) ReplaceTodoAgent(ctx context.Context, next TodoAgentRow, previous []TodoAgentRow, allowDone bool) error {
+	if previous == nil {
+		previous = []TodoAgentRow{}
+	}
+	_, _, err := d.linkTodoAgentWithSource(ctx, next.TodoID, next.MachineID, next.SessionID, next.Title, next.Cwd,
+		next.Agent, "", next.Source, next.Via, allowDone, true, next.LinkedAt, previous)
+	return err
+}
+
 // linkTodoAgentWithSource links an agent to a todo, refusing a todo that is done (ErrTodoCompleted) unless allowDone:
-// a done todo keeps the agents started for it (tasks_close.go retires them), it just gets no new ones by hand.
-func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, allowDone, keepOwner bool, linkedAt time.Time) (bool, []string, error) {
+// a done todo keeps the agents started for it (tasks_close.go retires them), it just gets no new ones by hand. keepOwner
+// never takes the agent from another todo; previous are the links a seat's new occupant replaces, nil for any other link.
+func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, allowDone, keepOwner bool, linkedAt time.Time, previous []TodoAgentRow) (bool, []string, error) {
 
 	var releasedTodoIDs []string
 	changed := false
@@ -1165,14 +1177,25 @@ func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, ses
 			err = tx.QueryRow(ctx, `SELECT todo_id FROM todo_agents
 				WHERE machine_id = $1 AND session_id = $2 AND released_at IS NULL LIMIT 1`,
 				machineID, sessionID).Scan(&current)
-			if err == nil {
-				if current == todoID {
-					return nil
-				}
+			switch {
+			case err == nil && current != todoID:
 				return ErrTodoAgentAssigned
-			}
-			if !errors.Is(err, ErrNoRows) {
+			case err == nil && previous == nil:
+				return nil
+			case err != nil && !errors.Is(err, ErrNoRows):
 				return err
+			}
+		}
+
+		for _, old := range previous {
+			tag, err := tx.Exec(ctx, `UPDATE todo_agents SET released_at = $5
+				WHERE todo_id = $1 AND machine_id = $2 AND session_id = $3 AND linked_at = $4
+				AND released_at IS NULL AND dismissed_at IS NULL`, todoID, old.MachineID, old.SessionID, old.LinkedAt, linkedAt)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrTodoChanged
 			}
 		}
 
@@ -1236,6 +1259,16 @@ func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, ses
 			todoID, machineID, sessionID, linkedAt, title, cwd, agent, startError, source, via, role)
 		if err != nil {
 			return err
+		}
+
+		if len(previous) == 1 {
+			old := previous[0]
+			if _, err := tx.Exec(ctx, `UPDATE todo_agents SET assignment = (
+				SELECT assignment FROM todo_agents WHERE todo_id = $1 AND machine_id = $2 AND session_id = $3)
+				WHERE todo_id = $1 AND machine_id = $4 AND session_id = $5`,
+				todoID, old.MachineID, old.SessionID, machineID, sessionID); err != nil {
+				return err
+			}
 		}
 
 		changed = true

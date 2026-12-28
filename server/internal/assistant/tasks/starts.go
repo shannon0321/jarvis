@@ -43,27 +43,22 @@ func (d *Domain) StartStatus(id string) (binding, starting bool) {
 }
 
 // ClaimBinding serializes a plan takeover with retries and ordinary starts.
-func (d *Domain) ClaimBinding(id string) (claimed, bindingInProgress bool) {
+func (d *Domain) ClaimBinding(id string) (*Start, bool) {
 	d.startsMu.Lock()
 	defer d.startsMu.Unlock()
-	if d.bindings[id] {
-		return false, true
+	if current := d.starts[id]; current != nil {
+		return nil, d.bindings[id]
 	}
-	if d.starts[id] != nil {
-		return false, false
-	}
-	d.starts[id] = &Start{done: make(chan struct{})}
-	d.bindings[id] = true
-	return true, false
+	start := &Start{done: make(chan struct{})}
+	d.starts[id], d.bindings[id] = start, true
+	return start, false
 }
 
-func (d *Domain) ReleaseBinding(id string) {
+// OwnsStart distinguishes the current claimant from an earlier plan attempt.
+func (d *Domain) OwnsStart(id string, start *Start) bool {
 	d.startsMu.Lock()
 	defer d.startsMu.Unlock()
-	if d.bindings[id] {
-		delete(d.bindings, id)
-		d.finishStart(id, d.starts[id], proto.Session{}, false)
-	}
+	return start != nil && d.starts[id] == start
 }
 
 func (d *Domain) FinishStart(id string, start *Start, agent proto.Session, uncertain bool) {
@@ -73,9 +68,10 @@ func (d *Domain) FinishStart(id string, start *Start, agent proto.Session, uncer
 }
 
 func (d *Domain) finishStart(id string, start *Start, agent proto.Session, uncertain bool) {
-	if d.starts[id] != start {
+	if start == nil || d.starts[id] != start {
 		return
 	}
+	delete(d.bindings, id)
 	delete(d.starts, id)
 	start.agent, start.uncertain = agent, uncertain
 	close(start.done)

@@ -3,6 +3,7 @@ package tasks
 
 import (
 	"context"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"sync"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 // Dependencies are the Manager services that task policy reads or updates.
 type Dependencies struct {
+	SeatStore     func() SeatStore
 	BackendNodes  BackendWorkspaceNodes
 	BackendStore  func() BackendWorkspaceStore
 	BackendNaming func() BackendWorkspacePlans
@@ -25,6 +27,8 @@ type Dependencies struct {
 }
 
 type Domain struct {
+	seatStore     func() SeatStore
+	seatLaunches  map[string]db.TaskSeatLaunch
 	backendNodes  BackendWorkspaceNodes
 	backendStore  func() BackendWorkspaceStore
 	backendNaming func() BackendWorkspacePlans
@@ -46,6 +50,7 @@ type Domain struct {
 
 func New(deps Dependencies) *Domain {
 	return &Domain{
+		seatStore: deps.SeatStore, seatLaunches: make(map[string]db.TaskSeatLaunch),
 		backendNodes: deps.BackendNodes, backendStore: deps.BackendStore, backendNaming: deps.BackendNaming,
 		delivery: deps.Delivery, files: taskFileBook{files: make(map[string][]File)},
 		herdr: deps.Herdr, spaces: herdrWorkspaceBook{tried: make(map[string]time.Time)},

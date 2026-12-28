@@ -46,7 +46,7 @@ Queue tracked work in the owner's language with machine, cwd and done_when. Grou
           },
           "todo_id": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
-            "description": "Rerun this to-do (no live Agent)."
+            "description": "Continue this to-do, open or finished, with its Agent or an eligible replacement."
           },
           "related_to": {
             "type": "array",

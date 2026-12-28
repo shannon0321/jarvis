@@ -17,13 +17,32 @@ func (m *Manager) sessionHost(session string) string {
 	return session
 }
 
-// OwnsSession recognizes the on-disk launch record of a managed host.
-func (m *Manager) OwnsSession(session string) bool {
+// OwnsSession recognizes the on-disk launch record of a managed host. The error is why the disk cannot say.
+func (m *Manager) OwnsSession(session string) (bool, error) {
 	if !hostID.MatchString(session) {
-		return false
+		return false, nil
 	}
-	info, err := os.Stat(filepath.Join(m.config.Root, m.sessionHost(session), "launch.json"))
-	return err == nil && info.Mode().IsRegular()
+	info, err := os.Stat(m.launchRecord(session))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && info.Mode().IsRegular(), err
+}
+
+// DisownSession removes the launch record of a session whose start brought up nothing.
+func (m *Manager) DisownSession(session string) error {
+	if !hostID.MatchString(session) {
+		return nil
+	}
+	defer m.lockHost("session:" + session)()
+	if err := os.Remove(m.launchRecord(session)); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (m *Manager) launchRecord(session string) string {
+	return filepath.Join(m.config.Root, m.sessionHost(session), "launch.json")
 }
 
 var errUnbound = errors.New("Antigravity host is waiting for a session binding")

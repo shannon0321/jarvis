@@ -131,9 +131,31 @@ func (t PlanTask) linkSource() (source, via string) {
 
 // linkPlanAgent links the agent just started for plan task t to its todo.
 func (s *Service) linkPlanAgent(ctx context.Context, t PlanTask, mid, sid string, allowDone bool) error {
+	if t.seatReused {
+		return nil
+	}
 	source, via := t.linkSource()
 	s.roles.Reserve(s.canonical(mid), sid, t.AssignedRole) // at once: the launcher may have picked its own session id
-	err := s.linkTodoAgentWithSourceAllowingDone(db.WithAssignedRole(ctx, t.AssignedRole), t.TodoID, mid, sid, t.Title, t.Cwd, t.startedAgent, "", source, via, allowDone)
+	ctx = db.WithAssignedRole(ctx, t.AssignedRole)
+	var err error
+	switch {
+	case len(t.seatPrevious) == 0:
+		err = s.linkTodoAgentWithSourceAllowingDone(ctx, t.TodoID, mid, sid, t.Title, cmp.Or(t.seatWorktree, t.Cwd), t.startedAgent, "", source, via, allowDone)
+	default:
+		finish := s.todos.BeginWrite()
+		var leaderChanged bool
+		next := TodoAgent{MachineID: mid, SessionID: sid, Title: t.Title, Cwd: cmp.Or(t.seatWorktree, t.Cwd), Agent: t.startedAgent,
+			Source: source, Via: via, LinkedAt: time.Now().UTC()}
+		leaderChanged, err = s.todos.ReplaceAgent(ctx, storeOf[todo.AgentSeatStore](s)(), t.TodoID, next, t.seatPrevious, allowDone)
+		finish()
+		if err == nil {
+			s.leaderLinksChanged(ctx, leaderChanged)
+			s.todosChanged(ctx)
+			if current, ok := s.todoNow(t.TodoID); ok {
+				s.settleMemberSignals(ctx, current)
+			}
+		}
+	}
 	if err == nil && t.Role == roleLeader {
 		if root, ok := s.todoNow(t.TodoID); ok {
 			if err := s.putSupervisorTitle(ctx, mid, sid, s.supervisorSessionTitle(ctx, root.Title)); err != nil {
@@ -1210,6 +1232,11 @@ func (s *Service) checkLeaderPlanScope(ctx context.Context, root Todo, lead Todo
 		t, _ := s.todoNow(id)
 		return s.leaderOpen(t) && t.DoneBy != db.DoneBySuperseded
 	}
+	caller := leaderRef(lead.MachineID, lead.SessionID)
+	check.Reusable = func(id string) bool {
+		t, _ := s.todoNow(id)
+		return s.supervisorMayContinue(t, root.ID, caller)
+	}
 	check.Tasks = slices.Clone(check.Tasks)
 	for i := range check.Tasks {
 		task := &check.Tasks[i]
@@ -1225,25 +1252,20 @@ func (s *Service) checkLeaderPlanScope(ctx context.Context, root Todo, lead Todo
 	if err != nil {
 		return "", err
 	}
-	caller := leaderRef(lead.MachineID, lead.SessionID)
 	t, _ := s.todoNow(parent)
 	if parent == root.ID && s.seatOf(t) != root.ID || parent != root.ID && !s.supervisorMayWrite(t, root.ID, caller) {
 		return "", fmt.Errorf("part_of %s is outside your supervision seat: %w", parent, errLeaderScope)
-	}
-	for _, task := range check.Tasks {
-		if id := task.ReuseTodo; id != "" {
-			t, _ := s.todoNow(id)
-			if !s.supervisorMayWrite(t, root.ID, caller) {
-				return "", notReusable(id, "it is outside your supervision seat")
-			}
-		}
 	}
 	return parent, nil
 }
 
 func (s *Service) supervisorMayWrite(t Todo, root, caller string) bool {
+	return s.leaderOpen(t) && s.supervisorMayContinue(t, root, caller)
+}
+
+func (s *Service) supervisorMayContinue(t Todo, root, caller string) bool {
 	supervisor := supervisorOf(t)
-	return t.ID != root && s.leaderOpen(t) && t.DoneBy != db.DoneBySuperseded &&
+	return t.ID != root && (s.leaderOpen(t) || hubClosedTask(&t)) && t.DoneBy != db.DoneBySuperseded &&
 		s.seatOf(t) == root && (supervisor == "" || supervisor == caller)
 }
 
@@ -1587,7 +1609,7 @@ func (s *Service) leaderAgentSend(ctx context.Context, lead TodoAgent, args json
 			return res, err
 		}
 	}
-	sent, err := s.sendTaskInput(ownerfence.WithObserver(ctx, s.ownerInputRef(lead.MachineID, lead.SessionID)),
+	sent, err := s.sendTaskInput(withMember(ownerfence.WithObserver(ctx, s.ownerInputRef(lead.MachineID, lead.SessionID)), member),
 		onlyMember(w, member), a.Text, false, true, "agent-send-"+randomHex(16), binding)
 	if errors.Is(err, errTaskAgentsStopped) {
 		return proto.ToolResult{}, fmt.Errorf("worker %s was stopped by the owner and cannot receive messages. The main conversation handles new dispatch", w.ID)

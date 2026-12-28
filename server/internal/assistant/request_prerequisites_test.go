@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -91,7 +93,7 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 		if len(taskStartMachines(env.f)) != 2 || len(todoNow(env.s, first.ID).Agents) != 1 || len(todoNow(env.s, second.ID).Agents) != 1 {
 			t.Fatal("both independent pieces should start without waiting for acceptance")
 		}
-		if _, err := env.s.reusableTodo(ctx, "conv1", dependent.ID, "worker", false); err == nil {
+		if _, err := env.s.reusableTodo(ctx, "conv1", dependent.ID, PlanTask{}, false); err == nil {
 			t.Fatal("a second plan must not take over an approved waiting start")
 		}
 		if closed, err := env.s.autoDoneTodo(ctx, second.ID, "Agent turn completed", time.Now()); err != nil || !closed {
@@ -270,6 +272,29 @@ func TestRequestPrerequisitesUnconfirmedStartNeverReplays(t *testing.T) {
 	if err := env.s.patchPlanTask(ctx, plan.ID, 0, func(t *PlanTask) { t.Queue.ClaimedAt = t.Queue.ClaimedAt.Add(-nodeStartBudget) }); err != nil {
 		t.Fatal(err)
 	}
+	launch, err := database.TaskSeatLaunch(ctx, dependent.ID)
+	if err != nil || launch.Agent.SessionID == "" {
+		t.Fatalf("the exact outstanding launch is missing: %+v, %v", launch, err)
+	}
+	if err := database.EndTaskSeatLaunch(ctx, launch); err != nil {
+		t.Fatal(err)
+	}
+	launch.CanSettleAt = time.Now().Add(-time.Second)
+	if err := database.BeginTaskSeatLaunch(ctx, launch); err != nil {
+		t.Fatal(err)
+	}
+	env.f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, err
+		}
+		if in.SessionID != launch.Agent.SessionID {
+			return nil, fmt.Errorf("unexpected session %s", in.SessionID)
+		}
+		return nil, &rpc.Error{Code: proto.CodeNotFound, Data: json.RawMessage(`{"reason":"unknown_session"}`)}
+	})
 	result, err := env.s.planTasksIn(ctx, "conv1", task)
 	if err != nil {
 		t.Fatalf("explicit retry on the existing to-do: %v", err)
@@ -308,7 +333,7 @@ func TestRequestPrerequisitesTakeoverWaitsOutTheNodesOwnStart(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		reuse, err := env.s.reusableTodo(ctx, "conv1", dependent.ID, "", false)
+		reuse, err := env.s.reusableTodo(ctx, "conv1", dependent.ID, PlanTask{}, false)
 		if tc.free && (err != nil || !reuse.unconfirmed) || !tc.free && (err == nil || !strings.Contains(err.Error(), "may still be starting that Agent")) {
 			t.Errorf("a launch from %s ago: reuse=%+v err=%v", tc.ago, reuse, err)
 		}
@@ -350,7 +375,7 @@ func TestRequestPrerequisitesTakeoverSeesAgentLinkedDuringPlanRead(t *testing.T)
 	}))
 	task := inspectTestTask("")
 	task.ReuseTodo = dependent.ID
-	if _, err := env.s.takeTodoForTask(read, "replacement", "conv1", task); !linked || err == nil || !strings.Contains(err.Error(), "an agent is already working on it") {
+	if _, err := env.s.takeTodoForTask(read, "replacement", "conv1", &task); !linked || err == nil || !strings.Contains(err.Error(), "an agent is already working on it") {
 		t.Fatalf("takeover must refuse the late-linked agent: linked=%t, err=%v", linked, err)
 	}
 }

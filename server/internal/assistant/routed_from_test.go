@@ -71,12 +71,12 @@ func TestLeaderAndBackgroundSupervisionRoutedFeedNeverLeaksToMain(t *testing.T) 
 
 	// Leader observer send (as task_leader.go leaderAgentSend / leaderTaskReview calls sendToMember).
 	leaderCtx := ownerfence.WithObserver(ctx, ownerfence.Ref{Machine: "box", Session: "agy-leader1"})
-	if _, err := s.sendToMember(leaderCtx, todo, "sec00001", "Leader nudge to worker"); err != nil {
+	if _, err := s.sendToMember(leaderCtx, todo, "sec00001", "Leader nudge to worker", seatResume); err != nil {
 		t.Fatalf("leader sendToMember: %v", err)
 	}
 	// Supervisor rework (as supervise_review.go calls sendToMember with WithFeedConversation).
 	bgCtx := agentguard.WithFeedConversation(ctx, "bg-supervisor")
-	if _, err := s.sendToMember(bgCtx, todo, "sec00001", "Background rework note"); err != nil {
+	if _, err := s.sendToMember(bgCtx, todo, "sec00001", "Background rework note", seatResume); err != nil {
 		t.Fatalf("bg sendToMember: %v", err)
 	}
 

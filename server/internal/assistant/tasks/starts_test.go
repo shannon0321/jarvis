@@ -19,7 +19,7 @@ func testTaskStartClaimsSerializeTakeoverAndRetry(t *testing.T) {
 	if !ok {
 		t.Fatal("the first start did not acquire the task")
 	}
-	if claimed, busy := domain.ClaimBinding("task"); claimed || busy {
+	if claimed, busy := domain.ClaimBinding("task"); claimed != nil || busy {
 		t.Fatal("a takeover must wait for its retry")
 	}
 	domain.FinishStart("task", retry, proto.Session{SessionID: "agent"}, false)
@@ -27,17 +27,18 @@ func testTaskStartClaimsSerializeTakeoverAndRetry(t *testing.T) {
 		t.Fatalf("the retry published %+v, uncertain=%v, done=%v", session, uncertain, done)
 	}
 
-	if claimed, busy := domain.ClaimBinding("task"); !claimed || busy {
+	binding, busy := domain.ClaimBinding("task")
+	if binding == nil || busy {
 		t.Fatal("the takeover could not acquire the released task")
 	}
-	if claimed, busy := domain.ClaimBinding("task"); claimed || !busy {
+	if claimed, busy := domain.ClaimBinding("task"); claimed != nil || !busy {
 		t.Fatal("the takeover did not exclude a second plan")
 	}
 	waiter, claimed := domain.ClaimStart("task")
 	if claimed {
 		t.Fatal("the takeover did not exclude a retry")
 	}
-	domain.ReleaseBinding("task")
+	domain.FinishStart("task", binding, proto.Session{}, false)
 	if session, uncertain, done := waiter.Wait(time.Second); !done || uncertain || session.SessionID != "" {
 		t.Fatalf("the takeover released %+v, uncertain=%v, done=%v", session, uncertain, done)
 	}

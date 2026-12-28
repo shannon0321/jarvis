@@ -77,7 +77,7 @@ func TestTodoIDPlanWhileARetryIsStarting(t *testing.T) {
 		t.Fatalf("the Retry is not on its way: %+v", todoNow(s, todo.ID))
 	}
 	// Planned while it was still a failed start, the waiting plan is refused only now, and at plan time too.
-	if _, err := s.reusableTodo(context.Background(), "conv1", todo.ID, "worker", false); err == nil || !strings.Contains(err.Error(), "starting again") {
+	if _, err := s.reusableTodo(context.Background(), "conv1", todo.ID, PlanTask{}, false); err == nil || !strings.Contains(err.Error(), "starting again") {
 		t.Fatalf("todo_id while the Retry starts: %v", err)
 	}
 	p := dispatchPlanBounded(t, s, plan)
@@ -174,7 +174,7 @@ func TestLauncherRetryWhileAnotherStartIsOnItsWay(t *testing.T) {
 	if n := len(startsOf(f)); n != 1 {
 		t.Fatalf("%d starts", n)
 	}
-	if _, err := s.reusableTodo(ctx, "conv1", todo.ID, "worker", false); err != nil {
+	if _, err := s.reusableTodo(ctx, "conv1", todo.ID, PlanTask{}, false); err != nil {
 		t.Fatalf("todo_id once that start ended: %v", err)
 	}
 }

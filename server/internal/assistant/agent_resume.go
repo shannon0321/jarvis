@@ -267,8 +267,8 @@ func (s *Service) resumeEligibility(ctx context.Context, am Device, c proto.Sess
 		return false, proto.RefuseWork(proto.WorkErrorComputer, agentguard.ResumeFailed(agentLabel(c), am.Name, machineOffline(am.Name)))
 	}
 	if contextFull(c) && !agentguard.Compactable(c) {
-		return false, agentguard.ResumeFailed(agentLabel(c), am.Name, fmt.Errorf("its context is nearly full (%d of %d tokens) and %s, so it cannot be compacted "+
-			"before your text goes in", c.ContextTokens, c.ContextWindow, agentguard.NotCompactable(c)))
+		return false, proto.RefuseWork(proto.WorkErrorResumeRefused, agentguard.ResumeFailed(agentLabel(c), am.Name, fmt.Errorf("its context is nearly full (%d of %d tokens) and %s, so it cannot be compacted "+
+			"before your text goes in", c.ContextTokens, c.ContextWindow, agentguard.NotCompactable(c))))
 	}
 	return delegated, nil
 }
@@ -298,6 +298,11 @@ func resumeParams(c proto.Session, text string, delegated bool) map[string]any {
 // (noteAgentSend, #7539).
 func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c proto.Session, delegated bool, params map[string]any, why, told, handed string,
 	task *handedTask) (proto.ToolResult, error) {
+	return s.resumeAndSendOnTask(ctx, self, am, c, delegated, params, why, told, handed, task, "")
+}
+
+func (s *Service) resumeAndSendOnTask(ctx context.Context, self string, am Device, c proto.Session, delegated bool, params map[string]any,
+	why, told, handed string, task *handedTask, todoID string) (proto.ToolResult, error) {
 	text, _ := params["text"].(string)
 	wait := 5 * time.Minute // a resume can take minutes
 	if contextFull(c) {
@@ -305,7 +310,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait)
 	defer cancel()
-	sendNote, err := s.noteAgentSend(sctx, self, am.ID, c.SessionID, "", text) // more from its task's conversation reopens an accepted task (#6726, #7539)
+	sendNote, err := s.noteAgentSend(sctx, self, am.ID, c.SessionID, todoID, text) // more from its task's conversation reopens an accepted task (#6726, #7539)
 	if err != nil {
 		return proto.ToolResult{}, task.sendFailed(sctx, s, err)
 	}
@@ -395,6 +400,8 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		said = task.sent(sctx, s, told)
 		s.noteResume(sctx, self, task.todo.ID, am.ID, c.SessionID, note)
 		s.ensureSupervisor(sctx, task.todo.ID) // made or kept by adoptAgent; never left without a supervisor
+	} else if todoID != "" {
+		s.noteResume(sctx, self, todoID, am.ID, c.SessionID, note)
 	} else if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); !ok {
 		said = agentguard.PlainResumeReceipt // allowed only for the owner's own turn (resumeCheck)
 	} else {
@@ -408,7 +415,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	}
 	receipt := fmt.Sprintf("Resumed %s on %s (same session, with its context, on its own launcher and permission mode) %s.",
 		agentLabel(c), am.Name, delivery) + compacted + handed + said + sendNote.reopenWords()
-	return toolreg.WorkResult(receipt, agents.AgentSendReceipt(c, inputID, state, task.receiptTodoID()), nil)
+	return toolreg.WorkResult(receipt, agents.AgentSendReceipt(c, inputID, state, cmp.Or(todoID, task.receiptTodoID())), nil)
 }
 
 // resumeNote is the line the user reads about a resume: which agent, where, and why.

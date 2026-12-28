@@ -80,6 +80,13 @@ func (s *Service) recoverTaskStarts(ctx context.Context, before time.Time) error
 			if pt.TodoID == "" || pt.Error != "" || pt.Start != nil || pt.Queue != nil {
 				continue
 			}
+			// A start that reserved its seat can still be told from its computer's own list (settleSeatLaunches).
+			if launch, err := s.taskWorkflow.SeatLaunch(ctx, pt.TodoID); err != nil {
+				failures = append(failures, err)
+				continue
+			} else if launch.Agent.SessionID != "" {
+				continue
+			}
 			failed, err := s.failTodoIf(ctx, pt.TodoID, reason, func(t Todo) bool {
 				return unstartedTodo(t) && (t.PlanID == p.ID || pt.ReuseTodo == t.ID) && t.Origin == p.Conversation
 			})

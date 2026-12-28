@@ -673,7 +673,8 @@ const CodeNotLoaded = "not_loaded"
 // session.item, session.image, session.visualization) is not_found, its data.reason (node/transcript_files.go
 // readErr): a session the node knows with no transcript to read (its file gone, or none ever written), or an id it
 // has no record of. The hub words each in the request's language (apierr.Call); a not_found without one (an older
-// node, a runtime's own answer, a missing file) keeps the plain summary (#11388).
+// node, a runtime's own answer, a missing file) keeps the plain summary (#11388). Of the runtimes, Antigravity's gives
+// NotFoundUnknownSession too, once it has ruled out a start of the session (agyruntime lookup).
 const (
 	NotFoundNoTranscript   = "no_transcript"
 	NotFoundUnknownSession = "unknown_session"

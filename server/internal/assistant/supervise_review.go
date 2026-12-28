@@ -198,7 +198,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	if e := park.Evidence; a.Verdict == reviewParked && e != nil && e.URL != "" && supervision.PersonaLink(e.URL, s.webBase(ctx)) {
 		return "", supervision.WaitRefused(t.ID, "", a.lead != nil)
 	}
-	reopen := t.DoneAt != nil && t.DoneBy == db.DoneByReview && a.Verdict == reviewRework
+	reopen := hubClosedTask(&t) && a.Verdict == reviewRework
 	if t.DoneAt != nil && !reopen && (a.Verdict == reviewRework || a.Verdict == reviewParked || cannot) {
 		if cannot && t.DoneBy == db.DoneByCancelled && t.DoneReason == clip(oneLine(a.Reason), 80) {
 			return fmt.Sprintf("Task %s (%q) was already closed as unable to complete. %s", t.ID, t.Title, t.DoneReason) + terminalCleanupWords(devicewire.TaskTerminalSkipped), nil
@@ -212,20 +212,6 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	if a.Verdict == reviewRework {
 		if member, err = s.memberFor(t, a.Member); err != nil {
 			return "", err
-		}
-	}
-	var reworkAgent proto.Session
-	if reopen {
-		agent, err := s.taskInputTarget(ctx, onlyMember(t, member), true)
-		if err != nil {
-			return "", err
-		}
-		reworkAgent = agent
-		machine, _ := s.device(ctx, agent.MachineID)
-		if stoppedAgent(agent) {
-			if _, err := s.resumeEligibility(ctx, machine, agent, false); err != nil {
-				return "", err
-			}
 		}
 	}
 
@@ -457,7 +443,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		if closes {
 			v, follow, err = s.closeByReview(ctx, t.ID, reviewClose(verdict == reviewAccepted, reason), guard, change)
 		} else if reopen {
-			release, restoreErr := s.prepareAgentSessionInput(ctx, reworkAgent.MachineID, reworkAgent.SessionID)
+			release, restoreErr := s.prepareTaskReopen(ctx, onlyMember(t, member))
 			if restoreErr != nil {
 				return "", restoreErr
 			}
@@ -625,11 +611,10 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	if repeated := supervision.RepeatedCriteria(v.Reviews); len(repeated) > 0 {
 		hint = prompts.RenderReworkHint(repeated)
 	}
-	sent, err := s.sendToMember(agentguard.WithFeedConversation(ctx, self), t, member, text)
+	sent, err := s.sendToMember(agentguard.WithFeedConversation(ctx, self), t, member, text, seatReplace)
 	if err != nil {
 		return "", fmt.Errorf("recorded rework round %d, but sending it to the agent failed: %v (send it with agent_send)%s", v.Round, err, hint)
 	}
-	s.reworkMember(ctx, t, member)
 	return fmt.Sprintf("Rework round %d of task %s (%q) is %s. When the agent stops again you get a supervision message to review it again.", v.Round, t.ID, t.Title, sent) + hint, nil
 }
 
@@ -782,7 +767,15 @@ func pickTaskAgent(agents []proto.Session) proto.Session {
 // (routedFromAssistant); an agent closed after a stretch of work is resumed first (that can take minutes: it goes on in
 // the background). What it says about it: "sent to the agent" or "being sent".
 func (s *Service) sendToTask(ctx context.Context, t Todo, text string) (string, error) {
-	res, err := s.sendTaskInput(ctx, t, text, false, true, "", nil)
+	res, err := s.deliverTaskInput(ctx, t, text, false, seatDeliver, "", nil)
+	if err != nil {
+		return "", err
+	}
+	return res.Content[0].Text, nil
+}
+
+func (s *Service) sendToMember(ctx context.Context, t Todo, member, text string, mode taskSeatMode) (string, error) {
+	res, err := s.deliverTaskInput(withMember(ctx, member), onlyMember(t, member), text, false, mode, "", nil)
 	if err != nil {
 		return "", err
 	}
@@ -790,10 +783,72 @@ func (s *Service) sendToTask(ctx context.Context, t Todo, text string) (string, 
 }
 
 func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, rework bool, inputID string, binding *proto.LaunchBinding) (proto.ToolResult, error) {
-	c, err := s.taskInputTarget(ctx, t, rework)
-	if err != nil {
+	mode := seatDeliver
+	if rework {
+		mode = seatResume
+	}
+	return s.deliverTaskInput(ctx, t, text, wait, mode, inputID, binding)
+}
+
+func (s *Service) deliverTaskInput(ctx context.Context, t Todo, text string, wait bool, mode taskSeatMode, inputID string, binding *proto.LaunchBinding) (proto.ToolResult, error) {
+	if _, err := s.forMember(ctx, t); err != nil {
 		return proto.ToolResult{}, err
 	}
+	var sent proto.ToolResult
+	guard := func(current Todo) bool {
+		return current.DoneAt == nil && sameSeatRound(t, current)
+	}
+	result, err := s.seat(ctx, t, taskSeatRequest{text: text, inputID: inputID, binding: binding, mode: mode, guard: guard, why: "rework of this task",
+		forOwner: mode == seatReplace && s.isMain(ctx, agentguard.FeedConversationOf(ctx)),
+		send: func(ctx context.Context, c proto.Session) error {
+			var err error
+			sent, err = s.sendTaskInputTo(ctx, t, c, text, wait, inputID, binding)
+			return err
+		},
+	})
+	if len(sent.Content) == 0 {
+		sent = result.receipt
+	}
+	if err != nil {
+		return sent, err
+	}
+	c := result.agent
+	if member, _ := ctx.Value(memberKey{}).(string); mode == seatReplace && member != "" {
+		if current, ok := s.todoNow(t.ID); ok {
+			s.reworkMember(ctx, current, c.SessionID)
+		}
+	}
+	if len(sent.Content) != 0 && len(result.receipt.Content) == 0 {
+		return sent, nil
+	}
+	message := "sent to the agent after resuming it"
+	if result.new {
+		message = "sent to the new agent on the same task"
+	}
+	sup := ""
+	if t.Supervision != nil {
+		sup = t.Supervision.Supervisor
+	}
+	observerRef := ""
+	if observer, ok := ownerfence.ObserverOf(ctx); ok {
+		observerRef = leaderRef(observer.Machine, observer.Session)
+	}
+	_, err = s.appendFeed(ctx, agentguard.RoutedFeedTarget(t.Origin, sup, agentguard.FeedConversationOf(ctx), observerRef), feedRouted, t.ID,
+		map[string]string{"text": text, "from": routedFromAssistant, "machine_id": c.MachineID, "session_id": c.SessionID})
+	if len(sent.Content) != 0 {
+		return sent, err
+	}
+	return toolreg.WorkResult(message, agents.AgentSendReceipt(c, inputID, "delivered", t.ID), err)
+}
+
+func sameSeatRound(before, current Todo) bool {
+	if before.ReopenedAt == nil || current.ReopenedAt == nil {
+		return before.ReopenedAt == nil && current.ReopenedAt == nil
+	}
+	return before.ReopenedAt.Equal(*current.ReopenedAt)
+}
+
+func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, text string, wait bool, inputID string, binding *proto.LaunchBinding) (proto.ToolResult, error) {
 	observerRef := ""
 	if supervisor, ok := ownerfence.ObserverOf(ctx); ok {
 		observerRef = leaderRef(supervisor.Machine, supervisor.Session)
@@ -802,9 +857,6 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, 
 		if err != nil {
 			return proto.ToolResult{}, err
 		}
-	}
-	if stoppedAgent(c) {
-		return s.resumeStoppedTaskAgent(ctx, t, c, text, inputID, binding)
 	}
 	receipt := func(text, delivery string, err error) (proto.ToolResult, error) {
 		if delivery == "" && err != nil {
@@ -815,6 +867,11 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, 
 	params := sendParamsWithInputID(c.SessionID, text, inputID)
 	if binding != nil {
 		params["context_binding_fingerprint"] = binding.Fingerprint
+	}
+	sendWait := 90 * time.Second
+	if contextFull(c) && agentguard.Compactable(c) {
+		params["compact_if_full"] = true
+		sendWait += compactSendWait
 	}
 	delivery := ""
 	send := func(ctx context.Context) error {
@@ -858,52 +915,8 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, 
 		}()
 		return receipt("being sent: its agent was closed and is resuming first", "delivering", nil)
 	}
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendWait)
 	defer cancel()
-	err = send(sctx)
+	err := send(sctx)
 	return receipt("sent to the agent", delivery, err)
-}
-
-func (s *Service) taskInputTarget(ctx context.Context, t Todo, rework bool) (proto.Session, error) {
-	if _, err := s.forMember(ctx, t); err != nil {
-		return proto.Session{}, err
-	}
-	sessions := s.taskAgents(ctx, t)
-	// Explicit rework of a planned leader addresses the leader itself.
-	if lead, ok := todoSupervisorAgent(t); rework && ok && len(todoWorkingMembers(t)) == 0 {
-		if row, listed := s.session(ctx, lead.MachineID, lead.SessionID); listed {
-			sessions = append(sessions, row)
-		}
-	}
-	if len(sessions) == 0 {
-		return proto.Session{}, errors.New("the task has no agent")
-	}
-	live, _ := liveTaskAgents(sessions)
-	if len(live) > 0 {
-		sessions = live
-	} else if !rework {
-		return proto.Session{}, errTaskAgentsStopped
-	}
-	c := pickTaskAgent(sessions)
-	if machine, ok := s.device(ctx, c.MachineID); !ok || !machine.Reachable {
-		return proto.Session{}, errors.New("its machine is offline")
-	}
-	return c, nil
-}
-
-// resumeStoppedTaskAgent uses the ordinary guarded resume path for the same
-// task and Agent, with stop provenance and pre-send context compaction.
-func (s *Service) resumeStoppedTaskAgent(ctx context.Context, t Todo, c proto.Session, text, inputID string, binding *proto.LaunchBinding) (proto.ToolResult, error) {
-	am, ok := s.device(ctx, c.MachineID)
-	if !ok {
-		return proto.ToolResult{}, errors.New("its machine is offline")
-	}
-	if err := s.resumeAllowed(ctx, t.Origin, am, c, nil); err != nil {
-		return proto.ToolResult{}, err
-	}
-	params := sendParamsWithInputID(c.SessionID, text, inputID)
-	if binding != nil {
-		putAgentContext(params, binding)
-	}
-	return s.resumeAndSend(ctx, t.Origin, am, c, false, params, "rework of this task", text, "", nil)
 }

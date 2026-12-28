@@ -98,7 +98,7 @@ func Agy(ctx context.Context, root, program, instance string, h AgyHooks) (drive
 	driver = agyruntime.NewRuntime(agyruntime.RuntimeConfig{
 		Instance: instance, Home: home, Data: data, ManagedData: managed, State: AgyStatePath(root), Logf: h.Logf,
 		IdleTTL: agyruntime.IdleTTL(os.Getenv), MediaBudget: agyruntime.MediaBudget(os.Getenv), OnUnhandledEvent: h.Unhandled, OnTurnCompleted: h.TurnCompleted,
-		Known: h.Known, WorkspaceDirectory: workspaceDirectory, OwnsSession: hosts.OwnsSession, CheckPresence: hosts.CheckPresence, QuerySQLite: h.QuerySQLite,
+		Known: h.Known, WorkspaceDirectory: workspaceDirectory, OwnsSession: hosts.OwnsSession, DisownSession: hosts.DisownSession, CheckPresence: hosts.CheckPresence, QuerySQLite: h.QuerySQLite,
 		RefreshBinding: hosts.RefreshBinding, Elder: h.Elder, Generation: h.Generation,
 		CheckLauncher: func(ctx context.Context, name string) proto.LauncherCheck {
 			launch, err := h.Launch(name)

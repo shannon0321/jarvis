@@ -240,7 +240,7 @@ func (s *Service) scopeTask(ctx context.Context, t Todo, change scopeChange) (st
 // the list an Agent was handed with its task, replaced. An Agent that has stopped is not woken (its successor's first
 // message carries the list).
 func (s *Service) tellAgentsScope(ctx context.Context, t Todo, criteria []string) {
-	live, _ := liveTaskAgents(s.taskAgents(ctx, t))
+	live := liveTaskAgents(s.taskAgents(ctx, t))
 	if len(live) == 0 {
 		return
 	}

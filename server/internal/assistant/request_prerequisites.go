@@ -297,10 +297,13 @@ func (*requestBlocked) Error() string { return "request prerequisites are not ac
 
 func (s *Service) checkRequestStart(ctx context.Context, task PlanTask) error {
 	todo, ok := s.todoNow(task.TodoID)
+	if task.seatClosedAt != nil && (!ok || todo.DoneAt != nil && !sameSeatClosure(todo, task.seatClosedAt)) {
+		return db.ErrTodoCompleted
+	}
 	if !task.prerequisiteGated() && len(todo.After) == 0 {
 		return nil
 	}
-	if !ok || todo.DoneAt != nil || todo.Cancelled() ||
+	if !ok || todo.DoneAt != nil && !sameSeatClosure(todo, task.seatClosedAt) || todo.Cancelled() ||
 		task.Queue != nil && todo.ReopenedAt != nil && todo.ReopenedAt.After(task.Queue.QueuedAt) {
 		return &requestBlocked{[]string{task.TodoID}}
 	}
