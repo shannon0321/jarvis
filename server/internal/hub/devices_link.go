@@ -83,8 +83,12 @@ type devicesState struct {
 	upOpen    map[string]bool
 	warmUntil time.Time
 	// conns counts owner's connections (devicesConnected): the end of one forgets its up state only when no newer one
-	// came meanwhile (upGone).
-	conns map[string]uint64
+	// came meanwhile (upGone). reports counts owner's accepted device reports (applyDeviceStatesFrom) and goneDone
+	// records the report count already marked offline by devicesGone, so a superseded or duplicate disconnect goroutine
+	// cannot clobber a newer restart's grace window or repeat the offline broadcast.
+	conns    map[string]uint64
+	reports  map[string]uint64
+	goneDone map[string]uint64
 	// fresh: the manager's connection is new (by manager); at its first report the hub asks it to watch what the
 	// apps watch.
 	fresh map[string]bool

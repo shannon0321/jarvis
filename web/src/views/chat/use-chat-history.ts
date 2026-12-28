@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { peekJump } from "../../lib/forward";
 import { listenSession } from "../../lib/store";
 import { freshWords } from "../../lib/transcript-items";
 import type { Session } from "../../lib/types";
@@ -50,19 +51,20 @@ export function useChatTranscript(mid: string, sid: string, session: Session | u
 export function useChatHistory(mid: string, sid: string, tr: Transcript, options: {
   isMain: boolean;
   embedded?: boolean;
+  landAt?: string;
   engines?: Session["engine_history"];
   pending: readonly object[];
   outbox: readonly object[];
   interactionCount: number;
 }) {
-  const { isMain, embedded, engines, pending, outbox, interactionCount } = options;
+  const { isMain, embedded, landAt, engines, pending, outbox, interactionCount } = options;
   const [historyWindow, setHistoryWindow] = useState(0);
   const earlier = useEarlierStretches(mid, sid, engines, tr, historyWindow);
   const trNow = useRef(tr);
   trNow.current = { ...tr, hasMore: earlier.liveHasMore };
   const { seq: revealedSeq, reveal: revealLoadedInputs } = useRevealedInputSeq(`${mid}/${sid}/${tr.history ?? ""}`, tr.loading ? undefined : tr.items[0]?.seq);
   const scroll = useChatScroll({
-    sid: embedded ? undefined : sid, isMain, tr, earlier, pending, outbox, interactionCount,
+    sid: embedded ? undefined : sid, skipRestore: Boolean(landAt ?? peekJump(mid, sid)), isMain, tr, earlier, pending, outbox, interactionCount,
     revealLoadedInputs, setHistoryWindow,
   });
   return { earlier, scroll, revealedSeq, trNow, historyWindow };

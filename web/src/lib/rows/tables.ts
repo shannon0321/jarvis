@@ -55,6 +55,7 @@ export class RowTables {
   /** The read whose answer is on its way. */
   private reading?: AbortController;
   private failures = 0;
+  private readFailed = false;
   private timer?: () => void;
   private due = Infinity;
   private waitsForPage = false;
@@ -79,6 +80,7 @@ export class RowTables {
     // An answer still out belongs to the connection before: the sets named now decide what is read again.
     this.stopReading();
     this.failures = 0;
+    this.readFailed = false;
     this.granted = rows !== undefined;
     this.legacy = new Set(rows?.legacy);
     const named = new Map(rows?.sets.map((set) => [keyOf(set.kind, set.scope), set]));
@@ -125,6 +127,7 @@ export class RowTables {
       set.replaying = false;
       set.dirty = set.digest !== frame.digest;
       this.failures = 0;
+      this.readFailed = false;
     } else if (frame.is === "replay") {
       // A set that was out of step before the replay stays so: the replay only says what the hub holds now.
       if (inStep && set.replaying) this.apply(set, frame);
@@ -159,6 +162,7 @@ export class RowTables {
   /** The page is shown again. */
   resume(): void {
     this.failures = 0;
+    this.readFailed = false;
     this.waitsForPage = false;
     this.schedule(0);
   }
@@ -172,6 +176,7 @@ export class RowTables {
     this.granted = false;
     this.legacy = new Set();
     this.failures = 0;
+    this.readFailed = false;
     this.waitsForPage = false;
   }
 
@@ -201,6 +206,7 @@ export class RowTables {
   private awaitFirst(): void {
     this.coldTimer?.();
     this.coldTimer = this.missing().length ? this.port.after(COLD_MS, () => {
+      this.coldTimer = undefined;
       for (const kind of this.missing()) {
         this.wentCold.add(kind);
         this.port.cold(kind);
@@ -235,7 +241,11 @@ export class RowTables {
     if (!wanted.length) return;
     if (!this.port.visible()) { this.waitsForPage = true; return; }
     const reading = this.reading = new AbortController();
-    this.coldTimer?.();
+    // Only pause the cold fallback while a healthy read is in flight; once a read fails, retries must not postpone it.
+    if (!this.readFailed) {
+      this.coldTimer?.();
+      this.coldTimer = undefined;
+    }
     for (const set of wanted) {
       set.held = []; // the hub had made these when it answers
       set.news = false;
@@ -255,7 +265,8 @@ export class RowTables {
         else { set.hub = undefined; set.held = []; }
       }
     }
-    this.awaitFirst();
+    this.readFailed = !page;
+    if (page || !this.coldTimer) this.awaitFirst();
     const behind = [...this.sets.values()].some((set) => set.dirty && set.hub !== undefined);
     this.failures = !page || behind ? this.failures + 1 : 0;
     // The last try is not followed by another by itself.

@@ -1,4 +1,4 @@
-import { number, shape, string } from "../../lib/wire-guards";
+import { id, number, shape, string } from "../../lib/wire-guards";
 import { escapeChatLine } from "./chat-line-element";
 
 /** A message, a reply or a stretch of work, by the name it keeps, and its offset under the view's top. */
@@ -30,8 +30,8 @@ export const END: Place = { kind: "end" };
  *  whichever way it is come back to, after a reload too: its tab keeps the place. The end is not kept. */
 const PLACE = "persona.chatPlace.";
 interface KeptPlace { line: string; offset: number; part?: Part; newest?: string }
-const isPart = shape<Part>({ name: string, offset: number });
-const isKept = shape<KeptPlace>({ line: string, offset: number }, { part: isPart, newest: string });
+const isPart = shape<Part>({ name: id, offset: number });
+const isKept = shape<KeptPlace>({ line: id, offset: number }, { part: isPart, newest: string });
 
 export function leaveAt(sid: string, place: Place, newest?: string) {
   try {
@@ -83,9 +83,10 @@ export function rowPlace(scroller: HTMLElement, node: Element | Range, offset: n
   let part: HTMLElement | undefined; // the outermost: a step goes with the stretch it is in
   for (let at = inside?.closest<HTMLElement>(PART); at && line?.contains(at); at = at.parentElement?.closest<HTMLElement>(PART)) part = at;
   const offsetOf = (el: Element) => offset + rowOffset(scroller, el) - rowOffset(scroller, node);
+  const name = part ? partName(part) : "";
   return {
     kind: "row", node, offset, line: line?.dataset.line, lineOffset: row ? offsetOf(row) : offset,
-    part: part && { name: partName(part), offset: offsetOf(part) }, reading,
+    part: part && name ? { name, offset: offsetOf(part) } : undefined, reading,
   };
 }
 

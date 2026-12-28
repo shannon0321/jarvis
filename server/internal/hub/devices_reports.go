@@ -383,6 +383,10 @@ func (h *Hub) applyDeviceStatesFrom(owner string, st devicewire.States) {
 		d.recEntries = map[string][]devicewire.RecMachine{}
 	}
 	d.recEntries[owner] = st.Entries
+	if d.reports == nil {
+		d.reports = map[string]uint64{}
+	}
+	d.reports[owner]++
 	if owner == devicesOwner { // hub.json's entries another one absorbed: the carrier's to say
 		d.absorbed = st.Absorbed
 	}
@@ -582,12 +586,17 @@ func (h *Hub) devicesGone(owner string) {
 	h.rowsHold(owner)
 	d := &h.devices
 	d.mu.Lock()
-	conns := d.conns[owner]
+	conns, reports := d.conns[owner], d.reports[owner]
 	d.mu.Unlock()
 	h.upGone(owner, conns)
 	// The hub's own stop (the manager gets its SIGTERM at the same time): the next hub shows them as they were
 	// (startDevices). A moment's wait lets the hub's stop begin first.
-	away := func(wait time.Duration) bool { return h.busPause(wait) && !h.stopping.Load() && !h.devicesUpFor(owner) }
+	stale := func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.upOpen[owner] || d.reports[owner] != reports
+	}
+	away := func(wait time.Duration) bool { return h.busPause(wait) && !h.stopping.Load() && !stale() }
 	if !away(500*time.Millisecond) || h.busConnOf(owner) != nil {
 		return
 	}
@@ -618,6 +627,18 @@ func (h *Hub) devicesGone(owner string) {
 		return
 	}
 	d.mu.Lock()
+	if d.upOpen[owner] || d.reports[owner] != reports {
+		d.mu.Unlock()
+		return
+	}
+	if done, ok := d.goneDone[owner]; ok && done == reports {
+		d.mu.Unlock()
+		return
+	}
+	if d.goneDone == nil {
+		d.goneDone = map[string]uint64{}
+	}
+	d.goneDone[owner] = reports
 	delete(d.recEntries, owner) // it reaches none of them now (the mesh record says so)
 	d.mu.Unlock()
 	var off []*Machine

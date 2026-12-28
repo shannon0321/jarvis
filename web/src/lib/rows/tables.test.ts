@@ -315,6 +315,22 @@ describe("the rules of a set", () => {
     expect(seen.cold).toEqual(["decision"]);
   });
 
+  it("does not postpone the cold fallback when a retry hangs after a failed first read", async () => {
+    let attempt = 0;
+    const { tables, clock, seen } = page(["todo"], () => {
+      attempt++;
+      if (attempt === 1) return Promise.reject(new Error("down"));
+      return new Promise(() => {}); // stalled retry
+    });
+    tables.hello(hello("d1"));
+    await clock.advance(0); // attempt 1 fails, coldTimer armed for COLD_MS (3s), retry scheduled at 1s
+    await clock.advance(1_000); // attempt 2 starts and hangs
+    expect(seen.reads).toHaveLength(2);
+    expect(seen.cold).toEqual([]);
+    await clock.advance(COLD_MS - 1_000); // t = 3s since failure: cold fallback must fire
+    expect(seen.cold).toEqual(["todo"]);
+  });
+
   it("takes a list the old way for the kinds the hub names, and drops a set whose owner is gone", async () => {
     const { tables, clock, seen } = page(["todo"], async () => answer("d1", [{ id: "x", row: row(1) }]));
     expect(tables.on("todo")).toBe(false);

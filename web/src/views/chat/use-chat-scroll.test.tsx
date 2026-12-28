@@ -29,6 +29,10 @@ type Scenario = {
   drawn?: boolean;
   /** A new element for the row, as after a remount. */
   rowKey?: string;
+  /** Skip restoring a previously saved place (e.g. deep-link `?at=`). */
+  skipRestore?: boolean;
+  /** Optional reply part inside the row at `metrics.rowStart + partOffset` with `height = 1200`. */
+  partOffset?: number;
 };
 
 let sid: string | undefined;
@@ -52,11 +56,11 @@ class TestResizeObserver {
   }
 }
 
-function Probe({ tr: options, earlier, drawn = true, rowKey }: Scenario) {
+function Probe({ tr: options, earlier, drawn = true, rowKey, skipRestore, partOffset }: Scenario) {
   const [, setHistoryWindow] = useState(0);
   const tr = { ...transcript, ...options };
   view = drawnBy({
-    sid, isMain, tr,
+    sid, skipRestore, isMain, tr,
     earlier: {
       liveItems: tr.items, liveHasMore: true, stretches: empty, stretchDays: empty,
       hasMore: false, loadingEarlier: false, loadEarlier, host: null, ...earlier,
@@ -66,7 +70,14 @@ function Probe({ tr: options, earlier, drawn = true, rowKey }: Scenario) {
   return (
     <div data-scroller ref={view.scrollRef} onScroll={view.onScroll}>
       <div>
-        {drawn && <div data-line="example"><div key={rowKey} data-disclosure-anchor><button aria-expanded="false">Example</button></div></div>}
+        {drawn && (
+          <div data-line="example">
+            <div key={rowKey} data-disclosure-anchor data-box-height={partOffset !== undefined ? String(partOffset + 1200) : undefined}>
+              <button aria-expanded="false">Example</button>
+              {partOffset !== undefined && <div data-items="out#0" data-part-offset={String(partOffset)} />}
+            </div>
+          </div>
+        )}
         <textarea />
       </div>
     </div>
@@ -112,8 +123,11 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => metrics.height);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => metrics.viewport);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const partOff = this.getAttribute("data-part-offset");
+    if (partOff !== null) return new DOMRect(0, 100 + metrics.rowStart + Number(partOff) - metrics.top, 700, 1200);
+    const boxH = this.getAttribute("data-box-height");
     const top = this.hasAttribute("data-disclosure-anchor") ? 100 + metrics.rowStart - metrics.top : 100;
-    return new DOMRect(0, top, 700, this.hasAttribute("data-scroller") ? metrics.viewport : 80);
+    return new DOMRect(0, top, 700, this.hasAttribute("data-scroller") ? metrics.viewport : boxH ? Number(boxH) : 80);
   });
   loadEarlier.mockReset().mockResolvedValue(undefined);
   setFollowing.mockClear();
@@ -460,6 +474,52 @@ describe("a conversation left for another page", () => {
     root = createRoot(host);
     show();
     expect(offset()).toBe(was);
+  });
+
+  it("refreshes lineOffset after restoring via part so a later row remount does not jump", () => {
+    sid = "a";
+    metrics.height = 4000;
+    metrics.rowStart = 100;
+    // Saved while a 1000 px work group was expanded above out#0 (lineOffset -1750, part out#0 at -620).
+    // After reload, work is folded so out#0 starts only 130 px below the row top.
+    leaveAt("a", { kind: "row", line: "example", lineOffset: -1750, offset: -620, part: { name: "out#0", offset: -620 }, reading: true });
+    show({ partOffset: 130 });
+    // out#0 should stand at -620 => rowStart (100) + partOffset (130) - top = -620 => top = 850.
+    expect(metrics.top).toBe(850);
+    // Remount the row (replaceEpoch bump): refreshed lineOffset (-750) keeps the exact same scroll position.
+    show({ partOffset: 130, rowKey: "remount", tr: { replaceEpoch: 1 } });
+    expect(view.isFollowing()).toBe(false);
+    expect(metrics.top).toBe(850);
+  });
+
+  it("skips restoring a saved place when opening directly to a jump target", () => {
+    leave();
+    show({ skipRestore: true, earlier: { hasMore: true }, tr: { items: [], authoritative: true }, drawn: false });
+    expect(view.isFollowing()).toBe(true);
+    expect(loadEarlier).not.toHaveBeenCalled();
+  });
+
+  it("cancels an unresolved saved place when beginJump starts", () => {
+    leave();
+    show({ tr: { items: [], loading: true, firstRead: false }, drawn: false });
+    act(() => view.beginJump());
+    show({ tr: { items: [], authoritative: true, firstRead: true }, earlier: { hasMore: true }, drawn: false });
+    expect(loadEarlier).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(view.isFollowing()).toBe(false);
+  });
+
+  it("does not discard a saved place while the scroller is unmeasured (clientHeight 0)", () => {
+    leave();
+    metrics.viewport = 0;
+    show({ drawn: false });
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(view.isFollowing()).toBe(false);
+    metrics.viewport = 500;
+    show();
+    layout(scroller());
+    expect(view.isFollowing()).toBe(false);
+    expect(offset()).toBe(30);
   });
 });
 

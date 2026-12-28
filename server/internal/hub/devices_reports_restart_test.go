@@ -215,3 +215,75 @@ func TestAComputerShownAsItWasTakesNoCall(t *testing.T) {
 		synctest.Sleep(time.Minute)
 	})
 }
+
+// A superseded disconnect wait cannot wipe mesh records or clobber an already-offline machine during a newer restart,
+// and a second disconnect without a report in between broadcasts offline only once.
+func TestSupersededOrDuplicateDisconnectLeavesNewerRestartAlone(t *testing.T) {
+	t.Run("back-to-back restart keeps already-offline machine and mesh entries intact", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			x := newRestartHub(t)
+			reportBoth := func() {
+				x.devicesConnected(devicesOwner)
+				x.applyDeviceStatesFrom(devicesOwner, devicewire.States{
+					Machines: []devicewire.State{
+						{Machine: proto.Machine{ID: "ma", Kind: "ssh", Online: true}, Info: proto.NodeInfo{Hostname: "ma"}, Connected: true, ConnectedAt: time.Now()},
+						{Machine: proto.Machine{ID: "mc", Kind: "ssh", Online: false, Error: "connection refused"}, Info: proto.NodeInfo{Hostname: "mc"}},
+					},
+					Entries: []devicewire.RecMachine{{ID: "ma"}, {ID: "mc"}},
+				})
+			}
+			reportBoth()
+			x.told(t)
+
+			x.gone() // G1: deadline t+10s
+			synctest.Sleep(2 * time.Second)
+			reportBoth() // manager back and reports at t=2s
+			x.told(t)
+			synctest.Sleep(7 * time.Second)
+			x.gone()                        // G2: deadline t+19s
+			synctest.Sleep(2 * time.Second) // t=11s: G1's 10s timer has expired; G2 still has 8s left
+
+			if told := x.told(t); len(told) != 0 {
+				t.Fatalf("at t=11s (2s into second restart), page was told %q", told)
+			}
+			if s := x.machineByID("mc").snapshot(); s.Error != "connection refused" {
+				t.Fatalf("mc error was clobbered to %q", s.Error)
+			}
+			x.devices.mu.Lock()
+			recCount := len(x.devices.recEntries[devicesOwner])
+			x.devices.mu.Unlock()
+			if recCount != 2 {
+				t.Fatalf("recEntries[%s] wiped early: got %d, want 2", devicesOwner, recCount)
+			}
+
+			// At t=19.1s, G2's deadline expires cleanly once.
+			synctest.Sleep(8100 * time.Millisecond)
+			if told := x.told(t); !slices.Contains(told, "ma offline, mc offline, mb online") {
+				t.Fatalf("at t=19.1s page was told %q", told)
+			}
+			if s := x.machineByID("mc").snapshot(); s.Error != i18n.Localize(errAssistantOffline, x.userLang()) {
+				t.Fatalf("mc error after G2 = %q", s.Error)
+			}
+			synctest.Sleep(time.Minute)
+		})
+	})
+
+	t.Run("disconnect reconnect without report then disconnect broadcasts offline once", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			x := newRestartHub(t)
+			x.gone()
+			synctest.Sleep(2 * time.Second)
+			x.devicesConnected(devicesOwner)
+			synctest.Sleep(2 * time.Second)
+			x.gone()
+			synctest.Sleep(6100 * time.Millisecond) // t=10.1s
+			if told, want := x.told(t), []string{"ma offline, mb online", "s-ma " + string(proto.StateUnknown)}; !slices.Equal(told, want) {
+				t.Fatalf("after 10.1 s page was told %q, want %q", told, want)
+			}
+			synctest.Sleep(10 * time.Second) // past second disconnect's 10s deadline (t=14s)
+			if told := x.told(t); len(told) != 0 {
+				t.Fatalf("duplicate offline broadcast after second disconnect: %q", told)
+			}
+		})
+	})
+}

@@ -88,4 +88,13 @@ describe("a place come back to after a reload", () => {
     const { after, at } = reopened(600);
     expect(at).toEqual({ node: after.querySelector("[data-group-id]"), offset: 0 });
   });
+
+  it("ignores empty part names and rejects empty kept ids", () => {
+    const el = scroller('<div data-line="seg"><section data-box="0,200"><div data-items="" data-box="0,200"><p data-box="0,200"></p></div></section></div>');
+    expect(readingPlace(el).part).toBeUndefined();
+    sessionStorage.setItem("persona.chatPlace.bad1", JSON.stringify({ line: "", offset: 0 }));
+    sessionStorage.setItem("persona.chatPlace.bad2", JSON.stringify({ line: "seg", offset: 0, part: { name: "", offset: 0 } }));
+    expect(leftAt("bad1")).toEqual({ kind: "end" });
+    expect(leftAt("bad2")).toEqual({ kind: "end" });
+  });
 });

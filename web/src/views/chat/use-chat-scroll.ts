@@ -17,6 +17,8 @@ import type { Transcript } from "./useTranscript";
 type ScrollOptions = {
   /** The conversation, when it has the page: its place is kept while another page has the middle, and through a reload. */
   sid?: string;
+  /** Skip restoring a previously saved reading place when opening directly to a message jump (`?at=` / `peekJump`). */
+  skipRestore?: boolean;
   isMain: boolean;
   tr: Transcript;
   earlier: Stitched;
@@ -35,11 +37,12 @@ const EARLIER_EDGE = 300;
  * explicit jump change the place. One mount is one conversation.
  */
 export function useChatScroll({
-  sid, isMain, tr, earlier, pending, outbox, interactionCount, revealLoadedInputs, setHistoryWindow,
+  sid, skipRestore, isMain, tr, earlier, pending, outbox, interactionCount, revealLoadedInputs, setHistoryWindow,
 }: ScrollOptions) {
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const [opened] = useState(() => sid ? leftAt(sid) : END);
+  const [measured, setMeasured] = useState(false);
+  const [opened] = useState(() => sid && !skipRestore ? leftAt(sid) : END);
   const place = useRef<Place>(opened);
   const [away, setAway] = useState(opened.kind === "row");
   const [newSince, setNewSince] = useState(false);
@@ -118,10 +121,15 @@ export function useChatScroll({
       if (el.scrollTop !== lastTop.current && !(el.scrollTop < lastTop.current && endGap(el) <= 1)) return keep(readingPlace(el));
       const at = locatePlace(el, held);
       if (at) {
+        const wasUnbound = !held.node;
         held.node = at.node;
         held.offset = at.offset;
         const shift = rowOffset(el, at.node) - at.offset;
         if (Math.abs(shift) >= 0.5) el.scrollTop += shift;
+        const inside = at.node instanceof Range ? at.node.startContainer.parentElement : at.node;
+        const row = inside?.closest<HTMLElement>("[data-line]")?.firstElementChild;
+        if (row) held.lineOffset = at.node === row ? at.offset : at.offset + rowOffset(el, row) - rowOffset(el, at.node);
+        if (wasUnbound) held.part = rowPlace(el, at.node, at.offset, held.reading).part;
       } else if (sought.current !== held) {
         if (mountLine(held.line, "start")) sought.current = held; // its window draws it, then settles again
         else if (held.node && replaced.current) follow(true);
@@ -197,7 +205,11 @@ export function useChatScroll({
   useEffect(() => {
     const content = scrollEl?.firstElementChild;
     if (!scrollEl || !content) return;
-    const sizes = new ResizeObserver(() => { if (ownsScroll()) settle(); });
+    if (scrollEl.clientHeight > 0) setMeasured(true);
+    const sizes = new ResizeObserver(() => {
+      if (scrollEl.clientHeight > 0) setMeasured(true);
+      if (ownsScroll()) settle();
+    });
     sizes.observe(content);
     sizes.observe(scrollEl);
     return () => sizes.disconnect();
@@ -210,19 +222,20 @@ export function useChatScroll({
   const { hasMore, loadingEarlier, loadEarlier } = earlier;
   const readBack = useRef(0);
   useEffect(() => {
-    if (opened.kind === "end" || !tr.firstRead || loadingEarlier) return;
+    if (opened.kind === "end" || !tr.firstRead || loadingEarlier || !measured || !scroller.current?.clientHeight) return;
     const missing = () => place.current === opened && !opened.node;
-    if (missing() && sought.current !== opened && scroller.current?.clientHeight && tr.authoritative && hasMore && readBack.current < SEARCH_PAGES) {
+    if (!missing()) return;
+    if (sought.current !== opened && tr.authoritative && hasMore && readBack.current < SEARCH_PAGES) {
       readBack.current++;
       void loadEarlier({ continueCollapsed: true });
     }
     const late = window.setTimeout(() => {
-      if (!missing()) return;
+      if (!missing() || !scroller.current?.clientHeight) return;
       follow(true);
       settle();
     }, GIVE_UP_MS * 2);
     return () => clearTimeout(late);
-  }, [opened, tr.firstRead, tr.authoritative, hasMore, loadingEarlier, loadEarlier, follow, settle]);
+  }, [opened, measured, tr.firstRead, tr.authoritative, hasMore, loadingEarlier, loadEarlier, follow, settle]);
 
   const lastId = (tr.latestItems ?? tr.items).at(-1)?.id;
   /** The newest message the reader was told of. */
@@ -290,8 +303,11 @@ export function useChatScroll({
   const beginJump = useCallback(() => {
     halt();
     intent.reset();
+    if (opened.kind === "row" && place.current === opened && !opened.node) {
+      keep(scroller.current ? readingPlace(scroller.current) : { kind: "row", offset: 0, lineOffset: 0, reading: false });
+    }
     follow(false);
-  }, [halt, intent, follow]);
+  }, [halt, intent, opened, keep, follow]);
   /** Keeps `row` where it is on screen now: something else has just brought it into view. */
   const land = useCallback((row: Element) => {
     follow(false);

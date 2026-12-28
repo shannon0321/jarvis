@@ -89,7 +89,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
   useShownTurn(isMain && latest.authoritative && turn.turnWorking && !outgoing ? latest.items : undefined);
   useChatMessageReconciliation(mid, sid, latest, segs, messages, state, refusedNoRow);
   const history = useChatHistory(mid, sid, tr, {
-    isMain, embedded, engines: isMain ? undefined : session?.engine_history, pending, outbox, interactionCount: interactions.length,
+    isMain, embedded, landAt, engines: isMain ? undefined : session?.engine_history, pending, outbox, interactionCount: interactions.length,
   });
   const { earlier, scroll } = history;
   useChatResultSeen(mid, sid, session, tr, scroll, chatVisible, working);
