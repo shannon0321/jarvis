@@ -23,9 +23,9 @@ type Generation struct {
 	noderunner.Record
 	// Installed: it runs the installed build. Current: it takes its kind's new sessions (Current's choice).
 	Installed, Current bool
-	// DrainingSince is when the first runner of its kind registered after it (its own registration when none did:
-	// a newer runner that is not current drains from its start); zero for the current one. Pinned: drained longer than
-	// DrainBound.
+	// DrainingSince is when it began to drain, zero for the current one: what the host kept in its record (Observe).
+	// Until the host has, it is when the next runner of its kind registered (its own registration when none did: a newer
+	// runner that is not current drains from its start). Pinned: drained longer than DrainBound.
 	DrainingSince time.Time
 	Pinned        bool
 }
@@ -56,9 +56,13 @@ func Lineup(entries []noderunner.Entry, installed string, now time.Time) []Gener
 			if kind[i].Current = found && i == current.Serial; kind[i].Current {
 				continue
 			}
-			kind[i].DrainingSince = kind[i].At
-			if i+1 < len(kind) {
+			switch {
+			case !kind[i].DrainStarted.IsZero():
+				kind[i].DrainingSince = kind[i].DrainStarted
+			case i+1 < len(kind):
 				kind[i].DrainingSince = kind[i+1].At
+			default:
+				kind[i].DrainingSince = kind[i].At
 			}
 			kind[i].Pinned = now.Sub(kind[i].DrainingSince) > DrainBound
 		}
@@ -112,13 +116,19 @@ type Builds struct {
 func NewBuilds(served, version string) *Builds { return &Builds{served: served, version: version} }
 
 // Observe reads the registry in dir against the installed build's fingerprint and returns the report, and whether it
-// differs from the last one (the first one does).
+// differs from the last one (the first one does). It keeps in each runner's record when that began to drain: by the
+// runners still alive alone, the time would start again whenever the one that took its place ends.
 func (b *Builds) Observe(dir, installed string, now time.Time) (proto.RunnerBuilds, bool) {
 	if b == nil {
 		return proto.RunnerBuilds{}, false
 	}
 	entries, _ := noderunner.List(dir)
 	lineup := Lineup(entries, installed, now)
+	for _, g := range lineup {
+		if !g.DrainingSince.Equal(g.DrainStarted) {
+			_ = noderunner.KeepDrainStart(dir, g.Record, g.DrainingSince)
+		}
+	}
 	gen := ""
 	if installed != "" && installed == b.served {
 		gen = proto.RunnerGen(b.version)

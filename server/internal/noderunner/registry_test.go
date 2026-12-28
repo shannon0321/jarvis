@@ -42,6 +42,29 @@ func TestRegistryListsFindsAndClearsRunners(t *testing.T) {
 	}
 }
 
+// The host notes in a runner's record when it began to drain. The rest is the runner's: the next host finds it by its
+// instance as before, with that time.
+func TestADrainNotedByTheHostKeepsTheRunnersOwnRecord(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	lease, err := Register(dir, Record{Kind: "codex", Gen: "v1", Instance: "secret", Exe: "fp-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lease.Close)
+	own, began := *Find(dir, "codex", "secret"), time.Date(2026, 12, 1, 9, 0, 0, 5, time.UTC)
+	for _, at := range []time.Time{began, {}} {
+		if err := KeepDrainStart(dir, own, at); err != nil {
+			t.Fatal(err)
+		}
+		want := own
+		want.DrainStarted = at
+		if got := Find(dir, "codex", "secret"); got == nil || *got != want {
+			t.Fatalf("after a drain noted at %v: %+v, want %+v", at, got, want)
+		}
+	}
+}
+
 func TestRetiredKindCanRejoinWithItsOriginalLease(t *testing.T) {
 	root := t.TempDir()
 	dir := Dir(root)

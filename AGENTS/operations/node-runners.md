@@ -70,8 +70,9 @@ the host's reload back while it works.
   its generation (its version) and runs in a session of its own, so neither the host's exec nor the service's stop
   reaches it. When the executable changes, the service checks it before starting runners. A verified resident service
   switches first and starts its own runners.
-- A runner registers in `<data dir>/run/runners`: `<kind>-<gen>.json` (its instance secret, pid, process identity, and
-  the fingerprint of the build it runs) and `<kind>-<gen>.lock`, which it holds while it runs.
+- A runner registers in `<data dir>/run/runners`: `<kind>-<gen>.json` (its instance secret, pid, process identity, the
+  fingerprint of the build it runs and, added by the host, since when it drains) and `<kind>-<gen>.lock`, which it holds
+  while it runs.
   `<kind>-<gen>.epochs.json` keeps its managed sessions' tool catalog epochs, which the next host restores (never
   lowering one), so a supervised session's tickets hold across host restarts too.
 - It dials `runtime.sock` as a runtime and again whenever the host goes away; its driver, its app-servers and their
@@ -86,10 +87,11 @@ the host's reload back while it works.
 A new build installed over the program gets a runner of each kind at once, beside the old ones (the service starts
 it within a second). Two generations of a kind hold that start back, the current one and one draining, so a third build
 waits for the draining one to end, but only for `runnergen.DrainBound` (an hour from when the next runner registered):
-a generation that drains longer is pinned and no longer holds it back (`runnergen.Admit`). Its sessions still move at a
-quiet boundary. A runner that never registers, or ends within a minute of its start, is started again after 10 seconds
-and then after twice as long each time, up to 10 minutes: registering is the proof of a build, and until one does the
-older generation serves. The host (`node/runnergen`) then:
+a generation that drains longer is pinned and no longer holds it back (`runnergen.Admit`). The host keeps the time in the
+draining runner's record, so neither the end of that next runner nor another host starts the hour again. Its sessions
+still move at a quiet boundary. A runner that never registers, or ends within a minute of its start, is started again
+after 10 seconds and then after twice as long each time, up to 10 minutes: registering is the proof of a build, and
+until one does the older generation serves. The host (`node/runnergen`) then:
 
 - makes the installed build's newest runner of each kind current, or the newest there is while none of it runs. Which
   runner is newer is when it registered, so a host that starts again decides the same;

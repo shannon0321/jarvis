@@ -1,12 +1,15 @@
 package runnergen
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
+	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -40,6 +43,84 @@ func TestAThirdBuildStartsOnceTheOldestHasDrainedPastTheBound(t *testing.T) {
 	}
 	if _, start := Admit(late, "codex", "fp-3"); !start {
 		t.Fatal("another kind was held back")
+	}
+}
+
+// registered puts a running runner in dir's registry, as if it had started at, and returns what ends it.
+func registered(t *testing.T, dir, kind, gen, exe string, at time.Duration) (ends func()) {
+	t.Helper()
+	path := filepath.Join(dir, kind+"-"+gen)
+	raw, err := json.Marshal(noderunner.Record{Kind: kind, Gen: gen, Exe: exe, At: lineupStart.Add(at),
+		PID: os.Getpid(), Start: osproc.Identify(os.Getpid()).Start})
+	if err == nil {
+		err = os.WriteFile(path+".json", raw, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := link.LockFileHandle(path+".lock", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	return func() {
+		if err := os.Remove(path + ".json"); err != nil {
+			t.Fatal(err)
+		}
+		_ = lock.Close()
+	}
+}
+
+// The oldest runner's time runs from when it first had to drain. The runner that took its place then drains in turn and
+// ends, and a host is replaced with every build: neither starts the hour again.
+func TestAMiddleBuildThatEndsDoesNotRestartTheOldestOnesTime(t *testing.T) {
+	t.Parallel()
+	const kind = "agy"
+	dir := t.TempDir()
+	at := func(d time.Duration) time.Time { return lineupStart.Add(d) }
+	oldest := func(installed string, now time.Duration) (Generation, bool) {
+		t.Helper()
+		entries, err := noderunner.List(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lineup := Lineup(entries, installed, at(now))
+		if len(lineup) == 0 || lineup[0].Gen != "build-1" {
+			t.Fatalf("lineup %+v", lineup)
+		}
+		_, start := Admit(lineup, kind, installed)
+		return lineup[0], start
+	}
+
+	registered(t, dir, kind, "build-1", "fp-1", 0)
+	endSecond := registered(t, dir, kind, "build-2", "fp-2", time.Hour)
+	NewBuilds("fp-2", "build-2").Observe(dir, "fp-2", at(time.Hour+time.Second))
+	if g, start := oldest("fp-3", 2*time.Hour+time.Minute); !g.Pinned || !start {
+		t.Fatalf("past the bound: %+v, start %t", g, start)
+	}
+
+	endThird := registered(t, dir, kind, "build-3", "fp-3", 2*time.Hour+time.Minute)
+	host := NewBuilds("fp-3", "build-3") // the next build's host
+	host.Observe(dir, "fp-3", at(2*time.Hour+2*time.Minute))
+	endSecond()
+	report, _ := host.Observe(dir, "fp-3", at(2*time.Hour+3*time.Minute))
+	if g := report.Runners[0]; !g.Pinned || g.DrainingSince == nil || !g.DrainingSince.Equal(at(time.Hour)) {
+		t.Fatalf("the middle build ended: the host reports the oldest as %+v, want it pinned since %v", g, at(time.Hour))
+	}
+	if g, start := oldest("fp-4", 2*time.Hour+4*time.Minute); !g.Pinned || !start {
+		t.Fatalf("the middle build ended: %+v, start %t; the next build's runner waits another hour", g, start)
+	}
+
+	// Alone it is current again and takes new sessions, so its next drain has a time of its own.
+	endThird()
+	host.Observe(dir, "fp-3", at(3*time.Hour))
+	if g, _ := oldest("fp-3", 3*time.Hour); !g.Current || g.Pinned || !g.DrainingSince.IsZero() {
+		t.Fatalf("left alone: %+v", g)
+	}
+	registered(t, dir, kind, "build-5", "fp-5", 4*time.Hour)
+	host.Observe(dir, "fp-5", at(4*time.Hour+time.Second))
+	if g, _ := oldest("fp-5", 4*time.Hour+time.Minute); g.Pinned || !g.DrainingSince.Equal(at(4*time.Hour)) {
+		t.Fatalf("draining again: %+v, want since %v", g, at(4*time.Hour))
 	}
 }
 

@@ -46,6 +46,9 @@ type Record struct {
 	// Exe is the Fingerprint of the program the runner runs: the service and the host tell the installed build's
 	// runner (current) from an older one (draining) by it.
 	Exe string `json:"exe,omitempty"`
+	// DrainStarted is when the runner began to drain, zero for a kind's current one. The host adds it (KeepDrainStart),
+	// so runners of older builds have it too, and the next host reads the same.
+	DrainStarted time.Time `json:"drain_started,omitzero"`
 }
 
 // Entry is a record and whether its runner still holds its lock.
@@ -105,16 +108,27 @@ func Register(dir string, rec Record) (*Lease, error) {
 		return nil, err
 	}
 	rec.PID, rec.Start, rec.At = os.Getpid(), osproc.Identify(os.Getpid()).Start, time.Now().UTC()
-	raw, _ := json.Marshal(rec)
-	tmp := path + ".json.tmp"
-	if err = os.WriteFile(tmp, raw, 0o600); err == nil {
-		err = os.Rename(tmp, path+".json")
-	}
-	if err != nil {
+	if err := rec.write(path); err != nil {
 		_ = lock.Close()
 		return nil, err
 	}
 	return &Lease{lock: lock, path: path}, nil
+}
+
+// write replaces the record at path whole.
+func (r Record) write(path string) error {
+	raw, _ := json.Marshal(r)
+	tmp := path + ".json.tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path+".json")
+}
+
+// KeepDrainStart notes in rec's record when its runner began to drain, or, with a zero time, that it no longer does.
+func KeepDrainStart(dir string, rec Record, at time.Time) error {
+	rec.DrainStarted = at
+	return rec.write(base(dir, rec.Kind, rec.Gen))
 }
 
 // List reads every record in dir with whether its runner is alive: its lock is held (taking it for an instant to see,
