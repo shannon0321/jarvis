@@ -1123,7 +1123,7 @@ func (s *Service) workerTurnSettledAt(ctx context.Context, machine string, row p
 	}
 	machine = s.canonical(machine)
 	t, ok := s.openTodoOfAgent(machine, row.SessionID)
-	if !ok || t.Supervision == nil || isTodoSupervisorTurn(t, machine, row.SessionID) {
+	if !ok || t.Supervision == nil || isTodoSupervisorTurn(t, machine, row.SessionID) || s.isTodoHelperSession(t, machine, row.SessionID) {
 		return false
 	}
 	row.MachineID = machine
@@ -1149,7 +1149,7 @@ func (s *Service) workerStop(ctx context.Context, t Todo, row proto.Session, key
 }
 
 func (s *Service) workerStopAt(ctx context.Context, t Todo, row proto.Session, key, text string, early bool, at time.Time) {
-	if isTodoSupervisorTurn(t, s.canonical(row.MachineID), row.SessionID) || t.Holds.Outside {
+	if isTodoSupervisorTurn(t, s.canonical(row.MachineID), row.SessionID) || s.isTodoHelperSession(t, row.MachineID, row.SessionID) || t.Holds.Outside {
 		return
 	}
 	if key == "" {
@@ -1246,7 +1246,9 @@ func (s *Service) reportCausalTurn(_ context.Context, t Todo, machine, session s
 func (s *Service) reviewedWorker(t Todo) (proto.Session, bool) {
 	a, found := workerAgent(t)
 	row, listed := s.rawNodeSession(s.canonical(a.MachineID), a.SessionID)
-	return row, found && a.Active() && listed && supervision.CountActive(t.Agents, func(b TodoAgent) bool { return b.Active() && !isTodoSupervisorRow(t, b) }) == 1
+	return row, found && a.Active() && listed && supervision.CountActive(t.Agents, func(b TodoAgent) bool {
+		return b.Active() && !isTodoSupervisorRow(t, b) && !isTodoHelperRow(t, b, s.canonical)
+	}) == 1
 }
 
 // reviewedTurn is the worker turn a verdict on t covers now: its reviewedWorker's session and causal coordinate, and
@@ -1333,7 +1335,7 @@ func (s *Service) stoppedToWait(ctx context.Context, t Todo, g superviseSignal) 
 }
 
 func (s *Service) workerTurnFault(ctx context.Context, t Todo, machine, session, detail string) {
-	if isTodoSupervisorTurn(t, s.canonical(machine), session) {
+	if isTodoSupervisorTurn(t, s.canonical(machine), session) || s.isTodoHelperSession(t, machine, session) {
 		return
 	}
 	row, ok := s.session(ctx, machine, session)

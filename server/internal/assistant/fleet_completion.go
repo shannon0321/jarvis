@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -45,6 +46,33 @@ func (s *Service) completionChildrenRunning(machine string, root proto.Session) 
 				return true
 			}
 			seen[parent] = true
+		}
+	}
+	return s.runningHelpersFor(machine, root.SessionID)
+}
+
+// runningHelpersFor reports whether any spawned helper of machine/session on its open to-do is still running.
+// Such a helper answers to its asker, so the asker is not treated as stopped while it waits on the helper.
+func (s *Service) runningHelpersFor(machine, sid string) bool {
+	if sid == "" {
+		return false
+	}
+	canon := s.canonical(machine)
+	t, ok := s.openTodoOfAgent(canon, sid)
+	if !ok {
+		return false
+	}
+	for _, a := range t.Agents {
+		if !a.Active() || a.Source != "spawned" || a.Via == "" {
+			continue
+		}
+		pm, ps, ok := strings.Cut(a.Via, "/")
+		if !ok || ps != sid || s.canonical(pm) != canon {
+			continue
+		}
+		if row, listed := s.session(context.Background(), a.MachineID, a.SessionID); listed &&
+			(row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked || backgroundRunning(row)) {
+			return true
 		}
 	}
 	return false

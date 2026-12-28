@@ -180,7 +180,8 @@ func (s *Service) orphanOf(id string) (TodoOrphan, bool) {
 func (s *Service) orphanAgents(ctx context.Context, t Todo, reachable map[string]bool, lists map[string]map[string]proto.Session, failed map[string]bool) (agents []orphanAgent, known bool) {
 	for _, a := range t.Agents {
 		// A planned leader's disappearance still needs the dispatcher's attention; a supervisor's is told by supervisorGone.
-		if a.ReleasedAt != nil || a.DismissedAt != nil || isTodoSupervisorRow(t, a) && supervisesOthers(t) {
+		// A helper whose asker is still assigned answers to its asker rather than orphaning the to-do.
+		if a.ReleasedAt != nil || a.DismissedAt != nil || isTodoSupervisorRow(t, a) && supervisesOthers(t) || isTodoHelperRow(t, a, s.canonical) {
 			continue
 		}
 		oa := orphanAgent{machine: a.MachineID, session: a.SessionID, reachable: reachable[a.MachineID], linked: a.LinkedAt}

@@ -153,7 +153,42 @@ func (d *Domain) Register(ctx context.Context, owner Ref, probe Probe, timeout t
 // WatchOpening tracks the first turn of a confirmed peer launch. The launch ID identifies the same wake on retry.
 func (d *Domain) WatchOpening(ctx context.Context, launchID string, owner, peer Ref) error {
 	probe := Probe{ConditionProbe: proto.ConditionProbe{Kind: "event"}, Subject: "session_id", Machine: peer.Machine, ID: peer.Session, Target: "finished"}
-	_, _, err := d.register(ctx, "watch_"+launchID, owner, probe, maxLifetime, false, proto.ConditionSample{})
+	now := d.d.Clock.Now().UTC()
+	w := Watch{
+		WatchSummary: assistantwire.WatchSummary{ID: "watch_" + launchID, Kind: probe.Kind, State: waiting, Deadline: now.Add(maxLifetime)},
+		Owner:        owner, Probe: probe, Next: now, Opening: true,
+	}
+	if err := d.insertWatch(ctx, w); err != nil {
+		return err
+	}
+	d.Signal()
+	d.d.Host.Refresh(ctx)
+	return nil
+}
+
+// CancelOpeningFor silently cancels any pending opening watch on peer owned by owner once peer has already written back
+// to owner, so owner is not woken twice for the same helper turn.
+func (d *Domain) CancelOpeningFor(ctx context.Context, owner, peer Ref) error {
+	changed := false
+	err := d.update(ctx, func(s *State) bool {
+		for id, w := range s.Watches {
+			if !w.Opening || w.Owner.Machine != owner.Machine || w.Owner.Session != owner.Session {
+				continue
+			}
+			if !w.Probe.SessionEvent() || w.Probe.Machine != peer.Machine || w.Probe.ID != peer.Session {
+				continue
+			}
+			if w.State != waiting && !w.Pending {
+				continue
+			}
+			w.State, w.Pending, w.Callback = canceled, false, ""
+			s.Watches[id], changed = w, true
+		}
+		return changed
+	})
+	if err == nil && changed {
+		d.d.Host.Refresh(ctx)
+	}
 	return err
 }
 

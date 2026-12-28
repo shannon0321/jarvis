@@ -572,7 +572,13 @@ func (h decisionsHost) TodoRoute(ctx context.Context, id string) (decisions.Todo
 		}
 		return &decisions.Session{Machine: a.MachineID, ID: a.SessionID}
 	}
-	out := decisions.TodoRoute{Found: true, Open: taskOpen(t), Supervisor: live(todoSupervisorAgent(t)), Worker: live(workerAgent(t)),
+	lead, hasLead := todoSupervisorAgent(t)
+	if !hasLead && t.Supervision != nil {
+		if machine, sid, ok := parseLeaderRef(t.Supervision.Supervisor); ok {
+			lead, hasLead = TodoAgent{MachineID: machine, SessionID: sid}, true
+		}
+	}
+	out := decisions.TodoRoute{Found: true, Open: taskOpen(t), Supervisor: live(lead, hasLead), Worker: live(workerAgent(t)),
 		Waiting: t.Supervision != nil && supervision.Quiescent(t.Supervision.ControlPhaseFor(t))}
 	if row, ok := h.s.reviewedWorker(t); ok && taskAgentSettled(row) {
 		out.Last = row.LastText

@@ -371,6 +371,8 @@ func (s *Domain) a2aCreateResult(ctx context.Context, st Store, m *message) (a2a
 	if m.Start.Pending {
 		out.Session = ""
 		out.Note = "It is still starting. Its first message to you, or Persona's notice if it does not start, comes as a new message."
+	} else if out.Note == "" {
+		out.Note = "Its reply or completion notice arrives as a new message; carry on or end your turn instead of polling."
 	}
 	return out, nil
 }
@@ -524,7 +526,7 @@ func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session 
 			m.TargetSession = session.SessionID
 			m.Start.Title, m.Start.Ran = session.Title, session.Launcher
 			m.State, m.Why = a2aDelivered, ""
-			if m.Start.ByMain && m.Start.ParentTask == "" && session.StartError == "" && s.watchOpening != nil {
+			if session.StartError == "" && s.watchOpening != nil {
 				if watchErr := s.watchOpening(ctx, m.ID, m.source(), m.target()); watchErr != nil {
 					s.logf("A2A opening watch %s: %v", m.ID, watchErr)
 					m.Why = "completion watch registration failed"

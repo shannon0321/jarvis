@@ -268,3 +268,122 @@ func TestConditionMCPQuiescesAnAttachedTaskAndWakesItsSessionOnce(t *testing.T) 
 		t.Fatalf("unexpected wake: %v, supervisor notices %v", f.sentOnce, f.notices())
 	}
 }
+
+// A helper started by a worker with a2a_create answers to that worker (even across computers) rather than waking Main:
+// - when the helper finishes or dies without replying, the worker is woken and Main hears nothing;
+// - when the helper already sent an a2a_send back to the worker, the opening watch does not wake the worker a second time;
+// - while the helper runs, the worker is not treated as stopped;
+// - once the worker is released, the helper counts as a worker and reports to Main.
+func TestWorkerHelperAnswersToItsAskerNotMain(t *testing.T) {
+	setup := func(t *testing.T) (*Service, *fakeHub, Todo, string) {
+		t.Helper()
+		ctx := t.Context()
+		store := &a2aLaunchTestStore{DB: todoTestDB(t)}
+		s, f := newQuietServiceOn(t, store)
+		store.process = s.agents.ProcessMessage
+		pinConditionClock(s)
+		f.devices = []Device{{ID: "server", Online: true}, {ID: "box-a", Online: true}, {ID: "box-b", Online: true}}
+		f.launcherList = []proto.Launcher{{Name: "codex", Agent: "codex"}}
+		f.agentModels = map[string][]proto.AgentModel{"codex": {{ID: "demo-model"}}}
+		f.startReply = func(args map[string]any, row *proto.Session) {
+			row.MachineID, row.SessionID, row.Launcher = "box-b", args["session_id"].(string), "codex"
+			row.Status, row.Starting = proto.StatusWorking, false
+			f.sessions["box-b"] = []proto.Session{*row}
+		}
+		f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusIdle})
+		f.setSessions("box-a", proto.Session{MachineID: "box-a", SessionID: "worker-1", Cwd: "/project", Agent: "codex", Status: proto.StatusIdle})
+		f.setSessions("box-b")
+		task, err := s.createTodo(ctx, "Audit module", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.linkTodoAgent(ctx, task.ID, "box-a", "worker-1", "Worker", "/project", "codex"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, task.ID, "conv1", []string{"Audit complete"}, 0); err != nil {
+			t.Fatal(err)
+		}
+		res := s.mcpCallRun(ctx, "box-a", "worker-1", "a2a_create", json.RawMessage(
+			`{"machine_id":"box-b","cwd":"/project","launcher":"codex","model":"demo-model","prompt":"Review the diff."}`), false)
+		var created struct {
+			Session string `json:"session_id"`
+			Note    string `json:"note"`
+		}
+		if res.IsError || json.Unmarshal([]byte(resultText(res)), &created) != nil || created.Session == "" || !strings.Contains(created.Note, "instead of polling") {
+			t.Fatalf("a2a_create: %+v", res)
+		}
+		// Link helper onto the same to-do as a spawned helper (Via: box-a/worker-1).
+		if err := s.linkTodoAgentWithSource(ctx, task.ID, "box-b", created.Session, "Reviewer", "/project", "codex", "", "spawned", "box-a/worker-1"); err != nil {
+			t.Fatal(err)
+		}
+		stepConditions(t, s)
+		return s, f, task, created.Session
+	}
+
+	t.Run("helper finishes without replying wakes worker across computers and never Main", func(t *testing.T) {
+		s, f, task, helperID := setup(t)
+		ctx := t.Context()
+		// While helper runs on box-b, worker-1 resting on box-a must not count as stopped.
+		workerIdle := proto.Session{MachineID: "box-a", SessionID: "worker-1", Cwd: "/project", Agent: "codex", Status: proto.StatusDone,
+			Facets: &proto.SessionFacets{Turn: &proto.TurnState{ID: "turn-w1", StartedAt: time.Now().Add(time.Second)}}}
+		if s.workerTurnSettled(ctx, "box-a", workerIdle) {
+			t.Fatal("worker was treated as stopped while its helper is still running")
+		}
+		// Helper finishes its turn without calling a2a_send.
+		helperDone := proto.Session{MachineID: "box-b", SessionID: helperID, Cwd: "/project", Agent: "codex", Status: proto.StatusDone, State: proto.StateUnread,
+			Facets: &proto.SessionFacets{Turn: &proto.TurnState{ID: "turn-h1", StartedAt: time.Now().Add(time.Second)}}}
+		f.setSessions("box-b", helperDone)
+		if s.workerTurnSettled(ctx, "box-b", helperDone) {
+			t.Fatal("helper turn triggered supervisor worker_stopped while its asker is active")
+		}
+		s.SessionsChanged(ctx, DeviceSessions{MachineID: "box-b", Sessions: []proto.Session{helperDone}})
+		stepConditions(t, s)
+		stepConditions(t, s)
+		if got := sendOnces(f); len(got) != 1 || got[0]["session_id"] != "worker-1" ||
+			!strings.Contains(got[0]["text"].(string), "Session: box-b/"+helperID+". Observed: done.") {
+			t.Fatalf("want one helper completion wake to worker-1, got %v", got)
+		}
+		if len(f.noticesTo("conv1")) != 0 || stopPending(s, task.ID) {
+			t.Fatalf("Main was woken by helper: notices=%v pending=%v", f.noticesTo("conv1"), stopPending(s, task.ID))
+		}
+	})
+
+	t.Run("helper already replied via a2a_send does not double-wake worker", func(t *testing.T) {
+		s, f, _, helperID := setup(t)
+		ctx := t.Context()
+		replyRes := s.mcpCallRun(ctx, "box-b", helperID, "a2a_send", json.RawMessage(
+			`{"machine_id":"box-a","session_id":"worker-1","text":"Review passed: 0 P0/P1."}`), false)
+		if replyRes.IsError {
+			t.Fatalf("a2a_send reply failed: %+v", replyRes)
+		}
+		before := len(sendOnces(f))
+		helperDone := proto.Session{MachineID: "box-b", SessionID: helperID, Cwd: "/project", Agent: "codex", Status: proto.StatusDone, State: proto.StateUnread}
+		f.setSessions("box-b", helperDone)
+		s.SessionsChanged(ctx, DeviceSessions{MachineID: "box-b", Sessions: []proto.Session{helperDone}})
+		stepConditions(t, s)
+		stepConditions(t, s)
+		if after := sendOnces(f); len(after) != before {
+			t.Fatalf("worker was woken again after helper already sent a2a_send: %v", after[before:])
+		}
+	})
+
+	t.Run("when asker is released helper reports to supervisor", func(t *testing.T) {
+		s, f, task, helperID := setup(t)
+		ctx := t.Context()
+		edit := s.todos.Edit()
+		now := time.Now().UTC()
+		cur := edit.Item(task.ID)
+		for i := range cur.Agents {
+			if cur.Agents[i].SessionID == "worker-1" {
+				cur.Agents[i].ReleasedAt = &now
+			}
+		}
+		edit.Close()
+		helperDone := proto.Session{MachineID: "box-b", SessionID: helperID, Cwd: "/project", Agent: "codex", Status: proto.StatusDone, State: proto.StateUnread,
+			Facets: &proto.SessionFacets{Turn: &proto.TurnState{ID: "turn-h2", StartedAt: time.Now().Add(time.Second)}}}
+		f.setSessions("box-b", helperDone)
+		if !s.workerTurnSettled(ctx, "box-b", helperDone) {
+			t.Fatal("helper did not wake supervisor once its asker was released")
+		}
+	})
+}

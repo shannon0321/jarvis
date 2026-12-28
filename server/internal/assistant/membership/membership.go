@@ -20,6 +20,9 @@ import (
 // SourceLeader is the todo_agents.source of a supervisor Agent. It supervises a to-do and is never one of its members.
 const SourceLeader = "leader"
 
+// SourceSpawned is the todo_agents.source of an Agent started by another Agent of the to-do (its Via names the asker).
+const SourceSpawned = "spawned"
+
 // The states of an assignment. A row with no assignment is a member that works, as every Agent did before members.
 const (
 	StateWorking = "working"
@@ -39,11 +42,24 @@ type Assignment = todorecord.Assignment
 
 // Member is one Agent row of a to-do, as the rules read it.
 type Member struct {
-	Machine, Session, Source string
-	LinkedAt                 time.Time
+	Machine, Session, Source, Via string
+	LinkedAt                      time.Time
 	// Active: the row is neither released nor dismissed.
 	Active     bool
 	Assignment *Assignment
+}
+
+// Helper reports whether m was started by another Agent of rows whose row is still active: such a helper answers to its
+// asker rather than counting as an independent worker of the to-do. Once its asker is gone, it counts as a worker.
+func (m Member) Helper(rows []Member) bool {
+	if m.Source != SourceSpawned || m.Via == "" {
+		return false
+	}
+	pm, ps, ok := strings.Cut(m.Via, "/")
+	if !ok || pm == "" || ps == "" {
+		return false
+	}
+	return slices.ContainsFunc(rows, func(b Member) bool { return b.Active && b.Same(pm, ps) })
 }
 
 // Working says m is a working member: an unreleased row of an Agent that is not the to-do's supervisor Agent.
@@ -65,9 +81,9 @@ func (m Member) Title(row string) string {
 	return row
 }
 
-// Working are the working members of rows, in their order.
+// Working are the working members of rows, in their order. Helpers whose asker is still assigned are excluded.
 func Working(rows []Member) []Member {
-	return slices.DeleteFunc(slices.Clone(rows), func(m Member) bool { return !m.Working() })
+	return slices.DeleteFunc(slices.Clone(rows), func(m Member) bool { return !m.Working() || m.Helper(rows) })
 }
 
 // Started is when the work began: the earliest link of any Agent of rows that is not a supervisor Agent, released ones

@@ -145,7 +145,7 @@ func taskAgentsSettled(t Todo, agents []proto.Session) bool {
 	gone := supersededAgents(t, agents)
 	expected := 0
 	for _, a := range t.Agents {
-		if a.ReleasedAt == nil && a.DismissedAt == nil && !isTodoSupervisorRow(t, a) && !gone[[2]string{a.MachineID, a.SessionID}] {
+		if a.ReleasedAt == nil && a.DismissedAt == nil && !isTodoSupervisorRow(t, a) && !isTodoHelperRow(t, a, nil) && !gone[[2]string{a.MachineID, a.SessionID}] {
 			expected++
 		}
 	}

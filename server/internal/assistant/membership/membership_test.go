@@ -258,6 +258,21 @@ func TestCheckTeamBoundsTheAgentsOfOneTask(t *testing.T) {
 	}
 }
 
+func TestHelpersAreExcludedFromWorkingWhileTheirAskerIsAssigned(t *testing.T) {
+	t.Parallel()
+	rows := []Member{
+		{Machine: "box", Session: "worker", Source: "manual", Active: true},
+		{Machine: "other", Session: "helper", Source: SourceSpawned, Via: "box/worker", Active: true},
+	}
+	if got := Working(rows); len(got) != 1 || got[0].Session != "worker" {
+		t.Fatalf("while asker active: Working = %+v, want [worker]", got)
+	}
+	rows[0].Active = false
+	if got := Working(rows); len(got) != 1 || got[0].Session != "helper" {
+		t.Fatalf("after asker gone: Working = %+v, want [helper]", got)
+	}
+}
+
 // DoneAside says machine/session reported its part done while another working member's part is not: its silence is the
 // end of its part, not something to report. With every part done, or the Agent alone, nothing is aside.
 func DoneAside(rows []Member, machine, session string) bool {

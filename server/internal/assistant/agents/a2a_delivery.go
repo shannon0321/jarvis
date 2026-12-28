@@ -458,7 +458,13 @@ func (s *Domain) fail(ctx context.Context, st Store, m *message, why string) err
 // may make no more of (dispatch generation 1), so that two sessions' rules cannot answer each other for ever.
 // Persona's own notices are no message between sessions.
 func (s *Domain) received(ctx context.Context, m *message) {
-	if s.hooks == nil || m.Owner == noticeOwner || m.SourceSession == "" {
+	if m.Owner == noticeOwner || m.SourceSession == "" {
+		return
+	}
+	if m.Start == nil && s.peerReplied != nil {
+		s.peerReplied(context.WithoutCancel(ctx), m.source(), m.target())
+	}
+	if s.hooks == nil {
 		return
 	}
 	cause := causalContext(m.Causal)

@@ -53,7 +53,7 @@ func (s *Service) taskAgentsIn(ctx context.Context, t Todo, lists machineSession
 func activeTaskLinks(t Todo) iter.Seq[tasks.AgentLink] {
 	return func(yield func(tasks.AgentLink) bool) {
 		for _, agent := range t.Agents {
-			if agent.ReleasedAt != nil || agent.DismissedAt != nil {
+			if agent.ReleasedAt != nil || agent.DismissedAt != nil || isTodoHelperRow(t, agent, nil) {
 				continue
 			}
 			if !yield(tasks.AgentLink{Machine: agent.MachineID, Session: agent.SessionID, Supervisor: isTodoSupervisorRow(t, agent)}) {

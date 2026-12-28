@@ -389,6 +389,9 @@ func (s *Domain) a2aSend(ctx context.Context, st Store, cfg assistantwire.A2ACon
 	}); err != nil {
 		return nil, err
 	}
+	if m.State != a2aFailed && s.peerReplied != nil {
+		s.peerReplied(context.WithoutCancel(ctx), m.source(), m.target())
+	}
 	s.Wake()
 	out := a2aSent{Ref: to, Title: a2aTitle(sess, to), Launcher: sess.Agent, Delivery: "delivering"}
 	switch m.State {

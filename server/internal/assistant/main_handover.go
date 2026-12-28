@@ -12,6 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db"
@@ -144,17 +145,21 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, hel
 		moved = true
 	}
 	if t.Supervision != nil {
-		pending := false
+		pending, awaitingMain := false, false
 		v, changed, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
 			above := v.Above == from // the conversation above a supervisor Agent follows the main conversation
 			if above {
 				v.Above = to
 			}
+			cur := t
+			cur.Supervision = v
 			if !heldBy(v) {
+				awaitingMain = above && cur.AwaitingMain()
 				return above // a leader's, or moved meanwhile
 			}
 			v.Supervisor = to
 			pending = v.State == reviewPending
+			awaitingMain = cur.AwaitingMain()
 			return true
 		})
 		switch {
@@ -168,6 +173,23 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, hel
 			if queued && from != to || pending && !queued {
 				s.turnsTold(ctx, s.takePending(t.ID, sigWorkerStopped, sigCheckDue)) // what is still on its way says no more than this
 				s.signal(superviseSignal{Todo: t.ID, Kind: sigWorkerStopped, Key: reviewKey(&v), Detail: "the main conversation changed; this task is handed to you for review"})
+			}
+			if awaitingMain && from != to {
+				if last := v.LastReview(); last != nil {
+					s.takePending(t.ID, supervision.MainCloseout)
+					g := superviseSignal(supervision.CloseoutSignal(t.ID, *last))
+					g.Key = g.Key + "#handover:" + to
+					_ = s.queueSignal(g)
+				}
+			}
+		}
+	}
+	if moved && from != to {
+		if wb := s.wakeBooks()[sigParentCloseout]; wb != nil {
+			if mark, _ := wb.Of(ctx, t.ID); mark != nil && (mark.Target == "" || mark.Target == from) {
+				wb.Forget(ctx, func(id string) bool { return id == t.ID })
+				baseSet, _, _ := strings.Cut(mark.Key, "#")
+				s.signal(superviseSignal{Todo: t.ID, Kind: sigParentCloseout, Key: baseSet + "#handover:" + to, To: to})
 			}
 		}
 	}

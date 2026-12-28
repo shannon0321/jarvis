@@ -38,6 +38,14 @@ func (s *Service) newAgentsDomain() *agents.Domain {
 				conditions.Ref{Machine: s.canonical(caller.Machine), Session: caller.Session},
 				conditions.Ref{Machine: s.canonical(peer.Machine), Session: peer.Session})
 		},
+		PeerReplied: func(ctx context.Context, peer, target agents.Ref) {
+			if s.conditions == nil {
+				return
+			}
+			_ = s.conditions.CancelOpeningFor(ctx,
+				conditions.Ref{Machine: s.canonical(target.Machine), Session: target.Session},
+				conditions.Ref{Machine: s.canonical(peer.Machine), Session: peer.Session})
+		},
 		StartTimeout: func() time.Duration { return agentStartTimeout }, Logf: s.logf, Peers: s.peerA2A, Standing: agentStanding{s},
 		Roles: agentRoles{s},
 	})

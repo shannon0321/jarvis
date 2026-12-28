@@ -64,9 +64,47 @@ func isMemberSupervised(t Todo) bool {
 func todoMembers(t Todo) []membership.Member {
 	out := make([]membership.Member, len(t.Agents))
 	for i, a := range t.Agents {
-		out[i] = membership.Member{Machine: a.MachineID, Session: a.SessionID, Source: a.Source, LinkedAt: a.LinkedAt, Active: a.Active(), Assignment: a.Assignment}
+		out[i] = membership.Member{Machine: a.MachineID, Session: a.SessionID, Source: a.Source, Via: a.Via, LinkedAt: a.LinkedAt, Active: a.Active(), Assignment: a.Assignment}
 	}
 	return out
+}
+
+// isTodoHelperRow reports whether a is a helper started by another active Agent of t (its Via names the asker).
+// While its asker is still assigned, the helper answers to its asker instead of waking the to-do's supervisor.
+func isTodoHelperRow(t Todo, a TodoAgent, canonical func(string) string) bool {
+	if a.Source != membership.SourceSpawned || a.Via == "" {
+		return false
+	}
+	pm, ps, ok := strings.Cut(a.Via, "/")
+	if !ok || pm == "" || ps == "" {
+		return false
+	}
+	if canonical != nil {
+		pm = canonical(pm)
+	}
+	for _, b := range t.Agents {
+		if !b.Active() || b.SessionID != ps {
+			continue
+		}
+		bm := b.MachineID
+		if canonical != nil {
+			bm = canonical(bm)
+		}
+		if bm == pm {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) isTodoHelperSession(t Todo, machine, sid string) bool {
+	machine = s.canonical(machine)
+	for _, a := range t.Agents {
+		if a.Active() && a.SessionID == sid && s.canonical(a.MachineID) == machine {
+			return isTodoHelperRow(t, a, s.canonical)
+		}
+	}
+	return false
 }
 
 func todoWorkingMembers(t Todo) []membership.Member { return membership.Working(todoMembers(t)) }
@@ -1215,7 +1253,7 @@ func workerAgent(t Todo) (TodoAgent, bool) {
 	var pick TodoAgent
 	found := false
 	for _, a := range t.Agents {
-		if a.SessionID == "" || a.Source == sourceLeader { // never the supervisor's own session
+		if a.SessionID == "" || a.Source == sourceLeader || isTodoHelperRow(t, a, nil) { // never the supervisor's own session or an active worker's helper
 			continue
 		}
 		better := !found || a.Active() && !pick.Active() || a.Active() == pick.Active() && a.LinkedAt.After(pick.LinkedAt)

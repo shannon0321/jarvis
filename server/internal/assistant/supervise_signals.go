@@ -727,7 +727,9 @@ func (s *Service) deferCheckDueIfHealthy(ctx context.Context, t Todo, agents []p
 	if v == nil || !supervision.CheckDueEligible(t.DoneAt != nil, t.Cancelled(), v.NextCheckAt, t.ReviewState(), v.Parking(), parkDate, now) {
 		return false
 	}
-	expected := supervision.CountActive(t.Agents, func(a TodoAgent) bool { return a.Active() && !isTodoSupervisorRow(t, a) })
+	expected := supervision.CountActive(t.Agents, func(a TodoAgent) bool {
+		return a.Active() && !isTodoSupervisorRow(t, a) && !isTodoHelperRow(t, a, s.canonical)
+	})
 	_, orphaned := s.orphanOf(t.ID)
 	s.supervise.mu.Lock()
 	pendingUrgent := s.supervise.workerFaults[t.ID] != "" || s.supervise.InFlightUrgent[t.ID] || supervision.HasPendingUrgent(s.supervise.Pending, signalTodoKind, t.ID)
@@ -883,7 +885,9 @@ func supervisionStopped(t Todo, now time.Time, workers func() []proto.Session) (
 // changes nothing twice, or does not recover lost workers within five minutes (supervision.StallBook).
 // asked are the to-dos Persona asked the owner about, who has the question still or answered it a moment ago.
 func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session, lists machineSessions, now time.Time, settle func() time.Duration, asked map[string]bool) {
-	v, bound := t.Supervision, func(a TodoAgent) bool { return a.Active() && !isTodoSupervisorRow(t, a) }
+	v, bound := t.Supervision, func(a TodoAgent) bool {
+		return a.Active() && !isTodoSupervisorRow(t, a) && !isTodoHelperRow(t, a, s.canonical)
+	}
 	bare := v == nil && len(t.Agents) == 0
 	if t.DoneAt != nil || t.Cancelled() || bare && t.PlanID == "" {
 		return // nobody was given a personal to-do
@@ -983,7 +987,7 @@ func (s *Service) hasOpenParts(id string) bool {
 func finishedExits(t Todo, agents []proto.Session) map[string]todorecord.DoneReport {
 	out := map[string]todorecord.DoneReport{}
 	for _, a := range t.Agents {
-		if !a.Active() || isTodoSupervisorRow(t, a) {
+		if !a.Active() || isTodoSupervisorRow(t, a) || isTodoHelperRow(t, a, nil) {
 			continue
 		}
 		var row proto.Session
@@ -1065,7 +1069,7 @@ func (s *Service) workerLostIf(machine string, was turnPrev, sess proto.Session,
 			if _, finished := t.FinishedBy(s.canonical(machine), id, sess); finished {
 				return // it reported done first: finishedExits
 			}
-			if lead, led := todoSupervisorAgent(t); ok && t.Supervision != nil && !(led && lead.SessionID == id) && s.supervise.lost.Allow(machine+"/"+id, now, supervision.LostCooldown) {
+			if lead, led := todoSupervisorAgent(t); ok && t.Supervision != nil && !(led && lead.SessionID == id) && !s.isTodoHelperSession(t, machine, id) && s.supervise.lost.Allow(machine+"/"+id, now, supervision.LostCooldown) {
 				s.signal(superviseSignal{Todo: t.ID, Machine: machine, Session: id, Kind: sigWorkerFault, FaultKind: kind, At: now,
 					Key: kind + ":" + id + "@" + now.UTC().Format(time.RFC3339), Detail: "its worker Agent went " + strings.TrimPrefix(kind, "worker_") + " mid-run"})
 			}

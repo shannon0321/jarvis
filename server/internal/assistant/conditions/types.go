@@ -37,6 +37,9 @@ type Watch struct {
 	Attempts uint
 	Callback string `json:",omitempty"`
 	Pending  bool
+	// Opening marks a first-turn completion watch registered automatically by a2a_create; it is cancelled silently
+	// if the peer messages its starter first so the starter is not woken twice.
+	Opening bool `json:",omitempty"`
 	// Stream marks a system-owned watch whose lifetime is its subject's, never a session's or a to-do's: each new
 	// observation (Sample) is handed to Host.Observed, and the watch ends when the host reports the subject terminal
 	// or at its deadline. Label is the registrant's name for the subject.

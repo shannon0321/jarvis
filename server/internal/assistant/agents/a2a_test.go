@@ -508,7 +508,7 @@ func TestA2ACreateStartsAPeerWhereTheCallerWorks(t *testing.T) {
 		prompts.RelayMessageID(prompt) != start["client_msg_id"] || out.InputID != start["client_msg_id"] {
 		t.Fatalf("start %+v", start)
 	}
-	if out.Machine != "mac" || out.Session == "" || out.Title != "Started" || out.Launcher != "codex" || out.Note != "" {
+	if out.Machine != "mac" || out.Session == "" || out.Title != "Started" || out.Launcher != "codex" || !strings.Contains(out.Note, "instead of polling") {
 		t.Fatalf("a2a_create answered %+v", out)
 	}
 	// The same start again is the one already made.

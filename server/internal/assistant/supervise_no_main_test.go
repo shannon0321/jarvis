@@ -681,6 +681,68 @@ func TestARequestFinishedWhileTheMainConversationIsReplacedGoesToTheNextOne(t *t
 	}
 }
 
+// If the old main conversation was told about a finished parent request (sigParentCloseout) or a supervisor-accepted
+// task awaiting Main closeout (AwaitingMain) but did not close it before being replaced, the new main conversation is
+// told once on handover.
+func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
+	t.Run("parent closeout told to old Main", func(t *testing.T) {
+		s, f := newTodoReadyService(t, &memStore{})
+		off := closeoutClock(s)
+		request := createRequestAndPiece(t, s, "conv1", "Ship auth refresh", "", "", nil)
+		withOwnCriteria(s, request.ID)
+		part := createRequestAndPiece(t, s, "conv1", "Backend token refresh", "", request.ID, nil)
+		if _, err := s.editTodo(t.Context(), part.ID, dbTodoDoneEdit(true)); err != nil {
+			t.Fatal(err)
+		}
+		*off = 2 * time.Minute
+		for range 100 {
+			if supervisionPasses(t, s, f, 1); len(supervisionTo(f, "conv1", sigParentCloseout)) > 0 {
+				break
+			}
+		}
+		if len(supervisionTo(f, "conv1", sigParentCloseout)) != 1 {
+			t.Fatalf("old Main was not told parent closeout: %q", f.noticesTo("conv1"))
+		}
+		putMainAway(t, s, f, "new")
+		next := startNextMain(t, s, f)
+		for range 100 {
+			if supervisionPasses(t, s, f, 1); len(supervisionTo(f, next, sigParentCloseout)) > 0 {
+				break
+			}
+		}
+		if told := supervisionTo(f, next, sigParentCloseout); len(told) != 1 {
+			t.Fatalf("next Main was told %d parent closeouts (want 1): %q", len(told), told)
+		}
+	})
+
+	t.Run("supervisor-accepted task awaiting Main closeout", func(t *testing.T) {
+		s, f, root, _ := seatRequest(t, todoTestDB(t))
+		s.superviseTodo(t.Context(), root.ID, "conv1", []string{"Shipped"}, 0)
+		p := planWithTool(t, s, f, part(root.ID, "merges", map[string]any{"effects": []string{"merge"}}))
+		_, lead := attach(t, s, f, root.ID)
+		if res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, p.ID))); res.IsError {
+			t.Fatalf("supervisor review: %s", resultText(res))
+		}
+		if !todoNow(s, p.ID).AwaitingMain() {
+			t.Fatalf("expected subtask awaiting Main closeout: %+v", todoNow(s, p.ID).Supervision)
+		}
+		waitFor(t, "old Main told closeout", func() bool {
+			s.sendDigest(t.Context())
+			return len(supervisionTo(f, "conv1", supervision.MainCloseout)) == 1
+		})
+		// Old Main is replaced without closing p.ID.
+		putMainAway(t, s, f, "new")
+		next := startNextMain(t, s, f)
+		waitFor(t, "next Main told closeout", func() bool {
+			s.sendDigest(t.Context())
+			return len(supervisionTo(f, next, supervision.MainCloseout)) == 1
+		})
+		if told := supervisionTo(f, next, supervision.MainCloseout); len(told) != 1 {
+			t.Fatalf("next Main was told %d closeouts (want 1): %q", len(told), told)
+		}
+	})
+}
+
 // The start of a main conversation holds its book while the tasks change hands, and a digest holds these three locks
 // while its message waits for that book: the start may wait for none of them.
 func TestTheNextMainConversationStartsWhileASupervisionMessageWaits(t *testing.T) {

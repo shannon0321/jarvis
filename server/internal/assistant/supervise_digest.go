@@ -544,7 +544,8 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 			return prompts.SuperviseEntry{}, false
 		}
 		r := *t.Supervision.LastReview()
-		if g.Key != supervision.CloseoutSignal(t.ID, r).Key {
+		baseKey, _, _ := strings.Cut(g.Key, "#handover:")
+		if baseKey != supervision.CloseoutSignal(t.ID, r).Key {
 			return prompts.SuperviseEntry{}, false
 		}
 		e := supervision.CloseoutEntry(*t.Supervision.Control.Closeout, t.ID, t.Title, deeplink.Todo(t.ID), r, t.Supervision.CriterionEvidence, s.closeoutFresh(t, r))

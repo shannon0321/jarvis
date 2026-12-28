@@ -578,3 +578,26 @@ func TestASupervisorsMachinesListIsDeferredReadOnlyAndExcludesWorkMachines(t *te
 		t.Fatalf("supervisor machines_list leaked work machine corp-box: %+v", seen)
 	}
 }
+
+// A subtask supervised by a goal's supervisor Agent carries no SourceLeader row of its own in t.Agents, only
+// t.Supervision.Supervisor = leaderRef. TodoRoute must still resolve that supervisor Agent so owner answers go
+// to the supervisor rather than directly to the worker.
+func TestOwnerAnswerToSubtaskSupervisorsQuestionGoesToSupervisorNotWorker(t *testing.T) {
+	s, f, root, parts := seatRequest(t, todoTestDB(t), "backend")
+	_, lead := attach(t, s, f, root.ID)
+	sub := todoNow(s, parts[0].ID)
+	if _, direct := todoSupervisorAgent(sub); direct {
+		t.Fatalf("precondition: expected subtask to carry leaderRef on Supervision.Supervisor, not a SourceLeader row: %+v", sub.Agents)
+	}
+	f.setSessions(lead.MachineID,
+		proto.Session{MachineID: lead.MachineID, SessionID: lead.SessionID, Status: proto.StatusIdle},
+		proto.Session{MachineID: sub.Agents[0].MachineID, SessionID: sub.Agents[0].SessionID, Status: proto.StatusIdle},
+	)
+	route, err := (decisionsHost{s}).TodoRoute(t.Context(), sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route.Supervisor == nil || route.Supervisor.ID != lead.SessionID {
+		t.Fatalf("TodoRoute(%s).Supervisor = %+v, want %s/%s (Worker=%+v)", sub.ID, route.Supervisor, lead.MachineID, lead.SessionID, route.Worker)
+	}
+}
