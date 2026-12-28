@@ -31,6 +31,13 @@ const lookKey = "look" // the setting: the chosen look
 // builtinLookNames are the names of the looks the apps draw (extension.BuiltinLooks), shown on the picker's cards.
 var builtinLookNames = map[string]string{
 	extension.DefaultLook: "hub-looks.butler",
+	"persona-bob":         "hub-looks.bob",
+	"persona-beard":       "hub-looks.beard",
+	"persona-headphones":  "hub-looks.headphones",
+	"persona-hood":        "hub-looks.hood",
+	"persona-glasses":     "hub-looks.glasses",
+	"persona-robot":       "hub-looks.robot",
+	"persona-cap":         "hub-looks.cap",
 	extension.MochiLook:   "hub-looks.mochi",
 }
 

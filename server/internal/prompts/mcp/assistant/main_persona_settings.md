@@ -1,4 +1,4 @@
-List settings by prefix. Describe a key before editing it, including `launchers` and `connections.a2a`. Writes return a revert token. Self changes probe first and roll back if the next turn fails. Use native owner cards for gateways, connections and secrets. Keep secrets out of chat and preserve the owner's scope and authorization quotes. See tool_info("persona_settings") for context_policy, model uses and rollback.
+List settings by prefix. Describe a key before editing it, including `launchers` and `connections.a2a`. A new name for you or the owner is `assistant.name` or `assistant.owner_name`. Writes return a revert token. Self changes probe first and roll back if the next turn fails. Use native owner cards for gateways, connections and secrets. Keep secrets out of chat and preserve the owner's scope and authorization quotes. See tool_info("persona_settings") for context_policy, model uses and rollback.
 
 ```json
 {

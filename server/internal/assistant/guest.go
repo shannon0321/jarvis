@@ -187,7 +187,7 @@ func (s *Service) checkGuest(ctx context.Context, g *GuestSpec) error {
 // guest conversations refuses: nothing starts there.
 func (s *Service) guestPrepare(ctx context.Context, machine string) (string, error) {
 	hello := s.hello(ctx)
-	md := prompts.RenderAssistantGuestRules(prompts.AssistantGuestRules{Owner: strings.TrimSpace(hello.Owner), Language: answerLanguage(hello.Locale)})
+	md := prompts.RenderAssistantGuestRules(prompts.AssistantGuestRules{Owner: s.ownerName(ctx), Language: answerLanguage(hello.Locale)})
 	var prep struct {
 		Cwd string `json:"cwd"`
 	}

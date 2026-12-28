@@ -14,8 +14,11 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/replylang"
 	"github.com/shannon0321/jarvis/server/internal/assistant/saved"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
 // The table behind most of persona_settings' assistant keys: one settings.Field per key describes its value,
@@ -94,7 +97,41 @@ func (s *Service) profileFields() []settings.Field {
 			Get:   s.fromSettings(func(v Settings) any { return v.ReplyLanguage }), Write: s.profileWrite(func(v *Settings, val any) { v.ReplyLanguage = val.(string) })},
 		s.machineField(),
 		s.machineExecField(), // machine_exec.go
+		s.ownerNameField(),
 	}
+}
+
+// ownerNameField is assistant.owner_name, what the owner is called: saved with the Names page's checks.
+func (s *Service) ownerNameField() settings.Field {
+	return settings.Field{Key: "assistant.owner_name", Kind: settings.JSON, About: prompts.RenderNameSetting(true), Value: "a name",
+		Decode: func(raw json.RawMessage) (any, error) {
+			var val string
+			if err := json.Unmarshal(raw, &val); err != nil {
+				return nil, errors.New("value must be a name")
+			}
+			name, err := identity.Name(val)
+			var refused *identity.NameError
+			if errors.As(err, &refused) && refused.Code == identity.CodeReservedName {
+				return nil, fmt.Errorf("%q is the app's own name, not the owner's: ask what to call them", refused.Name)
+			}
+			return name, err
+		},
+		Get: func(ctx context.Context) (any, error) {
+			o, err := s.owner.Now(ctx)
+			return o.Name, err
+		},
+		Write: func(ctx context.Context, val any) error {
+			_, err := s.owner.Set(ctx, assistantwire.OwnerPut{Name: refOf(val.(string))})
+			return err
+		},
+		Meta: settings.Meta{Applies: "at once, in every app", Schema: json.RawMessage(`{"type":"string","minLength":1,"maxLength":40}`),
+			Raw: func(ctx context.Context) (json.RawMessage, error) {
+				o, err := s.owner.Now(ctx)
+				if err != nil || o.Name == "" {
+					return nil, err // nothing to revert to
+				}
+				return json.Marshal(o.Name)
+			}}}
 }
 
 // machineField is where the main chat runs: the computer its conversations start on (the launcher is assistant.launcher).

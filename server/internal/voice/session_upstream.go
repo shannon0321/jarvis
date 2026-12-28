@@ -48,6 +48,8 @@ func (c *conversation) connect(woken bool) error {
 	dctx, cancel := context.WithTimeout(c.ctx, startTimeout)
 	defer cancel()
 	bound := c.bind(dctx) // the bound conversation as it is now, read while the socket connects
+	named := make(chan string, 1)
+	go func() { named <- c.pl.hub.assistantName(dctx) }() // read meanwhile too: a rename reaches the next session
 	up, err := c.dial(dctx, p, w, model)
 	if err != nil {
 		return err
@@ -61,7 +63,7 @@ func (c *conversation) connect(woken bool) error {
 	snap, waiting := c.snap, c.waiting()
 	c.mu.Unlock()
 	in := prompts.VoiceInstructions{
-		Lang: string(c.language()), Owner: c.pl.cfg.Owner, Notes: c.pl.cfg.Notes, History: clipHistory(history),
+		Lang: string(c.language()), Name: <-named, Owner: c.pl.cfg.Owner, Notes: c.pl.cfg.Notes, History: clipHistory(history),
 		Target: snap, Waiting: waiting, Paused: woken,
 	}
 	var rate int

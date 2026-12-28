@@ -56,7 +56,7 @@ func TestUILanguageSetting(t *testing.T) {
 		return out
 	}
 	listed := false
-	for _, s := range h.selfSettings() {
+	for _, s := range h.selfSettings("assistant") {
 		listed = listed || s.Key == "ui.language" && s.Title != "" && !strings.Contains(s.Title, "title_") && strings.Contains(s.About, "en") && strings.Join(s.Actions(), ",") == "get,set"
 	}
 	if !listed {

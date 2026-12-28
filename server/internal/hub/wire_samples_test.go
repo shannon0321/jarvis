@@ -168,6 +168,8 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		target = &assistantwire.InboxFlowRuns{}
 	case "inbox_view":
 		target = &inboxview.Page{}
+	case "owner":
+		target = &assistantwire.Owner{}
 	case "assistant_recovery":
 		target = &assistantwire.Recovery{}
 	case "assistant_recovery_revert":
@@ -1143,6 +1145,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	wireErrors(t, add)
 	wireCompatibility(t, files, add, ws, httpJSON, now)
 	wireUIPrefs(t, add)
+	wireOwner(t, add)
 	return files
 }
 

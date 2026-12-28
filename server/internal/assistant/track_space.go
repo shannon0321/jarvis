@@ -4,7 +4,6 @@ import (
 	"context"
 	"path"
 	"slices"
-	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rulefiles"
 	"github.com/shannon0321/jarvis/server/internal/compat"
@@ -62,7 +61,7 @@ func (s *Service) spacePrompt(ctx context.Context, here string, e trackEntry) (p
 	hello := s.hello(ctx)
 	settings := s.settings(ctx)
 	held, holdLayout := s.ruleFiles.Render(ctx, here, trackRel(e), rulefiles.Values{Notes: s.notesFor(ctx, settings), NotesRevision: settings.NotesRevision})
-	d := prompts.AssistantSpaceRules{Owner: strings.TrimSpace(hello.Owner), Title: oneLine(e.Title), DirName: e.DirName,
+	d := prompts.AssistantSpaceRules{Name: hello.AssistantName, Owner: s.ownerName(ctx), Title: oneLine(e.Title), DirName: e.DirName,
 		Notes: held.Notes, Language: answerLanguage(hello.Locale)}
 	if d.Title == "" {
 		d.Title = e.Slug

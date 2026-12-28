@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
@@ -225,7 +224,7 @@ func (a inboxTodos) Open(ctx context.Context) ([]inboxconsumers.Todo, error) {
 
 func (a inboxTodos) Current(id string) (string, bool) { return a.s.currentTaskOf(id) }
 
-func (a inboxTodos) Owner(ctx context.Context) string { return strings.TrimSpace(a.s.hello(ctx).Owner) }
+func (a inboxTodos) Owner(ctx context.Context) string { return a.s.ownerName(ctx) }
 
 func (a inboxTodos) Sessions(ctx context.Context, machine string) ([]proto.Session, string) {
 	if m, ok := a.s.device(ctx, machine); !ok || !m.Reachable {

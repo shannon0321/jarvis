@@ -1,6 +1,7 @@
 {
   "change": "“{title}”: {before} → {after}",
   "title_assistant_reply_language": "Reply language for models",
+  "title_assistant_owner_name": "Your name",
   "title_assistant_closed_todo_idle_close_minutes": "Close idle Agents of closed to-dos after (minutes)",
   "title_assistant_idle_close_hours": "Close idle Agents after (hours)",
   "title_assistant_archive_closed_days": "Archive closed sessions after (days)",

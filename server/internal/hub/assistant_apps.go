@@ -20,7 +20,7 @@ func (h *Hub) assistantAppCall(ctx context.Context, from string, p assistantwire
 	switch p.AppID + " " + p.Method {
 	case assistantwire.AppSettings + " " + assistantwire.SettingsList:
 		list := []assistantwire.Setting{}
-		for _, s := range h.selfSettings() {
+		for _, s := range h.selfSettings(from) {
 			list = append(list, assistantwire.Setting{Key: s.Key, Title: s.Title, About: s.About, Current: s.Current(ctx), Value: s.Value, Actions: s.Actions(),
 				Risk: s.Risk, Applies: s.Applies, Schema: s.Schema})
 		}

@@ -12,13 +12,14 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
+	"github.com/shannon0321/jarvis/server/internal/selfsettings"
 )
 
 // Managers: every bus identity of role manager is one, all equal, each a whole assistant. The
@@ -65,10 +66,12 @@ func (h *Hub) managerStore() managerStore {
 
 // managerInfo is one manager as GET /api/v1/managers has it.
 type managerInfo struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Online  bool   `json:"online"`
-	Default bool   `json:"default,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Unnamed: Name is nobody's own (identity.Named), so the apps show "Persona" and leave the name field empty.
+	Unnamed bool `json:"unnamed,omitempty"`
+	Online  bool `json:"online"`
+	Default bool `json:"default,omitempty"`
 	// Builtin: the assistant this hub starts beside itself; it cannot be removed (hub.json assistant.external).
 	Builtin bool `json:"builtin,omitempty"`
 	// Hide (the built-in manager only): the user asked to keep it out of the switcher while it is not used (PATCH
@@ -170,6 +173,9 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 		}
 		until := c.ExpiresAt
 		out = append(out, managerInfo{ID: c.ManagerID, Name: c.Name, Installing: &until})
+	}
+	for i := range out {
+		out[i].Unnamed = !identity.Named(out[i].Name)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Default != out[j].Default {
@@ -434,34 +440,52 @@ func (h *Hub) newManagerID(ctx context.Context) (string, error) {
 	return "", errors.New("no free manager id")
 }
 
-// bidiFormat: r is a bidirectional formatting character (marks, embeddings, overrides, isolates).
-func bidiFormat(r rune) bool {
-	switch {
-	case r == 0x061C, r == 0x200E, r == 0x200F, r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
-		return true
+// refuseName answers a name identity.Name refused.
+func refuseName(w http.ResponseWriter, err error) {
+	code := ""
+	if refused, ok := errors.AsType[*identity.NameError](err); ok {
+		code = refused.Code
+		if code == identity.CodeReservedName {
+			err = i18n.Err("hub-managers.reserved_name", i18n.Args{"name": refused.Name})
+		}
 	}
-	return false
+	writeErrCode(w, http.StatusBadRequest, code, err)
 }
 
-// managerName checks a manager's name: 1–40 characters, no control characters (C0 and C1) and no bidirectional
-// formatting characters (they would let a name show as another in the apps).
-func managerName(s string) (string, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "", errors.New("name is required")
+// assistantName is manager id's name in the roster when it is one of its own (identity.Named), else "".
+func (h *Hub) assistantName(ctx context.Context, id string) string {
+	s := h.managerStore()
+	if s == nil {
+		return ""
 	}
-	if len([]rune(s)) > 40 {
-		return "", errors.New("name is longer than 40 characters")
+	idents, err := h.busIdentities(ctx, s)
+	if err != nil {
+		h.logf("managers: identities: %v", err)
 	}
-	for _, r := range s {
-		if unicode.IsControl(r) {
-			return "", errors.New("name has a control character")
-		}
-		if bidiFormat(r) {
-			return "", errors.New("name has a bidirectional formatting character")
+	for _, b := range idents {
+		if b.ID == id && identity.Named(b.Name) {
+			return b.Name
 		}
 	}
-	return s, nil
+	return ""
+}
+
+// assistantNameSetting is assistant.name (package selfsettings) for manager from: its name in the roster.
+func (h *Hub) assistantNameSetting(from string) selfsettings.Setting {
+	return selfsettings.AssistantName{
+		Current: func(ctx context.Context) (string, error) {
+			m, err := h.managerByID(ctx, from)
+			return m.Name, err
+		},
+		Rename: func(ctx context.Context, name string) error {
+			if _, err := h.managerStore().RenameBusIdentity(ctx, from, name); err != nil {
+				return err
+			}
+			h.managersChanged()
+			h.managerUpdated(from) // its hello names it (Hello.AssistantName)
+			return nil
+		},
+	}.Setting(h.userLang())
 }
 
 // managerRoutes are the roster's endpoints for the apps (AGENTS/protocol/protocol.md "Managers"). Reading is open to every
@@ -489,9 +513,9 @@ func (h *Hub) managerRoutes(api *http.ServeMux) {
 			writeBodyErr(w, err, err)
 			return
 		}
-		name, err := managerName(req.Name)
+		name, err := identity.Name(req.Name)
 		if err != nil {
-			writeErr(w, http.StatusBadRequest, err)
+			refuseName(w, err)
 			return
 		}
 		if h.managerStore() == nil {
@@ -511,7 +535,7 @@ func (h *Hub) managerRoutes(api *http.ServeMux) {
 		h.logf("managers: [%s] made, waiting for its install", id)
 		h.managersChanged()
 		w.WriteHeader(http.StatusCreated)
-		writeJSON(w, map[string]any{"manager": managerInfo{ID: id, Name: name, Installing: &until}, "code": code, "expires_at": until,
+		writeJSON(w, map[string]any{"manager": managerInfo{ID: id, Name: name, Unnamed: !identity.Named(name), Installing: &until}, "code": code, "expires_at": until,
 			"commands": h.managerCommands(r, id, code)})
 	})
 	// A new install code for a manager there is: to install it again somewhere else (the old token stops working
@@ -567,9 +591,9 @@ func (h *Hub) managerRoutes(api *http.ServeMux) {
 			}
 		}
 		if req.Name != nil {
-			name, err := managerName(*req.Name)
+			name, err := identity.Name(*req.Name)
 			if err != nil {
-				writeErr(w, http.StatusBadRequest, err)
+				refuseName(w, err)
 				return
 			}
 			if _, err := s.RenameBusIdentity(r.Context(), id, name); err != nil {
@@ -594,6 +618,9 @@ func (h *Hub) managerRoutes(api *http.ServeMux) {
 			}
 		}
 		h.managersChanged()
+		if req.Name != nil {
+			h.managerUpdated(id) // its hello names it (Hello.AssistantName)
+		}
 		info, _ = h.managerByID(r.Context(), id)
 		writeJSON(w, map[string]any{"manager": info})
 	})

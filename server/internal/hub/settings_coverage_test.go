@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 )
 
 // hubSettingsWritePrefixes are the paths of the hub's own routes the web app's settings forms write through: a
@@ -55,7 +57,7 @@ func TestHubSettingsWriteRoutesHaveConversationKeys(t *testing.T) {
 	}
 	h, _, _ := newBusHub(t) // with the manager store machines.manager needs
 	keys := map[string]bool{}
-	for _, s := range h.selfSettings() {
+	for _, s := range h.selfSettings(assistantwire.AssistantID) {
 		keys[s.Key] = true
 	}
 	for route, key := range hubSettingsWriteCoverage {

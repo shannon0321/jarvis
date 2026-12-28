@@ -268,7 +268,7 @@ func (a channelDomainHost) RouteMessage(ctx context.Context, id string, m channe
 
 func (a channelDomainHost) MessageProfile(ctx context.Context) channels.MessageProfile {
 	hello := a.s.hello(ctx)
-	return channels.MessageProfile{Owner: hello.Owner, Locale: i18n.Lang(hello.Locale), AnswerLanguage: answerLanguage(hello.Locale)}
+	return channels.MessageProfile{Owner: a.s.ownerName(ctx), Locale: i18n.Lang(hello.Locale), AnswerLanguage: answerLanguage(hello.Locale)}
 }
 
 func (a channelDomainHost) FitImage(ctx context.Context, data []byte, maxBytes int) (channel.Blob, error) {

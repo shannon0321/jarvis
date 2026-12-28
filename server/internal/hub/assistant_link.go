@@ -521,6 +521,7 @@ func busCodedError(err error) error {
 func (h *Hub) assistantHelloFor(ctx context.Context, id string) assistantwire.Hello {
 	hello, _ := assistantLink{h}.Hello(ctx)
 	hello = h.placedFor(hello, id)
+	hello.AssistantName = h.assistantName(ctx, id)
 	hello.Mutes = h.mutesFor(id, assistantwire.FleetMutes{Mutes: hello.Mutes}).Mutes // its own machines' only, as fleet.mutes (fleet_link.go)
 	raw, _ := json.Marshal(updatedHello(hello))
 	a := h.assistantOf(id)
@@ -621,6 +622,7 @@ func (h *Hub) managerUpdated(id string) {
 		defer cancel()
 		hello, _ := assistantLink{h}.Hello(ctx)
 		hello.PublicURL = h.cfg.PublicURL
+		hello.AssistantName = h.assistantName(ctx, id)
 		hello = updatedHello(h.placedFor(hello, id))
 		raw, _ := json.Marshal(hello)
 		a.helloMu.Lock()

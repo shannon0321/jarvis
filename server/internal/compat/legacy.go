@@ -26,6 +26,8 @@ const (
 	NodeLabel        = "com.jarvis.node"
 	DaemonBinary     = "jarvisd"
 	ConnectorBinary  = "jarvis-link"
+	// FormerName is the product's former name. It is refused as a person's or an assistant's name too (identity.Name).
+	FormerName = MCPServer
 )
 
 // EnvNames preserves canonical precedence, including explicitly empty values.

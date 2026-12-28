@@ -25,8 +25,10 @@ import (
 // changes to its subscribers. A message the main conversation takes is worked on for work, then answered with
 // reply(text) and a turn_duration line, unless the test drives the conversation itself (manual).
 type fakeHub struct {
-	t  *testing.T
-	mu sync.Mutex
+	// name is the assistant's own, "" for none.
+	name string
+	t    *testing.T
+	mu   sync.Mutex
 
 	main      string // the main conversation ("" none yet: starting one makes main1)
 	sessions  map[string]*fakeSession
@@ -103,7 +105,7 @@ func (h *fakeHub) server(t *testing.T) *httptest.Server {
 	mux.HandleFunc("GET /api/v1/assistant", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]string{"machine_id": "m", "main": h.main})
+		_ = json.NewEncoder(w).Encode(map[string]string{"machine_id": "m", "main": h.main, "assistant_name": h.name})
 	})
 	mux.HandleFunc("POST /api/v1/assistant/conversations", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Prompt string }

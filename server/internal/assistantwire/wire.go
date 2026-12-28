@@ -25,6 +25,9 @@ type Hello struct {
 	Owner            string                          `json:"owner"`
 	// OwnerNotes is manager.json's assistant.notes: what the assistant knows about the user until "About me" is edited.
 	OwnerNotes string `json:"owner_notes"`
+	// AssistantName is this manager's name in the hub's roster; absent while that is no name of its own
+	// (identity.Named), and from an older hub.
+	AssistantName string `json:"assistant_name,omitempty"`
 	// Assistant is where the hub would run the assistant's conversations by default.
 	Assistant Placement `json:"assistant"`
 	// DoneDelayMS is how long a finished turn stays still before it counts as the end (hub.json notify): a task's

@@ -4,6 +4,7 @@
   "title_hub_auto_update_nodes": "Hub 更新后自动更新各台电脑",
   "title_notifications_devices": "设备通知",
   "title_ui_language": "所有设备的界面语言",
+  "title_assistant_name": "助手的名字",
   "title_agent_settings_claude": "Claude Code 设置",
   "title_agent_settings_codex": "Codex 设置",
   "title_agent_settings_agy": "Antigravity 设置",

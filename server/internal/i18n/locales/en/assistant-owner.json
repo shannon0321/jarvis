@@ -1,0 +1,5 @@
+{
+  "reserved_name": "{name} is the app's name. Use your own.",
+  "bad_name": "A name has 1 to 40 characters, without control or text-direction characters.",
+  "bad_photo": "Choose a square JPEG photo, 64 to 512 pixels a side and at most 32 KB."
+}

@@ -106,7 +106,7 @@ func (h *Hub) superviseAssistant(ctx context.Context) {
 		}
 		return
 	}
-	token, err := h.createBusToken(ctx, assistantwire.AssistantID, "助手")
+	token, err := h.createBusToken(ctx, assistantwire.AssistantID, identity.DefaultAssistantName)
 	if err != nil {
 		h.logf("assistant: no bus token, not starting it: %v", err)
 		return
@@ -193,7 +193,7 @@ func AssistantToken(ctx context.Context, out io.Writer) error {
 	}
 	defer database.Close()
 	h := &Hub{cfg: cfg, store: database, logger: log.New(io.Discard, "", 0)}
-	tok, err := h.createBusToken(ctx, assistantwire.AssistantID, "助手")
+	tok, err := h.createBusToken(ctx, assistantwire.AssistantID, identity.DefaultAssistantName)
 	if err != nil {
 		return err
 	}

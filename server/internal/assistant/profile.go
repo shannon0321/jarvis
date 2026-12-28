@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	"github.com/shannon0321/jarvis/server/internal/assistant/owner"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
@@ -445,6 +446,10 @@ type assistantView struct {
 	WorkspaceNamingVersion  string                `json:"workspace_naming_version"`
 	EffectiveWorkspaceRules workspacenaming.Rules `json:"effective_workspace_rules"`
 	Settings
+	// Owner is who the assistant serves (assistant/owner); an extension is not told.
+	Owner *assistantwire.Owner `json:"owner,omitempty"`
+	// AssistantName is the assistant's name of its own (Hello.AssistantName), absent while it has none.
+	AssistantName          string             `json:"assistant_name,omitempty"`
 	Manager                string             `json:"manager"`
 	PermissionDefaults     permissionDefaults `json:"permission_defaults"`
 	Cwd                    string             `json:"cwd"`
@@ -523,6 +528,12 @@ func (s *Service) view(ctx context.Context, withArchived bool, space ...string) 
 		InboxSignals:            v.InboxSignals != nil && *v.InboxSignals,
 		InboxTodoForward:        v.InboxTodoForward != nil && *v.InboxTodoForward,
 		SupervisionBatchMinutes: supervisionBatchMinutesOf(v)}
+	out.AssistantName = s.hello(ctx).AssistantName
+	if o, err := s.owner.Now(ctx); err == nil {
+		out.Owner = &o
+	} else {
+		s.logf("assistant: owner: %v", err)
+	}
 	if d, ok := s.device(ctx, v.MachineID); ok {
 		out.Cwd = s.spaceCwd(ctx, d, sp)
 		var list []proto.Session
@@ -564,11 +575,32 @@ func (s *Service) profileRoutes() {
 		out := s.view(r.Context(), archived == "1" || archived == "true", space)
 		if r.Header.Get(RoleHeader) == roleExtension {
 			out.StartDefaults, out.LaunchPolicy = nil, nil // read with full credentials (start defaults: their own scope), not assistant.ask
+			out.Owner = nil                                // the owner's name and photo are not an extension's
 			out.Conversations = extensionConversations(out.Conversations)
 		}
 		apierr.WriteJSON(w, out)
 	})
 	s.handle("PUT /api/v1/assistant", s.putSettings)
+}
+
+// newOwnerDomain keeps the owner's name and photo (assistant/owner).
+func (s *Service) newOwnerDomain() *owner.Domain {
+	return owner.New(owner.Dependencies{Store: storeOf[owner.Store](s), Handle: s.handle, Full: fullRole,
+		Configured: func(ctx context.Context) string { return strings.TrimSpace(s.hello(ctx).Owner) },
+		Event: func(ctx context.Context, ev map[string]any) {
+			s.event(ctx, ev)
+			s.rulesChanged() // a new name goes into the standing rules at once
+		}})
+}
+
+// ownerName is what the owner is called: the name saved in the app, else manager.json's assistant.owner.
+func (s *Service) ownerName(ctx context.Context) string {
+	o, err := s.owner.Now(ctx)
+	if err != nil {
+		s.logf("assistant: owner: %v", err)
+		return strings.TrimSpace(s.hello(ctx).Owner)
+	}
+	return o.Name
 }
 
 // memory runs one memory operation (node/memory.go) on the assistant's machine.

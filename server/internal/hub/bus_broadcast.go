@@ -39,7 +39,7 @@ var managerMessageTypes = map[string]bool{
 	// the assistant
 	"saved_agent_searches": true, "assistant_feed": true, "assistant_saved_prompts": true, "assistant_schedule": true, "assistant_view": true, "assistant_view_action": true,
 	"assistant_view_block": true, "launcher_health": true,
-	"navigation": true, assistantwire.UIPrefsEvent: true, "task_plan": true, "todos": true,
+	"navigation": true, assistantwire.UIPrefsEvent: true, assistantwire.OwnerEvent: true, "task_plan": true, "todos": true,
 	"resources": true, assistantwire.InteractiveTerminalsEvent: true,
 	// its extensions' manager
 	"agents": true, "agents.prefs": true, "inbox": true,

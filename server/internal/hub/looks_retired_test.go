@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"slices"
 	"testing"
@@ -32,20 +33,32 @@ func TestLegacyExtensionIconFallbackUsesTheDefault(t *testing.T) {
 	}
 }
 
-// The built-in looks are the default and Mochi, the default before it. Whoever never chose, or chose what was the default
-// then, has the default of now; Mochi is chosen like any other look, and every device follows.
-func TestBundledLooksAreTheDefaultAndMochi(t *testing.T) {
+// The built-in looks are the butler, seven pixel faces and Mochi, the default before the butler. Whoever never chose,
+// or chose what was the default then, has the default of now; Mochi is chosen like any other look, and every device follows.
+func TestBundledLooksAreTheButlerTheFacesAndMochi(t *testing.T) {
 	h := newTestHub(t)
 	h.store = &settingsStore{vals: map[string][]byte{}}
 	mux := h.routes()
 	app := appClient(h)
 	_, out := call(t, mux, "GET", "/api/v1/looks", h.cfg.Token, "")
-	listed := out["looks"].([]any)
-	if len(listed) != 2 || listed[0].(map[string]any)["id"] != "persona" || listed[1].(map[string]any)["id"] != "persona-mochi" {
-		t.Fatalf("bundled catalog: %v", out)
+	var listed []string
+	for _, l := range out["looks"].([]any) {
+		v := l.(map[string]any)
+		listed = append(listed, fmt.Sprintf("%s %s %s", v["id"], v["names"].(map[string]any)["en"], v["name"]))
 	}
-	if lookByID(t, out, "persona")["name"] == lookByID(t, out, "persona-mochi")["name"] || lookByID(t, out, "persona-mochi")["name"] != "团子" {
-		t.Fatalf("Mochi keeps its name, and the default has its own: %v", out)
+	want := []string{
+		"persona Butler 管家",
+		"persona-bob Bob cut 波波头",
+		"persona-beard Beard 大胡子",
+		"persona-headphones Headphones 耳机",
+		"persona-hood Hood 兜帽",
+		"persona-glasses Glasses 眼镜",
+		"persona-robot Robot 机器人",
+		"persona-cap Cap 鸭舌帽",
+		"persona-mochi Mochi 团子",
+	}
+	if !slices.Equal(listed, want) {
+		t.Fatalf("bundled catalog:\n%q\nwant:\n%q", listed, want)
 	}
 	if err := h.store.PutSetting(context.Background(), lookKey, lookChoice{ID: "persona"}); err != nil {
 		t.Fatal(err)

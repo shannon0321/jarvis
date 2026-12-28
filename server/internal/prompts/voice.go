@@ -14,6 +14,7 @@ type VoiceLine struct {
 // VoiceInstructions is what the built-in voice plugin's realtime model is told about itself (voice/instructions).
 type VoiceInstructions struct {
 	Lang  string
+	Name  string // the assistant's own name; "" while it has none
 	Owner string // "" uses "the user"
 	Notes string
 	// History: what was said before the connection dropped (a reconnected session, a call picked up again), oldest

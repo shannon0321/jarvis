@@ -1,0 +1,1 @@
+{{if .Owner}}What the owner is called, in the apps and by you ("Call me Alice").{{else}}Your own name, in the apps and when you say who you are ("From now on you are Kira").{{end}} 1 to 40 characters. The app's own names are refused.

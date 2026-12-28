@@ -76,9 +76,10 @@ const (
 	LookMinSide    = wire.LookMinSide
 )
 
-// BuiltinLooks are the looks every app draws itself, the default first. Only the default's app icon stands in for a
-// downloaded pack's (app_icon_fallback).
-var BuiltinLooks = []string{DefaultLook, MochiLook}
+// BuiltinLooks are the looks every app draws itself, in the picker's order: the default, the seven pixel faces and
+// Mochi. Only the default's app icon stands in for a downloaded pack's (app_icon_fallback).
+var BuiltinLooks = []string{DefaultLook, "persona-bob", "persona-beard", "persona-headphones", "persona-hood",
+	"persona-glasses", "persona-robot", "persona-cap", MochiLook}
 
 // RetiredLookIDs stay reserved so an extension cannot hijack a saved choice after its built-in artwork is removed.
 var RetiredLookIDs = []string{"persona-visor", "persona-circuit", "persona-pixel", "persona-facet", "persona-blob"}

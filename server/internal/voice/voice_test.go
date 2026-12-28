@@ -421,3 +421,22 @@ func TestConfigValidation(t *testing.T) {
 		}
 	}
 }
+
+// The voice says who it is by the assistant's own name, as the hub's view has it when the session starts.
+func TestTheVoiceSaysWhoItIsByTheAssistantsName(t *testing.T) {
+	for name, want := range map[string]string{"Friday": "You are Friday, the user's personal assistant", "": "You are Persona, the user's personal assistant"} {
+		hub := newFakeHub(t)
+		hub.name = name
+		up := newFakeUpstream(t, func(u *fakeUpstream, c *websocket.Conn, f map[string]any) {
+			if f["type"] == "session.start" {
+				u.send(c, map[string]any{"type": "session.started", "session": map[string]any{}})
+			}
+		})
+		pl := testPlugin(t, Config{Providers: []Provider{{ID: "rt", URL: up.url(), Models: []string{"m1"}}}}, hub.server(t))
+		a := dialApp(t, pl, map[string]any{"type": "start"})
+		a.until(ofType("ready"))
+		if got := up.next("session.start")["session"].(map[string]any)["instructions"].(string); !strings.Contains(got, want) {
+			t.Errorf("name %q: instructions lack %q: %s", name, want, got)
+		}
+	}
+}

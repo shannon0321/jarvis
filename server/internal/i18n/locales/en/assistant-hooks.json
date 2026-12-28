@@ -30,7 +30,7 @@
   "inbox_window": "Coalescing window: {ms} ms.",
   "inbox_immediate": "Handles each item as it arrives.",
   "inbox_limits": "Up to {hourly} runs per hour and {concurrent} at once per rule.",
-  "inbox_wake_limit": "Automatic Main deliveries share a limit of {hourly} per hour.",
+  "inbox_wake_limit": "Automatic deliveries to the main chat share a limit of {hourly} per hour.",
   "computers": "A command of an Agent's event runs on the computer where the event happens; for a call of Persona's or a connected tool, on the computer Persona runs on.",
   "digest": "Change {digest}"
 }

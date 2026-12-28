@@ -21,9 +21,9 @@ import (
 // phone so the password never passes through the model. Some things are never here: the hub's and devices' tokens,
 // pairing, which machines the hub reaches, permission modes.
 
-// selfSettings is the registry of the hub's own; the manager's (the inbox's rules, mail, the sources' own rules) are
-// listed beside them (managerSettings).
-func (h *Hub) selfSettings() []selfsettings.Setting {
+// selfSettings is the registry of the hub's own for manager from; the manager's (the inbox's rules, mail, the sources'
+// own rules) are listed beside them (managerSettings).
+func (h *Hub) selfSettings(from string) []selfsettings.Setting {
 	var out []selfsettings.Setting
 	if h.store != nil {
 		out = append(out, h.blockedClaudeDirsSetting())
@@ -36,6 +36,9 @@ func (h *Hub) selfSettings() []selfsettings.Setting {
 	}
 	out = append(out, h.updateSettingsSelf()...)
 	out = append(append(out, h.uiLanguageSetting()), h.machineSettings()...)
+	if h.managerStore() != nil {
+		out = append(out, h.assistantNameSetting(from))
+	}
 	for _, a := range devicewire.AgentSettings {
 		out = append(out, h.agentCLISetting(a.CLI, a.List, a.Set))
 	}
@@ -49,7 +52,7 @@ func (h *Hub) toolPersonaSettings(ctx context.Context, from string, m *Machine, 
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("invalid arguments: %w", err)
 	}
-	s, ok := selfsettings.Find(h.selfSettings(), a.Key) // the list is the assistant's (it adds its own: settings.list)
+	s, ok := selfsettings.Find(h.selfSettings(from), a.Key) // the list is the assistant's (it adds its own: settings.list)
 	if !ok {
 		for _, ms := range h.managerSettings(ctx, from) { // the caller's (mail, the sources' own rules): it does the change
 			if ms.Key == a.Key {

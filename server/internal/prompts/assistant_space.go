@@ -3,6 +3,7 @@ package prompts
 // AssistantSpaceRules is the instructions of a track whose template is space (assistant/space_rules, #13472,
 // docs/assistant/tracks.md "Tracks and kinds"): a short baseline, which the node follows with the track's SPACE.md.
 type AssistantSpaceRules struct {
+	Name     string // the assistant's own name; "" while it has none
 	Owner    string // "" uses "the user"
 	Title    string // the track's title, one line
 	StateDir string // "" is ~/.persona

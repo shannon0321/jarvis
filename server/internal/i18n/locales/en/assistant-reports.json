@@ -30,6 +30,6 @@
   "delivery_verification_unavailable": "Task {task} is not accepted: delivery status temporarily cannot be verified for {pr} ({reason}). This does not mean the work is unfinished. Keep its current state and check again when verification is available; do not request another merge or deployment, park, or cancel solely because verification is unavailable.",
   "delivery_host_not_connected": " Delivery of {pr} was not checked: Persona cannot read issues on {host} yet, so your evidence stands.",
   "delivery_host_unchecked": " Delivery of {pr} could not be checked on {host} ({reason}), so your evidence stands.",
-  "review_by_hub_note": "All automated checks passed. Awaiting final review by Main.",
+  "review_by_hub_note": "All automated checks passed. Waiting for the final review.",
   "already_handled": "Already handled"
 }

@@ -36,6 +36,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/machineexec"
 	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
+	"github.com/shannon0321/jarvis/server/internal/assistant/owner"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/peera2a"
 	"github.com/shannon0321/jarvis/server/internal/assistant/preempt"
@@ -382,6 +383,9 @@ type Service struct {
 	sessionsSeen func(DeviceSessions)
 
 	uiPrefs *uiprefs.Domain // Overview's arrangement and the browser preferences every app follows
+	owner   *owner.Domain   // the owner's name, photo and colour
+	// rulesDue wakes instructionsLoop before its next tick: a name the standing rules say changed.
+	rulesDue chan struct{}
 	// savedPrompts: the saved prompts persona_settings reads and changes (saved/prompts_api.go)
 	savedPrompts *saved.Prompts
 	terminals    *terminalwait.Domain // the personad tty-exec terminals that wait for the owner, on every computer
@@ -399,7 +403,7 @@ func storeOf[T any](s *Service) func() T { return func() T { st, _ := s.store().
 // New makes the assistant; nothing runs until the hub calls it.
 func New(o Options) *Service {
 	s := &Service{agentReach: agentReachPolicy{attempts: 3, backoff: 300 * time.Millisecond, max: 2 * time.Second},
-		acceptanceFetcher: acceptance.HTTP{}, hub: o.Hub, store: o.Store, logf: o.Logf, mux: http.NewServeMux(), epoch: randomHex(8), tasks: newTasksState(), born: time.Now(),
+		acceptanceFetcher: acceptance.HTTP{}, hub: o.Hub, store: o.Store, logf: o.Logf, mux: http.NewServeMux(), epoch: randomHex(8), tasks: newTasksState(), born: time.Now(), rulesDue: make(chan struct{}, 1),
 		devs: o.Devices, trustSrc: o.Trust, agentDirs: o.AgentDirs, id: o.ID, build: o.Build, repositoryConfig: o.RepositoryConfig,
 		wiringTrace: wiring.NewTrace(scheduleClock{}), refs: o.Secrets, controls: o.MachineControls, wiringSources: o.Wiring, authRelay: o.AuthRelay}
 	s.models.picker = o.LauncherModels
@@ -504,6 +508,7 @@ func New(o Options) *Service {
 	s.handle("GET /api/v1/sessions/{mid}/{sid}/overview/background", sessionoverview.New(sessionoverview.Dependencies{Session: s.session, Read: s.call, Available: s.conversationAvailable, Now: time.Now}))
 	s.workspaceRoutes()
 	s.uiPrefs = uiprefs.New(uiprefs.Dependencies{Store: storeOf[uiprefs.Store](s), Event: s.event, Handle: s.handle, Full: fullRole})
+	s.owner = s.newOwnerDomain()
 	s.channelRoutes()
 	s.inboxRoutes()
 	s.newWiring().RegisterRoutes(s.handle)

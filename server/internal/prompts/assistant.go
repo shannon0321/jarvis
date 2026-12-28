@@ -41,6 +41,7 @@ func RenderAssistantSelectedSkills(skills []AssistantSelectedSkill) string {
 
 // AssistantRules renders the standing AGENTS.md shared by the assistant's runtimes.
 type AssistantRules struct {
+	Name     string // the assistant's own name; "" while it has none
 	Owner    string // "" is "user"
 	Notes    string // About me (persona_settings assistant.notes), trimmed
 	StateDir string
@@ -879,4 +880,10 @@ func RenderInteractionAlreadyAnswered(d OwnerInputFence) string {
 
 func RenderWorkerQuestionAuthority(waitingOnOwner, forwardedToMain bool) string {
 	return render("assistant/worker_question_authority", struct{ Owner, ForwardedToMain bool }{waitingOnOwner, forwardedToMain})
+}
+
+// RenderNameSetting says what a name's persona_settings key is: the owner's (assistant.owner_name), else the
+// assistant's own (assistant.name).
+func RenderNameSetting(owner bool) string {
+	return render("assistant/setting_name", struct{ Owner bool }{owner})
 }

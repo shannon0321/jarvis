@@ -902,15 +902,18 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		if err := decode(&h); err != nil {
 			return err
 		}
-		before := b.helloNow().Assistant.Machines
+		was := b.helloNow()
 		h = b.setHello(h)
+		if h.AssistantName != was.AssistantName {
+			s.rulesChanged() // the standing rules say its name
+		}
 		if e := b.opts.Extensions; e != nil { // the extensions go by the same sections (kb off, the owner's name)
 			if mine, err := json.Marshal(h); err == nil {
 				e.Hello(mine)
 			}
 		}
 		// A computer just confirmed gets its keys (machine_trust.go).
-		s.trustChanged(ctx, before, h.Assistant.Machines)
+		s.trustChanged(ctx, was.Assistant.Machines, h.Assistant.Machines)
 		s.ProfileChanged(ctx) // the live context and the settings are read again
 		s.Resync(ctx)         // and the hub gets the profile in effect now (the default machine may be another)
 	case assistantwire.EventResync:

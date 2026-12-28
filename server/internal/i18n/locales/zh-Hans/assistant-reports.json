@@ -30,6 +30,6 @@
   "delivery_verification_unavailable": "任务 {task} 暂不能验收：交付状态暂时无法验证，{pr}（{reason}）。这不代表任务没有完成。请保持当前状态，待验证服务恢复后再次检查；不要仅因无法验证就要求重新合并、部署、搁置或取消。",
   "delivery_host_not_connected": " {pr} 的交付没有核对：Persona 还读不了 {host} 上的合并请求，以你的督办证据为准。",
   "delivery_host_unchecked": " {pr} 的交付在 {host} 上没能核对（{reason}），以你的督办证据为准。",
-  "review_by_hub_note": "自动检查全部通过，待主对话收口。",
+  "review_by_hub_note": "自动检查全部通过，待最后验收。",
   "already_handled": "已经处理过了"
 }

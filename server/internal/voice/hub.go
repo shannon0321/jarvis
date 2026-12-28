@@ -353,6 +353,17 @@ func (h *hubClient) assistant(ctx context.Context) (machine, main string, err er
 	return out.MachineID, out.Main, err
 }
 
+// assistantName is what the assistant calls itself, "" while it has no name of its own or it cannot be read.
+func (h *hubClient) assistantName(ctx context.Context) string {
+	var out struct {
+		Name string `json:"assistant_name"`
+	}
+	if err := h.call(ctx, "GET", "/api/v1/assistant", nil, &out); err != nil {
+		return ""
+	}
+	return out.Name
+}
+
 // startMain starts an assistant conversation with prompt as its first message and makes it the main one.
 func (h *hubClient) startMain(ctx context.Context, prompt string) (proto.Session, error) {
 	var out struct {

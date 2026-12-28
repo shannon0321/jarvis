@@ -15,13 +15,14 @@ import (
 var settingsWritePrefixes = []string{
 	"/api/v1/model-config/", "/api/v1/launchers", "/api/v1/assistant/knowledge/", "/api/v1/assistant/saved-prompts",
 	"/api/v1/agents/display-settings", "/api/v1/ui/prefs", "/api/v1/resources", "/api/v1/a2a/peers", "/api/v1/a2a/discover",
-	"/api/v1/a2a/pairing-requests", "/api/v1/assistant/recovery",
+	"/api/v1/a2a/pairing-requests", "/api/v1/assistant/recovery", "/api/v1/assistant/owner",
 }
 
 // settingsWriteCoverage is, for each of those routes, the persona_settings key that makes the same change in
 // conversation, or why none may ("exempt: …": a secret, a credential, an owner's decision or a check that saves nothing).
 var settingsWriteCoverage = map[string]string{
 	"PUT /api/v1/assistant":                    "assistant.notes",
+	"PUT /api/v1/assistant/owner":              "assistant.owner_name",
 	"PATCH /api/v1/model-config/purposes/{id}": "models.assistant",
 	"PUT /api/v1/model-config/purposes/{id}":   "models.assistant",
 	assistantwire.TierContextPatch:             "model_profiles.tiers",

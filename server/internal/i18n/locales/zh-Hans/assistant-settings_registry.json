@@ -1,6 +1,7 @@
 {
   "change": "「{title}」：{before} → {after}",
   "title_assistant_reply_language": "模型的回复语言",
+  "title_assistant_owner_name": "你的名字",
   "title_assistant_closed_todo_idle_close_minutes": "已结束待办的空闲 Agent 多久后关闭（分钟）",
   "title_assistant_idle_close_hours": "空闲 Agent 多久后关闭（小时）",
   "title_assistant_archive_closed_days": "已关闭会话多久后归档（天）",
