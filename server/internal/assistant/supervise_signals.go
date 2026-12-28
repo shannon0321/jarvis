@@ -733,7 +733,8 @@ func (s *Service) deferCheckDueIfHealthy(ctx context.Context, t Todo, agents []p
 	})
 	_, orphaned := s.orphanOf(t.ID)
 	s.supervise.mu.Lock()
-	pendingUrgent := s.supervise.workerFaults[t.ID] != "" || s.supervise.InFlightUrgent[t.ID] || supervision.HasPendingUrgent(s.supervise.Pending, signalTodoKind, t.ID)
+	faultSid := s.supervise.workerFaults[t.ID]
+	pendingUrgent := faultSid != "" && hasActiveBoundAgent(t, faultSid, s.canonical) || s.supervise.InFlightUrgent[t.ID] || supervision.HasPendingUrgent(s.supervise.Pending, signalTodoKind, t.ID)
 	s.supervise.mu.Unlock()
 	if orphaned || pendingUrgent || v.WaitsOnPeople(t) || t.Holds.Outside {
 		return false
@@ -809,7 +810,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 			continue
 		}
 		if t.AwaitingMain() {
-			s.queueSignal(superviseSignal(supervision.CloseoutSignal(t.ID, *t.Supervision.LastReview())))
+			s.queueSignal(s.mainCloseoutSignal(ctx, t, *t.Supervision.LastReview()))
 			continue
 		}
 		s.remedyWatch(ctx, t, now, history)
@@ -968,8 +969,11 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 		g.Detail = supervision.UndeliveredDetail(st, supervision.Signal(waiting), now)
 	}
 	s.supervise.mu.Lock()
-	alreadyFaulted := s.supervise.workerFaults[t.ID] != ""
+	faultSid := s.supervise.workerFaults[t.ID]
 	s.supervise.mu.Unlock()
+	alreadyFaulted := faultSid != "" && slices.ContainsFunc(activeAgents, func(c proto.Session) bool {
+		return c.SessionID == faultSid && (c.Status == proto.StatusOffline || c.Status == proto.StatusInterrupted)
+	})
 	switch {
 	case act == supervision.StallWakeSupervisor && !orphaned && !(alreadyFaulted && f.Lost != ""): // an orphaned task's session_gone or workerLostIf is that wake
 		g.FaultKind = cmp.Or(f.Lost, g.FaultKind)
@@ -978,6 +982,23 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 		g.To, g.SupervisorUp, g.Key = s.closeoutTarget(ctx, t), true, "task-"+g.Key // high-priority line to owner or Main
 		s.signal(g)
 	}
+}
+
+// mainCloseoutSignal returns the single canonical Main closeout signal for t and r scoped to the Main conversation
+// responsible for closing t, so submit, watch, handover and digest always agree on the same key.
+func (s *Service) mainCloseoutSignal(ctx context.Context, t Todo, r TaskReview) superviseSignal {
+	target := ""
+	if t.Supervision != nil {
+		target = t.Supervision.Above
+	}
+	target = cmp.Or(target, s.settings(ctx).Main)
+	return superviseSignal(supervision.CloseoutSignalFor(t.ID, r, target))
+}
+
+func hasActiveBoundAgent(t Todo, sid string, canonical func(string) string) bool {
+	return slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
+		return a.Active() && a.SessionID == sid && !isTodoSupervisorRow(t, a) && !isTodoHelperRow(t, a, canonical)
+	})
 }
 
 // hasOpenParts reports whether parent to-do id has open child parts tracking its work (excluding ask and
@@ -1083,7 +1104,10 @@ func (s *Service) workerLostIf(machine string, was turnPrev, sess proto.Session,
 			}
 			if lead, led := todoSupervisorAgent(t); ok && t.Supervision != nil && !(led && lead.SessionID == id) && !s.isTodoHelperSession(t, machine, id) && s.supervise.lost.Allow(machine+"/"+id, now, supervision.LostCooldown) {
 				s.noteWorkerFault(t.ID, id)
-				detail := cmp.Or(strings.TrimSpace(sess.TurnError), strings.TrimSpace(sess.StartError), "its worker Agent went "+strings.TrimPrefix(kind, "worker_")+" mid-run")
+				detail := clip(oneLine(cmp.Or(sess.TurnError, sess.StartError)), 300)
+				if detail == "" {
+					detail = "its worker Agent went " + strings.TrimPrefix(kind, "worker_") + " mid-run"
+				}
 				s.signal(superviseSignal{Todo: t.ID, Machine: machine, Session: id, Kind: sigWorkerFault, FaultKind: kind, At: now,
 					Key: kind + ":" + id + "@" + now.UTC().Format(time.RFC3339), Detail: detail})
 			}

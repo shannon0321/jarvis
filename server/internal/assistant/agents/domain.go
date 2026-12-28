@@ -6,6 +6,7 @@ import (
 
 	"encoding/json"
 	"github.com/shannon0321/jarvis/server/internal/a2aengine"
+	"sync"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -191,6 +192,30 @@ type Domain struct {
 	standing        Standing
 	roles           Roles
 	wake            chan struct{}
+	replyMu         sync.Mutex
+	repliedTo       map[[2]Ref]time.Time
+}
+
+func (s *Domain) noteReply(peer, target Ref) {
+	now := s.clock.Now()
+	s.replyMu.Lock()
+	defer s.replyMu.Unlock()
+	if s.repliedTo == nil {
+		s.repliedTo = map[[2]Ref]time.Time{}
+	}
+	for k, at := range s.repliedTo {
+		if now.Sub(at) > a2aRetryWindow {
+			delete(s.repliedTo, k)
+		}
+	}
+	s.repliedTo[[2]Ref{peer, target}] = now
+}
+
+func (s *Domain) alreadyReplied(peer, target Ref, since time.Time) bool {
+	s.replyMu.Lock()
+	defer s.replyMu.Unlock()
+	at, ok := s.repliedTo[[2]Ref{peer, target}]
+	return ok && !at.Before(since)
 }
 
 func New(deps Dependencies) *Domain {

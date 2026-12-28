@@ -289,10 +289,13 @@ func TestNobodyIsCalledByTheBeginningOfAPrompt(t *testing.T) {
 		}
 	}
 
-	// rows that kept a prompt from before
-	for i, title := range []string{scopedPrompt, prompt} {
+	// rows that kept a prompt from before (one member and one helper, so both memberFor and todo_get are covered)
+	for i, c := range []struct{ title, source, via string }{
+		{scopedPrompt, "manual", ""},
+		{prompt, "spawned", "box/" + n.worker.SessionID},
+	} {
 		id := fmt.Sprintf("kept000%d", i)
-		if err := n.s.linkTodoAgentWithSource(t.Context(), n.todo.ID, "box", id, title, "/code/app", "claude", "", "spawned", "box/"+n.worker.SessionID); err != nil {
+		if err := n.s.linkTodoAgentWithSource(t.Context(), n.todo.ID, "box", id, c.title, "/code/app", "claude", "", c.source, c.via); err != nil {
 			t.Fatal(err)
 		}
 	}

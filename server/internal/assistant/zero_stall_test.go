@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
@@ -893,7 +894,7 @@ func TestWorkerWaitingOnOneShotTimerIsNotStopped(t *testing.T) {
 
 	// A 90s one-shot timer causes no worker_stopped wake and no stallWatch wake.
 	row := withTimer(&proto.TimerSpec{NextAt: now.Add(90 * time.Second), Prompt: "check build"})
-	if s.workerTurnSettledAt(ctx, w.MachineID, row, now) {
+	if s.workerTurnSettledAtNow(ctx, w.MachineID, row, now, now) {
 		t.Fatal("90s one-shot timer triggered worker_stopped")
 	}
 	f.setSessions(w.MachineID, row)
@@ -903,16 +904,30 @@ func TestWorkerWaitingOnOneShotTimerIsNotStopped(t *testing.T) {
 		t.Fatalf("90s one-shot timer caused stall fault: %+v", got)
 	}
 
-	// Once the timer passes (past late = 5m) with no new turn, the worker settles and wakes the supervisor once.
+	// Once the timer passes (past late = 5m) with no new turn, the worker settles and wakes the supervisor once,
+	// even when at is the historical turn completion timestamp (as watchTurn passes).
 	after := now.Add(90*time.Second + 5*time.Minute + time.Second)
-	if !s.workerTurnSettledAt(ctx, w.MachineID, row, after) {
+	if !s.workerTurnSettledAtNow(ctx, w.MachineID, row, now, after) {
 		t.Fatal("expired one-shot timer with no new turn did not settle worker")
 	}
 
 	// A repeating cron timer leaves standing patrols reporting each round.
 	cronRow := withTimer(&proto.TimerSpec{NextAt: now.Add(5 * time.Minute), Cron: "*/5 * * * *", Prompt: "patrol"})
-	if !s.workerTurnSettledAt(ctx, w.MachineID, cronRow, now) {
+	if !s.workerTurnSettledAtNow(ctx, w.MachineID, cronRow, now, now) {
 		t.Fatal("repeating cron timer should still allow worker_stopped")
+	}
+
+	// An archived or owner-stopped session carrying a stale timer does not count as live in stallWatch.
+	stopped := withTimer(&proto.TimerSpec{NextAt: now.Add(30 * time.Minute), Prompt: "stale"})
+	stopped.Status = proto.StatusOffline
+	stopped.Capabilities = &proto.SessionCapabilities{StopCause: proto.StopUser}
+	if sessionwait.HasOneShotTimer(&stopped, now) {
+		t.Fatal("stopped session with stale timer should not report HasOneShotTimer")
+	}
+	archived := withTimer(&proto.TimerSpec{NextAt: now.Add(30 * time.Minute), Prompt: "stale"})
+	archived.Archived = true
+	if sessionwait.HasOneShotTimer(&archived, now) {
+		t.Fatal("archived session with stale timer should not report HasOneShotTimer")
 	}
 }
 

@@ -573,9 +573,13 @@ func (h decisionsHost) TodoRoute(ctx context.Context, id string) (decisions.Todo
 		return &decisions.Session{Machine: a.MachineID, ID: a.SessionID}
 	}
 	lead, hasLead := todoSupervisorAgent(t)
-	if !hasLead && t.Supervision != nil {
-		if machine, sid, ok := parseLeaderRef(t.Supervision.Supervisor); ok {
-			lead, hasLead = TodoAgent{MachineID: machine, SessionID: sid}, true
+	if !hasLead {
+		if active, _, ok := h.s.leaderSupervisor(t); ok {
+			lead, hasLead = active, true
+		} else if t.Supervision != nil {
+			if machine, sid, ok := parseLeaderRef(t.Supervision.Supervisor); ok {
+				lead, hasLead = TodoAgent{MachineID: h.s.canonical(machine), SessionID: sid}, true
+			}
 		}
 	}
 	out := decisions.TodoRoute{Found: true, Open: taskOpen(t), Supervisor: live(lead, hasLead), Worker: live(workerAgent(t)),

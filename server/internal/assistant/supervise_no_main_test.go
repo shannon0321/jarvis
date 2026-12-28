@@ -734,9 +734,12 @@ func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
 		putMainAway(t, s, f, "new")
 		next := startNextMain(t, s, f)
 		waitFor(t, "next Main told closeout", func() bool {
-			s.sendDigest(t.Context())
+			supervisionPasses(t, s, f, 1)
 			return len(supervisionTo(f, next, supervision.MainCloseout)) == 1
 		})
+		// A subsequent superviseWatch pass must NOT emit a duplicate closeout to next Main.
+		s.superviseWatch(t.Context(), time.Now())
+		supervisionPasses(t, s, f, 3)
 		if told := supervisionTo(f, next, supervision.MainCloseout); len(told) != 1 {
 			t.Fatalf("next Main was told %d closeouts (want 1): %q", len(told), told)
 		}

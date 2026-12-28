@@ -166,8 +166,8 @@ func (d *Domain) WatchOpening(ctx context.Context, launchID string, owner, peer 
 	return nil
 }
 
-// CancelOpeningFor silently cancels any pending opening watch on peer owned by owner once peer has already written back
-// to owner, so owner is not woken twice for the same helper turn.
+// CancelOpeningFor silently deletes any pending opening watch on peer owned by owner once peer has already written back
+// to owner, so owner is not woken twice for the same helper turn and no canceled watch leaks in State.Watches.
 func (d *Domain) CancelOpeningFor(ctx context.Context, owner, peer Ref) error {
 	changed := false
 	err := d.update(ctx, func(s *State) bool {
@@ -181,8 +181,8 @@ func (d *Domain) CancelOpeningFor(ctx context.Context, owner, peer Ref) error {
 			if w.State != waiting && !w.Pending {
 				continue
 			}
-			w.State, w.Pending, w.Callback = canceled, false, ""
-			s.Watches[id], changed = w, true
+			delete(s.Watches, id)
+			changed = true
 		}
 		return changed
 	})
@@ -449,12 +449,24 @@ func (d *Domain) record(ctx context.Context, old Watch, outcome string, sample p
 }
 
 func (d *Domain) deliver(ctx context.Context, w Watch) error {
-	if w.State != canceled && d.d.Host.Alive(ctx, w.Owner) {
-		if err := d.d.Host.Wake(ctx, w); err != nil {
+	// Re-check live state before waking: CancelOpeningFor may have removed w after Step's snapshot.
+	state, err := d.snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	cur, exists := state.Watches[w.ID]
+	if !exists {
+		return nil
+	}
+	if cur.State != canceled && d.d.Host.Alive(ctx, cur.Owner) {
+		if err := d.d.Host.Wake(ctx, cur); err != nil {
 			return err
 		}
 	}
 	if err := d.update(ctx, func(s *State) bool {
+		if _, ok := s.Watches[w.ID]; !ok {
+			return false
+		}
 		delete(s.Watches, w.ID)
 		return true
 	}); err != nil {

@@ -518,7 +518,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	}
 	_, _ = s.appendFeed(ctx, feedOwner, feedReview, t.ID, body)
 	if submit {
-		s.queueSignal(superviseSignal(supervision.CloseoutSignal(t.ID, *v.LastReview())))
+		s.queueSignal(s.mainCloseoutSignal(ctx, Todo{ID: t.ID, Supervision: &v}, *v.LastReview()))
 		return prompts.RenderTaskReviewCloseout(prompts.TaskReviewCloseout{ID: t.ID, Effects: settles.Effects, Releases: settles.Releases,
 			Unread: settles.Unread, Owner: settles.Owner}) + deliveryNote, nil
 	}

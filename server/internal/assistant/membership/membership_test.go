@@ -267,6 +267,9 @@ func TestHelpersAreExcludedFromWorkingWhileTheirAskerIsAssigned(t *testing.T) {
 	if got := Working(rows); len(got) != 1 || got[0].Session != "worker" {
 		t.Fatalf("while asker active: Working = %+v, want [worker]", got)
 	}
+	if err := CheckAttach("other", "helper", View{ID: "todo_1", Open: true, Supervised: true, Members: rows}); err == nil {
+		t.Fatal("CheckAttach allowed attaching a helper already linked to the to-do")
+	}
 	rows[0].Active = false
 	if got := Working(rows); len(got) != 1 || got[0].Session != "helper" {
 		t.Fatalf("after asker gone: Working = %+v, want [helper]", got)

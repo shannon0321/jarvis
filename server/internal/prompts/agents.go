@@ -102,8 +102,11 @@ func RenderA2AMessage(m A2AMessage) string {
 }
 
 // PeerMessageWords is the sender's words of a peer Agent's message (RenderA2AMessage): what follows the peer note
-// (and, in older transcripts, its a2a envelope). ok is false for any other text, which keeps its own words.
+// (and, in older transcripts, its a2a envelope). ok is false for any other text or owner-authored quote.
 func PeerMessageWords(text string) (words string, ok bool) {
+	if UserAuthoredContext(text) {
+		return "", false
+	}
 	body := injectedBody(text)
 	if meta, inner, hasEnv := ParsePersonaEnvelope(body); hasEnv {
 		if meta.Channel != proto.EnvelopeChannelA2a || !strings.HasPrefix(inner, "(Persona: ") {
@@ -113,8 +116,11 @@ func PeerMessageWords(text string) (words string, ok bool) {
 	} else if !strings.HasPrefix(body, "(Persona: peer message from ") {
 		return "", false
 	}
-	_, words, ok = strings.Cut(body, ")\n\n")
-	if words = strings.TrimSpace(words); !ok || words == "" {
+	note, words, ok := strings.Cut(body, "\n\n")
+	if !ok || strings.Contains(note, "\n") || !strings.HasSuffix(note, ")") {
+		return "", false
+	}
+	if words = strings.TrimSpace(words); words == "" {
 		return "", false
 	}
 	return words, true

@@ -395,7 +395,11 @@ func (s *Domain) a2aDetach(ctx context.Context, st Store, m *message) *message {
 			return latest
 		}
 		latest.Start.Detached = true
-		if err := s.save(ctx, st, latest, s.startTimeout()); !errors.Is(err, errA2AConflict) {
+		next := s.startTimeout()
+		if latest.State == a2aQueued {
+			next = 8 * time.Second
+		}
+		if err := s.save(ctx, st, latest, next); !errors.Is(err, errA2AConflict) {
 			return latest
 		}
 	}
@@ -530,7 +534,7 @@ func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session 
 			m.TargetSession = session.SessionID
 			m.Start.Title, m.Start.Ran = session.Title, session.Launcher
 			m.State, m.Why = a2aDelivered, ""
-			if session.StartError == "" && s.watchOpening != nil {
+			if session.StartError == "" && s.watchOpening != nil && !s.alreadyReplied(m.target(), m.source(), m.Created) {
 				if watchErr := s.watchOpening(ctx, m.ID, m.source(), m.target()); watchErr != nil {
 					s.logf("A2A opening watch %s: %v", m.ID, watchErr)
 					m.Why = "completion watch registration failed"

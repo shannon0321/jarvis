@@ -1122,7 +1122,11 @@ func (s *Service) workerTurnSettled(ctx context.Context, machine string, row pro
 }
 
 func (s *Service) workerTurnSettledAt(ctx context.Context, machine string, row proto.Session, at time.Time) bool {
-	if !workerTurnFinishedAt(row, at) {
+	return s.workerTurnSettledAtNow(ctx, machine, row, at, time.Now())
+}
+
+func (s *Service) workerTurnSettledAtNow(ctx context.Context, machine string, row proto.Session, at, now time.Time) bool {
+	if !workerTurnFinishedAt(row, now) {
 		return false
 	}
 	machine = s.canonical(machine)

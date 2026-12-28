@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -51,8 +53,8 @@ func (s *Service) completionChildrenRunning(machine string, root proto.Session) 
 	return s.runningHelpersFor(machine, root.SessionID)
 }
 
-// runningHelpersFor reports whether any spawned helper of machine/session on its open to-do is still running.
-// Such a helper answers to its asker, so the asker is not treated as stopped while it waits on the helper.
+// runningHelpersFor reports whether any spawned helper (direct or nested) of machine/session on its open to-do is still
+// running or waiting on a one-shot timer. Such a helper answers to its asker, so the asker is not treated as stopped.
 func (s *Service) runningHelpersFor(machine, sid string) bool {
 	if sid == "" {
 		return false
@@ -62,17 +64,45 @@ func (s *Service) runningHelpersFor(machine, sid string) bool {
 	if !ok {
 		return false
 	}
-	for _, a := range t.Agents {
-		if !a.Active() || a.Source != "spawned" || a.Via == "" {
-			continue
-		}
-		pm, ps, ok := strings.Cut(a.Via, "/")
-		if !ok || ps != sid || s.canonical(pm) != canon {
-			continue
-		}
-		if row, listed := s.session(context.Background(), a.MachineID, a.SessionID); listed &&
-			(row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked || backgroundRunning(row)) {
-			return true
+	now := time.Now()
+	isBusy := func(row proto.Session) bool {
+		return row.Starting || row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked ||
+			row.BackgroundWorking || backgroundRunning(row) || sessionwait.HasOneShotTimer(&row, now)
+	}
+	visited := map[[2]string]bool{{canon, sid}: true}
+	queue := [][2]string{{canon, sid}}
+	for len(queue) > 0 {
+		parent := queue[0]
+		queue = queue[1:]
+		for _, a := range t.Agents {
+			if !a.Active() || a.Source != "spawned" || a.Via == "" {
+				continue
+			}
+			pm, ps, ok := strings.Cut(a.Via, "/")
+			if !ok || ps != parent[1] || s.canonical(pm) != parent[0] {
+				continue
+			}
+			child := [2]string{s.canonical(a.MachineID), a.SessionID}
+			if visited[child] {
+				continue
+			}
+			visited[child] = true
+			queue = append(queue, child)
+			if s.devs != nil {
+				found, _ := s.nodeSessionsWhere(child[0], func(sess *proto.Session) bool {
+					return sess.SessionID == child[1] && isBusy(*sess)
+				})
+				if len(found) > 0 {
+					return true
+				}
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			row, listed := s.session(ctx, child[0], child[1])
+			cancel()
+			if listed && isBusy(row) {
+				return true
+			}
 		}
 	}
 	return false

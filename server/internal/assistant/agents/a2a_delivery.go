@@ -461,8 +461,11 @@ func (s *Domain) received(ctx context.Context, m *message) {
 	if m.Owner == noticeOwner || m.SourceSession == "" {
 		return
 	}
-	if m.Start == nil && s.peerReplied != nil {
-		s.peerReplied(context.WithoutCancel(ctx), m.source(), m.target())
+	if m.Start == nil {
+		s.noteReply(m.source(), m.target())
+		if s.peerReplied != nil {
+			s.peerReplied(context.WithoutCancel(ctx), m.source(), m.target())
+		}
 	}
 	if s.hooks == nil {
 		return

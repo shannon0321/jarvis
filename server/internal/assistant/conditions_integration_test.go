@@ -357,6 +357,10 @@ func TestWorkerHelperAnswersToItsAskerNotMain(t *testing.T) {
 			t.Fatalf("a2a_send reply failed: %+v", replyRes)
 		}
 		before := len(sendOnces(f))
+		// Opening watch must be deleted cleanly from State.Watches (zero zombie leak).
+		if leftover := s.conditions.Watches(ctx, conditions.Ref{Machine: "box-a", Session: "worker-1"}, ""); len(leftover) != 0 {
+			t.Fatalf("CancelOpeningFor leaked opening watch entries: %+v", leftover)
+		}
 		helperDone := proto.Session{MachineID: "box-b", SessionID: helperID, Cwd: "/project", Agent: "codex", Status: proto.StatusDone, State: proto.StateUnread}
 		f.setSessions("box-b", helperDone)
 		s.SessionsChanged(ctx, DeviceSessions{MachineID: "box-b", Sessions: []proto.Session{helperDone}})

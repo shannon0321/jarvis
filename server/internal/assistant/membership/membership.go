@@ -318,8 +318,8 @@ func CheckAttach(machine, session string, target View) error {
 	if !target.Supervised {
 		return fmt.Errorf("to-do %s is not supervised from here; nothing was changed", target.ID)
 	}
-	for _, m := range Working(target.Members) {
-		if m.Same(machine, session) {
+	for _, m := range target.Members {
+		if m.Active && m.Same(machine, session) {
 			return fmt.Errorf("that Agent is a member of to-do %s already; nothing was changed", target.ID)
 		}
 	}

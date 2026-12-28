@@ -267,6 +267,12 @@ func OwnerWords(text string) (words string, ok bool) {
 	if UserAuthoredContext(text) {
 		return body, true // an envelope in it is one the owner pasted
 	}
+	if meta, found := readSourceMetadata(text); found && meta.Kind == proto.SourceConversation {
+		return "", false
+	}
+	if _, peer := PeerMessageWords(text); peer {
+		return "", false
+	}
 	if env, said, enveloped := ParsePersonaEnvelope(body); enveloped {
 		return said, env.State == "ask_answered"
 	}

@@ -113,10 +113,10 @@ func rests(s *proto.Session) bool {
 	return s.State == proto.StateIdle || s.State == proto.StateUnread || s.State == proto.StateUnknown
 }
 
-// HasOneShotTimer reports whether s rests on an active one-shot timer it set itself (not a repeating cron or interval
-// patrol) whose fire time has not gone past late. A worker waiting on such a timer is not stopped.
+// HasOneShotTimer reports whether s rests on an active one-shot timer it set itself in Facets.Timers (not a repeating
+// cron/interval patrol or legacy Loop self-wake) whose fire time has not gone past late.
 func HasOneShotTimer(s *proto.Session, now time.Time) bool {
-	if s == nil || s.Facets == nil {
+	if s == nil || s.Archived || s.Status == proto.StatusOffline || s.Status == proto.StatusInterrupted || !rests(s) || s.Facets == nil {
 		return false
 	}
 	for _, t := range s.Facets.Timers {

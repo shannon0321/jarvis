@@ -177,19 +177,17 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, hel
 			if awaitingMain && from != to {
 				if last := v.LastReview(); last != nil {
 					s.takePending(t.ID, supervision.MainCloseout)
-					g := superviseSignal(supervision.CloseoutSignal(t.ID, *last))
-					g.Key = g.Key + "#handover:" + to
-					_ = s.queueSignal(g)
+					_ = s.queueSignal(s.mainCloseoutSignal(ctx, Todo{ID: t.ID, Supervision: &v}, *last))
 				}
 			}
 		}
 	}
-	if moved && from != to {
+	if moved && from != to && !s.agentSupervised(t) {
 		if wb := s.wakeBooks()[sigParentCloseout]; wb != nil {
 			if mark, _ := wb.Of(ctx, t.ID); mark != nil && (mark.Target == "" || mark.Target == from) {
 				wb.Forget(ctx, func(id string) bool { return id == t.ID })
 				baseSet, _, _ := strings.Cut(mark.Key, "#")
-				s.signal(superviseSignal{Todo: t.ID, Kind: sigParentCloseout, Key: baseSet + "#handover:" + to, To: to})
+				_ = s.queueSignal(superviseSignal{Todo: t.ID, Kind: sigParentCloseout, Key: baseSet + "#handover:" + to, To: to})
 			}
 		}
 	}

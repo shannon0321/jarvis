@@ -44,16 +44,24 @@ type machineList struct {
 
 // taskAgentsIn is taskAgents with the lists already read in this pass; the machines it lists are added to lists.
 func (s *Service) taskAgentsIn(ctx context.Context, t Todo, lists machineSessions) []proto.Session {
-	return tasks.LinkedSessions(ctx, activeTaskLinks(t), func(ctx context.Context, machine string) ([]proto.Session, error) {
+	return tasks.LinkedSessions(ctx, s.activeTaskLinks(t), func(ctx context.Context, machine string) ([]proto.Session, error) {
 		read := s.listIn(ctx, lists, machine)
 		return read.list, read.err
 	})
 }
 
 func activeTaskLinks(t Todo) iter.Seq[tasks.AgentLink] {
+	return activeTaskLinksWith(t, nil)
+}
+
+func (s *Service) activeTaskLinks(t Todo) iter.Seq[tasks.AgentLink] {
+	return activeTaskLinksWith(t, s.canonical)
+}
+
+func activeTaskLinksWith(t Todo, canonical func(string) string) iter.Seq[tasks.AgentLink] {
 	return func(yield func(tasks.AgentLink) bool) {
 		for _, agent := range t.Agents {
-			if agent.ReleasedAt != nil || agent.DismissedAt != nil || isTodoHelperRow(t, agent, nil) {
+			if agent.ReleasedAt != nil || agent.DismissedAt != nil || isTodoHelperRow(t, agent, canonical) {
 				continue
 			}
 			if !yield(tasks.AgentLink{Machine: agent.MachineID, Session: agent.SessionID, Supervisor: isTodoSupervisorRow(t, agent)}) {
@@ -81,7 +89,7 @@ type agentReachPolicy struct {
 
 func (s *Service) taskAgentsReached(ctx context.Context, t Todo) ([]proto.Session, bool) {
 	policy := tasks.AgentReach{Attempts: s.agentReach.attempts, Backoff: s.agentReach.backoff, Max: s.agentReach.max}
-	return tasks.ReachLinkedSessions(ctx, activeTaskLinks(t), policy, s.sessions)
+	return tasks.ReachLinkedSessions(ctx, s.activeTaskLinks(t), policy, s.sessions)
 }
 
 func (s *Service) taskNeedsRecheck(ctx context.Context, t Todo) (waits, known bool) {
@@ -136,7 +144,7 @@ func (s *Service) taskWorking(ctx context.Context, mid, sid string) {
 func (s *Service) agentWorks(ctx context.Context, t Todo, mid, sid string, at time.Time) {
 	s.tasks.awaiting.Clear(supervision.AwaitingKey{MachineID: mid, SessionID: sid})
 	s.supervise.mu.Lock()
-	if s.supervise.workerFaults[t.ID] == sid {
+	if cur := s.supervise.workerFaults[t.ID]; cur == sid || cur != "" && !hasActiveBoundAgent(t, cur, s.canonical) {
 		delete(s.supervise.workerFaults, t.ID)
 	}
 	s.supervise.mu.Unlock()

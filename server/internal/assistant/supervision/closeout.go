@@ -26,7 +26,18 @@ func NewCloseout(supervisor string, spec int, pr string, extra []string) *Closeo
 }
 
 func CloseoutSignal(id string, r TaskReview) Signal {
-	return Signal{Todo: id, Kind: MainCloseout, At: r.At, Key: MainCloseout + "@" + r.At.UTC().Format(time.RFC3339Nano)}
+	return CloseoutSignalFor(id, r, "")
+}
+
+// CloseoutSignalFor returns the Main closeout signal for to-do id and review r scoped to target (the Main
+// conversation that should close it). Using one shared key formula across submit, watch, handover and digest ensures
+// a replaced Main never duplicates or drops the closeout on the successor Main.
+func CloseoutSignalFor(id string, r TaskReview, target string) Signal {
+	key := MainCloseout + "@" + r.At.UTC().Format(time.RFC3339Nano)
+	if target != "" {
+		key += "@" + target
+	}
+	return Signal{Todo: id, Kind: MainCloseout, At: r.At, Key: key}
 }
 
 // CloseoutEntry renders the immutable evidence the reviewer submitted, independent of later worker reports, and what
