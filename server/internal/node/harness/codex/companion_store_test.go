@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -26,6 +28,7 @@ type storeFixture struct {
 	node   *rpc.Peer
 	events chan runtimeFixtureEvent
 	spawns chan spawnedApp
+	refuse func(Launch) error // set before the first call: a launch the spawner refuses
 }
 
 type spawnedApp struct {
@@ -41,6 +44,11 @@ func newStoreFixture(t *testing.T, cfg Config) *storeFixture {
 	cfg.Clock, cfg.TicketIssuer = clockFixture{}, ticketFixture{}
 	cfg.PersonaExecutable = filepath.Join(string(filepath.Separator), "fixture", "personad")
 	cfg.Spawner = spawnFixture(func(_ context.Context, launch Launch) (io.ReadWriteCloser, error) {
+		if f.refuse != nil {
+			if err := f.refuse(launch); err != nil {
+				return nil, err
+			}
+		}
 		stream, app := newAppFixture(t)
 		f.spawns <- spawnedApp{launch, app}
 		return stream, nil
@@ -424,6 +432,75 @@ func TestRenameNamesTheNativeThread(t *testing.T) {
 	}
 	if list := readState(t, state); len(list) != 1 || list[0].Title != "Agent identity" || !list[0].TitleManual {
 		t.Fatalf("state = %+v", list)
+	}
+}
+
+// A chat outlives its folder, such as the worktree of a finished task: its history, its name and its archive are in its
+// thread, so none of them needs the folder. The spawner refuses a folder that is gone, as the real one does.
+func TestAStoredSessionIsReadNamedAndArchivedAfterItsFolderIsGone(t *testing.T) {
+	t.Parallel()
+	const id = "kept-session"
+	gone := filepath.Join(t.TempDir(), "removed-worktree")
+	turns := map[string]any{"data": []map[string]any{{"id": "turn-1", "status": "completed", "items": []map[string]any{
+		{"id": "u1", "type": "userMessage", "content": []map[string]any{{"type": "text", "text": "Fix titles"}}},
+	}}}}
+	for _, tc := range []struct {
+		method, native string
+		params, reply  map[string]any
+	}{
+		{"session.items", "thread/turns/list", nil, turns},
+		{"session.watch", "thread/turns/list", nil, turns},
+		{"session.rename", "thread/name/set", map[string]any{"title": "Agent identity"}, nil},
+		{"session.archive", "thread/archive", nil, nil},
+		{"session.unarchive", "thread/unarchive", nil, nil},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			t.Parallel()
+			state := filepath.Join(t.TempDir(), "codex.json")
+			writeState(t, state, stored{Session: id, Thread: storedThread, Launcher: "codex", Cwd: gone,
+				Archived: tc.method == "session.unarchive", UpdatedAt: time.Unix(900, 0)})
+			f := newStoreFixture(t, Config{Dialect: "codex", State: state})
+			f.refuse = func(launch Launch) error { return harness.CheckWorkdir(launch.Cwd) }
+			f.listed(func(r listedRow) bool { return r.SessionID == id && r.Cwd == gone })
+			params := map[string]any{"session_id": id}
+			maps.Copy(params, tc.params)
+			var page struct{ Items []proto.Item }
+			done := make(chan error, 1)
+			go func() { done <- f.node.Call(f.ctx, tc.method, params, &page) }()
+			select {
+			case err := <-done:
+				t.Fatalf("%s: %v", tc.method, err)
+			case app := <-f.spawns:
+				app.app.answer(app.app.receive("initialize"), map[string]any{})
+				app.app.receive("initialized")
+				request := app.app.receive(tc.native)
+				if !strings.Contains(string(request.Params), `"threadId":"`+storedThread+`"`) {
+					t.Fatalf("%s = %s", tc.native, request.Params)
+				}
+				app.app.answer(request, tc.reply)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("%s: %v", tc.method, err)
+			}
+			kept := readState(t, state)[0]
+			switch tc.method {
+			case "session.items":
+				if len(page.Items) != 1 || page.Items[0].Text != "Fix titles" {
+					t.Fatalf("items = %+v", page.Items)
+				}
+			case "session.rename":
+				if kept.Title != "Agent identity" || !kept.TitleManual {
+					t.Fatalf("kept title = %q, manual %t", kept.Title, kept.TitleManual)
+				}
+			case "session.archive", "session.unarchive":
+				if kept.Archived != (tc.method == "session.archive") {
+					t.Fatalf("kept archived = %t", kept.Archived)
+				}
+			}
+			if kept.Cwd != gone {
+				t.Fatalf("the chat's own folder became %q", kept.Cwd)
+			}
+		})
 	}
 }
 

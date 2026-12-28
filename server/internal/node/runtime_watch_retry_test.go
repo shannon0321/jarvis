@@ -382,5 +382,6 @@ func (b *runtimeRegistry) watchedOn(h *runtimeConn, id string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	_, watching := b.watching[id]
-	return watching && h.watched[id]
+	last, asked := h.watches[id]
+	return watching && asked && last.refused == nil
 }

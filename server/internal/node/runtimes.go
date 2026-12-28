@@ -183,10 +183,10 @@ type runtimeConn struct {
 	listed   bool            // a runtime.sessions arrived on this connection: before that nobody knows what it runs
 	sessions []proto.Session // its last runtime.sessions
 	rowIndex map[string]int  // first position of each session id, under mu with sessions
-	watched  map[string]bool // sessions this connection was asked to watch, including an attempt still pending
-	// watchTokens identifies the current attempt for each watched session. The counter is per connection and is never
-	// reset while it can have an RPC outstanding, so a late error cannot clear a newer attempt or a later hub watch.
-	watchTokens    map[string]uint64
+	// watches: the latest session.watch this connection was sent for each session the hub watches. The token counter is
+	// per connection and is never reset while it can have an RPC outstanding, so a late error cannot end a newer attempt
+	// or a later hub watch.
+	watches        map[string]runtimeWatchState
 	nextWatchToken uint64
 	assistantPIDs  map[string]int
 	// onWatchFailed is nil in production and used by concurrency tests to observe completion after locks are released.

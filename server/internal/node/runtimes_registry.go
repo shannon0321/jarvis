@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -372,8 +373,7 @@ func (b *runtimeRegistry) resetWatches() {
 	b.watchParents = map[string]context.Context{}
 	for _, h := range b.conns {
 		h.mu.Lock()
-		h.watched = map[string]bool{}
-		h.watchTokens = map[string]uint64{}
+		h.watches = map[string]runtimeWatchState{}
 		h.mu.Unlock()
 	}
 }
@@ -475,7 +475,7 @@ func (b *runtimeRegistry) add(peer *rpc.Peer) *runtimeConn {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.serial++
-	h := &runtimeConn{serial: b.serial, connectedAt: uint32(time.Now().Unix()), peer: peer, watched: map[string]bool{}, watchTokens: map[string]uint64{}}
+	h := &runtimeConn{serial: b.serial, connectedAt: uint32(time.Now().Unix()), peer: peer, watches: map[string]runtimeWatchState{}}
 	b.conns[h.serial] = h
 	return h
 }
@@ -546,25 +546,29 @@ func runtimeSessionAtWork(s *proto.Session) bool {
 }
 
 // runtimeWatchAttempt is one registered session.watch RPC. The token changes for every explicit or automatic attempt;
-// since is the sequence to resume from. A failure may clear watched only while it still belongs to this attempt.
+// since is the sequence to resume from, and row the session as it was listed then (empty: not listed). A failure changes
+// the connection's watch only while that still belongs to this attempt.
 type runtimeWatchAttempt struct {
 	since int
 	token uint64
+	row   proto.Session
 }
 
-// beginWatchLocked installs a fresh attempt while watched continues to suppress duplicate automatic calls, including
-// while the RPC is pending. Callers hold b.mu and h.mu.
-func (b *runtimeRegistry) beginWatchLocked(h *runtimeConn, id string, since int) runtimeWatchAttempt {
+// runtimeWatchState is a connection's latest watch of a session: under way or established, unless the runtime refused it.
+type runtimeWatchState struct {
+	token   uint64
+	refused *proto.Session // the row it was refused for
+}
+
+// beginWatchLocked installs a fresh attempt, which suppresses duplicate automatic calls from here on, including while
+// the RPC is pending. Callers hold b.mu and h.mu.
+func (b *runtimeRegistry) beginWatchLocked(h *runtimeConn, id string, row proto.Session, since int) runtimeWatchAttempt {
 	h.nextWatchToken++
-	if h.watched == nil {
-		h.watched = map[string]bool{}
+	if h.watches == nil {
+		h.watches = map[string]runtimeWatchState{}
 	}
-	if h.watchTokens == nil {
-		h.watchTokens = map[string]uint64{}
-	}
-	h.watched[id] = true
-	h.watchTokens[id] = h.nextWatchToken
-	return runtimeWatchAttempt{since: since, token: h.nextWatchToken}
+	h.watches[id] = runtimeWatchState{token: h.nextWatchToken}
+	return runtimeWatchAttempt{since: since, token: h.nextWatchToken, row: row}
 }
 
 // compactionsFinished reports session IDs on h whose compaction just transitioned from running to finished while the
@@ -643,8 +647,11 @@ func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) (map
 			h.drivenTold[s.SessionID] = true
 			driven = append(driven, s.SessionID)
 		}
-		if since, ok := b.watching[s.SessionID]; ok && !h.watched[s.SessionID] {
-			rewatch[s.SessionID] = b.beginWatchLocked(h, s.SessionID, since)
+		if since, ok := b.watching[s.SessionID]; ok {
+			last, asked := h.watches[s.SessionID]
+			if !asked || last.refused != nil && !runtimeadapter.SameRow(*last.refused, s) {
+				rewatch[s.SessionID] = b.beginWatchLocked(h, s.SessionID, s, since)
+			}
 		}
 	}
 	h.mu.Unlock()
@@ -806,17 +813,22 @@ func (b *runtimeRegistry) watch(h *runtimeConn, id string, since int, history st
 	} else {
 		delete(b.watchParents, id)
 	}
+	row, _ := h.row(id)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return b.beginWatchLocked(h, id, since)
+	return b.beginWatchLocked(h, id, row, since)
 }
 
-// watchFailed releases a failed attempt so the next list can retry it. watched is connection-private: clearing h's
-// current attempt cannot clear another owner's state, whether this connection is temporarily not the owner or another
-// connection has taken over. The registered serial fences a departed connection, while the token fences newer attempts
-// and unwatch/reset generations. Success deliberately has no registry write: watched covers pending and established watches.
-func (b *runtimeRegistry) watchFailed(h *runtimeConn, id string, token uint64) {
-	if b == nil || h == nil || token == 0 {
+// watchFailed ends a failed attempt. One that got no answer is released, so the next list asks again. A refusal with a
+// code is the runtime's answer about the session as it was listed, and is kept with that row: the session is asked about
+// again once its row differs, or by the next connection that has it.
+//
+// h.watches is connection-private: ending h's current attempt cannot touch another owner's state, whether this connection
+// is temporarily not the owner or another connection has taken over. The registered serial fences a departed connection,
+// while the token fences newer attempts and unwatch/reset generations. Success deliberately has no registry write: an
+// attempt nothing ended is under way or established.
+func (b *runtimeRegistry) watchFailed(h *runtimeConn, id string, attempt runtimeWatchAttempt, err error) {
+	if b == nil || h == nil || attempt.token == 0 {
 		return
 	}
 	if h.onWatchFailed != nil {
@@ -832,10 +844,14 @@ func (b *runtimeRegistry) watchFailed(h *runtimeConn, id string, token uint64) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.watched[id] && h.watchTokens[id] == token {
-		delete(h.watched, id)
-		delete(h.watchTokens, id)
+	if h.watches[id].token != attempt.token {
+		return
 	}
+	if rpcCode(err) == "" {
+		delete(h.watches, id)
+		return
+	}
+	h.watches[id] = runtimeWatchState{token: attempt.token, refused: &attempt.row}
 }
 
 func (b *runtimeRegistry) unwatch(id string) {
@@ -846,8 +862,7 @@ func (b *runtimeRegistry) unwatch(id string) {
 	delete(b.watchParents, id)
 	for _, h := range b.conns {
 		h.mu.Lock()
-		delete(h.watched, id)
-		delete(h.watchTokens, id)
+		delete(h.watches, id)
 		h.mu.Unlock()
 	}
 }

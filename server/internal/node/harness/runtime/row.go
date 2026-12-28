@@ -4,6 +4,7 @@ package runtime
 import (
 	"cmp"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -220,6 +221,13 @@ func (p Profile) Normalize(list []proto.Session) ([]proto.Session, map[string]st
 	}
 	clear(list[len(out):]) // the rows left out hold no strings
 	return out, panes
+}
+
+// SameRow reports that a runtime lists a session as it did before. The time is left out: Normalize stamps a row that
+// names none with the time it was listed.
+func SameRow(a, b proto.Session) bool {
+	a.UpdatedAt, b.UpdatedAt = time.Time{}, time.Time{}
+	return reflect.DeepEqual(a, b)
 }
 
 // runtimeModes is a runtime row's modes capability, the apps' Claude Code chips: the runtime declared caps.modes (the

@@ -309,7 +309,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		}
 		_, err := call("session.watch", params)
 		if err != nil {
-			n.runtimes.watchFailed(h, p.SessionID, attempt.token)
+			n.runtimes.watchFailed(h, p.SessionID, attempt, err)
 		}
 		return okResult(err), err, true
 	case "session.unwatch":

@@ -140,7 +140,7 @@ func (n *Node) runtimeTranscriptCall(ctx context.Context, h *runtimeConn, method
 			attempt := n.runtimes.watch(h, p.SessionID, 0, "", connCtx)
 			if _, err := call("session.watch", map[string]any{"session_id": p.SessionID, "since_seq": 0, "transcript": true}); err != nil {
 				n.logf("runtime %s: watch %s: %v", h.id(), p.SessionID, err)
-				n.runtimes.watchFailed(h, p.SessionID, attempt.token)
+				n.runtimes.watchFailed(h, p.SessionID, attempt, err)
 			}
 		}
 		return okResult(nil), nil, true
@@ -191,7 +191,7 @@ func (n *Node) transcriptMoved(h *runtimeConn, id string) {
 	attempt := n.runtimes.watch(h, id, 0, "", parent)
 	go func() {
 		if err := n.runtimeWatch(h, id, attempt.since); err != nil {
-			n.runtimes.watchFailed(h, id, attempt.token)
+			n.runtimes.watchFailed(h, id, attempt, err)
 		}
 	}()
 }
@@ -403,7 +403,7 @@ func (n *Node) runtimeAgyCall(ctx context.Context, h *runtimeConn, method string
 		n.watchAgy(parent, p.SessionID, p.SinceSeq, p.History)
 		attempt := n.runtimes.watch(h, p.SessionID, p.SinceSeq, p.History, parent)
 		if _, err := call(method, map[string]any{"session_id": p.SessionID, "since_seq": 0, "transcript": true}); err != nil {
-			n.runtimes.watchFailed(h, p.SessionID, attempt.token)
+			n.runtimes.watchFailed(h, p.SessionID, attempt, err)
 			n.logf("runtime %s: watch %s: %v", h.id(), p.SessionID, err)
 		}
 		return okResult(nil), nil, true

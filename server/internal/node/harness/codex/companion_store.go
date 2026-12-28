@@ -231,10 +231,12 @@ func (s *companionSession) snapshot() proto.Session {
 }
 
 // withThread calls on an app-server that has the session's thread: the one running it, else one of its launcher
-// started for this call alone, without the session's tools (a thread loads into no app-server to be read or named).
+// started for this call alone, without the session's tools (a thread loads into no app-server to be read or named). That
+// one starts in the driver's own folder: the thread is in the launcher's records, and often outlives the session's
+// folder (a finished task's worktree).
 func (r *Runtime) withThread(ctx context.Context, s *companionSession, call func(*companion) error) error {
 	r.mu.Lock()
-	app, launcher, cwd := s.process, s.row.Launcher, s.row.Cwd
+	app, launcher := s.process, s.row.Launcher
 	running := app != nil && s.row.Status != proto.StatusOffline
 	r.mu.Unlock()
 	if running {
@@ -244,7 +246,7 @@ func (r *Runtime) withThread(ctx context.Context, s *companionSession, call func
 	if err != nil {
 		return err
 	}
-	if app, err = r.open(ctx, r.launch(profile, cwd, "", ""), nil); err != nil {
+	if app, err = r.open(ctx, r.launch(profile, "", "", ""), nil); err != nil {
 		return err
 	}
 	defer app.close()

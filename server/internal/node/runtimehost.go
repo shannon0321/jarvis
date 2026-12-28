@@ -600,7 +600,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		for id, attempt := range rewatch {
 			go func() {
 				if err := n.runtimeWatch(h, id, attempt.since); err != nil {
-					n.runtimes.watchFailed(h, id, attempt.token)
+					n.runtimes.watchFailed(h, id, attempt, err)
 				}
 			}()
 		}
