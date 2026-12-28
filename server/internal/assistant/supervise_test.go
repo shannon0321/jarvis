@@ -138,7 +138,14 @@ var shortSuperviseTimings = superviseTimings{gather: 20 * time.Millisecond, ever
 // stopped when the test ends.
 func shortSupervise(t testing.TB, s *Service) {
 	t.Helper()
+	b := &s.supervise
+	b.digestMu.Lock()
+	b.dedupMu.Lock()
+	b.mu.Lock()
 	s.superviseTimes = shortSuperviseTimings
+	b.mu.Unlock()
+	b.dedupMu.Unlock()
+	b.digestMu.Unlock()
 	cleanupSuperviseTimer(t, s)
 }
 

@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -203,7 +204,18 @@ func TestReworkQuestionRecoversOnceAcrossManagerRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	const gap = "Recheck the example deployment"
-	if result := leaderCall(s, "task_review", reworkOneGap(task.ID, gap)); result.IsError {
+	// Hold s's digest across the review and stop s before releasing it, modelling a
+	// Manager that stops right after committing the ledger and before delivering the question.
+	s.supervise.digestMu.Lock()
+	result := leaderCall(s, "task_review", reworkOneGap(task.ID, gap))
+	stopService := func(svc *Service) {
+		stopped, stop := context.WithCancel(context.Background())
+		stop()
+		svc.running.Store(&stopped)
+	}
+	stopService(s)
+	s.supervise.digestMu.Unlock()
+	if result.IsError {
 		t.Fatal(resultText(result))
 	}
 	// Recover a question whose ledger committed immediately before a Manager stop.
@@ -229,6 +241,9 @@ func TestReworkQuestionRecoversOnceAcrossManagerRestarts(t *testing.T) {
 		worker, _ := workerAgent(task)
 		fake.setSessions("box", workerRow(lead, proto.StatusIdle, time.Now()), workerRow(worker, proto.StatusIdle, time.Now()))
 		fresh.sendDigest(ctx)
+		stopService(fresh)
+		fresh.supervise.digestMu.Lock()
+		fresh.supervise.digestMu.Unlock()
 		return strings.Join(fake.noticesTo(root.Origin), "\n")
 	}
 	if first := restart(); strings.Count(first, gap) != 1 {

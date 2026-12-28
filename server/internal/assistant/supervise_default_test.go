@@ -414,6 +414,8 @@ func (h *blockedAssistantDrain) count(session string) int {
 // production read is under at least one of these locks; the tests must not write the configuration concurrently.
 func setSuperviseTimingsForTest(s *Service, timings superviseTimings) {
 	b := &s.supervise
+	b.digestMu.Lock()
+	defer b.digestMu.Unlock()
 	b.dedupMu.Lock()
 	defer b.dedupMu.Unlock()
 	b.mu.Lock()

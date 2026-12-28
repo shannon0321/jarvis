@@ -706,7 +706,7 @@ func (s *Service) retryDigestLocked(d time.Duration) {
 	}
 }
 
-func (s *Service) wakeSupervision() { s.sendDigest(s.runCtx()) }
+func (s *Service) wakeSupervision() { s.runDigest(nil, true) }
 
 // watchSignals returns due check_due signals for open supervised task t at now.
 func watchSignals(t Todo, _ []proto.Session, now time.Time, _ ...struct{}) []superviseSignal {

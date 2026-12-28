@@ -171,6 +171,8 @@ func waitingSignalIDs(s *Service) []string {
 func holdDigests(s *Service) {
 	s.supervise.digestMu.Lock()
 	defer s.supervise.digestMu.Unlock()
+	s.supervise.dedupMu.Lock()
+	defer s.supervise.dedupMu.Unlock()
 	s.supervise.mu.Lock()
 	defer s.supervise.mu.Unlock()
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}

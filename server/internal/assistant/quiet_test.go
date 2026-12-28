@@ -28,14 +28,18 @@ func newQuietServiceOn(t testing.TB, st Store) (*Service, *fakeHub) {
 	quietNoticeDelay = 30 * time.Millisecond
 	t.Cleanup(func() { quietNoticeDelay = old })
 	s, f := newTaskServiceOn(t, st)
+	s.supervise.digestMu.Lock()
 	s.agentReach = agentReachPolicy{2, time.Millisecond, 200 * time.Millisecond}
+	s.supervise.digestMu.Unlock()
 	shortSupervise(t, s)
-	f.mu.Lock() // a store's to-dos have the service reading the hello already
+	f.mu.Lock() // a store's to-dos have the service reading the hub already
 	f.hello.Assistant.MachineID = "server"
-	f.mu.Unlock()
-	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	f.known["conv1"] = true
+	f.mu.Unlock()
+	// Listed before the settings name it: what the store has waiting for the main conversation goes out as soon as they
+	// do, and for one its computer does not list it would wait for a list the hub never announces here.
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	return s, f
 }
 

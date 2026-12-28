@@ -38,10 +38,15 @@ func (g superviseSignal) Deliverable() bool {
 // conversation (digestTo, supervise_leader.go); while no main conversation is set, what would go to it goes to the
 // conversation that dispatched its task (routeTo), but nothing that asks for a verdict goes to a main one that was
 // replaced (reviewTo). A signal that no longer holds (answered, done, reviewed meanwhile) is dropped.
-func (s *Service) sendDigest(ctx context.Context) {
+func (s *Service) sendDigest(ctx context.Context) { s.runDigest(ctx, false) }
+
+func (s *Service) runDigest(ctx context.Context, fromTimer bool) {
 	b := &s.supervise
 	b.digestMu.Lock()
 	defer b.digestMu.Unlock()
+	if fromTimer {
+		ctx = s.runCtx()
+	}
 	if ctx.Err() != nil {
 		return
 	}
