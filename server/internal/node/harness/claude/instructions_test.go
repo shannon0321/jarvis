@@ -336,7 +336,8 @@ func TestInstructionFilesAreWhatClaudeReports(t *testing.T) {
 		{json.RawMessage(`{"totalTokens":5}`), nil},
 		{json.RawMessage(`null`), nil},
 	} {
-		if got := InstructionFiles(tc.raw, state); !slices.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
+		usage, _ := DecodeContextUsage(tc.raw)
+		if got := usage.InstructionFiles(state); !slices.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
 			t.Errorf("%s: %#v, want %#v", tc.raw, got, tc.want)
 		}
 	}

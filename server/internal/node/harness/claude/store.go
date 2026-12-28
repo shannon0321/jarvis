@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -53,6 +54,9 @@ type stored struct {
 	// Uncertain are the client IDs of inputs nobody knows Claude took: a repeat of one is told so by the next runner
 	// too, never sent as new.
 	Uncertain []string `json:"uncertain_inputs,omitempty"`
+	// Context is the reading its last process confirmed: the transcript names neither the usable window nor where it
+	// compacts.
+	Context *proto.NativeObservation `json:"native_context,omitempty"`
 }
 
 type pendingFork struct {
@@ -118,8 +122,11 @@ func (r *Runtime) restored(v stored) *session {
 	s.row.Title, s.row.TitleSource, s.row.TitleManual = v.Title, v.TitleSource, v.TitleManual
 	s.row.UpdatedAt, s.row.TurnError = v.UpdatedAt, v.TurnError
 	harness.RestoreOffline(&s.row, v.LastStatus)
-	if v.Binding != nil {
-		s.setFacets(func(f *proto.SessionFacets) { f.ContextBinding = v.Binding })
+	if v.Binding != nil || v.Context != nil {
+		s.setFacets(func(f *proto.SessionFacets) { f.ContextBinding, f.NativeContext = v.Binding, v.Context })
+	}
+	if v.Context != nil && v.Context.Evidence == summaryEvidence {
+		s.overviewControl = true
 	}
 	s.row.SetStartedAt(v.StartedAt)
 	return s
@@ -132,6 +139,9 @@ func (s *session) record() stored {
 		Title: row.Title, TitleSource: row.TitleSource, TitleManual: row.TitleManual, Mode: l.Mode, Model: l.Model,
 		Effort: l.Effort, Archived: row.Archived, LastStatus: harness.LastForegroundStatus(&row, s.turn != ""),
 		TurnError: row.TurnError, StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
+	if o := contextpolicy.Native(row); o != nil && o.UsableWindowTokens > 0 {
+		rec.Context = o
+	}
 	if l.Fork && s.pending == nil {
 		s.pending = &pendingFork{Source: l.ResumeID, At: l.ResumeAt, Items: slices.Clone(s.items[""]), IDs: maps.Clone(s.nativeIDs)}
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -108,9 +109,12 @@ func TestCheckUsesFinalVisibleText(t *testing.T) {
 		}()
 		c := take(t, f.ctx, f.process)
 		_ = take(t, f.ctx, c.received)
-		c.emit(t, `{"type":"assistant","message":{"content":`+tc.assistant+`}}`, `{"type":"result","result":"`+tc.result+`"}`)
+		c.emit(t, summarizingInit, `{"type":"assistant","message":{"content":`+tc.assistant+`}}`, `{"type":"result","result":"`+tc.result+`"}`)
 		if err := take(t, f.ctx, done); err != nil || !res.OK || res.Answer != tc.want {
 			t.Fatalf("%v %+v", err, res)
+		}
+		if len(c.asks) != 0 {
+			t.Fatalf("a check, whose context nobody sees, was asked for it: %s", <-c.asks)
 		}
 	}
 }
@@ -123,10 +127,17 @@ func TestRestrictedRetryStartsCleanOnce(t *testing.T) {
 	f := catalogFixture(t, func(c *Config) { c.State = filepath.Join(root, "companions", "claude.json") })
 	original := f.start(t, "inspect https://example.test/docs/important123", nil)
 	_ = take(t, f.ctx, original.received)
+	original.emit(t, summarizingInit)
+	original.summarize(t, f.ctx, 215_400, 400_000, 367_000)
+	waitRow(t, f, func(row proto.Session) bool { return contextpolicy.Project(row).State == contextpolicy.Effective })
 	failure := `{"type":"result","is_error":true,"result":"policy_conflict entity=https://example.test/docs/important123"}`
 	original.emit(t, failure)
 	retry := take(t, f.ctx, f.process)
 	msg := take(t, f.ctx, retry.received)
+	// The clean conversation holds nothing of what the failed one had filled.
+	waitRow(t, f, func(row proto.Session) bool {
+		return contextpolicy.Native(row).NativeThread != sid && contextpolicy.Project(row).State == contextpolicy.AwaitingConfirmation
+	})
 	if !json.Valid(msg) || bytes.Contains(msg, []byte("https://example.test/docs/important123")) || strings.Contains(strings.Join(retry.spec.Args, " "), "--resume") {
 		t.Fatal("unsafe retry")
 	}

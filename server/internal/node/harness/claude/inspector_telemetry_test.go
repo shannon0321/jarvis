@@ -147,12 +147,12 @@ func TestClaudeSetContextPreservesSegmentsAndCompactThresholdAcrossTurns(t *test
 		`{"type":"assistant","message":{"id":"m1","model":"sonnet","usage":{"input_tokens":1000,"cache_read_input_tokens":4000,"cache_creation_input_tokens":500,"output_tokens":80},"content":[{"type":"text","text":"Done 1"}]}}`,
 		`{"type":"result","subtype":"success","modelUsage":{"sonnet":{"outputTokens":80,"contextWindow":200000}}}`)
 
-	// Answer sampleOverview's get_context_usage control request.
+	// Answer the request for the context summary.
 	var ctl struct {
 		ID      string `json:"request_id"`
 		Request struct{ Subtype string }
 	}
-	raw := take(t, f.ctx, p.received)
+	raw := take(t, f.ctx, p.asks)
 	if err := json.Unmarshal(raw, &ctl); err != nil || ctl.Request.Subtype != "get_context_usage" {
 		t.Fatalf("expected get_context_usage control request, got %s (%v)", raw, err)
 	}
@@ -211,7 +211,8 @@ func TestClaudeSetContextPreservesSegmentsAndCompactThresholdAcrossTurns(t *test
 	}
 
 	// Switching to a different context window drops the previous window's CompactThresholdTokens.
-	p.emit(t, `{"type":"result","subtype":"success","modelUsage":{"sonnet":{"outputTokens":40,"contextWindow":1000000}}}`)
+	p.emit(t, `{"type":"result","subtype":"success","modelUsage":{"sonnet":{"outputTokens":40,"contextWindow":1000000}}}`,
+		fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{"maxTokens":1000000,"memoryFiles":[{"path":"/r/AGENTS.md","type":"Project"}]}}}`, ctl.ID))
 	switchedRow := waitRow(t, f, func(s proto.Session) bool { return s.Status == proto.StatusIdle && s.ContextWindow == 1000000 })
 	if switchedRow.Facets != nil && switchedRow.Facets.ContextTelemetry != nil && switchedRow.Facets.ContextTelemetry.CompactThresholdTokens != 0 {
 		t.Fatalf("window switch kept stale threshold: %+v", switchedRow.Facets.ContextTelemetry)
@@ -278,7 +279,7 @@ func TestClaudeNativeCompactionDenominatorSurvivesResultModelAliases(t *testing.
 					ID      string `json:"request_id"`
 					Request struct{ Subtype string }
 				}
-				raw := take(t, f.ctx, p.received)
+				raw := take(t, f.ctx, p.asks)
 				if err := json.Unmarshal(raw, &control); err != nil || control.Request.Subtype != "get_context_usage" {
 					t.Fatalf("get_context_usage request = %s (%v)", raw, err)
 				}

@@ -45,6 +45,7 @@ func (d *decoder) recoverRejected(e *envelope) bool {
 	}
 	s.launch, s.worker, s.native, s.pending = l, replacement, false, nil
 	s.recovery.tracker.NoteTurnStarted()
+	s.startReading()
 	s.row.ContextTokens = 0
 	d.append(s, "", "", assetrecovery.NoticeItem(d.cfg.Clock.Now(), "claude", assetrecovery.StrategyCleanThread, decision.Attempt, decision.MaxRetries, len(decision.Entities)))
 	rec := s.record()

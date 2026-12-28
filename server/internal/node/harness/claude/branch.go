@@ -82,7 +82,7 @@ func (c *connection) branch(ctx context.Context, s *session, p params, rewind bo
 			branch.row.LastText = shortText(it.Text)
 		}
 	}
-	branch.row.WorkspaceID = s.row.WorkspaceID
+	branch.row.WorkspaceID, branch.overviewControl = s.row.WorkspaceID, s.overviewControl
 	branch.row.Title, branch.row.TitleSource, branch.row.TitleManual = s.row.Title, s.row.TitleSource, s.row.TitleManual
 	s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -104,6 +104,8 @@ func (c *connection) branch(ctx context.Context, s *session, p params, rewind bo
 		old := s.worker
 		s.worker, s.launch, s.native, s.history, s.activePermission = w, l, false, branch.history, ""
 		s.pending = nil
+		s.startReading()
+		c.askContext(s, w)
 		s.items, s.nativeIDs = branch.items, branch.nativeIDs
 		s.sent = make(map[string]*input)
 		s.row.Background, s.row.Subagents = nil, nil
@@ -131,6 +133,8 @@ func (c *connection) branch(ctx context.Context, s *session, p params, rewind bo
 		return map[string]any{"prompt": p.Prompt, "restore": "conversation", "code_restored": false, "input_cleared": false}, nil
 	}
 	branch.worker = w
+	branch.startReading()
+	c.askContext(branch, w)
 	if err := c.keepSession(branch); err != nil { // before anything lists it, as a start
 		w.stop()
 		go c.follow(nil, w)

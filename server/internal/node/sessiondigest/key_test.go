@@ -441,3 +441,23 @@ func TestListKeyQueuedEffort(t *testing.T) {
 }
 
 func listKey(list []proto.Session) string { return Key(list, 0) }
+
+// The Manager shows what the native reading confirms, so the list changes with it, and stays the same while only its
+// position moves.
+func TestListKeyNativeContext(t *testing.T) {
+	row := func(o *proto.NativeObservation) []proto.Session {
+		return []proto.Session{{SessionID: "a", Facets: &proto.SessionFacets{
+			ContextTelemetry: &proto.ContextTelemetry{UsedTokens: proto.Int64(215400)}, NativeContext: o}}}
+	}
+	started := &proto.NativeObservation{NativeThread: "a", Generation: "second"}
+	confirmed := *started
+	confirmed.Sequence, confirmed.UsedTokens, confirmed.UsableWindowTokens, confirmed.AutoCompactAtTokens = 1, proto.Int64(215400), 400000, 367000
+	if Key(row(started), 0) == Key(row(&confirmed), 0) {
+		t.Fatal("a process that confirmed its limits left the list as it was")
+	}
+	again := confirmed
+	again.Sequence = 2
+	if Key(row(&confirmed), 0) != Key(row(&again), 0) {
+		t.Fatal("the same reading taken once more changed the list")
+	}
+}

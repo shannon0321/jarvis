@@ -1,11 +1,17 @@
 package node
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
 	"log"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -61,6 +67,83 @@ func TestAssistantClaudeResultMatchesOnlyTheActiveModel(t *testing.T) {
 	stream(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m3","model":"new-model","usage":{"input_tokens":700}}}}`,
 		`{"type":"result","subtype":"success","modelUsage":{"example":{"contextWindow":1000000}}}`)
 	check("new-model", 700, 0)
+}
+
+// A main chat's long turn has its limits from its start, as an Agent's does: Claude Code is asked for them wherever
+// the context moves, and a reply's own count stands against what the summary estimates meanwhile.
+func TestAssistantClaudeConfirmsItsLimitsWhileTheTurnRuns(t *testing.T) {
+	n := assistantNode(t)
+	const id = "11111111-2222-4333-8444-555555555555"
+	stdin, in := io.Pipe()
+	t.Cleanup(func() { _ = stdin.Close() })
+	p := &assistantProc{id: id, agent: "claude", stdin: in, busy: true}
+	row := proto.Session{}
+	harness.StartContext(&row, id, nil)
+	p.liveContext = row.Facets
+	asks := make(chan string, 16)
+	go func() {
+		for lines := bufio.NewScanner(stdin); lines.Scan(); {
+			asks <- lines.Text()
+		}
+	}()
+	stream := func(line string) { n.readAssistant(p, strings.NewReader(line+"\n")) }
+	summary := func(total, window, compactAt int64) string {
+		t.Helper()
+		var raw string
+		select {
+		case raw = <-asks:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Claude Code was not asked for its context")
+		}
+		var ask struct {
+			ID      string `json:"request_id"`
+			Request struct{ Subtype, Detail string }
+		}
+		if json.Unmarshal([]byte(raw), &ask) != nil || ask.Request.Subtype != "get_context_usage" || ask.Request.Detail != "summary" {
+			t.Fatalf("request for the context summary = %s", raw)
+		}
+		return fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{"totalTokens":%d,"maxTokens":%d,"rawMaxTokens":%d,"autoCompactThreshold":%d,"isAutoCompactEnabled":true}}}`,
+			ask.ID, total, window, window, compactAt)
+	}
+	reads := func(used, limit int64) {
+		t.Helper()
+		p.mu.Lock()
+		reading := contextpolicy.Project(proto.Session{Facets: p.liveContext})
+		p.mu.Unlock()
+		if reading.State != contextpolicy.Effective || reading.UsedTokens == nil || *reading.UsedTokens != used || reading.LimitTokens != limit {
+			t.Fatalf("context = %+v, want %d of %d", reading, used, limit)
+		}
+	}
+	reply := func(tokens int64) {
+		stream(fmt.Sprintf(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m","model":"claude-opus-5-6","usage":{"input_tokens":%d}}}}`, tokens))
+	}
+
+	stream(`{"type":"system","subtype":"init","claude_code_version":"2.1.358"}`)
+	stream(summary(88_022, 1_000_000, 967_000))
+	reads(88_022, 967_000)
+	reply(88_013)
+	stream(summary(90_400, 400_000, 367_000))
+	reads(88_013, 367_000)
+
+	// A count that came while the answer was on its way is newer than the answer's total.
+	reply(215_400)
+	late := summary(221_000, 400_000, 367_000)
+	reply(216_000)
+	stream(late)
+	reads(216_000, 367_000)
+	stream(summary(216_500, 400_000, 367_000))
+
+	stream(`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":366000,"post_tokens":4245}}`)
+	stream(summary(22_519, 400_000, 367_000))
+	reads(22_519, 367_000)
+
+	// The turn's end: the model's own window is not the one in use, and the total is exact again.
+	reply(23_000)
+	stream(summary(23_400, 400_000, 367_000))
+	stream(`{"type":"result","subtype":"success","modelUsage":{"claude-opus-5-6":{"contextWindow":1000000}}}`)
+	reads(23_000, 367_000)
+	stream(summary(23_100, 400_000, 367_000))
+	reads(23_100, 367_000)
 }
 
 type stdinBuf struct{ bytes.Buffer }

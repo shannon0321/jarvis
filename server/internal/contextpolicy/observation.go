@@ -75,7 +75,8 @@ func Project(row proto.Session) proto.ContextTelemetry {
 	t.ContextWindow, t.CompactThresholdTokens = o.UsableWindowTokens, o.AutoCompactAtTokens
 	t.CompactBoundary = o.CompactBoundary
 	t.LimitTokens, t.LimitKind = ConfirmedLimit(*o)
-	if t.LimitTokens == 0 && t.UsableWindowTokens > 0 {
+	confirmed := t.LimitTokens > 0
+	if !confirmed && t.UsableWindowTokens > 0 {
 		t.LimitTokens, t.LimitKind = t.UsableWindowTokens, WindowCapacity
 	}
 	if t.LimitTokens > 0 && t.UsedTokens != nil {
@@ -92,8 +93,7 @@ func Project(row proto.Session) proto.ContextTelemetry {
 		case p.AutoCompactTokens != nil && (o.AutoCompactEnabled != nil && !*o.AutoCompactEnabled ||
 			o.AutoCompactAtTokens > 0 && o.AutoCompactAtTokens != int64(*p.AutoCompactTokens)):
 			t.State = Mismatch
-		case p.ContextWindowTokens != nil && o.SelectedWindowTokens == 0,
-			p.AutoCompactTokens != nil && t.LimitKind != RegularCompaction:
+		case !confirmed && (p.AutoCompactTokens != nil || p.ContextWindowTokens != nil && o.SelectedWindowTokens == 0):
 			t.State = AwaitingConfirmation
 		}
 	}
@@ -143,6 +143,9 @@ func Describe(scope string, policy proto.ContextPolicy, binding *proto.LaunchBin
 	if sample != nil && sample.Evidence != "" {
 		row := proto.Session{Facets: &proto.SessionFacets{ContextBinding: binding, NativeContext: sample}}
 		r.State = Project(row).State
+		if r.State == Effective && binding != nil && binding.Policy.ContextWindowTokens != nil && sample.SelectedWindowTokens == 0 {
+			r.State = AwaitingConfirmation // the usage has its limit; the window asked for is not named yet
+		}
 		r.Effective = sample
 	}
 	return r

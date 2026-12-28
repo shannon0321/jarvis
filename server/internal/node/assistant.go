@@ -122,12 +122,12 @@ type assistantProc struct {
 	deltaArmed     bool   // a trailing send of the partial text is on its way (flushPartial)
 	inventory      assistantrt.TaskInventory
 	liveContext    *proto.SessionFacets
-	loaded         []string // the instruction files Claude Code says it loaded (readClaudeContext); nil for an engine that never says
-	contextReading bool
-	context        int    // tokens in the conversation's context at its last request (claude), or after a compaction
-	compacting     bool   // an explicit compaction is running
-	manual         bool   // an explicit /compact: its end is reported
-	claudeVersion  string // the Claude Code its system/init named (claude_code_version), "" before it
+	loaded         []string // the instruction files Claude Code says it loaded; nil for an engine that never says
+	counted        bool     // the reply under way brought its own usage (ContextUsage)
+	context        int      // tokens in the conversation's context at its last request (claude), or after a compaction
+	compacting     bool     // an explicit compaction is running
+	manual         bool     // an explicit /compact: its end is reported
+	claudeVersion  string   // the Claude Code its system/init named (claude_code_version), "" before it
 
 	// declaredWindow: the window the launcher declares (assistantCompaction.declared), 0 for none; replyModel: the
 	// model of the conversation's last reply.
@@ -945,7 +945,30 @@ type claudeAssistantOutput struct {
 func (o claudeAssistantOutput) Started()          { o.process.started() }
 func (o claudeAssistantOutput) InvalidInventory() { o.process.invalidateUpdateTasks() }
 func (o claudeAssistantOutput) Control(response assistantrt.ControlResponse) {
-	o.process.controlResponse(response)
+	n, p := o.process.ownerOr(o.startedBy), o.process
+	if !claudecontext.IsContextAnswer(response.RequestID) {
+		p.controlResponse(response)
+		return
+	}
+	usage, ok := claudecontext.DecodeContextUsage(response.Response)
+	if !ok {
+		return
+	}
+	loaded := usage.InstructionFiles(n.dir)
+	p.mu.Lock()
+	if p.counted {
+		usage.Used = nil
+	}
+	row := proto.Session{Facets: p.liveContext}
+	changed := usage.Observe(&row)
+	p.liveContext = row.Facets
+	if loaded != nil && !slices.Equal(loaded, p.loaded) {
+		p.loaded, changed = loaded, true
+	}
+	p.mu.Unlock()
+	if changed {
+		n.notifySessionsSoon()
+	}
 }
 
 func (o claudeAssistantOutput) ShellReady() {
@@ -978,6 +1001,7 @@ func (o claudeAssistantOutput) Init(version string, tools []string) {
 		p.busy, p.lastActive = true, time.Now()
 	}
 	p.mu.Unlock()
+	p.askClaudeContext()
 	if tools != nil {
 		n.prefixObserver().Tools(p.id, tools)
 	}
@@ -995,9 +1019,11 @@ func (o claudeAssistantOutput) Compacted(boundary proto.ContextBoundary) {
 	}
 	at := harness.ContextPositionOf(proto.Session{Facets: p.liveContext})
 	p.observeContextLocked(at, proto.NativeObservation{CompactBoundary: &boundary})
+	p.counted = false
 	manual := p.manual
 	p.manual = false
 	p.mu.Unlock()
+	p.askClaudeContext()
 	n.contextCompacted(p.id)
 	n.notifySessionsSoon()
 	if manual {
@@ -1053,6 +1079,7 @@ func (o claudeAssistantOutput) MessageStart(request assistantrt.ClaudeRequest) {
 	resumed := !p.busy
 	p.busy = true
 	p.lastActive = time.Now()
+	p.counted = request.Valid && request.Tokens > 0
 	if request.Valid {
 		if request.Tokens > 0 {
 			p.context = request.Tokens
@@ -1065,6 +1092,7 @@ func (o claudeAssistantOutput) MessageStart(request assistantrt.ClaudeRequest) {
 		}
 	}
 	p.mu.Unlock()
+	p.askClaudeContext()
 	if request.Valid && request.Tokens > 0 {
 		n.prefixObserver().Request(p.id, request.Model, request.ID, request.Usage)
 	}
@@ -1128,6 +1156,7 @@ func (o claudeAssistantOutput) Result(failed bool, result string, models map[str
 			p.observeContextLocked(harness.ContextPositionOf(row), claudecontext.ResultContextSample(row, p.replyModel, window))
 		}
 	}
+	p.counted = false
 	manual := p.manual
 	p.manual = false
 	p.compacting = false
@@ -1153,9 +1182,7 @@ func (o claudeAssistantOutput) Result(failed bool, result string, models map[str
 	if !recovering {
 		n.notifySessionsSoon() // not here on the reader: a long build held up the control answers a send waits on
 		go n.checkTurnUsage(p)
-		if !failed {
-			p.readClaudeContext(n)
-		}
+		p.askClaudeContext()
 	}
 }
 
@@ -1168,32 +1195,15 @@ func (p *assistantProc) observeContextLocked(at harness.ContextPosition, sample 
 	return false
 }
 
-func (p *assistantProc) readClaudeContext(n *Node) {
+// askClaudeContext sends a ContextAsk; Control applies what comes back.
+func (p *assistantProc) askClaudeContext() {
 	p.mu.Lock()
-	if p.contextReading || !claudecontext.HasContextUsage(p.claudeVersion) {
-		p.mu.Unlock()
-		return
-	}
-	p.contextReading = true
-	at := harness.ContextPositionOf(proto.Session{Facets: p.liveContext})
+	answers := claudecontext.HasContextUsage(p.claudeVersion)
 	p.mu.Unlock()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), assistantControlTimeout)
-		defer cancel()
-		raw, err := p.controlAnswer(ctx, map[string]any{"subtype": "get_context_usage", "detail": "summary"})
-		sample, ok := claudecontext.DecodeContextUsage(raw)
-		loaded := claudecontext.InstructionFiles(raw, n.dir)
-		p.mu.Lock()
-		p.contextReading = false
-		changed := err == nil && ok && !p.busy && p.observeContextLocked(at, sample)
-		if err == nil && loaded != nil && !slices.Equal(loaded, p.loaded) {
-			p.loaded, changed = loaded, true
-		}
-		p.mu.Unlock()
-		if changed {
-			p.ownerOr(n).notifySessionsSoon()
-		}
-	}()
+	if answers {
+		ask, _ := json.Marshal(claudecontext.ContextAsk())
+		go func() { _ = p.write(ask) }() // this may be the reader Claude Code waits for before it reads on
+	}
 }
 
 // stopUnreadAssistant stops a process whose stdout the node can no longer read (a line longer than the scanner's

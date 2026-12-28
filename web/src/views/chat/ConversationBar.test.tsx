@@ -79,10 +79,12 @@ describe("an Agent's row", () => {
     expect(context().textContent).toBe("");
     expect(context().title).toContain("用量未知");
     expect(context().querySelector("svg")?.getAttribute("width")).toBe("18");
-    await show({ ...agent, facets: { context_telemetry: { state: "awaiting_confirmation", limit_tokens: 1000, used_tokens: 700 } } });
+    // A first turn under way: before the model says its limits, then as soon as it has.
+    const working = { ...agent, status: "working", state: "working" } as Session;
+    await show({ ...working, facets: { context_telemetry: { state: "awaiting_confirmation", limit_tokens: 1000, used_tokens: 700 } } });
     expect(context().querySelector("[data-share]")).toBeNull();
     expect(context().title).toBe("会话信息 · 上下文 · 700 tokens · 等待确认");
-    await show({ ...agent, facets: { context_telemetry: { state: "effective", limit_tokens: 1000, used_tokens: 350 } } });
+    await show({ ...working, facets: { context_telemetry: { state: "effective", limit_tokens: 1000, used_tokens: 350 } } });
     expect(context().textContent).toBe("");
     expect(context().title).toBe("会话信息 · 上下文 · 350 / 1,000 tokens");
     expect(context().getAttribute("aria-label")).toBe(context().title);

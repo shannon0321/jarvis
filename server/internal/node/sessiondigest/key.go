@@ -61,17 +61,24 @@ func Key(list []proto.Session, size int) string {
 			w.int(int64(s.OutputTokens), '\n')
 		}
 		writeContextBreakdownKey(&w, s.ContextBreakdown())
-		if f := s.Facets; f != nil && (f.ContextTelemetry != nil || f.BackgroundTasks != nil) {
+		if f := s.Facets; f != nil && (f.ContextTelemetry != nil || f.BackgroundTasks != nil || f.NativeContext != nil) {
+			native := f.NativeContext // the Manager projects it (contextpolicy.Project)
+			if native != nil {
+				reading := *native
+				reading.Sequence = 0 // the same reading taken again
+				native = &reading
+			}
 			encoded, _ := json.Marshal(struct {
 				Context *proto.ContextTelemetry
 				Tasks   *proto.BackgroundTaskSnapshot
-			}{f.ContextTelemetry, f.BackgroundTasks})
+				Native  *proto.NativeObservation
+			}{f.ContextTelemetry, f.BackgroundTasks, native})
 			w.str(string(encoded), '\n')
 		}
 		if f := s.Facets; f != nil {
 			w.quote(f.TurnPhase, '/')
 			w.quote(f.TurnThinkingPreview, '\n')
-			if f.InstructionFiles != nil { // the runtime says it after the turn: nothing else may change with it
+			if f.InstructionFiles != nil { // nothing else may change with it
 				w.b.WriteString("instructions:")
 				w.quotes(f.InstructionFiles)
 				w.b.WriteByte('\n')

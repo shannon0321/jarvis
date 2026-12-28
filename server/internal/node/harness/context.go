@@ -139,6 +139,22 @@ func StartContextGeneration(row *proto.Session, nativeThread, generation string,
 	})
 }
 
+// SwitchContextModel leaves the reading to the model just chosen: the count of the conversation stays, and what was
+// confirmed before goes. asked: the adapter has asked for the new limits, so the old ones stand until the answer.
+func SwitchContextModel(row *proto.Session, asked bool) {
+	prev := contextpolicy.Native(*row)
+	if prev == nil {
+		return
+	}
+	next := *prev
+	next.Sequence++
+	next.NativeModel, next.SelectedWindowTokens = "", 0
+	if !asked {
+		next.UsableWindowTokens, next.NominalWindowTokens, next.AutoCompactAtTokens, next.AutoCompactEnabled, next.PeakUsedTokens = 0, 0, 0, nil, 0
+	}
+	updateContext(row, func(f *proto.SessionFacets) { f.NativeContext = &next })
+}
+
 // ContextPosition is carried by reads that complete asynchronously.
 type ContextPosition struct {
 	Generation string

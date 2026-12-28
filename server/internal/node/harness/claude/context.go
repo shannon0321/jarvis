@@ -1,9 +1,11 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
@@ -28,7 +30,9 @@ func (i *contextInventory) add(name string) {
 	}
 }
 
-type contextUsage struct {
+// ContextUsage is Claude Code's own summary of its context. Used is exact between replies; while one is under way it is
+// an estimate, and the reply's own usage the count.
+type ContextUsage struct {
 	Used             *int64 `json:"totalTokens"`
 	RawWindow        int64  `json:"rawMaxTokens"`
 	Window           int64  `json:"maxTokens"`
@@ -55,7 +59,7 @@ type contextUsage struct {
 	} `json:"categories"`
 }
 
-func (u contextUsage) apply(t *proto.ContextTelemetry) {
+func (u ContextUsage) apply(t *proto.ContextTelemetry) {
 	if u.Window > 0 {
 		t.ContextWindow = u.Window
 	}
@@ -111,15 +115,14 @@ func (u contextUsage) apply(t *proto.ContextTelemetry) {
 	}
 }
 
-// InstructionFiles are the instruction files a get_context_usage answer lists as loaded, each by its own path. Claude
-// Code's memory and the file of imports Persona keeps below state (ProjectInstructions) are none. nil when it lists nothing.
-func InstructionFiles(raw json.RawMessage, state string) []string {
-	var usage contextUsage
-	if json.Unmarshal(raw, &usage) != nil || usage.MemoryFiles == nil {
+// InstructionFiles are the instruction files the summary lists as loaded, each by its own path. Claude Code's memory and
+// the file of imports Persona keeps below state (ProjectInstructions) are none. nil when it lists nothing.
+func (u ContextUsage) InstructionFiles(state string) []string {
+	if u.MemoryFiles == nil {
 		return nil
 	}
 	own, files := filepath.Join(pathutil.Real(state), projectInstructions), []string{}
-	for _, file := range usage.MemoryFiles {
+	for _, file := range u.MemoryFiles {
 		path := file.Path
 		if pathutil.Within(own, path) {
 			if path = pathutil.Real(path); filepath.Join(own, filepath.Base(filepath.Dir(path)), "CLAUDE.md") == path {
@@ -138,22 +141,48 @@ func HasContextUsage(version string) bool {
 	return claudeplugin.VersionAtLeast(version, overviewControlVersion)
 }
 
-func DecodeContextUsage(raw json.RawMessage) (proto.NativeObservation, bool) {
-	var usage contextUsage
-	if json.Unmarshal(raw, &usage) != nil || usage.Window <= 0 {
-		return proto.NativeObservation{}, false
-	}
-	return usage.observation(), true
+// contextAsk is the id of every ContextAsk: nobody waits for one answer in particular.
+const contextAsk = "persona-context"
+
+// ContextAsk is the request for Claude Code's own summary of its context, the only place that says how much of the
+// window it uses and where it compacts. Claude Code answers at any moment from what it holds ("summary": no model or
+// token-count request), and its automatic window can move between two requests of one turn. It is asked wherever the
+// context starts anew or moves, and the answer holds from its place in the stream (IsContextAnswer).
+func ContextAsk() map[string]any {
+	return map[string]any{"type": "control_request", "request_id": contextAsk,
+		"request": map[string]any{"subtype": "get_context_usage", "detail": "summary"}}
 }
 
-func (u contextUsage) observation() proto.NativeObservation {
+// IsContextAnswer reports whether the control response with this request id answers a ContextAsk.
+func IsContextAnswer(id string) bool { return id == contextAsk }
+
+// DecodeContextUsage reads an answer to ContextAsk. A refusal is none.
+func DecodeContextUsage(answer json.RawMessage) (usage ContextUsage, ok bool) {
+	err := json.Unmarshal(answer, &usage)
+	return usage, err == nil && usage.Window > 0
+}
+
+// Observe applies the summary to the row's native context and reports whether it says anything new.
+func (u ContextUsage) Observe(row *proto.Session) bool {
+	before := contextpolicy.Native(*row)
+	if !harness.ObserveContext(row, harness.ContextPositionOf(*row), u.observation()) {
+		return false
+	}
+	after := *contextpolicy.Native(*row)
+	after.Sequence = before.Sequence
+	return !reflect.DeepEqual(*before, after)
+}
+
+const summaryEvidence = "get_context_usage"
+
+func (u ContextUsage) observation() proto.NativeObservation {
 	var threshold int64
 	if u.CompactionActive != nil && *u.CompactionActive {
 		threshold = u.CompactAt
 	}
 	return proto.NativeObservation{Basis: contextpolicy.BasisTotal,
 		UsedTokens: u.Used, UsableWindowTokens: u.Window, NominalWindowTokens: u.RawWindow,
-		AutoCompactAtTokens: threshold, AutoCompactEnabled: u.CompactionActive, Evidence: "get_context_usage"}
+		AutoCompactAtTokens: threshold, AutoCompactEnabled: u.CompactionActive, Evidence: summaryEvidence}
 }
 
 // ModelUsageFor prefers the active model's exact key, then an unambiguous
@@ -186,50 +215,64 @@ func ContextModel(row proto.Session, model string) string {
 	return model
 }
 
-// ResultContextSample reads the active model's capacity from modelUsage. A
-// summary owns the usable window while the reported capacity stays the same.
+const resultEvidence = "result.modelUsage"
+
+// ResultContextSample reads the active model's own window from modelUsage. How much of it is usable is the summary's to
+// say; only a Claude Code that gives none has the whole of it here.
 func ResultContextSample(row proto.Session, model string, window int64) proto.NativeObservation {
-	model = ContextModel(row, model)
-	sample := proto.NativeObservation{NativeModel: model, SelectedWindowTokens: window}
-	if prior := contextpolicy.Native(row); prior == nil || prior.NativeModel != model || prior.UsableWindowTokens == 0 ||
-		prior.SelectedWindowTokens > 0 && prior.SelectedWindowTokens != window {
-		sample.UsableWindowTokens, sample.Evidence = window, "result.modelUsage"
+	sample := proto.NativeObservation{NativeModel: ContextModel(row, model), SelectedWindowTokens: window}
+	if prior := contextpolicy.Native(row); prior == nil || prior.UsableWindowTokens == 0 || prior.Evidence == resultEvidence {
+		sample.UsableWindowTokens, sample.Evidence = window, resultEvidence
 	}
 	return sample
 }
 
-func (c *connection) sampleOverview(s *session, w *worker, meter *proto.ContextMeter, pos harness.ContextPosition) {
-	raw, err := w.control(c.ctx, c.cfg.ControlTimeout, map[string]any{"subtype": "get_context_usage", "detail": "summary"})
-	var native contextUsage
-	if err != nil || json.Unmarshal(raw, &native) != nil {
-		return
+// startReading opens the reading of the process just put on the session: what stood, the last one had confirmed.
+func (s *session) startReading() {
+	harness.StartContext(&s.row, s.transcript(), s.launch.Binding)
+	s.setFacets(func(f *proto.SessionFacets) { f.InstructionFiles = []string{} })
+}
+
+// askContext sends a ContextAsk, when Claude Code answers one; contextAnswer applies what comes back. A turn asks for
+// itself (system/init), so a process that opens without one is asked as it opens. The caller holds the session lock.
+func (c *connection) askContext(s *session, w *worker) bool {
+	if w == nil || !s.overviewControl || s.modelResult != nil {
+		return false
 	}
-	s.mu.Lock()
-	if s.worker != w || s.turn != "" || s.row.Facets == nil || s.row.Facets.Context != meter || harness.ContextPositionOf(s.row) != pos {
-		s.mu.Unlock()
-		return
+	go func() {
+		ctx, cancel := context.WithTimeout(c.ctx, c.cfg.ControlTimeout)
+		defer cancel()
+		_ = w.write(ctx, ContextAsk())
+	}()
+	return true
+}
+
+func (d *decoder) contextAnswer(answer json.RawMessage) bool {
+	usage, ok := DecodeContextUsage(answer)
+	if !ok {
+		return false
 	}
-	harness.ObserveContext(&s.row, pos, native.observation())
-	if native.Window > 0 {
-		s.row.ContextWindow = proto.Tokens32(int(native.Window))
+	s := d.s
+	if reply := d.streams[""]; reply != nil && reply.counted {
+		usage.Used = nil
 	}
-	if native.Used != nil {
-		s.row.ContextTokens = proto.Tokens32(int(*native.Used))
+	if usage.Observe(&s.row) && s.turn == "" {
+		d.saveState = true // no turn's end will
 	}
+	if usage.Used != nil {
+		s.row.ContextTokens = proto.Tokens32(int(*usage.Used))
+	}
+	d.setContext(0, int(usage.Window), nil)
 	s.setFacets(func(f *proto.SessionFacets) {
-		telemetry := proto.ContextTelemetry{
-			ContextWindow: meter.Window, InputTokens: meter.InputTokens, OutputTokens: meter.OutputTokens,
-			CachedInputTokens: meter.CacheReadTokens,
-		}
-		if meter.Used > 0 {
-			telemetry.UsedTokens = proto.Int64(meter.Used)
-		}
+		var telemetry proto.ContextTelemetry
 		if f.ContextTelemetry != nil {
-			telemetry.CacheWriteTokens = f.ContextTelemetry.CacheWriteTokens
+			telemetry = *f.ContextTelemetry
 		}
-		native.apply(&telemetry)
-		f.ContextTelemetry, f.InstructionFiles = &telemetry, InstructionFiles(raw, c.policyRoot())
+		usage.apply(&telemetry)
+		f.ContextTelemetry = &telemetry
+		if loaded := usage.InstructionFiles(d.policyRoot()); loaded != nil {
+			f.InstructionFiles = loaded
+		}
 	})
-	s.mu.Unlock()
-	c.publish()
+	return true
 }

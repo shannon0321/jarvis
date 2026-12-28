@@ -2439,6 +2439,9 @@ the usable window and a confirmed trigger on the same basis, or the rollover lin
 Clients show a percentage only with a measured count and a Manager limit when `state` is `effective`
 or absent on an older peer. `awaiting_confirmation` and `mismatch` keep the actual and requested
 values distinct. A capacity reading alone cannot confirm a compaction trigger.
+A running turn has its limits too. Claude Code states them only when asked, so its adapter asks as a
+turn starts, at each request, after a compaction and after a model switch, and applies each answer at its
+place in the stream. A reply's own usage stays the count.
 Omitted values are unknown. Optional `segments` carry `key`, `label_kind`, `tokens`, and `exact`.
 An adapter can report native diagnostic categories with `exact: false`; those segments explain the
 diagnostic and are independent of the measured occupancy. Older clients still receive their context meter.

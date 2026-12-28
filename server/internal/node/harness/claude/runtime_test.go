@@ -188,18 +188,24 @@ type childFake struct {
 	output   *io.PipeReader
 	stdout   *io.PipeWriter
 	received chan json.RawMessage
+	asks     chan json.RawMessage // requests for the context summary, which come beside what a test sends
 	waitErr  error
 }
 
 func (f spawnFake) Spawn(_ context.Context, spec LaunchSpec) (Process, error) {
 	in, input := io.Pipe()
 	output, out := io.Pipe()
-	p := &childFake{spec: spec, input: input, output: output, stdout: out, received: make(chan json.RawMessage, 20), waitErr: f.waitErr}
+	p := &childFake{spec: spec, input: input, output: output, stdout: out, received: make(chan json.RawMessage, 20),
+		asks: make(chan json.RawMessage, 64), waitErr: f.waitErr}
 	go func() {
 		time.Sleep(f.readDelay)
 		sc := bufio.NewScanner(in)
 		for sc.Scan() {
-			p.received <- bytes.Clone(sc.Bytes())
+			to := p.received
+			if bytes.Contains(sc.Bytes(), []byte(`"get_context_usage"`)) {
+				to = p.asks
+			}
+			to <- bytes.Clone(sc.Bytes())
 		}
 		_ = in.Close()
 	}()

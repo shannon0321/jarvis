@@ -207,6 +207,21 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
     expect(host.querySelector("[data-overview-runtime]")).toBeNull();
   });
 
+  it("calls a window the model's capacity only once the runtime names that", async () => {
+    const facts = async (selected?: number) => {
+      upsertSession(baseSession({ facets: {
+        context_telemetry: { state: "effective", basis: "total", used_tokens: 215_400, limit_tokens: 367_000, limit_kind: "regular_compaction", usable_window_tokens: 400_000, auto_compact_at_tokens: 367_000 },
+        native_context: { native_thread: "s1", generation: "g1", sequence: 3, cycle: 0, usable_window_tokens: 400_000, selected_window_tokens: selected },
+      } }));
+      await act(async () => root.render(<AgentInspector agent={{ mid: "m1", sid: "s1" }} />));
+      return [...host.querySelectorAll("[data-context-facts] > div")].map((row) => [...row.children].map((cell) => cell.textContent));
+    };
+    const threshold = [t("context-policy.compact"), "367,000 tokens"], usable = [t("context-policy.usable"), "400,000 tokens"];
+    expect(await facts()).toEqual([usable, threshold]);
+    expect(await facts(1_000_000)).toEqual([[t("context-policy.capacity"), "1,000,000 tokens"], usable, threshold]);
+    expect(await facts(400_000)).toEqual([[t("context-policy.capacity"), "400,000 tokens"], threshold]);
+  });
+
   it("lists the instruction files the runtime says it loaded, and the ones its folder has only for an engine that never says", async () => {
     vi.useFakeTimers();
     const file = (path: string) => ({ path, kind: path.endsWith(".claude/CLAUDE.md") ? "missing" : "file" });

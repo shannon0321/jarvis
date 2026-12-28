@@ -671,12 +671,16 @@ func (c *connection) resume(ctx context.Context, p params) (any, error) {
 		}
 	}
 	p.Text = cmp.Or(p.Text, p.Prompt)
-	if p.Text != "" || len(p.Images) > 0 {
+	said := p.Text != "" || len(p.Images) > 0
+	if said {
 		if _, err := c.send(ctx, s, p); err != nil {
 			return nil, err
 		}
 	}
 	s.mu.Lock()
+	if offline && !said {
+		c.askContext(s, s.worker)
+	}
 	row, rec := s.snapshot(), s.record()
 	s.mu.Unlock()
 	c.keepLogged(rec)
@@ -726,8 +730,7 @@ func (c *connection) open(s *session) error {
 	}
 	s.mu.Lock()
 	s.worker, s.activePermission = w, ""
-	harness.StartContext(&s.row, cmp.Or(l.NativeID, l.ID), l.Binding)
-	s.setFacets(func(f *proto.SessionFacets) { f.InstructionFiles = []string{} }) // the last process's: this one says its own
+	s.startReading()
 	if w.limits.ID != "" {
 		s.launch.Isolated = true
 		s.launch.Model = w.limits.ID
@@ -736,7 +739,6 @@ func (c *connection) open(s *session) error {
 	if w.limits.ContextWindow > 0 {
 		s.row.ContextWindow = proto.Tokens32(w.limits.ContextWindow)
 	}
-	s.overviewControl = false
 	s.row.Status = harness.ReopenedStatus(&s.row)
 	harness.ClearIdleStop(&s.row)
 	if s.modelResult == nil && !s.native {
@@ -819,6 +821,7 @@ func (c *connection) modes(ctx context.Context, s *session, p params) (any, erro
 			model = *p.Model
 		}
 		err := apply(map[string]any{"subtype": "set_model", "model": model}, func() {
+			harness.SwitchContextModel(&s.row, c.askContext(s, s.worker))
 			s.row.Model, s.row.RequestedModel, s.launch.Model = *p.Model, p.Model, *p.Model
 			s.row.ModelFallback = nil
 		})

@@ -91,6 +91,8 @@ func TestNativeContextReplayProjectsCapacityAndMainRolloverSeparately(t *testing
 		{"Main rollover with confirmed capacity", contextpolicy.BasisExportedInput, contextpolicy.Effective, contextpolicy.MainRollover, true, nil, 512000, 300000},
 		{"Main unconfirmed trigger", contextpolicy.BasisExportedInput, contextpolicy.AwaitingConfirmation, contextpolicy.MainRollover, true, trigger, 512000, 300000},
 		{"Main unconfirmed window", contextpolicy.BasisExportedInput, contextpolicy.AwaitingConfirmation, contextpolicy.MainRollover, true, window, 512000, 300000},
+		{"agent confirmed trigger, window unnamed", contextpolicy.BasisTotal, contextpolicy.Effective, contextpolicy.RegularCompaction, false, window, 400000, 367000},
+		{"Main confirmed trigger, window unnamed", contextpolicy.BasisTotal, contextpolicy.Effective, contextpolicy.MainRollover, true, window, 400000, 275250},
 		{"Main unknown basis", "fixture_basis", contextpolicy.AwaitingConfirmation, contextpolicy.MainRollover, true, nil, 512000, 300000},
 		{"Main has only a legacy window", contextpolicy.BasisExportedInput, contextpolicy.AwaitingConfirmation, "", true, nil, 0, 0},
 	}
@@ -104,10 +106,15 @@ func TestNativeContextReplayProjectsCapacityAndMainRolloverSeparately(t *testing
 			if check.main {
 				id, cwd = "conv1", m.assistantCwd()
 			}
+			var trigger int64
+			if check.basis == contextpolicy.BasisTotal {
+				trigger = 367000
+			}
 			row := proto.Session{SessionID: id, Cwd: cwd, Status: proto.StatusIdle, ContextWindow: 200000, ContextTokens: 10000}
 			harness.StartContextGeneration(&row, "native-"+id, "generation", check.binding)
 			harness.ObserveContext(&row, harness.ContextPositionOf(row), proto.NativeObservation{
 				Basis: check.basis, Evidence: "agy.planner_response", UsableWindowTokens: check.window, UsedTokens: proto.Int64(128000),
+				AutoCompactAtTokens: trigger,
 			})
 			payload, err := json.Marshal(row)
 			if err != nil {
@@ -124,7 +131,7 @@ func TestNativeContextReplayProjectsCapacityAndMainRolloverSeparately(t *testing
 			}
 			reading := published.Facets.ContextTelemetry
 			if reading == nil || reading.State != check.state || reading.LimitKind != check.kind || reading.LimitTokens != check.limit ||
-				reading.UsedTokens == nil || *reading.UsedTokens != 128000 || reading.UsableWindowTokens != check.window || reading.AutoCompactAtTokens != 0 {
+				reading.UsedTokens == nil || *reading.UsedTokens != 128000 || reading.UsableWindowTokens != check.window || reading.AutoCompactAtTokens != trigger {
 				t.Fatalf("context reading = %+v", reading)
 			}
 		})

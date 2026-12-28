@@ -25,10 +25,11 @@ export function contextFacts(session: Session, { reading, limit, rollover, compa
     const requested = request && request !== actual && t("context-policy.requested", { value: formatNumber(request) });
     rows.push([name, [value, requested, contextSource(source)].filter(Boolean).join(" · ")]);
   };
+  // A native reading can say what is usable before the model's own capacity (Claude Code: at a turn's end).
   const usable = reading.usable_window_tokens ?? reading.context_window;
-  const selected = reading.basis ? native?.selected_window_tokens : undefined;
-  fact(t("context-policy.capacity"), selected || usable, binding?.policy.context_window_tokens, binding?.window_source);
-  if (selected && selected !== usable) fact(t("context-policy.usable"), usable);
+  const capacity = reading.basis ? native?.selected_window_tokens : usable;
+  fact(t("context-policy.capacity"), capacity, binding?.policy.context_window_tokens, binding?.window_source);
+  if (capacity !== usable) fact(t("context-policy.usable"), usable);
   const at = reading.auto_compact_at_tokens ?? reading.compact_threshold_tokens ?? (compacts ? limit : undefined);
   if (reading.basis && native?.auto_compact_enabled === false) {
     rows.push([t("context-policy.compact"), t("context-policy.off")]);

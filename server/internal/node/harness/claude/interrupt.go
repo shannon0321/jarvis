@@ -176,6 +176,9 @@ func (c *connection) finishInterrupt(s *session, stop *interruptFlight) {
 	}
 	s.interruption = nil
 	close(stop.finished)
+	if s.worker == w {
+		c.askContext(s, w) // an answer that came meanwhile was dropped with the rest of the turn
+	}
 	s.mu.Unlock()
 	if rec != nil {
 		c.keepLogged(*rec)

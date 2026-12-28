@@ -93,3 +93,41 @@ func TestContextPolicyToolInputRejectsUnknownMembersAndRPCReadsPastThem(t *testi
 		t.Fatalf("RPC with a mismatched binding = %q", code)
 	}
 }
+
+// Claude Code says where the conversation is full while a turn runs, and names the window it was launched with only at the
+// turn's end. The first confirms the usage; the second still tells a request that was not honored.
+func TestContextPolicyWindowRequestReadsAgainstAConfirmedLimit(t *testing.T) {
+	t.Parallel()
+	binding := &proto.LaunchBinding{Fingerprint: "requested", Policy: proto.ContextPolicy{ContextWindowTokens: new(1000000)}}
+	for _, tc := range []struct {
+		name          string
+		native        proto.NativeObservation
+		limit         int64
+		state, limits string
+	}{
+		{"only a capacity", proto.NativeObservation{}, 400000, AwaitingConfirmation, WindowCapacity},
+		{"compacts", proto.NativeObservation{AutoCompactAtTokens: 367000, AutoCompactEnabled: new(true)}, 367000, Effective, RegularCompaction},
+		{"never compacts", proto.NativeObservation{AutoCompactEnabled: new(false)}, 400000, Effective, WindowCapacity},
+		{"named as requested", proto.NativeObservation{AutoCompactAtTokens: 367000, SelectedWindowTokens: 1000000}, 367000, Effective, RegularCompaction},
+		{"named another", proto.NativeObservation{AutoCompactAtTokens: 367000, SelectedWindowTokens: 200000}, 367000, Mismatch, RegularCompaction},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := tc.native
+			o.NativeThread, o.Generation, o.BindingFingerprint, o.Basis = "thread", "generation", "requested", BasisTotal
+			o.UsedTokens, o.UsableWindowTokens = proto.Int64(215400), 400000
+			got := Project(proto.Session{Facets: &proto.SessionFacets{ContextBinding: binding, NativeContext: &o}})
+			if got.State != tc.state || got.LimitTokens != tc.limit || got.LimitKind != tc.limits {
+				t.Fatalf("reading = %+v, want %s at %d (%s)", got, tc.state, tc.limit, tc.limits)
+			}
+			// What was asked for is confirmed only by the window's name.
+			o.Evidence = "fixture"
+			want := tc.state
+			if o.SelectedWindowTokens == 0 {
+				want = AwaitingConfirmation
+			}
+			if report := Describe(Override, binding.Policy, binding, &o, nil); report.State != want {
+				t.Fatalf("report on the request = %s, want %s", report.State, want)
+			}
+		})
+	}
+}

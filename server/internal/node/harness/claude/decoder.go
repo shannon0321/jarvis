@@ -132,8 +132,9 @@ type partialBlock struct {
 }
 
 type partialMessage struct {
-	model  string
-	blocks map[int]*partialBlock
+	model   string
+	counted bool // it brought its own usage
+	blocks  map[int]*partialBlock
 }
 
 type decoder struct {
@@ -426,6 +427,9 @@ func (d *decoder) project(e envelope, line []byte) (bool, string, string) {
 			d.mark(child, e.Type, e.RateLimit.Status)
 		}
 	case "control_response":
+		if IsContextAnswer(e.Response.ID) {
+			return d.contextAnswer(e.Response.Response), e.Type, ""
+		}
 		d.w.acknowledge(e.Response)
 		d.mark(child, e.Type, e.Response.Subtype)
 	case "control_request":
@@ -487,12 +491,15 @@ func (d *decoder) stream(child string, e streamEvent) (bool, string) {
 			if e.Message.Model != "" && e.Message.Model != "<synthetic>" {
 				s.row.Model = e.Message.Model
 			}
+			// Only its start names a reply's model: the rest of it can come after a switch to another.
+			harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{NativeModel: ContextModel(s.row, s.row.Model)})
 			u := e.Message.Usage
 			d.setContext(u.contextSize(), 0, &u)
+			d.askContext(s, d.w)
 		} else {
 			d.updateChild(child, func(a *proto.Subagent) { a.Model = cmp.Or(e.Message.Model, a.Model) })
 		}
-		d.streams[child] = &partialMessage{model: e.Message.Model, blocks: make(map[int]*partialBlock)}
+		d.streams[child] = &partialMessage{model: e.Message.Model, counted: e.Message.Usage.contextSize() > 0, blocks: make(map[int]*partialBlock)}
 		d.delta(child, "answer", "")
 		return true, ""
 	case "content_block_start":
@@ -798,7 +805,7 @@ func (d *decoder) setContext(used, window int, request *usage) {
 	}
 	if request != nil && used > 0 {
 		harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{
-			NativeModel: ContextModel(s.row, s.row.Model), Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(int64(used))})
+			Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(int64(used))})
 	}
 	if window > 0 {
 		s.row.ContextWindow = proto.Tokens32(window)
@@ -853,6 +860,9 @@ func (d *decoder) system(child string, e envelope, line []byte) (bool, string) {
 		s.row.Model = cmp.Or(e.Model, s.row.Model)
 		s.row.PermissionMode = cmp.Or(e.PermissionMode, s.row.PermissionMode)
 		s.activePermission = e.PermissionMode
+		if child == "" {
+			d.askContext(s, d.w)
+		}
 		if s.modelResult == nil && s.row.StartPhase() == proto.StartSpawned {
 			s.row.SetStartPhase(proto.StartToolsReady)
 			_ = d.peer.Notify(proto.EventStartPhase, proto.StartPhaseEvent{SessionID: s.row.SessionID, Phase: s.row.StartPhase()})
@@ -862,6 +872,7 @@ func (d *decoder) system(child string, e envelope, line []byte) (bool, string) {
 		d.append(s, child, e.UUID, item)
 	case "compact_boundary":
 		if child == "" {
+			d.flush(child) // the reply before it, and with it the count that reply brought
 			s.row.Compaction = nil
 			boundary := &proto.ContextBoundary{Source: "system.compact_boundary", Trigger: e.Compact.Trigger}
 			if e.Compact.Pre > 0 {
@@ -873,6 +884,7 @@ func (d *decoder) system(child string, e envelope, line []byte) (bool, string) {
 			harness.ObserveContext(&s.row, harness.ContextPositionOf(s.row), proto.NativeObservation{CompactBoundary: boundary})
 			s.row.ContextTokens = proto.Tokens32(e.Compact.Post)
 			d.setContext(e.Compact.Post, 0, nil)
+			d.askContext(s, d.w)
 		}
 		d.append(s, child, e.UUID, proto.Item{Role: "system", Kind: proto.KindNotice,
 			Compact: &proto.Compact{Trigger: e.Compact.Trigger, PreTokens: e.Compact.Pre},
@@ -1144,9 +1156,7 @@ func (d *decoder) result(child string, e envelope) {
 	if s.modelResult == nil {
 		d.keepLogged(s.record())
 	}
-	if !failed && s.overviewControl && s.modelResult == nil {
-		go d.sampleOverview(s, d.w, s.row.Facets.Context, harness.ContextPositionOf(s.row))
-	}
+	d.askContext(s, d.w)
 	if s.modelResult != nil {
 		select {
 		case s.modelResult <- checkResult{OK: !failed, Model: model, Answer: e.Result, Error: strings.Join(e.Errors, "\n")}:

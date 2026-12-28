@@ -69,6 +69,7 @@ func (c *connection) relaunch(ctx context.Context, s *session, w *worker, p para
 		return err
 	}
 	s.mu.Lock()
+	c.askContext(s, s.worker)
 	rec := s.record()
 	s.mu.Unlock()
 	c.keepLogged(rec)
