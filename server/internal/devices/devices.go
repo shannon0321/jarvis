@@ -71,6 +71,8 @@ type Options struct {
 	// NodeCalls are the manager's own calls to a node right after the hub's part of its connection (the launchers
 	// added in Persona, with their keys: the assistant holds those); nil: none.
 	NodeCalls func(ctx context.Context, machine string) []devicewire.NodeCall
+	// AdmitAgentInput reserves one session across queue admission and native delivery.
+	AdmitAgentInput func(ctx context.Context, machine, method string, params json.RawMessage) (restore func(context.Context) error, release func(), err error)
 	// DialRelay opens the hub's relay channel (devicewire.RelayPath) with query.
 	DialRelay func(ctx context.Context, query string) (Relay, error)
 	// Connected says whether the connection to the hub is up now (nil: always).
@@ -750,7 +752,7 @@ func (d *Devices) callNode(ctx context.Context, p devicewire.NodeCall) (json.Raw
 	if m == nil {
 		return nil, &rpc.Error{Code: devicewire.CodeNoDevice, Message: fmt.Sprintf("no machine %q", p.MachineID)}
 	}
-	return d.interactionDelivery(ctx, m, p, func() (json.RawMessage, error) {
+	return d.interactionDelivery(ctx, m, p, func(ctx context.Context) (json.RawMessage, error) {
 		return d.callNodeAdmitted(ctx, m, p)
 	})
 }
@@ -761,11 +763,6 @@ func (d *Devices) callNodeAdmitted(ctx context.Context, m *Machine, p devicewire
 		if err := d.holdBehind(ctx, held); err != nil {
 			return nil, err
 		}
-	}
-	if p.TimeoutMS > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(p.TimeoutMS)*time.Millisecond)
-		defer cancel()
 	}
 	params := p.Params
 	if len(params) == 0 {
@@ -1058,7 +1055,7 @@ func (d *Devices) CallNode(ctx context.Context, id, method string, params json.R
 	if len(params) == 0 {
 		params = json.RawMessage(`{}`)
 	}
-	out, err := d.interactionDelivery(ctx, m, devicewire.NodeCall{MachineID: id, Method: method, Params: params}, func() (json.RawMessage, error) {
+	out, err := d.interactionDelivery(ctx, m, devicewire.NodeCall{MachineID: id, Method: method, Params: params}, func(ctx context.Context) (json.RawMessage, error) {
 		return d.callNodeFromManager(ctx, m, method, params)
 	})
 	var held *rpc.Error

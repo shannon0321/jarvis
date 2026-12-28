@@ -63,6 +63,10 @@ func (d *Devices) heldQueue() *heldbox.Book {
 				}
 				return time.Now()
 			}),
+			AdmitAttempt: func(ctx context.Context, machine, session string) (context.Context, func(), error) {
+				raw, _ := json.Marshal(proto.SessionEchoParams{SessionID: session})
+				return d.admitAgentInput(ctx, machine, "session.send", raw)
+			},
 			Machine: d.heldMachine, Changed: d.heldChanged, Deliver: func(ctx context.Context, raw json.RawMessage, lang string, checkUnseen bool) (heldbox.Outcome, string) {
 				outcome, reason := d.heldDeliver(ctx, raw, lang, checkUnseen)
 				return heldDeliveryOutcome(outcome), reason

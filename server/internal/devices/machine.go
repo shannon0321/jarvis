@@ -727,6 +727,11 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 	if method == proto.MethodSessionEchoStatus && !nodeHas(info, nodeproto.SessionEchoStatus) {
 		return errEchoStatusUnsupported
 	}
+	if restore, ok := ctx.Value(agentInputRestoreKey{}).(func(context.Context) error); ok {
+		if err := restore(ctx); err != nil {
+			return rpc.NotSent(err)
+		}
+	}
 	if try, ok := ctx.Value(heldDeliveryKey{}).(*heldTry); ok && try.checkUnseen && method == "session.send" {
 		if !nodeHas(info, nodeproto.SessionEchoStatus) {
 			return errEchoStatusUnsupported

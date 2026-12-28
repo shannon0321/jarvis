@@ -27,7 +27,7 @@ func TestAgentsList(t *testing.T) {
 	out := agents(`{}`)
 	working, idle := strings.Index(out, "session_id=aaaaaaaa-1 "), strings.Index(out, "session_id=bbbbbbbb-2 ")
 	if working < 0 || idle < working || !strings.Contains(out, "正在跑测试") ||
-		strings.Index(out, "Idle, live and at rest") > idle || !strings.Contains(out, "reuse=agent_send") {
+		strings.Index(out, "Free (") > idle || !strings.Contains(out, "reuse=agent_send") {
 		t.Fatalf("default list:\n%s", out)
 	}
 	if w := agents(`{"state":"working"}`); !strings.Contains(w, "修登录") || strings.Contains(w, "旧的") {

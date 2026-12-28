@@ -77,19 +77,20 @@ type Machine interface {
 }
 
 type Dependencies struct {
-	Store    Store
-	Clock    Clock
-	Machine  func(id string) Machine
-	Dispatch func(func())
-	Changed  func(machine string)
-	Deliver  func(ctx context.Context, raw json.RawMessage, lang string, checkUnseen bool) (Outcome, string)
-	Logf     func(format string, args ...any)
+	Store        Store
+	Clock        Clock
+	Machine      func(id string) Machine
+	Dispatch     func(func())
+	AdmitAttempt func(context.Context, string, string) (context.Context, func(), error)
+	Changed      func(machine string)
+	Deliver      func(ctx context.Context, raw json.RawMessage, lang string, checkUnseen bool) (Outcome, string)
+	Logf         func(format string, args ...any)
 }
 
 func New(deps Dependencies) *Book {
 	return &Book{
 		store: deps.Store, clock: deps.Clock, machine: deps.Machine, dispatch: deps.Dispatch,
-		changed: deps.Changed, deliver: deps.Deliver, logf: deps.Logf,
+		changed: deps.Changed, deliver: deps.Deliver, logf: deps.Logf, admitAttempt: deps.AdmitAttempt,
 	}
 }
 
@@ -169,13 +170,14 @@ func (r *heldRow) expired(now time.Time) bool {
 
 // Book owns the held messages, read from the store once and kept in step with it.
 type Book struct {
-	store    Store
-	clock    Clock
-	machine  func(string) Machine
-	dispatch func(func())
-	deliver  func(context.Context, json.RawMessage, string, bool) (Outcome, string)
-	changed  func(string)
-	logf     func(string, ...any)
+	store        Store
+	clock        Clock
+	machine      func(string) Machine
+	dispatch     func(func())
+	admitAttempt func(context.Context, string, string) (context.Context, func(), error)
+	deliver      func(context.Context, json.RawMessage, string, bool) (Outcome, string)
+	changed      func(string)
+	logf         func(string, ...any)
 
 	loading chan struct{} // closed after the in-flight load publishes its result
 	mu      sync.Mutex

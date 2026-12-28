@@ -1,8 +1,12 @@
 package keylock
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestOneHolderPerKeyAndNothingLeftBehind(t *testing.T) {
@@ -52,4 +56,17 @@ func TestTryLockNeitherWaitsNorDropsTheHoldersEntry(t *testing.T) {
 	if len(m.entries) != 0 {
 		t.Fatalf("%d entries left", len(m.entries))
 	}
+}
+
+func TestWaitingForAKeyHonorsTheContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var locks Map[string]
+		release := locks.Lock("agent")
+		defer release()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := locks.LockContext(ctx, "agent"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("waiting for a busy Agent returned %v", err)
+		}
+	})
 }

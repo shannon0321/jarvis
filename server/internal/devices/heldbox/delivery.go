@@ -14,6 +14,20 @@ func (h *Book) heldSend(ctx context.Context, machine, session string) {
 	key := machine + "/" + session
 	var checkedUnseen int64
 	for {
+		attemptCtx, release := ctx, func() {}
+		if h.admitAttempt != nil {
+			var err error
+			attemptCtx, release, err = h.admitAttempt(ctx, machine, session)
+			if err != nil {
+				h.mu.Lock()
+				delete(h.sending, key)
+				h.mu.Unlock()
+				return
+			}
+			if release == nil {
+				release = func() {}
+			}
+		}
 		m := h.machine(machine)
 		var listed time.Time
 		ready := false
@@ -35,6 +49,7 @@ func (h *Book) heldSend(ctx context.Context, machine, session string) {
 		if act == heldDoNothing {
 			delete(h.sending, key) // decided with the rows locked: what comes after this goes with the next wake
 			h.mu.Unlock()
+			release()
 			if m != nil && head != heldHeadNone && ctx.Err() == nil {
 				if l, ok := m.Availability(session); ok != ready || !l.Equal(listed) ||
 					blocked && !m.InteractionPending(session) ||
@@ -52,6 +67,7 @@ func (h *Book) heldSend(ctx context.Context, machine, session string) {
 				r.checked = listed // a failed one: read once on this connection, whatever comes of it
 			}
 			h.mu.Unlock()
+			release()
 			read, resend := h.heldCheck(ctx, m, machine, session, seq, id, retried)
 			if !read { // the next wake reads again
 				h.mu.Lock()
@@ -82,6 +98,7 @@ func (h *Book) heldSend(ctx context.Context, machine, session string) {
 			}
 			delete(h.sending, key)
 			h.mu.Unlock()
+			release()
 			h.logf("[%s] %s: a held message not sent: the store did not mark it as being sent (%v)", machine, session, err)
 			if err == nil {
 				h.heldSync(ctx, machine, seq)
@@ -100,8 +117,10 @@ func (h *Book) heldSend(ctx context.Context, machine, session string) {
 		if m != nil {
 			rev = m.SessionsRevision()
 		}
-		outcome, reason := h.deliver(ctx, claim.Call, lang, checkUnseen)
-		if !h.heldSettle(ctx, machine, session, seq, outcome, reason, checkUnseen) {
+		outcome, reason := h.deliver(attemptCtx, claim.Call, lang, checkUnseen)
+		settled := h.heldSettle(ctx, machine, session, seq, outcome, reason, checkUnseen)
+		release()
+		if !settled {
 			h.mu.Lock()
 			delete(h.sending, key)
 			h.mu.Unlock()

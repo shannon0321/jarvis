@@ -3,6 +3,7 @@
   "unsupported": "Persona 自己的对话在「全部对话」里归档，不在 Agent 列表里",
   "running": "此 Agent 正在运行或等待回答，请先结束或停止再归档",
   "storage": "无法保存或读取 Agent 归档，请重试",
+  "restore_pending": "Agent 正在恢复，请稍后重试发送。",
   "upgrade": "请更新管理器以使用 Agent 归档",
   "close_busy": "电脑报告此 Agent 正忙。请在电脑上查看，安全完成或停止工作后重试。",
   "close_offline": "它所在的电脑离线，Agent 在那边还开着",

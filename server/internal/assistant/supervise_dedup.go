@@ -14,7 +14,7 @@ const superviseDedupKey = "assistant.supervision_dedup"
 type superviseFingerprint = supervision.Fingerprint
 
 func (s *Service) newSupervisionDomain() *supervision.Domain {
-	return supervision.New(supervision.Dependencies{Now: time.Now, Pause: time.Sleep, Logf: func(format string, args ...any) { s.logf(format, args...) }, Issues: supervisionIssues{s},
+	return supervision.New(supervision.Dependencies{Now: time.Now, Logf: func(format string, args ...any) { s.logf(format, args...) }, Issues: supervisionIssues{s},
 		Reports: supervisionLeaderReports{s}, Ledger: supervisionDigestLedger{s}, Cancellation: supervisionCancellation{s}})
 }
 

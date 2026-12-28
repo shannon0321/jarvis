@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
@@ -183,13 +184,14 @@ func (s *Service) archiveClosedSessions(ctx context.Context, now time.Time) int 
 // state (accepted/done or cancelled), mapped to the latest terminal DoneAt. Any session still linked to an open to-do,
 // named as Supervision.Supervisor of an open to-do (to prevent RA-5 supervisorGone), or ever linked as a non-leader
 // worker on any to-do is strictly excluded.
-func (s *Service) closedSupervisorLinks() map[[2]string]time.Time {
+func (s *Service) closedSupervisorLinks(now time.Time, idle time.Duration) map[[2]string]time.Time {
 	todoRead := s.todos.Read()
 	defer todoRead.Close()
 	open := map[[2]string]bool{}
 	openSupervisors := map[string]bool{}
 	workers := map[[2]string]bool{}
 	closed := map[[2]string]time.Time{}
+	interrupted := map[[2]string]bool{}
 	for _, t := range todoRead.Entries() {
 		isOpen := t.DoneAt == nil && !t.Cancelled()
 		if isOpen && t.Supervision != nil && t.Supervision.Supervisor != "" {
@@ -213,6 +215,7 @@ func (s *Service) closedSupervisorLinks() map[[2]string]time.Time {
 			}
 			if a.Source == sourceLeader && t.DoneAt != nil && t.DoneAt.After(closed[key]) {
 				closed[key] = *t.DoneAt
+				interrupted[key] = t.DoneBy == db.DoneByCancelled || t.DoneBy == db.DoneBySuperseded
 			}
 		}
 	}
@@ -220,7 +223,8 @@ func (s *Service) closedSupervisorLinks() map[[2]string]time.Time {
 		open[[2]string{s.canonical(key[0]), key[1]}] = true
 	}
 	for key := range closed {
-		if open[key] || workers[key] || openSupervisors[leaderRef(key[0], key[1])] {
+		if open[key] || workers[key] || openSupervisors[leaderRef(key[0], key[1])] ||
+			interrupted[key] && (idle <= 0 || now.Sub(closed[key]) < idle) {
 			delete(closed, key)
 		}
 	}
@@ -283,7 +287,8 @@ func (s *Service) archiveClosedSupervisors(ctx context.Context) int {
 	}
 	took := 0
 	changed := map[string]bool{}
-	for _, key := range s.retirableSupervisors(ctx, s.closedSupervisorLinks()) {
+	now, idle := time.Now(), s.settings(ctx).archiveClosedAfter()
+	for _, key := range s.retirableSupervisors(ctx, s.closedSupervisorLinks(now, idle)) {
 		if took >= autoArchiveBatch || ctx.Err() != nil {
 			break
 		}
@@ -291,14 +296,14 @@ func (s *Service) archiveClosedSupervisors(ctx context.Context) int {
 		if err != nil {
 			continue
 		}
-		latestDone, stillClosed := s.closedSupervisorLinks()[key]
+		latestDone, stillClosed := s.closedSupervisorLinks(now, idle)[key]
 		if !stillClosed || !canRetireSupervisor(row, latestDone) {
 			continue
 		}
 		// An expired assignment cannot hold its question open and keep the supervisor from archiving.
 		if s.endSessionCards(row.MachineID, row.SessionID) {
 			row, err = s.agentArchiveTarget(ctx, key[0], key[1])
-			latestDone, stillClosed = s.closedSupervisorLinks()[key]
+			latestDone, stillClosed = s.closedSupervisorLinks(now, idle)[key]
 			if err != nil || !stillClosed || !canRetireSupervisor(row, latestDone) {
 				continue
 			}

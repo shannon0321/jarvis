@@ -1,6 +1,6 @@
 {
   "name": "agents_list",
-  "description": "Find coding Agents (default) or Persona assistant conversations (kind: \"conversations\"). Active Agents appear first with reuse= (agent_send vs owner-Resume-only), model=, todo=, waiting card interaction IDs, and unhealthy launchers at the bottom; finished unread Agents of closed to-dos sit under Idle or Ended. Check agents_list before task_plan to reuse warm Agents, and call tool_info(\"agents_list\") for state views and search coverage.",
+  "description": "Find coding Agents (default) or Persona assistant conversations (kind: \"conversations\"). Active work and waiting cards appear first, followed by up to ten Free Agents available for related work. Use query to find older and archived Agents. Check reuse=, model= and todo= before sending. Call tool_info(\"agents_list\") for state views and search coverage.",
   "input_schema": {
     "type": "object",
     "properties": {

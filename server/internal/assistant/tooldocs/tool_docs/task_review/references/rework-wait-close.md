@@ -4,6 +4,8 @@ summary: Rework round accounting, parking waits on external blockers or other to
 
 # `task_review`: `rework`, `wait`, and `close`
 
+Use rework on an accepted task to reopen it and send the correction to the original Agent.
+
 ## `rework`
 
 - Give concrete, actionable defects in `rework.gaps` (1–6 items), the affected one-based `done_when` numbers in `rework.criteria`, and `rework.member` (session ID) when several Agents work on the task.

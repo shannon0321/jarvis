@@ -2587,3 +2587,54 @@ func (s *heldMem) ConfirmHeldOperation(ctx context.Context, seq int64) (bool, er
 func (s *heldMem) DiscardHeldTry(ctx context.Context, seq int64, attempts int) (bool, error) {
 	return s.DeleteHeldTry(ctx, seq, attempts)
 }
+
+func TestHeldAutomationCanBeCancelledBeforeTransportClaimsIt(t *testing.T) {
+	st := newHeldMem()
+	params := json.RawMessage(`{"session_id":"s1","client_msg_id":"agent-send-old","text":"Old instruction"}`)
+	raw, err := json.Marshal(heldEnvelope{
+		NodeCall:    devicewire.NodeCall{MachineID: "mac", Method: "session.send", Params: params},
+		Interaction: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	if _, _, err := st.HoldOperation(t.Context(), db.HeldOperation{
+		Kind: db.HeldKindMessage, OpID: "agent-send-old", MachineID: "mac",
+		SessionID: "s1", Call: raw, Lang: "en", SentAt: at, HeldAt: at,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := heldDevices(t, st, time.Hour)
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	d.opts.AdmitAgentInput = func(ctx context.Context, _, method string, _ json.RawMessage) (func(context.Context) error, func(), error) {
+		if method != "session.send" {
+			return nil, nil, nil
+		}
+		close(entered)
+		select {
+		case <-proceed:
+			return func(context.Context) error { return nil }, func() {}, nil
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
+	n := &heldNode{}
+	up := make(chan struct{})
+	laterMachine(t, d, "mac", "Mac", n, up)
+	close(up)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dispatcher did not reach admission")
+	}
+	count, err := d.CancelPendingAgentSends(t.Context(), "mac", "s1")
+	close(proceed)
+	if err != nil || count != 1 {
+		t.Fatalf("cancellation could not withdraw the waiting message: %d %v", count, err)
+	}
+	heldIdle(t, d)
+	if sent := n.sent(); len(sent) != 0 {
+		t.Fatalf("transport ran after cancellation: %v", sent)
+	}
+}

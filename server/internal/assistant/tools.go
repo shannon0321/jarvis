@@ -1032,13 +1032,9 @@ func (s *Service) agentSession(ctx context.Context, machine, id string) (proto.S
 	return proto.Session{}, false
 }
 
-// agents_list's default view (state "" or "active") lists what goes on, then the Agents follow-up work can go back to:
-// the live ones at rest (agentsIdleShown of them) and the ones that ended in the last agentsEndedWindow
-// (agentsEndedShown), newest first. Every other state lists at most agentsListShown rows.
 const (
 	agentsListShown   = 60
-	agentsIdleShown   = 8 // one line each in the default view: their last words are agent_read's
-	agentsEndedShown  = 10
+	agentsFreeShown   = 10
 	agentsEndedWindow = 24 * time.Hour
 )
 
@@ -1075,13 +1071,18 @@ func (s *Service) agentTodos(ctx context.Context) map[[2]string]agentTodoRef {
 		}
 		for _, a := range t.Agents {
 			k := [2]string{a.MachineID, a.SessionID}
-			if cur, ok := out[k]; ok && (!cur.closed || !closedAt.After(cur.at)) {
+			if cur, ok := out[k]; ok && (!cur.closed || closedAt.Before(cur.at) || closedAt.Equal(cur.at) && t.ID >= cur.id) {
 				continue
 			}
 			out[k] = agentTodoRef{id: t.ID, title: t.Title, closed: true, retryable: t.FailedStart(), at: *closedAt}
 		}
 	}
 	return out
+}
+
+func freeAgent(row proto.Session, task agentTodoRef, now time.Time, forOwner bool) bool {
+	return (task.id == "" || task.closed && !task.retryable) &&
+		now.Sub(cmp.Or(task.at, row.UpdatedAt)) < agentsEndedWindow && agentguard.CanReuse(row, forOwner)
 }
 
 // describeAgentsFor is agents_list's answer; forOwner: the caller is the main conversation (reuseHint); external: list
@@ -1135,7 +1136,6 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 	var offline, unresponsive []string
 	hidden := 0
 	todos := s.agentTodos(ctx)
-	foldedClosed := map[agentrows.Group]int{}
 	want, wanted := Device{}, false
 	if machine != "" {
 		want, wanted = s.machineByName(ctx, machine)
@@ -1168,7 +1168,9 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 			}
 			c.State = c.FoldedState()
 			group := agentrows.Active
-			// Archived ones are out of the apps' lists: only "archived" lists them, and "all" with them marked.
+			key := [2]string{m.ID, c.SessionID}
+			todo := todos[key]
+			asOf := cmp.Or(todo.at, c.UpdatedAt)
 			switch state {
 			case "", "all":
 			case "archived":
@@ -1176,34 +1178,18 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 					continue
 				}
 			case "active":
-				key := [2]string{m.ID, c.SessionID}
-				todo := todos[key]
-				listState, ended := agentguard.ListState(c), agentsEndedRow(c)
-				endedRecently := ended && !c.UpdatedAt.IsZero() && now.Sub(c.UpdatedAt) < agentsEndedWindow
-				closedUnread := todo.closed && !todo.retryable && listState == proto.StateUnread &&
-					!agentguard.RelayBusy(c) && !c.BackgroundWorking && !c.AwaitsReply && len(pending[key]) == 0
+				listState := agentguard.ListState(c)
 				switch {
-				case closedUnread && query == "":
-					if !c.Archived && !muted[c.SessionID] {
-						switch {
-						case !ended:
-							foldedClosed[agentrows.Idle]++
-						case endedRecently:
-							foldedClosed[agentrows.Ended]++
-						}
-					}
+				case !external && agentguard.HideExternal(c, todo.id != "" && !todo.closed, len(pending[key]) > 0):
+					hidden++
 					continue
-				case closedUnread || c.AwaitsReply || listState == proto.StateNeedsYou ||
-					!ended && (listState == proto.StateWorking || listState == proto.StateUnread):
-				case query != "" || muted[c.SessionID]: // explicit active searches and muted rows skip the reuse groups
-					continue
-				case ended:
-					if !endedRecently {
-						continue
-					}
-					group = agentrows.Ended
-				case listState == proto.StateIdle:
-					group = agentrows.Idle
+				case c.AwaitsReply || listState == proto.StateNeedsYou || listState == proto.StateWorking || c.BackgroundWorking || c.BackgroundWaiting || len(pending[key]) > 0:
+				case external && query == "" && agentguard.ExternalHistory(c):
+				case !muted[c.SessionID] && (todo.closed || !c.Archived) && freeAgent(c, todo, now, forOwner) &&
+					(query == "" || todo.closed && listState == proto.StateUnread):
+					group = agentrows.Free
+				case listState == proto.StateUnread && (!todo.closed || todo.retryable || query != ""):
+				case todo.id != "" && !todo.closed && listState == proto.StateIdle && query == "":
 				default:
 					continue
 				}
@@ -1224,20 +1210,22 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 					continue
 				}
 			}
-			if c.Archived && state != "all" && state != "archived" {
+			if c.Archived && state != "all" && state != "archived" && query == "" && group != agentrows.Free {
 				continue
 			}
 			if k := [2]string{m.ID, c.SessionID}; !external && agentguard.HideExternal(c, todos[k].id != "" && !todos[k].closed, len(pending[k]) > 0) {
 				hidden++
 				continue
 			}
-			todo := todos[[2]string{m.ID, c.SessionID}]
-			rows = append(rows, agentrows.Row{Machine: m, Session: c, Group: group, TodoID: todo.id, TodoTitle: todo.title})
+			rows = append(rows, agentrows.Row{Machine: m, Session: c, Group: group, TodoID: todo.id, TodoTitle: todo.title, RecentAt: asOf})
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].Group != rows[j].Group {
 			return rows[i].Group < rows[j].Group
+		}
+		if rows[i].Group == agentrows.Free {
+			return rows[i].RecentAt.After(rows[j].RecentAt)
 		}
 		if ri, rj := agentrows.Rank(agentguard.ListState(rows[i].Session), rows[i].Session.AwaitsReply), agentrows.Rank(agentguard.ListState(rows[j].Session), rows[j].Session.AwaitsReply); ri != rj {
 			return ri < rj
@@ -1251,7 +1239,7 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 	// Bound each group (the default view's) or the whole list, newest first within each, and say what was left out.
 	limits := map[agentrows.Group]int{agentrows.Active: agentsListShown}
 	if state == "active" {
-		limits[agentrows.Idle], limits[agentrows.Ended] = agentsIdleShown, agentsEndedShown
+		limits[agentrows.Free] = agentsFreeShown
 	}
 	shown := map[agentrows.Group]int{}
 	more := map[agentrows.Group]int{}
@@ -1268,6 +1256,17 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 	writeRow := func(r agentrows.Row, compact bool) string {
 		var b strings.Builder
 		c := r.Session
+		if compact && r.Group == agentrows.Free {
+			fmt.Fprintf(&b, "- %s · machine=%s session_id=%s", clip(oneLine(textfmt.ListLabel(c)), 64), r.Machine.ID, c.SessionID)
+			if r.TodoID != "" {
+				fmt.Fprintf(&b, " · todo=%s (closed)", r.TodoID)
+			}
+			if model := agentrows.Model(c); model != "" {
+				fmt.Fprintf(&b, " · model=%s", model)
+			}
+			fmt.Fprintf(&b, " · reuse=%s\n", reuseHint(c, forOwner))
+			return b.String()
+		}
 		fmt.Fprintf(&b, "- [%s] %s · machine=%s session_id=%s · %s", agentguard.ListStateLabel(c), textfmt.ListLabel(c), r.Machine.ID, c.SessionID, c.Cwd)
 		if c.SourceKind != "" {
 			fmt.Fprintf(&b, " · source=%s instance=%s", c.SourceKind, c.SourceInstanceID)
@@ -1343,8 +1342,9 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 		if c.Work != nil && c.Work.Phase != proto.WorkWorking && c.Work.Line != "" {
 			conclusion = clip(oneLine(c.Work.Line), readsize.FreeText)
 		}
-		reuseRow := r.Group != agentrows.Active || state == "ended"
-		if conclusion != "" && (query != "" || state == "done" || state == "muted" || reuseRow) && !compact {
+		reuseRow := r.Group == agentrows.Free || state == "ended"
+		showText := !compact && (r.Group != agentrows.Free || r.TodoID != "" || agentsEndedRow(c))
+		if conclusion != "" && (query != "" || state == "done" || state == "muted" || reuseRow) && showText {
 			fmt.Fprintf(&b, "    conclusion: %s\n", conclusion)
 		}
 		for _, w := range runningWorkflows(c, now) { // its turn ended to wait for them: not done (#2935)
@@ -1365,13 +1365,12 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 		// words, which a reuse row leaves to its conclusion when it has one.
 		if last := c.LastText; c.State == proto.StateNeedsYou && strings.TrimSpace(c.AttentionReason) != "" {
 			fmt.Fprintf(&b, "    last said: %s\n", clip(oneLine(c.AttentionReason), readsize.FreeText))
-		} else if last != "" && (!reuseRow || conclusion == "") && !compact {
+		} else if last != "" && (!reuseRow || conclusion == "") && showText {
 			fmt.Fprintf(&b, "    last said: %s\n", clip(oneLine(last), readsize.FreeText))
 		}
 		return b.String()
 	}
-	// The rows come to about readsize.ListPreview bytes: the idle and ended groups lose their tails first, then the
-	// free text of the active rows goes, then the tail of the working and unread ones. A row that needs you stays.
+	// Keep the ten Free rows and waiting cards even when there is a full fleet of active Agents.
 	var b strings.Builder
 	if partial {
 		fmt.Fprintln(&b, prompts.RenderAgentSearchPartial())
@@ -1387,15 +1386,14 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 	}
 	foot := b.String()
 	b.Reset()
-	order := []agentrows.Group{agentrows.Active, agentrows.Idle, agentrows.Ended}
+	order := []agentrows.Group{agentrows.Active, agentrows.Free}
 	fit := make([]readsize.Group, len(order))
 	for g, grp := range order {
-		fit[g].Sticky = grp == agentrows.Active
+		fit[g].Sticky = true
 		for _, r := range rows {
 			if r.Group == grp {
-				pinned := agentguard.ListState(r.Session) == proto.StateNeedsYou || len(pending[[2]string{r.Machine.ID, r.Session.SessionID}]) > 0
-				// An idle row of the default view is its one line: what it said last is agent_read's, not the list's.
-				fit[g].Rows = append(fit[g].Rows, readsize.Row{Full: writeRow(r, state == "active" && grp == agentrows.Idle), Short: writeRow(r, true), Pinned: pinned})
+				pinned := grp == agentrows.Free || agentguard.ListState(r.Session) == proto.StateNeedsYou || len(pending[[2]string{r.Machine.ID, r.Session.SessionID}]) > 0
+				fit[g].Rows = append(fit[g].Rows, readsize.Row{Full: writeRow(r, false), Short: writeRow(r, true), Pinned: pinned})
 			}
 		}
 	}
@@ -1403,41 +1401,34 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 		previewBudget = readsize.ListPreview
 	}
 	text, left := readsize.FitRows(previewBudget-len(foot)-readsize.ListReserve, fit)
-	if len(rows) == 0 && len(more) == 0 && len(foldedClosed) == 0 {
+	if len(rows) == 0 && len(more) == 0 {
 		b.WriteString("No agents match.\n")
 	}
 	for gi, g := range order {
 		more[g] += left[gi]
-		if state == "active" && (len(rows) > 0 || len(more) > 0 || len(foldedClosed) > 0) {
+		if state == "active" && (len(rows) > 0 || len(more) > 0) {
 			switch {
 			case g == agentrows.Active:
 				b.WriteString("Active (needs you, working, finished unread):\n")
 				if len(text[gi]) == 0 && more[g] == 0 {
 					b.WriteString("- none\n")
 				}
-			case len(text[gi]) == 0 && more[g] == 0 && foldedClosed[g] == 0:
+			case len(text[gi]) == 0 && more[g] == 0:
 				continue
-			case g == agentrows.Idle:
-				b.WriteString("Idle, live and at rest (newest first; agent_send goes on with one in its own context):\n")
-			default:
-				fmt.Fprintf(&b, "Ended in the last %d hours (newest first; reuse= says how to go on with one in its own context):\n",
-					int(agentsEndedWindow.Hours()))
+			case g == agentrows.Free:
+				b.WriteString(prompts.RenderFreeAgentsHeading())
+				b.WriteByte('\n')
 			}
 		}
 		for _, row := range text[gi] {
 			b.WriteString(row)
 		}
-		if n := foldedClosed[g]; n > 0 {
-			fmt.Fprintf(&b, "(%d finished unread with closed to-dos: agents_list state=unread)\n", n)
-		}
 		if n := more[g]; n > 0 {
 			switch {
 			case state != "active":
 				fmt.Fprintf(&b, "(%d more not shown, older ones: narrow with machine, query or state)\n", n)
-			case g == agentrows.Idle:
-				fmt.Fprintf(&b, "(%d more idle: agents_list state=idle)\n", n)
-			case g == agentrows.Ended:
-				fmt.Fprintf(&b, "(%d more ended in the last %d hours: agents_list state=ended)\n", n, int(agentsEndedWindow.Hours()))
+			case g == agentrows.Free:
+				fmt.Fprintf(&b, "(%d more free Agents: use query to find one)\n", n)
 			default:
 				fmt.Fprintf(&b, "(%d more active: agents_list state=working or state=unread lists them)\n", n)
 			}

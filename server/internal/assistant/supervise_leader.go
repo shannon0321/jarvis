@@ -22,9 +22,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // Direction leads supervise the tasks they plan; main supervises its own work (#13362). Explicit transfers
@@ -319,43 +319,33 @@ func (s *Service) stopCancelledAgent(ctx context.Context, id, machine, session s
 
 type supervisionCancellation struct{ s *Service }
 
-func (h supervisionCancellation) ActiveTask(machine, session string) (string, bool) {
-	task := h.s.activeTodoOf(machine, session)
-	return task, task != ""
-}
-
-func (h supervisionCancellation) Target(ctx context.Context, machine, session string) (supervision.CancellationTarget, error) {
-	c, err := h.s.agentArchiveTarget(ctx, machine, session)
-	return supervision.CancellationTarget{Session: c, CloseBusy: agentCloseBusy(c), ArchiveBusy: agentArchiveBusy(c)}, err
-}
-
-func (h supervisionCancellation) CloseIdle(ctx context.Context, row proto.Session) (bool, error) {
-	if !h.s.closeEndedTerminals(ctx) {
-		return false, nil
-	}
-	return h.s.closeEndedTerminal(ctx, row.MachineID, row.SessionID, proto.StopUser)
-}
-
-func (h supervisionCancellation) Stop(ctx context.Context, machine, session string) error {
-	call, cancel := context.WithTimeout(ctx, agentArchiveCloseTimeout)
-	defer cancel()
-	if pending, ok := h.s.physicalDevices().(agentguard.PendingSends); ok {
-		if _, err := pending.CancelPendingAgentSends(call, machine, session); err != nil {
-			return err
+func (h supervisionCancellation) Cancel(ctx context.Context, machine, session string) error {
+	s := h.s
+	machine = s.canonical(machine)
+	defer s.agentInputs.Lock(s.agentInputKey(machine, session))()
+	cards := map[string]*pending{}
+	s.fleet.mu.Lock()
+	for id, card := range s.fleet.interactions {
+		if card.ix.SessionID == session && s.sameMachine(card.ix.MachineID, machine) {
+			cards[id] = card
 		}
 	}
-	params := map[string]any{"session_id": session}
-	err := h.s.call(call, machine, deviceSessionStop, params, nil)
-	if re := (*rpc.Error)(nil); errors.As(err, &re) && re.Code == "no_terminal" {
-		return h.s.call(call, machine, "session.close", params, nil)
+	s.fleet.mu.Unlock()
+	if s.activeTodoOf(machine, session) != "" {
+		return nil
 	}
+	defer s.endSessionCardsMatching(machine, session, func(p *pending) bool { return cards[p.ix.ID] == p })
+	row, err := s.agentArchiveTarget(ctx, machine, session)
+	if err != nil {
+		return err
+	}
+	call, cancel := context.WithTimeout(ctx, agentArchiveCloseTimeout)
+	defer cancel()
+	devices := s.physicalDevices()
+	node, ok := devices.(nodeAnnouncer)
+	pending, _ := devices.(agentguard.PendingSends)
+	_, err = agentguard.Interrupt(call, s.call, machine, row, ok && node.NodeAnnounced(machine, nodeproto.InterruptQueue), pending, stopCards{s: s, cards: cards})
 	return err
-}
-
-func (h supervisionCancellation) EndCards(task, machine, session string) {
-	if todo, ok := h.s.todoNow(task); ok && todo.DoneAt != nil {
-		h.s.endSessionCardsThrough(machine, session, *todo.DoneAt)
-	}
 }
 
 // closedWorkerInteraction recognizes a request made during a worker's closed assignment.
@@ -366,14 +356,8 @@ func (s *Service) closedWorkerInteraction(ix proto.Interaction) bool {
 	machine := s.canonical(ix.MachineID)
 	read := s.todos.Read()
 	defer read.Close()
-	if id, open := read.FindActiveOwner([2]string{machine, ix.SessionID}); open {
-		if todo := read.Item(id); todo != nil {
-			for _, worker := range todo.Agents {
-				if worker.Active() && worker.MachineID == machine && worker.SessionID == ix.SessionID && !worker.LinkedAt.After(ix.CreatedAt) {
-					return false
-				}
-			}
-		}
+	if _, open := read.FindActiveOwner([2]string{machine, ix.SessionID}); open {
+		return false // the current assignment owns the card, regardless of the Node clock
 	}
 	for _, todo := range read.Entries() {
 		if todo.DoneAt == nil || ix.CreatedAt.After(*todo.DoneAt) {
@@ -388,29 +372,18 @@ func (s *Service) closedWorkerInteraction(ix proto.Interaction) bool {
 	return false
 }
 
-func (h supervisionCancellation) Archive(ctx context.Context, task string, row proto.Session) error {
-	s := h.s
-	changedAt, err := s.noteAgentArchiveAt(ctx, row, true, time.Time{})
-	if err != nil {
-		return err
-	}
-	row.ArchiveChangedAt = archiveChangedAt(changedAt)
-	publishMark, err := s.noteAgentArchiveClosed(ctx, row, time.Now().UTC(), false)
-	if err != nil {
-		s.logf("task %s cancelled: archive agent %s/%s: %v", task, row.MachineID, short(row.SessionID), err)
-		s.publishList(row.MachineID)
-	} else if publishMark != 0 {
-		s.publishListAtArchiveMark(row.MachineID, publishMark)
-	}
-	return nil
-}
-
 // endSessionCards ends the cards machine/session still waits on (cancelled in the history), as when its node goes away.
 func (s *Service) endSessionCards(machine, session string) bool {
 	return s.endSessionCardsThrough(machine, session, time.Time{})
 }
 
 func (s *Service) endSessionCardsThrough(machine, session string, through time.Time) bool {
+	return s.endSessionCardsMatching(machine, session, func(p *pending) bool {
+		return through.IsZero() || !p.ix.CreatedAt.After(through)
+	})
+}
+
+func (s *Service) endSessionCardsMatching(machine, session string, match func(*pending) bool) bool {
 	type endingCard struct {
 		id       string
 		resolved chan struct{}
@@ -421,7 +394,7 @@ func (s *Service) endSessionCardsThrough(machine, session string, through time.T
 	var cards []endingCard
 	for id, p := range s.fleet.interactions {
 		if p.ix.SessionID == session && s.sameMachine(p.ix.MachineID, machine) &&
-			(through.IsZero() || !p.ix.CreatedAt.After(through)) && (p.prepared != nil || !p.claimed) {
+			match(p) && (p.prepared != nil || !p.claimed) {
 			card := endingCard{id: id}
 			if p.prepared == nil {
 				p.claimed = true
@@ -891,14 +864,13 @@ func (s *Service) startSeat(id string) error {
 	return nil
 }
 
-// unseatAgent lets supervisor Agent lead of to-do seat go: its row is released and its session stopped and archived.
+// unseatAgent lets supervisor Agent lead of to-do seat go: its row is released and its turn interrupted.
 func (s *Service) unseatAgent(ctx context.Context, seat Todo, lead TodoAgent) {
 	if err := s.releaseStoppedAgents(ctx, seat.ID, []TodoAgent{lead}); err != nil {
 		s.logf("task %s: let supervisor Agent %s go: %v", seat.ID, short(lead.SessionID), err)
 		return
 	}
 	s.logf("supervise: supervisor Agent %s of %s is let go: nobody chooses one for it any more", short(lead.SessionID), seat.ID)
-	s.endSessionCards(lead.MachineID, lead.SessionID)
 	go s.stopCancelledAgent(context.WithoutCancel(ctx), seat.ID, lead.MachineID, lead.SessionID)
 }
 

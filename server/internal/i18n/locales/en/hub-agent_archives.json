@@ -3,6 +3,7 @@
   "unsupported": "Persona's own conversations are archived from All chats, not from Agents",
   "running": "This agent is running or waiting for an answer. Finish or stop it before archiving",
   "storage": "Could not save or load agent archives. Please try again",
+  "restore_pending": "The agent is still being restored. Try sending again shortly.",
   "upgrade": "Update the assistant to use agent archives",
   "close_busy": "The computer reports that this agent is busy. Inspect it there and finish or stop its work safely before retrying.",
   "close_offline": "Its computer is offline, so the agent is still open there",

@@ -212,6 +212,32 @@ func (s *Service) resumeAllowed(ctx context.Context, self string, am Device, c p
 // delegated then says the resume needs session.start's resume_delegated.
 func (s *Service) resumeCheck(ctx context.Context, self string, am Device, c proto.Session, task *sendTask,
 	forOwner bool) (delegated bool, err error) {
+	delegated, err = s.resumeEligibility(ctx, am, c, forOwner)
+	if err != nil {
+		return false, err
+	}
+	if task != nil {
+		return delegated, nil // sendTaskAllowed checks it next, as for any hand-off
+	}
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return false, err
+	}
+	t, ok := s.openTodoOfAgent(am.ID, c.SessionID)
+	if !ok {
+		// The owner's own turn may wake the owner's session with no task: nothing is made, nothing is supervised.
+		if a, _ := ownerfence.ActionOf(ctx); agentguard.PlainResume(s.isMain(ctx, self), a.Owner.Seq != 0) {
+			return delegated, nil
+		}
+		return false, errors.New(agentguard.NoTaskRefusal(agentLabel(c), s.isMain(ctx, self)))
+	}
+	if err := othersTask(c, t, self); err != nil {
+		return false, fmt.Errorf("%w; it is not yours to resume. Nothing was started or sent", err)
+	}
+	return delegated, nil
+}
+
+// resumeEligibility verifies the original session's resume capability before changing task state.
+func (s *Service) resumeEligibility(ctx context.Context, am Device, c proto.Session, forOwner bool) (delegated bool, err error) {
 	cause := proto.StopUnknown
 	nodeTakes := false
 	if c.Capabilities != nil {
@@ -243,23 +269,6 @@ func (s *Service) resumeCheck(ctx context.Context, self string, am Device, c pro
 	if contextFull(c) && !agentguard.Compactable(c) {
 		return false, agentguard.ResumeFailed(agentLabel(c), am.Name, fmt.Errorf("its context is nearly full (%d of %d tokens) and %s, so it cannot be compacted "+
 			"before your text goes in", c.ContextTokens, c.ContextWindow, agentguard.NotCompactable(c)))
-	}
-	if task != nil {
-		return delegated, nil // sendTaskAllowed checks it next, as for any hand-off
-	}
-	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return false, err
-	}
-	t, ok := s.openTodoOfAgent(am.ID, c.SessionID)
-	if !ok {
-		// The owner's own turn may wake the owner's session with no task: nothing is made, nothing is supervised.
-		if a, _ := ownerfence.ActionOf(ctx); agentguard.PlainResume(s.isMain(ctx, self), a.Owner.Seq != 0) {
-			return delegated, nil
-		}
-		return false, errors.New(agentguard.NoTaskRefusal(agentLabel(c), s.isMain(ctx, self)))
-	}
-	if err := othersTask(c, t, self); err != nil {
-		return false, fmt.Errorf("%w; it is not yours to resume. Nothing was started or sent", err)
 	}
 	return delegated, nil
 }

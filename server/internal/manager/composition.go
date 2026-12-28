@@ -332,6 +332,9 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		OnEvent:            func(machine, event string, params json.RawMessage) bool { return ext.NodeEvent(machine, event, params) },
 		HeldChanged:        func(machine string) { svc.NodeHeldChanged(machine) },
 		InteractionPending: func(machine, session string) bool { return svc != nil && svc.NodeInteractionPending(machine, session) },
+		AdmitAgentInput: func(ctx context.Context, machine, method string, params json.RawMessage) (func(context.Context) error, func(), error) {
+			return svc.AdmitAgentInput(ctx, machine, method, params)
+		},
 		// A node's new connection gets the launchers added in Persona, with their keys (models_launchers_push.go).
 		// Not one waiting to be confirmed: it gets them when it is (trustChanged, machine_trust.go).
 		NodeCalls: func(ctx context.Context, machine string) []devicewire.NodeCall {

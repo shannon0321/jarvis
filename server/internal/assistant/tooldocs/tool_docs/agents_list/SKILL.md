@@ -23,7 +23,7 @@ Use `agents_list` to discover coding Agents (`kind: "agents"`, default) or Perso
 
 ## Common pitfalls
 
-- **Default `state: "active"`** shows `needs_you`, `working`, `unread` (open to-dos), `idle`, and `ended` in the last 24h. Finished unread Agents on closed to-dos appear under Idle or Ended — use `state: "unread"`, `"all"`, or a `query` to find them.
+- **Default `state: "active"`** shows active work and waiting cards, then up to ten Free Agents, including recent finished Agents that can take follow-up work. A query without an explicit state also searches archived Agents.
 - **Check `reuse=` and `model=` before reusing**: `reuse=agent_send` can continue directly; `stop=user` requires the owner's Resume button; never reuse an Agent on a retired model.
 - **Respect `ultracode=on`**: let multi-agent workflows finish without nudging.
 - **Faster and cleaner than SSH/herdr**: always prefer `agents_list` over shelling into a machine to hunt for sessions.

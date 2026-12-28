@@ -135,46 +135,26 @@ func TestIdleStopKeepsTheTerminal(t *testing.T) {
 	}
 }
 
-// A cancelled task's idle agent is closed with the setting on; a working one is only stopped (it keeps its
-// terminal), and with the setting off nothing changes.
 func TestCancelledTaskAgentTerminal(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		on   bool
-		edit func(*proto.Session)
-		want string
-	}{
-		{"off", false, nil, "session.stop "},
-		{"on idle", true, nil, "session.retire close_terminal=true,after_exit=true,stop_cause=user"},
-		{"on working", true, func(c *proto.Session) { c.Status, c.State = proto.StatusWorking, proto.StateWorking }, "session.stop "},
-		{"on loop", true, func(c *proto.Session) { c.Loop = &proto.LoopInfo{} }, "session.stop "},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ft, row := closeTestService(t, tc.edit)
-			closeOnEnd(t, ft.s, tc.on)
-			ft.f.answerNode(deviceSessionStop, func(_ string, _ json.RawMessage) (any, error) {
-				gone := row
-				gone.Status, gone.State, gone.PaneID, gone.Loop = proto.StatusOffline, proto.StateOffline, "", nil
-				ft.d.setSessions("mac", []proto.Session{gone})
-				return map[string]any{"stopped": true}, nil
-			})
-			ft.f.answerNode(deviceSessionRetire, func(_ string, _ json.RawMessage) (any, error) {
-				gone := row
-				gone.Status, gone.State, gone.PaneID = proto.StatusOffline, proto.StateOffline, ""
-				ft.d.setSessions("mac", []proto.Session{gone})
-				return map[string]any{"closed": true}, nil
-			})
-			s, ctx := ft.s, context.Background()
-			todo, err := s.createTodo(ctx, "做", "做", "conv1", "")
-			if err != nil {
-				t.Fatal(err)
+	for _, status := range []string{proto.StatusIdle, proto.StatusWorking} {
+		t.Run(status, func(t *testing.T) {
+			ft, row := closeTestService(t, func(row *proto.Session) { row.Status = status })
+			closeOnEnd(t, ft.s, true)
+			ctx := t.Context()
+			done := time.Now()
+			putTodo(ft.s, Todo{ID: "todo_cancelled", Title: "Cancelled follow-up", DoneAt: &done, CancelledAt: &done,
+				Agents: []TodoAgent{{MachineID: "mac", SessionID: row.SessionID}}})
+			ft.s.stopCancelledAgent(ctx, "todo_cancelled", "mac", row.SessionID)
+			interrupted := nodeCalls(ft.f, "session.interrupt")
+			if got := len(interrupted); got != 1 && status == proto.StatusWorking ||
+				got != 0 && status == proto.StatusIdle {
+				t.Fatalf("interrupts: %v", interrupted)
 			}
-			if err := s.linkTodoAgent(ctx, todo.ID, "mac", row.SessionID, "x", "/code", "claude"); err != nil {
-				t.Fatal(err)
+			if calls := retireCalls(ft.f); len(calls) != 0 {
+				t.Fatalf("cancellation stopped the Agent: %v", calls)
 			}
-			s.stopCancelledAgent(ctx, todo.ID, "mac", row.SessionID)
-			if got := retireCalls(ft.f); len(got) != 1 || got[0] != tc.want {
-				t.Fatalf("calls %v, want %q", got, tc.want)
+			if archivedIDs(t, ft.s)[row.SessionID] {
+				t.Fatal("cancellation archived the Agent")
 			}
 		})
 	}
@@ -295,5 +275,60 @@ func TestOpenTaskKeepsTerminalAfterUnexplainedStop(t *testing.T) {
 	s.closeEndedAgentTerminals(t.Context(), seen)
 	if got := retireCalls(f); len(got) != 0 {
 		t.Fatalf("closed the open task's terminal: %v", got)
+	}
+}
+
+func TestCancellationLeavesAReassignedAgentsNewWorkAlone(t *testing.T) {
+	ft, row := closeTestService(t, func(s *proto.Session) { s.Status, s.State = proto.StatusWorking, proto.StateWorking })
+	done := time.Now()
+	link := TodoAgent{MachineID: "mac", SessionID: row.SessionID}
+	putTodo(ft.s, Todo{ID: "todo_cancelled", DoneAt: &done, CancelledAt: &done, Agents: []TodoAgent{link}})
+	next, err := ft.s.createTodo(t.Context(), "Next task", "Follow-up", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ft.s.linkTodoAgent(t.Context(), next.ID, link.MachineID, link.SessionID, "Worker", row.Cwd, row.Agent); err != nil {
+		t.Fatal(err)
+	}
+	card := proto.Interaction{ID: "new-worker-question", MachineID: "mac", SessionID: row.SessionID, CreatedAt: done.Add(-time.Hour)}
+	ft.s.fleet.mu.Lock()
+	ft.s.ixMapLocked()[card.ID] = &pending{ix: card}
+	ft.s.fleet.mu.Unlock()
+	if ft.s.closedWorkerInteraction(card) {
+		t.Fatal("the Node clock made a new assignment look closed")
+	}
+	ft.s.stopCancelledAgent(t.Context(), "todo_cancelled", link.MachineID, link.SessionID)
+	if calls := nodeCalls(ft.f, "session.interrupt"); len(calls) != 0 {
+		t.Fatalf("cancelled assignment interrupted the new task: %v", calls)
+	}
+	if _, ok := ft.s.pendingIx(card.ID); !ok {
+		t.Fatal("cancellation ended the new task's card")
+	}
+}
+
+func TestCancellationEndsOnlyCardsObservedBeforeInterrupt(t *testing.T) {
+	ft, row := closeTestService(t, func(s *proto.Session) { s.Status, s.State = proto.StatusWorking, proto.StateWorking })
+	done := time.Now()
+	link := TodoAgent{MachineID: "mac", SessionID: row.SessionID}
+	putTodo(ft.s, Todo{ID: "todo_cancelled", DoneAt: &done, Agents: []TodoAgent{link}})
+	old := proto.Interaction{ID: "old-card", MachineID: "mac", SessionID: row.SessionID}
+	next := proto.Interaction{ID: "new-card", MachineID: "mac", SessionID: row.SessionID}
+	addCard := func(ix proto.Interaction) {
+		ft.s.fleet.mu.Lock()
+		ft.s.ixMapLocked()[ix.ID] = &pending{ix: ix}
+		ft.s.fleet.mu.Unlock()
+	}
+	addCard(old)
+	ft.f.answerNode("session.interrupt", func(_ string, _ json.RawMessage) (any, error) {
+		putTodo(ft.s, Todo{ID: "todo_followup", Agents: []TodoAgent{link}})
+		addCard(next)
+		return map[string]bool{"settled": true}, nil
+	})
+	ft.s.stopCancelledAgent(t.Context(), "todo_cancelled", "mac", row.SessionID)
+	if _, ok := ft.s.pendingIx(old.ID); ok {
+		t.Fatal("the cancelled task's card remained pending")
+	}
+	if _, ok := ft.s.pendingIx(next.ID); !ok {
+		t.Fatal("cleanup dismissed the reassigned Agent's new card")
 	}
 }

@@ -42,13 +42,16 @@ var (
 )
 
 // stopCards are the pending cards agent_send's interrupt turns down before it stops a turn (agentguard.Cards).
-type stopCards struct{ s *Service }
+type stopCards struct {
+	s     *Service
+	cards map[string]*pending
+}
 
 func (c stopCards) Blocking(machine, session string) []proto.Interaction {
 	var out []proto.Interaction
 	c.s.fleet.mu.Lock()
 	for _, p := range c.s.fleet.interactions {
-		if !p.claimed && p.ix.SessionID == session {
+		if !p.claimed && p.ix.SessionID == session && (c.cards == nil || c.cards[p.ix.ID] == p) {
 			out = append(out, p.ix)
 		}
 	}
@@ -113,7 +116,7 @@ func (s *Service) interruptSendGuarded(ctx context.Context, machine, self string
 	devices := s.physicalDevices()
 	node, ok := devices.(nodeAnnouncer)
 	pending, _ := devices.(agentguard.PendingSends)
-	res, err := agentguard.Interrupt(ctx, s.call, am.ID, c, ok && node.NodeAnnounced(am.ID, nodeproto.InterruptQueue), pending, stopCards{s})
+	res, err := agentguard.Interrupt(ctx, s.call, am.ID, c, ok && node.NodeAnnounced(am.ID, nodeproto.InterruptQueue), pending, stopCards{s: s})
 	defer func() { result, sendErr = res.Note(result, sendErr) }()
 	if working || len(c.Queued) > 0 || err != nil {
 		var re *rpc.Error

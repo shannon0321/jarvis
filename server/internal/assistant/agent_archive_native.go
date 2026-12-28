@@ -2,11 +2,13 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/nativearchive"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -83,6 +85,11 @@ func (svc *Service) enqueueNativeArchiveWish(rec agentNativeArchive) {
 // nativeArchiveAwaited waits a little for the tool (at most nativeArchiveAwait, within ctx) for the archive request's
 // answer; nil when nothing was asked.
 func (svc *Service) nativeArchiveAwaited(ctx context.Context, machine, session string) *proto.NativeArchive {
+	svc.waitNativeArchive(ctx, machine, session)
+	return svc.nativeArchiveView(machine, session)
+}
+
+func (svc *Service) waitNativeArchive(ctx context.Context, machine, session string) {
 	key := runtimeListID(machine, session)
 	b := &svc.agentNative
 	b.mu.Lock()
@@ -97,33 +104,36 @@ func (svc *Service) nativeArchiveAwaited(ctx context.Context, machine, session s
 		}
 		t.Stop()
 	}
-	return svc.nativeArchiveView(machine, session)
 }
 
 // nativeArchiveView is what the archived list shows of the tool's archive; nil when it was never asked.
 func (svc *Service) nativeArchiveView(machine, session string) *proto.NativeArchive {
-	key := runtimeListID(machine, session)
-	b := &svc.agentNative
-	b.mu.Lock()
-	rec, ok := b.records[key]
-	b.mu.Unlock()
-	if ok {
-		return rec.View()
-	}
-	store := svc.archiveStore()
-	if store == nil {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), agentArchiveTimeout)
 	defer cancel()
-	row, ok, err := store.NativeSessionArchive(ctx, machine, session)
+	rec, err := svc.nativeArchiveStatus(ctx, machine, session)
 	if err != nil {
 		svc.logf("read native archive: %v", err)
 	}
-	if !ok {
-		return nil
+	return rec
+}
+
+func (svc *Service) nativeArchiveStatus(ctx context.Context, machine, session string) (*proto.NativeArchive, error) {
+	b := &svc.agentNative
+	b.mu.Lock()
+	rec, ok := b.records[runtimeListID(machine, session)]
+	b.mu.Unlock()
+	if ok {
+		return rec.View(), nil
 	}
-	return nativeArchiveRecord(row).View()
+	store := svc.archiveStore()
+	if store == nil {
+		return nil, nil
+	}
+	row, ok, err := store.NativeSessionArchive(ctx, machine, session)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return nativeArchiveRecord(row).View(), nil
 }
 
 func (svc *Service) nativeArchiveViews(ctx context.Context, machine string, sessions []string) map[string]*proto.NativeArchive {
@@ -270,4 +280,105 @@ func (svc *Service) nativeArchivesListed(d DeviceSessions) {
 		}
 		b.mu.Unlock()
 	}
+}
+
+// agentInputTarget identifies existing sessions that can receive a new turn.
+func agentInputTarget(method string, params json.RawMessage) string {
+	switch method {
+	case DeviceSessionSend, DeviceSessionSendOnce, DeviceSessionStart, "session.resume", proto.MethodSessionSteer, proto.MethodSessionSendUnseen:
+	default:
+		return ""
+	}
+	var target struct {
+		Session string `json:"session_id"`
+		Resume  string `json:"resume_session_id"`
+	}
+	if json.Unmarshal(params, &target) != nil {
+		return ""
+	}
+	if method == DeviceSessionStart || method == "session.resume" && target.Resume != "" {
+		return target.Resume
+	}
+	return target.Session
+}
+
+func (s *Service) agentInputKey(machine, session string) [2]string {
+	if row, ok := s.rawNodeSession(machine, session); ok {
+		session = archiveSessionOf(row)
+	}
+	return [2]string{s.canonical(machine), session}
+}
+
+// AdmitAgentInput reserves both queue admission and native delivery against
+// archive and cancellation. Restore runs only when a node can take the input.
+func (s *Service) AdmitAgentInput(ctx context.Context, machine, method string, params json.RawMessage) (func(context.Context) error, func(), error) {
+	target := agentInputTarget(method, params)
+	if target == "" {
+		return nil, nil, nil
+	}
+	release, err := s.agentInputs.LockContext(ctx, s.agentInputKey(machine, target))
+	if err != nil {
+		return nil, nil, err
+	}
+	return func(ctx context.Context) error { return s.restoreAgentForInput(ctx, machine, target) }, release, nil
+}
+
+func (s *Service) prepareAgentSessionInput(ctx context.Context, machine, session string) (func(), error) {
+	release, err := s.agentInputs.LockContext(ctx, s.agentInputKey(machine, session))
+	if err != nil {
+		return nil, err
+	}
+	if err := s.restoreAgentForInput(ctx, machine, session); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// restoreAgentForInput settles the archive wish before sending or resuming.
+// The session's input lease excludes a new archive wish until delivery returns.
+func (s *Service) restoreAgentForInput(ctx context.Context, machine, id string) error {
+	if !s.fleetOn() {
+		return nil
+	}
+	machine = s.canonical(machine)
+	row, ok := s.decoratedSession(machine, id)
+	if !ok || row.Assistant || row.IsDeleted() {
+		return nil
+	}
+	key := archiveSessionOf(row)
+	raw, _ := s.rawNodeSession(machine, id)
+	s.agentNative.mu.Lock()
+	_, running := s.agentNative.records[runtimeListID(machine, key)]
+	s.agentNative.mu.Unlock()
+	if !row.Archived && !raw.Archived && !running && row.ArchiveChangedAt == nil {
+		return nil
+	}
+	archive, err := s.nativeArchiveStatus(ctx, machine, key)
+	if err != nil {
+		return err
+	}
+	restore := row.Archived || archive != nil && archive.Archived ||
+		raw.Archived && archive == nil
+	if restore {
+		row.MachineID = machine
+		if err := s.noteAgentArchive(ctx, row, false); err != nil {
+			return err
+		}
+		s.publishList(machine)
+	}
+	if restore || archive != nil && archive.State == nativeArchivePending {
+		s.waitNativeArchive(ctx, machine, key)
+		archive, err = s.nativeArchiveStatus(ctx, machine, key)
+		if err != nil {
+			return err
+		}
+	}
+	if archive == nil && !restore {
+		return nil
+	}
+	if archive != nil && !archive.Archived && (archive.State == nativeArchiveDone || archive.State == nativeArchiveUnsupported && !raw.Archived) {
+		return nil
+	}
+	return i18n.Err("hub-agent_archives.restore_pending")
 }

@@ -94,3 +94,17 @@ func CompactionReceipt(status, label, machine string) string {
 	}
 	return fmt.Sprintf("Queued for %s on %s: its context is nearly full, so %s", label, machine, detail)
 }
+
+// CanReuse reports whether an Agent at rest accepts work from this caller.
+func CanReuse(c proto.Session, forOwner bool) bool {
+	if !SessionVisible(c) || c.Assistant || c.IsSubagent || c.FoldedUnder() != "" || c.AwaitsReply || ArchiveBusy(c) || len(c.Queued) > 0 || ViewOnly(c) ||
+		c.Capabilities != nil && c.Capabilities.StopCause == proto.StopUser {
+		return false
+	}
+	if !StoppedSession(c) && !ExitedTerminal(c) {
+		return true
+	}
+	caps := c.Capabilities
+	return caps != nil && (caps.StopCause.AllowsSupervisorResume() ||
+		forOwner && caps.DelegatedResume && caps.StopCause.AllowsDelegatedResume())
+}

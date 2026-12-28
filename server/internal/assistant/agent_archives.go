@@ -785,6 +785,13 @@ func nextAgentArchiveChangedAt(previous time.Time) time.Time {
 // noteAgentArchiveAt also returns the generation it wrote: a close started for this archive must complete only for
 // that same generation, not for a restore or re-archive written while its node call was out.
 func (svc *Service) noteAgentArchiveAt(ctx context.Context, s proto.Session, archived bool, closedAt time.Time) (time.Time, error) {
+	if archived {
+		release, ok := svc.agentInputs.TryLock([2]string{svc.canonical(s.MachineID), archiveSessionOf(s)})
+		if !ok {
+			return time.Time{}, archiveBusyRefusal(s, false)
+		}
+		defer release()
+	}
 	ctx, cancel := context.WithTimeout(ctx, agentArchiveTimeout)
 	defer cancel()
 	b := &svc.agentArchives

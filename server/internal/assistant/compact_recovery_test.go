@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"fmt"
 	"html"
 	"strings"
 	"testing"
@@ -302,6 +303,38 @@ func TestMainRecoveryCarriesTheOwnersStandingRules(t *testing.T) {
 	for what, got := range map[string]string{"compaction": compacted, "rollover": rolled.Text} {
 		if !strings.Contains(got, "[rule | knowledge/simplicity-first] Delete before you add.") || strings.Contains(got, "Group the sidebar") {
 			t.Errorf("%s:\n%s", what, got)
+		}
+	}
+}
+
+func TestMainRecoveryKeepsEightRecentFinishedTasks(t *testing.T) {
+	s, f, _ := newSupervisedServiceOn(t, todoTestDB(t))
+	now := time.Now().UTC()
+	var agents []proto.Session
+	for i := range 11 {
+		id := fmt.Sprintf("done-agent-%02d", i)
+		done := now.Add(-time.Duration(i+1) * time.Minute)
+		row := boxAgent(id)
+		row.UpdatedAt, row.Archived = done, i == 1
+		agents = append(agents, row)
+		task := Todo{ID: "todo_" + id, Title: "Completed work " + id, DoneAt: &done,
+			Agents: []TodoAgent{{MachineID: "box", SessionID: id}}}
+		if i == 0 {
+			task.DoneBy, task.CancelledAt = db.DoneByCancelled, &done
+		}
+		putTodo(s, task)
+	}
+	f.setSessions("box", agents...)
+	main := continuity.Reader{Machine: "server", Session: "conv1"}
+	got, ok := s.continuity.Recover(t.Context(), main, "checkpoint", 0)
+	rolled, err := s.continuity.Handoff(t.Context(), main, continuity.Handoff{ID: "rollover"})
+	if !ok || err != nil {
+		t.Fatalf("could not recover: settled=%v, rollover=%v", ok, err)
+	}
+	for _, text := range []string{got, rolled.Text} {
+		if strings.Count(text, "[finished work |") != 8 || strings.Contains(text, "todo_done-agent-00") ||
+			strings.Contains(text, "todo_done-agent-09") || !strings.Contains(text, "box/done-agent-01 (free)") {
+			t.Fatalf("finished work and its original Agent missing from checkpoint:\n%s", text)
 		}
 	}
 }

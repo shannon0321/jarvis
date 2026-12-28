@@ -1,0 +1,1 @@
+Task {{.ID}} ({{printf "%q" .Title}}) is cancelled and closed. Its Agents' turns are being interrupted and their waiting cards will end. Their conversations can take new work. Tell the user only if they need to know.

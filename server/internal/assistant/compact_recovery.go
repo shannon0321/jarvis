@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 func recoveryTodoInScope(t Todo, session string, main bool) bool {
@@ -275,8 +276,12 @@ func (h continuityHost) Work(ctx context.Context, r continuity.Reader) continuit
 }
 
 func (w openWork) Generation() string { return w.generation }
-func (w openWork) State(ctx context.Context) []prompts.RecoveryEntry {
-	return w.s.recoveryState(ctx, w.todos, w.worker)
+func (w openWork) State(ctx context.Context) (state, finished []prompts.RecoveryEntry) {
+	state = w.s.recoveryState(ctx, w.todos, w.worker)
+	if !w.worker {
+		finished = w.s.recoveryFinished(ctx, w.todos)
+	}
+	return state, finished
 }
 func (w openWork) Rules(ctx context.Context) []prompts.RecoveryEntry {
 	return w.s.recoveryRules(ctx, w.reader, w.todos, w.worker)
@@ -339,4 +344,41 @@ func (s *Service) activeFollowups(ctx context.Context) (out []continuity.Followu
 		}
 	}
 	return out
+}
+
+// recoveryFinished keeps a bounded pointer to recently completed work and its
+// original Agent. The task record contains the review and the full result.
+func (s *Service) recoveryFinished(ctx context.Context, todos []Todo) []prompts.RecoveryEntry {
+	candidates := slices.DeleteFunc(slices.Clone(todos), func(t Todo) bool {
+		return t.DoneAt == nil || t.Cancelled() || t.FailedStart()
+	})
+	slices.SortFunc(candidates, func(a, b Todo) int {
+		return cmp.Or(b.DoneAt.Compare(*a.DoneAt), cmp.Compare(a.ID, b.ID))
+	})
+	now := time.Now()
+	tasks := s.agentTodos(ctx)
+	var entries []prompts.RecoveryEntry
+	for _, t := range candidates {
+		t = s.visibleTodoReferences(t)
+		agent, ok := workerAgent(t)
+		if !ok {
+			agent, ok = todoSupervisorAgent(t)
+		}
+		if !ok {
+			continue
+		}
+		address := agent.MachineID + "/" + agent.SessionID
+		if row, listed := s.agentSession(ctx, agent.MachineID, agent.SessionID); listed &&
+			freeAgent(row, tasks[[2]string{agent.MachineID, agent.SessionID}], now, true) {
+			address += " (free)"
+		}
+		entries = append(entries, prompts.RecoveryEntry{
+			Source: "todo/" + t.ID,
+			Text:   address + " · " + textfmt.ClipBytes(oneLine(t.Title), 64),
+		})
+		if len(entries) == 8 {
+			break
+		}
+	}
+	return entries
 }

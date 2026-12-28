@@ -284,3 +284,15 @@ func InputReceiptNote(receipt proto.InputReceipt) string {
 
 // RenderReadScope supplies the range and evidence rules for tasks without a criteria block.
 func RenderReadScope() string { return render("shared/read_scope", nil) }
+
+// RenderTaskReviewCancelled describes cancellation of work in a reusable session.
+func RenderTaskReviewCancelled(id, title string) string {
+	return render("agents/task_review_cancelled", struct{ ID, Title string }{id, title})
+}
+
+// RenderTaskReviewReuse names the Agent whose work was accepted.
+func RenderTaskReviewReuse(machine, session string) string {
+	return " " + render("agents/task_review_reuse", struct{ Machine, Session string }{machine, session})
+}
+
+func RenderFreeAgentsHeading() string { return render("agents/free_agents_heading", nil) }

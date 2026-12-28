@@ -1264,16 +1264,22 @@ func (s *Service) linkTodoSpace(ctx context.Context, todoID, mid, space string) 
 
 // setTodoRow applies a row whose admission was decided by the caller or store.
 func (s *Service) setTodoRow(id string, row db.TodoRow) (Todo, [][2]string, bool) {
-	out, change, ok := s.publishTodoRow(id, row)
+	out, change, ok := s.publishTodoRow(id, row, nil)
 	return out, change.Released, ok
 }
 
-func (s *Service) publishTodoRow(id string, row db.TodoRow) (Todo, todo.RowChange, bool) {
+func (s *Service) publishTodoRow(id string, row db.TodoRow, ledger *Supervision) (Todo, todo.RowChange, bool) {
 	edit := s.todos.Edit()
 	change, ok := edit.ApplyRow(id, row)
 	if !ok {
 		edit.Close()
 		return Todo{}, todo.RowChange{}, false
+	}
+	if ledger != nil {
+		cur := edit.Item(id)
+		ledger.Progress = cur.Supervision.Progress
+		cur.Supervision = ledger.Clone()
+		change.Current = copyTodoLocked(cur)
 	}
 	edit.Close()
 	s.fillHolds(&change.Current)
@@ -1645,7 +1651,7 @@ func (s *Service) publishClose(id string, row db.TodoRow, c db.Close) func(conte
 		}
 	}
 	todoEdit.Close()
-	_, change, ok := s.publishTodoRow(id, row)
+	_, change, ok := s.publishTodoRow(id, row, nil)
 	if c.Successor != "" {
 		todoEdit = s.todos.Edit()
 		if t := todoEdit.Item(id); t != nil {

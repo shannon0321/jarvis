@@ -39,7 +39,7 @@ func lineOf(list, sid string) string {
 	return ""
 }
 
-func TestAgentsListFoldsClosedUnreadAndKeepsThemDiscoverable(t *testing.T) {
+func TestAgentsListKeepsClosedUnreadReusable(t *testing.T) {
 	s, f := newQuietService(t)
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	now := time.Now().UTC()
@@ -50,6 +50,9 @@ func TestAgentsListFoldsClosedUnreadAndKeepsThemDiscoverable(t *testing.T) {
 		c := boxAgent(sid)
 		c.Title = fmt.Sprintf("Task %02d", i)
 		c.Status, c.State, c.UpdatedAt = status, proto.StateUnread, now.Add(-time.Hour)
+		if status == proto.StatusOffline {
+			c.Capabilities = &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopTaskCompleted}
+		}
 		if status == proto.StatusWorking {
 			c.State = proto.StateWorking
 		}
@@ -88,14 +91,15 @@ func TestAgentsListFoldsClosedUnreadAndKeepsThemDiscoverable(t *testing.T) {
 	t.Logf("agents_list bytes: default=%d include_status=%d", len(plain), len(withStatus))
 	active := call(map[string]any{"state": "active", "query": ""})
 	for _, out := range []string{plain, withStatus, active} {
-		for _, i := range []int{0, 1, 5, 6, 8, 9} {
-			if line := lineOf(out, sessions[i].SessionID); line != "" {
-				t.Errorf("closed unread leaked into listing: %s", line)
-			}
+		free := strings.Index(out, "Free (")
+		if free < 0 {
+			t.Fatalf("missing Free group:\n%s", out)
 		}
-		if strings.Count(out, "(2 finished unread with closed to-dos: agents_list state=unread)") != 2 ||
-			!strings.Contains(out, "Idle, live and at rest") || !strings.Contains(out, "Ended in the last") {
-			t.Errorf("closed unread not counted by Idle and Ended:\n%s", out)
+		for _, i := range []int{0, 1, 5, 6, 8, 9} {
+			line := lineOf(out[free:], sessions[i].SessionID)
+			if !strings.Contains(line, "(closed)") {
+				t.Errorf("closed Agent missing from Free: %q\n%s", line, out)
+			}
 		}
 		for _, i := range []int{2, 3, 4, 7} {
 			if lineOf(out, sessions[i].SessionID) == "" {
@@ -214,32 +218,32 @@ func TestAgentsListDefaultShowsIdleAndRecentlyEndedAgentsForReuse(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		active, idleAt, endedAt := strings.Index(out, "Active ("), strings.Index(out, "Idle, live and at rest"), strings.Index(out, "Ended in the last 24 hours")
-		if active < 0 || idleAt < active || endedAt < idleAt {
+		free := strings.Index(out, "Free (")
+		if free < strings.Index(out, "Active (") || free < 0 {
 			t.Fatalf("state %q: groups missing or out of order:\n%s", state, out)
 		}
-		for sid, group := range map[string]int{"work0001": active, "idle0001": idleAt, "idle0002": idleAt, "exit0001": endedAt,
-			"user0001": endedAt, "stop0001": endedAt} {
-			at := strings.Index(out, "session_id="+sid+" ")
-			if at < group || (group == active && at > idleAt) || (group == idleAt && at > endedAt) {
-				t.Fatalf("state %q: %s not in its group:\n%s", state, sid, out)
+		for _, sid := range []string{"work0001", "idle0001"} {
+			if lineOf(out[:free], sid) == "" {
+				t.Errorf("state %q: active Agent %s missing:\n%s", state, sid, out)
 			}
 		}
-		for _, gone := range []string{"old00001", "mute0001", "arch0001"} {
+		for _, sid := range []string{"idle0002", "exit0001", "stop0001"} {
+			if lineOf(out[free:], sid) == "" {
+				t.Errorf("state %q: free Agent %s missing:\n%s", state, sid, out)
+			}
+		}
+		for _, gone := range []string{"old00001", "mute0001", "arch0001", "user0001"} {
 			if strings.Contains(out, gone) {
 				t.Fatalf("state %q listed %s:\n%s", state, gone, out)
 			}
 		}
-		// Newest first within a group.
-		if strings.Index(out, "idle0001") > strings.Index(out, "idle0002") ||
-			strings.Index(out, "exit0001") > strings.Index(out, "user0001") || strings.Index(out, "user0001") > strings.Index(out, "stop0001") {
-			t.Fatalf("state %q: not newest first:\n%s", state, out)
+		if strings.Index(out, "exit0001") > strings.Index(out, "stop0001") {
+			t.Fatalf("state %q: Free Agents out of order:\n%s", state, out)
 		}
 		for sid, wants := range map[string][]string{
 			"idle0001": {"launcher=claude", "model=claude-opus-5-5 effort=max", "context=50%", "todo=" + open.ID + " ·",
 				"reuse=agent_send (live"},
 			"exit0001": {"launcher=codex", "model=gpt-5.5", "todo=" + closed.ID + " (closed)", "reuse=agent_send resumes it (stop=exit)"},
-			"user0001": {"reuse=the owner's Resume only (stop=user"},
 			"stop0001": {"reuse=agent_send resumes it (stop=idle)"},
 		} {
 			line := lineOf(out, sid)
@@ -253,52 +257,54 @@ func TestAgentsListDefaultShowsIdleAndRecentlyEndedAgentsForReuse(t *testing.T) 
 			t.Fatalf("state %q: an ended Agent's conclusion is missing:\n%s", state, out)
 		}
 	}
-	// Another conversation (a lead) is told the main conversation's resume, not its own.
-	if line := lineOf(s.describeAgents(context.Background(), "", "", ""), "exit0001"); !strings.Contains(line,
-		"reuse=the main conversation's agent_send, or the owner's Resume (stop=exit)") {
-		t.Fatalf("non-main reuse hint: %s", line)
+	out := s.describeAgents(context.Background(), "ended", "", "")
+	for sid, want := range map[string]string{
+		"exit0001": "reuse=the main conversation's agent_send, or the owner's Resume (stop=exit)",
+		"user0001": "reuse=the owner's Resume only (stop=user",
+	} {
+		if line := lineOf(out, sid); !strings.Contains(line, want) {
+			t.Fatalf("non-main reuse hint: %s", line)
+		}
 	}
 }
 
-// Each reuse group is bounded, newest first, and says how to list the rest; with nothing at all the answer says so.
-func TestAgentsListDefaultBoundsTheReuseGroups(t *testing.T) {
+func TestAgentsListKeepsTenFreeAgentsWithBusyFleet(t *testing.T) {
 	s, f := newQuietService(t)
 	if out, err := runJSON(t, s, "conv1", "agents_list", map[string]any{}); err != nil || !strings.Contains(out, "No agents match.") {
 		t.Fatalf("empty list: %v\n%s", err, out)
 	}
 	now := time.Now()
 	var rows []proto.Session
-	for i := range agentsIdleShown + 5 {
-		c := boxAgent(fmt.Sprintf("idle%04d", i))
+	for i := range agentsFreeShown + 3 {
+		c := boxAgent(fmt.Sprintf("free%04d", i))
 		c.UpdatedAt = now.Add(-time.Duration(i) * time.Minute)
+		c.Archived = i == 0
+		putTodo(s, Todo{ID: "todo_" + c.SessionID, Title: c.Title, DoneAt: &c.UpdatedAt,
+			Agents: []TodoAgent{{MachineID: "box", SessionID: c.SessionID}}})
 		rows = append(rows, c)
 	}
-	for i := range agentsEndedShown + 3 {
-		c := endedBoxAgent(fmt.Sprintf("ended%03d", i), proto.StopUnknown, true)
-		c.UpdatedAt = now.Add(-time.Duration(i+1) * time.Hour / 2)
+	for i := range agentsListShown {
+		c := boxAgent(fmt.Sprintf("work%04d", i))
+		c.Status, c.State = proto.StatusWorking, proto.StateWorking
+		c.LastText = strings.Repeat("progress ", 70)
 		rows = append(rows, c)
 	}
 	f.setSessions("box", rows...)
-	out, err := runJSON(t, s, "conv1", "agents_list", map[string]any{})
-	if err != nil {
-		t.Fatal(err)
+	for _, args := range []map[string]any{{}, {"include_status": true}} {
+		out, err := runJSON(t, s, "conv1", "agents_list", args)
+		if err != nil || !strings.Contains(out, "(3 more free Agents:") {
+			t.Fatalf("Free bounds: %v\n%s", err, out)
+		}
+		for i := range agentsFreeShown + 3 {
+			sid := rows[i].SessionID
+			if line := lineOf(out, sid); (line != "") != (i < agentsFreeShown) {
+				t.Fatalf("Free rank %d: %q\n%s", i, line, out)
+			}
+		}
 	}
-	if !strings.Contains(out, "Active (needs you, working, finished unread):\n- none\n") ||
-		!strings.Contains(out, "(5 more idle: agents_list state=idle)") ||
-		!strings.Contains(out, "(3 more ended in the last 24 hours: agents_list state=ended)") {
-		t.Fatalf("bounds:\n%s", out)
-	}
-	if !strings.Contains(out, "session_id=idle0000 ") || strings.Contains(out, fmt.Sprintf("session_id=idle%04d ", agentsIdleShown)) ||
-		!strings.Contains(out, "session_id=ended000 ") || strings.Contains(out, fmt.Sprintf("session_id=ended%03d ", agentsEndedShown)) {
-		t.Fatalf("not the newest ones:\n%s", out)
-	}
-	ended, err := runJSON(t, s, "conv1", "agents_list", map[string]any{"state": "ended"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(ended, "idle0000") || !strings.Contains(ended, fmt.Sprintf("session_id=ended%03d ", agentsEndedShown+2)) ||
-		strings.Contains(ended, "Ended in the last") {
-		t.Fatalf("state=ended:\n%s", ended)
+	out, err := runJSON(t, s, "conv1", "agents_list", map[string]any{"query": "todo_free0000"})
+	if err != nil || !strings.Contains(lineOf(out, "free0000"), "archived") {
+		t.Fatalf("archived search: %v\n%s", err, out)
 	}
 }
 

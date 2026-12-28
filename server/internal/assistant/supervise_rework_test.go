@@ -472,3 +472,91 @@ func TestReworkDoesNotReplaceTheFiveNoOpSupervisorBreaker(t *testing.T) {
 		}
 	}
 }
+
+func TestAcceptedTaskReworkReopensWithTheOriginalAgent(t *testing.T) {
+	for _, cause := range []proto.StopCause{"", proto.StopTaskCompleted, proto.StopUser} {
+		t.Run(string(cause), func(t *testing.T) {
+			st := todoTestDB(t)
+			s, f, task := newSupervisedServiceOn(t, st)
+			holdDigests(s)
+			worker := task.Agents[0]
+			row := workerRow(worker, proto.StatusIdle, time.Now())
+			f.setSessions("box", row)
+			accepted, err := reviewErr(s, task.ID, acceptEveryCriterion(task))
+			if err != nil || !strings.Contains(accepted, worker.MachineID+"/"+worker.SessionID) {
+				t.Fatalf("acceptance did not name its Agent: %q, %v", accepted, err)
+			}
+			resumed := false
+			if cause != "" {
+				f.setSessions("box", stoppedWith(worker.SessionID, cause))
+				f.answerNode(DeviceSessionStart, func(_ string, raw json.RawMessage) (any, error) {
+					var fields map[string]any
+					if err := json.Unmarshal(raw, &fields); err != nil {
+						return nil, err
+					}
+					resumed = fields["resume_session_id"] == worker.SessionID && fields["resume_automatic"] == true &&
+						strings.Contains(fmt.Sprint(fields["prompt"]), "Check the revised test evidence")
+					return map[string]any{"session": row}, nil
+				})
+			}
+			reply, err := reviewErr(s, task.ID, reworkOneGap(task.ID, "Check the revised test evidence"))
+			current, _ := s.todoNow(task.ID)
+			if cause == proto.StopUser {
+				if err == nil || !strings.Contains(err.Error(), "stopped by the owner") || current.DoneAt == nil || resumed {
+					t.Fatalf("owner stop should keep the task closed: %q, %v", reply, err)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(reply, "Rework round 1") {
+				t.Fatalf("rework: %q, %v", reply, err)
+			}
+			delivered := resumed || len(sendsTo(f, worker.MachineID, worker.SessionID)) == 1
+			if current.DoneAt != nil || current.ReopenedAt == nil || s.activeTodoOf(worker.MachineID, worker.SessionID) != task.ID || !delivered {
+				t.Fatalf("original task and session did not resume: %+v", current)
+			}
+			if ledger := storedReworkLedger(t, s, task.ID); ledger.Round != 1 || ledger.LastReview().Verdict != reviewRework {
+				t.Fatalf("durable review: %+v", ledger)
+			}
+		})
+	}
+}
+
+func TestAcceptedReworkKeepsTaskClosedUntilArchiveRestore(t *testing.T) {
+	ft := newFleetTest(t)
+	setSettings(t, ft.s, func(v *Settings) { v.Main, v.MainMachineID = "conv1", "mac" })
+	done := time.Now().UTC()
+	row := agyTestConversationRow(done.Add(-time.Hour))
+	row.Archived = true
+	row.Capabilities = &proto.SessionCapabilities{Read: true, Send: true}
+	ft.sessions("mac", row)
+	ft.f.setSessions("mac", row)
+	task := Todo{ID: "todo_accepted", Title: "Update the build", Origin: "conv1", DoneAt: &done, DoneBy: db.DoneByReview,
+		Supervision: &Supervision{State: reviewAccepted, Supervisor: "conv1", DoneWhen: []string{"Review the build"}},
+		Agents:      []TodoAgent{{MachineID: "mac", SessionID: row.SessionID}}}
+	putTodo(ft.s, task)
+	native := playNativeNode(ft, "mac")
+	native.set(func(string) (any, error) { return nil, errors.New("native archive is still in flight") })
+	for range 2 {
+		_, err := reviewErr(ft.s, task.ID, reworkOneGap(task.ID, "Refresh the results"))
+		if err == nil {
+			t.Fatal("rework succeeded without a confirmed archive restore")
+		}
+		current, _ := ft.s.todoNow(task.ID)
+		if current.DoneAt == nil || current.Supervision.Round != 0 || len(native.calls()) != 1 {
+			t.Fatalf("the refusal reopened the task or skipped restore: %+v, native=%v", current, native.calls())
+		}
+		// An older inventory cannot override a durable pending restore.
+		stale := row
+		stale.Archived = false
+		ft.d.setSessions("mac", []proto.Session{stale})
+	}
+	raw := json.RawMessage(`{"session_id":"agy-11111111-2222-4333-8444-555555555555","client_msg_id":"unseen"}`)
+	restore, release, err := ft.s.AdmitAgentInput(t.Context(), "mac", proto.MethodSessionSendUnseen, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := restore(t.Context()); err == nil {
+		t.Fatal("an unseen-input retry bypassed a pending restore")
+	}
+}

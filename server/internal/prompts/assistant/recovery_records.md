@@ -1,5 +1,6 @@
 {{range .State}}
-[state | {{.Source}}] {{.Text}}{{end}}{{range .Rules}}
+[state | {{.Source}}] {{.Text}}{{end}}{{range .Finished}}
+[finished work | {{.Source}}] {{.Text}}{{end}}{{range .Rules}}
 [rule | {{.Source}}] {{.Text}}{{end}}{{range .Decisions}}
 [owner decision | {{.Source}}] {{.Text}}{{end}}{{with .FoldedDecisions}}
 [owner decision | closed to-dos] {{.}} older on closed to-dos, left out (todo_get reads them){{end}}{{range .Pins}}

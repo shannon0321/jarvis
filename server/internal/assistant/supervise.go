@@ -236,9 +236,10 @@ func (s *Service) updateSupervisionGuardedLockedAt(ctx context.Context, id strin
 }
 
 // ledgerWrite is what a ledger change commits with it: a scope edit, or the close its verdict gives, with what comes of
-// that close (writeClose) for the caller to run.
+// that close (writeClose) for the caller to run, or the reopening it gives.
 type ledgerWrite struct {
 	scope  *db.TodoScopeEdit
+	reopen bool
 	close  *db.Close
 	follow *func(context.Context)
 }
@@ -310,18 +311,36 @@ func (s *Service) writeSupervisionChange(ctx context.Context, id string, now tim
 			s.directReview(t))
 	}
 	v.PendingSince = pendingSince(before, v.State, v.PendingSince, v.UpdatedAt)
-	nextPhase := v.ControlPhaseFor(t)
+
+	// The phase and epoch describe the assignment after the reopen.
+	next := t
+	if w.reopen {
+		next.DoneAt = nil
+		next.ReopenedAt = &now
+	}
+	nextPhase := v.ControlPhaseFor(next)
 	if v.State == reviewAccepted || v.State == reviewCancelled {
 		v.NextCheckAt, v.CheckNote = nil, ""
 	}
 	if phase != nextPhase || !maps.Equal(control.Execution, v.Control.Execution) || deadline != v.NextCheckAt || edit != nil {
-		v.Control.Advance(v.Epoch(t), now)
+		v.Control.Advance(v.Epoch(next), now)
 	}
-	var closed *db.TodoRow
+	var closed, reopened *db.TodoRow
 	var err error
 	switch st := s.todoDB(); {
 	case w.close != nil:
 		closed, err = s.commitClose(ctx, t, v, w.close, now)
+	case w.reopen:
+		done := false
+		ledger := v.Row(id)
+		reopen := db.TodoEdit{Done: &done, Reopened: &ledger, ExpectedUpdatedAt: &t.UpdatedAt}
+		if st != nil {
+			reopened, err = st.EditTodo(ctx, id, reopen, now)
+		} else {
+			row := todoRowOf(t)
+			reopen.Apply(&row, now)
+			reopened = &row
+		}
 	case edit != nil && st != nil:
 		err = st.PutTodoScope(ctx, v.Row(id), *edit)
 	default:
@@ -332,6 +351,11 @@ func (s *Service) writeSupervisionChange(ctx context.Context, id string, now tim
 	}
 	if w.close != nil && closed == nil {
 		return *v, false, nil // it closed meanwhile
+	}
+	if reopened != nil {
+		s.publishTodoRow(id, *reopened, v)
+		s.todosChanged(ctx)
+		return *v, true, nil
 	}
 	todoEdit := s.todos.Edit()
 	if cur := todoEdit.Item(id); cur != nil {

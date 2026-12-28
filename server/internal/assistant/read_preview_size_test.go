@@ -50,7 +50,7 @@ func TestAgentsListDefaultStaysSmallAndKeepsIdsAndHints(t *testing.T) {
 			t.Errorf("agents_list lost %q:\n%s", want, out)
 		}
 	}
-	if !strings.Contains(out, "agents_list state=ended") && !strings.Contains(out, "agents_list state=idle") && !strings.Contains(out, "agents_list state=working") {
+	if !strings.Contains(out, "more free Agents: use query") && !strings.Contains(out, "agents_list state=working") {
 		t.Errorf("rows were left out without saying which state lists them:\n%s", out)
 	}
 	for _, line := range strings.Split(out, "\n") {

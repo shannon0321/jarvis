@@ -24,6 +24,7 @@ type CompactRecovery struct {
 	PinsUnavailable               bool
 	Language, ID                  string
 	State, Rules, Decisions, Pins []RecoveryEntry
+	Finished                      []RecoveryEntry
 	// FoldedDecisions counts the owner's older decisions on closed to-dos left out of Decisions.
 	FoldedDecisions int
 	// Knowledge indexes knowledge pages to re-read if needed (Main's top 5 on rollover, or a worker's pages read so far).
@@ -53,7 +54,7 @@ func (data CompactRecovery) Within(budget int) CompactRecovery {
 // when render needs more without any.
 func (data CompactRecovery) within(budget int, render func(CompactRecovery) string) (CompactRecovery, bool) {
 	d := data
-	d.State, d.Rules, d.Decisions, d.Pins, d.Knowledge, d.Images = nil, nil, nil, nil, nil, nil
+	d.State, d.Finished, d.Rules, d.Decisions, d.Pins, d.Knowledge, d.Images = nil, nil, nil, nil, nil, nil, nil
 	size := func() int { return len(render(d)) }
 	available := budget - size()
 	if available < 0 {
@@ -71,11 +72,16 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 	}
 	rules := section{in: data.Rules, out: &d.Rules, share: 20, clip: true}
 	state := section{in: data.State, out: &d.State, share: 25, state: true}
+	finished := section{in: data.Finished, out: &d.Finished}
 	choices := section{in: data.Decisions, out: &d.Decisions, share: 37}
 	pins := section{in: data.Pins, out: &d.Pins, share: 18}
 	knowledge := section{in: data.Knowledge, out: &d.Knowledge}
 	if len(data.Knowledge) > 0 {
 		state.share, choices.share, pins.share, knowledge.share = 22, 33, 15, 10
+	}
+	if len(data.Finished) > 0 {
+		finished.share = 10
+		choices.share -= finished.share
 	}
 	// The picture index has no share of its own: it takes only what the other sections leave.
 	images := section{in: data.Images, out: &d.Images}
@@ -123,10 +129,10 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 			room -= overhead + len(entry.Text)
 		}
 	}
-	for _, s := range []*section{&rules, &state, &choices, &pins, &knowledge} {
+	for _, s := range []*section{&rules, &state, &finished, &choices, &pins, &knowledge} {
 		add(s, available*s.share/100, true)
 	}
-	for _, s := range []*section{&rules, &state, &knowledge, &pins, &choices, &images} {
+	for _, s := range []*section{&rules, &finished, &state, &knowledge, &pins, &choices, &images} {
 		add(s, budget-size(), false)
 		*s.out = (*s.out)[:0]
 		for i := range s.in {

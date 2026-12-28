@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/nativearchive"
@@ -311,5 +313,157 @@ func TestTerminalNativeArchiveRefusalsSurviveManagerReload(t *testing.T) {
 				t.Fatalf("new wish: %+v, calls %v", got, calls)
 			}
 		})
+	}
+}
+
+// Each managed adapter refuses a send while archived. Drive the Manager's
+// normal send path and require its existing native restore to settle first.
+func TestArchivedAgentAcceptsNewWork(t *testing.T) {
+	for _, agent := range []string{"claude", "codex", "agy"} {
+		t.Run(agent, func(t *testing.T) {
+			ft := newFleetTest(t)
+			row := agyTestConversationRow(time.Now().Add(-time.Hour))
+			row.Agent, row.SourceInstanceID = agent, agent
+			if agent != "agy" {
+				row.SessionID = agent + "-session"
+			}
+			row.Capabilities = &proto.SessionCapabilities{Read: true, Send: true}
+			row.Archived = true
+			ft.sessions("mac", row)
+			ft.f.setSessions("mac", row)
+			ft.d.mu.Lock()
+			ft.d.machines["mac"].call = func(method string, raw json.RawMessage) (any, error) {
+				switch method {
+				case deviceSessionUnarchive:
+					var fields map[string]string
+					if err := json.Unmarshal(raw, &fields); err != nil || fields["session_id"] != row.SessionID {
+						return nil, fmt.Errorf("restore target: %s (%v)", raw, err)
+					}
+					updated := row
+					updated.Archived = false
+					ft.d.setSessions("mac", []proto.Session{updated})
+					return map[string]string{"native": "done", "via": "runtime"}, nil
+				default:
+					return map[string]any{}, nil
+				}
+			}
+			ft.d.mu.Unlock()
+			sent := false
+			ft.f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
+				sent = true
+				current, _ := ft.d.Session("mac", row.SessionID)
+				if current.Archived {
+					return nil, errors.New("adapter refuses archived input")
+				}
+				if !strings.Contains(string(raw), row.SessionID) {
+					return nil, fmt.Errorf("send target: %s", raw)
+				}
+				return map[string]any{"delivered": "sent", "accepted": true}, nil
+			})
+			params := sendParams(row.SessionID, "Check the follow-up", false)
+			raw, _ := json.Marshal(params)
+			restore, release, err := ft.s.AdmitAgentInput(t.Context(), "mac", DeviceSessionSend, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			if err := restore(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			var result agentSendReply
+			if err := ft.s.call(t.Context(), "mac", DeviceSessionSend, params, &result); err != nil {
+				t.Fatal(err)
+			}
+			if !sent || archivedIDs(t, ft.s)[row.SessionID] {
+				t.Fatal("original session did not receive the input and leave the archive")
+			}
+		})
+	}
+}
+
+func TestResumeSupersedesAnInFlightNativeArchive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ft := newFleetTest(t)
+		t.Cleanup(func() { ft.s.fleet.q.Close() })
+		row := agyTestConversationRow(time.Now().Add(-time.Hour))
+		row.Capabilities = &proto.SessionCapabilities{Read: true, Send: true}
+		ft.sessions("mac", row)
+		ft.f.setSessions("mac", row)
+		archiving := make(chan struct{})
+		finishArchive := make(chan struct{})
+		ft.d.mu.Lock()
+		ft.d.machines["mac"].call = func(method string, _ json.RawMessage) (any, error) {
+			native := row
+			switch method {
+			case deviceSessionArchive:
+				close(archiving)
+				<-finishArchive
+				native.Archived = true
+			case deviceSessionUnarchive:
+			default:
+				return map[string]any{}, nil
+			}
+			ft.d.setSessions("mac", []proto.Session{native})
+			return map[string]string{"native": "done", "via": "runtime"}, nil
+		}
+		ft.d.mu.Unlock()
+		ft.f.answerNode(DeviceSessionStart, func(_ string, _ json.RawMessage) (any, error) {
+			current, _ := ft.d.Session("mac", row.SessionID)
+			if current.Archived {
+				return nil, errors.New("runtime received resume before restore")
+			}
+			return map[string]any{"session": current}, nil
+		})
+		ft.s.nativeArchiveWanted(row, true)
+		<-archiving
+		done := make(chan error, 1)
+		go func() {
+			params := map[string]any{"resume_session_id": row.SessionID, "prompt": "Continue the work"}
+			raw, _ := json.Marshal(params)
+			restore, release, err := ft.s.AdmitAgentInput(t.Context(), "mac", DeviceSessionStart, raw)
+			if err != nil {
+				done <- err
+				return
+			}
+			defer release()
+			err = restore(t.Context())
+			if err == nil {
+				err = ft.s.call(t.Context(), "mac", DeviceSessionStart, params, nil)
+			}
+			done <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			close(finishArchive)
+			t.Fatalf("resume raced the running archive: %v", err)
+		default:
+		}
+		close(finishArchive)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		archive := ft.s.nativeArchiveView("mac", row.SessionID)
+		if archive == nil || archive.Archived || archive.State != nativeArchiveDone {
+			t.Fatalf("restore did not settle the native archive: %+v", archive)
+		}
+	})
+}
+
+func TestConfirmedRestoreIgnoresStaleArchiveInventory(t *testing.T) {
+	ft := newFleetTest(t)
+	row := agyTestConversationRow(time.Now().Add(-time.Hour))
+	row.Archived = true
+	ft.sessions("mac", row)
+	native := playNativeNode(ft, "mac")
+	for range 2 {
+		release, err := ft.s.prepareAgentSessionInput(t.Context(), "mac", row.SessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+	}
+	if nativeCalls := native.calls(); len(nativeCalls) != 1 {
+		t.Fatalf("stale inventory repeated a confirmed restore: %v", nativeCalls)
 	}
 }

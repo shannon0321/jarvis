@@ -54,11 +54,11 @@ func (w work) Decisions(context.Context) ([]prompts.RecoveryEntry, int) {
 	return w.decisions, 2
 }
 func (w work) Knowledge(context.Context) []prompts.RecoveryEntry { return w.knowledge }
-func (w work) State(context.Context) (out []prompts.RecoveryEntry) {
+func (w work) State(context.Context) (out, finished []prompts.RecoveryEntry) {
 	for _, t := range w.todos {
 		out = append(out, prompts.RecoveryTodoEntry(t))
 	}
-	return out
+	return out, nil
 }
 
 var (

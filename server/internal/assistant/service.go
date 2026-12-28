@@ -73,6 +73,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/keylock"
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
@@ -293,6 +294,7 @@ type Service struct {
 	trackReg             trackRegistry          // track_registry.go
 	spaceFill            spaceBackfill          // conversation_space_backfill.go
 	conversationWrites   sync.RWMutex
+	agentInputs          keylock.Map[[2]string] // serializes Agent input against cancellation and archiving
 
 	modelPicks modelPickBook // model_pick.go
 	// briefsOptional: task_plan takes a task without done_when. Only the tests of

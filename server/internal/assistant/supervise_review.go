@@ -198,7 +198,8 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	if e := park.Evidence; a.Verdict == reviewParked && e != nil && e.URL != "" && supervision.PersonaLink(e.URL, s.webBase(ctx)) {
 		return "", supervision.WaitRefused(t.ID, "", a.lead != nil)
 	}
-	if t.DoneAt != nil && (a.Verdict == reviewRework || a.Verdict == reviewParked || cannot) {
+	reopen := t.DoneAt != nil && t.DoneBy == db.DoneByReview && a.Verdict == reviewRework
+	if t.DoneAt != nil && !reopen && (a.Verdict == reviewRework || a.Verdict == reviewParked || cannot) {
 		if cannot && t.DoneBy == db.DoneByCancelled && t.DoneReason == clip(oneLine(a.Reason), 80) {
 			return fmt.Sprintf("Task %s (%q) was already closed as unable to complete. %s", t.ID, t.Title, t.DoneReason) + terminalCleanupWords(devicewire.TaskTerminalSkipped), nil
 		}
@@ -213,6 +214,21 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			return "", err
 		}
 	}
+	var reworkAgent proto.Session
+	if reopen {
+		agent, err := s.taskInputTarget(ctx, onlyMember(t, member), true)
+		if err != nil {
+			return "", err
+		}
+		reworkAgent = agent
+		machine, _ := s.device(ctx, agent.MachineID)
+		if stoppedAgent(agent) {
+			if _, err := s.resumeEligibility(ctx, machine, agent, false); err != nil {
+				return "", err
+			}
+		}
+	}
+
 	if t.DoneAt != nil && t.DoneBy == db.DoneByReview && a.Verdict == reviewAccepted {
 		plan, _, _ := s.taskTerminalPlan(ctx, t)
 		if plan.CloseTabOnAccept || plan.TerminalCleanup != "" {
@@ -295,7 +311,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	var criteriaErr, stale error
 	var v Supervision
 	var question *supervision.Escalation
-	var asked, approvedAbove bool
+	var asked, approvedAbove, reopened bool
 	// A final verdict and the close it gives are one write; what comes of the close waits until the verdict is reported.
 	var follow func(context.Context)
 	var remaining []Todo
@@ -322,9 +338,19 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		check := guard
 		var reviewTodo Todo
 		guard = func(current Todo) bool {
-			if verdict == reviewRework && current.DoneAt != nil {
-				stale = fmt.Errorf("task %s closed before rework was recorded", current.ID)
-				return false
+			if verdict == reviewRework {
+				if (reopen && (current.DoneAt == nil || !current.DoneAt.Equal(*t.DoneAt))) || (!reopen && current.DoneAt != nil) {
+					stale = db.ErrTodoChanged
+					return false
+				}
+				if reopen {
+					for _, agent := range current.Agents {
+						if agent.Active() && s.activeTodoOf(agent.MachineID, agent.SessionID) != "" {
+							stale = db.ErrTodoAgentAssigned
+							return false
+						}
+					}
+				}
 			}
 			if !allowed(current) || final && !s.isMain(ctx, self) && !s.ownsTodo(ctx, self, current, true) {
 				stale = errors.New("review authority changed; read todo_get again")
@@ -365,6 +391,9 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 				return false
 			}
 			if verdict == reviewRework {
+				if reopen {
+					v.Reopen(time.Now().UTC())
+				}
 				open, _ := openTodoEscalation(reviewTodo)
 				switch {
 				case a.ApproveQuestion != "":
@@ -427,6 +456,15 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		}
 		if closes {
 			v, follow, err = s.closeByReview(ctx, t.ID, reviewClose(verdict == reviewAccepted, reason), guard, change)
+		} else if reopen {
+			release, restoreErr := s.prepareAgentSessionInput(ctx, reworkAgent.MachineID, reworkAgent.SessionID)
+			if restoreErr != nil {
+				return "", restoreErr
+			}
+			unlock := s.lockTodoLedger()
+			v, reopened, err = s.writeSupervisionChange(ctx, t.ID, time.Now().UTC(), guard, change, ledgerWrite{reopen: true})
+			unlock()
+			release()
 		} else {
 			v, _, err = s.updateSupervisionGuarded(ctx, t.ID, guard, change)
 		}
@@ -436,6 +474,11 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	}
 	if criteriaErr != nil {
 		return "", criteriaErr
+	}
+	if reopened {
+		t, _ = s.todoNow(t.ID)
+		s.linksChanged(ctx)
+		s.resetWakes(ctx, t.ID)
 	}
 	if question != nil {
 		if asked {
@@ -534,8 +577,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			if cannot {
 				return fmt.Sprintf("Task %s (%q) is closed as unable to complete. %s", t.ID, t.Title, a.Reason) + terminalCleanupWords(devicewire.TaskTerminalSkipped) + briefResultWords(result), nil
 			}
-			return fmt.Sprintf("Task %s (%q) is cancelled and closed; its agents are being stopped and archived (their terminals stay; archived, not deleted: "+
-				"agent_archive with restore brings one back), and the cards they had waiting end. Tell the user only if they need to know.", t.ID, t.Title), nil
+			return prompts.RenderTaskReviewCancelled(t.ID, t.Title), nil
 		}
 		s.sendsAccepted(ctx, t.ID, time.Now()) // what was sent its agent before is answered: closed already, too (#7539)
 		if acceptedHere {
@@ -543,6 +585,13 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		}
 		cleanup := s.finishTaskTerminal(ctx, t, acceptedHere && (final || byAgent))
 		against := terminalCleanupWords(cleanup) + briefResultWords(result) + deliveryNote
+		worked, hasAgent := workerAgent(t)
+		if !hasAgent {
+			worked, hasAgent = todoSupervisorAgent(t)
+		}
+		if hasAgent {
+			against += prompts.RenderTaskReviewReuse(worked.MachineID, worked.SessionID)
+		}
 		if inherited != nil {
 			against += supervision.CloseoutSummary(*inherited)
 		}
@@ -556,7 +605,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			} else if ok && !byAgent {
 				return fmt.Sprintf("Task %s (%q) is accepted and closed, and marked verified by you: its \"Please verify\" card now says so and the "+
 					"user is not asked to pass it. Tell the user the result in a line only if "+
-					"they are waiting for it, and hand out or schedule anything that follows (deploy, closing an issue).", t.ID, t.Title) + against, nil
+					"they are waiting for it.", t.ID, t.Title) + against, nil
 			}
 		}
 		if byAgent {
@@ -564,11 +613,10 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		}
 		if carded {
 			return fmt.Sprintf("Task %s (%q) is accepted and closed. Its conclusion card (the verdict, "+
-				"why in a sentence, the link) went to the user in Lark, marked checked by you (nothing waits for them): don't push the result again. Hand out or schedule anything that "+
-				"follows (deploy, closing an issue).", t.ID, t.Title) + against, nil
+				"why in a sentence, the link) went to the user in Lark, marked checked by you (nothing waits for them): do not push the result again.", t.ID, t.Title) + against, nil
 		}
 		return fmt.Sprintf("Task %s (%q) is accepted and closed. Tell the user the result in a line or two "+
-			"if they are waiting for it, and hand out or schedule anything that follows (deploy, closing an issue).", t.ID, t.Title) + against, nil
+			"if they are waiting for it.", t.ID, t.Title) + against, nil
 	case reviewParked:
 		return fmt.Sprintf("Task %s (%q) will be checked at %s%s.", t.ID, t.Title, park.Until.In(s.location(ctx)).Format(toolTimeLayout), supervision.PredecessorCheck(park.After)), nil
 	}
@@ -742,37 +790,9 @@ func (s *Service) sendToTask(ctx context.Context, t Todo, text string) (string, 
 }
 
 func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, rework bool, inputID string, binding *proto.LaunchBinding) (proto.ToolResult, error) {
-	if _, err := s.forMember(context.Background(), t); err != nil {
+	c, err := s.taskInputTarget(ctx, t, rework)
+	if err != nil {
 		return proto.ToolResult{}, err
-	}
-	sessions := s.taskAgents(ctx, t)
-	// Explicit rework of a planned leader addresses the leader itself. Its
-	// coordination turns remain excluded from automatic worker settlement.
-	if lead, ok := todoSupervisorAgent(t); rework && ok && len(todoWorkingMembers(t)) == 0 {
-		if row, listed := s.session(ctx, lead.MachineID, lead.SessionID); listed {
-			sessions = append(sessions, row)
-		}
-	}
-	if len(sessions) == 0 {
-		return proto.ToolResult{}, errors.New("the task has no agent")
-	}
-	live, _ := liveTaskAgents(sessions)
-	resumeStopped := false
-	if len(live) == 0 {
-		if !rework {
-			return proto.ToolResult{}, errTaskAgentsStopped // relays and digests never resume a stopped Agent
-		}
-		if _, ok := s.taskSpaceOf(ctx, t.ID); !ok {
-			return proto.ToolResult{}, errTaskAgentsStopped // other stopped tasks' follow-ups still start nothing (tasks_successor.go)
-		}
-		resumeStopped = true
-	}
-	c := pickTaskAgent(sessions)
-	if len(live) > 0 {
-		c = pickTaskAgent(live)
-	}
-	if _, ok := s.device(ctx, c.MachineID); !ok {
-		return proto.ToolResult{}, errors.New("its machine is offline")
 	}
 	observerRef := ""
 	if supervisor, ok := ownerfence.ObserverOf(ctx); ok {
@@ -783,7 +803,7 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, 
 			return proto.ToolResult{}, err
 		}
 	}
-	if resumeStopped {
+	if stoppedAgent(c) {
 		return s.resumeStoppedTaskAgent(ctx, t, c, text, inputID, binding)
 	}
 	receipt := func(text, delivery string, err error) (proto.ToolResult, error) {
@@ -840,12 +860,39 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait, 
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
-	err := send(sctx)
+	err = send(sctx)
 	return receipt("sent to the agent", delivery, err)
 }
 
-// resumeStoppedTaskAgent resumes only an explicit rework of a recorded herdr leader task. The ordinary guarded
-// resume path supplies context compaction, stop provenance, the task workspace, and the resume note on the card.
+func (s *Service) taskInputTarget(ctx context.Context, t Todo, rework bool) (proto.Session, error) {
+	if _, err := s.forMember(ctx, t); err != nil {
+		return proto.Session{}, err
+	}
+	sessions := s.taskAgents(ctx, t)
+	// Explicit rework of a planned leader addresses the leader itself.
+	if lead, ok := todoSupervisorAgent(t); rework && ok && len(todoWorkingMembers(t)) == 0 {
+		if row, listed := s.session(ctx, lead.MachineID, lead.SessionID); listed {
+			sessions = append(sessions, row)
+		}
+	}
+	if len(sessions) == 0 {
+		return proto.Session{}, errors.New("the task has no agent")
+	}
+	live, _ := liveTaskAgents(sessions)
+	if len(live) > 0 {
+		sessions = live
+	} else if !rework {
+		return proto.Session{}, errTaskAgentsStopped
+	}
+	c := pickTaskAgent(sessions)
+	if machine, ok := s.device(ctx, c.MachineID); !ok || !machine.Reachable {
+		return proto.Session{}, errors.New("its machine is offline")
+	}
+	return c, nil
+}
+
+// resumeStoppedTaskAgent uses the ordinary guarded resume path for the same
+// task and Agent, with stop provenance and pre-send context compaction.
 func (s *Service) resumeStoppedTaskAgent(ctx context.Context, t Todo, c proto.Session, text, inputID string, binding *proto.LaunchBinding) (proto.ToolResult, error) {
 	am, ok := s.device(ctx, c.MachineID)
 	if !ok {

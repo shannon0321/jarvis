@@ -26,8 +26,7 @@ type Group int
 
 const (
 	Active Group = iota
-	Idle
-	Ended
+	Free
 )
 
 type Row struct {
@@ -36,6 +35,7 @@ type Row struct {
 	Group   Group
 	// TodoID and TodoTitle are the to-do the Agent works on, else the latest it worked on; "" for none.
 	TodoID, TodoTitle string
+	RecentAt          time.Time
 }
 
 type readHistory func(context.Context, string, string, any, any) error

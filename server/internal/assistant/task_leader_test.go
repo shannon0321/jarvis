@@ -550,7 +550,10 @@ func TestTaskLeaderReviewsItsWorkers(t *testing.T) {
 	if n := len(f.pushed()); n != pushes {
 		t.Fatalf("the leader's reviews pushed the user %d times", n-pushes)
 	}
-	refused("rework of a closed worker", review("s1", reworkOneGap(w2.ID, "x")), "is done already")
+	res = review("s1", reworkOneGap(w2.ID, "Correct the screenshot"))
+	if res.IsError || !strings.Contains(resultText(res), "Rework round 1") || todoNow(s, w2.ID).DoneAt != nil {
+		t.Fatalf("rework of an accepted worker: %+v", res)
+	}
 }
 
 func TestTaskLeaderAcceptedRequiresCompleteCurrentCriteria(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-func TestAgentsListSearchesOlderUnarchivedHistoryAndHonorsState(t *testing.T) {
+func TestAgentsListSearchesOlderAndArchivedHistoryAndHonorsState(t *testing.T) {
 	s, f := newQuietService(t)
 	now := time.Now()
 	work := boxAgent("working-needle")
@@ -61,7 +61,7 @@ func TestAgentsListSearchesOlderUnarchivedHistoryAndHonorsState(t *testing.T) {
 	}
 	out := list(map[string]any{"machine": "box", "query": " CEDAR  switchBOARD "})
 	working, idleAt, offline := strings.Index(out, "[working]"), strings.Index(out, "[idle]"), strings.Index(out, "[offline]")
-	if working < 0 || idleAt < working || offline < working || strings.Contains(out, "archived-needle") ||
+	if working < 0 || idleAt < working || offline < working || !strings.Contains(out, "archived-needle") ||
 		strings.Contains(out, "deleted-needle") || strings.Contains(out, "private-needle") || strings.Contains(out, "relay needs review") ||
 		!strings.Contains(out, "Recent history search was incomplete.") {
 		t.Fatalf("search result: %s", out)

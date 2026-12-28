@@ -1704,3 +1704,27 @@ func TestSendShowsNoEffortItCannotApply(t *testing.T) {
 		}
 	})
 }
+
+func TestArchivedAgentAcceptsInputAfterNativeRestore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		defer f.close()
+		id, agent := f.started(t, nil)
+		if _, err := runtimeCall(t, f.r, "session.archive", id, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runtimeCall(t, f.r, "session.send", id, map[string]any{"text": "follow-up"}); err == nil {
+			t.Fatal("the archived session accepted input ahead of its restore")
+		}
+		if _, err := runtimeCall(t, f.r, "session.unarchive", id, nil); err != nil {
+			t.Fatal(err)
+		}
+		prompt := f.prompted(t, agent, id, "follow-up", "message-restore", 0)
+		request := decode[acp.PromptRequest](t, prompt.Params)
+		if request.SessionID != fixtureConversation || len(request.Prompt) != 1 || request.Prompt[0].Text != "follow-up" {
+			t.Fatalf("native prompt reached a different conversation or input: %s", prompt.Params)
+		}
+		agent.reply(t, prompt.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		synctest.Wait()
+	})
+}

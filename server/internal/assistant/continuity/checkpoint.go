@@ -36,7 +36,7 @@ const (
 // Work is the open work one conversation answers for, read under one generation of its authority and specification.
 type Work interface {
 	Generation() string // "" when it could not be read
-	State(context.Context) []prompts.RecoveryEntry
+	State(context.Context) (state, finished []prompts.RecoveryEntry)
 	Rules(context.Context) []prompts.RecoveryEntry
 	Decisions(context.Context) (kept []prompts.RecoveryEntry, folded int)
 	Knowledge(context.Context) []prompts.RecoveryEntry
@@ -76,7 +76,8 @@ func (d *Domain) records(ctx context.Context, r Reader, role Role, t Transcript)
 	out.Pins, out.Images = quotes(t.Items, r)
 	for range readAttempts {
 		work := d.source.Work(ctx, r)
-		out.State, out.Rules = work.State(ctx), work.Rules(ctx)
+		out.State, out.Finished = work.State(ctx)
+		out.Rules = work.Rules(ctx)
 		out.Decisions, out.FoldedDecisions = work.Decisions(ctx)
 		out.Knowledge = work.Knowledge(ctx)
 		if role == Main {
@@ -191,7 +192,7 @@ func snapshot(d prompts.SessionRolloverHandoff, percent int) *proto.SessionHando
 	add("rules", cited(d.Records.Rules)...)
 	add("decisions", cited(d.Records.Decisions)...)
 	add("quotes", append(cited(d.Records.Pins), cited(d.Records.Images)...)...)
-	add("tasks", strings.Join(state["todo"], "\n\n"))
+	add("tasks", strings.Join(append(state["todo"], cited(d.Records.Finished)...), "\n\n"))
 	add("agents", state["agent"]...)
 	add("pending", state["decision"]...)
 	add("followups", state["followup"]...)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -91,21 +90,5 @@ func TestAgentArchiveGenerationOrdinaryCloseReadErrorDoesNotReplaceRestore(t *te
 	}
 	if intent == nil || intent.State != nativeArchiveDone || intent.Archived {
 		t.Fatalf("close metadata read error replaced the newer restore: %+v", intent)
-	}
-}
-
-func TestAgentArchiveGenerationCancelledTaskPublishesAfterMetadataFailure(t *testing.T) {
-	ft, row := closeTestService(t, func(s *proto.Session) { s.Status, s.State = proto.StatusOffline, proto.StateOffline })
-	store := &archiveGenerationCloseFailureStore{fleetMem: ft.st}
-	ft.s.store = func() Store { return store }
-	t.Cleanup(func() { archiveGenerationDrainNative(ft.s, row.SessionID) })
-	before := len(ft.toldOf(assistantwire.EventFleetSessions))
-	ft.s.stopCancelledAgent(context.Background(), "todo-close-metadata", "mac", row.SessionID)
-	after := len(ft.toldOf(assistantwire.EventFleetSessions))
-	if after != before+1 {
-		t.Fatalf("fleet publishes after committed archive = %d, want %d (metadata error must not suppress publish)", after-before, 1)
-	}
-	if !archivedIDs(t, ft.s)[row.SessionID] {
-		t.Fatal("cancelled task's archive was not committed")
 	}
 }

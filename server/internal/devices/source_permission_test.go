@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/devices/inputdelivery"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/keylock"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -100,4 +102,75 @@ func TestSourcePermissionUsesReservedDeliveryOnlyForNewNodes(t *testing.T) {
 	if len(got) != 1 || strings.Contains(strings.ToLower(got[0]), "source_permission") || strings.Contains(strings.ToLower(got[0]), "from_mode") {
 		t.Fatalf("legacy: %v", got)
 	}
+}
+
+func TestAgentInputAdmissionRunsAtEveryNativeDelivery(t *testing.T) {
+	d := newTestDevices(t)
+	n := &testNode{}
+	var prepared, released []string
+	d.opts.AdmitAgentInput = func(_ context.Context, machine, method string, raw json.RawMessage) (func(context.Context) error, func(), error) {
+		if method != "session.send" && method != "session.start" && method != proto.MethodSessionSendUnseen {
+			return nil, nil, nil
+		}
+		if machine != "box" || !strings.Contains(string(raw), "target") {
+			t.Errorf("unexpected input target: %s, %s", machine, raw)
+		}
+		before := len(n.seen(method))
+		return func(context.Context) error {
+				prepared = append(prepared, method)
+				return nil
+			}, func() {
+				if len(n.seen(method)) != before+1 {
+					t.Errorf("%s: released admission before native delivery", method)
+				}
+				released = append(released, method)
+			}, nil
+	}
+	connectedMachine(t, d, "box", n)
+	p := heldSend("box", "target", "owner-input", "Follow up")
+	if _, err := d.Call(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	p.Caller.CredentialID = ""
+	queued, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome, why := d.heldDeliver(t.Context(), queued, "en", false); outcome != heldDelivered {
+		t.Fatalf("held delivery: outcome=%v, %s", outcome, why)
+	}
+	if _, err := d.CallNode(t.Context(), "box", "session.start", json.RawMessage(`{"resume_session_id":"target"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CallNode(t.Context(), "box", proto.MethodSessionSendUnseen, json.RawMessage(`{"session_id":"target","text":"Retry"}`)); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"session.send", "session.send", "session.start", proto.MethodSessionSendUnseen}
+	if !slices.Equal(prepared, want) || !slices.Equal(released, want) {
+		t.Fatalf("native deliveries were not admitted and released in order: %v / %v", prepared, released)
+	}
+}
+
+func TestDeviceCallBudgetIncludesWaitingForAgentInputAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newTestDevices(t)
+		offlineMachine(d, "box", "Box")
+		var locks keylock.Map[string]
+		release := locks.Lock("target")
+		defer release()
+		d.opts.AdmitAgentInput = func(ctx context.Context, _, _ string, _ json.RawMessage) (func(context.Context) error, func(), error) {
+			unlock, err := locks.LockContext(ctx, "target")
+			return func(context.Context) error { return nil }, unlock, err
+		}
+		// Ordinary Hub RPCs carry the budget in the envelope, without a caller deadline.
+		_, err := d.callNode(context.Background(), devicewire.NodeCall{
+			MachineID: "box",
+			Method:    "session.send",
+			TimeoutMS: 20,
+			Params:    json.RawMessage(`{"session_id":"target","text":"Follow up"}`),
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, rpc.ErrNotSent) {
+			t.Fatalf("the request's deadline did not bound admission: %v", err)
+		}
+	})
 }
