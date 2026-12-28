@@ -586,7 +586,7 @@ func codexItemLines(seq int, ts time.Time, turnID string, it *codexItem, meta *M
 			meta.codexUserID = u.ID
 		}
 		if meta.FirstUser == "" {
-			meta.FirstUser = u.Text
+			meta.FirstUser = fullText // finishParsedItems bounds the opening after preserving its request.
 		}
 		return []proto.Item{u}
 	case "AgentMessage":

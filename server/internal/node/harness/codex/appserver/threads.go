@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 )
 
 func (c *Wire) LoadedThreads(ctx context.Context) ([]string, error) {
@@ -54,6 +56,11 @@ type Thread struct {
 		ID     string `json:"id"`
 		Status string `json:"status"`
 	} `json:"turns"`
+}
+
+// TitleInput keeps the native name and preview separate until the row has its rollout.
+func (t Thread) TitleInput() codex.ThreadTitle {
+	return codex.ThreadTitle{Name: t.Name, Preview: t.Preview}
 }
 
 // IsSubagent also recognizes a native subAgent source with no parent ID.

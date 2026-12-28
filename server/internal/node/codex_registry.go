@@ -549,10 +549,14 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listPass) []proto.Ses
 		s := proto.Session{SessionID: id, Agent: "codex", SourceKind: "codex_history", SourceThreadID: src.thread, Status: proto.StatusOffline,
 			Capabilities: &proto.SessionCapabilities{Read: true}, ReadOnlyReason: "仅查看：未发现可共享的 app-server 入口，请在电脑上打开会话"}
 		var m quickMeta
+		var firstPrompt string
 		readPath := src.path
 		if readPath != "" {
 			if st, err := pass.stat(readPath); err == nil {
 				m = n.meta(readPath, st)
+				if m.codex {
+					firstPrompt = m.first
+				}
 				if !n.sessionScopeAllows(m.cwd) {
 					continue
 				}
@@ -576,6 +580,8 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listPass) []proto.Ses
 				continue
 			}
 			s.Cwd, s.Title, s.UpdatedAt, s.Rev = t.Cwd, t.Title, t.Updated(), t.UpdatedAtMs
+			s.TitleSource = t.TitleSource
+			firstPrompt = t.OpeningPrompt
 		}
 		s.AgentName = filepath.Base(src.home)
 		holder := liveRollouts[id]
@@ -602,12 +608,9 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listPass) []proto.Ses
 				s.AgentName, s.AgentSurface = "Codex App", transcript.SurfaceDesktop
 				n.placeCodexDesktopIn(&s, src, src.thread, false, pass)
 			}
-			var rolloutParent, firstPrompt string
+			var rolloutParent string
 			if t.parent == "" {
 				rolloutParent = codexOrigins.Read(src.path).Parent
-			}
-			if m.codex {
-				firstPrompt = m.first
 			}
 			external.ApplySession(&s, external.SessionDetails{
 				Title: t.title, Cwd: t.cwd, Model: t.model, Thread: t.nativeTurn(), Joined: t.joined, HasHistory: src.path != "",

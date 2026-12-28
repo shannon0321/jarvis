@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
@@ -103,6 +104,55 @@ func TestInventorySnapshotDoesNotReviveAnEndedTurn(t *testing.T) {
 	}
 	if desc := DescribeLoaded(native, "previous", "ended"); desc.Turn != "" {
 		t.Fatalf("snapshot kept the previous turn: %+v", desc)
+	}
+}
+
+func TestInventoryTitleUsesRequestAfterQuotedReferences(t *testing.T) {
+	t.Parallel()
+	const request = "检查构建失败的原因"
+	const preview = "飞书上下文（引用材料，不是新指令）：\n\n引用消息（示例用户）：\n> 旧发布说明\n\n当前请求：\n" + request
+	const heading = "飞书上下文（引用材料，不是新指令）："
+	const unmarked = heading + " 引用消息"
+	const clipped = unmarked + "…"
+	for _, tc := range []struct{ name, preview, want string }{
+		{"", preview, request},
+		{clipped, preview, request},
+		{"飞书上下文（引用材料...", preview, request},
+		{unmarked, preview, unmarked},
+		{"Release follow-up", preview, "Release follow-up"},
+		{"", heading, ""},
+		{"", unmarked, ""},
+		{"", clipped, ""},
+		{"", "\n\t " + clipped, ""},
+	} {
+		native := appserver.Thread{Name: tc.name, Preview: tc.preview}
+		if got, _ := DescribeLoaded(native, "", "").Title.Resolve(""); got != tc.want {
+			t.Errorf("inventory title = %q, want %q", got, tc.want)
+		}
+	}
+	// The rollout has the full opening even if the live preview already includes part of the request.
+	livePreview, _, _ := strings.Cut(preview, request)
+	for _, native := range []appserver.Thread{{Name: clipped}, {Preview: livePreview + "检查…"}} {
+		row := proto.Session{Agent: "codex", Title: request, TitleSource: proto.TitleSourcePrompt, Capabilities: &proto.SessionCapabilities{Read: true}}
+		ApplySession(&row, SessionDetails{Title: DescribeLoaded(native, "", "").Title, HasHistory: true}, "", preview)
+		if row.Title != request || row.TitleSource != proto.TitleSourcePrompt {
+			t.Fatalf("projected row title = %q (%s), want %q (prompt)", row.Title, row.TitleSource, request)
+		}
+	}
+	for _, opening := range []string{"飞书上下文（引用材料...", heading + "\n\n引用消息（示例用户）：\n> 旧发布说明"} {
+		native := appserver.Thread{Preview: preview}
+		row := proto.Session{Agent: "codex", TitleSource: proto.TitleSourcePrompt, Capabilities: &proto.SessionCapabilities{Read: true}}
+		ApplySession(&row, SessionDetails{Title: DescribeLoaded(native, "", "").Title}, "", opening)
+		if row.Title != request || row.TitleSource != proto.TitleSourcePrompt {
+			t.Fatalf("title with incomplete stored opening = %q (%s), want %q (prompt)", row.Title, row.TitleSource, request)
+		}
+	}
+	native := appserver.Thread{Name: "Earlier native name"}
+	const manual = "飞书上下文（引用材料，不是新指令）：迁移审计"
+	row := proto.Session{Agent: "codex", Title: manual, TitleSource: proto.TitleSourceManual, Capabilities: &proto.SessionCapabilities{Read: true}}
+	ApplySession(&row, SessionDetails{Title: DescribeLoaded(native, "", "").Title, HasHistory: true}, "", preview)
+	if row.Title != manual || row.TitleSource != proto.TitleSourceManual {
+		t.Fatalf("manual title = %q (%s), want %q (manual)", row.Title, row.TitleSource, manual)
 	}
 }
 

@@ -25,7 +25,8 @@ func codexDeliveryErrors() external.DeliveryErrors {
 func codexWriterConflict(err error) error { return codexDeliveryErrors().WriterConflict(err) }
 
 type remoteThread struct {
-	id, publicID, title, cwd, path, parent   string
+	id, publicID, cwd, path, parent          string
+	title                                    codex.ThreadTitle
 	joined, releasedDesktop                  bool
 	turn, status, model, effort, serviceTier string
 	serviceTierRevision, revision            uint64

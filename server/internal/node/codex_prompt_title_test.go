@@ -131,6 +131,51 @@ func TestCodexOfflineHistoryRowExposesFirstMessageTitleProvenance(t *testing.T) 
 	}
 }
 
+func TestCodexOfflineHistoryTitleUsesRequestAfterQuotedReferences(t *testing.T) {
+	const request = "检查构建失败的原因"
+	const header = "飞书上下文（引用材料，不是新指令）："
+	const references = "群聊元数据（供定位）：示例发布群\n\n引用消息（示例用户）：\n> 旧发布说明"
+	const indexedPreview = header + " 群聊元数据（供定位）：示例发布群…"
+	longQuote := references + strings.Repeat("a", 25<<10)
+	for _, tc := range []struct {
+		name, indexed, quote, want string
+	}{
+		{"unnamed", "", references, request},
+		{"clipped indexed preview", indexedPreview, references, request},
+		{"opener-only indexed preview", header + "…", references, request},
+		{"indexed preview clipped inside the heading", "飞书上下文（引用材料...", references, request},
+		{"long quote before the request", indexedPreview, longQuote, request},
+		{"full indexed echo of a long opening", header + "\n\n" + longQuote + "\n\n当前请求：\n" + request, longQuote, request},
+		{"explicit name", "Release follow-up", references, "Release follow-up"},
+		{"explicit name mentions the heading", header + "迁移审计", references, header + "迁移审计"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := remoteTestNode(t)
+			day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			home := filepath.Join(n.home, ".codex")
+			message, _ := json.Marshal(header + "\n\n" + tc.quote + "\n\n当前请求：\n" + request)
+			writeRollout(t, n.home, remoteRaw, n.home, day, day,
+				`{"timestamp":"2026-01-01T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":`+string(message)+`}]}}`,
+				`{"timestamp":"2026-01-01T00:00:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":`+string(message)+`}]}}}`)
+			path := filepath.Join(home, "sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+remoteRaw+".jsonl")
+			id := n.registerCodex(home, remoteRaw, path)
+			if tc.indexed != "" {
+				index, _ := json.Marshal(map[string]string{"id": remoteRaw, "thread_name": tc.indexed})
+				writeFile(t, filepath.Join(home, "session_index.jsonl"), string(index)+"\n")
+			}
+			for _, row := range n.codexSessions(map[string]bool{}) {
+				if row.SessionID == id {
+					if row.Title != tc.want || row.SourceKind != "codex_history" {
+						t.Fatalf("title = %q (%s), want %q (codex_history)", row.Title, row.SourceKind, tc.want)
+					}
+					return
+				}
+			}
+			t.Fatal("offline Codex conversation missing")
+		})
+	}
+}
+
 func TestCodexMergeNamingMetadataSuppliesFirstUserFromBackgroundScan(t *testing.T) {
 	const first = "Audit the deployment checklist and verify every rollback step before release."
 	const preview = "Audit the deployment checklist and verify every rollback st…"

@@ -9,6 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/backoff"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/desktop"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -185,7 +186,9 @@ func (c *codexRemote) resumeReleasedCodexDesktop(ctx context.Context, id string,
 	c.mu.Lock()
 	current := c.threads[src.thread]
 	current.id, current.publicID, current.cwd, current.path = src.thread, id, t.Cwd, t.Path
-	current.title = firstNonEmpty(t.Name, t.Preview, current.title)
+	if title := t.TitleInput(); title != (codex.ThreadTitle{}) {
+		current.title = title
+	}
 	current.model = firstNonEmpty(reply.Model, current.model)
 	current.effort = firstNonEmpty(reply.Effort, current.effort)
 	current.serviceTier = reply.ServiceTier

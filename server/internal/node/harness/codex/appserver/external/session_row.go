@@ -8,7 +8,8 @@ import (
 )
 
 type SessionDetails struct {
-	Title, Cwd, Model  string
+	Title              codex.ThreadTitle
+	Cwd, Model         string
 	Thread             Thread
 	Joined, HasHistory bool
 }
@@ -17,11 +18,11 @@ type SessionDetails struct {
 // that require a host, a managed session, or persistent state.
 func ApplySession(row *proto.Session, detail SessionDetails, rolloutParent, firstPrompt string) {
 	row.ParentThreadID = cmp.Or(detail.Thread.Parent, rolloutParent)
-	if detail.Title != "" && detail.Title != row.Title {
-		row.Title = detail.Title
-		if !row.TitleManual {
-			row.TitleSource = proto.TitleSourceUnknown
-			if firstPrompt != "" && codex.IsPromptTitle(row.Title, firstPrompt) {
+	if !row.TitleManual && row.TitleSource != proto.TitleSourceManual &&
+		(detail.Title.Name != "" || row.Title == "" || row.TitleSource == proto.TitleSourcePrompt) {
+		if title, derived := detail.Title.Resolve(firstPrompt); title != "" && (derived || title != row.Title) {
+			row.Title, row.TitleSource = title, proto.TitleSourceUnknown
+			if derived || codex.IsPromptTitle(title, firstPrompt) {
 				row.TitleSource = proto.TitleSourcePrompt
 			}
 		}

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // The Codex App keeps its threads in <CODEX_HOME>/state_<n>.sqlite (table threads). Since it moved their history into
@@ -18,13 +20,15 @@ import (
 // not in, nothing more is listed than before.
 
 type AppThread struct {
-	ID          string `json:"id"`
-	RolloutPath string `json:"rolloutPath"`
-	Title       string `json:"title"`
-	Cwd         string `json:"cwd"`
-	Source      string `json:"source"`
-	UpdatedAtMs int64  `json:"updatedAtMs"`
-	Paginated   bool   `json:"-"`
+	ID            string            `json:"id"`
+	RolloutPath   string            `json:"rolloutPath"`
+	Title         string            `json:"title"`
+	Cwd           string            `json:"cwd"`
+	Source        string            `json:"source"`
+	UpdatedAtMs   int64             `json:"updatedAtMs"`
+	Paginated     bool              `json:"-"`
+	OpeningPrompt string            `json:"-"` // Kept for title projection when the App removed the rollout.
+	TitleSource   proto.TitleSource `json:"-"`
 	// Model and Effort are what the App runs the chat with (its model and reasoning_effort columns, #6501): its
 	// history in the App's database says neither. Empty in a schema without them.
 	Model         string `json:"model"`

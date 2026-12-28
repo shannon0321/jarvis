@@ -309,6 +309,69 @@ Review the release checklist`
 	}
 }
 
+func TestPaginatedNativeTitleUsesRequestAfterQuotedReferences(t *testing.T) {
+	n := remoteTestNode(t)
+	home, project := n.codexHome(), t.TempDir()
+	updated := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	const request = "检查构建失败的原因"
+	const heading = "飞书上下文（引用材料，不是新指令）："
+	const indexed = heading + " 引用消息…"
+	const clippedHeading = "飞书上下文（引用材料..."
+	const chosen = "Release follow-up"
+	const mentionsHeading = "Audit: " + heading
+	prompt := "\n\t " + heading + "\n\n引用消息（示例用户）：\n" + strings.Repeat("a", 25<<10) + "\n\n当前请求：\n" + request
+	writeCodexApp(t, home, project, codexAppSchema+
+		codexAppRow(appChat, "", project, "", updated, 0)+
+		codexAppRow(appMigrated, "", project, "\n\t "+indexed, updated, 0)+
+		codexAppRow(appOld, "", project, chosen, updated, 0)+
+		codexAppRow(appDeleted, "", project, clippedHeading, updated, 0)+
+		codexAppRow(appArchived, "", project, "", updated, 0)+
+		codexAppRow(appExec, "", project, mentionsHeading, updated, 0)+
+		`ALTER TABLE threads ADD COLUMN history_mode TEXT DEFAULT 'paginated';
+      UPDATE threads SET title = '`+prompt+`';
+      UPDATE threads SET title = '`+clippedHeading+`' WHERE id = '`+appArchived+`';
+      UPDATE threads SET title = 'Search for `+heading+`' WHERE id = '`+appExec+`';`)
+	writeCodexHistory(t, home, []historyTurn{{thread: appChat, id: "turn-1", status: "completed",
+		ordinal: 1, items: [][2]string{userItem("u1", prompt)}}})
+	threads := codexPaginatedThreads(home)
+	for id, want := range map[string]string{appChat: request, appMigrated: request, appDeleted: request, appOld: chosen, appExec: mentionsHeading} {
+		if got := threads[id].Title; got != want {
+			t.Errorf("%s: got %q, want %q", id, got, want)
+		}
+		if got := threads[id].TitleSource; (got == proto.TitleSourcePrompt) != (want == request) {
+			t.Errorf("%s: title source = %q, request-derived = %t", id, got, want == request)
+		}
+	}
+	if row := threads[appArchived]; row.Title != "" || row.TitleSource != proto.TitleSourcePrompt {
+		t.Fatalf("unnamed database preview = %q (%s), want no title (prompt)", row.Title, row.TitleSource)
+	}
+	// The loaded thread can report only a clipped native name after its rollout is gone.
+	path := writeAppRollout(t, home, appChat, project, updated)
+	n.registerCodex(home, appChat, path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	input := codex.ThreadTitle{Name: indexed}
+	n.codices.mu.Lock()
+	n.codices.remotes["desktop"] = &codexRemote{n: n, ready: true,
+		spec: proto.CodexServer{ID: "desktop", Home: codex.CanonicalHome(home, n.home)},
+		threads: map[string]remoteThread{appChat: {
+			id: appChat, status: proto.StatusDone, title: input,
+		}, appArchived: {
+			id: appArchived, status: proto.StatusDone, title: codex.ThreadTitle{Preview: prompt},
+		}},
+	}
+	n.codices.mu.Unlock()
+	rows := rowsByThread(n.codexSessions(map[string]bool{}))
+	for _, id := range []string{appChat, appArchived} {
+		row := rows[id]
+		if row.SourceKind != "codex_app_server" || row.Title != request || row.TitleSource != proto.TitleSourcePrompt || row.Rev != updated.UnixMilli() {
+			t.Fatalf("%s: loaded database-only row = %q (%s, %s, %d), want %q (codex_app_server, prompt, %d)",
+				id, row.Title, row.SourceKind, row.TitleSource, row.Rev, request, updated.UnixMilli())
+		}
+	}
+}
+
 func TestPaginatedOpeningPromptIsOnlyAListTitle(t *testing.T) {
 	n := remoteTestNode(t)
 	home, project := n.codexHome(), t.TempDir()

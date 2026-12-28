@@ -295,12 +295,53 @@ func cutPartialTag(s string) string {
 // contextOpenRe is an attributed block's whole opening tag with its attributes.
 var contextOpenRe = lazyre.New(`<` + compat.ContextPattern() + `\b([^>]*)>`)
 
+const (
+	// QuotedReferenceLead is the part of the heading recognizable in a clipped native preview.
+	QuotedReferenceLead = "飞书上下文（引用材料" // i18n-ignore: External prompt framing.
+	// QuotedReferenceHeading opens the external prompt format that puts references ahead of the request.
+	QuotedReferenceHeading = QuotedReferenceLead + "，不是新指令）：" // i18n-ignore: External prompt framing.
+	quotedRequestBoundary  = "\n\n当前请求：\n"                    // i18n-ignore: External prompt framing.
+)
+
+// QuotedReferencePrompt recognizes the outer prompt framing, including a prompt clipped inside the references.
+func QuotedReferencePrompt(s string) (references, request string, quoted bool) {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, QuotedReferenceHeading+"\n\n") {
+		return "", "", false
+	}
+	at := strings.LastIndex(s, quotedRequestBoundary)
+	if at < 0 {
+		return s, "", true
+	}
+	return s[:at], s[at+len(quotedRequestBoundary):], true
+}
+
+// BoundOpeningPrompt retains the request and the opening used to match native previews within the metadata budget.
+func BoundOpeningPrompt(s string) string {
+	if len(s) <= pageTextLen {
+		return s
+	}
+	if references, request, quoted := QuotedReferencePrompt(s); quoted && request != "" {
+		framing := references[:runeCut(references, pageTextLen/2)] + quotedRequestBoundary
+		return framing + clipTo(request, pageTextLen-len(framing)-clipNoteRoom)
+	}
+	if text, ok := lightContexts(s, pageTextLen); ok {
+		return text
+	}
+	return clipTo(s, pageTextLen)
+}
+
 // Title is a message (or a title someone made of one) as a title or a preview line: what the user wrote, else the
 // title of the first user-visible attributed block ("Continuing the old main chat" for a main conversation handed over),
 // skipping model-only system blocks such as Compaction recovery, else "" (the caller falls back to the agent's project).
 // A tag cut off by a clip ("<persona-context kind="context" title="Continuing…") has no title to take: it is dropped.
 // Strip first, then clip: a clip first can end inside a tag.
 func Title(s string) string {
+	// Read the outer framing before stripping tags that may appear inside a quote. An already clipped
+	// opener has no request to recover.
+	if _, request, ok := QuotedReferencePrompt(s); ok {
+		s = request
+	}
 	if t := dropLeadingBlocks(StripInjected(s)); t != "" {
 		return t
 	}

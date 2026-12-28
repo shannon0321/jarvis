@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/sqlitecli"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 // NativeDBRefresh amortizes native database reads across rows in a list pass.
@@ -19,10 +19,12 @@ func ReadNativeThreads(ctx context.Context, db, where string) (map[string]AppThr
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	q := func(settings string) string {
-		// Native threads can store the whole opening prompt in title. Project unnamed titles before caching or sending them.
-		return `SELECT id, rollout_path AS rolloutPath, COALESCE(NULLIF(name, ''), substr(title, 1, 256)) AS title, cwd, source, ` +
-			// A native CLI may put a prefix of its opening prompt in name, even when the title
-			// contains the complete request. Only recover that clipped opening tag. Keep user-chosen names.
+		heading := "'" + transcript.QuotedReferenceHeading + "'"
+		lead := "'" + transcript.QuotedReferenceLead + "'"
+		// Load the full prompt for reference previews before taking the usual 256-character title.
+		return `SELECT id, rollout_path AS rolloutPath, COALESCE(name, '') AS name, COALESCE(NULLIF(name, ''), substr(title, 1, 256)) AS title, cwd, source, ` +
+			`CASE WHEN (COALESCE(name, '') = '' OR instr(name, ` + lead + `) > 0) AND instr(title, ` + heading + `) > 0 THEN title END AS quotedOpening, ` +
+			// Legacy clipped context tags also carry the opening for title derivation.
 			`CASE WHEN instr(name, '<persona-context kind="') = 1 AND instr(name, '>') = 0 ` +
 			`AND name = substr(title, 1, length(name)) AND length(name) < length(title) THEN substr(title, 1, 8192) END AS contextPrompt, ` +
 			`COALESCE(updated_at_ms, updated_at * 1000) AS updatedAtMs` + settings + ` FROM threads WHERE ` + where
@@ -42,5 +44,5 @@ func ReadNativeThreads(ctx context.Context, db, where string) (map[string]AppThr
 	if err != nil {
 		return nil, err
 	}
-	return DecodeThreads(out, harness.PromptTitle)
+	return DecodeThreads(out)
 }

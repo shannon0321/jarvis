@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 // NewestStateDB chooses the highest numbered Codex state database in paths.
@@ -29,24 +33,35 @@ func newestDatabase(paths []string, prefix string) string {
 	return best
 }
 
-// DecodeThreads decodes the SQLite JSON rows and projects titles that contain a complete opening tag.
-func DecodeThreads(out []byte, titleOf func(string) string) (map[string]AppThread, error) {
+// DecodeThreads projects the SQLite rows, deriving a title from the opening when a native name holds context.
+func DecodeThreads(out []byte) (map[string]AppThread, error) {
 	byID := map[string]AppThread{}
 	if len(bytes.TrimSpace(out)) == 0 { // no row: none of the sidebar's chats is in the database
 		return byID, nil
 	}
 	var rows []struct {
 		AppThread
+		Name          string `json:"name"`
+		QuotedOpening string `json:"quotedOpening"`
 		ContextPrompt string `json:"contextPrompt"`
 	}
 	if err := json.Unmarshal(out, &rows); err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
-		if r.ContextPrompt != "" {
-			if caption := titleOf(r.ContextPrompt); caption != "" {
+		if _, _, quoted := transcript.QuotedReferencePrompt(r.QuotedOpening); quoted {
+			r.OpeningPrompt = transcript.BoundOpeningPrompt(r.QuotedOpening)
+			title, derived := (ThreadTitle{Name: r.Name}).Resolve(r.QuotedOpening)
+			r.Title = title
+			if derived {
+				r.TitleSource = proto.TitleSourcePrompt
+			}
+		} else if r.ContextPrompt != "" {
+			if caption := harness.PromptTitle(r.ContextPrompt); caption != "" {
 				r.Title = caption
 			}
+		} else if r.Name == "" && isClippedReferencePreview(r.Title) {
+			r.Title, r.TitleSource = "", proto.TitleSourcePrompt
 		}
 		byID[r.ID] = r.AppThread
 	}

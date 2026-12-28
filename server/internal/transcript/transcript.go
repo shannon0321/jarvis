@@ -563,11 +563,7 @@ func finishParsedItems(items []proto.Item, line []byte, meta *Meta, history bool
 		meta.Turns++
 	}
 	if len(meta.FirstUser) > pageTextLen { // it titles the session in every list
-		if t, ok := lightContexts(meta.FirstUser, pageTextLen); ok {
-			meta.FirstUser = t
-		} else {
-			meta.FirstUser = clipTo(meta.FirstUser, pageTextLen)
-		}
+		meta.FirstUser = BoundOpeningPrompt(meta.FirstUser)
 	}
 	defer func() { meta.localInput = false }()
 	var fingerprint string

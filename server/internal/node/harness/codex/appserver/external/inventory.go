@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -86,15 +87,16 @@ func busyStatus(status string) bool {
 }
 
 type LoadedThread struct {
-	Title, Parent, Status, Turn string
-	Active                      bool
+	Title                codex.ThreadTitle
+	Parent, Status, Turn string
+	Active               bool
 }
 
 // DescribeLoaded projects app-server metadata before the caller merges it with
 // events observed during the read. An ended turn cannot be revived by a snapshot.
 func DescribeLoaded(thread appserver.Thread, previousTurn, ended string) LoadedThread {
 	out := LoadedThread{
-		Title: cmp.Or(thread.Name, thread.Preview), Parent: thread.ParentThreadID,
+		Title: thread.TitleInput(), Parent: thread.ParentThreadID,
 		Status: proto.StatusDone, Active: thread.Status.Type == "active",
 	}
 	if out.Parent == "" && thread.IsSubagent() {

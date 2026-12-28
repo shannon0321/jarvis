@@ -27,8 +27,7 @@ func (c *codexRemote) request(m codexMessage) {
 	c.n.mu.Lock()
 	machineID := c.n.machineID
 	c.n.mu.Unlock()
-	ix := external.RequestInteraction(machineID, c.spec.ID, c.generation, m.ID, r, t.publicID, t.cwd, t.title, time.Now())
-
+	ix := external.RequestInteraction(machineID, c.spec.ID, c.generation, m.ID, r, t.publicID, t.cwd, "", time.Now())
 	if c.n.sessionBlocked(ix.SessionID, ix.Cwd) {
 		return // a blocked Agent folder (agentdirs.go): no card; an observer never answers, Codex's own client decides
 	}
@@ -52,6 +51,7 @@ func (c *codexRemote) request(m codexMessage) {
 		if ctx.Err() != nil {
 			return
 		}
+		ix.SessionTitle, _ = t.title.Resolve("")
 		res, ok, err := c.n.ask(ctx, ix)
 		c.mu.Lock()
 		current := c.asks[key] == ask

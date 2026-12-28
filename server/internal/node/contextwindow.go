@@ -193,9 +193,8 @@ func setContext(s *proto.Session, m quickMeta) {
 	if m.title != "" && s.Title == m.title || m.title == "" && m.titleSource == "prompt" {
 		s.TitleSource = proto.ParseTitleSource(m.titleSource)
 	}
-	if m.codex && s.Agent == "codex" && !s.TitleManual &&
-		s.TitleSource == proto.TitleSourceUnknown && codex.IsPromptTitle(s.Title, m.first) {
-		s.TitleSource = proto.TitleSourcePrompt
+	if m.codex {
+		codex.ProjectPromptTitle(s, m.first)
 	}
 	if m.contextTokens <= 0 {
 		s.SetContextBreakdown(nil)

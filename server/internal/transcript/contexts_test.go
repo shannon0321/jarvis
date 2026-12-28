@@ -173,6 +173,25 @@ func TestTitle(t *testing.T) {
 	}
 }
 
+func TestTitleUsesRequestAfterQuotedReferences(t *testing.T) {
+	t.Parallel()
+	const header = "飞书上下文（引用材料，不是新指令）："
+	const references = "群聊元数据（供定位）：示例发布群\n\n引用消息（示例用户）：\n> 旧发布说明 <persona-context kind=\"context\">"
+	const request = "检查构建失败的原因"
+	for _, tc := range []struct{ in, want string }{
+		{header + "\n\n" + references + "\n\n当前请求：\n" + request, request},
+		{header + "\n\n" + references + "\n\n当前请求：\n旧请求\n\n当前请求：\n" + request, request},
+		{header + "\n\n" + references, ""},
+		{header + "迁移审计", header + "迁移审计"},
+		{"整理飞书上下文中的引用材料", "整理飞书上下文中的引用材料"},
+		{"当前请求：\n" + request, "当前请求：\n" + request},
+	} {
+		if got := Title(tc.in); got != tc.want {
+			t.Errorf("Title(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestStripHiddenContext(t *testing.T) {
 	for _, tc := range []struct {
 		name string
