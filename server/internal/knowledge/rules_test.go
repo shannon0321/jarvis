@@ -327,7 +327,8 @@ func TestOneHandoutNeverOutgrowsFifteenRulesOrItsBytes(t *testing.T) {
 	s.rule(t, "repo-rule", "Desk keeps its colours.", "repo:persona", "none")
 	for _, scope := range []string{ScopeGlobal, "repo:persona"} {
 		a := ruleArticle("one-more", "One rule too many.", scope, "none")
-		if _, err := s.engine.Create(t.Context(), a, "test/main"); err == nil || !strings.Contains(err.Error(), "merge two or end one") {
+		if _, err := s.engine.Create(t.Context(), a, "test/main"); err == nil ||
+			!strings.Contains(err.Error(), "merge two or end one") || !strings.Contains(err.Error(), `"Rule number 00 holds." (global, `) {
 			t.Errorf("%s: %v", scope, err)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -320,13 +321,14 @@ func (e *Engine) dispatch(ctx context.Context, event hookwire.Event, session hoo
 }
 
 // Refusal is what an Agent reads when a rule refused or held its call: that a rule of the owner's did it (did) and
-// why, so it does not send the same again. With no rule, the hooks themselves failed and why says it all.
+// why, so it does not send the same again. why is in quotes: it is the rule's reason or the owner's answer, not Persona's
+// wording. With no rule, the hooks themselves failed and why says it all.
 func Refusal(rule, did, why string) error {
 	if rule == "" {
 		return errors.New(why)
 	}
 	if why = strings.TrimRight(why, ". "); why != "" && why != rule {
-		did += ": " + why
+		did += ": " + strconv.Quote(why)
 	}
 	return fmt.Errorf("hook %s (the owner's rule) %s. Do not retry it unchanged.", rule, did)
 }

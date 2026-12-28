@@ -434,7 +434,7 @@ func overBudget(rules []Rule, day time.Time, scopes []string) error {
 func ruleList(rules []Rule) string {
 	lines := make([]string, len(rules))
 	for i, r := range rules {
-		lines[i] = fmt.Sprintf("%s (%s, %s)", r.Text, r.Scope, r.Page)
+		lines[i] = fmt.Sprintf("%q (%s, %s)", r.Text, r.Scope, r.Page)
 	}
 	return strings.Join(lines, "; ")
 }

@@ -104,7 +104,8 @@ parallel channel.
    it up front.
 3. Handle it in the domain: decode with `strictParams(name, args, &p)` (unknown fields are refused), return
    `(string, error)`. Results are text for a model: English, short, with the ids it needs for the next call; errors
-   say what to do differently.
+   say what to do differently, and quote or bracket what somebody wrote, since the record of tool use keeps the rest of
+   their first line (`assistant/tooluse`).
 4. Regenerate the tool goldens.
 
 When a tool offers native interruption plus an optional follow-up, document the no-message call in its schema and standing instructions. The control-only call must never submit a prompt.

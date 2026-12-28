@@ -545,7 +545,7 @@ func verifyChanges(ctx context.Context, corpus searchSnapshot, changes map[strin
 			return nil, errors.New("knowledge page has a [REDACTED] mark, which stands for text a read may not show; leave that text as it is")
 		}
 		if line := sensitive(string(change.after), root); line != "" {
-			return nil, fmt.Errorf("knowledge page holds a sensitive value; remove it from: %s", line)
+			return nil, fmt.Errorf("knowledge page holds a sensitive value; remove it from: %q", line)
 		}
 		p, err := parsePage(name, string(change.after))
 		if err != nil {

@@ -188,7 +188,7 @@ func TestAPersonaToolCallMeetsItsHooksOnce(t *testing.T) {
 		`{"action":"set","key":"hooks","value":{"id":"no-writes","event":"PreToolCall","match":{"tool_names":["demo_write_item"]},"handler":{"type":"declarative","action":"deny","reason":"read only"}}}`), true); res.IsError {
 		t.Fatal(res.Content[0].Text)
 	}
-	if res := managerRuns("box", "worker01", "demo_write_item", false); !res.IsError || res.Content[0].Text != "hook no-writes (the owner's rule) refused this call: read only. Do not retry it unchanged." ||
+	if res := managerRuns("box", "worker01", "demo_write_item", false); !res.IsError || res.Content[0].Text != "hook no-writes (the owner's rule) refused this call: \"read only\". Do not retry it unchanged." ||
 		len(ext.calls) != 1 {
 		t.Fatalf("a denied connector call: %+v, calls %v", res, ext.calls)
 	}
@@ -316,5 +316,5 @@ func TestARefusedPersonaCallSaysWhichRuleDidIt(t *testing.T) {
 	if err := s.resolveApproved(devicewire.WithOwnerAnswer(t.Context()), s.pendingInteractions()[0].ID, answer, nil); err != nil {
 		t.Fatal(err)
 	}
-	says(<-held, "hook ask-work (the owner's rule) held this call and it was not allowed: not now. Do not retry it unchanged.")
+	says(<-held, "hook ask-work (the owner's rule) held this call and it was not allowed: \"not now\". Do not retry it unchanged.")
 }

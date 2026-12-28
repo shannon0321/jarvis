@@ -6,13 +6,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tooluse"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// The assistant's conversations' tool calls are counted (assistant/tooluse): how often each tool is called on each
-// runtime, with no argument value kept. mcpCall counts every call of an assistant conversation.
+// Tool calls are counted (assistant/tooluse): how often each tool is called on each runtime, how often it refuses and why.
+// mcpCall records every call, the assistant's conversations' and the Agents', the same way.
 
 // newToolUse makes the record, on the assistant's store.
 func (s *Service) newToolUse() *tooluse.Book {
@@ -61,12 +62,20 @@ func (s *Service) toolUseLoop(ctx context.Context) {
 	}
 }
 
-// recordToolCall counts one call of an assistant conversation.
-func (s *Service) recordToolCall(ctx context.Context, name string, res proto.ToolResult) {
+// recordToolCall records call and how it went, under the assistant's runtime when a conversation of its made it. Only a
+// refusal of Persona's own tools goes along: what an extension or an MCP source answers can be anything.
+func (s *Service) recordToolCall(ctx context.Context, call tooluse.Call, res proto.ToolResult, assistant bool) {
 	if s.toolUse == nil {
 		return
 	}
-	s.toolUse.Record(tooluse.Call{Tool: name, Runtime: s.callerRuntime(ctx), OK: !res.IsError})
+	if assistant {
+		call.Runtime = s.callerRuntime(ctx)
+	}
+	call.OK = !res.IsError
+	if res.IsError && len(res.Content) > 0 && toolreg.Builtin(call.Tool) {
+		call.Refusal = res.Content[0].Text
+	}
+	s.toolUse.Record(call)
 }
 
 // runtimeCache holds callerRuntime's answer for a minute: it is asked on every call.

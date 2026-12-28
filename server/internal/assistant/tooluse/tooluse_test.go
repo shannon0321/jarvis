@@ -3,6 +3,7 @@ package tooluse
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -64,7 +65,7 @@ func TestUsageCountsPerRuntimeWithinTheWindow(t *testing.T) {
 	b.Record(Call{Tool: "agents_list", Runtime: "agy", OK: false})
 	b.Record(Call{Tool: "agents_list", Runtime: "claude", OK: true})
 	b.Record(Call{Tool: "todo_get", Runtime: "agy", OK: true})
-	if got := b.Usage("agy", f.now.Add(-Window))["agents_list"]; got != (Counts{Calls: 2, Errors: 1}) {
+	if got := b.Usage("agy", f.now.Add(-Window))["agents_list"]; !reflect.DeepEqual(got, Counts{Calls: 2, Errors: 1}) {
 		t.Fatalf("agy agents_list = %+v", got)
 	}
 	if got := b.Usage("", f.now.Add(-Window))["agents_list"]; got.Calls != 3 {
@@ -107,20 +108,20 @@ func TestFlushAndLoadKeepUsage(t *testing.T) {
 	next.Record(Call{Tool: "task_plan", Runtime: "agy", OK: true})
 	next.Load(ctx)
 	next.Load(ctx) // a second Load adds nothing
-	if got := next.Usage("agy", f.now.Add(-time.Hour))["task_plan"]; got != (Counts{Calls: 2, Errors: 1}) {
+	if got := next.Usage("agy", f.now.Add(-time.Hour))["task_plan"]; !reflect.DeepEqual(got, Counts{Calls: 2, Errors: 1}) {
 		t.Fatalf("loaded usage = %+v", got)
 	}
 }
 
 // An Agent's calls are counted under WorkerRuntime, and the main conversation's runtimes do not see them.
-func TestWorkerCallsAreCountedOnly(t *testing.T) {
+func TestWorkerCallsAreCountedApart(t *testing.T) {
 	t.Parallel()
 	f := newFakeHost()
 	b := New(f.host())
 	b.Record(Call{Tool: "a2a_send", Runtime: WorkerRuntime, OK: true})
 	b.Record(Call{Tool: "a2a_send", Runtime: WorkerRuntime})
 	b.Record(Call{Tool: "a2a_send", Runtime: WorkerRuntime, OK: true})
-	if got := b.Usage(WorkerRuntime, f.now.Add(-time.Hour))["a2a_send"]; got != (Counts{Calls: 3, Errors: 1}) {
+	if got := b.Usage(WorkerRuntime, f.now.Add(-time.Hour))["a2a_send"]; !reflect.DeepEqual(got, Counts{Calls: 3, Errors: 1}) {
 		t.Fatalf("worker usage = %+v", got)
 	}
 	if got := b.Usage("agy", f.now.Add(-time.Hour)); len(got) != 0 {

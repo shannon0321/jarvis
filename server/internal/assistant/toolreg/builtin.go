@@ -97,6 +97,11 @@ func builtins() []ToolManifest {
 	return out
 }
 
+// Builtin is whether name is one of the manager's own tools, not an extension's or an MCP source's.
+func Builtin(name string) bool {
+	return slices.ContainsFunc(builtins(), func(m ToolManifest) bool { return m.Name == name })
+}
+
 // AssistantNames are the tools only assistant conversations get; prompt checks read them.
 func AssistantNames() []string {
 	var names []string

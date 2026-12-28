@@ -107,7 +107,7 @@ func NewAssignment(title string, criteria []string, expect int, todoCriteria []s
 	for _, c := range criteria {
 		text, ok := resolve(strings.TrimSpace(c), todoCriteria)
 		if !ok {
-			return Assignment{}, fmt.Errorf("criterion %q is none of the to-do's: it has%s; a member's done_when names those, by number or text",
+			return Assignment{}, fmt.Errorf("criterion %q is none of the to-do's (it has%s); a member's done_when names those, by number or text",
 				c, Numbered(todoCriteria))
 		}
 		if !slices.Contains(a.Criteria, text) {

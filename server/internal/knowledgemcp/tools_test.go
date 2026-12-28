@@ -661,7 +661,7 @@ func TestRefusedWritesSayWhatToChange(t *testing.T) {
 		{"repeated section", map[string]any{"ref": ref, "edits": edits{{"section": "Steps", "text": "x"}}}, `2 sections are called "Steps"`},
 		{"nothing to append", map[string]any{"ref": ref, "edits": edits{{"append": "Valve", "text": " "}}}, "use exactly one edit pair"},
 		{"text for a heading", map[string]any{"ref": ref, "edits": edits{{"append": "Vent\nOpen it.", "text": "x"}}}, "a heading is one line"},
-		{"credential", map[string]any{"ref": ref, "edits": edits{{"append": "Access", "text": "Use " + key + " here."}}}, "remove it from: Use [REDACTED_AWS_ACCESS_KEY] here."},
+		{"credential", map[string]any{"ref": ref, "edits": edits{{"append": "Access", "text": "Use " + key + " here."}}}, `remove it from: "Use [REDACTED_AWS_ACCESS_KEY] here."`},
 		{"mark of a read", map[string]any{"ref": ref, "edits": edits{{"append": "Access", "text": "Use [REDACTED_API_KEY]."}}}, "[REDACTED] mark"},
 		{"new question", map[string]any{"ref": ref, "edits": edits{ok}, "verify": []string{"xylophone"}}, `question \"xylophone\" does not find the page`},
 		{"bare path", map[string]any{"ref": "knowledge/entities/runbooks/balloon-recovery.md", "edits": edits{ok}}, "needs the ref a read returned"},

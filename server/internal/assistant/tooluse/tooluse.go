@@ -1,9 +1,11 @@
-// Package tooluse records how the assistant's conversations use their tools, with no argument value in it: how often
-// each tool is called on each runtime. The assistant Service lends it what it needs through Host.
+// Package tooluse records how the assistant's conversations and the Agents use their tools: how often each tool is called
+// on each runtime, how often it refuses and why. The assistant Service lends it what it needs through Host.
 package tooluse
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"sync"
 	"time"
 )
@@ -30,22 +32,29 @@ type Host struct {
 	Logf func(format string, args ...any)
 }
 
-// Call is one call of a tool by an assistant conversation, as the book keeps it.
+// Call is one call of a tool.
 type Call struct {
 	Tool string
 	// Runtime is the calling conversation's: claude, codex, agy; "" when it is not known.
 	Runtime string
 	OK      bool
+	// Refusal is what one of Persona's own tools answered a failed call, and Args are the call's arguments. The book
+	// keeps the reason of the two, and neither of them.
+	Refusal string
+	Args    json.RawMessage
 }
 
-// Counts are one tool's calls, and how many of them failed.
+// Counts are one tool's calls, how many of them failed, and how many for each of the first maxRefusals reasons.
 type Counts struct {
-	Calls  int `json:"calls"`
-	Errors int `json:"errors,omitempty"`
+	Calls    int            `json:"calls"`
+	Errors   int            `json:"errors,omitempty"`
+	Refusals map[string]int `json:"refusals,omitempty"`
 }
 
-// WorkerRuntime is the runtime the calls of Agents (not the main conversation's) are counted under: their use is
-// counted, and nothing else of them is kept.
+// WorkerRuntime is the runtime the calls of Agents (not the main conversation's) are counted under. Of them the same is
+// kept as of the main conversation's: the counts and, for Persona's own tools, the start of a refusal (reason). A name in
+// it stays, an Agent's title or a computer's. What somebody wrote is left out where the refusal quotes or brackets it, or
+// repeats a longer text of the call.
 const WorkerRuntime = "agent"
 
 type usageDoc struct {
@@ -108,17 +117,20 @@ func (b *Book) Load(ctx context.Context) {
 	b.prune(b.now())
 }
 
-// Record keeps one call: its count, and whether it failed.
+// Record keeps one call: its count, whether it failed, and why.
 func (b *Book) Record(c Call) {
 	if c.Tool == "" {
 		return
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	counts := Counts{Calls: 1}
 	if !c.OK {
 		counts.Errors = 1
+		if c.Refusal != "" {
+			counts.Refusals = map[string]int{reason(c.Refusal, c.Args): 1}
+		}
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.add(b.now().UTC().Format(time.DateOnly), c.Runtime, c.Tool, counts)
 	b.changes++
 }
@@ -134,8 +146,17 @@ func (b *Book) add(day, runtime, tool string, c Counts) {
 		tools = map[string]Counts{}
 		runtimes[runtime] = tools
 	}
-	old := tools[tool]
-	tools[tool] = Counts{Calls: old.Calls + c.Calls, Errors: old.Errors + c.Errors}
+	sum := tools[tool]
+	sum.Calls, sum.Errors = sum.Calls+c.Calls, sum.Errors+c.Errors
+	if sum.Refusals == nil {
+		sum.Refusals = map[string]int{}
+	}
+	for why, times := range c.Refusals {
+		if sum.Refusals[why] > 0 || len(sum.Refusals) < maxRefusals {
+			sum.Refusals[why] += times
+		}
+	}
+	tools[tool] = sum
 }
 
 // prune drops the usage older than Window.
@@ -182,6 +203,7 @@ func (b *Book) Flush(ctx context.Context) error {
 func cloneMap(m map[string]Counts) map[string]Counts {
 	out := make(map[string]Counts, len(m))
 	for k, v := range m {
+		v.Refusals = maps.Clone(v.Refusals)
 		out[k] = v
 	}
 	return out

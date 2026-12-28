@@ -524,12 +524,7 @@ func (s *Service) guestRefuses(ctx context.Context, machine, session, name strin
 // assistant's own (for its conversations).
 func (s *Service) mcpCall(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) proto.ToolResult {
 	res := s.mcpCallRun(ctx, machine, session, name, args, assistant)
-	switch {
-	case assistant:
-		s.recordToolCall(ctx, compat.Tool(name), res)
-	case s.toolUse != nil:
-		s.toolUse.Record(tooluse.Call{Tool: compat.Tool(name), Runtime: tooluse.WorkerRuntime, OK: !res.IsError})
-	}
+	s.recordToolCall(ctx, tooluse.Call{Tool: compat.Tool(name), Runtime: tooluse.WorkerRuntime, Args: args}, res, assistant)
 	return res
 }
 

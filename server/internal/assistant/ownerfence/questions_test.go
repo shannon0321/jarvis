@@ -3,6 +3,7 @@ package ownerfence
 import (
 	"encoding/json"
 	"maps"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,8 +32,10 @@ func TestInteractionAnswersResolveOnlyUnambiguousKeys(t *testing.T) {
 		}
 	}
 	refuse(`{"1":"A","#1":"B","2":"A"}`, "multiple")
-	refuse(`{"0":"A"}`, "not a question")
-	refuse(`{"1":"C","2":"A"}`, "not one")
+	// What a peer wrote is marked as such: its questions in quotes, its options in brackets.
+	refuse(`{"0":"A"}`, "not a question this interaction asks; it asks: "+strconv.Quote(long)+`; "Which?"`)
+	refuse(`{"1":"C","2":"A"}`, "options (A, B)")
+	refuse(`{"1":["A","B"],"2":"A"}`, "takes one option (options: A, B)")
 	ix.Questions[1].Header = "Target"
 	refuse(`{"Target":"A"}`, "ambiguous")
 	ix.Questions[1].Header = "1"
