@@ -444,7 +444,7 @@ func (r *offlineFakeRunner) Call(ctx context.Context, method string, params, out
 }
 
 // An older draining runner whose sessions are all offline (zero live processes) yet refuses runtime.release is retired
-// after WedgedOfflineAfter so it cannot occupy a MaxLive slot forever; a runner with any live session is never retired.
+// after WedgedOfflineAfter so its process does not linger forever; a runner with any live session is never retired.
 func TestWedgedOfflineDrainingRunnerIsRetiredWithoutTouchingLiveRunners(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)

@@ -68,13 +68,14 @@ type UsageWrite struct {
 	Machine     string
 	Buckets     []proto.UsageBucket
 	ReplaceFrom time.Time
-	Add         bool // runtime-only deltas, never reconstructed by a file scan
+	FileAgents  []string // agents covered by the full window, nil for a legacy report
+	Add         bool     // runtime-only deltas, never reconstructed by a file scan
 }
 
 func queueUsage(b *batch, w UsageWrite) {
 	if !w.ReplaceFrom.IsZero() {
 		b.Queue(`DELETE FROM machine_usage WHERE machine_id = $1 AND step = 60 AND ts >= persona_from_unix($2) AND agent  IN (SELECT value FROM json_each($3))`,
-			w.Machine, w.ReplaceFrom.Unix(), append(tokenuse.FileAgents(), ""))
+			w.Machine, w.ReplaceFrom.Unix(), tokenuse.ReplacementAgents(w.FileAgents))
 	}
 	sql := putUsageSQL
 	if w.Add {

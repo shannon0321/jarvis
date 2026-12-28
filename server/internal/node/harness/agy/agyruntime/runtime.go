@@ -276,8 +276,10 @@ func (r *Runtime) load() error {
 }
 
 // readInventory is the sessions State keeps.
-func (r *Runtime) readInventory() (map[string]row, error) {
-	raw, err := os.ReadFile(r.cfg.State)
+func (r *Runtime) readInventory() (map[string]row, error) { return readInventory(r.cfg.State) }
+
+func readInventory(path string) (map[string]row, error) {
+	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -286,6 +288,31 @@ func (r *Runtime) readInventory() (map[string]row, error) {
 	}
 	var sessions map[string]row
 	return sessions, json.Unmarshal(raw, &sessions)
+}
+
+// StoredConversationLaunchers indexes the runner's saved launchers by native conversation.
+func StoredConversationLaunchers(path string) map[string]string {
+	rows, err := readInventory(path)
+	if err != nil {
+		return nil
+	}
+	claims := make(map[string]row, len(rows))
+	for _, s := range rows {
+		if s.Conversation == "" || s.IsSubagent || s.Launcher == "" {
+			continue
+		}
+		p, exists := claims[s.Conversation]
+		if !exists || (s.ownsConversation() && !p.ownsConversation()) ||
+			s.ownsConversation() == p.ownsConversation() &&
+				(s.UpdatedAt.After(p.UpdatedAt) || s.UpdatedAt.Equal(p.UpdatedAt) && s.SessionID < p.SessionID) {
+			claims[s.Conversation] = s
+		}
+	}
+	out := make(map[string]string, len(claims))
+	for id, s := range claims {
+		out[id] = s.Launcher
+	}
+	return out
 }
 
 // restoreLocked lists s, as State kept it. r.mu is held (or r is not serving yet).

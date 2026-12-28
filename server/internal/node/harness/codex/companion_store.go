@@ -65,10 +65,14 @@ func (r *Runtime) load() error {
 }
 
 func (r *Runtime) readState() ([]stored, error) {
-	if r.cfg.State == "" {
+	return readCompanionState(r.cfg.State)
+}
+
+func readCompanionState(path string) ([]stored, error) {
+	if path == "" {
 		return nil, nil
 	}
-	raw, err := os.ReadFile(r.cfg.State)
+	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -77,6 +81,30 @@ func (r *Runtime) readState() ([]stored, error) {
 	}
 	var list []stored
 	return list, json.Unmarshal(raw, &list)
+}
+
+// StoredThreadLaunchers finds the saved session for a native thread and
+// returns its launcher. If it was taken over, the current claim wins.
+func StoredThreadLaunchers(path string) map[string]string {
+	rows, err := readCompanionState(path)
+	if err != nil {
+		return nil
+	}
+	claims := make(map[string]stored, len(rows))
+	for _, row := range rows {
+		if row.Thread == "" || row.Session == "" {
+			continue
+		}
+		previous, exists := claims[row.Thread]
+		if !exists || PreferThreadClaim(row.Session, !row.Archived, row.UpdatedAt, previous.Session, !previous.Archived, previous.UpdatedAt) {
+			claims[row.Thread] = row
+		}
+	}
+	out := make(map[string]string, len(claims))
+	for thread, row := range claims {
+		out[thread] = row.Launcher
+	}
+	return out
 }
 
 // listed: State's record is young enough to list again after a restart. A hand-over does not ask: the session was

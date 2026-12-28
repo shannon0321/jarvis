@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -483,14 +484,7 @@ type usageBook struct {
 
 // apply takes a node's "usage" notification.
 func (u *usageBook) apply(machine string, params json.RawMessage, now time.Time) bool {
-	var p struct {
-		Buckets   []proto.UsageBucket `json:"buckets"`
-		Full      bool                `json:"full"`
-		Add       bool                `json:"add"`
-		Load      float64             `json:"load"`
-		CPUs      int                 `json:"cpus"`
-		Launchers bool                `json:"launchers"`
-	}
+	var p proto.UsageReport
 	if json.Unmarshal(params, &p) != nil || p.Full && p.Add {
 		return false
 	}
@@ -505,8 +499,9 @@ func (u *usageBook) apply(machine string, params json.RawMessage, now time.Time)
 		u.machines[machine] = m
 	}
 	if p.Full {
+		agents := tokenuse.ReplacementAgents(p.FileAgents)
 		for k := range m.buckets {
-			if k.agent == "" || tokenuse.FileMetered(k.agent) {
+			if slices.Contains(agents, k.agent) {
 				delete(m.buckets, k)
 			}
 		}

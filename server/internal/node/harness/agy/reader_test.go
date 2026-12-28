@@ -39,7 +39,7 @@ func TestReaderMatchesFullRecordsAndKeepsCompactTailInOrder(t *testing.T) {
 	const full = `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"Progress with the full explanation.","thinking":"Full reasoning","tool_calls":[{"name":"run_command","args":{"CommandLine":"echo \"one two\"","toolSummary":"Example"}},{"name":"update_steps","args":{"steps":[{"title":"First","status":"done"},{"title":"Second","status":"in_progress"},{"title":"Third","status":"pending"}]}}]}` + "\n"
 	result := agyParseLine(2, "GENERIC", "DONE", stamp, "one two")
 	last := agyParseLine(4, "PLANNER_RESPONSE", "DONE", stamp, "Latest explanation")
-	writeFixture(t, ref, compactTranscriptPath, user+compact+result+last)
+	writeFixture(t, ref, CompactTranscriptPath, user+compact+result+last)
 	h := readFixture(t, r, ref)
 	var command struct{ Command, Description string }
 	if err := json.Unmarshal(h.items[3].ToolInput, &command); err != nil || command.Command != `echo "one two"` || command.Description != "Example" {
@@ -273,7 +273,7 @@ func TestReaderRejectsAStaleGenerationCommit(t *testing.T) {
 func TestReaderUsesTheCompactExportWhenFullIsUnavailable(t *testing.T) {
 	t.Parallel()
 	ref := Ref{t.TempDir(), agyTestID}
-	writeFixture(t, ref, compactTranscriptPath, agyParseLine(0, "USER_INPUT", "DONE", stamp, "Compact export"))
+	writeFixture(t, ref, CompactTranscriptPath, agyParseLine(0, "USER_INPUT", "DONE", stamp, "Compact export"))
 	r := New(Dependencies{Clock: testClock{}})
 	if h := readFixture(t, r, ref); !ref.Valid() || h.seq != 1 || h.items[0].Text != "Compact export" || h.kind != Normal {
 		t.Fatalf("compact-only projection: %+v", h)
@@ -527,7 +527,7 @@ func TestSummaryReusesReductionWithoutBodyAndTracksGenerations(t *testing.T) {
 	if read().LastText() == "Final" {
 		t.Fatal("truncation lost")
 	}
-	for _, name := range []string{overlayPath, inputPath, compactTranscriptPath} {
+	for _, name := range []string{overlayPath, inputPath, CompactTranscriptPath} {
 		prior := read()
 		writeFixture(t, ref, name, "{}\n")
 		read()

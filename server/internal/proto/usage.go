@@ -18,3 +18,15 @@ type UsageBucket struct {
 	Output     int64  `json:"out,omitempty"`
 	Requests   int    `json:"req,omitempty"` // model replies
 }
+
+// UsageReport is the node's usage notification. FileAgents names the adapters
+// whose windows a full report replaces. An older node omits it.
+type UsageReport struct {
+	Buckets    []UsageBucket `json:"buckets"`
+	Full       bool          `json:"full"`
+	Add        bool          `json:"add"`
+	FileAgents []string      `json:"file_agents,omitempty"`
+	Load       float64       `json:"load"`
+	CPUs       int           `json:"cpus"`
+	Launchers  bool          `json:"launchers"`
+}

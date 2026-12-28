@@ -1,14 +1,25 @@
 package node
 
 import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/klauspost/compress/zstd"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
+	"github.com/shannon0321/jarvis/server/internal/node/sessions"
+	"github.com/shannon0321/jarvis/server/internal/noderunner"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/tokenuse"
 )
 
@@ -122,7 +133,7 @@ func TestUsageStartOffset(t *testing.T) {
 	sb.WriteString(claudeReply(now, "m1", "claude-opus-5-5", 1, 0, 0, 9))
 	p := filepath.Join(t.TempDir(), "big.jsonl")
 	os.WriteFile(p, []byte(sb.String()), 0o600)
-	off := startOffset(p, int64(sb.Len()), cutoff)
+	off := testUsagePath(t, p).startOffset(cutoff)
 	if off == 0 || off > int64(old) {
 		t.Fatalf("start offset = %d, want inside the old part (%d bytes)", off, old)
 	}
@@ -158,7 +169,7 @@ func TestUsageMeterCountsAForkOnce(t *testing.T) {
 	os.WriteFile(fork, []byte(shared+claudeReply(now, "m3", "claude-opus-5-5", 10, 0, 100, 5)), 0o600)
 	os.WriteFile(sub, []byte(claudeReply(now, "a1", "claude-haiku-5-5", 1, 0, 0, 1)), 0o600)
 	m := newUsageMeter()
-	m.launcherOf = func(s string) string { return map[string]string{"s-orig": "claude", "s-fork": "sonnetcc"}[s] }
+	m.launcherOf = func(_, s string) string { return map[string]string{"s-orig": "claude", "s-fork": "sonnetcc"}[s] }
 	for _, p := range []string{orig, fork, sub} {
 		scanFile(t, m, p, now.Add(-time.Hour))
 	}
@@ -214,7 +225,7 @@ func TestUsageMeterCountsWorkflowAgents(t *testing.T) {
 	}
 	m := newUsageMeter()
 	sessions := map[string]bool{}
-	m.launcherOf = func(s string) string { sessions[s] = true; return "claude" }
+	m.launcherOf = func(_, s string) string { sessions[s] = true; return "claude" }
 	cutoff := now.Add(-usageWindow)
 	listed := 0
 	for _, f := range n.usageFiles(cutoff) {
@@ -253,7 +264,7 @@ func TestUsageMeterCountsACodexForkOnce(t *testing.T) {
 	os.WriteFile(b, []byte(history+count(1600, 500, 400, 100)), 0o600)
 	m := newUsageMeter()
 	sessions := map[string]bool{}
-	m.launcherOf = func(s string) string { sessions[s] = true; return "codex" }
+	m.launcherOf = func(_, s string) string { sessions[s] = true; return "codex" }
 	scanFile(t, m, a, now.Add(-time.Hour))
 	scanFile(t, m, b, now.Add(-time.Hour))
 	got := m.buckets[usageKey{now.Unix() / 60 * 60, "gpt-6-codex", "codex", tokenuse.Codex}]
@@ -343,6 +354,181 @@ func TestUsageMeterAcrossGenerationsAndReconnect(t *testing.T) {
 		}
 		if total != 18 || len(m.buckets) != 2 {
 			t.Fatalf("across midnight, total %d", total)
+		}
+	}
+}
+
+func TestAgyUsageMeterReconcilesNativeExportsAndAttribution(t *testing.T) {
+	n, _ := testNode(t)
+	n.dir = t.TempDir()
+	at := time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
+	start, end := at.Truncate(time.Hour), at.Truncate(time.Hour).Add(time.Hour)
+	const first = "11111111-2222-4333-8444-000000000001"
+	const second = "11111111-2222-4333-8444-000000000002"
+	const reply = `{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-01-02T03:04:00Z","model":"gemini-test","input_tokens":25,"cache_read_tokens":300,"output_tokens":12}` + "\n"
+	write := func(id, content string, stamp time.Time) {
+		t.Helper()
+		path := filepath.Join(noderunner.AgyHistory(n.dir), "brain", id, ".system_generated", "logs", "transcript.jsonl")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(first, reply+reply, at)
+	write(second, strings.Replace(reply, "DONE", "RUNNING", 1), at)
+	if files := n.usageFiles(start); len(files) != 0 {
+		t.Fatalf("legacy manager received native agy files: %+v", files)
+	}
+	n.usageFileWindows.Store(true)
+	files := n.usageFiles(start)
+	if len(files) != 2 || !files[0].firstTime([]byte(reply)).Equal(at) {
+		t.Fatalf("native usage files = %+v", files)
+	}
+
+	var meter agyUsageMeter
+	check := func(launcher string, requests int, output int64) proto.UsageBucket {
+		t.Helper()
+		buckets, changed := meter.window(t.Context(), n.usageFiles(start), start, n.usageLauncher())
+		if !changed || len(buckets) != 1 || buckets[0].Agent != tokenuse.Agy || buckets[0].Launcher != launcher ||
+			buckets[0].Requests != requests || buckets[0].Output != output || buckets[0].Input != int64(requests)*25 ||
+			buckets[0].CacheRead != int64(requests)*300 {
+			t.Fatalf("agy window = %+v, changed %t", buckets, changed)
+		}
+		return buckets[0]
+	}
+	check("", 1, 12)
+
+	// A native UUID differs from its Persona session. The inventory can arrive unchanged after the transcript.
+	const saved = `{
+		"agy-first": {"session_id":"agy-first","agy_conversation":"11111111-2222-4333-8444-000000000001","launcher":"agy-managed","started_by_persona":true},
+		"agy-second": {"session_id":"agy-second","agy_conversation":"11111111-2222-4333-8444-000000000002","launcher":"agy-managed","started_by_persona":true}
+	}`
+	if err := os.WriteFile(noderunner.AgyStatePath(n.dir), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("agy-managed", 1, 12)
+
+	// The file grows while an earlier step changes to DONE. The matching step in
+	// the other native conversation is an independent request.
+	write(second, reply+`{"type":"GENERIC"}`+"\n", at.Add(time.Second))
+	check("agy-managed", 2, 24)
+
+	// A later version of a step replaces its earlier counters.
+	write(first, reply+strings.Replace(reply, `"output_tokens":12`, `"output_tokens":16`, 1), at.Add(2*time.Second))
+	want := check("agy-managed", 2, 28)
+	if buckets, changed := meter.window(t.Context(), n.usageFiles(start), start, n.usageLauncher()); changed {
+		t.Fatalf("unchanged snapshot emitted again: %+v", buckets)
+	}
+
+	lim := &readLimiter{rate: 1 << 30, start: time.Now()}
+	backfill, err := n.backfillScan(t.Context(), n.backfillFiles(t.Context(), start, lim), start, end, lim)
+	want.Minute = start.Unix()
+	if err != nil || len(backfill) != 1 || backfill[0] != want {
+		t.Fatalf("backfill = %+v, %v, want %+v", backfill, err, want)
+	}
+}
+
+// The hub overwrites the minute it stored with what an Antigravity window says of it. While the window's start moves
+// through its oldest minute, a scan each usageEvery, that minute is sent whole or not at all: by a meter that runs, and
+// by the one a reconnect starts inside the minute. Then it leaves the window at once.
+func TestAgyUsageWindowKeepsItsOldestMinuteWhole(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	synctest.Test(t, func(t *testing.T) {
+		n, _ := testNode(t)
+		n.dir = t.TempDir()
+		n.usageFileWindows.Store(true)
+		var out bytes.Buffer
+		n.peer = rpc.New("test", &out)
+
+		oldest := time.Now().Add(-usageWindow) // the bubble's clock starts on a whole minute
+		write := func(id string, replies ...time.Duration) {
+			t.Helper()
+			var body strings.Builder
+			var last time.Time
+			for i, after := range replies {
+				last = oldest.Add(after)
+				fmt.Fprintf(&body, `{"step_index":%d,"type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"model":"gemini-test","input_tokens":25,"output_tokens":12}`+"\n",
+					i, last.Format(time.RFC3339))
+			}
+			path := filepath.Join(noderunner.AgyHistory(n.dir), "brain", id, ".system_generated", "logs", "transcript.jsonl")
+			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(body.String()), 0o600),
+				os.Chtimes(path, last, last)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("ended", 5*time.Second, 15*time.Second) // last written in the oldest minute
+		write("running", 25*time.Second, 45*time.Second, 65*time.Second)
+
+		connect := func(scans int) {
+			ctx, cancel := context.WithCancel(t.Context())
+			ready, done := make(chan struct{}), make(chan struct{})
+			close(ready)
+			go func() { defer close(done); n.meterUsage(ctx, ready) }()
+			synctest.Wait()
+			for range scans - 1 {
+				time.Sleep(usageEvery) // sleep-ok: advances only the synctest virtual clock
+				synctest.Wait()
+			}
+			cancel()
+			<-done
+		}
+		connect(3) // the window starts 0, 10 and 20 s into the minute
+		connect(6) // a reconnect: 20 to 50 s, then 0 and 10 s into the next
+
+		var got [][]proto.UsageBucket
+		for dec := json.NewDecoder(&out); dec.More(); {
+			var event struct{ Params proto.UsageReport }
+			if err := dec.Decode(&event); err != nil {
+				t.Fatal(err)
+			}
+			if p := event.Params; slices.Contains(p.FileAgents, tokenuse.Agy) {
+				slices.SortFunc(p.Buckets, func(a, b proto.UsageBucket) int { return cmp.Compare(a.Minute, b.Minute) })
+				got = append(got, p.Buckets)
+			}
+		}
+		whole := proto.UsageBucket{Minute: oldest.Unix(), Model: "gemini-test", Agent: tokenuse.Agy, Input: 100, Output: 48, Requests: 4}
+		next := proto.UsageBucket{Minute: oldest.Unix() + 60, Model: "gemini-test", Agent: tokenuse.Agy, Input: 25, Output: 12, Requests: 1}
+		if want := [][]proto.UsageBucket{{whole, next}, {whole, next}, {next}}; !slices.EqualFunc(got, want, slices.Equal[[]proto.UsageBucket]) {
+			t.Fatalf("agy windows = %+v, want %+v", got, want)
+		}
+	})
+}
+
+func TestCodexUsageMapsNativeThreadsToLaunchers(t *testing.T) {
+	n, _ := testNode(t)
+	n.dir = t.TempDir()
+	path := noderunner.CodexStatePath(n.dir, tokenuse.Codex)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const companion = `[
+		{"session_id":"codex-retired","thread":"native-ferry","launcher":"codex-old","archived":true,"updated_at":"2026-01-01T00:00:00Z"},
+		{"session_id":"codex-personal","thread":"native-personal","launcher":"codex"},
+		{"session_id":"codex-work","thread":"native-ferry","launcher":"codex-ferry"},
+		{"session_id":"","thread":"native-unmanaged"}
+	]`
+	if err := os.WriteFile(path, []byte(companion), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	n.state.Put("native-terminal", sessions.Record{Launcher: "terminal-codex"})
+	m := newUsageMeter()
+	m.launcherOf = n.usageLauncher()
+
+	at := time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
+	for _, tc := range []struct{ thread, launcher string }{
+		{"native-personal", "codex"}, {"native-ferry", "codex-ferry"}, {"native-unmanaged", ""}, {"native-terminal", "terminal-codex"},
+	} {
+		m.add(&usageFile{session: tc.thread}, tokenuse.Record{Agent: tokenuse.Codex, Time: at, Model: "gpt-test",
+			Tokens: tokenuse.Tokens{Input: 2}}, at)
+		b := m.buckets[usageKey{at.Unix(), "gpt-test", tc.launcher, tokenuse.Codex}]
+		if b == nil || b.Requests != 1 || b.Input != 2 {
+			t.Fatalf("%s usage = %+v", tc.launcher, b)
 		}
 	}
 }

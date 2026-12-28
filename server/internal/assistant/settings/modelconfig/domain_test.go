@@ -543,3 +543,28 @@ func TestMainUsesSaveThroughTheGuard(t *testing.T) {
 		t.Fatalf("guard calls %+v, want %+v", calls, want)
 	}
 }
+
+func TestGetKeepsProviderIDsAndDescribeKeepsTheCatalog(t *testing.T) {
+	t.Parallel()
+	_, d := newWorld()
+	e := entryOf(t, d, "models.kb")
+	current, err := e.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(current), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, included := got["providers"]; included || string(got["provider_ids"]) != `["launcher.api","launcher.other","launcher.plain"]` {
+		t.Fatalf("model get = %s", current)
+	}
+	described, err := e.DescribeCurrent(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var description view
+	if err := json.Unmarshal([]byte(described), &description); err != nil || description.Providers == nil {
+		t.Fatalf("model describe value = %s, %v", described, err)
+	}
+}

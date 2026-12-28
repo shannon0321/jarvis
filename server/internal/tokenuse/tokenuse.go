@@ -20,6 +20,7 @@ import (
 const (
 	Claude = "claude"
 	Codex  = "codex"
+	Agy    = "agy"
 )
 
 // Tokens are a request's tokens. Input, Output, CacheRead and CacheWrite do not overlap; CacheWrite1h is part of

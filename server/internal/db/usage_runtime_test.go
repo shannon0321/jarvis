@@ -78,3 +78,28 @@ func TestRuntimeUsageAddAndFull(t *testing.T) {
 		t.Fatalf("rollup total %d, rows %+v", total, series)
 	}
 }
+
+func TestUsageFullWindowReplacesOnlyItsFileAgents(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	now := time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
+	agy := proto.UsageBucket{Minute: now.Unix(), Model: "gemini-test", Agent: "agy", Output: 4, Requests: 1}
+	if err := d.PutUsage(ctx, "box", []proto.UsageBucket{agy}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutUsage(ctx, "box", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	bounds := []time.Time{now, now.Add(time.Minute)}
+	rows, err := d.UsageSpans(ctx, bounds, UsageByAgent)
+	if err != nil || len(rows) != 1 || rows[0].Agent != agy.Agent || rows[0].Output != agy.Output {
+		t.Fatalf("legacy replay changed agy usage: %+v, %v", rows, err)
+	}
+	rejected, err := d.PutUsages(ctx, []UsageWrite{{Machine: "box", ReplaceFrom: now, FileAgents: []string{"agy"}}})
+	if err != nil || len(rejected) != 0 {
+		t.Fatalf("replace agy window: %v, %v", rejected, err)
+	}
+	rows, err = d.UsageSpans(ctx, bounds, UsageByAgent)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("empty full agy report did not clear the window: %+v, %v", rows, err)
+	}
+}

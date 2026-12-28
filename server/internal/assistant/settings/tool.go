@@ -29,12 +29,13 @@ func (q Query) Active() bool { return q.Prefix != "" || q.Window.Active() }
 // Entry supplies the behavior registered for a setting by its owner.
 type Entry struct {
 	assistantwire.Setting
-	Get       func(context.Context) (string, error)
-	Details   func(context.Context) any
-	Prepare   func(context.Context, string, json.RawMessage) (*Change, error)
-	Title     func(i18n.Lang) string
-	NoCurrent bool
-	Meta      Meta
+	Get             func(context.Context) (string, error)
+	DescribeCurrent func(context.Context) (string, error) // supplies the full value for describe
+	Details         func(context.Context) any
+	Prepare         func(context.Context, string, json.RawMessage) (*Change, error)
+	Title           func(i18n.Lang) string
+	NoCurrent       bool
+	Meta            Meta
 }
 
 type Change struct {

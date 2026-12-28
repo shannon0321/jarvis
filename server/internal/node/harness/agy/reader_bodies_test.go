@@ -24,7 +24,7 @@ func TestReaderProjectsExactBodiesAfterStripping(t *testing.T) {
 	long := strings.Repeat("The complete explanation. ", 700)
 	planner := fmt.Sprintf(`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"content":%q,"thinking":"Detailed reasoning","model":"example-model","usage":{"input_tokens":200,"output_tokens":7},"tool_calls":[{"name":"run_command","args":{"CommandLine":"echo example"}}]}`+"\n", stamp, long)
 	compact := agyParseLine(1, "PLANNER_RESPONSE", "DONE", stamp, "Short explanation")
-	touch(writeFixture(t, ref, compactTranscriptPath, user+compact))
+	touch(writeFixture(t, ref, CompactTranscriptPath, user+compact))
 	fullPath := agyTestFile(t, ref.Root, ref.Conversation, user+planner)
 	touch(fullPath)
 	if err := ref.RecordClientInput(0, nativeTime(stamp), "example-input"); err != nil {
@@ -123,7 +123,7 @@ func TestReaderReplaysCompactBackfillAndForkPrefixes(t *testing.T) {
 	long := strings.TrimSpace(strings.Repeat("Full answer. ", 900))
 	fullPath := agyTestFile(t, ref.Root, ref.Conversation, user)
 	touch(fullPath)
-	touch(writeFixture(t, ref, compactTranscriptPath, user+short+agyParseLine(2, "GENERIC", "DONE", stamp, "Compact tail")))
+	touch(writeFixture(t, ref, CompactTranscriptPath, user+short+agyParseLine(2, "GENERIC", "DONE", stamp, "Compact tail")))
 	previous, coldPrevious := checkExactReaderProjection(t, r, ref, nil, nil)
 	appendFixture(t, fullPath, agyParseLine(1, "PLANNER_RESPONSE", "DONE", stamp, long))
 	touch(fullPath)

@@ -86,8 +86,7 @@ the host's reload back while it works.
 A new build installed over the program gets a runner of each kind at once, beside the old ones (the service starts
 it within a second). Two generations of a kind hold that start back, the current one and one draining, so a third build
 waits for the draining one to end, but only for `runnergen.DrainBound` (an hour from when the next runner registered):
-a generation that drains longer is pinned and no longer holds it back. At most `runnergen.MaxLive` (three) generations
-of a kind run, pinned ones included (`runnergen.Admit`). A pinned runner is never stopped: its sessions still move at a
+a generation that drains longer is pinned and no longer holds it back (`runnergen.Admit`). Its sessions still move at a
 quiet boundary. A runner that never registers, or ends within a minute of its start, is started again after 10 seconds
 and then after twice as long each time, up to 10 minutes: registering is the proof of a build, and until one does the
 older generation serves. The host (`node/runnergen`) then:

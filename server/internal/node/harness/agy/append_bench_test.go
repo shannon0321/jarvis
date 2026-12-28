@@ -33,7 +33,7 @@ func BenchmarkSettledReaderHeap(b *testing.B) {
 	for i := range refs {
 		refs[i] = Ref{root, fmt.Sprintf("11111111-2222-4333-8444-%012d", i)}
 		writeFixture(b, refs[i], TranscriptPath, full.String())
-		writeFixture(b, refs[i], compactTranscriptPath, compact.String())
+		writeFixture(b, refs[i], CompactTranscriptPath, compact.String())
 	}
 	// Use the same resident population even when the two builds charge different bytes.
 	budget := maxGenerationBytes
@@ -72,7 +72,7 @@ func BenchmarkWatchedNonAppendRefresh(b *testing.B) {
 		b.Run(change, func(b *testing.B) {
 			ref := Ref{b.TempDir(), agyTestID}
 			fullPath := writeFixture(b, ref, TranscriptPath, full.String())
-			compactPath := writeFixture(b, ref, compactTranscriptPath, compact.String())
+			compactPath := writeFixture(b, ref, CompactTranscriptPath, compact.String())
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {

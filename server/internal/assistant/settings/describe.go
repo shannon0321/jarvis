@@ -32,7 +32,11 @@ func (d *Domain[P]) describe(ctx context.Context, key string, entries []Entry) (
 		if len(e.Meta.Schema) > 0 {
 			in.Schema = string(e.Meta.Schema)
 		}
-		if !e.NoCurrent && e.Get != nil {
+		if !e.NoCurrent && e.DescribeCurrent != nil {
+			if v, err := e.DescribeCurrent(ctx); err == nil {
+				in.Current = v
+			}
+		} else if !e.NoCurrent && e.Get != nil {
 			if v, err := e.Get(ctx); err == nil {
 				in.Current = textfmt.Clip(textfmt.OneLine(v), 400)
 			}

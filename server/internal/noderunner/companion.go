@@ -22,7 +22,7 @@ func CompanionEnv(dir string, env ...string) []string {
 func CodexConfig(dialect, dir, exe string, resolve func(string) (codex.Profile, bool), tickets codex.TicketIssuer,
 	logf func(string, ...any)) codex.Config {
 	return codex.Config{Dialect: dialect, Profiles: []codex.Profile{{Name: dialect, Env: CompanionEnv(dir)}},
-		PersonaExecutable: exe, State: filepath.Join(dir, "companions", dialect+".json"), ResolveProfile: resolve,
+		PersonaExecutable: exe, State: CodexStatePath(dir, dialect), ResolveProfile: resolve,
 		ResolveRestrictedAssetRecovery: func(launcher string) (launchpolicy.RestrictedAssetRecovery, bool, error) {
 			return launchpolicy.ReadRestrictedAssetRecovery(dir, launcher)
 		},
@@ -55,4 +55,9 @@ func WriteCompanionMCP(program, sessionID, path, ticket string) error {
 		_ = os.Remove(tmp.Name())
 	}
 	return err
+}
+
+// CodexStatePath is the on-disk companion inventory for a Codex dialect.
+func CodexStatePath(dir, dialect string) string {
+	return filepath.Join(dir, "companions", dialect+".json")
 }

@@ -17,7 +17,7 @@ func live(kind, gen, exe string, at time.Duration) noderunner.Entry {
 }
 
 // Two generations of a kind run (the current one and one draining) and a third build is installed: its runner starts
-// once the oldest has drained past DrainBound and not before; MaxLive holds.
+// once the oldest has drained past DrainBound and not before.
 func TestAThirdBuildStartsOnceTheOldestHasDrainedPastTheBound(t *testing.T) {
 	t.Parallel()
 	entries := []noderunner.Entry{live("agy", "build-1", "fp-1", 0), live("agy", "build-2", "fp-2", time.Hour)}
@@ -41,19 +41,34 @@ func TestAThirdBuildStartsOnceTheOldestHasDrainedPastTheBound(t *testing.T) {
 	if _, start := Admit(late, "codex", "fp-3"); !start {
 		t.Fatal("another kind was held back")
 	}
+}
 
-	// The third runs: it is current, and a fourth build waits whatever drains, MaxLive generations being alive.
-	third := append(entries, live("agy", "build-3", "fp-3", 3*time.Hour))
-	now := lineupStart.Add(30 * time.Hour)
-	lineup := Lineup(third, "fp-3", now)
-	if running, _ := Admit(lineup, "agy", "fp-3"); !running {
-		t.Fatal("the installed build's runner is not seen running")
-	}
-	if !lineup[2].Current || !lineup[2].Installed || !lineup[0].Pinned || !lineup[1].Pinned {
-		t.Fatalf("three generations: %+v", lineup)
-	}
-	if _, start := Admit(Lineup(third, "fp-4", now), "agy", "fp-4"); start {
-		t.Fatalf("a fourth generation started beside %d live ones", MaxLive)
+func TestPinnedRunnersDoNotBlockNewGenerations(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"agy", "codex", "claude"} {
+		t.Run(kind, func(t *testing.T) {
+			entries := []noderunner.Entry{live(kind, "build-1", "fp-1", 0), live(kind, "build-2", "fp-2", time.Hour),
+				live(kind, "build-3", "fp-3", 3*time.Hour)}
+			now := lineupStart.Add(5 * time.Hour)
+			for _, exe := range []string{"fp-4", "fp-5"} {
+				lineup := Lineup(entries, exe, now)
+				if !lineup[0].Pinned || !lineup[1].Pinned || !lineup[len(lineup)-1].Current {
+					t.Fatalf("before %s: %+v", exe, lineup)
+				}
+				if running, start := Admit(lineup, kind, exe); running || !start {
+					t.Fatalf("before %s: running %t, start %t", exe, running, start)
+				}
+				entries = append(entries, live(kind, exe, exe, now.Sub(lineupStart)))
+				lineup = Lineup(entries, exe, now)
+				if g := lineup[len(lineup)-1]; !g.Current || !g.Installed || g.Pinned {
+					t.Fatalf("after %s: %+v", exe, lineup)
+				}
+				if running, start := Admit(lineup, kind, exe); !running || start {
+					t.Fatalf("after %s: running %t, start %t", exe, running, start)
+				}
+				now = now.Add(DrainBound + time.Minute)
+			}
+		})
 	}
 }
 

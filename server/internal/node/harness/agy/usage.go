@@ -2,6 +2,7 @@ package agy
 
 import (
 	"cmp"
+	"encoding/json"
 	"math"
 	"slices"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
+	"github.com/shannon0321/jarvis/server/internal/tokenuse"
 )
 
 // ContextWindow is the default 1M context window for Antigravity models when neither the
@@ -447,4 +449,31 @@ func (h *Projection) FillInfoWithPolicy(info map[string]any, policy ContextUsage
 	if bd := s.ContextBreakdown(); bd != nil {
 		info["context_breakdown"] = bd
 	}
+}
+
+// UsageParser reads the model requests in the native compact transcript.
+type UsageParser struct{}
+
+func (UsageParser) Line(line []byte) (tokenuse.Record, bool) {
+	var row struct {
+		Type      string `json:"type"`
+		Status    string `json:"status"`
+		Index     *int   `json:"step_index"`
+		CreatedAt string `json:"created_at"`
+		Model     string `json:"model"`
+		agyStepUsage
+		Usage *agyStepUsage `json:"usage"`
+	}
+	if json.Unmarshal(line, &row) != nil || row.Type != "PLANNER_RESPONSE" || row.Index == nil || isAgyStepRunning(row.Status) {
+		return tokenuse.Record{}, false
+	}
+	at := nativeTime(row.CreatedAt)
+	step := agyStep{Model: row.Model, agyStepUsage: row.agyStepUsage, Usage: row.Usage}
+	u, _, ok := step.tokenUsage()
+	tokens := tokenuse.Tokens{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, CacheWrite1h: u.CacheWrite1h}
+	if at.IsZero() || !ok || tokens.Zero() {
+		return tokenuse.Record{}, false
+	}
+	// The adapter scopes this native step index to its conversation.
+	return tokenuse.Record{Agent: tokenuse.Agy, Time: at, Model: u.Model, Key: strconv.Itoa(*row.Index), Tokens: tokens}, true
 }

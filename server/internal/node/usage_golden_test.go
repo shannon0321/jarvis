@@ -79,7 +79,7 @@ func TestUsageMeterGolden(t *testing.T) {
 	}
 	// The live meter over everything (a cutoff before every fixture), each file's replies under its session.
 	m := newUsageMeter()
-	m.launcherOf = func(s string) string { return "launcher-of-" + s }
+	m.launcherOf = func(_, s string) string { return "launcher-of-" + s }
 	var cutoff time.Time
 	for _, f := range n.usageFiles(cutoff) {
 		got.Files++

@@ -18,10 +18,6 @@ import (
 // boundary.
 const DrainBound = time.Hour
 
-// MaxLive is how many generations of one kind may run at once, pinned ones included: a further build waits for one
-// of them to end.
-const MaxLive = 3
-
 // Generation is a live runner as the registry (noderunner) has it, and what the lineup makes of it.
 type Generation struct {
 	noderunner.Record
@@ -72,10 +68,9 @@ func Lineup(entries []noderunner.Entry, installed string, now time.Time) []Gener
 }
 
 // Admit says, for kind, whether the installed build's runner runs already, and whether the service may start it now:
-// fewer than MaxLive generations of the kind run, and fewer than two hold it back (the current one and one draining
-// within DrainBound).
+// fewer than two generations hold it back (the current one and one draining within DrainBound).
 func Admit(lineup []Generation, kind, installed string) (running, start bool) {
-	live, holding := 0, 0
+	holding := 0
 	for _, g := range lineup {
 		if g.Kind != kind {
 			continue
@@ -83,12 +78,11 @@ func Admit(lineup []Generation, kind, installed string) (running, start bool) {
 		if g.Exe == installed {
 			return true, false
 		}
-		live++
 		if !g.Pinned {
 			holding++
 		}
 	}
-	return false, live < MaxLive && holding < 2
+	return false, holding < 2
 }
 
 // Report is lineup as node.info and the node.runners event say it; installed is the installed build's generation

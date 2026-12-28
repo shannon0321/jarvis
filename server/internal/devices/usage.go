@@ -99,16 +99,13 @@ type usageWrite struct {
 	machine     string
 	buckets     []proto.UsageBucket
 	replaceFrom time.Time
+	fileAgents  []string
 	add         bool
 }
 
 // onUsage takes a node's "usage" notification: the island's sums (in memory), and Postgres for the charts.
 func (d *Devices) onUsage(machine string, params json.RawMessage, now time.Time) {
-	var p struct {
-		Buckets []proto.UsageBucket `json:"buckets"`
-		Full    bool                `json:"full"`
-		Add     bool                `json:"add"`
-	}
+	var p proto.UsageReport
 	if json.Unmarshal(params, &p) != nil {
 		return
 	}
@@ -125,6 +122,7 @@ func (d *Devices) onUsage(machine string, params json.RawMessage, now time.Time)
 	w := usageWrite{machine: machine, buckets: p.Buckets, add: p.Add}
 	if p.Full {
 		w.replaceFrom = now.Add(-usageNodeWindow).Truncate(time.Minute).Add(time.Minute)
+		w.fileAgents = p.FileAgents
 	}
 	select {
 	case d.usageWrites <- w:
@@ -255,7 +253,7 @@ func (d *Devices) saveUsage(ctx context.Context, st usageStore, writes []usageWr
 	}
 	batch := make([]db.UsageWrite, len(writes))
 	for i, w := range writes {
-		batch[i] = db.UsageWrite{Machine: w.machine, Buckets: w.buckets, ReplaceFrom: w.replaceFrom, Add: w.add}
+		batch[i] = db.UsageWrite{Machine: w.machine, Buckets: w.buckets, ReplaceFrom: w.replaceFrom, FileAgents: w.fileAgents, Add: w.add}
 	}
 	wctx, cancel := context.WithTimeout(ctx, usageWriteTimeout)
 	defer cancel()

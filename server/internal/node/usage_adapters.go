@@ -1,18 +1,26 @@
 package node
 
 import (
+	"context"
+	"io"
+	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
+	"github.com/shannon0321/jarvis/server/internal/noderunner"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/tokenuse"
 )
 
 // Where each agent keeps its token usage and how to read it: an adapter per
 // agent says which files hold it, which session a file belongs to (its launcher is the session's) and parses its lines
-// (tokenuse). The usage meter and the backfill read every adapter's files the same way: what a file gained since the
-// last scan, from about the window's start in a big one, a request counted once across files.
+// (tokenuse). Append-only files are metered incrementally. Antigravity rewrites native steps, so both
+// live usage and backfill project its current export by step index.
 
 // usageAdapter is one agent's records of token usage.
 type usageAdapter interface {
@@ -29,7 +37,134 @@ type usageAdapter interface {
 // usageAdapters are the agents whose usage this node meters from files, in the order their files are read (a request
 // in two agents' files is counted in the first one's).
 func (n *Node) usageAdapters() []usageAdapter {
-	return []usageAdapter{claudeUsage{}, codexUsage{tokenuse.Codex, (*Node).meteredCodexHomes}}
+	adapters := []usageAdapter{claudeUsage{}, codexUsage{tokenuse.Codex, (*Node).meteredCodexHomes}}
+	if n.agyUsageEnabled() {
+		adapters = append(adapters, agyUsage{})
+	}
+	return adapters
+}
+
+func (n *Node) agyUsageEnabled() bool {
+	return n.usageFileWindows.Load() && n.sessionScope == nil
+}
+
+// agyUsage reads the native Antigravity exports in Persona's managed history.
+type agyUsage struct{}
+
+func (agyUsage) agent() string           { return tokenuse.Agy }
+func (agyUsage) parser() tokenuse.Parser { return agy.UsageParser{} }
+
+func (agyUsage) paths(n *Node, _ time.Time) []string {
+	paths, _ := filepath.Glob(filepath.Join(noderunner.AgyHistory(n.dir), "brain", "*", agy.CompactTranscriptPath))
+	return paths
+}
+
+func (agyUsage) session(path string) string {
+	return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+}
+
+// agyUsageMeter retains each changed export's latest steps. It projects the
+// window again with the current launchers, so late attribution replaces the
+// earlier buckets without rereading the unchanged export.
+type agyUsageMeter struct {
+	files     map[string]agyUsageFile
+	published map[usageKey]*proto.UsageBucket
+}
+
+type agyUsageFile struct {
+	info    os.FileInfo
+	records map[string]tokenuse.Record
+}
+
+func (a *agyUsageMeter) window(ctx context.Context, files []usagePath, cutoff time.Time, launcherOf func(string, string) string) ([]proto.UsageBucket, bool) {
+	if a.files == nil {
+		a.files = make(map[string]agyUsageFile)
+	}
+	for _, f := range files {
+		if f.ad.agent() != tokenuse.Agy || f.sameSnapshot(a.files[f.path].info) {
+			continue
+		}
+		if snapshot, ok := f.agySnapshot(ctx, nil); ok {
+			a.files[f.path] = snapshot
+		}
+	}
+	m := newUsageMeter()
+	m.launcherOf = launcherOf
+	for path, f := range a.files {
+		if !f.info.ModTime().After(cutoff) {
+			delete(a.files, path)
+			continue
+		}
+		m.addAgySnapshot((agyUsage{}).session(path), f, cutoff)
+	}
+	if ctx.Err() != nil || (a.published != nil && maps.EqualFunc(a.published, m.buckets, func(a, b *proto.UsageBucket) bool { return *a == *b })) {
+		return nil, false
+	}
+	a.published = m.buckets
+	out := make([]proto.UsageBucket, 0, len(m.buckets))
+	for _, b := range m.buckets {
+		out = append(out, *b)
+	}
+	return out, true
+}
+
+func (f usagePath) sameSnapshot(info os.FileInfo) bool {
+	return info != nil && os.SameFile(f.st, info) && f.st.Size() == info.Size() && f.st.ModTime().Equal(info.ModTime())
+}
+
+func (f usagePath) agySnapshot(ctx context.Context, lim *readLimiter) (agyUsageFile, bool) {
+	file, err := os.Open(f.path)
+	if err != nil {
+		return agyUsageFile{}, false
+	}
+	defer file.Close()
+	var input io.Reader = io.NewSectionReader(file, 0, f.st.Size())
+	if lim != nil {
+		input = &limitedReader{ctx: ctx, r: input, lim: lim}
+	}
+	parser := f.ad.parser()
+	records := make(map[string]tokenuse.Record)
+	prefix := tokenuse.Agy + ":" + f.ad.session(f.path) + ":"
+	eachLineAt(input, func(line []byte, _, _ int64) bool {
+		if r, ok := parser.Line(line); ok {
+			r.Key = prefix + r.Key
+			records[r.Key] = r
+		}
+		return ctx.Err() == nil
+	})
+	info, err := file.Stat()
+	if err != nil || !f.sameSnapshot(info) || ctx.Err() != nil {
+		return agyUsageFile{}, false
+	}
+	return agyUsageFile{info: info, records: records}, true
+}
+
+func (m *usageMeter) addAgySnapshot(session string, f agyUsageFile, cutoff time.Time) {
+	uf := &usageFile{session: session}
+	for _, r := range f.records {
+		m.add(uf, r, cutoff)
+	}
+}
+
+// usageLauncher resolves native identities against the inventories for this scan.
+func (n *Node) usageLauncher() func(agent, id string) string {
+	codexLaunchers := codex.StoredThreadLaunchers(noderunner.CodexStatePath(n.dir, tokenuse.Codex))
+	var agyLaunchers map[string]string
+	if n.agyUsageEnabled() {
+		agyLaunchers = agyruntime.StoredConversationLaunchers(noderunner.AgyStatePath(n.dir))
+	}
+	return func(agent, id string) string {
+		switch agent {
+		case tokenuse.Agy:
+			return agyLaunchers[id]
+		case tokenuse.Codex:
+			if launcher, managed := codexLaunchers[id]; managed {
+				return launcher
+			}
+		}
+		state, _ := n.state.Get(id)
+		return state.Launcher
+	}
 }
 
 // usageAgents are the agents this node meters.

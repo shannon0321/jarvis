@@ -346,3 +346,28 @@ func TestAgyDiskExportDoesNotRegressLiveACPContextOrActivity(t *testing.T) {
 		t.Fatalf("post-compaction live ACP context regressed to %d", freshPost.ContextTokens)
 	}
 }
+
+func TestUsageParser(t *testing.T) {
+	p := UsageParser{}
+	const reply = `{"type":"PLANNER_RESPONSE","step_index":0,"created_at":"2026-01-02T03:04:05Z","model":"gemini-test","input_tokens":9,"cache_read_tokens":40,"output_tokens":4}`
+	r, ok := p.Line([]byte(reply))
+	if !ok || r.Agent != "agy" || r.Model != "gemini-test" || r.Key == "" || r.Time.Format(time.RFC3339) != "2026-01-02T03:04:05Z" ||
+		r.Input != 9 || r.CacheRead != 40 || r.Output != 4 {
+		t.Fatalf("usage = %+v, %t", r, ok)
+	}
+	partial, ok := p.Line([]byte(`{"type":"PLANNER_RESPONSE","step_index":1,"created_at":"2026-01-02T03:04:05Z","output_tokens":3}`))
+	if !ok || partial.Key == r.Key || partial.Model != "" || partial.Output != 3 || partial.Input != 0 || partial.CacheRead != 0 {
+		t.Fatalf("partial usage = %+v, %t", partial, ok)
+	}
+	for _, line := range []string{
+		`{"type":"PLANNER_RESPONSE","step_index":0,"output_tokens":4}`,
+		`{"type":"PLANNER_RESPONSE","created_at":"2026-01-02T03:04:05Z","output_tokens":4}`,
+		`{"type":"PLANNER_RESPONSE","step_index":0,"created_at":"2026-01-02T03:04:05Z"}`,
+		`{"type":"CHECKPOINT","step_index":0,"created_at":"2026-01-02T03:04:05Z","input_tokens":9}`,
+		`{"type":"PLANNER_RESPONSE"`,
+	} {
+		if r, ok := p.Line([]byte(line)); ok {
+			t.Errorf("counted %s: %+v", line, r)
+		}
+	}
+}

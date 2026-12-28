@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"context"
+	"errors"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/tokenuse"
 )
 
 // Token usage backfill (#9484): the hub keeps the token usage history from the
@@ -209,7 +211,7 @@ func (n *Node) backfillFiles(ctx context.Context, since time.Time, lim *readLimi
 			nr, _ := io.ReadFull(fh, buf)
 			fh.Close()
 			_ = lim.wait(ctx, nr)
-			f.first = firstTime(buf[:nr])
+			f.first = f.firstTime(buf[:nr])
 		}
 		out = append(out, f)
 	}
@@ -244,12 +246,22 @@ func (f backfillFile) overlaps(start, end time.Time) bool {
 func (n *Node) backfillScan(ctx context.Context, files []backfillFile, start, end time.Time, lim *readLimiter) ([]proto.UsageBucket, error) {
 	m := newUsageMeter()
 	m.step, m.until, m.seen = 3600, end, map[uint64]struct{}{}
-	m.launcherOf = func(session string) string {
-		st, _ := n.state.Get(session)
-		return st.Launcher
-	}
+	m.launcherOf = n.usageLauncher()
 	for _, f := range files {
 		if !f.overlaps(start, end) {
+			continue
+		}
+		if f.ad.agent() == tokenuse.Agy {
+			info, err := os.Stat(f.path)
+			if err != nil {
+				return nil, err
+			}
+			f.st = info
+			snapshot, ok := f.agySnapshot(ctx, lim)
+			if !ok {
+				return nil, errors.Join(ctx.Err(), errors.New("Antigravity usage export changed during backfill"))
+			}
+			m.addAgySnapshot(f.ad.session(f.path), snapshot, start)
 			continue
 		}
 		if _, err := m.scanSlice(ctx, f.usagePath, start, end, lim); err != nil {
@@ -294,7 +306,7 @@ func (m *usageMeter) scanSlice(ctx context.Context, f usagePath, start, end time
 	var input io.Reader = fh
 	var off, probed int64
 	if plain, ok := fh.(*os.File); ok {
-		off, probed = startOffsetFrom(f.path, f.st.Size(), start, backfillSmall)
+		off, probed = f.startOffsetFrom(start, backfillSmall)
 		input = io.NewSectionReader(plain, off, f.st.Size()-off)
 	}
 	if err := lim.wait(ctx, int(probed)); err != nil { // the search's reads count against the rate too
@@ -304,7 +316,7 @@ func (m *usageMeter) scanSlice(ctx context.Context, f usagePath, start, end time
 	r := &limitedReader{ctx: ctx, r: input, lim: lim}
 	past := 0
 	read = off + eachLineAt(r, func(line []byte, _, _ int64) bool {
-		if ts := firstTime(line); !ts.IsZero() {
+		if ts := f.firstTime(line); !ts.IsZero() {
 			if ts.Before(end) {
 				past = 0
 			} else if past++; past >= backfillPast {

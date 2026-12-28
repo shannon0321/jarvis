@@ -85,10 +85,11 @@ func (d *Domain) entry(u Use) settings.Entry {
 	about := prompts.RenderModelUseSetting(prompts.ModelUseSetting{Name: d.deps.Name(i18n.En, u.ID), Parent: parent,
 		ReadOnly: !u.Own, Launcher: u.Kind == "launcher", ConfigDir: u.ConfigDirs})
 	entry := settings.Entry{
-		Setting: assistantwire.Setting{Key: u.key(), Title: d.deps.Name(i18n.En, u.ID), Actions: actions, About: about, Value: value},
-		Get:     func(ctx context.Context) (string, error) { return d.get(ctx, u) },
-		Title:   func(l i18n.Lang) string { return d.deps.Name(l, u.ID) },
-		Meta:    meta,
+		Setting:         assistantwire.Setting{Key: u.key(), Title: d.deps.Name(i18n.En, u.ID), Actions: actions, About: about, Value: value},
+		Get:             func(ctx context.Context) (string, error) { return d.get(ctx, u, false) },
+		DescribeCurrent: func(ctx context.Context) (string, error) { return d.get(ctx, u, true) },
+		Title:           func(l i18n.Lang) string { return d.deps.Name(l, u.ID) },
+		Meta:            meta,
 		Prepare: func(ctx context.Context, action string, raw json.RawMessage) (*settings.Change, error) {
 			switch action {
 			case "set":
@@ -150,18 +151,20 @@ type view struct {
 	Fields        []string `json:"fields"`
 	Status        string   `json:"status,omitempty"`
 	ProviderIDs   []string `json:"provider_ids"`
-	Providers     any      `json:"providers"`
+	Providers     any      `json:"providers,omitempty"`
 }
 
-func (d *Domain) get(ctx context.Context, u Use) (string, error) {
+func (d *Domain) get(ctx context.Context, u Use, includeProviders bool) (string, error) {
 	p, err := d.deps.Read(ctx, u.ID)
 	if err != nil {
 		return "", err
 	}
 	f := p.Facts()
-	_, providers := p.View(ctx)
 	v := view{Key: u.key(), Effective: f.Effective, Inherits: !u.Own || f.Override.Provider == "", InheritedFrom: f.InheritedFrom,
-		Revision: f.Revision, Override: f.Override, ReadOnly: !u.Own, Fields: f.Fields, Status: f.Status, ProviderIDs: f.ProviderIDs, Providers: providers}
+		Revision: f.Revision, Override: f.Override, ReadOnly: !u.Own, Fields: f.Fields, Status: f.Status, ProviderIDs: f.ProviderIDs}
+	if includeProviders {
+		_, v.Providers = p.View(ctx)
+	}
 	if u.Parent != "" {
 		v.Follows = keyPrefix + u.Parent
 	}

@@ -62,7 +62,7 @@ func (r *Reader) WatchChanges(ctx context.Context, ref Ref, notify func(), activ
 					return
 				}
 				switch filepath.Base(event.Name) {
-				case filepath.Base(TranscriptPath), filepath.Base(compactTranscriptPath), overlayPath, inputPath:
+				case filepath.Base(TranscriptPath), filepath.Base(CompactTranscriptPath), overlayPath, inputPath:
 					mark.changes.Add(1) // before notify: the read it starts goes to the disk
 					notify()
 				}
@@ -111,6 +111,6 @@ func (g *generation) unchanged(mark *watchMark, seen uint64) bool {
 		}
 		return sameFile(info, was)
 	}
-	return same(TranscriptPath, g.full.file) && same(compactTranscriptPath, g.compact.file) &&
+	return same(TranscriptPath, g.full.file) && same(CompactTranscriptPath, g.compact.file) &&
 		same(overlayPath, g.overlayFile) && same(inputPath, g.inputFile)
 }

@@ -46,7 +46,7 @@ func TestUsageCodexSegmentsAndOldRollouts(t *testing.T) {
 
 	m := newUsageMeter()
 	sessions := map[string]bool{}
-	m.launcherOf = func(s string) string { sessions[s] = true; return "codex" }
+	m.launcherOf = func(_, s string) string { sessions[s] = true; return "codex" }
 	cutoff := now.Add(-usageWindow)
 	listed := map[string]bool{}
 	for _, f := range n.usageFiles(cutoff) {

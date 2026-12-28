@@ -23,7 +23,7 @@ import (
 
 const (
 	TranscriptPath        = ".system_generated/logs/transcript_full.jsonl"
-	compactTranscriptPath = ".system_generated/logs/transcript.jsonl"
+	CompactTranscriptPath = ".system_generated/logs/transcript.jsonl"
 )
 
 var conversationID = lazyre.New(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -388,7 +388,7 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, mark *watchM
 	if err != nil {
 		return readResult{}, err
 	}
-	compact, err := readNativeExport(brain, ref.Conversation, compactTranscriptPath, before, true)
+	compact, err := readNativeExport(brain, ref.Conversation, CompactTranscriptPath, before, true)
 	if err != nil {
 		return readResult{}, err
 	}
@@ -538,7 +538,7 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, mark *watchM
 	next.projection = h
 	currentOverlay, _ := regularStat(brain, overlayPath)
 	currentInputs, _ := regularStat(brain, inputPath)
-	if exportStillContains(brain, TranscriptPath, full) && exportStillContains(brain, compactTranscriptPath, compact) &&
+	if exportStillContains(brain, TranscriptPath, full) && exportStillContains(brain, CompactTranscriptPath, compact) &&
 		sameFile(ovFile, currentOverlay) && sameFile(inputFile, currentInputs) && r.commit(ref, before, next, mark) {
 		if r.onUnhandledEvent != nil && len(h.unhandled) > 0 {
 			seen := make(map[string]UnhandledEvent)
@@ -613,7 +613,7 @@ func restoreExports(brain *os.Root, full, compact *nativeExport) error {
 	if err := full.restoreBodies(brain, TranscriptPath); err != nil {
 		return err
 	}
-	return compact.restoreBodies(brain, compactTranscriptPath)
+	return compact.restoreBodies(brain, CompactTranscriptPath)
 }
 
 // A remap needs bodies, but keeps the revision already compared with the preceding generation.

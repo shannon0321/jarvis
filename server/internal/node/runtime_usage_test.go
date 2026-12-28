@@ -125,6 +125,11 @@ func TestDaemonUsageReportNamespace(t *testing.T) {
 
 func TestRuntimeUsageFileAgentBoundary(t *testing.T) {
 	n, _ := testNode(t)
+	// A manager that has not announced UsageFileWindows replaces only Claude's and Codex's windows.
+	if got, want := n.usageAgents(), []string{tokenuse.Claude, tokenuse.Codex}; !slices.Equal(got, want) {
+		t.Fatalf("file meter for a legacy manager: %v, want %v", got, want)
+	}
+	n.usageFileWindows.Store(true)
 	got, want := n.usageAgents(), tokenuse.FileAgents()
 	slices.Sort(got)
 	slices.Sort(want)

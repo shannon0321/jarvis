@@ -9,7 +9,7 @@
 // before) comes to the same decisions, and a draining runner that is left alone is told to stop draining.
 //
 // The service and the host read the same registry for which generations run (Lineup): when the service may start the
-// installed build's runner (Admit: a generation drained past DrainBound no longer holds it back, within MaxLive), and
+// installed build's runner (Admit: a generation drained past DrainBound no longer holds it back), and
 // what the host reports to the manager (Builds).
 package runnergen
 

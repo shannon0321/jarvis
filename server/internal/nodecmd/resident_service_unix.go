@@ -166,8 +166,8 @@ func rotateNodeAttachLog(path string, limit int64) error {
 
 // ensureRunners starts, for each kind PERSONA_NODE_RUNNERS names, a runner (noderunner) of the build installed at exe
 // when none alive runs it: an older generation still alive drains to it (runnergen). Two generations of a kind hold the
-// start back (the current and one draining), except one that has drained past runnergen.DrainBound, and at most
-// runnergen.MaxLive run at once (runnergen.Admit). A runner that never registers, or ends soon after it did, is started
+// start back (the current and one draining). A generation past runnergen.DrainBound stops holding it back
+// (runnergen.Admit). A runner that never registers, or ends soon after it did, is started
 // again at a growing pace (runnerStart) while the older generation keeps serving; another build starts at once. The
 // runner names its own generation. Leave an unchecked replacement for the next service pass.
 func ensureRunners(exe, dir string, checked os.FileInfo) {

@@ -3,7 +3,6 @@ package node
 import (
 	"bytes"
 	"context"
-	"github.com/shannon0321/jarvis/server/internal/transcript"
 	"hash/fnv"
 	"io"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/sysmon"
 	"github.com/shannon0321/jarvis/server/internal/tokenuse"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 // Token usage of every agent on this machine, for the Dynamic Island's TPM / today's tokens / requests.
@@ -62,8 +62,8 @@ type usageMeter struct {
 	// counted: every reply counted in the window (its record's Key: Claude's message id, Codex's timestamp and running
 	// total), and the minute it is in, so a fork's copy of it in another file is not counted again.
 	counted map[string]int64
-	// launcherOf names the launcher of a session ("" unknown); nil: none.
-	launcherOf func(session string) string
+	// launcherOf resolves a session or native ID ("" unknown); nil: none.
+	launcherOf func(agent, id string) string
 	sent       bool // the first report (full) is out
 	sentAt     time.Time
 	// The backfill's (usage_backfill.go): step, its buckets' seconds (0: a minute); until, where it stops counting
@@ -87,9 +87,15 @@ type usagePath struct {
 	ad   usageAdapter
 }
 
+func (f usagePath) firstTime(b []byte) time.Time {
+	if f.ad.agent() == tokenuse.Agy {
+		return firstUsageTime(b, `"created_at":"`)
+	}
+	return firstUsageTime(b, `"timestamp":"`)
+}
+
 // usageFiles lists the files that may hold usage of the window, every adapter's (usageAdapters): Claude Code's
-// transcripts (every config directory, their subagents and their workflow runs' agents), Codex's and the compatible
-// CLI's rollouts.
+// transcripts, Codex's rollouts and Antigravity's managed exports.
 func (n *Node) usageFiles(cutoff time.Time) []usagePath {
 	var out []usagePath
 	for _, ad := range n.usageAdapters() {
@@ -116,20 +122,24 @@ func (n *Node) meterUsage(ctx context.Context, stateLoaded <-chan struct{}) {
 		return
 	}
 	m := newUsageMeter()
-	m.launcherOf = func(session string) string {
-		st, _ := n.state.Get(session)
-		return st.Launcher
-	}
+	var agyMeter agyUsageMeter
 	t := time.NewTicker(usageEvery)
 	defer t.Stop()
 	for {
 		now := time.Now()
 		cutoff := now.Add(-usageWindow)
-		for _, f := range n.usageFiles(cutoff) {
+		// Antigravity's window is summed again on each scan, and the hub overwrites the minutes it stored with it: the
+		// window and the files it is read from start at a whole minute, or the oldest one's total would shrink.
+		agyCutoff := cutoff.Truncate(time.Minute)
+		m.launcherOf = n.usageLauncher()
+		files := n.usageFiles(agyCutoff)
+		for _, f := range files {
 			if ctx.Err() != nil {
 				return
 			}
-			m.scan(f, cutoff)
+			if f.ad.agent() != tokenuse.Agy && f.st.ModTime().After(cutoff) {
+				m.scan(f, cutoff)
+			}
 		}
 		m.prune(cutoff)
 		n.flushRuntimeUsage()
@@ -137,6 +147,12 @@ func (n *Node) meterUsage(ctx context.Context, stateLoaded <-chan struct{}) {
 			if params, ok := m.report(now); ok {
 				params["load"], params["cpus"] = loadAverage(), runtime.NumCPU()
 				_ = n.peer.Notify("usage", params)
+			}
+			if n.agyUsageEnabled() {
+				if buckets, changed := agyMeter.window(ctx, files, agyCutoff, m.launcherOf); changed {
+					_ = n.peer.Notify("usage", proto.UsageReport{Buckets: buckets, Full: true, FileAgents: []string{tokenuse.Agy},
+						Load: loadAverage(), CPUs: runtime.NumCPU(), Launchers: true})
+				}
 			}
 		}
 		select {
@@ -160,7 +176,7 @@ func (m *usageMeter) scan(f usagePath, cutoff time.Time) {
 	if uf == nil {
 		var off int64
 		if !compressed {
-			off = startOffset(f.path, f.st.Size(), cutoff)
+			off = f.startOffset(cutoff)
 		}
 		uf = newUsageFile(f, off)
 		m.files[f.path] = uf
@@ -233,7 +249,7 @@ func (m *usageMeter) add(uf *usageFile, r tokenuse.Record, cutoff time.Time) {
 	}
 	launcher := ""
 	if m.launcherOf != nil && session != "" {
-		launcher = m.launcherOf(session)
+		launcher = m.launcherOf(r.Agent, session)
 	}
 	uf.skip, uf.at = false, usageKey{minute, model, launcher, r.Agent}
 	m.addTo(uf.at, r.Tokens, true)
@@ -296,18 +312,19 @@ func (m *usageMeter) report(now time.Time) (map[string]any, bool) {
 
 // startOffset finds where in a big file the window starts: lines are written in time order, so step back from the
 // end until a line is older than the cutoff. Small files are read whole (lines before the cutoff are skipped anyway).
-func startOffset(path string, size int64, cutoff time.Time) int64 {
-	off, _ := startOffsetFrom(path, size, cutoff, 4<<20)
+func (f usagePath) startOffset(cutoff time.Time) int64 {
+	off, _ := f.startOffsetFrom(cutoff, 4<<20)
 	return off
 }
 
 // startOffsetFrom is startOffset with files of up to small bytes read whole (the backfill's weeks take less); probed
 // is what the search read (the backfill counts it against its rate).
-func startOffsetFrom(path string, size int64, cutoff time.Time, small int64) (off, probed int64) {
+func (p usagePath) startOffsetFrom(cutoff time.Time, small int64) (off, probed int64) {
+	size := p.st.Size()
 	if size <= small {
 		return 0, 0
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(p.path)
 	if err != nil {
 		return 0, 0
 	}
@@ -325,20 +342,19 @@ func startOffsetFrom(path string, size int64, cutoff time.Time, small int64) (of
 		if nl < 0 {
 			continue // inside a long line: step further back
 		}
-		if ts := firstTime(chunk[nl+1:]); !ts.IsZero() && ts.Before(cutoff) {
+		if ts := p.firstTime(chunk[nl+1:]); !ts.IsZero() && ts.Before(cutoff) {
 			return pos + int64(nl) + 1, probed
 		}
 	}
 }
 
-// firstTime is the first "timestamp" value in b (escaped quotes inside messages do not match).
-func firstTime(b []byte) time.Time {
-	key := []byte(`"timestamp":"`)
-	i := bytes.Index(b, key)
+// firstUsageTime finds the adapter's timestamp in compact JSON without decoding a batch of lines.
+func firstUsageTime(b []byte, field string) time.Time {
+	i := bytes.Index(b, []byte(field))
 	if i < 0 {
 		return time.Time{}
 	}
-	rest := b[i+len(key):]
+	rest := b[i+len(field):]
 	j := bytes.IndexByte(rest, '"')
 	if j < 0 {
 		return time.Time{}

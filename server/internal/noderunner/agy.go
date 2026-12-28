@@ -44,6 +44,11 @@ func AgyDataRoot(home string) string {
 
 func AgyHistory(root string) string { return filepath.Join(root, "agy-language-server", "history") }
 
+// AgyStatePath is the resident Antigravity runner's saved inventory.
+func AgyStatePath(root string) string {
+	return filepath.Join(root, "agy-language-server", "sessions.json")
+}
+
 type agyClock struct{}
 
 func (agyClock) Now() time.Time { return time.Now() }
@@ -91,7 +96,7 @@ func Agy(ctx context.Context, root, program, instance string, h AgyHooks) (drive
 		}
 	}
 	driver = agyruntime.NewRuntime(agyruntime.RuntimeConfig{
-		Instance: instance, Home: home, Data: data, ManagedData: managed, State: filepath.Join(dir, "sessions.json"), Logf: h.Logf,
+		Instance: instance, Home: home, Data: data, ManagedData: managed, State: AgyStatePath(root), Logf: h.Logf,
 		IdleTTL: agyruntime.IdleTTL(os.Getenv), MediaBudget: agyruntime.MediaBudget(os.Getenv), OnUnhandledEvent: h.Unhandled, OnTurnCompleted: h.TurnCompleted,
 		Known: h.Known, WorkspaceDirectory: workspaceDirectory, OwnsSession: hosts.OwnsSession, CheckPresence: hosts.CheckPresence, QuerySQLite: h.QuerySQLite,
 		RefreshBinding: hosts.RefreshBinding, Elder: h.Elder, Generation: h.Generation,

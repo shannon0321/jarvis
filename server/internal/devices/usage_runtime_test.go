@@ -132,3 +132,35 @@ func TestRuntimeUsageIsStoredAtTheStop(t *testing.T) {
 		}
 	})
 }
+
+func TestUsageReplayScopesAgyFullWindows(t *testing.T) {
+	s := &runtimeUsageBatchStore{&runtimeUsageStore{usageMemStore: &usageMemStore{memStore: newMemStore()}}}
+	d := New(Options{Hub: &fakeHost{}, Store: s})
+	now := time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
+	agy := proto.UsageBucket{Minute: now.Unix(), Model: "gemini-test", Agent: "agy", Input: 9, CacheRead: 40, Output: 4, Requests: 1}
+	report := func(agents []string, buckets ...proto.UsageBucket) {
+		t.Helper()
+		p, err := json.Marshal(proto.UsageReport{Full: true, Buckets: buckets, FileAgents: agents})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.onUsage("box", p, now)
+		d.saveUsage(t.Context(), s, []usageWrite{<-d.usageWrites})
+	}
+	report([]string{"claude", "codex", "agy"}, agy)
+	report(nil)
+	if got := d.usage.buckets("box"); !slices.Equal(got, []proto.UsageBucket{agy}) {
+		t.Fatalf("legacy replay changed agy usage: %+v", got)
+	}
+	report([]string{"claude", "codex", "agy"}, agy)
+	if got := d.usage.buckets("box"); !slices.Equal(got, []proto.UsageBucket{agy}) {
+		t.Fatalf("repeated full report changed agy usage: %+v", got)
+	}
+	report([]string{"claude", "codex", "agy"})
+	if got := d.usage.buckets("box"); len(got) != 0 {
+		t.Fatalf("empty full agy report did not clear the window: %+v", got)
+	}
+	if len(s.saved) != 4 || s.saved[1].FileAgents != nil || !slices.Contains(s.saved[3].FileAgents, "agy") {
+		t.Fatalf("store received the wrong replace scopes: %+v", s.saved)
+	}
+}

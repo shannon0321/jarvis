@@ -19,7 +19,7 @@ Use on a direct owner request. `list` / `get` lists providers and catalog counts
 ## Model uses (`models.<use>`)
 
 - Keys include `models.assistant`, `models.assistant.main`, `models.agent.new`, `models.kb`, etc.
-- `get` returns the effective binding, revision, inheritance state, and compatible `provider_ids`.
+- `get` returns the effective binding, revision, inheritance state, and compatible `provider_ids`. Use `describe` for the provider catalog.
 - With `set`, send only the fields that change (`provider`, `model`, `effort`, `permission_mode`, and `context_policy` where offered). Use `null` to clear a field or `inherit: true` to restore inheritance. Changing `provider` clears the previous model, effort, permission mode and context policy. Setting `permission_mode: "bypassPermissions"` waits for an owner card.
 - `test` takes a listed provider ID to verify connectivity without saving.
 - `model_config.kb` keeps its legacy form (`set` and `test` take one provider ID from `purpose.provider_ids`).
