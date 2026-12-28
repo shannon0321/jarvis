@@ -37,7 +37,7 @@ gogate build ./...
 gogate vet ./...
 gogate test ./internal/archguard -count=1
 
-fork=$(git merge-base HEAD "$base")
+fork=$(python3 scripts/ci/fork_point.py "$base")
 if [ -x web/node_modules/.bin/tsc ]; then
     echo "tier0: web typecheck (tsc -b)"
     if ! (cd web && ./node_modules/.bin/tsc -b); then

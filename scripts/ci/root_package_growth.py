@@ -2,7 +2,7 @@
 
 A package is one directory's production Go files: every non-test .go file, whatever its build constraints, as
 archguard reads them. It stays within 80 files and 15,000 lines. A package already above either ceiling at the fork
-point of HEAD and the base adds no production file: new code goes into a package of its own
+point from the base (fork_point.py) adds no production file: new code goes into a package of its own
 (AGENTS/02-server-architecture.md). Only internal/proto may add features_<domain>.go files, where
 proto/features_test.go puts each new feature flag. An oversized package's lines may grow by max(5 %, 300); past that
 the gate prints a warning and still passes. HEAD is read from the working tree, so uncommitted and untracked files
@@ -16,6 +16,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+
+from fork_point import fork_point
 
 
 INTERNAL = "server/internal"
@@ -110,15 +112,12 @@ def base_sizes(root, commit, packages):
 
 def compare(root, base=None):
     """(fork point, {package: (verdict, text)}) for every package above a ceiling in the working tree."""
-    def git(*args):
-        return subprocess.check_output(["git", "-C", root, *args]).decode().strip()
-
     if base is None:
-        refs = git("for-each-ref", "--format=%(refname)", *BASES).split()
-        base = next((ref for ref in BASES if ref in refs), None)
+        refs = subprocess.check_output(["git", "-C", root, "for-each-ref", "--format=%(refname)", *BASES], text=True)
+        base = next((ref for ref in BASES if ref in refs.split()), None)
         if base is None:
             raise ValueError("specify --base when the checkout has no main ref")
-    commit = git("merge-base", "HEAD", git("rev-parse", "--verify", "--end-of-options", base + "^{commit}"))
+    commit = fork_point(root, base)
     now = {package: size for package, size in worktree_sizes(root).items() if oversized(size)}
     then = base_sizes(root, commit, sorted(now))
     return commit, {package: judge(now[package], then[package]) for package in sorted(now)}

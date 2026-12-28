@@ -55,7 +55,9 @@ class AgainstTheBase(unittest.TestCase):
         self.commit("base")
 
     def git(self, *args):
-        return subprocess.run(["git", "-C", self.root, *args], capture_output=True, check=True, text=True).stdout.strip()
+        return subprocess.run(["git", "-C", self.root, "-c", "user.name=Fixture", "-c", "user.email=test@example.com",
+                               "-c", "commit.gpgsign=false", *args],
+                              capture_output=True, check=True, text=True).stdout.strip()
 
     def write(self, name, text):
         path = self.root / "server/internal" / name
@@ -65,14 +67,46 @@ class AgainstTheBase(unittest.TestCase):
 
     def commit(self, message):
         self.git("add", "server")
-        self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
-                 "commit", "-q", "-m", message)
+        self.git("commit", "-q", "-m", message)
 
     def run_gate(self, *args):
         output = io.StringIO()
         with redirect_stdout(output):
             status = growth.main(list(args), self.root)
         return status, output.getvalue()
+
+    def main_moves_on(self):
+        """On main small crosses the ceiling, hub gains a file and assistant loses one."""
+        for name in ("small/f1.go", "small/f2.go", "hub/f3.go"):
+            self.write(name, "package x\n")
+        (self.root / "server/internal/assistant/f0.go").unlink()
+        self.commit("main moves on")
+
+    def test_a_merge_of_main_is_judged_as_the_commit_it_makes(self):
+        self.main_moves_on()
+        linked = self.root / "linked"  # a task's own worktree, whose MERGE_HEAD is not at .git/MERGE_HEAD
+        self.git("worktree", "add", "-q", "-b", "topic", linked, "main~1")
+        self.root = linked
+        self.git("merge", "--no-ff", "--no-commit", "main")
+        merging = self.run_gate("--base", "main")
+        self.assertEqual(0, merging[0], merging[1])
+        self.assertRegex(merging[1], r"internal/small vs \w+: \+0 files, \+0 lines")
+        self.commit("merge")
+        self.assertEqual(merging, self.run_gate("--base", "main"))
+
+    def test_a_merge_of_main_still_fails_on_what_the_branch_adds(self):
+        self.main_moves_on()
+        self.git("checkout", "-q", "-b", "topic", "main~1")
+        for name in ("topic/f0.go", "topic/f1.go", "topic/f2.go", "assistant/f0.go"):
+            self.write(name, "package x\n")
+        self.commit("the branch grows")
+        with self.assertRaises(subprocess.CalledProcessError):  # assistant/f0.go: deleted on main, edited here
+            self.git("merge", "--no-ff", "main")
+        self.write("hub/f4.go", "package hub\n")  # comes in with the resolution, which also keeps assistant/f0.go
+        status, output = self.run_gate("--base", "main")
+        self.assertEqual(1, status)
+        self.assertEqual(["internal/assistant", "internal/hub", "internal/topic"],
+                         [line.split()[1] for line in output.splitlines() if line.startswith("error: ")])
 
     def test_the_working_tree_is_charged_to_the_right_package(self):
         hub = self.root / "server/internal/hub"

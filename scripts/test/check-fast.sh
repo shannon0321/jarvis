@@ -12,7 +12,7 @@ if [ -z "$base" ]; then
         base=refs/remotes/origin/main
     fi
 fi
-fork=$(git merge-base HEAD "$base")
+fork=$(python3 scripts/ci/fork_point.py "$base")
 
 sh scripts/test/tier0.sh "$base"
 # The chat history golden only when the change reaches what it exercises (the deploy script always runs it).

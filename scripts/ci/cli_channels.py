@@ -6,6 +6,8 @@ import re
 import subprocess
 import sys
 
+from fork_point import fork_point
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = ("web/src", "server/internal")
@@ -178,7 +180,7 @@ def at(commit, paths):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="refs/heads/main")
-    base = git("merge-base", "HEAD", parser.parse_args().base).strip()
+    base = fork_point(ROOT, parser.parse_args().base)
     errors = []
     for path, lines in changed_lines(base).items():
         if (ROOT / path).is_file():

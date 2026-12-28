@@ -1,11 +1,19 @@
+from contextlib import redirect_stderr
+import io
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import cli_channels
 from cli_channels import agent_launch_findings, changed_lines, choices, findings, grown, only_removes, production
+
+
+def git(root, *args):
+    subprocess.run(["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                    "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
 
 
 class CLIChannelsTest(unittest.TestCase):
@@ -105,18 +113,37 @@ class RemovalTest(unittest.TestCase):
 
     def test_changed_lines_skips_removals_and_keeps_what_is_new(self):
         with tempfile.TemporaryDirectory() as root:
-            def git(*args):
-                subprocess.run(["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
-                               check=True, capture_output=True)
-            git("init", "-q")
+            git(root, "init", "-q")
             source = Path(root) / "server/internal/x/x.go"
             source.parent.mkdir(parents=True)
             source.write_text('case "claude", "codex", "grok":\nfirst()\n')
-            git("add", "-A")
-            git("commit", "-qm", "base")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "base")
             source.write_text('case "claude", "codex":\nfirst()\nif agent == "codex" {\n')
             with patch.object(cli_channels, "ROOT", Path(root)):
                 self.assertEqual(changed_lines("HEAD"), {"server/internal/x/x.go": {3}})
+
+
+class MergeTest(unittest.TestCase):
+    def test_a_merge_of_main_is_charged_with_the_branchs_choices_only(self):
+        with tempfile.TemporaryDirectory() as root:
+            node = Path(root) / "server/internal/node"
+            node.mkdir(parents=True)
+            git(root, "init", "-q", "-b", "main")
+            for name, source in (("base.go", "package node\n"), ("main.go", 'if agent == "codex" {\n')):
+                (node / name).write_text(source)
+                git(root, "add", "-A")
+                git(root, "commit", "-qm", name)
+            git(root, "checkout", "-q", "-b", "topic", "main~1")
+            git(root, "merge", "--no-ff", "--no-commit", "main")
+            (node / "topic.go").write_text('if agent == "agy" {\n')
+            errors = io.StringIO()
+            with redirect_stderr(errors), patch.object(cli_channels, "ROOT", Path(root)), \
+                    patch.object(sys, "argv", ["cli_channels.py", "--base", "main"]):
+                self.assertEqual(1, cli_channels.main())
+            self.assertIn("1 more places choose by a CLI's name than at the fork point "
+                          "(server/internal/node/topic.go +1)", errors.getvalue())
+            self.assertNotIn("main.go", errors.getvalue())
 
 
 class AgentLaunchTest(unittest.TestCase):

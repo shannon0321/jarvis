@@ -51,7 +51,7 @@ across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voi
 
 | Tier | From the root | Budget | Runs |
 | --- | --- | --- | --- |
-| 0 | `sh scripts/test/tier0.sh [base]` | about 30 s with warm build caches | The gates `check-fast.sh` runs first, against the base (`origin/main`, else `main`): the static checks, `go build` and `go vet` of the server module, `internal/archguard`, and `tsc -b` of the web app (needs `web/node_modules` when `web/`, `spec/` or `schema/` changed); no other tests |
+| 0 | `sh scripts/test/tier0.sh [base]` | about 30 s with warm build caches | The gates `check-fast.sh` runs first, against the base (`origin/main`, else `main`; what a merge in progress brings in from it is not your change, except to the privacy scan): the static checks, `go build` and `go vet` of the server module, `internal/archguard`, and `tsc -b` of the web app (needs `web/node_modules` when `web/`, `spec/` or `schema/` changed); no other tests |
 | 1 | `sh scripts/test/tier1.sh [base]` | 60–90 s on the 64-core build machine | `check-fast.sh`, then what `changed_scope.py` finds in the diff and the working tree: the unittests beside changed scripts, the web tests close to the change (below), `go test` of changed Go packages; `-race` only on concurrent ones outside `go_partitions.PACKAGES` |
 | 2 | `sh scripts/test/tier2.sh` | nightly | The release gate below with `-race` on every package |
 
@@ -126,7 +126,8 @@ bundle, the generated-copy guard) skips in a copy without one.
 
 Before every commit, run the standalone repository privacy scan and the fast gate as part of the
 [pre-commit self-check](12-version-and-policies.md#pre-commit-self-check). The fast gate's own privacy scan reads
-only what the branch and the working tree change on top of the integration base (`origin/main`, else local `main`).
+only what the branch and the working tree change on top of the integration base (`origin/main`, else local `main`),
+and all that a merge in progress brings in.
 
 ## What a test may do
 
