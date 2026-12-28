@@ -43,7 +43,8 @@ describe("a supervised task", () => {
     const detail: Todo = { ...todo, supervision: {
       supervisor: "main", done_when: ["Tests pass"],
       criteria: [{ criterion: "Tests pass", state: "met", evidence: "go test: PASS", at: "2026-11-11T01:00:00Z", by }],
-    } };
+    }, // the hub names the conversation behind a reference; the reference alone does not say that it is Main
+    ...(by === "supervisor:main" && { supervision_log: { log: [], criterion_conversations: { "Tests pass": { conversation_id: "main", is_main: true } } } }) };
     const html = renderToStaticMarkup(<ReviewChecklist todo={detail} />);
     expect(html).toContain(words);
     expect(html).not.toContain(by);

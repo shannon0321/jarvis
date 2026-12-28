@@ -58,9 +58,11 @@ def recent_setups():
             yield "RecentSetup", f"{c['name']}.expected.after", s
 
 
-def domain_cases(domain):
-    """(where, case) of every case in spec/fixtures/<domain>/*.json."""
+def domain_cases(domain, but=None):
+    """(where, case) of every case in spec/fixtures/<domain>/*.json, but one that holds none."""
     for path in sorted((FIXTURES / domain).glob("*.json")):
+        if path.name == but:
+            continue
         for c in cases(f"{domain}/{path.name}"):
             yield f"{domain}/{path.name} {c['name']}", c
 
@@ -87,9 +89,10 @@ def todo_views():
         if "recap" in e:
             yield "TodoRecap", f"{where}.expected.recap", e["recap"]
         yield "TodoItemDetail", f"{where} (the item route's)", item_detail(e)
-    for where, c in domain_cases("supervision-log"):
-        log = c["expected"]["supervision"]
-        yield "TodoSupervisionLog", f"{where}.expected.supervision", log
+    replies = "main-replies.json"  # the route's own answer, as the task panel's test replays it
+    logs = [(f"{where}.expected.supervision", c["expected"]["supervision"]) for where, c in domain_cases("supervision-log", but=replies)]
+    for where, log in [*logs, (f"supervision-log/{replies}", json.loads((FIXTURES / "supervision-log" / replies).read_text()))]:
+        yield "TodoSupervisionLog", where, log
         yield "TodoItemDetail", f"{where} (the item route's)", {"supervision": log}
     for where, c in domain_cases("todo-push"):
         yield "TodoDecidePush", f"{where}.expected.todo", c["expected"]["todo"]

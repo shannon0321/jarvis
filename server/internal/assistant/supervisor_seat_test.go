@@ -180,7 +180,7 @@ func TestASupervisorAgentClosesOnlyOrdinarySubtasks(t *testing.T) {
 	s.superviseTodo(t.Context(), root.ID, "conv1", []string{"The release is out"}, 0)
 	ids := map[string]string{}
 	for name, more := range map[string]map[string]any{
-		"plain": nil, "merges": {"effects": []string{"merge"}}, "gate": nil, "judged": nil, "asked": nil,
+		"plain": nil, "merges": {"effects": []string{"merge"}}, "gate": nil, "judged": nil, "asked": nil, "questioned": nil,
 	} {
 		ids[name] = planWithTool(t, s, f, part(root.ID, name, more)).ID
 	}
@@ -192,8 +192,16 @@ func TestASupervisorAgentClosesOnlyOrdinarySubtasks(t *testing.T) {
 	edit := s.todos.Edit()
 	edit.Item(ids["judged"]).Priority = "high"
 	edit.Close()
-	if _, err := s.decisions.Ask(t.Context(), decisions.OpenQuestion(ids["asked"], time.Now(), "Ship it?", "the owner's call", "1", []string{"yes", "no"})); err != nil {
-		t.Fatal(err)
+	// the owner decides something about "asked" for Main, and answers the supervisor's own question about "questioned"
+	question := func(id string) decisions.AskRequest {
+		return decisions.OpenQuestion(id, time.Now(), "Ship it?", "the owner's call", "1", []string{"yes", "no"})
+	}
+	decision := question(ids["asked"])
+	decision.Key = "ship-asked"
+	for _, ask := range []decisions.AskRequest{decision, question(ids["questioned"])} {
+		if _, err := s.decisions.Ask(t.Context(), ask); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, lead := attach(t, s, f, root.ID)
 	review := func(id string) string {
@@ -204,6 +212,9 @@ func TestASupervisorAgentClosesOnlyOrdinarySubtasks(t *testing.T) {
 		}
 		return resultText(res)
 	}
+	if res := leadCall(s, lead, "task_review", withTodo(ids["merges"], closeTaskArgs("unwanted", "not needed"))); !res.IsError || todoNow(s, ids["merges"]).DoneAt != nil {
+		t.Fatalf("a supervisor cancelled: %s", resultText(res))
+	}
 	if said := review(ids["plain"]); todoNow(s, ids["plain"]).DoneAt == nil || !strings.Contains(said, "accepted and closed") {
 		t.Fatalf("an ordinary subtask: %s", said)
 	}
@@ -212,16 +223,20 @@ func TestASupervisorAgentClosesOnlyOrdinarySubtasks(t *testing.T) {
 			t.Fatalf("%s: %s %+v", name, said, todoNow(s, ids[name]).Supervision)
 		}
 	}
-	if res := leadCall(s, lead, "task_review", withTodo(ids["merges"], closeTaskArgs("unwanted", "not needed"))); !res.IsError {
-		t.Fatalf("a supervisor cancelled: %s", resultText(res))
+	// its own question holds its acceptance back until the owner answered
+	if res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, ids["questioned"]))); !res.IsError || todoNow(s, ids["questioned"]).AwaitingMain() ||
+		todoNow(s, ids["questioned"]).DoneAt != nil || !strings.Contains(resultText(res), "waiting for the owner's answer") {
+		t.Fatalf("accepted over its own open question: %s", resultText(res))
 	}
 	deploy := s.todosWhere(t.Context(), "*", func(t *Todo) bool { return t.Title == "deploy" })
 	if len(deploy) != 1 || len(deploy[0].Agents) != 0 {
 		t.Fatalf("the deployment started on the supervisor's word: %+v", deploy)
 	}
 	// the request as a whole is Main's, once its subtasks are over
-	if _, err := runJSON(t, s, "conv1", "task_review", withTodo(deploy[0].ID, closeTaskArgs("unwanted", "not now"))); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{deploy[0].ID, ids["questioned"]} {
+		if _, err := runJSON(t, s, "conv1", "task_review", withTodo(id, closeTaskArgs("unwanted", "not now"))); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, name := range []string{"merges", "gate", "judged", "asked"} {
 		if _, err := runJSON(t, s, "conv1", "task_review", acceptEveryCriterion(todoNow(s, ids[name]))); err != nil {

@@ -37,7 +37,11 @@
         "rank": 0,
         "reason": "failed_start",
         "section": "needs_you",
-        "since": "2026-11-10T08:01:00Z"
+        "since": "2026-11-10T08:01:00Z",
+        "supervising_conversation": {
+          "conversation_id": "conv1",
+          "is_main": true
+        }
       }
     },
     "with_main": {
@@ -64,7 +68,11 @@
         "rank": 0,
         "reason": "persona_working",
         "section": "working",
-        "since": "2026-11-10T08:02:00Z"
+        "since": "2026-11-10T08:02:00Z",
+        "supervising_conversation": {
+          "conversation_id": "conv1",
+          "is_main": true
+        }
       }
     },
     "asks_anew": {
@@ -104,7 +112,11 @@
         "rank": 0,
         "reason": "failed_start",
         "section": "needs_you",
-        "since": "2026-11-10T08:04:00Z"
+        "since": "2026-11-10T08:04:00Z",
+        "supervising_conversation": {
+          "conversation_id": "conv1",
+          "is_main": true
+        }
       }
     }
   },

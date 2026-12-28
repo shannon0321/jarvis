@@ -407,6 +407,8 @@ func TestMainIsToldAllThatAStoppedWorkerSaid(t *testing.T) {
 			s.sendDigest(ctx)
 			s.workerTurnSettled(ctx, worker.MachineID, worker) // the list shows the same stop again
 			s.sendDigest(ctx)
+			waitFor(t, "the message about the stop", func() bool { return len(f.noticesTo("conv1")) > 0 }) // a completion gathers a moment
+			settled(s)
 			told := f.noticesTo("conv1")
 			if len(told) != 1 {
 				t.Fatalf("%d messages about one stop", len(told))

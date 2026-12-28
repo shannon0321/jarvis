@@ -27,8 +27,10 @@ const session = (id: string, patch: Partial<Session> = {}) => ({ machine_id: "bo
 /** One whose turn is over and that goes on by itself: drawn as waiting. */
 const waiting = (id: string) => session(id, { state: "idle", status: "idle", wait: { kind: "timer", until: at(-30) } as Session["wait"] });
 const done = (id: string) => helper(id, { released_at: at(10) });
-const task = (id: string, patch: Partial<Todo> = {}): Todo => ({ id, title: `Task ${id}`, origin: "main", created_at: at(200), updated_at: at(1), view: todoView("agent_running"), ...patch }) as Todo;
-const finished = { done_at: at(1), view: todoView("completed") };
+/** The hub's view of a to-do Main supervises, which is what puts Main at the root of its tree. */
+const supervised = (reason: Parameters<typeof todoView>[0]) => todoView(reason, { supervising_conversation: { conversation_id: "main", is_main: true } });
+const task = (id: string, patch: Partial<Todo> = {}): Todo => ({ id, title: `Task ${id}`, origin: "main", created_at: at(200), updated_at: at(1), view: supervised("agent_running"), ...patch }) as Todo;
+const finished = { done_at: at(1), view: supervised("completed") };
 
 let host: HTMLDivElement, root: Root;
 const settle = async () => { for (let i = 0; i < 3; i++) await act(async () => { await vi.dynamicImportSettled(); }); };
@@ -176,7 +178,7 @@ describe("an owner's fold", () => {
 
 describe("a goal's root fold", () => {
   const part = (id: string, patch: Partial<Todo> = {}) => task(id, { part_of: "g", agents: [agent(id)], ...patch });
-  const goal = task("g", { view: todoView("agent_running") });
+  const goal = task("g");
 
   it("lists the first 16 of 20 finished subtasks with the press, and the rest once the move has settled", async () => {
     const { land } = motion();
@@ -191,7 +193,7 @@ describe("a goal's root fold", () => {
   });
 
   it("stands open where nothing under it is at work, so that no goal is a bare line", async () => {
-    await open([goal, part("parked", { view: todoView("rest") }), part("past", finished)], [session("parked", { state: "idle", status: "idle" })]);
+    await open([goal, part("parked", { view: supervised("rest") }), part("past", finished)], [session("parked", { state: "idle", status: "idle" })]);
     expect([dots("x:root:g").getAttribute("aria-expanded"), stops()]).toEqual(["true", ["main", "x:root:g", "parked", "past"]]);
   });
 });

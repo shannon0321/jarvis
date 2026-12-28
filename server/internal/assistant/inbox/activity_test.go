@@ -11,6 +11,7 @@ import (
 func TestPushSources(t *testing.T) {
 	d, _ := consumedInbox(t, newInboxMemStore(), &planningConsumers{})
 	now := time.Now()
+	d.mu.Lock() // Ready is still counting what needs the owner
 	for _, it := range []*InboxItem{
 		{ID: "a1", Source: pushedSource, AccountName: "ci", ArrivedAt: now.Add(-time.Hour)},
 		{ID: "a2", Source: pushedSource, AccountName: "ci", ArrivedAt: now.Add(-2 * time.Hour)},
@@ -21,6 +22,7 @@ func TestPushSources(t *testing.T) {
 	} {
 		d.items[it.ID] = it
 	}
+	d.mu.Unlock()
 	got, err := d.PushSources(context.Background(), now.Add(-7*24*time.Hour))
 	if err != nil || len(got) != 2 || got[0].Name != "alerts" || got[1].Name != "ci" || got[1].Received != 2 ||
 		!got[1].LastAt.Equal(now.Add(-time.Hour)) {
