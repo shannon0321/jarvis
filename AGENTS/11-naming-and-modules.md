@@ -53,8 +53,8 @@ rename or reuse one.
 | Node capability, client feature | a snake-case word with a version | `track_inbox_v1`, `persona_contracts_v1` |
 | Tool | snake case, verb last or first as its family does | `a2a_send`, `task_plan`, `persona_settings` |
 | API error code | snake case, stable | `agent_not_listed` |
-| Forward migration | `YYYYMMDDHHMMSS_<snake_case>.sql` | `20261123053622_assistant_captures.sql` |
-| Table and column | snake case, plural tables | `assistant_captures` |
+| Forward migration | `YYYYMMDDHHMMSS_<snake_case>.sql` | `20261225192016_session_archives.sql` |
+| Table and column | snake case, plural tables | `session_archives` |
 | Text key | `<namespace>.<snake_name>`; the namespace is the file name, `area-feature` | `assistant-captures.push_title` |
 | Prompt template | `<scene>/<snake_name>.md`; its name is the path | `agents/a2a_message` |
 | Setting key | dotted lower case | `navigation.start_page` |

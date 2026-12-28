@@ -26,9 +26,8 @@ touch "$(date -u +%Y%m%d%H%M%S)_widgets.sql"
 ```
 
 Keep applied SQLite migrations unchanged. A migration adds compatible schema changes within its file's owner.
-The write transaction applies changes and records their versions together in `schema_migrations`. PostgreSQL
-versions and sequence cursors imported during the switch are retained in `legacy_schema_migrations` and
-`legacy_pg_sequences`.
+The write transaction applies changes and records their versions together in `schema_migrations`. The PostgreSQL
+versions imported during the switch are retained in `legacy_schema_migrations`.
 
 ## Store implementation
 

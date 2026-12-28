@@ -27,7 +27,7 @@ func TestTimestampedMigrationsRunOnceAfterBaseline(t *testing.T) {
 	}
 	var rows, versions int
 	if err := store.QueryRow(ctx, `SELECT (SELECT count(*) FROM migration_probe),
-		(SELECT count(*) FROM schema_migrations)`).Scan(&rows, &versions); err != nil || rows != 1 || versions != 3 {
+		(SELECT count(*) FROM schema_migrations WHERE name LIKE '%_probe.sql')`).Scan(&rows, &versions); err != nil || rows != 1 || versions != 2 {
 		t.Fatalf("probe rows=%d versions=%d: %v", rows, versions, err)
 	}
 }
@@ -48,7 +48,7 @@ func TestBadMigrationLeavesNeitherDDLNorVersion(t *testing.T) {
 	}
 	var exists bool
 	if err := store.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='migration_probe')
-		OR EXISTS(SELECT 1 FROM schema_migrations WHERE version<>1)`).Scan(&exists); err != nil || exists {
+		OR EXISTS(SELECT 1 FROM schema_migrations WHERE name LIKE '%_probe.sql')`).Scan(&exists); err != nil || exists {
 		t.Fatalf("failed migration changed DDL or ledger: %v: %v", exists, err)
 	}
 	plan["migrations/hub/20991231234501_duplicate_probe.sql"] = &fstest.MapFile{}
