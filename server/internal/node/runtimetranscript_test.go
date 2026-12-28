@@ -657,6 +657,18 @@ func TestSecondListBuildSkipsOfflineTranscriptLookups(t *testing.T) {
 		t.Fatal("flipping runnerStale on runtimeConn was masked by RuntimeOfflineCache")
 	}
 
+	// An in-progress compaction with FinishedAt == nil must not panic when keying RuntimeOfflineCache.
+	if _, err := n.runtimes.beginCompaction(context.Background(), h, "paseo-off", false); err != nil {
+		t.Fatal(err)
+	}
+	afterCompact := listed(t, n)["paseo-off"]
+	if afterCompact.Compaction == nil || afterCompact.Compaction.State != proto.CompactionRunning || afterCompact.Compaction.FinishedAt != nil {
+		t.Fatalf("in-progress compaction on offline row = %+v", afterCompact.Compaction)
+	}
+	n.runtimes.mu.Lock()
+	delete(n.runtimes.compactions, "paseo-off")
+	n.runtimes.mu.Unlock()
+
 	// Appending to the transcript and updating the runtime row (or forgetting offline cache) refreshes from disk.
 	writeTranscript(t, n.home, "/w/app", sdkSession, now.Add(time.Second),
 		userLine("u1", now, "original prompt"), assistantLine("a1", now, "original answer"),

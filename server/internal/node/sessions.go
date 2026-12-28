@@ -269,7 +269,7 @@ func (a *sessionInventory) AppendRuntime(out []proto.Session, seen map[string]bo
 					if !s.Compaction.StartedAt.IsZero() {
 						compactStart = s.Compaction.StartedAt.UnixNano()
 					}
-					if !s.Compaction.FinishedAt.IsZero() {
+					if s.Compaction.FinishedAt != nil && !s.Compaction.FinishedAt.IsZero() {
 						compactEnd = s.Compaction.FinishedAt.UnixNano()
 					}
 				}

@@ -699,7 +699,10 @@ func (b *runtimeRegistry) appendSessionsMeta(dst []proto.Session) ([]proto.Sessi
 	}
 	sort.Slice(conns, func(i, j int) bool { return conns[i].serial < conns[j].serial })
 	base := len(dst)
-	total := len(b.away)
+	total := 0
+	for _, a := range b.away {
+		total += len(a.rows)
+	}
 	for _, h := range conns {
 		h.mu.Lock()
 		total += len(h.sessions)
