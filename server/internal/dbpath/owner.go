@@ -26,5 +26,10 @@ func LockWriter(path string) (func(), error) {
 		lock.Close()
 		return nil, fmt.Errorf("take SQLite writer lock for %s: %w", path, err)
 	}
-	return func() { lock.Close() }, nil
+	return func() {
+		// Closing is not enough: a child process being started has a copy of the file until it execs, and the lock
+		// would last as long as that copy.
+		_ = unlockWriter(lock)
+		lock.Close()
+	}, nil
 }

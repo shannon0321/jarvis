@@ -14,3 +14,7 @@ func lockWriter(file *os.File) error {
 	}
 	return err
 }
+
+func unlockWriter(file *os.File) error {
+	return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, &windows.Overlapped{})
+}
