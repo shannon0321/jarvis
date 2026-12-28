@@ -83,49 +83,42 @@ class DeploymentRollingCompatibilityTests(unittest.TestCase):
                 identity.command_aliases(directory)
                 self.assertEqual(old.lstat().st_ino, inode)
 
-    def test_install_program_replaces_old_dangling_and_looped_symlinks(self):
+    def test_the_exchange_replaces_old_dangling_and_looped_symlinks_and_takes_itself_back(self):
         source = (ROOT / "scripts/deploy/deploy.sh").read_text()
-        function = "".join(name + "() {" + source.split("\n" + name + "() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
-                           for name in ("sha256_of", "take_command", "run_command", "install_program"))
-        for mode in ("local", "remote"):
-            for layout in ("old", "dangling", "loop"):
-                with self.subTest(mode=mode, layout=layout), tempfile.TemporaryDirectory() as temporary:
-                    home = Path(temporary)
-                    work = home / "server"
-                    work.mkdir()
-                    (work / "bin").mkdir()
-                    scripts = home / "scripts"
-                    scripts.mkdir()
-                    (scripts / "persona_identity.py").write_bytes((ROOT / "scripts/persona_identity.py").read_bytes())
-                    state = home / "state with spaces"
-                    binaries = state / "bin"
-                    binaries.mkdir(parents=True)
-                    current = binaries / "personad-examplechat"
-                    old = binaries / (FORMER + "d-examplechat")
+        exchange = "exchange() {" + source.split("\nexchange() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+        for layout in ("file", "old", "dangling", "loop"):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as temporary:
+                home = Path(temporary)
+                state = home / "state with spaces"
+                binaries, staged = state / "bin", state / "releases/hub/next/bin"
+                for folder in (binaries, staged):
+                    folder.mkdir(parents=True)
+                current, old = binaries / "personad-examplechat", binaries / (FORMER + "d-examplechat")
+                if layout == "file":
+                    executable(current, "#!/bin/sh\nprintf old\n")
+                else:
                     if layout == "old":
                         executable(old, "#!/bin/sh\nprintf old\n")
                     elif layout == "loop":
                         old.symlink_to(current.name)
                     current.symlink_to(old.name)
-                    script = r'''set -eu
-LDFLAGS=fixture
-TAGS=fixture
-PERSONA_HUB_SSH=unused
-is_here() { [ "$MODE" = local ]; }
-state_root() { printf '%s' "$PERSONA_HOME"; }
-go() { printf '#!/bin/sh\nprintf new\n' > bin/personad-examplechat-linux-amd64; chmod 755 bin/personad-examplechat-linux-amd64; }
-persona_alias_binaries() { python3 ../scripts/persona_identity.py --alias-binaries "$1"; }
-remote_state() { eval "$2"; }
-''' + function + 'install_program fixture linux-amd64 personad-examplechat\n'
-                    env = environment(home)
-                    env.update(MODE=mode, PERSONA_HOME=str(state))
-                    result = subprocess.run(["bash", "--noprofile", "--norc"], input=script,
-                                            cwd=work, env=env, text=True, capture_output=True, timeout=10)
+                executable(staged / current.name, "#!/bin/sh\nprintf new\n")
+
+                def run():
+                    result = subprocess.run(["bash", "--noprofile", "--norc"], text=True, capture_output=True,
+                                            input='set -eu\non_hub() { bash -c "$1"; }\n' + exchange + "exchange\n",
+                                            env=environment(home, PERSONA_HOME=str(state)), timeout=10)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertFalse(current.is_symlink())
-                    self.assertIn("printf new", current.read_text())
+                    identity.command_aliases(binaries)
                     self.assertEqual(os.readlink(old), current.name)
-                    self.assertTrue(old.samefile(current))
+                    return current.read_text(), [(p.name, p.read_text()) for p in staged.iterdir()]
+                new, before = "#!/bin/sh\nprintf new\n", "#!/bin/sh\nprintf old\n"
+                kept = [(current.name, before)] if layout in ("file", "old") else []  # a link to nothing leaves nothing
+                self.assertEqual(run(), (new, kept))
+                if kept:
+                    self.assertEqual(run(), (before, [(current.name, new)]))
+
 
 if __name__ == "__main__":
     unittest.main()

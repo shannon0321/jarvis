@@ -7,9 +7,9 @@
 
 ## Chat history golden checks
 
-The deployment script runs `scripts/test/check-chat-golden.sh`. `sh scripts/test/check-fast.sh` runs it when the
-branch or the working tree changes `server/internal/assistant`, `server/internal/transcript`, `web/src/views/chat`,
-`spec/fixtures/chat-history` or the script, measured from the integration base.
+`sh scripts/test/check-fast.sh` runs `scripts/test/check-chat-golden.sh` when the branch or the working tree changes
+`server/internal/assistant`, `server/internal/transcript`, `web/src/views/chat`, `spec/fixtures/chat-history` or the
+script, measured from the integration base. The release gate runs its tests with the whole suites.
 Install the pinned Web dependencies with `npm ci --no-audit --no-fund` in `web/` first.
 The fixture in `spec/fixtures/chat-history/` describes an invented conversation. The Go test projects
 three segments through SQLite and RPC, checks every backward page, and exercises receipt lookalikes,
@@ -34,18 +34,16 @@ Test what the diff can break; do not spend minutes re-running untouched packages
 | Routine Go change or fix | `sh scripts/test/check-fast.sh`, affected `go build` / `go vet` (plus cross-platform checks when `node`/`link` or platform files change), and targeted `go test -count=1` (with `-race` and `-run '<TargetedRegex>'`) on only the changed packages and directly affected callers/guards | Untouched Go packages, whole `./...`, multi-directory `-race` runs (`./internal/hub/...`, `./internal/node/...`, `./internal/assistant/...`), web tests/builds, unrelated script suites |
 | Web change (or shared `spec/`/`schema/` wire contract change) | `sh scripts/test/check-fast.sh`, `npx tsc -b`, `npm run check:architecture`, targeted `npx vitest run <affected-files>`, and `npm run build` (plus targeted Go wire/contract tests if shared contracts changed) | Unrelated Go suites or the full `npx vitest run` suite unless shared frontend infrastructure changed |
 | Script, schema or generator change | `sh scripts/test/check-fast.sh` and only the matching `python3 -m unittest test_<name>` modules (plus `python3 scripts/gen/extension_schema.py --check` when `schema/` changed) | Unrelated Go, web or script suites |
-| Zero-conflict integration or release candidate (constituent branches already verified) | `sh scripts/test/check-fast.sh`, fast targeted smoke tests covering the integrated change points (target `< 30 s`), and `go build` / `go vet` (plus cross-platform `GOOS=windows`/`GOOS=darwin` checks when `node`/`link` changed, and web build only when web/shared assets changed) | Re-running whole-module or large-package (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voice`) full `-race` or full partitioned suites, except the full suite of a state machine that two integrated changes both touch (law 5 of `AGENTS.md`) |
 
 **When broad or full-suite regression is allowed:** expand to multi-package or whole-module (`./...`) / full `vitest`
 runs only when (1) shared wire/protocol contracts, core shared infrastructure/interfaces, or repo-wide refactors affect
 callers across the codebase (or non-trivial merge conflict resolution spans packages), (2) the Go/Node toolchain or core
 shared dependencies (`go.mod`, core `package-lock.json` packages) are upgraded, or (3) the owner explicitly requests a
-full regression run.
+full regression run. **A release always runs everything**, through the release gate below, whatever its branches passed.
 
 **Keep `-race` targeted:** pair `-race` with `-run '<TargetedRegex>'` on specific changed packages. Never run `-race`
 across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voice`), multiple large subtrees, or
-`./...` by hand unless explicitly debugging a cross-package data race: the release gate and the nightly run do that
-(below).
+`./...` by hand unless explicitly debugging a cross-package data race: the release gate does that (below).
 
 ## The commands
 
@@ -53,7 +51,6 @@ across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voi
 | --- | --- | --- | --- |
 | 0 | `sh scripts/test/tier0.sh [base]` | about 30 s with warm build caches | The gates `check-fast.sh` runs first, against the base (`origin/main`, else `main`; what a merge in progress brings in from it is not your change, except to the privacy scan): the static checks, `go build` and `go vet` of the server module, `internal/archguard`, the contract tests (below), and `tsc -b` of the web app (needs `web/node_modules` when `web/`, `spec/` or `schema/` changed); no other tests |
 | 1 | `sh scripts/test/tier1.sh [base]` | 60–90 s on the 64-core build machine | `check-fast.sh`, then what `changed_scope.py` finds in the diff and the working tree: the unittests beside changed scripts, the web tests close to the change (below), `go test` of changed Go packages; `-race` only on concurrent ones outside `go_partitions.PACKAGES` |
-| 2 | `sh scripts/test/tier2.sh` | nightly | The release gate below with `-race` on every package |
 
 `python3 scripts/test/race_packages.py [--exempt | -v]` decides which packages are concurrent: a package is raced when
 its code or tests, under any build tag, have a go statement, a channel, a `sync/atomic`, `os/signal` or
@@ -76,15 +73,13 @@ that broke.
 This adds about 5 s with warm caches. The first run after an edit that `hub` or `assistant` compiles in also rebuilds
 their test binaries: allow it two minutes more. A targeted `go test` of them without `-race` has already built them.
 
-### The release gate, the nightly run and machine sizes
+### The release gate and machine sizes
 
 **A release** passes `sh scripts/test/release-gate.sh [last release]` on the build machine: Tier 0, every Go package
 through `go_test_partitioned.py`, the whole `vitest` suite in shards and every script unittest; each suite runs even
 after another fails. `-race` runs on the concurrent packages every time, and on every package when the release changes
 concurrency: a changed Go line with a `go` statement, a channel operation, `sync`, `atomic`, `errgroup`, a lock call or
-`t.Parallel()`, or a change of `go.mod` or `go.sum` (`changed_scope.py release-race` prints why). This is what a release
-runs, whatever the "release candidate" rows say about smaller checks for integrations. **Every night**
-`sh scripts/test/tier2.sh` runs the same gate with `-race` on every package.
+`t.Parallel()`, or a change of `go.mod` or `go.sum` (`changed_scope.py release-race` prints why).
 
 **A pass is recorded** under the tree of the code it tested: the ref `refs/release-gate/<tree>`, which every worktree of
 the clone shares (`scripts/test/gate_record.sh`). Commit before you run the gate. A run on uncommitted changes, or on a
@@ -132,7 +127,7 @@ for d in ci deploy diag mock test; do (cd scripts/$d && python3 -m unittest disc
 | --- | --- |
 | Always through `server_test_env.py` | It isolates the run from the live profile |
 | Scope tests to the diff (`check-fast.sh` + targeted `-run` / `-race`); run `./...` only when triggered above | Avoids wasting minutes testing untouched packages |
-| Keep `-race` scoped to targeted `-run` tests on changed packages | Running `-race` across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voice`) or `./...` is slow and unnecessary for routine or release checks |
+| Keep `-race` scoped to targeted `-run` tests on changed packages | Running `-race` across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voice`) or `./...` is slow and unnecessary for routine checks |
 | A whole big package (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voice`, and `db` under `-race`) only through `go_test_partitioned.py` | Their thousands of tests run one after another inside a process; the runner has go build and link as always (`go test -exec`) and shares each of these binaries' tests out among several processes. It takes every `go test` flag, and `-timeout` is the package's. A plain `go test ./...` waits almost two minutes for `assistant` alone |
 | `-p 16` for an explicit whole-module run | With `-p 1` the 180 small packages run one at a time |
 | `-count=1` | The test cache does not see inputs outside `server/` (fixtures, schemas, templates) |
@@ -241,8 +236,7 @@ with the switch the failure names and its diff reviewed.
   `vitest` files, and `npm run build`. Skip web checks when `web/` and shared wire/spec files are untouched.
 - **Script or schema changes**: the affected `scripts/*/test_*.py` modules (and `scripts/gen/extension_schema.py --check`
   when `schema/` changed).
-- **Zero-conflict integrations and release candidates** (constituent branches already verified): `sh scripts/test/check-fast.sh`,
-  fast targeted smoke tests on integrated change points (`< 30 s` target), and required `go build` / `go vet` (plus
-  cross-platform and web builds only for touched surfaces). Do not re-run full big-package `-race` or partitioned suites.
+- **A release**: `sh scripts/test/release-gate.sh` on the commit that goes out (above); `AGENTS/10-deployment.md` has
+  the rest.
 - **Broad or full regression**: only when shared core protocols/interfaces, toolchain/core dependencies, or cross-package
   conflict resolution justify it, or when the owner explicitly asks for it.

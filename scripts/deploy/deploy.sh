@@ -1,27 +1,29 @@
 #!/bin/bash
-# Build personad and install it on every machine of the config (AGENTS/operations/config.md); (re)start the hub on its machine.
+# The one way to release: build this checkout's commit, make it main on origin and here, and put it live on the hub and on
+# every machine of the config (AGENTS/operations/config.md). Without a config the hub is this computer. A computer that is
+# not named takes the hub's build by itself, and so does the resident node of the hub's own machine.
 # One release runs the same plan as the hub's own update (server/internal/hub/releaseplan): stage every artifact (each
-# machine's build checked where it will run, the hub's node packages), switch the hub, swap the controller of every
-# node (each resident activates the staged build once the work its host runs itself ends), then report each machine.
+# machine's build checked where it will run, the hub's programs, node packages and web client), switch the hub, swap the
+# controller of every named node, then report each machine. The hub and its manager go over while they run. Nothing here
+# signals, stops or restarts the node service of the hub's machine.
 #   ./scripts/deploy/deploy.sh                 # all machines
 #   ./scripts/deploy/deploy.sh <hub machine>   # only the hub
 #   ./scripts/deploy/deploy.sh <machine id>    # only one machine (node binary; the hub restarts its connection)
-#   ./scripts/deploy/deploy.sh web # only the web client (web/): no restart
-# Only committed code that passed scripts/test/release-gate.sh is deployed, to whatever target. The checkout must also
-# contain the local main branch; PERSONA_DEPLOY_ANY_COMMIT=1 skips that check, for a rollback.
+#   ./scripts/deploy/deploy.sh web             # only the web client (web/): no switch
+#   ./scripts/deploy/deploy.sh rollback        # what the last release on the hub replaced goes back; nothing is built
+# Only committed code that passed scripts/test/release-gate.sh is released, and only when it contains local main, origin's
+# main and the build the hub runs: no release takes another one back. A rollback asks for none of this. To go back
+# further, revert on main: files that passed the gate once keep its record.
 # Who may open the hub's admin UI: --admin-access <loopback|lan|cidrs|any> [--admin-cidrs a,b] (or
 # PERSONA_ADMIN_ACCESS / PERSONA_ADMIN_CIDRS) sets it on the hub; without them a hub that never had one chosen asks on
 # a terminal, else keeps the default (lan) and says so.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+ROLLBACK=
+[ "$*" != rollback ] || ROLLBACK=1
 # The build reads the working files, so they have to be the ones the gate passed on.
-sh scripts/test/gate_record.sh tree >/dev/null && sh scripts/test/gate_record.sh check HEAD || exit 2
-# Validate the release against the local trunk even when no remote is configured.
-if [ -z "${PERSONA_DEPLOY_ANY_COMMIT:-}" ]; then
-  if ! git merge-base --is-ancestor refs/heads/main HEAD; then
-    echo "deploy: the checkout must contain local refs/heads/main; use PERSONA_DEPLOY_ANY_COMMIT=1 for a deliberate rollback" >&2
-    exit 2
-  fi
+if [ -z "$ROLLBACK" ]; then
+  TREE=$(sh scripts/test/gate_record.sh tree) && sh scripts/test/gate_record.sh check HEAD || exit 2
 fi
 # All callers, including remote build computers, serialize against the hub's lock.
 if [ "${PERSONA_OPERATION_DEPLOY_LOCKED:-}" != 1 ]; then
@@ -57,14 +59,91 @@ set -- ${ARGS[@]+"${ARGS[@]}"}
 _env=$(python3 scripts/persona_config.py env) || exit $?
 eval "$_env"; unset _env
 cd server
-# Straight from the default branch, for when a change cannot wait for a release: the build number is the build time
-# (UTC), so an older release never replaces it and the next release does.
+COMMIT=$(git rev-parse HEAD)
+# The build number is the build time (UTC), so an older release never replaces it and the next release does.
 BUILD="$(date -u +%Y%m%d%H%M)"
 # The nearest vX.Y.Z tag names it, a lightweight one too (a GitHub release's tag is one; plain `git describe` counts
 # annotated tags only, so builds after v0.4.0 read v0.3.1-…, #7201); non-release tags never do.
-VERSION="$(git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)-$BUILD"
+VERSION="$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo dev)-$BUILD"
 TARGETS=("$@")
 [ ${#TARGETS[@]} -eq 0 ] && read -ra TARGETS <<< "$PERSONA_MACHINES"
+HUB="$PERSONA_HUB_MACHINE"
+# The other machines (NODES) are staged before the hub switches and swapped after it: a new hub serves older nodes (their
+# protocol and capabilities decide what it asks of them), and each node reconnects to it as its controller activates.
+NODES=()
+HUB_TOO= # the hub's programs and node packages
+WEB=     # its web client
+case "${TARGETS[*]}" in
+  web) WEB=1 ;;
+  rollback) ;;
+  *) for t in "${TARGETS[@]}"; do
+      [[ " $PERSONA_MACHINES " == *" $t "* ]] || { echo "deploy: $t is no machine of the config, nor web or rollback" >&2; exit 2; }
+      if [ "$t" = "$HUB" ]; then HUB_TOO=1 WEB=1; else NODES+=("$t"); fi
+    done ;;
+esac
+if [ -z "$ROLLBACK$WEB" ] && [ ${#NODES[@]} -eq 0 ]; then
+  echo "deploy: no target: name machines of the config or web, or give rollback alone" >&2
+  exit 2
+fi
+
+# field <machine id> <name>: a field of a machine in the config (ssh host, os, arch, hostnames, via).
+field() { python3 ../scripts/persona_config.py machine "$1" "$2"; }
+state_root() { python3 ../scripts/persona_identity.py --service "$1" --prepare; }
+state_prefix() { python3 ../scripts/persona_identity.py --service "$1" --prepare --prefix -; }
+remote_state() {
+  local host=$1 command=$2 role=$3
+  ssh -o ConnectTimeout=10 "$host" "$(state_prefix "$role")
+$command"
+}
+
+# is_here <machine id>: the config lists this computer's host name for it. Only non-empty names count (#1725): a
+# machine without hostnames is remote, and an empty `hostname -s` or scutil (none on Linux) matches nothing.
+is_here() {
+  local here name
+  here=" $(field "$1" hostnames) "
+  [[ "$here" == *[![:space:]]* ]] || return 1
+  for name in "$(hostname -s 2>/dev/null)" "$(scutil --get LocalHostName 2>/dev/null)"; do
+    [ -n "$name" ] && [[ "$here" == *" $name "* ]] && return 0
+  done
+  return 1
+}
+
+# on_hub <command>: command in bash on the hub's machine, which is this one or is reached over ssh; stdin goes along.
+# HUB_STATE gives it the hub's state root and service names, as that machine's own services say them.
+HUB_HERE=
+! is_here "$HUB" || HUB_HERE=1
+HUB_STATE=
+on_hub() {
+  if [ -n "$HUB_HERE" ]; then bash -c "$HUB_STATE$1"
+  else ssh -o ConnectTimeout=10 "$PERSONA_HUB_SSH" "bash -c $(python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$HUB_STATE$1")"; fi
+}
+HUB_STATE="$(on_hub 'python3 - --shell --service hub --prepare' < ../scripts/persona_identity.py)
+"
+
+# hub_commit: the commit the hub that answers was built from ("" from a build that does not say).
+hub_commit() { on_hub 'python3 - "$PERSONA_HOME/hub.json" commit' < ../scripts/deploy/release_report.py 2>/dev/null; }
+
+# EDGE: what the hub's edge says it runs now, "" when no edge answers there. HUB_PROGRAM: the program that serves,
+# persona-hub or personad, "" while none does.
+EDGE=$(on_hub 'for p in persona-hub personad; do "$PERSONA_HOME/bin/$p" hub switch --status 2>/dev/null && break; done' | grep '^edge ' || true)
+HUB_PROGRAM=$(sed -n 's|.*/\([^/)]*\))$|\1|p' <<< "$EDGE")
+HUB_PROGRAM=${HUB_PROGRAM%.prev}
+
+# contains <commit> <what it is>: this release holds it, else it ends here.
+contains() {
+  git merge-base --is-ancestor "$1" HEAD 2>/dev/null && return 0
+  echo "deploy: this checkout does not contain $2. Rebase onto it, run scripts/test/release-gate.sh on the result and deploy again" >&2
+  exit 2
+}
+if [ -z "$ROLLBACK" ]; then
+  contains refs/heads/main "local refs/heads/main"
+  if git remote get-url origin >/dev/null 2>&1; then
+    git fetch --quiet origin main
+    contains FETCH_HEAD "origin's main ($(git rev-parse --short FETCH_HEAD))"
+  fi
+  live=$(hub_commit) || [ -z "$HUB_PROGRAM" ] || { echo "deploy: the hub does not say which build it runs" >&2; exit 1; }
+  [ -z "$live" ] || contains "${live%-dirty}" "the build the hub runs ($live)"
+fi
 
 # web_deps (in web/): npm ci when there is no node_modules or package-lock.json changed since the last install, so a
 # pull that adds or bumps a dependency builds with it. npm's own node_modules/.package-lock.json never equals
@@ -76,17 +155,12 @@ web_deps() {
   npm ci --no-audit --no-fund && printf '%s\n' "$want" > node_modules/.persona-lock-sha256
 }
 
-# Exercise both sides of the chat contract before staging any program or Web assets.
-(cd ../web && web_deps)
-sh ../scripts/test/check-chat-golden.sh
-
-# build_web: the web client's dependencies and build (web/dist), before any machine is touched (#1728): when it fails
-# nothing is installed, and its output is printed.
+# build_web: the web client's dependencies and build (web/dist), before main or any machine changes (#1728): when it fails
+# its output is printed and nothing is deployed.
 build_web() {
-  [ -f ../web/package.json ] || return 0
   local log
   log=$(mktemp)
-  if ! (cd ../web && npm run build) >"$log" 2>&1; then
+  if ! (cd ../web && web_deps && npm run build) >"$log" 2>&1; then
     cat "$log" >&2
     rm -f "$log"
     echo "web: build failed (output above); nothing was deployed" >&2
@@ -96,65 +170,13 @@ build_web() {
   echo "built web"
 }
 
-# upload_web: the built web client (build_web) replaces the old one atomically within the hub's selected state root.
-upload_web() {
-  [ -f ../web/package.json ] || return 0
-  # macOS tar packs each file's extended attributes (build output carries com.apple.provenance), useless on the hub:
-  # COPYFILE_DISABLE stops the ._<name> AppleDouble entries GNU tar unpacks as files, --no-xattrs the LIBARCHIVE.xattr
-  # pax headers GNU tar drops with a warning per file. GNU tar takes --no-xattrs too.
-  local root script
-  root=$(python3 ../scripts/persona_identity.py --service hub --prepare --prefix -)
-  script="$root
-"'set -eu
-stage=$(mktemp -d "$PERSONA_HOME/.web-upload.XXXXXX")
-trap '\''rm -rf "$stage"'\'' EXIT
-tar -xzf - -C "$stage"
-python3 "$stage/publish_web.py" "$PERSONA_HOME/web" "$stage/dist"'
-  COPYFILE_DISABLE=1 tar --no-xattrs -czf - -C ../scripts/deploy publish_web.py -C "$(cd ../web && pwd)" dist | ssh "$PERSONA_HUB_SSH" "$script"
-  echo "web: deployed to the hub state root"
+build() { # <os-arch> <program>...
+  local plat=$1 name
+  shift
+  for name in "$@"; do
+    GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$name-$plat" "./cmd/$name"
+  done
 }
-if [ "${TARGETS[*]}" = web ]; then build_web; upload_web; exit 0; fi
-HUB="$PERSONA_HUB_MACHINE"
-# The other machines (NODES) are staged before the hub switches and swapped after it: a new hub serves older nodes (their
-# protocol and capabilities decide what it asks of them), and each node reconnects to it as its controller activates.
-NODES=()
-HUB_TOO=
-for t in "${TARGETS[@]}"; do if [ "$t" = "$HUB" ]; then HUB_TOO=1; else NODES+=("$t"); fi; done
-# machine <id> <field>: a field of a machine in the config (ssh host, os, arch, hostnames, via).
-field() { python3 ../scripts/persona_config.py machine "$1" | python3 -c "import json,sys;v=json.load(sys.stdin).get('$2','');print(' '.join(v) if isinstance(v,list) else v)"; }
-state_root() { python3 ../scripts/persona_identity.py --service "${1:-hub}" --prepare; }
-state_prefix() { python3 ../scripts/persona_identity.py --service "${1:-hub}" --prepare --prefix -; }
-remote_state() {
-  local host=$1 command=$2 role=${3:-hub}
-  ssh -o ConnectTimeout=10 "$host" "$(state_prefix "$role")
-$command"
-}
-mkdir -p bin
-# The commit it is built from, "-dirty" after it with changes in server/ not committed: a release installs itself over
-# this build only when its code contains that commit.
-COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
-[ -n "$COMMIT" ] && [ -n "$(git status --porcelain -- . 2>/dev/null)" ] && COMMIT="$COMMIT-dirty"
-# The update source built in: the config's publish.update_url, else publish.site_url's dl/ (scripts/persona_config.py
-# update_url); none without either. hub.json's update.url replaces it at run time.
-UPDATE_URL="${PERSONA_UPDATE_URL:-${PERSONA_PUBLISH_URL:+$PERSONA_PUBLISH_URL/dl}}"
-# Without publish.update_url the hub carries the site's dl/, which may no longer take releases (#8108): say so once.
-if [ -z "$(python3 ../scripts/persona_config.py get publish.update_url 2>/dev/null)" ]; then
-  echo "note: publish.update_url is not set, so the hub's update source is ${UPDATE_URL:-none (it will not look for releases)}; publish.update_url in the config, or update.url in the hub's hub.json, sets another (docs/operations/hub-update.md \"Update source\")" >&2
-fi
-LDFLAGS="-s -w -X main.version=$VERSION -X main.channel=release -X main.build=$BUILD -X main.commit=$COMMIT${UPDATE_URL:+ -X main.updateURL=$UPDATE_URL}"
-# Build tags (server/build-tags.txt): without the tailscale.com features persona never uses.
-TAGS="$(cat build-tags.txt)"
-# Build the Linux and macOS variants for the configured machines and for Redeploy.
-PLATFORMS=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)
-# persona-node is the device's own program (cmd/persona-node): the hub keeps it beside personad, and "Redeploy" gives it
-# to a machine whose node runs it (devices/deploy.go nodeBinary). The connector (cmd/persona-link) goes there too: a
-# switch of an ssh computer to Persona Link sends it (devices/connector_package.go). Machines this script installs get
-# personad.
-for plat in "${PLATFORMS[@]}"; do
-  GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/personad-$plat" ./cmd/personad
-  GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/persona-node-$plat" ./cmd/persona-node
-  GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/persona-link-$plat" ./cmd/persona-link
-done
 # adhoc_identifiers <dir>: the darwin builds in dir, signed ad hoc again under their program's identifier
 # (com.shannon0321.jarvis.personad, com.shannon0321.jarvis.persona-node, ...) in place of the a.out Go's linker always writes. Only the name
 # changes: an ad-hoc signature's designated requirement stays the build's cdhash, so keeping macOS privacy permissions
@@ -170,22 +192,6 @@ adhoc_identifiers() {
     codesign --force --sign - --identifier "com.shannon0321.jarvis.$prog" "$f" 2>/dev/null ||
       echo "note: $f keeps the Go linker's ad-hoc identifier a.out (codesign failed)" >&2
   done
-}
-adhoc_identifiers bin
-echo "built $VERSION"
-# The web client goes with the hub: built here with the binaries, uploaded after the hub restarts.
-if [[ " ${TARGETS[*]} " == *" $HUB "* ]]; then build_web; fi
-
-# is_here <machine id>: the config lists this computer's host name for it. Only non-empty names count (#1725): a
-# machine without hostnames is remote, and an empty `hostname -s` or scutil (none on Linux) matches nothing.
-is_here() {
-  local here name
-  here=" $(field "$1" hostnames) "
-  [[ "$here" == *[![:space:]]* ]] || return 1
-  for name in "$(hostname -s 2>/dev/null)" "$(scutil --get LocalHostName 2>/dev/null)"; do
-    [ -n "$name" ] && [[ "$here" == *" $name "* ]] && return 0
-  done
-  return 1
 }
 
 # machine_platform <machine id>: the os-arch of the binary that machine runs ("<os>-<arch>", bin/personad-<os>-<arch>).
@@ -250,44 +256,11 @@ sha256_of() {
   printf '%s\n' "${digest%% *}"
 }
 
-# install_bin <hub machine id> <binary>: the hub's personad, its bytes checked before it goes in place; the running
-# one is kept as personad.prev, which hub-systemd.sh switches back to if the new one fails while taking over.
-install_bin() {
-  local id=$1 bin=$2 root out plat digest
-  plat=${bin##*/personad-}
-  digest=$(sha256_of "$bin") || return 1
-  if is_here "$id"; then
-    root=$(state_root hub) || return 1
-    mkdir -p "$root/bin" || return 1
-    local previous
-    previous=$(python3 ../scripts/persona_identity.py --service hub --shell) || return 1
-    eval "$previous"
-    [ ! -f "$_PERSONA_HUB_BIN" ] || cp -p "$_PERSONA_HUB_BIN" "$root/bin/personad.prev" || return 1
-    { cp "$bin" "$root/bin/personad.new"; } || return 1
-    if [ "$(sha256_of "$root/bin/personad.new")" != "$digest" ]; then
-      rm -f "$root/bin/personad.new"
-      echo "$id: staged executable checksum mismatch" >&2
-      return 1
-    fi
-    if ! out=$(PERSONA_HOME="$root" "$root/bin/personad.new" version 2>&1); then
-      rm -f "$root/bin/personad.new"
-      echo "$id: the $plat build does not run there: $out" >&2
-      return 1
-    fi
-    mv "$root/bin/personad.new" "$root/bin/personad" || return 1
-    python3 ../scripts/persona_identity.py --alias-binaries "$root/bin" || return 1
-  elif ! out=$(remote_state "$PERSONA_HUB_SSH" '{ [ ! -f "$_PERSONA_HUB_BIN" ] || cp -p "$_PERSONA_HUB_BIN" "$PERSONA_HOME/bin/personad.prev"; } && '"$(run_command "$digest" personad.staged)"' &&
-      mv "$PERSONA_HOME/bin/personad.staged" "$PERSONA_HOME/bin/personad" && persona_alias_binaries "$PERSONA_HOME/bin"' hub < "$bin" 2>&1); then
-    echo "$id: the $plat build is not installed or does not run there: $out" >&2
-    return 1
-  fi
-}
-
-# take_command <sha256> <path in bin/> [check]: the remote shell that takes a build on stdin into $PERSONA_HOME/bin/<path>.
+# take_command <sha256> <path> [check]: the shell that takes a build on stdin into $PERSONA_HOME/<path>.
 # A connection that drops ends stdin early without an error there, so the build goes to a file of its own and takes the
 # path only once its bytes are the ones sent (and "$stage" passes check, a command).
 take_command() {
-  printf '%s' 'digest='"$1"' && target="$PERSONA_HOME/bin/'"$2"'" && mkdir -p "${target%/*}" &&
+  printf '%s' 'digest='"$1"' && target="$PERSONA_HOME/'"$2"'" && mkdir -p "${target%/*}" &&
       stage=$(mktemp "$target.new.XXXXXX") &&
       trap '\''rm -f "$stage"'\'' EXIT &&
       cat > "$stage" &&
@@ -299,7 +272,7 @@ take_command() {
       mv "$stage" "$target"'
 }
 
-# run_command <sha256> <path in bin/>: take_command for a program that machine runs: it has to start there.
+# run_command <sha256> <path>: take_command for a program that machine runs: it has to start there.
 run_command() {
   take_command "$1" "$2" '"$stage" version >/dev/null'
 }
@@ -341,7 +314,7 @@ stage_node() {
       return 1
     fi
   else
-    out=$(on_node "$id" "$(run_command "$digest" personad.staged)" < "$bin" 2>&1) || status=$?
+    out=$(on_node "$id" "$(run_command "$digest" bin/personad.staged)" < "$bin" 2>&1) || status=$?
     [ "$status" != 255 ] || return 3 # ssh's own failure, the way through another machine included
     if [ "$status" != 0 ]; then
       echo "$id: the $plat build is not installed or does not run there: $out" >&2
@@ -391,35 +364,12 @@ controller_line() {
   esac
 }
 
-# hub_release_report: the hub's own report of every machine ("<name>: controller current / 0 draining sessions",
-# the update view's release field), read on its machine once the controllers are current or a minute passed; nothing
-# from a hub that is older or does not answer.
+# hub_release_report <seconds>: what the hub says after the switch: its manager, which starts again on the new build once
+# nothing is going on, and every machine ("<name>: controller current / 0 draining sessions", the update view's release
+# field). It waits up to 90 s for the manager and up to the seconds given for the controllers. It is a reading: a hub that
+# is older or does not answer says nothing.
 hub_release_report() {
-  remote_state "$PERSONA_HUB_SSH" 'python3 - "$PERSONA_HOME/hub.json" 60' < ../scripts/deploy/release_report.py 2>/dev/null || true
-}
-
-# install_program <hub machine id> <os-arch> <program>: the hub and manager programs released with personad
-# (update.ProgramNames). Keep a.prev for rollback after a failed switch.
-install_program() {
-  local id=$1 plat=$2 name=$3 bin digest keep=
-  bin="bin/$name-$plat"
-  GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "$bin" "./cmd/$name" || return 1
-  case $name in persona-hub | persona-manager)
-    keep="{ if [ -f \"\$PERSONA_HOME/bin/$name\" ]; then cp -p \"\$PERSONA_HOME/bin/$name\" \"\$PERSONA_HOME/bin/$name.prev\"; else rm -f \"\$PERSONA_HOME/bin/$name.prev\"; fi; } && " ;;
-  esac
-  if is_here "$id"; then
-    local root
-    root=$(state_root) && mkdir -p "$root/bin" || return 1
-    if [ -n "$keep" ]; then
-      PERSONA_HOME="$root" sh -c "${keep% && }" || return 1
-    fi
-    local target="$root/bin/$name"
-    cp "$bin" "$target.new" && { [ ! -L "$target" ] || rm -f "$target"; } && mv "$target.new" "$target" || return 1
-    python3 ../scripts/persona_identity.py --alias-binaries "$root/bin"
-  else
-    digest=$(sha256_of "$bin") || return 1
-    remote_state "$PERSONA_HUB_SSH" "$keep$(run_command "$digest" "$name")"' && persona_alias_binaries "$PERSONA_HOME/bin"' < "$bin"
-  fi
+  on_hub 'python3 - "$PERSONA_HOME/hub.json" report 90 '"$1" < ../scripts/deploy/release_report.py 2>/dev/null | sed 's/^/  hub: /' || true
 }
 
 # herdr on a machine that has none (scripts/deploy/ensure-herdr.sh; PERSONA_SKIP_HERDR=1 skips it): a first install should
@@ -443,48 +393,205 @@ ensure_herdr() { # machine-id
 # runs itself (reload.HostWork), so terminal Agents keep running; pending_reload names the controller still serving.
 restart_resident() { ../scripts/deploy/node-launchd.sh restart-verify "$@"; }
 
-# verify_hub_resident: the swap on the hub's own machine, whose resident shares the hub's personad.
-verify_hub_resident() {
-  local out
-  if is_here "$HUB"; then
-    local root
-    root=$(state_root node) || return 1
-    out=$(PERSONA_HOME="$root" restart_resident --shared-hub) || return 1
-  else
-    out=$(python3 ../scripts/persona_identity.py --service node --prefix ../scripts/deploy/node-launchd.sh |
-      ssh "$PERSONA_HUB_SSH" 'bash -s restart-verify --shared-hub') || return 1
-  fi
-  [ -z "$out" ] || printf '%s\n' "$out" | sed "s/^/$HUB: /"
-  REPORT+=("$HUB: $(controller_line "$out")")
-}
-
-# The admin UI's scope on the hub (its new binary is in place, the hub restarts right after): what was given, else a
-# question when it was never chosen and there is a terminal, else the default and one line about it.
+# The admin UI's scope on the hub, set by its staged program: the hub that switches to it right after reads the choice.
+# It is what was given, else a question when it was never chosen and there is a terminal, else the default and one line.
 hub_admin_access() {
-  local current out cmd
+  local current out cmd='"$PERSONA_HOME/releases/hub/next/bin/persona-hub" hub admin access'
   if [ -z "$ADMIN_ACCESS" ]; then
-    current=$(remote_state "$PERSONA_HUB_SSH" '"$PERSONA_HOME/bin/personad" hub admin access --get' 2>/dev/null || true)
+    current=$(on_hub "$cmd --get" 2>/dev/null || true)
     [ -n "$current" ] && return 0
     ask_admin_access || { admin_access_reminder; return 0; }
   fi
-  # Both were checked against fixed shapes (admin_access_valid) before they get into a remote command line.
-  cmd='"$PERSONA_HOME/bin/personad" hub admin access '"'$ADMIN_ACCESS'"
-  [ "$ADMIN_ACCESS" = cidrs ] && cmd='"$PERSONA_HOME/bin/personad" hub admin access cidrs --cidrs '"'$ADMIN_CIDRS'"
-  # shellcheck disable=SC2029
-  if out=$(remote_state "$PERSONA_HUB_SSH" "$cmd" 2>/dev/null); then
+  # Both were checked against fixed shapes (admin_access_valid) before they get into a command line.
+  if [ "$ADMIN_ACCESS" = cidrs ]; then cmd="$cmd cidrs --cidrs '$ADMIN_CIDRS'"; else cmd="$cmd '$ADMIN_ACCESS'"; fi
+  if out=$(on_hub "$cmd" 2>/dev/null); then
     echo "hub: ${out%%$'\n'*}"
   else
-    echo "hub: could not set the admin UI's scope (personad hub admin access on the hub machine)" >&2
+    echo "hub: could not set the admin UI's scope (persona-hub admin access on the hub machine)" >&2
   fi
 }
 
-# 1. Stage every artifact: each node's build where it will run, the hub's node packages. A machine that could not be
-# asked is unreachable (asleep, no route): it is skipped and the run still succeeds. A platform there is no build for is
-# skipped by name and fails the run at the end (#3103).
+# stage_hub: this build as releases/hub/next/bin of the hub's state root, laid out as the installed bin/. Every file has
+# the bytes that were sent, and the programs that machine runs start there. Nothing installed changes yet.
+stage_hub() {
+  local plat name digest
+  # What Redeploy gives a machine (devices/deploy.go) and a switch to Persona Link sends (devices/connector_package.go).
+  # The version file beside each says which build it is: the hub offers no package of another version than its own.
+  for plat in "${PLATFORMS[@]}"; do
+    for name in personad persona-node persona-link; do
+      digest=$(sha256_of "bin/$name-$plat") || return 1
+      on_hub "$(take_command "$digest" "releases/hub/next/bin/nodes/$name-$plat") && echo '$VERSION' > \"\$target.version\"" \
+        < "bin/$name-$plat" || return 1
+    done
+  done
+  for name in "${PROGRAMS[@]}"; do
+    digest=$(sha256_of "bin/$name-$hub_plat") || return 1
+    on_hub "$(run_command "$digest" "releases/hub/next/bin/$name")" < "bin/$name-$hub_plat" || return 1
+  done
+  on_hub 'cat > "$PERSONA_HOME/releases/hub/next/bin/deployed-commits.txt"' < bin/deployed-commits.txt
+}
+
+# stage_web: the web client as releases/hub/next/web, with the assets that open pages of the builds before still load.
+stage_web() {
+  # macOS tar packs each file's extended attributes (build output carries com.apple.provenance), useless on the hub:
+  # COPYFILE_DISABLE stops the ._<name> AppleDouble entries GNU tar unpacks as files, --no-xattrs the LIBARCHIVE.xattr
+  # pax headers GNU tar drops with a warning per file. GNU tar takes --no-xattrs too.
+  COPYFILE_DISABLE=1 tar --no-xattrs -czf - -C ../scripts/deploy publish_web.py -C "$(cd ../web && pwd)" dist | on_hub 'set -eu
+upload=$(mktemp -d "$PERSONA_HOME/.web-upload.XXXXXX")
+trap '\''rm -rf "$upload"'\'' EXIT
+tar -xzf - -C "$upload"
+mkdir -p "$PERSONA_HOME/releases/hub/next"
+python3 "$upload/publish_web.py" "$PERSONA_HOME/web" "$upload/dist" --stage "$PERSONA_HOME/releases/hub/next/web"'
+}
+
+# exchange: the files of releases/hub/next/bin go in place in bin/, and the ones they replace are left there instead, so
+# the same exchange takes them back. Each goes in place by a rename: a program that runs keeps the file it has, and the
+# manager sees another one and starts again on it.
+exchange() {
+  on_hub 'set -eu
+cd "$PERSONA_HOME/releases/hub/next/bin"
+mkdir -p "$PERSONA_HOME/bin/nodes"
+files=$(find . -type f ! -name "*.replaced" | sed "s|^\./||")
+for f in $files; do
+  rm -f "$f.replaced"
+  [ ! -e "$PERSONA_HOME/bin/$f" ] || ln -L "$PERSONA_HOME/bin/$f" "$f.replaced"
+done
+for f in $files; do
+  [ ! -L "$PERSONA_HOME/bin/$f" ] || rm -f "$PERSONA_HOME/bin/$f"
+  mv -f "$f" "$PERSONA_HOME/bin/$f"
+  [ ! -e "$f.replaced" ] || mv -f "$f.replaced" "$f"
+done'
+}
+
+# switch_hub: the hub goes over to the program in place. Its edge switches one that serves, and nothing restarts
+# (hub-systemd.sh). It starts one that kept failing by itself. Without an edge that can do either, the service is started.
+switch_hub() {
+  local status=0
+  if [ -n "$HUB_PROGRAM" ]; then
+    on_hub 'cd "$PERSONA_HOME" && rm -f "bin/'"$HUB_PROGRAM"'.prev" && ln "releases/hub/next/bin/'"$HUB_PROGRAM"'" "bin/'"$HUB_PROGRAM"'.prev"' || return 1
+    on_hub "bash -s -- --switch-only $HUB_PROGRAM" < ../scripts/deploy/hub-systemd.sh || status=$?
+    [ "$status" = 3 ] || return "$status"
+  elif [ -n "$EDGE" ]; then
+    echo "hub: nothing is serving; its edge starts the program in place"
+    return 0
+  fi
+  on_hub 'bash -s' < ../scripts/deploy/hub-systemd.sh
+}
+
+# go_live: what is staged takes the place of what is installed: the programs, which the hub switches to, then the web
+# client. When the hub does not take them, all is as before. What was replaced stays as releases/hub/previous.
+go_live() {
+  local folder
+  if on_hub '[ -d "$PERSONA_HOME/releases/hub/next/bin" ]'; then
+    exchange || { echo "deploy: the programs did not all go in place; the hub was not switched, and releases/hub/next has the rest" >&2; return 1; }
+    for folder in bin bin/nodes; do # the names from before the product was renamed; without one nothing new breaks
+      on_hub 'python3 - --alias-binaries "$PERSONA_HOME/'"$folder"'"' < ../scripts/persona_identity.py || true
+    done
+    if ! switch_hub; then
+      exchange && echo "deploy: the hub did not take the build; the one before is back in place" >&2
+      return 1
+    fi
+  fi
+  on_hub 'python3 - "$PERSONA_HOME/web" "$PERSONA_HOME/releases/hub/next/web" --switch' < ../scripts/deploy/publish_web.py || return 1
+  on_hub 'cd "$PERSONA_HOME/releases/hub" && rm -rf previous && mv next previous'
+}
+
+# verify_live [commit]: the hub answers with that commit, and serves the web client in place.
+verify_live() {
+  local live= end=$((SECONDS + 60))
+  if [ -n "${1:-}" ]; then
+    until live=$(hub_commit) && [ "$live" = "$1" ]; do
+      if [ "$SECONDS" -ge "$end" ]; then
+        echo "deploy: the hub answers with ${live:-no build}, not $1" >&2
+        return 1
+      fi
+      sleep 1
+    done
+    echo "live: $live"
+  fi
+  on_hub 'page="$PERSONA_HOME/web/index.html"; [ ! -f "$page" ] || python3 - "$PERSONA_HOME/hub.json" web "$page"' < ../scripts/deploy/release_report.py
+}
+
+# land: this commit becomes main on origin, then here, before anything goes live: what runs is always on main.
+land() {
+  local checkout
+  if git remote get-url origin >/dev/null 2>&1; then git push origin "$COMMIT:refs/heads/main"; fi
+  checkout=$(git worktree list --porcelain | awk '/^worktree /{at = substr($0, 10)} $0 == "branch refs/heads/main"{print at}')
+  if [ -n "$checkout" ]; then git -C "$checkout" merge --quiet --ff-only "$COMMIT"; else git branch --quiet --force main "$COMMIT"; fi
+  echo "main: $COMMIT"
+}
+
+if [ -n "$ROLLBACK" ]; then
+  if ! on_hub 'cd "$PERSONA_HOME/releases/hub/previous" && [ -n "$(find . -type f | head -n 1)" ]' 2>/dev/null; then
+    echo "deploy: nothing to go back to: deploy.sh has replaced no build on this hub" >&2
+    exit 2
+  fi
+  # The web client that goes back takes along the assets of the one it replaces, for the pages that are open. Going back
+  # does not depend on that.
+  on_hub 'cd "$PERSONA_HOME/releases/hub/previous" && [ -d web ] || exit 0
+rm -rf web.stage && python3 - "$PERSONA_HOME/web" web --former --stage web.stage && rm -rf web && mv web.stage web' < ../scripts/deploy/publish_web.py ||
+    echo "note: pages that are open now may have to reload" >&2
+  on_hub 'cd "$PERSONA_HOME/releases/hub" && rm -rf next previous/web.stage && mv previous next'
+  if ! go_live; then
+    on_hub 'cd "$PERSONA_HOME/releases/hub" && mv next previous'
+    exit 1
+  fi
+  COMMIT=
+  if on_hub '[ -d "$PERSONA_HOME/releases/hub/previous/bin" ]'; then
+    COMMIT=$(on_hub 'grep -v "^#" "$PERSONA_HOME/bin/deployed-commits.txt" | sed -n "1s/ .*//p"')
+  fi
+  verify_live "$COMMIT"
+  hub_release_report 0
+  echo "rolled back; the same command takes the build that was replaced once more"
+  exit 0
+fi
+
+# 1. Build everything, before main or any machine changes.
+# The update source built in: the config's publish.update_url, else publish.site_url's dl/ (scripts/persona_config.py
+# update_url); none without either. hub.json's update.url replaces it at run time.
+UPDATE_URL="${PERSONA_UPDATE_URL:-${PERSONA_PUBLISH_URL:+$PERSONA_PUBLISH_URL/dl}}"
+# Without publish.update_url the hub carries the site's dl/, which may no longer take releases (#8108): say so once.
+if [ -z "$(python3 ../scripts/persona_config.py get publish.update_url 2>/dev/null)" ]; then
+  echo "note: publish.update_url is not set, so the hub's update source is ${UPDATE_URL:-none (it will not look for releases)}; publish.update_url in the config, or update.url in the hub's hub.json, sets another (docs/operations/hub-update.md \"Update source\")" >&2
+fi
+LDFLAGS="-s -w -X main.version=$VERSION -X main.channel=release -X main.build=$BUILD -X main.commit=$COMMIT${UPDATE_URL:+ -X main.updateURL=$UPDATE_URL}"
+# Build tags (server/build-tags.txt): without the tailscale.com features persona never uses.
+TAGS="$(cat build-tags.txt)"
+# Build the Linux and macOS variants for the configured machines and for Redeploy.
+PLATFORMS=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)
+# persona-node is the device's own program (cmd/persona-node): the hub keeps it beside personad, and "Redeploy" gives it
+# to a machine whose node runs it (devices/deploy.go nodeBinary). The connector (cmd/persona-link) goes there too: a
+# switch of an ssh computer to Persona Link sends it (devices/connector_package.go). Machines this script installs get
+# personad.
+# PROGRAMS: what goes into the hub's bin/ besides the node packages. Where the hub runs as persona-hub, personad there is
+# the program of that machine's resident node alone, which the manager's rollout updates like any other computer's.
+PROGRAMS=(persona-hub persona-manager)
+[ "$HUB_PROGRAM" = persona-hub ] || PROGRAMS+=(personad)
+if [ -n "$HUB_TOO" ] || [ ${#NODES[@]} -gt 0 ]; then
+  mkdir -p bin
+  for plat in "${PLATFORMS[@]}"; do build "$plat" personad persona-node persona-link; done
+  if [ -n "$HUB_TOO" ]; then
+    hub_plat=$(machine_platform "$HUB") || exit 2
+    build "$hub_plat" persona-hub persona-manager
+    # The history the hub reads to tell what it runs.
+    python3 ../scripts/deploy/deployed_commits.py --local --commit "$COMMIT" --out bin/deployed-commits.txt
+  fi
+  adhoc_identifiers bin
+  echo "built $VERSION"
+fi
+[ -z "$WEB" ] || build_web
+if [ "$(sh ../scripts/test/gate_record.sh tree)" != "$TREE" ]; then
+  echo "deploy: the checkout changed while it was built; nothing was deployed" >&2
+  exit 2
+fi
+land
+
+# 2. Stage every artifact: each node's build where it will run, the hub's programs, node packages and web client. A
+# machine that could not be asked is unreachable (asleep, no route): it is skipped and the run still succeeds. A platform
+# there is no build for is skipped by name and fails the run at the end (#3103).
 STAGED=()
 REPORT=()
 for t in ${NODES[@]+"${NODES[@]}"}; do
-  [[ " $PERSONA_MACHINES " == *" $t "* ]] || { echo "unknown machine $t (not in the config)" >&2; exit 2; }
   if plat=$(machine_platform "$t"); then
     if stage_node "$t" "bin/personad-$plat"; then STAGED+=("$t"); echo "$t: staged"
     elif [ $? = 3 ]; then echo "$t: unreachable, skipped" >&2
@@ -496,54 +603,36 @@ for t in ${NODES[@]+"${NODES[@]}"}; do
     NO_PLATFORM=1
   fi
 done
+[ -z "$WEB" ] || on_hub 'rm -rf "$PERSONA_HOME/releases/hub/next"'
 if [ -n "$HUB_TOO" ]; then
-  hub_plat=$(machine_platform "$HUB") || exit 2
-  for plat in "${PLATFORMS[@]}"; do
-    # What Redeploy gives a machine (devices/deploy.go) and a switch to Persona Link sends (devices/connector_package.go).
-    # persona-node and persona-link are used only while the version file beside them is the hub's (the hub's own updates
-    # replace personad-* alone, devices/packages.go), so the old version file goes first and the new one comes last: a
-    # deploy that stops half way leaves them unused. personad's is the hub's version without a file.
-    for name in personad persona-node persona-link; do
-      package="nodes/$name-$plat"
-      digest=$(sha256_of "bin/$name-$plat")
-      remote_state "$PERSONA_HUB_SSH" 'rm -f "$PERSONA_HOME/bin/'"$package.version"'"; '"$(take_command "$digest" "$package")" < "bin/$name-$plat"
-      [ "$name" = personad ] || printf '%s\n' "$VERSION" | remote_state "$PERSONA_HUB_SSH" 'cat > "$PERSONA_HOME/bin/'"$package.version"'"'
-    done
-  done
-  remote_state "$PERSONA_HUB_SSH" 'persona_alias_binaries "$PERSONA_HOME/bin/nodes"'
-
-  # 2. Switch the hub: its binary and programs in place, then its edge switches (hub-systemd.sh: overlapped when the
-  # build changes no schema), and the web client it serves with it.
-  install_bin "$HUB" "bin/personad-$hub_plat" || { echo "$HUB: the hub's build is not installed; nothing was switched" >&2; exit 1; }
-  for p in persona-hub persona-manager; do install_program "$HUB" "$hub_plat" "$p" || { echo "$HUB: $p is not installed; the hub was not switched" >&2; exit 1; }; done
-  # Record installed ancestry from local Git objects for deployment readback.
-  if python3 ../scripts/deploy/deployed_commits.py --local ${COMMIT:+--commit "${COMMIT%-dirty}"} --out bin/deployed-commits.txt; then
-    remote_state "$PERSONA_HUB_SSH" 'cat > "$PERSONA_HOME/bin/deployed-commits.txt.new" && mv "$PERSONA_HOME/bin/deployed-commits.txt.new" "$PERSONA_HOME/bin/deployed-commits.txt"' < bin/deployed-commits.txt ||
-      echo "hub: deployed-commits.txt not written" >&2
-  else
-    echo "hub: deployed-commits.txt not made" >&2
-  fi
+  stage_hub || { echo "$HUB: the hub's build is not staged; nothing was switched" >&2; exit 1; }
   ensure_herdr "$HUB"
   hub_admin_access
-  python3 ../scripts/persona_identity.py --service hub --prepare --prefix ../scripts/deploy/hub-systemd.sh | ssh "$PERSONA_HUB_SSH" 'bash -s'
-  echo "$HUB: hub on the new binary"
-  upload_web
+fi
+[ -z "$WEB" ] || stage_web
+
+# 3. Switch the hub to what is staged, and read back what is live.
+if [ -n "$WEB" ]; then
+  go_live || exit 1
+  if [ -n "$HUB_TOO" ] || hub_commit >/dev/null; then # a web client alone can go to a hub that is stopped
+    if ! verify_live "${HUB_TOO:+$COMMIT}"; then
+      echo "deploy: scripts/deploy/deploy.sh rollback puts the build before back" >&2
+      exit 1
+    fi
+  fi
 fi
 
-# 3. Swap the controller of every node: the hub's own machine, then each staged one.
-[ -z "$HUB_TOO" ] || verify_hub_resident || NOT_CURRENT=1
+# 4. Swap the controller of every staged node.
 for t in ${STAGED[@]+"${STAGED[@]}"}; do
   if activate_node "$t"; then echo "$t: installed"; ensure_herdr "$t"; else echo "$t: not installed" >&2; NOT_CURRENT=1; fi
 done
 
-# 4. Report each machine: what its resident said, and the hub's own count of the sessions still draining.
+# 5. Report each machine: what its resident said, then what the hub says. Only controllers swapped here follow at once.
 if [ ${#REPORT[@]} -gt 0 ]; then
   echo "release:"
   printf '  %s\n' "${REPORT[@]}"
 fi
-if [ -n "$HUB_TOO" ]; then
-  hub_release_report | sed 's/^/  hub: /'
-fi
+[ -z "$HUB_TOO" ] || hub_release_report $((${#STAGED[@]} > 0 ? 60 : 0))
 if [ -n "${NOT_CURRENT:-}" ]; then
   echo "deploy: at least one machine did not take the build or confirm it (see above)" >&2
   exit 1
@@ -553,13 +642,16 @@ if [ -n "${NO_PLATFORM:-}" ]; then
   exit 2
 fi
 
-# Only a successful full Hub switch supplies the holder of .publish.lock
-# with the commit and the exact local digests it may retain.
-if [ -n "$HUB_TOO" ] && [ -n "${PERSONA_DEPLOY_RECEIPT:-}" ] && [[ "$COMMIT" =~ ^[a-f0-9]{40}$ ]]; then
+# Only a successful full Hub switch supplies the holder of .publish.lock with the commit and the exact installed digests
+# it may retain.
+if [ -n "$HUB_TOO" ] && [ -n "${PERSONA_DEPLOY_RECEIPT:-}" ]; then
   {
     echo "$COMMIT"
     for program in personad persona-hub persona-manager; do
-      sha256_of "bin/$program-$hub_plat"
+      case " ${PROGRAMS[*]} " in
+        *" $program "*) sha256_of "bin/$program-$hub_plat" ;;
+        *) on_hub 'python3 -c "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], \"rb\").read()).hexdigest())" "$PERSONA_HOME/bin/'"$program"'"' || true ;;
+      esac
     done
   } | paste -sd ' ' - > "$PERSONA_DEPLOY_RECEIPT"
 fi

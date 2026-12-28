@@ -14,7 +14,7 @@
 | Your branch | `task/<short-slug>` cut from local `refs/heads/main`, in a worktree of its own. One task per branch |
 | While working | Commit often on your branch. Integrate local `main` when the trunk moves and rerun `check-fast.sh` plus changed-scope verification on the resulting commit (targeted smoke + build/vet on zero-conflict merges; broader verification only when conflict resolution or shared-core changes expand the blast radius) |
 | Verify | Run changed-scope verification on the build machine (`09`): `check-fast.sh` plus targeted tests and affected build/vet, skipping untouched modules and doc-only code suites |
-| Publish | Push only to `origin`, and only when the owner asks. Fast-forwarding `main`, deploying and deleting branches also require the owner's request |
+| Publish | Push only to `origin`, and only when the owner asks. Releasing, which is fast-forwarding `main`, pushing it and deploying, also requires the owner's request and is one command (`10`). So does deleting branches |
 | Afterwards | Once merged, remove the worktree and the branch. Leftover branches and worktrees are clutter the owner has to clean |
 
 There are no claims, hosted CI lanes or releases. Issue numbers in comments and documents belong to the history this
@@ -82,7 +82,7 @@ one of those as new, something was built in the wrong place.
 | F7 | hard-code text a person reads, in any language, instead of using the catalogs; or use a catalog key in a prompt |
 | F8 | edit a generated file, a golden, a wire sample or a baseline by hand |
 | F9 | call `net.Listen`, package-level `regexp.MustCompile`, or `time.Local` / the machine's zone; start a child before `osproc.ReapInherited` |
-| F10 | run a whole big package with plain `go test`, run unrequested whole-module or broad `-race` suites over unchanged modules or verified zero-conflict integrations (beyond what law 5 of `AGENTS.md` requires), or report a run made without the test database as passing |
+| F10 | run a whole big package with plain `go test`, run unrequested whole-module or broad `-race` suites over unchanged modules or verified zero-conflict integrations (beyond what law 5 of `AGENTS.md` and the release gate require), or report a run made without the test database as passing |
 | F11 | send a chat message from the web app with a bare `api()` post, write `/api/...` URLs by hand, or use raw `localStorage` for a persisted key |
 | F12 | statically import a lazy page from first-screen code, or add first-screen strings without building |
 | F13 | read, edit or print the owner's live configuration, data directory or secrets; restart or signal a running service |

@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import shutil
 import sys
-import tempfile
 
 MANIFEST = ".vite/manifest.json"
 HISTORY = ".asset-generations.json"
@@ -58,8 +57,9 @@ def manifest_assets(directory):
     return assets | inventory(directory)
 
 
-def prepare(live, dist, staged):
-    current = manifest_assets(dist)
+def prepare(live, dist, staged, former=False):
+    # A former live bundle also holds the assets of the ones before it: the first generation on record is its own.
+    current = history(dist)[0] if former else manifest_assets(dist)
     generations = [current]
     for generation in history(live):
         # Reinstalling the current bundle does not age out a prior generation.
@@ -80,6 +80,9 @@ def switch(live, staged):
     if not live.exists():
         os.replace(staged, live)
         return
+    if not staged.exists():  # what goes back is that there was none
+        os.replace(live, staged)
+        return
     # Exchange complete directories: requests can always open a shell and any retained asset.
     libc = ctypes.CDLL(None, use_errno=True)
     if sys.platform == "darwin":
@@ -97,18 +100,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("live", type=Path)
     parser.add_argument("dist", type=Path)
-    parser.add_argument("--stage", type=Path, help="prepare only, inside a directory on the same filesystem")
-    parser.add_argument("--switch", action="store_true", help="exchange the live directory and the prepared bundle")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--stage", type=Path, help="prepare dist there, inside a directory on the live one's filesystem")
+    action.add_argument("--switch", action="store_true", help="exchange the live directory and dist, a prepared bundle")
+    parser.add_argument("--former", action="store_true", help="dist is no build but a bundle that was live before")
     args = parser.parse_args()
     if args.switch:
         switch(args.live, args.dist)
-    elif args.stage:
-        prepare(args.live, args.dist, args.stage)
     else:
-        with tempfile.TemporaryDirectory(dir=args.live.parent, prefix=".web-publish-") as temp:
-            staged = Path(temp) / "web"
-            prepare(args.live, args.dist, staged)
-            switch(args.live, staged)
+        prepare(args.live, args.dist, args.stage, args.former)
 
 
 if __name__ == "__main__":

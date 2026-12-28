@@ -50,9 +50,11 @@ Consequences worth remembering:
 
 | Field | Purpose |
 | --- | --- |
-| `hub.machine` | Which machine the Hub runs on (an id in `machines`). `deploy.sh` installs its systemd service. |
+| `hub.machine` | Which machine the Hub runs on (an id in `machines`). `deploy.sh` installs its systemd service where none runs yet. |
 | `hub.url` | The hub's address (exported as `PERSONA_HUB_URL`); the HTTP in the example is only for a private network / VPN; configure the public entry separately in `public` of `hub.json` |
 | `machines[]` | Machines where `deploy.sh` installs `personad`: `ssh` is the ssh host name; `os` (`linux` / `darwin`) and `arch` (`amd64` / `arm64`, optional) decide which binary to install, and whichever is missing is asked from the machine itself (`uname`); `hostnames` are the machine's own host names (when the deploy runs on it, it copies directly without ssh; the machine running the deploy must list them, and any machine without them goes through ssh); `via` is another machine's id: when the dev machine can't reach this one, it ssh-es once more through that machine to transfer the binary (leaving no files there), and `ssh` is then the host name on that machine |
+
+Without this file, a computer that is set up as the hub stands for itself: `deploy.sh` releases to it, and the other computers take the build from the hub. A file that `PERSONA_CONFIG` names has to exist.
 
 `python3 scripts/persona_config.py env` prints shell variables (scripts `eval` it at the top); `get <dotted.key>` prints one value.
 

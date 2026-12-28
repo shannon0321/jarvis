@@ -55,7 +55,7 @@ Two kinds of configuration exist, and neither is in the repository:
 
 | File | Read by | Holds |
 | --- | --- | --- |
-| `~/.config/persona/config.json` (`PERSONA_CONFIG`) | only `scripts/` (through `scripts/persona_config.py`) | Machines, addresses and accounts to build for and deploy to. `config.example.json` shows its shape |
+| `~/.config/persona/config.json` (`PERSONA_CONFIG`) | only `scripts/` (through `scripts/persona_config.py`) | Machines, addresses and accounts to build for and deploy to. `config.example.json` shows its shape. The hub's own machine needs none: without it, `deploy.sh` releases to the hub that is set up there |
 | `~/.persona/` on each machine (`PERSONA_HOME`) | the programs themselves | Run-time state: `hub.json`, `managers/assistant/manager.json`, `link.json`, keys |
 
 `AGENTS/operations/config.md` is the field reference for both. A `PERSONA_*` environment variable overrides the
@@ -64,24 +64,38 @@ matching `hub.json` field without being written back.
 ## The command
 
 ```bash
-scripts/deploy/deploy.sh                 # every machine of the configuration
-scripts/deploy/deploy.sh <machine id>    # one machine
-scripts/deploy/deploy.sh web             # only the web app: no restart
+sh scripts/test/release-gate.sh          # on the commit to release: its pass is recorded (09)
+scripts/deploy/deploy.sh                 # release it to every machine of the configuration
+scripts/deploy/deploy.sh <machine id>    # to one machine
+scripts/deploy/deploy.sh web             # only the web app: no switch
+scripts/deploy/deploy.sh rollback        # put back what the last release on the hub replaced
 ```
+
+This is the one way to release, run in a checkout of the commit. Do not push `main`, copy programs into a state root or
+switch the hub by hand, and do not write a script that does. When the command lacks something, change the command.
 
 | What it does | Consequence for you |
 | --- | --- |
-| Refuses uncommitted changes, and code without a passing `scripts/test/release-gate.sh` | Commit, run the gate on that commit, then deploy. The record goes by the content (`09`), so code that passed once needs no second run, a rollback to it included |
-| Refuses a checkout that lacks commits of local `refs/heads/main` | Deploy from the trunk or a branch that contains it. `PERSONA_DEPLOY_ANY_COMMIT=1` exists for a deliberate rollback only |
-| Takes the operation lock (`scripts/deploy/operation_lock.py`) | Two deploys never overlap; do not work around a held lock |
-| Builds the web app first (`npm ci` when the lock file changed, `npm run build`) | A failing web build, including the first-screen budget, stops the deploy before any machine is touched |
-| Builds the server with `-tags "$(cat build-tags.txt)"` and a version from the nearest `v*` tag plus the build time | One build for all programs of a deploy; their versions must match |
-| Runs one release plan, the same the hub's own update runs (`server/internal/hub/releaseplan`): stage every artifact, switch the hub, swap the controller of every node, report each machine | Nothing serving changes before every artifact is in place and checked; a node whose build does not run there is skipped before the hub switches |
-| Stages each node's build beside its running one (`personad.staged`: checksum and `version` run there) and puts this build's node programs for every platform into the hub's `bin/nodes/` before it switches the hub | Nodes update themselves from the hub. Never update a hub by copying a binary and switching by hand: its nodes would not match |
-| Switches the hub to the new binary behind its edge (`scripts/deploy/hub-systemd.sh`); when the switch fails the old hub keeps serving and the script restores the previous binary | A failed deploy leaves the owner on the old version, not on nothing. The switch overlaps when it can ("The hub's switch" below) |
-| Then swaps each node's controller: the staged build goes in place and the resident is asked for a verified reload (`node-launchd.sh restart-verify`), the hub's own machine first | The script reads the version from the serving controller (the resident host) for up to 15 s and reports `pending_reload` while the host still finishes work it runs itself: headless conversations, built-in companions still in the host, starts and launcher switches (`reload.HostWork`). Terminal Agents and drivers in runners never hold it back and keep running through the activation |
-| Ends with a report per machine: what its resident said, then the hub's own line for each (`controller current / 2 draining sessions`, from the update view's `release`, waited for up to a minute) | A `pending_reload` or a draining count is not a failure: the controller activates once its host's own work ends, and old runners finish their sessions there |
+| Refuses uncommitted changes, and code without a passing `scripts/test/release-gate.sh` | Commit, run the gate on that commit, then deploy. The record goes by the content (`09`), so code that passed once needs no second run |
+| Takes the operation lock, `releases/hub/.publish.lock` (`scripts/deploy/operation_lock.py`) | Two releases never overlap; exit 75 says another one is running. Do not work around it |
+| Refuses a commit that lacks local `main`, `origin`'s `main` or the build the hub runs | Rebase onto it and run the gate on the result. No release takes another one back |
+| Builds everything before anything changes: the programs with `-tags "$(cat build-tags.txt)"` and a version from the nearest `v*` tag plus the build time, then the web app (`npm ci` when the lock file changed, `npm run build`) | One build for all programs of a release; their versions must match. A failing build, the first-screen budget included, leaves `main` and every machine as they were |
+| Makes the commit `main`: pushes it to `origin`, then fast-forwards the local branch in the checkout that has it | What runs is always on `main` |
+| Runs one release plan, the same the hub's own update runs (`server/internal/hub/releaseplan`): stage every artifact, switch the hub, swap the controller of every named node, report each machine | Nothing serving changes before every artifact is in place and checked; a node whose build does not run there is skipped before the hub switches |
+| Stages the Hub, the Manager, the node programs of every platform and the web app in `releases/hub/next` of the hub's state root, and exchanges them with the installed files. The files that were replaced stay in `releases/hub/previous` | Nodes update themselves from the hub's `bin/nodes/`, so its packages are always of the hub's build |
+| Switches the hub behind its edge (`scripts/deploy/hub-systemd.sh --switch-only`) and leaves the service units alone. When the switch fails, the old hub keeps serving and the files go back | A failed release leaves the owner on the old version, not on nothing. The switch overlaps when it can ("The hub's switch" below). Only where no hub runs yet, or its edge is too old for the build, is the service installed or restarted |
+| Leaves the Manager to start again on its new program once nothing is going on | A release that you start from the main conversation ends with "manager: still on ...". That is not a failure |
+| Leaves the node service of the hub's machine alone: it sends no signal and restarts nothing, and where the Hub runs as `persona-hub` it does not replace the node's `personad` | The manager's rollout updates that computer first ("Computers that update themselves") |
+| Stages the build of each named computer beside its running one (`personad.staged`: checksum and `version` run there). After the switch it goes in place and the resident is asked for a verified reload (`node-launchd.sh restart-verify`) | The script reads the version from the serving controller (the resident host) for up to 15 s and reports `pending_reload` while the host still finishes work it runs itself: headless conversations, built-in companions still in the host, starts and launcher switches (`reload.HostWork`). Terminal Agents and drivers in runners never hold it back and keep running through the activation |
+| Reads back the commit that the hub answers with and the page it serves, then prints a line for the Manager and one for each machine (`controller current / 2 draining sessions`, from the update view's `release`) | A `pending_reload`, an outdated controller or a draining count is not a failure: the controller activates once its host's own work ends, and old runners finish their sessions there |
 | Starts the runtime with two SQLite files under `PERSONA_HOME/db` | A legacy PostgreSQL install requires a verified import before either process starts |
+
+### Rolling back
+
+`scripts/deploy/deploy.sh rollback` puts back everything the last release on the hub replaced and switches the hub to it.
+It builds nothing and needs no test run, because that build was live. `main` stays where it is, and the next release goes
+on from there. The same command once more takes the newer build again. To go back further, revert on `main` and release
+that: a commit with exactly the files of a build that passed the gate has its record already.
 
 ## Changes that affect a running system
 
@@ -121,43 +135,9 @@ an error while telling, a storage cutover or a way back after a failed update is
 `python3 scripts/test/hub_overlap_e2e.py` runs both on this machine in a throwaway home (real edge, real slots, a
 15 s download across the switch) and prints a JSON summary line.
 
-For an existing local install with artifacts already staged under the operation
-lock, set the absolute `PERSONA_HOME` and run
-`scripts/deploy/hub-systemd.sh --switch-only persona-hub` (or `personad` when that
-is the active edge program). The selected binary needs an executable `.prev`.
-This entry only uses the blue-green switch path and leaves service units alone.
-
-Local releases use `refs/heads/main` even when an `origin` remote is configured.
-Before acquiring the Hub operation lock, verify the candidate by changed scope
-(`AGENTS/09-testing.md`) and build its release artifacts (Hub, Manager, Node
-packages, and Web assets when web or shared wire assets changed). When integrating
-already-verified feature branches with zero merge conflicts, run
-`sh scripts/test/check-fast.sh`, fast targeted smoke tests covering the integrated
-change points (target `< 30 s`), and `go build`/`go vet` (with cross-platform
-`GOOS=windows`/`GOOS=darwin` checks when `node`/`link` changed); do **not**
-re-run full multi-package or large-package `-race` / partitioned test suites, and
-skip web unit tests when `web/` and shared wire contracts are untouched. Expand
-candidate verification to broader or full regression only when conflict resolution
-changed code across packages, shared core protocols/interfaces or toolchain/core
-dependencies changed, or the owner explicitly asks for full regression. Generate
-the ancestry file with
-`python3 scripts/deploy/deployed_commits.py --local --out <file> --commit <candidate>`.
-While holding `<state root>/releases/hub/.publish.lock`, check that the tested
-commit contains both local `main` and the running Hub commit, then
-fast-forward the clean primary checkout with `git merge --ff-only <candidate>`.
-Stage the same build's node packages, previous binaries and Web rollback copy,
-switch the Hub with `--switch-only`, and activate the matching Web bundle.
-Use `scripts/deploy/publish_web.py` under the same lock to prepare and atomically exchange
-the disk Web bundle. The Vite manifest and retained inventories cover the current build and
-the two previous sets of content-addressed assets so already open tabs can keep loading them.
-The manager stages the switched Hub's build on the Hub's own machine itself
-when node updates are on (below). Request `node-launchd.sh restart-idle` for an
-existing resident Node and release the lock before waiting for it to activate. Verify the Hub health
-commit, the served Web assets and the running Manager and Node binary versions.
-
 A successful full deployment passes the commit and program digests to the local or remote lock holder.
-It verifies the installed programs, backs them up as `releases/hub/hub-<commit>` and retires old releases there
-(`scripts/deploy/release_gc.py`). A release is a folder whose name carries the commit or the time of a build, made
+It verifies the installed programs, backs them up as `releases/hub/hub-<commit>` (`personad` as the node of that machine
+has it then) and retires old releases there (`scripts/deploy/release_gc.py`). A release is a folder whose name carries the commit or the time of a build, made
 by the publisher or by hand. It goes once nothing in it has changed for seven days, unless one of these keeps it:
 
 | What keeps a release | Detail |
@@ -181,7 +161,7 @@ report line per machine once every reachable controller is current or after two 
 release: <machine>: controller current / 0 draining sessions`). `GET /api/v1/hub/update` carries the same report,
 read now, as `release`.
 
-Whatever switched the hub (its own update, a deploy, `--switch-only`), the manager sees the hub's new build and, with node
+Whatever switched the hub (its own update, a release, a rollback), the manager sees the hub's new build and, with node
 updates on, its rollout stages it on the hub's own machine first, through its resident, when that resident stages while
 it works and the matching node package is in place. Replacing the node program never cuts
 the main conversation or a running turn: each runner kind's new generation starts at once beside the old one, which
@@ -203,7 +183,7 @@ definition from the OS.
 
 Check what the owner would notice, not what the script printed: the hub answers, the manager is joined, each
 computer shows as connected, and a message to an Agent goes through and comes back. Check the running Node version separately when it is waiting for work to finish. `personad node doctor` on a computer
-reports what that node needs. If something is wrong, say so first and roll back with the previous commit rather than
+reports what that node needs. If something is wrong, say so first and run `scripts/deploy/deploy.sh rollback` rather than
 patching forward on a live system.
 
 ## What you never do

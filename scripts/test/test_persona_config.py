@@ -32,6 +32,20 @@ class PersonaConfigTests(unittest.TestCase):
             self.assertFalse(path.parent.is_symlink())
             self.assertFalse(os.path.lexists(Path(directory) / '.config' / self.former_name))
 
+    def test_without_a_config_the_hub_is_the_computer_that_is_set_up_as_one(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'HOME': directory}, clear=True), \
+                patch.object(config.socket, 'gethostname', return_value='box.example.com'):
+            with self.assertRaisesRegex(SystemExit, 'no hub is set up on this computer'):
+                config.load()
+            state = Path(directory) / '.persona'
+            state.mkdir()
+            (state / 'hub.json').write_text('{}')
+            self.assertEqual(config.load(), {'hub': {'machine': 'box'}, 'machines': [{'id': 'box', 'hostnames': ['box']}]})
+            self.assertEqual(config.env(config.load())['PERSONA_MACHINES'], 'box')
+            os.environ['PERSONA_CONFIG'] = str(Path(directory) / 'mistyped.json')  # named, so it has to be there
+            with self.assertRaisesRegex(SystemExit, 'missing .*mistyped.json'):
+                config.load()
+
     def test_current_config_priority_and_independent_profiles(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'HOME': directory}, clear=True):
             self.assertEqual(config.path(), str(Path(directory) / '.config/persona/config.json'))

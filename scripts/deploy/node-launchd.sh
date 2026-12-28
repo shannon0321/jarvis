@@ -32,10 +32,6 @@ systemd_quote() {
 # companions, starts); terminal Agents never hold it back and keep running through the activation.
 verify_resident_reload() {
   local installed now deadline
-  case "${1:-}" in
-    ""|--shared-hub) ;;
-    *) echo "usage: $0 restart-verify [--shared-hub]" >&2; return 2 ;;
-  esac
   installed=$("$BIN" node-update-check | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])') || return 1
   signal_resident || return 1
   deadline=$((SECONDS + ${PERSONA_RESTART_VERIFY_SECONDS:-15}))
@@ -97,7 +93,7 @@ UN
       # The node only: a signal to the whole unit would reach the conversations' claude processes too.
       # --kill-who=: systemd before 252 knows no other name (--kill-whom= is 252's), and later ones still read it.
       signal_resident ;;
-    restart-verify) verify_resident_reload "${2:-}" ;;
+    restart-verify) verify_resident_reload ;;
     activate-service)
       "$BIN" node --retire systemctl --user restart "$UNIT" ;;
     uninstall)
@@ -172,7 +168,7 @@ PY
   restart|restart-idle)
     signal_resident ;;
   restart-verify)
-    verify_resident_reload "${2:-}" ;;
+    verify_resident_reload ;;
   activate-service)
     "$BIN" node --retire bash -ec '
       if launchctl print "$1/$2" >/dev/null 2>&1; then launchctl bootout "$1/$2"; fi

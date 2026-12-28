@@ -3,19 +3,22 @@
 
 The config lives outside the repository so clean worktrees (releases) see it too:
   $PERSONA_CONFIG, else ~/.config/persona/config.json   (template: config.example.json)
+Without that file a computer that is set up as the hub stands for itself: the hub is here, and no other machine is named.
 
   python3 scripts/persona_config.py env              # shell exports: eval "$(python3 scripts/persona_config.py env)"
   python3 scripts/persona_config.py get <dotted.key>  # one value, e.g. hub.url
+  python3 scripts/persona_config.py machine <id> <field>  # one of a machine's, "" without it
 """
 import json
 import os
 import re
 import shlex
+import socket
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
-from persona_identity import config_path, environment_aliases, LEGACY_PREFIX
+from persona_identity import config_path, data_dir, env_value, environment_aliases, LEGACY_PREFIX, service_environment
 
 
 def path() -> str:
@@ -25,7 +28,12 @@ def path() -> str:
 def load() -> dict:
     p = path()
     if not os.path.exists(p):
-        sys.exit(f"missing {p}\nCopy config.example.json there and fill it in (AGENTS/operations/config.md).")
+        root = data_dir(environment=service_environment(role="hub"))
+        if not env_value("CONFIG") and os.path.exists(os.path.join(root, "hub.json")):
+            name = socket.gethostname().split(".")[0]
+            return {"hub": {"machine": name}, "machines": [{"id": name, "hostnames": [name]}]}
+        sys.exit(f"missing {p}, and no hub is set up on this computer\n"
+                 "Copy config.example.json there and fill it in (AGENTS/operations/config.md).")
     with open(p) as f:
         cfg = json.load(f)
     return cfg
@@ -95,8 +103,9 @@ def main():
         if v is None:
             sys.exit(f"{args[1]} is not set in {path()}")
         print(v if isinstance(v, str) else json.dumps(v))
-    elif args[:1] == ["machine"] and len(args) == 2:
-        print(json.dumps(machine(cfg, args[1])))
+    elif args[:1] == ["machine"] and len(args) == 3:
+        v = machine(cfg, args[1]).get(args[2], "")
+        print(" ".join(v) if isinstance(v, list) else v)
     else:
         sys.exit(__doc__)
 

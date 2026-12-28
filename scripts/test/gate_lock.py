@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one release or nightly gate at a time on a machine.
+"""Run one release gate at a time on a machine.
 
     python3 scripts/test/gate_lock.py [--no-wait] -- COMMAND ...
 

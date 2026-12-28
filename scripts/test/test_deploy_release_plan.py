@@ -1,26 +1,30 @@
 """deploy.sh runs one release in the plan's order (server/internal/hub/releaseplan): stage every artifact, switch the
-hub, swap the controller of every node, report each machine.
+hub, swap the controller of every node, report each machine. Before that it builds everything and makes the commit main.
 
 The order is read from the script itself; stage_node, activate_node and controller_line run as they are in deploy.sh,
 with the config, ssh and the resident stubbed, on a node that is this computer and on one reached over ssh.
-scripts/deploy/release_report.py runs against a stand-in for the hub's update view.
+scripts/deploy/release_report.py runs against a stand-in for the hub. test_deploy_release.py runs a whole release.
 """
+from contextlib import redirect_stderr, redirect_stdout
 import http.server
+import importlib.util
+import io
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = ROOT / "scripts/deploy/deploy.sh"
-REPORT = ROOT / "scripts/deploy/release_report.py"
 BASH = shutil.which("bash") or "/bin/bash"
+spec = importlib.util.spec_from_file_location("release_report", ROOT / "scripts/deploy/release_report.py")
+report = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(report)
 
 
 def function(source, name):
@@ -38,19 +42,22 @@ class PlanOrder(unittest.TestCase):
     def test_one_release_runs_in_the_plans_order(self):
         source = DEPLOY.read_text()
         steps = [
+            ('build "$plat"', "build the programs"),
+            ("|| build_web", "build the web client"),
+            ("\nland\n", "make it main"),
             ('stage_node "$t"', "stage every node"),
-            ("nodes/$name-$plat", "stage the hub's node packages"),
-            ('install_bin "$HUB"', "the hub's build in place"),
-            ("hub-systemd.sh | ssh", "switch the hub"),
-            ("verify_hub_resident ||", "swap the hub machine's controller"),
+            ("  stage_hub ||", "stage the hub's programs and node packages"),
+            ("|| stage_web", "stage the web client"),
+            ("  go_live ||", "switch the hub"),
+            ("! verify_live", "read back what is live"),
             ('activate_node "$t"', "swap each node's controller"),
-            ("hub_release_report |", "report"),
+            ("|| hub_release_report", "report"),
         ]
-        main = source[source.index("# 1. Stage every artifact"):]
+        main = source[source.index("# 1. Build everything"):]
         at = [main.find(marker) for marker, _ in steps]
         for (marker, what), index in zip(steps, at):
             self.assertGreaterEqual(index, 0, f"{what} ({marker}) is not in deploy.sh's release")
-        self.assertEqual(at, sorted(at), "deploy.sh's release is not stage, switch, swap, report: " +
+        self.assertEqual(at, sorted(at), "deploy.sh's release is not build, land, stage, switch, swap, report: " +
                          ", ".join(what for _, what in sorted(zip(at, [w for _, w in steps]))))
 
 
@@ -144,9 +151,9 @@ class ReleaseOutcome(unittest.TestCase):
 
     def release(self, stage=0, activate=0):
         source = DEPLOY.read_text()
-        main = source[source.index("# 1. Stage every artifact"):source.index("# Only a successful full Hub switch")]
+        main = source[source.index("# 2. Stage every artifact"):source.index("# Only a successful full Hub switch")]
         script = f"""set -euo pipefail
-PERSONA_MACHINES=box; NODES=(box); HUB_TOO=; HUB=hub
+NODES=(box); HUB_TOO=; WEB=; HUB=hub
 machine_platform() {{ echo linux-amd64; }}
 stage_node() {{ return {stage}; }}
 activate_node() {{ return {activate}; }}
@@ -163,25 +170,20 @@ ensure_herdr() {{ :; }}
                 self.assertIn(said, result.stdout + result.stderr)
 
 
-class HubReport(unittest.TestCase):
-    def test_it_waits_for_the_controllers_then_prints_each_machine(self):
-        answers = [
-            [{"id": "mac", "name": "Mac", "reachable": True, "controller_current": False,
-              "summary": "controller outdated / 1 draining session"}],
-            [{"id": "mac", "name": "Mac", "reachable": True, "controller_current": True,
-              "summary": "controller current / 1 draining session"},
-             {"id": "box", "name": "box", "reachable": False, "summary": "not reachable"}],
-        ]
+class HubSays(unittest.TestCase):
+    """release_report.py against a stand-in for the hub: each path has its answers, the last one for good."""
+
+    def ask(self, answers, *question):
         seen = []
 
         class Hub(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 seen.append((self.path, self.headers.get("Authorization")))
-                body = json.dumps({"release": answers[min(len(seen), len(answers)) - 1]}).encode()
+                left = answers[self.path]
+                body = left.pop(0) if len(left) > 1 else left[0]
                 self.send_response(200)
-                self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                self.wfile.write(body)
+                self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
 
             def log_message(self, *args):
                 pass
@@ -189,26 +191,58 @@ class HubReport(unittest.TestCase):
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hub)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            with tempfile.TemporaryDirectory() as temporary:
-                config = Path(temporary) / "hub.json"
-                config.write_text(json.dumps({"listen": f":{server.server_address[1]}", "token": "t0ken"}))
-                result = subprocess.run([sys.executable, str(REPORT), str(config), "10"], capture_output=True,
-                                        text=True, timeout=30)
+            return self.run_report(f":{server.server_address[1]}", *question), seen
         finally:
             server.shutdown()
             server.server_close()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["Mac: controller current / 1 draining session", "box: not reachable"])
-        self.assertEqual(seen[0], ("/api/v1/hub/update", "Bearer t0ken"))
-        self.assertGreaterEqual(len(seen), 2, "it did not wait for the outdated controller")
 
-    def test_a_hub_that_does_not_answer_prints_nothing(self):
+    def run_report(self, listen, *question):
+        """Its exit status, stdout and stderr; it asks again at once instead of a moment later."""
+        out, err = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as temporary:
             config = Path(temporary) / "hub.json"
-            config.write_text(json.dumps({"listen": "127.0.0.1:9", "token": "t"}))
-            result = subprocess.run([sys.executable, str(REPORT), str(config)], capture_output=True, text=True,
-                                    timeout=30)
-        self.assertEqual((result.returncode, result.stdout), (0, ""))
+            config.write_text(json.dumps({"listen": listen, "token": "t0ken"}))
+            # A proxy of the environment is not the way to this machine's own hub.
+            with patch.dict("os.environ", {"http_proxy": "http://127.0.0.1:9", "no_proxy": ""}), \
+                    patch.object(report.sys, "argv", ["-", str(config), *question]), \
+                    patch.object(report.time, "sleep"), redirect_stdout(out), redirect_stderr(err):
+                try:
+                    code = report.main()
+                except SystemExit as stopped:
+                    code = 1 if isinstance(stopped.code, str) else stopped.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_report_waits_for_the_manager_and_the_controllers_then_prints_each(self):
+        old, new = ({"managers": [{"name": "other", "version": "v0"}, {"builtin": True, "online": True, "version": v}]} for v in ("v1", "v2"))
+        mac = {"id": "mac", "name": "Mac", "reachable": True}
+        box = {"id": "box", "name": "box", "reachable": False, "summary": "not reachable"}
+        result, seen = self.ask({
+            "/api/v1/health": [{"version": "v2"}], "/api/v1/managers": [old, new],
+            "/api/v1/hub/update": [{"release": [{**mac, "controller_current": False, "summary": "controller outdated / 1 draining session"}, box]},
+                                   {"release": [{**mac, "controller_current": True, "summary": "controller current / 1 draining session"}, box]}],
+        }, "report", "10", "10")
+        self.assertEqual(result, (0, "manager: on v2\nMac: controller current / 1 draining session\nbox: not reachable\n", ""))
+        self.assertIn(("/api/v1/hub/update", "Bearer t0ken"), seen)
+        self.assertIn(("/api/v1/health", None), seen)
+
+    def test_a_manager_at_work_and_an_older_hub_hold_nothing_up(self):
+        busy = {"managers": [{"builtin": True, "online": True, "version": "v1"}]}
+        result, _ = self.ask({"/api/v1/health": [{"version": "v2"}], "/api/v1/managers": [busy], "/api/v1/hub/update": [{}]},
+                             "report", "0", "0")
+        self.assertEqual(result, (0, "manager: still on v1; it starts again on the new build once nothing is going on\n", ""))
+
+    def test_the_commit_and_the_page_come_from_the_hub_that_answers(self):
+        answers = {"/api/v1/health": [{"commit": "c0ffee"}], "/": [b"<page>"]}
+        with tempfile.TemporaryDirectory() as temporary:
+            page = Path(temporary) / "index.html"
+            page.write_bytes(b"<page>")
+            self.assertEqual(self.ask(answers, "commit")[0], (0, "c0ffee\n", ""))
+            self.assertEqual(self.ask(answers, "web", str(page))[0], (0, "", ""))
+            page.write_bytes(b"<another page>")
+            self.assertEqual(self.ask(answers, "web", str(page))[0], (1, "", ""))
+            for question, code in ((("commit",), 1), (("web", str(page)), 1), (("report", "0", "0"), 0)):
+                with self.subTest(question=question[0]):  # nobody answers
+                    self.assertEqual(self.run_report("127.0.0.1:9", *question), (code, "", ""))
 
 
 if __name__ == "__main__":

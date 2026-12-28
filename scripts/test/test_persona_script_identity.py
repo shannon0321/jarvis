@@ -333,7 +333,7 @@ class PersonaDeploymentScriptTests(unittest.TestCase):
         self.remote = self.base / 'remote'; self.remote.mkdir()
         self.state = self.remote / 'deployed profile with $ " %'
         self.state.mkdir()
-        (self.state / 'hub.json').write_text(json.dumps({'database_url': 'postgres://persona@localhost/persona?sslmode=disable'}))
+        (self.state / 'hub.json').write_text(json.dumps({'listen': '127.0.0.1:9'}))
         unit = self.remote / '.config/systemd/user/personad.service'; unit.parent.mkdir(parents=True)
         unit.write_text('[Service]\nEnvironment=' + shlex.quote('PERSONA_HOME=' + str(self.state)) + '\n')
         (unit.parent / 'personad-node.service').write_text(unit.read_text())
@@ -352,31 +352,15 @@ sys.exit(result.returncode)
 ''')
         executable(self.commands / 'go', '#!' + sys.executable + '\n' + r'''
 import os, pathlib, sys
-if sys.argv[1] == 'env':
-    import json
-    print(json.dumps({key: str(pathlib.Path.cwd()) for key in ('GOCACHE', 'GOMODCACHE', 'GOPATH')}))
-    sys.exit(0)
-if sys.argv[1] == 'test':
-    assert '^TestChatHistoryGolden$' in sys.argv and './internal/assistant' in sys.argv
-    pathlib.Path('golden.called').touch()
-    sys.exit(0)
-if sys.argv[1] == 'generate': sys.exit(0)
 if sys.argv[1] == 'build':
     p = pathlib.Path(sys.argv[sys.argv.index('-o')+1]); p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text('#!/bin/sh\nprintf "fixture-binary\\n"\n'); p.chmod(0o755); sys.exit(0)
 sys.exit(2)
 ''')
-        runner = self.repo / 'web/node_modules/.bin/vitest'
-        runner.parent.mkdir()
-        executable(runner, '''#!/bin/sh
-set -eu
-test -f ../server/golden.called
-test "$3" = src/views/chat/chat-history.golden.test.tsx
-exit "${FIXTURE_GOLDEN_STATUS:-0}"
-''')
         executable(self.commands / 'npm', '#!' + sys.executable + '\n' + r'''
 from pathlib import Path
-import json
+import json, os, sys
+if os.environ.get("FIXTURE_WEB_BUILD_FAILS"): sys.exit("the first screen is over its budget")
 p = Path("dist")
 (p / "assets").mkdir(parents=True, exist_ok=True)
 (p / ".vite").mkdir(exist_ok=True)
@@ -416,7 +400,7 @@ p = Path("dist")
         self.env['GIT_CONFIG_NOSYSTEM'] = '1'
         (self.commands / 'git').unlink()
         self.git(self.repo, 'init', '-q', '--initial-branch=main')
-        (self.repo / '.git/info/exclude').write_text('web/node_modules\nweb/dist\ngolden.called\n__pycache__\n')
+        (self.repo / '.git/info/exclude').write_text('web/node_modules\nweb/dist\n__pycache__\n')
         self.git(self.repo, 'add', '-A')
         self.git(self.repo, 'commit', '-q', '--no-verify', '-m', 'fixture')
         tree = self.git(self.repo, 'rev-parse', 'HEAD^{tree}')
@@ -436,15 +420,16 @@ p = Path("dist")
         self.git(self.repo, 'checkout', '-q', '--detach')
         later = self.git(self.repo, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'later')
         self.git(self.repo, 'update-ref', 'refs/heads/main', later)
-        self.assert_refused('checkout must contain local refs/heads/main')
+        self.assert_refused('this checkout does not contain local refs/heads/main')
 
     def test_web_deploy_works_with_only_local_main(self):
         self.init_local_main()
         self.assertEqual(self.git(self.repo, 'remote'), '')
         blocked = subprocess.run(['bash', str(self.repo / 'scripts/deploy/deploy.sh'), 'web'],
-                                 env={**self.env, 'FIXTURE_GOLDEN_STATUS': '17'},
+                                 env={**self.env, 'FIXTURE_WEB_BUILD_FAILS': '1'},
                                  capture_output=True, text=True, timeout=DEPLOY_TIMEOUT)
-        self.assertEqual(blocked.returncode, 17, blocked.stderr)
+        self.assertEqual(blocked.returncode, 1, blocked.stderr)
+        self.assertIn('the first screen is over its budget', blocked.stderr)
         self.assertFalse((self.state / 'web/index.html').exists())
         self.run_script('scripts/deploy/deploy.sh', 'web')
         self.assertEqual((self.state / 'web/index.html').read_text(), 'Persona fixture web')

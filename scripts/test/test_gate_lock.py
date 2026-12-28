@@ -1,4 +1,4 @@
-"""One release or nightly gate at a time (gate_lock.py)."""
+"""One release gate at a time (gate_lock.py)."""
 import contextlib
 import io
 import os
@@ -73,13 +73,12 @@ class GateLockTests(unittest.TestCase):
     def test_the_default_lock_is_one_per_user_outside_any_checkout(self):
         self.assertEqual(gl.lock_path({}), "/tmp/persona-test-gate-%d.lock" % os.getuid())
 
-    def test_the_release_gate_locks_first_and_the_nightly_run_is_it_with_every_package_raced(self):
+    def test_the_release_gate_locks_first(self):
         gate = (TIERS / "release-gate.sh").read_text()
         self.assertIn('exec python3 scripts/test/gate_lock.py -- sh scripts/test/release-gate.sh "$@"', gate)
         self.assertLess(gate.index("exec python3 scripts/test/gate_lock.py"), gate.index("sh scripts/test/tier0.sh"))
         self.assertIn("changed_scope.py release-race", gate)
         self.assertIn('step "vitest" python3 scripts/test/web_shards.py', gate)
-        self.assertIn('release-gate.sh" --full-race "$@"', (TIERS / "tier2.sh").read_text())
 
 
 if __name__ == "__main__":

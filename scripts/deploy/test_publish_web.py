@@ -65,6 +65,29 @@ class WebPublishTest(unittest.TestCase):
         self.assertTrue(all((self.live / name).exists() for name in old))
         self.assertEqual(len(json.loads((self.live / HISTORY).read_text())), 2)
 
+    def test_the_bundle_before_goes_back_and_keeps_the_assets_of_the_one_it_replaces(self):
+        first, _ = self.build(1)
+        second, _ = self.build(2)
+        third, new = self.build(3)
+        self.publish(first)
+        self.remove_stage(self.publish(second))
+        before = self.publish(third).rename(self.root / "before")
+        prepare(self.live, before, self.root / "stage", former=True)
+        switch(self.live, self.root / "stage")
+        self.assertEqual((self.live / "index.html").read_text(), "shell 2")
+        for name in new:
+            self.assertTrue((self.live / name).exists(), name)
+        # Its record names what each build brought, so the next release still drops the oldest.
+        self.assertEqual([sorted(g)[0] for g in json.loads((self.live / HISTORY).read_text())],
+                         [f"admin/assets/admin-{n:08}.js" for n in (2, 3, 1)])
+
+    def test_going_back_to_no_bundle_takes_the_live_one_away(self):
+        dist, _ = self.build(1)
+        stage = self.publish(dist)
+        self.assertFalse(stage.exists())
+        switch(self.live, stage)
+        self.assertEqual((self.live.exists(), (stage / "index.html").read_text()), (False, "shell 1"))
+
     def test_bad_manifest_leaves_the_published_bundle_in_place(self):
         first, _ = self.build(1)
         broken, (_, style, _, _) = self.build(2)

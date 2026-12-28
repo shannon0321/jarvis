@@ -293,46 +293,37 @@ class HubProgramKeptOnDeploy(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.exec_starts()[-1], 'ExecStart=' + self.quoted('persona-hub') + ' run')
 
-    def test_a_failed_switch_puts_every_program_back(self):
-        self.switched_unit()
+    def failed_switch(self):
         for name in ('personad', 'persona-hub', 'persona-manager'):
             self.program(name, rc=1)
             self.prev(name)
         r = self.run_script()
-        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn('did not take over', r.stderr)
-        for name in ('personad', 'persona-hub', 'persona-manager'):
-            self.assertIn(f'# old {name}', (self.root / 'bin' / name).read_text(), name)
         self.assertFalse(any(c.startswith('systemctl --user restart') for c in self.calls()))
+        return r
+
+    def test_a_failed_switch_puts_the_hubs_program_back_and_no_other(self):
+        # The .prev of another program can be of any age: deploy.sh takes back what it put in place itself.
+        for runs in ('personad', 'persona-hub'):
+            with self.subTest(runs=runs):
+                if runs == 'persona-hub':
+                    self.switched_unit()
+                else:
+                    self.program('personad')
+                    self.assertEqual(self.run_script().returncode, 0)
+                self.assertIn('back in place', self.failed_switch().stderr)
+                for name in ('personad', 'persona-hub', 'persona-manager'):
+                    self.assertIn(f'# old {name}' if name == runs else '# new', (self.root / 'bin' / name).read_text(), name)
 
     def test_a_program_that_cannot_be_put_back_is_named(self):
-        # A put-back that fails (here a leftover directory where its copy goes) is said, not reported as back in place;
-        # the others still go back.
+        # A put-back that fails (here a leftover directory where its copy goes) is said, not reported as back in place.
         self.switched_unit()
-        for name in ('personad', 'persona-hub', 'persona-manager'):
-            self.program(name, rc=1)
-            self.prev(name)
-        (self.root / 'bin/persona-manager.new').mkdir()
-        r = self.run_script()
-        self.assertEqual(r.returncode, 1)
+        (self.root / 'bin/persona-hub.new').mkdir()
+        r = self.failed_switch()
         self.assertNotIn('back in place', r.stderr)
-        self.assertIn(f'could not put the old build back for {self.root}/bin/persona-manager (', r.stderr)
-        self.assertIn('# new', (self.root / 'bin/persona-manager').read_text())
-        for name in ('personad', 'persona-hub'):
-            self.assertIn(f'# old {name}', (self.root / 'bin' / name).read_text(), name)
-
-    def test_a_personad_unit_puts_only_personad_back(self):
-        # As before: a hub run as personad runs nothing else of the deploy.
-        self.program('personad')
-        self.assertEqual(self.run_script().returncode, 0)
-        for name in ('personad', 'persona-hub', 'persona-manager'):
-            self.program(name, rc=1)
-            self.prev(name)
-        r = self.run_script()
-        self.assertEqual(r.returncode, 1)
-        self.assertIn('# old personad', (self.root / 'bin/personad').read_text())
-        for name in ('persona-hub', 'persona-manager'):
-            self.assertIn('# new', (self.root / 'bin' / name).read_text(), name)
+        self.assertIn(f'could not put the old build back for {self.root}/bin/persona-hub (', r.stderr)
+        self.assertIn('# new', (self.root / 'bin/persona-hub').read_text())
 
     def test_a_persona_hub_unit_without_persona_hub_fails_and_changes_nothing(self):
         self.switched_unit()
@@ -380,10 +371,10 @@ class HubProgramKeptOnDeploy(unittest.TestCase):
         # file, and the link stays.
         from test_persona_script_identity import identity
         former = identity.BINARY_NAMES['hub'][1]
-        self.switched_unit()
-        for name in ('personad', 'persona-hub', 'persona-manager'):
-            self.program(name, rc=1)
-            self.prev(name)
+        self.program('personad')
+        self.assertEqual(self.run_script().returncode, 0)
+        self.program('personad', rc=1)
+        self.prev('personad')
         personad = self.root / 'bin/personad'
         personad.rename(self.root / 'bin' / former)
         personad.symlink_to(former)
@@ -391,8 +382,6 @@ class HubProgramKeptOnDeploy(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertTrue(personad.is_symlink())
         self.assertIn('# old personad', (self.root / 'bin' / former).read_text())
-        for name in ('persona-hub', 'persona-manager'):
-            self.assertIn(f'# old {name}', (self.root / 'bin' / name).read_text(), name)
 
 
 @unittest.skipUnless(shutil.which('bash') and os.name == 'posix', 'needs bash on a Unix')

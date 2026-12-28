@@ -148,13 +148,12 @@ diff touches — never test untouched modules or run broad `-race` suites across
 computer run them one at a time (`09`).**
 Server tests go through `scripts/test/server_test_env.py` with `-count=1` and targeted
 `-run` patterns (add `-race` only on targeted tests). Skip web checks and builds when `web/` and shared wire/spec files
-are untouched; doc-only changes require `sh scripts/test/check-fast.sh` alone. On zero-conflict integrations of
-already-verified branches, run `check-fast.sh`, fast targeted smoke tests (`< 30 s` target) and `go build`/`go vet`
-without re-running full big-package `-race` or partitioned suites (law 5 of constraint 17 is the exception). Reserve multi-package or whole-module runs (always
+are untouched; doc-only changes require `sh scripts/test/check-fast.sh` alone. A release runs everything: it passes
+`sh scripts/test/release-gate.sh`, whatever its branches passed before. Reserve other multi-package or whole-module runs (always
 via `scripts/test/go_test_partitioned.py` with `-p 16`, never plain `go test` on a whole big package) for shared
 core/protocol changes, Go or core dependency upgrades, or explicit owner requests. The tiers bundle these:
-`scripts/test/tier0.sh` (static gates, server build and vet, layering and contract tests and web typecheck), `tier1.sh` (`check-fast.sh` plus the diff's Go, web and script
-tests, `-race` only on concurrent packages) and `tier2.sh` (the nightly full run). Every test is a fixed unit test (no
+`scripts/test/tier0.sh` (static gates, server build and vet, layering and contract tests and web typecheck) and `tier1.sh` (`check-fast.sh` plus the diff's Go, web and script
+tests, `-race` only on concurrent packages). Every test is a fixed unit test (no
 real waiting, no child process, no listener but `httptest`, milliseconds). Compare every failure with the trunk before
 you call it yours or not yours, and report what ran and what it printed.
 
@@ -165,8 +164,9 @@ Details → [AGENTS/09-testing.md](AGENTS/09-testing.md)
 **You must not merge into `main`, deploy, delete branches, restart a service, or read the owner's live
 configuration unless the owner asked for exactly that.** Work on `task/<slug>` cut from local `refs/heads/main`. Commit in
 Conventional Commits in English without attribution trailers. The repository configured as `origin` is the
-shared remote. The local trunk remains the build and deployment base when offline. After a verified
-fast-forward into local `main`, clean up the task worktree.
+shared remote. A release is one command on a commit that passed the release gate, `scripts/deploy/deploy.sh`: it makes
+the commit `main` on `origin` and here and puts it live. Never release by hand or with a script of your own. Clean up the
+task worktree afterwards.
 
 Details → [AGENTS/12-version-and-policies.md](AGENTS/12-version-and-policies.md) and
 [AGENTS/10-deployment.md](AGENTS/10-deployment.md)

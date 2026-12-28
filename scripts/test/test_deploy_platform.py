@@ -135,46 +135,40 @@ class DeployBuildsEveryPlatformTests(unittest.TestCase):
         # "Redeploy" takes the node binary from the hub's bin/nodes, so the hub needs every platform a node can run.
         text = DEPLOY.read_text()
         self.assertIn('PLATFORMS=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)', text)
-        self.assertIn('for plat in "${PLATFORMS[@]}"; do\n  GOOS=${plat%-*} GOARCH=${plat#*-}', text)
-        self.assertIn('for plat in "${PLATFORMS[@]}"; do\n    # What Redeploy gives a machine', text)
-        self.assertIn('-o "bin/persona-node-$plat" ./cmd/persona-node', text)
         # A switch of an ssh computer to Persona Link sends the hub's persona-link-<plat> (devices/connector_package.go).
-        build = text.index('for plat in "${PLATFORMS[@]}"; do\n  GOOS=${plat%-*} GOARCH=${plat#*-}')
-        self.assertIn('-o "bin/persona-link-$plat" ./cmd/persona-link', text[build:text.index('\ndone\n', build)])
+        self.assertIn('for plat in "${PLATFORMS[@]}"; do build "$plat" personad persona-node persona-link; done', text)
+        self.assertIn('for plat in "${PLATFORMS[@]}"; do\n    for name in personad persona-node persona-link; do', text)
 
-    def test_a_package_lands_whole_between_its_old_version_and_its_new_one(self):
-        # Redeploy and the Link switch use persona-node and persona-link only while their version file says the hub's.
+    def test_a_package_is_staged_whole_with_its_version_or_not_at_all(self):
         text = DEPLOY.read_text()
-        loop = text[text.index("    for name in personad persona-node persona-link; do\n"):text.index("\n  done\n  remote_state")]
-        take = re.search(r"^take_command\(\) \{\n.*?^\}\n", text, re.S | re.M).group(0)
-        digest = re.search(r"^sha256_of\(\) \{\n.*?^\}\n", text, re.S | re.M).group(0)
+        functions = "".join(re.search(r"^" + name + r"\(\) \{\n.*?^\}\n", text, re.S | re.M).group(0)
+                            for name in ("sha256_of", "take_command", "stage_hub"))
         for arrives in ("cat", "head -c 4"):
             with self.subTest(arrives=arrives), tempfile.TemporaryDirectory() as temporary:
                 home = Path(temporary)
-                nodes = home / "state/bin/nodes"
+                nodes, staged = home / "state/bin/nodes", home / "state/releases/hub/next/bin/nodes"
                 (home / "bin").mkdir()
                 nodes.mkdir(parents=True)
+                (home / "bin/deployed-commits.txt").write_text("# v1\n")
                 for name in ("personad", "persona-node", "persona-link"):
                     (home / f"bin/{name}-linux-amd64").write_text(f"new {name}")
                     (nodes / f"{name}-linux-amd64").write_text(f"old {name}")
-                    (nodes / f"{name}-linux-amd64.version").write_text("v1\n")
-                script = ("set -euo pipefail\nplat=linux-amd64 VERSION=v2 PERSONA_HUB_SSH=unused\n" + digest + take +
-                          "remote_state() { %s | bash -c \"$2\"; }\n" % arrives + loop + "\n")
+                script = ("set -euo pipefail\nPLATFORMS=(linux-amd64) PROGRAMS=() VERSION=v2\n" + functions +
+                          "on_hub() { %s | bash -c \"$1\"; }\nstage_hub\n" % arrives)
                 result = subprocess.run(["bash", "--noprofile", "--norc"], input=script, cwd=home, text=True,
                                         capture_output=True, timeout=30,
                                         env={"PATH": "/usr/bin:/bin", "PERSONA_HOME": str(home / "state")})
-                files = {p.name: p.read_text() for p in nodes.iterdir()}
+                self.assertEqual({p.name: p.read_text() for p in nodes.iterdir()},
+                                 {f"{name}-linux-amd64": f"old {name}" for name in ("personad", "persona-node", "persona-link")})
+                files = {p.name: p.read_text() for p in staged.iterdir()}
                 if arrives == "cat":
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(files, {
-                        "personad-linux-amd64": "new personad",
-                        "persona-node-linux-amd64": "new persona-node", "persona-node-linux-amd64.version": "v2\n",
-                        "persona-link-linux-amd64": "new persona-link", "persona-link-linux-amd64.version": "v2\n"})
+                    self.assertEqual(files, {f"{name}-linux-amd64{end}": text for name in ("personad", "persona-node", "persona-link")
+                                             for end, text in (("", f"new {name}"), (".version", "v2\n"))})
                 else:  # the deploy stops there, before anything is switched
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("checksum mismatch", result.stderr)
-                    self.assertEqual(files["personad-linux-amd64"], "old personad")
-                    self.assertNotIn("personad-linux-amd64.version", files)
+                    self.assertEqual(files, {})
 
     def test_the_hub_and_the_nodes_do_not_pick_a_build_from_os_alone(self):
         text = DEPLOY.read_text()
