@@ -87,7 +87,7 @@ func TestNativeContextReplayProjectsCapacityAndMainRolloverSeparately(t *testing
 	}{
 		{"agent capacity", contextpolicy.BasisExportedInput, contextpolicy.Effective, contextpolicy.WindowCapacity, false, nil, 512000, 512000},
 		{"agent unconfirmed trigger", contextpolicy.BasisExportedInput, contextpolicy.AwaitingConfirmation, contextpolicy.WindowCapacity, false, trigger, 512000, 512000},
-		{"Main with a million-token window", contextpolicy.BasisExportedInput, contextpolicy.Effective, contextpolicy.MainRollover, true, nil, 1048576, 800000},
+		{"Main with a million-token window", contextpolicy.BasisExportedInput, contextpolicy.Effective, contextpolicy.MainRollover, true, nil, 1048576, 700000},
 		{"Main rollover with confirmed capacity", contextpolicy.BasisExportedInput, contextpolicy.Effective, contextpolicy.MainRollover, true, nil, 512000, 300000},
 		{"Main unconfirmed trigger", contextpolicy.BasisExportedInput, contextpolicy.AwaitingConfirmation, contextpolicy.MainRollover, true, trigger, 512000, 300000},
 		{"Main unconfirmed window", contextpolicy.BasisExportedInput, contextpolicy.AwaitingConfirmation, contextpolicy.MainRollover, true, window, 512000, 300000},

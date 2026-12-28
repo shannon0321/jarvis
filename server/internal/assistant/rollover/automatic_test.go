@@ -22,18 +22,18 @@ func TestFreshWindowPrecedesNativeCheckpoints(t *testing.T) {
 		agent, launcher                 string
 		window, declared, compact, want int
 	}{
-		{"agy", "custom", 1048576, 900000, 0, 800000},
-		{"agy", "agy", 1048576, 900001, 0, 800000},
-		{"agy", "agy", 1048576, 0, 900000, 800000},
-		{"agy", "agy", 1048576, 0, 0, 800000},
+		{"agy", "custom", 1048576, 900000, 0, 700000},
+		{"agy", "agy", 1048576, 900001, 0, 700000},
+		{"agy", "agy", 1048576, 0, 900000, 700000},
+		{"agy", "agy", 1048576, 0, 0, 700000},
 		{"agy", "agy", 1048576, 800000, 0, 700000},
 		{"agy", "agy", 512000, 900000, 0, 412000},
 		{"agy", "agy", 1048576, 900000, 500000, 400000},
-		{"", "agy", 0, 900000, 0, 800000},
+		{"", "agy", 0, 900000, 0, 700000},
 		{"", "agy", 0, 0, 0, 150000},
 		{"agy", "agy", 1048576, 256000, 0, 192000},
 		{"agy", "agy", 1048576, 900000, 200000, 150000},
-		{"codex", "agy", 1048576, 900000, 0, 800000},
+		{"codex", "agy", 1048576, 900000, 0, 700000},
 		{"codex", "codex", 512000, 800000, 0, 412000},
 		{"codex", "codex", 200000, 800000, 0, 150000},
 		{"claude", "claude", 1000000, 800000, 0, 700000},
@@ -63,10 +63,10 @@ func TestAContextIsMeasuredAgainstWhereItRollsOver(t *testing.T) {
 		percent                       int
 		metric                        string
 	}{
-		{"half of the way", 400_000, 1_048_576, 900_000, 9, 50, "400000/800000 tokens"},
-		{"one token short", 799_999, 1_048_576, 900_000, 9, 99, "799999/800000 tokens"},
-		{"at the line", 800_000, 1_048_576, 900_000, 9, 100, "800000/800000 tokens"},
-		{"a long turn past the line", 845_026, 1_048_576, 900_000, 9, 100, "845026/800000 tokens"},
+		{"half of the way", 350_000, 1_048_576, 900_000, 9, 50, "350000/700000 tokens"},
+		{"one token short", 699_999, 1_048_576, 900_000, 9, 99, "699999/700000 tokens"},
+		{"at the line", 700_000, 1_048_576, 900_000, 9, 100, "700000/700000 tokens"},
+		{"a long turn past the line", 745_026, 1_048_576, 900_000, 9, 100, "745026/700000 tokens"},
 		{"a smaller window", 140_000, 200_000, 0, 9, 93, "140000/150000 tokens"},
 		{"no window reported", 75_000, 0, 0, 9, 50, "75000/150000 tokens"},
 		{"no tokens reported", 0, 200_000, 0, 29, 96, "29/30 turns"},
@@ -80,13 +80,40 @@ func TestAContextIsMeasuredAgainstWhereItRollsOver(t *testing.T) {
 	}
 }
 
-func TestAnAutomaticRolloverSaysTheContextWasFull(t *testing.T) {
+func TestAutomaticRolloverAt700kWithConfirmedNativeLimit(t *testing.T) {
 	t.Parallel()
-	h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTarget{MachineID: "box", SessionID: "main", Agent: "agy", ContextWindow: 1_048_576, MainCompactWindow: 900_000, ContextTokens: 845_026, Status: proto.StatusIdle}}}
-	d := New(Dependencies{Host: h})
-	d.OnTurnEnded(t.Context(), "box", "main")
-	if p := d.State().Pending; p == nil || p.ContextPercent != 100 || p.Reason != "automatic rollover at 100% (845026/800000 tokens)" {
-		t.Fatalf("pending %+v", p)
+	const window, declared = 1_048_576, 900_000
+	for _, tc := range []struct {
+		used   int64
+		reason string
+	}{
+		{699_999, ""},
+		{700_000, "automatic rollover at 100% (700000/700000 tokens)"},
+		{745_026, "automatic rollover at 100% (745026/700000 tokens)"},
+	} {
+		row := proto.Session{SessionID: "main", Status: proto.StatusIdle}
+		harness.StartContextGeneration(&row, "thread", "generation", nil)
+		if !harness.ObserveContext(&row, harness.ContextPositionOf(row), proto.NativeObservation{
+			Basis: contextpolicy.BasisTotal, UsedTokens: proto.Int64(tc.used),
+			UsableWindowTokens: window, AutoCompactAtTokens: declared, AutoCompactEnabled: proto.Bool(true),
+		}) {
+			t.Fatal("native context sample was rejected")
+		}
+		target := SessionTargetFromProto("box", "main", row, declared)
+		if !target.ConfirmedLimit {
+			t.Fatal("native compaction threshold was not confirmed")
+		}
+		h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: target}}
+		d := New(Dependencies{Host: h})
+		d.OnTurnEnded(t.Context(), "box", "main")
+		p := d.State().Pending
+		if tc.reason == "" {
+			if p != nil || len(h.asked) != 0 {
+				t.Fatalf("at %d tokens: requested a brief early, pending %+v", tc.used, p)
+			}
+		} else if p == nil || len(h.asked) != 1 || p.ContextPercent != 100 || p.Reason != tc.reason {
+			t.Fatalf("at %d tokens: wanted %q, got pending %+v", tc.used, tc.reason, p)
+		}
 	}
 }
 
@@ -267,7 +294,7 @@ func TestFreshHandoffNeverOvertakesOwnerOrSurvivesAnEpochChange(t *testing.T) {
 func TestFreshUsageCrossingSurvivesANativeResetBeforeIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		row := proto.Session{SessionID: "main", Agent: "agy", Status: proto.StatusWorking, ContextTokens: 799999, ContextWindow: 1048576}
+		row := proto.Session{SessionID: "main", Agent: "agy", Status: proto.StatusWorking, ContextTokens: 699999, ContextWindow: 1048576}
 		h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTargetFromProto("box", "main", row, 900000)}}
 		d := New(Dependencies{Host: h})
 		d.ObserveUsage(t.Context(), "box", "main", []proto.Session{row}, 900000)
@@ -275,9 +302,9 @@ func TestFreshUsageCrossingSurvivesANativeResetBeforeIdle(t *testing.T) {
 		h.main.Status, h.main.ContextTokens = proto.StatusIdle, 5000
 		d.OnTurnEnded(t.Context(), "box", "main")
 		if len(h.asked) != 0 {
-			t.Fatal("latched a crossing before 800000 tokens")
+			t.Fatal("latched a crossing before 700000 tokens")
 		}
-		row.ContextTokens = 800000
+		row.ContextTokens = 700000
 		h.main = SessionTargetFromProto("box", "main", row, 900000)
 		h.main.ContextTokens = 5000 // the inventory has advanced before notification delivery
 		d.ObserveUsage(t.Context(), "box", "main", []proto.Session{row}, 900000)
@@ -488,7 +515,7 @@ func TestBriefSurvivesManagerReplacementAndBusyTurnWithoutAnotherPrompt(t *testi
 	synctest.Test(t, func(t *testing.T) {
 		h := &writingHost{fakeHost: &fakeHost{hasMain: true, main: SessionTarget{
 			MachineID: "box", SessionID: "main", Epoch: 8, ContextWindow: 1048576, MainCompactWindow: 900000,
-			NativeIdentity: contextpolicy.NativeIdentity{Thread: "thread", Generation: "before"}, ContextTokens: 800000, Status: proto.StatusIdle,
+			NativeIdentity: contextpolicy.NativeIdentity{Thread: "thread", Generation: "before"}, ContextTokens: 700000, Status: proto.StatusIdle,
 		}}}
 		deps := Dependencies{Host: h, Store: newMemSeedStore()}
 		d := New(deps)

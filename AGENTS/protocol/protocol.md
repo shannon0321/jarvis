@@ -5636,7 +5636,7 @@ effective limit. Without a confirmed trigger, the compatible window calculation 
 `assistant.main_compact_window` (default 900,000, zero follows the launcher).
 
 Main reserves the smaller of a quarter of the effective limit and 100,000 tokens for its closing turn.
-It rotates at the remaining capacity, capped at **800,000 tokens**. A 900,000-token limit reaches that cap.
+It rotates at the remaining capacity, capped at **700,000 tokens**. A 900,000-token limit reaches that cap.
 A confirmed trigger of 367,000 within a 400,000-token window gives a rotation line of 275,250.
 Older sessions without token telemetry retain the 30-turn rule. The Manager publishes the rotation
 line as `limit_tokens`, so 100% has the same meaning in the UI, the handoff and its reason.

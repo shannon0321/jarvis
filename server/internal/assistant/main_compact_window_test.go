@@ -191,7 +191,7 @@ func TestAppsMeasureAContextAgainstWhereItIsFull(t *testing.T) {
 		return proto.Session{SessionID: sid, Agent: "agy", Status: proto.StatusIdle, State: proto.StateIdle, Facets: facets,
 			Assistant: sid == "main-chat", Cwd: "/home/u/.persona/assistant"}
 	}
-	const window, declared, full = 1_048_576, 900_000, 800_000
+	const window, declared, full = 1_048_576, 900_000, 700_000
 	rows := []proto.Session{
 		row("main-chat", reading(440_000, window, 0)),
 		row("compacts", reading(80_000, window, 160_000)),

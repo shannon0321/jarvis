@@ -3,8 +3,8 @@ package harnesspolicy
 import "github.com/shannon0321/jarvis/server/internal/proto"
 
 // Main keeps a quarter of a small window free for the closing turn. A 100k
-// reserve suffices on larger windows, with the same 800k ceiling on every harness.
-const MainRolloverTrigger = 800_000
+// reserve suffices on larger windows, with the same 700k ceiling on every harness.
+const MainRolloverTrigger = 700_000
 
 func MainRolloverTokens(effectiveWindow int) int {
 	reserve := min(effectiveWindow/4, 100_000)

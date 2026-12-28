@@ -811,7 +811,7 @@ func replayMainRollover(t *testing.T, blocked bool) {
 	ctx := t.Context()
 	const main = "main-chat"
 	row := proto.Session{SessionID: main, Assistant: true, Status: proto.StatusIdle, Agent: "agy", Launcher: "agy",
-		Cwd: "/home/me/.persona/assistant", ContextWindow: 1_048_576, ContextTokens: 800_000}
+		Cwd: "/home/me/.persona/assistant", ContextWindow: 1_048_576, ContextTokens: 700_000}
 	setSettings(t, s, func(v *Settings) { v.MainCompactWindow = proto.Int(900_000) })
 	nodes := rolloverNodes{newFleetDevs()}
 	nodes.add("server", "server").call = func(method string, params json.RawMessage) (any, error) {
