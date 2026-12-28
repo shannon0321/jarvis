@@ -1,7 +1,7 @@
 #!/bin/bash
 # Refuse a commit that would record private values (scripts/privacy_check.py) or that does not pass the fast gate
-# (scripts/test/check-fast.sh): formatting, the repository's static rules, a server build, vet and layering test and the
-# web typecheck. The gate reads the working tree, not only the index.
+# (scripts/test/check-fast.sh): formatting, the repository's static rules, a server build and vet, the layering and
+# contract tests and the web typecheck. The gate reads the working tree, not only the index.
 # Install: git config core.hooksPath scripts/hooks
 set -e
 root=$(git rev-parse --show-toplevel)

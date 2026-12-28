@@ -1,7 +1,8 @@
 #!/bin/sh
 # The mandatory fast gate, run by the pre-commit hook: the gates of Tier 0 (scripts/test/tier0.sh: static checks, server
-# build, vet and layering test, web typecheck), then the chat history golden when the change reaches what it exercises. Everything is measured against the integration base: the argument, else the shared
-# trunk (origin/main), else the local trunk when the checkout has never fetched it.
+# build and vet, layering and contract tests, web typecheck), then the chat history golden when the change reaches what
+# it exercises. Everything is measured against the integration base: the argument, else the shared trunk (origin/main),
+# else the local trunk when the checkout has never fetched it.
 set -eu
 cd "$(dirname "$0")/../.."
 

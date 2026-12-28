@@ -153,7 +153,7 @@ already-verified branches, run `check-fast.sh`, fast targeted smoke tests (`< 30
 without re-running full big-package `-race` or partitioned suites (law 5 of constraint 17 is the exception). Reserve multi-package or whole-module runs (always
 via `scripts/test/go_test_partitioned.py` with `-p 16`, never plain `go test` on a whole big package) for shared
 core/protocol changes, Go or core dependency upgrades, or explicit owner requests. The tiers bundle these:
-`scripts/test/tier0.sh` (static gates, server build and vet, layering test and web typecheck), `tier1.sh` (`check-fast.sh` plus the diff's Go, web and script
+`scripts/test/tier0.sh` (static gates, server build and vet, layering and contract tests and web typecheck), `tier1.sh` (`check-fast.sh` plus the diff's Go, web and script
 tests, `-race` only on concurrent packages) and `tier2.sh` (the nightly full run). Every test is a fixed unit test (no
 real waiting, no child process, no listener but `httptest`, milliseconds). Compare every failure with the trunk before
 you call it yours or not yours, and report what ran and what it printed.

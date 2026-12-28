@@ -51,7 +51,7 @@ across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voi
 
 | Tier | From the root | Budget | Runs |
 | --- | --- | --- | --- |
-| 0 | `sh scripts/test/tier0.sh [base]` | about 30 s with warm build caches | The gates `check-fast.sh` runs first, against the base (`origin/main`, else `main`; what a merge in progress brings in from it is not your change, except to the privacy scan): the static checks, `go build` and `go vet` of the server module, `internal/archguard`, and `tsc -b` of the web app (needs `web/node_modules` when `web/`, `spec/` or `schema/` changed); no other tests |
+| 0 | `sh scripts/test/tier0.sh [base]` | about 30 s with warm build caches | The gates `check-fast.sh` runs first, against the base (`origin/main`, else `main`; what a merge in progress brings in from it is not your change, except to the privacy scan): the static checks, `go build` and `go vet` of the server module, `internal/archguard`, the contract tests (below), and `tsc -b` of the web app (needs `web/node_modules` when `web/`, `spec/` or `schema/` changed); no other tests |
 | 1 | `sh scripts/test/tier1.sh [base]` | 60–90 s on the 64-core build machine | `check-fast.sh`, then what `changed_scope.py` finds in the diff and the working tree: the unittests beside changed scripts, the web tests close to the change (below), `go test` of changed Go packages; `-race` only on concurrent ones outside `go_partitions.PACKAGES` |
 | 2 | `sh scripts/test/tier2.sh` | nightly | The release gate below with `-race` on every package |
 
@@ -59,6 +59,24 @@ across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voi
 its code or tests, under any build tag, have a go statement, a channel, a `sync/atomic`, `os/signal` or
 `golang.org/x/sync` import, an `AfterFunc`, or a test server or listener. The others (pure data, static checks) give
 the detector nothing to compare; the counts go to stderr.
+
+### The contract tests
+
+A contract is what another part, another version or a model reads of the code: a wire sample, a prompt or tool golden,
+a ceiling on the size of a prompt or a tool list, a wire schema. A change can break one far from the packages it
+touches, where Tier 1 does not look, so Tier 0 tests them on every change. The last line of a failing run names all
+that broke.
+
+| Where | What Tier 0 runs |
+| --- | --- |
+| `internal/prompts`, `internal/mcpserver` | Every test |
+| `internal/hub`, `internal/assistant` | Each test that mentions a golden, `WireSamples`, a `...BytesBudget` or `AgyDeclareBytes`. A new one is found by these words, so there is no list to add it to |
+| `scripts/test/test_wire_schema.py` | Every test |
+
+This adds about 5 s with warm caches. The first run after an edit that `hub` or `assistant` compiles in also rebuilds
+their test binaries: allow it two minutes more. A targeted `go test` of them without `-race` has already built them.
+The goldens of other packages (`node`, `voice`, `extmgr`, the assistant's domain packages) run with their package in
+Tier 1 and in the release gate.
 
 ### The release gate, the nightly run and machine sizes
 
@@ -79,7 +97,7 @@ runs, whatever the "release candidate" rows say about smaller checks for integra
 
 ```bash
 # --- mandatory fast gate (from the root, every change) ---
-sh scripts/test/check-fast.sh                        # static checks, server build/vet/archguard, web typecheck; the pre-commit hook runs it
+sh scripts/test/check-fast.sh                        # static checks, server build/vet/archguard, contract tests, web typecheck; the pre-commit hook runs it
 sh scripts/test/tier1.sh                             # the same gate plus the tests of the diff (tier table above)
 
 # --- server: default changed-scope build, vet and targeted tests (in server/) ---

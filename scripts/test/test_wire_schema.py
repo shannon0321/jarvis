@@ -271,11 +271,10 @@ LANGUAGES = {  # language: (suffixes, a declaration of one of NAMES)
 plural = runpy.run_path(str(GENERATOR))["plural"]
 
 
-def declared(language, text, names):
-    """The names among names that text declares a type of, in language."""
-    alt = "|".join(map(re.escape, sorted(names)))
+def declared(language, text, alt):
+    """The names of the alternation alt that text declares a type of, in language."""
     found = [m.group(1) for m in re.finditer(LANGUAGES[language][1].replace("NAMES", alt), text, re.M)]
-    if language == "go":
+    if language == "go" and re.search(r"type\s*\(", text):  # few files have a group, and the walk is slow
         group = None  # the indentation of the type ( … ) group we are in: its specs are one tab deeper, fields deeper
         for line in text.splitlines():
             if group is None:
@@ -292,20 +291,21 @@ def hand_copies(schemas, read, tracked):
     """(file, name) of every declaration of a wire name outside the generated files. schemas: the wire schemas by file
     name; tracked: the repository's files; read(rel) their text."""
     generated = {rel for doc in schemas.values() for rel in doc["x-out"].values()}
-    out = []
+    names = {}  # by language, over all the schemas: each file is read through once
     for doc in schemas.values():
-        for language in sorted(set(doc["x-out"]) | set(doc.get("x-guard", []))):
+        for language in set(doc["x-out"]) | set(doc.get("x-guard", [])):
             defs = doc["$defs"]
-            names = ([plural(name) for name, schema in defs.items() if schema.get("type") == "string" and "enum" in schema]
-                     if language == "js" else list(defs)) + doc.get("x-reserved", [])
-            if not names:
-                continue
-            suffixes = LANGUAGES[language][0]
+            names.setdefault(language, set()).update(
+                [plural(name) for name, schema in defs.items() if schema.get("type") == "string" and "enum" in schema]
+                if language == "js" else defs, doc.get("x-reserved", []))
+    out = set()
+    for language, held in names.items():
+        if held:
+            alt = "|".join(map(re.escape, sorted(held)))
             for rel in tracked:
-                if rel in generated or not rel.endswith(suffixes):
-                    continue
-                out += [(rel, name) for name in declared(language, read(rel), names)]
-    return sorted(set(out))
+                if rel not in generated and rel.endswith(LANGUAGES[language][0]):
+                    out.update((rel, name) for name in declared(language, read(rel), alt))
+    return sorted(out)
 
 
 @functools.cache
