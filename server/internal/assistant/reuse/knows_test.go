@@ -149,3 +149,15 @@ func TestAVerifyTaskGoesToAReviewerNeverToTheAuthor(t *testing.T) {
 		t.Fatalf("an unmarked review: %q", got)
 	}
 }
+
+func TestEmptyWorkIDNeverPanicsOrMatchesBlankLinks(t *testing.T) {
+	t.Parallel()
+	a := Agent{Machine: "box", Session: "aaaa1111-0", Work: []Work{{ID: "", Title: "Unbound work", Text: "nothing specific", ClosedAt: time.Now()}}}
+	task := Task{Title: "Something else", Text: "verify it", Links: []string{""}, Checks: func(string) bool { return false }}
+	if got := Knows(task, []Agent{a}, slices.Values([]string(nil))); len(got) != 0 {
+		t.Fatalf("empty work ID matched: %+v", got)
+	}
+	if w, own := Authored(task, a, slices.Values([]string(nil))); own {
+		t.Fatalf("empty work ID counted as authored: %+v", w)
+	}
+}

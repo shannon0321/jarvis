@@ -313,7 +313,8 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 			seated[cmp.Or(s.partOf(t.TodoID), t.TodoID)] = true
 		}
 	}
-	for _, t := range started.Tasks {
+	for i, t := range started.Tasks {
+		t.planID, t.planIndex = started.ID, i
 		if t.joins {
 			t.TodoID = t.ReuseTodo
 		}

@@ -391,11 +391,17 @@ describe("a goal beside Main", () => {
   it("ends the line of a task with why it takes a new agent, and where it runs", async () => {
     const task = { title: "Task", prompt: "p", machine: "mac", cwd: "/code" };
     getFeedState().plans["synthetic-plan"] = { id: "synthetic-plan", conversation: "main", state: "started", tasks: [{ ...task, todo_id: "t1", new_agent: "final review" }, { ...task, todo_id: "build" }] };
-    dispatched = [{ id: "t1", plan: "synthetic-plan" }, { id: "build", plan: "synthetic-plan" }];
+    getFeedState().plans["synthetic-join"] = { id: "synthetic-join", conversation: "main", state: "started", tasks: [{ ...task, reuse_todo: "release", new_agent: "agent could not return" }] };
+    dispatched = [{ id: "t1", plan: "synthetic-plan" }, { id: "build", plan: "synthetic-plan" }, { id: "release", plan: "synthetic-join" }];
     await open("/");
     delete getFeedState().plans["synthetic-plan"];
+    delete getFeedState().plans["synthetic-join"];
     const end = (id: string) => host.querySelector(`[data-task-anchor="${id}"] [data-task-anchor-end]`)!.textContent;
-    expect([end("t1"), end("build")]).toEqual([`${t("assistant-tasks.new_agent_why", { why: "final review" })} · MacBook`, "MacBook"]);
+    expect([end("t1"), end("build"), end("release")]).toEqual([
+      `${t("assistant-tasks.new_agent_why", { why: "final review" })} · MacBook`,
+      "MacBook",
+      t("assistant-tasks.new_agent_why", { why: "agent could not return" }),
+    ]);
   });
 
   /** Writes to Main about the goal, in the box at its foot. */

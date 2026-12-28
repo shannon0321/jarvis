@@ -478,7 +478,11 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id string, tas
 		if a.ReleasedAt != nil || a.DismissedAt != nil || a.Source == sourceLeader && task.Role != roleLeader {
 			continue
 		}
-		if task.Agent == nil && a.StartError == "" && !s.todoAgentStopped(ctx, a) && !((t.DoneAt != nil || task.NewAgent != "" || task.Model != "" || task.Launcher != "" || task.Tier != "" || task.AssignedRole != "") && s.taskSeatIdle(ctx, a)) {
+		otherSeat := task.NewAgent != "" || task.Model != "" || task.Launcher != "" || task.Tier != "" || task.AssignedRole != ""
+		if task.Agent != nil {
+			otherSeat = task.Agent.Machine != a.MachineID || task.Agent.Session != a.SessionID
+		}
+		if a.StartError == "" && !s.todoAgentStopped(ctx, a) && !((t.DoneAt != nil || otherSeat) && s.taskSeatIdle(ctx, a)) {
 			return todoReuse{}, notReusable(id, "an agent is already working on it: send it what is new with agent_send, or name another with agent to join it")
 		}
 	}
@@ -568,7 +572,7 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 		}
 		for i, task := range p.Tasks {
 			if task.TodoID == id {
-				if err := s.patchPlanTask(ctx, p.ID, i, func(t *PlanTask) { t.TodoID = "" }); err != nil {
+				if err := s.patchPlanTask(ctx, p.ID, i, func(t *PlanTask) { t.TodoID, t.Queue = "", nil }); err != nil {
 					s.releaseTakenTodo(id, start)
 					return Todo{}, err
 				}

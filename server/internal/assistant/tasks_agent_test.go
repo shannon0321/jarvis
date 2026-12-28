@@ -1359,3 +1359,194 @@ func closeTodoNow(t *testing.T, s *Service, id string) {
 		t.Fatal(err)
 	}
 }
+
+// Taking over a to-do clears the earlier plan's queue binding, and authorProblem ignores retired queued tasks without panicking.
+func TestRetiredQueuedPlanClearsQueueAndNeverPanicsAuthorCheck(t *testing.T) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+		requestTestSetup(t, env)
+		s, f := env.s, env.f
+		f.setSessions("box", boxAgent("work0001"), boxAgent("next0001"))
+		failSends(f, nodeAfterWrite)
+		if _, err := giveTask(t, s, "conv1", "work0001", "Fix issue !777", map[string]any{"title": "Fix !777"}); err != nil {
+			t.Fatal(err)
+		}
+		failSends(f, nil)
+		todo := mustTodo(t, s, "Fix !777")
+		// Wait past unconfirmed launch budget by backdating ClaimedAt, then take over with next0001.
+		p1, idx, err := s.currentPlanAssignment(t.Context(), todo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.patchPlanTask(t.Context(), p1.ID, idx, func(pt *PlanTask) {
+			pt.Queue.ClaimedAt = time.Now().UTC().Add(-nodeStartBudget - time.Minute)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := giveTask(t, s, "conv1", "next0001", "Take over !777", map[string]any{"todo_id": todo.ID}); err != nil {
+			t.Fatal(err)
+		}
+		retired, err := s.loadPlan(t.Context(), p1.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if retired.Tasks[idx].TodoID != "" || retired.Tasks[idx].Queue != nil {
+			t.Fatalf("retired plan kept binding or queue: todo=%q queue=%+v", retired.Tasks[idx].TodoID, retired.Tasks[idx].Queue)
+		}
+		// Even a persisted legacy retired plan with TodoID=="" and Queue!=nil must not panic authorProblem.
+		if err := s.patchPlanTask(t.Context(), p1.ID, idx, func(pt *PlanTask) {
+			pt.Queue = &TaskQueue{Key: requestGateKey, Claimed: true, QueuedAt: time.Now().UTC()}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := giveTask(t, s, "conv1", "work0001", "Review unrelated PR !888", map[string]any{"title": "Review !888", "phase": "verify"}); err != nil {
+			t.Fatalf("verify plan with legacy retired queue failed: %v", err)
+		}
+	})
+}
+
+// Naming the same active Agent on an open to-do via todo_id + agent is refused; taking over while the occupant goes back to work is also refused.
+func TestReusableTodoRefusesSameActiveAgentAndBusyTakeoverRace(t *testing.T) {
+	for _, status := range []string{proto.StatusWorking, proto.StatusIdle} {
+		t.Run("same_"+status, func(t *testing.T) {
+			s, f := newQuietServiceOn(t, todoTestDB(t))
+			a := boxAgent("same0001")
+			a.Status = status
+			if status == proto.StatusWorking {
+				a.State = proto.StateWorking
+			}
+			f.setSessions("box", a)
+			todo := onBoxTask(t, s, "same0001", "conv1", false, "It is done")
+			_, err := giveTask(t, s, "conv1", "same0001", "Second brief", map[string]any{"todo_id": todo.ID, "done_when": []string{"New criteria"}})
+			if err == nil || !strings.Contains(err.Error(), "already working on it") {
+				t.Fatalf("same %s agent was not refused: %v", status, err)
+			}
+		})
+	}
+	t.Run("takeover_race_while_taking", func(t *testing.T) {
+		s, f := newQuietServiceOn(t, todoTestDB(t))
+		occupant, next := boxAgent("occ00001"), boxAgent("next0001")
+		occupant.Status, occupant.State = proto.StatusWorking, proto.StateWorking
+		f.setSessions("box", occupant, next)
+		todo := onBoxTask(t, s, "occ00001", "conv1", false, "It is done")
+		task := PlanTask{ReuseTodo: todo.ID, Agent: &agents.Ref{Machine: "box", Session: "next0001"}, Launcher: "claude", Model: "claude-opus-5-6"}
+		if _, err := s.reusableTodo(t.Context(), "conv1", todo.ID, task, true); err == nil || !strings.Contains(err.Error(), "already working on it") {
+			t.Fatalf("takeover of working occupant was not refused at taking=true: %v", err)
+		}
+	})
+}
+
+// When agent: "todo_..." names a gone Agent and cwd is omitted, nameAgent carries did.Cwd so a new Agent starts cleanly.
+func TestGoneNamedTodoCarriesRecordedCwdWhenOmitted(t *testing.T) {
+	s, f := newQuietService(t)
+	f.setSessions("box") // know0001 is gone from box
+	done := didTask(s, alarmTodo, "Remove the noisy alarm", "Alarm 442278051 fires every hour.", "know0001", time.Hour)
+	done.Agents[0].Cwd = "/code/app"
+	putTodo(s, done)
+	task := map[string]any{
+		"title":     "Check the live gateway",
+		"prompt":    "Is alarm 442278051 quiet?",
+		"machine":   "box",
+		"agent":     alarmTodo,
+		"done_when": []string{"Alarm state reported"},
+	}
+	if text, _ := offered(t, s, task); text != "" {
+		t.Fatalf("gone agent with omitted cwd failed: %s", text)
+	}
+	starts := startCalls(f)
+	if len(starts) != 1 || starts[0]["cwd"] != "/code/app" {
+		t.Fatalf("starts = %+v, want cwd /code/app", starts)
+	}
+}
+
+// A session whose Launcher is empty falls back to c.Agent in nameAgent for matching and fallback launches.
+func TestNameAgentUsesAgentWhenLauncherIsEmpty(t *testing.T) {
+	s, f := newQuietService(t)
+	c := boxAgent("codex001")
+	c.Launcher, c.Agent, c.Model = "", "codex", "gpt-5"
+	f.setSessions("box", c)
+	if _, err := giveTask(t, s, "conv1", "codex001", "Check it", map[string]any{"model": "codex/gpt-5"}); err != nil {
+		t.Fatalf("matching codex/gpt-5 was refused: %v", err)
+	}
+	plan := onlyPlanOf(t, s, "Follow up")
+	if plan.Launcher != "codex" {
+		t.Fatalf("plan.Launcher = %q, want codex", plan.Launcher)
+	}
+}
+
+// An Agent that earlier authored an implementation to-do (even if released) is not offered to verify it, even if it also finished a review to-do.
+func TestOfferPlanExcludesReleasedAuthorAndMultiMemberTodoID(t *testing.T) {
+	s, f := newQuietService(t)
+	f.setSessions("box", boxAgent("auth0001"), boxAgent("pair0001"), boxAgent("pair0002"))
+	// auth0001 was released from implTodo after authoring it, and finished a separate verify todo mentioning !444.
+	impl, err := s.createTodo(t.Context(), "Implement !444", "Change !444", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgent(t.Context(), impl.ID, "box", "auth0001", "author", "/code/app", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.releaseStoppedAgents(t.Context(), impl.ID, todoNow(s, impl.ID).Agents); err != nil {
+		t.Fatal(err)
+	}
+	closeTodoNow(t, s, impl.ID)
+	rev := didTask(s, "todo_4444444444444444", "Review !444 round 1", "Check !444", "auth0001", time.Hour)
+	if err := s.savePlan(t.Context(), &TaskPlan{ID: "plan_rev444", Conversation: "conv1", State: planStarted,
+		Tasks: []PlanTask{{Title: rev.Title, TodoID: rev.ID, Phase: effectgate.PhaseVerify}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Multi-member closed to-do mentioning !555 must not be offered by ambiguous to-do ID.
+	multi, err := s.createTodo(t.Context(), "Pair on !555", "Work on !555", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgent(t.Context(), multi.ID, "box", "pair0001", "p1", "/code/app", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkTodoAgent(t.Context(), multi.ID, "box", "pair0002", "p2", "/code/app", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	closeTodoNow(t, s, multi.ID)
+
+	verify444 := map[string]any{"title": "Verify !444 round 2", "prompt": "Check !444 fixes", "machine": "box", "cwd": "/code/app", "phase": "verify", "done_when": []string{"Checked"}}
+	if text, _ := offered(t, s, verify444); strings.Contains(text, "auth0001") {
+		t.Fatalf("released author was offered to verify its own work:\n%s", text)
+	}
+	follow555 := map[string]any{"title": "Follow up on !555", "prompt": "Ship !555", "machine": "box", "cwd": "/code/app", "done_when": []string{"Shipped"}}
+	if text, _ := offered(t, s, follow555); strings.Contains(text, multi.ID) {
+		t.Fatalf("multi-member to-do was offered by ambiguous to-do ID:\n%s", text)
+	}
+}
+
+// Same-plan tasks queued at identical QueuedAt preserve plan index order in agentBehind.
+func TestAgentBehindBreaksEqualQueuedAtByPlanOrder(t *testing.T) {
+	s, _ := newQuietService(t)
+	t0, err := s.createTodo(t.Context(), "First", "one", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1, err := s.createTodo(t.Context(), "Second", "two", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Force t0.ID > t1.ID scenario via explicit strings so lexicographic TodoID order disagrees with plan index.
+	now := time.Now().UTC()
+	ref := &agents.Ref{Machine: "box", Session: "work0001"}
+	firstID, secondID := t0.ID, t1.ID
+	if firstID < secondID {
+		firstID, secondID = secondID, firstID
+	}
+	p := &TaskPlan{ID: "plan_same_ts", State: planStarted, Tasks: []PlanTask{
+		{TodoID: firstID, Agent: ref, Queue: &TaskQueue{Key: requestGateKey, QueuedAt: now}},
+		{TodoID: secondID, Agent: ref, Queue: &TaskQueue{Key: requestGateKey, QueuedAt: now}},
+	}}
+	task0 := p.Tasks[0]
+	task0.planID, task0.planIndex = p.ID, 0
+	task1 := p.Tasks[1]
+	task1.planID, task1.planIndex = p.ID, 1
+	if behind := s.agentBehind(t.Context(), task0, []*TaskPlan{p}); behind != "" {
+		t.Fatalf("first task waited behind %q", behind)
+	}
+	if behind := s.agentBehind(t.Context(), task1, []*TaskPlan{p}); behind != firstID {
+		t.Fatalf("second task waited behind %q, want %q", behind, firstID)
+	}
+}

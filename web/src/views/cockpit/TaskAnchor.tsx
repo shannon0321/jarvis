@@ -88,7 +88,7 @@ export function TaskAnchorLine({ id, name, verb, linked, plan, at }: DispatchAnc
   const todo = useMissionPart(({ tasks }) => tasks.get(id)?.todo);
   const agent = todo && ownerAgent(todo);
   const where = useStore((s) => agent ? machineWithHub(agent.machine_id, s.machines) : "");
-  const reason = useFeed((s) => s.plans[plan ?? ""]?.tasks.find((task) => task.todo_id === id)?.new_agent);
+  const reason = useFeed((s) => s.plans[plan ?? ""]?.tasks.find((task) => task.todo_id === id || task.reuse_todo === id)?.new_agent);
   const why = reason && t("assistant-tasks.new_agent_why", { why: reason });
   const anchor = useTaskAnchor(id, verb, at, linked);
   return (

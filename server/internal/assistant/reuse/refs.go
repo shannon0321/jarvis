@@ -69,6 +69,9 @@ type needle struct {
 
 func needleOf(ref string) needle {
 	low := strings.ToLower(ref)
+	if low == "" {
+		return needle{}
+	}
 	if commitRef.FindString(low) == low && !digitsOnly.MatchString(low) {
 		return needle{forms: []string{low[:commitWidth]}, open: true}
 	}

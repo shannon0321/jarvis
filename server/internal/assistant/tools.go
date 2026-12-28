@@ -442,7 +442,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	}
 	if !nextCheck.IsZero() {
 		defer func() {
-			if err == nil {
+			if err == nil && !result.IsError && len(result.Content) > 0 && !nextCheck.IsZero() {
 				result.Content[0].Text += s.moveNextCheck(context.WithoutCancel(ctx), self, am.ID, c.SessionID, nextCheck)
 			}
 		}()
@@ -528,6 +528,9 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		}
 		note.sent(lctx, err, sent) // an unknown answer counts for the agent's next turn: it may still arrive
 		if text, receipt := agents.DesktopSendReceipt(c, inputID, sent.Input, sent.InteractionHeld, err, ""); receipt.V != 0 {
+			if err != nil {
+				nextCheck = time.Time{}
+			}
 			return toolreg.WorkResult(text, receipt, nil)
 		}
 		if errCode(err) == proto.CodeAgentStopped && !sendUnknown(err) {

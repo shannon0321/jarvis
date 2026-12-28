@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
+	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/reuse"
@@ -46,6 +47,7 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 		return refuse(proto.WorkErrorInvalidArguments, "a task with workers starts its own Agents")
 	}
 	named := t.who
+	var did TodoAgent
 	if strings.HasPrefix(named, "todo_") {
 		done, ok := s.todoNow(named)
 		if !ok {
@@ -55,8 +57,8 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 			return refuse(proto.WorkErrorInvalidArguments, "several Agents work on %s, name one by its session_id; %s", done.ID,
 				membership.List(members, func(m membership.Member) string { return memberTitle(done, m.Session) }))
 		}
-		did, ok := workerAgent(done)
-		if !ok {
+		var worked bool
+		if did, worked = workerAgent(done); !worked {
 			return refuse(proto.WorkErrorInvalidArguments, "no Agent worked on %s; leave agent out", done.ID)
 		}
 		named, t.Follows = leaderRef(did.MachineID, did.SessionID), done.ID
@@ -69,6 +71,11 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 		return refuse(proto.WorkErrorComputer, "%s: %w", at, errUnlisted)
 	case err != nil && t.Follows != "": // nobody to ask any more: a new Agent takes the task, with the record
 		t.NewAgent = i18n.T(s.lang(ctx), "assistant-tasks.agent_gone")
+		if t.Cwd == "" && did.Cwd != "" {
+			if at, ok := s.machineByName(ctx, t.Machine); t.Machine == "" || ok && at.ID == did.MachineID {
+				t.Machine, t.Cwd = cmp.Or(t.Machine, did.MachineID), did.Cwd
+			}
+		}
 		return nil
 	case err != nil:
 		return refuse(proto.WorkErrorInvalidArguments, "%w", err)
@@ -92,14 +99,15 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 	if at, ok := s.machineByName(ctx, t.Machine); t.Machine != "" && (!ok || at.ID != am.ID) {
 		return refuse(proto.WorkErrorComputer, `%s is on %s, not %s; plan the task there, or a new Agent here with "new: <why>"`, agentLabel(c), am.ID, t.Machine)
 	}
+	launcher := cmp.Or(c.Launcher, c.Agent)
 	if t.Tier != "" || t.Model != "" || t.Effort != "" || !contextpolicy.Empty(t.ContextPolicy) {
 		asked := *t
 		if err := cmp.Or(s.nameTaskLauncher(ctx, sessionID, am, &asked), s.applyTaskTier(ctx, &asked)); err != nil {
 			return err
 		}
-		if !contextpolicy.Empty(t.ContextPolicy) || asked.Launcher != "" && asked.Launcher != c.Launcher || !reuse.SameModel(asked.Model, agentrows.Model(c)) || asked.Effort != "" && c.Effort != "" && asked.Effort != c.Effort {
+		if !contextpolicy.Empty(t.ContextPolicy) || asked.Launcher != "" && asked.Launcher != launcher || !reuse.SameModel(asked.Model, agentrows.Model(c)) || asked.Effort != "" && c.Effort != "" && asked.Effort != c.Effort {
 			return refuse(proto.WorkErrorInvalidArguments, `%s runs on %s %s %s and keeps it; omit tier, model, effort and context_policy, or plan a new Agent with "new: <why>"`,
-				agentLabel(c), c.Launcher, agentrows.Model(c), c.Effort)
+				agentLabel(c), launcher, agentrows.Model(c), c.Effort)
 		}
 	}
 	role, err := s.roles.Of(ctx, am.ID, c.SessionID)
@@ -117,7 +125,7 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 		t.Wake = wakeResumed
 	}
 	t.Machine, t.Cwd = am.ID, cmp.Or(t.Cwd, c.Cwd)
-	t.Tier, t.Launcher, t.Model, t.Effort, t.Permission = "", c.Launcher, agentrows.Model(c), c.Effort, cmp.Or(c.PermissionMode, proto.ModeBypass)
+	t.Tier, t.Launcher, t.Model, t.Effort, t.Permission = "", launcher, agentrows.Model(c), c.Effort, cmp.Or(c.PermissionMode, proto.ModeBypass)
 	return nil
 }
 
@@ -138,9 +146,14 @@ func (s *Service) authorProblem(ctx context.Context, tasks []PlanTask, slots []s
 		named(slots[j], other)
 	}
 	for _, p := range s.queueCandidatePlans(ctx) {
+		if p.State != planStarted {
+			continue
+		}
 		for _, other := range p.Tasks {
-			if other.Queue != nil {
-				named(other.TodoID, other)
+			if other.Queue != nil && other.TodoID != "" {
+				if todo, ok := s.todoNow(other.TodoID); ok && todo.InPlay() {
+					named(other.TodoID, other)
+				}
 			}
 		}
 	}
@@ -200,7 +213,7 @@ func (s *Service) agentWork(ctx context.Context) workHistory {
 			if key := [2]string{a.MachineID, a.SessionID}; a.SessionID != "" && a.Source != sourceLeader && a.StartError == "" {
 				w := reuse.Work{ID: t.ID, Title: t.Title, Text: words, ClosedAt: *cmp.Or(t.DoneAt, &now)}
 				out.by[key] = append(out.by[key], w)
-				if t.DoneAt != nil && (several && a.Active() || !several && a.MachineID == did.MachineID && a.SessionID == did.SessionID) {
+				if t.DoneAt != nil && !several && a.MachineID == did.MachineID && a.SessionID == did.SessionID {
 					out.named[key] = append(out.named[key], w)
 				}
 			}
@@ -288,13 +301,17 @@ func (s *Service) offerPlan(ctx context.Context, machine, sessionID string, scop
 		task := s.reuseTask(ctx, *t, parentFirst)
 		offer := prompts.PlanOffer{Title: t.Title}
 		for _, m := range reuse.Knows(task, pool, slices.Values(history.recent)) {
-			who := knowers[[2]string{m.Agent.Machine, m.Agent.Session}]
+			key := [2]string{m.Agent.Machine, m.Agent.Session}
+			if _, authored := reuse.Authored(task, reuse.Agent{Machine: m.Agent.Machine, Session: m.Agent.Session, Work: history.by[key]}, slices.Values(history.recent)); authored {
+				continue
+			}
+			who := knowers[key]
 			if t.NewAgent == "" && who.free && m.Agent.Machine == t.Machine && t.runsAs(who.row) && len(offer.Agents) < offersMost {
 				since, layout := m.Agent.Work[0].ClosedAt.In(loc), "15:04"
 				if since.Format(time.DateOnly) != now.In(loc).Format(time.DateOnly) {
 					layout = toolTimeLayout
 				}
-				a := prompts.PlanOfferAgent{Agent: short(m.Agent.Session), Machine: names[m.Agent.Machine], Runs: strings.TrimSpace(who.row.Launcher + " " + agentrows.Model(who.row)),
+				a := prompts.PlanOfferAgent{Agent: short(m.Agent.Session), Machine: names[m.Agent.Machine], Runs: strings.TrimSpace(cmp.Or(who.row.Launcher, who.row.Agent) + " " + agentrows.Model(who.row)),
 					Since: since.Format(layout), Todo: m.Work.ID, Did: clip(oneLine(m.Work.Title), 100), Both: m.Both[:min(offersMost, len(m.Both))]}
 				if last := m.Agent.Work[0]; last.ID != m.Work.ID {
 					a.Last = clip(oneLine(last.Title), 100)
@@ -441,6 +458,7 @@ func (s *Service) join(ctx context.Context, t PlanTask, forOwner bool) (seated, 
 		ctx, err = s.supervisoryAction(ctx, t.PlannedBy.Machine, t.PlannedBy.Session, am.ID, c.SessionID)
 	}
 	if err == nil {
+		ctx = knowledge.HandingOver(ctx, s.sessionKey(am.ID, c.SessionID), s.taskPlace(t))
 		inputID := "plan-join-" + randomHex(16)
 		has, err = s.seat(withMember(ctx, c.SessionID), todo, taskSeatRequest{text: text, inputID: inputID, mode: seatReplace, forOwner: forOwner,
 			send: func(ctx context.Context, c proto.Session) error { return s.sendSeatedPlan(ctx, c, text, inputID) }})
@@ -481,11 +499,21 @@ func (s *Service) agentBehind(ctx context.Context, t PlanTask, queued []*TaskPla
 		if b.Queue == nil {
 			return true
 		}
-		return a.Queue.QueuedAt.Before(b.Queue.QueuedAt) || a.Queue.QueuedAt.Equal(b.Queue.QueuedAt) && a.TodoID < b.TodoID
+		if !a.Queue.QueuedAt.Equal(b.Queue.QueuedAt) {
+			return a.Queue.QueuedAt.Before(b.Queue.QueuedAt)
+		}
+		if a.planID != "" && a.planID == b.planID {
+			return a.planIndex < b.planIndex
+		}
+		return a.TodoID < b.TodoID
 	}
 	last := PlanTask{}
 	for _, p := range queued {
-		for _, peer := range p.Tasks {
+		if p.State != planStarted {
+			continue
+		}
+		for j, peer := range p.Tasks {
+			peer.planID, peer.planIndex = p.ID, j
 			if peer.Agent == nil || *peer.Agent != *t.Agent || peer.Queue == nil || peer.TodoID == t.TodoID || !earlier(peer, t) || last.TodoID != "" && !earlier(last, peer) {
 				continue
 			}

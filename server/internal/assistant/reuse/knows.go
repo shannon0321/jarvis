@@ -117,7 +117,8 @@ func (q question) about(a Agent) iter.Seq[Match] {
 		id := strings.ToLower(textfmt.Short(a.Session))
 		meant := len(id) >= 8 && strings.Contains(q.low, id) // the Agent itself is named: its latest work stands for it
 		for i, w := range a.Work {
-			m := Match{Agent: a, Work: w, Named: meant && i == 0 || slices.Contains(q.Links, w.ID) || needleOf(w.ID).in(q.low)}
+			named := meant && i == 0 || w.ID != "" && (slices.Contains(q.Links, w.ID) || needleOf(w.ID).in(q.low))
+			m := Match{Agent: a, Work: w, Named: named}
 			if i < lastWork {
 				words := strings.ToLower(w.words())
 				for _, r := range q.refs {
