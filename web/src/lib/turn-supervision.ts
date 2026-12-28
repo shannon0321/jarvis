@@ -1,6 +1,7 @@
 import { workToolFailed } from "./tool-outcome";
 import { assistantBlocks } from "./assistant-fences";
-import { parseCallArgs, personaToolAddress } from "./persona-tool-address";
+import { toolString } from "./persona-tool-address";
+import { personaToolCall } from "./persona-tool-call";
 import { isPersonaTool } from "./tool-identity";
 import { questionCardPosted } from "./tool-detail";
 import { canonicalizeMcpToolName, isQuestionTool } from "./tool-registry";
@@ -68,22 +69,46 @@ function reviewReachesOwner(input: Record<string, unknown> | undefined): boolean
   return !!input.accept || !!input.escalate || close?.outcome === "cannot" || input.verdict === "accepted" || input.verdict === "needs_user";
 }
 
-/** `waiting`: when to look again is set, which settles nothing. */
-type TurnVerdict = "accepted" | "rework" | "waiting" | "cannot" | "cancelled";
+/** `waiting`: when to look again is set, which settles nothing. `asked`: what it asks is with the owner, or from a supervisor
+ *  Agent with the conversation above it. */
+type TurnVerdict = "accepted" | "rework" | "waiting" | "cannot" | "cancelled" | "asked";
 
-/** What the turn decided about the task `todo`, by its last task_review that went through and gave a verdict: the call's own
- *  verb, or the verdict an older transcript names. Undefined when it gave none. */
+const SPOKEN = new Set(["task_review", "decision_request", "ask_escalate", "report_to_supervisor", "agent_send", "interaction_answer"]);
+
+/** The spoken Persona call of a step, as a tool of the runtime's or from its shell. */
+const rawCallOf = (step: Step) => step.kind === "tool" ? personaToolCall(step.use, SPOKEN) : null;
+
+/** The call of a step that went through, as a tool of the runtime's or from its shell. */
+const callOf = (step: Step) => step.kind === "tool" && step.result && !workToolFailed(step.result) ? personaToolCall(step.use, SPOKEN) : null;
+
+/** What the turn decided about the task `todo`: the last review of it, by its own verb or the verdict an older transcript
+ *  names, else that a question about it was passed on. Undefined when it decided nothing. */
 export function turnVerdict(steps: readonly Step[], todo: string): TurnVerdict | undefined {
-  let verdict: TurnVerdict | undefined;
+  let verdict: TurnVerdict | undefined, asked = false;
   for (const step of steps) {
-    if (step.kind !== "tool" || !step.result) continue;
-    const { name, args } = personaToolAddress(step.use), input = name === "task_review" ? parseCallArgs(args) : undefined;
-    if (input?.todo_id !== todo || workToolFailed(step.result)) continue;
+    const { name, args: input = {} } = callOf(step) ?? {};
+    // a supervisor Agent of a single task need not say which one it reports on
+    if (name === "report_to_supervisor") asked ||= (toolString(input.todo_id) || todo) === todo && (input.kind === "question" || input.kind === "blocked");
+    if (input.todo_id !== todo) continue;
+    asked ||= name === "decision_request" || name === "ask_escalate" || name === "task_review" && (!!input.escalate || input.verdict === "needs_user");
+    if (name !== "task_review") continue;
     const { outcome } = (input.close ?? {}) as { outcome?: unknown };
     verdict = input.accept || input.verdict === "accepted" ? "accepted" : input.rework || input.verdict === "rework" ? "rework"
       : input.wait || input.verdict === "parked" ? "waiting" : outcome === "cannot" ? "cannot" : outcome === "unwanted" ? "cancelled" : verdict;
   }
-  return verdict;
+  return verdict ?? (asked ? "asked" : undefined);
+}
+
+/** Whether the step wrote to an Agent. */
+export const wroteToAgent = (step: Step) => ["agent_send", "interaction_answer"].includes(callOf(step)?.name ?? "");
+
+/** The task or Agent a spoken call (MCP, wrapped or shell-invoked) targets. */
+export function spokenTarget(step: Step): { of: "session" | "todo"; id: string } | undefined {
+  const call = rawCallOf(step);
+  if (!call) return undefined;
+  const sid = toolString(call.args.session_id), tid = toolString(call.args.todo_id);
+  if (call.name === "agent_send" || call.name === "interaction_answer") return sid ? { of: "session", id: sid } : tid ? { of: "todo", id: tid } : undefined;
+  return tid ? { of: "todo", id: tid } : undefined;
 }
 
 /** An answer ends the round's work. Older runtimes also emit plain intermediate text before their next call. */

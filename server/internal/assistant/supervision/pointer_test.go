@@ -76,3 +76,15 @@ func TestParallelToolResultsNameEachReportOnce(t *testing.T) {
 		t.Fatalf("reports named %v times, want once each", named)
 	}
 }
+
+// A task that nothing moves is named as that: none of its workers failed.
+func TestAStalledTaskIsNotNamedAsAFailedWorker(t *testing.T) {
+	t.Parallel()
+	var p Pointers
+	stalled, failed := waiting("todo_a", "worker_fault", "s"), waiting("todo_b", "worker_fault", "f")
+	stalled.FaultKind, failed.FaultKind = FaultTaskStalled, "turn_error"
+	if line := p.Notice("main", []Signal{stalled, failed}, title); !strings.Contains(line, `"Title of todo_a" stands still;`) ||
+		!strings.Contains(line, `"Title of todo_b" has a worker that failed`) {
+		t.Fatalf("notice = %q", line)
+	}
+}

@@ -909,7 +909,8 @@ tests read and a preview can serve.
   because of how the hub filed it: a question its supervisor or Main still holds is work under way everywhere. Work
   under way is blue: a dot while it is being done, a ring while it is with whoever checks it (`handed`). Work nobody is at
   has a still clock (`ui/WorkMark.tsx`), also where nobody can say what for. A hollow ring says one thing alone: nobody
-  can reach it. An Agent with nothing of its own goes by the task it has (`lib/agent-look.ts`).
+  can reach it. An Agent with nothing of its own goes by the task it has (`lib/agent-look.ts`). A task for which nobody set
+  the next step waits, and says so in words, while the hub asks its supervisor; it has failed once that changed nothing (`stalledLine`).
 - **Nothing pretends to go on.** Out of the hub's reach, or on a computer that is offline, marks are hollow and spinners
   stand still. An Agent's page names its offline computer where one would write to it, and offers no Stop.
 - **Who has it now** is a live line at the end of an Agent's conversation (`LiveWorkLine`): the supervisor or Main at work
@@ -920,10 +921,11 @@ tests read and a preview can serve.
   (the owner, 2026-12-25: a bare title told a new reader nothing), in the quiet ink of the verb of a task handed out: "Supervision · Question".
   Each reason has its one word in `lib/supervision-signals.ts`, which the log on the task's page reads too; on a phone the English line has the
   reason alone. After the name a word stands only where the mark cannot say what was decided (sent back and in which round, cancelled, cannot be
-  done, stopped). Once the turn has decided about the task the mark is that verdict's, the same as on the task's page and in
-  its log (`VerdictMark.tsx`): a green tick where it passed, an alarm clock where the next check is set, a red cross where it was sent back or closed
-  without its result. The line tells what was decided then, not how the task stands now, and the task's own mark is there only where the turn gave no
-  verdict on it. While Main is at work the spinner stands in the mark's place and the running step
+  done, stopped). Its mark is what the turn came to, by the table of the task's page and its log (`VerdictMark.tsx`): a green tick where it
+  passed, an alarm clock where the next check is set, a red cross where it was sent back or closed without its result, a question mark where it
+  asked the owner (a supervisor Agent asks Main), a paper plane where it only wrote to an Agent, an eye where it only looked. The
+  line tells what was done then, and nothing that becomes of the task later changes it; so it is never amber, which is for a question that still
+  waits for the owner. While Main is at work the spinner stands in the mark's place and the running step
   follows the name; once it is over, only a task it handed out, or could not, does. Where the line is cut, that gives way
   before the name. It opens to what the Agent said and then to the steps, on one rail, and stays as the reader left it. So
   there is at most one line before each piece of words; the reply always stands by itself. With several reports each has its

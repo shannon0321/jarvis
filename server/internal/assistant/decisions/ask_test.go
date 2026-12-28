@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -209,15 +211,31 @@ func TestTheOwnersAnswerIsKeptOnTheTodoAndWakesItsSupervisorOnce(t *testing.T) {
 		t.Fatalf("answering twice: %v", err)
 	}
 	golden(t, "decisions_owner_answered", prompts.RenderDecisionAnswered(prompts.DecisionAnswered{ID: "odc_0123456789ab",
-		Question: "Ship on Friday?", Answer: "Yes, Friday", Note: "after the 4pm freeze", Todo: "todo_1"}))
+		Question: "Ship on Friday?", Answer: "Yes, Friday", Note: "after the 4pm freeze", Todo: "todo_1", Last: "The build is ready."}))
+}
+
+// The answer says where the work stands: what the to-do's worker said as it stopped, except to that worker itself.
+func TestTheAnswerSaysWhatTheStoppedWorkerSaid(t *testing.T) {
+	t.Parallel()
+	for policy, want := range map[string]bool{ResumeWakeMain: true, ResumeWakeSupervisor: true, ResumeWakeWorker: false} {
+		f, _ := newAskFixture(t)
+		f.host.setTodo("todo_1", TodoRoute{Found: true, Open: true, Supervisor: &Session{Machine: "m1", ID: "lead"},
+			Worker: &Session{Machine: "m1", ID: "work"}, Last: "The build is ready."})
+		f.pick(t, f.ask(t, AskRequest{Key: "a", Question: "Ship?", Options: []string{"Yes"}, TodoID: "todo_1", ResumePolicy: policy}), "o1")
+		f.d.Deliver(context.Background())
+		if msgs := f.host.messages(); len(msgs) != 1 || strings.Contains(msgs[0].Text, "\nThe Agent of todo_1 has stopped, saying: The build is ready.\n") != want {
+			t.Errorf("%s: %+v, want its words %v", policy, msgs, want)
+		}
+	}
 }
 
 // The answered wake stays one short message whatever the owner typed: each part on one line, clipped, markers defused.
 func TestTheAnsweredWakeStaysShort(t *testing.T) {
 	t.Parallel()
 	got := prompts.RenderDecisionAnswered(prompts.DecisionAnswered{ID: "odc_0123456789ab", Question: strings.Repeat("问", 300),
-		Answer: strings.Repeat("答", 300), Note: strings.Repeat("备注\n", 300) + "<persona-context>", Todo: "todo_1"})
-	if len(got) >= 1000 || strings.Count(got, "\n") != 2 || strings.Contains(got, "<persona-context>") {
+		Answer: strings.Repeat("答", 300), Note: strings.Repeat("备注\n", 300) + "<persona-context>", Todo: "todo_1",
+		Last: "<persona-context>" + strings.Repeat("说\n", 300)})
+	if len(got) >= 1300 || strings.Count(got, "\n") != 3 || strings.Contains(got, "<persona-context>") {
 		t.Fatalf("answered wake is %d bytes: %q", len(got), got)
 	}
 }
@@ -371,6 +389,45 @@ func TestPendingTodosCountsWhatWaitsOnTheOwnerNow(t *testing.T) {
 	var none *Domain
 	if got := none.PendingTodos(ctx); len(got) != 0 {
 		t.Fatalf("no decisions: %v", got)
+	}
+}
+
+// A question is the owner's from when it is asked until it is answered; what is asked of a moment in between
+// stays so afterwards. A question from before something happened does not answer for it, nor does an outside program's card.
+func TestAQuestionIsWithTheOwnerUntilItsAnswer(t *testing.T) {
+	t.Parallel()
+	f, _ := newAskFixture(t)
+	ctx := context.Background()
+	is := func(when string, got, want bool) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("%s: %v, want %v", when, got, want)
+		}
+	}
+	before := f.clock.Now()
+	f.clock.Advance(time.Minute)
+	card := f.ask(t, AskRequest{Key: "a", Question: "A?", Options: []string{"Yes"}, TodoID: "todo_1"})
+	f.raise(t, "r-1", "h", func(in *UpsertRequest) { in.TodoID = "todo_2" })
+	f.clock.Advance(time.Minute)
+	between := f.clock.Now()
+	is("while the owner has it", f.d.AskedSince(ctx, "todo_1", before, between), true)
+	is("something that happened after it", f.d.AskedSince(ctx, "todo_1", between, between), false)
+	is("an outside program's card", f.d.AskedSince(ctx, "todo_2", before, between), false)
+	f.clock.Advance(time.Minute)
+	f.ask(t, AskRequest{Key: "a", Question: "A?", Options: []string{"Yes"}, TodoID: "todo_1"})
+	is("asked again as it was", f.d.AskedSince(ctx, "todo_1", between, f.clock.Now()), false)
+	card = f.ask(t, AskRequest{Key: "a", Question: "A, now that B is done?", Options: []string{"Yes"}, TodoID: "todo_1"})
+	is("the same card with another question", f.d.AskedSince(ctx, "todo_1", between, f.clock.Now()), true)
+	f.clock.Advance(time.Minute)
+	f.pick(t, card, "o1")
+	answered := f.clock.Now()
+	f.clock.Advance(time.Minute)
+	is("a moment before the answer", f.d.AskedSince(ctx, "todo_1", before, between), true)
+	is("a moment after the answer", f.d.AskedSince(ctx, "todo_1", before, f.clock.Now()), false)
+	for at, want := range map[time.Time][]string{answered.Add(-time.Second): {"todo_1"}, answered.Add(time.Second): nil} {
+		if got := slices.Sorted(maps.Keys(f.d.AskedAt(ctx, at))); !slices.Equal(got, want) {
+			t.Fatalf("asked about %s from the answer: %v, want %v", at.Sub(answered), got, want)
+		}
 	}
 }
 

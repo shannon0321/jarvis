@@ -90,3 +90,25 @@ func TestFoldPreservesSupervisionVisibility(t *testing.T) {
 		})
 	}
 }
+
+// The mark of a supervision turn's line is what the turn decided: a review, or a question it passed on. Those calls stay on
+// the page beside the fold, by whichever name a runtime calls them.
+func TestAReviewAndAQuestionPassedOnStayBesideTheFold(t *testing.T) {
+	for _, tool := range []string{"task_review", "decision_request", "ask_escalate", "report_to_supervisor"} {
+		for _, call := range []struct{ name, input string }{
+			{"mcp__persona__" + tool, `{"todo_id":"todo_x"}`},
+			{"mcp__persona__persona_call", `{"name":"` + tool + `","arguments":{"todo_id":"todo_x"}}`},
+			{"Bash", `{"command":"personad tool ` + tool + ` '{\"todo_id\":\"todo_x\"}'"}`},
+		} {
+			items := make([]proto.Item, 0, 8)
+			for i, c := range []struct{ name, input string }{{"Read", `{}`}, {"Read", `{}`}, call} {
+				id := string(rune('a' + i))
+				items = append(items, proto.Item{ID: id, Seq: 2*i + 1, Kind: proto.KindToolUse, ToolUseID: id, ToolName: c.name, ToolInput: json.RawMessage(c.input)},
+					proto.Item{ID: id + "-r", Seq: 2*i + 2, Kind: proto.KindToolResult, ToolUseID: id, Text: "ok"})
+			}
+			if folded := FoldWork(items); len(folded) != 3 || folded[0].Fold == nil || folded[1].ToolName != call.name || folded[2].Kind != proto.KindToolResult {
+				t.Errorf("%s %s: %+v", call.name, call.input, folded)
+			}
+		}
+	}
+}

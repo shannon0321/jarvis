@@ -293,6 +293,19 @@
       }
     },
     {
+      "name": "decision_answered_stopped_worker",
+      "description": "An answered question whose worker stopped carries the worker's last line and still classifies as a resumed decision.",
+      "source": "server/internal/prompts/decisions/owner_answered.md",
+      "input": {
+        "text": "\u003cpersona-decision-resumed /\u003e\ndecision=odc_example answer=Yes\nThe Agent of todo_1 has stopped, saying: The build is ready.\nThe owner answered \"Ready?\"; it is kept as a decision of todo_1. Act on it now; don't ask again."
+      },
+      "expected": {
+        "kind": "system",
+        "state": "decision_resumed",
+        "line": "关联的待办已有结果，Persona 让任务接着做"
+      }
+    },
+    {
       "name": "decision_clarification",
       "description": "Owner asks for clarification on a pending decision without resolving it.",
       "source": "server/internal/prompts/decisions/owner_clarify.md",

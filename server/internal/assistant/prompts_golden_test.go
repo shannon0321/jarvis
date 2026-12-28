@@ -180,6 +180,7 @@ func TestGoldenSupervisionWaiting(t *testing.T) {
 		{ID: "todo_example1", Title: "Fix the login crash", Kind: "accepted"},
 		{ID: "todo_example2", Title: "Update the release notes", Kind: "worker_stopped"},
 		{ID: "todo_example3", Kind: "worker_input"},
+		{ID: "todo_example4", Title: "Archive the logs", Kind: "task_stalled"},
 	}}))
 }
 

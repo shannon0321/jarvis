@@ -798,10 +798,11 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	tasks := s.todosWhere(ctx, "*", func(t *Todo) bool { return t.InPlay() })
 	s.backfillBriefs(ctx, tasks)
 	lists, settle := machineSessions{}, sync.OnceValue(func() time.Duration { return s.settleDelay(ctx) })
+	asked := s.decisions.AskedAt(ctx, now.Add(-supervision.StallGrace))
 	history := s.planHistoryOnce()
 	for _, t := range tasks {
 		if t.Supervision == nil {
-			s.stallWatch(ctx, t, s.taskAgentsIn(ctx, t, lists), lists, now, settle) // an unsupervised task's lost worker too
+			s.stallWatch(ctx, t, s.taskAgentsIn(ctx, t, lists), lists, now, settle, asked) // an unsupervised task's lost worker too
 			continue
 		}
 		if t.AwaitingMain() {
@@ -821,7 +822,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 			s.reviewFinishedExits(t, agents, now)
 			s.watchTurn(ctx, t, agents)
 		}
-		s.stallWatch(ctx, t, agents, lists, now, settle)
+		s.stallWatch(ctx, t, agents, lists, now, settle, asked)
 		_, stopped := supervisionStopped(t, now, func() []proto.Session { return agents })
 		if !stopped && !s.deferCheckDueIfHealthy(ctx, t, agents, now) {
 			for _, g := range watchSignals(t, agents, now) {
@@ -880,7 +881,8 @@ func supervisionStopped(t Todo, now time.Time, workers func() []proto.Session) (
 // stallWatch holds open task t to the zero-silent-stall invariant on every tick, whatever its control phase
 // (supervision.Stalled): its supervisor is woken at once, past its check; Main hears when the supervisor is gone,
 // changes nothing twice, or does not recover lost workers within five minutes (supervision.StallBook).
-func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session, lists machineSessions, now time.Time, settle func() time.Duration) {
+// asked are the to-dos Persona asked the owner about, who has the question still or answered it a moment ago.
+func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session, lists machineSessions, now time.Time, settle func() time.Duration, asked map[string]bool) {
 	v, bound := t.Supervision, func(a TodoAgent) bool { return a.Active() && !isTodoSupervisorRow(t, a) }
 	bare := v == nil && len(t.Agents) == 0
 	if t.DoneAt != nil || t.Cancelled() || bare && t.PlanID == "" {
@@ -912,7 +914,7 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 		return bound(a) && (s.listIn(ctx, lists, a.MachineID).unlisted || finding && connectedJustNow(s.devs.ConnectedAt(a.MachineID), now))
 	})
 	hasParts := !slices.ContainsFunc(t.Agents, bound) && s.hasOpenParts(t.ID)
-	f.ExternalWait = hasParts
+	f.ExternalWait, f.Asked = hasParts, asked[t.ID]
 	if v != nil {
 		park := v.Parking()
 		f.OwnerWait = v.WaitsOnPeople(t)
@@ -928,16 +930,22 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 		f.StoppedAt, _ = supervisionStopped(t, now, func() []proto.Session { return agents })
 		supervisor = cmp.Or(supervisor, v.Supervisor)
 	}
-	if machine, lead, ok := parseLeaderRef(supervisor); ok { // a supervisor Agent, wherever its own row is
+	if supervisor != "" {
+		machine, session, agent := parseLeaderRef(supervisor)
+		if !agent {
+			machine, session = s.conversationMachine(ctx, supervisor, ""), supervisor
+		}
 		on := s.listIn(ctx, lists, machine)
-		f.SupervisorLive = on.unlisted || supervision.SupervisorAlive(on.list, lead)
-		if !on.unlisted && supervision.SupervisorWorking(on.list, lead) {
-			f.Busy = true
+		f.SupervisorSession = session
+		f.SupervisorWorks = !on.unlisted && supervision.SupervisorWorking(on.list, session)
+		if agent { // wherever its own row is
+			f.SupervisorLive = on.unlisted || supervision.SupervisorAlive(on.list, session)
+			f.Busy = f.Busy || f.SupervisorWorks
 		}
 	}
 	was, shown := s.supervise.stalls.Of(t.ID)
 	st, act := s.supervise.stalls.Observe(t.ID, f)
-	if is, show := s.supervise.stalls.Of(t.ID); show != shown || show && (is.Reason != was.Reason || !is.Since.Equal(was.Since)) {
+	if is, show := s.supervise.stalls.Of(t.ID); show != shown || show && (is.Reason != was.Reason || !is.Since.Equal(was.Since) || is.Escalated != was.Escalated) {
 		s.todosPushSoon() // its card says so (listedTodos), and no write does
 	}
 	_, orphaned := s.orphanOf(t.ID)

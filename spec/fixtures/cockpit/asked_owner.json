@@ -1,0 +1,193 @@
+{
+  "told": "<persona-context kind=\"message-source\" title=\"\">\n{\"origin\":{\"kind\":\"supervision\",\"transport\":\"relay\",\"visibility\":\"internal\",\"notify\":\"silent\"},\"kind\":\"supervision\",\"turn_id\":\"relay-1\"}\n</persona-context>\n<persona-envelope>{\"v\":1,\"id\":\"env_1\",\"channel\":\"supervision\",\"kind\":\"supervise\",\"level\":\"triage\",\"todo_ids\":[\"todo_1\"],\"args\":{\"count\":\"1\"}}</persona-envelope>\n📋 Supervision: 1 of the tasks you handed out need you\n(This is a supervision message from Persona, not a message from the user.)\n<persona-supervision level=\"triage\" />\n\n1. Task “Archive the logs” (todo_1, signal=worker_input, link /todos/todo_1): the worker needs input (question); on box session_id=s1\n   It said:\n     Which logs may go?\n   spec_rev=0. Reports require independent checks. Recheck missing, conflicting, expired or live evidence.\n   #1 [pending] source=ledger · The logs are archived\n   Needs verification: #1\n\nHow to handle this signal:\n- `worker_input`: Answer ordinary questions within scope via interaction_answer (choices) or agent_send (reports). Use ask_escalate for owner-only cards. Ask the owner about approvals, writes, spend or outreach.\n",
+  "request": {
+    "options": [
+      "Only last year's",
+      "All of them"
+    ],
+    "question": "Which logs may be archived?",
+    "recommend": "1",
+    "todo_id": "todo_1"
+  },
+  "asked": {
+    "agents": [
+      {
+        "agent": "claude",
+        "cwd": "/code/app",
+        "linked_at": "2026-11-10T08:01:00Z",
+        "machine_id": "box",
+        "session_id": "s1",
+        "source": "manual",
+        "title": "Archive the logs"
+      }
+    ],
+    "created_at": "2026-11-10T08:00:00Z",
+    "done_at": null,
+    "id": "todo_1",
+    "origin": "conv1",
+    "pinned_at": null,
+    "quiet": true,
+    "spaces": [],
+    "stage": "develop",
+    "stage_kind": "general",
+    "supervision": {
+      "done_when": [
+        "The logs are archived"
+      ],
+      "supervisor": "conv1"
+    },
+    "title": "Archive the logs",
+    "updated_at": "2026-11-10T08:01:00Z",
+    "view": {
+      "action_policy_version": 1,
+      "next_actor": "owner",
+      "next_change_at": "2026-11-10T08:04:00Z",
+      "phase": "todo",
+      "rank": 0,
+      "reason": "rest",
+      "section": "todo",
+      "supervising_conversation": {
+        "conversation_id": "conv1",
+        "is_main": true
+      }
+    }
+  },
+  "answered": {
+    "agents": [
+      {
+        "agent": "claude",
+        "cwd": "/code/app",
+        "linked_at": "2026-11-10T08:01:00Z",
+        "machine_id": "box",
+        "session_id": "s1",
+        "source": "manual",
+        "title": "Archive the logs"
+      }
+    ],
+    "created_at": "2026-11-10T08:00:00Z",
+    "done_at": null,
+    "id": "todo_1",
+    "origin": "conv1",
+    "pinned_at": null,
+    "quiet": true,
+    "spaces": [],
+    "stage": "develop",
+    "stage_kind": "general",
+    "supervision": {
+      "done_when": [
+        "The logs are archived"
+      ],
+      "supervisor": "conv1"
+    },
+    "title": "Archive the logs",
+    "updated_at": "2026-11-10T08:02:00Z",
+    "view": {
+      "action_policy_version": 1,
+      "next_actor": "main",
+      "next_change_at": "2026-11-10T08:05:00Z",
+      "phase": "todo",
+      "rank": 0,
+      "reason": "rest",
+      "section": "todo",
+      "supervising_conversation": {
+        "conversation_id": "conv1",
+        "is_main": true
+      }
+    }
+  },
+  "left": {
+    "agents": [
+      {
+        "agent": "claude",
+        "cwd": "/code/app",
+        "linked_at": "2026-11-10T08:01:00Z",
+        "machine_id": "box",
+        "session_id": "s1",
+        "source": "manual",
+        "title": "Archive the logs"
+      }
+    ],
+    "created_at": "2026-11-10T08:00:00Z",
+    "done_at": null,
+    "id": "todo_1",
+    "origin": "conv1",
+    "pinned_at": null,
+    "quiet": true,
+    "spaces": [],
+    "stage": "develop",
+    "stage_kind": "general",
+    "stalled": {
+      "reason": "no_worker",
+      "since": "2026-11-10T08:03:00Z"
+    },
+    "supervision": {
+      "done_when": [
+        "The logs are archived"
+      ],
+      "supervisor": "conv1"
+    },
+    "title": "Archive the logs",
+    "updated_at": "2026-11-10T08:02:00Z",
+    "view": {
+      "action_policy_version": 1,
+      "next_actor": "main",
+      "next_change_at": "2026-11-10T08:05:00Z",
+      "phase": "todo",
+      "rank": 0,
+      "reason": "rest",
+      "section": "todo",
+      "supervising_conversation": {
+        "conversation_id": "conv1",
+        "is_main": true
+      }
+    }
+  },
+  "given_up": {
+    "agents": [
+      {
+        "agent": "claude",
+        "cwd": "/code/app",
+        "linked_at": "2026-11-10T08:01:00Z",
+        "machine_id": "box",
+        "session_id": "s1",
+        "source": "manual",
+        "title": "Archive the logs"
+      }
+    ],
+    "created_at": "2026-11-10T08:00:00Z",
+    "done_at": null,
+    "id": "todo_1",
+    "origin": "conv1",
+    "pinned_at": null,
+    "quiet": true,
+    "spaces": [],
+    "stage": "develop",
+    "stage_kind": "general",
+    "stalled": {
+      "escalated": true,
+      "reason": "no_worker",
+      "since": "2026-11-10T08:03:00Z"
+    },
+    "supervision": {
+      "done_when": [
+        "The logs are archived"
+      ],
+      "supervisor": "conv1"
+    },
+    "title": "Archive the logs",
+    "updated_at": "2026-11-10T08:02:00Z",
+    "view": {
+      "action_policy_version": 1,
+      "next_actor": "main",
+      "next_change_at": "2026-11-10T08:05:00Z",
+      "phase": "todo",
+      "rank": 0,
+      "reason": "rest",
+      "section": "todo",
+      "supervising_conversation": {
+        "conversation_id": "conv1",
+        "is_main": true
+      }
+    }
+  }
+}

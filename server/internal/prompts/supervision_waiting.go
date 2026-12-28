@@ -3,7 +3,7 @@ package prompts
 import "strings"
 
 // SupervisionWaitingReport is a supervision report queued for a conversation while its turn runs: its to-do and the
-// signal's kind.
+// signal's kind, or task_stalled where the signal is about a task that nothing moves.
 type SupervisionWaitingReport struct {
 	ID, Title, Kind string
 }

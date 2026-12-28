@@ -82,32 +82,34 @@ func RenderDecisionResumed(r DecisionResumed) string {
 
 // DecisionAnswered is what the work that asked gets when the owner answered a question Persona queued for them: the
 // decision, the question and the answer (the option they picked or their custom decision, plus their note), each
-// clipped to one line, and the to-do the answer is kept on ("" for a question bound to none). It opens with
-// DecisionResumedMarker.
+// clipped to one line, the to-do the answer is kept on ("" for a question bound to none) and what its worker said last
+// when it has stopped. It opens with DecisionResumedMarker.
 type DecisionAnswered struct {
-	ID, Question, Answer, Note, Todo string
-	Custom                           bool
+	ID, Question, Answer, Note, Todo, Last string
+	Custom                                 bool
 }
 
 const (
 	answeredQuestionBytes = 120
 	answeredAnswerBytes   = 240
 	answeredNoteBytes     = 420
+	answeredLastBytes     = 240
 )
 
 func RenderDecisionAnswered(a DecisionAnswered) string {
 	a.Question = clipLineBytes(a.Question, answeredQuestionBytes)
 	a.Answer = clipLineBytes(a.Answer, answeredAnswerBytes)
 	a.Note = clipLineBytes(a.Note, answeredNoteBytes)
+	a.Last = clipLineBytes(a.Last, answeredLastBytes)
 	return render("decisions/owner_answered", a)
 }
 
 // DecisionBatchItem is one resolved decision inside a batched <persona-decision-resumed /> wake.
 // Answered questions carry Question and Answer (with Custom true for owner free-form decisions); closed external
-// decisions carry Outcome, Ref and Evidence. Both carry Note and Todo when present.
+// decisions carry Outcome, Ref and Evidence. Both carry Note and Todo when present. Last is as in DecisionAnswered.
 type DecisionBatchItem struct {
-	ID, Question, Answer, Outcome, Ref, Evidence, Note, Todo string
-	Custom                                                   bool
+	ID, Question, Answer, Outcome, Ref, Evidence, Note, Todo, Last string
+	Custom                                                         bool
 }
 
 // DecisionResumedBatch aggregates multiple resolved decisions targeting the same conversation into one wake.
@@ -123,6 +125,7 @@ func RenderDecisionResumedBatch(items []DecisionBatchItem) string {
 		it.Ref = clipLineBytes(it.Ref, resumedRefBytes)
 		it.Evidence = clipLineBytes(it.Evidence, resumedEvidenceBytes)
 		it.Note = clipLineBytes(it.Note, answeredNoteBytes)
+		it.Last = clipLineBytes(it.Last, answeredLastBytes)
 		out[i] = it
 	}
 	return render("decisions/owner_answered_batch", DecisionResumedBatch{Items: out})

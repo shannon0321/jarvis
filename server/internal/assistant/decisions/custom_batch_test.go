@@ -372,7 +372,7 @@ func TestCustomAndBatchPromptGoldensAndSanitization(t *testing.T) {
 		Custom:   true,
 	}))
 	golden(t, "decisions_owner_answered_batch", prompts.RenderDecisionResumedBatch([]prompts.DecisionBatchItem{
-		{ID: "odc_0123456789ab", Question: "Ship on Friday?", Answer: "Yes, Friday", Note: "after 4pm freeze", Todo: "todo_1"},
+		{ID: "odc_0123456789ab", Question: "Ship on Friday?", Answer: "Yes, Friday", Note: "after 4pm freeze", Todo: "todo_1", Last: "The build is ready."},
 		{ID: "odc_ba9876543210", Question: "Rollout plan?", Answer: "Roll out 5% first", Custom: true, Note: "ping on error"},
 	}))
 	golden(t, "decisions_owner_resolved_custom", prompts.RenderDecisionDispatch([]prompts.DecisionPointer{

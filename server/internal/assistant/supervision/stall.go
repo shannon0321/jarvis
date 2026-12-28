@@ -186,6 +186,9 @@ type StallFacts struct {
 	// and shows none: whether a worker runs is unknown, so none is missing and Live is no count.
 	Unlisted  bool
 	OwnerWait bool // an open question to Main or the owner, an interaction or execution gate
+	// Asked: Persona put a question about it to the owner, who has it still or answered within the last StallGrace. What
+	// comes next is the answer and what its supervisor makes of it (SupervisorWorks); it excuses no other stall.
+	Asked bool
 	// ExternalWait: a wait on something outside its Agents: a park naming an outside dependency (not the date alone),
 	// a durable external condition, open after prerequisites, or a start queued for capacity.
 	ExternalWait bool
@@ -197,7 +200,9 @@ type StallFacts struct {
 	// Unstarted: a dispatched task with no ledger, no Agent and no start queued: nobody has it.
 	Unstarted bool
 	// SupervisorLive: its supervisor can take a message now (Main always can; a supervisor Agent while listed).
-	SupervisorLive bool
+	SupervisorLive    bool
+	SupervisorWorks   bool   // it is in a turn now
+	SupervisorSession string // its supervisor's session id, so SupervisorTurnEnded can drop an asked hold on turn end
 	// Busy: something already carries it: a supervision run in progress, a signal pending for it, a review owed or
 	// a close in progress. It is not stalled while busy, but what was done about the stall is remembered.
 	Busy     bool
@@ -249,7 +254,7 @@ func Stalled(f StallFacts) string {
 	switch {
 	case f.Lost != "":
 		return f.Lost // a park on the date alone (no outside dependency) never excuses a lost worker
-	case f.Unstarted:
+	case f.Unstarted && !f.Asked:
 		return StallNoWorker
 	case !f.Supervised:
 		return "" // a stopped worker of an unsupervised task waits on its owner to look
@@ -261,6 +266,8 @@ func Stalled(f StallFacts) string {
 		return "" // its check is ahead, or due now (the watch fires it this tick)
 	case f.NextCheckAt != nil:
 		return StallWaitOverdue // its check came due long ago and nothing answered it
+	case f.Asked:
+		return ""
 	case f.NoEffect > 0:
 		return StallSupervisorIdle
 	}
@@ -303,10 +310,11 @@ type Stall struct {
 
 // StallBook remembers the stalled tasks between passes, and each task's live worker count. The zero value is ready.
 type StallBook struct {
-	mu   sync.Mutex
-	now  map[string]Stall
-	live map[string]int
-	lost map[string]time.Time // since when every bound worker of a task has been missing (LostFor)
+	mu    sync.Mutex
+	now   map[string]Stall
+	live  map[string]int
+	lost  map[string]time.Time // since when every bound worker of a task has been missing (LostFor)
+	asked map[string]string    // tasks the owner was asked about whose supervisor (session id) has worked on since (StallFacts.Asked)
 }
 
 // LostFor is how long task id's bound workers have all been missing at now, however often their computers connected
@@ -332,17 +340,24 @@ func (b *StallBook) LostFor(id string, lost bool, now time.Time) time.Duration {
 // worker's stop being settled) keeps what was done about it, so a supervisor's run that changes nothing counts toward
 // escalation; a cleared one is forgotten. Nothing but a lost worker's wake is raised for a stall younger than its grace.
 func (b *StallBook) Observe(id string, f StallFacts) (Stall, StallAction) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.live == nil {
+		b.now, b.live, b.asked = map[string]Stall{}, map[string]int{}, map[string]string{}
+	}
+	if f.Asked {
+		b.asked[id] = f.SupervisorSession
+	} else if f.SupervisorWorks {
+		_, f.Asked = b.asked[id] // the turn that takes the answer in is not over
+	} else {
+		delete(b.asked, id)
+	}
 	f.Busy = f.Busy && f.Undelivered.IsZero() // a signal its supervisor could not be told carries nothing
 	reason := Stalled(f)
 	lost := reason == StallWorkerOffline || reason == StallWorkerInterrupted
 	// A worker's stop being settled: its worker_stopped may yet move the task (not a lost worker, nor a gone supervisor).
 	settling := !lost && reason != StallSupervisorGone && reason != StallSupervisionStopped && f.Now.Before(f.LastActive.Add(f.Settle+StallSettleGrace))
 	busy := f.Busy || settling
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.live == nil {
-		b.now, b.live = map[string]Stall{}, map[string]int{}
-	}
 	if b.live[id] = f.Live; f.Unlisted {
 		delete(b.live, id)
 	}
@@ -392,6 +407,21 @@ func (b *StallBook) Observe(id string, f StallFacts) (Stall, StallAction) {
 	return st, action
 }
 
+// SupervisorTurnEnded ends any asked-answer turn hold held by supervisor session so back-to-back unrelated turns
+// cannot carry the previous answer turn's hold across ticks.
+func (b *StallBook) SupervisorTurnEnded(session string) {
+	if session == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, sup := range b.asked {
+		if sup == session {
+			delete(b.asked, id)
+		}
+	}
+}
+
 // Keep drops every task but those open now.
 func (b *StallBook) Keep(open func(id string) bool) {
 	b.mu.Lock()
@@ -409,6 +439,11 @@ func (b *StallBook) Keep(open func(id string) bool) {
 	for id := range b.lost {
 		if !open(id) {
 			delete(b.lost, id)
+		}
+	}
+	for id := range b.asked {
+		if !open(id) {
+			delete(b.asked, id)
 		}
 	}
 }

@@ -44,6 +44,7 @@ func injectedCases() []injectedCase {
 		return test
 	}
 	receipt := RenderDecisionAnswered(DecisionAnswered{ID: "odc_example", Question: "Ready?", Answer: "Yes"})
+	stoppedReceipt := RenderDecisionAnswered(DecisionAnswered{ID: "odc_example", Question: "Ready?", Answer: "Yes", Todo: "todo_1", Last: "The build is ready."})
 	batch := RenderDecisionResumedBatch([]DecisionBatchItem{
 		{ID: "odc_0123456789ab", Question: "Ship on Friday?", Answer: "Yes, Friday", Note: "after 4pm freeze", Todo: "todo_1"},
 		{ID: "odc_ba9876543210", Question: "Rollout plan?", Answer: "Roll out 5% first", Custom: true},
@@ -129,6 +130,8 @@ func injectedCases() []injectedCase {
 			&proto.Injected{Kind: proto.InjectedSystem, State: "decision_resumed", Line: "关联的待办已有结果，Persona 让任务接着做"}),
 		c("decision_resumed_batch", "Multiple resolved decisions targeting one conversation are aggregated into one resumed wake.", "server/internal/prompts/decisions/owner_answered_batch.md",
 			batch, resumed),
+		c("decision_answered_stopped_worker", "An answered question whose worker stopped carries the worker's last line and still classifies as a resumed decision.", "server/internal/prompts/decisions/owner_answered.md",
+			stoppedReceipt, resumed),
 		c("decision_clarification", "Owner asks for clarification on a pending decision without resolving it.", "server/internal/prompts/decisions/owner_clarify.md",
 			RenderDecisionClarification(DecisionClarification{ID: "odc_0123456789ab", Title: "Ship on Friday?", Options: "Yes, Friday (recommended) | No, wait", Question: "What is the rollback plan?", Todo: "todo_1"}),
 			&proto.Injected{Kind: proto.InjectedSystem, State: "decision_clarification", Line: "你追问了待定事项，等 Persona 先解释"}),
@@ -461,5 +464,22 @@ func TestViewActionDeliveryAndOwnerQuotes(t *testing.T) {
 		if owner.Text == quote || !strings.HasSuffix(owner.Text, quote) || TranscriptInjection(owner) != nil || !IsExchangeInput(owner, visible) {
 			t.Fatalf("pasted card lost its owner text or identity: %+v", owner)
 		}
+	}
+}
+
+func TestLegacyResumedDecisionsWithStoppedWorker(t *testing.T) {
+	single := RenderDecisionAnswered(DecisionAnswered{
+		ID: "odc_0123456789ab", Question: "Ship on Friday?", Answer: "Yes, Friday", Note: "after 4pm", Todo: "todo_1", Last: "The build is ready.",
+	})
+	got := LegacyResumedDecisions(single)
+	if len(got) != 1 || got[0].ID != "odc_0123456789ab" || got[0].Question != "Ship on Friday?" || got[0].Answer != "Yes, Friday" || got[0].Note != "after 4pm" || got[0].TodoID != "todo_1" {
+		t.Fatalf("single: %+v", got)
+	}
+	batch := RenderDecisionResumedBatch([]DecisionBatchItem{
+		{ID: "odc_0123456789ab", Question: "Ship on Friday?", Answer: "Yes, Friday", Todo: "todo_1", Last: "The build is ready."},
+		{ID: "odc_ba9876543210", Question: "Rollout plan?", Answer: "5% first", Custom: true},
+	})
+	if bg := LegacyResumedDecisions(batch); len(bg) != 2 || bg[0].TodoID != "todo_1" || bg[1].ID != "odc_ba9876543210" {
+		t.Fatalf("batch: %+v", bg)
 	}
 }

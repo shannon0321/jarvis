@@ -46,7 +46,11 @@ func (p *Pointers) Notice(conversation string, queued []Signal, title func(todo 
 			kept[key] = true
 		case len(reports) < PointerMost:
 			kept[key] = true
-			reports = append(reports, prompts.SupervisionWaitingReport{ID: g.Todo, Title: title(g.Todo), Kind: g.Kind})
+			kind := g.Kind
+			if g.FaultKind == FaultTaskStalled { // no worker of it failed
+				kind = g.FaultKind
+			}
+			reports = append(reports, prompts.SupervisionWaitingReport{ID: g.Todo, Title: title(g.Todo), Kind: kind})
 		}
 	}
 	if p.named == nil {

@@ -154,6 +154,7 @@ describe("the lines a report carries for the model that reads it", () => {
   it.each([
     ["worker_stopped", "the worker ended its turn; on box session_id=internal", undefined],
     ["worker_fault", "the worker could not continue (turn_error) (The model request failed.); on box session_id=internal", "The model request failed."],
+    ["worker_fault", "the task stands still (task_stalled) (stalled: worker offline for 5m)", "stalled: worker offline for 5m"],
     ["check_due", "the check you set is due (Is the import over?); since your last look 25m ago: no transcript progress; on box session_id=internal", "Is the import over?"],
     ["check_due", "the check you set is due again, unchanged since the last 3 notices; since your last look 25m ago: 4 new transcript entries; on box session_id=internal", undefined],
     // a detail of several lines closes its bracket on the last one

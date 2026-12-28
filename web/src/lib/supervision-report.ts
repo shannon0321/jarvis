@@ -45,7 +45,7 @@ const HEADING = new RegExp(`^(?:${[
   "Saved notes / launch", "Why this exists", "Inbox event", "Decision sent to the user", "Terminal waiting for the user", "Where each stands:",
 ].join("|")})`, "u");
 /** Why a wake was sent, as the template puts it (agents/worker_supervise_what.md), and the detail it adds. */
-const REASON = /^(?:the worker (?:ended its turn|reported completion|could not continue|needs input)|the check you set is due(?: again, unchanged since the last (?:notice|\d+ notices))?|the child to-dos are complete(?:[A-Z].*)?|checks passed, still open for Main to decide|the prerequisites are satisfied|a prerequisite ended without its result)(?: \([a-z_]+\))?(?: \((.+?)\)?)?(?:; since your last look .*)?$/u;
+const REASON = /^(?:the worker (?:ended its turn|reported completion|could not continue|needs input)|the task stands still|the check you set is due(?: again, unchanged since the last (?:notice|\d+ notices))?|the child to-dos are complete(?:[A-Z].*)?|checks passed, still open for Main to decide|the prerequisites are satisfied|a prerequisite ended without its result)(?: \([a-z_]+\))?(?: \((.+?)\)?)?(?:; since your last look .*)?$/u;
 /** What an Agent's own report is about: worded by itself, or as what the Agent needs. */
 const ASKS = /^(?:the worker needs input \()?(?:(needs your call|question)|(blocked|stuck))\b/iu;
 /** How a closed to-do ended, as the template puts it (assistant/todo_accepted.md): who accepted it and its PR, or that it
@@ -153,6 +153,27 @@ function readBlock(block: string) {
     evidence: more ? evidence.slice(0, -1) : evidence, moreEvidence: Number(more?.[1] ?? 0),
     criteria: [...criteria.values()].map((criterion) => ({ ...criterion, claimed: criterion.state === "met" && (criterion.claimed || unverified.has(criterion.number)) })),
   };
+}
+
+/** The Agent session IDs named in each entry of a supervision wake (`session_id=...`), aligned with `supervisionReport`. */
+export function supervisionReportSessions(raw: string): string[][] {
+  const rest = stripLeadingContexts(raw), text = rest.trim(), envelope = parsePersonaEnvelope(text);
+  const body = (envelope?.body ?? rest).split(/^\s*How to handle (?:this signal|these signals):/m, 1)[0];
+  const headings = [...body.matchAll(/^\d+\. (?:Task|Worker to-do) “(.+?)” \(([^,\n)]+), signals?=([^)\n]+)\)(?::\s*([^\n]+))?/gm)];
+  return headings.slice(0, 32).map((entry, index) => {
+    const block = body.slice(entry.index! + entry[0].length, headings[index + 1]?.index);
+    const out = new Set<string>();
+    const scan = (line: string) => {
+      for (const [, sid] of line.matchAll(/\bsession_id=(\S+)/gu)) out.add(sid.replace(/[.,;:)]+$/u, ""));
+    };
+    scan(entry[4] ?? "");
+    for (const line of block.split("\n")) {
+      const trimmed = line.trim();
+      if (WORDS.test(trimmed) || EVIDENCE.test(trimmed)) break;
+      scan(trimmed);
+    }
+    return [...out];
+  });
 }
 
 /** Read the visible report before the template's handling instructions. The envelope gives the durable links. */

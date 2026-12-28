@@ -60,6 +60,14 @@ const first = () => Boolean(delivery()!.compareDocumentPosition(criteria()) & No
 /** What hides a section with nothing but its name (TodoDetail.tsx). */
 const bare = () => delivery()!.matches(":not(:has(> :nth-child(2), h3 + *))");
 
+it("says in red that a task stands still only once asking its supervisor changed nothing", async () => {
+  for (const [escalated, red] of [[false, false], [true, true]] as const) {
+    await draw(task("s", "", { stalled: { reason: "no_worker", since: at, escalated }, view: todoView("rest") }));
+    const line = host.querySelector("[data-testid=todo-detail-stalled]")!;
+    expect([line.textContent, line.firstElementChild!.className.includes("text-red")]).toEqual(["异常搁置 · 没有 Agent 在做", red]);
+  }
+});
+
 describe("a task's proof on its page", () => {
   it("stands first while the task waits for the owner, however it waits", async () => {
     for (const [todo, answered] of [[task("a", "pending_review"), false], [task("b", "", { view: todoView("owner_decides") }), false], [task("c"), true]] as const) {

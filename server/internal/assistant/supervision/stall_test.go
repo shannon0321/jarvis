@@ -135,6 +135,17 @@ func TestStalledInvariantHoldsWithAnyOfItsFourLegs(t *testing.T) {
 		{"nothing at all", func(*StallFacts) {}, StallNoWorker},
 		{"unsupervised, stopped worker", func(f *StallFacts) { f.Supervised = false }, ""},
 		{"unsupervised, lost worker", func(f *StallFacts) { f.Supervised, f.Lost = false, StallWorkerOffline }, StallWorkerOffline},
+		{"the owner asked, nothing else set", func(f *StallFacts) { f.Asked = true }, ""},
+		{"the owner asked, after a run with no effect", func(f *StallFacts) { f.Asked, f.NoEffect = true, 2 }, ""},
+		{"the owner asked about a task nobody has yet", func(f *StallFacts) { f.Asked, f.Unstarted, f.Supervised = true, true, false }, ""},
+		{"the owner asked, lost worker", func(f *StallFacts) { f.Asked, f.Lost = true, StallWorkerOffline }, StallWorkerOffline},
+		{"the owner asked, supervisor gone", func(f *StallFacts) { f.Asked, f.SupervisorLive = true, false }, StallSupervisorGone},
+		{"the owner asked, the breaker open", func(f *StallFacts) { f.Asked, f.StoppedAt = true, now }, StallSupervisionStopped},
+		{"the owner asked, check long overdue", func(f *StallFacts) {
+			past := now.Add(-WaitOverdueAfter)
+			f.Asked, f.NextCheckAt = true, &past
+		}, StallWaitOverdue},
+		{"its supervisor in some turn", func(f *StallFacts) { f.SupervisorWorks = true }, StallNoWorker},
 	} {
 		f := base
 		c.edit(&f)
@@ -234,6 +245,52 @@ func TestStallBookGivesAStoppedWorkersSignalAGraceAndEscalatesAGoneSupervisorToM
 	b.Keep(func(id string) bool { return id == "t2" })
 	if all := b.All(); len(all) != 1 || all[0].ID != "t2" {
 		t.Fatalf("All after Keep = %+v", all)
+	}
+}
+
+// Once the owner answered, what comes next is what the supervisor makes of the answer: nothing is amiss before the turn that
+// takes it in is over, however long it lasts. No other turn excuses a task that nobody set a next step for, and a stall that
+// is known stays in sight whatever its supervisor turns to.
+func TestAnAnswerIsTakenInForAsLongAsTheSupervisorsTurnLasts(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	var b StallBook
+	pass := func(after time.Duration, asked, works bool) (bool, StallAction) {
+		_, act := b.Observe("t1", StallFacts{Now: now.Add(after), Supervised: true, SupervisorLive: true, SupervisorSession: "main", Asked: asked, SupervisorWorks: works})
+		_, shown := b.Of("t1")
+		return shown, act
+	}
+	for _, p := range []struct {
+		when         string
+		after        time.Duration
+		asked, works bool
+		shown        bool
+		act          StallAction
+	}{
+		{"the owner has the question", 0, true, false, false, StallHold},
+		{"the answer goes in", 3 * time.Hour, true, true, false, StallHold},
+		{"a long turn on it", 3*time.Hour + 20*time.Minute, false, true, false, StallHold},
+		{"that turn left nothing set", 4 * time.Hour, false, false, true, StallHold},
+		{"a minute later", 4*time.Hour + StallGrace, false, false, true, StallWakeSupervisor},
+		{"a turn on something else", 4*time.Hour + 2*time.Minute, false, true, true, StallHold},
+		{"and nothing came of the wake", 4*time.Hour + StallRecoverWithin, false, true, true, StallEscalateMain},
+	} {
+		if shown, act := pass(p.after, p.asked, p.works); shown != p.shown || act != p.act {
+			t.Fatalf("%s: shown %v, %v; want %v, %v", p.when, shown, act, p.shown, p.act)
+		}
+	}
+	b.Keep(func(string) bool { return false })
+	if shown, act := pass(5*time.Hour, false, true); !shown || act != StallHold {
+		t.Fatalf("a turn that takes in no answer: shown %v, %v", shown, act)
+	}
+	// Back-to-back unrelated turns: TurnEnded clears the hold even if the next tick sees SupervisorWorks true again.
+	b.Keep(func(string) bool { return false })
+	if shown, act := pass(6*time.Hour, true, true); shown || act != StallHold {
+		t.Fatalf("answer turn started: shown %v, %v", shown, act)
+	}
+	b.SupervisorTurnEnded("main")
+	if shown, act := pass(6*time.Hour+2*time.Minute, false, true); !shown || act != StallHold {
+		t.Fatalf("back-to-back unrelated turn after TurnEnded: shown %v, %v; want shown true", shown, act)
 	}
 }
 

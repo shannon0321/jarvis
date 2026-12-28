@@ -572,7 +572,7 @@ func (s *Service) keepWorkerInput(ctx context.Context, g superviseSignal) {
 		if c.Inputs == nil {
 			c.Inputs = make(map[string]todorecord.WorkerInput)
 		}
-		c.Inputs[ref] = todorecord.WorkerInput{ID: supervision.EventIdentity(g.SignalValue()), At: g.At.UTC(), Text: ownerWords(g.Detail)}
+		c.Inputs[ref] = todorecord.WorkerInput{ID: supervision.EventIdentity(g.SignalValue()), At: g.At.UTC(), Text: ownerWords(g.Detail), Turn: g.WorkerTurn}
 		return true
 	})
 }

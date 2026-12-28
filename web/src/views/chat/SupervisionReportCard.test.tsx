@@ -7,11 +7,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { chatLines } from "../../lib/chat-lines";
 import type { ConversationRole } from "../../lib/conversation-role";
+import story from "../../../../spec/fixtures/cockpit/asked_owner.json";
 import { formatPersonaEnvelope } from "../../lib/injected";
+import { missionOf, taskLook, type Mission, type MissionInput } from "../../lib/mission";
+import { EMPTY_MISSION, MissionContext, missionStore } from "../../lib/mission-store";
 import type { Segment, UserMessage } from "../../lib/timeline-types";
-import type { Todo } from "../../lib/todos";
+import { makeSessionLookup, type Todo } from "../../lib/todos";
 import { emptyTaskIndex } from "../../lib/tasks";
-import type { Item } from "../../lib/types";
+import type { ExternalDecision, Item, Session } from "../../lib/types";
 import { workBlocks, type WorkGroupNode } from "../../lib/work-groups";
 import { STOPPED_REPORT } from "../../test-support/supervision-report-fixture";
 import { ChatContext } from "./chat-context";
@@ -37,16 +40,18 @@ let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
 beforeEach(() => { vi.useFakeTimers({ now: Date.parse(at) }); forgetExpanded(); held.openTask.mockClear(); held.todos = [task(2)]; host = document.body.appendChild(document.createElement("div")); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
 
-const draw = (state: "running" | "handled", text = STOPPED_REPORT, steps: Segment["steps"] = [], cut = false) => {
+const draw = (state: "running" | "handled", text = STOPPED_REPORT, steps: Segment["steps"] = [], cut = false, mission: Mission = EMPTY_MISSION) => {
   const raw: Item = { id: "report", seq: 1, role: "user", kind: "text", ts: at, text, source: { kind: "supervision" } };
   const msg = { id: "report", text, images: [], contexts: [], source: { kind: "supervision" }, rawInput: [raw] } as unknown as UserMessage;
   const live = state === "running";
   const segment = { id: "turn", start: at, end: live ? undefined : at, steps, cut, answer: live ? undefined : { text: "Noted." } } as unknown as Segment;
   const made = workBlocks(steps, { live, turnStart: at })[0] as WorkGroupNode | undefined;
   const work = made ? { ...made, id: "report-report" } : live ? { kind: "group" as const, id: "report-report", children: [], live, startedAt: Date.parse(at) } : undefined;
-  act(() => root.render(<ChatContext.Provider value={{ scope: "x:", tasks: emptyTaskIndex(), subagents: [], lineStyle: "assistant" }}>
-    <SupervisionReportCard msg={msg} segment={segment} work={work} p={{ mid: "box", sid: "main", scope: "x:", expandFold: async () => {}, turnLive: live, turnStart: at }} />
-  </ChatContext.Provider>));
+  act(() => root.render(<MissionContext.Provider value={missionStore({ ...mission, fresh: [], online: true, known: true, reading: false, hold: () => {} })}>
+    <ChatContext.Provider value={{ scope: "x:", tasks: emptyTaskIndex(), subagents: [], lineStyle: "assistant" }}>
+      <SupervisionReportCard msg={msg} segment={segment} work={work} p={{ mid: "box", sid: "main", scope: "x:", expandFold: async () => {}, turnLive: live, turnStart: at }} />
+    </ChatContext.Provider>
+  </MissionContext.Provider>));
 };
 /** Every line as it reads: why it came in, its name with what it says after it, its word and its time. */
 const lines = () => [...host.querySelectorAll<HTMLElement>("[data-work-group]")].map((line) => {
@@ -82,7 +87,7 @@ it("is one line with the work it started: why it came in, the task's name and th
   expect(lines()).toEqual(["done: 督办 · 验收 | Ask both on-call rotations | 8s"]);
   expect(host.querySelectorAll("button")).toHaveLength(1); // the line is the one control
   expect(one("button")!.getAttribute("aria-expanded")).toBe("false");
-  expect(one("[data-work-state] [data-mark]")!.dataset.mark).toBe("unknown"); // the task's own mark, still
+  expect(one("[data-work-state] [data-verdict]")!.dataset.verdict).toBe("heartbeat"); // what the turn came to: it only looked
   expect(one("button")!.title).toBe("督办 · 验收 · Ask both on-call rotations · 看了任务和看了 Agent 进展 · 2 次工具调用");
   expect(host.querySelector(".sr-only")).toBeNull(); // read out as it is seen
   // where the line is cut, what Main does gives way before the name, and why it came in never
@@ -169,7 +174,7 @@ it("says nothing of an accepted one that its Agent claimed, and counts nothing o
   expect(one("[data-report-facts]")!.textContent).toBe("Agent 自报 · 第 1 项已达成 · 第 2 项未达成打开任务");
 });
 
-const reads = () => [one("[data-work-label]")!.textContent, one("[data-verdict]")?.dataset.verdict ?? one("[data-mark]")!.dataset.mark, one("[data-work-word]")?.textContent ?? ""];
+const reads = () => [one("[data-work-label]")!.textContent, one("[data-verdict]")!.dataset.verdict, one("[data-work-word]")?.textContent ?? ""];
 const REASONS = [
   ["worker_input", "the worker needs input (question); on box session_id=agent-0001", "提问", "Question"],
   ["worker_input", "the worker needs input (blocked); on box session_id=agent-0001", "受阻", "Blocked"],
@@ -184,7 +189,7 @@ const REASONS = [
 ] as const;
 const VERDICTS = [
   [{ accept: { note: "ok" } }, "verified", "", ""], [{ wait: { in: "25m" } }, "waiting", "", ""], [{ rework: { reason: "one more" } }, "rework", "已退回", "Sent back"],
-  [{ close: { outcome: "cannot" } }, "closed", "无法完成", "Can't be done"], [{ close: { outcome: "unwanted" } }, "closed", "已取消", "Cancelled"], [undefined, "unknown", "", ""],
+  [{ close: { outcome: "cannot" } }, "closed", "无法完成", "Can't be done"], [{ close: { outcome: "unwanted" } }, "closed", "已取消", "Cancelled"], [undefined, "heartbeat", "", ""],
 ] as const;
 
 it.each(["zh-Hans", "en"] as const)("says before the name why the task came in, and by its mark and a word after it what was decided: %s", async (language) => {
@@ -201,7 +206,7 @@ it.each(["zh-Hans", "en"] as const)("says before the name why the task came in, 
     expect(came("accepted", "(Cancelled, not done: no longer needed)")).toEqual([why(zh ? "已取消" : "Cancelled"), "closed", ""]);
     expect(came("accepted", "(Closed as cannot be done: the repository is archived)")).toEqual([why(zh ? "无法完成" : "Can't be done"), "closed", ""]);
     // one this page does not know is still said to be supervision
-    expect(came("a_later_signal", "something new")).toEqual([zh ? "督办" : "Supervision", "unknown", ""]);
+    expect(came("a_later_signal", "something new")).toEqual([zh ? "督办" : "Supervision", "heartbeat", ""]);
   } finally { await initI18n("zh-Hans"); }
 });
 
@@ -267,23 +272,94 @@ it("keeps the way to its task over the steps where the message says nothing more
   expect(one("[data-report-body]")!.textContent).toBe(t("chat-supervisionreport.open_task"));
 });
 
-it("has the mark of the last verdict the turn gave on its task, however the call was written, and the task's own only without one", () => {
+const refused = (step: Segment["steps"][number]) => ({ ...step, result: { id: "r", seq: 1, role: "user", kind: "tool_result", text: "no task", is_error: true } }) as typeof step;
+const mark = (...steps: Segment["steps"]) => {
+  draw("handled", STOPPED_REPORT, steps);
+  return one("[data-verdict]")!.dataset.verdict;
+};
+
+it("has the mark of the last verdict the turn gave on its task, however the call was written, and without one that it looked", () => {
   const wait = { todo_id: "todo_oncall", wait: { in: "25m" } }, [waits] = review(wait);
   const proof = call("proof", "task_review", { todo_id: "todo_oncall", verification: [{ criterion: 1, subject_fingerprint: "a1" }] }, 2, 3);
-  const mark = (...steps: Segment["steps"]) => {
-    draw("handled", STOPPED_REPORT, steps);
-    return one("[data-verdict]")?.dataset.verdict ?? one("[data-mark]")!.dataset.mark;
-  };
   expect(mark(waits, call("later", "task_review", { todo_id: "todo_oncall", accept: {} }, 2, 3))).toBe("verified");
   expect(mark(waits, proof)).toBe("waiting"); // a proof is no verdict
   expect(mark(call("wrapped", "persona_call", { name: "task_review", arguments: wait }, 0, 1))).toBe("waiting");
   expect(mark(...review({ verdict: "parked" }))).toBe("waiting"); // an older transcript's
+  const [step] = review({}), shell = (command: string) => mark({ ...step, use: { ...(step as { use: Item }).use, tool_name: "Bash", tool_input: { command } } } as typeof step);
+  expect(shell(`personad tool task_review '{"todo_id":"todo_oncall","accept":{"note":"ok"}}'`)).toBe("verified"); // from the runtime's shell
   // nothing was said of it, or only a proof; the call was refused, or is still on its way; it was about another task
-  expect(mark()).toBe("unknown");
-  expect(mark(proof)).toBe("unknown");
-  expect(mark({ ...waits, result: { id: "r", seq: 1, role: "user", kind: "tool_result", text: "no task", is_error: true } } as typeof waits)).toBe("unknown");
-  expect(mark(call("open", "task_review", wait, 0))).toBe("unknown");
-  expect(mark(call("other", "task_review", { ...wait, todo_id: "todo_other" }, 0, 1))).toBe("unknown");
+  expect(mark()).toBe("heartbeat");
+  expect(mark(proof)).toBe("heartbeat");
+  expect(mark(refused(waits))).toBe("heartbeat");
+  expect(mark(call("open", "task_review", wait, 0))).toBe("heartbeat");
+  expect(mark(call("other", "task_review", { ...wait, todo_id: "todo_other" }, 0, 1))).toBe("heartbeat");
+});
+
+it("has the mark of a question it asked, of the owner from Main and of Main from a supervisor Agent", () => {
+  const about = { todo_id: "todo_oncall" }, ask = call("ask", "decision_request", { ...about, question: "Which one?", options: ["A"] }, 1, 2);
+  expect(mark(ask)).toBe("escalated");
+  expect(mark(call("up", "ask_escalate", { ...about, reason: "Only you can say" }, 1, 2))).toBe("escalated");
+  expect(mark(call("wrapped", "persona_call", { name: "decision_request", arguments: { ...about, question: "Which one?" } }, 1, 2))).toBe("escalated");
+  expect([mark(...review({ escalate: { question: "Which one?" } })), mark(...review({ verdict: "needs_user" }))]).toEqual(["escalated", "escalated"]); // an older transcript's
+  expect(mark(...review({ rework: { reason: "one more" } }), ask)).toBe("rework"); // what it decided goes before what it asked besides
+  expect(reads()[2]).toBe("已退回");
+  // it did not go through, or is about another task, or none
+  expect(mark(refused(ask))).toBe("heartbeat");
+  expect(mark(call("ask", "decision_request", { question: "Which one?" }, 1, 2))).toBe("heartbeat");
+  const passed = (input: Record<string, unknown>) => mark(call("report", "report_to_supervisor", input, 1, 2));
+  expect(passed({ kind: "question", text: "Which one?" })).toBe("escalated"); // it has the one task
+  expect(passed({ todo_id: "", kind: "question", text: "Which one?" })).toBe("escalated");
+  expect(passed({ ...about, kind: "blocked", text: "No access" })).toBe("escalated");
+  expect(passed({ todo_id: "todo_other", kind: "question", text: "Which one?" })).toBe("heartbeat");
+  expect(passed({ ...about, kind: "progress", text: "Half of it" })).toBe("heartbeat");
+});
+
+it("has the mark of a message where the turn only wrote to an Agent, whoever is on the task since", () => {
+  const send = (input: Record<string, unknown>) => call("send", "agent_send", { text: "Go on", ...input }, 1, 2);
+  const marks = () => [...host.querySelectorAll<HTMLElement>("[data-verdict]")].map((el) => el.dataset.verdict);
+  for (const todos of [[{ ...task(2), agents: [{ machine_id: "box", session_id: "agent-0001", linked_at: at }] }], []]) {
+    held.todos = todos;
+    expect(mark(send({ session_id: "agent-0001" }))).toBe("steer");
+  }
+  expect(mark(call("answer", "interaction_answer", { interaction_id: "i1", answer: "1" }, 1, 2))).toBe("steer");
+  expect(mark(send({ session_id: "agent-0001" }), ...review({ wait: { in: "25m" } }))).toBe("waiting"); // what it decided goes before
+  expect(mark(refused(send({ session_id: "agent-0001" })))).toBe("heartbeat");
+  draw("handled", wake("1. Task “Ask both on-call rotations” (todo_oncall, signal=accepted): (Accepted by its supervisor Agent s2)\n"), [send({ session_id: "agent-0001" })]);
+  expect(marks()).toEqual(["verified"]); // it came in with its verdict
+  // of a batch, the line of the task whose Agent it is — by live todo, by todo_id, by the wake's session_id, or from a shell
+  held.todos = [{ ...task(0), id: "todo_c", agents: [{ machine_id: "box", session_id: "agent-c", linked_at: at }] }];
+  draw("handled", BATCH, [send({ session_id: "agent-c" })]);
+  expect(marks()).toEqual(["heartbeat", "verified", "steer"]);
+  held.todos = [];
+  draw("handled", BATCH, [send({ todo_id: "todo_c" })]);
+  expect(marks()).toEqual(["heartbeat", "verified", "steer"]);
+  draw("handled", BATCH, [send({ session_id: "agent-0001" })]);
+  expect(marks()).toEqual(["steer", "verified", "heartbeat"]);
+  const baseStep = send({ session_id: "agent-0001" });
+  const shellSend = { ...baseStep, use: { ...(baseStep as { use: Item }).use, tool_name: "Bash", tool_input: { command: `personad tool agent_send '{"session_id":"agent-0001","text":"Go on"}'` } } } as typeof baseStep;
+  draw("handled", BATCH, [shellSend]);
+  expect(marks()).toEqual(["steer", "verified", "heartbeat"]);
+});
+
+// The story the manager's own test records (server/internal/assistant/asked_owner_test.go): an Agent asks, Main puts the
+// question to the owner, who answers; then Main leaves the task without a next step, and asking it again changes nothing.
+it("says of a turn what it did, whatever becomes of its task", () => {
+  const stopped: Session = { machine_id: "box", session_id: "s1", agent: "claude", cwd: "/code/app", status: "idle", state: "idle" } as Session;
+  const card = { id: "odc_1", todo_id: "todo_1", state: "pending", created_at: at, card: { title: "Which logs may be archived?", actions: [] } } as unknown as ExternalDecision;
+  const states = (["asked", "answered", "left", "given_up"] as const).map((step) => {
+    const todos = held.todos = [story[step] as unknown as Todo];
+    const needsYou = { actions: step === "asked" ? [{ kind: "decision", id: card.id, revision: "1", decision: card }] : [], entries: { needsYou: [], agents: [] } } as unknown as MissionInput["needsYou"];
+    const mission = missionOf({ loaded: true, todos, needsYou, lookup: makeSessionLookup([stopped]), interactions: [], now: Date.parse(at) });
+    draw("handled", story.told, [call("ask", "decision_request", story.request, 1, 2)], false, mission);
+    const look = taskLook(mission.tasks.get("todo_1")!, true);
+    return [...reads(), look.state, look.why];
+  });
+  expect(states).toEqual([
+    ["督办 · 提问", "escalated", "", "needs", ""],
+    ["督办 · 提问", "escalated", "", "waits", expect.any(String)],
+    ["督办 · 提问", "escalated", "", "waits", "异常搁置 · 没有 Agent 在做"], // its supervisor is being asked: said in words, no failure
+    ["督办 · 提问", "escalated", "", "failed", "异常搁置 · 没有 Agent 在做"],
+  ]);
 });
 
 it("says that the turn was stopped, once it is", () => {

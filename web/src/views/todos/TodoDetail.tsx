@@ -149,7 +149,7 @@ export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, to
         )}
         {stall?.reason && (
           <p className="text-meta leading-[1.6] text-ink-2" data-testid="todo-detail-stalled">
-            <span className="font-medium text-red">{stall.lead}</span> · {stall.reason}
+            <span className={cx("font-medium", stall.failed && "text-red")}>{stall.lead}</span> · {stall.reason}
           </p>
         )}
         {failedStart && (

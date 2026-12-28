@@ -247,6 +247,9 @@ export function orphanedLine(todo: Pick<Todo, "orphaned" | "done_at">): { lead: 
 /** Stall reasons where what carried the to-do dropped out (Lost contact) rather than nothing picking it up (Stalled). */
 const LOST_CONTACT: ReadonlySet<string> = new Set(["worker_offline", "worker_interrupted", "supervisor_gone"]);
 const STALL_REASONS: ReadonlySet<string> = new Set([...LOST_CONTACT, "no_worker", "supervisor_idle", "wait_overdue", "supervision_stopped"]);
+/** Those that say only that nobody set what comes next. The hub asks its supervisor then, and nothing has gone wrong until that
+ *  changes nothing either (`escalated`). */
+const NOTHING_SET: ReadonlySet<string> = new Set(["no_worker", "supervisor_idle"]);
 
 /** Whether the hub's stall finding (`stalled`) holds for this to-do now: it is open and not cancelled, and, when its
  *  `status` is given, none of its Agents is working, waiting on something that brings it back or asking the owner — what
@@ -259,15 +262,16 @@ export function isStalled(todo: Pick<Todo, "stalled" | "done_at" | "cancelled_at
 }
 
 /** "Lost contact · its Agent went offline" or "Stalled · its wait is overdue": an open to-do the hub found nothing moves
- *  (isStalled), as orphanedLine says it, its lead in red; undefined for every other. Lost contact when its worker or
- *  supervisor Agent dropped out, else Stalled; a reason this page does not know leaves the lead alone. It goes ahead of
- *  a park (supervision.ts parkedLine says nothing for it) and of orphanedLine's finding. */
-export function stalledLine(todo: Pick<Todo, "stalled" | "done_at" | "cancelled_at" | "done_by" | "supervision">, status?: string): { lead: string; reason: string } | undefined {
+ *  (isStalled), as orphanedLine says it; undefined for every other. Lost contact when its worker or supervisor Agent dropped
+ *  out, else Stalled; a reason this page does not know leaves the lead alone. It goes ahead of a park (supervision.ts
+ *  parkedLine says nothing for it) and of orphanedLine's finding. One that has not `failed` waits (NOTHING_SET). */
+export function stalledLine(todo: Pick<Todo, "stalled" | "done_at" | "cancelled_at" | "done_by" | "supervision">, status?: string): { lead: string; reason: string; failed: boolean } | undefined {
   if (!isStalled(todo, status)) return undefined;
   const reason = todo.stalled?.reason ?? "";
   return {
     lead: LOST_CONTACT.has(reason) ? t("lib-todos.stalled_lost") : t("lib-todos.stalled"),
     reason: STALL_REASONS.has(reason) ? t(`lib-todos.stalled_${reason}`) : "",
+    failed: !NOTHING_SET.has(reason) || Boolean(todo.stalled?.escalated),
   };
 }
 
@@ -365,7 +369,7 @@ export function heldDelivery(todo: Todo): TodoDelivery | null {
 export type TodoStatus = "done" | "needs_you" | "interrupted" | "usage_limit" | "unread" | "working" | "waiting" | "follow_up" | "not_started" | "failed";
 
 /** A status's tone. `blue` is a legitimately parked to-do's (todoLook): no status has it
- *  of its own. A stalled to-do (stalledLine) is `red`. */
+ *  of its own. A stall that failed (stalledLine) is `red`. */
 export type TodoTone = "red" | "green" | "amber" | "idle" | "off" | "blue";
 
 /** Finished work that still waits to be looked at: its supervisor's review, its own ask to verify or acknowledge, or a
@@ -408,7 +412,7 @@ function isReviewDone(todo: Todo): boolean {
 }
 
 /** The status's word for this to-do, and the tone it is drawn in: "Auto-completed" for one the hub
- *  closed, "Accepted" for one its supervisor did. A stalled one says so (stalledLine: Lost contact or Stalled) in red
+ *  closed, "Accepted" for one its supervisor did. A stalled one says so (stalledLine: Lost contact or Stalled), in red once it failed,
  *  ahead of all but a cancellation. A supervised to-do none of whose Agents runs or asks says where its review holds it:
  *  Waiting, in the blue of a wait, or Rework round N. The tone is else the status's. */
 export function todoLook(todo: Todo, status: TodoStatus): { label: string; tone: TodoTone } {
@@ -421,7 +425,7 @@ function statusLook(todo: Todo, status: TodoStatus): { label: string; tone?: Tod
   const launch = status === "not_started" && todoLaunchState(todo);
   if (launch) return { label: launchLabel(launch), tone: "idle" };
   const stall = stalledLine(todo, status);
-  if (stall) return { label: stall.lead, tone: "red" };
+  if (stall) return { label: stall.lead, tone: stall.failed ? "red" : undefined };
   if (todo.view?.reason === "owner_decides" && !todo.done_at) return { label: t("work-entry.pending") };
   if (awaitsReview(todo)) return { label: t("assistant-tasks.review_pending") };
   if (status === "done" && isReviewDone(todo)) return { label: t("lib-todos.review_done") };

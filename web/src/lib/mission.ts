@@ -68,7 +68,7 @@ export interface MissionRow {
   label: string;
   /** What it does now, in a line. */
   line: string;
-  /** It did not start, or nothing moves it any more: a mark and its reason, not a colour alone. */
+  /** It did not start, or nothing moves it any more (stalledLine): a mark and its reason, not a colour alone. */
   failed?: boolean;
   /** A reminder that is not due: it waits until later. */
   later?: boolean;
@@ -209,7 +209,7 @@ function rowOf(todo: Todo, input: Pick<MissionInput, "lookup" | "interactions" |
       || (byMain ? t("cockpit.with_main") : inHand && !checking.length ? t("cockpit.awaits_main") : "") || rests || view.said
       || !running && !inHand && todo.view?.next_actor === "main" && (on.length ? view.status === "unread" && t("cockpit.awaits_main") : t("lib-state-labels.wait_start")) || label,
     label,
-    failed: Boolean(ended) || view.status === "failed" || view.stalled,
+    failed: Boolean(ended) || view.failed,
     movedAt: lastEvent(todo, lookup),
     machines: [...new Set(on.map((a) => a.machine_id))],
   };

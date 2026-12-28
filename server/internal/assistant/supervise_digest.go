@@ -599,7 +599,7 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 			e.Detail = handoffResultDetail(h)
 			return e, true
 		}
-		if !s.workerSignalCurrent(ctx, t, g) {
+		if !s.workerSignalCurrent(ctx, t, g) || t.Supervision != nil && s.stoppedToWait(ctx, t, g) {
 			return prompts.SuperviseEntry{}, false
 		}
 		e.Last, e.LastWhole, e.LastLink, e.Said, e.Evidence, e.Detail = g.Detail, g.Whole, g.ReplyLink, g.ReportSaid, g.Evidence, g.Hint

@@ -15,16 +15,16 @@ export function todoPresentation(todo: Todo, lookup: SessionLookup) {
   return { status, launch, label: steps?.label ?? todoLook(todo, status).label, stepProgress: steps?.after, stepTail: steps?.tail };
 }
 
-/** That state, and in a line (`said`) what there is to say of it: that nothing moves it any more (`stalled`, Pillar 4) or
+/** That state, and in a line (`said`) what there is to say of it: that nothing moves it any more (Pillar 4; `failed`: stalledLine) or
  *  nobody works on it (#3618), that its supervisor passed it on, that its Agent asks something or what it does. Never a piece of what an Agent said, reported or asks: that is in its conversation, and a question on its card. */
-export function taskLine(todo: Todo, lookup: SessionLookup, interactions: Interaction[]): { status: TodoStatus; label: string; stalled: boolean; said: string } {
+export function taskLine(todo: Todo, lookup: SessionLookup, interactions: Interaction[]): { status: TodoStatus; label: string; failed: boolean; said: string } {
   const { status, label } = todoPresentation(todo, lookup);
   const stall = stalledLine(todo, status);
   const lost = stall ?? (status !== "needs_you" ? orphanedLine(todo) : undefined);
   const escalation = !todo.done_at && status !== "needs_you" ? todo.supervision?.escalation : undefined;
   const said = lost ? join(lost.lead, lost.reason) : escalation ? t("todos.escalation_lead")
     : agentLine(todo, status, lookup, interactions);
-  return { status, label, stalled: Boolean(stall), said };
+  return { status, label, failed: status === "failed" || Boolean(stall?.failed), said };
 }
 
 const join = (lead: string, text: string) => [lead, text].filter(Boolean).join(/[：:]\s*$/.test(lead) ? "" : " · ");

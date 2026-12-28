@@ -25,7 +25,4 @@ func TestAFailedRunReadsAsOneStandardShortCode(t *testing.T) {
 	if BoardCode([]proto.Session{{}, {TurnError: "API Error: 403 quota exceeded"}}) != "403_quota" || BoardCode(nil) != "" {
 		t.Error("board code takes the first failed run")
 	}
-	if StallCode("worker  offline") != "worker_offline" || StallCode("") != "" {
-		t.Error("stall code")
-	}
 }

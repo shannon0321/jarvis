@@ -11,6 +11,10 @@ const (
 	stretchSep        = "#stretch@"
 )
 
+// ReportSettles is how long a worker's report and the end of its turn are one piece of news: a done report waits that
+// long to be told with the end, and an end within it adds nothing to a question. A worker that goes on for longer did more.
+const ReportSettles = time.Minute
+
 // CheckKey formats a NextCheckAt deadline to the microsecond precision stored in SQLite.
 func CheckKey(at time.Time) string {
 	return at.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
@@ -103,6 +107,14 @@ func SameWorkerTurn(a, b string) bool {
 		return stretchA.Equal(stretchB)
 	}
 	return true
+}
+
+// SameNativeTurn reports whether coordinates a and b (CausalTurn) name one turn of a worker, whichever stretch of the
+// to-do's work each was read in: another worker's start and the manager's restart move that.
+func SameNativeTurn(a, b string) bool {
+	idA, _, _ := unwrapWorkerTurnKey(a)
+	idB, _, _ := unwrapWorkerTurnKey(b)
+	return idA != "" && idA == idB
 }
 
 // MatchWorkerTurn reports whether signalKey is still current for a worker's observed turn and stretch.

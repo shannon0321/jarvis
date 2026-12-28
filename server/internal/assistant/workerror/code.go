@@ -50,8 +50,3 @@ func TurnCode(c proto.Session) string {
 	}
 	return "turn_error"
 }
-
-// StallCode is the stall watch's words as one token (worker offline: worker_offline); "" when not stalled.
-func StallCode(words string) string {
-	return strings.Join(strings.Fields(strings.ToLower(words)), "_")
-}

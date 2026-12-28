@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Who holds an open to-do's next move (TodoSummary.next_actor). The view places a to-do in Needs you exactly when the
@@ -130,6 +131,18 @@ func (r *reading) cut() (run, string, bool) {
 		by = assistantwire.TodoNextActorMain
 	}
 	return rn, by, by != ""
+}
+
+// Accountable are the sessions of to-do f's runs whose failure is the to-do's: all but a helper's one of its Agents
+// started while another run carries the to-do on (carries).
+func Accountable(f Facts, now time.Time) (out []proto.Session) {
+	runs := activeRuns(&f, now)
+	for _, r := range runs {
+		if r.link.Source != sourceSpawned || !slices.ContainsFunc(runs, func(o run) bool { return carries(o, r) }) {
+			out = append(out, *r.s)
+		}
+	}
+	return out
 }
 
 // carries: run o works or waits, or finished its turn after run cut was cut off, so the to-do goes on without cut. A

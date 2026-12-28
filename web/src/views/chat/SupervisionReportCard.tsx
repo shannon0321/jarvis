@@ -2,46 +2,51 @@ import { memo, type ReactNode, useMemo } from "react";
 import { formatList, t } from "../../i18n";
 import { openTask } from "../../lib/handoff";
 import { useStore } from "../../lib/store";
-import { supervisionReport, type ReportCriterion, type SupervisionReportEntry } from "../../lib/supervision-report";
+import { supervisionReport, supervisionReportSessions, type ReportCriterion, type SupervisionReportEntry } from "../../lib/supervision-report";
 import { supervisionSignals } from "../../lib/supervision-signals";
-import type { Segment, UserMessage } from "../../lib/timeline-types";
+import type { Segment, Step, UserMessage } from "../../lib/timeline-types";
 import { personaCall, personaCallTarget } from "../../lib/turn-labels";
-import { turnVerdict } from "../../lib/turn-supervision";
+import { spokenTarget, turnVerdict, wroteToAgent } from "../../lib/turn-supervision";
 import { PHONE, useMedia } from "../../lib/viewport";
 import { splitWork, type WorkGroupNode } from "../../lib/work-groups";
 import { Disclosure, DisclosurePanel, DisclosureTrigger } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Markdown } from "../../ui/Markdown";
-import { useTaskState } from "../cockpit/mission-context";
-import { Mark } from "../cockpit/Row";
 import { VerdictMark } from "../todos/VerdictMark";
 import { keepLineBreaks } from "./Messages";
 import { WorkGroup, type WorkProps } from "./WorkGroup";
 
-/** A verdict is told by its own mark, the one it has on the task's page and in its log: the line is of what was decided then. */
-const DECIDED: Readonly<Record<string, string>> = { accepted: "verified", rework: "rework", waiting: "waiting", cancelled: "closed", cannot: "closed" };
+/** What was decided has its mark from the task's log: the line is of what was done then, whatever became of the task since. So a
+ *  question it asked has the drawing of the act; amber is for one that still waits for the owner. */
+const DECIDED: Readonly<Record<string, string>> = { accepted: "verified", rework: "rework", waiting: "waiting", cancelled: "closed", cannot: "closed", asked: "escalated" };
 
 /** The tasks that came in for this conversation to supervise, Main or a supervisor Agent, each the head of the work it started
  *  (`work`, the turn's first stretch): one line that says so and why, then names the task, and opens to what its Agent said and
  *  then to the steps. With several, a step is on the line of the task it names. */
 export default memo(function SupervisionReportCard({ msg, segment, work, p }: { msg: UserMessage; segment?: Segment; work?: WorkGroupNode; p: WorkProps }) {
+  const rawText = msg.rawInput?.find((item) => item.kind === "text")?.text ?? msg.text;
   const entries = useMemo(() => {
-    const reported = supervisionReport(msg.rawInput?.find((item) => item.kind === "text")?.text ?? msg.text, msg.source);
+    const reported = supervisionReport(rawText, msg.source);
     // a wake always has its line, also one whose text reads as no report
     return reported.length ? reported : [{} as SupervisionReportEntry];
-  }, [msg]);
+  }, [rawText, msg.source]);
+  const reportedSessions = useMemo(() => entries.length < 2 ? [] : supervisionReportSessions(rawText), [entries.length, rawText]);
   // the Agents of each task: a call names its task by one of them as well
   const agents = useStore((s) => entries.length < 2 ? "" : entries.map(({ todo }) => s.todos.find((x) => x.id === todo)?.agents?.map((agent) => agent.session_id).join(" ") ?? "").join("\n"));
+  const lineOf = useMemo(() => {
+    const sessions = agents.split("\n").map((line) => line.split(" "));
+    return (step: Step) => {
+      if (entries.length < 2) return 0;
+      const call = step.kind === "tool" ? personaCall(step.use) : undefined;
+      const target = (call && personaCallTarget(call)) ?? spokenTarget(step);
+      return target ? entries.findIndex(({ todo }, i) => target.of === "todo" ? todo === target.id : reportedSessions[i]?.includes(target.id) || sessions[i].includes(target.id)) : -1;
+    };
+  }, [entries, agents, reportedSessions]);
   const parts = useMemo(() => {
     const none: WorkGroupNode = { kind: "group", id: `report-${msg.id}`, children: [], live: false };
-    const ids = entries.map((_, i) => i ? `${none.id}:${i}` : none.id), sessions = agents.split("\n").map((line) => line.split(" "));
-    return splitWork(work ?? none, ids, (step) => {
-      const call = step.kind === "tool" ? personaCall(step.use) : undefined;
-      const target = call && personaCallTarget(call);
-      return target ? entries.findIndex(({ todo }, i) => target.of === "todo" ? todo === target.id : sessions[i].includes(target.id)) : -1;
-    }, p.turnStart);
-  }, [entries, work, agents, msg.id, p.turnStart]);
+    return splitWork(work ?? none, entries.map((_, i) => i ? `${none.id}:${i}` : none.id), lineOf, p.turnStart);
+  }, [entries, work, lineOf, msg.id, p.turnStart]);
   // the round a task was sent back in is its ledger's to say: the review recorded while this turn ran
   const rounds = useStore((s) => entries.map((entry) => segment && entry.todo
     ? s.todos.find((todo) => todo.id === entry.todo)?.supervision?.reviews?.findLast((review) => review.verdict === "rework" &&
@@ -58,18 +63,20 @@ export default memo(function SupervisionReportCard({ msg, segment, work, p }: { 
           : verdict === "rework" ? Number(rounds[i]) ? t("chat-supervisionreport.sent_back_round", { round: Number(rounds[i]) }) : t("chat-supervisionreport.sent_back")
             : verdict === "cancelled" || verdict === "cannot" ? t(supervisionSignals([verdict])[0]) : undefined;
         const title = entry.title || msg.injected?.title || msg.source?.title || t("chat-supervisionreport.task");
-        return <ReportLine key={i} g={parts[i]} p={p} title={title} entry={entry} size={Number(sizes[i])} became={verdict ?? entry.state ?? ""} word={word} />;
+        const became = verdict ?? entry.state ?? "";
+        // a turn that decided nothing wrote to an Agent, or only looked
+        const mark = DECIDED[became] ?? (!segment ? "none" : segment.steps.some((step) => wroteToAgent(step) && lineOf(step) === i) ? "steer" : "heartbeat");
+        return <ReportLine key={i} g={parts[i]} p={p} title={title} entry={entry} size={Number(sizes[i])} accepted={became === "accepted"} mark={mark} word={word} />;
       })}
     </div>
   );
 });
 
-function ReportLine({ g, p, title, entry, size, became, word }: { g: WorkGroupNode; p: WorkProps; title: string; entry: SupervisionReportEntry; /** How many criteria the task has; 0 when it is not known. */ size: number; became: string; word?: string }) {
+function ReportLine({ g, p, title, entry, size, accepted, mark, word }: { g: WorkGroupNode; p: WorkProps; title: string; entry: SupervisionReportEntry; /** How many criteria the task has; 0 when it is not known. */ size: number; accepted: boolean; mark: string; word?: string }) {
   const { todo, summary, criteria = [], evidence = [], moreEvidence = 0 } = entry;
-  const state = useTaskState(todo) ?? "unknown";
   const onGo = todo ? () => openTask(todo) : undefined;
   // accepted: what its Agent claimed on the way no longer matters
-  const facts = became === "accepted" ? "" : criteriaOf(criteria, size);
+  const facts = accepted ? "" : criteriaOf(criteria, size);
   let said: ReactNode;
   // over its steps the way to the task is there also where the message had nothing more to say
   if (summary || facts || evidence.length || onGo && g.children.length) said = (
@@ -97,7 +104,7 @@ function ReportLine({ g, p, title, entry, size, became, word }: { g: WorkGroupNo
   );
   const [why] = supervisionSignals([entry.state ?? ""]), phone = useMedia(PHONE);
   const label = why ? t(phone ? "chat-supervisionreport.why_phone" : "chat-supervisionreport.why", { why: t(why) }) : t("chat-supervisionreport.label");
-  return <WorkGroup g={g} p={p} head={{ name: title, label, mark: DECIDED[became] ? <VerdictMark kind={DECIDED[became]} /> : <Mark state={state} calm />, word, said, task: todo, onGo }} />;
+  return <WorkGroup g={g} p={p} head={{ name: title, label, mark: <VerdictMark kind={mark} />, word, said, task: todo, onGo }} />;
 }
 
 const numbersOf = (criteria: readonly ReportCriterion[]) => formatList(criteria.map(({ number }) => String(number)), { type: "conjunction", style: "narrow" });

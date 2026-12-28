@@ -913,9 +913,7 @@ func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 			return s.inboxView().Tool(ctx, name, args)
 		}
 	case "decisions":
-		return func(ctx context.Context, _ toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
-			return s.decisions.Tool(ctx, name, args)
-		}
+		return s.decisionTool
 	case "rollover":
 		return s.rolloverTool
 	case "a2a":

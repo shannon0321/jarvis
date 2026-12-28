@@ -265,7 +265,7 @@ const PERSONA_TOOLS: Record<string, PersonaTool> = {
   agents_list: { verb: "persona_agents_list", did: "agents" },
   a2a_sessions: { verb: "persona_agents_list", did: "agents" },
   agent_archive: { verb: "persona_agent_archive", did: "agents_change", ...AGENT, by: ({ restore }) => restore === true ? { verb: "persona_agent_restore" } : {} },
-  agent_send: { verb: "persona_agent_send", ...AGENT },
+  agent_send: { verb: "persona_agent_send", ...AGENT, by: (input) => !toolString(input.session_id) && toolString(input.todo_id) ? { about: "todo_id", of: "todo" } : {} },
   a2a_send: { verb: "persona_agent_send", ...AGENT },
   agent_create: { verb: "persona_agent_create" },
   agent_start: { verb: "persona_agent_create" },

@@ -33,5 +33,10 @@ So nothing in it goes stale. People in it are the literal `@reviewer` or a team;
 the message through its turns and holds the rows to what the route lists (`UPDATE_GOLDEN=1 go test ./internal/assistant -run
 OwnerGivesMain` writes them), and the page sends that message and is shown those rows (`HandOver.test.tsx`).
 
+`asked_owner.json` is a task whose Agent asks what only the owner can decide: what Main is `told`, its `request` to the owner,
+and the to-do's row while the owner has the question (`asked`), while Main takes in the answer (`answered`), once Main left the
+task without a next step (`left`) and once asking Main again changed nothing (`given_up`). It is recorded the same way
+(`-run QuestionTheOwnerHas`), and the line of Main's turn is drawn over each row (`SupervisionReportCard.test.tsx`).
+
 Read by the web (`web/src/test-support/cockpit-fixture.ts`): `rail-fixture.test.tsx` files every row in its zone through the
 real rail. A new state of the rail gets its row here first. A preview server can serve it as it is.

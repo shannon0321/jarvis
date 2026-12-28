@@ -211,6 +211,40 @@ func (d *Domain) openFor(ctx context.Context, todo string, filter func(db.Extern
 	}), err
 }
 
+// AskedSince reports whether Persona put a question about to-do todo to the owner after since, on a new card or on an
+// open one it changed, which was still unanswered at at.
+func (d *Domain) AskedSince(ctx context.Context, todo string, since, at time.Time) bool {
+	return slices.ContainsFunc(d.askedAt(ctx, at), func(r db.ExternalDecision) bool {
+		return r.TodoID == todo && (r.CreatedAt.After(since) || r.ClosedAt == nil && r.UpdatedAt.After(since))
+	})
+}
+
+// AskedAt are the to-dos about which Persona had a question with the owner at at, or has one now.
+func (d *Domain) AskedAt(ctx context.Context, at time.Time) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range d.askedAt(ctx, at) {
+		out[r.TodoID] = true
+	}
+	return out
+}
+
+// askedAt are Persona's own questions that the owner had at at or has now. An outside program's card is none: its answer
+// need not move the to-do it names.
+func (d *Domain) askedAt(ctx context.Context, at time.Time) []db.ExternalDecision {
+	if d == nil {
+		return nil
+	}
+	st, err := d.store()
+	if err != nil {
+		return nil
+	}
+	rows, err := st.ExternalDecisions(ctx, []string{StatePending}, at, 200) // the latest closed, as List reads them
+	if err != nil {
+		d.d.Logf("decisions: read the questions: %v", err)
+	}
+	return slices.DeleteFunc(rows, func(r db.ExternalDecision) bool { return r.Source != InternalSource })
+}
+
 // clipRunes is s on one line, at most n runes ("…" marks a cut).
 func clipRunes(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")

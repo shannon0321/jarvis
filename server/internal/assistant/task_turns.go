@@ -1199,7 +1199,7 @@ func (s *Service) rememberDoneReport(ctx context.Context, t Todo, g superviseSig
 	after := s.supervise.afterFunc
 	s.supervise.mu.Unlock()
 	ctx = context.WithoutCancel(ctx)
-	supervision.Schedule(after, time.Minute, func() {
+	supervision.Schedule(after, supervision.ReportSettles, func() {
 		current, open := s.openTodoOfAgent(machine, session)
 		if !open || current.ID != t.ID || current.Supervision == nil || current.Supervision.Epoch(current) != epoch ||
 			!current.Supervision.Control.Reported[s.sessionKey(machine, session)].At.Equal(now) {
@@ -1312,6 +1312,24 @@ func (s *Service) workerSignalCurrent(ctx context.Context, t Todo, g superviseSi
 		return row.PendingInteractions == 0
 	}
 	return workerTurnFinished(row) && !s.completionChildrenRunning(g.Machine, row)
+}
+
+// stoppedToWait reports whether stop g is only the end of the turn in which its worker asked the one question open on t,
+// which its supervisor has passed on since, to the owner or to the conversation above it: the supervisor knows the
+// question, and the answer wakes it. A worker that reported its work done too, or went on with it (ReportSettles), has
+// more to say, and a stop that comes after the answer is told like any other.
+func (s *Service) stoppedToWait(ctx context.Context, t Todo, g superviseSignal) bool {
+	inputs := t.Supervision.Control.Inputs
+	in, asked := inputs[s.sessionKey(g.Machine, g.Session)]
+	if !asked || len(inputs) > 1 || g.ReportSaid != "" || len(g.Evidence) != 0 || !g.ReportAt.IsZero() || !supervision.SameNativeTurn(in.Turn, g.WorkerTurn) ||
+		g.At.Sub(in.At) >= supervision.ReportSettles {
+		return false
+	}
+	if above, _ := openTodoEscalation(t); above != nil {
+		return above.At.After(in.At)
+	}
+	// a card is Main's: its answer wakes no supervisor Agent
+	return !s.isLeaderRef(t.Supervision.Supervisor) && s.decisions.AskedSince(ctx, t.ID, in.At, g.At)
 }
 
 func (s *Service) workerTurnFault(ctx context.Context, t Todo, machine, session, detail string) {

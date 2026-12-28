@@ -25,6 +25,7 @@ type pendingResume struct {
 	internal   bool
 	question   string
 	answer     string
+	last       string // what the to-do's worker said as it stopped (stoppedToWait): nobody was told of it
 	custom     bool
 	summary    string
 }
@@ -159,6 +160,10 @@ func (d *Domain) prepareResume(ctx context.Context, st Store, r db.ExternalDecis
 		if !route.Found || !route.Open {
 			recordTodo = ""
 		}
+		last := ""
+		if recordTodo != "" && target != "worker" {
+			last = route.Last
+		}
 		answer := cmp.Or(r.CustomText, r.OutcomeSummary)
 		recorded := answer
 		if r.Note != "" {
@@ -182,6 +187,7 @@ func (d *Domain) prepareResume(ctx context.Context, st Store, r db.ExternalDecis
 			internal:   true,
 			question:   card.Title,
 			answer:     answer,
+			last:       last,
 			custom:     r.ActionID == ActionCustom,
 		}, true
 	}
@@ -206,6 +212,7 @@ func renderResumeGroup(group []pendingResume) (string, string) {
 				Answer:   it.answer,
 				Note:     it.row.Note,
 				Todo:     it.recordTodo,
+				Last:     it.last,
 				Custom:   it.custom,
 			}), it.row.ResumeDeliveryID
 		}
@@ -228,6 +235,7 @@ func renderResumeGroup(group []pendingResume) (string, string) {
 				Custom:   it.custom,
 				Note:     it.row.Note,
 				Todo:     it.recordTodo,
+				Last:     it.last,
 			})
 		} else {
 			items = append(items, prompts.DecisionBatchItem{

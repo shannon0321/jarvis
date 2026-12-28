@@ -56,6 +56,8 @@ type TodoRoute struct {
 	// Supervisor and Worker are its supervisor and worker agents while they are alive; nil otherwise.
 	Supervisor *Session
 	Worker     *Session
+	// Last is what its worker said as it stopped, on one line; "" while it works.
+	Last string
 }
 
 // Host is the assistant's side: the to-dos, and the two ways a message goes in.

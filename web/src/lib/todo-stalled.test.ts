@@ -1,7 +1,8 @@
 // Pillar 4 (zero silent stalls): the to-do UI tells three situations apart that used to read alike — a task legitimately
 // parked on something outside (blue, Waiting), a running task whose supervisor only set its next check
-// (plain Working, never parked), and a task the hub found stalled (red, Lost contact / Stalled, ahead of any park). An
-// interrupted Agent its owner can continue is never hidden by a park. The data is made up.
+// (plain Working, never parked), and a task the hub found stalled (Lost contact / Stalled, ahead of any park, in red but
+// while its supervisor is only being asked for the next step). An interrupted Agent its owner can continue is never hidden
+// by a park. The data is made up.
 import { afterAll, describe, expect, it } from "vitest";
 import { initI18n } from "../i18n";
 import type { Supervision } from "./supervision";
@@ -53,7 +54,7 @@ describe("a to-do the hub found stalled", () => {
     const got = read(task({ supervision: park(), stalled: offline }));
     expect(got.status).toBe("follow_up");
     expect(got.look).toEqual({ label: "已失联", tone: "red" });
-    expect(got.stalled).toEqual({ lead: "已失联", reason: "执行 Agent 离线了" });
+    expect(got.stalled).toEqual({ lead: "已失联", reason: "执行 Agent 离线了", failed: true });
   });
 
   it("says Lost contact when its worker or supervisor dropped out, Stalled when nothing picked it up", () => {
@@ -62,13 +63,21 @@ describe("a to-do the hub found stalled", () => {
     expect(["no_worker", "supervisor_idle", "wait_overdue"].map(lead)).toEqual(["异常搁置", "异常搁置", "异常搁置"]);
     expect(stalledLine(task({ stalled: { reason: "wait_overdue" } }))?.reason).toBe("等待已超时");
     // a reason this page does not know leaves the lead alone
-    expect(stalledLine(task({ stalled: { reason: "something_new" } }))).toEqual({ lead: "异常搁置", reason: "" });
+    expect(stalledLine(task({ stalled: { reason: "something_new" } }))).toEqual({ lead: "异常搁置", reason: "", failed: true });
+  });
+
+  it("has not failed while nobody set the next step and its supervisor is being asked, until that changed nothing", () => {
+    const failed = (escalated: boolean) => ["no_worker", "supervisor_idle", "wait_overdue", "worker_offline", "worker_interrupted", "supervisor_gone"]
+      .filter((reason) => stalledLine(task({ stalled: { reason, escalated } }))?.failed);
+    expect(failed(false)).toEqual(["wait_overdue", "worker_offline", "worker_interrupted", "supervisor_gone"]);
+    expect(failed(true)).toHaveLength(6);
+    expect(read(task({ stalled: { reason: "supervisor_idle", since: at } })).look).toEqual({ label: "异常搁置", tone: "idle" }); // still said, not in red
   });
 
   // The hub's side of this payload: TestSupervisionStopsWakingAfterRunsThatChangeNothingAndResumesOnProgress.
   it("says supervision stopped, even while an Agent of the to-do is still at work", () => {
     const todo = task({ stalled: { reason: "supervision_stopped", since: at, escalated: true } });
-    const stopped = { lead: "异常搁置", reason: "督办连续多次没有进展，已暂停" };
+    const stopped = { lead: "异常搁置", reason: "督办连续多次没有进展，已暂停", failed: true };
     expect(read(todo).stalled).toEqual(stopped);
     expect(stalledLine(todo, "working")).toEqual(stopped);
     expect(stalledLine(todo, "needs_you")).toBeUndefined();
@@ -113,8 +122,8 @@ describe("a running to-do whose supervisor set its next check", () => {
 describe("the English words", () => {
   it("say Lost contact, Stalled and Waiting", async () => {
     await initI18n("en");
-    expect(stalledLine(task({ stalled: { reason: "worker_interrupted" } }))).toEqual({ lead: "Lost contact", reason: "its Agent was interrupted" });
-    expect(stalledLine(task({ stalled: { reason: "no_worker" } }))).toEqual({ lead: "Stalled", reason: "no Agent is on it" });
+    expect(stalledLine(task({ stalled: { reason: "worker_interrupted" } }))).toEqual({ lead: "Lost contact", reason: "its Agent was interrupted", failed: true });
+    expect(stalledLine(task({ stalled: { reason: "no_worker" } }))).toEqual({ lead: "Stalled", reason: "no Agent is on it", failed: false });
     expect(todoLook(task({ supervision: park() }), "follow_up").label).toBe("Waiting");
   });
 });

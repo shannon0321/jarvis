@@ -89,12 +89,13 @@ func personaToolArgs(item *proto.Item) (string, json.RawMessage) {
 	return name, raw
 }
 
-// HasWorkProcessCard keeps process receipts available for the collapsed chat summary, and a review, whose verdict is the
-// mark of its turn's line.
+// HasWorkProcessCard keeps process receipts available for the collapsed chat summary, and a review or a question passed
+// on, which is the mark of its turn's line.
 func HasWorkProcessCard(item *proto.Item) bool {
 	name, raw := personaToolArgs(item)
 	switch name {
-	case "task_plan", "task_review", "schedule_followup", "schedule_cancel", "phone_reminders_create", "phone_calendar_create_event":
+	case "task_plan", "task_review", "decision_request", "ask_escalate", "report_to_supervisor", "schedule_followup", "schedule_cancel",
+		"phone_reminders_create", "phone_calendar_create_event":
 		return true
 	default:
 		return collaborationCall(name, raw) != nil
@@ -336,7 +337,8 @@ func personaToolCommand(raw json.RawMessage) (string, json.RawMessage) {
 		}
 		switch tool := literalWord(call.Args[2]); tool {
 		case "a2a_create", "a2a_send", "agent_create", "agent_start", "agent_send", "interaction_answer",
-			"task_plan", "schedule_followup", "schedule_cancel", "phone_reminders_create", "phone_calendar_create_event":
+			"task_plan", "task_review", "decision_request", "ask_escalate", "report_to_supervisor",
+			"schedule_followup", "schedule_cancel", "phone_reminders_create", "phone_calendar_create_event":
 			for _, word := range call.Args[3:] {
 				if value := literalWord(word); strings.HasPrefix(value, "{") && json.Valid([]byte(value)) {
 					name, args = tool, json.RawMessage(value)

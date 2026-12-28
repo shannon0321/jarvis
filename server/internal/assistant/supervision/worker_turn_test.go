@@ -25,6 +25,9 @@ func TestWorkerTurnKeySeparatesOpenStretchesAndMatchesClosedTurn(t *testing.T) {
 	if SameWorkerTurn(EarlyReportKey(k1, t1.Add(time.Minute)), k2) {
 		t.Fatalf("old early-report key from stretch 1 must not match stretch 2")
 	}
+	if !SameNativeTurn(k1, k2) || !SameNativeTurn(k1, "t0") || SameNativeTurn(k1, WorkerTurnKey("t1", true, t1, t1, true)) || SameNativeTurn("", "") {
+		t.Fatal("a worker's own turn is the same in every stretch, and another turn in none")
+	}
 	if !SameWorkerTurn(k2, "t0") || !SameWorkerTurn(EarlyReportKey(k2, t2.Add(time.Minute)), k2) || !SameWorkerTurn("t0", "t0") {
 		t.Fatalf("SameWorkerTurn failed for matching turn/legacy bare TurnID")
 	}

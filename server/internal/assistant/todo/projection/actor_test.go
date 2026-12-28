@@ -1,6 +1,7 @@
 package projection
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -299,4 +300,35 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// The old error of a helper that an Agent started says nothing of a task whose worker is at it, or finished a turn after it.
+// A failure of anyone else is the task's: of another worker, and of its supervisor Agent.
+func TestAHelpersErrorIsTheTasksOnlyWhileNobodyCarriesItOn(t *testing.T) {
+	failed := cutOff
+	failed.MachineID, failed.SessionID = "m1", "f1"
+	works := proto.Session{State: proto.StateWorking, Status: proto.StatusWorking, StateSince: hours(0)}
+	for _, c := range []struct {
+		name   string
+		worker proto.Session
+		source string
+		want   []string
+	}{
+		{"a helper, its worker works", works, sourceSpawned, []string{"w1"}},
+		{"a helper, its worker finished a turn since", proto.Session{State: proto.StateIdle, Status: proto.StatusIdle, StateSince: hours(0)}, sourceSpawned, []string{"w1"}},
+		{"a helper, its worker stopped before", proto.Session{State: proto.StateIdle, Status: proto.StatusIdle, StateSince: hours(-2)}, sourceSpawned, []string{"w1", "f1"}},
+		{"a helper, its worker failed as well", cutOff, sourceSpawned, []string{"w1", "f1"}},
+		{"another worker", works, "manual", []string{"w1", "f1"}},
+		{"its supervisor Agent", works, sourceLeader, []string{"w1", "f1"}},
+	} {
+		f := actorTask(c.worker)
+		f.Agents, f.Sessions = append(f.Agents, Agent{MachineID: "m1", SessionID: "f1", Source: c.source}), append(f.Sessions, failed)
+		var got []string
+		for _, s := range Accountable(f, testNow) {
+			got = append(got, s.SessionID)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v answer for it, want %v", c.name, got, c.want)
+		}
+	}
 }

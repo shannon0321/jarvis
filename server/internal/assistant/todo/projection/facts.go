@@ -137,6 +137,9 @@ type Handed struct{ At, Until time.Time }
 // sourceLeader marks a supervisor Agent's run: its turns are no work of the to-do.
 const sourceLeader = "leader"
 
+// sourceSpawned marks a helper that an Agent of the to-do started itself.
+const sourceSpawned = "spawned"
+
 // Ask is the to-do's own open ask (the list's ask): a conclusion's outcome (done, cannot, decide; "" a deployed task's
 // Please verify), the round it was asked in, how risky answering it is, and a decision's question, options and deadline.
 // Risk is the manager's rule (askRisk), which reads what the list does not carry (whether

@@ -40,7 +40,7 @@ const (
 
 // BoardRow is one open to-do as the to-do projection reads it: Phase, Actor (next_actor) and Since from its view,
 // Check its next supervision check, Decision the id of a decision open on it, Stalled the stall watch's words, Err
-// its runs' failure as a short code (workerror.BoardCode, workerror.StallCode).
+// the failure of a run that holds it as a short code (workerror.BoardCode).
 type BoardRow struct {
 	ID, Title, Phase, Actor, Parent string
 	Hidden                          bool

@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -502,6 +503,19 @@ func (s *Service) newDecisionsDomain() *decisions.Domain {
 	return d
 }
 
+// decisionTool runs a tool of the owner's queue. A question about a to-do that the owner has not seen is what the run
+// that asked it came to, as one passed on with ask_escalate is (toolAskEscalate).
+func (s *Service) decisionTool(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+	res, err := s.decisions.Tool(ctx, name, args)
+	var put decisions.UpsertResult
+	if name == "decision_request" && err == nil && !res.IsError && len(res.Content) > 0 && json.Unmarshal([]byte(res.Content[0].Text), &put) == nil &&
+		put.Changed && put.Decision.State == decisions.StatePending { // a refusal reads as none
+		s.supervise.runs.NoteEffect(call.SessionID, put.Decision.TodoID,
+			supervision.RunSummary{Action: supervision.EffectQuestion, Detail: put.Decision.Card.Title}, time.Now())
+	}
+	return res, err
+}
+
 type decisionsHost struct{ s *Service }
 
 // NoteTodo adds line to to-do id's notes, as an edit of the to-do (which refuses a to-do that is not there).
@@ -558,8 +572,23 @@ func (h decisionsHost) TodoRoute(ctx context.Context, id string) (decisions.Todo
 		}
 		return &decisions.Session{Machine: a.MachineID, ID: a.SessionID}
 	}
-	return decisions.TodoRoute{Found: true, Open: taskOpen(t), Supervisor: live(todoSupervisorAgent(t)), Worker: live(workerAgent(t)),
-		Waiting: t.Supervision != nil && supervision.Quiescent(t.Supervision.ControlPhaseFor(t))}, nil
+	out := decisions.TodoRoute{Found: true, Open: taskOpen(t), Supervisor: live(todoSupervisorAgent(t)), Worker: live(workerAgent(t)),
+		Waiting: t.Supervision != nil && supervision.Quiescent(t.Supervision.ControlPhaseFor(t))}
+	if row, ok := h.s.reviewedWorker(t); ok && taskAgentSettled(row) {
+		out.Last = row.LastText
+	} else if t.Supervision != nil && len(t.Supervision.Control.Inputs) == 1 {
+		for _, a := range t.Agents {
+			if a.Active() && !isTodoSupervisorRow(t, a) {
+				if _, asked := t.Supervision.Control.Inputs[h.s.sessionKey(a.MachineID, a.SessionID)]; asked {
+					if row, listed := h.s.rawNodeSession(h.s.canonical(a.MachineID), a.SessionID); listed && taskAgentSettled(row) {
+						out.Last = row.LastText
+					}
+					break
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 // RefTodos are the open to-dos whose pull request is ref.

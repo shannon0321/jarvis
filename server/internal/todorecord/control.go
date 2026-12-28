@@ -45,11 +45,13 @@ type DoneReport struct {
 	Evidence []string  `json:"evidence,omitempty"`
 }
 
-// WorkerInput is the question or blocker a worker reported, open until its supervisor replies.
+// WorkerInput is the question or blocker a worker reported, open until its supervisor replies. Turn is the causal
+// coordinate of the turn that asked it ("" from an older build).
 type WorkerInput struct {
 	ID   string    `json:"id"`
 	At   time.Time `json:"at"`
 	Text string    `json:"text"`
+	Turn string    `json:"turn,omitempty"`
 }
 
 // WorkerAnswer is one delivered reply. A turn can answer several questions or have no supervision run at all.

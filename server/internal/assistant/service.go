@@ -1166,6 +1166,7 @@ func (s *Service) endTurnContext(ctx context.Context, r SessionRef) bool {
 		s.logf("causality: end turn: %v", err)
 	}
 	s.turnMoved(r.SessionID, func() { s.turnCtx.Ended(r.SessionID) })
+	s.supervise.stalls.SupervisorTurnEnded(r.SessionID)
 	_, stamped := s.turns.End(r.SessionID)
 	return stamped
 }

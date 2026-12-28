@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -555,26 +556,37 @@ func TestAStallTellsTheAppsWhenItsCardChanges(t *testing.T) {
 		if !shown {
 			return ""
 		}
-		return st.Reason + st.Since.String()
+		return fmt.Sprintf("%s@%s:%v", st.Reason, st.Since, st.Escalated)
 	}
-	for i, status := range []string{proto.StatusWorking, proto.StatusOffline, proto.StatusOffline, proto.StatusOffline, proto.StatusWorking, proto.StatusWorking} {
-		at := now.Add(time.Duration(i) * time.Minute)
-		row := workerRow(w, status, at.Add(-time.Minute))
+	for i, step := range []struct {
+		offset time.Duration
+		status string
+	}{
+		{0, proto.StatusWorking},
+		{time.Minute, proto.StatusOffline},
+		{2 * time.Minute, proto.StatusOffline},
+		{1*time.Minute + supervision.StallRecoverWithin, proto.StatusOffline}, // escalates with same Reason and Since
+		{2*time.Minute + supervision.StallRecoverWithin, proto.StatusOffline},
+		{3*time.Minute + supervision.StallRecoverWithin, proto.StatusWorking},
+		{4*time.Minute + supervision.StallRecoverWithin, proto.StatusWorking},
+	} {
+		at := now.Add(step.offset)
+		row := workerRow(w, step.status, at.Add(-time.Minute))
 		f.setSessions(w.MachineID, row)
 		current, _ := s.todoNow(todo.ID)
 		clearPending(s)
 		before, told := card(), pushes
-		s.stallWatch(t.Context(), current, []proto.Session{row}, machineSessions{}, at, func() time.Duration { return 0 })
+		s.stallWatch(t.Context(), current, []proto.Session{row}, machineSessions{}, at, func() time.Duration { return 0 }, nil)
 		want := 0
 		if card() != before {
 			want, changes = 1, changes+1
 		}
 		if pushes-told != want {
-			t.Fatalf("minute %d (%s): the card went from %q to %q and the apps were told %d times", i, status, before, card(), pushes-told)
+			t.Fatalf("step %d (%s): the card went from %q to %q and the apps were told %d times", i, step.status, before, card(), pushes-told)
 		}
 	}
-	if changes < 2 || card() != "" {
-		t.Fatalf("the stall did not start and end: %d changes, now %q", changes, card())
+	if changes < 3 || card() != "" {
+		t.Fatalf("the stall did not start, escalate, and end: %d changes, now %q", changes, card())
 	}
 }
 

@@ -165,7 +165,8 @@ func (s *Service) mainBoardRows(ctx context.Context) []turnctx.BoardRow {
 	}
 	todoRead.Close()
 	stalls, decided, failed := map[string]string{}, map[string]string{}, map[string]string{}
-	views := s.openTodoViews(ctx, list, func(f projection.Facts) { failed[f.ID] = workerror.BoardCode(f.Sessions) })
+	now := s.todoViewNow()
+	views := s.openTodoViews(ctx, list, func(f projection.Facts) { failed[f.ID] = workerror.BoardCode(projection.Accountable(f, now)) })
 	for _, st := range s.supervise.stalls.All() {
 		stalls[st.ID] = st.Words()
 	}
@@ -178,7 +179,7 @@ func (s *Service) mainBoardRows(ctx context.Context) []turnctx.BoardRow {
 	for _, t := range list {
 		if v := views[t.ID]; v.Phase != assistantwire.TodoPhaseSomeday {
 			r := turnctx.BoardRow{ID: t.ID, Title: t.Title, Phase: v.Phase, Actor: v.NextActor, Since: cmp.Or(v.Since, t.UpdatedAt), Decision: decided[t.ID],
-				Stalled: stalls[t.ID], Err: cmp.Or(failed[t.ID], workerror.StallCode(stalls[t.ID])),
+				Stalled: stalls[t.ID], Err: failed[t.ID],
 				Steps: v.Steps, WaitingOn: v.WaitingOn, Unblocks: v.Unblocks}
 			if parent := views[t.PartOf]; parent.Phase != "" && parent.Phase != assistantwire.TodoPhaseDone && parent.Phase != assistantwire.TodoPhaseSomeday {
 				r.Parent = t.PartOf

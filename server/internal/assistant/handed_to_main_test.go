@@ -212,8 +212,7 @@ func asJSON(t *testing.T, v any) []byte {
 
 var listedTimeRe = regexp.MustCompile(`\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z`)
 
-// settle makes the rows the same in every run: the to-do's id is givenToMainID, the times stand a minute apart in their
-// order, and what the question does not read is left out.
+// settle leaves out what the question does not read, and settles the rows.
 func (g *givenToMain) settle(t *testing.T, id string) {
 	t.Helper()
 	rows := []*map[string]any{&g.Asks, &g.WithMain, &g.AsksAnew}
@@ -222,7 +221,14 @@ func (g *givenToMain) settle(t *testing.T, id string) {
 			delete(*row, key)
 		}
 	}
-	raw := string(asJSON(t, []any{g.Asks, g.WithMain, g.AsksAnew}))
+	settleRows(t, id, rows...)
+}
+
+// settleRows makes the rows the same in every run: the to-do's id is givenToMainID, and the times stand a minute apart in
+// their order.
+func settleRows(t *testing.T, id string, rows ...*map[string]any) {
+	t.Helper()
+	raw := string(asJSON(t, rows))
 	times := map[string]time.Time{}
 	for _, at := range listedTimeRe.FindAllString(raw, -1) {
 		times[at], _ = time.Parse(time.RFC3339Nano, at)
