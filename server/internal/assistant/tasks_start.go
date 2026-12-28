@@ -1069,13 +1069,44 @@ type planExecutionHistoryStore interface {
 	TaskPlansMadeSince(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error)
 }
 
+type planVersionStore interface {
+	PlanVersion() uint64
+}
+
+func clonePlanHistory(src []*TaskPlan) []*TaskPlan {
+	out := make([]*TaskPlan, len(src))
+	for i, p := range src {
+		if p == nil {
+			continue
+		}
+		cp := *p
+		cp.Tasks = slices.Clone(p.Tasks)
+		out[i] = &cp
+	}
+	return out
+}
+
 // planExecutionHistory lists every started or dismissed plan across conversations. Main-chat handoffs move open
 // to-dos without moving their plans, so no single Origin/Supervisor/historical conversation is a complete search scope.
+// When backed by a versioned store (db.DB), the decoded list is cached in memory and reloaded only when a plan changes.
 func (s *Service) planExecutionHistory(ctx context.Context) ([]*TaskPlan, error) {
 	if st := s.store(); st != nil {
 		history, ok := st.(planExecutionHistoryStore)
 		if !ok {
 			return nil, errTaskPlanHistory
+		}
+		pv, versioned := st.(planVersionStore)
+		var storeVer, localVer uint64
+		if versioned {
+			storeVer, localVer = pv.PlanVersion(), s.tasks.planLocalGen.Load()
+			s.tasks.planHistoryMu.Lock()
+			if s.tasks.planHistoryOK && s.tasks.planHistoryStore == st &&
+				s.tasks.planHistoryStoreVer == storeVer && s.tasks.planHistoryLocalVer == localVer {
+				cached := clonePlanHistory(s.tasks.planHistory)
+				s.tasks.planHistoryMu.Unlock()
+				return cached, nil
+			}
+			s.tasks.planHistoryMu.Unlock()
 		}
 		rows, err := history.TaskPlansMadeSince(ctx, time.Time{})
 		if err != nil {
@@ -1084,6 +1115,15 @@ func (s *Service) planExecutionHistory(ctx context.Context) ([]*TaskPlan, error)
 		plans := make([]*TaskPlan, 0, len(rows))
 		for _, row := range rows {
 			plans = append(plans, planFromRow(row))
+		}
+		if versioned && pv.PlanVersion() == storeVer && s.tasks.planLocalGen.Load() == localVer {
+			s.tasks.planHistoryMu.Lock()
+			s.tasks.planHistory = clonePlanHistory(plans)
+			s.tasks.planHistoryStore = st
+			s.tasks.planHistoryStoreVer = storeVer
+			s.tasks.planHistoryLocalVer = localVer
+			s.tasks.planHistoryOK = true
+			s.tasks.planHistoryMu.Unlock()
 		}
 		return plans, nil
 	}

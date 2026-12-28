@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -21,7 +22,8 @@ type runtimeRegistry struct {
 	serial int
 	conns  map[int]*runtimeConn
 	// owner: session id -> the runtime listing it (the newest connection wins when two list the same id).
-	owner map[string]*runtimeConn
+	owner  map[string]*runtimeConn
+	idsGen uint64 // bumped whenever owner membership or ownership changes
 	// watching: sessions the hub watches -> the last seq pushed for each, so a runtime that reconnects is asked to
 	// watch them again from where the phone is.
 	watching    map[string]int
@@ -532,9 +534,17 @@ func (b *runtimeRegistry) recomputeOwners() {
 		}
 		h.mu.Unlock()
 	}
+	prev := b.owner
+	changed := len(prev) != len(best)
 	b.owner = make(map[string]*runtimeConn, len(best))
 	for id, c := range best {
 		b.owner[id] = c.h
+		if !changed && prev[id] != c.h {
+			changed = true
+		}
+	}
+	if changed {
+		b.idsGen++
 	}
 }
 
@@ -665,6 +675,68 @@ func (b *runtimeRegistry) ownerOf(id string) *runtimeConn {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.owner[id]
+}
+
+type runtimeRowMeta struct {
+	connSerial int
+	rowVersion uint64
+	transcript string
+	agy        agy.Ref
+}
+
+// appendSessionsMeta appends every connected runtime's sessions to dst together with each row's cache metadata
+// (connection serial, per-row version, transcript id and agy ref) under a single registry lock pass.
+func (b *runtimeRegistry) appendSessionsMeta(dst []proto.Session) ([]proto.Session, []runtimeRowMeta, uint64) {
+	if b == nil {
+		return dst, nil, 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	conns := make([]*runtimeConn, 0, len(b.conns))
+	for _, h := range b.conns {
+		conns = append(conns, h)
+	}
+	sort.Slice(conns, func(i, j int) bool { return conns[i].serial < conns[j].serial })
+	var meta []runtimeRowMeta
+	for _, h := range conns {
+		h.mu.Lock()
+		if len(h.sessions) != 0 && h.rowVers == nil {
+			h.rowVers = make(map[string]uint64, len(h.sessions))
+			for i := range h.sessions {
+				h.rowSeq++
+				h.rowVers[h.sessions[i].SessionID] = h.rowSeq
+			}
+		}
+		for i := range h.sessions {
+			id := h.sessions[i].SessionID
+			if b.owner[id] == h {
+				row := h.sessions[i]
+				h.stampDriverLocked(&row)
+				if compact := b.compactions[id]; compact != nil {
+					row.Compaction = compact.State()
+				}
+				dst = append(dst, row)
+				meta = append(meta, runtimeRowMeta{
+					connSerial: h.serial,
+					rowVersion: h.rowVers[id],
+					transcript: h.transcripts[id],
+					agy:        h.agys[id],
+				})
+			}
+		}
+		h.mu.Unlock()
+	}
+	beforeAway := len(dst)
+	dst = b.appendAway(dst)
+	for i := beforeAway; i < len(dst); i++ {
+		id := dst[i].SessionID
+		meta = append(meta, runtimeRowMeta{
+			connSerial: -1,
+			rowVersion: 0, // away rows are short-lived; never cached across ticks
+			transcript: b.awayTranscript(id),
+		})
+	}
+	return dst, meta, b.idsGen
 }
 
 // appendSessions appends every connected runtime's sessions to dst, each id once, in the order the runtimes connected:

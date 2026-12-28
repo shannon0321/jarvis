@@ -28,6 +28,8 @@ type State struct {
 	persistMu sync.Mutex
 	mu        sync.Mutex
 	records   map[string]Record
+	version   uint64
+	versions  map[string]uint64
 	persist   func(id string, v Record)
 	// loading: the hub's copy has yet to come (Serve opens it before loadState runs, which closes it). Until then a
 	// session missing from Sessions may still be Persona's. Nil once loaded.
@@ -150,6 +152,14 @@ func ReadLegacyState(path string, logf func(string, ...any)) map[string]Record {
 	return f.Sessions
 }
 
+func (s *State) bumpLocked(id string) {
+	s.version++
+	if s.versions == nil {
+		s.versions = make(map[string]uint64)
+	}
+	s.versions[id] = s.version
+}
+
 // Merge adds sessions loaded from the hub without overwriting ones touched since the node started.
 func (s *State) Merge(m map[string]Record) {
 	s.mu.Lock()
@@ -160,6 +170,7 @@ func (s *State) Merge(m map[string]Record) {
 		}
 		if _, ok := s.records[id]; !ok {
 			s.records[id] = v
+			s.bumpLocked(id)
 		}
 	}
 }
@@ -243,6 +254,7 @@ func (s *State) SetUltracode(id string, rec UltracodeRecord) bool {
 	}
 	v.Ultracode = &rec
 	s.records[id] = v
+	s.bumpLocked(id)
 	persist := s.persist
 	s.mu.Unlock()
 	if persist != nil {
@@ -291,6 +303,7 @@ func (s *State) RestoreLaunch(id string, prev Record, had bool, launcher string)
 	}
 	v.PendingSwitch = nil
 	s.records[id] = v
+	s.bumpLocked(id)
 	persist := s.persist
 	s.mu.Unlock()
 	if persist != nil {
@@ -316,6 +329,7 @@ func (s *State) AdoptSwitch(id string, v Record) {
 		v = cur
 	}
 	s.records[id] = v
+	s.bumpLocked(id)
 	persist := s.persist
 	s.mu.Unlock()
 	if persist != nil {
@@ -358,6 +372,7 @@ func (s *State) Update(id string, change func(v *Record) bool) bool {
 		return true
 	}
 	s.records[id] = v
+	s.bumpLocked(id)
 	persist := s.persist
 	s.mu.Unlock()
 	if persist != nil {
@@ -417,6 +432,14 @@ func (s *State) Get(id string) (Record, bool) {
 	defer s.mu.Unlock()
 	v, ok := s.records[id]
 	return v, ok
+}
+
+// GetVersioned returns id's record together with its monotonic per-session version under one lock acquisition.
+func (s *State) GetVersioned(id string) (Record, uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.records[id]
+	return v, s.versions[id], ok
 }
 
 // Panes returns the remembered pane of every session (herdr pane ids are not reused while the server lives).
@@ -490,6 +513,7 @@ func (s *State) Put(id string, v Record) bool {
 		}
 	}
 	s.records[id] = v
+	s.bumpLocked(id)
 	persist := s.persist
 	s.mu.Unlock()
 	if persist != nil {

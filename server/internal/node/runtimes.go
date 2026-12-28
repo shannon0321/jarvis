@@ -22,6 +22,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
+	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
 	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
 	"github.com/shannon0321/jarvis/server/internal/node/taskinput"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
@@ -183,6 +184,8 @@ type runtimeConn struct {
 	listed   bool            // a runtime.sessions arrived on this connection: before that nobody knows what it runs
 	sessions []proto.Session // its last runtime.sessions
 	rowIndex map[string]int  // first position of each session id, under mu with sessions
+	rowVers  map[string]uint64
+	rowSeq   uint64
 	// watches: the latest session.watch this connection was sent for each session the hub watches. The token counter is
 	// per connection and is never reset while it can have an RPC outstanding, so a late error cannot end a newer attempt
 	// or a later hub watch.
@@ -299,12 +302,22 @@ func (h *runtimeConn) row(id string) (proto.Session, bool) {
 // setSessionsLocked replaces the list and its index together. The caller holds
 // h.mu. Once published, a list's rows can be read outside the lock.
 func (h *runtimeConn) setSessionsLocked(rows []proto.Session) {
+	prevRows, prevIndex, prevVers := h.sessions, h.rowIndex, h.rowVers
 	h.sessions = rows
 	h.rowIndex = nil
+	h.rowVers = nil
 	if len(rows) != 0 {
 		h.rowIndex = make(map[string]int, len(rows))
+		h.rowVers = make(map[string]uint64, len(rows))
 		for i := len(rows) - 1; i >= 0; i-- {
-			h.rowIndex[rows[i].SessionID] = i
+			id := rows[i].SessionID
+			h.rowIndex[id] = i
+			if oldIdx, ok := prevIndex[id]; ok && oldIdx < len(prevRows) && prevVers[id] != 0 && runtimeadapter.SameRow(prevRows[oldIdx], rows[i]) {
+				h.rowVers[id] = prevVers[id]
+			} else {
+				h.rowSeq++
+				h.rowVers[id] = h.rowSeq
+			}
 		}
 	}
 }

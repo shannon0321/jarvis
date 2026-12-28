@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
@@ -380,6 +381,14 @@ type tasksState struct {
 	turns turnsState
 	// quiet: the verdicts on task Agents' turns with no output, and the agents Persona's Stop interrupted (silent_turns.go).
 	quiet quietTurns
+	// planHistory caches planExecutionHistory across reads while the store's PlanVersion and local writes stay unchanged.
+	planHistoryMu       sync.Mutex
+	planHistory         []*TaskPlan
+	planHistoryStore    Store
+	planHistoryStoreVer uint64
+	planHistoryLocalVer uint64
+	planHistoryOK       bool
+	planLocalGen        atomic.Uint64
 }
 
 func newTasksState() tasksState {
@@ -394,6 +403,10 @@ func newTasksState() tasksState {
 
 // ---- plans and the feed: storage ----
 
+func (s *Service) invalidatePlanHistory() {
+	s.tasks.planLocalGen.Add(1)
+}
+
 func (s *Service) savePlan(ctx context.Context, p *TaskPlan) error {
 	st := s.store()
 	if st == nil {
@@ -403,8 +416,12 @@ func (s *Service) savePlan(ctx context.Context, p *TaskPlan) error {
 		return nil
 	}
 	raw, _ := json.Marshal(p.Tasks)
-	return s.taskWorkflow.SavePlan(ctx, db.TaskPlanRow{ID: p.ID, Conversation: p.Conversation, Tasks: raw, State: p.State,
+	err := s.taskWorkflow.SavePlan(ctx, db.TaskPlanRow{ID: p.ID, Conversation: p.Conversation, Tasks: raw, State: p.State,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt})
+	if err == nil {
+		s.invalidatePlanHistory()
+	}
+	return err
 }
 
 func (s *Service) hookPlan(ctx context.Context, machine string, p *TaskPlan) error {
@@ -486,7 +503,11 @@ func (s *Service) movePlan(ctx context.Context, p *TaskPlan, from string) (bool,
 		return s.tasks.plans.Move(p, from), nil
 	}
 	raw, _ := json.Marshal(p.Tasks)
-	return s.taskWorkflow.MovePlan(ctx, db.TaskPlanRow{ID: p.ID, State: p.State, Tasks: raw, UpdatedAt: p.UpdatedAt}, from)
+	ok, err := s.taskWorkflow.MovePlan(ctx, db.TaskPlanRow{ID: p.ID, State: p.State, Tasks: raw, UpdatedAt: p.UpdatedAt}, from)
+	if ok && err == nil {
+		s.invalidatePlanHistory()
+	}
+	return ok, err
 }
 
 // patchPlanTask changes task i of started plan planID with change, writes the plan back and tells the apps. The plan
@@ -507,6 +528,7 @@ func (s *Service) patchPlanTask(ctx context.Context, planID string, i int, chang
 	})
 	if edited {
 		if err == nil && row != nil {
+			s.invalidatePlanHistory()
 			s.event(ctx, map[string]any{"type": "task_plan", "plan": s.planWithSpace(ctx, planFromRow(*row))})
 		}
 		return err

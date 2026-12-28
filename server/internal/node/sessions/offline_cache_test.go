@@ -34,3 +34,28 @@ func TestOfflineCacheUsesScopeAndDoesNotChangeCachedRows(t *testing.T) {
 		t.Fatalf("scope change, invalidation and expiry should each rescan, got %d scans", scans)
 	}
 }
+
+func TestRuntimeOfflineCacheKeysScopeAndExpiry(t *testing.T) {
+	t.Parallel()
+	clock := &fakeClock{at: time.Unix(2000, 0)}
+	var cache RuntimeOfflineCache
+	key := RuntimeOfflineKey{ConnSerial: 1, RowVersion: 1, StateVersion: 2, Transcript: "t1"}
+	entry := RuntimeOfflineEntry{Key: key, Row: proto.Session{SessionID: "r1", Title: "Cached"}, Hidden: []string{"t1"}, Forkable: true}
+	cache.Put(clock, "home", "r1", entry)
+
+	got, ok := cache.Lookup(clock, "home", "r1", key)
+	if !ok || got.Row.Title != "Cached" || !got.Forkable || len(got.Hidden) != 1 {
+		t.Fatalf("hit = %+v, %v", got, ok)
+	}
+	if _, ok := cache.Lookup(clock, "home", "r1", RuntimeOfflineKey{ConnSerial: 1, RowVersion: 2, StateVersion: 2, Transcript: "t1"}); ok {
+		t.Fatal("row version bump must miss")
+	}
+	if _, ok := cache.Lookup(clock, "other", "r1", key); ok {
+		t.Fatal("scope change must miss")
+	}
+	cache.Put(clock, "home", "r1", entry)
+	clock.at = clock.at.Add(21 * time.Second)
+	if _, ok := cache.Lookup(clock, "home", "r1", key); ok {
+		t.Fatal("expired entry must miss")
+	}
+}

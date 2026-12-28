@@ -597,3 +597,50 @@ func TestRuntimeSeenGoesToARuntimeThatAsks(t *testing.T) {
 		t.Fatalf("a session of no runtime: %v", err)
 	}
 }
+
+// A second sessionList build with no changes reuses the cached offline runtime row and resting transcript rows
+// without repeating disk transcript lookups (View 2 P1-6); mutating the runtime row or state invalidates the entry.
+func TestSecondListBuildSkipsOfflineTranscriptLookups(t *testing.T) {
+	n, _ := runtimeNode(t)
+	t.Cleanup(freshOffline)
+	host := dialRuntime(t, n, paseoHello())
+	now := time.Now()
+	trPath := writeTranscript(t, n.home, "/w/app", sdkSession, now,
+		userLine("u1", now, "original prompt"), assistantLine("a1", now, "original answer"))
+	row := map[string]any{"session_id": "paseo-off", "agent": "claude", "cwd": "/w/app", "status": "offline", "transcript": sdkSession}
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{row}})
+	waitFor(t, "offline runtime listed", func() bool {
+		r, ok := listed(t, n)["paseo-off"]
+		return ok && r.LastText == "original answer"
+	})
+	first := listed(t, n)["paseo-off"]
+	if first.Capabilities == nil || !first.Capabilities.Fork {
+		t.Fatalf("first build fork support = %+v, want true", first.Capabilities)
+	}
+
+	// Remove the transcript file from disk without changing the runtime row or invalidating OfflineCache:
+	// pass #2 must serve the cached offline row and fork support without looking up the transcript on disk.
+	if err := os.Remove(trPath); err != nil {
+		t.Fatal(err)
+	}
+	second := listed(t, n)["paseo-off"]
+	if second.Rev != first.Rev || second.LastText != "original answer" || second.Capabilities == nil || !second.Capabilities.Fork {
+		t.Fatalf("second build re-read transcript instead of hitting offline cache: %+v", second)
+	}
+
+	// Appending to the transcript and updating the runtime row (or forgetting offline cache) refreshes from disk.
+	writeTranscript(t, n.home, "/w/app", sdkSession, now.Add(time.Second),
+		userLine("u1", now, "original prompt"), assistantLine("a1", now, "original answer"),
+		userLine("u2", now.Add(time.Second), "follow up"), assistantLine("a2", now.Add(time.Second), "updated answer after refresh"))
+	row["title"] = "Renamed offline session"
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{row}})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		r, ok := listed(t, n)["paseo-off"]
+		if ok && r.Title == "Renamed offline session" && r.Rev > first.Rev {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("after runtime row change, got %+v (first.Rev=%d)", listed(t, n)["paseo-off"], first.Rev)
+}

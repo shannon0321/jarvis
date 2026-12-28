@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"modernc.org/sqlite"
@@ -53,7 +54,12 @@ type DB struct {
 	closeDone     chan struct{}
 	closeErr      error
 	conversations conversationFences
+	planGen       atomic.Uint64
 }
+
+// PlanVersion returns a monotonic counter bumped on every task_plans write, so the manager can cache
+// planExecutionHistory and reload only when a plan changes.
+func (d *DB) PlanVersion() uint64 { return d.planGen.Load() }
 
 // Open creates the database file if necessary and applies its pending migrations.
 func Open(ctx context.Context, path string, sets Sets) (*DB, error) {

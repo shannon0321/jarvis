@@ -38,6 +38,9 @@ type FeedRow struct {
 func (d *DB) CreateTaskPlan(ctx context.Context, p TaskPlanRow) error {
 	_, err := d.pool.Exec(ctx, `INSERT INTO task_plans (id, conversation, tasks, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`,
 		p.ID, p.Conversation, p.Tasks, p.State, p.CreatedAt, p.UpdatedAt)
+	if err == nil {
+		d.planGen.Add(1)
+	}
 	return err
 }
 
@@ -125,7 +128,11 @@ func (d *DB) UpdateTaskPlan(ctx context.Context, id, from, to string, tasks json
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	if tag.RowsAffected() == 1 {
+		d.planGen.Add(1)
+		return true, nil
+	}
+	return false, nil
 }
 
 // EditStartedPlanTask applies edit to the current task while holding the database row lock.
@@ -152,6 +159,7 @@ func (d *DB) EditStartedPlanTask(ctx context.Context, id string, index int, edit
 	if err != nil || row.ID == "" {
 		return nil, err
 	}
+	d.planGen.Add(1)
 	return &row, nil
 }
 
@@ -161,6 +169,10 @@ const compareTaskQueueSQL = `UPDATE task_plans SET tasks = json_set(tasks, '$[' 
 // CompareTaskQueue changes one authorized start's queue only if it is still the entry the dispatcher read.
 func (d *DB) CompareTaskQueue(ctx context.Context, id string, index int, todoID string, before, after json.RawMessage, at time.Time) (bool, error) {
 	tag, err := d.pool.Exec(ctx, compareTaskQueueSQL, id, index, todoID, before, after, at)
+	if err == nil && tag.RowsAffected() == 1 {
+		d.planGen.Add(1)
+		return true, nil
+	}
 	return tag.RowsAffected() == 1, err
 }
 
@@ -199,6 +211,9 @@ func (d *DB) ClaimUnstartedTaskQueue(ctx context.Context, planID string, index i
 		claimed = tag.RowsAffected() == 1
 		return err
 	})
+	if claimed && err == nil {
+		d.planGen.Add(1)
+	}
 	return claimed && err == nil, err
 }
 

@@ -22,6 +22,19 @@ const offlineWindow = sessions.OfflineWindow
 var offlineCache struct {
 	sync.Mutex
 	sessions.OfflineCache
+	runtime sessions.RuntimeOfflineCache
+}
+
+func (n *Node) lookupRuntimeOffline(id string, key sessions.RuntimeOfflineKey) (sessions.RuntimeOfflineEntry, bool) {
+	offlineCache.Lock()
+	defer offlineCache.Unlock()
+	return offlineCache.runtime.Lookup(sessionClock{}, n.offlineCacheKey(), id, key)
+}
+
+func (n *Node) putRuntimeOffline(id string, entry sessions.RuntimeOfflineEntry) {
+	offlineCache.Lock()
+	defer offlineCache.Unlock()
+	offlineCache.runtime.Put(sessionClock{}, n.offlineCacheKey(), id, entry)
 }
 
 func (n *Node) appendOffline(dst []proto.Session, live map[string]bool) []proto.Session {
@@ -48,6 +61,7 @@ func (n *Node) setKept(ids []string) {
 func forgetOfflineScan() {
 	offlineCache.Lock()
 	offlineCache.Invalidate()
+	offlineCache.runtime.Invalidate()
 	offlineCache.Unlock()
 }
 

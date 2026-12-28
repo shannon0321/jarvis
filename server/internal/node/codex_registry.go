@@ -405,6 +405,9 @@ type listPass struct {
 	// App's state database first, 1,100 globs a second with 550 rows.
 	apps     map[string]*desktop.Sidebar
 	rollouts codex.RolloutLookup
+	// offlineForkable caches fork support for offline rows that already came from OfflineCache / RuntimeOfflineCache
+	// so DecorateKeptRow does not stat transcript files on disk every tick.
+	offlineForkable map[string]bool
 }
 
 // runtimeOf is the runtime session that names Codex thread as its conversation; the zero claim when none does.

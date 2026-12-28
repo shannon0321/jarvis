@@ -63,8 +63,13 @@ func BenchmarkFeedPlans(b *testing.B) {
 // countingPlans counts the plan reads that reach the database; with failBatch set, the batch read fails.
 type countingPlans struct {
 	*db.DB
-	one, batch atomic.Int64
-	failBatch  atomic.Bool
+	one, batch, history atomic.Int64
+	failBatch           atomic.Bool
+}
+
+func (c *countingPlans) TaskPlansMadeSince(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error) {
+	c.history.Add(1)
+	return c.DB.TaskPlansMadeSince(ctx, since)
 }
 
 func (c *countingPlans) TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) {
@@ -131,5 +136,46 @@ func TestFeedReadsPlansInOneQuery(t *testing.T) {
 	items, plans, err := s.feed(ctx, conversation, time.Time{})
 	if err != nil || len(items) != len(ids)+2 || len(plans) != 0 {
 		t.Fatalf("failed plan read: %d items, %d plans, %v", len(items), len(plans), err)
+	}
+}
+
+func TestPlanExecutionHistoryCachesUntilPlanChanges(t *testing.T) {
+	st := &countingPlans{DB: todoTestDB(t)}
+	s := newServiceOn(t, newFakeHub(), st)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	p1 := &TaskPlan{ID: "plan_cache_1", Conversation: "conv1", State: planStarted, CreatedAt: now, UpdatedAt: now,
+		Tasks: []PlanTask{{Title: "First", Prompt: "do 1", Machine: "box", Cwd: "/code/app"}}}
+	if err := s.savePlan(ctx, p1); err != nil {
+		t.Fatal(err)
+	}
+	got1, err := s.planExecutionHistory(ctx)
+	if err != nil || len(got1) != 1 || st.history.Load() != 1 {
+		t.Fatalf("first read: len=%d queries=%d err=%v", len(got1), st.history.Load(), err)
+	}
+	// Mutating the caller's returned slice must not poison the cached copy.
+	got1[0].Tasks[0].Title = "mutated"
+	got2, err := s.planExecutionHistory(ctx)
+	if err != nil || len(got2) != 1 || got2[0].Tasks[0].Title != "First" || st.history.Load() != 1 {
+		t.Fatalf("second read must hit cache with isolated copy: len=%d title=%q queries=%d err=%v", len(got2), got2[0].Tasks[0].Title, st.history.Load(), err)
+	}
+	// Saving a new plan invalidates the cache and reloads.
+	p2 := &TaskPlan{ID: "plan_cache_2", Conversation: "conv1", State: planStarted, CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second),
+		Tasks: []PlanTask{{Title: "Second", Prompt: "do 2", Machine: "box", Cwd: "/code/app"}}}
+	if err := s.savePlan(ctx, p2); err != nil {
+		t.Fatal(err)
+	}
+	got3, err := s.planExecutionHistory(ctx)
+	if err != nil || len(got3) != 2 || st.history.Load() != 2 {
+		t.Fatalf("post-save read: len=%d queries=%d err=%v", len(got3), st.history.Load(), err)
+	}
+	// Patching a started task also invalidates the cache.
+	if err := s.patchPlanTask(ctx, p2.ID, 0, func(pt *PlanTask) { pt.Title = "Second updated" }); err != nil {
+		t.Fatal(err)
+	}
+	got4, err := s.planExecutionHistory(ctx)
+	if err != nil || len(got4) != 2 || got4[1].Tasks[0].Title != "Second updated" || st.history.Load() != 3 {
+		t.Fatalf("post-patch read: len=%d title=%q queries=%d err=%v", len(got4), got4[1].Tasks[0].Title, st.history.Load(), err)
 	}
 }
