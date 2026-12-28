@@ -95,17 +95,22 @@ type A2AMessage struct {
 	Executable string
 }
 
-// RenderA2AMessage is m as its recipient receives it: the canonical a2a envelope, then the note and the text.
+// RenderA2AMessage is m as its recipient receives it: one short peer note and the sender's text. Callers that
+// relay the message wrap it in a single message_source context block rather than a second envelope.
 func RenderA2AMessage(m A2AMessage) string {
-	return FormatPersonaEnvelope(proto.PersonaEnvelope{ID: m.ID, Channel: proto.EnvelopeChannelA2a, Kind: "peer_message",
-		FromSession: m.Session, Title: m.Title, Machine: m.Machine}, render("agents/a2a_message", m))
+	return render("agents/a2a_message", m)
 }
 
-// PeerMessageWords is the sender's words of a peer Agent's message (RenderA2AMessage): what follows its a2a envelope
-// and the one note Persona put before them. ok is false for any other text, which keeps its own words.
+// PeerMessageWords is the sender's words of a peer Agent's message (RenderA2AMessage): what follows the peer note
+// (and, in older transcripts, its a2a envelope). ok is false for any other text, which keeps its own words.
 func PeerMessageWords(text string) (words string, ok bool) {
-	meta, body, ok := ParsePersonaEnvelope(strings.TrimSpace(text))
-	if !ok || meta.Channel != proto.EnvelopeChannelA2a || !strings.HasPrefix(body, "(Persona: ") {
+	body := injectedBody(text)
+	if meta, inner, hasEnv := ParsePersonaEnvelope(body); hasEnv {
+		if meta.Channel != proto.EnvelopeChannelA2a || !strings.HasPrefix(inner, "(Persona: ") {
+			return "", false
+		}
+		body = inner
+	} else if !strings.HasPrefix(body, "(Persona: peer message from ") {
 		return "", false
 	}
 	_, words, ok = strings.Cut(body, ")\n\n")

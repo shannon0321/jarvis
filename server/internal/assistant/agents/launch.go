@@ -334,12 +334,16 @@ func (s *Domain) resolveRun(ctx context.Context, start *Start, caller proto.Sess
 	return ResolveRun(start.pick(), tier, caller)
 }
 
+// a2aCreateWait bounds how long a2a_create blocks waiting for the Agent to start before returning the detached
+// "still starting" receipt; the background start itself keeps the full startTimeout (5 minutes).
+const a2aCreateWait = 60 * time.Second
+
 // a2aCreateResult waits for the start of m's Agent and says how it went: the new session, or why it did not start.
 // When it stops waiting first, it marks the start detached, so that a failure later reaches the caller as a notice.
 func (s *Domain) a2aCreateResult(ctx context.Context, st Store, m *message) (a2aCreated, error) {
 	if m.Start.Pending && !m.settled() {
 		s.Wake()
-		wait, cancel := s.clock.WithTimeout(ctx, s.startTimeout()+time.Second)
+		wait, cancel := s.clock.WithTimeout(ctx, min(a2aCreateWait, s.startTimeout()+time.Second))
 		defer cancel()
 		tick, stop := s.clock.Ticker(time.Second)
 		defer stop()

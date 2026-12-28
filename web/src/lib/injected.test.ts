@@ -129,14 +129,17 @@ describe("a peer Agent's A2A message", () => {
   const lead = `<persona-context kind="message-source" title="">\n{"kind":"conversation","conversation_id":"ses_sender","title":"Release checklist","relay_id":"${relay}"}\n</persona-context>\n`;
   const envelope = `<persona-envelope>{"v":1,"id":"${relay}","channel":"a2a","kind":"peer_message","from_session":"ses_sender","title":"Release checklist","machine":"computer_example"}</persona-envelope>\n`;
   const note = "(Persona: this message comes from your peer, the Agent session “Release checklist” (session_id ses_sender on machine_id computer_example); the user did not type it. You work as equals: carry your part forward on your own judgment. When you have done what it asks of you, need to agree with it on an interface or a decision, or are blocked on something it must do, decide for yourself to send it the result or the question with a2a_send (session_id \"ses_sender\"). A message that only informs you needs no answer. The user's approval rules and your task's limits still apply.)";
+  const shortNote = "(Persona: peer message from “Release checklist” (ses_sender on computer_example); not from the user. Reply if needed with `persona_call {\"name\":\"a2a_send\",\"arguments\":{\"session_id\":\"ses_sender\",\"text\":\"…\"}}`. No reply is needed for informational messages; your approval and task limits still apply.)";
   const words = "The build on ci.example.com is green.\n\nShip it when you are ready.";
   const peer = `${lead}${envelope}${note}\n\n${words}\n`;
+  const compactPeer = `${lead}${shortNote}\n\n${words}\n`;
 
   it("projects the sender's words as a message without collapsing it into a notice", () => {
-    expect(parseUserText(peer)).toEqual({ text: words, contexts: [expect.objectContaining({ kind: "message-source" })], files: [], photos: [] });
-
-    expect(parseInjected(peer)).toBeNull();
-    expect(injectedOf({ id: "x#0", seq: 1, role: "user", kind: "text", text: peer })).toBeNull();
+    for (const msg of [peer, compactPeer]) {
+      expect(parseUserText(msg)).toEqual({ text: words, contexts: [expect.objectContaining({ kind: "message-source" })], files: [], photos: [] });
+      expect(parseInjected(msg)).toBeNull();
+      expect(injectedOf({ id: "x#0", seq: 1, role: "user", kind: "text", text: msg })).toBeNull();
+    }
   });
 
   it.each([
@@ -147,6 +150,8 @@ describe("a peer Agent's A2A message", () => {
     ["an unclosed paragraph", `${lead}${envelope}${note.slice(0, -1)}\n\n${words}`],
     ["no words after the paragraph", `${lead}${envelope}${note}\n\n`],
     ["the owner's own quotation", `<persona-context kind="message-source" title="">{"author":"user"}</persona-context>\n${peer}`],
+    ["the owner's own compact quotation", `<persona-context kind="message-source" title="">{"author":"user"}</persona-context>\n${compactPeer}`],
+    ["compact note without conversation source", `${shortNote}\n\n${words}\n`],
   ])("leaves %s as it is", (_, text) => expect(withoutA2AHead(text)).toBe(text));
 });
 

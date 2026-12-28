@@ -26,7 +26,8 @@ func IsExchangeInput(it proto.Item, hasDisplayText func(string) bool) bool {
 		if cardExchangeInput(it) && it.From == "" && (it.Source == nil || it.Source.Kind != proto.SourceConversation) {
 			meta, found := readSourceMetadata(it.Text)
 			_, _, enveloped := ParsePersonaEnvelope(injectedBody(it.Text))
-			if !meta.protectsUser(found) && meta.Kind != proto.SourceConversation && !enveloped {
+			_, peerMsg := PeerMessageWords(it.Text)
+			if !meta.protectsUser(found) && meta.Kind != proto.SourceConversation && !enveloped && !peerMsg {
 				return false
 			}
 		}

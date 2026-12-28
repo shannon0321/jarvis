@@ -125,7 +125,15 @@ func TestPersonaCallLoadsToolsForOnlyTheCurrentConnection(t *testing.T) {
 		t.Fatalf("with the guide installed: %v", got)
 	}
 	out, failed := progressiveText(t, &c, ctx, `{"load":["todo_get","todo_list","not_a_tool","todo_list"]}`)
-	if want := "Loaded: todo_get, todo_list. Call them directly. Unknown tools: not_a_tool."; failed || out != want || notifications != 1 {
+	var loaded struct {
+		Tools   []declaration `json:"tools"`
+		Call    string        `json:"call"`
+		Unknown []string      `json:"unknown"`
+	}
+	if failed || json.Unmarshal([]byte(out), &loaded) != nil || len(loaded.Tools) != 2 ||
+		loaded.Tools[0].Name != "todo_get" || loaded.Tools[1].Name != "todo_list" ||
+		!strings.Contains(loaded.Call, `persona_call {"name":"<tool>","arguments":{...}}`) ||
+		!slices.Equal(loaded.Unknown, []string{"not_a_tool"}) || notifications != 1 {
 		t.Fatalf("load = %q (failed %v), notifications = %d", out, failed, notifications)
 	}
 	selected := progressiveList(t, &c, ctx)

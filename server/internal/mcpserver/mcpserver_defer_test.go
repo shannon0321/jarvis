@@ -386,10 +386,7 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 					t.Fatal(rpcErr)
 				}
 				instructions, _ := initialized.(map[string]any)["instructions"].(string)
-				want := "and call the tool directly"
-				if agy {
-					want = "{name, arguments}"
-				}
+				want := "{name, arguments}"
 				if !strings.Contains(instructions, "tool_info {name}") || !strings.Contains(instructions, "persona_call {query}") || !strings.Contains(instructions, "{load: [name]}") || !strings.Contains(instructions, want) {
 					t.Fatalf("initialize instructions = %q, want lookup and loading guidance including %q", instructions, want)
 				}
@@ -444,12 +441,12 @@ func TestRoleLazyLoadingDiscoveryAndInvocationAcrossHarnesses(t *testing.T) {
 						t.Fatalf("load %s failed: %s", inv.name, loadOut)
 					}
 					if agy {
-						if notified != 0 || !strings.Contains(loadOut, `"inputSchema"`) {
-							t.Fatalf("AGY load should return schema without notify: notified=%d out=%s", notified, loadOut)
+						if notified != 0 || !strings.Contains(loadOut, `"inputSchema"`) || !strings.Contains(loadOut, `"call":`) {
+							t.Fatalf("AGY load should return schema and call hint without notify: notified=%d out=%s", notified, loadOut)
 						}
 					} else {
-						if notified != idx+1 || !strings.Contains(loadOut, "Loaded: "+inv.name) {
-							t.Fatalf("standard load should notify and reveal tool: notified=%d out=%s", notified, loadOut)
+						if notified != idx+1 || !strings.Contains(loadOut, `"inputSchema"`) || !strings.Contains(loadOut, `"call":`) {
+							t.Fatalf("standard load should notify and return schema + call hint: notified=%d out=%s", notified, loadOut)
 						}
 						if after := toolNames(progressiveList(t, &c, ctx)); !slices.Contains(after, inv.name) {
 							t.Fatalf("standard load did not reveal %s in tools/list: %v", inv.name, after)

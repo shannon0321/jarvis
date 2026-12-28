@@ -82,7 +82,7 @@ func TestA2ARecipientIsToldHowItCanAnswer(t *testing.T) {
 		}
 		m := &message{A2ARow: db.A2ARow{ID: "msg-1", SourceMachine: "mac", SourceSession: "caller-0001"}, messageBody: messageBody{Text: "Hi."}}
 		text := a2aText(m, s.a2aSource(t.Context(), m), entry)
-		if strings.Contains(text, a2aTestProgram) != c.program || strings.Contains(text, `with a2a_send (session_id "caller-0001")`) == c.program {
+		if strings.Contains(text, a2aTestProgram) != c.program || strings.Contains(text, `persona_call {"name":"a2a_send","arguments":{"session_id":"caller-0001","text":"…"}}`) == c.program {
 			t.Errorf("%s:\n%s", c.name, text)
 		}
 	}
@@ -100,10 +100,10 @@ func TestA2ACreateTellsTheAgentHowItCanAnswerByItsLauncher(t *testing.T) {
 	starts := h.started()
 	tool, _ := starts[0]["prompt"].(string)
 	terminal, _ := starts[1]["prompt"].(string)
-	if !strings.Contains(tool, `with a2a_send (session_id "caller-0001")`) || strings.Contains(tool, a2aTestProgram) {
+	if !strings.Contains(tool, `persona_call {"name":"a2a_send","arguments":{"session_id":"caller-0001","text":"…"}}`) || strings.Contains(tool, a2aTestProgram) {
 		t.Fatalf("a companion launcher's first message:\n%s", tool)
 	}
-	if !strings.Contains(terminal, a2aTestProgram) || !strings.Contains(terminal, "`tool`, `a2a_send`") {
+	if !strings.Contains(terminal, a2aTestProgram) || !strings.Contains(terminal, "`tool` `a2a_send`") {
 		t.Fatalf("a terminal launcher's first message:\n%s", terminal)
 	}
 }

@@ -24,14 +24,23 @@ export function isWorkerSuperviseDigest(input: string | Item): boolean {
   return !item?.facets && isLegacyWorkerDigest(trimmed);
 }
 
-/** A peer Agent's message as A2A delivers it: after the leading context blocks, a canonical envelope of channel a2a,
- *  one "(Persona: …)" paragraph for the receiving model and a blank line, then the sender's words. The text without
- *  that envelope and paragraph, so the chat shows only the sender's words; any other text as it is. */
+/** A peer Agent's message as A2A delivers it: after the leading context blocks (either a single message_source
+ *  conversation block, or a legacy canonical envelope of channel a2a), one "(Persona: …)" paragraph for the receiving
+ *  model and a blank line, then the sender's words. The text without that envelope/paragraph, so the chat shows only
+ *  the sender's words; any other text as it is. */
 export function withoutA2AHead(raw: string): string {
-  if (!raw.includes("<persona-envelope>") || userSourceSentinel(raw)) return raw;
+  if (userSourceSentinel(raw)) return raw;
   const rest = stripLeadingContexts(raw);
-  const envelope = parsePersonaEnvelope(rest.trim());
-  const body = envelope?.meta.channel === "a2a" ? envelope.body : "";
+  const trimmed = rest.trim();
+  const envelope = raw.includes("<persona-envelope>") ? parsePersonaEnvelope(trimmed) : null;
+  let body = "";
+  if (envelope) {
+    if (envelope.meta.channel !== "a2a") return raw;
+    body = envelope.body;
+  } else {
+    if (sourceMetadata(raw).source?.kind !== "conversation" || !trimmed.startsWith("(Persona: peer message from ")) return raw;
+    body = trimmed;
+  }
   const blank = body.indexOf("\n\n");
   if (blank < 0) return raw;
   const note = body.slice(0, blank);

@@ -178,7 +178,8 @@ func ProtectUserMessage(text string) string {
 	}
 	head, _, _ := strings.Cut(injectedBody(text), "\n")
 	_, envelope := parseEnvelopeHeader(head)
-	if found || envelope || viewActionFooterOffset(text) >= 0 || RolloverCheckpoint(text) != "" || ParseRelaySource(text) != nil || ParseInjected(text) != nil {
+	_, peerMsg := PeerMessageWords(text)
+	if found || envelope || peerMsg || viewActionFooterOffset(text) >= 0 || RolloverCheckpoint(text) != "" || ParseRelaySource(text) != nil || ParseInjected(text) != nil {
 		return messageSourceText(text, struct {
 			Author string `json:"author"`
 		}{"user"})

@@ -92,7 +92,7 @@ export function isCardActionText(raw: string): boolean {
 
 function isLegacyCardAction(raw: string, deliveryID?: string): boolean {
   const stripped = stripLeadingContexts(raw).trim();
-  if (parsePersonaEnvelope(stripped)) return false;
+  if (parsePersonaEnvelope(stripped) || stripped.startsWith("(Persona: peer message from ")) return false;
   if (deliveryID?.startsWith("view-reply-") || cardReply(raw) !== undefined || hasUiActionContext(raw)) return true;
   return isAgentAnswerPrompt(stripped) || isTodoAnswerPrompt(stripped);
 }

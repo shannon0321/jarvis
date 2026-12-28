@@ -281,15 +281,7 @@ func (c *progressiveCatalog) load(s toolSnapshot, names []string, agy bool) map[
 			unknown = append(unknown, name)
 		}
 	}
-	if agy {
-		return catalogResult(struct {
-			Tools    []declaration `json:"tools"`
-			Unknown  []string      `json:"unknown,omitempty"`
-			Disabled []string      `json:"disabled,omitempty"`
-		}{Tools: definitions, Unknown: unknown, Disabled: disabled}, len(loaded) == 0)
-	}
-	var messages []string
-	if len(loaded) != 0 {
+	if !agy && len(selected) != 0 {
 		changed := false
 		c.mu.Lock()
 		if c.selected == nil {
@@ -303,15 +295,17 @@ func (c *progressiveCatalog) load(s toolSnapshot, names []string, agy bool) map[
 		if changed && c.notify != nil {
 			c.notify()
 		}
-		messages = append(messages, "Loaded: "+strings.Join(loaded, ", ")+". Call them directly.")
 	}
-	if len(unknown) != 0 {
-		messages = append(messages, "Unknown tools: "+strings.Join(unknown, ", ")+".")
+	callHint := ""
+	if len(loaded) != 0 {
+		callHint = `persona_call {"name":"<tool>","arguments":{...}}`
 	}
-	for _, refusal := range disabled {
-		messages = append(messages, refusal+".")
-	}
-	return toolResult(proto.TextResult(strings.Join(messages, " "), len(loaded) == 0))
+	return catalogResult(struct {
+		Tools    []declaration `json:"tools"`
+		Call     string        `json:"call,omitempty"`
+		Unknown  []string      `json:"unknown,omitempty"`
+		Disabled []string      `json:"disabled,omitempty"`
+	}{Tools: definitions, Call: callHint, Unknown: unknown, Disabled: disabled}, len(loaded) == 0)
 }
 
 // catalogPageBytes bounds a page of persona_call's listing, as JSON.

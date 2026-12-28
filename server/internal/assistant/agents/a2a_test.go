@@ -146,8 +146,8 @@ func TestA2ASendReachesARunningPeerAtOnce(t *testing.T) {
 			if !strings.HasPrefix(id, proto.A2ADeliveryPrefix) || prompts.RelayMessageID(text) != id || out.InputID != id {
 				t.Fatalf("delivery id %q in %q", id, text)
 			}
-			for _, want := range []string{`"channel":"a2a"`, `"from_session":"caller-0001"`, "“Planner” (session_id caller-0001 on machine_id mac)",
-				`with a2a_send (session_id "caller-0001")`} {
+			for _, want := range []string{`"kind":"conversation"`, `"conversation_id":"caller-0001"`, "“Planner” (caller-0001 on mac)",
+				`persona_call {"name":"a2a_send","arguments":{"session_id":"caller-0001","text":"…"}}`} {
 				if !strings.Contains(text, want) {
 					t.Fatalf("the delivered text lacks %q:\n%s", want, text)
 				}
@@ -504,7 +504,7 @@ func TestA2ACreateStartsAPeerWhereTheCallerWorks(t *testing.T) {
 	start := starts[0]
 	prompt, _ := start["prompt"].(string)
 	if start["cwd"] != "/code/project" || start["launcher"] != "codex" || start["session_id"] != out.Session || start["permission_mode"] != nil ||
-		!strings.Contains(prompt, `with a2a_send (session_id "caller-0001")`) || !strings.HasSuffix(prompt, "\n\nReview the parser; send me the findings when done.") ||
+		!strings.Contains(prompt, `persona_call {"name":"a2a_send","arguments":{"session_id":"caller-0001","text":"…"}}`) || !strings.HasSuffix(prompt, "\n\nReview the parser; send me the findings when done.") ||
 		prompts.RelayMessageID(prompt) != start["client_msg_id"] || out.InputID != start["client_msg_id"] {
 		t.Fatalf("start %+v", start)
 	}
@@ -1434,5 +1434,87 @@ func TestA2ACreateDirectoryValidationAndCreateDirGuardrails(t *testing.T) {
 	starts := h.started()
 	if len(starts) != 1 || starts[0]["cwd"] != "/code/new-app" || starts[0]["create_dir"] != true {
 		t.Fatalf("session.start = %+v, want cwd=/code/new-app create_dir=true", starts)
+	}
+}
+
+type detachClock struct {
+	*testClock
+	mu        sync.Mutex
+	durations []time.Duration
+	expire    func(time.Duration, context.CancelFunc)
+}
+
+func (c *detachClock) WithTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	c.mu.Lock()
+	c.durations = append(c.durations, d)
+	exp := c.expire
+	c.mu.Unlock()
+	child, cancel := context.WithCancel(ctx)
+	if exp != nil {
+		exp(d, cancel)
+	}
+	return child, cancel
+}
+
+func TestA2ACreateDetachesAfterSixtySecondsWhileStartKeepsFullTimeout(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, _ := a2aFixture(t)
+	s.startTimeout = func() time.Duration { return 5 * time.Minute }
+	var cancelWait context.CancelFunc
+	waitArmed := make(chan struct{}, 1)
+	dc := &detachClock{
+		testClock: h.clock,
+		expire: func(d time.Duration, cancel context.CancelFunc) {
+			if d == a2aCreateWait {
+				cancelWait = cancel
+				select {
+				case waitArmed <- struct{}{}:
+				default:
+				}
+			}
+		},
+	}
+	s.clock = dc
+	done := make(chan struct{})
+	var replyText string
+	var replyFailed bool
+	go func() {
+		defer close(done)
+		replyText, replyFailed = a2aTool(t, s, from.Ref, "a2a_create", map[string]any{
+			"prompt": "Slow start test.", "launcher": "codex",
+		})
+	}()
+	<-waitArmed
+	cancelWait()
+	<-done
+	var out a2aCreated
+	if replyFailed || json.Unmarshal([]byte(replyText), &out) != nil || out.Session != "" || !strings.Contains(out.Note, "still starting") {
+		t.Fatalf("expected detached still-starting receipt at 60s, got failed=%v text=%q", replyFailed, replyText)
+	}
+	// The queued start itself keeps the full 5-minute timeout when processed in the background.
+	rows, _ := st.A2AStarts(t.Context(), from.Owner, time.Time{})
+	if len(rows) != 1 {
+		t.Fatalf("stored launches = %d, want 1", len(rows))
+	}
+	if err := s.ProcessMessage(t.Context(), rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	st.waitForUpdate(t, "background launch settled", func() bool {
+		return a2aReload(t, st, rows[0].ID).State == a2aDelivered
+	})
+	dc.mu.Lock()
+	gotDurations := append([]time.Duration(nil), dc.durations...)
+	dc.mu.Unlock()
+	has60, has5m := false, false
+	for _, d := range gotDurations {
+		if d == a2aCreateWait {
+			has60 = true
+		}
+		if d == 5*time.Minute {
+			has5m = true
+		}
+	}
+	if !has60 || !has5m {
+		t.Fatalf("observed timeouts = %v, want both %v (a2a_create wait) and %v (deliverLaunch)", gotDurations, a2aCreateWait, 5*time.Minute)
 	}
 }

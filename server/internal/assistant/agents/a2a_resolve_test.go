@@ -42,8 +42,8 @@ func TestA2AUsesThePublicCodexSenderAcrossQueuedDelivery(t *testing.T) {
 		t.Fatalf("sent %d messages, want one", len(sends))
 	}
 	text := sends[0]["text"].(string)
-	if !strings.Contains(text, `"from_session":"`+from.Ref.Session+`","title":"`+title+`"`) || strings.Contains(text, native) {
-		t.Fatalf("wrong sender in the peer envelope: %s", text)
+	if !strings.Contains(text, `"conversation_id":"`+from.Ref.Session+`"`) || !strings.Contains(text, `"title":"`+title+`"`) || strings.Contains(text, native) {
+		t.Fatalf("wrong sender in the peer message: %s", text)
 	}
 	source := sends[0]["message_source"].(map[string]any)
 	if source["conversation_id"] != from.Ref.Session || source["title"] != title {
