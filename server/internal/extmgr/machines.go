@@ -58,6 +58,8 @@ type Machine struct {
 	// browser, browserAt: the same for ego lite (browser.status, the plugin ego; browser.go).
 	browser   *proto.Browser
 	browserAt time.Time
+	// noGh: its node said that the computer has no GitHub CLI, which holds until the node connects again (ghToken).
+	noGh atomic.Bool
 	// streams are the manager's streams to its node (portStreams).
 	streams *streams.Mux
 	// noLockMu and cursorMu send computer.nolock and computer.cursor to the node one at a time (tellNoLock,

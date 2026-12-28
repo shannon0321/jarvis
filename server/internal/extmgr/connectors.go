@@ -361,12 +361,16 @@ func (h *Manager) registerConnectors() {
 	// (applyIMessage, startConnectors).
 }
 
-// ghToken reads the token of machine's gh login (credential.gh_token); it never goes to a log.
+// ghToken reads the token of machine's gh login (credential.gh_token); it never goes to a log. A connector that is not
+// signed in asks every minute: a computer without the GitHub CLI is asked once for each connection of its node.
 func (h *Manager) ghToken(machine string) github.TokenSource {
 	return func(ctx context.Context, host string) (string, error) {
 		m := h.localMachine(machine)
 		if m == nil {
 			return "", github.ErrNoMachine
+		}
+		if m.noGh.Load() {
+			return "", github.ErrNoGh
 		}
 		var out struct {
 			Token string `json:"token"`
@@ -379,6 +383,7 @@ func (h *Manager) ghToken(machine string) github.TokenSource {
 		case errors.As(err, &re) && strings.HasPrefix(re.Message, "unknown method"):
 			return "", github.ErrNodeTooOld
 		case errors.As(err, &re) && re.Code == proto.CodeNoGh:
+			m.noGh.Store(true)
 			return "", github.ErrNoGh
 		case errors.As(err, &re) && re.Code == proto.CodeNotSignedIn:
 			return "", github.ErrNotSignedIn

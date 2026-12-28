@@ -13,7 +13,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/connector/github"
 	"github.com/shannon0321/jarvis/server/internal/connector/imessage"
+	"github.com/shannon0321/jarvis/server/internal/connector/serve"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // exampleConnector reads and comments, on made-up data.
@@ -206,5 +208,62 @@ func TestGhTokenFromAMachine(t *testing.T) {
 	}
 	if _, err := h.ghToken("nope")(context.Background(), "github.com"); !errors.Is(err, github.ErrNoMachine) {
 		t.Fatalf("unknown machine: %v", err)
+	}
+}
+
+// ghNode is a computer's node that answers credential.gh_token with token, or refuses it with the code refuse.
+type ghNode struct {
+	nodeCaller
+	refuse, token string
+	asked         int
+}
+
+func (n *ghNode) Done() <-chan struct{} { return nil }
+
+func (n *ghNode) Call(_ context.Context, method string, _, out any) error {
+	if method != "credential.gh_token" {
+		return &rpc.Error{Message: "unknown method " + method}
+	}
+	n.asked++
+	if n.refuse != "" {
+		return &rpc.Error{Code: n.refuse, Message: "gh auth token"}
+	}
+	return json.Unmarshal([]byte(`{"token":"`+n.token+`"}`), out)
+}
+
+// A connector that is not signed in looks for the token every minute, and a program is not installed that often: a
+// computer without the GitHub CLI is asked once for each connection of its node, whoever asks. One that has it is asked
+// each time, since a sign-in there changes the answer.
+func TestAComputerWithoutTheGitHubCLIIsAskedOncePerConnection(t *testing.T) {
+	h := newTestManager(t)
+	h.connectors = connector.NewRegistry(nil)
+	node := &ghNode{refuse: proto.CodeNoGh}
+	m := newMachine(h, MachineConfig{ID: "mac", Name: "Mac", Kind: "local"})
+	m.peer = node
+	h.byID["mac"] = m
+	poll := func() (string, error) { return h.ghToken("mac")(t.Context(), "github.com") }
+	for range 3 {
+		if _, err := poll(); !errors.Is(err, github.ErrNoGh) {
+			t.Fatalf("no gh: %v", err)
+		}
+		var refusal *rpc.Error
+		if _, err := h.ghTokenFor(t.Context(), "mac", ""); !errors.As(err, &refusal) || refusal.Code != serve.CodeNoGh {
+			t.Fatalf("no gh, asked by an extension: %v", err)
+		}
+	}
+	if node.asked != 1 {
+		t.Fatalf("six polls asked the computer %d times, want 1", node.asked)
+	}
+
+	node.refuse = proto.CodeNotSignedIn // gh is installed there, and the node connects again
+	h.NodeConnected("mac")
+	for range 2 {
+		if _, err := poll(); !errors.Is(err, github.ErrNotSignedIn) {
+			t.Fatalf("signed out: %v", err)
+		}
+	}
+	node.refuse, node.token = "", "example-token"
+	if token, err := poll(); err != nil || token != "example-token" || node.asked != 4 {
+		t.Fatalf("signed in: %q, %v, asked %d times, want 4", token, err, node.asked)
 	}
 }

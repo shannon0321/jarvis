@@ -389,7 +389,7 @@ func (c *Connector) explain(err error) (string, string) {
 	case errors.Is(err, ErrNodeTooOld):
 		return connector.StateError, m + " 的 personad 太旧，读不了 gh 登录：更新它（scripts/deploy/deploy.sh）"
 	case errors.Is(err, ErrNoGh):
-		return connector.StateNotSignedIn, m + " 上没有 gh：在那台机器上装好 gh 并运行 gh auth login"
+		return connector.StateNotSignedIn, m + " 上没有 gh：在那台机器上装好 gh 并运行 gh auth login，它重新连上后会自动再读"
 	case errors.Is(err, ErrNotSignedIn):
 		return connector.StateNotSignedIn, m + " 上的 gh 没有登录 " + c.cfg.host() + "，或者登录存在钥匙串里、经 ssh 读不到：" +
 			"在那台机器上运行 gh auth login --insecure-storage"

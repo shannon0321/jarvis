@@ -613,6 +613,7 @@ func (h *Manager) NodeConnected(machine string) {
 	if m == nil {
 		return
 	}
+	m.noGh.Store(false) // it may have been installed since, and the connectors look now
 	h.connectors.MachineOnline(machine)
 	bg := context.Background()
 	h.reconcileNodePrograms(bg, m) // cua, ego and the extensions' programs on this computer (builtin_programs.go)

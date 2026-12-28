@@ -130,7 +130,7 @@ func TestEveryFailureSaysWhatToDo(t *testing.T) {
 	for err, want := range map[error]string{
 		ErrNoMachine:   "不是已有的电脑",
 		ErrNodeTooOld:  "Mac 的 personad 太旧",
-		ErrNoGh:        "Mac 上没有 gh",
+		ErrNoGh:        "Mac 上没有 gh：在那台机器上装好 gh 并运行 gh auth login，它重新连上后会自动再读",
 		ErrNotSignedIn: "gh auth login --insecure-storage",
 	} {
 		c := newTest(t, &machine{err: err})
