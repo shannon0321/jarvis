@@ -85,6 +85,7 @@ contains its commit, which is going back.
 | Makes the commit `main`: pushes it to `origin`, then fast-forwards the local branch in the checkout that has it | What runs is always on `main` |
 | Runs one release plan, the same the hub's own update runs (`server/internal/hub/releaseplan`): stage every artifact, switch the hub, swap the controller of every named node, report each machine | Nothing serving changes before every artifact is in place and checked; a node whose build does not run there is skipped before the hub switches |
 | Stages the Hub, the Manager, the node programs of every platform and the web app in `releases/hub/next` of the hub's state root, and exchanges them with the installed files. The files that were replaced stay in `releases/hub/previous` | Nodes update themselves from the hub's `bin/nodes/`, so its packages are always of the hub's build |
+| Copies the Hub's and the Manager's database when the build has a migration that the live one lacks: after everything is staged, before any program is in place. It prints the two files | A copy that fails ends the release there, with the live build untouched ("Before a migration" below) |
 | Switches the hub behind its edge (`scripts/deploy/hub-systemd.sh --switch-only`) and leaves the service units alone. When the switch fails, the old hub keeps serving and the files go back | A failed release leaves the owner on the old version, not on nothing. The switch overlaps when it can ("The hub's switch" below). Only where no hub runs yet, or its edge is too old for the build, is the service installed or restarted |
 | Leaves the Manager to start again on its new program once nothing is going on | A release that you start from the main conversation ends with "manager: still on ...". That is not a failure |
 | Leaves the node service of the hub's machine alone: it sends no signal and restarts nothing, and where the Hub runs as `persona-hub` it does not replace the node's `personad` | The manager's rollout updates that computer first ("Computers that update themselves") |
@@ -99,12 +100,21 @@ It builds nothing and needs no test run, because that build was live. `main` sta
 on from there. The same command once more takes the newer build again. To go back further, revert on `main` and release
 that: a commit with exactly the files of a build that passed the gate has its record already.
 
+### Before a migration
+
+The two copies are `db-backups/hub-before-<commit>-<time>.sqlite.zst` and `manager-before-...` in the hub's state root.
+The staged build makes them with `backup sqlite`, which reads a database in use, checks the integrity and the foreign keys
+of the copy and compresses it; 117 MB took 12 s. It takes the files from `database_dir` of `hub.json`, else from `db/`.
+Nothing deletes the copies. `rollback` puts programs back and leaves the databases as they are, so what a migration
+deleted comes back only from the copy: `zstd -d` gives the database, and it goes in place while the program that owns it
+is stopped. That is the owner's decision.
+
 ## Changes that affect a running system
 
 | If you change | Then remember |
 | --- | --- |
 | How a program starts, its flags, its service unit | Services installed earlier still start `personad` with the old arguments: keep them working |
-| A migration | It runs when the new hub or manager first opens the database, under a lock; an old build may run against the new schema during a rollback (`04`). A hub build with one switches strictly; one without overlaps, so the old and the new hub share the database for up to 120 s ("The hub's switch") |
+| A migration | It runs when the new hub or manager first opens the database, under a lock, and `deploy.sh` copies both databases before that; an old build may run against the new schema during a rollback (`04`). A hub build with one switches strictly; one without overlaps, so the old and the new hub share the database for up to 120 s ("The hub's switch") |
 | Anything a node or the web app reads from the hub | Nodes and open pages are older than the hub for a while (`06`). Every API answer names the web build the hub serves (`X-Persona-Build`, `AGENTS/protocol/protocol.md`); an open page of another build reloads itself when quiet, else offers a reload, and keeps loading its own assets until then (the current and two previous builds stay) |
 | What starts child processes or listens on a port | The reaping and listener rules of `02`: a switched hub must not inherit or orphan children and sockets |
 | The updater (`internal/update`, `nodeupdate`) | A broken updater cannot fix itself. Test it against an installed older build before it ships |

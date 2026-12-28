@@ -16,6 +16,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = "scripts/deploy/deploy.sh"
+MIGRATIONS = "server/internal/db/migrations/"
 
 # What stands in for every program. `hub switch` is the edge's: it writes down what serves, and refuses a build that a
 # file names. Nothing serves while that says "down": the edge then starts the program in place, once it is another one.
@@ -28,6 +29,10 @@ case "$*" in
     else echo "edge v1 (protocol 2); slot a serving $version, build 1, pid 1 ($PERSONA_HOME/bin/persona-hub)"; fi ;;
   "hub switch --binary "*) [ "$(cat "$PERSONA_HOME/refused" 2>/dev/null)" != "$commit" ] || exit 1; echo "$commit" > "$PERSONA_HOME/serving" ;;
   "hub admin access --get") echo lan ;;
+  "backup sqlite --part "*) # keeps which manager was in place at that moment
+    [ ! -e "$PERSONA_HOME/no-copy-of-$4" ] || exit 1
+    mkdir -p "$PERSONA_HOME/db-backups"
+    (cat "$6"; grep -om1 'commit=[0-9a-f]*' "$PERSONA_HOME/bin/persona-manager") > "$8" ;;
 esac
 """
 GO = """#!/bin/sh
@@ -83,8 +88,10 @@ class DeployReleaseTests(unittest.TestCase):
         self.base = Path(directory.name).resolve()
         self.state, self.trunk, self.work = self.base / "hub/.persona", self.base / "trunk", self.base / "work"
         programs = self.base / "programs"
-        for folder in (programs, self.base / "home", self.base / "tmp", self.state / "bin/nodes", self.state / "web"):
+        for folder in (programs, self.base / "home", self.base / "tmp", self.state / "bin/nodes", self.state / "web", self.state / "db"):
             folder.mkdir(parents=True)
+        for part in ("hub", "manager"):
+            (self.state / f"db/{part}.sqlite").write_text(f"rows of the {part}\n")
         for name, body in (("go", GO), ("npm", NPM), ("ssh", SSH), ("systemctl", '#!/bin/sh\necho "$*" >> "$TMPDIR/systemctl"\n')):
             (programs / name).write_text(body)
             (programs / name).chmod(0o755)
@@ -103,8 +110,9 @@ class DeployReleaseTests(unittest.TestCase):
         self.assertIn(platforms, deploy)
         (self.trunk / DEPLOY).write_text(deploy.replace(platforms, "PLATFORMS=(linux-amd64)\n"))  # one is enough here
         for name, body in (("server/build-tags.txt", "tags\n"), ("web/package-lock.json", "{}\n"), ("code.txt", "one\n"),
+                           (MIGRATIONS + "hub/0001_baseline.sql", "tables\n"), (MIGRATIONS + "manager/0001_baseline.sql", "tables\n"),
                            (".gitignore", "/server/bin/\n/web/dist/\n/web/node_modules/\n__pycache__/\n")):
-            (self.trunk / name).parent.mkdir(exist_ok=True)
+            (self.trunk / name).parent.mkdir(parents=True, exist_ok=True)
             (self.trunk / name).write_text(body)
         self.git("init", "-q", "-b", "main", cwd=self.trunk)
         self.old = self.commit(self.trunk, "live")
@@ -189,7 +197,8 @@ class DeployReleaseTests(unittest.TestCase):
         said = self.deploy("rollback")
         self.assertEqual(self.live(), {self.new}, said)
         self.assertIn("its edge starts the program in place", said)
-        # No service was touched, and the resident node's program was left alone.
+        # Without a new migration no database is copied. No service was touched, and the resident node's program was left alone.
+        self.assertFalse((self.state / "db-backups").exists())
         self.assertFalse((self.base / "tmp/systemctl").exists())
         self.assertIn(self.old, (self.state / "bin/personad").read_text())
 
@@ -227,6 +236,25 @@ class DeployReleaseTests(unittest.TestCase):
                 self.assertIn("the checkout changed while it was built; nothing was deployed", self.deploy(code=2))
                 self.assertEqual((self.live(), self.main()), ({self.old}, {self.old}))
                 self.git("reset", "-q", "--hard", self.new, cwd=self.work)
+
+    def test_a_new_migration_has_both_databases_copied_before_anything_is_in_place(self):
+        (self.work / (MIGRATIONS + "manager/20270101000000_drop.sql")).write_text("DROP TABLE old;\n")
+        self.new = self.commit(self.work, "a migration that deletes data")
+        self.passed()
+        (self.state / "no-copy-of-manager").touch()
+        said = self.deploy(code=1)
+        self.assertIn("nothing was put in place, and the live build runs on", said)
+        self.assertEqual(self.live(), {self.old}, said)
+        self.assertFalse((self.state / "releases/hub/previous").exists())
+        shutil.rmtree(self.state / "db-backups")
+        (self.state / "no-copy-of-manager").unlink()
+
+        said = self.deploy()
+        self.assertEqual(self.live(), {self.new}, said)
+        for part in ("hub", "manager"):
+            copy, = (self.state / "db-backups").glob(f"{part}-before-{self.new[:10]}-*.sqlite.zst")
+            self.assertIn(f"{part} database before the migration: {copy}\n", said)
+            self.assertEqual(copy.read_text(), f"rows of the {part}\ncommit={self.old}\n")
 
     def test_a_release_takes_no_other_one_back(self):
         self.passed()

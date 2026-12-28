@@ -48,6 +48,7 @@ class PlanOrder(unittest.TestCase):
             ('stage_node "$t"', "stage every node"),
             ("  stage_hub ||", "stage the hub's programs and node packages"),
             ("|| stage_web", "stage the web client"),
+            ("  if ! snapshot_databases", "copy the databases"),
             ("  go_live ||", "switch the hub"),
             ("! verify_live", "read back what is live"),
             ('activate_node "$t"', "swap each node's controller"),
@@ -57,7 +58,7 @@ class PlanOrder(unittest.TestCase):
         at = [main.find(marker) for marker, _ in steps]
         for (marker, what), index in zip(steps, at):
             self.assertGreaterEqual(index, 0, f"{what} ({marker}) is not in deploy.sh's release")
-        self.assertEqual(at, sorted(at), "deploy.sh's release is not build, land, stage, switch, swap, report: " +
+        self.assertEqual(at, sorted(at), "deploy.sh's release is not build, land, stage, copy, switch, swap, report: " +
                          ", ".join(what for _, what in sorted(zip(at, [w for _, w in steps]))))
 
 
@@ -196,12 +197,12 @@ class HubSays(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-    def run_report(self, listen, *question):
+    def run_report(self, listen, *question, **settings):
         """Its exit status, stdout and stderr; it asks again at once instead of a moment later."""
         out, err = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as temporary:
             config = Path(temporary) / "hub.json"
-            config.write_text(json.dumps({"listen": listen, "token": "t0ken"}))
+            config.write_text(json.dumps({"listen": listen, "token": "t0ken", **settings}))
             # A proxy of the environment is not the way to this machine's own hub.
             with patch.dict("os.environ", {"http_proxy": "http://127.0.0.1:9", "no_proxy": ""}), \
                     patch.object(report.sys, "argv", ["-", str(config), *question]), \
@@ -230,6 +231,14 @@ class HubSays(unittest.TestCase):
         result, _ = self.ask({"/api/v1/health": [{"version": "v2"}], "/api/v1/managers": [busy], "/api/v1/hub/update": [{}]},
                              "report", "0", "0")
         self.assertEqual(result, (0, "manager: still on v1; it starts again on the new build once nothing is going on\n", ""))
+
+    def test_the_databases_are_where_the_configuration_has_them(self):
+        for config, files in (({}, ["hub <home>/db/hub.sqlite", "manager <home>/db/manager.sqlite"]),
+                              ({"database_dir": "/srv/my data"}, ["hub /srv/my data/hub.sqlite", "manager /srv/my data/manager.sqlite"]),
+                              ({"assistant": {"external": True}}, ["hub <home>/db/hub.sqlite"])):
+            with self.subTest(config=config):
+                code, out, _ = self.run_report("127.0.0.1:9", "databases", **config)
+                self.assertEqual((code, re.sub(r" /\S*/db/", " <home>/db/", out).splitlines()), (0, files))
 
     def test_the_commit_and_the_page_come_from_the_hub_that_answers(self):
         answers = {"/api/v1/health": [{"commit": "c0ffee"}], "/": [b"<page>"]}

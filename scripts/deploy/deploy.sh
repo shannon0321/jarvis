@@ -446,6 +446,21 @@ mkdir -p "$PERSONA_HOME/releases/hub/next"
 python3 "$upload/publish_web.py" "$PERSONA_HOME/web" "$upload/dist" --stage "$PERSONA_HOME/releases/hub/next/web"'
 }
 
+# snapshot_databases: a checked and compressed copy of the Hub's and the Manager's database, read while they are in use by
+# the staged program (personad backup sqlite), as db-backups/<part>-before-<commit>-<time>.sqlite.zst of the state root.
+snapshot_databases() {
+  local files
+  files=$(on_hub 'python3 - "$PERSONA_HOME/hub.json" databases' < ../scripts/deploy/release_report.py) || return 1
+  on_hub 'set -eu
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+while read -r part file; do
+  [ -n "'"$live"'" ] || [ -e "$file" ] || continue # nothing is live: a first install has no database yet
+  copy="$PERSONA_HOME/db-backups/$part-before-'"${COMMIT:0:10}"'-$stamp.sqlite.zst"
+  "$PERSONA_HOME/releases/hub/next/bin/persona-hub" backup sqlite --part "$part" --source "$file" --output "$copy" < /dev/null
+  echo "$part database before the migration: $copy"
+done' <<< "$files"
+}
+
 # exchange: the files of releases/hub/next/bin go in place in bin/, and the ones they replace are left there instead, so
 # the same exchange takes them back. Each goes in place by a rename: a program that runs keeps the file it has, and the
 # manager sees another one and starts again on it.
@@ -611,6 +626,14 @@ if [ -n "$HUB_TOO" ]; then
   hub_admin_access
 fi
 [ -z "$WEB" ] || stage_web
+# A migration that the live build does not have changes the databases for good, and the manager starts on a new program by
+# itself: they are copied before any program is in place. When nobody says what is live, they are copied too.
+if [ -n "$HUB_TOO" ] && { [ -z "$live" ] || [ -n "$(git diff --name-only --diff-filter=A "${live%-dirty}" HEAD -- internal/db/migrations)" ]; }; then
+  if ! snapshot_databases; then
+    echo "deploy: the databases could not be copied before the migration; nothing was put in place, and the live build runs on" >&2
+    exit 1
+  fi
+fi
 
 # 3. Switch the hub to what is staged, and read back what is live.
 if [ -n "$WEB" ]; then

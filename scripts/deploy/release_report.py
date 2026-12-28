@@ -2,14 +2,15 @@
 
     commit                     the commit the hub that answers was built from
     web <index.html>           nothing when that file is the page it serves
+    databases                  the parts of its database that are on this machine, each with its file
     report <seconds> <seconds>  after a release, a line for its manager and one for every machine (the update view's
                                `release` field, server/internal/hub/releaseplan): "<name>: controller current / 0
                                draining sessions". The manager starts again on the new build once nothing is going on,
                                and a controller activates its own once the work its host runs itself ends: it waits up to
                                the first seconds for the one and the second for the others, then prints what it has.
 
-It asks over loopback, with the hub's master token where the hub wants one. The first two fail when the hub does not
-answer or serves something else. The report is a reading: a hub that does not answer, or is too old to say, prints nothing.
+It asks over loopback, with the hub's master token where the hub wants one; the databases are in its configuration. The
+first two fail when the hub does not answer or serves something else. The report is a reading: a hub that does not answer, or is too old to say, prints nothing.
 """
 import json
 from pathlib import Path
@@ -79,6 +80,11 @@ def main():
     with open(sys.argv[1]) as f:
         config = json.load(f)
     question, *rest = sys.argv[2:]
+    if question == "databases":
+        folder = Path(config.get("database_dir") or Path(sys.argv[1]).parent / "db")
+        for part in ("hub",) if (config.get("assistant") or {}).get("external") else ("hub", "manager"):
+            print(part, folder / f"{part}.sqlite")
+        return 0
     if question == "report":
         try:
             report(config, *map(float, rest))
