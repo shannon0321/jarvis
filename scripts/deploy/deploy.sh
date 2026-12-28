@@ -170,12 +170,14 @@ build_web() {
   echo "built web"
 }
 
-build() { # <os-arch> <program>...
+# build <os-arch> <program>...: bin/<program>-<os-arch> of each. One go command shares their work and links them in parallel.
+build() {
   local plat=$1 name
   shift
-  for name in "$@"; do
-    GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$name-$plat" "./cmd/$name"
-  done
+  mkdir -p "bin/$plat"
+  GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$plat/" "${@/#/./cmd/}"
+  for name in "$@"; do mv -f "bin/$plat/$name" "bin/$name-$plat"; done
+  rmdir "bin/$plat"
 }
 # adhoc_identifiers <dir>: the darwin builds in dir, signed ad hoc again under their program's identifier
 # (com.shannon0321.jarvis.personad, com.shannon0321.jarvis.persona-node, ...) in place of the a.out Go's linker always writes. Only the name
@@ -568,7 +570,6 @@ PLATFORMS=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)
 PROGRAMS=(persona-hub persona-manager)
 [ "$HUB_PROGRAM" = persona-hub ] || PROGRAMS+=(personad)
 if [ -n "$HUB_TOO" ] || [ ${#NODES[@]} -gt 0 ]; then
-  mkdir -p bin
   for plat in "${PLATFORMS[@]}"; do build "$plat" personad persona-node persona-link; done
   if [ -n "$HUB_TOO" ]; then
     hub_plat=$(machine_platform "$HUB") || exit 2

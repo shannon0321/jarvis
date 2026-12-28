@@ -35,9 +35,14 @@ GO = """#!/bin/sh
 echo "$*" | sed -n 's/.*-X main.version=\\([^ ]*\\).*-X main.commit=\\([0-9a-f]*\\).*/\\1 \\2/p' > "$TMPDIR/build"
 read -r version commit < "$TMPDIR/build"
 while [ "$1" != -o ]; do shift; done
-sed "s/{version}/$version/; s/{commit}/$commit/" "$TMPDIR/program" > "$2" && chmod 755 "$2"
+folder=$2
+shift 2
+for name in "$@"; do
+  sed "s/{version}/$version/; s/{commit}/$commit/" "$TMPDIR/program" > "$folder/${name##*/}" && chmod 755 "$folder/${name##*/}"
+done
 """
 NPM = """#!/bin/sh
+eval "${MEANWHILE:-:}"
 mkdir -p dist/assets dist/.vite
 name=$(git rev-parse --short=8 HEAD)
 echo "page of $(git rev-parse HEAD)" > dist/index.html
