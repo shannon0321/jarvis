@@ -155,9 +155,22 @@ existing resident Node and release the lock before waiting for it to activate. V
 commit, the served Web assets and the running Manager and Node binary versions.
 
 A successful full deployment passes the commit and program digests to the local or remote lock holder.
-It verifies installed programs and retains the three newest verified program backups in `releases/hub`.
-Referenced generations, incomplete transitions and unknown inventories stay in place. This retention
-does not manage the Web asset generations or the separate rollback binaries.
+It verifies the installed programs, backs them up as `releases/hub/hub-<commit>` and retires old releases there
+(`scripts/deploy/release_gc.py`). A release is a folder whose name carries the commit or the time of a build, made
+by the publisher or by hand. It goes once nothing in it has changed for seven days, unless one of these keeps it:
+
+| What keeps a release | Detail |
+| --- | --- |
+| Its rank | It is one of the three newest releases or of the three newest verified backups |
+| A pointer or a receipt | A file or link beside the releases, or a finished SQLite cutover, names it or its full commit; the live commit counts as named |
+| A link or a service | A link anywhere in `PERSONA_HOME`, or a systemd unit, leads into it; links that stay inside the release do not count |
+| A process | It runs from the release, works in it, or has a file of it open or mapped, as far as `/proc` shows the publisher. Without `/proc` (macOS) only verified backups go |
+
+Everything stays while a transition is unfinished, or a pointer or a release cannot be read. What is not a release
+always stays: files, folders without a build in their name (`diagnostic-maps`, `sqlite-cutover`, `web.prev`,
+`nodes.prev`) and a `hub-` folder that does not match its receipt. Give a folder you make here by hand the commit or
+build time in its name, or neither when it has to last. This retention does not manage the Web asset generations or
+the separate rollback binaries.
 
 ## After a deploy
 
