@@ -686,6 +686,7 @@ type runtimeRowMeta struct {
 
 // appendSessionsMeta appends every connected runtime's sessions to dst together with each row's cache metadata
 // (connection serial, per-row version, transcript id and agy ref) under a single registry lock pass.
+// When no row is offline and none carries a transcript or agy ref, meta stays nil so live lists allocate nothing extra.
 func (b *runtimeRegistry) appendSessionsMeta(dst []proto.Session) ([]proto.Session, []runtimeRowMeta, uint64) {
 	if b == nil {
 		return dst, nil, 0
@@ -697,16 +698,22 @@ func (b *runtimeRegistry) appendSessionsMeta(dst []proto.Session) ([]proto.Sessi
 		conns = append(conns, h)
 	}
 	sort.Slice(conns, func(i, j int) bool { return conns[i].serial < conns[j].serial })
-	var meta []runtimeRowMeta
+	base := len(dst)
+	total := len(b.away)
 	for _, h := range conns {
 		h.mu.Lock()
-		if len(h.sessions) != 0 && h.rowVers == nil {
-			h.rowVers = make(map[string]uint64, len(h.sessions))
-			for i := range h.sessions {
-				h.rowSeq++
-				h.rowVers[h.sessions[i].SessionID] = h.rowSeq
-			}
+		total += len(h.sessions)
+		h.mu.Unlock()
+	}
+	var meta []runtimeRowMeta
+	setMeta := func(idx int, rm runtimeRowMeta) {
+		if meta == nil {
+			meta = make([]runtimeRowMeta, total)
 		}
+		meta[idx] = rm
+	}
+	for _, h := range conns {
+		h.mu.Lock()
 		for i := range h.sessions {
 			id := h.sessions[i].SessionID
 			if b.owner[id] == h {
@@ -715,13 +722,30 @@ func (b *runtimeRegistry) appendSessionsMeta(dst []proto.Session) ([]proto.Sessi
 				if compact := b.compactions[id]; compact != nil {
 					row.Compaction = compact.State()
 				}
+				idx := len(dst) - base
 				dst = append(dst, row)
-				meta = append(meta, runtimeRowMeta{
-					connSerial: h.serial,
-					rowVersion: h.rowVers[id],
-					transcript: h.transcripts[id],
-					agy:        h.agys[id],
-				})
+				tr := h.transcripts[id]
+				agyRef := h.agys[id]
+				var ver uint64
+				if row.Status == proto.StatusOffline {
+					if h.rowVers == nil {
+						h.rowVers = make(map[string]uint64)
+					}
+					ver = h.rowVers[id]
+					if ver == 0 {
+						h.rowSeq++
+						ver = h.rowSeq
+						h.rowVers[id] = ver
+					}
+				}
+				if ver != 0 || tr != "" || agyRef != (agy.Ref{}) {
+					setMeta(idx, runtimeRowMeta{
+						connSerial: h.serial,
+						rowVersion: ver,
+						transcript: tr,
+						agy:        agyRef,
+					})
+				}
 			}
 		}
 		h.mu.Unlock()
@@ -729,12 +753,13 @@ func (b *runtimeRegistry) appendSessionsMeta(dst []proto.Session) ([]proto.Sessi
 	beforeAway := len(dst)
 	dst = b.appendAway(dst)
 	for i := beforeAway; i < len(dst); i++ {
-		id := dst[i].SessionID
-		meta = append(meta, runtimeRowMeta{
-			connSerial: -1,
-			rowVersion: 0, // away rows are short-lived; never cached across ticks
-			transcript: b.awayTranscript(id),
-		})
+		if tr := b.awayTranscript(dst[i].SessionID); tr != "" {
+			setMeta(i-base, runtimeRowMeta{
+				connSerial: -1,
+				rowVersion: 0, // away rows are short-lived; never cached across ticks
+				transcript: tr,
+			})
+		}
 	}
 	return dst, meta, b.idsGen
 }

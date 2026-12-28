@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -1059,7 +1060,117 @@ type planExecutionHistoryStore interface {
 }
 
 type planVersionStore interface {
+	PlanStoreID() uint64
 	PlanVersion() uint64
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	return &cp
+}
+
+func cloneContextPolicy(p *proto.ContextPolicy) *proto.ContextPolicy {
+	if p == nil {
+		return nil
+	}
+	return &proto.ContextPolicy{
+		ContextWindowTokens: clonePtr(p.ContextWindowTokens),
+		AutoCompactTokens:   clonePtr(p.AutoCompactTokens),
+	}
+}
+
+func cloneBriefRequest(r *BriefRequest) *BriefRequest {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	cp.Via = slices.Clone(r.Via)
+	return &cp
+}
+
+func cloneTaskBrief(b *TaskBrief) *TaskBrief {
+	if b == nil {
+		return nil
+	}
+	cp := *b
+	cp.Request = cloneBriefRequest(b.Request)
+	cp.DoneWhen = slices.Clone(b.DoneWhen)
+	cp.EstimateEvidence = clonePtr(b.EstimateEvidence)
+	if b.Log != nil {
+		cp.Log = make([]BriefEvent, len(b.Log))
+		for i, ev := range b.Log {
+			ev.DoneWhen = slices.Clone(ev.DoneWhen)
+			ev.EstimateEvidence = clonePtr(ev.EstimateEvidence)
+			ev.Added = slices.Clone(ev.Added)
+			ev.Dropped = slices.Clone(ev.Dropped)
+			ev.Effects = slices.Clone(ev.Effects)
+			ev.Approval = cloneBriefRequest(ev.Approval)
+			cp.Log[i] = ev
+		}
+	}
+	if b.Result != nil {
+		res := *b.Result
+		if b.Result.Criteria != nil {
+			res.Criteria = make([]BriefCriterion, len(b.Result.Criteria))
+			for i, c := range b.Result.Criteria {
+				c.ChangedAt = clonePtr(c.ChangedAt)
+				res.Criteria[i] = c
+			}
+		}
+		res.AlsoDone = slices.Clone(b.Result.AlsoDone)
+		cp.Result = &res
+	}
+	cp.Criteria = slices.Clone(b.Criteria)
+	cp.EstimateEvidenceNow = clonePtr(b.EstimateEvidenceNow)
+	cp.EstimateDueToldAt = clonePtr(b.EstimateDueToldAt)
+	cp.CompletionReported = clonePtr(b.CompletionReported)
+	cp.Overdue = clonePtr(b.Overdue)
+	return &cp
+}
+
+func clonePlanTask(t PlanTask) PlanTask {
+	t.ContextPolicy = cloneContextPolicy(t.ContextPolicy)
+	t.Resources = slices.Clone(t.Resources)
+	t.Workspace = clonePtr(t.Workspace)
+	t.WorkspaceResolved = clonePtr(t.WorkspaceResolved)
+	t.RelatedTo = slices.Clone(t.RelatedTo)
+	t.Ultracode = clonePtr(t.Ultracode)
+	t.Effects = slices.Clone(t.Effects)
+	t.Unenforced = slices.Clone(t.Unenforced)
+	t.Reroute = clonePtr(t.Reroute)
+	t.DoneWhen = slices.Clone(t.DoneWhen)
+	t.StartedAgents = slices.Clone(t.StartedAgents)
+	if t.Workers != nil {
+		workers := make([]planwire.Worker, len(t.Workers))
+		for i, w := range t.Workers {
+			w.ContextPolicy = cloneContextPolicy(w.ContextPolicy)
+			w.DoneWhen = slices.Clone(w.DoneWhen)
+			workers[i] = w
+		}
+		t.Workers = workers
+	}
+	t.EstimateEvidence = clonePtr(t.EstimateEvidence)
+	t.Brief = cloneTaskBrief(t.Brief)
+	t.Agent = clonePtr(t.Agent)
+	t.After = slices.Clone(t.After)
+	t.Attachments = slices.Clone(t.Attachments)
+	t.Mentioned = slices.Clone(t.Mentioned)
+	t.ErrorArgs = maps.Clone(t.ErrorArgs)
+	t.RetryWith = slices.Clone(t.RetryWith)
+	t.Start = clonePtr(t.Start)
+	if t.Queue != nil {
+		q := *t.Queue
+		q.Blockers = slices.Clone(t.Queue.Blockers)
+		q.Gateway = clonePtr(t.Queue.Gateway)
+		t.Queue = &q
+	}
+	t.StandingRepos = slices.Clone(t.StandingRepos)
+	t.Rules = slices.Clone(t.Rules)
+	t.Catalog = slices.Clone(t.Catalog)
+	return t
 }
 
 func clonePlanHistory(src []*TaskPlan) []*TaskPlan {
@@ -1069,7 +1180,12 @@ func clonePlanHistory(src []*TaskPlan) []*TaskPlan {
 			continue
 		}
 		cp := *p
-		cp.Tasks = slices.Clone(p.Tasks)
+		if p.Tasks != nil {
+			cp.Tasks = make([]PlanTask, len(p.Tasks))
+			for j, t := range p.Tasks {
+				cp.Tasks[j] = clonePlanTask(t)
+			}
+		}
 		out[i] = &cp
 	}
 	return out
@@ -1085,11 +1201,11 @@ func (s *Service) planExecutionHistory(ctx context.Context) ([]*TaskPlan, error)
 			return nil, errTaskPlanHistory
 		}
 		pv, versioned := st.(planVersionStore)
-		var storeVer, localVer uint64
+		var storeID, storeVer, localVer uint64
 		if versioned {
-			storeVer, localVer = pv.PlanVersion(), s.tasks.planLocalGen.Load()
+			storeID, storeVer, localVer = pv.PlanStoreID(), pv.PlanVersion(), s.tasks.planLocalGen.Load()
 			s.tasks.planHistoryMu.Lock()
-			if s.tasks.planHistoryOK && s.tasks.planHistoryStore == st &&
+			if s.tasks.planHistoryOK && s.tasks.planHistoryStoreID == storeID &&
 				s.tasks.planHistoryStoreVer == storeVer && s.tasks.planHistoryLocalVer == localVer {
 				cached := clonePlanHistory(s.tasks.planHistory)
 				s.tasks.planHistoryMu.Unlock()
@@ -1105,13 +1221,18 @@ func (s *Service) planExecutionHistory(ctx context.Context) ([]*TaskPlan, error)
 		for _, row := range rows {
 			plans = append(plans, planFromRow(row))
 		}
-		if versioned && pv.PlanVersion() == storeVer && s.tasks.planLocalGen.Load() == localVer {
+		if versioned {
 			s.tasks.planHistoryMu.Lock()
-			s.tasks.planHistory = clonePlanHistory(plans)
-			s.tasks.planHistoryStore = st
-			s.tasks.planHistoryStoreVer = storeVer
-			s.tasks.planHistoryLocalVer = localVer
-			s.tasks.planHistoryOK = true
+			if pv.PlanStoreID() == storeID && pv.PlanVersion() == storeVer && s.tasks.planLocalGen.Load() == localVer &&
+				(!s.tasks.planHistoryOK || s.tasks.planHistoryStoreID != storeID ||
+					storeVer > s.tasks.planHistoryStoreVer ||
+					(storeVer == s.tasks.planHistoryStoreVer && localVer >= s.tasks.planHistoryLocalVer)) {
+				s.tasks.planHistory = clonePlanHistory(plans)
+				s.tasks.planHistoryStoreID = storeID
+				s.tasks.planHistoryStoreVer = storeVer
+				s.tasks.planHistoryLocalVer = localVer
+				s.tasks.planHistoryOK = true
+			}
 			s.tasks.planHistoryMu.Unlock()
 		}
 		return plans, nil

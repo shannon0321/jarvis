@@ -13,8 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // seedFeedPlans puts n plan cards, each naming its own plan, into a new conversation of st and returns the conversation
@@ -178,4 +183,116 @@ func TestPlanExecutionHistoryCachesUntilPlanChanges(t *testing.T) {
 	if err != nil || len(got4) != 2 || got4[1].Tasks[0].Title != "Second updated" || st.history.Load() != 3 {
 		t.Fatalf("post-patch read: len=%d title=%q queries=%d err=%v", len(got4), got4[1].Tasks[0].Title, st.history.Load(), err)
 	}
+}
+
+// Every exported pointer, slice, and map inside a cloned TaskPlan must be independent of the source so concurrent
+// callers mutating a returned plan (e.g. reroutePlanTask) can never race with or poison s.tasks.planHistory.
+func TestClonePlanHistorySharesNoMutableState(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	win, compact := 200000, 150000
+	ultra := true
+	orig := []*TaskPlan{{
+		ID: "plan_deep", Conversation: "conv1", State: planStarted, CreatedAt: now, UpdatedAt: now,
+		Tasks: []PlanTask{{
+			Title: "Deep", Prompt: "Check", Machine: "box", Cwd: "/code/app",
+			ContextPolicy:     &proto.ContextPolicy{ContextWindowTokens: &win, AutoCompactTokens: &compact},
+			Resources:         []assistantwire.ResourceRequest{{Key: "port:8080", Mode: "exclusive"}},
+			Workspace:         &TaskWorkspace{Mode: workspaceNone},
+			WorkspaceResolved: &TaskWorkspaceResolved{Machine: "box", Path: "/code/app"},
+			RelatedTo:         []string{"todo_1"},
+			Ultracode:         &ultra,
+			Effects:           []string{"push"},
+			Unenforced:        []string{"deploy"},
+			Reroute:           &PlanReroute{FromMachine: "box", ToMachine: "alt", Reason: "busy"},
+			DoneWhen:          []string{"green"},
+			StartedAgents:     []agents.Ref{{Machine: "box", Session: "s1"}},
+			Workers: []planwire.Worker{{
+				Title: "W1", Prompt: "work",
+				ContextPolicy: &proto.ContextPolicy{ContextWindowTokens: &win, AutoCompactTokens: &compact},
+				DoneWhen:      []string{"w1"},
+			}},
+			EstimateEvidence: &TaskEstimateEvidence{Minutes: 10, SampleCount: 3, Cohort: "fast"},
+			Brief: &TaskBrief{
+				BriefRecord: briefRecord{
+					ID: "br_1", CreatedAt: now,
+					Request:          &BriefRequest{Text: "go", At: now, Via: []string{"main"}},
+					DoneWhen:         []string{"done"},
+					EstimateEvidence: &TaskEstimateEvidence{Minutes: 10, SampleCount: 3, Cohort: "fast"},
+				},
+				Log: []BriefEvent{{
+					At: now, Kind: briefEventScope, DoneWhen: []string{"done"},
+					EstimateEvidence: &TaskEstimateEvidence{Minutes: 12, SampleCount: 4, Cohort: "fast"},
+					Added:            []string{"a"}, Dropped: []string{"b"}, Effects: []string{"push"},
+					Approval: &BriefRequest{Text: "ok", At: now, Via: []string{"main"}},
+				}},
+				Result: &BriefResult{
+					At: now, Verdict: "accepted", AlsoDone: []string{"extra"},
+					Criteria: []BriefCriterion{{Criterion: "done", State: "met", ChangedAt: &now}},
+				},
+				Criteria:            []string{"done"},
+				EstimateEvidenceNow: &TaskEstimateEvidence{Minutes: 12, SampleCount: 4, Cohort: "fast"},
+				EstimateDueToldAt:   &now,
+				CompletionReported:  &now,
+				Overdue:             &now,
+			},
+			Agent:         &agents.Ref{Machine: "box", Session: "s1"},
+			After:         []string{"todo_0"},
+			Attachments:   []string{"a.png"},
+			Mentioned:     []string{"a.png"},
+			ErrorArgs:     map[string]string{"launcher": "claude"},
+			RetryWith:     []string{"codex"},
+			Start:         &StartRemedy{State: remedying, Machine: "box", At: now},
+			Queue:         &supervision.TaskQueue{Reason: "busy", Blockers: []string{"todo_0"}, Gateway: &supervision.GatewayWait{Launcher: "claude"}},
+			StandingRepos: []string{"repo_1"},
+			Rules:         []string{"rule_1"},
+			Catalog:       []string{"cat_1"},
+		}},
+	}}
+
+	cloned := clonePlanHistory(orig)
+	if !reflect.DeepEqual(cloned, orig) {
+		t.Fatalf("cloned plan differs from original")
+	}
+
+	var assertDisjoint func(path string, a, b reflect.Value)
+	assertDisjoint = func(path string, a, b reflect.Value) {
+		switch a.Kind() {
+		case reflect.Pointer:
+			if a.IsNil() || b.IsNil() {
+				return
+			}
+			if a.Pointer() == b.Pointer() {
+				t.Errorf("%s shares pointer %#x", path, a.Pointer())
+				return
+			}
+			assertDisjoint("*"+path, a.Elem(), b.Elem())
+		case reflect.Slice:
+			if a.IsNil() || b.IsNil() {
+				return
+			}
+			if a.Len() > 0 && a.Pointer() == b.Pointer() {
+				t.Errorf("%s shares slice backing array %#x", path, a.Pointer())
+			}
+			for i := 0; i < a.Len(); i++ {
+				assertDisjoint(fmt.Sprintf("%s[%d]", path, i), a.Index(i), b.Index(i))
+			}
+		case reflect.Map:
+			if a.IsNil() || b.IsNil() {
+				return
+			}
+			if a.Pointer() == b.Pointer() {
+				t.Errorf("%s shares map %#x", path, a.Pointer())
+			}
+		case reflect.Struct:
+			typ := a.Type()
+			for i := 0; i < a.NumField(); i++ {
+				f := typ.Field(i)
+				if !f.IsExported() {
+					continue
+				}
+				assertDisjoint(path+"."+f.Name, a.Field(i), b.Field(i))
+			}
+		}
+	}
+	assertDisjoint("plan", reflect.ValueOf(orig[0]), reflect.ValueOf(cloned[0]))
 }

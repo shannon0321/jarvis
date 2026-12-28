@@ -246,51 +246,75 @@ func (a *sessionInventory) AppendRuntime(out []proto.Session, seen map[string]bo
 		if seen[s.SessionID] {
 			continue
 		}
-		rm := meta[i-from]
-		st, stVer, _ := n.state.GetVersioned(s.SessionID)
-		var mode string
-		if n.runtimeAssistant(s.SessionID) {
-			mode = n.assistantModeOf(s.SessionID)
+		var rm runtimeRowMeta
+		if i-from < len(meta) {
+			rm = meta[i-from]
 		}
+		st, stVer, _ := n.state.GetVersioned(s.SessionID)
 		cacheable := s.Status == proto.StatusOffline && rm.rowVersion != 0 && st.PendingSwitch == nil && !st.AwaitingFirstMessage
 		var cacheKey sessions.RuntimeOfflineKey
 		if cacheable {
-			var compactState string
-			if s.Compaction != nil {
-				compactState = s.Compaction.State
-			}
-			var rowGen uint64
-			if rm.transcript != "" && rm.transcript != s.SessionID {
-				rowGen = idsGen
-			}
-			cacheKey = sessions.RuntimeOfflineKey{
-				ConnSerial:    rm.connSerial,
-				RowVersion:    rm.rowVersion,
-				StateVersion:  stVer,
-				Transcript:    rm.transcript,
-				AgyRoot:       rm.agy.Root,
-				AgyConv:       rm.agy.Conversation,
-				AssistantMode: mode,
-				RowIDsGen:     rowGen,
-				Compaction:    compactState,
-			}
-			if cached, ok := n.lookupRuntimeOffline(s.SessionID, cacheKey); ok {
-				*s = cached.Row
-				for _, h := range cached.Hidden {
-					seen[h] = true
-				}
-				if pass != nil {
-					if pass.offlineForkable == nil {
-						pass.offlineForkable = map[string]bool{}
+			n.mu.Lock()
+			m := n.modes[s.SessionID]
+			_, liveProc := n.procs[s.SessionID]
+			livePane := n.agents[s.SessionID].PaneID != ""
+			n.mu.Unlock()
+			if liveProc || livePane || n.externalStarts.has(s.SessionID) {
+				cacheable = false
+			} else {
+				var compactState, compactErr string
+				var compactStart, compactEnd int64
+				if s.Compaction != nil {
+					compactState, compactErr = s.Compaction.State, s.Compaction.Error
+					if !s.Compaction.StartedAt.IsZero() {
+						compactStart = s.Compaction.StartedAt.UnixNano()
 					}
-					pass.offlineForkable[s.SessionID] = cached.Forkable
+					if !s.Compaction.FinishedAt.IsZero() {
+						compactEnd = s.Compaction.FinishedAt.UnixNano()
+					}
 				}
-				seen[s.SessionID] = true
-				if j != i {
-					out[j] = *s
+				var rowGen uint64
+				if rm.transcript != "" && rm.transcript != s.SessionID {
+					rowGen = idsGen
 				}
-				j++
-				continue
+				cacheKey = sessions.RuntimeOfflineKey{
+					ConnSerial:       rm.connSerial,
+					RowVersion:       rm.rowVersion,
+					StateVersion:     stVer,
+					Transcript:       rm.transcript,
+					AgyRoot:          rm.agy.Root,
+					AgyConv:          rm.agy.Conversation,
+					Mode:             m.Mode,
+					ModeAt:           m.ModeAt.UnixNano(),
+					Effort:           m.Effort,
+					EffortAt:         m.EffortAt.UnixNano(),
+					RowIDsGen:        rowGen,
+					ControllerDriven: s.ControllerDriven,
+					RunnerDriven:     s.RunnerDriven,
+					RunnerStale:      s.RunnerStale,
+					CompactionState:  compactState,
+					CompactionError:  compactErr,
+					CompactionStart:  compactStart,
+					CompactionEnd:    compactEnd,
+				}
+				if cached, ok := n.lookupRuntimeOffline(s.SessionID, cacheKey); ok {
+					*s = cached.Row
+					for _, h := range cached.Hidden {
+						seen[h] = true
+					}
+					if pass != nil {
+						if pass.offlineForkable == nil {
+							pass.offlineForkable = map[string]bool{}
+						}
+						pass.offlineForkable[s.SessionID] = cached.Forkable
+					}
+					seen[s.SessionID] = true
+					if j != i {
+						out[j] = *s
+					}
+					j++
+					continue
+				}
 			}
 		}
 
@@ -299,8 +323,10 @@ func (a *sessionInventory) AppendRuntime(out []proto.Session, seen map[string]bo
 		if pick := st.PendingSwitch; pick != nil && time.Since(pick.At) <= switchMaxAge {
 			s.PendingSwitch = pick
 		}
-		if mode != "" { // the assistant keeps its mode (assistant_runtime.go)
-			s.PermissionMode = mode
+		if n.runtimeAssistant(s.SessionID) {
+			if mode := n.assistantModeOf(s.SessionID); mode != "" { // the assistant keeps its mode (assistant_runtime.go)
+				s.PermissionMode = mode
+			}
 		}
 		var hidden []string
 		// A conversation in a Claude transcript here (runtimetranscript.go): what it says, and its own row goes. Under
@@ -385,15 +411,6 @@ func (a *sessionInventory) AppendResting(ctx context.Context, out []proto.Sessio
 	for i := from; i < len(out); i++ {
 		n.decorateIn(&out[i], pass)
 		n.markStopped(&out[i]) // read-only (stopped.go, #4754)
-		// scanOffline already verified each resting transcript exists on disk; cache fork support on pass so
-		// DecorateKeptRow skips repeating transcript disk lookups every second.
-		if pass != nil && out[i].SourceKind == "" {
-			if pass.offlineForkable == nil {
-				pass.offlineForkable = map[string]bool{}
-			}
-			_, codex := n.codexSource(out[i].SessionID)
-			pass.offlineForkable[out[i].SessionID] = n.forkTarget(out[i]) && !codex && validID(out[i].SessionID) && !n.runtimeAssistant(out[i].SessionID)
-		}
 	}
 	return out
 }

@@ -33,7 +33,7 @@ const (
 )
 
 func (t *PlanTask) normalizeMachinePolicy() (err error) {
-	t.MachinePolicy, err = tasks.NormalizeMachinePolicy(t.MachinePolicy, false)
+	t.MachinePolicy, err = tasks.NormalizeMachinePolicy(t.MachinePolicy)
 	return err
 }
 
@@ -661,7 +661,7 @@ func (s *Service) updatePlanTask(ctx context.Context, planID string, i int, t Pl
 		pt.Machine, pt.Cwd, pt.Repo, pt.Why = t.Machine, t.Cwd, t.Repo, t.Why
 		pt.Reroute, pt.Ultracode = t.Reroute, launch.ultracode
 		pt.Workspace, pt.WorkspaceResolved, pt.MachinePolicy = t.Workspace, t.WorkspaceResolved, t.MachinePolicy
-		pt.WorkspaceInferred, pt.ReservedTodoID = t.WorkspaceInferred, t.ReservedTodoID
+		pt.ReservedTodoID = t.ReservedTodoID
 		pt.Launcher, pt.Model, pt.Effort, pt.Speed, pt.Tier = launch.launcher, launch.model, launch.effort, launch.speed, launch.tier
 		pt.Permission = launch.permission
 		pt.Agent, pt.Wake, pt.NewAgent = t.Agent, t.Wake, t.NewAgent

@@ -55,7 +55,7 @@ func chooseWorkspace(s *Service, p *TaskPlan, choices ...string) (*TaskPlan, err
 			return nil, err
 		}
 		task := &p.Tasks[i]
-		task.Workspace, task.WorkspaceResolved, task.WorkspaceInferred = &w, nil, false
+		task.Workspace, task.WorkspaceResolved = &w, nil
 		if err := s.validateTaskWorkspace(ctx, task); err != nil {
 			return nil, err
 		}

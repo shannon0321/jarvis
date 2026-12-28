@@ -206,7 +206,7 @@ func (s *Service) linkPlanAgent(ctx context.Context, t PlanTask, mid, sid string
 func (s *Service) leaderDefaults(ctx context.Context, t *PlanTask, workers []Todo) {
 	s.placeSupervisor(ctx, t, nil)
 	// The supervisor coordinates work in its source directory without owning or queuing for a writing workspace.
-	t.Workspace, t.WorkspaceResolved, t.WorkspaceInferred = &TaskWorkspace{Mode: workspaceNone}, nil, false
+	t.Workspace, t.WorkspaceResolved = &TaskWorkspace{Mode: workspaceNone}, nil
 	t.Permission = "bypassPermissions"
 	if t.Tier != "" || t.Launcher != "" || t.Model != "" {
 		return

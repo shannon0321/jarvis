@@ -32,15 +32,24 @@ func (c *OfflineCache) Invalidate() { c.at = time.Time{} }
 
 // RuntimeOfflineKey identifies every input that determines a cached offline runtime row's merged projection.
 type RuntimeOfflineKey struct {
-	ConnSerial    int
-	RowVersion    uint64
-	StateVersion  uint64
-	Transcript    string
-	AgyRoot       string
-	AgyConv       string
-	AssistantMode string
-	RowIDsGen     uint64
-	Compaction    string
+	ConnSerial       int
+	RowVersion       uint64
+	StateVersion     uint64
+	Transcript       string
+	AgyRoot          string
+	AgyConv          string
+	Mode             string
+	ModeAt           int64
+	Effort           string
+	EffortAt         int64
+	RowIDsGen        uint64
+	ControllerDriven bool
+	RunnerDriven     bool
+	RunnerStale      bool
+	CompactionState  string
+	CompactionError  string
+	CompactionStart  int64
+	CompactionEnd    int64
 }
 
 // RuntimeOfflineEntry holds one cached offline runtime row, the transcript/alias IDs it hides from resting scans, and

@@ -136,7 +136,7 @@ func TestNodeRPCPanicsOnARefusedName(t *testing.T) {
 // decode. Calls with effects (a kill, a service action, a secret, a model request) use params refused before anything
 // runs. clipboard.get is only looked up: answering it reads this computer's clipboard.
 func TestMethodsMovedToTheTableAnswerAsBefore(t *testing.T) {
-	moved := []methodName{"sessions.history", "workspace.naming.resolve", "node.doctor", "node.doctor.fix",
+	moved := []methodName{"sessions.history", "node.doctor", "node.doctor.fix",
 		proto.MethodMachineNetwork, proto.MethodRoutineCheck,
 		proto.MethodModelHTTP, proto.MethodModelRun, methodClipboardGet, methodClipboardSet, proto.MethodMachinePorts,
 		proto.MethodMachineProcesses, proto.MethodMachineProcessKill, proto.MethodMachineServices,

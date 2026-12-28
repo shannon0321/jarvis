@@ -37,8 +37,7 @@ const resumeSource = "custom:persona"
 type agentLaunch struct {
 	Source modelhttp.Source `json:"model_source,omitzero"`
 
-	AdditionalDirs                   []string `json:"additional_dirs,omitempty"`
-	Agent                            string   // "claude" (empty means claude), "codex", "pi"
+	Agent                            string // "claude" (empty means claude), "codex", "pi"
 	Launcher, Settings, Hooks, Model string
 	Effort                           string // the Agent's explicit effort, empty for its default
 	Mode                             string // permission mode the Agent started in
@@ -57,9 +56,6 @@ type claudeLaunch = agentLaunch
 // quoting with q.
 func (n *Node) claudeCommandLine(spec claudeLaunch, args string, q func(string) string) string {
 	cmd := n.launcherCommandQ(spec.Launcher, q) + " " + args
-	for _, dir := range spec.AdditionalDirs {
-		cmd += " --add-dir " + q(dir)
-	}
 	if spec.Settings != "" {
 		cmd += " --settings " + q(spec.Settings)
 	}

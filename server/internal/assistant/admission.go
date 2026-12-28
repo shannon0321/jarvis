@@ -388,11 +388,15 @@ func (s *Service) rerouteTarget(ctx context.Context, t *PlanTask) (Device, bool)
 func (s *Service) reroutePlanTask(ctx context.Context, t *PlanTask, from, alt Device, reason string) {
 	note := i18n.T(s.lang(ctx), "assistant-tasks.admission_reroute", i18n.Args{
 		"from": firstNonEmpty(from.Name, from.ID), "to": firstNonEmpty(alt.Name, alt.ID), "reason": reason})
-	if t.Reroute == nil {
-		t.Reroute = &PlanReroute{FromMachine: firstNonEmpty(from.Name, from.ID)}
+	var r PlanReroute
+	if t.Reroute != nil {
+		r = *t.Reroute
+	} else {
+		r.FromMachine = firstNonEmpty(from.Name, from.ID)
 	}
-	t.Reroute.ToMachine = firstNonEmpty(alt.Name, alt.ID)
-	t.Reroute.Reason = note
+	r.ToMachine = firstNonEmpty(alt.Name, alt.ID)
+	r.Reason = note
+	t.Reroute = &r
 	t.moveTo(alt.ID, rehome(t.Cwd, from, alt))
 	t.noteWhy(note)
 }

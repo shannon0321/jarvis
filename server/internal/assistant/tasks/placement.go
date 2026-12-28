@@ -42,9 +42,9 @@ type Placement struct {
 	Reroute                    *Reroute
 }
 
-// NormalizeMachinePolicy treats old plans without a policy as fixed. A backend checkout is machine-local.
-func NormalizeMachinePolicy(policy string, backend bool) (string, error) {
-	if backend || policy == "" {
+// NormalizeMachinePolicy treats old plans without a policy as fixed.
+func NormalizeMachinePolicy(policy string) (string, error) {
+	if policy == "" {
 		return MachineFixed, nil
 	}
 	if policy != MachineFixed && policy != MachineFlexible {

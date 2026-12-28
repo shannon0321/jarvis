@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -618,14 +619,42 @@ func TestSecondListBuildSkipsOfflineTranscriptLookups(t *testing.T) {
 		t.Fatalf("first build fork support = %+v, want true", first.Capabilities)
 	}
 
-	// Remove the transcript file from disk without changing the runtime row or invalidating OfflineCache:
-	// pass #2 must serve the cached offline row and fork support without looking up the transcript on disk.
+	// Remove the transcript file from disk AND drop n.paths without changing the runtime row or invalidating
+	// OfflineCache: pass #2 must serve the cached offline row and fork support without looking up the transcript
+	// on disk (neither in mergeRuntimeTranscript nor via runtimeAssistant).
 	if err := os.Remove(trPath); err != nil {
 		t.Fatal(err)
 	}
+	n.mu.Lock()
+	delete(n.paths, sdkSession)
+	n.mu.Unlock()
 	second := listed(t, n)["paseo-off"]
 	if second.Rev != first.Rev || second.LastText != "original answer" || second.Capabilities == nil || !second.Capabilities.Fork {
 		t.Fatalf("second build re-read transcript instead of hitting offline cache: %+v", second)
+	}
+	n.mu.Lock()
+	_, pathRecached := n.paths[sdkSession]
+	n.mu.Unlock()
+	if pathRecached {
+		t.Fatal("second build re-probed transcript path on disk")
+	}
+
+	// Updating modes/effort or RunnerStale invalidates the cache key immediately.
+	n.noteModes("paseo-off", "plan", "high")
+	writeTranscript(t, n.home, "/w/app", sdkSession, now,
+		userLine("u1", now, "original prompt"), assistantLine("a1", now, "original answer"))
+	afterMode := listed(t, n)["paseo-off"]
+	if afterMode.PermissionMode != "plan" || afterMode.Effort != "high" {
+		t.Fatalf("after noteModes, got mode=%q effort=%q", afterMode.PermissionMode, afterMode.Effort)
+	}
+
+	h, _, _ := n.runtimes.belongs("paseo-off")
+	h.mu.Lock()
+	h.runnerStale = true
+	h.mu.Unlock()
+	afterStale := listed(t, n)["paseo-off"]
+	if !afterStale.RunnerStale {
+		t.Fatal("flipping runnerStale on runtimeConn was masked by RuntimeOfflineCache")
 	}
 
 	// Appending to the transcript and updating the runtime row (or forgetting offline cache) refreshes from disk.
@@ -643,4 +672,44 @@ func TestSecondListBuildSkipsOfflineTranscriptLookups(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("after runtime row change, got %+v (first.Rev=%d)", listed(t, n)["paseo-off"], first.Rev)
+}
+
+// Concurrent sessionList calls hitting RuntimeOfflineCache while bgScans/turnmodel applies plan facets must never
+// race on or mutate the cached row's Facets pointer (P1-2).
+func TestConcurrentSessionListWithCachedOfflineFacetsIsRaceFree(t *testing.T) {
+	n, _ := runtimeNode(t)
+	t.Cleanup(freshOffline)
+	host := dialRuntime(t, n, paseoHello())
+	now := time.Now()
+	list := `{"todos":[{"content":"a","status":"in_progress","activeForm":"Working"}]}`
+	writeTranscript(t, n.home, "/w/app", sdkSession, now,
+		`{"type":"user","uuid":"u1","timestamp":"2026-11-06T10:00:00Z","cwd":"/w/app","message":{"role":"user","content":"fix"}}`,
+		`{"type":"assistant","uuid":"c1","timestamp":"2026-11-06T10:00:02Z","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_1","name":"TodoWrite","input":`+list+`}]}}`,
+		`{"type":"user","uuid":"r1","timestamp":"2026-11-06T10:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}`)
+	row := map[string]any{
+		"session_id": "paseo-facets", "agent": "claude", "cwd": "/w/app", "status": "offline", "transcript": sdkSession,
+		"facets": map[string]any{"progress": map[string]any{"label": "cached"}},
+	}
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{row}})
+	waitFor(t, "offline facets listed", func() bool {
+		r, ok := listed(t, n)["paseo-facets"]
+		return ok && r.Facets != nil
+	})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				rows := n.sessionList(context.Background(), false)
+				for _, r := range rows {
+					if r.SessionID == "paseo-facets" && r.Facets != nil {
+						_ = r.Facets.Plan
+						_ = r.Facets.Progress
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

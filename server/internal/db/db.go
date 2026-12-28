@@ -46,6 +46,8 @@ func init() {
 	})
 }
 
+var nextPlanStoreID atomic.Uint64
+
 type DB struct {
 	pool          *pool
 	sets          Sets
@@ -54,8 +56,12 @@ type DB struct {
 	closeDone     chan struct{}
 	closeErr      error
 	conversations conversationFences
+	planStoreID   uint64
 	planGen       atomic.Uint64
 }
+
+// PlanStoreID returns a process-unique identifier for this DB instance so callers can key caches without interface equality.
+func (d *DB) PlanStoreID() uint64 { return d.planStoreID }
 
 // PlanVersion returns a monotonic counter bumped on every task_plans write, so the manager can cache
 // planExecutionHistory and reload only when a plan changes.
@@ -173,7 +179,7 @@ func openFile(ctx context.Context, path string, sets Sets, mode string) (*DB, er
 		}
 		return nil, err
 	}
-	return &DB{pool: p, sets: sets, path: path, closeDone: make(chan struct{})}, nil
+	return &DB{pool: p, sets: sets, path: path, closeDone: make(chan struct{}), planStoreID: nextPlanStoreID.Add(1)}, nil
 }
 
 func newPool(ctx context.Context, path, mode string, write bool, size int) (*sql.DB, error) {

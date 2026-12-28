@@ -76,11 +76,13 @@ func (s Snapshot) ApplyPlan(row *proto.Session) {
 	if s.PlanEntries == nil {
 		return
 	}
-	if row.Facets == nil {
-		row.Facets = &proto.SessionFacets{}
+	var facets proto.SessionFacets
+	if row.Facets != nil {
+		facets = *row.Facets
 	}
 	row.Plan = s.Plan
-	row.Facets.Plan = &proto.SessionPlan{Entries: s.PlanEntries[:min(len(s.PlanEntries), 50)], At: s.Plan.At}
+	facets.Plan = &proto.SessionPlan{Entries: s.PlanEntries[:min(len(s.PlanEntries), 50)], At: s.Plan.At}
+	row.Facets = &facets
 }
 
 // Apply writes the available transcript facets and the corresponding legacy session fields.
@@ -100,14 +102,16 @@ func (s Snapshot) Apply(row *proto.Session) {
 	s.ApplyPlan(row)
 	s.ApplyTimers(row)
 	if len(s.Artifacts) != 0 || s.Progress != nil || s.Turn != nil {
-		if row.Facets == nil {
-			row.Facets = &proto.SessionFacets{}
+		var facets proto.SessionFacets
+		if row.Facets != nil {
+			facets = *row.Facets
 		}
 		if len(s.Artifacts) != 0 {
 			kept := slices.DeleteFunc(slices.Clone(s.Artifacts), func(a proto.ArtifactFacet) bool { return a.Op == proto.ArtifactOpDeleted })
-			row.Facets.Artifacts = kept[:min(len(kept), 50)]
+			facets.Artifacts = kept[:min(len(kept), 50)]
 		}
-		row.Facets.Progress, row.Facets.Turn = s.Progress, s.Turn
+		facets.Progress, facets.Turn = s.Progress, s.Turn
+		row.Facets = &facets
 	}
 	if len(s.Background) != 0 || len(s.BackgroundEnded) != 0 {
 		// Background agents are projected onto row.Subagents, not row.Background.

@@ -142,7 +142,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		}
 		t.TodoID, t.Error, t.ErrorCode, t.ErrorArgs, t.RetryWith = "", "", "", nil, nil
 		slots[i] = "todo_" + randomHex(8)
-		t.WorkspaceResolved, t.ReservedTodoID, t.WorkspaceInferred = nil, slots[i], false
+		t.WorkspaceResolved, t.ReservedTodoID = nil, slots[i]
 		t.RequestGate, t.Queue = "", nil
 		t.CloseTabOnAccept, t.TerminalTarget, t.TerminalCleanup = false, taskTerminalTarget{}, ""
 		t.TerminalAuthorized = false
@@ -420,7 +420,7 @@ func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
 			d.Launcher, d.Model = "", "" // the model is that launcher's
 		}
 	}
-	d.Workspace, d.WorkspaceResolved, d.WorkspaceInferred = &TaskWorkspace{Mode: workspaceNone}, nil, false
+	d.Workspace, d.WorkspaceResolved = &TaskWorkspace{Mode: workspaceNone}, nil
 	d.Repo, d.Why, d.Reroute, d.Resources, d.RequestGate, d.After, d.Queue = "", "", nil, nil, "", nil, nil
 	d.ReservedTodoID, d.ReuseTodo, d.Supersedes, d.RelatedTo = "", "", "", nil
 	d.Agent, d.Wake, d.NewAgent, d.Follows = nil, "", "", ""
