@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -40,6 +41,8 @@ type agyMachine struct {
 	door                   string // the method that brings the conversation its messages
 	rh                     *RuntimeHost
 	n                      *Node
+	manager                *rpc.Peer
+	initializeDelay        time.Duration
 	refreshBinding         func(context.Context, string, string) error
 	bindingDir             string
 	mu                     sync.Mutex
@@ -93,6 +96,15 @@ func (s *agyServer) serve(in io.Reader) {
 			return
 		}
 		switch f.Method {
+		case "initialize":
+			timer := time.NewTimer(s.m.initializeDelay)
+			select {
+			case <-timer.C:
+			case <-s.done:
+				timer.Stop()
+				return
+			}
+			s.answer(f.ID, map[string]any{"protocolVersion": 1})
 		case "session/new", "session/resume":
 			binding, _, err := agyhost.MCP(s.m.bindingDir)
 			if err != nil {
@@ -182,7 +194,9 @@ func (m *agyMachine) host() {
 	m.n.home, m.n.logger, m.n.modes = m.home, log.New(io.Discard, "", 0), map[string]sessionModes{}
 	node, manager := net.Pipe()
 	m.n.peer = rpc.New("node", node)
+	m.n.peer.OnRequest = m.n.handle
 	peer := rpc.New("manager", manager)
+	m.manager = peer
 	peer.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
 		switch method {
 		case "mcp.tools":
@@ -336,6 +350,51 @@ func (m *agyMachine) message(text string) {
 	m.t.Helper()
 	if err := m.send(text, ""); err != nil {
 		m.t.Fatalf("%s: %v", text, err)
+	}
+}
+
+func TestAgyColdStartReturnsTheRunnersOutcomeOverNodeRPC(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		delay time.Duration
+		code  string
+	}{
+		{name: "slow native handshake", delay: 65 * time.Second},
+		{name: "hung native handshake", delay: 3 * time.Minute, code: "agy_start_timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAgyMachine(t)
+			m.initializeDelay = tc.delay
+			synctest.Test(t, func(t *testing.T) {
+				m.t = t
+				m.host()
+				m.generation("v1", noderunner.Installed()).dial()
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+				defer cancel()
+				var out struct{ Session proto.Session }
+				err := m.manager.Call(ctx, "session.start", map[string]any{
+					"cwd": filepath.Join(m.home, "work"), "launcher": "agy", "session_id": agyMain,
+					"prompt": "Check the example workspace.", "client_msg_id": proto.A2ADeliveryPrefix + "probe"}, &out)
+				if tc.code == "" {
+					if err != nil || out.Session.SessionID != agyMain {
+						t.Fatalf("cold start = %q, %v", out.Session.SessionID, err)
+					}
+					synctest.Wait()
+					if m.steps != 1 || len(m.open()) != 1 {
+						t.Fatalf("cold start delivered %d prompts across %d servers", m.steps, len(m.open()))
+					}
+					return
+				}
+				var refusal *rpc.Error
+				var detail struct{ Delivered string }
+				if !errors.As(err, &refusal) || refusal.Code != tc.code || json.Unmarshal(refusal.Data, &detail) != nil || detail.Delivered != "none" {
+					t.Fatalf("start error = %#v, want %s with nothing delivered", err, tc.code)
+				}
+				if len(m.open()) != 0 {
+					t.Fatal("the runner left the hung server alive")
+				}
+			})
+		})
 	}
 }
 

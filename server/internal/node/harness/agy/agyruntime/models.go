@@ -9,6 +9,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -104,9 +105,9 @@ func errModelsUnread() error {
 		Data: []byte(`{"delivered":"none","retryable":true}`)}
 }
 
-// errStartTimeout is a server that did not open its conversation within openLimit and was ended.
+// errStartTimeout reports that the native handshake expired and the server was ended.
 func errStartTimeout() error {
-	return &rpc.Error{Code: "agy_start_timeout", Message: i18n.T(i18n.Default, "rpc-errors.agy_start_timeout", i18n.Args{"seconds": int(openLimit.Seconds())}),
+	return &rpc.Error{Code: "agy_start_timeout", Message: i18n.T(i18n.Default, "rpc-errors.agy_start_timeout", i18n.Args{"seconds": int(harness.SessionOpenTimeout.Seconds())}),
 		Data: []byte(`{"delivered":"none","retryable":true}`)}
 }
 

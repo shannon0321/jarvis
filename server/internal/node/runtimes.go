@@ -20,6 +20,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
 	"github.com/shannon0321/jarvis/server/internal/node/taskinput"
@@ -39,8 +40,9 @@ func RuntimeSocketPath() string {
 
 const runtimeCallTimeout = 30 * time.Second
 
-// A launch can spend time in shell wrappers before the native process reads its first input.
-const runtimeStartTimeout = time.Minute
+// Keep the reply open through native startup and allow time for cleanup and
+// the first input receipt. A host timeout loses the driver's startup outcome.
+const runtimeStartTimeout = harness.SessionOpenTimeout + runtimeCallTimeout
 
 // runtimeIDRe: runtime ids and the session ids a runtime may use. Wider than validID (DSH names them session-<uuid>), never a path.
 var runtimeIDRe = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)

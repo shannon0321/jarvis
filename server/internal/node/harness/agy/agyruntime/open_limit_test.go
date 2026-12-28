@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -33,7 +34,7 @@ func TestAServerThatNeverOpensIsEndedAndTheSessionGoesOn(t *testing.T) {
 		hung.expect(t, acp.MethodInitialize)
 		two := f.call(t, "session.send", id, map[string]any{"text": "two"})
 
-		time.Sleep(openLimit - time.Second) // long after its callers gave up, a slow resume still has its time
+		time.Sleep(harness.SessionOpenTimeout - time.Second)
 		synctest.Wait()
 		if stopped(hung) {
 			t.Fatal("ended before the limit")
@@ -46,8 +47,8 @@ func TestAServerThatNeverOpensIsEndedAndTheSessionGoesOn(t *testing.T) {
 		if !errors.As(err, &refused) || refused.Code != "agy_start_timeout" || json.Unmarshal(refused.Data, &data) != nil || data.Delivered != "none" {
 			t.Fatalf("error = %#v, want agy_start_timeout with nothing delivered", err)
 		}
-		if waited := time.Since(begun); waited != openLimit || !stopped(hung) {
-			t.Fatalf("waited %s (limit %s), hung server stopped %t", waited, openLimit, stopped(hung))
+		if waited := time.Since(begun); waited != harness.SessionOpenTimeout || !stopped(hung) {
+			t.Fatalf("waited %s (limit %s), hung server stopped %t", waited, harness.SessionOpenTimeout, stopped(hung))
 		}
 
 		next := f.agent(t)

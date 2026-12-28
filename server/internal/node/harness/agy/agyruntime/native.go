@@ -214,12 +214,8 @@ func (r *Runtime) startListed(ctx context.Context, s row, profile ServerProfile)
 	}
 }
 
-// openLimit is how long a server may take to open its conversation before it is ended. One that never does holds its
-// session's locks, so every later send waits behind it: nothing tells this runner that a caller gave up. Callers do so
-// after half a minute to a minute, so the limit leaves a slow but healthy resume far more than that.
-const openLimit = 2 * time.Minute
-
-// startServer starts one server and opens the session's conversation in it, within openLimit.
+// startServer starts one server and bounds the native handshake so a stuck
+// server releases its session's locks.
 func (r *Runtime) startServer(ctx context.Context, s row, profile ServerProfile) (*native, error) {
 	if err := harness.CheckWorkdir(s.Cwd); err != nil {
 		return nil, harness.MissingDirectoryError(i18n.From(ctx), s.Cwd, s.Conversation != "")
@@ -237,12 +233,12 @@ func (r *Runtime) startServer(ctx context.Context, s row, profile ServerProfile)
 	n := &native{id: s.SessionID, server: server, profile: profile, contextGeneration: identity.NewUUID()}
 	n.used.Touch(time.Now())
 	n.conn = acp.Start(server.Output(), server.Input(), stopper{server}, &handler{r: r, n: n})
-	opening, opened := context.WithTimeout(ctx, openLimit)
+	opening, opened := context.WithTimeout(ctx, harness.SessionOpenTimeout)
 	defer opened()
 	if err := r.open(opening, n, s); err != nil {
 		_ = n.conn.Close()
 		if ctx.Err() == nil && opening.Err() != nil {
-			r.cfg.Logf("agy: %s: the server did not open the conversation within %s; ended", s.SessionID, openLimit)
+			r.cfg.Logf("agy: %s: the server did not open the conversation within %s; ended", s.SessionID, harness.SessionOpenTimeout)
 			return nil, errStartTimeout()
 		}
 		if errors.Is(err, acp.ErrClosed) && harness.CheckWorkdir(s.Cwd) != nil {
