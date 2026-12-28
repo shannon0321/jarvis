@@ -44,17 +44,15 @@ func TestReusedWorkerGetsTheSupervisorFromItsActiveProfile(t *testing.T) {
 			want.Model = "current-example"
 			tiers[tc.supervisorTier] = want
 			saveTiers(t, s, tiers)
-			_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{
-				"session_id": worker.SessionID, "text": "Check the result",
-				"task": map[string]any{"title": "Check the result", "supervisor": true, "done_when": []string{"Return the result"}},
-			})
+			_, err := giveTask(t, s, "conv1", worker.SessionID, "Check the result", map[string]any{"title": "Check the result", "supervisor": true, "done_when": []string{"Return the result"}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			todo := onlyTodo(s)
-			if todo.PlanID != "" || len(todo.Agents) == 0 || todo.Agents[0].SessionID != worker.SessionID {
-				t.Fatalf("expected the existing session without a plan: %+v", todo)
+			if len(todo.Agents) == 0 || todo.Agents[0].SessionID != worker.SessionID {
+				t.Fatalf("expected the existing session: %+v", todo)
 			}
+			reviewWaits(t, s, todo.ID) // a supervisor Agent starts once there is something to judge
 			waitFor(t, "its supervisor Agent", func() bool { return isMemberSupervised(todoNow(s, todo.ID)) })
 			started := f.started()
 			if len(started) != 1 || started[0]["launcher"] != want.Launcher || started[0]["model"] != want.Model || started[0]["effort"] != want.Effort {

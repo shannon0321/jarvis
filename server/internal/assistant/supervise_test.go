@@ -288,19 +288,18 @@ func sentToAgent(f *fakeHub) []string {
 	return out
 }
 
-// task_plan says what looks like work already going on, and plans it all the same.
-func TestTaskPlanSaysDuplicates(t *testing.T) {
+// task_plan shows what looks like work already going on before it starts anyone, and goes on when told why.
+func TestTaskPlanAsksAboutWorkThatLooksAlike(t *testing.T) {
 	s, f := newQuietService(t)
 	f.setSessions("box", proto.Session{SessionID: "busy", MachineID: "box", Cwd: "/code/app", Title: "修登录崩溃的问题", State: proto.StateWorking,
 		Status: proto.StatusWorking})
-	res, err := s.toolTaskPlan(context.Background(), "conv1", planArgs())
-	if err != nil {
-		t.Fatal(err)
+	_, err := s.toolTaskPlan(context.Background(), "conv1", planArgs())
+	if err == nil || !strings.Contains(err.Error(), "“修登录崩溃”\n- Agent “修登录崩溃的问题” on box (session_id=busy) is at work under nearly the same title.") || todoCount(s) != 0 {
+		t.Fatalf("result: %v, %d to-dos", err, todoCount(s))
 	}
-	if !strings.Contains(res, "Possible duplicates") || !strings.Contains(res, "\n- “修登录崩溃”: the Agent") {
-		t.Fatalf("result: %s", res)
+	if _, err := s.planTasksIn(context.Background(), "conv1", PlanTask{Title: "修登录崩溃", Prompt: "修好", Machine: "box", Cwd: "/code/app"}); err != nil || todoCount(s) != 1 { // what Persona plans itself asks nobody
+		t.Fatalf("a plan of Persona's own: %v, %d to-dos", err, todoCount(s))
 	}
-	waitFor(t, "the task", func() bool { return todoCount(s) == 1 })
 }
 
 // When the main conversation changes, the new main conversation can review older supervised tasks (#4262).

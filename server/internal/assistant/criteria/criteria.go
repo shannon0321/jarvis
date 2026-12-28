@@ -45,14 +45,6 @@ func Fit(s string) string {
 	return textfmt.Clip(s, Max)
 }
 
-// ValidateAssignment checks fresh agent_send input before Clean can discard excess criteria.
-func ValidateAssignment(path string, list []string) error {
-	if len(list) > MostCount {
-		return fmt.Errorf("%s: actual=%d limit=%d unit=items written=false", path, len(list), MostCount)
-	}
-	return checkLengths(path, list, nil, false)
-}
-
 // TooLong refuses a new criterion longer than Max runes (after one-lining) and says which one. what names the field.
 // A stored criterion that Clean clipped (Max runes and the clip mark, see Fit) is not new and passes.
 func TooLong(what string, list []string) error { return TooLongNew(what, list, nil) }

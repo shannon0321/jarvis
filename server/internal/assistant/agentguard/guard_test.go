@@ -15,10 +15,10 @@ func TestPlainResumeOnlyForTheOwnersMainTurn(t *testing.T) {
 			t.Errorf("PlainResume(main=%v, owner=%v) = %v, want %v", c.main, c.owner, got, c.want)
 		}
 	}
-	if got := NoTaskRefusal("Agent a", true); !strings.Contains(got, "Give task") || !strings.Contains(got, "Nothing was started or sent") {
+	if got := NoTaskRefusal("Agent a", true); !strings.Contains(got, "Plan the work with task_plan and agent") || !strings.Contains(got, "Nothing was started or sent") {
 		t.Errorf("main refusal = %q", got)
 	}
-	if got := NoTaskRefusal("Agent a", false); strings.Contains(got, "Give task") {
+	if got := NoTaskRefusal("Agent a", false); strings.Contains(got, "Plan the work with task_plan and agent") {
 		t.Errorf("side conversation refusal offers task: %q", got)
 	}
 }

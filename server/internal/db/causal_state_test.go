@@ -60,19 +60,9 @@ func TestCausalStateAndA2AOnRealManagerSchema(t *testing.T) {
 	if got, err := d.A2AOpeningCausal(ctx, row.ID, row.TargetMachine, row.TargetSession); err != nil || got == nil || *got != cause {
 		t.Fatalf("opening = %+v, %v", got, err)
 	}
-	if ok, pending, err := d.A2AReserveSpawnTurn(WithCausal(ctx, cause), row.ID, "follow-up", 1); err != nil || !ok || !pending {
-		t.Fatalf("reserve = %t %t %v", ok, pending, err)
-	}
-	var spawned CausalLineage
-	err = d.pool.QueryRow(ctx, `SELECT causal_root_id, causal_gen, causal_trust FROM a2a_spawn_turns WHERE launch_id=$1`, row.ID).
-		Scan(&spawned.RootID, &spawned.DispatchGen, &spawned.Trust)
-	if err != nil || spawned != cause {
-		t.Fatalf("reserved lineage = %+v, %v", spawned, err)
-	}
 	for _, statement := range []string{
 		`UPDATE session_causal_state SET dispatch_gen=2`,
 		`UPDATE a2a_messages SET causal_gen=2`,
-		`UPDATE a2a_spawn_turns SET causal_gen=2`,
 	} {
 		if _, err := d.pool.Exec(ctx, statement); err == nil {
 			t.Fatalf("generation constraint did not reject %s", statement)

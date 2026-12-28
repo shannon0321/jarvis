@@ -16,7 +16,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentrows"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/fleettext"
-	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/readsize"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
@@ -313,15 +312,13 @@ func (s *Service) reviewFromTool(ctx context.Context, machine, self string, args
 	return res, err
 }
 
-func (s *Service) sendFromTool(ctx context.Context, machine, self string, args json.RawMessage) (proto.ToolResult, error) {
+func (s *Service) sendFromTool(ctx context.Context, machine, self string, args json.RawMessage) (result proto.ToolResult, err error) {
 	var a struct {
-		SessionID string `json:"session_id"`
-		Text      string `json:"text"`
-		// Task: new work handed to this agent becomes a supervised task of the main conversation (agent_control.go),
-		// read from RawTask by givenTask (nil: a reply).
-		Task    *sendTask           `json:"-"`
-		RawTask json.RawMessage     `json:"task"`
-		Handoff *taskHandoffRequest `json:"handoff"`
+		SessionID string              `json:"session_id"`
+		Text      string              `json:"text"`
+		Handoff   *taskHandoffRequest `json:"handoff"`
+		// Task is no part of the tool any more: task_plan hands out work.
+		Task json.RawMessage `json:"task"`
 		// Attachments: the user's pictures and files, by their paths on this conversation's computer (#2437).
 		Attachments   []int           `json:"attachments"`
 		Model         string          `json:"model"`
@@ -329,6 +326,8 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		ContextPolicy json.RawMessage `json:"context_policy"`
 		// Interrupt cuts the current turn. Nonempty text is a separate follow-up.
 		Interrupt bool `json:"interrupt"`
+		// NextCheckIn moves the next check of the Agent's task once the message went (moveNextCheck).
+		NextCheckIn string `json:"next_check_in"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return proto.ToolResult{}, fmt.Errorf("arguments: %w", err)
@@ -338,15 +337,23 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		return proto.ToolResult{}, err
 	}
 	setsContext := !contextpolicy.Empty(policy)
-	a.Task = givenTask(a.RawTask)
-	onlyText := a.Task == nil && a.Handoff == nil && strings.TrimSpace(a.Model) == "" && strings.TrimSpace(a.Effort) == "" &&
-		len(a.Attachments) == 0 && !setsContext
+	if agentguard.AssignsWork(a.Task) { // a session that listed the tool before task_plan took this over
+		return proto.ToolResult{}, proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New(agentguard.AssignRefusal))
+	}
+	var nextCheck time.Time
+	if a.NextCheckIn = strings.TrimSpace(a.NextCheckIn); a.NextCheckIn != "" {
+		if nextCheck, err = parseParkUntil(a.NextCheckIn, time.Now()); err != nil {
+			return proto.ToolResult{}, fmt.Errorf("next_check_in: %w; nothing was sent", err)
+		}
+	}
+	onlyText := a.Handoff == nil && strings.TrimSpace(a.Model) == "" && strings.TrimSpace(a.Effort) == "" &&
+		len(a.Attachments) == 0 && !setsContext && a.NextCheckIn == ""
 	if cv, cerr := s.ownSpaceConversation(ctx, self, a.SessionID, false); cerr == nil { // an assistant conversation (agents_list kind conversations)
 		if err := s.guardRefusal(ctx, machine, self, "conversation_send"); err != nil { // the guard's name for it, as stored
 			return proto.ToolResult{}, err
 		}
 		if !onlyText || a.Interrupt {
-			return proto.ToolResult{}, errors.New("a conversation takes only text. Use an Agent for task, handoff, model, effort, context_policy, attachments or interrupt")
+			return proto.ToolResult{}, errors.New("a conversation takes only text. Use an Agent for handoff, model, effort, context_policy, attachments, next_check_in or interrupt")
 		}
 		return s.toolConversationSend(ctx, self, cv, a.Text)
 	}
@@ -364,7 +371,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	ctx = withAgentSend(ctx, a.Text)
 	if a.Interrupt {
 		if !onlyText {
-			return proto.ToolResult{}, errors.New("interrupt accepts only optional follow-up text. Send task, handoff, model, effort, context_policy or attachments separately")
+			return proto.ToolResult{}, errors.New("interrupt accepts only optional follow-up text. Send handoff, model, effort, context_policy, attachments or next_check_in separately")
 		}
 		return s.interruptSendGuarded(ctx, machine, self, am, c, a.Text, nil)
 	}
@@ -395,9 +402,9 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	}
 	if settingsOnly {
 		if setsContext || binding != nil {
-			return s.applyAgentContextOnly(ctx, machine, self, am, c, binding, a.Task != nil || a.Handoff != nil || len(a.Attachments) > 0)
+			return s.applyAgentContextOnly(ctx, machine, self, am, c, binding, a.Handoff != nil || len(a.Attachments) > 0 || a.NextCheckIn != "")
 		}
-		reply, err := s.applyAgentSettingsOnly(ctx, machine, self, am, c, a.Model, a.Effort, stopped, a.Task != nil || a.Handoff != nil || len(a.Attachments) > 0)
+		reply, err := s.applyAgentSettingsOnly(ctx, machine, self, am, c, a.Model, a.Effort, stopped, a.Handoff != nil || len(a.Attachments) > 0 || a.NextCheckIn != "")
 		return proto.TextResult(reply, false), err
 	}
 	ctx, err = s.supervisoryAction(ctx, machine, self, am.ID, c.SessionID)
@@ -407,21 +414,12 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	forOwner := s.isMain(ctx, self)
 	var handoff *preparedHandoff
 	if a.Handoff != nil {
-		if a.Task != nil || c.Status == proto.StatusOffline || stopped || exitText(a.Text) {
+		if c.Status == proto.StatusOffline || stopped || exitText(a.Text) {
 			return proto.ToolResult{}, fmt.Errorf("a handoff needs an existing running Agent and a work message")
 		}
 		handoff, err = s.prepareTaskHandoff(ctx, self, am.ID, c.SessionID, *a.Handoff)
 		if err != nil {
 			return proto.ToolResult{}, err
-		}
-	}
-	// The to-do the Agent already works on, named again with nothing to change, is a plain message (repeatedTask).
-	var repeated *sendTask
-	if a.Task != nil {
-		if h, err := s.repeatedTask(ctx, self, am, c, *a.Task, a.Text); err != nil {
-			return proto.ToolResult{}, err
-		} else if h != nil {
-			repeated, a.Task = a.Task, nil
 		}
 	}
 	resume, delegated := false, false
@@ -431,128 +429,35 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		}
 		// Resume preserves the caller's stop authority.
 		resume = true
-		if delegated, err = s.resumeCheck(ctx, self, am, c, a.Task, forOwner); err != nil {
+		if delegated, err = s.resumeCheck(ctx, self, am, c, forOwner); err != nil {
 			return proto.ToolResult{}, err
 		}
 	}
-	queued := queuedSendOf(ctx) // a task that waited for this Agent, replayed now (task_queue.go)
-	var atts []string
-	if queued != nil {
-		atts = queued.Attachments
-	} else if atts, err = s.turnAttachments(ctx, machine, self, a.Attachments); err != nil {
+	atts, err := s.turnAttachments(ctx, machine, self, a.Attachments)
+	if err != nil {
 		return proto.ToolResult{}, fmt.Errorf("%w; nothing was sent", err)
 	}
-	behind := "" // the to-do a task for a busy Agent waits behind
-	if a.Task != nil && queued == nil {
-		if behind, err = s.queueBehind(ctx, self, am, c, *a.Task, a.Text); err != nil {
-			return proto.ToolResult{}, err
-		}
-	}
-	if a.Task != nil {
-		if err := s.sendTaskAllowed(ctx, self, am, c, *a.Task, a.Text, behind != ""); err != nil {
-			return proto.ToolResult{}, err
-		}
-	} else if err := s.exitAllowed(ctx, self, am, c, a.Text, len(atts)); err != nil {
+	if err := s.exitAllowed(ctx, self, am, c, a.Text, len(atts)); err != nil {
 		return proto.ToolResult{}, err
 	}
-	var parent taskParent
-	if a.Task != nil && queued == nil && strings.TrimSpace(a.Task.TodoID) == "" {
-		ref := strings.TrimSpace(a.Task.PartOf)
-		var fields map[string]json.RawMessage
-		_ = json.Unmarshal(a.RawTask, &fields)
-		_, explicit := fields["part_of"]
-		if !explicit && ref == "" {
-			ref = s.lastTodoOfAgent(ctx, am.ID, c.SessionID)
-		}
-		if parent, err = s.resolveTaskParent(ctx, self, ref, true); err != nil {
-			if explicit {
-				return proto.ToolResult{}, fmt.Errorf("%w; nothing was sent", err)
+	if !nextCheck.IsZero() {
+		defer func() {
+			if err == nil {
+				result.Content[0].Text += s.moveNextCheck(context.WithoutCancel(ctx), self, am.ID, c.SessionID, nextCheck)
 			}
-			parent = taskParent{}
-		}
-		if parent.title != "" && parent.first == "" {
-			parent = taskParent{} // A single new task stays standalone.
-		}
+		}()
 	}
-	parentLocked := parent.title != ""
-	unlockParent := func() {
-		if parentLocked {
-			s.taskParentMu.Unlock()
-			parentLocked = false
-		}
-	}
-	if parentLocked {
-		s.taskParentMu.Lock()
-		defer unlockParent()
-		if parent, err = s.refreshTaskParent(ctx, self, parent); err != nil {
-			return proto.ToolResult{}, err
-		}
-		defer s.discardEmptyTaskParent(ctx, parent)
-		if err := s.createTaskParent(ctx, self, "", parent); err != nil {
-			return proto.ToolResult{}, err
-		}
-	}
-	if a.Task != nil && queued == nil {
-		a.Task.PartOf = parent.id
-	}
-	if behind != "" {
-		return s.queueSend(ctx, machine, self, am, c, args, *a.Task, a.Text, atts, behind)
-	}
-	var task *handedTask
-	if a.Task != nil {
-		if task, err = s.handTask(ctx, self, am, c, *a.Task, a.Text); err != nil {
-			// Another task reached the free Agent between the checks and the hand-off: this one waits behind it.
-			if queued != nil || proto.WorkRefusalCode(err) != proto.WorkErrorAgentBusy {
-				return proto.ToolResult{}, err
-			}
-			if behind, qerr := s.queueBehind(ctx, self, am, c, *a.Task, a.Text); qerr == nil && behind != "" {
-				return s.queueSend(ctx, machine, self, am, c, args, *a.Task, a.Text, atts, behind)
-			}
-			return proto.ToolResult{}, err
-		}
-	} else if repeated != nil { // the Agent may have left that to-do meanwhile
-		if task, err = s.repeatedTask(ctx, self, am, c, *repeated, a.Text); err == nil && task == nil {
-			err = fmt.Errorf("%s no longer works on to-do %s; nothing was sent", agentLabel(c), strings.TrimSpace(repeated.TodoID))
-		}
-		if err != nil {
-			return proto.ToolResult{}, err
-		}
-	}
-	unlockParent()
 	text := a.Text
-	if a.Task == nil {
-		if t, theirs, err := s.supervisedElsewhere(ctx, self, am, c); err != nil {
-			return proto.ToolResult{}, err // Unknown task ownership must not strip message provenance.
-		} else if theirs {
-			if err := exitRefused(c, t, a.Text, len(atts)); err != nil {
-				return proto.ToolResult{}, err
-			}
-			text = prompts.RenderSideConversation(a.Text)
+	if t, theirs, err := s.supervisedElsewhere(ctx, self, am, c); err != nil {
+		return proto.ToolResult{}, err // Unknown task ownership must not strip message provenance.
+	} else if theirs {
+		if err := exitRefused(c, t, a.Text, len(atts)); err != nil {
+			return proto.ToolResult{}, err
 		}
-	}
-	if a.Task != nil {
-		text, err = s.withStandingAuthorizations(ctx, am.ID, c.Cwd, text)
-		if err != nil {
-			return proto.ToolResult{}, task.sendFailed(ctx, s, rpc.NotSent(err))
-		}
-		if task.brief != "" { // a member is told its part first
-			text = task.brief + "\n\n" + text
-		} else if sv := task.todo.Supervision; sv != nil && len(sv.DoneWhen) > 0 { // the criteria, as a new task's prompt has them
-			text += "\n\n" + prompts.RenderTaskDoneWhen(sv.DoneWhen)
-		}
+		text = prompts.RenderSideConversation(a.Text)
 	}
 	if handoff != nil {
 		text = prompts.RenderTodoHandoff(prompts.TodoHandoff{Text: text, Head: handoff.Head, Until: handoff.until.Format(time.RFC3339)})
-	}
-	if a.Task != nil { // the work handed to it brings the rules of its repository along (tellRules)
-		work := knowledge.Place{Origin: s.folderOrigin(am.ID, c.Cwd), Title: a.Task.Title, Texts: append([]string{a.Text, a.Task.Title}, a.Task.DoneWhen...)}
-		if t, ok := s.todoNow(a.Task.TodoID); ok {
-			if work.Title == "" {
-				work.Title = t.Title
-			}
-			work.Texts = append(work.Texts, t.Title)
-		}
-		ctx = knowledge.HandingOver(ctx, s.sessionKey(am.ID, c.SessionID), work)
 	}
 	params := sendParams(c.SessionID, text, true) // a notice that Enter only closes goes first; the node refuses any other dialog
 	if handoff == nil && s.nodeTakesAgentSendSettings(am.ID) {
@@ -576,8 +481,6 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	switch {
 	case handoff != nil:
 		inputID = handoff.ID
-	case queued != nil:
-		inputID = queued.InputID
 	case !exitText(a.Text):
 		inputID = "agent-send-" + randomHex(16)
 	}
@@ -587,7 +490,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	reopened := "" // A plain message that reopens the Agent's closed to-do says so.
 	c.MachineID = am.ID
 	withReceipt := func(text, delivery string) (proto.ToolResult, error) {
-		return toolreg.WorkResult(text+reopened, agents.AgentSendReceipt(c, inputID, delivery, task.receiptTodoID()), nil)
+		return toolreg.WorkResult(text+reopened, agents.AgentSendReceipt(c, inputID, delivery, ""), nil)
 	}
 	var handed handedAttachments
 	if mentioned := s.mentionedAttachments(ctx, machine, self, a.Text, atts); len(atts)+len(mentioned) > 0 {
@@ -599,14 +502,14 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		params["text"] = prompts.RelayMessageText(sending, nil, inputID)
 	}
 	if resume {
-		return s.resumeAndSend(ctx, self, am, c, delegated, params, s.moreWorkReason(ctx), a.Text, handed.said(), task)
+		return s.resumeAndSend(ctx, self, am, c, delegated, params, s.moreWorkReason(ctx), a.Text, handed.said())
 	}
 	if c.Status != proto.StatusOffline {
 		lctx, cancel := context.WithTimeout(ctx, liveSendWait)
 		defer cancel()
 		note, err := s.noteAgentSend(lctx, self, am.ID, c.SessionID, "", sending) // more from its task's conversation reopens an accepted task (#6726, #7539)
 		if err != nil {
-			return proto.ToolResult{}, task.sendFailed(ctx, s, err)
+			return proto.ToolResult{}, sendFailed(err)
 		}
 		if reopened = note.reopenWords(); !note.reopens() && handoff == nil {
 			lctx = ctx
@@ -624,34 +527,26 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 			err = s.call(lctx, am.ID, DeviceSessionSend, params, &sent)
 		}
 		note.sent(lctx, err, sent) // an unknown answer counts for the agent's next turn: it may still arrive
-		if text, receipt := agents.DesktopSendReceipt(c, inputID, sent.Input, sent.InteractionHeld, err, task.todoID()); receipt.V != 0 && (err == nil || !task.assigns()) {
-			if receipt.TodoID != "" { // delivery confirmed
-				task.sent(ctx, s, a.Text)
-				receipt.TodoID = task.receiptTodoID()
-			}
+		if text, receipt := agents.DesktopSendReceipt(c, inputID, sent.Input, sent.InteractionHeld, err, ""); receipt.V != 0 {
 			return toolreg.WorkResult(text, receipt, nil)
 		}
 		if errCode(err) == proto.CodeAgentStopped && !sendUnknown(err) {
 			if cause, ok := s.stoppedAfterSend(ctx, am.ID, c.SessionID); ok {
-				c.Status = proto.StatusOffline
-				c.Capabilities = &proto.SessionCapabilities{StopCause: cause}
-				if row, found := s.agentSession(ctx, am.ID, c.SessionID); found && row.Capabilities != nil {
-					c.Capabilities.DelegatedResume = row.Capabilities.DelegatedResume
+				if row, found := s.agentSession(ctx, am.ID, c.SessionID); found {
+					c.Capabilities = row.Capabilities
 				}
-				if task != nil {
-					task.wake = wakeResumed
+				c = endedAgent(c, cause)
+				if delegated, err = s.resumeCheck(ctx, self, am, c, forOwner); err != nil {
+					return proto.ToolResult{}, sendFailed(err)
 				}
-				if delegated, err = s.resumeCheck(ctx, self, am, c, a.Task, forOwner); err != nil {
-					return proto.ToolResult{}, task.sendFailed(ctx, s, err)
-				}
-				return s.resumeAndSend(ctx, self, am, c, delegated, params, s.moreWorkReason(ctx), a.Text, handed.said(), task)
+				return s.resumeAndSend(ctx, self, am, c, delegated, params, s.moreWorkReason(ctx), a.Text, handed.said())
 			}
 		}
 		if err != nil {
 			if errCode(err) == proto.CodeCompactFailed && !sendUnknown(err) {
 				err = agentguard.CompactFailed(agentLabel(c), am.Name, err, false)
 			}
-			return agentSendFailure(c, inputID, err, task.sendFailed(ctx, s, err))
+			return agentSendFailure(c, inputID, err, sendFailed(err))
 		}
 		if handoff != nil {
 			return withReceipt(fmt.Sprintf("Handoff %s confirmed for %s. It is waiting for %s to report the result.",
@@ -659,36 +554,47 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		}
 		if sent.CompactAfterTurn {
 			return withReceipt(agentguard.CompactionReceipt(c.Status, agentLabel(c), am.Name)+
-				handed.said()+task.sent(ctx, s, a.Text), "waiting")
+				handed.said(), "waiting")
 		}
 		if sent.Compacted {
 			return withReceipt(fmt.Sprintf("Sent to %s on %s after compacting its nearly full context with its own /compact.",
-				agentLabel(c), am.Name)+handed.said()+task.sent(ctx, s, a.Text), "delivered")
+				agentLabel(c), am.Name)+handed.said(), "delivered")
 		}
 		if sent.Queued {
 			reason := "it is in the middle of a turn and reads the message once what it is doing now ends."
 			if sent.InteractionHeld {
 				reason = "it will receive the message once the owner answers or closes the open request."
 			}
-			return withReceipt(fmt.Sprintf("Queued for %s on %s: %s", agentLabel(c), am.Name, reason)+handed.said()+task.sent(ctx, s, a.Text), "waiting")
+			return withReceipt(fmt.Sprintf("Queued for %s on %s: %s", agentLabel(c), am.Name, reason)+handed.said(), "waiting")
 		}
-		return withReceipt(fmt.Sprintf("Sent to %s on %s.", agentLabel(c), am.Name)+handed.said()+task.sent(ctx, s, a.Text), "delivered")
+		return withReceipt(fmt.Sprintf("Sent to %s on %s.", agentLabel(c), am.Name)+handed.said(), "delivered")
 	}
 	// A dormant branch may take minutes to start its first turn.
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
 	note, err := s.noteAgentSend(sctx, self, am.ID, c.SessionID, "", sending)
 	if err != nil {
-		return proto.ToolResult{}, task.sendFailed(sctx, s, err)
+		return proto.ToolResult{}, sendFailed(err)
 	}
 	var sent agentSendReply
 	err = s.call(sctx, am.ID, DeviceSessionSend, params, &sent)
 	note.sent(sctx, err, sent)
 	if err != nil {
-		return agentSendFailure(c, inputID, err, task.sendFailed(sctx, s, err))
+		return agentSendFailure(c, inputID, err, sendFailed(err))
 	}
 	reopened = note.reopenWords()
-	return withReceipt(fmt.Sprintf("Resumed %s on %s (same session, directory and launcher) and sent.", agentLabel(c), am.Name)+handed.said()+task.sent(sctx, s, a.Text), "delivered")
+	return withReceipt(fmt.Sprintf("Resumed %s on %s (same session, directory and launcher) and sent.", agentLabel(c), am.Name)+handed.said(), "delivered")
+}
+
+// sendFailed is what the caller reads of a send that did not go, or may have gone all the same.
+func sendFailed(err error) error {
+	switch {
+	case sendUnknown(err):
+		return fmt.Errorf("%w (the message may have arrived or may still arrive; check with agent_read before sending again)", err)
+	case errCode(err) == "unavailable" && nodeDelivered(err) == "none":
+		return fmt.Errorf("%w. Check the Agent's runtime status with agent_read and send again only once it shows idle", err)
+	}
+	return err
 }
 
 func agentSendFailure(c proto.Session, inputID string, cause, err error) (proto.ToolResult, error) {

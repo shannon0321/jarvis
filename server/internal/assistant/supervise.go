@@ -184,17 +184,23 @@ func (s *Service) startSupervisionRound(ctx context.Context, id string) {
 	}
 }
 
-func resetSupervisionRound(v *Supervision) bool {
+func resetSupervisionRound(v *Supervision) (changed bool) {
+	if v.State == reviewPending { // what waits for a review is the work of the Agent before
+		v.State, changed = supervision.ResumedState(v.Round), true
+	}
+	if v.Escalation != nil && !v.Escalation.OwnerReworkQuestion() { // and so is what it asked
+		v.Escalation, changed = nil, true
+	}
 	last := v.LastReview()
 	if last == nil {
-		return false
+		return changed
 	}
 	if last.Verdict == supervision.MainCloseout {
 		v.State = supervision.ResumedState(v.Round)
 		return true
 	}
 	if last.Verdict != reviewAccepted && last.Verdict != reviewCancelled || v.Escalation.OwnerReworkQuestion() {
-		return false
+		return changed
 	}
 	v.State, v.Round, v.Control.ReworkLimit = "", 0, 0
 	return true

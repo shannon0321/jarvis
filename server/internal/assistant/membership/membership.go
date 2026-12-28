@@ -14,55 +14,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
 // SourceLeader is the todo_agents.source of a supervisor Agent. It supervises a to-do and is never one of its members.
 const SourceLeader = "leader"
-
-// Replacement resolves a name only within the open task. A direct executor has
-// a manual link, while an explicit supervisor has a leader link.
-func Replacement(rows []Member, named string) (int, error) {
-	index := -1
-	for i, row := range rows {
-		if !row.Active {
-			continue
-		}
-		if index >= 0 {
-			return -1, errors.New("the to-do has multiple active Agents; resolve their assignments before replacing its leader")
-		}
-		index = i
-	}
-	if index < 0 || rows[index].Source != SourceLeader && rows[index].Source != "manual" {
-		return -1, errors.New("the to-do has no current leader or sole direct executor")
-	}
-	m := rows[index]
-	machine, id, qualified := strings.Cut(named, "/")
-	if !qualified {
-		id = named
-	}
-	if qualified && machine != m.Machine || id != m.Session && (len(id) < 8 || !strings.HasPrefix(m.Session, id)) {
-		return -1, proto.RefuseWork(proto.WorkErrorLeaderChanged, fmt.Errorf("replace_leader %q does not match the current leader %s/%s (use at least 8 session ID characters)", named, m.Machine, m.Session))
-	}
-	return index, nil
-}
-
-// CheckRest uses the current turn, never the read marker or the last supervision tick.
-func CheckRest(row proto.Session) error {
-	switch {
-	case row.PendingInteractions > 0 || row.AwaitsReply || row.State == proto.StateNeedsYou:
-		return errors.New("the current leader is waiting for an answer; resolve the open request before replacing it")
-	case len(row.Queued) != 0:
-		return proto.RefuseWork(proto.WorkErrorLeaderBusy, errors.New("the current leader has queued messages; stop it with agent_send interrupt before replacing it"))
-	case row.Starting || row.BackgroundWorking || row.State == proto.StateWorking || row.Facets != nil && row.Facets.Turn != nil && row.Facets.Turn.Open ||
-		row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked:
-		return proto.RefuseWork(proto.WorkErrorLeaderBusy, errors.New("the current leader is still running; stop it with agent_send interrupt before replacing it"))
-	case row.Status == proto.StatusIdle || row.Status == proto.StatusDone || row.Status == proto.StatusOffline || row.Status == proto.StatusInterrupted:
-		return nil
-	}
-	return errors.New("could not verify the current leader's turn; check agents_list before replacing it")
-}
 
 // The states of an assignment. A row with no assignment is a member that works, as every Agent did before members.
 const (

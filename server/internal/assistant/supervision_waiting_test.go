@@ -37,7 +37,7 @@ func TestTheMainConversationsToolResultsNameItsQueuedReportsOnce(t *testing.T) {
 	res := s.Tool(ctx, ToolCall{Name: "agent_send", MachineID: "server", SessionID: "conv1", Arguments: mustMarshalJSON(t, map[string]string{
 		"session_id": "sec00001", "text": "Please check the test results.",
 	})})
-	assertAssignmentReceipt(t, res, "", "delivered")
+	assertSendReceipt(t, res, "delivered")
 	last := res.Content[len(res.Content)-1].Text
 	if !strings.HasPrefix(last, "[New] 1 supervision report(s) waiting:") || !strings.Contains(last, todo.ID) || strings.Contains(last, "finished the fix") {
 		t.Fatalf("the main conversation's result does not name its queued report (and only name it): %q", last)

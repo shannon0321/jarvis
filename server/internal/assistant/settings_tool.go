@@ -159,7 +159,7 @@ func (s *Service) ownSettings() []ownSetting {
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.loadAllTools(ctx)), nil },
 			set: s.setLoadAllTools},
 		{Setting: Setting{Key: "assistant.agent_tasks", Title: "Every Agent Persona starts is a supervised task", Actions: getSet,
-			About: "off (the default): assistant-dispatched task_plan and agent_send task work is still supervised by its planning lead or main. " +
+			About: "off (the default): what task_plan hands out is still supervised by its planning lead or main. " +
 				"on: manually linked user to-dos and reporting-Agent compatibility are supervised too; an Agent opened by hand on the Agents " +
 				"page is not adopted merely because it did work. Agents started by hand in a terminal are left alone. Costs model calls " +
 				"(the done judge, supervision turns). Applies from the next start, turn end and report",

@@ -170,6 +170,7 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 			"launcher": name, "machine": machine, "reason": r.Error, "launchers": alternatives()})}
 	}
 	t.Launcher, t.Model, t.Tier = name, model, ""
+	t.Agent, t.Wake = nil, "" // one named for the task keeps its launcher: a new one starts on this
 	if agent.allowAll() {
 		t.Permission = "bypassPermissions"
 	} else {

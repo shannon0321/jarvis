@@ -26,4 +26,3 @@ Use `todo_update` to modify an existing to-do's title, notes, reminders, links, 
 - **`done_when` and `checks` require `why`**: pass the FULL `done_when` list (1–6 items, <=300 chars each) plus a 1-sentence `why` in the owner's language. Unchanged criteria preserve their evidence.
 - **New irreversible effects**: when adding/rewording criteria, pass `effects` (`[]` if none); undeclared effects are refused unless the owner's message started the turn.
 - **`notes` replaces the entire notes field**: read `todo_get(include_notes: true)` first so you do not overwrite existing context.
-- **Do not use `todo_update` for `supervisor` inside `agent_send`**: `agent_send` with an existing `task.todo_id` omits `task.supervisor`; change supervision here instead.

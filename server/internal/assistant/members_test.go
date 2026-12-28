@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // listMembers lists every Agent of every to-do as a running session on its computer, plus the main conversation.
@@ -62,7 +64,7 @@ func memberRequestOn(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 // helperSeq numbers the idle Agents joinMember brings.
 var helperSeq atomic.Int64
 
-// idleHelper is an idle Agent on mac in /code/web with no task, as an agent_send with task.todo_id may attach, next to
+// idleHelper is an idle Agent on mac in /code/web with no task, as task_plan's agent may name for todo, next to
 // the Agents of todo that are on mac.
 func idleHelper(s *Service, f *fakeHub, todo Todo) string {
 	id := fmt.Sprintf("helper-%05d", helperSeq.Add(1))
@@ -79,7 +81,7 @@ func idleHelper(s *Service, f *fakeHub, todo Todo) string {
 	return id
 }
 
-// joinMember has an idle Agent on mac join the to-do from the main conversation (agent_send's task.todo_id) and waits
+// joinMember has an idle Agent on mac join the to-do from the main conversation (task_plan's todo_id and agent) and waits
 // for it. task adds to the part it is given: title, done_when, expect_minutes.
 func joinMember(t *testing.T, s *Service, f *fakeHub, todo Todo, task map[string]any) TodoAgent {
 	t.Helper()
@@ -89,9 +91,11 @@ func joinMember(t *testing.T, s *Service, f *fakeHub, todo Todo, task map[string
 	}
 	before := len(todoWorkingMembers(todoNow(s, todo.ID)))
 	id := idleHelper(s, f, todo)
-	if res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": id, "text": "do the web side", "task": part}); err != nil {
+	part["machine"] = "mac"
+	memberStates(s, f, map[string]string{todoNow(s, todo.ID).Agents[0].SessionID: proto.StateWorking})
+	if res, err := giveTask(t, s, "conv1", id, "do the web side", part); err != nil {
 		t.Fatalf("join: %v", err)
-	} else if !strings.Contains(res, "now a member of to-do "+todo.ID) {
+	} else if !strings.Contains(res, "joins the Agents at work on it") {
 		t.Fatalf("join answer: %s", res)
 	}
 	waitFor(t, "the second member", func() bool {
@@ -344,15 +348,15 @@ func TestAnUnnamedMessageToATwoMemberTodoIsRefusedWithTheMemberList(t *testing.T
 	}
 }
 
-// agent_send with task.todo_id gives an Agent that runs on no task work on a to-do the main conversation supervises: it
-// becomes a member with that part, is told it first, and the Agents there are left alone.
-func TestAgentSendWithATodoAttachesAMember(t *testing.T) {
+// task_plan with todo_id and agent has an Agent that runs on no task join the Agents at work on a to-do the main
+// conversation supervises: it becomes a member with that part, is told it first, and the others are left alone.
+func TestANamedAgentJoinsTheAgentsAtWorkAsAMember(t *testing.T) {
 	s, f, todo := memberRequest(t)
+	memberStates(s, f, map[string]string{firstAgent: proto.StateWorking})
 	f.setSessions("mac", proto.Session{SessionID: "helper-00001", MachineID: "mac", Cwd: "/code/web", Agent: "claude", Title: "helper",
 		Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()})
-	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "helper-00001", "text": "take the web side",
-		"task": map[string]any{"title": "web side", "todo_id": todo.ID, "done_when": []string{"#2"}}})
-	if err != nil || !strings.Contains(res, "now a member of to-do "+todo.ID) {
+	res, err := giveTask(t, s, "conv1", "helper-00001", "take the web side", map[string]any{"title": "web side", "machine": "mac", "todo_id": todo.ID, "done_when": []string{"#2"}})
+	if err != nil || !strings.Contains(res, "todo "+todo.ID) || !strings.Contains(res, "joins the Agents at work on it") {
 		t.Fatalf("%q %v", res, err)
 	}
 	cur := todoNow(s, todo.ID)
@@ -370,15 +374,84 @@ func TestAgentSendWithATodoAttachesAMember(t *testing.T) {
 	if got := deliveredTo(f, firstAgent); len(got) != 0 {
 		t.Fatalf("the first Agent was told: %q", got)
 	}
+	// The plan's card is the Agent that joined; it binds none of the to-do's own start.
+	if p := planNaming(t, s, "helper-00001"); p.TodoID != "" || p.Error != "" || len(p.StartedAgents) != 1 || p.StartedAgents[0].Session != "helper-00001" {
+		t.Fatalf("the plan's task: %+v", p)
+	}
 	// A criterion the to-do does not have is refused before anything is sent.
 	f.setSessions("mac", proto.Session{SessionID: "helper-00002", MachineID: "mac", Cwd: "/code/web", Agent: "claude", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()})
-	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "helper-00002", "text": "x",
-		"task": map[string]any{"title": "more", "todo_id": todo.ID, "done_when": []string{"7"}}}); err == nil || !strings.Contains(err.Error(), "none of the to-do's") || !strings.Contains(err.Error(), "1. PR 合并到 master") {
+	if _, err := giveTask(t, s, "conv1", "helper-00002", "x", map[string]any{"title": "more", "machine": "mac", "todo_id": todo.ID, "done_when": []string{"7"}}); err == nil || !strings.Contains(err.Error(), "none of the to-do's") || !strings.Contains(err.Error(), "1. PR 合并到 master") {
 		t.Fatalf("an unknown criterion: %v", err)
 	}
 	if got := deliveredTo(f, "helper-00002"); len(got) != 0 || len(todoWorkingMembers(todoNow(s, todo.ID))) != 2 {
 		t.Fatalf("something went: %q", got)
 	}
+	// It joins at once and under the to-do's own plan, so what only a task of its own can have is not taken.
+	for field, value := range map[string]any{"after": []string{todo.ID}, "supersedes": todo.ID, "on_done": "wake", "related_to": []string{todo.ID}, "phase": "verify", "supervisor": true} {
+		task := map[string]any{"title": "more", "machine": "mac", "todo_id": todo.ID, field: value}
+		if _, err := giveTask(t, s, "conv1", "helper-00002", "x", task); err == nil || !strings.Contains(err.Error(), "joins the Agents at work") || len(deliveredTo(f, "helper-00002")) != 0 {
+			t.Fatalf("%s: %v", field, err)
+		}
+	}
+	// One that its message does not reach leaves the to-do again. The planner reads why at once, and the plan's card says it.
+	failSends(f, errors.New("dialog_open"))
+	if res, err := giveTask(t, s, "conv1", "helper-00002", "x", map[string]any{"title": "more", "machine": "mac", "todo_id": todo.ID}); err != nil || !strings.Contains(res, "more on mac: dispatch failed: dialog_open") {
+		t.Fatalf("%q %v", res, err)
+	}
+	if p := planNaming(t, s, "helper-00002"); p.Error == "" || len(p.StartedAgents) != 0 || len(todoWorkingMembers(todoNow(s, todo.ID))) != 2 {
+		t.Fatalf("the plan's task: %+v", p)
+	}
+}
+
+// The part of a joining Agent that cannot come back goes to a new one, and the plan's card names that one.
+func TestAJoiningAgentThatCannotComeBackIsReplaced(t *testing.T) {
+	s, f, todo := memberRequest(t)
+	memberStates(s, f, map[string]string{firstAgent: proto.StateWorking})
+	gone := stoppedBoxAgent("helper-00001")
+	gone.MachineID, gone.Cwd = "mac", "/code/web"
+	f.setSessions("mac", gone)
+	f.answerNode(DeviceSessionStart, func(_ string, raw json.RawMessage) (any, error) {
+		if strings.Contains(string(raw), "resume_session_id") {
+			return nil, &rpc.Error{Code: proto.CodeWorkdirGone, Message: "its folder is gone"}
+		}
+		return map[string]any{"session": proto.Session{SessionID: "fresh001", MachineID: "mac", Cwd: "/code/web", Agent: "claude"}}, nil
+	})
+	if _, err := giveTask(t, s, "conv1", "helper-00001", "take the web side", map[string]any{"title": "web side", "machine": "mac", "todo_id": todo.ID}); err != nil {
+		t.Fatal(err)
+	}
+	members := todoWorkingMembers(todoNow(s, todo.ID))
+	if len(members) != 2 || members[0].Session != firstAgent || members[1].Session == "helper-00001" {
+		t.Fatalf("members: %+v", members)
+	}
+	plans, err := s.planExecutionHistory(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range plans {
+		for _, task := range p.Tasks {
+			if task.Title == "web side" && (task.Agent != nil || task.NewAgent == "" || task.Error != "" || len(task.StartedAgents) != 1 || task.StartedAgents[0].Session != members[1].Session) {
+				t.Fatalf("the plan's task: %+v", task)
+			}
+		}
+	}
+}
+
+// planNaming is the planned task that named Agent sid.
+func planNaming(t *testing.T, s *Service, sid string) PlanTask {
+	t.Helper()
+	plans, err := s.planExecutionHistory(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range plans {
+		for _, task := range p.Tasks {
+			if task.Agent != nil && task.Agent.Session == sid {
+				return task
+			}
+		}
+	}
+	t.Fatalf("no plan names %s", sid)
+	return PlanTask{}
 }
 
 // supervisedRequest is autoRequest after the hub attached the supervisor Agent s2 to the request: the Agent s1 works on it,
@@ -629,13 +702,13 @@ func TestTheSupervisorAgentsOwnTurnEndNeverSettlesTheTodo(t *testing.T) {
 
 // An Agent sent to a to-do whose supervisor Agent supervises the to-do's own Agents joins them as a member under that
 // one supervisor: no to-do of its own beneath it, no second supervisor.
-func TestAgentSendJoinsAMemberSupervisedTodoAsAMember(t *testing.T) {
+func TestANamedAgentJoinsAMemberSupervisedTodoAsAMember(t *testing.T) {
 	s, f, todo, lead := supervisedRequest(t)
 	ctx := context.Background()
 	id := idleHelper(s, f, todo)
-	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": id, "text": "take the web side",
-		"task": map[string]any{"todo_id": todo.ID, "title": "web side"}})
-	if err != nil || !strings.Contains(res, "now a member of to-do "+todo.ID) || !strings.Contains(res, "Tell the supervisor") {
+	memberStates(s, f, map[string]string{"s1": proto.StateWorking})
+	res, err := giveTask(t, s, "conv1", id, "take the web side", map[string]any{"machine": "mac", "todo_id": todo.ID, "title": "web side"})
+	if err != nil || !strings.Contains(res, "joins the Agents at work on it") {
 		t.Fatalf("%q %v", res, err)
 	}
 	cur := todoNow(s, todo.ID)

@@ -1,6 +1,7 @@
 {{range .State}}
 [state | {{.Source}}] {{.Text}}{{end}}{{range .Finished}}
-[finished work | {{.Source}}] {{.Text}}{{end}}{{range .Rules}}
+[finished work | {{.Source}}] {{.Text}}{{end}}{{if .Finished}}
+A follow-up goes to the Agent of finished work with task_plan and agent: its to-do ID.{{end}}{{range .Rules}}
 [rule | {{.Source}}] {{.Text}}{{end}}{{range .Decisions}}
 [owner decision | {{.Source}}] {{.Text}}{{end}}{{with .FoldedDecisions}}
 [owner decision | closed to-dos] {{.}} older on closed to-dos, left out (todo_get reads them){{end}}{{range .Pins}}

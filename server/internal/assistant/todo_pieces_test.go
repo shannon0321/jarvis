@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 )
@@ -212,6 +213,7 @@ func TestTaskPlanGroupsCreateReuseAndFollowUp(t *testing.T) {
 		task := func(title string) map[string]any {
 			out := part("", title, nil)
 			delete(out, "part_of")
+			out["agent"] = "new: parallel" // their titles are alike
 			return out
 		}
 		plan := func(parent, group string, titles ...string) {
@@ -269,4 +271,14 @@ func TestTodoToolsFoldNestedActionUnderItsTopic(t *testing.T) {
 	if !strings.Contains(out, "\n  - "+topic.ID) || !strings.Contains(out, "\n    - "+leaf.ID) {
 		t.Fatalf("the default list did not fold the topic and its action: %s", out)
 	}
+}
+
+// createPieceTodo inserts a request piece with its links, before an Agent is linked.
+func (s *Service) createPieceTodo(ctx context.Context, conversation, title, notes string, plan db.TodoEdit) (Todo, error) {
+	now := time.Now().UTC()
+	row := db.TodoRow{ID: "todo_" + randomHex(8), Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now,
+		Origin: conversation, Quiet: s.quietTask(ctx, conversation)}
+	plan.Title, plan.Notes, plan.Done = nil, nil, nil
+	plan.Apply(&row, now)
+	return s.insertTodo(ctx, row)
 }

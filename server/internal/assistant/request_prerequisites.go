@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,10 @@ import (
 const requestGateKey = supervision.RequestGateKey
 
 func (t PlanTask) prerequisiteGated() bool { return t.RequestGate != "" || len(t.After) != 0 }
+
+// waitsToStart: t starts only once its prerequisites are met and the Agent it names is free. Its start is claimed first,
+// and never repeated by itself.
+func (t PlanTask) waitsToStart() bool { return t.prerequisiteGated() || t.Agent != nil }
 
 var errRequestGateRoot = errors.New("require_accepted_after can only be enabled on a request's root to-do")
 
@@ -61,8 +66,42 @@ func (s *Service) requestGateOf(parent string) string {
 	return todoRead.RequestGateOf(parent)
 }
 
-// requestBlockers reads the live links and the plan prerequisites retained for review.
-func (s *Service) requestBlockers(ctx context.Context, task PlanTask) []string {
+// requestBlockers are the to-dos task still waits for: its prerequisites, then the one the Agent it names is on. queued are
+// the plans that wait for a start, as the caller read them.
+func (s *Service) requestBlockers(ctx context.Context, task PlanTask, queued []*TaskPlan) []string {
+	if unmet := s.unmetPrerequisites(ctx, task); len(unmet) != 0 {
+		return unmet
+	}
+	if behind := s.agentBehind(ctx, task, queued); behind != "" {
+		return []string{behind}
+	}
+	return nil
+}
+
+// requestBlockersNow is requestBlockers with the plans that wait now, which only a task that names an Agent needs.
+func (s *Service) requestBlockersNow(ctx context.Context, task PlanTask) []string {
+	var queued []*TaskPlan
+	if task.Agent != nil {
+		queued = s.queueCandidatePlans(ctx)
+	}
+	return s.requestBlockers(ctx, task, queued)
+}
+
+// waitingOn is requestBlockers for lists and watches: whom task waits behind for its Agent is what the queue found last, so
+// that no list reads the plans for each of its tasks.
+func (s *Service) waitingOn(ctx context.Context, task PlanTask) []string {
+	unmet := s.unmetPrerequisites(ctx, task)
+	if len(unmet) != 0 || task.Agent == nil || task.Queue == nil {
+		return unmet
+	}
+	return slices.DeleteFunc(slices.Clone(task.Queue.Blockers), func(id string) bool {
+		t, ok := s.todoNow(id)
+		return !ok || t.DoneAt != nil
+	})
+}
+
+// unmetPrerequisites reads the live links and the plan prerequisites retained for review.
+func (s *Service) unmetPrerequisites(ctx context.Context, task PlanTask) []string {
 	todoRead := s.todos.Read()
 	parent, piece := todoRead.Item(task.RequestGate), todoRead.Item(task.TodoID)
 	if piece == nil || task.RequestGate != "" && (parent == nil || parent.Cancelled() || parent.PartOf != "") {
@@ -221,7 +260,10 @@ func (s *Service) prerequisiteQueue(ctx context.Context, task PlanTask, blockers
 	if task.Queue != nil && task.Queue.Key == requestGateKey {
 		queue.QueuedAt, queue.NextAt, queue.Retry = task.Queue.QueuedAt, task.Queue.NextAt, task.Queue.Retry
 	}
-	if len(blockers) > 0 {
+	if len(blockers) == 1 && task.Agent != nil && len(s.unmetPrerequisites(ctx, task)) == 0 {
+		behind, _ := s.todoNow(blockers[0])
+		queue.Reason = i18n.T(s.lang(ctx), "assistant-tasks.agent_waiting", i18n.Args{"task": clip(oneLine(behind.Title), 80)})
+	} else if len(blockers) > 0 {
 		key := "assistant-tasks.request_waiting"
 		if task.RequestGate == "" {
 			key = "assistant-tasks.prerequisites_waiting"
@@ -233,15 +275,49 @@ func (s *Service) prerequisiteQueue(ctx context.Context, task PlanTask, blockers
 			}
 		}
 		queue.Reason = i18n.T(s.lang(ctx), key, i18n.Args{"pieces": strings.Join(blockers, ", ")})
+	} else if away := s.agentAway(ctx, task); away != "" {
+		queue.Reason, queue.AwaySince = i18n.T(s.lang(ctx), "assistant-tasks.agent_away", i18n.Args{"machine": away}), now
+	} else if s.joinsWork(ctx, task) {
+		queue.Reason = i18n.T(s.lang(ctx), "assistant-tasks.agent_at_work")
 	} else {
 		queue.Reason = i18n.T(s.lang(ctx), "assistant-tasks.request_ready")
 	}
 	return queue
 }
 
+// agentAwayAfter is how long the computer of a task's Agent may be away before who planned the task hears of the wait.
+const agentAwayAfter = 10 * time.Minute
+
+// agentAway is the computer of the Agent task names while that one is away; "" when it is there or task names none.
+func (s *Service) agentAway(ctx context.Context, task PlanTask) string {
+	if task.Agent == nil {
+		return ""
+	}
+	d, _ := s.device(ctx, task.Agent.Machine)
+	if d.Reachable && s.computerState(task.Agent.Machine).listed { // it has said what it runs, too
+		return ""
+	}
+	return cmp.Or(d.Name, task.Agent.Machine)
+}
+
+// waitForComputer keeps task in its place while its Agent's computer away is away; it goes by itself once that is back. Who
+// planned it hears of a long wait once (the signal's key).
+func (s *Service) waitForComputer(ctx context.Context, task PlanTask, away string) {
+	s.requeueRequestStart(ctx, task, nil)
+	since := task.Queue.AwaySince
+	if since.IsZero() || time.Since(since) < agentAwayAfter {
+		return
+	}
+	todo, _ := s.todoNow(task.TodoID)
+	s.signal(superviseSignal{Todo: task.TodoID, Kind: sigWorkerFault, FaultKind: supervision.FaultTaskStalled, SupervisorUp: true,
+		To: s.closeoutTarget(ctx, todo), Key: "queued-away:" + task.Agent.Session + "@" + since.UTC().Format(time.RFC3339),
+		Detail: fmt.Sprintf("waits for Agent %s, whose computer %s has been away since %s. It keeps its place and goes by itself when the "+
+			"computer is back; to not wait, close it and give the work to another Agent", task.Agent.Session, away, since.UTC().Format("15:04 UTC"))})
+}
+
 func (s *Service) requestStartQueue(ctx context.Context, todo Todo) *TaskQueue {
 	plan, index, err := s.currentPlanAssignment(ctx, todo)
-	if err != nil || !plan.Tasks[index].prerequisiteGated() && len(todo.After) == 0 {
+	if err != nil || !plan.Tasks[index].waitsToStart() && len(todo.After) == 0 {
 		return nil
 	}
 	return plan.Tasks[index].Queue
@@ -264,7 +340,10 @@ func (s *Service) awaitingPrerequisites(ctx context.Context, t Todo) bool {
 	}
 	task := plan.Tasks[i]
 	after := task.prerequisites(t.After, s.hasRequestGate(t.PartOf))
-	return supervision.WaitsForPrerequisites(task.prerequisiteGated() || len(t.After) > 0, task.Queue, func() []string { return s.requestBlockers(ctx, task) },
+	if task.Agent != nil {
+		after = append(slices.Clone(after), s.waitingOn(ctx, task)...)
+	}
+	return supervision.WaitsForPrerequisites(task.waitsToStart() || len(t.After) > 0, task.Queue, func() []string { return s.waitingOn(ctx, task) },
 		s.standIns(t.ID, after), func(id string) bool {
 			dep, ok := s.todoNow(id)
 			return ok && dep.DoneAt == nil && !dep.Cancelled() && dep.StartError == ""
@@ -300,14 +379,14 @@ func (s *Service) checkRequestStart(ctx context.Context, task PlanTask) error {
 	if task.seatClosedAt != nil && (!ok || todo.DoneAt != nil && !sameSeatClosure(todo, task.seatClosedAt)) {
 		return db.ErrTodoCompleted
 	}
-	if !task.prerequisiteGated() && len(todo.After) == 0 {
+	if !task.waitsToStart() && len(todo.After) == 0 {
 		return nil
 	}
 	if !ok || todo.DoneAt != nil && !sameSeatClosure(todo, task.seatClosedAt) || todo.Cancelled() ||
 		task.Queue != nil && todo.ReopenedAt != nil && todo.ReopenedAt.After(task.Queue.QueuedAt) {
 		return &requestBlocked{[]string{task.TodoID}}
 	}
-	if blockers := s.requestBlockers(ctx, task); len(blockers) != 0 {
+	if blockers := s.requestBlockersNow(ctx, task); len(blockers) != 0 {
 		return &requestBlocked{blockers}
 	}
 	return nil
@@ -322,8 +401,16 @@ func (s *Service) claimRequestStart(ctx context.Context, task *PlanTask) bool {
 		s.requeueRequestStart(ctx, *task, blocked.ids)
 		return false
 	}
+	if away := s.agentAway(ctx, *task); away != "" {
+		s.waitForComputer(ctx, *task, away)
+		return false
+	}
+	if s.joinsWork(ctx, *task) { // the Agent it takes over from went back to work: once that one rests
+		s.requeueRequestStart(ctx, *task, nil)
+		return false
+	}
 	claimed := *task.Queue
-	claimed.Claimed, claimed.ClaimedAt, claimed.Blockers = true, time.Now().UTC(), nil
+	claimed.Claimed, claimed.ClaimedAt, claimed.Blockers, claimed.AwaySince = true, time.Now().UTC(), nil, time.Time{}
 	claimed.Reason = i18n.T(s.lang(ctx), "assistant-tasks.request_unconfirmed")
 	if !s.replaceTaskQueue(ctx, *task, &claimed, queueCAS) {
 		return false
@@ -418,7 +505,7 @@ func (a effectAssignments) Assignment(ctx context.Context, machine, session stri
 	}
 	if plan, i, err := a.s.currentPlanAssignment(ctx, todo); err == nil {
 		if out.Phase = plan.Tasks[i].Phase; out.Phase == effectgate.PhaseEffect {
-			out.Blockers = a.s.requestBlockers(ctx, plan.Tasks[i])
+			out.Blockers = a.s.unmetPrerequisites(ctx, plan.Tasks[i])
 		}
 	}
 	return out, true

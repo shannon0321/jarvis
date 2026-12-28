@@ -1,4 +1,4 @@
-package signalrule
+package reuse
 
 import (
 	"slices"
@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-// Text and path rules that tell whether two pieces of work are the same work (duplicate hints of task_plan).
+// Text rules that tell whether two pieces of work are the same work.
 
 // IssueRefs are the issue / PR numbers s names: #123, issues/123, pull/123 (three digits or more: not a list's #1).
 func IssueRefs(s string) []string {
@@ -46,15 +46,6 @@ func SharedRef(a, b []string) string {
 	return ""
 }
 
-// DirsOverlap: one directory is the other or inside it.
-func DirsOverlap(a, b string) bool {
-	a, b = strings.TrimRight(a, "/"), strings.TrimRight(b, "/")
-	if a == "" || b == "" {
-		return false
-	}
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
-}
-
 // TitleSimilarity is how alike two short titles are: the Dice coefficient of their character bigrams (spaces and
 // punctuation dropped, letters folded), 0 to 1.
 func TitleSimilarity(a, b string) float64 {
@@ -90,4 +81,15 @@ func bigrams(s string) []string {
 		out = append(out, string(r[i:i+2]))
 	}
 	return out
+}
+
+// SameModel reports whether two model names are one model: a context size in brackets does not count, and a name that is
+// not known is no difference.
+func SameModel(a, b string) bool {
+	base := func(name string) string {
+		name, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(name)), "[")
+		return name
+	}
+	a, b = base(a), base(b)
+	return a == "" || b == "" || a == b
 }

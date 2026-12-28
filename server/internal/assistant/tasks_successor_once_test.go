@@ -67,8 +67,7 @@ func stoppedTaskOnGate(t *testing.T) (*Service, *successorGateHub, Todo) {
 	f.known["conv1"] = true
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	secretary(f)
-	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "sec00001", "text": "把周报数据拉一下",
-		"task": map[string]any{"title": "拉周报数据"}}); err != nil {
+	if _, err := giveTask(t, s, "conv1", "sec00001", "把周报数据拉一下", map[string]any{"title": "拉周报数据"}); err != nil {
 		t.Fatal(err)
 	}
 	todo := onlyTodo(s)

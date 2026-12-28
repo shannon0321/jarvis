@@ -152,12 +152,28 @@ func TestReplaceTodoAgentTakesOverItsWorkspaceLink(t *testing.T) {
 	if err := d.ReplaceTodoAgent(ctx, TodoAgentRow{TodoID: "task", MachineID: "box", SessionID: "next", Source: "manual", LinkedAt: at.Add(time.Second)}, previous, false); !errors.Is(err, ErrTodoChanged) {
 		t.Fatalf("released the same generation twice: %v", err)
 	}
+	// A finished to-do holds nobody: its Agent takes the seat and leaves that one's link.
+	if _, closed, err := d.CloseTodo(ctx, "other", Close{By: DoneByReview}, at); err != nil || !closed {
+		t.Fatalf("close: %v %v", closed, err)
+	}
+	if err := d.CreateTodo(ctx, TodoRow{ID: "later", Title: "later", Origin: "main", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	link("later", "resting", "manual", now)
+	if err := d.ReplaceTodoAgent(ctx, TodoAgentRow{TodoID: "later", MachineID: "box", SessionID: "busy", Source: "manual", LinkedAt: at},
+		[]TodoAgentRow{{MachineID: "box", SessionID: "resting", LinkedAt: now}}, false); err != nil {
+		t.Fatalf("an Agent whose last to-do is done: %v", err)
+	}
 	rows, err := d.ListAllTodoAgents(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range rows {
 		switch row.SessionID {
+		case "busy", "resting":
+			if held := row.TodoID == "later" && row.SessionID == "busy"; held != (row.ReleasedAt == nil) {
+				t.Errorf("link of a finished or replaced Agent = %+v", row)
+			}
 		case "old":
 			if row.ReleasedAt == nil || !row.ReleasedAt.Equal(at) || row.DismissedAt != nil {
 				t.Errorf("replaced link = %+v", row)

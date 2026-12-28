@@ -65,7 +65,7 @@ func a2aText(m *message, source *proto.MessageSource, entry a2aEntry) string {
 	data := prompts.A2AMessage{ID: id, Title: source.Title, Machine: source.MachineID,
 		Session: source.ConversationID, Text: m.Text, Terminal: entry.terminal, Executable: entry.executable}
 	if m.Start != nil {
-		data.Scope, data.Deliverable, data.MaxTurns = m.Start.Scope, m.Start.Deliverable, m.Start.MaxTurns
+		data.Scope, data.Deliverable = m.Start.Scope, m.Start.Deliverable
 	}
 	body := prompts.RenderA2AMessage(data)
 	return prompts.RelayMessageText(body, source, id)

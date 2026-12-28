@@ -1,14 +1,12 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentqueue"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
 	"github.com/shannon0321/jarvis/server/internal/assistant/workerror"
@@ -112,7 +110,7 @@ func (s *Service) todoFactsOf(ctx context.Context, list []listedTodo) []projecti
 		}
 		facts[i].Closeout = closeout[t.ID]
 		facts[i].WaitingOn, facts[i].Unblocks = dependencies.waiting[t.ID], dependencies.unblocks[t.ID]
-		facts[i].Queued = dependencies.queued[t.ID] || t.LaunchState == assistantwire.TodoLaunchQueued
+		facts[i].Queued = t.LaunchState == assistantwire.TodoLaunchQueued
 		facts[i].OwnerCards, facts[i].MainPending, facts[i].Handed = ownerCards[t.ID], mainPending[t.ID], handed[t.ID]
 		actorFacts(&facts[i], t.Supervision, sessions, unlisted, queued[t.ID])
 		if id := briefs[t.ID]; id != "" {
@@ -346,16 +344,14 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 
 type todoViewDependencies struct {
 	waiting, unblocks map[string][]assistantwire.TodoDependency
-	queued            map[string]bool
 }
 
-// The launch projection has already evaluated explicit prerequisites. Add
-// queue order here and derive both directions of the view from those edges.
+// The launch projection has already evaluated what each task waits for. Derive
+// both directions of the view from those edges.
 func (s *Service) todoViewDependencies(ctx context.Context, list []listedTodo) todoViewDependencies {
 	out := todoViewDependencies{
 		waiting:  map[string][]assistantwire.TodoDependency{},
 		unblocks: map[string][]assistantwire.TodoDependency{},
-		queued:   map[string]bool{},
 	}
 	type taskRef struct {
 		title, parent          string
@@ -389,24 +385,8 @@ func (s *Service) todoViewDependencies(ctx context.Context, list []listedTodo) t
 			s.logf("task %s: read dependency view: %v", t.ID, err)
 			continue
 		}
-		if blockers := s.requestBlockers(ctx, task); len(blockers) != 0 {
+		if blockers := s.waitingOn(ctx, task); len(blockers) != 0 {
 			edges[t.ID] = blockers
-		}
-	}
-	queue, err := s.agentQueue.Waiting(ctx)
-	if err != nil {
-		s.logf("task view: read Agent queue: %v", err)
-	}
-	tail := map[agentqueue.Agent]string{}
-	for _, entry := range queue {
-		if t, ok := book[entry.TodoID]; !ok || t.closed {
-			continue
-		}
-		behindID := cmp.Or(tail[entry.Agent], entry.Behind)
-		tail[entry.Agent] = entry.TodoID
-		out.queued[entry.TodoID] = true
-		if behind, ok := book[behindID]; ok && !behind.closed && !behind.ended {
-			edges[entry.TodoID] = append(slices.Clone(edges[entry.TodoID]), behindID)
 		}
 	}
 	ref := func(id, peer string, ended bool) assistantwire.TodoDependency {

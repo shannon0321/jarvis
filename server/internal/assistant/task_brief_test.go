@@ -392,18 +392,17 @@ func TestTaskScopeIsLogged(t *testing.T) {
 	}
 }
 
-func TestTodoUpdateScopesAnAdoptedTaskThroughItsBrief(t *testing.T) {
+func TestTodoUpdateScopesANamedAgentsTaskThroughItsBrief(t *testing.T) {
 	s, f, _ := briefService(t, "keep an eye on the weekly report agent")
 	secretary(f)
-	args := func(doneWhen ...string) map[string]any {
-		return map[string]any{"session_id": "sec00001", "text": "go on", "task": map[string]any{"title": "weekly report", "done_when": doneWhen}}
-	}
-	if got, isErr := tool(t, s, "agent_send", args("the table link is posted")); isErr {
+	if got, isErr := tool(t, s, "task_plan", map[string]any{"tasks": []map[string]any{{"title": "weekly report", "prompt": "go on", "machine": "box",
+		"agent": "sec00001", "done_when": []string{"the table link is posted"}}}}); isErr {
 		t.Fatal(got)
 	}
+	requestTestIdle(t, s)
 	todo := onlyTodo(s)
 	b, ok := s.briefOfTodo(todo.ID)
-	if !ok || b.Reconstructed || len(b.DoneWhen) != 1 || len(b.Log) != 0 {
+	if !ok || b.Reconstructed || len(b.DoneWhen) != 1 || len(briefEventsOf(b, briefEventScope)) != 0 {
 		t.Fatalf("brief = %+v, %v", b, ok)
 	}
 	// A turn the owner did not start: a risky criterion is refused, a plain one is logged.

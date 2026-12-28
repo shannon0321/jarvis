@@ -483,7 +483,7 @@ func TestAcceptedTaskReworkReopensWithTheOriginalAgent(t *testing.T) {
 			row := workerRow(worker, proto.StatusIdle, time.Now())
 			f.setSessions("box", row)
 			accepted, err := reviewErr(s, task.ID, acceptEveryCriterion(task))
-			if err != nil || !strings.Contains(accepted, worker.MachineID+"/"+worker.SessionID) {
+			if err != nil || !strings.Contains(accepted, `agent: "`+task.ID+`"`) {
 				t.Fatalf("acceptance did not name its Agent: %q, %v", accepted, err)
 			}
 			resumed := false

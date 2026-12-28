@@ -8,6 +8,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/fleettext"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
+	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -41,6 +42,9 @@ func (s *Service) startFailureText(ctx context.Context, machine string, err erro
 	if code == "" {
 		if text := s.linkFailureText(ctx, machine, err); text != "" { // machine busy or link down (#7511)
 			return text
+		}
+		if told, ok := errors.AsType[ownerfence.Refused](err); ok { // its own text is for a model
+			return i18n.T(s.lang(ctx), "assistant-tasks.agent_told_since", i18n.Args{"text": clip(oneLine(told.Input.Text), 80)})
 		}
 		return err.Error()
 	}

@@ -36,4 +36,4 @@ Use rework on an accepted task to reopen it and send the correction to the origi
 ## `close` (Main only)
 
 - `outcome: "cannot"`: task proved impossible; `why` (1 sentence in owner's language) appears on the conclusion card.
-- `outcome: "unwanted"`: duplicate or no longer wanted; closes the task, stops and archives its Agents (recoverable via `agent_archive(restore: true)`), and clears waiting cards.
+- `outcome: "unwanted"`: duplicate or no longer wanted; closes the task, ends its Agents' turns and waiting cards. The Agents stay free for related work.

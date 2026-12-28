@@ -31,10 +31,7 @@ func TestAgentSendAfterCloseStartsAnIndependentBrief(t *testing.T) {
 	todoEdit := s.todos.Edit()
 	todoEdit.Item(old.ID).Agents[0].SessionID = agent.SessionID
 	todoEdit.Close()
-	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{
-		"session_id": "s1000000", "text": "整理一份独立周报",
-		"task": map[string]any{"title": "整理周报", "part_of": "", "done_when": []string{"周报链接贴回来"}},
-	}); err != nil {
+	if _, err := giveTask(t, s, "conv1", "s1000000", "整理一份独立周报", map[string]any{"title": "整理周报", "done_when": []string{"周报链接贴回来"}}); err != nil {
 		t.Fatal(err)
 	}
 	var current Todo

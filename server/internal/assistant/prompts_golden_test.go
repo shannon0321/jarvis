@@ -194,20 +194,27 @@ func TestGoldenTasksWatch(t *testing.T) {
 	golden(t, "tasks_watch", turnctx.WithTasksWatch("What is the status?", line))
 }
 
-// task_plan's hint on planned tasks that look like work already going on: to-dos by a shared issue number or a similar
-// title (in the same directory or not), and Agents at work.
-func TestGoldenPlanDuplicates(t *testing.T) {
-	golden(t, "plan_duplicates", prompts.RenderPlanDuplicates([]prompts.PlanDuplicate{
-		{Title: "Fix the login crash", Hints: []prompts.PlanDuplicateHint{
-			{Todo: "todo_example1", Title: "Login crash on resume", Shared: "#1234"},
-			{Todo: "todo_example2", Title: "Fix login crash", SameDir: true},
-			{Machine: "box", Session: "session-example", Title: "Login crash", Shared: "#1234"},
+// task_plan's answer when somebody already knows a task's subject: the free Agents that do, by a shared thing, a named
+// to-do or their titles, and open work it looks like, by a shared request number or a similar title, or an Agent at work.
+func TestGoldenPlanOffers(t *testing.T) {
+	golden(t, "plan_offers", prompts.RenderPlanOffers([]prompts.PlanOffer{
+		{Title: "Check the live gateway", Agents: []prompts.PlanOfferAgent{
+			{Agent: "d1f7aaaa", Machine: "box", Runs: "codex example-5", Since: "11:36", Did: "Remove the noisy alarm", Todo: "todo_example1", Both: []string{"442278051", "!391"}},
+			{Agent: "159aaaaa", Machine: "box", Since: "12-27 23:10", Did: "Review the gateway, round 1", Todo: "todo_example2", Last: "Sort the photos"},
 		}},
-		{Title: "Update the release notes", Hints: []prompts.PlanDuplicateHint{
-			{Todo: "todo_example3", Title: "Release notes update"},
-			{Machine: "box", Session: "session-other", Title: "Release notes"},
+		{Title: "Fix the login crash", Open: []prompts.PlanDuplicateHint{
+			{Todo: "todo_example3", Title: "Login crash on resume", Shared: "#1234"},
+			{Todo: "todo_example4", Title: "Fix login crash"},
+			{Machine: "box", Session: "session-example", Title: "Login crash", Shared: "#1234"},
+			{Machine: "box", Session: "session-other", Title: "Crash on login"},
 		}},
 	}))
+	golden(t, "task_next", prompts.RenderTaskNext(prompts.TaskNext{Todo: "todo_example2", Last: "todo_example1", Since: "12-28 11:36", Cwd: "/code/app"})+
+		"\n\n----\n\n"+prompts.RenderTaskNext(prompts.TaskNext{Todo: "todo_example2"})+
+		"\n\n----\n\n"+prompts.RenderTaskSuccessor(prompts.TaskSuccessor{Follows: "todo_example1", FollowsTitle: "Remove the noisy alarm", FollowsAgent: "session-example", Text: "Is it quiet?"})+
+		"\n\n----\n\n"+prompts.RenderTaskSuccessor(prompts.TaskSuccessor{Earlier: "todo_example1", Title: "Remove the noisy alarm", Criteria: []string{"It is quiet"}, PreviousID: "session-example", LastReply: "The rule is gone.", Text: "Is it quiet?"})+
+		"\n\n----\n\n"+prompts.RenderTaskSuccessor(prompts.TaskSuccessor{Todo: "todo_example1", Title: "Remove the noisy alarm", Previous: "Alarm cleaner", PreviousID: "session-example", LastReply: "The rule is gone.", Text: "Finish it."})+
+		"\n\n----\n\n"+prompts.RenderTaskSuccessor(prompts.TaskSuccessor{Todo: "todo_example1", Title: "Remove the noisy alarm", Previous: "Alarm lead", PreviousID: "session-example", Lead: true, Text: "Go on."}))
 }
 
 // task_plan's hint on new standalone to-dos that may belong to an open parent.

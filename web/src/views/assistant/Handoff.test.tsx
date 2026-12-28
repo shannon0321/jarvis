@@ -92,6 +92,21 @@ describe("hand-off cards", () => {
     expect(cards()[0]!.querySelector('[data-handoff-wake="resumed"]')?.textContent).toBe(t("assistant-tasks.handoff_wake_resumed"));
   });
 
+  it("a planned task says how the Agent it names came to it, and why a new one was wanted", async () => {
+    const [running, resumed, fresh, other] = ["running", "resumed", "fresh", "other"].map((id): Session => ({ ...agent, session_id: id, title: id }));
+    const task = (title: string, s: Session, extra: Partial<TaskPlan["tasks"][number]>): TaskPlan["tasks"][number] =>
+      ({ title, prompt: "p", cwd: "/example", machine: "example-computer", todo_id: `todo-${s.session_id}`, started_agents: [{ machine_id: s.machine_id, session_id: s.session_id }], ...extra });
+    const plan: TaskPlan = { id: "plan-named", conversation, state: "started", created_at: at, tasks: [
+      task("Go on", running!, { wake: "active" }), task("Go on later", resumed!, { wake: "resumed" }),
+      task("Second opinion", fresh!, { new_agent: "final review" }), task("Something else", other!, {}),
+    ] };
+    getFeedState().plans[plan.id] = plan;
+    const sessions = [running!, resumed!, fresh!, other!];
+    await show({ id: "plan-event", conversation, at, kind: "plan", ref: plan.id }, plan.tasks.map((x, i) => linked(x.todo_id!, x.title, [sessions[i]!])), sessions);
+    expect(cards().map((c) => c.querySelector("[data-handoff-wake]")?.getAttribute("data-handoff-wake"))).toEqual(["active", "resumed", "created", "created"]);
+    expect(cards().map((c) => c.querySelector("[data-handoff-why]")?.textContent)).toEqual([undefined, undefined, t("assistant-tasks.new_agent_why", { why: "final review" }), undefined]);
+  });
+
   // Anchored at its line's time (#11854): the first Agents linked from then on. Before #11854 this held because the
   // card kept the to-do's earliest Agents whatever line it was under; now it holds because the line is the earlier one.
   it("draws the Agents the hand-off went to, not one a later message started (that one has its own card)", async () => {

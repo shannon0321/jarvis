@@ -138,7 +138,7 @@ func (s *Service) afterOf(ctx context.Context, candidate Todo) (out afterState) 
 	if len(after) == 0 {
 		return out
 	}
-	blockers := s.requestBlockers(ctx, task)
+	blockers := s.unmetPrerequisites(ctx, task)
 	todoRead := s.todos.Read()
 	for _, id := range cleanIDs(slices.Concat(after, blockers)) {
 		dep, ok := todoRead.Find(id)

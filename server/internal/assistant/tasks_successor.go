@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
+	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
@@ -138,9 +140,27 @@ func (s *Service) seat(ctx context.Context, t Todo, req taskSeatRequest) (result
 			return seated{}, i18n.Err("assistant-tasks.route_agents_exited")
 		}
 		if !seatStopped(c) {
-			return seated{agent: c}, req.send(ctx, c)
+			err := req.send(ctx, c)
+			if err == nil || req.plan == nil || sendUnknown(err) {
+				return seated{agent: c}, err
+			}
+			cause, ended := proto.StopUnknown, false
+			if errCode(err) == proto.CodeAgentStopped { // it ended since its computer listed it
+				cause, ended = s.stoppedAfterSend(ctx, c.MachineID, c.SessionID)
+			}
+			if !ended && !req.givesUp(err) {
+				return seated{agent: c}, err
+			}
+			for _, a := range t.Agents {
+				if a.Active() && a.MachineID == c.MachineID && a.SessionID == c.SessionID {
+					previous = append(previous, a)
+				}
+			}
+			if ended {
+				c = endedAgent(c, cause)
+			}
 		}
-		if req.mode != seatDeliver {
+		if req.mode != seatDeliver && seatStopped(c) {
 			receipt, reused, resumeErr := s.resumeTaskSeat(ctx, t, c, req)
 			if reused || resumeErr != nil {
 				return seated{agent: c, receipt: receipt}, resumeErr
@@ -291,8 +311,11 @@ func (s *Service) seatOccupant(ctx context.Context, t Todo, req taskSeatRequest)
 // seatMatches reports whether c, an Agent of task t, can take plan as it is. The workspace is the same when its seat's link
 // recorded the requested folder and it sits there or in that folder's main checkout.
 func (s *Service) seatMatches(ctx context.Context, t Todo, plan *PlanTask, c proto.Session) (bool, error) {
-	if plan == nil || c.SessionID == "" {
-		return true, nil
+	if plan == nil || c.SessionID == "" || plan.Agent != nil && plan.Agent.Machine == c.MachineID && plan.Agent.Session == c.SessionID {
+		return true, nil // the Agent the planner named does it as it is
+	}
+	if plan.NewAgent != "" {
+		return false, nil // the planner wants a new one
 	}
 	linked := ""
 	for _, a := range t.Agents {
@@ -311,7 +334,7 @@ func (s *Service) seatMatches(ctx context.Context, t Todo, plan *PlanTask, c pro
 		(plan.Model == "" || plan.Model == c.Model || c.RequestedModel != nil && plan.Model == *c.RequestedModel) &&
 		(plan.Effort == "" || plan.Effort == c.Effort) && (plan.Permission == "" || plan.Permission == c.PermissionMode) &&
 		plan.Tier == "" && plan.ContextPolicy == nil && plan.Speed == "" && plan.Ultracode == nil &&
-		!plan.backendWorkspace() && len(plan.Workers)+len(plan.Attachments)+len(plan.Mentioned)+len(plan.Resources) == 0, nil
+		!plan.backendWorkspace() && len(plan.Workers) == 0, nil
 }
 
 func (s *Service) resumeTaskSeat(ctx context.Context, t Todo, c proto.Session, req taskSeatRequest) (proto.ToolResult, bool, error) {
@@ -329,7 +352,7 @@ func (s *Service) resumeTaskSeat(ctx context.Context, t Todo, c proto.Session, r
 	var delegated bool
 	var err error
 	if req.mode == seatResume {
-		delegated, err = s.resumeCheck(ctx, t.Origin, m, c, nil, false)
+		delegated, err = s.resumeCheck(ctx, t.Origin, m, c, false)
 	} else {
 		delegated, err = s.resumeEligibility(ctx, m, c, req.forOwner)
 	}
@@ -343,8 +366,8 @@ func (s *Service) resumeTaskSeat(ctx context.Context, t Todo, c proto.Session, r
 	if req.binding != nil {
 		putAgentContext(params, req.binding)
 	}
-	receipt, err := s.resumeAndSendOnTask(ctx, t.Origin, m, c, delegated, params, cmp.Or(req.why, s.moreWorkReason(ctx)), req.text, "", nil, t.ID)
-	if seatResumeImpossible(err) && !sendUnknown(err) {
+	receipt, err := s.resumeAndSendOnTask(ctx, t.Origin, m, c, delegated, params, cmp.Or(req.why, s.moreWorkReason(ctx)), req.text, "", t.ID)
+	if req.givesUp(err) && !sendUnknown(err) {
 		return proto.ToolResult{}, false, nil
 	}
 	return receipt, true, err
@@ -356,6 +379,12 @@ func seatResumeImpossible(err error) bool {
 		return true
 	}
 	return false
+}
+
+// givesUp reports whether err says that the Agent cannot do what req asks. A planned task also leaves one whose full
+// context could not be compacted; any other sender is told so.
+func (req taskSeatRequest) givesUp(err error) bool {
+	return seatResumeImpossible(err) || req.plan != nil && errCode(err) == proto.CodeCompactFailed
 }
 
 func (s *Service) taskSeatPlan(ctx context.Context, t Todo, c proto.Session, prior TodoAgent, text string) (PlanTask, error) {
@@ -398,15 +427,36 @@ func (t *PlanTask) knowsSeat(a TodoAgent, cwd string) bool {
 
 func (s *Service) launchTaskSeat(ctx context.Context, todo Todo, prior proto.Session, previous []TodoAgent, task *PlanTask, retry bool) (seated, error) {
 	task.seatPrevious, task.seatRecord = previous, &prompts.TaskSuccessor{}
-	if len(previous) != 0 {
+	if task.Agent != nil && task.Repo == "" && task.Cwd == prior.Cwd { // its folder was gone when it was planned
+		task.Repo = prior.RepoRoot
+	}
+	if len(previous) != 0 && (task.Agent == nil || task.ReuseTodo != "") {
 		task.Title = todo.Title
 		index := slices.IndexFunc(previous, func(a TodoAgent) bool {
 			return a.MachineID == prior.MachineID && a.SessionID == prior.SessionID
 		})
-		task.seatRecord = s.taskSeatRecord(todo, prior, previous[max(0, index)])
+		link := previous[max(0, index)]
+		if task.Agent != nil { // the one named for it cannot come back; the record is of the Agent before
+			if before, worked := previousWorker(todo, *task.Agent); worked {
+				link = before
+				prior, _ = s.session(ctx, link.MachineID, link.SessionID)
+			}
+		}
+		task.seatRecord = s.taskSeatRecord(todo, prior, link)
+	} else if follows, ok := s.todoNow(task.Follows); ok || task.Agent != nil {
+		did, _ := workerAgent(follows)
+		if task.Agent != nil {
+			did = TodoAgent{MachineID: task.Agent.Machine, SessionID: task.Agent.Session}
+		}
+		if c, there := s.session(ctx, did.MachineID, did.SessionID); task.Agent != nil || !there { // it cannot go on, or be read
+			task.seatRecord = s.taskSeatRecord(follows, c, did)
+			task.seatRecord.Todo, task.seatRecord.Earlier = "", follows.ID
+		} else {
+			task.seatRecord.Follows, task.seatRecord.FollowsTitle, task.seatRecord.FollowsAgent = follows.ID, follows.Title, did.SessionID
+		}
 	}
 	mid, sid, err := s.startTaskAgent(ctx, task, retry)
-	if task.ReuseTodo != "" && seatUncertain(err) {
+	if task.fillsSeat() && seatUncertain(err) {
 		return seated{}, unconfirmedTaskSeat(err)
 	}
 	return seated{agent: proto.Session{MachineID: mid, SessionID: sid, Cwd: task.home(), Agent: task.startedAgent}, new: sid != ""}, err
@@ -447,7 +497,7 @@ func (t *PlanTask) firstWords() string {
 	if t.home() != t.Cwd {
 		record.Worktree = t.Cwd
 	}
-	if record.Todo == "" && record.Worktree == "" {
+	if record.Todo == "" && record.PreviousID == "" && record.Worktree == "" && record.Follows == "" {
 		return t.Prompt
 	}
 	record.Text = t.Prompt
@@ -456,7 +506,7 @@ func (t *PlanTask) firstWords() string {
 
 func (s *Service) taskSeatRecord(t Todo, prior proto.Session, link TodoAgent) *prompts.TaskSuccessor {
 	p := &prompts.TaskSuccessor{Todo: t.ID, Title: t.Title, Notes: clip(t.Notes, 2000), Previous: cmp.Or(prior.Title, link.Title),
-		PreviousID: link.SessionID, LastReply: clip(prior.LastText, 2000)}
+		PreviousID: link.SessionID, LastReply: clip(prior.LastText, 2000), Lead: link.Source == sourceLeader}
 	if brief, ok := s.briefOfTodo(t.ID); ok {
 		p.Brief = brief.ID
 	}
@@ -507,7 +557,7 @@ func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, f
 	if !ok && plan.TodoID != "" { // removed since it was planned: its Agent would work for nobody
 		return "", "", db.ErrTodoNotFound
 	}
-	if plan.ReuseTodo == "" {
+	if !plan.fillsSeat() {
 		result, err := s.launchTaskSeat(ctx, t, proto.Session{}, nil, plan, retry)
 		return result.agent.MachineID, result.agent.SessionID, err
 	}
@@ -515,8 +565,25 @@ func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, f
 		return "", "", err
 	}
 	text := plan.Prompt
-	if len(plan.DoneWhen) != 0 {
-		text += "\n\n" + prompts.RenderTaskDoneWhen(plan.DoneWhen)
+	var c proto.Session
+	if plan.Agent != nil {
+		var err error
+		if ctx, err = s.plannedWord(ctx, *plan); err != nil {
+			return "", "", err // nothing of it is stopped or linked
+		}
+		s.endReplacedWork(ctx, *plan)
+		opening, err := s.seatNamed(ctx, t, plan)
+		if err != nil {
+			return "", "", err
+		}
+		t, _ = s.todoNow(plan.TodoID)
+		text = strings.TrimSpace(opening + "\n\n" + text)
+		c, _ = s.session(ctx, plan.Agent.Machine, plan.Agent.Session)
+		ctx = knowledge.HandingOver(ctx, s.sessionKey(plan.Agent.Machine, plan.Agent.Session), s.taskPlace(*plan)) // the rules of its repository come along
+	}
+	text, err := s.seatWords(ctx, *plan, c, text)
+	if err != nil {
+		return "", "", err
 	}
 	// An Agent that goes on takes the plan's lineage as a new one does. The input ID makes this its own turn: a resume
 	// without one reads as the session's opening input again and keeps that turn's trust (causalSend).
@@ -524,17 +591,36 @@ func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, f
 	inputID := fmt.Sprintf("plan-input-%s-%d", plan.planID, plan.planIndex)
 	result, err := s.seat(ctx, t, taskSeatRequest{plan: plan, retry: retry, text: text, inputID: inputID, mode: seatReplace, forOwner: forOwner,
 		send: func(ctx context.Context, c proto.Session) error {
-			return s.sendSeatedPlan(ctx, c, text, inputID, contextFull(c) && agentguard.Compactable(c))
+			return s.sendSeatedPlan(ctx, c, text, inputID)
 		},
 	})
 	plan.seatReused = err == nil && !result.new
+	switch {
+	case plan.Agent == nil:
+	case result.new:
+		plan.Agent, plan.Wake, plan.NewAgent = nil, "", i18n.T(s.lang(ctx), "assistant-tasks.agent_not_back")
+	case err != nil && !seatUncertain(err): // nothing reached it: the to-do is not its own
+		leave := slices.DeleteFunc(slices.Clone(t.Agents), func(a TodoAgent) bool {
+			return !a.Active() || a.MachineID != plan.Agent.Machine || a.SessionID != plan.Agent.Session
+		})
+		if undo := s.releaseStoppedAgents(context.WithoutCancel(ctx), t.ID, leave); undo != nil {
+			s.logf("task %s: let %s go: %v", t.ID, short(plan.Agent.Session), undo)
+		}
+	}
 	return result.agent.MachineID, result.agent.SessionID, err
 }
 
-func (s *Service) sendSeatedPlan(ctx context.Context, c proto.Session, text, inputID string, compact bool) error {
+// fillsSeat: t goes to an Agent that is there already, or into the place of one. Its start is claimed and what it
+// launches reserved, so that nothing is sent or launched twice.
+func (t PlanTask) fillsSeat() bool { return t.ReuseTodo != "" || t.Agent != nil }
+
+func (s *Service) sendSeatedPlan(ctx context.Context, c proto.Session, text, inputID string) error {
 	params := sendParamsWithInputID(c.SessionID, text, inputID)
-	if compact {
+	if contextFull(c) && agentguard.Compactable(c) {
 		params["compact_if_full"] = true
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), compactSendWait) // longer than a start gets
+		defer cancel()
 	}
 	return s.call(ctx, c.MachineID, DeviceSessionSend, params, nil)
 }

@@ -1,1 +1,1 @@
-The Agent that did the work is {{.Machine}}/{{.Session}}. For related new work, check its reuse status and give it a new task with agent_send. Use task_review(rework) to reopen this task for corrections.
+Its Agent stays free. For what follows, use task_plan with agent: "{{.}}". For corrections, task_review(rework) reopens this task.

@@ -83,8 +83,8 @@ func (s *Service) listedTodosOf(ctx context.Context, briefs bool, ids map[string
 			if err != nil {
 				return nil, err
 			}
-			if task.Queue != nil || task.prerequisiteGated() || len(piece.After) != 0 {
-				piece.PrerequisiteBlockers = append([]string{}, s.requestBlockers(ctx, task)...)
+			if task.Queue != nil || task.waitsToStart() || len(piece.After) != 0 {
+				piece.PrerequisiteBlockers = append([]string{}, s.waitingOn(ctx, task)...)
 				if unstarted && task.Error == "" {
 					piece.LaunchState = s.tasks.launches.State(piece.ID, piece.PrerequisiteBlockers, assigned, task.Queue)
 				}

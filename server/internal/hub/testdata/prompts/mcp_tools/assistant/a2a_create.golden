@@ -71,11 +71,6 @@
         "type": "string",
         "maxLength": 1000
       },
-      "max_turns": {
-        "type": "integer",
-        "minimum": 1,
-        "description": "Input count including the first."
-      },
       "fanout_limit": {
         "type": "integer",
         "minimum": 5,

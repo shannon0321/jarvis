@@ -43,6 +43,10 @@ export interface PlanTask {
   /** The to-do the task runs on; cleared on an older plan once a later one continues that to-do (#11854). */
   todo_id?: string;
   started_agents?: { machine_id: string; session_id: string }[];
+  /** How the Agent task_plan's `agent` named came to the task: "active" (it was running) or "resumed"; absent for a new one. */
+  wake?: string;
+  /** Why it takes a new Agent although somebody knows the subject, in the assistant's words. */
+  new_agent?: string;
   /** The to-do this task runs on instead of a new one (task_plan's `todo_id`, kept as `reuse_todo`): stays when `todo_id` is cleared. */
   reuse_todo?: string;
   related_to?: string[];

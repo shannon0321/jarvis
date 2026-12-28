@@ -68,53 +68,6 @@ func todosOpenedBy(s *Service, origin string) []Todo {
 	return s.todosOf(context.Background(), origin)
 }
 
-func TestAgentSendReplacesTheIdleLeaderOnTheSameTodo(t *testing.T) {
-	for _, hasWorker := range []bool{false, true} {
-		s, f := newQuietService(t)
-		ctx := t.Context()
-		root, err := s.createTodo(ctx, "Review the sample", "Keep this brief.", "conv1", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.superviseTodo(ctx, root.ID, "conv1", []string{"Publish the result"}, 15)
-		if err := s.linkTodoAgentWithSource(ctx, root.ID, "box", "leader01", "Leader", "/work", "agy", "", sourceLeader, ""); err != nil {
-			t.Fatal(err)
-		}
-		next := boxAgent("executor01")
-		f.setSessions("box", boxAgent("leader01"), next)
-		if hasWorker {
-			child, err := s.createTodo(ctx, "A piece", "Assigned", "box/leader01", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.linkTodoAgentWithSource(ctx, child.ID, "box", "worker01", child.Title, "/work", "claude", "", sourceWorker, root.ID); err != nil {
-				t.Fatal(err)
-			}
-		}
-		got, err := runResult(t, s, "conv1", "agent_send", map[string]any{
-			"session_id": next.SessionID, "text": "Publish the result.",
-			"task": map[string]any{"todo_id": root.ID, "replace_leader": "leader01", "title": root.Title},
-		})
-		todo, _ := s.todoNow(root.ID)
-		if hasWorker {
-			if err == nil || len(todoWorkingMembers(todo)) != 0 || len(sendsTo(f, "box", next.SessionID)) != 0 {
-				t.Fatalf("replacement with assigned work: %q, %v, %+v", resultText(got), err, todo)
-			}
-			continue
-		}
-		if err != nil || !strings.Contains(resultText(got), "took over to-do "+root.ID) || len(todosOpenedBy(s, "*")) != 1 {
-			t.Fatalf("replacement: %s (%v)", resultText(got), err)
-		}
-		assertAssignmentReceipt(t, got, root.ID, "delivered")
-		members := todoWorkingMembers(todo)
-		if len(members) != 1 || members[0].Session != next.SessionID || len(sendsTo(f, "box", next.SessionID)) != 1 ||
-			len(todo.Agents) != 2 || todo.Agents[0].ReleasedAt == nil || todo.Agents[0].DismissedAt != nil ||
-			todo.Supervision.SupervisorSource != "explicit" || todo.Supervision.DoneWhen[0] != "Publish the result" {
-			t.Fatalf("to-do after replacement: %+v", todo)
-		}
-	}
-}
-
 // planWorker starts a legacy stored plan of a worker bound to the supervisor. It returns when the link is recorded.
 func planWorker(t *testing.T, s *Service, f *fakeHub, extra map[string]any) Todo {
 	t.Helper()
@@ -1218,7 +1171,7 @@ func TestLeaderSendRequiresFreshObservationAfterDirectOwnerInput(t *testing.T) {
 		t.Fatalf("fresh leader read: %+v", r)
 	}
 	res := recv("agent_send", `{"todo_id":"`+id+`","text":"Keep the hourly schedule."}`)
-	assertAssignmentReceipt(t, res, "", "delivered")
+	assertSendReceipt(t, res, "delivered")
 	if got := sendsTo(f, target.MachineID, target.SessionID)[before:]; len(got) != 1 || got[0] != "Keep the hourly schedule." {
 		t.Fatalf("node writes: %q", got)
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -138,7 +139,7 @@ func TestAgentsListShowsObservedCodexSandboxAndStoppedReuse(t *testing.T) {
 	if got := lineOf(out, live.SessionID); !strings.Contains(got, "sandbox=writable") {
 		t.Fatalf("live row: %q", got)
 	}
-	if got := lineOf(out, stopped.SessionID); !strings.Contains(got, "sandbox=readonly") || !strings.Contains(got, "reuse=agent_send resumes it (stop=task_completed)") {
+	if got := lineOf(out, stopped.SessionID); !strings.Contains(got, "sandbox=readonly") || !strings.Contains(got, "reuse=yes, it is resumed (stop=task_completed)") {
 		t.Fatalf("stopped row: %q\n%s", got, out)
 	}
 }
@@ -163,10 +164,8 @@ func TestAgentSendRechecksAStaleIdleRowWithoutResumingAnOwnerStop(t *testing.T) 
 				}
 				return map[string]any{"session": c}, nil
 			})
-			got, err := runJSON(t, s, "conv1", "agent_send", map[string]any{
-				"session_id": c.SessionID, "text": "Check the sample.",
-				"task": map[string]any{"title": "Sample", "done_when": []string{"Record the result."}},
-			})
+			res, err := sendOnTask(t, s, c.SessionID, "Check the sample.")
+			got := resultText(res)
 			if cause == proto.StopUser {
 				if err == nil || starts != 0 {
 					t.Fatalf("owner stop: starts=%d, reply=%q, error=%v", starts, got, err)
@@ -242,9 +241,9 @@ func TestAgentsListDefaultShowsIdleAndRecentlyEndedAgentsForReuse(t *testing.T) 
 		}
 		for sid, wants := range map[string][]string{
 			"idle0001": {"launcher=claude", "model=claude-opus-5-5 effort=max", "context=50%", "todo=" + open.ID + " ·",
-				"reuse=agent_send (live"},
-			"exit0001": {"launcher=codex", "model=gpt-5.5", "todo=" + closed.ID + " (closed)", "reuse=agent_send resumes it (stop=exit)"},
-			"stop0001": {"reuse=agent_send resumes it (stop=idle)"},
+				"reuse=yes (live)"},
+			"exit0001": {"launcher=codex", "model=gpt-5.5", "todo=" + closed.ID + " (closed)", "reuse=yes, it is resumed (stop=exit)"},
+			"stop0001": {"reuse=yes, it is resumed (stop=idle)"},
 		} {
 			line := lineOf(out, sid)
 			for _, want := range wants {
@@ -259,7 +258,7 @@ func TestAgentsListDefaultShowsIdleAndRecentlyEndedAgentsForReuse(t *testing.T) 
 	}
 	out := s.describeAgents(context.Background(), "ended", "", "")
 	for sid, want := range map[string]string{
-		"exit0001": "reuse=the main conversation's agent_send, or the owner's Resume (stop=exit)",
+		"exit0001": "reuse=the main conversation, or the owner's Resume (stop=exit)",
 		"user0001": "reuse=the owner's Resume only (stop=user",
 	} {
 		if line := lineOf(out, sid); !strings.Contains(line, want) {
@@ -368,46 +367,53 @@ func TestMainConversationResumesAnAgentThatEndedWithoutAnOwnersStop(t *testing.T
 			f.setSessions("box", tc.row)
 			resumingNode(f)
 			if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "exit0001",
-				"text": "接着补上登录页的回归测试"}); err == nil || !strings.Contains(err.Error(), "Give task") {
+				"text": "接着补上登录页的回归测试"}); err == nil || !strings.Contains(err.Error(), "Plan the work with task_plan") {
 				t.Fatalf("no task: %v", err)
 			}
-			res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "exit0001",
-				"text": "接着补上登录页的回归测试", "task": map[string]any{"title": "补回归测试", "done_when": []string{"回归测试通过"}}})
+			res, err := giveTask(t, s, "conv1", "exit0001", "接着补上登录页的回归测试", map[string]any{"title": "补回归测试", "done_when": []string{"回归测试通过"}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			starts := startCalls(f)
 			if len(starts) != 1 || starts[0]["resume_session_id"] != "exit0001" || starts[0]["resume_automatic"] != true ||
-				starts[0]["resume_delegated"] != true || starts[0]["prompt"] != withCriteria("接着补上登录页的回归测试", "回归测试通过") {
+				starts[0]["resume_delegated"] != true ||
+				!strings.HasSuffix(starts[0]["prompt"].(string), "\n\n接着补上登录页的回归测试\n\n"+prompts.RenderTaskDoneWhen([]string{"回归测试通过"})) {
 				t.Fatalf("session.start: %v", starts)
 			}
-			if len(sentToAgent(f)) != 0 || !strings.Contains(res, "Resumed exit0001 on box") {
+			if len(sentToAgent(f)) != 0 || !strings.Contains(res, "Agent exit0001 is resumed for it.") {
 				t.Fatalf("receipt %s, sent %q", res, sentToAgent(f))
 			}
 		})
 	}
+	// Nobody else brings back an Agent the owner stopped, or one its computer does not resume: a new one takes the task, and
+	// the task says why.
 	for _, tc := range []struct {
 		name, conv string
 		row        proto.Session
-		want       string
 	}{
-		// A node lists an owner's Stop and a cause it does not know read-only (no send), as stoppedBoxAgent does.
-		{"owner's stop", "conv1", stoppedWith("exit0001", proto.StopUser), "stopped by the owner"},
-		{"another conversation", "conv2", endedBoxAgent("exit0001", proto.StopExit, true), "only the main conversation's own agent_send may resume it"},
-		{"node does not offer it", "conv1", endedBoxAgent("exit0001", proto.StopExit, false), "node on box does not offer to resume it"},
-		{"unknown future cause", "conv1", stoppedWith("exit0001", proto.StopCause("future")), "cannot be resumed by the assistant"},
+		{"owner's stop", "conv1", stoppedWith("exit0001", proto.StopUser)},
+		{"another conversation", "conv2", endedBoxAgent("exit0001", proto.StopExit, true)},
+		{"node does not offer it", "conv1", endedBoxAgent("exit0001", proto.StopExit, false)},
+		{"unknown future cause", "conv1", stoppedWith("exit0001", proto.StopCause("future"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := newQuietService(t)
 			f.setSessions("box", tc.row)
-			resumingNode(f)
-			_, err := runJSON(t, s, tc.conv, "agent_send", map[string]any{"session_id": "exit0001",
-				"text": "go on", "task": map[string]any{"title": "接着做"}})
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Nothing was started or sent") {
-				t.Fatalf("refusal: %v", err)
+			if _, err := giveTask(t, s, tc.conv, "exit0001", "go on", map[string]any{"title": "接着做"}); err != nil {
+				t.Fatal(err)
 			}
-			if len(startCalls(f)) != 0 || len(sentToAgent(f)) != 0 {
-				t.Fatalf("started %v, sent %q", startCalls(f), sentToAgent(f))
+			starts := startCalls(f)
+			if len(starts) != 1 || starts[0]["resume_session_id"] != nil || len(sentToAgent(f)) != 0 {
+				t.Fatalf("started %v, sent %q", starts, sentToAgent(f))
+			}
+			todo := onlyTodo(s)
+			for _, p := range s.tasks.plans {
+				if got := p.Tasks[0]; got.Agent != nil || got.NewAgent == "" {
+					t.Fatalf("plan task: %+v", got)
+				}
+			}
+			if a, ok := workerAgent(todo); !ok || a.SessionID == "exit0001" || !a.Active() {
+				t.Fatalf("the new Agent has no seat: %+v", todo.Agents)
 			}
 		})
 	}
@@ -420,7 +426,7 @@ func TestAutomaticResumeKeepsToRecordedNonUserStops(t *testing.T) {
 	row := endedBoxAgent("exit0001", proto.StopExit, true)
 	f.setSessions("box", row)
 	onBoxTask(t, s, "exit0001", "conv1", false, "it is done")
-	if err := s.resumeAllowed(t.Context(), "conv1", Device{ID: "box", Name: "box"}, row, nil); err == nil ||
+	if err := s.resumeAllowed(t.Context(), "conv1", Device{ID: "box", Name: "box"}, row); err == nil ||
 		!strings.Contains(err.Error(), "only the main conversation's own agent_send") {
 		t.Fatalf("automatic resume of an exit: %v", err)
 	}

@@ -107,10 +107,6 @@ func TestAssignmentLimitsKeepStoredClipsReadable(t *testing.T) {
 	t.Parallel()
 	for _, size := range []int{Max - 1, Max, Max + 1} {
 		value := strings.Repeat("界", size-1) + "…"
-		err := ValidateAssignment("task.done_when", []string{value})
-		if (err != nil) != (size > Max) {
-			t.Errorf("%d runes: %v", size, err)
-		}
 		if err := TooLongNew("done_when", []string{value}, []string{value}); err != nil {
 			t.Fatal(err)
 		}

@@ -15,7 +15,7 @@ type ToolStep = Extract<Step, { kind: "tool" }>;
 
 type CollaborationAction = "start" | "send" | "dispatch" | "handoff" | "stop";
 export type ProcessCardAction = CollaborationAction | `${CollaborationAction}_failed` | "schedule" | "cancel";
-export type DispatchFailureReasonKind = "owner_input" | "too_long" | "cycle" | "invalid_params" | "computer" | "generic";
+export type DispatchFailureReasonKind = "owner_input" | "too_long" | "cycle" | "invalid_params" | "computer" | "offered" | "generic";
 
 /** A failed task_plan or dispatch's plain-language reason: its refusal code (workRefusal), else the code its words name. */
 export function dispatchFailureReasonKind(code: string | undefined, raw?: string): DispatchFailureReasonKind {
@@ -30,6 +30,8 @@ export function dispatchFailureReasonKind(code: string | undefined, raw?: string
       return "computer";
     case "invalid_arguments":
       return "invalid_params";
+    case "agent_offered":
+      return "offered";
     default:
       return "generic";
   }
@@ -43,6 +45,7 @@ export function dispatchFailureReasonKind(code: string | undefined, raw?: string
 function legacyDispatchRefusal(raw?: string): string | undefined {
   const text = (raw ?? "").trim();
   if (!text) return;
+  if (text.includes("Nothing started. Someone already knows this")) return "agent_offered"; // first: it quotes titles
   if (/direct_owner_input_required/i.test(text)) return "direct_owner_input_required";
   if (/should be at most \d+|at most \d+ characters|too long|exceeds? (?:max|the) length|should have at most \d+/i.test(text)) {
     return "too_long";
@@ -94,7 +97,8 @@ export function workRefusalReason(step: ToolStep): string | undefined {
 }
 
 /** What became of a turn's agent_send and task_plan calls: `healedIds` failed and a later call of the same turn to the
- *  same target succeeded; `unresolvedIds` are the new dispatches that failed and stayed failed. */
+ *  same target succeeded, or were only asked who should do the work; `unresolvedIds` are the new dispatches that failed
+ *  and stayed failed. */
 export interface WorkCallOutcomes {
   healedIds: ReadonlySet<string>;
   unresolvedIds: ReadonlySet<string>;
@@ -133,6 +137,10 @@ function workCallUnits(step: Step): string[][] | undefined {
     idKey("todo", send?.todoId))];
 }
 
+/** Whether a task_plan started nothing because somebody already knows the subject: the assistant chooses who does it. */
+const offered = (step: Step): boolean => step.kind === "tool" && workToolFailed(step.result) &&
+  dispatchFailureReasonKind(workRefusal(step), step.result?.text) === "offered";
+
 /** Reconciles one turn's agent_send and task_plan calls. A failed call whose every unit a later successful call of the
  *  turn addresses again (the same Agent or to-do) is self-healed: parameter trial and error, not a failure
  *  to report. A failed new dispatch with no such retry stays unresolved; other calls never heal it. */
@@ -152,7 +160,7 @@ export function reconcileDispatchSteps(steps: readonly Step[]): WorkCallOutcomes
   calls.forEach((call, i) => {
     if (!call.failed) return;
     const later = new Set(calls.slice(i + 1).flatMap((next) => next.succeeded ? next.units.flat() : []));
-    if (call.units.length && call.units.every((unit) => unit.some((key) => later.has(key)))) healedIds.add(call.step.id);
+    if (offered(call.step) || call.units.length && call.units.every((unit) => unit.some((key) => later.has(key)))) healedIds.add(call.step.id);
     else if (call.dispatch) unresolvedIds.add(call.step.id);
   });
   return { healedIds, unresolvedIds };

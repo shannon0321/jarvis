@@ -147,9 +147,9 @@ type a2aCreateArgs struct {
 	Effort        string          `json:"effort"`
 	Scope         string          `json:"scope"`
 	Deliverable   string          `json:"deliverable"`
-	MaxTurns      *int            `json:"max_turns"`
 	FanoutLimit   *int            `json:"fanout_limit"`
 	Role          string          `json:"role"`
+	MaxTurns      json.RawMessage `json:"max_turns"` // read by nobody: sessions that listed the tool with a turn limit still send one
 }
 
 // a2aCreated is what a2a_create answers: the new peer session, which a2a_send reaches.
@@ -176,7 +176,7 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 	if !a2aValidText(a.Prompt) {
 		return nil, fmt.Errorf("%w: give prompt, at most %d characters", errA2AInvalid, a2aMaxText)
 	}
-	contract, limit, err := spawnContract(a.Scope, a.Deliverable, a.MaxTurns, a.FanoutLimit)
+	contract, limit, err := spawnContract(a.Scope, a.Deliverable, a.FanoutLimit)
 	if err != nil {
 		return nil, err
 	}

@@ -19,6 +19,8 @@ function dispatchReasonText(kind: DispatchFailureReasonKind): string {
       return t("assistant-tasks.dispatch_reason_invalid_params");
     case "computer":
       return t("assistant-tasks.dispatch_reason_computer");
+    case "offered":
+      return t("assistant-tasks.dispatch_reason_offered");
     case "generic":
       return t("assistant-tasks.dispatch_reason_generic");
   }
@@ -72,6 +74,7 @@ export function WorkToolCard({ operation, healed }: { operation: Extract<WorkOpe
   const data = { "data-work-tool": operation.tool, "data-tool-use": operation.callId, "data-items": operation.items };
   const badge = t("assistant-tasks.work_dispatch");
   if (operation.outcome === "failed") {
+    if (failureKind === "offered") return <WorkProcessCard lead={<Icon name="todo" size={15} />} badge={badge} title={dispatchReasonText(failureKind)} preview={raw} data={data} />;
     if (healed) return <HealedDispatchRow kind={failureKind} raw={raw} data={data} />;
     // a refusal no code words shows its own reason rather than a generic one
     const reason = failureKind === "generic" && refusal ? refusal : dispatchReasonText(failureKind ?? "generic");

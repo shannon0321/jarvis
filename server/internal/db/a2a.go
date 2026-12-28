@@ -145,54 +145,20 @@ func (d *DB) A2ATaskStarts(ctx context.Context, owner, task string, since time.T
 type A2ASpawn struct {
 	ID, ParentTask string
 	Label, Words   string // the title its creator gave it; its scope, else its first message
-	MaxTurns       int
-	Causal         CausalLineage
 }
 
 // A2ASpawn finds the contract of a launch whose opening input was already handed off or reserved.
 func (d *DB) A2ASpawn(ctx context.Context, machine, session string) (spawn A2ASpawn, err error) {
 	err = d.pool.QueryRow(ctx, `SELECT id, coalesce(json_extract(body, '$.start.parent_task'), ''),
-		coalesce(json_extract(body, '$.start.label'), ''), coalesce(json_extract(body, '$.start.scope'), json_extract(body, '$.text'), ''),
-		coalesce(json_extract(body, '$.start.max_turns'), 0), causal_root_id, causal_gen, causal_trust FROM a2a_messages
+		coalesce(json_extract(body, '$.start.label'), ''), coalesce(json_extract(body, '$.start.scope'), json_extract(body, '$.text'), '')
+		FROM a2a_messages
 		WHERE target_machine=$1 AND target_session=$2 AND json_type(body, '$.start') IS NOT NULL
 		AND state IN ('sending','delivered') AND owner_key='session:' || source_machine || '/' || source_session
-		ORDER BY created_at DESC,id DESC LIMIT 1`, machine, session).Scan(&spawn.ID, &spawn.ParentTask, &spawn.Label, &spawn.Words,
-		&spawn.MaxTurns, &spawn.Causal.RootID, &spawn.Causal.DispatchGen, &spawn.Causal.Trust)
+		ORDER BY created_at DESC,id DESC LIMIT 1`, machine, session).Scan(&spawn.ID, &spawn.ParentTask, &spawn.Label, &spawn.Words)
 	if errors.Is(err, ErrNoRows) {
 		err = nil
 	}
 	return spawn, err
-}
-
-// A2AReserveSpawnTurn admits one distinct follow-up input. A committed input remains admissible for an idempotent
-// retry. Concurrent attempts at the same input share a slot until any attempt may have delivered it.
-func (d *DB) A2AReserveSpawnTurn(ctx context.Context, launch, input string, remaining int) (allowed, pending bool, err error) {
-	c := CausalFrom(ctx)
-	var attempts int
-	err = d.pool.writeRow(ctx, `INSERT INTO a2a_spawn_turns (launch_id,input_id,pending,causal_root_id,causal_gen,causal_trust)
-		SELECT $1,$2,1,$4,$5,$6 WHERE EXISTS (SELECT 1 FROM a2a_spawn_turns WHERE launch_id=$1 AND input_id=$2)
-		OR (SELECT count(*) FROM a2a_spawn_turns WHERE launch_id=$1)<$3
-		ON CONFLICT (launch_id,input_id) DO UPDATE SET pending=CASE WHEN pending=0 THEN 0 ELSE pending+1 END
-		RETURNING pending`, launch, input, remaining, c.RootID, c.DispatchGen, c.Trust).Scan(&attempts)
-	if errors.Is(err, ErrNoRows) {
-		return false, false, nil
-	}
-	return err == nil, attempts > 0, err
-}
-
-// A2AFinishSpawnTurn commits a possibly delivered input, or releases a reservation after a definite refusal.
-func (d *DB) A2AFinishSpawnTurn(ctx context.Context, launch, input string, delivered bool) error {
-	if delivered {
-		_, err := d.pool.Exec(ctx, `UPDATE a2a_spawn_turns SET pending=0 WHERE launch_id=$1 AND input_id=$2`, launch, input)
-		return err
-	}
-	return d.Transaction(ctx, func(tx *Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM a2a_spawn_turns WHERE launch_id=$1 AND input_id=$2 AND pending=1`, launch, input); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE a2a_spawn_turns SET pending=pending-1 WHERE launch_id=$1 AND input_id=$2 AND pending>1`, launch, input)
-		return err
-	})
 }
 
 func collectA2A(rows Rows) ([]A2ARow, error) {

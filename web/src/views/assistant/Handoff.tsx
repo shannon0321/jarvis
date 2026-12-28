@@ -20,13 +20,13 @@ import { StatusMark } from "../../ui/StatusMark";
 import { StreamCardGroup } from "../../ui/StreamCard";
 import { t } from "../../i18n";
 
-/** How the Agent came to the task (a `task` feed item's `wake`): started for it (New), running already when the task
- *  took it over (Already active), or closed and resumed by the hand-off's message (Resumed). */
+/** How the Agent came to the task (a plan task's or a `task` feed item's `wake`): started for it (New), running already
+ *  when the task took it over (Already active), or closed and resumed by the hand-off's message (Resumed). */
 export type HandoffWake = "created" | "active" | "resumed";
 
 import { WorkHandoffCard } from "./WorkHandoffCard";
 
-/** A `task` feed item's wake; anything else (none, an older hub) is New. */
+/** A plan task's or `task` feed item's wake; anything else (none, an older hub) is New. */
 export function feedWake(wake: string | undefined): HandoffWake {
   return wake === "active" || wake === "resumed" ? wake : "created";
 }
@@ -63,6 +63,8 @@ export interface Handoff {
   failureCode?: string;
   launch?: TodoLaunchState;
   waitDetail?: string;
+  /** Why it takes a new Agent although somebody knows the subject. */
+  why?: string;
   /** The task has no Agent and never will: closed before one started, or removed since (no `todo`). */
   ended?: boolean;
 }
@@ -70,6 +72,7 @@ export interface Handoff {
 /** Shows the agents that belong to the identified task and its launch state. */
 export function taskHandoffs(todo: Todo | undefined, planned: { key: string; title: string; preview?: string; error?: string; todoId?: string; targets?: PlanTask["started_agents"]; superseded?: boolean; task?: PlanTask } | undefined, wake: HandoffWake, plans: Record<string, TaskPlan>, loaded = true, todos: readonly Todo[] = []): Handoff[] {
   const observedLaunch = todo && todoLaunchState(todo);
+  const why = planned?.task?.new_agent;
   // a task made of a running Agent, or resumed: its Agent may be linked before the line; one a plan started never is
   const agents = todo?.agents ?? [];
   const shown = handoffAgents(observedLaunch ? agents.filter((agent) => agent.source !== "leader") : agents);
@@ -78,11 +81,11 @@ export function taskHandoffs(todo: Todo | undefined, planned: { key: string; tit
       const agent = agents.find((row) => row.machine_id === target.machine_id && row.session_id === target.session_id);
       return { key: `${target.machine_id}/${target.session_id}`, title: todo?.title ?? planned.title, wake,
         mid: target.machine_id, sid: target.session_id, agentTitle: agent?.title, todo: todo?.id ?? planned.todoId,
-        preview: planned.preview ?? todo?.notes };
+        preview: planned.preview ?? todo?.notes, why };
     });
   }
   if (todo && planned?.targets === undefined && shown.length > 0 && !planned?.superseded) {
-    return shown.map((a) => ({ key: `${a.machine_id}/${a.session_id}`, title: todo.title, wake, mid: a.machine_id, sid: a.session_id, agentTitle: a.title, todo: todo.id, preview: planned?.preview ?? todo.notes }));
+    return shown.map((a) => ({ key: `${a.machine_id}/${a.session_id}`, title: todo.title, wake, mid: a.machine_id, sid: a.session_id, agentTitle: a.title, todo: todo.id, preview: planned?.preview ?? todo.notes, why }));
   }
   const failure = ((todo ? whyNotStarted(todo, plans) : undefined) ?? planned?.error)?.trim();
   const failureCode = failure ? ((todo ? planTaskOf(todo, plans) : undefined) ?? planned?.task)?.error_code : undefined;
@@ -92,7 +95,7 @@ export function taskHandoffs(todo: Todo | undefined, planned: { key: string; tit
   const launch = observedLaunch ??
     (blockers?.length ? "waiting_prerequisites" : queue && !queue.claimed ? "queued"
       : !todo || startInFlight(todo, plans) || planned?.targets?.length === 0 ? "starting" : undefined);
-  return [{ key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"), title: todo?.title ?? planned?.title ?? "", wake, todo: todo?.id, preview: planned?.preview ?? todo?.notes, failure: failure || undefined, failureCode, ended: ended || undefined, launch, waitDetail: launch === "waiting_prerequisites" ? prerequisiteLine(blockers, todos) : undefined }];
+  return [{ key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"), title: todo?.title ?? planned?.title ?? "", wake, todo: todo?.id, preview: planned?.preview ?? todo?.notes, failure: failure || undefined, failureCode, ended: ended || undefined, launch, waitDetail: launch === "waiting_prerequisites" ? prerequisiteLine(blockers, todos) : undefined, why }];
 }
 
 /** The session prefix and last four characters, for the card's tooltip. */
@@ -169,6 +172,8 @@ function HandoffCard({ handoff }: { handoff: Handoff }) {
     </span>
   ) : handoff.waitDetail && !handoff.ended ? (
     <span data-handoff-prerequisite className="min-w-0 text-label leading-4 text-ink-2 [overflow-wrap:anywhere]">{handoff.waitDetail}</span>
+  ) : handoff.why ? (
+    <span data-handoff-why className="min-w-0 text-label leading-4 text-ink-3 [overflow-wrap:anywhere]">{t("assistant-tasks.new_agent_why", { why: handoff.why })}</span>
   ) : undefined;
 
   const size = 15;

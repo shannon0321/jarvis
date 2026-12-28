@@ -15,7 +15,7 @@ Use `machine_exec` to run a single quick, non-interactive shell command on an on
 
 ## When NOT to use
 
-- **Not for coding, multi-step edits, or long builds**: delegate to a coding Agent via `task_plan` or `agent_send`.
+- **Not for coding, multi-step edits, or long builds**: delegate to a coding Agent via `task_plan`.
 - **Not for interactive commands, sudo, or background daemons**: stdin is `/dev/null`, and the process group is terminated on completion/timeout (`nohup ... &` is killed too).
 - **Not for Supervisors to modify files or ship**: a Supervisor's `machine_exec` is strictly read/test-only on computers where its workers run — never edit files, merge, push, deploy, send, or delete.
 

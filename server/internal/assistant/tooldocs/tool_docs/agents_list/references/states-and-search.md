@@ -20,7 +20,7 @@ summary: Interpreting state views, query search coverage, row metadata (reuse, m
 - `launcher=`, `model=`, `effort=`: active runtime and model (avoid reusing Agents on retired models).
 - `context=`: context window fill ratio.
 - `todo=`: active or last closed to-do ID.
-- `reuse=`: `agent_send` (live or resumable; `stop=` explains why stopped) or owner-Resume-only (`stop=user`).
+- `reuse=`: `yes` (live, or resumed when named; `stop=` explains why it stopped), or who else can bring it back (`stop=user`: only the owner).
 - `usage_limit` (with `resets_at`): stopped due to provider quota/usage limit.
 - `ultracode=on|off`: Claude Code multi-agent workflow mode; when `on`, wait for workflow results without nudging.
 - **Waiting cards**: listed below the Agent line with `interaction_id` and options (`interaction_answer` for questions or Main's `Allow`/`Always allow`/`Deny` on permissions).

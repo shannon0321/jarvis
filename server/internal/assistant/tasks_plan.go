@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +39,7 @@ func planTaskOf(w planwire.Task) PlanTask {
 		Role: w.Role, Tier: w.Tier, Model: w.Model, Effort: w.Effort, ReuseTodo: strings.TrimSpace(w.TodoID), Supersedes: strings.TrimSpace(w.Supersedes),
 		PartOf: w.PartOf, After: w.After, OnDone: w.OnDone, Resources: w.Resources,
 		AutoSupervisor: w.Supervisor, Phase: w.Phase, Effects: slices.Compact(slices.Sorted(slices.Values(w.Effects))),
-		Workers: slices.Clone(w.Workers), RepoHint: strings.TrimSpace(w.Repo)}
+		Workers: slices.Clone(w.Workers), RepoHint: strings.TrimSpace(w.Repo), who: strings.TrimSpace(w.Agent), asked: true}
 	for i := range t.Workers {
 		worker := &t.Workers[i]
 		if strings.TrimSpace(worker.Tier) == "" || strings.TrimSpace(worker.Tier) == strings.TrimSpace(w.Tier) {
@@ -104,6 +105,10 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		return proto.ToolResult{}, fmt.Errorf("todos are unavailable: %v", err)
 	}
 	slots := make([]string, len(tasks))
+	caller := sessionID // who plans: a supervisor Agent by its reference
+	if scoped != nil {
+		caller = scoped.caller
+	}
 	cause := causality.FromContext(ctx)
 	for i := range tasks {
 		t := &tasks[i]
@@ -135,12 +140,14 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		problems = appendTaskError(problems, i, t.normalizeMachinePolicy())
 		problems = appendTaskError(problems, i, refused(proto.WorkErrorTooLong, criteria.TooLong("done_when", t.DoneWhen))) // refused, never clipped
 		t.DoneWhen = cleanDoneWhen(t.DoneWhen)
+		t.Agent, t.Wake, t.PlannedBy, t.NewAgent, t.Follows, t.joins = nil, "", agents.Ref{}, "", "", false
+		problems = appendTaskError(problems, i, s.nameAgent(ctx, machine, sessionID, caller, t))
 		t.Brief = nil
 		t.EstimateSource, t.EstimateEvidence, t.EstimateCalibration = "", nil, true
 		if !s.briefsOptional && len(t.DoneWhen) == 0 {
 			problems = appendTaskError(problems, i, briefRequired())
 		}
-		if t.Cwd == "" && t.Machine != "" && !t.backendWorkspace() && !s.canInferContainerWorkspace(ctx, *t) {
+		if t.Cwd == "" && t.Machine != "" && (t.who == "" || t.NewAgent != "") && !t.backendWorkspace() && !s.canInferContainerWorkspace(ctx, *t) {
 			problems = appendTaskError(problems, i, proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("cwd is required unless a container workspace can be inferred")))
 		}
 		if t.Model != "" && !proto.ValidModelID(t.Model) {
@@ -159,7 +166,13 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 			continue
 		}
 		id := t.ReuseTodo
-		reuse, err := s.reusableTodo(ctx, conversation, id, *t, false, scoped)
+		var reuse todoReuse
+		var err error
+		if t.joins = s.joinsWork(ctx, *t); t.joins {
+			err = s.checkJoin(ctx, sessionID, caller, *t)
+		} else {
+			reuse, err = s.reusableTodo(ctx, conversation, id, *t, false, scoped)
+		}
 		if reused[id] {
 			err = fmt.Errorf("todo_id %s is already the todo of another task in this plan", id)
 		}
@@ -202,6 +215,13 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	}
 	_, linkErrors := s.planPieces(ctx, tasks, slots, parent)
 	problems = append(problems, linkErrors...)
+	if len(linkErrors) == 0 {
+		i, err := s.waitProblem(ctx, tasks, slots)
+		problems = appendTaskError(problems, i, err)
+		for i := range tasks {
+			problems = appendTaskError(problems, i, s.authorProblem(ctx, tasks, slots, i))
+		}
+	}
 	var batch probes.Batch
 	for i := range tasks {
 		t := &tasks[i]
@@ -220,45 +240,18 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 			continue
 		}
 		m, _ := s.machineByName(ctx, t.Machine)
-		if err := s.nameTaskLauncher(ctx, sessionID, m, t); err != nil {
-			problems = appendTaskError(problems, i, err)
-			continue
-		}
-		problems = append(problems, s.workerPlacementProblems(ctx, i, *t)...)
 		if assistantWorkspace(m, t.Cwd) {
 			problems = appendTaskError(problems, i, i18n.Err("rpc-errors.agent_assistant_workspace"))
 			continue
 		}
-		// Validate the tier now without pinning its model: it is resolved again at dispatch.
-		preview := *t
-		if err := s.applyTaskTier(ctx, &preview); err != nil {
-			problems = appendTaskError(problems, i, err)
-			continue
-		}
-		s.healthyPlace(ctx, &preview) // health follows the resolved launcher
-		t.Machine, t.Cwd, t.Why = preview.Machine, preview.Cwd, preview.Why
-		t.Reroute = preview.Reroute
-		// What it runs on the computer it lands on (#2640): a default that computer lacks is swapped now, so the card
-		// names the launcher that will run and its why says so; a launcher this plan names that it lacks is refused.
-		if m, ok := s.machineByName(ctx, t.Machine); ok {
-			fit, configuredMode, err := s.fitPlanTask(ctx, t)
-			if err != nil {
-				if s.isMain(ctx, sessionID) {
-					err = s.taskModelHint(ctx, m, t, err)
-				}
+		if t.Agent != nil { // it keeps the launcher, model and mode it runs on
+			s.holdTask(ctx, m.ID, t)
+		} else {
+			problems = append(problems, s.workerPlacementProblems(ctx, i, *t)...)
+			if err := s.fitNewAgent(ctx, sessionID, m, t); err != nil {
 				problems = appendTaskError(problems, i, err)
 				continue
 			}
-			switch s.holdTask(ctx, m.ID, t); {
-			case t.Permission == "" && configuredMode != "" && fit.supportsPermissionMode(configuredMode):
-				t.Permission = configuredMode
-			case fit.allowAllOver(t.Permission):
-				t.Permission = "bypassPermissions"
-			}
-		}
-		// Unset: settled on the computer it lands on, so the card shows what will run (tasks_permission.go).
-		if t.Permission == "" {
-			t.Permission = proto.ModeBypass
 		}
 		if err := s.validateTaskWorkspace(ctx, t); err != nil {
 			problems = appendTaskError(problems, i, err)
@@ -270,6 +263,9 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		problems = appendTaskError(problems, i, s.planRole(ctx, machine, sessionID, t))
 	}
 	if err := planwire.Rejected(problems); err != nil {
+		return proto.ToolResult{}, err
+	}
+	if err := s.offerPlan(ctx, machine, sessionID, scoped, tasks, parent.first); err != nil {
 		return proto.ToolResult{}, err
 	}
 	now := time.Now().UTC()
@@ -302,9 +298,6 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	}
 	s.planRules(ctx, p.Tasks)
 	receipt := prompts.PlanReceipt{}
-	if scoped == nil {
-		receipt.Duplicates = s.planDuplicates(ctx, p.Tasks, parent.first) // before the plan's own todos exist
-	}
 	started, err := s.dispatchPlan(ctx, p, planDispatch{parent: parent, scoped: scoped})
 	if err != nil {
 		return proto.ToolResult{}, err
@@ -321,14 +314,20 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		}
 	}
 	for _, t := range started.Tasks {
+		if t.joins {
+			t.TodoID = t.ReuseTodo
+		}
 		row := prompts.PlanReceiptTask{
 			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, Phase: t.Phase, Unenforced: t.Unenforced, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID],
-			Rules: t.rulesReceipt}
+			Rules: t.rulesReceipt, Joins: t.joins, Resumed: t.Wake == wakeResumed, Follows: t.Follows}
+		if t.Agent != nil {
+			row.Agent, row.Follows = short(t.Agent.Session), ""
+		}
 		if t.TodoID != "" && t.Error == "" {
 			dispatch.TodoIDs = append(dispatch.TodoIDs, t.TodoID)
 		}
-		if t.Queue != nil && t.Queue.Key == requestGateKey {
-			row.WaitingOn = t.Queue.Blockers
+		if t.Queue != nil && t.Queue.Key == requestGateKey { // read now that the whole plan is there
+			row.WaitingOn, row.Away = s.requestBlockersNow(ctx, t), s.agentAway(ctx, t)
 		}
 		if todo, ok := s.todoNow(t.TodoID); ok && t.Error == "" && supervisorOf(todo) != "" {
 			// Only the ledger records a completed handoff. One plan can have several supervisors.
@@ -362,7 +361,7 @@ func (t *PlanTask) checkWorkers() error {
 		return err
 	}
 	if t.ReuseTodo != "" {
-		return errors.New("workers make a new to-do; omit todo_id, or send each Agent to that to-do with agent_send (task.todo_id)")
+		return errors.New("workers make a new to-do; omit todo_id, or have each Agent join that to-do with todo_id and agent")
 	}
 	criteria := cleanDoneWhen(t.DoneWhen)
 	seen := map[string]bool{}
@@ -406,12 +405,50 @@ func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
 	d.Workspace, d.WorkspaceResolved, d.WorkspaceInferred, d.WorkspaceError = &TaskWorkspace{Mode: workspaceNone}, nil, false, nil
 	d.Repo, d.Why, d.Reroute, d.Resources, d.RequestGate, d.After, d.Queue = "", "", nil, nil, "", nil, nil
 	d.ReservedTodoID, d.ReuseTodo, d.Supersedes, d.RelatedTo = "", "", "", nil
+	d.Agent, d.Wake, d.NewAgent, d.Follows = nil, "", "", ""
 	d.Error, d.ErrorCode, d.ErrorArgs, d.RetryWith, d.Start = "", "", nil, nil, nil
 	d.CloseTabOnAccept, d.TerminalTarget, d.TerminalCleanup, d.TerminalAuthorized = false, taskTerminalTarget{}, "", false
 	d.Workers, d.member, d.planID, d.planIndex = nil, &w, "", 0
 	d.seatClaim, d.seatClosedAt, d.seatPrevious, d.seatRecord = nil, nil, nil, nil
 	d.callerPick, d.startFilled, d.startNamed, d.startedAgent, d.preparedSession, d.admissionRelease = nil, startFill{}, startNamed{}, "", nil, nil
 	return d
+}
+
+// fitNewAgent checks what a new Agent for task t would run on and settles its computer, launcher and permission mode.
+func (s *Service) fitNewAgent(ctx context.Context, sessionID string, m Device, t *PlanTask) error {
+	if err := s.nameTaskLauncher(ctx, sessionID, m, t); err != nil {
+		return err
+	}
+	// Validate the tier now without pinning its model: it is resolved again at dispatch.
+	preview := *t
+	if err := s.applyTaskTier(ctx, &preview); err != nil {
+		return err
+	}
+	s.healthyPlace(ctx, &preview) // health follows the resolved launcher
+	t.Machine, t.Cwd, t.Why = preview.Machine, preview.Cwd, preview.Why
+	t.Reroute = preview.Reroute
+	// What it runs on the computer it lands on (#2640): a default that computer lacks is swapped now, so the card
+	// names the launcher that will run and its why says so; a launcher this plan names that it lacks is refused.
+	if m, ok := s.machineByName(ctx, t.Machine); ok {
+		fit, configuredMode, err := s.fitPlanTask(ctx, t)
+		if err != nil {
+			if s.isMain(ctx, sessionID) {
+				err = s.taskModelHint(ctx, m, t, err)
+			}
+			return err
+		}
+		switch s.holdTask(ctx, m.ID, t); {
+		case t.Permission == "" && configuredMode != "" && fit.supportsPermissionMode(configuredMode):
+			t.Permission = configuredMode
+		case fit.allowAllOver(t.Permission):
+			t.Permission = "bypassPermissions"
+		}
+	}
+	// Unset: settled on the computer it lands on, so the card shows what will run (tasks_permission.go).
+	if t.Permission == "" {
+		t.Permission = proto.ModeBypass
+	}
+	return nil
 }
 
 // workerPlacementProblems checks where the other workers of task i run, as the task itself was checked.

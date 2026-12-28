@@ -19,8 +19,7 @@ func TestStoppedTaskGoesOnWithANewAgent(t *testing.T) {
 	s, f := newQuietService(t)
 	secretary(f)
 	ctx := context.Background()
-	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "sec00001", "text": "把周报数据拉一下",
-		"task": map[string]any{"title": "拉周报数据"}}); err != nil {
+	if _, err := giveTask(t, s, "conv1", "sec00001", "把周报数据拉一下", map[string]any{"title": "拉周报数据"}); err != nil {
 		t.Fatal(err)
 	}
 	todo := onlyTodo(s)
@@ -159,7 +158,7 @@ func TestFinishedTaskCardResumesOrHandsOffTheSameRecord(t *testing.T) {
 				}
 			}
 			prompt, _ := starts[1]["prompt"].(string)
-			for _, want := range []string{task.ID, row.SessionID, row.Cwd, "todo_get", "Check the new build evidence."} {
+			for _, want := range []string{task.ID, row.SessionID, row.Cwd, "a2a_read", "Check the new build evidence."} {
 				if !strings.Contains(prompt, want) {
 					t.Fatalf("handoff missing %q in %q", want, prompt)
 				}

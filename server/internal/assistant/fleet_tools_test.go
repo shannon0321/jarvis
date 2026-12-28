@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -593,11 +592,7 @@ func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 		if i == 0 {
 			tier = ""
 		}
-		budget := ""
-		if i == 0 {
-			budget = `,"max_turns":2`
-		}
-		args := json.RawMessage(fmt.Sprintf(`{"machine_id":"box","cwd":"/code/app","prompt":"Review build %d.","title":%q,"tier":%q%s}`, i, label, tier, budget))
+		args := json.RawMessage(fmt.Sprintf(`{"machine_id":"box","cwd":"/code/app","prompt":"Review build %d.","title":%q,"tier":%q}`, i, label, tier))
 		res := s.mcpCall(ctx, "box", agent, "a2a_create", args, false)
 		var created struct {
 			Machine string `json:"machine_id"`
@@ -649,17 +644,15 @@ func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 	if res := s.mcpCall(ctx, "box", first, "a2a_create", json.RawMessage(`{"cwd":"/code/app","prompt":"Check a different build."}`), false); !res.IsError || !strings.Contains(resultText(res), "the limit is 4") {
 		t.Fatalf("fanout override became a permanent setting: %+v", res)
 	}
-	for _, id := range []string{"test-follow-up", "test-follow-up"} {
-		if err := s.call(ctx, "box", DeviceSessionSendOnce, map[string]any{"session_id": first, "text": "Summarize the build.", "client_msg_id": id}, nil); err != nil {
-			t.Fatalf("send-once retry used another turn: %v", err)
+	// The same reviewer takes round after round, from its caller and from the main conversation.
+	for round := range 10 {
+		if err := s.call(ctx, "box", DeviceSessionSendOnce, map[string]any{"session_id": first, "text": "Review the next fixes.", "client_msg_id": fmt.Sprintf("round-%d", round)}, nil); err != nil {
+			t.Fatalf("round %d was refused: %v", round+2, err)
 		}
 	}
-	if err := s.call(ctx, "box", DeviceSessionSendOnce, map[string]any{"session_id": first, "text": "Review more files.", "client_msg_id": "test-extra"}, nil); !errors.Is(err, agents.ErrSpawnBudgetExhausted) {
-		t.Fatalf("third managed input was admitted: %v", err)
-	}
 	res = s.mcpCall(ctx, "box", agent, "a2a_send", json.RawMessage(fmt.Sprintf(`{"machine_id":"box","session_id":%q,"text":"Review more files."}`, first)), false)
-	if !strings.Contains(resultText(res), `"delivery":"failed"`) || !strings.Contains(resultText(res), "turn budget") {
-		t.Fatalf("peer send did not get a terminal budget refusal: %+v", res)
+	if res.IsError || strings.Contains(resultText(res), `"delivery":"failed"`) {
+		t.Fatalf("the peer was refused another round: %+v", res)
 	}
 }
 

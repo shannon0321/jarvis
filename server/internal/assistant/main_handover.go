@@ -24,7 +24,7 @@ import (
 // Replacing the main conversation (#4866): the open tasks of the main
 // conversation that was put away (POST /api/v1/assistant/main/new) or replaced in the settings go to the main one now.
 // Their supervisor and their origin move together, as a closed leader's workers are rehomed (task_leader.go): every
-// check that compares the supervisor with a conversation (agent_send's provenance, the done judge's, agent_send with a task,
+// check that compares the supervisor with a conversation (agent_send's provenance, the done judge's, task_plan's,
 // task_review) then counts the new main conversation as the one that handed the task out, and the task's receipts,
 // reviews and reports go to its feed instead of an archived one nobody opens. The ledger is kept as it is (criteria,
 // reviews, round, parking, waits on the owner); a task waiting for review is signalled again to the new main

@@ -251,21 +251,20 @@ func TestTodoTakenByAStartedPlanIsNotTakenTwice(t *testing.T) {
 	}
 }
 
-// The todo a task runs on is that task, not a copy of it: the duplicate hint (two names of one issue) does not list it
-// against the task, and still lists a different todo that names the same issue.
+// The todo a task runs on is that task, not a copy of it: a task that names it is never held back over what it looks like.
 func TestTaskPlanTodoIDIsNotItsOwnDuplicate(t *testing.T) {
 	e := newThreadEnv(t, nil)
 	todo := e.openedTodoTitled("修 #1234 登录崩溃")
 	putTodo(e.s, Todo{ID: "todo_else", Title: "也是 #1234", Origin: "c1x1x1"})
 	task := PlanTask{Title: "修 #1234", Prompt: "修好登录崩溃", Machine: "box", Cwd: "/code/app"}
-	got := e.s.planDuplicates(context.Background(), []PlanTask{task})
-	if !strings.Contains(got, todo.ID) || !strings.Contains(got, "todo_else") {
-		t.Fatalf("without todo_id both todos are hinted: %q", got)
+	task.asked = true
+	got := e.s.offerPlan(t.Context(), "server", "m1", nil, []PlanTask{task}, "")
+	if got == nil || !strings.Contains(got.Error(), todo.ID) || !strings.Contains(got.Error(), "todo_else") {
+		t.Fatalf("without todo_id both todos are shown: %v", got)
 	}
 	task.ReuseTodo = todo.ID
-	got = e.s.planDuplicates(context.Background(), []PlanTask{task})
-	if strings.Contains(got, todo.ID) || !strings.Contains(got, "todo_else") {
-		t.Fatalf("with todo_id only the other todo is hinted: %q", got)
+	if got = e.s.offerPlan(t.Context(), "server", "m1", nil, []PlanTask{task}, ""); got != nil {
+		t.Fatalf("a task that goes on with a to-do was held back: %v", got)
 	}
 }
 

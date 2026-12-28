@@ -684,16 +684,17 @@ type WorkOperation struct {
 // WorkReceipt.ErrorCode values: what a refused agent_send or task_plan call is about, for the apps' own words. A
 // newer manager may send others; a reader shows the refusal's text for a code it does not know.
 const (
-	WorkErrorLeaderBusy       = "leader_busy"          // the to-do's current leader still runs or has queued messages
-	WorkErrorLeaderChanged    = "leader_changed"       // replace_leader names another Agent than the current leader
+	WorkErrorLeaderBusy       = "leader_busy"          // older managers: the to-do's current leader still runs or has queued messages
+	WorkErrorLeaderChanged    = "leader_changed"       // older managers: replace_leader names another Agent than the current leader
 	WorkErrorSupervision      = "supervision_conflict" // the call's supervision differs from the to-do's
 	WorkErrorTodoClosed       = "todo_closed"          // the to-do, or the request a piece joins, is closed
 	WorkErrorQueueUncleared   = "queue_uncleared"      // a stop could not cancel the Agent's queued messages
 	WorkErrorTooLong          = "too_long"             // an argument is over its length or count
-	WorkErrorDependencyCycle  = "dependency_cycle"     // the tasks' after links form a cycle
+	WorkErrorDependencyCycle  = "dependency_cycle"     // tasks would wait for each other: by their after links, or for the Agents they name
 	WorkErrorComputer         = "computer_unavailable" // the named computer is not one the assistant can use
 	WorkErrorInvalidArguments = "invalid_arguments"    // an argument is missing, of the wrong kind or not allowed
 	WorkErrorAgentBusy        = "agent_busy"           // the Agent is on another task it cannot take this one beside
+	WorkErrorAgentOffered     = "agent_offered"        // somebody already knows a task's subject: the caller chooses who does it
 	WorkErrorViewOnly         = "view_only"            // Persona cannot send to the Agent
 	WorkErrorResumeRefused    = "resume_refused"       // the stopped Agent is not the caller's to resume
 	// WorkErrorRoleEscalation: the derived role would give the new Agent more than the caller holds.

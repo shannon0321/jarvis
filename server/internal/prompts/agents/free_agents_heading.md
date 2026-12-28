@@ -1,1 +1,1 @@
-Free (recent work first; reuse= says how to continue in the same conversation):
+Free (recent work first; task_plan's agent goes on with one in its own conversation):

@@ -30,6 +30,7 @@ import { foldTray, setOpenNeed, setRail } from "./lib/cockpit";
 import { resetDecisionDrafts } from "./lib/decision-drafts";
 import { resetCachedDecisions } from "./lib/decisions";
 import { FOCUS_DECISION_EVENT, type FocusDecisionDetail } from "./lib/entity-reference-live";
+import { getFeedState } from "./lib/feed";
 import { loadPages } from "./lib/lazy-page";
 import { getPanel, openPanel } from "./lib/panel";
 import { navigate } from "./lib/router";
@@ -385,6 +386,16 @@ describe("a goal beside Main", () => {
     expect(host.querySelector('[data-task-anchor="release"]')!.textContent).toContain(t("cockpit.anchor_added"));
     act(() => setLit({ ids: ["release"], from: "chat" }));
     expect(card("parent").closest(".ck-row")!.hasAttribute("data-lit")).toBe(true);
+  });
+
+  it("ends the line of a task with why it takes a new agent, and where it runs", async () => {
+    const task = { title: "Task", prompt: "p", machine: "mac", cwd: "/code" };
+    getFeedState().plans["synthetic-plan"] = { id: "synthetic-plan", conversation: "main", state: "started", tasks: [{ ...task, todo_id: "t1", new_agent: "final review" }, { ...task, todo_id: "build" }] };
+    dispatched = [{ id: "t1", plan: "synthetic-plan" }, { id: "build", plan: "synthetic-plan" }];
+    await open("/");
+    delete getFeedState().plans["synthetic-plan"];
+    const end = (id: string) => host.querySelector(`[data-task-anchor="${id}"] [data-task-anchor-end]`)!.textContent;
+    expect([end("t1"), end("build")]).toEqual([`${t("assistant-tasks.new_agent_why", { why: "final review" })} · MacBook`, "MacBook"]);
   });
 
   /** Writes to Main about the goal, in the box at its foot. */

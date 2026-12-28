@@ -531,7 +531,7 @@ func TestCompletedParentAfterSubtaskReplacementKeepsReviewGate(t *testing.T) {
 	pieceTool(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{followup}})
 	requestTestIdle(t, s)
 	if got := mustTodo(t, s, "Check the package"); len(got.Agents) != 1 {
-		t.Fatalf("closed parent still blocks the ordinary follow-up: %v", s.requestBlockers(ctx, PlanTask{TodoID: got.ID}))
+		t.Fatalf("closed parent still blocks the ordinary follow-up: %v", s.unmetPrerequisites(ctx, PlanTask{TodoID: got.ID}))
 	}
 	if got := s.unaccepted(ctx, []string{root.ID}, true); !slices.Equal(got, []string{root.ID}) {
 		t.Fatalf("the parent's automatic close waived review: %v", got)

@@ -72,31 +72,35 @@ func TestAReviewDoesNotCloseAConcern(t *testing.T) {
 	}
 }
 
-// A leader's execution pause and question end with its assignment: its replacement is watched like any other.
-func TestReplacingAPausedLeaderEndsItsHold(t *testing.T) {
+// An Agent's execution pause, the review its stop waited for and what it asked end with its assignment: the Agent named to
+// take the to-do over is watched like any other.
+func TestTakingATodoOverEndsThePreviousAgentsHoldReviewAndQuestion(t *testing.T) {
 	s, f := newQuietServiceOn(t, todoTestDB(t))
-	root := startTaskLeader(t, s, f)
 	holdDigests(s)
+	root := onBoxTask(t, s, "paused01", "conv1", false, "It is published")
+	f.setSessions("box", boxAgent("paused01"), boxAgent("next0001"))
+	asked := time.Now().UTC()
 	if _, _, err := s.updateSupervision(t.Context(), root.ID, func(v *Supervision) bool {
-		return v.Control.SetExecution(assistantwire.ExecutionPause{Machine: "box", Session: "s1", At: time.Now().UTC(), Count: 60, Limit: 60})
+		v.State, v.Escalation = reviewPending, supervision.Escalate(upReportQuestion, "Which branch?", "box/paused01", asked)
+		return v.Control.SetExecution(assistantwire.ExecutionPause{Machine: "box", Session: "paused01", At: asked, Count: 60, Limit: 60})
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if cur := todoNow(s, root.ID); cur.Supervision.ControlPhaseFor(cur) != supervision.WaitingHuman {
 		t.Fatal("the pause does not hold its own Agent")
 	}
-	next := boxAgent("next-worker")
-	f.setSessions("box", boxAgent("s1"), next)
-	if _, err := runJSON(t, s, root.Origin, "agent_send", map[string]any{"session_id": next.SessionID, "text": "Continue the existing task.",
-		"task": map[string]any{"todo_id": root.ID, "replace_leader": "s1"}}); err != nil {
+	if _, err := giveTask(t, s, "conv1", "next0001", "Continue the existing task.", map[string]any{"todo_id": root.ID, "done_when": []string{"It is published"}}); err != nil {
 		t.Fatal(err)
 	}
 	cur := todoNow(s, root.ID)
-	if got := cur.Supervision.ControlPhaseFor(cur); got != supervision.Running {
-		t.Fatalf("phase = %s after the paused leader was replaced", got)
+	if got := cur.Supervision.ControlPhaseFor(cur); got != supervision.Running || cur.Supervision.State != "" || cur.Supervision.Escalation != nil {
+		t.Fatalf("phase %s, state %q, question %+v after another Agent took it over", got, cur.Supervision.State, cur.Supervision.Escalation)
 	}
-	if stop := (superviseSignal{Todo: root.ID, Kind: sigWorkerStopped, Session: next.SessionID, Epoch: cur.Supervision.Epoch(cur)}); !stop.currentEpoch(cur) {
-		t.Fatal("the replacement's stop is still dropped")
+	if e := storedEscalation(t, s, root.ID); e != nil {
+		t.Fatalf("the earlier Agent's question survived on disk: %v", e)
+	}
+	if stop := (superviseSignal{Todo: root.ID, Kind: sigWorkerStopped, Session: "next0001", Epoch: cur.Supervision.Epoch(cur)}); !stop.currentEpoch(cur) {
+		t.Fatal("the new Agent's stop is still dropped")
 	}
 }
 

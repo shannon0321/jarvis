@@ -155,8 +155,7 @@ func TestAWorkComputerHearsNothingOfTheRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start", func() bool { return len(f.started()) == 1 })
-	if _, err := runResult(t, s, "conv1", "agent_send", map[string]any{"session_id": "sec00001", "text": "Fix it too.",
-		"task": map[string]any{"title": "Too"}}); err != nil {
+	if _, err := giveTask(t, s, "conv1", "sec00001", "Fix it too.", map[string]any{"title": "Too"}); err != nil {
 		t.Fatal(err)
 	}
 	prompt, _ := f.started()[0]["prompt"].(string)
@@ -225,7 +224,10 @@ func TestAnAgentHearsOfAChangedRuleWithItsNextMessageOnly(t *testing.T) {
 		return sent[len(sent)-1]
 	}
 
-	first := send(map[string]any{"text": "Fix the sidebar.", "task": map[string]any{"title": "Sidebar"}})
+	if _, err := giveTask(t, s, "conv1", "sec00001", "Fix the sidebar.", map[string]any{"title": "Sidebar"}); err != nil {
+		t.Fatal(err)
+	}
+	first := sentToAgent(f)[0]
 	if !strings.Contains(first, standing) || !strings.Contains(first, "Group the sidebar by folder.") || !strings.HasSuffix(first, "Fix the sidebar.") {
 		t.Fatalf("hand-out:\n%s", first)
 	}

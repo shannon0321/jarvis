@@ -151,7 +151,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	t.startedAgent = ""
 	t.preparedSession = nil
 	defer func() {
-		if t.preparedSession != nil && err != nil && !startResultUnknown(err) && (t.ReuseTodo == "" || !seatUncertain(err)) {
+		if t.preparedSession != nil && err != nil && !startResultUnknown(err) && (!t.fillsSeat() || !seatUncertain(err)) {
 			s.restoreUnpreparedSession(context.WithoutCancel(ctx), t, map[string]any{})
 		}
 	}()
@@ -467,7 +467,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if !managedRole && !legacyCatalog {
 		expectID = managedStartSessionID(s.launcherCLI(ctx, m.ID, s.startLauncher(ctx, picked)))
 	}
-	if expectID == "" && (t.Causal.Trust != "" || t.ReuseTodo != "") {
+	if expectID == "" && (t.Causal.Trust != "" || t.fillsSeat()) {
 		if t.preparedSession != nil {
 			expectID = t.preparedSession.LogicalID
 		} else {
@@ -489,7 +489,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if err := s.checkRequestStart(ctx, *t); err != nil {
 		return "", "", err
 	}
-	if t.ReuseTodo != "" {
+	if t.fillsSeat() {
 		launch := s.seatLaunchRecord(ctx, *t, m.ID, expectID, fit.agent)
 		// A prepared launch is known to its computer by its own ID already (SeparateFirstIntent): its first input finds
 		// the session by it.
@@ -552,7 +552,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			return "", "", err
 		}
 		s.recordStartFailure(ctx, m.ID, s.startLauncher(ctx, picked), err)
-		if t.ReuseTodo != "" && !t.backendWorkspace() && seatUncertain(err) {
+		if t.fillsSeat() && !t.backendWorkspace() && seatUncertain(err) {
 			sess, err := s.awaitLaunchedSeat(ctx, t, m, err, sentAt)
 			if err != nil {
 				return "", "", err
@@ -690,6 +690,7 @@ func (s *Service) updatePlanTask(ctx context.Context, planID string, i int, t Pl
 		pt.WorkspaceInferred, pt.ReservedTodoID = t.WorkspaceInferred, t.ReservedTodoID
 		pt.Launcher, pt.Model, pt.Effort, pt.Speed, pt.Tier = launch.launcher, launch.model, launch.effort, launch.speed, launch.tier
 		pt.Permission = launch.permission
+		pt.Agent, pt.Wake, pt.NewAgent = t.Agent, t.Wake, t.NewAgent
 	}); err != nil {
 		s.logf("plan %s: %v", planID, err)
 	}

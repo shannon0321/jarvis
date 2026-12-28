@@ -33,48 +33,6 @@ func TestTodoPinPersistsAndRepinningDoesNotMoveIt(t *testing.T) {
 	}
 }
 
-func TestTodoLeaderReplacementCommitsOneExecutorAndKeepsTheLeaderHistory(t *testing.T) {
-	d, ctx := open(t), t.Context()
-	at := time.Now().UTC()
-	if err := d.CreateTodo(ctx, TodoRow{ID: "root", Title: "Sample", CreatedAt: at, UpdatedAt: at}); err != nil {
-		t.Fatal(err)
-	}
-	question := json.RawMessage(`{"kind":"question","text":"Check again?","rework_round":10}`)
-	if err := d.PutTodoSupervision(ctx, TodoSupervisionRow{
-		TodoID: "root", Supervisor: "main", SupervisorSource: "plan", UpdatedAt: at, Round: 10, Escalation: question,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	old := TodoAgentRow{MachineID: "box", SessionID: "leader", Source: "leader"}
-	if _, err := d.LinkTodoAgentWithSource(ctx, "root", old.MachineID, old.SessionID, "", "", "agy", "", "leader", "", at); err != nil {
-		t.Fatal(err)
-	}
-	next := TodoAgentRow{MachineID: "other", SessionID: "executor", Source: "manual", LinkedAt: at.Add(time.Second)}
-	if err := d.ReplaceTodoLeader(ctx, "root", "stale-supervisor", "", "", false, old, next); !errors.Is(err, ErrTodoLeaderChanged) {
-		t.Fatalf("stale supervisor replaced the leader: %v", err)
-	}
-	if err := d.ReplaceTodoLeader(ctx, "root", "main", "rework", "", false, old, next); !errors.Is(err, ErrTodoLeaderChanged) {
-		t.Fatalf("review changed: %v", err)
-	}
-	if err := d.ReplaceTodoLeader(ctx, "root", "main", "", "", true, old, next); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := d.ListAllTodoAgents(ctx)
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("assignments: %+v, %v", rows, err)
-	}
-	for _, a := range rows {
-		if (a.ReleasedAt != nil) != (a.SessionID == old.SessionID) || a.DismissedAt != nil || a.TodoID != "root" {
-			t.Fatalf("assignment lost its history: %+v", a)
-		}
-	}
-	ledger, err := d.ListTodoSupervision(ctx)
-	if err != nil || len(ledger) != 1 || ledger[0].Supervisor != "main" || ledger[0].SupervisorSource != "explicit" ||
-		ledger[0].Round != 10 || string(ledger[0].Escalation) != string(question) {
-		t.Fatalf("supervision: %+v, %v", ledger, err)
-	}
-}
-
 func TestReopeningAnOpenTodoStartsNoWorkRound(t *testing.T) {
 	d, ctx := open(t), context.Background()
 	at := time.Now().UTC().Truncate(time.Microsecond)

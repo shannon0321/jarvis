@@ -80,19 +80,23 @@ func RenderCatalogSources() string { return render("tools/catalog_sources", nil)
 
 // PlanReceipt records dispatch separately from verified startup.
 type PlanReceipt struct {
-	Tasks                     []PlanReceiptTask
-	Plan, Duplicates, Parents string
+	Tasks         []PlanReceiptTask
+	Plan, Parents string
 }
 
 // PlanReceiptTask is one queued task: its start error, or its to-do and the queue it waits in, with its phase, whether
 // it is read-only, and the limits its launcher or node does not hold by capability.
 type PlanReceiptTask struct {
-	Title, Machine, TodoID, Error, Queued, Phase, Parent string
-	Unenforced, WaitingOn                                []string
-	Rules                                                string // the owner's rules it was handed (RenderRulesReceipt)
-	PreviousLaunchUnconfirmed                            bool
-	Supervisor                                           string // current owner: self, main, agent or a conversation ID
-	Pending, Unasked                                     bool   // the request's supervisor is pending or was chosen automatically
+	Title, Machine, TodoID, Error, Phase, Parent string
+	Away                                         string // the computer of the Agent named for it, while that is away
+	Unenforced, WaitingOn                        []string
+	Rules                                        string // the owner's rules it was handed (RenderRulesReceipt)
+	PreviousLaunchUnconfirmed                    bool
+	Supervisor                                   string // current owner: self, main, agent or a conversation ID
+	Pending, Unasked                             bool   // the request's supervisor is pending or was chosen automatically
+	Agent                                        string // the Agent named for it, which joins others there or is resumed for it
+	Joins, Resumed                               bool
+	Follows                                      string // the earlier to-do a new Agent's brief points to
 }
 
 // RenderPlanReceipt is task_plan's answer once its plan is queued.

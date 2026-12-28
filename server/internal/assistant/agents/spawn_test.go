@@ -2,7 +2,6 @@ package agents
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,19 +13,19 @@ import (
 func TestSpawnContractPersistsAndReachesThePeer(t *testing.T) {
 	t.Parallel()
 	s, h, st, _, from, _ := a2aFixture(t)
-	args := map[string]any{"prompt": "Review the build.", "scope": "Read only the build scripts.", "deliverable": "Send the failing step.", "max_turns": 1, "fanout_limit": 5}
+	args := map[string]any{"prompt": "Review the build.", "scope": "Read only the build scripts.", "deliverable": "Send the failing step.", "fanout_limit": 5}
 	out := a2aCreateOK(t, s, h, st, from, args)
 	rows, err := st.A2AStarts(t.Context(), from.Owner, time.Time{})
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("launch records = %v, %v", rows, err)
 	}
 	m, err := decodeMessage(&rows[0], nil)
-	want := SpawnContract{Scope: "Read only the build scripts.", Deliverable: "Send the failing step.", MaxTurns: 1}
+	want := SpawnContract{Scope: "Read only the build scripts.", Deliverable: "Send the failing step."}
 	if err != nil || m.Start.SpawnContract != want || m.Start.FanoutLimit != 5 {
 		t.Fatalf("stored contract = %+v, %v", m, err)
 	}
 	prompt := h.started()[0]["prompt"].(string)
-	for _, phrase := range []string{want.Scope, want.Deliverable, "managed input turn limit is 1", "Review the build."} {
+	for _, phrase := range []string{want.Scope, want.Deliverable, "Review the build."} {
 		if !strings.Contains(prompt, phrase) {
 			t.Errorf("opening prompt omits %q: %s", phrase, prompt)
 		}
@@ -36,8 +35,9 @@ func TestSpawnContractPersistsAndReachesThePeer(t *testing.T) {
 	if failed || json.Unmarshal([]byte(res), &retry) != nil || retry != out {
 		t.Fatalf("retried launch = %s", res)
 	}
-	if _, err := h.domain(t, st).AdmitSpawnTurn(t.Context(), out.Ref, "follow-up"); !errors.Is(err, ErrSpawnBudgetExhausted) {
-		t.Fatalf("one-turn launch admitted a follow-up after reopening the domain: %v", err)
+	args["max_turns"] = 2 // a session that listed the tool with a turn limit: ignored, the same launch
+	if res, failed = a2aTool(t, s, from.Ref, "a2a_create", args); failed || json.Unmarshal([]byte(res), &retry) != nil || retry != out {
+		t.Fatalf("a turn limit changed the launch: %s", res)
 	}
 	args["scope"] = "Read only the dependency manifest."
 	if other := a2aCreateOK(t, s, h, st, from, args); other.Ref == out.Ref {
@@ -45,37 +45,10 @@ func TestSpawnContractPersistsAndReachesThePeer(t *testing.T) {
 	}
 }
 
-func TestSpawnTurnReservationSettlesByInputIdentity(t *testing.T) {
-	t.Parallel()
-	s, h, st, _, from, _ := a2aFixture(t)
-	out := a2aCreateOK(t, s, h, st, from, map[string]any{"prompt": "Review the parser.", "max_turns": 2})
-	reserve := func(input string) func(bool) {
-		t.Helper()
-		finish, err := s.AdmitSpawnTurn(t.Context(), out.Ref, input)
-		if err != nil || finish == nil {
-			t.Fatalf("reserve %q: finish=%t, error=%v", input, finish != nil, err)
-		}
-		return finish
-	}
-	reserve("refused")(false)
-	first, second := reserve("same-input"), reserve("same-input")
-	first(false)
-	if _, err := s.AdmitSpawnTurn(t.Context(), out.Ref, "other-input"); !errors.Is(err, ErrSpawnBudgetExhausted) {
-		t.Fatalf("a pending retry lost its reservation: %v", err)
-	}
-	second(true)
-	if finish, err := h.domain(t, st).AdmitSpawnTurn(t.Context(), out.Ref, "same-input"); err != nil || finish != nil {
-		t.Fatalf("durable input retry: finish=%t, error=%v", finish != nil, err)
-	}
-	if _, err := s.AdmitSpawnTurn(t.Context(), out.Ref, "new-input"); !errors.Is(err, ErrSpawnBudgetExhausted) {
-		t.Fatalf("a distinct input was admitted after the budget was used: %v", err)
-	}
-}
-
 func TestSpawnRejectsInvalidOptionalFields(t *testing.T) {
 	t.Parallel()
 	s, h, _, _, from, _ := a2aFixture(t)
-	for field, value := range map[string]any{"scope": strings.Repeat("x", maxSpawnText+1), "deliverable": "\u0000", "max_turns": 0, "fanout_limit": maxSpawnFanout + 1} {
+	for field, value := range map[string]any{"scope": strings.Repeat("x", maxSpawnText+1), "deliverable": "\u0000", "fanout_limit": maxSpawnFanout + 1} {
 		result, failed := a2aTool(t, s, from.Ref, "a2a_create", map[string]any{"prompt": "Review the parser.", field: value})
 		if !failed || !strings.Contains(result, field) {
 			t.Errorf("%s was admitted: %s", field, result)

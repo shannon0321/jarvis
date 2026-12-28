@@ -45,7 +45,7 @@ func TestAgentsListDefaultStaysSmallAndKeepsIdsAndHints(t *testing.T) {
 	if len(out) > readsize.ListPreview {
 		t.Fatalf("agents_list is %d bytes:\n%s", len(out), out)
 	}
-	for _, want := range []string{"session_id=need0001", "model=model-n", "session_id=work0000", "model=model-w", "todo=", "reuse=agent_send", "session_id=idle0000"} {
+	for _, want := range []string{"session_id=need0001", "model=model-n", "session_id=work0000", "model=model-w", "todo=", "reuse=yes", "session_id=idle0000"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("agents_list lost %q:\n%s", want, out)
 		}

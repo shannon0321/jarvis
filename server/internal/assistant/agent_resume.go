@@ -31,9 +31,9 @@ import (
 //   - the same node call as the user's Resume: session.start with resume_session_id and a node-side recovery guard
 //     (node node.go fillResume: the session's own launcher, directory, model and permission mode; the shell it left
 //     when that is still there, else a new tab), the text as its first message;
-//   - supervised: the agent is on an open task of this conversation already, or the call gives task (the main
-//     conversation), which makes it one as agent_send with a task does (wakeResumed); only the main conversation in a
-//     turn the owner's own message started may wake the owner's session with no task (agentguard.PlainResume);
+//   - supervised: the agent is on an open task of this conversation already, or a plan names it for one (seatNamed); only
+//     the main conversation in a turn the owner's own message started may wake the owner's session with no task
+//     (agentguard.PlainResume);
 //   - visible: the task's feed says which agent was resumed and why (resume_note);
 //   - compacted before the text goes in when its context is nearly full (#11137): resumed without a first message,
 //     then the text sent with compact_if_full, so the node runs the runtime's own /compact and sends once it is done
@@ -137,7 +137,7 @@ func (s *Service) applyAgentContextOnly(ctx context.Context, machine, self strin
 	if contextpolicy.Equal(binding, contextpolicy.Binding(c)) {
 		return agentContextReceipt(c, binding), nil
 	}
-	delegated, err := s.resumeCheck(ctx, self, am, c, nil, s.isMain(ctx, self))
+	delegated, err := s.resumeCheck(ctx, self, am, c, s.isMain(ctx, self))
 	if err != nil {
 		return proto.ToolResult{}, err
 	}
@@ -184,25 +184,29 @@ func (s *Service) stoppedAfterSend(ctx context.Context, machine, id string) (pro
 	return info.StopCause, err == nil && agentguard.NaturalStop(info.StopCause)
 }
 
+// endedAgent is Agent c as its computer will list it once it notices that it stopped by itself, of cause.
+func endedAgent(c proto.Session, cause proto.StopCause) proto.Session {
+	delegated := c.Capabilities != nil && c.Capabilities.DelegatedResume
+	c.Status = proto.StatusOffline
+	c.Capabilities = &proto.SessionCapabilities{StopCause: cause, DelegatedResume: delegated}
+	return c
+}
+
 // resumeAllowed checks a resume before anything is asked or started: the computer reachable, room left in the agent's
-// context, and a task of self's it will be on (one it is on, or task, which the send's checks go on with). Only
+// context, and a task of self's it is on. Only
 // recorded non-user stops: the automatic flows that resume (rework, routed PR events, inbox forwards) use it.
-func (s *Service) resumeAllowed(ctx context.Context, self string, am Device, c proto.Session, task *sendTask) error {
-	_, err := s.resumeCheck(ctx, self, am, c, task, false)
+func (s *Service) resumeAllowed(ctx context.Context, self string, am Device, c proto.Session) error {
+	_, err := s.resumeCheck(ctx, self, am, c, false)
 	return err
 }
 
 // resumeCheck is resumeAllowed for agent_send. forOwner: the call is the main conversation's, which acts for the
 // owner and may also resume an Agent that ended without an owner's Stop (exit, unknown) when its node takes that;
 // delegated then says the resume needs session.start's resume_delegated.
-func (s *Service) resumeCheck(ctx context.Context, self string, am Device, c proto.Session, task *sendTask,
-	forOwner bool) (delegated bool, err error) {
+func (s *Service) resumeCheck(ctx context.Context, self string, am Device, c proto.Session, forOwner bool) (delegated bool, err error) {
 	delegated, err = s.resumeEligibility(ctx, am, c, forOwner)
 	if err != nil {
 		return false, err
-	}
-	if task != nil {
-		return delegated, nil // sendTaskAllowed checks it next, as for any hand-off
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return false, err
@@ -278,16 +282,15 @@ func resumeParams(c proto.Session, text string, delegated bool) map[string]any {
 }
 
 // resumeAndSend resumes stopped agent c of am with params' text as its first message (resumeParams) and says so in
-// conversation self: on task's card when the send made or found one, else on the open task of self's it is on.
+// conversation self: on todoID's card when the send is for that to-do, else on the open task of self's it is on.
 // handed is what the receipt says of the attachments. The text is noted before it goes, as any agent_send's
 // (noteAgentSend, #7539).
-func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c proto.Session, delegated bool, params map[string]any, why, told, handed string,
-	task *handedTask) (proto.ToolResult, error) {
-	return s.resumeAndSendOnTask(ctx, self, am, c, delegated, params, why, told, handed, task, "")
+func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c proto.Session, delegated bool, params map[string]any, why, told, handed string) (proto.ToolResult, error) {
+	return s.resumeAndSendOnTask(ctx, self, am, c, delegated, params, why, told, handed, "")
 }
 
 func (s *Service) resumeAndSendOnTask(ctx context.Context, self string, am Device, c proto.Session, delegated bool, params map[string]any,
-	why, told, handed string, task *handedTask, todoID string) (proto.ToolResult, error) {
+	why, told, handed, todoID string) (proto.ToolResult, error) {
 	text, _ := params["text"].(string)
 	wait := 5 * time.Minute // a resume can take minutes
 	if contextFull(c) {
@@ -297,7 +300,7 @@ func (s *Service) resumeAndSendOnTask(ctx context.Context, self string, am Devic
 	defer cancel()
 	sendNote, err := s.noteAgentSend(sctx, self, am.ID, c.SessionID, todoID, text) // more from its task's conversation reopens an accepted task (#6726, #7539)
 	if err != nil {
-		return proto.ToolResult{}, task.sendFailed(sctx, s, err)
+		return proto.ToolResult{}, sendFailed(err)
 	}
 	var res struct {
 		Session proto.Session `json:"session"`
@@ -330,16 +333,13 @@ func (s *Service) resumeAndSendOnTask(ctx context.Context, self string, am Devic
 			// This start carried no prompt. Keep supervision of the possibly resumed agent, but no turn is
 			// attributed to text that the second call never sent.
 			sendNote.sent(sctx, rpc.NotSent(err))
-			if task != nil && task.made {
-				s.taskCard(sctx, task.self, task.todo.ID, task.wake)
-			}
 			return proto.ToolResult{}, fmt.Errorf("%w (the agent may have resumed without a first message; check with agent_read before resuming again)", err)
 		}
 		sendNote.sent(sctx, err)
 		if sendUnknown(err) {
-			return agentSendFailure(c, inputID, err, task.sendFailed(sctx, s, err))
+			return agentSendFailure(c, inputID, err, sendFailed(err))
 		}
-		return agentSendFailure(c, inputID, err, task.sendFailed(sctx, s, agentguard.ResumeFailed(agentLabel(c), am.Name, err)))
+		return agentSendFailure(c, inputID, err, sendFailed(agentguard.ResumeFailed(agentLabel(c), am.Name, err)))
 	}
 	compacted := ""
 	delivery := "and sent"
@@ -361,12 +361,12 @@ func (s *Service) resumeAndSendOnTask(ctx context.Context, self string, am Devic
 		sendNote.sent(sctx, err, sent)
 		if err != nil {
 			if sendUnknown(err) {
-				return agentSendFailure(c, inputID, err, task.sendFailed(sctx, s, err))
+				return agentSendFailure(c, inputID, err, sendFailed(err))
 			}
 			if errCode(err) == proto.CodeCompactFailed {
-				return agentSendFailure(c, inputID, err, task.sendFailed(sctx, s, agentguard.CompactFailed(agentLabel(c), am.Name, err, true)))
+				return agentSendFailure(c, inputID, err, sendFailed(agentguard.CompactFailed(agentLabel(c), am.Name, err, true)))
 			}
-			return agentSendFailure(c, inputID, err, task.sendFailed(sctx, s, fmt.Errorf("resumed %s on %s, but the text did not go in: %w", agentLabel(c), am.Name, err)))
+			return agentSendFailure(c, inputID, err, sendFailed(fmt.Errorf("resumed %s on %s, but the text did not go in: %w", agentLabel(c), am.Name, err)))
 		}
 		s.logf("resume %s on %s: context %d of %d, compacted before the text: %v", short(c.SessionID), am.ID, c.ContextTokens, c.ContextWindow, sent.Compacted)
 		if sent.Compacted {
@@ -381,11 +381,7 @@ func (s *Service) resumeAndSendOnTask(ctx context.Context, self string, am Devic
 	s.logf("resume %s on %s for %s: %s", short(c.SessionID), am.ID, self, why)
 	note := s.resumeNote(sctx, c, am, why)
 	said := ""
-	if task != nil {
-		said = task.sent(sctx, s, told)
-		s.noteResume(sctx, self, task.todo.ID, am.ID, c.SessionID, note)
-		s.ensureSupervisor(sctx, task.todo.ID) // made or kept by adoptAgent; never left without a supervisor
-	} else if todoID != "" {
+	if todoID != "" {
 		s.noteResume(sctx, self, todoID, am.ID, c.SessionID, note)
 	} else if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); !ok {
 		said = agentguard.PlainResumeReceipt // allowed only for the owner's own turn (resumeCheck)
@@ -400,7 +396,7 @@ func (s *Service) resumeAndSendOnTask(ctx context.Context, self string, am Devic
 	}
 	receipt := fmt.Sprintf("Resumed %s on %s (same session, with its context, on its own launcher and permission mode) %s.",
 		agentLabel(c), am.Name, delivery) + compacted + handed + said + sendNote.reopenWords()
-	return toolreg.WorkResult(receipt, agents.AgentSendReceipt(c, inputID, state, cmp.Or(todoID, task.receiptTodoID())), nil)
+	return toolreg.WorkResult(receipt, agents.AgentSendReceipt(c, inputID, state, todoID), nil)
 }
 
 // resumeNote is the line the user reads about a resume: which agent, where, and why.

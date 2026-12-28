@@ -235,29 +235,17 @@ func TestMainDispatchesOnASupervisedTodo(t *testing.T) {
 	}
 }
 
-func TestMainAttachesAnotherWorkerToASupervisedTodo(t *testing.T) {
+func TestMainGivesAPieceBesideASupervisedTodoToANamedAgent(t *testing.T) {
 	s, f := newQuietService(t)
 	root := startTaskLeader(t, s, f)
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusIdle},
 		proto.Session{SessionID: "free0001", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusIdle, UpdatedAt: time.Now()})
-	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "free0001", "text": "接着把测试补完",
-		"task": map[string]any{"title": "补测试", "done_when": []string{"测试通过"}, "todo_id": root.ID}})
-	if err != nil {
-		t.Fatalf("attach: %v", err)
+	if res, err := giveTask(t, s, "conv1", "free0001", "接着把测试补完", map[string]any{"title": "补测试", "done_when": []string{"测试通过"}, "part_of": root.ID}); err != nil {
+		t.Fatalf("a piece for a named Agent: %v\n%s", err, res)
 	}
-	if !strings.Contains(res, "is now worker") {
-		t.Fatalf("attach answer: %s", res)
-	}
-	var w Todo
-	for _, o := range todosOpenedBy(s, "box/s1") {
-		for _, a := range o.Agents {
-			if a.SessionID == "free0001" {
-				w = o
-			}
-		}
-	}
-	if w.ID == "" || w.Supervision == nil || w.Supervision.Supervisor != "box/s1" || w.Agents[0].Source != sourceWorker || w.Agents[0].Via != root.ID {
-		t.Fatalf("the attached worker: %+v %+v", w, w.Supervision)
+	w, ok := s.openTodoOfAgent("box", "free0001")
+	if !ok || w.PartOf == "" || w.PartOf != todoNow(s, root.ID).PartOf || w.Origin != "conv1" || len(w.Agents) != 1 { // beside it, under one goal
+		t.Fatalf("the piece: %+v %+v", w, w.Supervision)
 	}
 }
 

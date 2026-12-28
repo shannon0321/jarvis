@@ -35,6 +35,7 @@ type Task struct {
 	Model         string                          `json:"model"`
 	Effort        string                          `json:"effort"`
 	TodoID        string                          `json:"todo_id"` // the existing to-do this task is for
+	Agent         string                          `json:"agent"`   // who does it: a to-do ID (its Agent), a session ID, or "new: <why>"
 	PartOf        string                          `json:"part_of"`
 	Supersedes    string                          `json:"supersedes"` // the open to-do this task replaces
 	After         []string                        `json:"after"`

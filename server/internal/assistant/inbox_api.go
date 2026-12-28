@@ -182,7 +182,7 @@ func (s *Service) sendBoundAgent(ctx context.Context, to inboxconsumers.AgentTar
 	ctx = causality.WithContext(ctx, cause)
 	self := cmp.Or(supervisorOf(task), task.Origin)
 	if to.Stopped {
-		if err := s.resumeAllowed(ctx, self, am, c, nil); err != nil {
+		if err := s.resumeAllowed(ctx, self, am, c); err != nil {
 			return "", false, err
 		}
 	}
@@ -194,7 +194,7 @@ func (s *Service) sendBoundAgent(ctx context.Context, to inboxconsumers.AgentTar
 		return "", false, err
 	}
 	if to.Stopped {
-		_, err = s.resumeAndSend(ctx, self, am, c, false, params, "auto-forwarded Inbox event for "+req.URL, req.Text, "", nil)
+		_, err = s.resumeAndSend(ctx, self, am, c, false, params, "auto-forwarded Inbox event for "+req.URL, req.Text, "")
 	} else {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 		defer cancel()

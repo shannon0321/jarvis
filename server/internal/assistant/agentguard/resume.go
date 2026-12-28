@@ -15,7 +15,7 @@ func PlainResume(isMain, ownerTurn bool) bool { return isMain && ownerTurn }
 
 // PlainResumeReceipt is what the answer of such a resume adds: it was for the owner and nothing supervises it.
 const PlainResumeReceipt = " Resumed for the owner; not supervised: no task was created, so nothing follows this Agent up. " +
-	"Give task (title and done_when) with a send when its work should be supervised."
+	"Plan its work with task_plan and agent when it should be supervised."
 
 // NoTaskRefusal is why a resume with no task is refused for an Agent on no open task of the caller (label names it).
 func NoTaskRefusal(label string, isMain bool) string {
@@ -24,7 +24,7 @@ func NoTaskRefusal(label string, isMain bool) string {
 			"conversation and a direction's lead supervise agents. Nothing was started or sent", label)
 	}
 	return fmt.Sprintf("%s is on no open task of yours: a resumed agent must be supervised, unless this turn is the owner's own "+
-		"message asking you to wake it. Give task (a title and done_when for the follow-up) to make it your task as you resume it. "+
+		"message asking you to wake it. Plan the work with task_plan and agent, which resumes it as your task. "+
 		"Nothing was started or sent", label)
 }
 
@@ -65,7 +65,7 @@ func NotCompactable(c proto.Session) string {
 // the to-do is open again, and work that is new belongs on a task of its own.
 func ReopenWords(id string) string {
 	return fmt.Sprintf(" This plain message reopens to-do %s, which was closed for this Agent: it is open again and supervised again. "+
-		"New work should come with task (a title and done_when), not as a plain message.", id)
+		"Plan new work with task_plan and agent, not as a plain message.", id)
 }
 
 // ExitedTerminal: c is a Persona terminal Agent that ended without an owner's Stop (told to quit, or on its own),

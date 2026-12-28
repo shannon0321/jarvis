@@ -65,8 +65,6 @@ type Store interface {
 	A2AStarts(context.Context, string, time.Time) ([]db.A2ARow, error)
 	A2ATaskStarts(context.Context, string, string, time.Time) ([]db.A2ARow, error)
 	A2ASpawn(context.Context, string, string) (db.A2ASpawn, error)
-	A2AReserveSpawnTurn(context.Context, string, string, int) (bool, bool, error)
-	A2AFinishSpawnTurn(context.Context, string, string, bool) error
 	A2ALaunchOrigins(context.Context, string, []string) ([]db.A2ALaunchOrigin, error)
 	A2AEarlier(context.Context, string, string, string, time.Time) (bool, error)
 }

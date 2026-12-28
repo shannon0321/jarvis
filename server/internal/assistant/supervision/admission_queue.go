@@ -25,6 +25,7 @@ type TaskQueue struct {
 	Claimed   bool         `json:"claimed,omitempty"`
 	ClaimedAt time.Time    `json:"claimed_at,omitzero"` // when the launch it is claimed for began
 	Blockers  []string     `json:"blockers,omitempty"`
+	AwaySince time.Time    `json:"away_since,omitzero"` // nothing blocks it but the computer of its Agent, away since then
 	Gateway   *GatewayWait `json:"gateway_wait,omitempty"`
 }
 

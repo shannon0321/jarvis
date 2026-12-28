@@ -15,7 +15,7 @@ New tasks inherit the selected launcher and the owner's normal permission mode. 
 
 ## Separating `verify` and `effect` phases
 
-- `phase: "verify"` marks a check/test/report task.
+- `phase: "verify"` marks a check, test, review or report task. Nobody verifies a to-do it did itself.
 - A `verify` task that also declares `effects` ("merge if tests pass") is **refused** unless a standing authorization covers every declared effect on that machine and directory.
 - Instead, split into two tasks:
   1. Task `#1`: `phase: "verify"` (no `effects`), checks and reports proof.

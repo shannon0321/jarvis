@@ -24,8 +24,7 @@ func TestOverLongCriterionIsRefusedWhereItIsWritten(t *testing.T) {
 			return runJSON(t, s, "conv1", "task_plan", briefTask(map[string]any{"done_when": []string{"fine", long}}))
 		},
 		"agent_send": func() (string, error) {
-			return runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "sec00001", "text": "go",
-				"task": map[string]any{"title": "t", "done_when": []string{"fine", long}}})
+			return giveTask(t, s, "conv1", "sec00001", "go", map[string]any{"title": "t", "done_when": []string{"fine", long}})
 		},
 	} {
 		_, err := call()

@@ -2,6 +2,7 @@
 // supervisor's report); this ties it to the task: it lights up with the task's row, both ways.
 import { useLayoutEffect, useMemo, useState } from "react";
 import { t } from "../../i18n";
+import { useFeed } from "../../lib/feed";
 import { clock } from "../../lib/format";
 import { openTask } from "../../lib/handoff";
 import { litBy, useIsLit, useLit } from "../../lib/lit";
@@ -35,6 +36,8 @@ interface DispatchAnchor {
   name?: string;
   verb: string;
   linked?: string[];
+  /** The plan that handed it out. */
+  plan?: string;
 }
 
 /** A plan receipt names the tasks it created. Group only when those IDs share a parent in the task projection. */
@@ -60,38 +63,40 @@ export function useDispatchAnchors(dispatched: readonly DispatchedTask[]): Dispa
           prior.name = t("cockpit.anchor_subtasks", { title: parent.title, count: prior.linked!.length });
           prior.id = parent.id;
         } else {
-          const first = { id: dispatch.id, verb, name: dispatch.title, linked: [dispatch.id] };
+          const first = { id: dispatch.id, verb, name: dispatch.title, linked: [dispatch.id], plan: dispatch.plan };
           byPlan.set(key, first);
           anchors.push(first);
         }
       } else if (parent && task) {
-        anchors.push({ id: dispatch.id, verb: t("cockpit.anchor_added"), name: t("cockpit.subtask_path", { parent: parent.title, title: task.title }) });
+        anchors.push({ id: dispatch.id, verb: t("cockpit.anchor_added"), name: t("cockpit.subtask_path", { parent: parent.title, title: task.title }), plan: dispatch.plan });
       } else {
-        anchors.push({ id: dispatch.id, verb, name: dispatch.title });
+        anchors.push({ id: dispatch.id, verb, name: dispatch.title, plan: dispatch.plan });
       }
     }
     return anchors.map((anchor) => {
       if (anchor.linked?.length !== 1) return anchor;
       const task = tasks.get(anchor.id);
       const parent = task?.part_of && tasks.get(task.part_of);
-      return task && parent ? { id: anchor.id, verb: t("cockpit.anchor_added"), name: t("cockpit.subtask_path", { parent: parent.title, title: task.title }) } : anchor;
+      return task && parent ? { id: anchor.id, verb: t("cockpit.anchor_added"), name: t("cockpit.subtask_path", { parent: parent.title, title: task.title }), plan: anchor.plan } : anchor;
     });
   }, [dispatched, named]);
 }
 
 /** One of several tasks a turn handed out, on a line of its own: its mark and its words stand under those of the line above it
- *  (views/chat/WorkGroup.tsx). */
-export function TaskAnchorLine({ id, name, verb, linked, at }: DispatchAnchor & { at?: string }) {
+ *  (views/chat/WorkGroup.tsx). At its end, where it runs, and why on a new Agent when another could have gone on. */
+export function TaskAnchorLine({ id, name, verb, linked, plan, at }: DispatchAnchor & { at?: string }) {
   const todo = useMissionPart(({ tasks }) => tasks.get(id)?.todo);
   const agent = todo && ownerAgent(todo);
   const where = useStore((s) => agent ? machineWithHub(agent.machine_id, s.machines) : "");
+  const reason = useFeed((s) => s.plans[plan ?? ""]?.tasks.find((task) => task.todo_id === id)?.new_agent);
+  const why = reason && t("assistant-tasks.new_agent_why", { why: reason });
   const anchor = useTaskAnchor(id, verb, at, linked);
   return (
     <button type="button" {...anchor} onClick={() => openTask(id)} className="touch-hit flex h-9 w-full min-w-0 items-center gap-2 px-2 text-left text-meta text-ink-3 focus-ring-inset hover:bg-hover">
       <span className="flex w-4 shrink-0 justify-center"><TaskMark id={id} /></span>
       <span className="shrink-0">{verb}</span>
       <span className="min-w-0 truncate font-medium text-accent-ink">{name ?? todo?.title ?? t("assistant-tasks.task_fallback")}</span>
-      <span className="ml-auto max-w-[35%] shrink-0 truncate text-label max-sm:hidden">{where}</span>
+      <span data-task-anchor-end title={why} className="ml-auto max-w-[35%] shrink-0 truncate text-label max-sm:hidden">{[why, where].filter(Boolean).join(" · ")}</span>
       <Icon name="chevronRight" size={13} className="shrink-0" />
     </button>
   );

@@ -412,8 +412,7 @@ func TestReportingConversationTaskReviewStaysWithMain(t *testing.T) {
 		proto.Session{SessionID: "lark1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	s.markReporter(ctx, "server", "lark1")
 	secretary(f)
-	if _, err := runJSON(t, s, "lark1", "agent_send", map[string]any{"session_id": "sec00001", "text": "Investigate CI",
-		"task": map[string]any{"title": "Investigate CI", "done_when": []string{"Done"}}}); err != nil {
+	if _, err := giveTask(t, s, "lark1", "sec00001", "Investigate CI", map[string]any{"title": "Investigate CI", "done_when": []string{"Done"}}); err != nil {
 		t.Fatal(err)
 	}
 	todo := onlyTodo(s)

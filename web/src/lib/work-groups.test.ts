@@ -1,5 +1,6 @@
 // An exchange as one continuous answer: the agent's words in order, each stretch of work between them one group (C),
 // nothing replaced while it works (B); the time worked is the exchange's, said once (C).
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { exchangeSteps, segments } from "./turn-segments";
 import historySamples from "../../../spec/fixtures/wire/items.json";
@@ -290,6 +291,23 @@ describe("a turn's failed agent_send and task_plan calls heal only by a later su
     expect(outcomes.unresolvedIds.size).toBe(1);
     expect(groupSummary(g, outcomes).heading).toBe("1 项任务没派出去");
     expect(groupSummary(g, outcomes).lead).toBe("warning");
+  });
+
+  // Somebody knows the subject, so the assistant is asked who should do it: a question, not a failure, whether the result
+  // kept its code or, as Claude Code's does, its words alone.
+  it.each([["its code", { work_receipt: { v: 1, tool: "task_plan", error_code: "agent_offered" } }], ["its words", {}]])("reports no failure when a plan was held to offer an agent, known by %s", (_, receipt) => {
+    const offer = readFileSync(new URL("../../../server/internal/assistant/testdata/prompts/plan_offers.golden", import.meta.url), "utf8");
+    const fresh = { tasks: [{ title: "Check the live gateway", prompt: "Is it quiet?" }] };
+    const held: Item[] = [
+      mk("assistant", "tool_use", 1000, { id: "p1", tool_name: "mcp__persona__task_plan", tool_use_id: "tu-p1", tool_input: fresh }),
+      mk("user", "tool_result", 1500, { id: "p1-r", tool_use_id: "tu-p1", is_error: true, text: offer, ...receipt }),
+    ];
+    const alone = turn(held);
+    expect(alone.outcomes).toEqual({ healedIds: new Set([stepOf(alone.steps, "p1")]), unresolvedIds: new Set() });
+    expect(groupSummary(alone.groups[0], alone.outcomes)).toMatchObject({ heading: "1 次工具调用", unresolvedFailures: 0 });
+    const chosen = turn([...held, ...plan("p2", 2000, ["Ship"])]);
+    expect(groupSummary(chosen.groups[0], chosen.outcomes)).toMatchObject({ heading: "派发 · Ship", unresolvedFailures: 0 });
+    expect(groupSummary(chosen.groups[0], chosen.outcomes).lead).not.toBe("warning");
   });
 
   it("says a follow-up about an existing task failed to send, never that a task was not dispatched", () => {

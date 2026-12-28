@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func rows() []Member {
@@ -238,46 +236,6 @@ func TestTheWorkStartsWithTheFirstLinkOfAnyAgentThatIsNotASupervisorAgent(t *tes
 	}
 	if got := Started(rows[:1]); !got.IsZero() {
 		t.Fatalf("a supervisor Agent alone started the work: %v", got)
-	}
-}
-
-func TestReplacementRequiresOneIdleAgent(t *testing.T) {
-	t.Parallel()
-	for _, row := range []proto.Session{
-		{Status: proto.StatusDone, State: proto.StateUnread, Facets: &proto.SessionFacets{Turn: &proto.TurnState{Open: true}}},
-		{Status: proto.StatusIdle, PendingInteractions: 1},
-		{Status: proto.StatusIdle, AwaitsReply: true},
-		{Status: proto.StatusDone, Queued: []string{"follow up"}},
-		{Status: proto.StatusWorking},
-		{Status: proto.StatusIdle, Starting: true},
-		{Status: proto.StatusIdle, BackgroundWorking: true},
-	} {
-		if CheckRest(row) == nil {
-			t.Fatalf("active work was replaceable: %+v", row)
-		}
-	}
-	if err := CheckRest(proto.Session{Status: proto.StatusDone, State: proto.StateUnread}); err != nil {
-		t.Fatal(err)
-	}
-	// A running or queued leader is busy by its refusal code; one waiting for an answer is refused without it.
-	for row, code := range map[*proto.Session]string{
-		{Status: proto.StatusWorking}:                     proto.WorkErrorLeaderBusy,
-		{Status: proto.StatusDone, Queued: []string{"x"}}: proto.WorkErrorLeaderBusy,
-		{Status: proto.StatusIdle, AwaitsReply: true}:     "",
-	} {
-		if got := proto.WorkRefusalCode(CheckRest(*row)); got != code {
-			t.Errorf("%+v: code %q, want %q", *row, got, code)
-		}
-	}
-	single := []Member{{Machine: "box", Session: "lead-1234abcd", Active: true, Source: SourceLeader}}
-	if _, err := Replacement(single, "box/other-1234abcd"); proto.WorkRefusalCode(err) != proto.WorkErrorLeaderChanged {
-		t.Fatalf("another Agent named as the leader: %v", err)
-	}
-	if _, err := Replacement(rows(), "m1/sup-aaaa"); err == nil {
-		t.Fatal("replaced one of several agents")
-	}
-	if _, err := Replacement([]Member{{Machine: "box", Session: "worker01", Active: true, Source: "worker"}}, "worker01"); err == nil {
-		t.Fatal("worker link treated as direct leadership")
 	}
 }
 

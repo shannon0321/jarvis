@@ -76,9 +76,14 @@ func shown(text string) string {
 	return textfmt.Clip(contextOpen.ReplaceAllString(text, "&lt;$1"), ShownMax)
 }
 
-func Refusal(input Input) error {
-	return errors.New(prompts.RenderOwnerInputFence(prompts.OwnerInputFence{Text: input.Text, Owner: input.ByOwner, Blocked: true}))
+// Refused is an instruction to an Agent that was told Input since, which its supervisor has not read.
+type Refused struct{ Input Input }
+
+func (r Refused) Error() string {
+	return prompts.RenderOwnerInputFence(prompts.OwnerInputFence{Text: r.Input.Text, Owner: r.Input.ByOwner, Blocked: true})
 }
+
+func Refusal(input Input) error { return Refused{input} }
 
 // MatchesOwnerInput checks the latest user item against the authenticated main input.
 // clean is what was done to the typed text before it was kept (clipped by the caller, secrets left out).

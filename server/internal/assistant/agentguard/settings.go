@@ -28,7 +28,7 @@ func CheckSendSettings(agent string, efforts []string, model, effort string) err
 // target session in place without sending a message or starting a turn.
 func SettingsOnlyCheck(label, machine string, c proto.Session, stopped, combined, recovering bool) error {
 	if combined {
-		return fmt.Errorf("changing model or effort with empty text cannot be combined with task, handoff, or attachments")
+		return fmt.Errorf("changing model or effort with empty text cannot be combined with handoff or attachments")
 	}
 	if stopped || c.Status == proto.StatusOffline {
 		return fmt.Errorf("%s on %s is not running; send it text with the model or effort, and Persona resumes it with them", label, machine)

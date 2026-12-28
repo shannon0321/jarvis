@@ -1068,3 +1068,25 @@ func TestTaskPlanGroupingFailureLeavesNoUnstartedSubtask(t *testing.T) {
 		})
 	}
 }
+
+var errSubtaskWrite = errors.New("fixture refused subtask write")
+
+// subtaskFailureStore refuses to create a subtask, or to reopen a to-do.
+type subtaskFailureStore struct {
+	*db.DB
+	reopen, create bool
+}
+
+func (st subtaskFailureStore) EditTodo(ctx context.Context, id string, edit db.TodoEdit, at time.Time) (*db.TodoRow, error) {
+	if st.reopen && edit.Done != nil && !*edit.Done {
+		return nil, errSubtaskWrite
+	}
+	return st.DB.EditTodo(ctx, id, edit, at)
+}
+
+func (st subtaskFailureStore) CreateTodo(ctx context.Context, row db.TodoRow) error {
+	if st.create && row.PartOf != "" {
+		return errSubtaskWrite
+	}
+	return st.DB.CreateTodo(ctx, row)
+}

@@ -60,7 +60,7 @@ func TestHideExternalCoversEverySourceAndKeepsWhatIsInTheWork(t *testing.T) {
 	}
 }
 
-func TestReuseHintNeverOffersAgentSendForAViewOnlyRow(t *testing.T) {
+func TestReuseHintNeverOffersAViewOnlyRow(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
@@ -68,12 +68,12 @@ func TestReuseHintNeverOffersAgentSendForAViewOnlyRow(t *testing.T) {
 		want string
 	}{
 		{"live view-only", proto.Session{SourceKind: "future_history", Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true}},
-			"view-only (start a new Agent for more work)"},
-		{"ended view-only", proto.Session{SourceKind: "future_history", Status: proto.StatusOffline}, "view-only (start a new Agent for more work)"},
+			"no, view-only"},
+		{"ended view-only", proto.Session{SourceKind: "future_history", Status: proto.StatusOffline}, "no, view-only"},
 		{"live sendable", proto.Session{SourceKind: "future_history", Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Send: true}},
-			"agent_send (live: it goes on in its own context)"},
+			"yes (live)"},
 		{"working view-only", proto.Session{SourceKind: "future_history", Status: proto.StatusWorking}, ""},
-		{"ended own", proto.Session{Status: proto.StatusOffline, Capabilities: &proto.SessionCapabilities{Send: true}}, "agent_send (its node starts it again)"},
+		{"ended own", proto.Session{Status: proto.StatusOffline, Capabilities: &proto.SessionCapabilities{Send: true}}, "yes (its node starts it again)"},
 	} {
 		state := proto.StateIdle
 		if c.s.Status == proto.StatusWorking {

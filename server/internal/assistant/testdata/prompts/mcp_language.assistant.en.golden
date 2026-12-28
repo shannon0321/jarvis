@@ -360,7 +360,7 @@
   },
   {
     "name": "machine_exec",
-    "description": "Run one quick non-interactive shell command on an online macOS or Linux computer (default 20s, max 120s) for fast checks or verification. Delegate coding, edits, or multi-step work to an Agent via task_plan or agent_send. Start with line ranges, filters or failure tails. Keep real exit codes and failure evidence. Never rerun builds, deployments or writes for logs. Keep exit_code and timed_out; pass machine and cursor without command to page retained output, and call tool_info(\"machine_exec\") for limits.",
+    "description": "Run one quick non-interactive shell command on an online macOS or Linux computer (default 20s, max 120s) for fast checks or verification. Delegate coding, edits, or multi-step work to an Agent via task_plan. Start with line ranges, filters or failure tails. Keep real exit codes and failure evidence. Never rerun builds, deployments or writes for logs. Keep exit_code and timed_out; pass machine and cursor without command to page retained output, and call tool_info(\"machine_exec\") for limits.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -407,7 +407,7 @@
   },
   {
     "name": "agents_list",
-    "description": "Find coding Agents (default) or Persona assistant conversations (kind: \"conversations\"). Active work and waiting cards appear first, followed by up to ten Free Agents available for related work. Use query to find older and archived Agents. Check reuse=, model= and todo= before sending. Call tool_info(\"agents_list\") for state views and search coverage.",
+    "description": "Find coding Agents (default) or Persona assistant conversations (kind: \"conversations\"). Active work and waiting cards appear first, followed by up to ten Free Agents available for related work. Use query to find older and archived Agents. reuse= says whether one can go on: name it in task_plan's agent. Call tool_info(\"agents_list\") for state views and search coverage.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -514,7 +514,7 @@
   },
   {
     "name": "agent_send",
-    "description": "Message or assign. Resume with task unless this Agent holds your open task. Queued text follows this turn. Check held, expired or unconfirmed input. Chats take text only. Owner approves settings.",
+    "description": "Message an Agent at work for you: steer, answer, interrupt, change settings. task_plan hands out work. Queued text follows this turn. Check held, expired or unconfirmed input. Chats take text only. Owner approves settings.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -554,6 +554,10 @@
             }
           }
         },
+        "next_check_in": {
+          "type": "string",
+          "description": "Look at its task then, such as 30m."
+        },
         "attachments": {
           "type": "array",
           "maxItems": 8,
@@ -588,47 +592,6 @@
             },
             "until": {
               "type": "string"
-            }
-          }
-        },
-        "task": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": false,
-          "description": "Assignment. done_when joins text.",
-          "properties": {
-            "check_in": {
-              "type": "string",
-              "description": "First check, default 20m."
-            },
-            "title": {
-              "type": "string",
-              "description": "Short, owner's language."
-            },
-            "done_when": {
-              "type": "array",
-              "maxItems": 6,
-              "items": {
-                "type": "string"
-              },
-              "description": "Checkable results (≤300c)."
-            },
-            "todo_id": {
-              "type": "string",
-              "description": "Open to-do."
-            },
-            "replace_leader": {
-              "type": "string",
-              "description": "Idle leader or sole executor of todo_id ([machine/]session_id, 8+)."
-            },
-            "part_of": {
-              "type": "string",
-              "description": "Related task; default its last, \"\": none."
-            },
-            "supervisor": {
-              "type": "boolean"
             }
           }
         }
@@ -870,7 +833,7 @@
   },
   {
     "name": "task_plan",
-    "description": "Queue tracked work in the owner's language with machine, cwd and done_when. Group stages or parallel tasks under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. Follow up in place with agent_send(task.todo_id). Model overrides need owner approval.",
+    "description": "Hand out tracked work in the owner's language with machine, cwd and done_when, to a new Agent or one that knows the subject (agent). Group stages or parallel tasks under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. Model overrides need owner approval.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -974,7 +937,12 @@
               "todo_id": {
                 "type": "string",
                 "pattern": "^\\s*(todo_\\S+)?\\s*$",
-                "description": "Continue this to-do, open or finished, with its Agent or an eligible replacement."
+                "description": "Go on with this to-do, open or finished. With agent, that Agent joins it, or takes over if its own rests."
+              },
+              "agent": {
+                "type": "string",
+                "maxLength": 256,
+                "description": "Who does it: a to-do ID (its Agent), a session ID, or `new: \u003cwhy\u003e`. Omit for a new one; if a free Agent knows the subject, you choose first."
               },
               "related_to": {
                 "type": "array",
@@ -2157,11 +2125,6 @@
         "deliverable": {
           "type": "string",
           "maxLength": 1000
-        },
-        "max_turns": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "Input count including the first."
         },
         "fanout_limit": {
           "type": "integer",

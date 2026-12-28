@@ -6,6 +6,4 @@
 {{end}}{{if .Deliverable}}Expected deliverable
 {{ctx .Deliverable}}
 
-{{end}}{{if .MaxTurns}}The managed input turn limit is {{.MaxTurns}}. This opening prompt counts as turn one.
-
 {{end}}{{.Text}}

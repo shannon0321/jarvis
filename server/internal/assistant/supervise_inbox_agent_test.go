@@ -18,8 +18,7 @@ const linkedPRURL = "https://github.com/example/repo/pull/12"
 func agentTask(t *testing.T, s *Service, f *fakeHub) Todo {
 	t.Helper()
 	secretary(f)
-	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "sec00001",
-		"text": "修登录崩溃", "task": map[string]any{"title": "修登录崩溃", "done_when": []string{"PR 合并"}}}); err != nil {
+	if _, err := giveTask(t, s, "conv1", "sec00001", "修登录崩溃", map[string]any{"title": "修登录崩溃", "done_when": []string{"PR 合并"}}); err != nil {
 		t.Fatal(err)
 	}
 	return onlyTodo(s)

@@ -1,4 +1,4 @@
-Dispatch subtasks within your supervised request. Use part_of for an open parent in your tree. It defaults to your root. Returns to-do IDs.
+Hand out subtasks of your supervised request. part_of: an open parent in your tree, default your root. Returns to-do IDs.
 
 ```json
 {
@@ -34,7 +34,8 @@ Dispatch subtasks within your supervised request. Use part_of for an open parent
             }
           },
           "done_when": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string"}, "description": "Checkable results."},
-          "todo_id": {"type": "string", "description": "Existing todo_ ID in your tree, including an accepted task."},
+          "todo_id": {"type": "string", "description": "Go on with this to-do in your tree, open or finished. With agent, that Agent joins it, or takes over if its own rests."},
+          "agent": {"type": "string", "maxLength": 256, "description": "Who does it: a to-do ID (its Agent), a session ID, or `new: <why>`. Omit for a new one; if a free Agent knows the subject, you choose first."},
           "after": {"type": "array", "items": {"type": "string"}, "description": "Prerequisite todo_ IDs in your tree or #1–#8 here."},
           "resources": {
             "type": "array", "maxItems": 8,

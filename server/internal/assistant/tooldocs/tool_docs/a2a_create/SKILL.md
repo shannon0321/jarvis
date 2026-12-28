@@ -13,12 +13,12 @@ Use `a2a_create` to start a peer Agent session for ad-hoc collaboration or speci
 
 - Spawning a peer helper from a Worker or collaborating session when no warm peer exists (`a2a_sessions` first).
 - Pass `context_policy` only for approved token overrides on the new peer. Each omitted count inherits independently.
-- Running bounded peer collaboration with explicit `scope`, `deliverable`, and optional `max_turns`.
+- Running bounded peer collaboration with explicit `scope` and `deliverable`.
 
 ## When NOT to use
 
 - **NEVER use bare `a2a_create` in Main/Supervisor for tracked deliverables or read-only review/audit tasks that need a to-do, `done_when`, supervision, or review**: use `task_plan` instead!
-- **Not when a warm peer already has the right context**: find it with `a2a_sessions` and message it with `a2a_send`.
+- **Not when a warm peer already has the right context**: find it with `a2a_sessions` and message it with `a2a_send`. The reviewer of the last round checks the fixes; start a new one only for the final commit.
 
 ## Common pitfalls
 

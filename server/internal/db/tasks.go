@@ -154,7 +154,7 @@ func (d *DB) EditStartedPlanTask(ctx context.Context, id string, index int, edit
 }
 
 const compareTaskQueueSQL = `UPDATE task_plans SET tasks = json_set(tasks, '$[' || $2 || '].queue', json($5)), updated_at = $6
-	WHERE id = $1 AND state = 'started' AND tasks->$2->>'todo_id' = $3 AND persona_json_equal(tasks->$2->'queue', $4)`
+	WHERE id = $1 AND state = 'started' AND tasks->$2->>'todo_id' = $3 AND persona_json_equal(coalesce(tasks->$2->'queue', 'null'), $4)`
 
 // CompareTaskQueue changes one authorized start's queue only if it is still the entry the dispatcher read.
 func (d *DB) CompareTaskQueue(ctx context.Context, id string, index int, todoID string, before, after json.RawMessage, at time.Time) (bool, error) {

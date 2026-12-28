@@ -28,10 +28,10 @@ func TestPlainResumeForTheOwnersTurn(t *testing.T) {
 	s, f := newQuietService(t)
 	f.setSessions("box", stoppedBoxAgent("stop0001"))
 	resumingNode(f)
-	if _, err := runJSON(t, s, "conv1", "agent_send", args); err == nil || !strings.Contains(err.Error(), "Give task") || len(startCalls(f)) != 0 {
+	if _, err := runJSON(t, s, "conv1", "agent_send", args); err == nil || !strings.Contains(err.Error(), "Plan the work with task_plan") || len(startCalls(f)) != 0 {
 		t.Fatalf("a turn that is not the owner's resumed it unsupervised: %v", err)
 	}
-	if _, err := runJSON(t, s, "conv2", "agent_send", args); err == nil || strings.Contains(err.Error(), "Give task") {
+	if _, err := runJSON(t, s, "conv2", "agent_send", args); err == nil || strings.Contains(err.Error(), "Plan the work with task_plan") {
 		t.Fatalf("a side conversation: %v", err)
 	}
 	mainOwnerTurn(t, s, f, "wake my session and tell it to carry on")
@@ -92,91 +92,63 @@ func TestPlainResumeIsRefusedInASupervisionTurn(t *testing.T) {
 	})
 	starts := len(startCalls(f))
 	_, err := runJSON(t, s, "conv1", "agent_send", args)
-	if err == nil || !strings.Contains(err.Error(), "Give task") || len(startCalls(f)) != starts {
+	if err == nil || !strings.Contains(err.Error(), "Plan the work with task_plan") || len(startCalls(f)) != starts {
 		t.Fatalf("a plain resume in a supervision turn: %v (starts %d, was %d)", err, len(startCalls(f)), starts)
 	}
 }
 
-// B4b: task.part_of makes the new to-do a piece of an open request in the write that creates it.
-func TestAgentSendTaskPartOf(t *testing.T) {
+// B4b: a task for a named Agent is a piece of the open request part_of names from the write that creates it, and waits
+// behind the piece its Agent is on.
+func TestANamedAgentsTaskIsAPieceFromItsCreation(t *testing.T) {
 	s, f := newQuietService(t)
 	f.setSessions("box", boxAgent("piece001"), boxAgent("piece002"))
 	request, err := s.createTodo(t.Context(), "The request", "", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var writes []string
-	s.pieceWriteHook = func(id string) { writes = append(writes, id) }
-	send := func(sid, partOf string) (string, error) {
-		return runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": sid, "text": "do the piece",
-			"task": map[string]any{"title": "A piece", "done_when": []string{"merged"}, "part_of": partOf}})
+	send := func(sid, title, partOf string) (string, error) {
+		return giveTask(t, s, "conv1", sid, "do the piece", map[string]any{"title": title, "done_when": []string{"merged"}, "part_of": partOf})
 	}
-	if _, err := send("piece001", "todo_nope"); err == nil || !strings.Contains(err.Error(), "no task") || len(sentToAgent(f)) != 0 {
+	if _, err := send("piece001", "A piece", "todo_nope"); err == nil || !strings.Contains(err.Error(), "no task") || len(sentToAgent(f)) != 0 {
 		t.Fatalf("unknown request: %v", err)
 	}
-	if _, err := send("piece001", request.ID); err != nil {
+	if _, err := send("piece001", "A piece", request.ID); err != nil {
 		t.Fatal(err)
 	}
 	piece, ok := s.openTodoOfAgent("box", "piece001")
 	if !ok || piece.PartOf != request.ID || piece.Origin != "conv1" || len(piece.Agents) != 1 {
 		t.Fatalf("piece: %+v", piece)
 	}
-	if len(writes) != 1 || writes[0] != piece.ID {
-		t.Fatalf("the piece's links were written in %v, want only its own creation", writes)
-	}
 	// Naming a subtask joins its existing parent.
-	if _, err := send("piece002", piece.ID); err != nil {
+	if _, err := send("piece002", "A second one", piece.ID); err != nil {
 		t.Fatal(err)
 	}
-	second, ok := s.openTodoOfAgent("box", "piece002")
-	if !ok || second.PartOf != request.ID {
+	if second, ok := s.openTodoOfAgent("box", "piece002"); !ok || second.PartOf != request.ID {
 		t.Fatalf("subtask parent: %+v", second)
 	}
-
 	other, _ := s.createTodo(t.Context(), "Another's", "", "conv2", "")
-	if _, err := send("piece002", other.ID); err == nil || !strings.Contains(err.Error(), "opened or supervises") {
+	if _, err := send("piece002", "A third one", other.ID); err == nil || !strings.Contains(err.Error(), "opened or supervises") {
 		t.Fatalf("another conversation's request: %v", err)
 	}
 	sent := len(sentToAgent(f))
-	res, err := runResult(t, s, "conv1", "agent_send", map[string]any{"session_id": "piece001", "text": "more",
-		"task": map[string]any{"title": "Another piece", "part_of": request.ID}})
-	if err != nil || res.IsError {
-		t.Fatalf("queue another piece: %v, %+v", err, res)
+	res, err := send("piece001", "Another piece", request.ID)
+	if err != nil || !strings.Contains(res, "waiting_on: "+piece.ID) || !strings.Contains(res, "Agent piece001 takes it after that.") {
+		t.Fatalf("plan another piece: %v\n%s", err, res)
 	}
-	receipt := workReceipt(t, "agent_send", res)
-	queued := todoNow(s, receipt.TodoID)
-	if receipt.QueuedBehind != piece.ID || queued.PartOf != request.ID || len(queued.Agents) != 0 || len(sentToAgent(f)) != sent {
-		t.Fatalf("queued piece: %+v, receipt %+v", queued, receipt)
-	}
-	if len(writes) != 3 || writes[1] != second.ID || writes[2] != queued.ID {
-		t.Fatalf("the queued piece's links were written in %v, want its own creation", writes)
+	if queued := mustTodo(t, s, "Another piece"); queued.PartOf != request.ID || len(queued.Agents) != 0 || len(sentToAgent(f)) != sent {
+		t.Fatalf("queued piece: %+v", queued)
 	}
 }
 
-// New work waits behind an assignment. Scope edits to that assignment still go through todo_update, and a plain send
-// that reopens a closed to-do says so.
-func TestAgentSendQueueScopeEditAndReopenReceipts(t *testing.T) {
-	s, f := newQuietService(t)
-	f.setSessions("box", boxAgent("work0001"))
-	todo := onBoxTask(t, s, "work0001", "conv1", false, "criteria")
-	resQueued, queued := queueTask(t, s, "work0001", "Something else entirely")
-	if resQueued.IsError || queued.QueuedBehind != todo.ID || queued.TodoID == todo.ID || len(sentToAgent(f)) != 0 {
-		t.Fatalf("queued new work: %+v, %v", queued, sentToAgent(f))
-	}
-	_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "work0001", "text": "other",
-		"task": map[string]any{"todo_id": todo.ID, "done_when": []string{"changed criteria"}}})
-	if err == nil || !strings.Contains(err.Error(), todo.ID) || !strings.Contains(err.Error(), "todo_update") ||
-		len(waitingFor(t, s, "work0001")) != 1 || len(sentToAgent(f)) != 0 {
-		t.Fatalf("refusal: %v", err)
-	}
-
+// A plain send that reopens a closed to-do says so, and where new work belongs.
+func TestAgentSendReopenReceipt(t *testing.T) {
 	s, f, accepted := acceptedPlanTask(t, nil)
 	longRow(f, proto.StatusIdle, "done")
 	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": longAgent, "text": "one more thing"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res, "reopens to-do "+accepted.ID) || !strings.Contains(res, "New work should come with task") {
+	if !strings.Contains(res, "reopens to-do "+accepted.ID) || !strings.Contains(res, "Plan new work with task_plan") {
 		t.Fatalf("receipt: %s", res)
 	}
 	if got := todoNow(s, accepted.ID); got.DoneAt != nil {
@@ -250,21 +222,22 @@ func TestOwnerInputLinesShowOnlyWhatWasTypedThere(t *testing.T) {
 	}
 }
 
-// B6b: work an agent_send task or a plan task creates records the owner's request when the turn is the owner's, and
+// B6b: work a plan task creates, for a new Agent or a named one, records the owner's request when the turn is the owner's, and
 // is the assistant's own in any other turn.
 func TestOriginalRequestFollowsTheTurn(t *testing.T) {
 	s, f := newQuietService(t)
 	f.setSessions("box", boxAgent("brief001"))
 	mainOwnerTurn(t, s, f, "What is the weather like tomorrow?")
 	// Through Tool, as a model's call is: it carries the conversation the brief reads the turn's message from.
-	if got, failed := toolFrom(t, s, "conv1", "agent_send", map[string]any{"session_id": "brief001", "text": "refactor the parser",
-		"task": map[string]any{"title": "Refactor the parser", "done_when": []string{"merged"}}}); failed {
+	if got, failed := toolFrom(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{"title": "Refactor the parser", "prompt": "refactor the parser",
+		"machine": "box", "agent": "brief001", "done_when": []string{"merged"}}}}); failed {
 		t.Fatal(got)
 	}
+	requestTestIdle(t, s)
 	todo, _ := s.openTodoOfAgent("box", "brief001")
 	brief, ok := s.briefOfTodo(todo.ID)
 	if !ok || brief.Request == nil || brief.Request.Text != "What is the weather like tomorrow?" || brief.StartedBy != briefByOwner {
-		t.Fatalf("brief of an agent_send task in the owner's turn: %+v", brief)
+		t.Fatalf("brief of a named Agent's task in the owner's turn: %+v", brief)
 	}
 	tasks := []PlanTask{{Title: "Asked"}}
 	if err := s.planBriefs(t.Context(), "server", "conv1", tasks); err != nil {

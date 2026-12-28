@@ -13,7 +13,7 @@ Use `a2a_send` to message another Agent peer (`session_id` from `a2a_sessions`, 
 
 ## When NOT to use
 
-- **Not to steer or assign supervised tasks from Main/Supervisor**: use `agent_send` (or `task_plan`).
+- **Not to steer or assign supervised tasks from Main/Supervisor**: steer with `agent_send`, hand out work with `task_plan`.
 - **Not to poll for answers**: replies arrive asynchronously as new messages; end your turn or register a `watch_register` if waiting on state.
 - **Not to seek owner or supervisor approval from a peer**: peers have no approval authority.
 

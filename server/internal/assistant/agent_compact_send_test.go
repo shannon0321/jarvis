@@ -61,8 +61,7 @@ func TestResumeOfANearlyFullAgentCompactsBeforeTheText(t *testing.T) {
 	f.answerNode(DeviceSessionSend, func(string, json.RawMessage) (any, error) {
 		return map[string]any{"ok": true, "compacted": true}, nil
 	})
-	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "full0001",
-		"text": "go on with the fix", "task": map[string]any{"title": "接着做"}})
+	res, err := sendOnTask(t, s, "full0001", "go on with the fix")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,8 +77,8 @@ func TestResumeOfANearlyFullAgentCompactsBeforeTheText(t *testing.T) {
 		t.Fatal("the text was sent before the agent was resumed")
 	}
 	for _, want := range []string{"Resumed full0001 on box", "nearly full (190000 of 200000 tokens)", "compacted it with its own /compact first"} {
-		if !strings.Contains(res, want) {
-			t.Fatalf("receipt lacks %q: %s", want, res)
+		if !strings.Contains(resultText(res), want) {
+			t.Fatalf("receipt lacks %q: %s", want, resultText(res))
 		}
 	}
 }
@@ -94,8 +93,7 @@ func TestResumeCompactionFailureFallsBackWithTheReason(t *testing.T) {
 		return nil, &rpc.Error{Code: proto.CodeCompactFailed, Message: "its context is nearly full (190000 of 200000 tokens) and " +
 			"compacting it failed: it finished /compact without compacting: Error during compaction: prompt is too long. The message was not sent"}
 	})
-	_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "full0001",
-		"text": "go on", "task": map[string]any{"title": "接着做"}})
+	_, err := sendOnTask(t, s, "full0001", "go on")
 	if err == nil {
 		t.Fatal("a failed compaction passed for a delivery")
 	}
@@ -117,8 +115,7 @@ func TestResumeOfANearlyFullAgentPersonaCannotCompactIsRefused(t *testing.T) {
 	c.Agent = "pi"
 	f.setSessions("box", c)
 	resumingNode(f)
-	_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "full0001",
-		"text": "go on", "task": map[string]any{"title": "接着做"}})
+	_, err := sendOnTask(t, s, "full0001", "go on")
 	if err == nil || !strings.Contains(err.Error(), "pi has no compaction Persona can run") || !strings.Contains(err.Error(), "task_plan without todo_id") {
 		t.Fatalf("refusal: %v", err)
 	}
@@ -206,8 +203,7 @@ func TestNotNearlyFullBehavesAsBefore(t *testing.T) {
 	if len(sent) != 1 || sent[0]["compact_if_full"] != nil || !strings.HasPrefix(res, "Sent to live0001 on box.") {
 		t.Fatalf("sent %v: %s", sent, res)
 	}
-	resume, err := runResult(t, s, "conv1", "agent_send", map[string]any{"session_id": "roomy001",
-		"text": "go on", "task": map[string]any{"title": "接着做"}})
+	resume, err := sendOnTask(t, s, "roomy001", "go on")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,8 +229,7 @@ func TestResumeOfANearlyFullCodexCompactsBeforeTheText(t *testing.T) {
 	f.answerNode(DeviceSessionSend, func(string, json.RawMessage) (any, error) {
 		return map[string]any{"ok": true, "compacted": true}, nil
 	})
-	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "codx0001",
-		"text": "which base does the mirror have?", "task": map[string]any{"title": "接着做"}})
+	res, err := sendOnTask(t, s, "codx0001", "which base does the mirror have?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,16 +237,15 @@ func TestResumeOfANearlyFullCodexCompactsBeforeTheText(t *testing.T) {
 	if len(starts) != 1 || starts[0]["prompt"] != nil || len(sends) != 1 || sends[0]["compact_if_full"] != true || !startedBeforeSent(f) {
 		t.Fatalf("started %v, sent %v", starts, sends)
 	}
-	if !strings.Contains(res, "nearly full (428111 of 475000 tokens)") {
-		t.Fatalf("receipt: %s", res)
+	if !strings.Contains(resultText(res), "nearly full (428111 of 475000 tokens)") {
+		t.Fatalf("receipt: %s", resultText(res))
 	}
 
 	s, f = newQuietService(t)
 	c.SpaceKind = "codex_app"
 	f.setSessions("box", c)
 	resumingNode(f)
-	_, err = runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "codx0001",
-		"text": "go on", "task": map[string]any{"title": "接着做"}})
+	_, err = sendOnTask(t, s, "codx0001", "go on")
 	if err == nil || !strings.Contains(err.Error(), "Codex App chat") || !strings.Contains(err.Error(), "cannot be compacted") {
 		t.Fatalf("refusal: %v", err)
 	}
@@ -291,8 +285,7 @@ func TestResumeCompactionSaysWhereCodexQuit(t *testing.T) {
 			"failed: the agent quit after /compact was typed, before any compaction was recorded; its terminal shows:\n" +
 			"Update ran successfully! Please restart Codex.. The message was not sent", Data: json.RawMessage(`{"agent_quit":true,"delivered":"none"}`)}
 	})
-	_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "codx0001",
-		"text": "go on", "task": map[string]any{"title": "接着做"}})
+	_, err := sendOnTask(t, s, "codx0001", "go on")
 	if err == nil || !strings.Contains(err.Error(), "the agent quit after /compact was typed") ||
 		!strings.Contains(err.Error(), "Please restart Codex") || !strings.Contains(err.Error(), "nothing was sent") ||
 		!strings.Contains(err.Error(), "its process quit again") || !strings.Contains(err.Error(), "compact_failed") ||

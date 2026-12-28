@@ -32,7 +32,6 @@ func TestMCPToolSchemaIsAnIndependentCopy(t *testing.T) {
 func TestCriterionSchemasLeaveTheLengthToTheServerAndTakeNumbers(t *testing.T) {
 	for name, path := range map[string][]string{
 		"task_plan":   {"properties", "tasks", "items", "properties", "done_when", "items"},
-		"agent_send":  {"properties", "task", "properties", "done_when", "items"},
 		"todo_update": {"properties", "done_when", "items"},
 	} {
 		var schema any

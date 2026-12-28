@@ -152,7 +152,6 @@ func TestAgentSendSettingsOnlyRefusesBusyStoppedInvalidAndOtherSupervisorsTask(t
 	}{
 		{"invalid model", map[string]any{"session_id": "idle0001", "text": "", "model": "bad model!"}, "invalid model"},
 		{"invalid effort", map[string]any{"session_id": "idle0001", "text": "", "effort": "turbo"}, "invalid effort"},
-		{"with task", map[string]any{"session_id": "idle0001", "text": "", "model": "gemini-4-neon-xhigh", "task": map[string]any{"title": "T", "done_when": []string{"ok"}}}, "cannot be combined"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := runJSON(t, s, "conv1", "agent_send", tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {

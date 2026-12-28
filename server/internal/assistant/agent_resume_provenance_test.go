@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"testing"
 
@@ -61,49 +62,61 @@ func TestAssistantResumeProvenanceMatrix(t *testing.T) {
 	}
 }
 
+// An Agent that the assistant may not bring back stays as it is when a task names it: a new one takes the task where it
+// was stopped by the owner or for a reason nobody knows, and a view-only one is refused.
 func TestAssistantResumeRejectsIneligibleProvenance(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		session proto.Session
+		name     string
+		session  proto.Session
+		replaced bool
 	}{
-		{"user stop", stoppedWith("userstop", proto.StopUser)},
-		{"unknown stop", stoppedWith("unknown1", proto.StopUnknown)},
-		{"future stop cause", stoppedWith("future01", proto.StopCause("future"))},
+		{"user stop", stoppedWith("userstop", proto.StopUser), true},
+		{"unknown stop", stoppedWith("unknown1", proto.StopUnknown), true},
+		{"future stop cause", stoppedWith("future01", proto.StopCause("future")), true},
 		{"legacy node without capabilities", func() proto.Session {
 			c := stoppedWith("legacy01", proto.StopUnknown)
 			c.Capabilities = nil
 			return c
-		}()},
+		}(), true},
 		{"external history source", func() proto.Session {
 			c := codexHistorySession("external", proto.StopIdle, proto.StatusOffline)
 			c.SourceKind = "external_history"
 			return c
-		}()},
+		}(), false},
 		{"nonterminal codex history", func() proto.Session {
 			c := codexHistorySession("noterm001", proto.StopIdle, proto.StatusOffline)
 			c.Capabilities.Terminal = false
 			return c
-		}()},
+		}(), false},
 		{"unreadable codex history", func() proto.Session {
 			c := codexHistorySession("noread01", proto.StopIdle, proto.StatusOffline)
 			c.Capabilities.Read = false
 			return c
-		}()},
+		}(), false},
 		{"codex subagent", func() proto.Session {
 			c := codexHistorySession("subagent1", proto.StopIdle, proto.StatusOffline)
 			c.IsSubagent = true
 			return c
-		}()},
+		}(), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := newQuietService(t)
 			f.setSessions("box", tc.session)
-			resumingNode(f)
-			before := taskCount(s)
-			_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{
-				"session_id": tc.session.SessionID, "text": "Continue",
-				"task": map[string]any{"title": "Must not be created"},
+			f.answerNode(DeviceSessionStart, func(string, json.RawMessage) (any, error) {
+				return map[string]any{"session": proto.Session{SessionID: "fresh001", Cwd: "/code", Agent: "claude"}}, nil
 			})
+			before := taskCount(s)
+			_, err := giveTask(t, s, "conv1", tc.session.SessionID, "Continue", nil)
+			if tc.replaced {
+				starts := startCalls(f)
+				if err != nil || len(starts) != 1 || starts[0]["resume_session_id"] != nil || len(sentToAgent(f)) != 0 {
+					t.Fatalf("err %v, starts %v, sent %q", err, starts, sentToAgent(f))
+				}
+				if a, ok := workerAgent(mustTodo(t, s, "Follow up")); !ok || a.SessionID != "fresh001" || !a.Active() {
+					t.Fatalf("who has the task: %+v", a)
+				}
+				return
+			}
 			if err == nil {
 				t.Fatal("ineligible session resumed")
 			}

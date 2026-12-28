@@ -34,10 +34,7 @@ func TestTodoDetailNamesMainAndScheduledReviewers(t *testing.T) {
 				s.originSet(ctx, "server", want.ConversationID, OriginTask, "routine-audit", "")
 				s.titleSet("server", want.ConversationID, want.Title, titleByTask)
 			}
-			if _, err := runJSON(t, s, want.ConversationID, "agent_send", map[string]any{
-				"session_id": "sec00001", "text": "Review the report.",
-				"task": map[string]any{"title": "Audit the report", "done_when": []string{criterion}},
-			}); err != nil {
+			if _, err := giveTask(t, s, want.ConversationID, "sec00001", "Review the report.", map[string]any{"title": "Audit the report", "done_when": []string{criterion}}); err != nil {
 				t.Fatal(err)
 			}
 			id := onlyTodo(s).ID

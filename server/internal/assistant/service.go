@@ -16,7 +16,6 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/a2aproject"
 	"github.com/shannon0321/jarvis/server/internal/assistant/acceptance"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentqueue"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentsdisplay"
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
@@ -307,9 +306,8 @@ type Service struct {
 	dispatch       dispatchBook  // admission limit for a2a_create
 	admission      admissionBook // admission.go: execution-agent resource and direction gate
 	taskParentMu   sync.Mutex    // parent creation for competing task tool calls
-	adoptMu        sync.Mutex    // agent_control.go: one agent_send with a task at a time
-	agentQueue     *agentqueue.Queue
-	agentQueueWake chan struct{} // task_queue.go: a pass over the queued tasks is wanted
+	adoptMu        sync.Mutex    // tasks_agent.go: one named Agent takes a seat at a time
+	queueWake      chan struct{} // task_queue.go: a pass over the queued starts is wanted
 	accept         acceptBook    // acceptance.go
 	pushQuiet      quietSwitch   // push_quiet.go: the hub's low-distraction switch as last read
 
@@ -437,13 +435,7 @@ func New(o Options) *Service {
 	s.conversation = s.newConversationDomain()
 	s.continuity, s.told = s.newContinuity()
 	s.execution = execution.New(time.Now)
-	s.agentQueue = agentqueue.New(func() agentqueue.Store {
-		if st := s.store(); st != nil {
-			return st
-		}
-		return nil
-	}, time.Now)
-	s.agentQueueWake = make(chan struct{}, 1)
+	s.queueWake = make(chan struct{}, 1)
 	s.follows = follow.New(func(ctx context.Context, machine, session string, on bool) error {
 		return s.devs.Follow(ctx, machine, session, on)
 	})
@@ -780,18 +772,10 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		cancel()
 		return rpc.NotSent(err)
 	}
-	finishSpawn, err := s.agents.AdmitSpawnInput(causality.WithContext(ctx, cause), s.canonical(device), method, params)
-	if err != nil {
-		cancel()
-		return rpc.NotSent(err)
-	}
 	admitted := session != "" && cause.Trust != ""
 	if admitted {
 		if err := s.causal.Admit(ctx, s.canonical(device), session, input, cause); err != nil {
 			cancel()
-			if finishSpawn != nil {
-				finishSpawn(false)
-			}
 			return rpc.NotSent(err)
 		}
 	}
@@ -808,9 +792,6 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	mayHaveDelivered := err == nil || sendUnknown(err)
 	if admitted {
 		s.settleCausalInput(context.WithoutCancel(ctx), device, session, input, mayHaveDelivered)
-	}
-	if finishSpawn != nil {
-		finishSpawn(mayHaveDelivered)
 	}
 	if runDelivered != nil {
 		if u := runDelivered(err == nil); len(u.Targets) > 0 {

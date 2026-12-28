@@ -1,7 +1,6 @@
 package signalrule
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
@@ -51,18 +50,6 @@ func TestRepeats(t *testing.T) {
 		if got := Repeats(tc.text, tc.said); got != tc.want {
 			t.Errorf("Repeats(%q, %q) = %v", tc.text, tc.said, got)
 		}
-	}
-}
-
-func TestSameWork(t *testing.T) {
-	if refs := IssueRefs("fix #12 and #2813, see https://github.com/o/r/pull/3001"); strings.Join(refs, ",") != "#2813,#3001" {
-		t.Fatalf("refs = %q", refs)
-	}
-	if !DirsOverlap("/code/app/", "/code/app/web") || DirsOverlap("/code/app", "/code/apple") || DirsOverlap("", "/x") {
-		t.Error("directories overlap when one holds the other")
-	}
-	if TitleSimilarity("fix login crash", "fix login crash on ipad") < 0.7 || TitleSimilarity("fix login crash", "write docs") > 0.4 {
-		t.Error("similar titles score high, others low")
 	}
 }
 

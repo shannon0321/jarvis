@@ -563,12 +563,8 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		}
 		cleanup := s.finishTaskTerminal(ctx, t, acceptedHere && (final || byAgent))
 		against := terminalCleanupWords(cleanup) + briefResultWords(result) + deliveryNote
-		worked, hasAgent := workerAgent(t)
-		if !hasAgent {
-			worked, hasAgent = todoSupervisorAgent(t)
-		}
-		if hasAgent {
-			against += prompts.RenderTaskReviewReuse(worked.MachineID, worked.SessionID)
+		if _, worked := workerAgent(t); worked {
+			against += prompts.RenderTaskReviewReuse(t.ID)
 		}
 		if inherited != nil {
 			against += supervision.CloseoutSummary(*inherited)

@@ -53,7 +53,7 @@ const planTask = shape<PlanTask>({ title: string, prompt: string, machine: strin
   }),
   launcher: string, model: string, tier: string, permission: string, ultracode: boolean,
   auto_supervisor: boolean, effort: string, todo_id: key,
-  started_agents: list(shape<{ machine_id: string; session_id: string }>({ machine_id: key, session_id: key })), reuse_todo: key, related_to: strings, after: strings,
+  started_agents: list(shape<{ machine_id: string; session_id: string }>({ machine_id: key, session_id: key })), wake: string, new_agent: string, reuse_todo: key, related_to: strings, after: strings,
   queue: shape<NonNullable<PlanTask["queue"]>>({}, { claimed: boolean, blockers: strings }),
   error: string, error_code: string, error_args: stringMap, retry_with: strings, brief,
 });

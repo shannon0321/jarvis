@@ -69,8 +69,7 @@ func TestSupervisionMessageLinksTheWaitingTerminalWithoutItsInput(t *testing.T) 
 	ctx := context.Background()
 	row := ttyRow("box", "s1abcdef", proto.StatusWorking)
 	f.setSessions("box", row)
-	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "s1abcdef", "text": "go on",
-		"task": map[string]any{"title": "Ship the release", "done_when": []string{"tag pushed"}}}); err != nil {
+	if _, err := giveTask(t, s, "conv1", "s1abcdef", "go on", map[string]any{"title": "Ship the release", "done_when": []string{"tag pushed"}}); err != nil {
 		t.Fatal(err)
 	}
 	todo := onlyTodo(s)

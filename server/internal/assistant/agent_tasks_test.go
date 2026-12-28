@@ -251,7 +251,8 @@ func TestAgentTaskWorkerCannotHandOutTasks(t *testing.T) {
 		return false
 	})
 	started := onlyTodo(s)
-	if _, err := s.runTool(ctx, "server", "conv1", "task_plan", args); err != nil {
+	again := json.RawMessage(strings.Replace(string(args), `"title"`, `"agent":"new: parallel","title"`, 1))
+	if _, err := s.runTool(ctx, "server", "conv1", "task_plan", again); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "second task's linked agent", func() bool {
@@ -290,7 +291,7 @@ func TestAgentTaskWorkerCannotHandOutTasks(t *testing.T) {
 // is listed outside this manager's assistant directory, #10801): one this manager's assistant opened, by its own
 // records (the apps' and a channel's or an extension's POST /api/v1/assistant/conversations and the main conversation),
 // and a headless one in any manager's assistant directory (another manager's, left on a
-// computer that moved here). agent_send with a task refuses them too. An app's New Agent still becomes a task, both ways.
+// computer that moved here). task_plan refuses to name them too. An app's New Agent still becomes a task, both ways.
 func TestAssistantConversationsListedAsAgentsAreNoTasks(t *testing.T) {
 	ctx := context.Background()
 	const drifted = "/home/me/.persona/assistant/reports" // an older node's row at rest, where a `cd` left it
@@ -319,7 +320,7 @@ func TestAssistantConversationsListedAsAgentsAreNoTasks(t *testing.T) {
 		}
 		return n
 	}
-	// noTask: id's turn end made no todo and did not even read its turn, and agent_send with a task refuses it as an
+	// noTask: id's turn end made no todo and did not even read its turn, and a plan that names it is refused, as it is an
 	// assistant conversation.
 	noTask := func(t *testing.T, s *Service, f *fakeHub, id, cwd string) {
 		t.Helper()
@@ -329,12 +330,12 @@ func TestAssistantConversationsListedAsAgentsAreNoTasks(t *testing.T) {
 		if n := todoCount(s); n != 0 || itemReads(f) != reads {
 			t.Fatalf("turn end: %d todos, %d reads of its turn", n, itemReads(f)-reads)
 		}
-		if len(id) < 8 { // agent_send needs 8 characters of an id
+		if len(id) < 8 { // a plan names a session by at least 8 characters
 			return
 		}
-		_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": id, "text": "go on", "task": map[string]any{"title": "t"}})
+		_, err := giveTask(t, s, "conv1", id, "go on", map[string]any{"machine": "server"})
 		if err == nil || !strings.Contains(err.Error(), "assistant conversation") || todoCount(s) != 0 {
-			t.Fatalf("agent_send with a task: %v, %d todos", err, todoCount(s))
+			t.Fatalf("a plan that names it: %v, %d todos", err, todoCount(s))
 		}
 	}
 	// opened is the conversation a POST /api/v1/assistant/conversations opens with headers (role, extension) and body.
@@ -406,16 +407,16 @@ func TestAssistantConversationsListedAsAgentsAreNoTasks(t *testing.T) {
 		if got := todoCount(s); got != 0 {
 			t.Fatalf("an ordinary turn automatically adopted the app-opened Agent: %d todos", got)
 		}
-		if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "a1000001", "text": "go on", "task": map[string]any{"title": "take over"}}); err != nil {
+		if _, err := giveTask(t, s, "conv1", "a1000001", "go on", map[string]any{"machine": "server", "title": "take over"}); err != nil {
 			t.Fatalf("explicitly supervise a1000001: %v", err)
 		}
 		if todo := onlyTodo(s); len(todo.Agents) != 1 || todo.Agents[0].SessionID != "a1000001" {
 			t.Fatalf("explicit adoption: todo = %+v", todo)
 		}
 		listed(f, "a2000001", "/home/me/code/app")
-		if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "a2000001", "text": "go on", "task": map[string]any{"title": "take over"}}); err != nil ||
+		if _, err := giveTask(t, s, "conv1", "a2000001", "go on", map[string]any{"machine": "server", "title": "take over it as well"}); err != nil ||
 			todoCount(s) != 2 {
-			t.Fatalf("agent_send with a task: %v, %d todos", err, todoCount(s))
+			t.Fatalf("a plan that names it: %v, %d todos", err, todoCount(s))
 		}
 	})
 }

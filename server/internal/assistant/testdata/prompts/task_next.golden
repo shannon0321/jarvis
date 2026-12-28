@@ -1,0 +1,42 @@
+(Persona: new task todo_example2. todo_example1 is closed. Files may have changed since 12-28 11:36, so read again what you rely on. Work in /code/app.)
+
+----
+
+(Persona: new task todo_example2.)
+
+----
+
+(Persona: todo_example1 “Remove the noisy alarm” was about the same subject. If this builds on it, first read with a2a_read what its Agent did (session session-example).)
+
+Is it quiet?
+
+----
+
+(Persona: the Agent that knows this cannot go on with it. This is the record of its earlier task todo_example1 “Remove the noisy alarm”.
+
+Recorded criteria:
+- It is quiet
+
+Previous Agent (session session-example). Read what it did and decided with a2a_read before you go on. Its last reply was:
+
+The rule is gone.)
+
+Is it quiet?
+
+----
+
+(Persona: continue task todo_example1, "Remove the noisy alarm". Use the same task ID in reports.
+
+Previous Agent "Alarm cleaner" (session session-example). Read what it did and decided with a2a_read before you go on. Its last reply was:
+
+The rule is gone.)
+
+Finish it.
+
+----
+
+(Persona: continue task todo_example1, "Remove the noisy alarm". Read it with todo_get before working. Its record holds the scope, review history, evidence and decisions. Use the same task ID in reports.
+
+Previous Agent "Alarm lead" (session session-example).)
+
+Go on.

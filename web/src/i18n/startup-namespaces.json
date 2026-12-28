@@ -29,6 +29,7 @@
   "assistant-readiness.probe_",
   "assistant-readiness.request_id",
   "assistant-tasks.control_",
+  "assistant-tasks.new_agent_why",
   "assistant-tasks.personal_complete",
   "assistant-tasks.review_accepted",
   "assistant-tasks.review_pending",

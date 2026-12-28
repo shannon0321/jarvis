@@ -43,8 +43,10 @@ func (b *Book) ReplaceAgent(ctx context.Context, store AgentSeatStore, id string
 		return false, db.ErrTodoCompleted
 	}
 	if owner := q.ActiveOwner([2]string{next.MachineID, next.SessionID}); owner != "" && owner != id {
-		q.Close()
-		return false, db.ErrTodoAgentAssigned
+		if on := q.Item(owner); on != nil && on.DoneAt == nil { // finished work holds nobody
+			q.Close()
+			return false, db.ErrTodoAgentAssigned
+		}
 	}
 	rows := make([]db.TodoAgentRow, 0, len(previous))
 	leaving := make([]TodoAgent, 0, len(previous))

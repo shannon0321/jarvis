@@ -1012,8 +1012,12 @@ tests read and a preview can serve.
 - **What started a turn of Main never decides how the turn is drawn**: a supervisor's report, a schedule, another
   conversation, an answered decision and the owner's own message all head the same words and the same execution rows. The
   trigger's own card or line says what came in and folds nothing but its own text; a report is the head of the first row.
-- **Dispatch anchors** (`TaskAnchor.tsx`): each of several tasks handed out is one line under the row, which leads to it. The pointer on
+- **Dispatch anchors** (`TaskAnchor.tsx`): each of several tasks handed out is one line under the row, which leads to it. Its end says
+  where it runs and, when an agent that knows the subject could have gone on, why it takes a new one; a phone leaves that to the
+  title. The card of a single task says the reason under its title. The pointer on
   it, on its row or on its mark in the strip lights all of them.
+- **A plan held because an agent already knows the subject** is a grey step that opens to the offer, never a failure: the
+  assistant chooses, and the plan it sends next is what the row tells.
 - **Motion** says what happened and nothing else: a row glides to its new place (`Glide.tsx`) and lies over no other on the way; finished
   work draws its tick, stands 2.3 s, then folds into today's count, which rolls over. Under `prefers-reduced-motion` places change without travel.
 - **Unknown is not empty.** While a list loads, could not be read, or belongs to an offline assistant, no surface says

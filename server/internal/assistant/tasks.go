@@ -130,6 +130,19 @@ type PlanTask struct {
 	// opened that has no agent yet, such as the todo a Lark topic opened (feishu_thread_open.go). Checked when the
 	// plan is made and again when it starts; it is not what the apps send back with an edit.
 	ReuseTodo string `json:"reuse_todo,omitempty"`
+	// Agent: the Agent the planner named for the task (task_plan's agent), which takes its seat; Wake, whether it ran
+	// already or is resumed for it; PlannedBy, whose word it gets: the owner's own to that Agent comes first (ownerfence).
+	// NewAgent: why the planner wants a new one instead. Follows: the finished to-do on the same subject, whose record a
+	// new Agent is pointed to.
+	Agent     *agents.Ref `json:"agent,omitempty"`
+	Wake      string      `json:"wake,omitempty"`
+	PlannedBy agents.Ref  `json:"planned_by,omitzero"`
+	NewAgent  string      `json:"new_agent,omitempty"`
+	Follows   string      `json:"follows,omitempty"`
+	who       string      // task_plan's agent as the call gave it
+	asked     bool        // planned by a model's call, which chooses before somebody new starts on a known subject
+	joins     bool        // the named Agent joins the Agents at work on ReuseTodo (startJoin)
+	runs      startPick   // the launcher and model the task would start on
 	// Supersedes: the open to-do this task replaces (task_plan's supersedes), closed when its to-do starts (task_brief.go supersedeOnStart).
 	Supersedes string `json:"supersedes,omitempty"`
 	// Role distinguishes workers from internally attached supervisors and supervisors in legacy stored plans.
@@ -293,8 +306,8 @@ const (
 	feedMemory   = "memory"   // body: knowledge.MemoryChange (fleet_tools.go)
 )
 
-// routedFromAssistant is a routed item's from when Persona wrote it to the task's agent (agent_send with a task,
-// an interrupt's text, a rework): the apps draw it folded, as Persona's, not as the user's bubble (#1542). What the
+// routedFromAssistant is a routed item's from when Persona wrote it to the task's agent (a message on its
+// task, an interrupt's text, a rework): the apps draw it folded, as Persona's, not as the user's bubble (#1542). What the
 // user sent (a task card's Message, a decision relayed from Lark) has no from.
 const routedFromAssistant = "assistant"
 

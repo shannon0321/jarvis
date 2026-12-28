@@ -84,5 +84,10 @@ func (s *Service) validateTaskWorkspace(ctx context.Context, t *PlanTask) error 
 	if t.backendWorkspace() {
 		return s.resolveBackendTask(ctx, t)
 	}
+	if t.Agent != nil {
+		if c, ok := s.session(ctx, t.Agent.Machine, t.Agent.Session); ok && t.Cwd == c.Cwd {
+			return nil // it is there; once that folder is gone, a new Agent opens in its repository (launchTaskSeat)
+		}
+	}
 	return s.taskWorkflow.ValidateDirectory(ctx, t.Machine, t.Cwd, t.CreateDir)
 }

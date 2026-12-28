@@ -477,28 +477,6 @@ func TestMainWorkerInstructionSettlesTheCurrentReport(t *testing.T) {
 	}
 }
 
-func TestReplacingSupervisorClearsPersistedQuestion(t *testing.T) {
-	s, f := newQuietServiceOn(t, todoTestDB(t))
-	root := startTaskLeader(t, s, f)
-	holdDigests(s)
-	escalate(t, s, "question", "Should I keep this assignment?")
-	next := boxAgent("next-worker")
-	f.setSessions("box", boxAgent("s1"), next)
-	if _, err := runJSON(t, s, root.Origin, "agent_send", map[string]any{
-		"session_id": next.SessionID, "text": "Continue the existing task.",
-		"task": map[string]any{"todo_id": root.ID, "replace_leader": "s1"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if e := storedEscalation(t, s, root.ID); e != nil {
-		t.Fatalf("old supervisor's question survived on disk: %v", e)
-	}
-	until := time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339)
-	if _, err := runJSON(t, s, root.Origin, "task_review", withTodo(root.ID, waitTaskArgs("Wait for CI", until, ""))); err != nil {
-		t.Fatalf("old question still blocks wait: %v", err)
-	}
-}
-
 // While its closeout awaits Main, the supervisor that submitted it cannot ask a question that would block that very
 // acceptance: it is told to report progress instead, and Main closes out. Its other reports still go through.
 func TestTheCloseoutSupervisorsQuestionIsRefusedWhileMainDecides(t *testing.T) {

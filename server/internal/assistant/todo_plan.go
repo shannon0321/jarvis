@@ -44,16 +44,6 @@ func (s *Service) createTodoFromWithImages(ctx context.Context, title, notes, in
 	return s.insertTodo(ctx, row, bindings...)
 }
 
-// createPieceTodo inserts a request piece with its links during adoption, before the Agent is linked.
-func (s *Service) createPieceTodo(ctx context.Context, conversation, title, notes string, plan db.TodoEdit, bindings ...*repository.CreateBindings) (Todo, error) {
-	now := time.Now().UTC()
-	row := db.TodoRow{ID: "todo_" + randomHex(8), Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now,
-		Origin: conversation, Quiet: s.quietTask(ctx, conversation)}
-	plan.Title, plan.Notes, plan.Done = nil, nil, nil
-	plan.Apply(&row, now)
-	return s.insertTodo(ctx, row, bindings...)
-}
-
 // editTodo makes edit e to todo id as the user's PATCH does: stored, put into memory, the apps and the hub told; a
 // todo it closes has its outcome recorded and a question's to-do answered as dropped. db.ErrTodoNotFound when it is not
 // there.

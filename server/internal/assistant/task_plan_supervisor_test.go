@@ -356,19 +356,16 @@ func TestTaskPlanSupervisorSchemaValidationAndLegacyDeserialization(t *testing.T
 	}
 }
 
-func TestAgentSendTaskSupervisorOverride(t *testing.T) {
+func TestNamedAgentTaskSupervisorOverride(t *testing.T) {
 	t.Run("skip supervisor", func(t *testing.T) {
-		ctx := t.Context()
 		s, f := newQuietServiceOn(t, todoTestDB(t))
-		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 		f.setSessions("box", boxAgent("w1000001"))
 
-		res, err := s.runTool(ctx, "server", "conv1", "agent_send",
-			sendArgs("w1000001", "Check service status.", `{"title":"Check status","done_when":["Status reported"],"supervisor":false}`))
+		res, err := giveTask(t, s, "conv1", "w1000001", "Check service status.", map[string]any{"done_when": []string{"Status reported"}, "supervisor": false})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(res, "close it with task_review") {
+		if !strings.Contains(res, "Review it with task_review") {
 			t.Fatalf("receipt should reflect direct Main supervision: %q", res)
 		}
 		todo := onlyTodo(s)
@@ -378,44 +375,23 @@ func TestAgentSendTaskSupervisorOverride(t *testing.T) {
 		reviewWaits(t, s, todo.ID)
 		waitFor(t, "stop routed to main", func() bool { return len(f.noticesTo("conv1")) == 1 })
 		if _, hasSup := supervisorAgentOf(s, todo.ID); hasSup || f.agentCount() != 0 {
-			t.Fatalf("supervisor launched despite agent_send supervisor:false (starts=%d)", f.agentCount())
+			t.Fatalf("supervisor launched despite supervisor:false (starts=%d)", f.agentCount())
 		}
 	})
 
 	t.Run("require supervisor", func(t *testing.T) {
-		ctx := t.Context()
 		s, f := newQuietServiceOn(t, todoTestDB(t))
-		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 		f.setSessions("box", boxAgent("w2000001"))
 
-		res, err := s.runTool(ctx, "server", "conv1", "agent_send",
-			sendArgs("w2000001", "Refactor storage layer.", `{"title":"Refactor storage","done_when":["Tests pass"],"supervisor":true}`))
+		res, err := giveTask(t, s, "conv1", "w2000001", "Refactor storage layer.", map[string]any{"done_when": []string{"Tests pass"}, "supervisor": true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(res, "Supervisor Agent follows up") {
-			t.Fatalf("receipt should reflect Supervisor Agent follow-up: %q", res)
+		if !strings.Contains(res, "supervisor Agent is pending") {
+			t.Fatalf("receipt should name the coming supervisor Agent: %q", res)
 		}
 		todo := onlyTodo(s)
 		reviewWaits(t, s, todo.ID)
-		waitFor(t, "supervisor launched for agent_send task", func() bool { _, ok := supervisorAgentOf(s, todo.ID); return ok })
-	})
-
-	t.Run("matches supervisor with todo_id and treats null as reply", func(t *testing.T) {
-		ctx := t.Context()
-		s, f := newQuietServiceOn(t, todoTestDB(t))
-		f.setSessions("box", boxAgent("w3000001"), boxAgent("w3000002"))
-		existing := onBoxTask(t, s, "w3000001", "conv1", false, "Existing done")
-
-		if _, err := s.runTool(ctx, "server", "conv1", "agent_send",
-			sendArgs("w3000002", "Help out.", `{"todo_id":"`+existing.ID+`","supervisor":true}`)); err == nil || !strings.Contains(err.Error(), "has no supervisor Agent") || len(sendsTo(f, "box", "w3000002")) != 0 {
-			t.Fatalf("conflicting supervisor: %v", err)
-		}
-		if _, err := s.runTool(ctx, "server", "conv1", "agent_send", sendArgs("w3000002", "Help out.", `{"todo_id":"`+existing.ID+`","supervisor":false}`)); err != nil {
-			t.Fatalf("matching supervisor: %v", err)
-		}
-		if givenTask(json.RawMessage(`{"supervisor":null}`)) != nil {
-			t.Fatal("null supervisor should be treated as an empty reply task")
-		}
+		waitFor(t, "supervisor launched for the named Agent's task", func() bool { _, ok := supervisorAgentOf(s, todo.ID); return ok })
 	})
 }

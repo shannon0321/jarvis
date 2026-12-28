@@ -1424,26 +1424,6 @@ func (s *Service) undoJoin(ctx context.Context, id string, a TodoAgent, startErr
 	return err
 }
 
-// attachMember is agent_send's task.todo_id on a to-do with no supervisor Agent: the Agent joins as a member, the brief goes with the text.
-func (s *Service) attachMember(ctx context.Context, self string, am Device, c proto.Session, task sendTask) (*handedTask, error) {
-	return s.attachMemberAs(ctx, self, self, am, c, task)
-}
-
-// attachMemberAs is attachMember for a to-do that supervisor supervises: self, or the supervisor Agent that supervises
-// the to-do's members (attachWorker); its ledger and its one supervisor stay as they are.
-func (s *Service) attachMemberAs(ctx context.Context, self, supervisor string, am Device, c proto.Session, task sendTask) (*handedTask, error) {
-	if t, busy := s.openTodoOfAgent(am.ID, c.SessionID); busy {
-		return nil, fmt.Errorf("%s works for task %s (%q) already: only an Agent on no open task joins a to-do; nothing was sent", agentLabel(c), t.ID, t.Title)
-	}
-	before, _ := s.todoNow(strings.TrimSpace(task.TodoID))
-	t, brief, err := s.memberJoin(ctx, supervisor, task.TodoID, am, c, task.Title, task.DoneWhen, 0)
-	if err != nil {
-		return nil, fmt.Errorf("%w; nothing was sent", err)
-	}
-	return &handedTask{todo: t, self: self, supervisor: supervisor, brief: brief, member: true, startError: before.StartError,
-		run: SessionRef{MachineID: am.ID, SessionID: c.SessionID}}, nil
-}
-
 // settleMemberSignals brings the waiting session-bound signals of t in line with its members, in memory and in the
 // durable outbox: those of an Agent that left are dropped, the others get the ids a to-do with this many members uses.
 func (s *Service) settleMemberSignals(ctx context.Context, t Todo) {

@@ -1,4 +1,4 @@
-Message or assign. Resume with task unless this Agent holds your open task. Queued text follows this turn. Check held, expired or unconfirmed input. Chats take text only. Owner approves settings.
+Message an Agent at work for you: steer, answer, interrupt, change settings. task_plan hands out work. Queued text follows this turn. Check held, expired or unconfirmed input. Chats take text only. Owner approves settings.
 
 ```json
 {
@@ -28,6 +28,10 @@ Message or assign. Resume with task unless this Agent holds your open task. Queu
         "auto_compact_tokens": {"type": "integer", "minimum": 1}
       }
     },
+    "next_check_in": {
+      "type": "string",
+      "description": "Look at its task then, such as 30m."
+    },
     "attachments": {
       "type": "array",
       "maxItems": 8,
@@ -45,36 +49,6 @@ Message or assign. Resume with task unless this Agent holds your open task. Queu
         "head": { "type": "string" },
         "check": { "type": "string" },
         "until": { "type": "string" }
-      }
-    },
-    "task": {
-      "type": ["object", "null"],
-      "additionalProperties": false,
-      "description": "Assignment. done_when joins text.",
-      "properties": {
-        "check_in": {"type": "string", "description": "First check, default 20m."},
-        "title": {
-          "type": "string",
-          "description": "Short, owner's language."
-        },
-        "done_when": {
-          "type": "array",
-          "maxItems": 6,
-          "items": { "type": "string" },
-          "description": "Checkable results (≤300c)."
-        },
-        "todo_id": {
-          "type": "string",
-          "description": "Open to-do."
-        },
-        "replace_leader": {
-          "type": "string",
-          "description": "Idle leader or sole executor of todo_id ([machine/]session_id, 8+)."
-        },
-        "part_of": {
-          "type": "string", "description": "Related task; default its last, \"\": none."
-        },
-        "supervisor": {"type": "boolean"}
       }
     }
   }

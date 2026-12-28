@@ -88,7 +88,6 @@ type A2AMessage struct {
 	Title, Machine, Session string // the sending session
 	Text                    string
 	Scope, Deliverable      string
-	MaxTurns                int
 	// Terminal: the recipient answers from a terminal through its node's program, Executable, encoded as a JSON string,
 	// never shell code (as TaskHandoff's, #13893): `personad` is not always on such an Agent's PATH, and stands in only
 	// when the node names no program. Otherwise it has the a2a_send tool.
@@ -134,10 +133,18 @@ func RenderA2AUndelivered(n A2AUndelivered) string {
 type TaskSuccessor struct {
 	Todo, Title, Notes, Brief                       string
 	Previous, PreviousID, LastReply, Worktree, Text string
+	Earlier                                         string // not the same task: the record is of this to-do, whose Agent cannot do the new one
+	Follows, FollowsTitle, FollowsAgent             string // an earlier to-do on the same subject, and the session of its Agent
 	Criteria                                        []string
+	Lead                                            bool // it supervises the task: it reads the record with todo_get, a worker has a2a_read
 }
 
 func RenderTaskSuccessor(t TaskSuccessor) string { return render("agents/task_successor", t) }
+
+// TaskNext starts new task Todo in an Agent that finished Last at Since. Cwd is where it works when not where it runs.
+type TaskNext struct{ Todo, Last, Since, Cwd string }
+
+func RenderTaskNext(t TaskNext) string { return render("agents/task_next", t) }
 
 // TaskLeader is the model-only role for a supervisor Agent.
 type TaskLeader struct {
@@ -288,9 +295,7 @@ func RenderTaskReviewCancelled(id, title string) string {
 	return render("agents/task_review_cancelled", struct{ ID, Title string }{id, title})
 }
 
-// RenderTaskReviewReuse names the Agent whose work was accepted.
-func RenderTaskReviewReuse(machine, session string) string {
-	return " " + render("agents/task_review_reuse", struct{ Machine, Session string }{machine, session})
-}
+// RenderTaskReviewReuse says how what follows accepted to-do id goes to the Agent that did it.
+func RenderTaskReviewReuse(id string) string { return " " + render("agents/task_review_reuse", id) }
 
 func RenderFreeAgentsHeading() string { return render("agents/free_agents_heading", nil) }

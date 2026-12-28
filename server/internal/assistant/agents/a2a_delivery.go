@@ -275,8 +275,6 @@ func (s *Domain) a2aAnswered(ctx context.Context, st Store, id string, resumed b
 		switch {
 		case err == nil:
 			m.State, m.Why = a2aDelivered, ""
-		case errors.Is(err, ErrSpawnBudgetExhausted):
-			m.State, m.Why = a2aFailed, why
 		case resumed && code == proto.CodeAgentStopped:
 			m.State, m.Why = a2aFailed, errA2AOwnStop.Error()
 		case code == proto.CodeWorkdirGone || code == proto.CodeNoFolder || resumed && a2aResumeImpossible(code):

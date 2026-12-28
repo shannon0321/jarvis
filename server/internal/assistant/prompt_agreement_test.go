@@ -286,13 +286,13 @@ func TestReferencesAgreeWithTheToolSchemas(t *testing.T) {
 		return b.String()
 	}
 	for _, c := range []promptClaim{
-		{"task_plan", "task_plan", false, []string{"on_done", "wake", "part_of", "todo_id", "supervisor"}},
+		{"task_plan", "task_plan", false, []string{"on_done", "wake", "part_of", "todo_id", "agent", "supervisor"}},
 		{"task_plan", "task_review", false, []string{"wait"}},
 		{"task_review", "task_review", false, []string{"accept", "rework", "wait", "close", "evidence", "gaps", "criteria", "approve_question", "in", "summary", "also_done"}},
 		{"task_review", "task_review", false, []string{"label", "actor", "link", "after"}},
 		{"task_review", "task_review", false, []string{"verification", "criterion", "criterion_id", "subject_fingerprint", "policy", "result", "proof", "ttl"}},
 		{"task_review", "todo_update", false, []string{"checks", "done_when", "why"}},
-		{"agent_send", "agent_send", false, []string{"todo_id", "part_of", "handoff", "receiving_todo_id", "interrupt", "supervisor"}},
+		{"agent_send", "agent_send", false, []string{"todo_id", "handoff", "receiving_todo_id", "interrupt", "next_check_in"}},
 		{"agent_send", "agent_send", true, []string{"next_check_in"}},
 	} {
 		schema := c.schema()

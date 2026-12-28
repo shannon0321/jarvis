@@ -13,7 +13,7 @@ function PlanHandoffs({ plan }: { plan: TaskPlan }) {
       const id = planTaskTodo(plan, i, s.todos);
       // a later plan that continued the to-do holds it now; this plan's todo_id was cleared then (tasks_start.go)
       const superseded = Boolean(id && !task.todo_id && Object.values(plans).some((p) => p.id !== plan.id && p.tasks.some((x) => x.todo_id === id)));
-      return taskHandoffs(id ? s.todos.find((x) => x.id === id) : undefined, { key: `${plan.id}/${i}`, title: task.title, preview: task.prompt, error: task.error, todoId: id, targets: task.started_agents, superseded, task }, "created", plans, s.todosLoaded, s.todos);
+      return taskHandoffs(id ? s.todos.find((x) => x.id === id) : undefined, { key: `${plan.id}/${i}`, title: task.title, preview: task.prompt, error: task.error, todoId: id, targets: task.started_agents, superseded, task }, feedWake(task.wake), plans, s.todosLoaded, s.todos);
     }),
   );
   return <HandoffCards handoffs={handoffs} />;

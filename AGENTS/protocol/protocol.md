@@ -409,7 +409,7 @@ The main API's shared error handling keeps the `error` text and adds a stable `c
 | `rate_limited` | 429 | The source is banned after authentication failures; wait per `Retry-After` |
 | `token_store_unavailable` | 503 | The hub could not look the credential up (its database did not answer), so this says nothing about the credential: never treat it as revoked; retry per `Retry-After`. Not counted as an authentication failure |
 | `bad_request` | 400 | Bad parameter / JSON; `retryable: false` |
-| `not_found` / `method_not_allowed` | 404 / 405 | Resource doesn't exist / method not supported; `retryable: false`. A node's `not_found` is 404 too: a session its computer does not have or has no transcript for (`…/items`, `…/items/{iid}/full`, `…/items/{iid}/image`, `…/items/{iid}/visualization`), a file that is not there. Through a node call `error` is a plain summary in the request's language and `detail` the node's words. For a session's history it adds `reason`: `no_transcript` (the computer has a record of the session, but no transcript to read: its file is gone, or it never got a message) or `unknown_session` (the computer has no record of the id; records older than 60 days are not loaded, so this does not mean it never existed), and `error` is the sentence for that reason. A node gives `unknown_session` only once its records have come from the hub on its current connection: none while they load, nor while a load that failed is tried again. It gives no reason for a conversation an Agent runtime runs (its history is the runtime's, also while the runtime is not connected). Only for an `agy-…` id does it pass on the runtime's own `unknown_session`, which rules out a start: the runtime has read its whole inventory, no start of the id is under way, no runner of another generation is alive, and no server was ever launched for the id. A `not_found` without a known `reason` (a node that sends none, an Agent runtime's own answer, a missing file) keeps the plain summary. An older page (`before_seq`) of a session the computer knows but has no transcript for is not an error: an empty page with `has_more: false`, which ends paging |
+| `not_found` / `method_not_allowed` | 404 / 405 | Resource doesn't exist / method not supported; `retryable: false`. A node's `not_found` is 404 too: a session its computer does not have or has no transcript for (`…/items`, `…/items/{iid}/full`, `…/items/{iid}/image`, `…/items/{iid}/visualization`), a file that is not there. Through a node call `error` is a plain summary in the request's language and `detail` the node's words. For a session's history it adds `reason`: `no_transcript` (the computer has a record of the session, but no transcript to read: its file is gone, or it never got a message) or `unknown_session` (the computer has no record of the id; records older than 60 days are not loaded, so this does not mean it never existed), and `error` is the sentence for that reason. A node gives `unknown_session` only once its records have come from the hub on its current connection: none while they load, nor while a load that failed is tried again. It gives no reason for a conversation an Agent runtime runs (its history is the runtime's, also while the runtime is not connected). Only for an `agy-…` id does it pass on the runtime's own `unknown_session`, which rules out a start: the runtime has read its whole inventory, no start of the id is under way, no runner of another generation is alive, and no launch record is left for the id. A `not_found` without a known `reason` (a node that sends none, an Agent runtime's own answer, a missing file) keeps the plain summary. An older page (`before_seq`) of a session the computer knows but has no transcript for is not an error: an empty page with `has_more: false`, which ends paging |
 | `gone` | 410 | The interaction is no longer pending, etc.; `retryable: false` |
 | `conflict` | 409 | A conflict with no more specific code |
 | `input_draft` / `dialog_open` / `prompt_changed` | 409 | The send or answer was explicitly refused; `retryable: false`, `delivered: none`, see below. `POST /api/v1/todos/{id}/accept` answers these 423 instead: clients read any 409 there as "already handled" |
@@ -4604,6 +4604,15 @@ satisfied. The optional `launch_state` describes a dependent to-do before it has
 Manager has a live attempt, and `unconfirmed` means a persisted claim has no live attempt or linked worker.
 Clients resolve prerequisite titles from the to-dos they can read and tolerate the field being absent.
 
+**Who does a planned task.** Without `agent`, a task starts a new Agent. When a free Agent on the same computer,
+launcher and model finished work on the same subject, or an open to-do or an Agent at work looks like the same work,
+nothing of the batch starts and nothing is written: the refusal (`error_code: agent_offered`) lists them, and the caller
+plans again with `agent`: a to-do ID (the Agent that did it) or a session ID to go on with that Agent, or `new: <why>`.
+The manager never picks one itself, and starts of its own never ask. A named Agent keeps its computer, launcher, model
+and conversation. While it is on another to-do the task waits as behind a prerequisite, which `prerequisite_blockers`
+names. One that cannot come back leaves the task to a new Agent. With `todo_id`, the named Agent joins the Agents at work
+on that to-do, or takes it over when they rest. The author of a piece of work cannot be named to verify it.
+
 **Explicit to-do relations.** Main can populate `related_to` on a `task_plan` entry, `todo_create`, or `todo_update`.
 A plan accepts existing to-do IDs and one-based references to its own entries such as `"#1"`. Plan links are recorded
 when the real to-dos exist. An update replaces the selected to-do's incident edges, with `[]` clearing them. Each linked
@@ -4663,7 +4672,11 @@ in plan order (a task without `todo_id` did not start and has no link); no extra
            "done_when":["PR merged into master"],   // the criteria; clients display them and don't send them back on start
            "brief":{…},                 // the hub's: the brief as it will be kept (the to-do's `brief` above), for the card to show before Start; never sent back
            "reuse_todo":"todo_…",       // optional: the to-do the task runs on instead of a new one (task_plan's per-task `todo_id`); the web app neither sends it back nor changes it
-           "todo_id":"todo_…",          // assigned on dispatch
+           "agent":{"machine_id":"…","session_id":"…"},"wake":"active|resumed",   // optional: the Agent named for the task, and whether it ran already or is resumed for it
+           "planned_by":{"machine_id":"…","session_id":"…"}, // with agent: the conversation or supervisor Agent that named it
+           "new_agent":"final review",  // optional: why the planner wanted a new Agent although it could name one
+           "follows":"todo_…",          // optional: the finished to-do on the same subject, whose record a new Agent is pointed to
+           "todo_id":"todo_…",          // assigned on dispatch; absent on a task whose Agent joined `reuse_todo`
            "error":"",                   // why the Agent didn't start
            "error_code":"launcher_missing","error_args":{"where":"terminal","launcher":"…","pane_shell":"bash"},
            "retry_with":["claude"]}]}   // the hub's (feature task_retry_launcher): its launcher could not start on that computer, so the others there a Retry may name, the first suggested
@@ -4687,9 +4700,9 @@ in plan order (a task without `todo_id` did not start and has no link); no extra
 {"id":"feed_…","conversation":"…","at":"...","kind":"plan|task|answered|receipt|routed|today|message|review|report|notice|brief","ref":"plan_…, todo_…, a date or an Inbox entry id",
  "body":{…}}
 // plan: ref is the plan id, no body; task: ref is the to-do id; body {"wake":"active|resumed"} when the task was made of an Agent
-//   it did not start (the web's hand-off badge): resumed when agent_send with a task resumed a closed Agent, active for an
-//   Agent running already (agent_send with a task, an Agent that became a task when its turn ended, a task
-//   moved to this conversation); no body when the task started its Agent
+//   it did not start (the web's hand-off badge): active for an Agent running already (one that became a task when its turn
+//   ended, a task moved to this conversation), resumed for a closed one a record from before task_plan named Agents
+//   brought back; no body otherwise: a planned task's own `wake` says it
 // answered: {"question":"Use Bash","answer":"Approved · don't ask again for this kind",
 //           "items":[{"question":"Use Bash\nnpm test\nReason: run the tests","answer":"Approved · don't ask again for this kind"}]}
 //   question / answer are the one-line summary shown when collapsed (squashed to one line, cut at 120 characters); a record may have only these two.
@@ -4720,7 +4733,7 @@ in plan order (a task without `todo_id` did not start and has no link); no extra
 //   Clients draw a batch as one card and a handled receipt as a grey line.
 // routed: {"text":"…"} (the note sent to the Agent when the supervisor sends work back is also a routed);
 //         "interrupted":true when the assistant stopped the Agent's turn first and then told it (agent_send with interrupt)
-//         "from":"assistant" when Persona wrote it (agent_send with task, an interrupt's text, a rework): the web app folds it (a line, or the task card's
+//         "from":"assistant" when Persona wrote it (an agent_send that resumed or interrupted the Agent, a rework): the web app folds it (a line, or the task card's
 //         "N instructions sent") instead of the user's bubble; what the user sent has no from
 //         "relay":"answer" when the hub worded an answer of the user's for the Agent (a recommendation taken, an option chosen, a reply to a card): drawn like the user's own words
 //         "new_agent":"<session id>","new_agent_machine":"<machine id>" when every Agent of the task had stopped and the message started a new one
@@ -5217,16 +5230,14 @@ the exact tool name. An `agent_send` receipt identifies the target by `machine_i
 For `agent_send`, including a call through `persona_call`, `Item.work_operation` carries the resolved `machine_id`,
 bare `session_id` and optional `session_title` from the receipt. Use this pair for navigation. Older records may
 store the call's original `machine/session` address, which readers split before using it.
-A new assignment for an Agent already on a task supervised by the same conversation can wait in the Manager's
-per-Agent queue. Its receipt has `delivery: "accepted"`, the new `todo_id`, the reserved `input_id` and optional
-`queued_behind` naming the to-do it waited behind when accepted. Readers show that it is queued and that the Agent
-has yet to receive the input. The Manager retains the queue across restarts and dispatches in order when earlier
-assignments close, using that same input ID. Closing the queued to-do before dispatch withdraws it.
+`agent_send` assigns no work. Receipts from when it did can name the new `todo_id` and, with `delivery: "accepted"`,
+`queued_behind`: the to-do the assignment waited behind. Readers show that it was queued.
 A `task_plan` receipt identifies the plan with `plan_id`. Its `count` includes attempted rows and
 `todo_ids` contains only committed tasks, so a partial plan can have fewer IDs than rows.
 A refused call's error result carries `v`, `tool`, a stable `error_code` when available (`proto.WorkRefusal`) and
 an optional localized `reason`. It has no delivery or input ID. Readers use the code and reason to explain the
 refusal and use the recorded text for legacy results. A success receipt never carries `error_code`.
+`agent_offered` is no failure: the caller chooses who does the work ("Tasks and the chat feed").
 The separate `a2a_send` tool retains its JSON response.
 
 Bind output to the original call in its history segment using the parent item or an unambiguous native

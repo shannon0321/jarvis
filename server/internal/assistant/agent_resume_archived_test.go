@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -90,7 +91,7 @@ func TestArchivedAgentResumeUsesNodeStopCause(t *testing.T) {
 	}
 }
 
-func TestArchivedStoppedAgentResumeWithExplicitTask(t *testing.T) {
+func TestAnArchivedAgentIsResumedForATaskThatNamesIt(t *testing.T) {
 	s, f := newQuietService(t)
 	c := stoppedBoxAgent("stop0001")
 	c.Agent, c.SourceKind = "codex", "codex_history"
@@ -100,23 +101,19 @@ func TestArchivedStoppedAgentResumeWithExplicitTask(t *testing.T) {
 	f.answerNode("session.info", func(string, json.RawMessage) (any, error) {
 		return map[string]any{"stop_cause": proto.StopTaskCompleted}, nil
 	})
-	res, err := runResult(t, s, "conv1", "agent_send", map[string]any{
-		"session_id": c.SessionID, "text": "fix the acceptance blocker",
-		"task": map[string]any{"title": "Fix the acceptance blocker", "done_when": []string{"acceptance passes"}},
-	})
+	res, err := giveTask(t, s, "conv1", c.SessionID, "fix the acceptance blocker", map[string]any{"title": "Fix the acceptance blocker", "done_when": []string{"acceptance passes"}})
 	if err != nil {
-		t.Fatalf("resume with explicit task: %s %v", resultText(res), err)
+		t.Fatalf("a task for an archived Agent: %s %v", res, err)
 	}
 	got := onlyTodo(s)
-	if got.ID == "" || !strings.Contains(resultText(res), got.ID) || got.DoneAt != nil ||
+	if got.ID == "" || !strings.Contains(res, got.ID) || got.DoneAt != nil ||
 		got.Supervision == nil || got.Supervision.Supervisor != "conv1" ||
 		len(got.Agents) != 1 || got.Agents[0].SessionID != c.SessionID {
 		t.Fatalf("resume did not establish supervision: %+v", got)
 	}
 	starts := startCalls(f)
-	if len(starts) != 1 || !maps.Equal(withoutAgentSendAnchor(t, res, starts[0]), map[string]any{
-		"resume_session_id": c.SessionID, "prompt": withCriteria("fix the acceptance blocker", "acceptance passes"), "resume_automatic": true,
-	}) || len(sentToAgent(f)) != 0 || taskCardWake(s, "conv1", got.ID) != wakeResumed {
-		t.Fatalf("resume changed the start path or task card: %v", starts)
+	if len(starts) != 1 || starts[0]["resume_session_id"] != c.SessionID || starts[0]["resume_automatic"] != true || len(sentToAgent(f)) != 0 ||
+		!strings.HasSuffix(starts[0]["prompt"].(string), "\n\nfix the acceptance blocker\n\n"+prompts.RenderTaskDoneWhen([]string{"acceptance passes"})) {
+		t.Fatalf("resume: %v", starts)
 	}
 }

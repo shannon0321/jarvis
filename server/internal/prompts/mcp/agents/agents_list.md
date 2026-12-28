@@ -1,4 +1,4 @@
-Find coding Agents (default) or Persona assistant conversations (kind: "conversations"). Active work and waiting cards appear first, followed by up to ten Free Agents available for related work. Use query to find older and archived Agents. Check reuse=, model= and todo= before sending. Call tool_info("agents_list") for state views and search coverage.
+Find coding Agents (default) or Persona assistant conversations (kind: "conversations"). Active work and waiting cards appear first, followed by up to ten Free Agents available for related work. Use query to find older and archived Agents. reuse= says whether one can go on: name it in task_plan's agent. Call tool_info("agents_list") for state views and search coverage.
 
 ```json
 {

@@ -21,7 +21,7 @@ type specCopiesFixture struct {
 	notes    string
 	doneWhen []string
 	proofs   []string
-	receipt  string // agent_send's answer
+	receipt  string // task_plan's answer
 }
 
 func newSpecCopiesFixture(t *testing.T) specCopiesFixture {
@@ -35,11 +35,10 @@ func newSpecCopiesFixture(t *testing.T) specCopiesFixture {
 		x.doneWhen = append(x.doneWhen, fmt.Sprintf("CRITERION_%d ", i+1)+strings.Repeat("the service answers health checks within the agreed limit ", 4)[:185])
 		x.proofs = append(x.proofs, fmt.Sprintf("PROOF_%d ", i+1)+strings.Repeat("command output line ok ", 22)[:470]+fmt.Sprintf(" END_%d", i+1))
 	}
-	task, _ := json.Marshal(map[string]any{"title": "Release pipeline", "done_when": x.doneWhen})
-	receipt, err := s.runTool(ctx, "server", "conv1", "agent_send", sendArgs("free0001", x.notes, string(task)))
+	receipt, err := giveTask(t, s, "conv1", "free0001", x.notes, map[string]any{"title": "Release pipeline", "done_when": x.doneWhen})
 	todo, ok := s.openTodoOfAgent("box", "free0001")
 	if err != nil || !ok || todo.Supervision == nil {
-		t.Fatalf("agent_send with a task: %q %v", receipt, err)
+		t.Fatalf("a task for the Agent: %q %v", receipt, err)
 	}
 	x.todo, x.receipt = todo, receipt
 	now := time.Now().UTC()
@@ -58,19 +57,19 @@ func newSpecCopiesFixture(t *testing.T) specCopiesFixture {
 }
 
 // The copies of one task's specification that reach the conversation that handed it out, measured on one fixture
-// (before this change: agent_send 1665 B, todo_get 6728 B of text and 12432 B structured, task_review 1484 B): each
+// (before this change: the hand-off 1665 B, todo_get 6728 B of text and 12432 B structured, task_review 1484 B): each
 // receipt names the task (id, title, state) and counts its criteria instead of repeating them, and a default todo_get
 // shows each criterion once, the notes as one line and each proof as a one-line conclusion.
 func TestTaskSpecCopiesStayCompact(t *testing.T) {
 	x := newSpecCopiesFixture(t)
 	ctx := t.Context()
-	for _, want := range []string{x.todo.ID + ` "Release pipeline" [open, task] (done_when: 6 criteria)`, "close it with task_review"} {
+	for _, want := range []string{"Release pipeline → todo " + x.todo.ID, "Agent free0001 takes it.", "Review it with task_review"} {
 		if !strings.Contains(x.receipt, want) {
-			t.Errorf("agent_send receipt lacks %q:\n%s", want, x.receipt)
+			t.Errorf("task_plan receipt lacks %q:\n%s", want, x.receipt)
 		}
 	}
 	if strings.Contains(x.receipt, "CRITERION_") || len(x.receipt) > 600 {
-		t.Errorf("agent_send receipt repeats done_when (%d B):\n%s", len(x.receipt), x.receipt)
+		t.Errorf("task_plan receipt repeats done_when (%d B):\n%s", len(x.receipt), x.receipt)
 	}
 
 	read, err := x.s.toolTodoGetResult(ctx, "server", "conv1", mustJSON(map[string]any{"id": x.todo.ID}), true)
@@ -108,10 +107,10 @@ func TestTaskSpecCopiesStayCompact(t *testing.T) {
 		!strings.Contains(accepted, " Against its brief: 6 of 6 met.") || strings.Contains(accepted, "CRITERION_") || len(accepted) > 450 {
 		t.Errorf("task_review receipt (%d B), want %q and a tally without the criteria:\n%s", len(accepted), want, accepted)
 	}
-	t.Logf("MEASURE agent_send(task) receipt=%d bytes", len(x.receipt))
+	t.Logf("MEASURE task_plan receipt=%d bytes", len(x.receipt))
 	t.Logf("MEASURE todo_get default text=%d bytes structured=%d bytes", len(text), len(read.StructuredContent))
 	t.Logf("MEASURE task_review(accept) receipt=%d bytes", len(accepted))
-	t.Logf("agent_send receipt:\n%s\n---todo_get:\n%s\n---task_review:\n%s", x.receipt, text, accepted)
+	t.Logf("task_plan receipt:\n%s\n---todo_get:\n%s\n---task_review:\n%s", x.receipt, text, accepted)
 }
 
 // todo_get with include_reports=true reads the newest five reports of the to-do whole (each cut at

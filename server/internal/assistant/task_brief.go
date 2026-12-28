@@ -590,15 +590,6 @@ func (s *Service) callerOrigin(ctx context.Context, conversation string) briefRe
 	return s.briefOrigin(ctx, conversation)
 }
 
-// briefFor makes the brief of a task handed out outside a plan (startAgent's task, an adopted agent, an agent that
-// became a task): who asked is origin, the goal its title, done as given. Logged, never fatal: the task goes on.
-func (s *Service) briefFor(ctx context.Context, origin briefRecord, todo Todo, doneWhen []string, expect int) {
-	origin.Goal, origin.DoneWhen, origin.ExpectMinutes = todo.Title, doneWhen, expect
-	if _, err := s.putTaskBrief(ctx, origin, todo.ID); err != nil {
-		s.logf("task %s: brief: %v", todo.ID, err)
-	}
-}
-
 type TaskEstimateEvidence = todorecord.TaskEstimateEvidence
 
 // ---- superseding ----

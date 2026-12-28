@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -34,13 +35,12 @@ func routedFroms(t *testing.T, s *Service, conv string) []string {
 }
 
 // What Persona sends to a task's agent is marked as its own (#1542: the apps fold it instead of drawing the user's
-// bubble): agent_send's hand-off and a rework; what the user sends to the task from its card is not.
+// bubble): a rework; what the user sends to the task from its card is not.
 func TestRoutedFromSaysWhoSentIt(t *testing.T) {
 	s, f := newQuietService(t)
 	secretary(f)
 	ctx := context.Background()
-	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "sec00001", "text": "把周报数据拉一下",
-		"task": map[string]any{"title": "拉周报数据"}}); err != nil {
+	if _, err := giveTask(t, s, "conv1", "sec00001", "把周报数据拉一下", map[string]any{"title": "拉周报数据"}); err != nil {
 		t.Fatal(err)
 	}
 	todo := onlyTodo(s)
@@ -51,7 +51,7 @@ func TestRoutedFromSaysWhoSentIt(t *testing.T) {
 		t.Fatalf("rework: %v", err)
 	}
 	got := routedFroms(t, s, "conv1")
-	if want := []string{routedFromAssistant, "", routedFromAssistant}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+	if want := []string{"", routedFromAssistant}; !slices.Equal(got, want) {
 		t.Fatalf("from: %q, want %q (%s)", got, want, feedKinds(s, "conv1"))
 	}
 }
@@ -62,8 +62,7 @@ func TestLeaderAndBackgroundSupervisionRoutedFeedNeverLeaksToMain(t *testing.T) 
 	s, f := newQuietService(t)
 	secretary(f)
 	ctx := context.Background()
-	if _, err := runJSON(t, s, "main-conv", "agent_send", map[string]any{"session_id": "sec00001", "text": "start work",
-		"task": map[string]any{"title": "self-evolve task"}}); err != nil {
+	if _, err := giveTask(t, s, "main-conv", "sec00001", "start work", map[string]any{"title": "self-evolve task"}); err != nil {
 		t.Fatal(err)
 	}
 	todo := onlyTodo(s)

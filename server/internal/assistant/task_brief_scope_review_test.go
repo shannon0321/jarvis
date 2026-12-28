@@ -54,10 +54,7 @@ func TestTodoUpdateScopeRestoresMainSupervision(t *testing.T) {
 	s, f := newQuietServiceOn(t, todoTestDB(t))
 	ctx := context.Background()
 	secretary(f)
-	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{
-		"session_id": "sec00001", "text": "go on", "task": map[string]any{"title": "Investigate a regression",
-			"done_when": []string{"The investigation report is delivered"}, "expect_minutes": 30},
-	}); err != nil {
+	if _, err := giveTask(t, s, "conv1", "sec00001", "go on", map[string]any{"title": "Investigate a regression", "done_when": []string{"The investigation report is delivered"}}); err != nil {
 		t.Fatal(err)
 	}
 	todo := onlyTodo(s)

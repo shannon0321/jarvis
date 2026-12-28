@@ -50,7 +50,7 @@ func TestAgentSendToAConversationWithoutAnOwnerMessageSendsNoQuote(t *testing.T)
 	if err != nil || !strings.Contains(resultText(res), "Sent to") {
 		t.Fatalf("%q, %v", resultText(res), err)
 	}
-	assertAssignmentReceipt(t, res, "", "delivered")
+	assertSendReceipt(t, res, "delivered")
 	got := f.noticesTo("conv1")
 	if len(got) != 1 || !strings.Contains(got[0], "Status?") || strings.Contains(got[0], `kind="owner-request"`) {
 		t.Fatalf("delivered %q", got)
@@ -62,7 +62,6 @@ func TestAgentSendToAConversationRefusesAgentArguments(t *testing.T) {
 	s, f := newQuietService(t)
 	conversationPair(f)
 	for name, extra := range map[string]map[string]any{
-		"task":           {"task": map[string]any{"title": "x"}},
 		"interrupt":      {"interrupt": true},
 		"context_policy": {"context_policy": map[string]any{"auto_compact_tokens": 120000}},
 		"model":          {"model": "gpt-x"},

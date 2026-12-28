@@ -221,7 +221,6 @@ func (s *Service) todosChanged(ctx context.Context) {
 	s.todoChangedSoon()
 	s.todoReminders.Wake()
 	s.interruptsSoon() // an interrupted receipt of it may read cancelled, rerouted or done now (interruptions.go)
-	s.kickAgentQueue() // an Agent may be free for its next queued task, or a queued to-do closed (task_queue.go)
 }
 
 // todosSettle is how long a {"type":"todos"} waits for the rest of its write. One step of a task writes its to-do from
@@ -1696,6 +1695,7 @@ func (s *Service) closed(ctx context.Context, before Todo, row db.TodoRow) {
 	s.askTodoClosed(context.WithoutCancel(ctx), before.ID, row.Title) // a question's to-do closed unanswered (ask_todo.go)
 	s.archiveClosedSupervisorsSoon(ctx)
 	s.evaluateTodoAfterDependents(ctx, before.ID)
+	s.kickAdmissionQueue() // its Agent may be free for the next task planned for it
 	s.evaluateParentCloseoutForChild(ctx, before.ID)
 	if t, ok := s.todoNow(before.ID); ok && (row.DoneBy == db.DoneByReview || row.DoneBy == db.DoneByCancelled) {
 		// A side conversation's task the main conversation supervised: the planning conversation hears it ended (#4669).

@@ -49,8 +49,7 @@ func TestAgentSendUncertainResume(t *testing.T) {
 			f.setSessions("box", row)
 			resumingNode(f)
 			f.answerNode(tc.failedCall, func(string, json.RawMessage) (any, error) { return nil, nodeAfterWrite })
-			_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": row.SessionID,
-				"text": "Check the figures", "task": map[string]any{"title": "Figures"}})
+			_, err := sendOnTask(t, s, row.SessionID, "Check the figures")
 			want := "check with agent_read before sending again"
 			if tc.full && tc.failedCall == DeviceSessionStart {
 				want = "may have resumed without a first message"
@@ -99,66 +98,35 @@ func routedTexts(s *Service, conv, todoID string) []string {
 	return out
 }
 
-// agent_send with task to a stopped agent resumes it through the user's Resume's node call (session.start with
-// resume_session_id, prompt, and resume_automatic, so the node keeps its launcher, directory and permission mode), the
-// text as its first message; nothing goes through session.send. The agent becomes a supervised task whose card says it
-// was resumed, which agent and why.
+// agent_send to a stopped agent on the caller's own task resumes it through the user's Resume's node call (session.start
+// with resume_session_id, prompt, and resume_automatic, so the node keeps its launcher, directory and permission mode),
+// the text as its first message; nothing goes through session.send. The task's card says which agent was resumed and why.
 func TestAssistantResumesAStoppedAgentOnATask(t *testing.T) {
 	s, f := newQuietService(t)
 	f.setSessions("box", stoppedBoxAgent("stop0001"))
 	resumingNode(f)
-	res, err := runResult(t, s, "conv1", "agent_send", map[string]any{"session_id": "stop0001", "text": "根因清楚了，接着修",
-		"task": map[string]any{"title": "修复问题", "done_when": []string{"PR 合并"}, "expect_minutes": 60}})
+	res, err := sendOnTask(t, s, "stop0001", "根因清楚了，接着修")
 	if err != nil {
 		t.Fatal(err)
 	}
 	starts := startCalls(f)
-	if len(starts) != 1 || !maps.Equal(withoutAgentSendAnchor(t, res, starts[0]), map[string]any{"resume_session_id": "stop0001", "prompt": withCriteria("根因清楚了，接着修", "PR 合并"), "resume_automatic": true}) {
+	if len(starts) != 1 || !maps.Equal(withoutAgentSendAnchor(t, res, starts[0]), map[string]any{"resume_session_id": "stop0001", "prompt": "根因清楚了，接着修", "resume_automatic": true}) {
 		t.Fatalf("session.start: %v", starts)
 	}
 	if sent := sentToAgent(f); len(sent) != 0 {
 		t.Fatalf("session.send: %q", sent)
 	}
 	todo := onlyTodo(s)
-	if todo.ID == "" || todo.Title != "修复问题" || len(todo.Agents) != 1 || todo.Agents[0].SessionID != "stop0001" ||
+	if todo.ID == "" || len(todo.Agents) != 1 || todo.Agents[0].SessionID != "stop0001" ||
 		todo.Supervision == nil || todo.Supervision.Supervisor != "conv1" {
 		t.Fatalf("task: %+v", todo)
 	}
 	if !strings.Contains(resultText(res), "Resumed stop0001 on box") || !strings.Contains(resultText(res), todo.ID) {
 		t.Fatalf("receipt: %s", resultText(res))
 	}
-	if got := taskCardWake(s, "conv1", todo.ID); got != wakeResumed {
-		t.Fatalf("card wake %q", got)
-	}
 	routed := routedTexts(s, "conv1", todo.ID)
 	if len(routed) != 2 || routed[0] != "assistant: 根因清楚了，接着修" || !strings.HasPrefix(routed[1], "assistant: ") ||
 		!strings.Contains(routed[1], "stop0001") || !strings.Contains(routed[1], s.moreWorkReason(t.Context())) {
-		t.Fatalf("routed: %q", routed)
-	}
-}
-
-// An idle-stopped agent still on an open task of this conversation is resumed without a new task: it stays on that task,
-// whose card gets what it was told and the resume's note.
-func TestAssistantResumesAStoppedAgentOnItsOwnTask(t *testing.T) {
-	s, f := newQuietService(t)
-	f.setSessions("box", stoppedBoxAgent("stop0001"))
-	resumingNode(f)
-	todo := onBoxTask(t, s, "stop0001", "conv1", false, "the fix is merged")
-	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "stop0001", "text": "rework: the test is missing"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(startCalls(f)) != 1 || !strings.Contains(res, todo.ID) {
-		t.Fatalf("%s %v", res, startCalls(f))
-	}
-	todoRead := s.todos.Read()
-	n := todoRead.Count()
-	todoRead.Close()
-	if n != 1 {
-		t.Fatalf("%d todos", n)
-	}
-	routed := routedTexts(s, "conv1", todo.ID)
-	if len(routed) != 2 || routed[0] != "assistant: rework: the test is missing" || !strings.Contains(routed[1], "stop0001") {
 		t.Fatalf("routed: %q", routed)
 	}
 }
@@ -178,7 +146,7 @@ func TestAssistantResumeRefusals(t *testing.T) {
 		offline   bool
 		want      []string
 	}{
-		{"unsupervised", "free0001", false, false, []string{"on no open task of yours", "Give task"}},
+		{"unsupervised", "free0001", false, false, []string{"on no open task of yours", "Plan the work with task_plan"}},
 		{"another conversation's task", "peer0001", false, false, []string{"of another conversation", "not yours to resume"}},
 		{"the user's own todo", "user0001", false, false, []string{"user's own todo", "not yours to resume"}},
 		{"offline", "free0001", true, true, []string{"could not resume free0001 on box", "task_plan without todo_id"}},
@@ -195,11 +163,10 @@ func TestAssistantResumeRefusals(t *testing.T) {
 			resumingNode(f)
 			onBoxTask(t, s, "peer0001", "conv2", false, "peer criteria")
 			onBoxTask(t, s, "user0001", "", false)
-			args := map[string]any{"session_id": c.sid, "text": "go on"}
 			if c.task {
-				args["task"] = map[string]any{"title": "接着做"}
+				onBoxTask(t, s, c.sid, "conv1", false, "It is done")
 			}
-			_, err := runJSON(t, s, "conv1", "agent_send", args)
+			_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": c.sid, "text": "go on"})
 			if err == nil {
 				t.Fatal("resumed")
 			}
@@ -219,24 +186,17 @@ func TestAssistantResumeRefusals(t *testing.T) {
 	}
 }
 
-// When the node cannot resume the agent (no session record, launcher unavailable, open elsewhere), the tool says why,
-// suggests a new agent, and the task made for the resume is taken back.
+// When the node cannot resume the agent (no session record, launcher unavailable, open elsewhere), the tool says why and
+// suggests a new agent.
 func TestAssistantResumeNodeRefusal(t *testing.T) {
 	s, f := newQuietService(t)
 	f.setSessions("box", stoppedBoxAgent("stop0001"))
 	f.answerNode(DeviceSessionStart, func(string, json.RawMessage) (any, error) {
 		return nil, errors.New("launcher work-claude is not available on this computer")
 	})
-	_, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": "stop0001", "text": "go on",
-		"task": map[string]any{"title": "接着做"}})
+	_, err := sendOnTask(t, s, "stop0001", "go on")
 	if err == nil || !strings.Contains(err.Error(), "could not resume stop0001 on box: launcher work-claude is not available") ||
-		!strings.Contains(err.Error(), "task_plan without todo_id") || !strings.Contains(err.Error(), "no task was made") {
+		!strings.Contains(err.Error(), "task_plan without todo_id") {
 		t.Fatalf("node refusal: %v", err)
-	}
-	todoRead := s.todos.Read()
-	n := todoRead.Count()
-	todoRead.Close()
-	if n != 0 {
-		t.Fatalf("%d todos left", n)
 	}
 }

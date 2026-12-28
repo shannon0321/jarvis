@@ -28,9 +28,8 @@ func TestAnAgentSentToAFailedStartTakesItUp(t *testing.T) {
 				t.Fatalf("precondition: the failed start waits for the owner: %+v", todoNow(s, todo.ID))
 			}
 			starts, id := startsSoFar(f), idleHelper(s, f, todo)
-			if res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": id, "text": "take it over",
-				"task": map[string]any{"todo_id": todo.ID}}); err != nil || !strings.Contains(res, "now a member of to-do "+todo.ID) {
-				t.Fatalf("join: %q %v", res, err)
+			if res, err := giveTask(t, s, "conv1", id, "take it over", map[string]any{"machine": "mac", "todo_id": todo.ID}); err != nil || !strings.Contains(res, "todo "+todo.ID+" on ") {
+				t.Fatalf("take over: %q %v", res, err)
 			}
 			check := func(when string) {
 				t.Helper()
@@ -69,11 +68,10 @@ func TestAFailedStartIsBackWhenTheSendThatTookItUpDidNotGo(t *testing.T) {
 	f.mu.Lock()
 	f.failSend = errors.New("synthetic send failure")
 	f.mu.Unlock()
-	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": id, "text": "take it over",
-		"task": map[string]any{"todo_id": todo.ID}}); err == nil || !strings.Contains(err.Error(), "it did not join the to-do") {
-		t.Fatalf("precondition: the send does not go: %v", err)
+	if _, err := giveTask(t, s, "conv1", id, "take it over", map[string]any{"machine": "mac", "todo_id": todo.ID}); err != nil {
+		t.Fatal(err)
 	}
-	if got := todoNow(s, todo.ID); got.StartError != reason || !asksForAStart(s, todo.ID) || todoHasActiveAgent(got) {
+	if got := todoNow(s, todo.ID); got.StartError == "" || got.StartError == reason || !asksForAStart(s, todo.ID) || todoHasActiveAgent(got) {
 		t.Fatalf("the to-do nobody works on: %+v", got)
 	}
 }

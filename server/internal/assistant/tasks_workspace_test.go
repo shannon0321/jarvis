@@ -117,10 +117,10 @@ func TestConcurrentTaskPlansKeepSharedRepositoryDirectory(t *testing.T) {
 		f.nodes["git.status"] = func(string, json.RawMessage) (any, error) {
 			return proto.RepositoryIdentity{Version: 1, IsRepo: true, Root: "/code/app", Origin: "github.com/example/app"}, nil
 		}
-		args := json.RawMessage(`{"tasks":[{"title":"Inspect repository","prompt":"Read the documentation","machine":"box","cwd":"/code/app","done_when":["Documented"]}]}`)
 		goTogether := make(chan struct{})
 		results := make(chan error, 2)
-		for _, conversation := range []string{"first-plan", "second-plan"} {
+		for conversation, title := range map[string]string{"first-plan": "Inspect repository", "second-plan": "Write the changelog"} {
+			args := json.RawMessage(`{"tasks":[{"title":"` + title + `","prompt":"Read the documentation","machine":"box","cwd":"/code/app","done_when":["Documented"]}]}`)
 			go func() {
 				<-goTogether
 				_, err := s.toolTaskPlanFrom(t.Context(), "box", conversation, args)

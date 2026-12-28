@@ -23,11 +23,7 @@ func TestScheduledConversationAgentSendAndTaskPlanKeepSupervisionOutOfMain(t *te
 	secretary(f)
 
 	// 1. agent_send(..., task=...) from a scheduled non-main conversation assigns supervision to that conversation.
-	res, err := runJSON(t, s, sched.SessionID, "agent_send", map[string]any{
-		"session_id": "sec00001",
-		"text":       "Run the nightly health check",
-		"task":       map[string]any{"title": "Nightly check", "done_when": []string{"Report posted"}},
-	})
+	res, err := giveTask(t, s, sched.SessionID, "sec00001", "Run the nightly health check", map[string]any{"title": "Nightly check", "done_when": []string{"Report posted"}})
 	if err != nil {
 		t.Fatal(err)
 	}

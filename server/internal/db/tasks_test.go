@@ -278,3 +278,21 @@ func TestTaskPlansMadeSince(t *testing.T) {
 		t.Fatalf("queue candidates = %v", got)
 	}
 }
+
+// A start that had no queue is queued once: the comparison takes a missing queue as none.
+func TestCompareTaskQueueStartsFromNone(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := d.CreateTaskPlan(ctx, TaskPlanRow{ID: "plan", Conversation: "main", State: "started", Tasks: json.RawMessage(`[{"todo_id":"task"}]`), CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	none, first := json.RawMessage(`null`), json.RawMessage(`{"reason":"waits"}`)
+	for _, step := range []struct {
+		before, after json.RawMessage
+		want          bool
+	}{{first, none, false}, {none, first, true}, {none, first, false}, {first, none, true}, {none, first, true}} {
+		if ok, err := d.CompareTaskQueue(ctx, "plan", 0, "task", step.before, step.after, now); err != nil || ok != step.want {
+			t.Fatalf("%s to %s: %v %v", step.before, step.after, ok, err)
+		}
+	}
+}

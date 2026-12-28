@@ -15,7 +15,6 @@ var (
 	ErrTodoCompleted     = errors.New("todo is already completed")
 	ErrTodoImageNotFound = errors.New("todo image not found")
 	ErrTodoAgentAssigned = errors.New("agent is already linked to another to-do")
-	ErrTodoLeaderChanged = errors.New("to-do's leader changed or it has work assigned")
 )
 
 // TodoImage is one picture attached to a to-do. Data is present when it is being created or explicitly read as
@@ -928,77 +927,6 @@ func lockTodoAgentMembership(ctx context.Context, tx *Tx, todoID, machineID, ses
 	return targetDoneAt, nil
 }
 
-// ReplaceTodoLeader releases a sole leader and links the Agent responsible for
-// the whole to-do in one transaction. Both sessions retain their history.
-func (d *DB) ReplaceTodoLeader(ctx context.Context, id, supervisor, state, resumed string, preserveQuestion bool, old, replacement TodoAgentRow) error {
-	return d.Transaction(ctx, func(tx *Tx) error {
-		first, second := old, replacement
-		if first.MachineID > second.MachineID || first.MachineID == second.MachineID && first.SessionID > second.SessionID {
-			first, second = second, first
-		}
-		done, err := lockTodoAgentMembership(ctx, tx, id, replacement.MachineID, replacement.SessionID)
-		if err != nil {
-			return err
-		}
-		if done != nil {
-			return ErrTodoCompleted
-		}
-		var hasWork, assigned bool
-		err = tx.QueryRow(ctx, `SELECT (
-			EXISTS (SELECT 1 FROM todos WHERE part_of = $1) OR
-			EXISTS (SELECT 1 FROM todo_agents WHERE source = 'worker' AND via = $1) OR
-			EXISTS (SELECT 1 FROM todo_agents WHERE todo_id = $1 AND released_at IS NULL
-				AND dismissed_at IS NULL AND (machine_id, session_id) <> ($2, $3))
-			), EXISTS (SELECT 1 FROM todo_agents a JOIN todos t ON a.todo_id = t.id
-				WHERE a.machine_id = $4 AND a.session_id = $5 AND a.released_at IS NULL AND t.done_at IS NULL)`,
-			id, old.MachineID, old.SessionID, replacement.MachineID, replacement.SessionID).Scan(&hasWork, &assigned)
-		switch {
-		case err != nil:
-			return err
-		case hasWork:
-			return ErrTodoLeaderChanged
-		case assigned:
-			return ErrTodoAgentAssigned
-		}
-		at := replacement.LinkedAt
-		ledger, err := tx.Exec(ctx, `UPDATE todo_supervision SET supervisor_source = 'explicit', above = '',
-			escalation = CASE WHEN $6 THEN escalation ELSE NULL END, updated_at = $3, state = $5, pending_since = NULL
-			WHERE todo_id = $1 AND supervisor = $2 AND state = $4 AND waits IS NULL`, id, supervisor, at, state, resumed, preserveQuestion)
-		if err != nil {
-			return err
-		}
-		if ledger.RowsAffected() != 1 {
-			return ErrTodoLeaderChanged
-		}
-		tag, err := tx.Exec(ctx, `UPDATE todo_agents SET released_at = $4
-			WHERE todo_id = $1 AND machine_id = $2 AND session_id = $3
-			AND source IN ('leader','manual') AND source = $5 AND released_at IS NULL AND dismissed_at IS NULL`,
-			id, old.MachineID, old.SessionID, at, old.Source)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return ErrTodoLeaderChanged
-		}
-		_, err = tx.Exec(ctx, `UPDATE todo_agents SET released_at = $3
-			WHERE machine_id = $1 AND session_id = $2 AND released_at IS NULL`,
-			replacement.MachineID, replacement.SessionID, at)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO todo_agents (todo_id, machine_id, session_id, title, cwd, agent, linked_at, source)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-			ON CONFLICT (todo_id, machine_id, session_id) DO UPDATE SET title = $4, cwd = $5, agent = $6,
-				linked_at = $7, source = $8, via = '', start_error = '', assignment = NULL, released_at = NULL, dismissed_at = NULL`,
-			id, replacement.MachineID, replacement.SessionID, replacement.Title, replacement.Cwd, replacement.Agent, at, replacement.Source)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE todos SET updated_at = $2 WHERE id = $1`, id, at)
-		return err
-	})
-}
-
 // AutoLinkUnlinkedTodoAgent is AutoLinkTodoAgent for an agent that worked for no todo when the link was decided (the
 // assistant's automatic links): it links nothing when the agent works for another open todo by the time it is
 // written, or was linked to any todo after linkedAt, so a link by hand committed in between is never moved (#2704).
@@ -1159,6 +1087,7 @@ func (d *DB) ReplaceTodoAgent(ctx context.Context, next TodoAgentRow, previous [
 // linkTodoAgentWithSource links an agent to a todo, refusing a todo that is done (ErrTodoCompleted) unless allowDone:
 // a done todo keeps the agents started for it (tasks_close.go retires them), it just gets no new ones by hand. keepOwner
 // never takes the agent from another todo; previous are the links a seat's new occupant replaces, nil for any other link.
+// A seat may go to an agent whose last todo is done.
 func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, allowDone, keepOwner bool, linkedAt time.Time, previous []TodoAgentRow) (bool, []string, error) {
 
 	var releasedTodoIDs []string
@@ -1174,10 +1103,12 @@ func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, ses
 
 		if keepOwner {
 			var current string
-			err = tx.QueryRow(ctx, `SELECT todo_id FROM todo_agents
-				WHERE machine_id = $1 AND session_id = $2 AND released_at IS NULL LIMIT 1`,
-				machineID, sessionID).Scan(&current)
+			var done bool
+			err = tx.QueryRow(ctx, `SELECT a.todo_id, t.done_at IS NOT NULL FROM todo_agents a JOIN todos t ON t.id = a.todo_id
+				WHERE a.machine_id = $1 AND a.session_id = $2 AND a.released_at IS NULL LIMIT 1`,
+				machineID, sessionID).Scan(&current, &done)
 			switch {
+			case err == nil && current != todoID && done && previous != nil:
 			case err == nil && current != todoID:
 				return ErrTodoAgentAssigned
 			case err == nil && previous == nil:

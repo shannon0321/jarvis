@@ -58,24 +58,30 @@ func RenderAssistantRules(d AssistantRules) string { return render("assistant/ru
 
 func RenderAssistantNotesHeading() string { return render("assistant/user_notes_heading", nil) }
 
-// PlanDuplicate is one planned task that looks like work already going on, and the work it looks like.
-type PlanDuplicate struct {
-	Title string
-	Hints []PlanDuplicateHint
+// PlanOffer is a planned task whose subject somebody already knows: the free Agents that do, and the open work it looks
+// like.
+type PlanOffer struct {
+	Title  string
+	Agents []PlanOfferAgent
+	Open   []PlanDuplicateHint
+}
+
+// PlanOfferAgent is a free Agent offered for a planned task: the finished to-do that shows it knows the subject (Did,
+// Todo), the things both name, and its last task when that was another.
+type PlanOfferAgent struct {
+	Agent, Machine, Runs, Since, Did, Todo, Last string
+	Both                                         []string
 }
 
 // PlanDuplicateHint is work going on that looks like a planned task's: an open to-do (Todo, its id) or an Agent at work
-// (Machine, Session), by its Title (already clipped), and why: the issue or PR number both mention (Shared), else a
-// similar title, SameDir when it is in the same directory as well.
+// (Machine, Session), by its Title (already clipped), and why: the issue or PR number both mention (Shared), else a nearly
+// equal title.
 type PlanDuplicateHint struct {
 	Todo, Machine, Session, Title, Shared string
-	SameDir                               bool
 }
 
-// RenderPlanDuplicates is the hint task_plan adds after its answer when planned tasks look like work already going on.
-func RenderPlanDuplicates(list []PlanDuplicate) string {
-	return render("assistant/plan_duplicates", list)
-}
+// RenderPlanOffers is task_plan's answer when it started nothing because somebody already knows a task's subject.
+func RenderPlanOffers(list []PlanOffer) string { return render("assistant/plan_offers", list) }
 
 // PlanParent is an open to-do (ID, Title) that a plan's new standalone to-do Task may belong to, with its number of open
 // subtasks.

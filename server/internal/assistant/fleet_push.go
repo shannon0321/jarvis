@@ -388,7 +388,7 @@ func (s *Service) coverFinishedPush(session string) {
 // supervisedTurn: the turn agent machine/session started at start was work on a supervised task (#8270): the agent
 // works on an open to-do with a supervisor (its ledger: handed out by the main conversation, a leader, a task leader or
 // another conversation that supervises what it hands out, or taken in with
-// agent_send with a task; supervise.go), or on one that was closed since the turn started (accepted, cancelled or judged
+// task_plan's agent; supervise.go), or on one that was closed since the turn started (accepted, cancelled or judged
 // while the push waited for its delay). An agent that works on an open to-do nobody supervises is not, whatever it
 // worked on before.
 func (s *Service) supervisedTurn(machine, session string, start time.Time) bool {

@@ -17,7 +17,7 @@ func TestRequestGateKeepsApprovedEdgesAndChecksNewEdges(t *testing.T) {
 		"new":      {ID: "new", PartOf: "request"},
 	})
 	task := PlanTask{TodoID: "piece", RequestGate: "request", After: []string{"approved"}}
-	if got := s.requestBlockers(t.Context(), task); !slices.Equal(got, []string{"approved", "new"}) {
+	if got := s.unmetPrerequisites(t.Context(), task); !slices.Equal(got, []string{"approved", "new"}) {
 		t.Fatalf("after an edge edit, blockers = %v", got)
 	}
 }
@@ -45,7 +45,7 @@ func TestRequestGateOwnerReplyRound(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dep.ReopenedAt = tc.reopen
 			s.accept.asks = map[string]*acceptAsk{"dep": &tc.ask}
-			if got := s.requestBlockers(t.Context(), task); (len(got) > 0) != tc.wantBlocked {
+			if got := s.unmetPrerequisites(t.Context(), task); (len(got) > 0) != tc.wantBlocked {
 				t.Fatalf("blockers = %v, want blocked %t", got, tc.wantBlocked)
 			}
 		})

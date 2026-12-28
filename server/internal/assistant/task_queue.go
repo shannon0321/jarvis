@@ -1,22 +1,15 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
-	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/agentqueue"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // The admission queue. A start the admission gate refuses because the machine is briefly full (a stale 30-second
@@ -86,17 +79,28 @@ func queueAttempt(t PlanTask) int {
 	return 1
 }
 
-// admissionQueueLoop retries queued starts until they pass the gate or exceed the queue bounds.
+// admissionQueueLoop retries queued starts until they pass the gate or exceed the queue bounds, on a timer and when a
+// to-do closed, which may free the Agent one waits for.
 func (s *Service) admissionQueueLoop(ctx context.Context) {
 	ticker := time.NewTicker(admissionQueueSweep)
 	defer ticker.Stop()
-	for {
+	for planned := false; ; {
+		planned = planned || s.planQueuedSends(ctx)
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.queueWake:
 		case <-ticker.C:
-			s.sweepAdmissionQueue(ctx)
 		}
+		s.sweepAdmissionQueue(ctx)
+	}
+}
+
+// kickAdmissionQueue asks the loop for a pass soon; it never blocks.
+func (s *Service) kickAdmissionQueue() {
+	select {
+	case s.queueWake <- struct{}{}:
+	default:
 	}
 }
 
@@ -110,12 +114,14 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 		return
 	}
 	now := time.Now().UTC()
-	for _, p := range s.queueCandidatePlans(cctx) {
+	queued := s.queueCandidatePlans(cctx)
+	for _, p := range queued {
 		if p.State != planStarted {
 			continue
 		}
 		for i := range p.Tasks {
 			pt := p.Tasks[i]
+			pt.planID, pt.planIndex = p.ID, i
 			q := pt.Queue
 			if q == nil {
 				continue
@@ -124,11 +130,14 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 				s.retryGatewayWait(cctx, p, i, pt, now)
 				continue
 			}
+			if q.Claimed && s.resumeLostClaim(cctx, &pt) {
+				q = pt.Queue
+			}
 			if q.Claimed || q.Key != supervision.WorkspaceQueueKey && q.NextAt.After(now) {
 				continue
 			}
 			todo, ok := s.todoNow(pt.TodoID)
-			if !ok || !todo.InPlay() || startedSince(todo, q.QueuedAt) || pt.prerequisiteGated() && todo.ReopenedAt != nil && todo.ReopenedAt.After(q.QueuedAt) {
+			if !ok || !todo.InPlay() || startedSince(todo, q.QueuedAt) || pt.waitsToStart() && todo.ReopenedAt != nil && todo.ReopenedAt.After(q.QueuedAt) {
 				if err := s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) { t.Queue = nil }); err != nil {
 					s.logf("task %s: admission queue: clear ended task: %v", pt.TodoID, err)
 				}
@@ -138,7 +147,10 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 				s.endQueuedStart(cctx, p, i, pt, q, i18n.T(s.lang(ctx), "assistant-tasks.workspace_queue_ended"))
 				continue
 			}
-			if pt.prerequisiteGated() || len(todo.After) != 0 || q.Key == requestGateKey {
+			if pt.waitsToStart() || len(todo.After) != 0 || q.Key == requestGateKey {
+				if len(s.unmetPrerequisites(cctx, pt)) == 0 && slices.Equal(q.Blockers, []string{s.agentBehind(cctx, pt, queued)}) {
+					continue // it still waits behind the same one for its Agent
+				}
 				s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, q.Retry, nil)
 				continue
 			}
@@ -149,6 +161,28 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 			s.retryQueuedStart(cctx, p, i, pt)
 		}
 	}
+}
+
+// resumeLostClaim gives planned task t its place back when a manager claimed its start and ended before the Agent it names
+// was put on the to-do. That comes before anything is sent (seatNamed), so starting over repeats nothing.
+func (s *Service) resumeLostClaim(ctx context.Context, t *PlanTask) bool {
+	todo, ok := s.todoNow(t.TodoID)
+	if !ok || t.Agent == nil || reachedSince(todo, t.Queue.QueuedAt) ||
+		s.tasks.launches.State(t.TodoID, nil, true, t.Queue) != assistantwire.TodoLaunchUnconfirmed {
+		return false
+	}
+	next := *t.Queue
+	next.Claimed, next.ClaimedAt = false, time.Time{}
+	if !s.replaceTaskQueue(ctx, *t, &next, queueCAS) {
+		return false
+	}
+	t.Queue = &next
+	return true
+}
+
+// reachedSince reports whether an Agent was put on to-do t after at, be it still on it or taken off again.
+func reachedSince(t Todo, at time.Time) bool {
+	return slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Starts() && a.LinkedAt.After(at) })
 }
 
 // startedSince reports whether an Agent was put on to-do t after at. A start asked for by then is not wanted any more: it
@@ -298,257 +332,68 @@ func (s *Service) queueCandidatePlans(ctx context.Context) []*TaskPlan {
 	return plans
 }
 
-// The Agent queue. A task for an Agent still on a supervised task of the same conversation waits behind it instead of
-// being refused: its to-do is made at once, so it can be seen and closed, and once that Agent is free the queue replays
-// the agent_send that asked for it (agentqueue keeps it, first in first out per Agent, across restarts).
+// queuedSendsKey is the setting where managers kept follow-up tasks for a busy Agent before such a task waited in its plan.
+const queuedSendsKey = "assistant.agent_queue"
 
-// agentQueueSweep is how often the queue looks again, beside the passes a to-do change wakes.
-const agentQueueSweep = time.Minute
-
-// agentQueueAwayAfter is how long a queued task's computer may be away before its dispatcher hears of the wait.
-const agentQueueAwayAfter = 10 * time.Minute
-
-// queuedSend is the hand-off a queued task replays: the agent_send call of Self on Machine, with what only the first
-// call could resolve. Todo is set while it is replayed.
-type queuedSend struct {
-	Machine     string          `json:"machine_id"`
-	Self        string          `json:"session_id"`
-	Args        json.RawMessage `json:"arguments"`
-	Attachments []string        `json:"attachments,omitempty"` // the owner's files, resolved when it was queued
-	InputID     string          `json:"input_id"`              // the receipt's, so the message sent is the one it named
-	Todo        string          `json:"-"`
-}
-
-type queuedSendKey struct{}
-
-// queueAgent is the queue's key for Agent session on machine.
-func queueAgent(machine, session string) agentqueue.Agent {
-	return agentqueue.Agent{Machine: machine, Session: proto.SessionID(session)}
-}
-
-// queuedSendOf is the queued hand-off ctx replays, nil for a call of a conversation's own.
-func queuedSendOf(ctx context.Context) *queuedSend {
-	q, _ := ctx.Value(queuedSendKey{}).(*queuedSend)
-	return q
-}
-
-// queuedTodo is the to-do ctx's replayed hand-off was queued with, "" for a call of a conversation's own.
-func queuedTodo(ctx context.Context) string {
-	if q := queuedSendOf(ctx); q != nil {
-		return q.Todo
+// planQueuedSends plans the follow-up tasks an older manager left in queuedSendsKey for the Agents they were queued for.
+// false: one is left, whose computer has not said yet what it runs.
+func (s *Service) planQueuedSends(ctx context.Context) bool {
+	st := s.store()
+	if st == nil || s.ensureTodosLoaded(ctx) != nil {
+		return st == nil
 	}
-	return ""
-}
-
-// queueBehind is the to-do a new task for Agent c waits behind: c's open supervised task of conversation self, or the
-// last task already waiting for c. "" when c takes the task now, or cannot take it at all (sendTaskAllowed says why).
-// A task for an existing to-do joins or replaces at once, and is never queued.
-func (s *Service) queueBehind(ctx context.Context, self string, am Device, c proto.Session, task sendTask, text string) (string, error) {
-	if strings.TrimSpace(task.TodoID) != "" || strings.TrimSpace(task.ReplaceLeader) != "" || exitText(text) {
-		return "", nil
+	var kept []struct {
+		TodoID string `json:"todo_id"`
+		Agent  struct {
+			Machine string `json:"machine_id"`
+			Session string `json:"session_id"`
+		} `json:"agent"`
+		Send struct {
+			Machine     string   `json:"machine_id"`
+			Self        string   `json:"session_id"`
+			Attachments []string `json:"attachments"`
+			Args        struct {
+				Text string `json:"text"`
+				Task struct {
+					DoneWhen   []string `json:"done_when"`
+					Supervisor bool     `json:"supervisor"`
+				} `json:"task"`
+			} `json:"arguments"`
+		} `json:"send"`
 	}
-	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return "", err
+	if _, err := st.Setting(ctx, queuedSendsKey, &kept); err != nil {
+		s.logf("admission queue: read queued follow-ups: %v", err)
+		return false
 	}
-	if t, busy := s.openTodoOfAgent(am.ID, c.SessionID); busy {
-		if t.Supervision == nil || othersTask(c, t, self) != nil {
-			return "", nil
+	left := kept[:0:0]
+	for i, e := range kept {
+		if _, ok := s.device(ctx, e.Agent.Machine); (!ok || !s.computerState(e.Agent.Machine).listed) && !s.machineRemoved(ctx, e.Agent.Machine) {
+			left = append(left, e)
+			continue
 		}
-		return t.ID, nil
-	}
-	last, waiting, err := s.agentQueue.Last(ctx, queueAgent(am.ID, c.SessionID))
-	if err != nil || !waiting {
-		return "", err
-	}
-	return last.TodoID, nil
-}
-
-// queueSend makes the to-do of a task that waits behind to-do behind and queues the agent_send that asked for it. The
-// receipt reads accepted: the message is kept for the Agent and goes by itself, under the input id it names.
-func (s *Service) queueSend(ctx context.Context, machine, self string, am Device, c proto.Session, args json.RawMessage,
-	task sendTask, text string, attachments []string, behind string) (proto.ToolResult, error) {
-	if task.CheckIn != "" {
-		if _, err := parseParkUntil(task.CheckIn, time.Now()); err != nil {
-			return proto.ToolResult{}, fmt.Errorf("task.check_in: %w; nothing was sent", err)
+		if todo, ok := s.todoNow(e.TodoID); ok && pendingTodoStart(todo) {
+			task := PlanTask{Title: todo.Title, Prompt: e.Send.Args.Text, DoneWhen: e.Send.Args.Task.DoneWhen, Machine: e.Agent.Machine,
+				ReuseTodo: todo.ID, AutoSupervisor: e.Send.Args.Task.Supervisor, Attachments: e.Send.Attachments, who: leaderRef(e.Agent.Machine, e.Agent.Session)}
+			if len(task.DoneWhen) == 0 {
+				task.DoneWhen = []string{todo.Title}
+			}
+			if _, err := s.planTasks(ctx, e.Send.Machine, e.Send.Self, []PlanTask{task}); err != nil {
+				reason := i18n.T(s.lang(ctx), "assistant-tasks.queued_send_failed", i18n.Args{"reason": i18n.Localize(err, s.lang(ctx))})
+				if err := s.failTodo(ctx, todo.ID, reason); err != nil {
+					s.logf("task %s: queued follow-up: %v", todo.ID, err)
+				}
+				if _, err := s.appendFeed(ctx, e.Send.Self, feedReceipt, todo.ID, receiptBody{Title: todo.Title, State: "failed", Summary: reason}); err != nil {
+					s.logf("task %s: queued follow-up: feed: %v", todo.ID, err)
+				}
+				if todo, ok := s.todoNow(todo.ID); ok {
+					s.taskReport(todo, reportFailed, e.Agent.Machine, [2]string{}, reason, nil)
+				}
+			}
 		}
-	}
-	var call map[string]any
-	if err := json.Unmarshal(args, &call); err != nil {
-		return proto.ToolResult{}, fmt.Errorf("arguments: %w", err)
-	}
-	call["session_id"] = am.ID + "/" + c.SessionID // the replay names this Agent, whatever prefix the call used
-	delete(call, "attachments")
-	replay, err := json.Marshal(call)
-	if err != nil {
-		return proto.ToolResult{}, err
-	}
-	title := s.adoptedTitle(ctx, c, task.Title, text)
-	var todo Todo
-	if part := strings.TrimSpace(task.PartOf); part != "" {
-		todo, err = s.createPieceTodo(ctx, self, title, text, db.TodoEdit{PartOf: &part})
-	} else {
-		todo, err = s.newTodo(ctx, title, text, self, "", s.quietTask(ctx, self))
-	}
-	if err != nil {
-		return proto.ToolResult{}, fmt.Errorf("%w; nothing was queued", err)
-	}
-	inputID := "agent-send-" + randomHex(16)
-	send, err := json.Marshal(queuedSend{Machine: machine, Self: self, Args: replay, Attachments: attachments, InputID: inputID})
-	ahead := 0
-	if err == nil {
-		var activate func() error
-		if todo.PartOf != "" {
-			activate = func() error { return s.reopenTaskParent(ctx, todo.PartOf) }
-		}
-		ahead, err = s.agentQueue.PushBeforeDispatch(ctx, agentqueue.Entry{
-			TodoID: todo.ID, Agent: queueAgent(am.ID, c.SessionID), Behind: behind, Send: send,
-		}, activate)
-	}
-	if err != nil {
-		return proto.ToolResult{}, fmt.Errorf("%w; nothing was queued", s.discardUnstartedSubtask(ctx, todo.ID, err))
-	}
-	s.todosChanged(ctx)
-	s.kickAgentQueue() // the Agent may have been freed since the checks
-	c.MachineID = am.ID
-	receipt := agents.AgentSendReceipt(c, inputID, proto.InputAccepted, todo.ID)
-	receipt.QueuedBehind = behind
-	waits := ""
-	if ahead > 0 {
-		waits = fmt.Sprintf(", %d queued ahead of it", ahead)
-	}
-	return toolreg.WorkResult(fmt.Sprintf("Queued for %s on %s: it takes this after to-do %s closes%s, and the message goes then by itself. "+
-		"To-do %s (%q) holds it; nothing was sent yet. Close that to-do to drop it.", agentLabel(c), am.Name, behind, waits, todo.ID, todo.Title)+s.taskParentReceipt(todo.ID), receipt, nil)
-}
-
-// kickAgentQueue asks the queue's loop for a pass soon; it never blocks.
-func (s *Service) kickAgentQueue() {
-	select {
-	case s.agentQueueWake <- struct{}{}:
-	default:
-	}
-}
-
-// agentQueueLoop hands queued tasks on: at once what a restart left, then after to-do changes and on a timer.
-func (s *Service) agentQueueLoop(ctx context.Context) {
-	ticker := time.NewTicker(agentQueueSweep)
-	defer ticker.Stop()
-	for {
-		s.passAgentQueue(ctx, func(dispatch func()) { go dispatch() })
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.agentQueueWake:
-		case <-ticker.C:
-		}
-	}
-}
-
-// passAgentQueue drops the tasks whose to-do ended and hands the next one of each free Agent to run.
-func (s *Service) passAgentQueue(ctx context.Context, run func(func())) {
-	if err := s.ensureTodosLoaded(ctx); err != nil {
-		s.logf("agent queue: load todos: %v", err)
-		return
-	}
-	// A to-do that closed, was deleted or already has its Agent has nothing left to hand on.
-	waiting := func(id string) bool {
-		t, ok := s.todoNow(id)
-		return ok && t.InPlay() && !slices.ContainsFunc(t.Agents, TodoAgent.Active)
-	}
-	if dropped, err := s.agentQueue.Prune(ctx, func(e agentqueue.Entry) bool { return !waiting(e.TodoID) }); err != nil {
-		s.logf("agent queue: prune: %v", err)
-	} else if len(dropped) > 0 {
-		s.logf("agent queue: dropped %d task(s) whose to-do ended", len(dropped))
-	}
-	s.tellQueuedAway(ctx)
-	claimed, err := s.agentQueue.Claim(ctx, func(e agentqueue.Entry) bool {
-		if !waiting(e.TodoID) {
+		if err := st.PutSetting(ctx, queuedSendsKey, slices.Concat(left, kept[i+1:])); err != nil {
+			s.logf("admission queue: drop a queued follow-up: %v", err)
 			return false
 		}
-		if _, busy := s.openTodoOfAgent(e.Agent.Machine, string(e.Agent.Session)); busy {
-			return false
-		}
-		d, ok := s.device(ctx, e.Agent.Machine)
-		return ok && d.Reachable // its computer away: it waits for it to come back
-	})
-	if err != nil {
-		s.logf("agent queue: claim: %v", err)
-		return
 	}
-	for _, e := range claimed {
-		run(func() { s.dispatchQueued(context.WithoutCancel(ctx), e) })
-	}
-}
-
-// tellQueuedAway tells the dispatcher of each task queued behind an Agent whose computer has been away for
-// agentQueueAwayAfter, once for one queueing (the signal's key): the task keeps its place and goes when it is back.
-func (s *Service) tellQueuedAway(ctx context.Context) {
-	name := map[string]string{}
-	held, err := s.agentQueue.HeldAway(ctx, agentQueueAwayAfter, func(machine string) bool {
-		d, ok := s.device(ctx, machine)
-		name[machine] = cmp.Or(d.Name, machine)
-		return !ok || !d.Reachable
-	})
-	if err != nil {
-		s.logf("agent queue: read what waits: %v", err)
-	}
-	for _, e := range held {
-		t, _ := s.todoNow(e.TodoID)
-		s.signal(superviseSignal{Todo: e.TodoID, Kind: sigWorkerFault, FaultKind: supervision.FaultTaskStalled, SupervisorUp: true,
-			To: s.closeoutTarget(ctx, t), Key: "queued-away:" + string(e.Agent.Session) + "@" + e.At.UTC().Format(time.RFC3339),
-			Detail: fmt.Sprintf("queued for Agent %s, whose computer %s has been away since %s. It keeps its place and goes by itself when the "+
-				"computer is back; to not wait, close it and give the work to another Agent", e.Agent.Session, name[e.Agent.Machine], e.Since.UTC().Format("15:04 UTC"))})
-	}
-}
-
-// dispatchQueued replays the hand-off of claimed entry e, now that its Agent is free. A send that cannot go closes the
-// to-do with why; one that may have arrived keeps it, as a live agent_send does.
-func (s *Service) dispatchQueued(ctx context.Context, e agentqueue.Entry) {
-	ctx, cancel := context.WithTimeout(ctx, compactSendWait+5*time.Minute)
-	defer cancel()
-	var q queuedSend
-	err := json.Unmarshal(e.Send, &q)
-	q.Todo = e.TodoID
-	var res proto.ToolResult
-	if err == nil {
-		res, err = s.sendFromTool(context.WithValue(ctx, queuedSendKey{}, &q), q.Machine, q.Self, q.Args)
-	}
-	todo, ok := s.todoNow(e.TodoID)
-	arriving := ok && todo.InPlay() && slices.ContainsFunc(todo.Agents, TodoAgent.Active) && sendUnknown(err)
-	switch {
-	case err == nil && !res.IsError, !ok, !todo.InPlay(), arriving:
-		// sent, gone meanwhile, or possibly with the Agent already: nothing left to hand on
-	case proto.WorkRefusalCode(err) == proto.WorkErrorAgentBusy:
-		s.agentQueue.Release(e) // another task reached the Agent first: this one stays at the head
-		return
-	default:
-		s.failQueuedSend(ctx, q.Self, e, todo, err, res)
-	}
-	if _, err := s.agentQueue.Drop(ctx, e.TodoID); err != nil {
-		s.logf("agent queue: drop %s: %v", e.TodoID, err)
-	}
-}
-
-// failQueuedSend closes the to-do of a queued task that could not be handed on, and says why in its conversation.
-func (s *Service) failQueuedSend(ctx context.Context, self string, e agentqueue.Entry, todo Todo, cause error, res proto.ToolResult) {
-	why := ""
-	switch {
-	case cause != nil:
-		why = i18n.Localize(cause, s.lang(ctx))
-	case len(res.Content) > 0:
-		why = res.Content[0].Text
-	}
-	reason := i18n.T(s.lang(ctx), "assistant-tasks.queued_send_failed", i18n.Args{"reason": why})
-	s.logf("agent queue: task %s: %s", e.TodoID, why)
-	if err := s.failTodo(ctx, e.TodoID, reason); err != nil {
-		s.logf("agent queue: fail to-do %s: %v", e.TodoID, err)
-	}
-	if self == "" {
-		return
-	}
-	if _, err := s.appendFeed(ctx, self, feedReceipt, e.TodoID, receiptBody{Title: todo.Title, State: "failed", Summary: reason}); err != nil {
-		s.logf("agent queue: receipt %s: %v", e.TodoID, err)
-	}
-	if t, ok := s.todoNow(e.TodoID); ok {
-		s.taskReport(t, reportFailed, e.Agent.Machine, [2]string{}, reason, nil)
-	}
+	return len(left) == 0
 }

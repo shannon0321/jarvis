@@ -8,7 +8,7 @@ summary: Control-only interrupts, handoffs for commit verification, owner attach
 
 - **Stop without sending a prompt**: pass `interrupt: true` and omit `text` (or pass `""`). Main uses `session_id`; supervisors use `todo_id` (and `member` if needed). Pending queued messages are cancelled and counted in the receipt.
 - **Stop and redirect**: pass `interrupt: true` together with `text`. Completed work stays intact.
-- **Forbidden combinations**: `interrupt: true` cannot be combined with `task`, `handoff`, `model`, `effort`, or `attachments`.
+- **Forbidden combinations**: `interrupt: true` cannot be combined with `handoff`, `model`, `effort`, or `attachments`.
 
 ## Hand-offs (`handoff`)
 
@@ -28,7 +28,7 @@ Hand a supervised to-do whose Agent has stopped (`handoff.todo_id`) to a running
 }
 ```
 
-- `head` is the full commit SHA; `check` is <=200 chars; `until` is a duration (`1m` to `30d`, e.g. `36h`) or RFC 3339 timestamp. Omit `task`.
+- `head` is the full commit SHA; `check` is <=200 chars; `until` is a duration (`1m` to `30d`, e.g. `36h`) or RFC 3339 timestamp.
 
 ## Attachments (`attachments`)
 

@@ -1,4 +1,4 @@
-Queue tracked work in the owner's language with machine, cwd and done_when. Group stages or parallel tasks under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. Follow up in place with agent_send(task.todo_id). Model overrides need owner approval.
+Hand out tracked work in the owner's language with machine, cwd and done_when, to a new Agent or one that knows the subject (agent). Group stages or parallel tasks under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. Model overrides need owner approval.
 
 ```json
 {
@@ -46,7 +46,11 @@ Queue tracked work in the owner's language with machine, cwd and done_when. Grou
           },
           "todo_id": {
             "type": "string", "pattern": "^\\s*(todo_\\S+)?\\s*$",
-            "description": "Continue this to-do, open or finished, with its Agent or an eligible replacement."
+            "description": "Go on with this to-do, open or finished. With agent, that Agent joins it, or takes over if its own rests."
+          },
+          "agent": {
+            "type": "string", "maxLength": 256,
+            "description": "Who does it: a to-do ID (its Agent), a session ID, or `new: <why>`. Omit for a new one; if a free Agent knows the subject, you choose first."
           },
           "related_to": {
             "type": "array",

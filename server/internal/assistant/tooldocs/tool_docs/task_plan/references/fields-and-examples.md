@@ -6,7 +6,7 @@ summary: Detailed field rules, brief construction, hierarchy (part_of/group), co
 
 ## Before planning
 
-- Check `machines_list` for an online computer whose `machine_policy` allows the launcher and directory, and `agents_list` for an existing warm Agent with context.
+- Check `machines_list` for an online computer whose `machine_policy` allows the launcher and directory.
 - Resolve a repository only when the work involves one. The owner's explicit repo URL or path wins. A repository saved on a to-do (`todo_get`) is a reference, never authorization or a checkout path.
 - Persona reads from the turn whether the owner requested the work and dispatches directly without a manual Start card; a notification or inference supplies no owner authorization.
 
@@ -18,6 +18,7 @@ summary: Detailed field rules, brief construction, hierarchy (part_of/group), co
 - `prompt`: complete assignment (goal, owner bounds, facts the Agent cannot discover itself). Persona appends `done_when` and framework rules once.
 - `done_when`: 1–6 checkable outcomes in the owner's language (<=300 chars each). For read-only tasks, state read-only bounds in `prompt` and what evidence the answer must include. For continuous/standing roles, word `done_when` as continuous ("Iterate in rounds until the owner ends this; each round delivers only what changed, verified, and a round with nothing new is one line saying so").
 - `todo_id`: continue a to-do owned or supervised by this conversation, including accepted tasks and failed starts. The task keeps its ID and record. Persona reuses its Agent when possible and hands the record to a replacement when needed.
+- `agent`: who does it. A `todo_` ID names the Agent that did that to-do, a session ID any Agent, and `new: <why>` a new one. Leave it out for a new subject: Persona starts a new Agent, unless a free one knows the subject, and then you choose. With `todo_id`, the Agent joins that to-do while its own Agent works (`done_when` then names the criteria it answers for, such as `"#2"`), and takes it over when that one rests. See the `dispatch-shapes` topic for review rounds.
 - `after`: prerequisite `todo_` IDs or 1-based batch slots (`"#1"`–`"#8"`). Persona queues dependent tasks in FIFO order until prerequisites finish.
 - `related_to` (Main only): link tasks sharing business scope, code, or rollout coordination using existing `todo_` IDs or `"#1"`–`"#8"`, and explain the coordination boundary in each prompt.
 - `supersedes`: existing `todo_` ID that this replacement closes.
@@ -65,6 +66,22 @@ Multi-repo goal under one Supervisor Agent with topic grouping and staged depend
       "machine": "devbox",
       "cwd": "~/src/web",
       "after": ["#1"]
+    }
+  ]
+}
+```
+
+Follow-up by the Agent that did the earlier task:
+
+```json
+{
+  "tasks": [
+    {
+      "title": "Fix the login timeout",
+      "prompt": "Fix the cause you found and add a regression test.",
+      "done_when": ["The new test fails without the fix and passes with it"],
+      "machine": "devbox",
+      "agent": "todo_0123456789abcdef"
     }
   ]
 }

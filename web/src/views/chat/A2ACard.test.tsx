@@ -751,6 +751,27 @@ describe("Work process cards", () => {
     expect(card?.textContent).toContain("任务没派出去：任务依赖顺序有冲突");
   });
 
+  it("says calmly that a plan was held because an agent already knows the subject, and opens to the offer", () => {
+    const when = "2026-11-19T08:00:00Z";
+    const offer = "Nothing started. Someone already knows this, so choose who does it.\n“Deploy”\n- free Agent know0001 on box.";
+    const [seg] = segments([
+      { id: "plan-held", seq: 1, ts: when, role: "assistant", kind: "tool_use", tool_use_id: "ph", tool_name: "mcp__persona__task_plan",
+        tool_input: { tasks: [{ title: "Deploy", prompt: "Deploy it" }] } },
+      { id: "plan-held-r", seq: 2, ts: when, role: "user", kind: "tool_result", tool_use_id: "ph", text: offer, is_error: true },
+    ]);
+    act(() => root.render(<ChatContext.Provider value={baseCtx("assistant")}>
+      <SegmentView seg={seg} live={false} mid="devbox" sid="caller-session" expandFold={async () => true} />
+    </ChatContext.Provider>));
+    const group = openWork();
+    expect(group.getAttribute("data-work-unresolved-failure")).toBeNull();
+    expect(group.querySelector("[data-work-unresolved], [data-work-healed], .text-red")).toBeNull();
+    const card = group.querySelector<HTMLElement>('[data-work-tool="task_plan"]')!;
+    expect(card.querySelector("[data-work-process-title]")?.textContent).toBe("已有 Agent 了解这件事，先不开工");
+    expect(card.textContent).not.toContain("know0001");
+    act(() => card.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    expect(card.textContent).toContain("free Agent know0001 on box");
+  });
+
   it("pins truly unresolved dispatch failures to the top of both the collapsed heading and expanded steps", () => {
     const when = "2026-11-19T08:00:00Z";
     const [seg] = segments([

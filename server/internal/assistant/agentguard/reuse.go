@@ -31,7 +31,7 @@ func EndedSession(c proto.Session) bool {
 		StoppedSession(c) || ExitedTerminal(c)
 }
 
-// ReuseHint says how follow-up work goes on with c in its own context, for agents_list; forOwner: the caller is the
+// ReuseHint says whether c can go on in its own context, for agents_list; forOwner: the caller is the
 // main conversation, which may also resume an Agent that ended without an owner's Stop (agent_resume.go). "" while it
 // works, needs the user or asks the user: those come first.
 func ReuseHint(c proto.Session, state string, forOwner bool) string {
@@ -39,12 +39,12 @@ func ReuseHint(c proto.Session, state string, forOwner bool) string {
 	switch {
 	case c.Assistant, live && (state != proto.StateIdle && state != proto.StateUnread || c.AwaitsReply):
 		return ""
-	case ViewOnly(c): // agent_send refuses it, live or not
-		return "view-only (start a new Agent for more work)"
+	case ViewOnly(c): // nothing can be sent to it, live or not
+		return "no, view-only"
 	case live:
-		return "agent_send (live: it goes on in its own context)"
+		return "yes (live)"
 	case !StoppedSession(c) && !ExitedTerminal(c):
-		return "agent_send (its node starts it again)"
+		return "yes (its node starts it again)"
 	}
 	cause, nodeTakes := proto.StopUnknown, false
 	if c.Capabilities != nil {
@@ -52,13 +52,13 @@ func ReuseHint(c proto.Session, state string, forOwner bool) string {
 	}
 	switch {
 	case cause.AllowsSupervisorResume(), cause.AllowsDelegatedResume() && forOwner && nodeTakes:
-		return fmt.Sprintf("agent_send resumes it (stop=%s)", cause)
+		return fmt.Sprintf("yes, it is resumed (stop=%s)", cause)
 	case cause == proto.StopUser:
 		return "the owner's Resume only (stop=user: the owner stopped it)"
 	case cause.AllowsDelegatedResume() && forOwner:
-		return fmt.Sprintf("the owner's Resume (stop=%s; its computer's node does not offer agent_send to resume it)", cause)
+		return fmt.Sprintf("the owner's Resume (stop=%s; its computer's node does not let anyone else resume it)", cause)
 	case cause.AllowsDelegatedResume():
-		return fmt.Sprintf("the main conversation's agent_send, or the owner's Resume (stop=%s)", cause)
+		return fmt.Sprintf("the main conversation, or the owner's Resume (stop=%s)", cause)
 	}
 	return fmt.Sprintf("the owner's Resume only (stop=%s)", cause)
 }
