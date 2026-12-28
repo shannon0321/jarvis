@@ -69,8 +69,11 @@ export function transcriptRange(path: string, view: RangeView) {
       for (const page of [before, after]) if (page.history && !view.acceptHistory(page.history)) return "cancelled";
       // Legacy readers can return a newest page or omit the continuation span.
       if (!before.history || before.to_seq === undefined || !after.history || after.from_seq === undefined || after.to_seq === undefined) return "fallback";
+      const hasTarget = (item: Item) => target.id
+        ? item.id === target.id && item.seq === target.seq
+        : item.seq === target.seq || Boolean(item.fold && item.seq <= target.seq && target.seq <= item.fold.through_seq);
       if (before.to_seq !== target.seq || !historicalPrefix(before, target.seq + 1) ||
-          !before.items.some((item) => item.id === target.id && item.seq === target.seq) ||
+          !before.items.some(hasTarget) ||
           !forward(after, target.seq)) return "failed";
       return view.open(before, after);
     } catch {

@@ -223,7 +223,7 @@ func (h *Hub) helloLocked(c *client, hello map[string]any, stream string, after 
 			has = after // its rows are the table's up to there, however many other events it missed
 		}
 		advertised, _ := hello["features"].([]string)
-		c.todosRecentGranted = c.todosRecent && slices.Contains(advertised, assistantwire.CapabilityTodosRecent)
+		c.todosRecentGranted = c.todosRecent && !h.rows.todosMixed && slices.Contains(advertised, assistantwire.CapabilityTodosRecent)
 		hr, rr := h.rowRelay().Hello(has)
 		if h.rows.todosWindowed && !c.todosRecentGranted {
 			hr, rr = hideTodoRows(hr, rr)
@@ -445,6 +445,7 @@ func (h *Hub) applyTodoWindowStateLocked(relay *syncrows.Relay, windowed, mixedR
 	defer h.mu.Unlock()
 	prev := h.rows.todosWindowed
 	h.rows.todosWindowed = windowed
+	h.rows.todosMixed = windowed && mixedRoster
 	legacy := relay.Legacy()
 	var frameWithTodo, framePlain []byte
 	queueLegacy := func(c *client, includeTodo bool) {

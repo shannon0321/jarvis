@@ -180,7 +180,9 @@ func (s *Service) dispatchFeedItems(ctx context.Context, conversation, todoID, p
 					better := best == nil ||
 						(best.DoneAt != nil && t.DoneAt == nil) ||
 						((best.DoneAt == nil) == (t.DoneAt == nil) &&
-							(a.LinkedAt.After(bestLinked) || a.LinkedAt.Equal(bestLinked) && todoClosedTime(t).After(todoClosedTime(best))))
+							(a.LinkedAt.After(bestLinked) ||
+								a.LinkedAt.Equal(bestLinked) && (todoClosedTime(t).After(todoClosedTime(best)) ||
+									todoClosedTime(t).Equal(todoClosedTime(best)) && t.ID < best.ID)))
 					if better {
 						best = t
 						bestLinked = a.LinkedAt

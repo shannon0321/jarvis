@@ -123,6 +123,7 @@ type Hub struct {
 		syncMu           sync.Mutex      // serializes rowsManagers / rowsForget updates
 		windowedManagers map[string]bool // guarded by syncMu: managers with windowed todo rows connected or held in relay.table
 		todosWindowed    bool            // guarded by Hub.mu: len(windowedManagers) > 0
+		todosMixed       bool            // guarded by Hub.mu: windowed manager present alongside a manager lacking todos_recent_v1
 	}
 	// origins: what repository each listed directory holds, as its computer said when a catalog asked
 	// (sessions_catalog.go); has its own lock.

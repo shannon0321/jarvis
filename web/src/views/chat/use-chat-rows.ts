@@ -45,14 +45,23 @@ export function useChatRows({ mid, sid, role, session,
   const feedUnread = useFeed((s) => isMain && !s.feeds[sid]);
   const feedWindowOn = useStore((s) => s.features.includes(FEED_WINDOW_FEATURE));
   const wsConnecting = useStore((s) => !s.loaded && s.conn === "connecting");
+  const feedStartedFor = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!isMain) return;
+    if (!isMain) {
+      feedStartedFor.current = undefined;
+      return;
+    }
+    if (feedStartedFor.current === sid) return;
     // When Main opens from feedCache before hello delivers hub features, give the socket 250 ms (matching coldStart)
     // so we issue one slim feed_window_v1 request instead of starting a legacy full-history download.
     if (wsConnecting && !feedWindowOn) {
-      const timer = setTimeout(() => void loadFeed(sid), 250);
+      const timer = setTimeout(() => {
+        feedStartedFor.current = sid;
+        void loadFeed(sid);
+      }, 250);
       return () => clearTimeout(timer);
     }
+    feedStartedFor.current = sid;
     void loadFeed(sid);
   }, [isMain, sid, wsConnecting, feedWindowOn]);
   // a line that comes out the same as last time keeps its object, so a push re-renders only the lines it changed

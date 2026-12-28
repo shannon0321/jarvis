@@ -156,7 +156,10 @@ export function useChatNavigation(o: Options) {
   /** Opens the chat around one message, however far up it is. False: it is read back to page by page. */
   const openMessage = useCallback(async ({ id, seq }: Item) => {
     const { history, begin } = current.current.options;
-    const opening = openAround({ id, seq }, history, navigation.current.signal, () => Boolean(current.current.locator.item(current.current.options.items, id)));
+    const opening = openAround({ id, seq }, history, navigation.current.signal, () => Boolean(
+      id ? current.current.locator.item(current.current.options.items, id)
+        : current.current.options.items.some((item) => item.seq === seq || Boolean(item.fold && item.seq <= seq && seq <= item.fold.through_seq)),
+    ));
     if (!opening) return false;
     begin();
     return typeof await opening === "symbol";

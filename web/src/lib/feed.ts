@@ -626,18 +626,25 @@ onHubEvent("assistant_feed", (m) => {
 // A connection that did not resume missed events: the conversations open here read their feed (and cards) again.
 // If hello announces feed_window_v1 while an unwindowed initial read is still in flight, cancel it and switch to windowed mode.
 onHubEvent("hello", (m) => {
+  const restarted = new Set<string>();
   if (getState().features.includes(FEED_WINDOW_FEATURE)) {
     for (const [c, read] of [...reads]) {
       const progress = progressByConversation.get(c);
       if (!read.windowed && !progress?.since) {
         read.controller.abort();
         reads.delete(c);
+        restarted.add(c);
         void loadFeed(c);
       }
     }
   }
   if (!isResumed(m)) {
-    for (const c of progressByConversation.keys()) void loadFeed(c);
+    for (const [c, progress] of progressByConversation) {
+      if (restarted.has(c)) continue;
+      // Skip placeholder progress entries created solely by loadOlderFeed before the initial loadFeed has run.
+      if (!progress.since && !progress.windowed && !reads.has(c)) continue;
+      void loadFeed(c);
+    }
     return;
   }
   for (const [c, progress] of progressByConversation) {
