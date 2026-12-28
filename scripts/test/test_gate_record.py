@@ -13,9 +13,10 @@ import unittest
 TESTS = Path(__file__).resolve().parent
 PUBLIC = "https://github.com/shannon0321/jarvis.git"
 PUBLIC_ROOT = "4aafe82d92435bf2756f73f43196d13c24a00fb7"  # the only root commit the hook takes for the public origin
-# Every suite is "python3 <script>": this one passes, unless FAIL names the script, and writes to TOUCH while it runs.
+# Every suite is "python3 <script>": this one passes, unless FAIL names the script, and runs MEANWHILE while the web suite
+# would.
 PYTHON = """#!/bin/sh
-case "$*" in *web_shards.py*) [ -z "${TOUCH:-}" ] || echo changed >> "$TOUCH" ;; esac
+case "$*" in *web_shards.py*) eval "${MEANWHILE:-:}" ;; esac
 case "$*" in *"${FAIL:-no such script}"*) exit 1 ;; esac
 echo 1
 """
@@ -63,8 +64,8 @@ class Repository(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", message)
 
-    def gate(self, **env):
-        return self.run_command("sh", "scripts/test/release-gate.sh", **env)
+    def gate(self, *base, **env):
+        return self.run_command("sh", "scripts/test/release-gate.sh", *base, **env)
 
     def check(self, commit="HEAD", cwd=None):
         return self.run_command("sh", "scripts/test/gate_record.sh", "check", commit, cwd=cwd)
@@ -100,22 +101,43 @@ class GateRecordTests(Repository):
 
     def test_uncommitted_changes_are_tested_and_never_recorded(self):
         code, new = self.repo / "server/code.txt", self.repo / "server/new.txt"
-        for what, change in (("edited", lambda: code.write_text("two\n")),
-                             ("staged", lambda: (code.write_text("two\n"), self.git("add", "-A"))),
-                             ("untracked", lambda: new.write_text("new\n"))):
+        for what, change, named in (("edited", lambda: code.write_text("two\n"), " M server/code.txt"),
+                                    ("staged", lambda: (code.write_text("two\n"), self.git("add", "-A")), "M  server/code.txt"),
+                                    ("untracked", lambda: new.write_text("new\n"), "?? server/new.txt")):
             with self.subTest(what=what):
                 change()
                 result = self.gate()
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("passed, but not recorded", result.stdout)
+                self.assertIn("passed, but not recorded: the checkout had uncommitted changes", result.stdout)
+                self.assertIn(f"\n    {named}\n", result.stderr)
                 self.assertEqual(self.records(), [])
                 self.git("reset", "-q", "--hard")
                 new.unlink(missing_ok=True)
 
-    def test_code_that_changes_while_the_gate_runs_is_not_recorded(self):
-        result = self.gate(TOUCH=str(self.repo / "server/code.txt"))
-        self.assertIn("passed, but not recorded", result.stdout)
+    def test_a_checkout_that_git_cannot_read_is_not_taken_for_a_clean_one(self):
+        self.git("config", "status.showUntrackedFiles", "sometimes")
+        self.assertIn("passed, but not recorded", self.gate().stdout)
         self.assertEqual(self.records(), [])
+
+    def test_code_that_changes_while_the_gate_runs_is_not_recorded(self):
+        edit = "echo changed >> server/code.txt"
+        for meanwhile in (edit, edit + "; git commit -qam meanwhile"):
+            with self.subTest(meanwhile=meanwhile):
+                result = self.gate(MEANWHILE=meanwhile)
+                self.assertIn("passed, but not recorded: the checkout changed while the gate ran", result.stdout)
+                self.assertEqual(self.records(), [])
+                self.git("reset", "-q", "--hard")
+
+    def test_only_a_base_on_the_trunk_measures_the_whole_change(self):
+        self.git("checkout", "-q", "-b", "task")
+        for text in ("two", "three"):
+            (self.repo / "server/code.txt").write_text(text + "\n")
+            self.commit(text)
+        for base in ("HEAD", "HEAD~1"):
+            with self.subTest(base=base):
+                self.assertIn("passed, but not recorded: the base", self.gate(base).stdout)
+                self.assertEqual(self.records(), [])
+        self.assertIn("passed, and recorded", self.gate("main").stdout)
 
 
 class PushTests(Repository):
@@ -147,9 +169,15 @@ class PushTests(Repository):
         self.assertIn("pre-push: refused refs/heads/main;", refused.stderr)
         self.assertEqual(self.gate(FAIL="web_shards.py").returncode, 1)
         self.assertEqual(self.push().returncode, 1)
-        for ref, url in (("refs/heads/task/change", PUBLIC), ("refs/heads/main", "https://git.example.com/copy.git")):
+        for ref, url in (("refs/heads/task/change", PUBLIC), ("refs/heads/main", "https://git.example.com/copy.git"),
+                         ("refs/heads/main", "https://github.com/shannon0321/jarvis-docs.git")):
             with self.subTest(ref=ref, url=url):
                 self.assertEqual(self.push(ref, url).returncode, 0)
+        for url in (PUBLIC.replace("/", "//"), "https://github.com/shannon0321/jarvis/", "https://github.com/shannon0321/jarvis.git/",
+                    "HTTPS://GitHub.com/Shannon0321/Jarvis", "https://github.com:443/shannon0321/jarvis",
+                    "ssh://ssh.github.com:443/shannon0321/jarvis.git", "github-alias:shannon0321/jarvis"):
+            with self.subTest(url=url):
+                self.assertEqual(self.push(url=url).returncode, 1)
         self.assertEqual(self.gate().returncode, 0)
         accepted = self.push()
         self.assertEqual(accepted.returncode, 0, accepted.stderr)

@@ -13,11 +13,12 @@ zero=0000000000000000000000000000000000000000
 public_root=4aafe82d92435bf2756f73f43196d13c24a00fb7
 public_author=shannon0321
 public_origin=0
-case "$remote_url" in
-  *github.com[:/]shannon0321/jarvis|*github.com[:/]shannon0321/jarvis.git)
-    public_origin=1
-    ;;
-esac
+# By the path alone: the host has other names (a port, ssh.github.com, an SSH alias), and GitHub takes capitals and a
+# trailing slash.
+public_path='(^|[:/])shannon0321/jarvis(\.git)?/?$'
+shopt -s nocasematch
+[[ "$(tr -s / <<< "$remote_url")" =~ $public_path ]] && public_origin=1
+shopt -u nocasematch
 
 refused=()
 while read -r local_ref local_sha remote_ref remote_sha; do

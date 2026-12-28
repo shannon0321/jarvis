@@ -8,8 +8,9 @@
 # which pushing main and deploy.sh ask for. Uncommitted changes are tested all the same and never recorded.
 # Usage: sh scripts/test/release-gate.sh [base]
 # base is what the release is measured against, for the static gates and for the race decision: the last released
-# commit (default: origin/main, else main, as tier0.sh). GO_TEST_P, WEB_TEST_SHARDS and WEB_TEST_WORKERS override the
-# sizes of machine_limits.py.
+# commit (default: origin/main, else main, as tier0.sh). A pass against a base that is not on it is not recorded, because
+# the static gates miss what lies before that base. GO_TEST_P, WEB_TEST_SHARDS and WEB_TEST_WORKERS override the sizes of
+# machine_limits.py.
 set -u
 cd "$(dirname "$0")/../.."
 if [ -z "${PERSONA_TEST_GATE_HELD:-}" ]; then
@@ -28,7 +29,14 @@ step() {
 }
 go_p=$(python3 scripts/test/machine_limits.py go-p) || exit 2
 GO_TEST_JOBS=$(python3 scripts/test/machine_limits.py go-jobs) || exit 2
-tree=$(sh scripts/test/gate_record.sh tree) || echo "release-gate: a pass will not be recorded" >&2
+trunk=$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' || git rev-parse --verify 'refs/heads/main^{commit}')
+unrecorded=
+if [ -n "$base" ] && ! git merge-base --is-ancestor "$base" "$trunk"; then
+    unrecorded="the base $base is not on the trunk, so a part of the change went unmeasured"
+elif ! tree=$(sh scripts/test/gate_record.sh tree); then
+    unrecorded="the checkout had uncommitted changes"
+fi
+[ -z "$unrecorded" ] || echo "release-gate: a pass will not be recorded: $unrecorded" >&2
 export GO_TEST_JOBS GO_TEST_P="$go_p" GOMAXPROCS="${GOMAXPROCS:-$go_p}"
 gotest() {
   (cd server && python3 -I ../scripts/test/server_test_env.py -- \
@@ -65,9 +73,14 @@ if [ -n "$failed" ]; then
   echo "release-gate: failed:${failed#;}" >&2
   exit 1
 fi
-# The checkout may have changed while the gate ran.
-if [ -n "$tree" ] && [ "$(sh scripts/test/gate_record.sh tree)" = "$tree" ] && sh scripts/test/gate_record.sh write "$tree"; then
+if [ -z "$unrecorded" ] && [ "$(sh scripts/test/gate_record.sh tree)" != "$tree" ]; then
+  unrecorded="the checkout changed while the gate ran"
+fi
+if [ -n "$unrecorded" ]; then
+  echo "release-gate: passed, but not recorded: $unrecorded"
+elif sh scripts/test/gate_record.sh write "$tree"; then
   echo "release-gate: passed, and recorded for the code of $(git rev-parse --short HEAD)"
 else
-  echo "release-gate: passed, but not recorded: commit the changes and run it again before a release"
+  echo "release-gate: passed, but the record could not be written" >&2
+  exit 1
 fi

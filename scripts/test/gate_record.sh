@@ -8,8 +8,11 @@
 set -eu
 case "${1:-}" in
 tree)
-    if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
-        echo "release gate: the checkout has uncommitted changes, so its code has no tree to go by; commit them first" >&2
+    changes=$(git status --porcelain --untracked-files=normal) # on its own, so that a git that fails ends it here
+    if [ -n "$changes" ]; then
+        echo "release gate: the checkout has uncommitted changes, so its code has no tree to go by:" >&2
+        printf '%s\n' "$changes" | sed -n '1,20s/^/    /p; 21s/.*/    .../p' >&2
+        echo "Commit them, or take away what does not belong there." >&2
         exit 1
     fi
     git rev-parse --verify 'HEAD^{tree}'

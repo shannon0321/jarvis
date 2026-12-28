@@ -82,9 +82,11 @@ concurrency: a changed Go line with a `go` statement, a channel operation, `sync
 `t.Parallel()`, or a change of `go.mod` or `go.sum` (`changed_scope.py release-race` prints why).
 
 **A pass is recorded** under the tree of the code it tested: the ref `refs/release-gate/<tree>`, which every worktree of
-the clone shares (`scripts/test/gate_record.sh`). Commit before you run the gate. A run on uncommitted changes, or on a
-checkout that changes meanwhile, tests them and records nothing. Without that record the `pre-push` hook refuses `main`
-on the public origin and `deploy.sh` refuses to deploy; both name the command to run.
+the clone shares (`scripts/test/gate_record.sh`). Commit before you run the gate, and leave the checkout alone while it
+runs: a run that starts with uncommitted changes, or ends on other code than it started with, records nothing, but an
+edit that is put back before the end goes unnoticed. A record stays in its clone; `git fetch <that clone>
+'refs/release-gate/*:refs/release-gate/*'` takes it to another one. Without a record the `pre-push` hook refuses `main` on
+the public origin and `deploy.sh` refuses to deploy; both name the command to run.
 
 | Subject | Rule |
 | --- | --- |
