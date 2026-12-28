@@ -71,6 +71,7 @@ scripts/deploy/deploy.sh web             # only the web app: no restart
 
 | What it does | Consequence for you |
 | --- | --- |
+| Refuses uncommitted changes, and code without a passing `scripts/test/release-gate.sh` | Commit, run the gate on that commit, then deploy. The record goes by the content (`09`), so code that passed once needs no second run, a rollback to it included |
 | Refuses a checkout that lacks commits of local `refs/heads/main` | Deploy from the trunk or a branch that contains it. `PERSONA_DEPLOY_ANY_COMMIT=1` exists for a deliberate rollback only |
 | Takes the operation lock (`scripts/deploy/operation_lock.py`) | Two deploys never overlap; do not work around a held lock |
 | Builds the web app first (`npm ci` when the lock file changed, `npm run build`) | A failing web build, including the first-screen budget, stops the deploy before any machine is touched |

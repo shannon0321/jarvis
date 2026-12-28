@@ -2,7 +2,8 @@
 # Refuse a push whose commits would bring private values (scripts/privacy_check.py --range): what each pushed branch
 # adds on top of the tracked default branch, with the commit messages. For the public shannon0321/jarvis origin, also
 # refuse any push whose root commit is not solely 4aafe82d92435bf2756f73f43196d13c24a00fb7 or whose pushed commits carry
-# an author or committer other than shannon0321. Install: git config core.hooksPath scripts/hooks
+# an author or committer other than shannon0321, and any push of main whose code has no passing release gate
+# (scripts/test/gate_record.sh). Install: git config core.hooksPath scripts/hooks
 # Compare branch updates with the previous remote tip, and new branches with the fork trunk.
 set -eu
 remote_name="${1:-}"
@@ -41,6 +42,10 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       fi
     done < <(git log --format='%H%x09%an%x09%cn' "$check_range")
     if [ "$bad_identity" -ne 0 ]; then
+      refused+=("$remote_ref")
+      continue
+    fi
+    if [ "$remote_ref" = refs/heads/main ] && ! sh "$root/scripts/test/gate_record.sh" check "$local_sha" </dev/null; then
       refused+=("$remote_ref")
       continue
     fi

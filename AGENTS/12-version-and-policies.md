@@ -61,7 +61,8 @@ The privacy check carries no names of its own. Keep yours (employer, internal pr
 
 Enable the repository hooks with `git config core.hooksPath scripts/hooks` once per clone. The `pre-commit` hook
 scans the index and runs `check-fast.sh` (which needs Go, Node and `web/node_modules`), `commit-msg` scans only the
-proposed message, and `pre-push` scans the outgoing range. Both the hooks
+proposed message, and `pre-push` scans the outgoing range and, for `main` on the public origin, wants a passing release
+gate for that code (`09`). Both the hooks
 and the self-check are mandatory. Never use `--no-verify`, disable a hook, or weaken the scan to get a commit through.
 
 `.gitignore` already covers build outputs: `web/dist/`, `web/node_modules/`,

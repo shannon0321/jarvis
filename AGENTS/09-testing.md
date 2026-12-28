@@ -88,7 +88,8 @@ runs, whatever the "release candidate" rows say about smaller checks for integra
 
 **A pass is recorded** under the tree of the code it tested: the ref `refs/release-gate/<tree>`, which every worktree of
 the clone shares (`scripts/test/gate_record.sh`). Commit before you run the gate. A run on uncommitted changes, or on a
-checkout that changes meanwhile, tests them and records nothing.
+checkout that changes meanwhile, tests them and records nothing. Without that record the `pre-push` hook refuses `main`
+on the public origin and `deploy.sh` refuses to deploy; both name the command to run.
 
 | Subject | Rule |
 | --- | --- |

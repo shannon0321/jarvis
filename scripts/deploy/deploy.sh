@@ -7,13 +7,15 @@
 #   ./scripts/deploy/deploy.sh <hub machine>   # only the hub
 #   ./scripts/deploy/deploy.sh <machine id>    # only one machine (node binary; the hub restarts its connection)
 #   ./scripts/deploy/deploy.sh web # only the web client (web/): no restart
-# The checkout must contain the local main branch, else nothing is deployed;
-# PERSONA_DEPLOY_ANY_COMMIT=1 skips the check.
+# Only committed code that passed scripts/test/release-gate.sh is deployed, to whatever target. The checkout must also
+# contain the local main branch; PERSONA_DEPLOY_ANY_COMMIT=1 skips that check, for a rollback.
 # Who may open the hub's admin UI: --admin-access <loopback|lan|cidrs|any> [--admin-cidrs a,b] (or
 # PERSONA_ADMIN_ACCESS / PERSONA_ADMIN_CIDRS) sets it on the hub; without them a hub that never had one chosen asks on
 # a terminal, else keeps the default (lan) and says so.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# The build reads the working files, so they have to be the ones the gate passed on.
+sh scripts/test/gate_record.sh tree >/dev/null && sh scripts/test/gate_record.sh check HEAD || exit 2
 # Validate the release against the local trunk even when no remote is configured.
 if [ -z "${PERSONA_DEPLOY_ANY_COMMIT:-}" ]; then
   if ! git merge-base --is-ancestor refs/heads/main HEAD; then

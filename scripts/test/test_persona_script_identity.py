@@ -416,7 +416,11 @@ p = Path("dist")
         self.env['GIT_CONFIG_NOSYSTEM'] = '1'
         (self.commands / 'git').unlink()
         self.git(self.repo, 'init', '-q', '--initial-branch=main')
-        self.git(self.repo, 'commit', '-q', '--allow-empty', '-m', 'fixture')
+        (self.repo / '.git/info/exclude').write_text('web/node_modules\nweb/dist\ngolden.called\n__pycache__\n')
+        self.git(self.repo, 'add', '-A')
+        self.git(self.repo, 'commit', '-q', '--no-verify', '-m', 'fixture')
+        tree = self.git(self.repo, 'rev-parse', 'HEAD^{tree}')
+        self.git(self.repo, 'update-ref', 'refs/release-gate/' + tree, tree)
 
     def assert_refused(self, message):
         """deploy.sh web exits 2 with `message` on stderr and deploys nothing."""
