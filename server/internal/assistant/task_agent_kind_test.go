@@ -30,8 +30,15 @@ func startAgentKindPlanTask(t *testing.T, s *Service, task PlanTask) Todo {
 }
 
 // The node's answer is authoritative even when the resolved launcher metadata says something else. Recording it must
-// not add a node round trip or change the launch the plan asked for.
+// not add a node round trip or change the launch the plan asked for. A dispatched task brings the node's answer about its
+// folder with it. One read back from its plan asks for that first, and for nothing else.
 func TestPlannedTaskAgentKindUsesStartAnswerWithoutChangingStart(t *testing.T) {
+	launch := []string{DeviceLaunchersList, assistantwire.DeviceLaunchersModels, "workspace.resolve", DeviceSessionsList, DeviceSessionStart}
+	t.Run("dispatched", func(t *testing.T) { checkAgentKindStart(t, true, launch) })
+	t.Run("read back from its plan", func(t *testing.T) { checkAgentKindStart(t, false, append([]string{"worktree.status"}, launch...)) })
+}
+
+func checkAgentKindStart(t *testing.T, dispatched bool, want []string) {
 	s, f := newTaskService(t)
 	const cwd, canonical = "/code/app", "/repos/app"
 	f.launcherList = []proto.Launcher{{Name: "codex", Agent: "gemini"}}
@@ -51,11 +58,15 @@ func TestPlannedTaskAgentKindUsesStartAnswerWithoutChangingStart(t *testing.T) {
 	f.startReply = func(_ map[string]any, sess *proto.Session) {
 		sess.Agent = "codex"
 	}
-	before := f.callCount()
-	todo := startAgentKindPlanTask(t, s, PlanTask{
+	task := PlanTask{
 		Title: "Record the started kind", Prompt: "Inspect the regression", Machine: "box", Cwd: cwd,
 		Permission: "plan", Launcher: "codex", Model: "model-from-plan", Effort: "high",
-	})
+	}
+	if dispatched {
+		s.resolveTaskRepo(t.Context(), &task)
+	}
+	before := f.callCount()
+	todo := startAgentKindPlanTask(t, s, task)
 	f.mu.Lock()
 	var methods []string
 	for _, call := range f.calls[before:] {
@@ -76,7 +87,6 @@ func TestPlannedTaskAgentKindUsesStartAnswerWithoutChangingStart(t *testing.T) {
 	if _, added := start["agent"]; added {
 		t.Fatalf("recording the kind added a session.start parameter: %+v", start)
 	}
-	want := []string{DeviceLaunchersList, assistantwire.DeviceLaunchersModels, "workspace.resolve", DeviceSessionsList, DeviceSessionStart}
 	// The asynchronous todo-token sync may also list the new task's machine after linking.
 	if !slices.Equal(methods, want) && !slices.Equal(methods, append(slices.Clone(want), DeviceSessionsList)) {
 		t.Fatalf("planned start and link node RPCs = %v, want %v with at most one post-link token sync", methods, want)

@@ -413,16 +413,25 @@ func TestLauncherHealthIgnoresRefusedStarts(t *testing.T) {
 	f.mu.Lock()
 	f.failStart = &rpc.Error{Message: "directory /home/me/nope does not exist"}
 	f.mu.Unlock()
-	s.startPlanTask("plan_x", "conv1", 0, PlanTask{Title: "修 CI", Prompt: "修 CI", Machine: "l4", Cwd: "/home/me/nope", Launcher: "work", Permission: "bypassPermissions"}, false)
-	f.mu.Lock()
-	starts := append([]map[string]any(nil), f.starts...)
-	checked := len(f.checked)
-	f.mu.Unlock()
-	if len(starts) != 1 || checked != 0 {
-		t.Fatalf("a bad directory was retried elsewhere or checked: starts %v, checks %d", starts, checked)
+	task := PlanTask{Title: "修 CI", Prompt: "修 CI", Machine: "l4", Cwd: "/home/me/nope", Launcher: "work", Permission: "bypassPermissions"}
+	todo, err := s.createTodo(ctx, task.Title, task.Prompt, "conv1", "plan_x")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if r, ok := s.launcherHealth(ctx, "l4", "work"); ok {
-		t.Fatalf("recorded: %+v", r)
+	flexible := task // one on a to-do that another machine could take
+	flexible.TodoID, flexible.MachinePolicy = todo.ID, machineFlexible
+	for i, task := range []PlanTask{task, flexible} {
+		s.startPlanTask("plan_x", "conv1", 0, task, false)
+		starts := taskStartMachines(f)
+		f.mu.Lock()
+		checked := len(f.checked)
+		f.mu.Unlock()
+		if len(starts) != i+1 || starts[i] != "l4" || checked != 0 {
+			t.Fatalf("a bad directory was retried elsewhere or checked: starts %v, checks %d", starts, checked)
+		}
+		if r, ok := s.launcherHealth(ctx, "l4", "work"); ok {
+			t.Fatalf("recorded: %+v", r)
+		}
 	}
 }
 

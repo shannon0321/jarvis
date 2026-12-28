@@ -38,9 +38,17 @@ func (t *PlanTask) normalizeMachinePolicy() (err error) {
 	return err
 }
 
+// moveTo puts t in directory cwd of machine. What a computer said of the folder t leaves (Repo, directory) is about that
+// folder alone and stays behind.
+func (t *PlanTask) moveTo(machine, cwd string) {
+	if t.Machine != machine || t.Cwd != cwd {
+		t.Machine, t.Cwd, t.Repo, t.directory = machine, cwd, "", tasks.Directory{}
+	}
+}
+
 func (s *Service) placeTask(ctx context.Context, t *PlanTask) bool {
 	machine, directory, ok := s.taskWorkflow.Locate(ctx, t.Machine, t.Cwd)
-	t.Machine, t.Cwd = machine, directory
+	t.moveTo(machine, directory)
 	return ok
 }
 
@@ -49,7 +57,8 @@ func (s *Service) healthyPlace(ctx context.Context, t *PlanTask) bool {
 		Machine: t.Machine, Directory: t.Cwd, Policy: t.MachinePolicy, Launcher: t.Launcher, Model: t.Model,
 		Role: roleOf(t), Project: t.Project, Repo: t.Repo, Why: t.Why, Reroute: t.Reroute,
 	})
-	t.Machine, t.Cwd, t.Why, t.Reroute = placement.Machine, placement.Directory, placement.Why, placement.Reroute
+	t.moveTo(placement.Machine, placement.Directory)
+	t.Why, t.Reroute = placement.Why, placement.Reroute
 	return moved
 }
 
@@ -61,10 +70,16 @@ func (t *PlanTask) noteWhy(note string) {
 	t.Why = tasks.NotePlacement(t.Why, note)
 }
 
-// admitTaskLauncher applies the owner's machine scope to a task's launcher and workspace.
+// admitTaskLauncher applies the owner's machine scope to a task's launcher and workspace: the folder its work is in, and
+// the one its Agent opens in.
 func (s *Service) admitTaskLauncher(ctx context.Context, t *PlanTask, m Device, launcher string) error {
-	return s.settings(ctx).LaunchPolicy.Admit(launchpolicy.Dispatch{Machine: m.ID, Home: m.Home, Cwd: t.Cwd,
-		Launcher: launcher, Tags: launchpolicy.TaskTags(roleOf(t), false, t.Project, t.Repo)})
+	for _, dir := range slices.Compact([]string{t.Cwd, t.home()}) {
+		if err := s.settings(ctx).LaunchPolicy.Admit(launchpolicy.Dispatch{Machine: m.ID, Home: m.Home, Cwd: dir,
+			Launcher: launcher, Tags: launchpolicy.TaskTags(roleOf(t), false, t.Project, t.Repo)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // fitTaskLauncher holds t's resolved launcher (params, resolveStart's) to what m has (fitLauncher): a default m lacks
@@ -231,6 +246,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			return "", "", machineOffline(m.Name)
 		}
 	}
+	s.homeSeat(ctx, t) // t has landed: no later step moves it
 	fit, err := s.fitTaskLauncher(ctx, t, m, own, params)
 	if err != nil {
 		return "", "", err
@@ -281,10 +297,10 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 				s.releaseUnusedBackendStart(ctx, t)
 			}
 		}()
-	} else if err := s.taskWorkflow.ValidateDirectory(ctx, t.Machine, t.Cwd, t.CreateDir); err != nil {
+	} else if err := s.taskWorkflow.ValidateDirectory(ctx, t.Machine, t.home(), t.CreateDir); err != nil {
 		return "", "", err
 	}
-	prompt := t.Prompt
+	prompt := t.firstWords()
 	if part := t.memberPart(); part != nil && t.TodoID != "" {
 		// one of several Agents on the to-do: its part first, then the task they share
 		if todo, ok := s.todoNow(t.TodoID); ok {
@@ -361,7 +377,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if background != "" {
 		prompt += "\n\n" + background
 	}
-	prompt, err = s.withStandingAuthorizations(ctx, m.ID, t.Cwd, prompt, repoPaths...)
+	prompt, err = s.withStandingAuthorizations(ctx, m.ID, t.home(), prompt, repoPaths...)
 	if err != nil {
 		return "", "", err
 	}
@@ -381,7 +397,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			params["images"] = todoProtoImages(rows)
 		}
 	}
-	params["cwd"], params["prompt"] = t.Cwd, prompt
+	params["cwd"], params["prompt"] = t.home(), prompt
 	if t.CreateDir && (t.Workspace == nil || t.Workspace.Mode == workspaceNone) {
 		params["create_dir"] = true
 	}
@@ -548,7 +564,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			if t.startWithoutReplay() {
 				if expectID != "" {
 					lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartListTimeout)
-					session, found := s.adoptStartedSession(lookup, m, s.startLauncher(ctx, picked), t.Cwd, expectID, nil)
+					session, found := s.adoptStartedSession(lookup, m, s.startLauncher(ctx, picked), t.home(), expectID, nil)
 					cancel()
 					if found {
 						t.startedAgent = cmp.Or(session.Agent, fit.agent)
@@ -560,7 +576,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			// The node may still have built the tab and launched the agent. Ask the machine itself before this is
 			// called a failure: an adopted session returns through the normal success path, so the task is linked
 			// once, with no failure receipt, retry or reroute (and no duplicate agent on another computer, #6540).
-			if sess, ok := s.adoptTaskStartSession(ctx, m, s.startLauncher(ctx, picked), t.Cwd, expectID, knownIDs); ok {
+			if sess, ok := s.adoptTaskStartSession(ctx, m, s.startLauncher(ctx, picked), t.home(), expectID, knownIDs); ok {
 				s.logf("task %s: start answered late on %s; adopted session %s from the machine's own list", t.TodoID, m.ID, sess.SessionID)
 				t.startedAgent = cmp.Or(sess.Agent, fit.agent)
 				return m.ID, sess.SessionID, nil
@@ -573,7 +589,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 				if back {
 					// A start that may have reached the node is looked for until the node's own start has run out
 					// of time, so a retry never opens a second agent beside one still being built (#6540).
-					if sess, ok := s.adoptTaskStartSessionUntil(ctx, m, s.startLauncher(ctx, picked), t.Cwd, expectID, knownIDs, startMayHaveArrived(err, sentAt)); ok {
+					if sess, ok := s.adoptTaskStartSessionUntil(ctx, m, s.startLauncher(ctx, picked), t.home(), expectID, knownIDs, startMayHaveArrived(err, sentAt)); ok {
 						s.logf("task %s: start's link dropped; adopted session %s on %s after it reconnected", t.TodoID, sess.SessionID, m.ID)
 						t.startedAgent = cmp.Or(sess.Agent, fit.agent)
 						return m.ID, sess.SessionID, nil
@@ -668,7 +684,7 @@ func (s *Service) adoptTaskStartSessionUntil(ctx context.Context, m Device, laun
 func (s *Service) updatePlanTask(ctx context.Context, planID string, i int, t PlanTask) {
 	launch := t.storedLaunch()
 	if err := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
-		pt.Machine, pt.Cwd, pt.Why = t.Machine, cmp.Or(t.seatWorktree, t.Cwd), t.Why
+		pt.Machine, pt.Cwd, pt.Repo, pt.Why = t.Machine, t.Cwd, t.Repo, t.Why
 		pt.Reroute, pt.Ultracode = t.Reroute, launch.ultracode
 		pt.Workspace, pt.WorkspaceResolved, pt.MachinePolicy = t.Workspace, t.WorkspaceResolved, t.MachinePolicy
 		pt.WorkspaceInferred, pt.ReservedTodoID = t.WorkspaceInferred, t.ReservedTodoID
@@ -772,7 +788,7 @@ func (s *Service) taskPlace(t PlanTask) knowledge.Place {
 	if len(named) == 0 && t.RepoHint != "" {
 		named = []string{t.RepoHint}
 	}
-	return knowledge.Place{Named: named, Origin: s.folderOrigin(t.Machine, t.Cwd), Title: t.Title, Texts: append([]string{t.Title, t.Prompt}, t.DoneWhen...)}
+	return knowledge.Place{Named: named, Origin: s.folderOrigin(t.Machine, t.home()), Title: t.Title, Texts: append([]string{t.Title, t.firstWords()}, t.DoneWhen...)}
 }
 
 // planRules records on each task which of the owner's rules and L1 catalog pages it is handed, for its plan and task_plan's answer.

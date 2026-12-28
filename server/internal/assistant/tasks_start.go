@@ -716,7 +716,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			t.admissionRelease = nil
 		}
 	}()
-	placed, placedWhy, placedPermission := t.Machine, t.Why, t.Permission
+	placed, placedRepo, placedWhy, placedPermission := t.Machine, t.Repo, t.Why, t.Permission
 	t.Permission = strings.TrimSpace(t.Permission)
 	ctx, recovered, start := s.taskWorkflow.StartWithRetry(ctx, planLaunchAttempt{s: s, task: &t, retry: retry, forOwner: s.isMain(ctx, conversation)}, t.TodoID, taskStartTimeout, s.taskStartRetry())
 	if recovered != nil {
@@ -742,7 +742,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		return
 	}
 	t.noteWhy(machinedeploy.AtStart(s.physicalDevices(), mid, sid, t.startedAgent, s.lang(ctx)))
-	if t.Machine != placed || t.Why != placedWhy || t.Permission != placedPermission {
+	if t.Machine != placed || t.Repo != placedRepo || t.Why != placedWhy || t.Permission != placedPermission {
 		s.updatePlanTask(ctx, planID, i, t)
 	}
 	agent, doubt := s.finishPlanStart(ctx, conversation, t, mid, sid, err, began, retry)
@@ -802,7 +802,7 @@ func (s *Service) finishPlanStart(ctx context.Context, conversation string, t Pl
 	}
 	if t.ReuseTodo != "" {
 		if err == nil {
-			agent = proto.Session{MachineID: mid, SessionID: sid, Cwd: t.Cwd, Agent: t.startedAgent}
+			agent = proto.Session{MachineID: mid, SessionID: sid, Cwd: t.home(), Agent: t.startedAgent}
 		} else if launched || seatUncertain(err) {
 			return agent, err
 		}

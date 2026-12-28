@@ -306,7 +306,7 @@ func (s *Service) seatMatches(ctx context.Context, t Todo, plan *PlanTask, c pro
 			return false, err
 		}
 	}
-	return plan.Machine == c.MachineID && cmp.Or(plan.seatWorktree, plan.Cwd) == tasks.SeatCheckout(plan.Repo, linked, c) &&
+	return plan.Machine == c.MachineID && plan.Cwd == tasks.SeatCheckout(plan.Repo, linked, c) &&
 		(plan.Launcher == "" || plan.Launcher == c.Launcher) &&
 		(plan.Model == "" || plan.Model == c.Model || c.RequestedModel != nil && plan.Model == *c.RequestedModel) &&
 		(plan.Effort == "" || plan.Effort == c.Effort) && (plan.Permission == "" || plan.Permission == c.PermissionMode) &&
@@ -371,11 +371,9 @@ func (s *Service) taskSeatPlan(ctx context.Context, t Todo, c proto.Session, pri
 	}
 	if p, i, err := s.currentPlanAssignment(ctx, t); err == nil {
 		before := p.Tasks[i]
-		if before.Machine == machine {
-			task.Repo = cmp.Or(task.Repo, before.Repo)
-			if task.Cwd == task.Repo && before.Repo == task.Repo {
-				task.Cwd = cmp.Or(before.Cwd, task.Cwd)
-			}
+		known := before.Machine == machine && before.knowsSeat(prior, cmp.Or(prior.Cwd, c.Cwd))
+		if known && (c.RepoRoot == "" || c.Cwd == before.Repo) {
+			task.Cwd, task.Repo = before.Cwd, before.Repo
 		}
 		task.Phase, task.Effects = before.Phase, before.Effects
 	}
@@ -389,42 +387,83 @@ func (s *Service) taskSeatPlan(ctx context.Context, t Todo, c proto.Session, pri
 	return task, err
 }
 
+// knowsSeat reports whether the folder of t, a task as its plan has it, is the one Agent a works in. a's link puts it in
+// cwd: that folder, or only its main checkout when a is t's own Agent, which opens there. Another member has a folder of
+// its own, maybe in another repository.
+func (t *PlanTask) knowsSeat(a TodoAgent, cwd string) bool {
+	part, given := t.memberPart(), a.Assignment
+	own := part == nil && given == nil || part != nil && given != nil && part.Title == given.Title
+	return t.Repo != "" && (cwd == t.Cwd || cwd == t.Repo && own)
+}
+
 func (s *Service) launchTaskSeat(ctx context.Context, todo Todo, prior proto.Session, previous []TodoAgent, task *PlanTask, retry bool) (seated, error) {
-	task.seatPrevious = previous
-	original := task.Prompt
-	defer func() { task.Prompt = original }()
-	if !task.backendWorkspace() && !task.CreateDir {
-		home := s.taskWorkflow.SeatHome(ctx, task.Machine, task.Cwd, task.Repo)
-		if home != task.Cwd {
-			task.seatWorktree, task.Cwd = task.Cwd, home
-		}
-	}
+	task.seatPrevious, task.seatRecord = previous, &prompts.TaskSuccessor{}
 	if len(previous) != 0 {
 		task.Title = todo.Title
 		index := slices.IndexFunc(previous, func(a TodoAgent) bool {
 			return a.MachineID == prior.MachineID && a.SessionID == prior.SessionID
 		})
-		task.Prompt = s.taskSeatPrompt(todo, prior, previous[max(0, index)], task.seatWorktree, original)
-	} else if task.seatWorktree != "" {
-		task.Prompt = prompts.RenderTaskSuccessor(prompts.TaskSuccessor{Worktree: task.seatWorktree, Text: original})
+		task.seatRecord = s.taskSeatRecord(todo, prior, previous[max(0, index)])
 	}
 	mid, sid, err := s.startTaskAgent(ctx, task, retry)
 	if task.ReuseTodo != "" && seatUncertain(err) {
 		return seated{}, unconfirmedTaskSeat(err)
 	}
-	return seated{agent: proto.Session{MachineID: mid, SessionID: sid, Cwd: task.Cwd, Agent: task.startedAgent}, new: sid != ""}, err
+	return seated{agent: proto.Session{MachineID: mid, SessionID: sid, Cwd: task.home(), Agent: task.startedAgent}, new: sid != ""}, err
 }
 
-func (s *Service) taskSeatPrompt(t Todo, prior proto.Session, link TodoAgent, worktree, text string) string {
-	p := prompts.TaskSuccessor{Todo: t.ID, Title: t.Title, Notes: clip(t.Notes, 2000), Previous: cmp.Or(prior.Title, link.Title),
-		PreviousID: link.SessionID, LastReply: clip(prior.LastText, 2000), Worktree: worktree, Text: text}
+// homed reports whether t's Agent fills a seat, whose home is its repository's main checkout. A workspace prepared for the
+// task and a folder its start creates open as they are.
+func (t *PlanTask) homed() bool {
+	return t.seatRecord != nil && !t.backendWorkspace() && !t.CreateDir
+}
+
+// home is the folder t's Agent opens in. Cwd stays the one the work is in, on whichever computer t lands.
+func (t *PlanTask) home() string {
+	if t.homed() && t.directory.Is(t.Machine, t.Cwd) {
+		return t.directory.Home()
+	}
+	return t.Cwd
+}
+
+// homeSeat has the computer t landed on say where its folder's repository is. Dispatch asked already, unless t moved since
+// or was read back from its plan. Without an answer the Agent opens in the folder itself.
+func (s *Service) homeSeat(ctx context.Context, t *PlanTask) {
+	if !t.homed() || t.directory.Is(t.Machine, t.Cwd) {
+		return
+	}
+	if said := s.taskWorkflow.ResolveRepository(ctx, t.Machine, t.Cwd, t.Repo); said.Is(t.Machine, t.Cwd) {
+		t.directory, t.Repo = said, said.Repository
+	}
+}
+
+// firstWords are t's text as its Agent gets it: behind the record of the seat it takes over, and the worktree its work is
+// in when it opens elsewhere.
+func (t *PlanTask) firstWords() string {
+	if t.seatRecord == nil {
+		return t.Prompt
+	}
+	record := *t.seatRecord
+	if t.home() != t.Cwd {
+		record.Worktree = t.Cwd
+	}
+	if record.Todo == "" && record.Worktree == "" {
+		return t.Prompt
+	}
+	record.Text = t.Prompt
+	return prompts.RenderTaskSuccessor(record)
+}
+
+func (s *Service) taskSeatRecord(t Todo, prior proto.Session, link TodoAgent) *prompts.TaskSuccessor {
+	p := &prompts.TaskSuccessor{Todo: t.ID, Title: t.Title, Notes: clip(t.Notes, 2000), Previous: cmp.Or(prior.Title, link.Title),
+		PreviousID: link.SessionID, LastReply: clip(prior.LastText, 2000)}
 	if brief, ok := s.briefOfTodo(t.ID); ok {
 		p.Brief = brief.ID
 	}
 	if t.Supervision != nil {
 		p.Criteria = t.Supervision.DoneWhen
 	}
-	return prompts.RenderTaskSuccessor(p)
+	return p
 }
 
 // Keep the node's original result available to callers while giving the owner a localized explanation.
@@ -465,7 +504,7 @@ var taskStartWait = func() time.Duration { return taskStartTimeout + time.Minute
 
 func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, forOwner bool) (string, string, error) {
 	t, ok := s.todoNow(plan.TodoID)
-	if !ok {
+	if !ok && plan.TodoID != "" { // removed since it was planned: its Agent would work for nobody
 		return "", "", db.ErrTodoNotFound
 	}
 	if plan.ReuseTodo == "" {
@@ -534,7 +573,7 @@ func (s *Service) seatLaunchRecord(ctx context.Context, task PlanTask, machine, 
 	source, via := task.linkSource()
 	launch := db.TaskSeatLaunch{
 		Agent: db.TodoAgentRow{TodoID: task.TodoID, MachineID: machine, SessionID: session, Agent: agent,
-			Title: task.Title, Cwd: cmp.Or(task.seatWorktree, task.Cwd), Source: source, Via: via},
+			Title: task.Title, Cwd: task.Cwd, Source: source, Via: via},
 		PlanID: task.planID, PlanIndex: task.planIndex, Causal: db.CausalFrom(ctx),
 		Role: task.AssignedRole, ClosedAt: task.seatClosedAt, CanSettleAt: time.Now().Add(nodeStartBudget),
 	}

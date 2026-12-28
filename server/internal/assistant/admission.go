@@ -393,7 +393,7 @@ func (s *Service) reroutePlanTask(ctx context.Context, t *PlanTask, from, alt De
 	}
 	t.Reroute.ToMachine = firstNonEmpty(alt.Name, alt.ID)
 	t.Reroute.Reason = note
-	t.Machine, t.Cwd = alt.ID, rehome(t.Cwd, from, alt)
+	t.moveTo(alt.ID, rehome(t.Cwd, from, alt))
 	t.noteWhy(note)
 }
 

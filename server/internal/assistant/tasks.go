@@ -24,6 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/taskworkspace"
 )
@@ -40,8 +41,12 @@ type PlanTask struct {
 	seatLaunch   db.TaskSeatLaunch
 	seatClosedAt *time.Time
 	seatPrevious []TodoAgent
-	seatWorktree string
 	seatReused   bool
+	// seatRecord is what the Agent filling the task's seat is told ahead of the task's own text (launchTaskSeat); nil for
+	// one beside the seat, such as another worker or an attached supervisor.
+	seatRecord *prompts.TaskSuccessor
+	// directory is what the task's computer said of Cwd (resolveTaskRepo).
+	directory tasks.Directory
 
 	ContextPolicy *proto.ContextPolicy            `json:"context_policy,omitempty"`
 	Causal        hookwire.CausalContext          `json:"causal,omitzero"`
@@ -58,8 +63,8 @@ type PlanTask struct {
 	// another repository than Cwd's), named by its main checkout, so that every worktree of one repository is one kind
 	// the user can let start without asking (trustKey, #8259). "" when that folder is in no repository or the machine
 	// could not say: the kind is then the exact folder. The hub's (resolveTaskRepo), set when the plan is made, again
-	// at Start, and once more at admission from the folder that actually runs, saved with the admitted Cwd; never what
-	// a tool call or an edit says.
+	// at dispatch, and once more by a start whose folder dispatch did not ask about (homeSeat), saved with its Cwd; never
+	// what a tool call or an edit says. It is about Cwd on Machine alone: a task that moves leaves it behind (moveTo).
 	Repo              string                 `json:"repo,omitempty"`
 	Workspace         *TaskWorkspace         `json:"workspace,omitempty"`
 	WorkspaceResolved *TaskWorkspaceResolved `json:"workspace_resolved,omitempty"`
@@ -667,8 +672,10 @@ func (s *Service) feedPlans(ctx context.Context, items []FeedItem) map[string]*T
 
 const repoLookup = tasks.RepositoryLookupTimeout
 
+// resolveTaskRepo asks t's computer about its folder. The start goes by the same answer (homeSeat).
 func (s *Service) resolveTaskRepo(ctx context.Context, t *PlanTask) {
-	t.Repo = s.taskWorkflow.ResolveRepository(ctx, t.Machine, t.Cwd)
+	t.directory = s.taskWorkflow.ResolveRepository(ctx, t.Machine, t.Cwd, "")
+	t.Repo = t.directory.Repository
 }
 
 // ---- HTTP ----

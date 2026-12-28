@@ -137,11 +137,11 @@ func (s *Service) linkPlanAgent(ctx context.Context, t PlanTask, mid, sid string
 	var err error
 	switch {
 	case len(t.seatPrevious) == 0:
-		err = s.linkTodoAgentWithSourceAllowingDone(ctx, t.TodoID, mid, sid, t.Title, cmp.Or(t.seatWorktree, t.Cwd), t.startedAgent, "", source, via, allowDone)
+		err = s.linkTodoAgentWithSourceAllowingDone(ctx, t.TodoID, mid, sid, t.Title, t.Cwd, t.startedAgent, "", source, via, allowDone)
 	default:
 		finish := s.todos.BeginWrite()
 		var leaderChanged bool
-		next := TodoAgent{MachineID: mid, SessionID: sid, Title: t.Title, Cwd: cmp.Or(t.seatWorktree, t.Cwd), Agent: t.startedAgent,
+		next := TodoAgent{MachineID: mid, SessionID: sid, Title: t.Title, Cwd: t.Cwd, Agent: t.startedAgent,
 			Source: source, Via: via, LinkedAt: time.Now().UTC()}
 		leaderChanged, err = s.todos.ReplaceAgent(ctx, storeOf[todo.AgentSeatStore](s)(), t.TodoID, next, t.seatPrevious, allowDone)
 		finish()
