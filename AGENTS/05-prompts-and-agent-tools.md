@@ -141,10 +141,13 @@ reply, in `agent_read` too, and not in a description that every request carries.
 `persona_call` shows the whole call (`assistant/session_rollover_request.md`).
 
 `assistant/rules.md` renders the shared standing rules. The node writes them to `AGENTS.md` and writes
-`CLAUDE.md` as a one-line import of that file. While live conversations hold a directory, saved About me notes
-and reply-language changes keep disk `AGENTS.md` frozen and reach running conversations through a one-off
-receipt-backed notice. Only a conversation with a long context cached holds it (`rulefiles.Cached`): disk files catch
-up once every such one has compacted, ended or gone quiet, and for a conversation's next native segment.
+`CLAUDE.md` as a one-line import of that file. Claude Code finds that import by itself only with the project setting
+source, which a launcher can leave out, so each of the assistant's Claude starts but a guest's names its directory with
+`--add-dir` and sets `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` (`profile.DirectoryInstructions`). While live
+conversations hold a directory, saved About me notes and reply-language changes keep disk `AGENTS.md` frozen and reach
+running conversations through a one-off receipt-backed notice. Only a conversation with a long context cached holds it
+(`rulefiles.Cached`): disk files catch up once every such one has compacted, ended or gone quiet, and for a
+conversation's next native segment.
 An assistant directory that negotiates instruction sync puts About me after all system and extension instructions
 and any track's local `SPACE.md`. The marked block and text appended at EOF are editable. The Node proposes those
 edits against the notes version last rendered there. The Manager saves an uncontested proposal as About me, then

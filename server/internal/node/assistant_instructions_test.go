@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -196,4 +197,143 @@ func TestClaudeInstructionsStaleWhenSharedRulesChange(t *testing.T) {
 	if instructionsDigest(t.TempDir(), "claude") != "" {
 		t.Fatal("a directory without instructions has a digest")
 	}
+}
+
+// rulesReader is a claude that keeps, per conversation, the instruction files Claude Code 2.1.358 gives its model: the
+// working directory's with the project setting source, an added directory's whatever the sources, each path once.
+const rulesReader = `case " $* " in *" stream-json "*) ;; *) exit ;; esac
+for a in "$@"; do
+	case $flag in
+	--setting-sources) sources=$a ;;
+	--add-dir) added=$a ;;
+	--session-id | --resume) id=$a ;;
+	esac
+	flag=$a
+done
+case ,${sources-user,project,local}, in *,project,*) own=$(pwd -P) ;; esac
+[ "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" = 1 ] && [ "$added" != "$own" ] || added=
+for dir in $own $added; do
+	[ "$(cat "$dir/CLAUDE.md")" = @AGENTS.md ] && cat "$dir/AGENTS.md"
+done >"$HOME/read-$id"
+read line
+echo '{"type":"system","subtype":"init"}'
+sleep 30
+`
+
+// The standing rules, About me among them, reach a main chat on every runtime and launcher: at its start, when it goes
+// on after they changed, and in the new session a rollover starts. A launcher that keeps only the user's setting sources
+// left every Claude chat without them.
+func TestEveryRuntimeReadsTheStandingRules(t *testing.T) {
+	const before, after = "rules\nabout me, first\n", "rules\nabout me, changed\n"
+	write := func(t *testing.T, dir, rules string) {
+		t.Helper()
+		if err := writeAssistantRules(dir, rules); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, launcher := range []string{"claude", "user-settings-only"} {
+		t.Run("Claude on "+launcher, func(t *testing.T) {
+			fakeClaudeHomeBash(t, rulesReader)
+			home := os.Getenv("HOME")
+			wrapper := "#!/bin/sh\nexec claude --setting-sources user \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(home, "bin", "user-settings-only"), []byte(wrapper), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			probedLaunchers(t, map[string]string{launcher: "claude"})
+			n := codexTestNode(t)
+			withFakeHub(t, n)
+			dir := t.TempDir()
+			cwd := filepath.Join(t.TempDir(), "linked") // a home reached through a symlink
+			if err := os.Symlink(dir, cwd); err != nil {
+				t.Fatal(err)
+			}
+			read := func(session, id string) string {
+				t.Helper()
+				ctx := context.Background()
+				if session == "" {
+					ctx = withNewID(ctx, id)
+				}
+				if _, err := n.assistantSend(ctx, session, cwd, launcher, "hello", nil, "", ""); err != nil {
+					t.Fatal(err)
+				}
+				n.stopAssistant(id)
+				got, err := os.ReadFile(filepath.Join(home, "read-"+id))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(got)
+			}
+			const first, next = "0f8fad5b-d9cb-469f-a165-70867728950e", "7d4a3c1e-1111-4222-8333-444455556666"
+			write(t, dir, before)
+			if got := read("", first); got != before {
+				t.Fatalf("a new chat read %q", got)
+			}
+			transcript := filepath.Join(home, first+".jsonl")
+			if err := os.WriteFile(transcript, []byte(`{"type":"user","message":{"role":"user","content":"hello"}}`+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			n.setPath(first, transcript)
+			write(t, dir, after)
+			if got := read(first, first); got != after {
+				t.Fatalf("the chat went on with %q", got)
+			}
+			if got := read("", next); got != after {
+				t.Fatalf("the session after it read %q", got)
+			}
+		})
+	}
+
+	// Codex and the runtimes read AGENTS.md in the directory they are started in, whatever launches them.
+	reads := func(t *testing.T, params json.RawMessage, want string) {
+		t.Helper()
+		var start struct {
+			Cwd    string         `json:"cwd"`
+			Config map[string]any `json:"config"`
+		}
+		if err := json.Unmarshal(params, &start); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(start.Cwd, "AGENTS.md"))
+		if _, limited := start.Config["project_doc_max_bytes"]; err != nil || string(got) != want || limited {
+			t.Fatalf("started with %s, which reads %q (%v)", params, got, err)
+		}
+	}
+	t.Run("Codex", func(t *testing.T) {
+		n, cwd := codexTestNode(t), t.TempDir()
+		withFakeHub(t, n)
+		for _, tc := range []struct{ method, rules string }{{"thread/start", before}, {"thread/resume", after}, {"thread/start", after}} {
+			write(t, cwd, tc.rules)
+			_, c, server := newFakeCodex(t, n, cwd)
+			server.results[tc.method] = map[string]any{"thread": map[string]any{"id": testThread}}
+			if err := c.start(context.Background(), testThread, cwd, tc.method == "thread/resume"); err != nil {
+				t.Fatal(err)
+			}
+			reads(t, server.sent(tc.method)[0].Params, tc.rules)
+		}
+	})
+	t.Run("Antigravity", func(t *testing.T) {
+		n, hub := runtimeNode(t)
+		assistantHub(hub)
+		hello := assistantRuntimeHello()
+		hello["runtime"], hello["launcher"] = "agy", "agy"
+		host := dialRuntime(t, n, hello)
+		cwd := filepath.Join(n.home, ".persona", "assistant")
+		if err := os.MkdirAll(cwd, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for i, rules := range []string{before, after} {
+			write(t, cwd, rules)
+			host.answer = func(method string, _ json.RawMessage) (any, error) {
+				if method == "session.start" {
+					return map[string]any{"session": map[string]any{"session_id": "agy-" + string(rune('a'+i)), "cwd": cwd, "status": "idle"}}, nil
+				}
+				return map[string]bool{"ok": true}, nil
+			}
+			if _, err := nodeCall(t, n, "assistant.send", map[string]any{"launcher": "agy", "cwd": cwd, "text": "hello"}); err != nil {
+				t.Fatal(err)
+			}
+			reads(t, host.got("session.start")[i], rules)
+		}
+	})
 }

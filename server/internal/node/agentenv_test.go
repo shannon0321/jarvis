@@ -79,7 +79,7 @@ func TestAgentCommandByShell(t *testing.T) {
 	// What the incident left in every Agent (#744) is in the list, in both spellings where Persona has two.
 	names := assistantOnlyEnvNames()
 	for _, k := range []string{"PERSONA_ASSISTANT", legacyEnv("PERSONA_ASSISTANT"), "PERSONA_SESSION_ID", legacyEnv("PERSONA_SESSION_ID"),
-		"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "ENABLE_TOOL_SEARCH", "CLAUDE_EFFORT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"} {
+		"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "CLAUDE_EFFORT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"} {
 		if !slices.Contains(names, k) {
 			t.Errorf("%s is not dropped", k)
 		}

@@ -263,6 +263,7 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 	if n.guestKindOf(id) == guestMeeting && !guest {
 		return nil, errRoomRecord // a meeting's room never runs with the assistant's tools
 	}
+	startEnv := []string{"PERSONA_ASSISTANT=1"}
 	if guest { // none of the owner's Claude Code setup (assistant_guest.go)
 		if settings, settingsErr = n.guestSettingsFile(id, cwd, configPath, settings, hooks == ""); settingsErr != nil {
 			return nil, settingsErr
@@ -272,6 +273,9 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 			return nil, settingsErr
 		}
 		args = append(args, guestSettingArgs()...)
+	} else { // its directory's CLAUDE.md: in the assistant's own, the standing rules and About me
+		flags, entry := claudeprofile.DirectoryInstructions(cwd)
+		args, startEnv = append(args, flags...), append(startEnv, entry)
 	}
 	if settings != "" {
 		args = append(args, "--settings", settings)
@@ -314,7 +318,6 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 	// Claude Code's own rule that keeps tool search off there, so a gateway gets false (every tool up front), and a
 	// start that cannot tell where its requests go gets nothing: Claude Code decides, as before #7371. A value the
 	// node inherited never reaches claude.
-	startEnv := []string{"PERSONA_ASSISTANT=1"}
 	if toolSearch.env != "" {
 		startEnv = append(startEnv, toolSearchEnv+"="+toolSearch.env)
 	}
