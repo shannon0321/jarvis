@@ -26,5 +26,10 @@ func tryLock(path string, exclusive bool) (release func(), held bool, err error)
 		}
 		return nil, false, errors.New("could not take the knowledge lock")
 	}
-	return func() { _ = file.Close() }, true, nil
+	return func() {
+		// Closing is not enough: a child process being started has a copy of the file until it execs, and the lock
+		// would last as long as that copy.
+		_ = unix.Flock(int(file.Fd()), unix.LOCK_UN)
+		_ = file.Close()
+	}, true, nil
 }
