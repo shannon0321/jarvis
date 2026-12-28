@@ -493,4 +493,19 @@ describe("settled finished-task memoization", () => {
     const nextDay = missionOf({ loaded: true, todos: list, needsYou: { actions: [], entries: ENTRIES }, lookup: makeSessionLookup([session("a", 1)]), interactions: [], now: NOW + 24 * 3600_000 });
     expect(ids(nextDay.done)).toEqual([]);
   });
+
+  it("preserves group roll-up when a settled-done goal enters asking via an external decision", () => {
+    const oldDone = at(60 * 48);
+    const list: Todo[] = [
+      todo("old-goal", { done_at: oldDone, view: view("done") }),
+      todo("old-step", { part_of: "old-goal", done_at: oldDone, view: view("done") }),
+    ];
+    const decision: OwnerAction = {
+      kind: "decision", id: "dec-old-goal", revision: "r1",
+      decision: { id: "dec-old-goal", source: "example", dedupe_key: "k", state: "pending", resume_policy: "auto", todo_id: "old-goal", state_hash: "r1", created_at: at(1), updated_at: at(1), card: { title: "Reopen?", actions: [] } },
+    };
+    const m = missionOf({ loaded: true, todos: list, needsYou: { actions: [decision], entries: ENTRIES }, lookup: makeSessionLookup([]), interactions: [], now: NOW });
+    expect(m.tasks.get("old-goal")?.asking).toBe(true);
+    expect(m.tasks.get("old-goal")?.group).toMatchObject({ done: 1, total: 1 });
+  });
 });

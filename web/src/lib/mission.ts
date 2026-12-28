@@ -399,6 +399,7 @@ export function missionOf(input: MissionInput): Mission {
   const extraParents = new Set<string>();
   const pullTree = (id: string) => {
     recompute.add(id);
+    if (children.has(id)) extraParents.add(id);
     for (let at = byId.get(id)?.part_of, up = 0; at && up < MAX_PART_DEPTH && byId.has(at); up++) {
       recompute.add(at);
       if (children.has(at)) extraParents.add(at);

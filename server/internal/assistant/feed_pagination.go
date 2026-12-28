@@ -165,10 +165,39 @@ func (s *Service) pagedFeedWith(ctx context.Context, conversation string, q feed
 // dispatchFeedItems looks up the feed item(s) in conversation that dispatched a task/agent (routed, plan, task)
 // on demand, without paging the whole conversation history.
 func (s *Service) dispatchFeedItems(ctx context.Context, conversation, todoID, planID, agent string) ([]FeedItem, error) {
-	if todoID != "" && planID == "" && s.ensureTodosLoaded(ctx) == nil {
+	if s.ensureTodosLoaded(ctx) == nil {
 		todoRead := s.todos.Read()
-		if t := todoRead.Item(todoID); t != nil {
-			planID = t.PlanID
+		// A released Agent whose task closed >3 days ago is omitted from the web client's windowed todo list, so
+		// callers may know only the agent session_id. Recover its todo_id and plan_id from the in-memory inventory.
+		if todoID == "" && agent != "" {
+			var best *Todo
+			var bestLinked time.Time
+			for _, t := range todoRead.Entries() {
+				for _, a := range t.Agents {
+					if a.SessionID != agent || a.DismissedAt != nil {
+						continue
+					}
+					better := best == nil ||
+						(best.DoneAt != nil && t.DoneAt == nil) ||
+						((best.DoneAt == nil) == (t.DoneAt == nil) &&
+							(a.LinkedAt.After(bestLinked) || a.LinkedAt.Equal(bestLinked) && todoClosedTime(t).After(todoClosedTime(best))))
+					if better {
+						best = t
+						bestLinked = a.LinkedAt
+					}
+				}
+			}
+			if best != nil {
+				todoID = best.ID
+				if planID == "" {
+					planID = best.PlanID
+				}
+			}
+		}
+		if todoID != "" && planID == "" {
+			if t := todoRead.Item(todoID); t != nil {
+				planID = t.PlanID
+			}
 		}
 		todoRead.Close()
 	}

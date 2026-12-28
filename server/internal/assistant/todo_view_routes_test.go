@@ -13,6 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // The To-dos view on the wire (todo_view_routes.go, #10226): every row of the list carries its view and the list its
@@ -422,5 +423,39 @@ func TestViewedTodoRunsMatchesFullProjection(t *testing.T) {
 		if string(gb) != string(wb) {
 			t.Fatalf("%s view mismatch:\ngot:  %s\nwant: %s", want.ID, gb, wb)
 		}
+	}
+}
+
+func TestTodoRowsPopulatesTodoViewsSeenForLivePushes(t *testing.T) {
+	e := newTodoEnv(t, nil)
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	e.s.tview.now = func() time.Time { return now }
+	created := e.create("Live status transition")
+	ed := e.s.todos.Edit()
+	ed.Item(created.ID).Agents = []TodoAgent{{MachineID: "box", SessionID: "s1", LinkedAt: now}}
+	ed.Close()
+	e.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusWorking})
+
+	// Simulate a prior write that wiped b.told via todoViewPushed, then only todoRows() runs (no GET /todos).
+	e.s.todoViewPushed()
+	if _, _, err := e.s.todoRows(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.s.tview.mu.Lock()
+	toldBefore := len(e.s.tview.told)
+	e.s.tview.mu.Unlock()
+	if toldBefore == 0 {
+		t.Fatal("todoRows did not populate todoViewBook.told")
+	}
+
+	// Now the linked session stops working; todoViewsSeen must detect the transition immediately.
+	e.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusIdle})
+	gen := e.s.todoViewGen()
+	p, err := e.s.todoViewsOf(t.Context(), map[string]bool{created.ID: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.s.todoViewsSeen(gen, p, map[string]bool{created.ID: true}) {
+		t.Fatal("todoViewsSeen missed working->idle transition after todoRows()")
 	}
 }

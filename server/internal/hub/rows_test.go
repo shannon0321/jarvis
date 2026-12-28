@@ -430,7 +430,47 @@ func TestRowsTodosRecentCapabilityGatesOlderClients(t *testing.T) {
 	if f := readRows(newConn); f.Kind != proto.RowsTodo || f.Digest != out.Digest {
 		t.Fatalf("new client got %+v, want todo change", f)
 	}
+	if f := readRows(newConn); f.Kind != proto.RowsDecision {
+		t.Fatalf("new client got %+v, want decision ready", f)
+	}
 	if f := readRows(oldConn); f.Kind != proto.RowsDecision {
 		t.Fatalf("old client got %+v, want decision frame (todo frame must be suppressed)", f)
+	}
+
+	// Transient disconnect of the windowed manager keeps its windowed todo set hidden from both old and newly-connecting
+	// clients (whose hello omits todos_recent_v1 while the manager is offline).
+	_ = r.ws.CloseNow()
+	eventually(t, 5*time.Second, "assistant disconnected", func() bool { return h.busConnOf(busAssistant) == nil })
+	_, oldDuringRestart := dial("rows_v1,sessions_list,persona_contracts_v1")
+	if oldDuringRestart.Rows == nil || !slices.Contains(oldDuringRestart.Rows.Legacy, proto.RowsTodo) {
+		t.Fatalf("old client during restart got %+v, want todo in legacy", oldDuringRestart.Rows)
+	}
+	_, newDuringRestart := dial("rows_v1,todos_recent_v1,sessions_list,persona_contracts_v1")
+	if newDuringRestart.Rows == nil || !slices.Contains(newDuringRestart.Rows.Legacy, proto.RowsTodo) {
+		t.Fatalf("new client during restart (without advertised todos_recent_v1) got %+v, want todo in legacy", newDuringRestart.Rows)
+	}
+
+	// Reconnect windowed manager, then add a second manager lacking todos_recent_v1 (mixed roster): granted newConn is
+	// demoted to legacy for todo, and newly connecting clients also receive todo in legacy.
+	r2 := dialRawBusWith(t, srv, tok, echoService)
+	if err := r2.call("manager.hello", map[string]any{"id": busAssistant,
+		"capabilities": []string{assistantwire.CapabilityRows, assistantwire.CapabilityTodosRecent, assistantwire.CapabilityFeedWindow}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	tokB := busToken(t, h, "m-legacy", "Legacy")
+	rB := dialRawBusWith(t, srv, tokB, echoService)
+	if err := rB.call("manager.hello", map[string]any{"id": "m-legacy",
+		"capabilities": []string{assistantwire.CapabilityRows}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if f := readRows(newConn); f.Legacy == nil || !slices.Contains(*f.Legacy, proto.RowsTodo) {
+		t.Fatalf("newConn on mixed roster got %+v, want legacy containing todo", f)
+	}
+	_, mixedHello := dial("rows_v1,todos_recent_v1,sessions_list,persona_contracts_v1")
+	if slices.Contains(mixedHello.Features, assistantwire.CapabilityTodosRecent) {
+		t.Fatalf("mixed roster unexpectedly advertised todos_recent_v1: %v", mixedHello.Features)
+	}
+	if mixedHello.Rows == nil || !slices.Contains(mixedHello.Rows.Legacy, proto.RowsTodo) {
+		t.Fatalf("mixed roster new client got %+v, want todo in legacy", mixedHello.Rows)
 	}
 }

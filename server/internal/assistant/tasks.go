@@ -786,7 +786,11 @@ func (s *Service) taskRoutes() {
 			limit = min(n, feedPage)
 		}
 		paginated := !dispatchLookup && (query.Get("paginate") == "1" || query.Has("cursor") || desc || len(kinds) > 0 || limit > 0)
-		if query.Has("cursor") && (query.Get("cursor") == "" || query.Has("since") || query.Has("order") || query.Has("kinds") || query.Has("limit") || dispatchLookup) {
+		if dispatchLookup && (query.Has("cursor") || query.Has("since") || query.Has("order") || query.Has("kinds") || query.Has("limit")) {
+			apierr.Write(w, http.StatusBadRequest, errFeedCursor)
+			return
+		}
+		if query.Has("cursor") && (query.Get("cursor") == "" || query.Has("since") || query.Has("order") || query.Has("kinds") || query.Has("limit")) {
 			apierr.Write(w, http.StatusBadRequest, errFeedCursor)
 			return
 		}

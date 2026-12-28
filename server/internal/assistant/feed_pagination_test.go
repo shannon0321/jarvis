@@ -173,12 +173,43 @@ func TestFeedWindowDescKindsSlimAndDispatch(t *testing.T) {
 			if len(ditems) != 2 || ditems[0].ID != "f1" || ditems[1].ID != "f4" {
 				t.Fatalf("dispatch items = %+v, want [f1, f4]", ditems)
 			}
+
+			// Plan-dispatched >3d released agent (no feedRouted row, client knows only agent session_id): server
+			// recovers todo_id and plan_id from its in-memory todo inventory and returns the plan + task feed items.
+			oldClosed := base.Add(-10 * 24 * time.Hour)
+			planTodo := Todo{
+				ID: "todo_plan_old", Title: "Old plan task", PlanID: "plan_old_1", CreatedAt: oldClosed, UpdatedAt: oldClosed, DoneAt: &oldClosed,
+				Agents: []TodoAgent{{MachineID: "box", SessionID: "sess_plan_only", LinkedAt: oldClosed, ReleasedAt: &oldClosed}},
+			}
+			if err := s.ensureTodosLoaded(ctx); err != nil {
+				t.Fatal(err)
+			}
+			ed := s.todos.Edit()
+			ed.Put(planTodo.ID, &planTodo)
+			ed.Close()
+			if _, _, err := s.appendFeedItem(ctx, "f_plan_old", false, conv, feedPlan, "plan_old_1", map[string]any{"plan": map[string]any{"id": "plan_old_1", "conversation": conv, "state": "started", "tasks": []any{}}}, oldClosed); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := s.appendFeedItem(ctx, "f_task_old", false, conv, feedTask, "todo_plan_old", nil, oldClosed.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			code, planDisp := inboxCall(t, s, "GET", path+"?slim=1&agent=sess_plan_only", "")
+			if code != 200 {
+				t.Fatalf("plan agent dispatch lookup: %d %v", code, planDisp)
+			}
+			pitems := pageItems(t, planDisp)
+			if len(pitems) != 2 || pitems[0].ID != "f_plan_old" || pitems[1].ID != "f_task_old" {
+				t.Fatalf("plan agent dispatch items = %+v, want [f_plan_old, f_task_old]", pitems)
+			}
+
 			// Invalid combinations are rejected with 400.
 			for _, bad := range []string{
 				"order=sideways",
 				"limit=0",
 				"cursor=" + url.QueryEscape(cur) + "&order=desc",
 				"cursor=" + url.QueryEscape(cur) + "&todo_id=todo_old",
+				"todo_id=todo_old&order=desc",
+				"agent=sess_old&limit=10",
 			} {
 				if code, _ := inboxCall(t, s, "GET", path+"?"+bad, ""); code != 400 {
 					t.Fatalf("query %q: status %d, want 400", bad, code)

@@ -43,8 +43,11 @@ export function useTodoDetail(row: Todo | undefined, owner: string): TodoDetailS
     }, (error) => {
       if (controller.signal.aborted) return;
       const notFound = error instanceof ApiError && error.status === 404;
-      if (shown.current === identity) toast(errorText(error));
-      else setFailure({ identity, error: errorText(error), notFound });
+      if (notFound) {
+        setSnapshot(undefined);
+        setFailure({ identity, error: errorText(error), notFound: true });
+      } else if (shown.current === identity) toast(errorText(error));
+      else setFailure({ identity, error: errorText(error), notFound: false });
     });
     return () => controller.abort();
   }, [revision, identity, attempt]);

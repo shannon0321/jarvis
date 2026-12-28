@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isAgentRole, type ConversationRole } from "../../lib/conversation-role";
-import { displayLines, loadedFrom, loadFeed, loadOlderFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
+import { displayLines, FEED_WINDOW_FEATURE, loadedFrom, loadFeed, loadOlderFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
+import { useStore } from "../../lib/store";
 import { withHandoffs, type HandoffRow } from "../../lib/rollover";
 import { stabilizeLines, stableValue } from "../../lib/stable-lines";
 import { pendingID, projectInputs, type LocalInput } from "../../lib/timeline-inputs";
@@ -42,10 +43,18 @@ export function useChatRows({ mid, sid, role, session,
   const feed = useFeed((s) => (isMain ? (s.feeds[sid] ?? NO_FEED) : NO_FEED));
   const feedPlans = useFeed((s) => isMain ? s.plans : undefined);
   const feedUnread = useFeed((s) => isMain && !s.feeds[sid]);
+  const feedWindowOn = useStore((s) => s.features.includes(FEED_WINDOW_FEATURE));
+  const wsConnecting = useStore((s) => !s.loaded && s.conn === "connecting");
   useEffect(() => {
     if (!isMain) return;
+    // When Main opens from feedCache before hello delivers hub features, give the socket 250 ms (matching coldStart)
+    // so we issue one slim feed_window_v1 request instead of starting a legacy full-history download.
+    if (wsConnecting && !feedWindowOn) {
+      const timer = setTimeout(() => void loadFeed(sid), 250);
+      return () => clearTimeout(timer);
+    }
     void loadFeed(sid);
-  }, [isMain, sid]);
+  }, [isMain, sid, wsConnecting, feedWindowOn]);
   // a line that comes out the same as last time keeps its object, so a push re-renders only the lines it changed
   // (lib/stable-lines.ts); the task index likewise, or every row reading the context would render again
   const chatPresentation = useRef<ChatPresentation | undefined>(undefined);
@@ -98,7 +107,7 @@ export function useChatRows({ mid, sid, role, session,
     } else if (feedFrom !== undefined) {
       void loadOlderFeed(sid, feedFrom);
     }
-  }, [isMain, sid, feedFrom, tr.authoritative, tr.hasMore]);
+  }, [isMain, sid, feedFrom, tr.authoritative, tr.hasMore, feedWindowOn]);
   const windowFeed = useMemo(() => {
     if (!earlier.liveItems.length) return NO_FEED;
     if (!tr.hasLater) return feed;

@@ -328,6 +328,12 @@ func (r *Relay) Legacy() []string {
 	return append([]string{}, r.legacy...)
 }
 
+// HasSet reports whether the table currently holds a complete set for key.
+func (r *Relay) HasSet(key Key) bool {
+	_, ok := r.table.digest(key)
+	return ok
+}
+
 // Paged: the session lists are read the old way now, so an app that gets rows gets the lists' hints too.
 func (r *Relay) Paged() bool {
 	r.mu.Lock()

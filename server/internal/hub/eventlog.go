@@ -222,8 +222,10 @@ func (h *Hub) helloLocked(c *client, hello map[string]any, stream string, after 
 		if resuming && stream == h.events.stream && after <= h.events.seq {
 			has = after // its rows are the table's up to there, however many other events it missed
 		}
+		advertised, _ := hello["features"].([]string)
+		c.todosRecentGranted = c.todosRecent && slices.Contains(advertised, assistantwire.CapabilityTodosRecent)
 		hr, rr := h.rowRelay().Hello(has)
-		if !c.todosRecent && h.rows.todosWindowed {
+		if h.rows.todosWindowed && !c.todosRecentGranted {
 			hr, rr = hideTodoRows(hr, rr)
 		}
 		hello["rows"], replays = hr, rr
@@ -295,7 +297,7 @@ func (s rowStream) Publish(f proto.RowsFrame, rest []byte, commit func(seq int64
 		if !c.rows {
 			continue
 		}
-		if windowed && !c.todosRecent {
+		if windowed && !c.todosRecentGranted {
 			if f.Kind == proto.RowsTodo {
 				continue
 			}
@@ -381,51 +383,109 @@ func (h *Hub) rowsRoute(w http.ResponseWriter, r *http.Request) {
 
 const maxRowSets = 256
 
-// rowsManagers tells the relay which connected managers cannot send their rows, and tracks whether any connected
-// manager sends windowed (recent-only) todo rows so older clients without todos_recent_v1 stay on full GET /api/v1/todos.
+// rowsManagers tells the relay which connected managers cannot send their rows, and tracks whether any connected or
+// cached manager holds windowed (recent-only) todo rows so older clients (and clients on a mixed roster without
+// advertised todos_recent_v1) stay on full GET /api/v1/todos.
 func (h *Hub) rowsManagers() {
+	h.rows.syncMu.Lock()
+	defer h.rows.syncMu.Unlock()
+	if h.rows.windowedManagers == nil {
+		h.rows.windowedManagers = map[string]bool{}
+	}
 	var older []string
-	windowed := false
+	connected := map[string]bool{}
+	anyConnectedWithoutRecent := false
 	for _, p := range h.busRoster() {
 		if p.Role != bus.RoleManager {
 			continue
 		}
+		connected[p.ID] = true
 		if !slices.Contains(p.Capabilities, assistantwire.CapabilityRows) {
 			older = append(older, p.ID)
 		}
 		if slices.Contains(p.Capabilities, assistantwire.CapabilityTodosRecent) {
-			windowed = true
+			h.rows.windowedManagers[p.ID] = true
+		} else {
+			anyConnectedWithoutRecent = true
+			delete(h.rows.windowedManagers, p.ID)
 		}
 	}
 	relay := h.rowRelay()
 	relay.Managers(older)
-	legacy := relay.Legacy()
+	// Keep disconnected managers marked windowed while their windowed todo rows still live in relay.table.
+	for id := range h.rows.windowedManagers {
+		if !connected[id] && !relay.HasSet(syncrows.Key{Kind: proto.RowsTodo, Scope: id}) {
+			delete(h.rows.windowedManagers, id)
+		}
+	}
+	h.applyTodoWindowStateLocked(relay, len(h.rows.windowedManagers) > 0, anyConnectedWithoutRecent)
+}
+
+// rowsForget drops a permanently removed manager from syncrows and clears its windowed-todo state.
+func (h *Hub) rowsForget(owner string) {
+	h.rows.syncMu.Lock()
+	defer h.rows.syncMu.Unlock()
+	relay := h.rowRelay()
+	relay.Forget(owner)
+	delete(h.rows.windowedManagers, owner)
+	anyConnectedWithoutRecent := false
+	for _, p := range h.busRoster() {
+		if p.Role == bus.RoleManager && !slices.Contains(p.Capabilities, assistantwire.CapabilityTodosRecent) {
+			anyConnectedWithoutRecent = true
+			break
+		}
+	}
+	h.applyTodoWindowStateLocked(relay, len(h.rows.windowedManagers) > 0, anyConnectedWithoutRecent)
+}
+
+// applyTodoWindowStateLocked updates Hub.rows.todosWindowed under Hub.mu (and reads relay.Legacy() under Hub.mu so it
+// cannot emit a stale legacy frame over a concurrent Publish). h.rows.syncMu is held.
+func (h *Hub) applyTodoWindowStateLocked(relay *syncrows.Relay, windowed, mixedRoster bool) {
 	h.mu.Lock()
-	changed := h.rows.todosWindowed != windowed
+	defer h.mu.Unlock()
+	prev := h.rows.todosWindowed
 	h.rows.todosWindowed = windowed
-	if changed {
+	legacy := relay.Legacy()
+	var frameWithTodo, framePlain []byte
+	queueLegacy := func(c *client, includeTodo bool) {
 		if h.events == nil {
 			h.events = newEventLog()
 		}
-		kinds := legacy
-		if windowed {
-			kinds = withTodoLegacy(kinds)
-		}
-		var frame []byte
-		for c := range h.clients {
-			if !c.rows || c.todosRecent {
-				continue
-			}
-			if frame == nil {
+		if includeTodo {
+			if frameWithTodo == nil {
 				seq := h.events.mark(time.Now())
-				frame, _ = json.Marshal(proto.RowsFrame{Type: "rows", EventSeq: seq, Legacy: &kinds})
+				kinds := withTodoLegacy(legacy)
+				frameWithTodo, _ = json.Marshal(proto.RowsFrame{Type: "rows", EventSeq: seq, Legacy: &kinds})
 			}
-			if frame != nil {
-				c.queue(frame)
+			if frameWithTodo != nil {
+				c.queue(frameWithTodo)
 			}
+			return
+		}
+		if framePlain == nil {
+			seq := h.events.mark(time.Now())
+			kinds := append([]string{}, legacy...)
+			framePlain, _ = json.Marshal(proto.RowsFrame{Type: "rows", EventSeq: seq, Legacy: &kinds})
+		}
+		if framePlain != nil {
+			c.queue(framePlain)
 		}
 	}
-	h.mu.Unlock()
+	for c := range h.clients {
+		if !c.rows {
+			continue
+		}
+		// If an older manager without todos_recent_v1 joined alongside a windowed manager, demote granted clients so
+		// they fall back cleanly to full merged GET /api/v1/todos instead of receiving mixed windowed/unwindowed rows.
+		if windowed && mixedRoster && c.todosRecentGranted {
+			c.todosRecentGranted = false
+			queueLegacy(c, true)
+			continue
+		}
+		if prev != windowed && !c.todosRecentGranted {
+			queueLegacy(c, windowed)
+		}
+	}
 }
 
 // rowsHold keeps the session rows of manager owner's computers as they are while it restarts.

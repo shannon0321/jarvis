@@ -279,4 +279,30 @@ describe("windowed descending feed (feed_window_v1)", () => {
     expect(urls[1].searchParams.get("agent")).toBe("sess_old");
     expect(getFeedState().feeds[conversation]?.map((i) => i.id)).toContain("disp-1");
   });
+
+  it("preserves wantFrom recorded while initial loadFeed is in flight and fetches same-timestamp ties across pages", async () => {
+    const tieAt = oldAt + 200_000;
+    const newest = card("newest", oldAt + 300_000);
+    const tieB = card("tie-b", tieAt);
+    const tieA = card("tie-a", tieAt);
+    let releaseFirst!: (r: Response) => void;
+    const first = new Promise<Response>((resolve) => { releaseFirst = resolve; });
+    const cursors: (string | null)[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const u = new URL(url, "http://example.test");
+      cursors.push(u.searchParams.get("cursor"));
+      if (!u.searchParams.has("cursor")) return first;
+      return Response.json({ items: [tieA], plans: {}, next_cursor: "", order: "desc" });
+    }));
+
+    // Mount race: loadFeed starts and suspends; loadOlderFeed runs immediately with target === tieAt before page 1 lands.
+    const loading = loadFeed(conversation);
+    await loadOlderFeed(conversation, tieAt);
+    releaseFirst(Response.json({ items: [newest, tieB], plans: {}, next_cursor: "older-tie", order: "desc" }));
+    await loading;
+    // Allow the triggered loadOlderFeed microtask/fetch to finish.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(cursors).toEqual([null, "older-tie"]);
+    expect(getFeedState().feeds[conversation]?.map((i) => i.id)).toEqual(["tie-a", "tie-b", "newest"]);
+  });
 });

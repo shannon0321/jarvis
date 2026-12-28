@@ -969,6 +969,14 @@ describe("runtime search", () => {
               updated_at: "2026-11-02T00:00:00Z",
               done_at: "2026-11-02T00:00:00Z",
               view: { phase: "done", section: "done", reason: "done", rank: 0, since: "2026-11-02T00:00:00Z" },
+            }, {
+              id: "todo_old_clipped",
+              title: "Archive cleanup",
+              notes: "Clipped before match word on lightTodo",
+              created_at: "2026-10-01T00:00:00Z",
+              updated_at: "2026-10-02T00:00:00Z",
+              done_at: "2026-10-02T00:00:00Z",
+              view: { phase: "done", section: "done", reason: "done", rank: 0, since: "2026-10-02T00:00:00Z" },
             }],
           });
         }
@@ -988,6 +996,8 @@ describe("runtime search", () => {
         });
         expect(calls.some((u) => u.includes("/todos?q=billing&limit=20"))).toBe(true);
         expect(document.body.querySelector('[data-palette-task="todo_old_1"]')?.textContent).toContain("Historical billing migration");
+        // Server-verified match whose matched text was clipped past 180 chars by lightTodo is still shown.
+        expect(document.body.querySelector('[data-palette-task="todo_old_clipped"]')?.textContent).toContain("Archive cleanup");
       } finally {
         await act(async () => { root.unmount(); });
         host.remove();

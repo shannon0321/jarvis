@@ -180,14 +180,18 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   const runtimeSearch = useRuntimeSearch({ open: open && !managing, jump: mode === "jump", query: text, capable: runtimeSearchOn, bounded, module: agentSearch, loadError: saved.failed ? t("palette.saved_searches_failed") : "", owner: saved.owner });
   // On-demand hub search for tasks finished more than 3 days ago (omitted from pushed rows under todos_recent_v1).
   const [remoteTodos, setRemoteTodos] = useState<{ key: string; todos: Todo[]; loading: boolean }>({ key: "", todos: [], loading: false });
-  const todoSearchWant = open && !managing && mode === "jump" && !operators && todosRecentOn && Boolean(text.trim());
-  const todoSearchKey = todoSearchWant ? JSON.stringify([owner, text.trim()]) : "";
+  const trimmedTodoQuery = text.trim();
+  const todoSearchWant = open && !managing && mode === "jump" && !operators && todosRecentOn && Boolean(trimmedTodoQuery);
+  const todoSearchKey = todoSearchWant ? JSON.stringify([owner, trimmedTodoQuery]) : "";
   useEffect(() => {
-    if (!todoSearchKey) return;
-    const trimmed = text.trim();
+    if (!todoSearchKey) {
+      setRemoteTodos((prev) => (prev.key ? { key: "", todos: [], loading: false } : prev));
+      return;
+    }
+    const [, trimmed] = JSON.parse(todoSearchKey) as [string, string];
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setRemoteTodos({ key: todoSearchKey, todos: [], loading: true });
+      setRemoteTodos((prev) => (prev.key === todoSearchKey ? { ...prev, loading: true } : { key: todoSearchKey, todos: [], loading: true }));
       void searchTodos(trimmed, TASKS_FOUND, controller.signal).then(
         (todos) => {
           if (!controller.signal.aborted) setRemoteTodos({ key: todoSearchKey, todos, loading: false });
@@ -201,7 +205,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
       clearTimeout(timer);
       controller.abort();
     };
-  }, [todoSearchKey, text]);
+  }, [todoSearchKey]);
   const remoteTodoHits = useMemo(
     () => (todoSearchKey && remoteTodos.key === todoSearchKey ? scoped(remoteTodos.todos, assistantScope) : []),
     [todoSearchKey, remoteTodos, assistantScope],
@@ -308,16 +312,28 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     const go = (operators ? [] : placeHits(query ? [...places, ...settingsPlaces] : places, text)).map((h) => ({ kind: "place" as const, key: h.key, hit: h, score: h.score }));
     const savedRows: Row[] = !query && !saved.state.unsupported ? (saved.state.document?.searches ?? []).slice(0, 5).map((item) => ({ kind: "saved", key: `saved:${item.id}`, item })) : [];
     // every task there is, finished ones too: this is where last month's work is found
+    const taskQuery = text.trim().toLowerCase().replace(/\s+/g, " ");
     const taskRow = (row: MissionRow, score = 1) => ({ kind: "task" as const, key: `t:${row.id}`, row, score });
-    const scoreTask = (row: MissionRow) => matchPaletteWords(row.title, query, [row.todo!.notes, row.todo!.project, row.todo!.id].join(" "));
-    const tasks = operators ? [] : query
+    const scoreTask = (row: MissionRow) => {
+      const id = row.id.toLowerCase();
+      if (taskQuery && (id === taskQuery || id.startsWith(taskQuery))) return 90;
+      return matchPaletteWords(row.title, taskQuery, [row.todo!.notes, row.todo!.project, row.todo!.id].join(" "));
+    };
+    const tasks = operators ? [] : taskQuery
       ? (() => {
         const now = Date.now();
-        const combined = [...mission.tasks.values()];
-        for (const todo of remoteTodoHits) {
-          if (!mission.tasks.has(todo.id)) combined.push(rowAlone(todo, todoLookup, now));
+        const hits: (ReturnType<typeof taskRow>)[] = [];
+        for (const row of mission.tasks.values()) {
+          const s = scoreTask(row);
+          if (s) hits.push(taskRow(row, s));
         }
-        return combined.map((row) => taskRow(row, scoreTask(row))).filter((hit) => hit.score)
+        // Server search matches against untruncated notes; never drop remote hits if lightTodo clipped notes to 180 chars.
+        for (const todo of remoteTodoHits) {
+          if (mission.tasks.has(todo.id)) continue;
+          const row = rowAlone(todo, todoLookup, now);
+          hits.push(taskRow(row, scoreTask(row) || 40));
+        }
+        return hits
           .sort((a, b) => b.score - a.score || Number(a.row.place?.zone === "done") - Number(b.row.place?.zone === "done") || compareTodosByClosure(a.row.todo!, b.row.todo!)).slice(0, TASKS_FOUND);
       })()
       : [...new Set([...mission.needs.map(({ todo }) => todo && mission.tasks.get(todo.id)), ...mission.active, ...mission.waiting])].flatMap((row) => row?.todo ? [taskRow(row)] : []).slice(0, TASKS_AT_REST);

@@ -267,6 +267,12 @@ export function useChatSearch({ mid, sid, scope, landAt, liveItems, tr, trNow, s
         if (fetched) {
           target.feedItemId = fetched.id;
           if (fetched.kind === "plan" && fetched.ref && !target.planId) target.planId = fetched.ref;
+          if ((fetched.kind === "task" || fetched.kind === "routed") && fetched.ref && !target.todoId) target.todoId = fetched.ref;
+          // Jump straight around an older anchored dispatch instead of hitting linear page caps.
+          if (fetched.after_seq !== undefined && fetched.after_seq < (trNow.current.items[0]?.seq ?? Number.POSITIVE_INFINITY)) {
+            await openMessage({ id: `feed-${fetched.id}`, seq: fetched.after_seq } as Item);
+            if (!current()) return;
+          }
         }
       }
       for (let page = 0; page < 4 && current(); page++) {

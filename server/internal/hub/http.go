@@ -1352,11 +1352,12 @@ type client struct {
 	pushDevice string
 	// delta: the app asked for sessions_delta (sessions_push.go); have is, by machine, each session it has (id -> its
 	// JSON as sent), under the hub's sessionsMu.
-	delta       bool
-	listMode    bool // sessions_list: HTTP pages plus lightweight invalidations, never a full snapshot
-	rows        bool // rows_v1: the changed rows of the shared lists (syncrows), which take the place of those invalidations
-	todosRecent bool // todos_recent_v1: accepts windowed todo rows and searches older finished tasks via GET /api/v1/todos?q=
-	have        map[string]map[string][]byte
+	delta              bool
+	listMode           bool // sessions_list: HTTP pages plus lightweight invalidations, never a full snapshot
+	rows               bool // rows_v1: the changed rows of the shared lists (syncrows), which take the place of those invalidations
+	todosRecent        bool // todos_recent_v1 requested in WS ?features=
+	todosRecentGranted bool // guarded by Hub.mu: todos_recent_v1 was advertised in this socket's hello and roster stays uniform
+	have               map[string]map[string][]byte
 	// urlFeatures: what the app listed in the WebSocket URL's ?features= (wants).
 	urlFeatures map[string]bool
 	// clean: the app closed the connection itself (gone to the background), rather than the network dropping it.

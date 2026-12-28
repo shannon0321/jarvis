@@ -87,7 +87,7 @@ func (h *Hub) forgetManagerState(id string) {
 	for _, ixID := range gone {
 		h.broadcast(map[string]any{"type": "interaction_resolved", "id": ixID})
 	}
-	h.rowRelay().Forget(id)
+	h.rowsForget(id)
 	h.forgetMachineEntries(id) // what it reported of its machines (machine_entries.go)
 }
 

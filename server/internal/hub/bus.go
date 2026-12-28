@@ -478,9 +478,9 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 		old.close(bus.CloseReplaced, "replaced by a newer connection")
 	}
 	h.logf("bus: [%s] connected: host %q %s/%s, version %q", p.ID, p.Host, p.OS, p.Arch, p.Version)
+	h.rowsManagers()
 	h.busSeen(ctx, c.ident.ID, &db.BusIdentity{Host: p.Host, OS: p.OS, Arch: p.Arch, Deploy: p.Deploy, Version: p.Version})
 	h.busRosterChanged(ctx, c)
-	h.rowsManagers()
 	if c.ident.ID == assistantwire.AssistantID {
 		h.nodeWorkers.Go(h.assistantConnected)
 	} else {
