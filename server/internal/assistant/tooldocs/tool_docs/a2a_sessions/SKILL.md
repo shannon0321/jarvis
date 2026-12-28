@@ -20,3 +20,4 @@ Use `a2a_sessions` to list reachable peer Agent sessions (with their session IDs
 
 - Pass `presets: true` whenever you need exact tier or model names before calling `a2a_create`.
 - Filter with `query` or `machine_id` when many sessions are active.
+- Offline sessions are left out. Pass `prefix`, the start of the session ID, to find one of the last 24 hours; a message to it resumes it.

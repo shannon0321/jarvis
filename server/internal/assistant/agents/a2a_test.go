@@ -818,8 +818,8 @@ func TestA2ACreateSettlesLaunchEvenWhenOpeningWatchFails(t *testing.T) {
 	}
 }
 
-// a2a_sessions lists the peers a message can reach: running sessions and those that ended without the owner's Stop,
-// never the caller itself.
+// a2a_sessions lists the peers a message can reach: running sessions and, by prefix, those that ended without the owner's
+// Stop, never the caller itself.
 func TestA2ASessionsListsThePeersAMessageReaches(t *testing.T) {
 	t.Parallel()
 	s, h, _, _, from, to := a2aFixture(t)
@@ -832,9 +832,14 @@ func TestA2ASessionsListsThePeersAMessageReaches(t *testing.T) {
 			Capabilities: &proto.SessionCapabilities{StopCause: proto.StopUser}})
 	h.mu.Unlock()
 	text, failed := a2aTool(t, s, from.Ref, "a2a_sessions", map[string]any{})
-	if failed || !strings.Contains(text, to.Session) || !strings.Contains(text, "ended-0001") || strings.Contains(text, "stopped-0001") ||
-		strings.Contains(text, from.Ref.Session) || !strings.Contains(text, `"title":"Builder"`) || !strings.Contains(text, `"status":"working","launcher":"wrapped"`) {
+	if failed || !strings.Contains(text, to.Session) || strings.Contains(text, from.Ref.Session) || !strings.Contains(text, `"title":"Builder"`) || !strings.Contains(text, `"status":"working","launcher":"wrapped"`) {
 		t.Fatalf("a2a_sessions: %s", text)
+	}
+	for prefix, listed := range map[string]bool{"ended-": true, "stopped-": false, from.Ref.Session: false} {
+		text, failed := a2aTool(t, s, from.Ref, "a2a_sessions", map[string]any{"prefix": prefix})
+		if failed || strings.Contains(text, prefix) != listed {
+			t.Errorf("a2a_sessions prefix %s: %s", prefix, text)
+		}
 	}
 }
 

@@ -1,4 +1,4 @@
-List the Agent sessions you can message: live ones and those active in the last 24 hours (kind internal: machine_id, session_id, title, status) and the owner's external Agents (kind external, peer:<id>, one short line each). presets true also lists the online computers you can start Agents on, with launchers and tiers. query finds the five external skills that best fit a need, as peer:<id>#skill:<sid> for a2a_read or a2a_send.
+List the Agent sessions you can message: running ones (kind internal: machine_id, session_id, title, status) and the owner's external Agents (kind external, peer:<id>, one short line each). Offline sessions of the last 24 hours show only with prefix, the start of a session_id. presets true also lists the online computers you can start Agents on, with launchers and tiers. query finds the five external skills that best fit a need, as peer:<id>#skill:<sid> for a2a_read or a2a_send.
 
 ```json
 {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -141,19 +142,14 @@ func TestA2ASessionsAnswersALongListInPagesWorkingFirst(t *testing.T) {
 	if len(whole) != pages[0].Total {
 		t.Fatalf("pages hold %d of %d bytes", len(whole), pages[0].Total)
 	}
-	var free, ended []string
+	var free []string
 	for i := range 120 {
-		id := fmt.Sprintf("s-%03d", i)
-		switch {
-		case slices.Contains(atWork, id):
-		case i%6 == 0 || i%6 == 3:
-			ended = append(ended, id)
-		default:
+		if id := fmt.Sprintf("s-%03d", i); !slices.Contains(atWork, id) && i%6 != 0 && i%6 != 3 { // those two are offline
 			free = append(free, id)
 		}
 	}
-	// At work, then free (idle and done, then the external ones), then ended; each by id, each session once.
-	want := slices.Concat(atWork, free, []string{"peer:reviewer"}, ended)
+	// At work, then free (idle and done, then the external ones); each by id, each session once.
+	want := slices.Concat(atWork, free, []string{"peer:reviewer"})
 	var got []string
 	for _, e := range listedAgents(t, whole) {
 		got = append(got, e.Session)
@@ -212,18 +208,18 @@ func TestA2ASessionsPagesPresetsWithTheComputersFirst(t *testing.T) {
 		}
 	}
 	_, rest, _ := strings.Cut(listedText(pages), "\n")
-	if got := len(listedAgents(t, rest)); got != 120 {
+	if got := len(listedAgents(t, rest)); got != 80 { // the 40 offline ones are left out
 		t.Fatalf("listed %d sessions", got)
 	}
 }
 
-// Who a session is asked for by id or prefix does not depend on the page the plain list has it on.
+// Who a session is asked for by id or prefix does not depend on whether the plain list has it, or on which page.
 func TestA2ASessionsOnALaterPageAnswerByIDAndPrefix(t *testing.T) {
 	t.Parallel()
 	s, h, _, _, from, _ := a2aFixture(t)
 	a2aSwarm(h, h.clock.now)
 	first := listedPageOf(t, s, from.Ref, map[string]any{})
-	for _, id := range []string{"s-117", "s-118"} { // ended and idle, the last of their kind
+	for _, id := range []string{"s-117", "s-118"} { // offline and idle, the last of their kind
 		if strings.Contains(first.Text, id) {
 			t.Fatalf("%s is on page 1", id)
 		}
@@ -269,9 +265,41 @@ func TestA2ASessionsAnswersAShortListWholeWorkingFirst(t *testing.T) {
 		for _, e := range list {
 			got = append(got, e.Session)
 		}
-		if want := []string{"c-blocked", "e-working", "b-idle", "d-done", "peer:reviewer", "a-ended"}; failed || err != nil || !slices.Equal(got, want) {
+		if want := []string{"c-blocked", "e-working", "b-idle", "d-done", "peer:reviewer"}; failed || err != nil || !slices.Equal(got, want) {
 			t.Fatalf("presets %v: %v %s", presets, err, text)
 		}
+	}
+}
+
+// Most sessions of a day are offline, and few of those are anybody's peer again: a list leaves them out however it is
+// asked for, prefix finds them, and the tool says so.
+func TestA2ASessionsListsOfflineSessionsOnlyByPrefix(t *testing.T) {
+	t.Parallel()
+	s, h, _, _, from, to := a2aFixture(t)
+	row := func(id, status string, at time.Time) proto.Session {
+		return proto.Session{SessionID: id, Status: status, Agent: "claude", UpdatedAt: at,
+			Capabilities: &proto.SessionCapabilities{StopCause: proto.StopIdle}}
+	}
+	now := h.clock.now
+	h.mu.Lock()
+	h.sessions[to.Machine] = append(h.sessions[to.Machine], row("gone-offline", proto.StatusOffline, now),
+		row("gone-interrupted", proto.StatusInterrupted, now), row("gone-last-week", proto.StatusOffline, now.Add(-7*24*time.Hour)))
+	h.mu.Unlock()
+	for _, args := range []map[string]any{{}, {"presets": true}, {"machine_id": to.Machine}, {"max_bytes": 4096}} {
+		text, failed := a2aTool(t, s, from.Ref, "a2a_sessions", args)
+		if failed || !strings.Contains(text, to.Session) || strings.Contains(text, "gone-") {
+			t.Errorf("a2a_sessions %v: %s", args, text)
+		}
+	}
+	var found []string
+	for _, e := range listedAgents(t, listedPageOf(t, s, from.Ref, map[string]any{"prefix": "gone-"}).Text) {
+		found = append(found, e.Session)
+	}
+	if want := []string{"gone-interrupted", "gone-offline"}; !slices.Equal(found, want) {
+		t.Errorf("by prefix: %v, want %v", found, want)
+	}
+	if says := "Offline sessions of the last 24 hours show only with prefix, the start of a session_id."; !strings.Contains(prompts.Tool("a2a_sessions").Description, says) {
+		t.Errorf("the tool does not say %q", says)
 	}
 }
 

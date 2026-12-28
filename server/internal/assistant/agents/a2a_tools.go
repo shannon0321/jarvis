@@ -109,7 +109,7 @@ func (s *Domain) a2aToolCall(ctx context.Context, st Store, cfg assistantwire.A2
 			}
 			return s.page(a.Window, scope, hits, err)
 		}
-		sessions, err := s.a2aDiscoverAll(ctx, cfg, c.Ref, a.Machine)
+		sessions, err := s.a2aDiscoverAll(ctx, cfg, c.Ref, a.Machine, a.Prefix != "")
 		if err != nil {
 			return nil, err
 		}
@@ -438,11 +438,12 @@ func a2aTitle(sess proto.Session, ref Ref) string {
 	return title
 }
 
-// a2aDiscoverAll lists the internal sessions caller self can message (kind internal) and, unless the list is for one
-// computer, the enabled external peers (kind external, session_id peer:<id>) with their capabilities, in a2aRank order.
-func (s *Domain) a2aDiscoverAll(ctx context.Context, cfg assistantwire.A2AConfig, self Ref, machine string) ([]any, error) {
+// a2aDiscoverAll lists the internal sessions caller self can message (kind internal; offline: the offline ones too) and,
+// unless the list is for one computer, the enabled external peers (kind external, session_id peer:<id>) with their
+// capabilities, in a2aRank order.
+func (s *Domain) a2aDiscoverAll(ctx context.Context, cfg assistantwire.A2AConfig, self Ref, machine string, offline bool) ([]any, error) {
 	out := []any{}
-	for _, p := range s.a2aDiscover(ctx, cfg, self, machine) {
+	for _, p := range s.a2aDiscover(ctx, cfg, self, machine, offline) {
 		out = append(out, p)
 	}
 	var err error
@@ -456,7 +457,7 @@ func (s *Domain) a2aDiscoverAll(ctx context.Context, cfg assistantwire.A2AConfig
 }
 
 // a2aRank orders the list: Agents at work (working, blocked) first, then those free to take a message (idle, done and
-// the external ones), then those not running.
+// the external ones), then those whose computer does not say.
 func a2aRank(entry any) int {
 	p, internal := entry.(a2aSession)
 	switch {
@@ -478,9 +479,10 @@ type a2aSession struct {
 	Launcher string `json:"launcher,omitempty"`
 }
 
-// a2aDiscover lists the sessions caller self can message: live ones and those active in the last day, by computer and
-// id, so that a list reads the same, and its next_cursor holds, in whatever order a computer reports them.
-func (s *Domain) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, self Ref, machine string) []a2aSession {
+// a2aDiscover lists the sessions caller self can message, live or active in the last day, by computer and id, so that a
+// list reads the same, and its next_cursor holds, in whatever order a computer reports them. offline: also those that do
+// not run, which a message resumes. They are most sessions of a day and hardly ever anybody's peer again.
+func (s *Domain) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, self Ref, machine string, offline bool) []a2aSession {
 	out := []a2aSession{}
 	for _, d := range s.machines.List(ctx) {
 		mid := d.ID
@@ -489,7 +491,7 @@ func (s *Domain) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, s
 		}
 		for _, sess := range s.a2aSessionsOn(ctx, mid) {
 			ref := Ref{mid, sess.SessionID}
-			if ref != self && s.discoverRecent(d, sess) && s.a2aReachable(ctx, ref, sess) == nil && s.a2aAllowed(ctx, cfg, ref) {
+			if ref != self && (offline || !a2aEnded(sess)) && s.discoverRecent(d, sess) && s.a2aReachable(ctx, ref, sess) == nil && s.a2aAllowed(ctx, cfg, ref) {
 				out = append(out, a2aSession{"internal", ref, a2aTitle(sess, ref), sess.Agent, sess.Status, sess.Launcher})
 			}
 		}
