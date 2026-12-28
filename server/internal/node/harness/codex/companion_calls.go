@@ -182,6 +182,14 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		r.mu.Unlock()
 		return nil, err
 	}
+	if method == "session.archive" || method == "session.close" && !p.OnlyIdle {
+		r.mu.Lock()
+		thread := s.row.SourceThreadID
+		r.mu.Unlock()
+		if err := r.stopStart(ctx, p.SessionID, thread); err != nil {
+			return nil, err
+		}
+	}
 	// Select the incarnation under its operation lock. An idle retirement may
 	// have won between lookup and admission, including while another send resumed it.
 	sending := method == "session.send" || method == proto.MethodSessionSendUnseen
@@ -335,7 +343,9 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 		r.mu.Unlock()
 	}
 	if key != "" {
-		release, err := r.lockStart(ctx, key)
+		var release func()
+		var err error
+		ctx, release, err = r.lockStart(ctx, key)
 		if err != nil {
 			return nil, err
 		}
@@ -504,6 +514,16 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	}
 	contextConfig := app.contextSource.ReadThreadContext(ctx, app.wire.Call, cmp.Or(thread.Cwd, p.Cwd), config)
 	r.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
+	if p.ResumeID != "" && forkOf == "" {
+		if cur := r.sessions[s.row.SessionID]; cur != nil && cur.row.Archived {
+			r.mu.Unlock()
+			return nil, &rpc.Error{Code: "unsupported"}
+		}
+	}
 	harness.StartContext(&s.row, thread.ID, p.ContextBinding)
 	s.contextConfig = contextConfig
 	if s.row.SourceThreadID = thread.ID; !s.nameLocked(thread.Name) {
@@ -577,29 +597,61 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	return map[string]any{"session": row}, nil
 }
 
-func (r *Runtime) lockStart(ctx context.Context, key string) (func(), error) {
+type startFlight struct {
+	done   chan struct{}
+	cancel context.CancelFunc // non-nil while start or resume is launching
+}
+
+func (r *Runtime) lockStart(ctx context.Context, key string) (context.Context, func(), error) {
 	for {
 		r.mu.Lock()
 		active := r.starts[key]
 		if active == nil {
 			if r.starts == nil {
-				r.starts = make(map[string]chan struct{})
+				r.starts = make(map[string]*startFlight)
 			}
-			active = make(chan struct{})
-			r.starts[key] = active
+			startCtx, cancel := context.WithCancel(ctx)
+			fl := &startFlight{done: make(chan struct{}), cancel: cancel}
+			r.starts[key] = fl
 			r.mu.Unlock()
-			return func() {
+			return startCtx, func() {
+				cancel()
 				r.mu.Lock()
 				delete(r.starts, key)
-				close(active)
+				close(fl.done)
 				r.mu.Unlock()
 			}, nil
 		}
+		done := active.done
 		r.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-active:
+			return nil, nil, ctx.Err()
+		case <-done:
+		}
+	}
+}
+
+func (r *Runtime) stopStart(ctx context.Context, id, thread string) error {
+	for {
+		r.mu.Lock()
+		fl := r.starts[id]
+		if fl == nil && thread != "" {
+			fl = r.starts[thread]
+		}
+		if fl == nil {
+			r.mu.Unlock()
+			return nil
+		}
+		if fl.cancel != nil {
+			fl.cancel()
+		}
+		done := fl.done
+		r.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 }

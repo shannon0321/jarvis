@@ -162,10 +162,10 @@ func (r *Runtime) reserveIdleLocked(s *companionSession, end harness.ProcessEnd)
 	}
 	defer s.op.Unlock()
 	if r.starts == nil {
-		r.starts = make(map[string]chan struct{})
+		r.starts = make(map[string]*startFlight)
 	}
-	ch := make(chan struct{})
-	r.starts[s.row.SessionID], r.starts[s.row.SourceThreadID] = ch, ch
+	fl := &startFlight{done: make(chan struct{})}
+	r.starts[s.row.SessionID], r.starts[s.row.SourceThreadID] = fl, fl
 	p.retired = true
 	for _, t := range p.threads {
 		r.goOffline(t, end)
@@ -181,7 +181,7 @@ func (r *Runtime) finishIdle(p *companion) error {
 	err := p.close()
 	r.mu.Lock()
 	row := p.primary.row
-	close(r.starts[row.SessionID])
+	close(r.starts[row.SessionID].done)
 	delete(r.starts, row.SessionID)
 	delete(r.starts, row.SourceThreadID)
 	r.mu.Unlock()

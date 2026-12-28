@@ -170,3 +170,73 @@ func TestACodexLauncherThatNeverComesUpDeliversNothing(t *testing.T) {
 		}
 	})
 }
+
+// Stopping a Codex session while a cold send is waiting to retry a failed launch ends the retry without sending the message.
+func TestCodexStopDuringFailedLaunchRetryDoesNotSendMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		launcher := &failingLauncher{t: t, apps: make(chan *appFixture, 2)}
+		node := companionFrom(t, launcher)
+		go launcher.serve(t.Context())
+		var started struct{ Session proto.Session }
+		if err := node.Call(t.Context(), "session.start", map[string]string{"launcher": "codex", "prompt": "Begin"}, &started); err != nil {
+			t.Fatalf("session.start: %v", err)
+		}
+		id := started.Session.SessionID
+		if err := node.Call(t.Context(), "session.close", map[string]string{"session_id": id}, nil); err != nil {
+			t.Fatalf("session.close: %v", err)
+		}
+		launcher.failing(1)
+		go launcher.serve(t.Context())
+		sendErr := make(chan error, 1)
+		go func() {
+			sendErr <- node.Call(t.Context(), "session.send", map[string]string{"session_id": id, "text": codexLaunchPrompt}, nil)
+		}()
+		synctest.Wait()
+		if err := node.Call(t.Context(), "session.stop", map[string]string{"session_id": id}, nil); err != nil {
+			t.Fatalf("session.stop: %v", err)
+		}
+		if err := <-sendErr; err == nil {
+			t.Fatal("stopped cold send succeeded instead of aborting")
+		}
+		if frames, _ := launcher.told(codexLaunchPrompt); frames != 0 {
+			t.Fatalf("stopped message was written %d times, want 0", frames)
+		}
+	})
+}
+
+// Archiving a Codex session while a cold send is retrying a failed launch cancels the send and keeps the session archived.
+func TestCodexArchiveDuringFailedLaunchRetryStaysArchived(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		launcher := &failingLauncher{t: t, apps: make(chan *appFixture, 2)}
+		node := companionFrom(t, launcher)
+		go launcher.serve(t.Context())
+		var started struct{ Session proto.Session }
+		if err := node.Call(t.Context(), "session.start", map[string]string{"launcher": "codex", "prompt": "Begin"}, &started); err != nil {
+			t.Fatalf("session.start: %v", err)
+		}
+		id := started.Session.SessionID
+		if err := node.Call(t.Context(), "session.close", map[string]string{"session_id": id}, nil); err != nil {
+			t.Fatalf("session.close: %v", err)
+		}
+		launcher.failing(1)
+		go launcher.serve(t.Context())
+		sendErr := make(chan error, 1)
+		go func() {
+			sendErr <- node.Call(t.Context(), "session.send", map[string]string{"session_id": id, "text": codexLaunchPrompt}, nil)
+		}()
+		synctest.Wait()
+		if err := node.Call(t.Context(), "session.archive", map[string]string{"session_id": id}, nil); err != nil {
+			t.Fatalf("session.archive: %v", err)
+		}
+		if err := <-sendErr; err == nil {
+			t.Fatal("cold send succeeded after session was archived")
+		}
+		if frames, _ := launcher.told(codexLaunchPrompt); frames != 0 {
+			t.Fatalf("archived session's message was written %d times, want 0", frames)
+		}
+		var refused *rpc.Error
+		if err := node.Call(t.Context(), "session.send", map[string]string{"session_id": id, "text": "after archive"}, nil); !errors.As(err, &refused) || refused.Code != "unsupported" {
+			t.Fatalf("send after archive got %v, want unsupported (archived)", err)
+		}
+	})
+}

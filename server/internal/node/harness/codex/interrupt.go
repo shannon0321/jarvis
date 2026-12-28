@@ -112,6 +112,14 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 		return nil, &rpc.Error{Code: "unsupported"}
 	}
 	ack := map[string]bool{"settled": true}
+	if fl := r.starts[s.row.SessionID]; fl != nil && fl.cancel != nil {
+		fl.cancel()
+	}
+	if s.row.SourceThreadID != "" {
+		if fl := r.starts[s.row.SourceThreadID]; fl != nil && fl.cancel != nil {
+			fl.cancel()
+		}
+	}
 	if s.interruption != nil {
 		r.mu.Unlock()
 		return ack, nil

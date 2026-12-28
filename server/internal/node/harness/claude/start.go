@@ -38,6 +38,10 @@ func (c *connection) ready(ctx context.Context, s *session) (*worker, error) {
 	s.mu.Lock()
 	s.launching, w = nil, s.worker
 	s.mu.Unlock()
+	if err != nil && w != nil && !w.heard.Load() {
+		w.stop()
+		<-w.done
+	}
 	if w != nil && w.gone() { // follow left it to this call
 		c.ended(s, w, false)
 		if err == nil {
@@ -72,6 +76,7 @@ func (c *connection) answered(ctx context.Context, s *session, launcher string) 
 	case <-w.done:
 	case <-ctx.Done():
 		if context.Cause(ctx) != harness.ErrOpenTimeout {
+			w.stop()
 			return ctx.Err()
 		}
 		if w.heard.Load() {

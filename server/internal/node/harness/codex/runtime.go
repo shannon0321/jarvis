@@ -68,7 +68,7 @@ type Runtime struct {
 	attached chan struct{}            // closed when a connection is attached (callHost), under attachMu
 	attachMu sync.Mutex               // not mu: callHost runs under mu (a ticket issued while a session starts)
 	mu       sync.Mutex
-	starts   map[string]chan struct{}
+	starts   map[string]*startFlight
 	sessions map[string]*companionSession
 	notices  []proto.Item
 	draining bool // under mu: a runner's older generation, which writes no State (generation.go)

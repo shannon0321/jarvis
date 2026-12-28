@@ -511,3 +511,38 @@ func TestAFailedResumeKeepsTheLauncherItHad(t *testing.T) {
 		}
 	})
 }
+
+// Stopping a cold Claude send while its launcher is silent during the handshake terminates the unheard process instead of
+// leaving it attached to the session.
+func TestStopDuringClaudeHandshakeStopsUnheardProcess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := launchedBy(t, &launcherFake{})
+		f.asleep(t)
+		f.launcherFake.mu.Lock()
+		f.silent = true
+		f.launcherFake.mu.Unlock()
+		sendErr := make(chan error, 1)
+		go func() {
+			sendErr <- f.peer.Call(t.Context(), "session.send", map[string]string{"session_id": sid, "text": launchPrompt}, nil)
+		}()
+		synctest.Wait()
+		f.launcherFake.mu.Lock()
+		proc := f.last
+		f.launcherFake.mu.Unlock()
+		if err := f.peer.Call(t.Context(), "session.stop", map[string]string{"session_id": sid}, nil); err != nil {
+			t.Fatalf("session.stop: %v", err)
+		}
+		if err := <-sendErr; err == nil {
+			t.Fatal("stopped cold send succeeded instead of aborting")
+		}
+		if lines, _ := f.told(launchPrompt); lines != 0 {
+			t.Fatalf("stopped message was written %d times, want 0", lines)
+		}
+		if _, err := proc.inW.Write([]byte("probe\n")); err == nil {
+			t.Fatal("stopped handshake left its unheard process running")
+		}
+		if row, ok := f.row(); !ok || row.Status != proto.StatusOffline {
+			t.Fatalf("stopped handshake left session listed=%t status=%q, want offline", ok, row.Status)
+		}
+	})
+}
