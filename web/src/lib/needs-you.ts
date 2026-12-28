@@ -1,6 +1,7 @@
 // Single source of truth for the global "Needs you" ("要你处理") count and label.
-// The browser tab's title, Main's row and the tray over its message box all read from this one selector so counts and naming
-// never diverge or double-count across tasks, agents, asks, decisions, and pairings.
+// The mission (views/cockpit/mission-context.tsx) is worked out from this one selector, and the browser tab's title, Main's row and
+// the tray over its message box read the mission, so counts and naming never diverge or double-count across tasks, agents, asks,
+// decisions, and pairings.
 import { useEffect, useMemo, useReducer } from "react";
 import { usePairingRequests } from "./a2a-pairing";
 import { assistantEntries, type AssistantEntries } from "./assistant-entries";
@@ -108,8 +109,8 @@ export function computeNeedsYou(input: ComputeNeedsYouInput): NeedsYouResult {
 }
 
 /**
- * Shared React selector for "Needs you" ("要你处理").
- * Consumed by the tab's title (attention signals) and the cockpit (views/cockpit/mission-context.tsx).
+ * Shared React selector for "Needs you" ("要你处理"), consumed by the cockpit (views/cockpit/mission-context.tsx). It has what the
+ * lists read so far say: a number to show comes from the mission, which has none until each of them was read.
  */
 export function useNeedsYou(): NeedsYouResult {
   const manager = useShownManager();

@@ -44,6 +44,7 @@ vi.mock("./api", async (original) => ({
 const { useAttentionSignals } = await import("./attention-signals");
 const { BATCH_MAX_MS, BATCH_QUIET_MS, SETTLE_MS } = await import("./attention");
 const { _setTabId, markFront } = await import("./notify");
+const { NeedsMission } = await import("../test-support/needs-mission");
 
 const T0 = Date.parse("2026-01-01T10:00:00Z");
 const session = (id: string, state: AgentState, since?: string): Session => ({
@@ -111,7 +112,7 @@ afterEach(() => {
 async function show(next: Session[], cards: Interaction[] = interactions) {
   sessions = next;
   interactions = cards;
-  await act(async () => root.render(<Probe key="p" />));
+  await act(async () => root.render(<NeedsMission><Probe key="p" /></NeedsMission>));
 }
 
 describe("系统通知", () => {

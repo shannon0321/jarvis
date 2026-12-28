@@ -10,11 +10,14 @@ vi.hoisted(() => {
 });
 
 import { initI18n } from "../i18n";
+import { setToken } from "./api";
 import { AttentionSignals } from "./attention-signals";
 import { DECISIONS_CHANGED, resetCachedDecisions } from "./decisions";
+import { resetInteractiveTerminals } from "./interactive-terminals";
 import { computeNeedsYou } from "./needs-you";
 import { ownerInteractions, type OwnerCardContext } from "./owner-actions";
 import { getState, reset } from "./store";
+import { set } from "./store-state";
 import type { Todo } from "./todos";
 import type { A2APairingRequest, ExternalDecision, Interaction, Session } from "./types";
 import { MissionProvider } from "../views/cockpit/mission-context";
@@ -199,6 +202,7 @@ describe("one count of what needs you (tab title, the tray and its line, Main's 
     localStorage.clear();
     reset();
     resetCachedDecisions();
+    resetInteractiveTerminals();
     document.title = "";
     decisions = [makeDecision("d-1"), makeDecision("d-2")];
     pairings = [makePairing("p-1")];
@@ -218,6 +222,8 @@ describe("one count of what needs you (tab title, the tray and its line, Main's 
     host.remove();
     reset();
     resetCachedDecisions();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     await initI18n("zh-Hans");
   });
@@ -251,8 +257,8 @@ describe("one count of what needs you (tab title, the tray and its line, Main's 
     function Harness() {
       return (
         <>
-          <AttentionSignals label="Persona" />
           <MissionProvider>
+            <AttentionSignals label="Persona" />
             <ChatDockCards mid={MID} sid={MAIN} isMain cards={{ pending: [], dockAnswered: [] }} focus={{ compactDock: false, short: false, keyboard: false, cardField: false, dismissKeyboard: () => {} }} />
             <SidebarButton />
             <div data-column><PersonaRow active={false} seen={false} go={() => () => {}} main={{ machine_id: MID, session_id: MAIN, title: "Main", cwd: "", status: "idle", state: "idle", pending_interactions: 1 } as Session} /></div>
@@ -283,5 +289,36 @@ describe("one count of what needs you (tab title, the tray and its line, Main's 
     act(() => { window.dispatchEvent(new Event(DECISIONS_CHANGED)); });
     await flush();
     expect(surfaces()).toEqual({ title: "(3) Persona", tray: `${wantLabel} · 3`, pieces: 3, sidebar: "3", column: "3", folded: "3" });
+  });
+
+  it("says no number while a list is still being read, then the whole of it at once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    setToken("another-login"); // it has read nothing yet
+    const lists: Record<string, unknown> = {
+      "/decisions": { decisions },
+      "/a2a/pairing-requests": { requests: pairings },
+      "/interactive-terminals": { terminals: [{ id: "tty-1", machine_id: MID, session_id: "w-tty", waiting: true, started_at: AT }] },
+    };
+    const answer: Record<string, () => void> = {};
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      const path = new URL(url, "http://hub.example.com").pathname.replace("/api/v1", "");
+      if (!(path in lists)) return Promise.resolve(Response.json({}));
+      return new Promise<Response>((done) => { answer[path] = () => done(Response.json(lists[path])); });
+    }));
+    const setBadge = vi.fn();
+    vi.stubGlobal("personaDesktop", { setBadge });
+    const titled = vi.spyOn(Document.prototype, "title", "set");
+    const ask: Interaction = { id: "ix-1", machine_id: MID, session_id: "w", kind: "question", created_at: AT, questions: [{ question: "Confirm release?" }] };
+    set({ loaded: true, todosLoaded: false, assistant: { machine_id: MID, main: MAIN, conversations: [] }, interactions: [ask] });
+    act(() => root.render(<MissionProvider><AttentionSignals label="Persona" /></MissionProvider>));
+    await flush();
+    act(() => set({ todosLoaded: true, todosSupported: true }));
+    for (const path of Object.keys(lists)) {
+      await act(async () => answer[path]!());
+      await flush();
+    }
+    // the question, two decisions, a pairing and a terminal
+    expect(titled.mock.calls.map(([title]) => title)).toEqual(["Persona", "(5) Persona"]);
+    expect(setBadge.mock.calls.map(([count]) => count)).toEqual([0, 5]);
   });
 });

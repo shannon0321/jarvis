@@ -5,7 +5,7 @@ import { attentionReason, interactionCanAnswer, sessionTitle, stateOf } from "./
 import { agentKey } from "./pins";
 import { homeKey } from "./folded-rows";
 import { useAgentSessions } from "./sessions";
-import { useNeedsYou } from "./needs-you";
+import { useMissionPart } from "./mission-store";
 import { getState, useStore, onHello, onHubEvent, send, sayHello, setHelloExtras, appSocketReady, connect } from "./store";
 import { answeredTags, badgeText, batchDue, finishedBatch, detectNewCards, detectTransitions, isHeldLevel, SETTLE_MS, settledTags, tabTitle, trackTurns, type Turn } from "./attention";
 import { claimNotification, closeNotification, dismissNotification, releaseClaim, FRONT_BEAT_MS, inQuietHours, loadNotifyPrefs, markFront, notificationText, notifyPrefs, waitingCard, otherTabInFront, postNotification, systemNotifyAllowed, systemNotifyActive, onSystemNotifyChange, wants, managerMuted } from "./notify";
@@ -100,11 +100,12 @@ function notifyBatch(keys: readonly string[], names: readonly string[], more: bo
 
 /**
  * The tab title (`label` is the page's label, as App works it out), the favicon badge and the system
- * notifications. They follow this browser's Settings › Notifications (lib/notify.ts): "Needs you" by its switch, "Done" by its three
+ * notifications. The first two say the cockpit's number of what needs the owner, which is none until its lists are read.
+ * The notifications follow this browser's Settings › Notifications (lib/notify.ts): "Needs you" by its switch, "Done" by its three
  * choices, a turn's length as the page saw it (trackTurns).
  */
 export function useAttentionSignals(label: string): void {
-  const needs = useNeedsYou().count;
+  const needs = useMissionPart((mission) => mission.needs.length);
   useEffect(() => {
     document.title = tabTitle(label, needs);
   }, [label, needs]);
@@ -354,8 +355,8 @@ export function useAttentionSignals(label: string): void {
 }
 
 /**
- * `useAttentionSignals` as a component that draws nothing. It reads every session push (the "Needs you" count, the
- * transitions): rendered as a leaf, a push re-renders only it, not the shell with the sidebar and the page around it.
+ * `useAttentionSignals` as a component that draws nothing. It reads every session push (the transitions): rendered as a
+ * leaf, a push re-renders only it, not the shell with the sidebar and the page around it.
  */
 export function AttentionSignals({ label }: { label: string }): null {
   useAttentionSignals(label);

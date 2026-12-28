@@ -9,6 +9,7 @@ vi.mock("./router", async (orig) => ({ ...(await orig<typeof import("./router")>
 import { useAttentionSignals } from "./attention-signals";
 import type { DesktopBridge, DesktopPresence } from "./desktop-types";
 import type { Interaction } from "./types";
+import { NeedsMission } from "../test-support/needs-mission";
 
 const { sendMock, connectMock, disconnectMock } = vi.hoisted(() => ({ sendMock: vi.fn(), connectMock: vi.fn(), disconnectMock: vi.fn() }));
 let features: string[] = ["desktop_unregister"];
@@ -159,7 +160,7 @@ describe("desktop attention lifecycle", () => {
       { machine_id: "m", session_id: "a", title: "Agent A", cwd: "/p", status: "working", state: "working" },
       { machine_id: "m", session_id: "b", title: "Agent B", cwd: "/p", status: "working", state: "working" },
     ];
-    await act(async () => root.render(<Probe />));
+    await act(async () => root.render(<NeedsMission><Probe /></NeedsMission>));
     expect(bridge.setBadge).toHaveBeenLastCalledWith(0);
 
     // P1 card: no native popup, Mac Dock badge stays 0.
@@ -168,7 +169,7 @@ describe("desktop attention lifecycle", () => {
       { machine_id: "m", session_id: "b", title: "Agent B", cwd: "/p", status: "working", state: "working" },
     ];
     interactions = [{ id: "ix_p1", machine_id: "m", session_id: "a", kind: "permission", summary: "grep logs", push_level: "P1" }];
-    await act(async () => root.render(<Probe />));
+    await act(async () => root.render(<NeedsMission><Probe /></NeedsMission>));
     expect(desktopNotify).not.toHaveBeenCalled();
     expect(bridge.setBadge).toHaveBeenLastCalledWith(0);
 
@@ -182,7 +183,7 @@ describe("desktop attention lifecycle", () => {
       ...interactions,
       { id: "ix_p0", machine_id: "m", session_id: "b", kind: "question", summary: "Ship release?", push_level: "P0", created_at: "2026-01-01T09:59:00Z", questions: [{ question: "Ship release?" }] },
     ];
-    await act(async () => root.render(<Probe />));
+    await act(async () => root.render(<NeedsMission><Probe /></NeedsMission>));
     expect(desktopNotify).toHaveBeenCalledOnce();
     expect(bridge.setBadge).toHaveBeenLastCalledWith(1);
     localStorage.removeItem("persona.systemNotify");
