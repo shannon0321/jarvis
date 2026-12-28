@@ -212,6 +212,8 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/push/web/{device}
 -                    GET /api/v1/remote-image
 -                    GET /api/v1/resources
+-                    GET /api/v1/rooms/{id}/lines
+-                    GET /api/v1/rooms/{id}/photos/{hash}
 -                    GET /api/v1/rows
 agents.read          GET /api/v1/saved-agent-searches
 agents.read          GET /api/v1/sessions
@@ -255,6 +257,7 @@ agents.read          GET /api/v1/workspaces
 -                    PATCH /api/v1/managers/{id}
 -                    PATCH /api/v1/model-config/purposes/{id}
 -                    PATCH /api/v1/model-config/tiers/{tier}/context
+-                    PATCH /api/v1/rooms/{id}
 todos.write          PATCH /api/v1/todos/{id}
 -                    PATCH /api/v1/todos/{id}/decisions/{did}
 a2a.callback         POST /api/v1/a2a/callbacks/{task_id}
@@ -270,6 +273,7 @@ a2a.lease            POST /api/v1/a2a/lease/{peer_id}/pull
 -                    POST /api/v1/a2a/peers/{id}/approve-card
 -                    POST /api/v1/a2a/peers/{id}/probe
 -                    POST /api/v1/a2a/peers/{id}/test
+a2a.room             POST /api/v1/a2a/rooms/{room_id}/sync
 -                    POST /api/v1/a2a/tasks/{id}/cancel
 -                    POST /api/v1/admin/devices/pair
 -                    POST /api/v1/admin/doctor
@@ -423,6 +427,12 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/managers/{id}/code
 -                    POST /api/v1/managers/{id}/machines
 notify               POST /api/v1/notify
+-                    POST /api/v1/rooms
+-                    POST /api/v1/rooms/join
+-                    POST /api/v1/rooms/{id}/agree
+-                    POST /api/v1/rooms/{id}/leave
+-                    POST /api/v1/rooms/{id}/lines
+-                    POST /api/v1/rooms/{id}/lines/{line}
 -                    POST /api/v1/saved-agent-searches
 agents.control       POST /api/v1/sessions
 -                    POST /api/v1/sessions/{mid}/{sid}/agent-messages

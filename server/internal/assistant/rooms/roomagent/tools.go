@@ -1,0 +1,185 @@
+package roomagent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+)
+
+// trackMax is the longest title a to-do that waits for an answer takes.
+const trackMax = 200
+
+// Tool runs room_read or room_send for conversation session.
+func (d *Domain) Tool(ctx context.Context, session, name string, args json.RawMessage) (string, error) {
+	switch name {
+	case assistantwire.RoomReadTool:
+		return d.read(ctx, session, args)
+	case assistantwire.RoomSendTool:
+		return d.send(ctx, session, args)
+	}
+	return "", fmt.Errorf("unknown tool %q", name)
+}
+
+// decode reads a tool's arguments, refusing one it does not have.
+func decode(name string, args json.RawMessage, into any) error {
+	if len(bytes.TrimSpace(args)) == 0 {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
+}
+
+// chat is the chat a call is about: the one it names, else the conversation's own.
+func (d *Domain) chat(ctx context.Context, tool, session, given string) (rooms.Room, error) {
+	chats := d.deps.Rooms()
+	given = strings.TrimSpace(given)
+	own, mine := chats.OfSession(session)
+	switch {
+	case given == "" && mine:
+		return own, nil
+	case given == "":
+		return rooms.Room{}, fmt.Errorf("%s: name the chat with room_id; call room_read without room_id to list the chats", tool)
+	case mine && given == own.ID:
+		return own, nil
+	}
+	list, err := chats.List(ctx)
+	if err != nil {
+		return rooms.Room{}, fmt.Errorf("%s: %w", tool, err)
+	}
+	if i := slices.IndexFunc(list, func(r rooms.Room) bool { return r.ID == given }); i >= 0 {
+		return list[i], nil
+	}
+	return rooms.Room{}, fmt.Errorf("%s: there is no shared chat %q; call room_read without room_id to list them", tool, given)
+}
+
+func (d *Domain) read(ctx context.Context, session string, args json.RawMessage) (string, error) {
+	var in struct {
+		RoomID string `json:"room_id"`
+		After  int64  `json:"after"`
+	}
+	if err := decode(assistantwire.RoomReadTool, args, &in); err != nil {
+		return "", err
+	}
+	chats := d.deps.Rooms()
+	if _, mine := chats.OfSession(session); !mine && strings.TrimSpace(in.RoomID) == "" {
+		return d.list(ctx)
+	}
+	if in.After < 0 {
+		return "", errors.New("room_read: after is a line number, 0 or more")
+	}
+	room, err := d.chat(ctx, assistantwire.RoomReadTool, session, in.RoomID)
+	if err != nil {
+		return "", err
+	}
+	page, err := chats.Read(ctx, room.ID, in.After)
+	if err != nil {
+		return "", fmt.Errorf("room_read: %w", err)
+	}
+	out := prompts.RoomRead{RoomPeople: people(page.Room), Room: room.ID, State: page.Room.State, After: in.After,
+		Left: page.Earlier, More: page.More}
+	for _, c := range page.Cards {
+		out.Cards = append(out.Cards, d.line(ctx, page.Room, c))
+	}
+	for _, l := range page.Lines {
+		if l.Kind == assistantwire.RoomKindEvent {
+			continue
+		}
+		out.Lines = append(out.Lines, d.line(ctx, page.Room, l))
+		out.Next = max(out.Next, l.Seq)
+	}
+	return prompts.RenderRoomRead(out), nil
+}
+
+func (d *Domain) list(ctx context.Context) (string, error) {
+	list, err := d.deps.Rooms().List(ctx)
+	if err != nil {
+		return "", fmt.Errorf("room_read: %w", err)
+	}
+	owner := ""
+	out := make([]prompts.RoomListed, 0, len(list))
+	for _, r := range list {
+		owner = r.Me.Name
+		with := other(r)
+		out = append(out, prompts.RoomListed{ID: r.ID, Other: with.Name, OtherAssistant: with.Assistant, State: r.State, Unread: r.Unread})
+	}
+	return prompts.RenderRoomList(owner, out), nil
+}
+
+func (d *Domain) send(ctx context.Context, session string, args json.RawMessage) (string, error) {
+	var in struct {
+		RoomID    string `json:"room_id"`
+		Text      string `json:"text"`
+		Track     string `json:"track"`
+		ShowFirst bool   `json:"show_first"`
+	}
+	if err := decode(assistantwire.RoomSendTool, args, &in); err != nil {
+		return "", err
+	}
+	room, err := d.chat(ctx, assistantwire.RoomSendTool, session, in.RoomID)
+	if err != nil {
+		return "", err
+	}
+	with := other(room)
+	if room.State != assistantwire.RoomStateOpen {
+		return "", fmt.Errorf("room_send: the chat with %s is %s, so nothing can be sent there", with.Name, room.State)
+	}
+	text := strings.TrimSpace(in.Text)
+	track := strings.TrimSpace(in.Track)
+	switch {
+	case text == "":
+		return "", errors.New("room_send: text is empty; to say nothing, end your turn without calling it")
+	case utf8.RuneCountInString(text) > assistantwire.RoomTextMax:
+		return "", fmt.Errorf("room_send: text has at most %d characters; send it shorter", assistantwire.RoomTextMax)
+	case utf8.RuneCountInString(track) > trackMax:
+		return "", fmt.Errorf("room_send: track has at most %d characters", trackMax)
+	}
+	if text, err = d.deps.Outgoing(ctx, session, room.ID, text); err != nil {
+		return "", err
+	}
+	chats := d.deps.Rooms()
+	chats.Doing(session, assistantwire.RoomWriting)
+	said, err := chats.Send(ctx, rooms.Say{Room: room.ID, Text: text, Decided: d.deps.Decided(session), ShowFirst: in.ShowFirst})
+	switch rooms.CodeOf(err) {
+	case assistantwire.CodeRoomLineSecret:
+		return "", errors.New("room_send: these words hold a password, a key or a private path, which never leave; send them without it")
+	case assistantwire.CodeRoomClosed:
+		return "", fmt.Errorf("room_send: the chat with %s is not open any more", with.Name)
+	}
+	if err != nil {
+		return "", fmt.Errorf("room_send: %w", err)
+	}
+	out := prompts.RoomSent{Other: with.Name, OtherAssistant: with.Assistant, Seq: said.Seq, Away: said.Away, Held: in.ShowFirst}
+	if in.ShowFirst {
+		out.Replaced = d.takeBack(ctx, room.ID)
+		if err := d.ask(ctx, room, said.Line, text); err != nil {
+			if drop := chats.Drop(ctx, said.Line); drop != nil {
+				d.deps.Logf("rooms: drop %s: %v", said.Line, drop)
+			}
+			return "", fmt.Errorf("room_send: the card for your owner could not be made (%w); nothing was sent, try again", err)
+		}
+	}
+	if track != "" {
+		id, err := d.deps.Todos.Track(ctx, Tracked{Room: room.ID, Title: track, Assistant: with.Assistant, Chat: room.Session,
+			Caller: session, Asked: text})
+		if err != nil {
+			out.TrackError = i18n.English(err) // the line has left: it is not undone
+		} else {
+			out.Todo = id
+		}
+	}
+	return prompts.RenderRoomSent(out), nil
+}

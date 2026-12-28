@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -392,6 +393,58 @@ func TestScopedCredentialQueryReturnsOnlyAnActiveExactGrant(t *testing.T) {
 	c.ident.Role = ""
 	if _, err := query(scope); err == nil {
 		t.Fatal("non manager")
+	}
+}
+
+// A manager ends the credential of a shared chat's link, and nothing else by this: the hub then refuses it.
+func TestAManagerEndsTheCredentialOfARoomOnly(t *testing.T) {
+	h := newTestHub(t)
+	const scope = "a2a.room:room_0123456789abcdef01234567"
+	st := &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+	h.store = st
+	h.bus.idents = &memIdents{}
+	for id, row := range map[string]db.DeviceToken{
+		"link":  {Role: roleScoped, Kind: "other", Scopes: []string{scope}},
+		"again": {Role: roleScoped, Kind: "other", Scopes: []string{scope}},
+		"other": {Role: roleScoped, Kind: "other", Scopes: []string{"a2a.room:room_ffffffffffffffffffffffff"}},
+		"wider": {Role: roleScoped, Kind: "other", Scopes: []string{scope, "a2a.callback:docs"}},
+		"lease": {Role: roleScoped, Kind: "other", Scopes: []string{"a2a.lease:docs"}},
+		"full":  {Role: roleFull, Scopes: []string{scope}},
+	} {
+		row.ID = id
+		if err := st.CreateDeviceToken(t.Context(), row, hashToken("jd_"+id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := func(role, scope string) error {
+		raw, _ := json.Marshal(bus.CredentialQuery{Scope: scope})
+		_, err := h.busEndScopedCredential(t.Context(), &busConn{ident: db.BusIdentity{Role: role, ID: "m-1"}}, raw)
+		return err
+	}
+	for _, refused := range [][2]string{{"", scope}, {bus.RoleManager, "a2a.room"}, {bus.RoleManager, "a2a.lease:docs"},
+		{bus.RoleManager, "a2a.room:*"}, {bus.RoleManager, ""}} {
+		if err := end(refused[0], refused[1]); err == nil {
+			t.Errorf("%q ended %q", refused[0], refused[1])
+		}
+	}
+	opens := func() (open []string) {
+		for _, id := range []string{"link", "again", "other", "wider", "lease", "full"} {
+			if _, ok := h.authenticate(t.Context(), "jd_"+id); ok {
+				open = append(open, id)
+			}
+		}
+		return open
+	}
+	if got := opens(); len(got) != 6 { // a refusal ends nothing, and these are now in the hub's memory too
+		t.Fatalf("open before: %v", got)
+	}
+	for range 2 { // the second time there is nothing left to end
+		if err := end(bus.RoleManager, scope); err != nil {
+			t.Fatal(err)
+		}
+		if got := opens(); !slices.Equal(got, []string{"other", "wider", "lease", "full"}) {
+			t.Fatalf("open after: %v", got)
+		}
 	}
 }
 

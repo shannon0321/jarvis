@@ -18,6 +18,7 @@ Fixture directory `spec/fixtures/wire/`.
 | [rows.json](../../spec/fixtures/wire/rows.json) | WS `rows` and the hello's `rows`; GET `/api/v1/rows`: one app's story in order | Drives the hub's row relay and reads the client's send queue; `web/src/lib/rows` replays the story |
 | [feed.json](../../spec/fixtures/wire/feed.json) | GET `/api/v1/assistant/conversations/{id}/feed` | `answeredBody`, built by `answeredItems` and others, then `writeJSON` |
 | [queue.json](../../spec/fixtures/wire/queue.json) | The answer of POST `/api/v1/sessions/{mid}/{sid}/queue` (taking back, deleting and moving queued messages of a Persona conversation) | `proto.QueueEdit` as the node encodes it, written by `writeJSON`; the hub forwards the answer unchanged |
+| [rooms.json](../../spec/fixtures/wire/rooms.json) | Shared chats: the rows of kind `room`, GET `/api/v1/rooms/{id}/lines`, the invitation and `POST /api/v1/a2a/rooms/{room_id}/sync` | The wire types of `assistantwire/rooms.go`, written by `writeJSON`; see [Shared chats](../protocol/rooms.md) |
 | [errors.json](../../spec/fixtures/wire/errors.json) | 401 for an unauthenticated request; 409 for a refused send or screen action; 413 `images_over_limit` for a message with too many pictures | Calls `Hub.auth`, `callErr` and `apierr.ImagesOverLimit`, and asserts the HTTP status |
 | [compatibility.json](../../spec/fixtures/wire/compatibility.json) | Older formats, unknown fields and abnormal types of the shapes above | Built with the Go encoder as compatibility input; abnormal input is not a normal hub output |
 
@@ -60,6 +61,9 @@ Paths are relative to the repository root; function and type names locate the co
 | The inbox list carries Lark and mail alike, drops internal fields such as `context` and keeps the drafted reply. | `server/internal/assistant/inbox.go`: `InboxItem.listed` | `inbox_list` |
 | One made-up item carries every block an inbox item has, as the list shows it: the item's bookkeeping and each block's internal fields are left out, and `TestListedKeys` pins which keys those are. | `server/internal/assistant/inbox.go`: `InboxItem.listed`; `server/internal/assistant/inbox_listed_keys_test.go`: `TestListedKeys` | `inbox_every_block` |
 | An answered record keeps a one-line summary, and `items` stores the full questions and answers in pairs with line breaks; an old record has no `items`. | `server/internal/assistant/answered.go`: `answeredBody`, `answeredItems` | `feed_answered_items` |
+| A room's row says its state (`invited`, `comparing`, `open`, `closed`); words only while comparing, `closed_by` only when closed; `session` only once the conversation is there. | `server/internal/assistantwire/rooms.go`: `RoomRow` | `room_row_invited`, `room_row_comparing`, `room_row_open`, `room_row_closed` |
+| A line the owner reads can say why it has not left (`held`) and carry our own to-do (`todo_id`); neither ever crosses to the other installation. A kind of line a newer version wrote is kept. | `server/internal/assistantwire/rooms.go`: `RoomLineView`; `server/internal/assistant/rooms` | `room_lines_page`, `room_invitation_text` |
+| Both halves of the exchange have one shape; a reader passes over fields and kinds it does not know. | `server/internal/assistantwire/rooms.go`: `RoomSync` | `room_sync_handshake`, `room_sync_request`, `room_sync_answer`, `room_sync_newer` |
 | A 401 keeps a string `error`; a 409's `code`, `delivered`, `draft` and `clearable` sit flat beside `error`. | `Hub.auth`, `callErr`; `AGENTS/protocol/protocol.md`, "Sending messages" | `unauthorized`, `conflict_input_draft`, `conflict_dialog_open`, `conflict_prompt_changed` |
 
 ## JSON structure
@@ -70,7 +74,7 @@ Each file is an array of cases, UTF-8, two-space indent, trailing newline.
 - `description`: one sentence.
 - `source`: an array of where the rule comes from: a file and function, a type, a unit test or a document section.
 - `from_test`: the test name, when the case takes an existing unit test's assertion directly; every other case is marked `derived: true`. The two are mutually exclusive.
-- `decoder`: the kind of sample (`event`, `compat_event`, `compat_session`, `sessions`, `machines`, `interactions`, `inbox`, `items`, `feed`, `items_after`, `items_range`, `fleet`, `error`, `health`).
+- `decoder`: the kind of sample (`event`, `compat_event`, `compat_session`, `sessions`, `machines`, `interactions`, `inbox`, `items`, `feed`, `items_after`, `items_range`, `fleet`, `error`, `health`, `room_row`, `room_lines`, `room_invitation`, `room_sync`).
 - `http_status`: the HTTP status of an error sample, checked when Go captured the response.
 - `input`: the actual JSON message or response body; the whole fixture wrapper need not go to the decoder.
 - `expected.accepted`: whether the decoding side accepts the input; false means the whole event is ignored or decoding fails.

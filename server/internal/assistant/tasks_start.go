@@ -189,12 +189,25 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 					todo = moved
 				}
 			}
+			if t.RoomID != "" && (todo.RoomID != t.RoomID || todo.PublicTitle != t.PublicTitle) {
+				moved, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Room: &db.TodoRoom{ID: t.RoomID, PublicTitle: t.PublicTitle}})
+				if err != nil {
+					t.Error = err.Error()
+					s.releaseTakenTodo(t.ReuseTodo, t.seatClaim)
+					continue
+				}
+				if todo.RoomID != "" && todo.RoomID != t.RoomID {
+					s.roomAgent.CardGone(todo.RoomID, todo.ID)
+				}
+				todo = moved
+			}
 			before = todo
 			todo, err = s.startPieces(ctx, *t, todo)
 		} else {
 			title := s.taskTitle(ctx, t.Title, t.Prompt)
 			row := s.taskTodoRow(ctx, t.ReservedTodoID, title, t.Prompt, origin, p.ID, t.Project)
 			row.PartOf, row.After = t.PartOf, t.After
+			row.RoomID, row.PublicTitle = t.RoomID, t.PublicTitle
 			if t.containerWorkspace() && len(t.Workspace.Container.SelectedRepoIDs) > 0 {
 				todo, err = s.createTaskTodoWithRepositories(ctx, row, t.Workspace.Container.SelectedRepoIDs)
 			} else {

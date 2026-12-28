@@ -95,7 +95,7 @@ func dialAssistantWithStores(t *testing.T, h *Hub, url string, schedule bool, st
 	}
 	bh := assistant.NewBusHub(o)
 	mgr, _ := managerDBOf(t, h) // taken now: a call of the assistant's that outlives the test never falls back to h.store
-	svc := assistant.New(assistant.Options{Hub: bh, KnowledgeStore: articles, Logf: o.Logf, Devices: o.Devices, Store: func() assistant.Store {
+	options := assistant.Options{Hub: bh, KnowledgeStore: articles, Logf: o.Logf, Devices: o.Devices, Store: func() assistant.Store {
 		switch {
 		case store != nil:
 			return store
@@ -104,7 +104,11 @@ func dialAssistantWithStores(t *testing.T, h *Hub, url string, schedule bool, st
 		}
 		s, _ := h.store.(assistant.Store)
 		return s
-	}, AgentDirs: testAgentDirsOf(h)}) // the hidden folders a test gave it
+	}, AgentDirs: testAgentDirsOf(h)} // the hidden folders a test gave it
+	if change, ok := testServiceOptions.Load(h); ok {
+		change.(func(*assistant.Options))(&options)
+	}
+	svc := assistant.New(options)
 	if d, ok := testAgentDirs.Load(h); ok {
 		d := d.(*hubAgentDirs)
 		d.mu.Lock()
@@ -244,6 +248,9 @@ func managerDB(t *testing.T, h *Hub) *db.DB {
 	}
 	return m
 }
+
+// testServiceOptions change, by hub, what its test assistant is made with.
+var testServiceOptions sync.Map // *Hub → func(*assistant.Options)
 
 // testAssistants are the connected ones, by hub.
 var testAssistants sync.Map // *Hub → *testAssistant

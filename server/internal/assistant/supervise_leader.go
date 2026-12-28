@@ -55,7 +55,8 @@ func (s *Service) supervisionOwner(ctx context.Context, id string, scheduledOnly
 		return false
 	}
 	machine := s.conversationMachine(ctx, id, "")
-	if !s.isMain(ctx, id) && (s.dispatchConversationClass(ctx, machine, id) == dispatchClassScheduled || s.startedByTask(id)) {
+	// A scheduled run's conversation and a shared chat's may close their own tasks: nobody else follows them.
+	if !s.isMain(ctx, id) && (s.dispatchConversationClass(ctx, machine, id) == dispatchClassScheduled || s.startedByTask(id) || s.isRoomConversation(ctx, id)) {
 		return true
 	}
 	if scheduledOnly {

@@ -221,6 +221,18 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		}{}
 	case "rows_page":
 		target = &proto.RowsPage{}
+	case "room_row":
+		target = &assistantwire.RoomRow{}
+	case "room_lines":
+		target = &assistantwire.RoomLines{}
+	case "room_invitation":
+		target = &assistantwire.RoomInvitationText{}
+	case "room_create":
+		target = &assistantwire.RoomCreate{}
+	case "room_invitation_code":
+		target = &assistantwire.RoomInvitation{}
+	case "room_sync":
+		target = &assistantwire.RoomSync{}
 	case "queue_edit":
 		target = &proto.QueueEdit{}
 	case "tier_context":
@@ -489,6 +501,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	files["connection"][2].FromTest = "SyncEventTests.decodesRevs"
 
 	rowsWireSamples(t, add)
+	roomWireSamples(add, httpJSON)
 	add("todos", "todo_agent_lifecycle", "Agent activity uses a string revision cursor, carries a coverage gap without a business outcome, and a background run names its turn and activity class.", "todo_lifecycle",
 		httpJSON(proto.LifecyclePage{Events: []proto.LifecycleEvent{{
 			Revision: 42, Machine: "example-host", Todo: "example-todo", Received: now, Confidence: "observed",
@@ -639,6 +652,16 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	add("sessions", "sessions_list", "会话列表保留状态、模式和后台任务信息。", "sessions", httpJSON(map[string]any{"sessions": sessions}),
 		map[string]any{"/sessions/0/state": "needs_you", "/sessions/0/rev": 120, "/sessions/0/permission_mode": "plan", "/sessions/0/background/0/kind": "shell", "/sessions/1/state": "offline", "/sessions/2/owner_needs_you": true},
 		"server/internal/proto/session.go: Session", "server/internal/hub/http.go: Hub.listSessions")
+	add("items", "items_shared_chat", "What Persona brings into a shared chat's conversation carries message source room, the colleague's name its title.", "items",
+		httpJSON(itemframes.Page{Items: []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "New in the shared chat with Bob.",
+			Source: &proto.MessageSource{Kind: proto.SourceRoom, Title: "Bob", TurnID: "room:room_0123456789abcdef01234567:0-1",
+				Origin: proto.MessageOrigin{Kind: "room", Transport: "relay", Visibility: "internal", Notify: "silent"}}}}}),
+		map[string]any{"/items/0/source/kind": "room", "/items/0/source/title": "Bob"}, "server/internal/proto/item.go: SourceRoom")
+	add("todos", "todo_shared_chat", "A to-do of a shared chat names the chat and what the others there read on its card.", "todo_supervision",
+		httpJSON(map[string]any{"todos": []assistant.Todo{{ID: "example-chat-todo", Title: "Check the export job", CreatedAt: now, UpdatedAt: now,
+			RoomID: "room_0123456789abcdef01234567", PublicTitle: "Checking the export"}}}),
+		map[string]any{"/todos/0/room_id": "room_0123456789abcdef01234567", "/todos/0/public_title": "Checking the export"},
+		"server/internal/assistant/todo/item.go: Todo")
 	add("sessions", "sessions_event", "会话事件以信封中的机器标识为准。", "event", ws(map[string]any{"type": "sessions", "machine_id": "m1", "sessions": sessions}),
 		map[string]any{"/type": "sessions", "/machine_id": "m1", "/sessions/0/machine_id": "m1", "/sessions/1/status": "offline"},
 		"server/internal/hub/http.go: Hub.serveWS")
@@ -751,11 +774,12 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		Launcher: "claude", Model: "example-model", Assistant: true, UpdatedAt: now,
 		ModelPick: &proto.ModelPick{Launcher: "work", Model: "work-model", Effort: "high"}}
 	switching.State, picked.State = proto.StateIdle, proto.StateIdle
+	picked.Origin = proto.OriginRoom // a shared chat's conversation: its place is the chat, not a list
 	add("sessions", "sessions_model_switch", "完整会话行携带等待下一条消息的服务商切换和 Persona 对话自己选的模型。", "sessions",
 		httpJSON(map[string]any{"sessions": []proto.Session{switching, picked}}),
 		map[string]any{"/sessions/0/launcher": "example", "/sessions/0/pending_switch/launcher": "work", "/sessions/0/pending_switch/model": "work-model",
 			"/sessions/0/pending_switch/effort": "max", "/sessions/1/model_pick/launcher": "work", "/sessions/1/model_pick/model": "work-model",
-			"/sessions/1/model_pick/effort": "high", "/sessions/1/pending_switch": nil},
+			"/sessions/1/model_pick/effort": "high", "/sessions/1/pending_switch": nil, "/sessions/1/origin": "room"},
 		"server/internal/proto/session.go: PendingSwitch, ModelPick", "AGENTS/protocol/protocol.md: Switching a running Agent to another provider")
 	add("sessions", "sessions_summary_model_pick", "摘要行保留 model_pick，省略启动器和等待中的切换。", "sessions",
 		httpJSON(map[string]any{"sessions": []runtimeRowSummary{runtimeSummary(switching), runtimeSummary(picked)}}),
@@ -1295,6 +1319,7 @@ func wireExternalDecisionRefs(t *testing.T, add wireAdder, now time.Time) {
 			"/decisions/0/inbox_item_id": row.InboxItemID, "/decisions/0/payload": nil, "/decisions/1/id": unlinked.ID,
 			"/decisions/1/todo_id": nil, "/decisions/1/external_ref": nil, "/decisions/1/inbox_item_id": nil},
 		"server/internal/assistant/decisions/http.go: RegisterRoutes")
+	addReleaseCardSample(t, add, now)
 }
 
 type wireAdder func(string, string, string, string, json.RawMessage, map[string]any, ...string)
@@ -1730,4 +1755,118 @@ func wireFeed(t *testing.T, add func(file, name, description, decoder string, in
 		httpJSON(map[string]any{"items": []assistant.FeedItem{{ID: "feed_mem_1", Conversation: "conv_example", At: now, Kind: "memory", Body: memoryBody}}, "plans": map[string]*assistant.TaskPlan{}}),
 		map[string]any{"/items/0/kind": "memory", "/items/0/body/action": "added", "/items/0/body/category": "问答记忆", "/items/0/body/page": "qa:example-memory"},
 		"server/internal/knowledge/memory.go: MemoryChange", "server/internal/assistant/fleet_tools.go: ruleLines.AddMemory")
+}
+
+// roomWireSamples are the shared chats (assistant/rooms): their rows, the owner's pages and the exchange between two
+// installations.
+func roomWireSamples(add func(file, name, description, decoder string, input json.RawMessage, fields map[string]any, sources ...string),
+	httpJSON func(any) json.RawMessage) {
+	const (
+		room  = "room_000000000000000000000001"
+		alice = "side_0000000000000000000000a1"
+		bob   = "side_0000000000000000000000b1"
+		card  = "card_000000000000000000000001"
+		types = "server/internal/assistantwire/rooms.go"
+		shape = "server/internal/assistant/rooms"
+	)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	later, leaves := at.Add(24*time.Hour), at.Add(5*time.Second)
+	said := func(text string, decided bool) json.RawMessage {
+		raw, _ := json.Marshal(assistantwire.RoomSaidBody{Text: text, Decided: decided})
+		return raw
+	}
+	task, _ := json.Marshal(assistantwire.RoomTaskBody{Card: card, Title: "Check the rollout order", State: assistantwire.RoomCardWorking})
+	event, _ := json.Marshal(assistantwire.RoomEventBody{What: assistantwire.RoomConnected})
+	people := []assistantwire.RoomPerson{
+		{Side: alice, Name: "Alice", Assistant: "Friday", Hue: "teal"},
+		{Side: bob, Name: "Bob", Assistant: "Kira", Hue: "orange", Look: "persona-glasses", Photo: strings.Repeat("ab", 32)},
+	}
+	add("rooms", "room_row_invited", "An invitation nobody has taken yet.", "room_row",
+		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateInvited, Me: alice, People: people[:1], ExpiresAt: &later, At: at}),
+		map[string]any{"/state": "invited", "/expires_at": "2026-01-03T03:04:05Z"}, types)
+	add("rooms", "room_row_comparing", "Both owners compare four words before anything crosses.", "room_row",
+		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateComparing, Me: alice, People: people,
+			Words: []string{"acorn", "maple", "otter", "pepper"}, Agreed: []string{bob}, Rev: 2, At: at}),
+		map[string]any{"/state": "comparing", "/words/0": "acorn", "/agreed/0": bob}, types)
+	add("rooms", "room_row_open", "An open chat: unread lines, an assistant at work, the other side unreachable.", "room_row",
+		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateOpen, Me: alice, People: people, Agreed: []string{alice, bob},
+			Session: &assistantwire.SessionRef{MachineID: "m_example", SessionID: "s_example"}, Rev: 9, At: at, Unread: 2,
+			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomChecking}}, AwaySince: &at, Muted: true}),
+		map[string]any{"/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true}, types)
+	add("rooms", "room_row_closed", "A chat the other side ended stays readable.", "room_row",
+		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateClosed, Me: alice, People: people, ClosedBy: "them", Rev: 11, At: at}),
+		map[string]any{"/state": "closed", "/closed_by": "them"}, types)
+	add("rooms", "room_lines_page", "A page of lines as the owner reads it: numbered ones, then ours that have not left.", "room_lines",
+		httpJSON(assistantwire.RoomLines{More: true, Lines: []assistantwire.RoomLineView{
+			{ID: "line_000000000000000000000001", Seq: 1, Kind: assistantwire.RoomKindEvent, Side: alice, At: at, Body: event},
+			{ID: "line_000000000000000000000002", Seq: 2, Kind: assistantwire.RoomKindSaid, Side: bob, Assistant: true, At: at, Body: said("Yes, at 22:00.", true)},
+			{ID: "line_000000000000000000000003", Seq: 3, Kind: assistantwire.RoomKindTask, Side: alice, Assistant: true, At: at, Body: task, TodoID: "todo_example"},
+			{ID: "line_000000000000000000000004", Seq: 4, Kind: "poll_v2", Side: bob, At: at, Body: json.RawMessage(`{"question":"Lunch?"}`)},
+			{ID: "line_000000000000000000000005", Kind: assistantwire.RoomKindSaid, Side: alice, At: at, Body: said("Fine by me.", false),
+				Held: assistantwire.RoomHeldFiveSeconds, LeavesAt: &leaves},
+		}}),
+		map[string]any{"/more": true, "/lines/3/kind": "poll_v2", "/lines/4/held": "five_seconds"}, types, shape)
+	addresses := []string{"https://hub.example.com:8443", "https://[2001:db8::7]:8443"}
+	pin := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))
+	add("rooms", "room_create", "The page's request for an invitation: the room, the credential it minted, and where its hub says it is reached.", "room_create",
+		httpJSON(assistantwire.RoomCreate{ID: room, Credential: "jd_example", Addresses: addresses, Pin: pin}),
+		map[string]any{"/addresses/1": addresses[1], "/pin": pin}, types)
+	add("rooms", "room_invitation_code", "What the line after persona-connect: carries, as base64url JSON.", "room_invitation_code",
+		httpJSON(assistantwire.RoomInvitation{V: assistantwire.RoomVersion, Addresses: addresses, Pin: pin, Room: room, Credential: "jd_example", Manager: "assistant"}),
+		map[string]any{"/v": 1, "/u/0": addresses[0], "/p": pin, "/m": "assistant"}, types, shape)
+	add("rooms", "room_invitation_text", "The text to send in any messenger; the invitation in it is read out of the whole message.", "room_invitation",
+		httpJSON(assistantwire.RoomInvitationText{Invitation: "Paste this whole message into your Persona to connect our assistants:\npersona-connect:eyJ2IjoxfQ"}),
+		map[string]any{}, types, shape)
+	profile := assistantwire.RoomProfile{Name: "Bob", Assistant: "Kira", Hue: "orange", Look: "persona-glasses"}
+	add("rooms", "room_sync_handshake", "The second call of a handshake shows the caller's nonce, side and profile.", "room_sync",
+		httpJSON(assistantwire.RoomSync{V: assistantwire.RoomVersion, Hello: &assistantwire.RoomHello{Nonce: strings.Repeat("2a", 32), Side: bob}, Me: &profile}),
+		map[string]any{"/v": 1, "/hello/side": bob}, types, shape)
+	add("rooms", "room_sync_request", "A member's waiting call: its key, what it has, its own lines without a number, what its assistant is at.", "room_sync",
+		httpJSON(assistantwire.RoomSync{V: assistantwire.RoomVersion, Key: strings.Repeat("9c", 32), Agreed: true, Wait: assistantwire.RoomWaitMax,
+			Rooms: []assistantwire.RoomFrame{{ID: room, Have: 2, Now: assistantwire.RoomThinking, Lines: []assistantwire.RoomLine{
+				{ID: "line_000000000000000000000006", Kind: assistantwire.RoomKindSaid, Side: bob, At: at, Body: said("See you then.", false)}}}}}),
+		map[string]any{"/wait": 25, "/rooms/0/have": 2, "/rooms/0/now": "thinking"}, types, shape)
+	add("rooms", "room_sync_answer", "The host's answer: the numbered lines the member lacks, among them its own, now numbered.", "room_sync",
+		httpJSON(assistantwire.RoomSync{V: assistantwire.RoomVersion, Agreed: true, Rooms: []assistantwire.RoomFrame{{ID: room, Have: 6,
+			Lines: []assistantwire.RoomLine{{ID: "line_000000000000000000000006", Seq: 6, Kind: assistantwire.RoomKindSaid, Side: bob, At: at,
+				Body: said("See you then.", false)}}}}}),
+		map[string]any{"/rooms/0/lines/0/seq": 6}, types, shape)
+	add("rooms", "room_sync_newer", "A newer side's half: a field and a kind of line this version does not know are read past.", "room_sync",
+		json.RawMessage(`{"v":1,"reactions":[],"rooms":[{"id":"`+room+`","have":0,"lines":[{"id":"line_000000000000000000000007","seq":7,`+
+			`"kind":"poll_v2","side":"`+alice+`","at":"2026-01-02T03:04:05Z","body":{"question":"Lunch?"}}]}]}`),
+		map[string]any{"/rooms/0/lines/0/kind": "poll_v2"}, types, shape)
+}
+
+// addReleaseCardSample is the card of words a shared chat's conversation held for the owner, as the decisions route lists
+// it.
+func addReleaseCardSample(t *testing.T, add func(file, name, description, decoder string, input json.RawMessage, fields map[string]any, sources ...string), now time.Time) {
+	t.Helper()
+	store, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	const room, line = "room_0123456789abcdef01234567", "line_0123456789abcdef01234567"
+	card, err := json.Marshal(decisions.Card{Title: "Send this to Bob?", Summary: "Let's keep 22:00.", Category: "permission", Recommend: "send",
+		Actions: []decisions.Action{{ID: "send", Label: "Send", Style: "primary", OnPick: decisions.PickRelease},
+			{ID: "keep", Label: "Don't send", Style: "secondary", OnPick: decisions.PickDismiss}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := db.ExternalDecision{ID: "example-release", Source: decisions.InternalSource, DedupeKey: "room/" + room + "/" + line,
+		StateHash: "example-revision", State: decisions.StatePending, Epoch: 1, Card: card, ResumePolicy: decisions.ResumeNone,
+		ExternalRef: room, Payload: json.RawMessage(`{"release":{"room":"` + room + `","line":"` + line + `","text":"Let's keep 22:00."}}`),
+		CreatedAt: now, UpdatedAt: now}
+	if err := store.DecisionTransaction(t.Context(), func(tx *db.DecisionTx) error { return tx.InsertDecision(row) }); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	decisions.New(decisions.Dependencies{Store: func() decisions.Store { return store }}).RegisterRoutes(
+		func(route string, handler http.HandlerFunc) { mux.Handle(route, handler) })
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/decisions", nil))
+	add("interactions", "external_decision_release", "A release card names its chat and the exact words; its send releases them and wakes no model.",
+		"external_decisions", wireBody(t, w, http.StatusOK),
+		map[string]any{"/decisions/0/room_id": room, "/decisions/0/message/text": "Let's keep 22:00.", "/decisions/0/card/actions/0/on_pick": "release"},
+		"server/internal/assistant/decisions/release.go")
 }

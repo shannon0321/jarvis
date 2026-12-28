@@ -540,6 +540,9 @@ const (
 	SourceMeeting = "meeting"
 	// SourceInbox is an external message delivered from the Inbox (for example via HTTP ingest); never the owner's words.
 	SourceInbox = "inbox"
+	// SourceRoom is what Persona brings into the conversation of a chat shared with a colleague: its new lines, the
+	// colleague's among them; Title is the colleague's name.
+	SourceRoom = "room"
 )
 
 // IsRollover recognizes both explicit brief requests and the source used by

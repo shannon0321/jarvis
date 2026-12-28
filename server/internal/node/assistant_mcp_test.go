@@ -158,7 +158,7 @@ func TestClaudeAssistantMCPAndToolsWiring(t *testing.T) {
 		}
 		return cfg.MCPServers
 	}
-	flags := n.claudeAssistantMCPAndTools("sess-123", "", true)
+	flags := n.claudeAssistantMCPAndTools("sess-123", "", true, "")
 	got := servers(mcpFlag(t, flags, "--mcp-config"))
 	if _, ok := got["persona"]; !ok {
 		t.Fatal("missing persona mcp server")
@@ -179,7 +179,7 @@ func TestClaudeAssistantMCPAndToolsWiring(t *testing.T) {
 	}
 
 	// Negotiating away the built-in alias must not weaken extension deny rules.
-	canonicalFlags := n.claudeAssistantMCPAndTools("sess-123", "", false)
+	canonicalFlags := n.claudeAssistantMCPAndTools("sess-123", "", false, "")
 	if mcpFlag(t, canonicalFlags, "--disallowedTools") != mcpFlag(t, flags, "--disallowedTools") {
 		t.Fatalf("extension deny rules changed: %v", canonicalFlags)
 	}
@@ -187,9 +187,18 @@ func TestClaudeAssistantMCPAndToolsWiring(t *testing.T) {
 		t.Fatalf("extension allow rules changed: %v", canonicalFlags)
 	}
 
+	// A chat's conversation: an extension's pre-allowed tools ask like any other, its denied ones stay denied.
+	room := n.claudeAssistantMCPAndTools("sess-123", "", true, proto.OriginRoom)
+	if slices.Contains(strings.Split(mcpFlag(t, room, "--allowedTools"), ","), "mcp__example__hub_agents") {
+		t.Fatalf("a chat's conversation runs an extension's tool unasked: %v", room)
+	}
+	if mcpFlag(t, room, "--disallowedTools") != mcpFlag(t, flags, "--disallowedTools") {
+		t.Fatalf("extension deny rules changed: %v", room)
+	}
+
 	// Turned off on this machine: no server and no --disallowedTools.
 	t.Setenv("PERSONA_EXAMPLE_AGENT", "")
-	flagsOff := n.claudeAssistantMCPAndTools("sess-123", "", true)
+	flagsOff := n.claudeAssistantMCPAndTools("sess-123", "", true, "")
 	if _, ok := servers(mcpFlag(t, flagsOff, "--mcp-config"))["example"]; ok {
 		t.Fatal("example server should not be present when turned off")
 	}

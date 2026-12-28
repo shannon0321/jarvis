@@ -302,12 +302,17 @@ func (rh *RuntimeHost) launchersOf(kind, named string) []claude.LauncherSpec {
 	n := rh.current()
 	shell := loginShellProgram()
 	env, own := rh.companionEnvironment(nil), []string{"--append-system-prompt", prompts.RenderInteractiveTTY()}
-	if engine, _ := harnesspolicy.EngineOf(kind); engine.CompactionHook && n != nil && n.claudeLoadsPlugins(context.Background()) {
-		for _, plugin := range [][]string{{n.hooksPlugin("runtime")}, {n.pluginDir(), "--allowedTools", officeRule(n.agentOfficeScript())}} {
-			if _, err := os.Stat(filepath.Join(plugin[0], ".claude-plugin", "plugin.json")); err == nil {
-				own = append(append(own, "--plugin-dir"), plugin...)
+	engine, _ := harnesspolicy.EngineOf(kind)
+	plugins := false
+	if engine.CompactionHook && n != nil && n.claudeLoadsPlugins(context.Background()) {
+		for _, plugin := range []string{n.hooksPlugin("runtime"), n.pluginDir()} {
+			if _, err := os.Stat(filepath.Join(plugin, ".claude-plugin", "plugin.json")); err == nil {
+				own, plugins = append(own, "--plugin-dir", plugin), plugins || plugin == n.pluginDir()
 			}
 		}
+	}
+	if engine.Harness.PersonaMCP && n != nil { // Persona's own tools run without a card: one list with a terminal's start
+		own = append(own, "--allowedTools", n.agentAllowedTools(plugins))
 	}
 	byName := make(map[string]claude.LauncherSpec)
 	inShell := func(name, title, model string) claude.LauncherSpec {

@@ -1,4 +1,4 @@
-Message an Agent at work for you: steer, answer, interrupt, change settings. task_plan hands out work. Queued text follows this turn. Check held, expired or unconfirmed input. Chats take text only. Owner approves settings.
+Message an Agent at work for you: steer, answer, interrupt, change settings. task_plan hands out work. To a colleague in a shared chat: room_send. Queued text follows this turn. Check held, expired or unconfirmed input. Chats take text only. Owner approves settings.
 
 ```json
 {

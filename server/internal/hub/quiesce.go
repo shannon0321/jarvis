@@ -129,10 +129,11 @@ func isWriteRequest(r *http.Request) bool {
 }
 
 // quiesceGate refuses writes while the hub pauses them for a snapshot, after
-// authentication (a stranger is not told about the hub's state).
+// authentication (a stranger is not told about the hub's state). A request whose
+// answer waits for news writes nothing of the hub's and would hold up the pause.
 func (h *Hub) quiesceGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isWriteRequest(r) {
+		if !isWriteRequest(r) || h.waitingRoute(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

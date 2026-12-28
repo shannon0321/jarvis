@@ -547,7 +547,8 @@ func (s *Service) view(ctx context.Context, withArchived bool, space ...string) 
 			list, _ = s.sessions(ctx, d.ID)
 		}
 		for _, c := range list {
-			if c.Assistant && !c.IsDeleted() && spaceOf(c) == sp && (withArchived || !c.Archived) {
+			// A shared chat's conversation is not listed: its place is the chat.
+			if c.Assistant && !c.IsDeleted() && spaceOf(c) == sp && (withArchived || !c.Archived) && !s.isRoomConversation(ctx, c.SessionID) {
 				out.Conversations = append(out.Conversations, c)
 			}
 		}

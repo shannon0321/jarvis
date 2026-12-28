@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,13 +20,17 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rowsync"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/media"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/related"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/rows"
+	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/db"
@@ -256,6 +261,7 @@ func (s *Service) todosPushSoon() {
 		p.mu.Unlock()
 		s.todoViewPushed() // every app reads the list again from here (todo_view_push.go)
 		s.rows.Changed(assistantwire.RowsKinds...)
+		s.roomAgent.TodosChanged() // the cards of the shared chats' tasks follow their to-dos
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		s.event(ctx, map[string]any{"type": "todos"})
@@ -318,16 +324,19 @@ func (s *Service) removeTodoGuarded(ctx context.Context, id string, allow func()
 		}
 	}
 
-	leaderGone := false
+	leaderGone, room := false, ""
 	todoEdit := s.todos.Edit()
 	if cur, hadSupervisor := todoEdit.Retire(id); cur != nil {
-		leaderGone = hadSupervisor
+		leaderGone, room = hadSupervisor, cur.RoomID
 		s.todoGone(cur)
 		todoEdit.Delete(id)
 	}
 	todoEdit.Close()
 	finishTodoWrite()
 
+	if room != "" {
+		s.roomAgent.CardGone(room, id)
+	}
 	s.leaderLinksChanged(ctx, leaderGone)
 	s.todosChanged(ctx)
 	return nil
@@ -947,7 +956,84 @@ func (s *Service) newRowSync() *rowsync.Domain {
 	d.Add(proto.RowsTodo, s.todoRows)
 	d.Add(proto.RowsDecision, s.decisions.Rows)
 	d.Add(proto.RowsPairing, s.peerA2A.PairingRows)
+	d.Add(proto.RowsRoom, s.rooms.Rows)
 	return d
+}
+
+// roomTodos are the to-dos of the chats shared with colleagues (assistant/rooms/roomagent).
+type roomTodos struct{ s *Service }
+
+// trackCheckAfter is when the supervisor of a to-do that waits for a colleague's answer looks at it again.
+const trackCheckAfter = 24 * time.Hour
+
+// Track makes the to-do that waits for a colleague's answer. The chat's conversation supervises it, so that it closes
+// it when the answer comes; the one that asked, when another, hears that it did.
+func (r roomTodos) Track(ctx context.Context, t roomagent.Tracked) (string, error) {
+	s := r.s
+	owner := cmp.Or(t.Chat, t.Caller)
+	above := ""
+	if t.Caller != owner {
+		above = t.Caller
+	}
+	now := time.Now().UTC()
+	row := db.TodoRow{ID: "todo_" + randomHex(8), Title: t.Title, CreatedAt: now, UpdatedAt: now, Origin: owner, RoomID: t.Room,
+		Notes:       i18n.T(s.lang(ctx), "assistant-roomagent.asked_note", i18n.Args{"text": i18n.Verbatim(t.Asked)}),
+		Responsible: &db.TodoResponsible{Kind: db.ResponsibleSession, Name: cmp.Or(t.Assistant, t.Room)}}
+	todo, err := s.insertTodo(ctx, row)
+	if err != nil {
+		return "", err
+	}
+	check := now.Add(trackCheckAfter)
+	_, _, err = s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
+		v.Supervisor, v.SupervisorSource, v.Above, v.NextCheckAt = owner, "plan", above, &check
+		if above != "" {
+			v.OnDone = uplink.OnDoneWake
+		}
+		return true
+	})
+	return todo.ID, err
+}
+
+// Waiting are the chat's open to-dos that a colleague's answer may close.
+func (r roomTodos) Waiting(ctx context.Context, room string) []roomagent.Waiting {
+	var out []roomagent.Waiting
+	for _, t := range r.s.openTodos(ctx, func(t *Todo) bool { return t.RoomID == room && t.Responsible != nil }) {
+		out = append(out, roomagent.Waiting{ID: t.ID, Title: t.Title})
+	}
+	return out
+}
+
+// Cards are the cards of the chats' to-dos, each in the state the owner's panel places it in.
+func (r roomTodos) Cards(ctx context.Context) ([]rooms.Card, bool) {
+	s := r.s
+	if s.ensureTodosLoaded(ctx) != nil {
+		return nil, false
+	}
+	cards, heads := map[string]rooms.Card{}, map[string]bool{}
+	read := s.todos.Read()
+	for id, t := range read.Entries() {
+		if t.RoomID != "" && t.PublicTitle != "" {
+			cards[id], heads[id] = rooms.Card{Room: t.RoomID, Todo: id, Title: t.PublicTitle}, true
+		}
+	}
+	ids := read.Around(heads)
+	read.Close()
+	if len(heads) == 0 {
+		return nil, true
+	}
+	p, err := s.todoViewsOf(ctx, ids, s.todoViewNow())
+	if err != nil {
+		s.logf("rooms: cards: %v", err)
+		return nil, false
+	}
+	out := make([]rooms.Card, 0, len(cards))
+	for i, f := range p.facts {
+		if c, ok := cards[f.ID]; ok {
+			c.State = projection.CardState(p.views[i])
+			out = append(out, c)
+		}
+	}
+	return out, true
 }
 
 var errTodosUnavailable = errors.New("todos service unavailable")

@@ -262,7 +262,7 @@ func TestNodeSessionScopePinsMCPEnvironment(t *testing.T) {
 		if guest {
 			n.state.Put(id, sessions.Record{Guest: []string{"todo_list"}})
 		}
-		raw := mcpFlag(t, n.claudeAssistantMCPAndTools(id, n.sessionScope.dir, true), "--mcp-config")
+		raw := mcpFlag(t, n.claudeAssistantMCPAndTools(id, n.sessionScope.dir, true, ""), "--mcp-config")
 		var config map[string]any
 		if err := json.Unmarshal([]byte(raw), &config); err != nil {
 			t.Fatal(err)

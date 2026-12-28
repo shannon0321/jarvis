@@ -33,11 +33,12 @@ const (
 	ScopeAssistantEntriesRead    = extwire.ScopeAssistantEntriesRead
 	ScopeTranscription           = extwire.ScopeTranscription
 	ScopeMarketRefreshOwn        = extwire.ScopeMarketRefreshOwn
-	// ScopeDecisionsWrite is a decision source's route scope and ScopeA2ACallback and ScopeA2ALease an external
-	// collaborating Agent's; none is ever an extension's (perm.go).
+	// ScopeDecisionsWrite is a decision source's route scope, ScopeA2ACallback and ScopeA2ALease an external
+	// collaborating Agent's and ScopeA2ARoom a colleague's in a shared chat; none is ever an extension's (perm.go).
 	ScopeDecisionsWrite = extwire.ScopeDecisionsWrite
 	ScopeA2ACallback    = extwire.ScopeA2ACallback
 	ScopeA2ALease       = extwire.ScopeA2ALease
+	ScopeA2ARoom        = extwire.ScopeA2ARoom
 )
 
 // HubScopes are the scopes, in the order the install screen lists them.
@@ -68,6 +69,7 @@ var scopeTitles = map[string]string{
 	ScopeDecisionsWrite:          "scope_decisions_write",
 	ScopeA2ACallback:             "scope_a2a_callback",
 	ScopeA2ALease:                "scope_a2a_lease",
+	ScopeA2ARoom:                 "scope_a2a_room",
 	ScopeAgentsRead:              "scope_agents_read",
 	ScopeAgentsControl:           "scope_agents_control",
 	ScopeAgentsPermissionMode:    "scope_agents_permission_mode",

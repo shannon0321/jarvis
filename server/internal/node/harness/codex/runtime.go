@@ -83,6 +83,7 @@ type companionSession struct {
 	permissionTurn, activePermission, threadPermission string
 	lastTurn                                           string
 	turnUsage                                          []proto.TokenUsage
+	mcpRunning                                         map[string]mcpCall // its running MCP calls, by item id
 	usageTotal                                         int64
 	contextEvents                                      ContextEvents
 	contextConfig                                      ThreadContext

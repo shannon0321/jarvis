@@ -1,0 +1,388 @@
+package rooms
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"unicode/utf8"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
+)
+
+// What this side writes into a room: the owner's lines with their five seconds, the assistant's lines and task cards.
+
+var errText = errors.New("the text must have 1 to 8,000 characters")
+
+// find is a room that must be here, with our side.
+func (d *Domain) find(ctx context.Context, room string) (roomstore.Room, string, error) {
+	st := d.store()
+	if st == nil {
+		return roomstore.Room{}, "", errNoStore
+	}
+	me, err := d.self(ctx)
+	if err != nil {
+		return roomstore.Room{}, "", err
+	}
+	r, found, err := st.Room(ctx, room)
+	if err == nil && (!found || r.Removed != nil) {
+		err = Fail(assistantwire.CodeRoomUnknown, errors.New("no such chat"))
+	}
+	return r, me, err
+}
+
+// openRoom is a room lines can be written into.
+func (d *Domain) openRoom(ctx context.Context, room string) (roomstore.Room, string, error) {
+	r, me, err := d.find(ctx, room)
+	if err == nil && state(r) != assistantwire.RoomStateOpen {
+		err = Fail(assistantwire.CodeRoomClosed, errors.New("the chat is not open"))
+	}
+	return r, me, err
+}
+
+func words(text string) (string, error) {
+	if text = cleanText(text); text == "" || utf8.RuneCountInString(text) > assistantwire.RoomTextMax {
+		return "", errText
+	}
+	return text, nil
+}
+
+func saidLine(id, room, side, text string, decided bool) roomstore.Line {
+	body, _ := json.Marshal(assistantwire.RoomSaidBody{Text: text, Decided: decided})
+	return roomstore.Line{ID: id, Room: room, Kind: assistantwire.RoomKindSaid, Side: side, Body: body}
+}
+
+// say is the owner's own line to everybody: shown at once, it leaves after five seconds unless the owner takes it
+// back, the look keeps it, or it holds a secret.
+func (d *Domain) say(ctx context.Context, room string, in assistantwire.RoomSay) (roomstore.Line, error) {
+	r, me, err := d.openRoom(ctx, room)
+	if err != nil {
+		return roomstore.Line{}, err
+	}
+	text, err := words(in.Text)
+	if err == nil && !validID(in.ID, linePrefix) {
+		err = errors.New("the id must be line_ and 24 hex digits")
+	}
+	if err != nil {
+		return roomstore.Line{}, badRequest(err)
+	}
+	st := d.store()
+	line := saidLine(in.ID, r.ID, me, text, false)
+	line.At, line.Held = d.now(), assistantwire.RoomHeldFiveSeconds
+	if d.deps.Guard(text) != "" {
+		line.Held = assistantwire.RoomHeldSecret
+	}
+	kept, added, err := st.Write(ctx, line, false)
+	if err != nil {
+		return kept, err
+	}
+	if !added {
+		if kept.Room != r.ID || kept.Side != me {
+			return roomstore.Line{}, badRequest(errors.New("the id is taken"))
+		}
+		return kept, nil // the same line again
+	}
+	d.touched(r.ID)
+	if kept.Held == assistantwire.RoomHeldFiveSeconds {
+		d.look(kept)
+		d.poke()
+	}
+	return kept, nil
+}
+
+// look lets Judge read a line in its five seconds, once.
+func (d *Domain) look(l roomstore.Line) {
+	seen := false
+	d.with(l.Room, func(s *live) { seen, s.looked[l.ID] = s.looked[l.ID], true })
+	if seen {
+		return
+	}
+	d.spawn(func() {
+		left := l.At.Add(fiveSeconds).Sub(d.now())
+		if left <= 0 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(d.background(), left)
+		defer cancel()
+		draft, err := d.draft(ctx, l)
+		if err != nil {
+			d.deps.Logf("rooms: look at %s: %v", l.ID, err)
+			return
+		}
+		slip := d.deps.Judge(ctx, draft)
+		if slip != ForAssistant && slip != Private {
+			return
+		}
+		held, err := d.store().Hold(d.background(), l.ID, string(slip))
+		if err != nil {
+			d.deps.Logf("rooms: hold %s: %v", l.ID, err)
+		} else if held {
+			d.looked(l.Room, l.ID)
+			d.touched(l.Room)
+		}
+	})
+}
+
+// looked forgets that a line was looked at, once it left or is held.
+func (d *Domain) looked(room, line string) {
+	d.with(room, func(l *live) { delete(l.looked, line) })
+}
+
+// draft is what the look reads: the line and the lines before it.
+func (d *Domain) draft(ctx context.Context, l roomstore.Line) (Draft, error) {
+	r, me, err := d.find(ctx, l.Room)
+	if err != nil {
+		return Draft{}, err
+	}
+	room, err := d.view(ctx, r, me)
+	if err != nil {
+		return Draft{}, err
+	}
+	talk, err := d.store().Talk(ctx, l.Room, judgeLines+1)
+	if err != nil {
+		return Draft{}, err
+	}
+	talk = slices.DeleteFunc(talk, func(t roomstore.Line) bool { return t.ID == l.ID })
+	talk = talk[max(0, len(talk)-judgeLines):]
+	return Draft{Room: room, Text: saidBody(l).Text, Before: linesOf(talk, r, me)}, nil
+}
+
+// release lets a line held for one of from go: the host numbers it, decided marks it released by the owner.
+func (d *Domain) release(ctx context.Context, id string, decided bool, from ...string) error {
+	st := d.store()
+	l, found, err := st.Line(ctx, id)
+	if err != nil || !found {
+		return err
+	}
+	r, me, err := d.find(ctx, l.Room)
+	if err != nil || state(r) != assistantwire.RoomStateOpen {
+		return err // nothing leaves a room that is not open
+	}
+	kept, released, err := st.Release(ctx, id, r.Host == me, decided, from...)
+	if err == nil && released {
+		d.looked(r.ID, id)
+		d.left(ctx, r, me, kept)
+	}
+	return err
+}
+
+// left is what follows a line of ours that is let go: the host has numbered it, a member's loop brings it.
+func (d *Domain) left(ctx context.Context, r roomstore.Room, me string, l roomstore.Line) {
+	d.touched(r.ID)
+	if r.Host != me {
+		d.send(r.ID)
+		return
+	}
+	if l.Kind == assistantwire.RoomKindSaid && l.Assistant {
+		d.stopped(ctx, r, me, me)
+	}
+	d.tell(r.ID) // the owner's own line wakes its assistant
+}
+
+// lineDo is the owner's choice about a line that has not left.
+func (d *Domain) lineDo(ctx context.Context, room, id, do string) error {
+	r, me, err := d.find(ctx, room)
+	if err != nil {
+		return err
+	}
+	st := d.store()
+	l, found, err := st.Line(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !found || l.Room != room || l.Side != me || l.Kind != assistantwire.RoomKindSaid || l.Held == roomstore.HeldTaken {
+		return Fail(assistantwire.CodeRoomUnknown, errors.New("no such line of ours"))
+	}
+	sentAlready := Fail(assistantwire.CodeRoomLineSent, errors.New("it has left"))
+	switch do {
+	case assistantwire.RoomTakeBack:
+		taken, err := st.TakeBack(ctx, id, r.Host != me)
+		if err != nil || !taken {
+			return cmpErr(err, sentAlready)
+		}
+		d.looked(room, id)
+		d.touched(room)
+		return nil
+	case assistantwire.RoomSendNow:
+		switch {
+		case l.Held == assistantwire.RoomHeldSecret:
+			return Fail(assistantwire.CodeRoomLineSecret, errors.New("it holds a password, a key or a private path"))
+		case l.Held == "":
+			return nil // it left or is leaving
+		case state(r) != assistantwire.RoomStateOpen:
+			return Fail(assistantwire.CodeRoomClosed, errors.New("the chat is not open"))
+		}
+		return d.release(ctx, id, l.Held == assistantwire.RoomHeldOwner, assistantwire.RoomHeldFiveSeconds,
+			assistantwire.RoomHeldForAssistant, assistantwire.RoomHeldPrivate, assistantwire.RoomHeldOwner)
+	}
+	return badRequest(errors.New("do must be take_back or send"))
+}
+
+// Send is the assistant's line to everybody, or, with ShowFirst, to the owner's card first.
+func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
+	r, me, err := d.openRoom(ctx, in.Room)
+	if err != nil {
+		return Said{}, err
+	}
+	text, err := words(in.Text)
+	if err != nil {
+		return Said{}, err
+	}
+	if rule := d.deps.Guard(text); rule != "" {
+		return Said{}, Fail(assistantwire.CodeRoomLineSecret, fmt.Errorf("%s: a password, a key or a private path never leaves", rule))
+	}
+	id, err := d.newID(linePrefix)
+	if err != nil {
+		return Said{}, err
+	}
+	line := saidLine(id, r.ID, me, text, in.Decided)
+	line.At, line.Assistant = d.now(), true
+	if in.ShowFirst {
+		line.Held = assistantwire.RoomHeldOwner
+	}
+	kept, _, err := d.store().Write(ctx, line, r.Host == me)
+	if err != nil {
+		return Said{}, err
+	}
+	if in.ShowFirst {
+		d.touched(r.ID)
+	} else {
+		d.left(ctx, r, me, kept)
+	}
+	away := false
+	d.with(r.ID, func(l *live) { away = d.awaySince(l, r, me) != nil })
+	return Said{Line: kept.ID, Seq: kept.Seq, Held: kept.Held, Away: away}, nil
+}
+
+// Release sends the words the owner released, marked as decided. Releasing a line again does nothing.
+func (d *Domain) Release(ctx context.Context, line string) error {
+	st := d.store()
+	if st == nil {
+		return errNoStore
+	}
+	l, found, err := st.Line(ctx, line)
+	switch {
+	case err != nil:
+		return err
+	case !found:
+		return Fail(assistantwire.CodeRoomUnknown, errors.New("the words are gone"))
+	case l.Held == "":
+		return nil
+	case l.Held != assistantwire.RoomHeldOwner:
+		return Fail(assistantwire.CodeRoomUnknown, errors.New("not waiting for the owner"))
+	}
+	if _, _, err := d.openRoom(ctx, l.Room); err != nil {
+		return err
+	}
+	return d.release(ctx, line, true, assistantwire.RoomHeldOwner)
+}
+
+// Drop removes words the owner did not release.
+func (d *Domain) Drop(ctx context.Context, line string) error {
+	st := d.store()
+	if st == nil {
+		return errNoStore
+	}
+	l, found, err := st.Line(ctx, line)
+	if err != nil || !found {
+		return err
+	}
+	if l.Held != assistantwire.RoomHeldOwner {
+		return Fail(assistantwire.CodeRoomLineSent, errors.New("the words are not waiting for the owner"))
+	}
+	if _, err := st.TakeBack(ctx, line, false); err != nil {
+		return err
+	}
+	d.touched(l.Room)
+	return nil
+}
+
+var cardStates = []string{assistantwire.RoomCardWorking, assistantwire.RoomCardWaiting, assistantwire.RoomCardDone,
+	assistantwire.RoomCardBlocked, assistantwire.RoomCardGone}
+
+// Task writes the card of a to-do of a room that began or changed; a card that reads as before writes nothing, and a
+// room that is not open gets none.
+func (d *Domain) Task(ctx context.Context, c Card) error {
+	r, me, err := d.find(ctx, c.Room)
+	if err != nil {
+		return err
+	}
+	title := clean(c.Title, assistantwire.RoomTitleMax)
+	switch {
+	case c.Todo == "" || !slices.Contains(cardStates, c.State) || title == "" && c.State != assistantwire.RoomCardGone:
+		return errors.New("a card has a to-do, a title and a known state")
+	case state(r) != assistantwire.RoomStateOpen:
+		return nil
+	case d.deps.Guard(title) != "":
+		return Fail(assistantwire.CodeRoomLineSecret, errors.New("the card's title holds a password, a key or a private path"))
+	}
+	id, err := d.newID(linePrefix)
+	if err != nil {
+		return err
+	}
+	card, err := d.newID(cardPrefix)
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(assistantwire.RoomTaskBody{Card: card, Title: title, State: c.State})
+	kept, written, err := d.store().WriteCard(ctx, roomstore.Line{ID: id, Room: r.ID, Kind: assistantwire.RoomKindTask,
+		Side: me, Assistant: true, Body: body, Todo: c.Todo, At: d.now()}, r.Host == me)
+	if err == nil && written {
+		d.left(ctx, r, me, kept)
+	}
+	return err
+}
+
+// agree is the owner saying that the words are the same.
+func (d *Domain) agree(ctx context.Context, room string) error {
+	r, me, err := d.find(ctx, room)
+	if err != nil {
+		return err
+	}
+	if s := state(r); s != assistantwire.RoomStateComparing && s != assistantwire.RoomStateOpen {
+		return Fail(assistantwire.CodeRoomClosed, errors.New("there is nothing to agree to"))
+	}
+	if expired(r, d.now()) {
+		return Fail(assistantwire.CodeRoomExpired, errors.New("the chat did not open in time"))
+	}
+	changed, err := d.store().Agree(ctx, room, me, d.now())
+	if err != nil || !changed {
+		return err
+	}
+	if r, me, err = d.find(ctx, room); err != nil {
+		return err
+	}
+	if r.Host == me && opened(r) {
+		d.connected(ctx, r, me)
+	}
+	d.touched(room)
+	d.send(room)
+	d.tell(room)
+	return nil
+}
+
+// leave ends our side of a room: the words differ, an invitation is taken back, a link is cut, or a closed chat is
+// removed. A room that never opened goes; an open one stays readable until it is left again.
+func (d *Domain) leave(ctx context.Context, room string) error {
+	r, me, err := d.find(ctx, room)
+	if err != nil {
+		return err
+	}
+	st := d.store()
+	if r.Closed == nil {
+		if _, err := st.Close(ctx, room, me, d.now()); err != nil {
+			return err
+		}
+	}
+	if r.Closed != nil || !opened(r) {
+		if err := st.Remove(ctx, room, d.now()); err != nil {
+			return err
+		}
+	}
+	d.touched(room) // a waiting answer says closed
+	d.send(room)    // a member tells the host
+	d.poke()        // Tick ends the link and deletes what goes
+	return nil
+}

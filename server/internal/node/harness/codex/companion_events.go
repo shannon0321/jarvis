@@ -49,6 +49,7 @@ type nativeItem struct {
 	Output       string   `json:"aggregatedOutput"`
 	DurationMS   *int64   `json:"durationMs"`
 	Tool         string   `json:"tool"`
+	Server       string   `json:"server"` // of an mcpToolCall
 	Receivers    []string `json:"receiverThreadIds"`
 	AgentStates  map[string]struct {
 		Status  string `json:"status"`
@@ -762,6 +763,16 @@ func (p *companion) projectLocked(s *companionSession, turn string, item nativeI
 	at := r.cfg.Clock.Now().UTC()
 	if item.Type == "collabAgentToolCall" || item.Type == "subAgentActivity" {
 		p.collaborationLocked(s, turn, item)
+	}
+	if item.Type == "mcpToolCall" { // kept while it runs: its approval names no tool (companion_approvals.go)
+		if started {
+			if s.mcpRunning == nil {
+				s.mcpRunning = map[string]mcpCall{}
+			}
+			s.mcpRunning[item.ID] = mcpCall{server: item.Server, tool: item.Tool}
+		} else {
+			delete(s.mcpRunning, item.ID)
+		}
 	}
 	if item.Type == "commandExecution" {
 		processID := cmp.Or(item.ProcessID, item.ProcessIDAlt)

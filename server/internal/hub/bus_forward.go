@@ -165,6 +165,9 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 	}
+	if h.waitingRoute(r) {
+		ctx = rpc.Cancelable(ctx) // the manager stops waiting with its caller
+	}
 	var res assistantwire.HTTPResponse
 	err = h.callHTTP(ctx, id, req, &res) // a large body on a stream of its own (bus_body_stream.go)
 	if err != nil {
@@ -276,4 +279,13 @@ func (h *Hub) toFullWanting(feature string, b []byte) {
 			c.queue(b)
 		}
 	}
+}
+
+// waitingRoute reports that r's answer waits until there is news (assistantwire.WaitingRoutes).
+func (h *Hub) waitingRoute(r *http.Request) bool {
+	if h.apiMux == nil {
+		return false
+	}
+	_, pattern := h.apiMux.Handler(r)
+	return slices.Contains(assistantwire.WaitingRoutes, pattern)
 }

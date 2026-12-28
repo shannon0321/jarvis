@@ -22,7 +22,8 @@ type Task struct {
 	ContextPolicy *proto.ContextPolicy            `json:"context_policy"`
 	Resources     []assistantwire.ResourceRequest `json:"resources"`
 	Title         string                          `json:"title"`
-	Prompt        string                          `json:"prompt"` // the whole assignment
+	PublicTitle   string                          `json:"public_title"` // what the others in a shared chat read of it
+	Prompt        string                          `json:"prompt"`       // the whole assignment
 	Machine       string                          `json:"machine"`
 	MachinePolicy string                          `json:"machine_policy"`
 	Cwd           string                          `json:"cwd"`

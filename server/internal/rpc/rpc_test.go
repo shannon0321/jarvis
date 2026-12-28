@@ -589,6 +589,43 @@ func TestCanceledCallDoesNotSend(t *testing.T) {
 	}
 }
 
+// A call made with a Cancelable ctx tells the other side when that ctx ends; any other leaves its handler running.
+func TestOnlyACancelableCallStopsTheOtherSidesHandler(t *testing.T) {
+	hub, node := pair(t)
+	ran, stopped, release := make(chan struct{}, 2), make(chan string, 2), make(chan struct{})
+	t.Cleanup(func() { close(release) }) // before the pair's own
+	node.OnRequest = func(ctx context.Context, method string, _ json.RawMessage) (any, error) {
+		ran <- struct{}{}
+		select {
+		case <-ctx.Done():
+			stopped <- method
+		case <-release:
+		}
+		return nil, nil
+	}
+	leave := func(method string, mark func(context.Context) context.Context) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- hub.Call(mark(ctx), method, nil, nil) }()
+		<-ran
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	leave("finishes", func(ctx context.Context) context.Context { return ctx })
+	leave("waits", Cancelable)
+	select {
+	case method := <-stopped: // events arrive in order: a cancel of the first call would be here before this one
+		if method != "waits" {
+			t.Fatalf("the handler of %q was stopped", method)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler of a cancelable call runs on")
+	}
+}
+
 type callMarshalFunc func() ([]byte, error)
 
 func (f callMarshalFunc) MarshalJSON() ([]byte, error) { return f() }

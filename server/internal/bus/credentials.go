@@ -33,6 +33,10 @@ func CredentialRevoked(ctx context.Context, call func(context.Context, string, a
 
 const MethodScopedCredentials = "credential.scoped_v1"
 
+// MethodEndScopedCredential ends the device credentials whose only scope is the query's: a manager asks for it when
+// what they opened is over. The hub allows it for the credential of a shared chat's link (a2a.room:<id>) only.
+const MethodEndScopedCredential = "credential.end_scoped_v1"
+
 type CredentialQuery struct {
 	Scope string `json:"scope"`
 }

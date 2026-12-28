@@ -1,0 +1,564 @@
+package roomstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
+)
+
+const (
+	sideKey  = "rooms.side" // the setting that keeps this side's id
+	cardGone = assistantwire.RoomCardGone
+)
+
+// Database is what the store needs of db.DB, or of a store that embeds it.
+type Database interface {
+	Transaction(context.Context, func(*db.Tx) error) error
+	ReadTransaction(context.Context, func(*db.Tx) error) error
+	Query(ctx context.Context, query string, args ...any) (db.Rows, error)
+	QueryRow(ctx context.Context, query string, args ...any) db.Row
+	Exec(ctx context.Context, query string, args ...any) (db.Result, error)
+}
+
+// Store is the shared chats' view of a manager's database. Every change of several rows is one transaction, and a
+// line's number is given by the statement that writes it.
+type Store struct{ db Database }
+
+// Of is the rooms' store over v; false when v is no database.
+func Of(v any) (Store, bool) {
+	d, ok := v.(Database)
+	return Store{d}, ok
+}
+
+// Side is this side's id: propose is kept the first time, and the kept one is answered.
+func (s Store) Side(ctx context.Context, propose string) (string, error) {
+	raw, err := json.Marshal(propose)
+	if err != nil {
+		return "", err
+	}
+	var side string
+	err = s.db.Transaction(ctx, func(tx *db.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, persona_now())
+			ON CONFLICT (key) DO NOTHING`, sideKey, string(raw)); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT json_extract(value, '$') FROM settings WHERE key = $1`, sideKey).Scan(&side)
+	})
+	return side, err
+}
+
+// ---- rooms and people ----
+
+const roomColumns = `id, host, session_id, rev, heard_seq, seen_seq, muted, created_at, closed_at, closed_by, removed_at`
+
+// Rooms is every room with its people, the oldest first.
+func (s Store) Rooms(ctx context.Context) ([]Room, error) { return s.rooms(ctx, "") }
+
+// Room is room id with its people.
+func (s Store) Room(ctx context.Context, id string) (Room, bool, error) {
+	rooms, err := s.rooms(ctx, ` WHERE id = $1`, id)
+	if err != nil || len(rooms) == 0 {
+		return Room{}, false, err
+	}
+	return rooms[0], true, nil
+}
+
+func (s Store) rooms(ctx context.Context, where string, args ...any) ([]Room, error) {
+	var out []Room
+	err := s.db.ReadTransaction(ctx, func(tx *db.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+roomColumns+` FROM rooms`+where+` ORDER BY created_at, id`, args...)
+		if err != nil {
+			return err
+		}
+		if out, err = db.CollectRows(rows, scanRoom); err != nil {
+			return err
+		}
+		at := make(map[string]int, len(out))
+		for i, r := range out {
+			at[r.ID] = i
+		}
+		people, err := tx.Query(ctx, `SELECT room_id, side_id, profile, agreed_at, link_sealed FROM room_people
+			WHERE room_id IN (SELECT id FROM rooms`+where+`) ORDER BY room_id, side_id`, args...)
+		if err != nil {
+			return err
+		}
+		defer people.Close()
+		for people.Next() {
+			var room string
+			var p Person
+			if err := people.Scan(&room, &p.Side, &p.Profile, &p.Agreed, &p.Link); err != nil {
+				return err
+			}
+			if i, ok := at[room]; ok {
+				out[i].People = append(out[i].People, p)
+			}
+		}
+		return people.Err()
+	})
+	return out, err
+}
+
+func scanRoom(row db.CollectableRow) (Room, error) {
+	var r Room
+	err := row.Scan(&r.ID, &r.Host, &r.Session, &r.Rev, &r.Heard, &r.Seen, &r.Muted, &r.Created, &r.Closed, &r.ClosedBy, &r.Removed)
+	return r, err
+}
+
+// Create adds r and its people; false when the id is taken.
+func (s Store) Create(ctx context.Context, r Room) (bool, error) {
+	created := false
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		res, err := tx.Exec(ctx, `INSERT INTO rooms (id, host, created_at) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`,
+			r.ID, r.Host, r.Created)
+		if err != nil || res.RowsAffected() == 0 {
+			return err
+		}
+		for _, p := range r.People {
+			if _, err := tx.Exec(ctx, `INSERT INTO room_people (room_id, side_id, profile, agreed_at, link_sealed)
+				VALUES ($1, $2, $3, $4, $5)`, r.ID, p.Side, p.Profile, p.Agreed, p.Link); err != nil {
+				return err
+			}
+		}
+		created = true
+		return nil
+	})
+	return created, err
+}
+
+// Join adds p to an open room that has no other side than its host yet; false when it has one, is closed or is gone.
+func (s Store) Join(ctx context.Context, room string, p Person) (bool, error) {
+	return s.change(ctx, room, `INSERT INTO room_people (room_id, side_id, profile, link_sealed)
+		SELECT $1, $2, $3, $4 FROM rooms r WHERE r.id = $1 AND r.closed_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM room_people p WHERE p.room_id = r.id AND p.side_id <> r.host)`,
+		room, p.Side, p.Profile, p.Link)
+}
+
+// SetProfile keeps what a side shows of itself; false when it shows that already.
+func (s Store) SetProfile(ctx context.Context, room, side string, profile json.RawMessage) (bool, error) {
+	return s.change(ctx, room, `UPDATE room_people SET profile = $3 WHERE room_id = $1 AND side_id = $2 AND profile <> $3`,
+		room, side, profile)
+}
+
+// Agree notes that side's owner said the words are the same; false when that was noted before.
+func (s Store) Agree(ctx context.Context, room, side string, at time.Time) (bool, error) {
+	return s.change(ctx, room, `UPDATE room_people SET agreed_at = $3 WHERE room_id = $1 AND side_id = $2 AND agreed_at IS NULL`,
+		room, side, at)
+}
+
+// Close ends a room that was not ended yet, naming the side that did.
+func (s Store) Close(ctx context.Context, room, by string, at time.Time) (bool, error) {
+	return s.change(ctx, room, `UPDATE rooms SET closed_at = $2, closed_by = $3 WHERE id = $1 AND closed_at IS NULL`,
+		room, at, by)
+}
+
+// Remove marks a closed room as removed and drops its lines; the room itself stays until it is deleted.
+func (s Store) Remove(ctx context.Context, room string, at time.Time) error {
+	return s.db.Transaction(ctx, func(tx *db.Tx) error {
+		res, err := tx.Exec(ctx, `UPDATE rooms SET removed_at = $2 WHERE id = $1 AND closed_at IS NOT NULL AND removed_at IS NULL`,
+			room, at)
+		if err != nil || res.RowsAffected() == 0 {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM room_lines WHERE room_id = $1`, room); err != nil {
+			return err
+		}
+		return grow(ctx, tx, room)
+	})
+}
+
+// change runs one statement on room in a transaction and, when it changed a row, grows the room's rev.
+func (s Store) change(ctx context.Context, room, query string, args ...any) (bool, error) {
+	changed := false
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		res, err := tx.Exec(ctx, query, args...)
+		if err != nil || res.RowsAffected() == 0 {
+			return err
+		}
+		changed = true
+		return grow(ctx, tx, room)
+	})
+	return changed, err
+}
+
+func grow(ctx context.Context, tx *db.Tx, room string) error {
+	_, err := tx.Exec(ctx, `UPDATE rooms SET rev = rev + 1 WHERE id = $1`, room)
+	return err
+}
+
+// Delete removes a room with its people and lines.
+func (s Store) Delete(ctx context.Context, room string) error {
+	_, err := s.db.Exec(ctx, `DELETE FROM rooms WHERE id = $1`, room)
+	return err
+}
+
+// SetLink keeps the sealed link to a side; "" forgets it.
+func (s Store) SetLink(ctx context.Context, room, side, sealed string) error {
+	_, err := s.db.Exec(ctx, `UPDATE room_people SET link_sealed = $3 WHERE room_id = $1 AND side_id = $2`, room, side, sealed)
+	return err
+}
+
+// SetSession keeps the conversation of our assistant for a room.
+func (s Store) SetSession(ctx context.Context, room, session string) error {
+	_, err := s.db.Exec(ctx, `UPDATE rooms SET session_id = $2 WHERE id = $1`, room, session)
+	return err
+}
+
+// SetHeard moves the last line our assistant has read forward.
+func (s Store) SetHeard(ctx context.Context, room string, seq int64) error {
+	_, err := s.db.Exec(ctx, `UPDATE rooms SET heard_seq = $2 WHERE id = $1 AND heard_seq < $2`, room, seq)
+	return err
+}
+
+// SetSeen moves the last line the owner has read forward; false when it was there.
+func (s Store) SetSeen(ctx context.Context, room string, seq int64) (bool, error) {
+	res, err := s.db.Exec(ctx, `UPDATE rooms SET seen_seq = $2 WHERE id = $1 AND seen_seq < $2`, room, seq)
+	return err == nil && res.RowsAffected() > 0, err
+}
+
+// SetMuted turns a room's notices off or on; false when they were so.
+func (s Store) SetMuted(ctx context.Context, room string, muted bool) (bool, error) {
+	res, err := s.db.Exec(ctx, `UPDATE rooms SET muted = $2 WHERE id = $1 AND muted <> $2`, room, muted)
+	return err == nil && res.RowsAffected() > 0, err
+}
+
+// ---- lines ----
+
+const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at`
+
+// next is the number after the last one of room $2.
+const next = `(SELECT coalesce(max(seq), 0) + 1 FROM room_lines WHERE room_id = $2)`
+
+func scanLine(row db.CollectableRow) (Line, error) {
+	var l Line
+	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At)
+	return l, err
+}
+
+func (s Store) lines(ctx context.Context, query string, args ...any) ([]Line, error) {
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return db.CollectRows(rows, scanLine)
+}
+
+func lineByID(ctx context.Context, tx *db.Tx, id string) (Line, bool, error) {
+	l, err := scanLine(tx.QueryRow(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE id = $1`, id))
+	if errors.Is(err, db.ErrNoRows) {
+		return Line{}, false, nil
+	}
+	return l, err == nil, err
+}
+
+// Line is the line id.
+func (s Store) Line(ctx context.Context, id string) (Line, bool, error) {
+	l, err := scanLine(s.db.QueryRow(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE id = $1`, id))
+	if errors.Is(err, db.ErrNoRows) {
+		return Line{}, false, nil
+	}
+	return l, err == nil, err
+}
+
+// insert writes a line that is not there yet by its id; numbered takes the next number of its room.
+func insert(ctx context.Context, tx *db.Tx, l Line, numbered bool) (bool, error) {
+	number := "NULL"
+	if numbered {
+		number = next
+	}
+	res, err := tx.Exec(ctx, `INSERT INTO room_lines (id, room_id, seq, kind, side_id, by_assistant, body, held, todo_id, at)
+		VALUES ($1, $2, `+number+`, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING`,
+		l.ID, l.Room, l.Kind, l.Side, l.Assistant, l.Body, l.Held, l.Todo, l.At)
+	return err == nil && res.RowsAffected() > 0, err
+}
+
+// Write adds a line of this side once, by its id, and numbers it when number (the host's, unless it is held). It
+// answers the line as kept and whether it was new.
+func (s Store) Write(ctx context.Context, l Line, number bool) (Line, bool, error) {
+	var out Line
+	added := false
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		var err error
+		if added, err = insert(ctx, tx, l, number && l.Held == ""); err != nil {
+			return err
+		}
+		if added {
+			if err := grow(ctx, tx, l.Room); err != nil {
+				return err
+			}
+		}
+		out, _, err = lineByID(ctx, tx, l.ID)
+		return err
+	})
+	return out, added, err
+}
+
+// Receive keeps the lines a member sent (the host), numbered in their order, and answers those it did not have. A line
+// it has keeps its first words.
+func (s Store) Receive(ctx context.Context, room string, lines []Line) ([]Line, error) {
+	var added []Line
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		added = nil
+		for _, l := range lines {
+			l.Room, l.Held, l.Todo = room, "", ""
+			ok, err := insert(ctx, tx, l, true)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			kept, _, err := lineByID(ctx, tx, l.ID)
+			if err != nil {
+				return err
+			}
+			added = append(added, kept)
+		}
+		if len(added) == 0 {
+			return nil
+		}
+		return grow(ctx, tx, room)
+	})
+	return added, err
+}
+
+// Follow keeps the numbered lines the host sent (a member). Of side's own lines it takes only the number, also of one
+// taken back after it left; one it does not know is dropped. Of the others' it takes the whole line, once: a line it has
+// keeps its first words. It answers the others' lines it did not have.
+func (s Store) Follow(ctx context.Context, room, side string, lines []Line) ([]Line, error) {
+	var added []Line
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		added = nil
+		changed := false
+		for _, l := range lines {
+			if l.Seq <= 0 {
+				continue
+			}
+			l.Room, l.Held, l.Todo = room, "", ""
+			if l.Side == side {
+				res, err := tx.Exec(ctx, `UPDATE room_lines SET seq = $1, held = '' WHERE id = $2 AND room_id = $3 AND side_id = $4
+					AND seq IS NULL AND held IN ('', $5) AND NOT EXISTS (SELECT 1 FROM room_lines WHERE room_id = $3 AND seq = $1)`,
+					l.Seq, l.ID, room, side, HeldTaken)
+				if err != nil {
+					return err
+				}
+				changed = changed || res.RowsAffected() > 0
+				continue
+			}
+			res, err := tx.Exec(ctx, `INSERT INTO room_lines (id, room_id, seq, kind, side_id, by_assistant, body, at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
+				l.ID, room, l.Seq, l.Kind, l.Side, l.Assistant, l.Body, l.At)
+			if err != nil {
+				return err
+			}
+			if res.RowsAffected() > 0 {
+				added = append(added, l)
+				changed = true
+			}
+		}
+		if !changed {
+			return nil
+		}
+		return grow(ctx, tx, room)
+	})
+	return added, err
+}
+
+// Release lets a line held for one of from go: numbered when number, its body marked as decided when decided. It
+// answers the line as it is now and whether this call released it.
+func (s Store) Release(ctx context.Context, id string, number, decided bool, from ...string) (Line, bool, error) {
+	var out Line
+	released := false
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		l, found, err := lineByID(ctx, tx, id)
+		out = l
+		if err != nil || !found || l.Held == "" || !slices.Contains(from, l.Held) {
+			return err
+		}
+		set := `held = ''`
+		if number {
+			set += `, seq = ` + next
+		}
+		if decided {
+			set += `, body = json_set(body, '$.decided', json('true'))`
+		}
+		if _, err := tx.Exec(ctx, `UPDATE room_lines SET `+set+` WHERE id = $1 AND room_id = $2`, id, l.Room); err != nil {
+			return err
+		}
+		released = true
+		if err := grow(ctx, tx, l.Room); err != nil {
+			return err
+		}
+		out, _, err = lineByID(ctx, tx, id)
+		return err
+	})
+	return out, released, err
+}
+
+// Hold keeps back a line that is in its five seconds for held.
+func (s Store) Hold(ctx context.Context, id, held string) (bool, error) {
+	changed := false
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		var room string
+		err := tx.QueryRow(ctx, `UPDATE room_lines SET held = $2 WHERE id = $1 AND held = 'five_seconds' RETURNING room_id`,
+			id, held).Scan(&room)
+		if errors.Is(err, db.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		changed = true
+		return grow(ctx, tx, room)
+	})
+	return changed, err
+}
+
+// TakeBack removes a line that has no number. With keepReleased, a line that was let go and may have arrived stays as
+// a mark (HeldTaken) in its place. false: there is no such line to take back.
+func (s Store) TakeBack(ctx context.Context, id string, keepReleased bool) (bool, error) {
+	changed := false
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		l, found, err := lineByID(ctx, tx, id)
+		if err != nil || !found || l.Seq != 0 || l.Held == HeldTaken {
+			return err
+		}
+		query := `DELETE FROM room_lines WHERE id = $1`
+		if keepReleased && l.Held == "" {
+			query = `UPDATE room_lines SET held = '` + HeldTaken + `' WHERE id = $1`
+		}
+		if _, err := tx.Exec(ctx, query, id); err != nil {
+			return err
+		}
+		changed = true
+		return grow(ctx, tx, l.Room)
+	})
+	return changed, err
+}
+
+// Last is the number of the room's last numbered line, 0 for none.
+func (s Store) Last(ctx context.Context, room string) (int64, error) {
+	var seq int64
+	err := s.db.QueryRow(ctx, `SELECT coalesce(max(seq), 0) FROM room_lines WHERE room_id = $1`, room).Scan(&seq)
+	return seq, err
+}
+
+// After is up to limit numbered lines after seq, the oldest first.
+func (s Store) After(ctx context.Context, room string, seq int64, limit int) ([]Line, error) {
+	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq > $2 ORDER BY seq LIMIT $3`,
+		room, seq, limit)
+}
+
+// Unsent is side's lines that have no number and are not held, in the order they were written.
+func (s Store) Unsent(ctx context.Context, room, side string, limit int) ([]Line, error) {
+	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NULL AND side_id = $2
+		AND held = '' ORDER BY rowid LIMIT $3`, room, side, limit)
+}
+
+// Page is up to limit numbered lines before a number (0: the newest ones) and, when before is 0, the lines without a
+// number, at most limit of those; all the oldest first. more says there are older ones.
+func (s Store) Page(ctx context.Context, room string, before int64, limit int) ([]Line, bool, error) {
+	lines, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NOT NULL
+		AND ($2 = 0 OR seq < $2) ORDER BY seq DESC LIMIT $3`, room, before, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	more := len(lines) > limit
+	lines = lines[:min(len(lines), limit)]
+	slices.Reverse(lines)
+	if before != 0 {
+		return lines, more, nil
+	}
+	here, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NULL AND held <> $2
+		ORDER BY rowid DESC LIMIT $3`, room, HeldTaken, limit)
+	if err != nil {
+		return nil, false, err
+	}
+	slices.Reverse(here)
+	return append(lines, here...), more, nil
+}
+
+// Talk is the newest n said and event lines that are in the room for good (numbered, or ours and let go), the oldest
+// first.
+func (s Store) Talk(ctx context.Context, room string, n int) ([]Line, error) {
+	lines, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND kind IN ('said', 'event')
+		AND held = '' ORDER BY seq IS NULL DESC, seq DESC, rowid DESC LIMIT $2`, room, n)
+	slices.Reverse(lines)
+	return lines, err
+}
+
+// Waiting are the lines of every room that are in their five seconds.
+func (s Store) Waiting(ctx context.Context) ([]Line, error) {
+	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE seq IS NULL AND held = 'five_seconds' ORDER BY rowid`)
+}
+
+// Cards is the newest line of each task card that is in the room for good, the oldest card first.
+func (s Store) Cards(ctx context.Context, room string) ([]Line, error) {
+	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE rowid IN (SELECT newest FROM (
+		SELECT rowid AS newest, row_number() OVER (PARTITION BY side_id, json_extract(body, '$.card')
+		ORDER BY seq IS NULL DESC, seq DESC, rowid DESC) AS n FROM room_lines WHERE room_id = $1 AND kind = 'task' AND held = ''
+		) WHERE n = 1) ORDER BY seq IS NULL, seq, rowid`, room)
+}
+
+// WriteCard writes l, a task line of our to-do l.Todo, when it says something the to-do's card does not: l.Body carries
+// the id a new card gets, a card there is keeps its own. A title that differs on a card that is gone is nothing new, and
+// a to-do without a card gets none that is gone. It answers the line written and whether it wrote one.
+func (s Store) WriteCard(ctx context.Context, l Line, number bool) (Line, bool, error) {
+	var out Line
+	written := false
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		var card, title, state string
+		err := tx.QueryRow(ctx, `SELECT json_extract(body, '$.card'), json_extract(body, '$.title'), json_extract(body, '$.state')
+			FROM room_lines WHERE todo_id = $1 AND todo_id <> '' AND room_id = $2
+			ORDER BY seq IS NULL DESC, seq DESC, rowid DESC LIMIT 1`, l.Todo, l.Room).Scan(&card, &title, &state)
+		had := err == nil
+		if err != nil && !errors.Is(err, db.ErrNoRows) {
+			return err
+		}
+		var next struct {
+			Card  string `json:"card"`
+			Title string `json:"title"`
+			State string `json:"state"`
+		}
+		if err := json.Unmarshal(l.Body, &next); err != nil {
+			return err
+		}
+		if had {
+			if next.State == state && (next.Title == title || state == cardGone) {
+				return nil
+			}
+			next.Card = card
+		} else if next.State == cardGone {
+			return nil
+		}
+		if l.Body, err = json.Marshal(next); err != nil {
+			return err
+		}
+		if written, err = insert(ctx, tx, l, number); err != nil || !written {
+			return err
+		}
+		if err := grow(ctx, tx, l.Room); err != nil {
+			return err
+		}
+		out, _, err = lineByID(ctx, tx, l.ID)
+		return err
+	})
+	return out, written, err
+}
+
+// Unread is how many said lines after seen side's owner did not write, and when the room's newest line was written
+// (zero: it has none).
+func (s Store) Unread(ctx context.Context, room, side string, seen int64) (int, time.Time, error) {
+	var unread int
+	var last *time.Time
+	err := s.db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind = 'said' AND seq > $3 AND NOT (side_id = $2 AND by_assistant = 0)),
+		max(at) FILTER (WHERE held <> $4) FROM room_lines WHERE room_id = $1`, room, side, seen, HeldTaken).Scan(&unread, &last)
+	if err != nil || last == nil {
+		return unread, time.Time{}, err
+	}
+	return unread, *last, nil
+}

@@ -24,6 +24,7 @@ import (
 
 func init() {
 	handleBus(bus.MethodScopedCredentials, (*Hub).busScopedCredentials)
+	handleBus(bus.MethodEndScopedCredential, (*Hub).busEndScopedCredential)
 	handleBus(bus.MethodCredentialRevoked, (*Hub).busCredentialRevoked)
 }
 
@@ -564,4 +565,31 @@ func (h *Hub) busScopedCredentials(ctx context.Context, c *busConn, raw json.Raw
 		}
 	}
 	return out, nil
+}
+
+// busEndScopedCredential ends the credential of a shared chat's link, which the chat's manager asks for when the link
+// ends, so that the hub itself refuses the colleague from then on. A room's id is random and known to its manager, its
+// owner's apps and the colleague alone: a manager ends no other's.
+func (h *Hub) busEndScopedCredential(ctx context.Context, c *busConn, raw json.RawMessage) (any, error) {
+	var q bus.CredentialQuery
+	if c.ident.Role != bus.RoleManager || c.ident.ID == "" || h.store == nil || h.isMember() || json.Unmarshal(raw, &q) != nil || extwire.A2APeerScope(q.Scope, extwire.ScopeA2ARoom) == "" {
+		return nil, &rpc.Error{Code: "forbidden", Message: "credential end refused"}
+	}
+	tokens, err := h.store.DeviceTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range tokens {
+		if t.Role != roleScoped || t.RevokedAt != nil || len(t.Scopes) != 1 || t.Scopes[0] != q.Scope {
+			continue
+		}
+		ended, err := h.store.RevokeDeviceToken(ctx, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ended {
+			h.revokeDevices(t.ID)
+		}
+	}
+	return struct{}{}, nil
 }

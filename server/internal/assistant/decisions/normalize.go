@@ -158,7 +158,7 @@ func normalizeCard(c Card, internal bool) (Card, *Error) {
 		if !slices.Contains(actionStyles, a.Style) {
 			return Card{}, invalid("card.actions.style must be primary, secondary, danger or quiet")
 		}
-		if !slices.Contains(picks, a.OnPick) && (!internal || a.OnPick != PickAnswer) {
+		if !slices.Contains(picks, a.OnPick) && (!internal || a.OnPick != PickAnswer && a.OnPick != PickRelease) {
 			return Card{}, invalid("card.actions.on_pick must be relay_main, snooze or dismiss")
 		}
 		switch {
@@ -192,7 +192,7 @@ func normalizeUpsert(source, key string, in UpsertRequest) (UpsertRequest, *Erro
 		return in, e
 	}
 	in.Card = card
-	if len(in.Payload) > maxPayload {
+	if len(in.Payload) > maxPayload && source != InternalSource { // a release card carries a chat's line
 		return in, invalid("payload must be at most 16 KiB of JSON")
 	}
 	if p := bytes.TrimSpace(in.Payload); len(p) == 0 || bytes.Equal(p, []byte("null")) {

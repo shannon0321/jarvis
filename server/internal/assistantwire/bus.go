@@ -174,6 +174,10 @@ type HTTPResponse struct {
 	Body   []byte              `json:"body,omitempty"`
 }
 
+// WaitingRoutes are those of Routes whose answer waits until there is news: the hub tells the manager when their
+// caller leaves (rpc.Cancelable), and the time one takes is no sign of a slow hub.
+var WaitingRoutes = []string{RoomSyncRoute}
+
 // Routes are the routes the assistant answers (net/http patterns): the hub relays the apps' requests on them as
 // http.request. The assistant registers exactly these (assistant.TestRoutesAreTheWireOnes).
 var Routes = []string{

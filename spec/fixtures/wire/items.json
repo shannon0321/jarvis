@@ -240,6 +240,46 @@
     }
   },
   {
+    "name": "items_shared_chat",
+    "description": "What Persona brings into a shared chat's conversation carries message source room, the colleague's name its title.",
+    "source": [
+      "server/internal/proto/item.go: SourceRoom"
+    ],
+    "derived": true,
+    "decoder": "items",
+    "input": {
+      "items": [
+        {
+          "id": "u1",
+          "seq": 1,
+          "ts": "0001-01-01T00:00:00Z",
+          "role": "user",
+          "kind": "text",
+          "text": "New in the shared chat with Bob.",
+          "source": {
+            "origin": {
+              "kind": "room",
+              "transport": "relay",
+              "visibility": "internal",
+              "notify": "silent"
+            },
+            "kind": "room",
+            "title": "Bob",
+            "turn_id": "room:room_0123456789abcdef01234567:0-1"
+          }
+        }
+      ],
+      "has_more": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/items/0/source/kind": "room",
+        "/items/0/source/title": "Bob"
+      }
+    }
+  },
+  {
     "name": "items_all_kinds",
     "description": "历史页覆盖文本、工具、图片占位、通知和任务通知。",
     "source": [

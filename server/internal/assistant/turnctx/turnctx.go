@@ -55,6 +55,9 @@ const (
 	System      Origin = "system"      // any other message of Persona's (a task's notice, a meeting's batch)
 )
 
+// KindDecision is the kind of an input that brings the owner's answer to a decision into a conversation.
+const KindDecision = "decision"
+
 // LateWindow is how long before a turn's end an input may have come too late for that turn to read it.
 const LateWindow = 30 * time.Second
 
@@ -102,6 +105,7 @@ type TurnContext struct {
 	Kind         string       // the source kind of the turn's first input ("" when the owner's own message started it)
 	Title        string       // the title of the input that started a turn the owner did not start
 	Owner        []OwnerInput // the owner's messages in this turn, oldest first
+	Decided      bool         // an answer of the owner's to a decision is among its inputs, whatever started it
 	Started      time.Time
 	Running      bool
 
@@ -358,6 +362,7 @@ func contextOf(key string, inputs []Input, started time.Time, running bool) Turn
 			t.TurnID, t.Origin, t.Starter, t.Kind, t.Title = in.ID, in.Origin, in.Origin, in.Kind, in.Title
 			t.ScheduleRunID = in.ScheduleRunID
 		}
+		t.Decided = t.Decided || in.Kind == KindDecision
 		if in.Origin == Owner {
 			t.Origin = Owner
 			if in.Owner != nil {

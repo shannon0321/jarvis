@@ -75,7 +75,7 @@ func builtin(role Role) RoleCapabilityProfile {
 			"knowledge_patch": json.RawMessage(`"main_knowledge_patch"`), "knowledge_create": json.RawMessage(`"main_knowledge_create"`)}
 		return p
 	case Assistant:
-		return RoleCapabilityProfile{ID: role, IncludeTags: []string{"assistant", "knowledge", "tooldocs", "extension:assistant", "extension:shared", "secret", "conditions", "decisions", "decisions:request", "inbox", "a2a"}}
+		return RoleCapabilityProfile{ID: role, IncludeTags: []string{"assistant", "knowledge", "tooldocs", "extension:assistant", "extension:shared", "secret", "conditions", "decisions", "decisions:request", "inbox", "a2a", "rooms"}}
 	case Supervisor:
 		return SupervisorProfile()
 	case Worker:

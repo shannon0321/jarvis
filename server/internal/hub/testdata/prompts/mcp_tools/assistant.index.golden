@@ -30,6 +30,8 @@ lease_list
 inbox_list
 inbox_get
 inbox_mark
+room_read
+room_send
 decision_get
 decision_complete
 decision_request

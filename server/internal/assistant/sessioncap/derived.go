@@ -137,7 +137,7 @@ type EscalationError struct{ Reason string }
 func (e EscalationError) Error() string { return RoleEscalationRefused + ": " + e.Reason }
 
 // rank orders the kinds: an Agent is never given a kind above its giver's.
-var rank = map[Kind]int{KindMain: 4, KindAssistant: 3, KindScheduled: 3, KindSupervisor: 2, KindWorker: 1, KindGuest: 0}
+var rank = map[Kind]int{KindMain: 4, KindAssistant: 3, KindScheduled: 3, KindRoom: 3, KindSupervisor: 2, KindWorker: 1, KindGuest: 0}
 
 // CanSpawnRole says whether a session of kind spawnerBase that may call spawner may start an Agent of kind childBase
 // that may call child. Main may give any role but its own. Another may give one whose kind is not above its own, that

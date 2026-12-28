@@ -55,7 +55,14 @@ type PlanTask struct {
 	CheckIn       string                          `json:"check_in,omitempty"`
 	Title         string                          `json:"title"`
 	Prompt        string                          `json:"prompt"`
-	Machine       string                          `json:"machine"`
+	// RoomID is the chat shared with a colleague the task is for, "" for none, and PublicTitle what the others in it
+	// read about it (assistant/rooms/roomagent).
+	RoomID      string `json:"room_id,omitempty"`
+	PublicTitle string `json:"public_title,omitempty"`
+	// Guarded: planned with a colleague's words behind the turn, or in place of such a task: its Agent starts in the
+	// default permission mode on every start, so that running anything asks.
+	Guarded bool   `json:"guarded,omitempty"`
+	Machine string `json:"machine"`
 	// MachinePolicy defaults to fixed; only explicit flexible tasks may move to another machine.
 	MachinePolicy string `json:"machine_policy,omitempty"`
 	Cwd           string `json:"cwd"`

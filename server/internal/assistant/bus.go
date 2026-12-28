@@ -715,6 +715,14 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			if err := json.Unmarshal(params, &p); err != nil {
 				return nil, err
 			}
+			// The app's sends and mode changes to a shared chat's conversation keep it asking before a command.
+			if fixed, ok := s.fixChatModeRaw(ctx, p.Method, p.Params); ok {
+				p.Params = fixed
+				var err error
+				if params, err = json.Marshal(p); err != nil {
+					return nil, err
+				}
+			}
 			if conversationWrite(p.Method) {
 				s.conversationWrites.RLock()
 				defer s.conversationWrites.RUnlock()
@@ -983,4 +991,11 @@ func (b *BusHub) ScopedCredentials(ctx context.Context, scope string) (bus.Crede
 	var out bus.CredentialMatches
 	err := b.client.Call(ctx, bus.MethodScopedCredentials, bus.CredentialQuery{Scope: scope}, &out)
 	return out, err
+}
+
+// EndScopedCredential has the hub end the credentials whose only scope is scope (bus.MethodEndScopedCredential).
+func (b *BusHub) EndScopedCredential(ctx context.Context, scope string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return b.client.Call(ctx, bus.MethodEndScopedCredential, bus.CredentialQuery{Scope: scope}, nil)
 }

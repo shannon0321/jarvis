@@ -12,6 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -32,6 +33,10 @@ const (
 	// ({name, description, input_schema} as JSON) with persona_call's deferred names and Main's larger persona_settings schema.
 	mainEagerToolsBudget     = 14
 	mainEagerWireBytesBudget = 21_600
+	// A shared chat's conversation: the chat's tools and what checking something for a colleague takes, tool_info and
+	// persona_call.
+	roomEagerToolsBudget     = 13
+	roomEagerWireBytesBudget = 19_400
 	// A scheduled task's run: the patrol's tools, tool_info, and persona_call.
 	scheduledEagerToolsBudget     = 10
 	scheduledEagerWireBytesBudget = 14_000
@@ -170,6 +175,26 @@ func TestLeanBudgets(t *testing.T) {
 	}
 	checkMainAgy("main with 36 deferred Android tools", androidEager, androidDeferred)
 	s.SetExtensions(leanBudgetExt{})
+
+	chats, ok := roomstore.Of(s.store())
+	if !ok {
+		t.Fatal("no rooms store")
+	}
+	if _, err := chats.Create(ctx, roomstore.Room{ID: "room_000000000000000000000001", Host: "side_000000000000000000000001", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetSession(ctx, "room_000000000000000000000001", "chat"); err != nil {
+		t.Fatal(err)
+	}
+	s.roomAgent.Changed()
+	chat, chatDeferred := eagerOf(s.sessionMCPTools(ctx, "server", "chat", true, false))
+	check("a shared chat's eager tools", len(chat), roomEagerToolsBudget)
+	check("a shared chat's eager tools + persona_call (wire bytes)", wire(withGateway(chat, chatDeferred)), roomEagerWireBytesBudget)
+	chatAGY := 0
+	for _, tool := range withGateway(chat, chatDeferred) {
+		chatAGY += toolpriority.AgyDeclaredSize(tool.Name, tool.Description, tool.InputSchema)
+	}
+	check("a shared chat (AGY bytes)", chatAGY+len(chat)+2, toolpriority.AgyDeclareBytes)
 
 	s.originSet(ctx, "server", "patrol", OriginTask, "patrol", "")
 	scheduled, scheduledDeferred := eagerOf(s.sessionMCPTools(ctx, "server", "patrol", true, false))

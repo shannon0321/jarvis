@@ -5,9 +5,10 @@ import (
 	"slices"
 )
 
-// Conversations that write to other people. Historical Inbox conversations are protected, and Lark
-// /agent answers in chats other people read, and a conversation an extension opens hands its answers to that extension,
-// which may send them anywhere. Tools that read the user's private spaces refuse such a conversation.
+// Conversations that write to other people. Historical Inbox conversations are protected, and Lark /agent answers in
+// chats other people read, a shared chat's conversation writes to a colleague, and a conversation an extension opens
+// hands its answers to that extension, which may send them anywhere. Tools that read the user's private spaces refuse
+// such a conversation.
 //
 // When it cannot be told where a conversation comes from, it is taken for one of these: reading a little less is the
 // smaller harm. That is the case while the origins cannot be read, and for a conversation not noted yet while a start
@@ -15,7 +16,7 @@ import (
 
 // outwardOrigins are the origins of conversations that write to other people (as attendeeNeverOrigins, but for the
 // channels: a channel conversation is the user's own, with the user, in a private chat).
-var outwardOrigins = []string{OriginInbox, OriginLarkAgent, OriginExtension}
+var outwardOrigins = []string{OriginInbox, OriginLarkAgent, OriginExtension, OriginRoom}
 
 // outwardReader says whether conversation session on machine writes to other people, so reads no private part of a
 // profile. A call that names no conversation (the hub's own, or an Agent's) is not one.

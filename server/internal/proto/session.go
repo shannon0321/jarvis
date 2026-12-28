@@ -342,8 +342,8 @@ type Session struct {
 	// never asked the tool.
 	NativeArchive *NativeArchive `json:"native_archive,omitempty"`
 	// Origin is who opened an assistant conversation and OriginRef what of (AGENTS/protocol/protocol.md"Assistant conversation origins"):
-	// user, channel, inbox, task, spawned, lark_agent, extension; "" is the user's. Set by the manager's fleet from
-	// the assistant's snapshot (internal/assistant/fleet.go).
+	// user, channel, inbox, task, spawned, lark_agent, extension, room (OriginRoom); "" is the user's. Set by the
+	// manager's fleet from the assistant's snapshot (internal/assistant/fleet.go).
 	Origin    string `json:"origin,omitempty"`
 	OriginRef string `json:"origin_ref,omitempty"`
 	// OpenedBy is the extension whose token opened an assistant conversation, by id (AGENTS/protocol/protocol.md "Origin of
@@ -762,6 +762,10 @@ type TodoRef struct {
 // SourceRuntime is the source_kind of a session an agent runtime lists (AGENTS/integrations/runtimes.md): source_instance_id names
 // the runtime ("dsh"); its capabilities come from what the runtime declared (no terminal, never attach).
 const SourceRuntime = "runtime"
+
+// OriginRoom is the origin of the assistant's conversation of a chat shared with a colleague, which is listed nowhere:
+// its place is the chat.
+const OriginRoom = "room"
 
 // Port is a listening TCP port on a machine.
 type Port struct {

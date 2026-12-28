@@ -75,6 +75,11 @@ func builtins() []ToolManifest {
 		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "inbox", CapabilitiesTag: []string{"inbox"},
 			MutatesExternal: name == "inbox_mark"})
 	}
+	// The chats shared with a colleague: the assistant's own (its profile includes "rooms"), never an Agent's.
+	for _, name := range assistantwire.RoomTools {
+		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "rooms", CapabilitiesTag: []string{"rooms"},
+			MutatesExternal: name == assistantwire.RoomSendTool})
+	}
 	for _, name := range assistantwire.DecisionTools {
 		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "decisions", CapabilitiesTag: []string{"decisions"},
 			MutatesExternal: name == "decision_complete"})

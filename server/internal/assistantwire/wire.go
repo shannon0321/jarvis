@@ -28,6 +28,9 @@ type Hello struct {
 	// AssistantName is this manager's name in the hub's roster; absent while that is no name of its own
 	// (identity.Named), and from an older hub.
 	AssistantName string `json:"assistant_name,omitempty"`
+	// AssistantLook is the chosen look when it is one of the pixel faces every app draws, which a colleague's app can
+	// then draw too; absent for the butler, for a look only this installation has, and from an older hub.
+	AssistantLook string `json:"assistant_look,omitempty"`
 	// Assistant is where the hub would run the assistant's conversations by default.
 	Assistant Placement `json:"assistant"`
 	// DoneDelayMS is how long a finished turn stays still before it counts as the end (hub.json notify): a task's

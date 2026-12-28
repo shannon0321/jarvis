@@ -1,0 +1,3 @@
+{{if .Held}}Held for your owner: a card shows these words, and they go out when your owner presses Send. Do not wait for it.{{if .Replaced}} It replaces the card that was still waiting; put anything from that one that should still go into this text.{{end}}{{else}}Sent to {{ctx .Other}} and {{ctx .OtherAssistant}}{{if .Seq}} (line #{{.Seq}}){{end}}.{{if .Away}} They cannot be reached now; it arrives when they are back.{{end}}{{end}}{{if .Todo}}
+To-do {{.Todo}} waits for the answer: close it with task_review once it has come.{{end}}{{if .TrackError}}
+No to-do waits for the answer ({{ctx .TrackError}}): make one with todo_create if you still need it.{{end}}

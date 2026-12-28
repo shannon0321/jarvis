@@ -417,6 +417,9 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 				p.PermissionMode = "default"
 			}
 		}
+		if s.chatConversation(ctx, c.SessionID) {
+			p.PermissionMode = proto.ModeDefault // a shared chat's conversation asks before a command
+		}
 		handoff, claimed, err := st.ConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID)
 		if err != nil {
 			return err

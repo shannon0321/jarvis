@@ -92,7 +92,10 @@ func answerTo(r db.ExternalDecision, todo string) proto.ResumedDecision {
 }
 
 func (d *Domain) prepareResume(ctx context.Context, st Store, r db.ExternalDecision) (pendingResume, bool) {
-	todo, internal := cmp.Or(r.TodoID, d.matchTodo(ctx, r.ExternalRef)), r.Source == InternalSource
+	todo, internal := r.TodoID, r.Source == InternalSource
+	if todo == "" && !roomRef(r.Source, r.ExternalRef) {
+		todo = d.matchTodo(ctx, r.ExternalRef)
+	}
 	mainRequest := internal && strings.HasPrefix(r.DedupeKey, mainRequestKeyPrefix)
 	if todo == "" && !internal {
 		d.settle(ctx, st, r, "", deliverySkipped, "no_todo")
@@ -116,6 +119,11 @@ func (d *Domain) prepareResume(ctx context.Context, st Store, r db.ExternalDecis
 	policy := r.ResumePolicy
 	if mainRequest && policy == ResumeAuto {
 		policy = ResumeWakeMain
+	}
+	if chats, ok := d.d.Host.(RoomHost); ok && mainRequest && roomRef(r.Source, r.ExternalRef) {
+		if chat, found := chats.RoomSession(ctx, r.ExternalRef); found {
+			target, s = "room", &chat
+		}
 	}
 	switch policy {
 	case ResumeWakeSupervisor:

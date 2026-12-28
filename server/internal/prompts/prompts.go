@@ -1,5 +1,5 @@
 // Package prompts holds every prompt personad writes for a model: one file per prompt under a directory per scene
-// (assistant/, channel/, inbox/, tools/, shared/, voice/, todo/), Go text/template syntax, embedded in the
+// (assistant/, channel/, inbox/, rooms/, tools/, shared/, voice/, todo/), Go text/template syntax, embedded in the
 // binary. Callers pass data (machines, the owner's name, collected context…) to a typed render function here; no
 // prompt text is put together with fmt or + anywhere else.
 //
@@ -21,7 +21,7 @@ import (
 	"text/template/parse"
 )
 
-//go:embed agents assistant channel decisions inbox peers tools shared mcp voice todo meeting
+//go:embed agents assistant channel decisions inbox peers rooms tools shared mcp voice todo meeting
 var files embed.FS
 
 // templates is every template parsed so far, in one text/template set so {{template}} finds the ones it includes.

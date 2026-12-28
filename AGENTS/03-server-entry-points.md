@@ -16,6 +16,7 @@ edit a hub allowlist to make a test pass.
 | --- | --- | --- | --- |
 | Assistant route | `assistantwire/<domain>.go`: `var xRoutes = []string{"METHOD /api/v1/..."}` | `assistantwire.Routes` in `init()` | `s.handle(pattern, fn)` from an `xRoutes()` method the constructor calls |
 | Device or extension route | `devicewire`, `extwire` | their `Routes` lists | the manager's own mux |
+| Assistant route whose answer waits for news | `assistantwire.WaitingRoutes`, beside its place in `Routes` | — | the hub tells the manager when the caller leaves, and does not log it as slow |
 | Node method | `assistantwire` (`Device...`) or `proto` (`Method...`) constant | `nodeRPC(name, (*Node).method)` in `init()` of the node's domain file | the node's method table |
 | Node capability | `nodeproto/<domain>.go` constant | `nodeproto.Announced` | read by the manager with `NodeAnnounced(machine, capability)` |
 | Extension-token scope of a route | `extwire/<domain>_scopes.go` | `extwire.RouteScopes` | checked by the hub before it relays |

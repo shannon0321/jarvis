@@ -763,6 +763,7 @@
             "model": "work-model",
             "effort": "high"
           },
+          "origin": "room",
           "state": "idle",
           "seen_at": "0001-01-01T00:00:00Z",
           "state_since": "0001-01-01T00:00:00Z",
@@ -782,6 +783,7 @@
         "/sessions/1/model_pick/effort": "high",
         "/sessions/1/model_pick/launcher": "work",
         "/sessions/1/model_pick/model": "work-model",
+        "/sessions/1/origin": "room",
         "/sessions/1/pending_switch": null
       }
     }
@@ -834,6 +836,7 @@
             "model": "work-model",
             "effort": "high"
           },
+          "origin": "room",
           "state": "idle",
           "seen_at": "0001-01-01T00:00:00Z",
           "state_since": "0001-01-01T00:00:00Z",

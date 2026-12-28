@@ -169,6 +169,14 @@ func TestClaudeCompanionUsesConfiguredLaunchers(t *testing.T) {
 	if managed.Model != "configured-model" {
 		t.Fatalf("managed launcher = %+v", managed)
 	}
+	// A headless Agent's report and review run without a card, as on a terminal start.
+	for name, spec := range specs {
+		i := slices.Index(spec.Args, "--allowedTools")
+		if i < 0 || i+1 >= len(spec.Args) || !strings.HasPrefix(spec.Args[i+1], n.agentAllowedTools(false)) ||
+			!strings.Contains(spec.Args[i+1], "mcp__persona__report_to_supervisor") || !strings.Contains(spec.Args[i+1], "mcp__persona__task_review") {
+			t.Fatalf("%s: allowed tools in %v", name, spec.Args)
+		}
+	}
 	if shell := loginShellProgram(); shell != "" {
 		for _, name := range []string{"claude", "claude-custom", "claude-shell", "claude-managed"} {
 			spec := specs[name]

@@ -1,0 +1,17 @@
+<persona-envelope>{"v":1,"id":"room:room_x:2-6","channel":"system","kind":"room","title":"Chat with Bob","state":"room"}</persona-envelope>
+Earlier in the shared chat with Bob (chat room_x):
+[#3 05-06 14:27] Bob:
+> Can we move it?
+> To 21:30.
+
+New in the shared chat with Bob (chat room_x):
+[#4 05-06 14:28] Kira, Bob's assistant:
+> I asked.
+[#5 05-06 14:29] Alice, your owner:
+> Friday, check.
+[#6 05-06 14:30] Kira, Bob's assistant, task “Checking the export”: working
+Older lines were left out; room_read shows them.
+To-dos that wait for an answer in this chat (close each with task_review once its answer has come):
+- todo_x “Ask when it ships”
+
+Only room_send reaches Bob and Kira. What you write here only Alice reads. Alice sees the chat's lines and your steps anyway: write here only what Alice should know beyond that, and otherwise end your turn without a word.

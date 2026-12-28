@@ -283,7 +283,25 @@ func (h *Hub) chooseLook(ctx context.Context, id string, looks []lookView) (look
 	}
 	cur := lookCurrentOf(c, looks)
 	h.broadcast(map[string]any{"type": "look", "id": id, "effective": cur.Effective})
+	h.assistantUpdated() // its hello names the face (Hello.AssistantLook)
 	return cur, nil
+}
+
+// assistantLook is the face of this installation's assistant as a colleague's app can draw it: the chosen look when it
+// is one of the pixel faces every app draws, else "".
+func (h *Hub) assistantLook(ctx context.Context) string {
+	c, err := h.lookChoice(ctx)
+	if err != nil {
+		h.logf("look: %v", err)
+	}
+	if c == nil {
+		return ""
+	}
+	id := compat.Looks(c.ID)
+	if id == extension.DefaultLook || id == extension.MochiLook || !slices.Contains(extension.BuiltinLooks, id) {
+		return ""
+	}
+	return id
 }
 
 // looksReported is the manager's news for the extensions' looks (a new report): the apps are told the list changed.

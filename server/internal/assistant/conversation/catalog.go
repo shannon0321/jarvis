@@ -61,8 +61,10 @@ func (d *Domain) Find(ctx context.Context, id string, in *string, includeArchive
 func (d *Domain) List(ctx context.Context, withArchived bool, space string) (list []proto.Session, main string) {
 	machine, main := d.catalog.AssistantRoute(ctx)
 	all, _ := d.catalog.ConversationSessions(ctx, machine) // none on no machine
+	origin := d.extension.ConversationOrigins()
 	for _, c := range all {
-		if c.Assistant && !c.IsDeleted() && d.catalog.ConversationSpace(c) == space && (withArchived || !c.Archived) {
+		if c.Assistant && !c.IsDeleted() && d.catalog.ConversationSpace(c) == space && (withArchived || !c.Archived) &&
+			origin(c.SessionID) != proto.OriginRoom { // a shared chat's is not listed: its place is the chat
 			list = append(list, c)
 		}
 	}

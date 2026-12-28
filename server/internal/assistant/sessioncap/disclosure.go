@@ -10,6 +10,7 @@ const (
 	KindMain       Kind = "main"
 	KindAssistant  Kind = "assistant"
 	KindScheduled  Kind = "scheduled" // a run of a scheduled task, in a conversation of the assistant's
+	KindRoom       Kind = "room"      // the assistant's conversation of a chat shared with a colleague
 	KindSupervisor Kind = "supervisor"
 	KindWorker     Kind = "worker"
 	KindGuest      Kind = "guest"
@@ -31,7 +32,10 @@ var upFront = map[Kind][]string{
 	KindScheduled: {"agents_list", "agent_read", "agent_send", "agent_archive", "todo_get", "task_review",
 		"schedule_state_set", "knowledge_search", "knowledge_read"},
 	KindSupervisor: {"agent_read", "agent_send", "todo_get", "knowledge_search", "knowledge_read"},
-	KindWorker:     {"knowledge_search", "knowledge_read"},
+	// A shared chat's: what it reads and says there with, and what it needs to check something for a colleague.
+	KindRoom: {"room_read", "room_send", "task_plan", "task_review", "agent_send", "agent_read", "todo_get", "todo_list",
+		"knowledge_search", "knowledge_read", "decision_request", "machines_list"},
+	KindWorker: {"knowledge_search", "knowledge_read"},
 }
 
 // CoreRanks ranks the tools among names that a conversation of role and kind declares up front, from 1: the role's

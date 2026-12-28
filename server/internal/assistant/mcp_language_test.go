@@ -40,7 +40,8 @@ func TestTaskPlanSchemaMatchesAcceptedTaskFields(t *testing.T) {
 		}
 		delete(tasks.Items.Properties, name)
 	}
-	if len(top.Properties["part_of"]) == 0 || len(top.Properties["group"]) == 0 || len(top.Properties) != 3 || len(tasks.Items.Properties) != 0 {
+	if len(top.Properties["part_of"]) == 0 || len(top.Properties["group"]) == 0 || len(top.Properties["room_id"]) == 0 ||
+		len(top.Properties) != 4 || len(tasks.Items.Properties) != 0 {
 		t.Fatalf("unexpected task_plan properties: top=%d, task=%v", len(top.Properties), tasks.Items.Properties)
 	}
 }

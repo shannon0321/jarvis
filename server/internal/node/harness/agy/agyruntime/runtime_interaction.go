@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -53,6 +55,11 @@ func permissionPolicy(s row, readOnly bool, call acp.ToolCallRef) decision {
 		return askOwner
 	}
 	if s.PermissionMode == proto.ModeBypass {
+		return allowAction
+	}
+	// Persona's own tools run unasked, as on every start of every CLI: the assistant's all (the manager asks where one
+	// acts for the owner), an Agent's own (assistantwire.AgentOwnTools).
+	if tool, ok := compat.PersonaTool(call.Name); ok && (s.Assistant || slices.Contains(assistantwire.AgentOwnTools, tool)) {
 		return allowAction
 	}
 	return askOwner

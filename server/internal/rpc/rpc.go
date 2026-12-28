@@ -186,7 +186,7 @@ type Peer struct {
 	// Cancels: the methods whose calls tell the other side when their ctx ends first (cancelEvent), which cancels
 	// that request's ctx. None by default: extensions and connectors speak this protocol too and need not know the
 	// event, and most calls are meant to finish on the other side anyway. A peer that does not know the event ignores
-	// it, as before: its handler runs on.
+	// it, as before: its handler runs on. One call of another method does so with a Cancelable ctx.
 	Cancels map[string]bool
 
 	// OnClose, when set, is told once why the peer closed and the methods of the calls still waiting for an answer
@@ -648,6 +648,14 @@ func (p *Peer) writeLine(line []byte) error {
 	return err
 }
 
+type cancelableKey struct{}
+
+// Cancelable marks ctx so that a call made with it tells the other side when ctx ends first, as a method of
+// Peer.Cancels does: for a call whose answer only waits for something.
+func Cancelable(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cancelableKey{}, true)
+}
+
 // Call sends a request and decodes the result into out (if non-nil). Params that are Appended are written straight
 // into the request's line.
 func (p *Peer) Call(ctx context.Context, method string, params any, out any) error {
@@ -703,7 +711,7 @@ func (p *Peer) Call(ctx context.Context, method string, params any, out any) err
 	select {
 	case m = <-ch:
 	case <-ctx.Done():
-		if p.Cancels[method] {
+		if p.Cancels[method] || ctx.Value(cancelableKey{}) != nil {
 			params, _ := json.Marshal(map[string]string{"id": id})
 			_ = p.write(message{Event: cancelEvent, Params: params}, controlRoute)
 		}

@@ -169,6 +169,7 @@ func (s *Service) tellApps(ix proto.Interaction) proto.Interaction {
 	s.tellCard(ix)
 	s.publishSessions(ix.MachineID)
 	s.liveChanged() // whether it is told counts for Persona Link's summary, not for the list
+	s.cardWaits(ix)
 	return ix
 }
 
@@ -193,6 +194,7 @@ func (s *Service) show(ix proto.Interaction) {
 	s.tellCard(s.withTask(ix))
 	s.publishSessions(ix.MachineID)
 	s.liveChanged() // the card, and whether the assistant decides on it, count for Persona Link's summary
+	s.cardWaits(ix)
 }
 
 // tellCard gives the hub card ix (fleet.interaction), as tellApps and show do. A card can end while it is on its way:
@@ -249,6 +251,11 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 	}
 	ix.SupervisorPending = false
 	ix.AssistantQuestion = ""
+	// A shared chat's conversation keeps no "Always allow": any later turn may carry a colleague's words, and each
+	// command of its asks the owner.
+	if s.chatConversation(ctx, ix.SessionID) {
+		ix.AlwaysKeys, ix.AlwaysLabel = nil, ""
+	}
 	if reservedCard(ix) {
 		return proto.Resolution{}, errReservedCard
 	}
@@ -1108,6 +1115,7 @@ func (s *Service) finished(p *pending) {
 		s.todosPushSoon()
 	}
 	s.channelsEnded(p.ix, how)
+	s.cardWaits(p.ix)
 	s.hub.Tell(assistantwire.EventFleetResolved, done)
 	s.publishSessions(p.ix.MachineID)
 	if s.devs != nil { // gone from the pending cards: a held message waiting on it (segmentBlocked) goes now

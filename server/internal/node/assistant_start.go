@@ -155,7 +155,7 @@ func (n *Node) spawnAssistant(id, cwd, launcher string, resume bool, options ...
 }
 
 // claudeAssistantMCPAndTools are a conversation's --mcp-config and tool permission flags.
-func (n *Node) claudeAssistantMCPAndTools(id, cwd string, legacyMCP bool) []string {
+func (n *Node) claudeAssistantMCPAndTools(id, cwd string, legacyMCP bool, origin string) []string {
 	if guest := n.guestOf(id); guest != nil { // assistant_guest.go: nothing else of the below
 		return n.guestMCPAndTools(id, guest, legacyMCP)
 	}
@@ -166,6 +166,9 @@ func (n *Node) claudeAssistantMCPAndTools(id, cwd string, legacyMCP bool) []stri
 	}}
 	// The extensions' MCP servers whose command is on this machine (assistant_mcp.go).
 	extra, allow, deny := assistantMCPServers(n.assistantLark(context.Background()).MCPServers)
+	if origin == proto.OriginRoom {
+		allow = nil // a colleague's words are behind its turns: the extensions' tools ask like any other
+	}
 	for name, server := range extra {
 		servers[name] = server
 	}
@@ -299,7 +302,11 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 	// blocks under the old namespace remain valid on a resume with only Persona offered (verified on Claude Code 2.1.322);
 	// an old hub that still addresses the legacy namespace keeps the alias.
 	legacyMCP := !n.hubSupportsPersonaContracts()
-	args = append(args, n.claudeAssistantMCPAndTools(id, cwd, legacyMCP)...)
+	origin := execution.Origin
+	if st, ok := n.state.Get(id); ok && origin == "" {
+		origin = st.Origin
+	}
+	args = append(args, n.claudeAssistantMCPAndTools(id, cwd, legacyMCP, origin)...)
 	model := execution.Model
 	if model == "" && resume && execution.Fingerprint != "" && !guest {
 		// The model configuration names none: the launcher's default, not the model the session ran on last

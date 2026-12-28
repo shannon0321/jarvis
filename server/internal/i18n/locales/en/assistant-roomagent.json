@@ -1,0 +1,8 @@
+{
+  "conversation_title": "Chat with {name}",
+  "release_title": "Send this to {name}?",
+  "release_send": "Send",
+  "release_keep": "Don't send",
+  "push_subtitle": "Shared chat",
+  "asked_note": "Asked in the shared chat:\n{text}"
+}

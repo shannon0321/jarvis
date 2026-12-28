@@ -81,6 +81,10 @@ type Todo struct {
 	// Responsible: an external responsible party that is not a Persona-started agent (#12712, todo_responsible.go):
 	// a long-running session or a person; nil while none is set.
 	Responsible *TodoResponsible `json:"responsible,omitempty"`
+	// RoomID is the chat shared with a colleague that it is for and PublicTitle what the others there read about it
+	// (assistant/rooms/roomagent); empty for any other to-do. Clients that do not know them show it as ever.
+	RoomID      string `json:"room_id,omitempty"`
+	PublicTitle string `json:"public_title,omitempty"`
 	// When it is due (DueAt a moment, DueDate a day "2006-01-02" in the user's time zone; at most one), when the phone
 	// is reminded of it and whether it was, and its priority ("" normal, high, low): #1683, todo_plan.go. Clients that do
 	// not know them show the todo as ever.
@@ -258,6 +262,7 @@ func (t *Todo) SetPlan(row db.TodoRow) {
 	t.PartOf, t.After = row.PartOf, slices.Clone(row.After)
 	t.RequireAcceptedAfter, t.SupervisorChoice = row.RequireAcceptedAfter, row.SupervisorChoice
 	t.Responsible = todorecord.ClonePtr(row.Responsible)
+	t.RoomID, t.PublicTitle = row.RoomID, row.PublicTitle
 }
 
 // keepPlan writes t's plan, project and the owner's marks (seen, restored, Someday) into row: a row made in memory for a
@@ -276,6 +281,7 @@ func (t *Todo) KeepPlan(row *db.TodoRow) {
 	row.PartOf, row.After = t.PartOf, slices.Clone(t.After)
 	row.RequireAcceptedAfter, row.SupervisorChoice = t.RequireAcceptedAfter, t.SupervisorChoice
 	row.Responsible = todorecord.ClonePtr(t.Responsible)
+	row.RoomID, row.PublicTitle = t.RoomID, t.PublicTitle
 }
 
 func (t Todo) AwaitingMain() bool {

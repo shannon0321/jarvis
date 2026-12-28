@@ -96,6 +96,10 @@ type TodoRow struct {
 	// Responsible is an external responsible party that is not a Persona-started agent (#12712): a long-running
 	// external session or a person, with optional machine_id / session_id hints; nil while none is set.
 	Responsible *TodoResponsible `json:"responsible,omitempty"`
+	// RoomID is the chat shared with a colleague that the to-do is for, "" for none; PublicTitle what the others in it
+	// read about it, on the card that follows the to-do (assistant/rooms/roomagent).
+	RoomID      string `json:"room_id,omitempty"`
+	PublicTitle string `json:"public_title,omitempty"`
 	// Images are the to-do's pictures, in the order the client supplied them. CreateTodo stores Data atomically with
 	// the row; ListTodos reconstructs only their metadata.
 	Images []TodoImage `json:"images,omitempty"`
@@ -189,13 +193,14 @@ type TodoAgentRow struct {
 }
 
 const todoColumns = `id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by, done_reason, reopened_at, quiet,
-	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, pinned_at, start_failed_at, COALESCE(supervisor_choice, '')`
+	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, pinned_at, start_failed_at, COALESCE(supervisor_choice, ''), room_id, public_title`
 
 // todoDest is where a row of todoColumns is scanned to.
 func todoDest(r *TodoRow) []any {
 	return []any{&r.ID, &r.Title, &r.Notes, &r.DoneAt, &r.CreatedAt, &r.UpdatedAt, &r.Origin, &r.PlanID, &r.StartError, &r.DoneBy,
 		&r.DoneReason, &r.ReopenedAt, &r.Quiet, &r.DueAt, &r.DueDate, &r.RemindAt, &r.RemindedAt, &r.Priority, &r.Project, &r.Kind,
-		&r.SeenAt, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.RequireAcceptedAfter, &r.Responsible, &r.PinnedAt, &r.StartFailedAt, &r.SupervisorChoice}
+		&r.SeenAt, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.RequireAcceptedAfter, &r.Responsible, &r.PinnedAt, &r.StartFailedAt, &r.SupervisorChoice,
+		&r.RoomID, &r.PublicTitle}
 }
 
 // ListTodos returns all todos ordered by created_at DESC, with image metadata but without image bytes.
@@ -372,10 +377,12 @@ func createTodo(ctx context.Context, executor interface {
 		return err
 	}
 	_, err = executor.Exec(ctx, `INSERT INTO todos (id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by,
-		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, start_failed_at, supervisor_choice)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, date($15), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, NULLIF($27, ''))`,
+		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, start_failed_at, supervisor_choice,
+		room_id, public_title)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, date($15), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, NULLIF($27, ''), $28, $29)`,
 		t.ID, t.Title, t.Notes, t.DoneAt, t.CreatedAt, t.UpdatedAt, t.Origin, t.PlanID, t.StartError, t.DoneBy, t.DoneReason, t.ReopenedAt, t.Quiet,
-		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.StartFailedAt, t.SupervisorChoice)
+		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.StartFailedAt, t.SupervisorChoice,
+		t.RoomID, t.PublicTitle)
 	if err != nil {
 		return err
 	}
@@ -425,7 +432,12 @@ type TodoEdit struct {
 	// SetResponsible updates Responsible (nil clears it); the caller has validated it (assistant/todo_responsible.go).
 	SetResponsible bool
 	Responsible    *TodoResponsible
+	// Room puts the to-do into a chat with a colleague; the caller has checked the chat and the title.
+	Room *TodoRoom
 }
+
+// TodoRoom is the chat a to-do is for and what the others in it read about it.
+type TodoRoom struct{ ID, PublicTitle string }
 
 func (e TodoEdit) ChangesSpec(title, notes string) bool {
 	return e.Title != nil && *e.Title != title || e.Notes != nil && *e.Notes != notes
@@ -502,6 +514,9 @@ func (e TodoEdit) Apply(cur *TodoRow, at time.Time) {
 			cur.Responsible = nil
 		}
 	}
+	if e.Room != nil {
+		cur.RoomID, cur.PublicTitle = e.Room.ID, e.Room.PublicTitle
+	}
 	cur.UpdatedAt = at
 }
 
@@ -556,10 +571,11 @@ func (d *DB) EditTodo(ctx context.Context, id string, e TodoEdit, updatedAt time
 		_, err = tx.Exec(ctx, `UPDATE todos SET title = $2, notes = $3, done_at = $4, updated_at = $5, start_error = $6,
 			done_by = $7, done_reason = $8, reopened_at = $9, due_at = $10, due_date = date($11), remind_at = $12, reminded_at = $13,
 			priority = $14, project = $15, origin = $16, part_of = $17, after_ids = $18, inbox_item = $19,
-			someday_until = $20, require_accepted_after = $21, responsible = $22, pinned_at = $23, start_failed_at = $24, supervisor_choice = NULLIF($25, '') WHERE id = $1`,
+			someday_until = $20, require_accepted_after = $21, responsible = $22, pinned_at = $23, start_failed_at = $24, supervisor_choice = NULLIF($25, ''),
+			room_id = $26, public_title = $27 WHERE id = $1`,
 			cur.ID, cur.Title, cur.Notes, cur.DoneAt, cur.UpdatedAt, cur.StartError, cur.DoneBy, cur.DoneReason, cur.ReopenedAt,
 			cur.DueAt, cur.DueDate, cur.RemindAt, cur.RemindedAt, cur.Priority, cur.Project, cur.Origin, cur.PartOf, nonNilIDs(cur.After), cur.InboxItem,
-			cur.SomedayUntil, cur.RequireAcceptedAfter, resp, cur.PinnedAt, cur.StartFailedAt, cur.SupervisorChoice)
+			cur.SomedayUntil, cur.RequireAcceptedAfter, resp, cur.PinnedAt, cur.StartFailedAt, cur.SupervisorChoice, cur.RoomID, cur.PublicTitle)
 		if err != nil {
 			return err
 		}

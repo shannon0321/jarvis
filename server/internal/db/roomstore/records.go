@@ -1,0 +1,50 @@
+// Package roomstore is the shared chats (assistant/rooms) in a manager's database: the rooms, their people and their
+// lines.
+package roomstore
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// HeldTaken marks a line the owner took back that may already have reached the host: no page or reader shows it, and it
+// comes back if the host numbers it after all. The other values of a line's Held are assistantwire.RoomHeld….
+const HeldTaken = "taken"
+
+// Room is a shared chat with its people.
+type Room struct {
+	ID       string
+	Host     string // the side that numbers the lines
+	Session  string // our assistant's conversation for this chat, "" before there is one
+	Rev      int64  // grows with every change of a line or of a person
+	Heard    int64  // the last line our assistant has read
+	Seen     int64  // the last line the owner has read
+	Muted    bool
+	Created  time.Time
+	Closed   *time.Time
+	ClosedBy string     // the side that ended it
+	Removed  *time.Time // when the owner removed it: it is shown nowhere and goes once its link has ended
+	People   []Person
+}
+
+// Person is one side of a room.
+type Person struct {
+	Side    string
+	Profile json.RawMessage // assistantwire.RoomProfile
+	Agreed  *time.Time      // when its owner said that the words are the same
+	Link    string          // our link to them, sealed; "" on our own row
+}
+
+// Line is one entry of a room.
+type Line struct {
+	ID        string
+	Room      string
+	Seq       int64 // 0: it has no number yet
+	Kind      string
+	Side      string
+	Assistant bool
+	Body      json.RawMessage
+	Held      string // why it has not left
+	Todo      string // our own to-do behind a card
+	At        time.Time
+}

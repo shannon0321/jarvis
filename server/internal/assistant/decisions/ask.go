@@ -43,6 +43,15 @@ type AskRequest struct {
 	TodoID    string
 	// ResumePolicy chooses who receives the owner's answer; empty defaults to ResumeAuto.
 	ResumePolicy string
+	// Room is the shared chat whose conversation asked: the answer goes back there.
+	Room string
+}
+
+type roomKey struct{}
+
+// ForRoom is ctx for a call from the conversation of the shared chat room.
+func ForRoom(ctx context.Context, room string) context.Context {
+	return context.WithValue(ctx, roomKey{}, room)
 }
 
 // RequestArgs are decision_request's arguments.
@@ -75,11 +84,12 @@ func (d *Domain) Ask(ctx context.Context, in AskRequest) (UpsertResult, error) {
 	raw, _ := json.Marshal(card)
 	sum := sha256.Sum256(append(raw, in.TodoID+"\x00"+policy...))
 	return d.Upsert(ctx, InternalSource, in.Key, UpsertRequest{StateHash: hex.EncodeToString(sum[:16]), Card: card,
-		TodoID: in.TodoID, ResumePolicy: policy})
+		TodoID: in.TodoID, ResumePolicy: policy, ExternalRef: in.Room})
 }
 
 // Request is decision_request: the main conversation's question for the owner, optionally linked to an open to-do.
-// The owner's answer always returns to the main conversation, while also being recorded on the linked open to-do.
+// The owner's answer always returns to the main conversation, while also being recorded on the linked open to-do. A
+// shared chat's conversation asks the same way (ForRoom), and its answer returns to it.
 func (d *Domain) Request(ctx context.Context, in RequestArgs) (UpsertResult, error) {
 	in.TodoID, in.Key = strings.TrimSpace(in.TodoID), strings.TrimSpace(in.Key)
 	if in.TodoID != "" {
@@ -99,8 +109,12 @@ func (d *Domain) Request(ctx context.Context, in RequestArgs) (UpsertResult, err
 		sum := sha256.Sum256([]byte(in.TodoID + "\x00" + in.Question + "\x00" + strings.Join(in.Options, "\x00")))
 		key = hex.EncodeToString(sum[:12])
 	}
+	room, _ := ctx.Value(roomKey{}).(string)
+	if room != "" { // two chats may ask the same
+		key = room + "/" + key
+	}
 	return d.Ask(ctx, AskRequest{Key: mainRequestKeyPrefix + key, Question: in.Question, Context: in.Context, Options: in.Options,
-		Recommend: in.Recommend, TodoID: in.TodoID, ResumePolicy: ResumeWakeMain})
+		Recommend: in.Recommend, TodoID: in.TodoID, ResumePolicy: ResumeWakeMain, Room: room})
 }
 
 // askCard is in as a card: the question as its title (clipped, never refused for its length), the context as its

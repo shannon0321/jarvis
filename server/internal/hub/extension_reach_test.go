@@ -252,6 +252,9 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		// An external collaborating Agent's callback: no extension may hold a2a.callback (extension/perm.go); the manager
 		// keeps the delegated tasks and checks the caller's role and scope (assistant/peera2a http.go).
 		"POST /api/v1/a2a/callbacks/{task_id}": "manager",
+		// A colleague's shared chat: no extension may hold a2a.room (extension/perm.go); the manager holds the caller to
+		// the room its a2a.room:<room_id> names, and to the link's key (assistant/rooms http.go).
+		"POST /api/v1/a2a/rooms/{room_id}/sync": "manager",
 		// A private Agent's reverse pull-lease routes: no extension may hold a2a.lease (extension/perm.go); the manager
 		// keeps the tasks and holds the caller to the peer its a2a.lease:<peer_id> names (assistant/peera2a v1_http.go).
 		"POST /api/v1/a2a/lease/{peer_id}/pull":                      "manager",

@@ -1,0 +1,484 @@
+[
+  {
+    "name": "room_row_invited",
+    "description": "An invitation nobody has taken yet.",
+    "source": [
+      "server/internal/assistantwire/rooms.go"
+    ],
+    "derived": true,
+    "decoder": "room_row",
+    "input": {
+      "id": "room_000000000000000000000001",
+      "state": "invited",
+      "me": "side_0000000000000000000000a1",
+      "people": [
+        {
+          "side": "side_0000000000000000000000a1",
+          "name": "Alice",
+          "assistant": "Friday",
+          "hue": "teal"
+        }
+      ],
+      "expires_at": "2026-01-03T03:04:05Z",
+      "rev": 0,
+      "at": "2026-01-02T03:04:05Z",
+      "unread": 0
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/expires_at": "2026-01-03T03:04:05Z",
+        "/state": "invited"
+      }
+    }
+  },
+  {
+    "name": "room_row_comparing",
+    "description": "Both owners compare four words before anything crosses.",
+    "source": [
+      "server/internal/assistantwire/rooms.go"
+    ],
+    "derived": true,
+    "decoder": "room_row",
+    "input": {
+      "id": "room_000000000000000000000001",
+      "state": "comparing",
+      "me": "side_0000000000000000000000a1",
+      "people": [
+        {
+          "side": "side_0000000000000000000000a1",
+          "name": "Alice",
+          "assistant": "Friday",
+          "hue": "teal"
+        },
+        {
+          "side": "side_0000000000000000000000b1",
+          "name": "Bob",
+          "assistant": "Kira",
+          "hue": "orange",
+          "look": "persona-glasses",
+          "photo": "abababababababababababababababababababababababababababababababab"
+        }
+      ],
+      "words": [
+        "acorn",
+        "maple",
+        "otter",
+        "pepper"
+      ],
+      "agreed": [
+        "side_0000000000000000000000b1"
+      ],
+      "rev": 2,
+      "at": "2026-01-02T03:04:05Z",
+      "unread": 0
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/agreed/0": "side_0000000000000000000000b1",
+        "/state": "comparing",
+        "/words/0": "acorn"
+      }
+    }
+  },
+  {
+    "name": "room_row_open",
+    "description": "An open chat: unread lines, an assistant at work, the other side unreachable.",
+    "source": [
+      "server/internal/assistantwire/rooms.go"
+    ],
+    "derived": true,
+    "decoder": "room_row",
+    "input": {
+      "id": "room_000000000000000000000001",
+      "state": "open",
+      "me": "side_0000000000000000000000a1",
+      "people": [
+        {
+          "side": "side_0000000000000000000000a1",
+          "name": "Alice",
+          "assistant": "Friday",
+          "hue": "teal"
+        },
+        {
+          "side": "side_0000000000000000000000b1",
+          "name": "Bob",
+          "assistant": "Kira",
+          "hue": "orange",
+          "look": "persona-glasses",
+          "photo": "abababababababababababababababababababababababababababababababab"
+        }
+      ],
+      "agreed": [
+        "side_0000000000000000000000a1",
+        "side_0000000000000000000000b1"
+      ],
+      "session": {
+        "machine_id": "m_example",
+        "session_id": "s_example"
+      },
+      "rev": 9,
+      "at": "2026-01-02T03:04:05Z",
+      "unread": 2,
+      "now": [
+        {
+          "side": "side_0000000000000000000000b1",
+          "doing": "checking"
+        }
+      ],
+      "away_since": "2026-01-02T03:04:05Z",
+      "muted": true
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/muted": true,
+        "/now/0/doing": "checking",
+        "/session/machine_id": "m_example",
+        "/unread": 2
+      }
+    }
+  },
+  {
+    "name": "room_row_closed",
+    "description": "A chat the other side ended stays readable.",
+    "source": [
+      "server/internal/assistantwire/rooms.go"
+    ],
+    "derived": true,
+    "decoder": "room_row",
+    "input": {
+      "id": "room_000000000000000000000001",
+      "state": "closed",
+      "me": "side_0000000000000000000000a1",
+      "people": [
+        {
+          "side": "side_0000000000000000000000a1",
+          "name": "Alice",
+          "assistant": "Friday",
+          "hue": "teal"
+        },
+        {
+          "side": "side_0000000000000000000000b1",
+          "name": "Bob",
+          "assistant": "Kira",
+          "hue": "orange",
+          "look": "persona-glasses",
+          "photo": "abababababababababababababababababababababababababababababababab"
+        }
+      ],
+      "closed_by": "them",
+      "rev": 11,
+      "at": "2026-01-02T03:04:05Z",
+      "unread": 0
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/closed_by": "them",
+        "/state": "closed"
+      }
+    }
+  },
+  {
+    "name": "room_lines_page",
+    "description": "A page of lines as the owner reads it: numbered ones, then ours that have not left.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_lines",
+    "input": {
+      "lines": [
+        {
+          "id": "line_000000000000000000000001",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_0000000000000000000000a1",
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "what": "connected"
+          }
+        },
+        {
+          "id": "line_000000000000000000000002",
+          "seq": 2,
+          "kind": "said",
+          "side": "side_0000000000000000000000b1",
+          "assistant": true,
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "text": "Yes, at 22:00.",
+            "decided": true
+          }
+        },
+        {
+          "id": "line_000000000000000000000003",
+          "seq": 3,
+          "kind": "task",
+          "side": "side_0000000000000000000000a1",
+          "assistant": true,
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "card": "card_000000000000000000000001",
+            "title": "Check the rollout order",
+            "state": "working"
+          },
+          "todo_id": "todo_example"
+        },
+        {
+          "id": "line_000000000000000000000004",
+          "seq": 4,
+          "kind": "poll_v2",
+          "side": "side_0000000000000000000000b1",
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "question": "Lunch?"
+          }
+        },
+        {
+          "id": "line_000000000000000000000005",
+          "kind": "said",
+          "side": "side_0000000000000000000000a1",
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "text": "Fine by me."
+          },
+          "held": "five_seconds",
+          "leaves_at": "2026-01-02T03:04:10Z"
+        }
+      ],
+      "more": true
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/lines/3/kind": "poll_v2",
+        "/lines/4/held": "five_seconds",
+        "/more": true
+      }
+    }
+  },
+  {
+    "name": "room_create",
+    "description": "The page's request for an invitation: the room, the credential it minted, and where its hub says it is reached.",
+    "source": [
+      "server/internal/assistantwire/rooms.go"
+    ],
+    "derived": true,
+    "decoder": "room_create",
+    "input": {
+      "id": "room_000000000000000000000001",
+      "credential": "jd_example",
+      "addresses": [
+        "https://hub.example.com:8443",
+        "https://[2001:db8::7]:8443"
+      ],
+      "pin": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/addresses/1": "https://[2001:db8::7]:8443",
+        "/pin": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo"
+      }
+    }
+  },
+  {
+    "name": "room_invitation_code",
+    "description": "What the line after persona-connect: carries, as base64url JSON.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_invitation_code",
+    "input": {
+      "v": 1,
+      "u": [
+        "https://hub.example.com:8443",
+        "https://[2001:db8::7]:8443"
+      ],
+      "p": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo",
+      "r": "room_000000000000000000000001",
+      "t": "jd_example",
+      "m": "assistant"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/m": "assistant",
+        "/p": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo",
+        "/u/0": "https://hub.example.com:8443",
+        "/v": 1
+      }
+    }
+  },
+  {
+    "name": "room_invitation_text",
+    "description": "The text to send in any messenger; the invitation in it is read out of the whole message.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_invitation",
+    "input": {
+      "invitation": "Paste this whole message into your Persona to connect our assistants:\npersona-connect:eyJ2IjoxfQ"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {}
+    }
+  },
+  {
+    "name": "room_sync_handshake",
+    "description": "The second call of a handshake shows the caller's nonce, side and profile.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_sync",
+    "input": {
+      "v": 1,
+      "hello": {
+        "nonce": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+        "side": "side_0000000000000000000000b1"
+      },
+      "me": {
+        "name": "Bob",
+        "assistant": "Kira",
+        "hue": "orange",
+        "look": "persona-glasses"
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/hello/side": "side_0000000000000000000000b1",
+        "/v": 1
+      }
+    }
+  },
+  {
+    "name": "room_sync_request",
+    "description": "A member's waiting call: its key, what it has, its own lines without a number, what its assistant is at.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_sync",
+    "input": {
+      "v": 1,
+      "key": "9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c",
+      "agreed": true,
+      "rooms": [
+        {
+          "id": "room_000000000000000000000001",
+          "have": 2,
+          "lines": [
+            {
+              "id": "line_000000000000000000000006",
+              "kind": "said",
+              "side": "side_0000000000000000000000b1",
+              "at": "2026-01-02T03:04:05Z",
+              "body": {
+                "text": "See you then."
+              }
+            }
+          ],
+          "now": "thinking"
+        }
+      ],
+      "wait": 25
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/rooms/0/have": 2,
+        "/rooms/0/now": "thinking",
+        "/wait": 25
+      }
+    }
+  },
+  {
+    "name": "room_sync_answer",
+    "description": "The host's answer: the numbered lines the member lacks, among them its own, now numbered.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_sync",
+    "input": {
+      "v": 1,
+      "agreed": true,
+      "rooms": [
+        {
+          "id": "room_000000000000000000000001",
+          "have": 6,
+          "lines": [
+            {
+              "id": "line_000000000000000000000006",
+              "seq": 6,
+              "kind": "said",
+              "side": "side_0000000000000000000000b1",
+              "at": "2026-01-02T03:04:05Z",
+              "body": {
+                "text": "See you then."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/rooms/0/lines/0/seq": 6
+      }
+    }
+  },
+  {
+    "name": "room_sync_newer",
+    "description": "A newer side's half: a field and a kind of line this version does not know are read past.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_sync",
+    "input": {
+      "v": 1,
+      "reactions": [],
+      "rooms": [
+        {
+          "id": "room_000000000000000000000001",
+          "have": 0,
+          "lines": [
+            {
+              "id": "line_000000000000000000000007",
+              "seq": 7,
+              "kind": "poll_v2",
+              "side": "side_0000000000000000000000a1",
+              "at": "2026-01-02T03:04:05Z",
+              "body": {
+                "question": "Lunch?"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/rooms/0/lines/0/kind": "poll_v2"
+      }
+    }
+  }
+]

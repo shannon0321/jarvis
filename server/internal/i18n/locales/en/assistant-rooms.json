@@ -1,0 +1,17 @@
+{
+  "invitation": "Paste this whole message into your Persona to connect our assistants:\n{invitation}",
+  "invitation_unusable": "This is not an invitation that can be used here. Paste the whole message your colleague sent.",
+  "address_unreachable": "Nobody else can reach the address in this invitation.",
+  "expired": "This invitation is no longer valid. Ask for a new one.",
+  "taken": "This invitation has already been used.",
+  "unreachable": "Your colleague cannot be reached right now. Try again in a moment.",
+  "connected": "You are already connected with this colleague.",
+  "key": "This connection could not be verified. Ask for a new invitation.",
+  "closed": "This shared chat is not open.",
+  "unknown": "This shared chat is not here any more.",
+  "line_sent": "This message has already gone out.",
+  "line_secret": "A message with a password, a key or a private path is not sent.",
+  "busy": "This chat gets too many requests. Try again in a moment.",
+  "names": "Give yourself and your assistant a name first.",
+  "failed": "Something went wrong with the shared chat. Try again."
+}

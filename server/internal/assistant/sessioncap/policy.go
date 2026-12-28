@@ -53,10 +53,19 @@ var Kinds = []Kind{KindMain, KindAssistant, KindScheduled, KindSupervisor, KindW
 
 // Role is the built-in role a conversation of kind k has.
 func (k Kind) Role() Role {
-	if k == KindScheduled {
+	if k == KindScheduled || k == KindRoom {
 		return Assistant
 	}
 	return Role(k)
+}
+
+// Policy is the kind whose entry of the owner's tool policy holds for k. A shared chat's conversation is under the
+// assistant's, so that what the owner keeps from their assistant is kept from a chat with a colleague too.
+func (k Kind) Policy() Kind {
+	if k == KindRoom {
+		return KindAssistant
+	}
+	return k
 }
 
 // For is what p says of kind, nil when nothing: of a derived role, its own lists over its base kind's.

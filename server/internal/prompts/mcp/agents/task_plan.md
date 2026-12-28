@@ -8,6 +8,7 @@ Hand out tracked work in the owner's language with machine, cwd and done_when, t
   "properties": {
     "part_of": {"type": "string", "description": "Parent or prior todo_ ID or title. Omit for standalone."},
     "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Topic under part_of."},
+    "room_id": {"type": "string", "description": "From Main: the shared chat (room_…) it is for."},
     "tasks": {
       "type": "array",
       "minItems": 1,
@@ -18,6 +19,7 @@ Hand out tracked work in the owner's language with machine, cwd and done_when, t
         "required": ["title", "prompt", "machine", "done_when"],
         "properties": {
           "title": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "description": "Short label without model or machine."},
+          "public_title": {"type": "string", "maxLength": 80, "description": "For a shared chat: what the others there read."},
           "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits and facts. Rules are added."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID."},
           "repo": {"type": "string"},

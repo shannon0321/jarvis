@@ -35,7 +35,7 @@ import (
 // planTaskOf is a task as task_plan's arguments have it (planwire), as the plan keeps it. Its todo_id is the todo to
 // run on (PlanTask.ReuseTodo); the plan's own todo_id, the todo a started task became, is the hub's to set.
 func planTaskOf(w planwire.Task) PlanTask {
-	t := PlanTask{ContextPolicy: w.ContextPolicy, Title: w.Title, Prompt: w.Prompt, Machine: w.Machine, MachinePolicy: strings.TrimSpace(w.MachinePolicy), Cwd: w.Cwd, CreateDir: w.CreateDir, DoneWhen: w.DoneWhen,
+	t := PlanTask{ContextPolicy: w.ContextPolicy, Title: w.Title, PublicTitle: strings.TrimSpace(w.PublicTitle), Prompt: w.Prompt, Machine: w.Machine, MachinePolicy: strings.TrimSpace(w.MachinePolicy), Cwd: w.Cwd, CreateDir: w.CreateDir, DoneWhen: w.DoneWhen,
 		Role: w.Role, Tier: w.Tier, Model: w.Model, Effort: w.Effort, ReuseTodo: strings.TrimSpace(w.TodoID), Supersedes: strings.TrimSpace(w.Supersedes),
 		PartOf: w.PartOf, After: w.After, OnDone: w.OnDone, Resources: w.Resources,
 		AutoSupervisor: w.Supervisor, Phase: w.Phase, Effects: slices.Compact(slices.Sorted(slices.Values(w.Effects))),
@@ -80,6 +80,24 @@ func (s *Service) toolTaskPlanFrom(ctx context.Context, machine, sessionID strin
 		problems = appendTaskError(problems, i, err)
 		t.Attachments = paths
 		tasks[i] = t
+	}
+	var chat struct {
+		RoomID string `json:"room_id"`
+	}
+	_ = json.Unmarshal(args, &chat) // decoded and checked above
+	titles := make([]string, len(tasks))
+	for i, t := range tasks {
+		titles[i] = t.PublicTitle
+	}
+	room, err := s.roomAgent.PlanRoom(ctx, sessionID, chat.RoomID, titles)
+	if err != nil {
+		problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, err))
+	}
+	outside := s.roomAgent.Words(sessionID, causality.FromContext(ctx)) != ""
+	for i := range tasks {
+		tasks[i].RoomID = room
+		// A task with an irreversible action was just approved by the owner, and runs as usual.
+		tasks[i].Guarded = len(tasks[i].Effects) == 0 && (outside || s.guardedTodo(ctx, tasks[i].ReuseTodo, tasks[i].Supersedes))
 	}
 	return s.planTasksWithParent(ctx, machine, sessionID, tasks, partOf, nil, problems...)
 }
@@ -415,6 +433,18 @@ func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
 	return d
 }
 
+// guardedTodo says that one of the to-dos ids was planned guarded: what takes its place or goes on with it stays so.
+func (s *Service) guardedTodo(ctx context.Context, ids ...string) bool {
+	for _, id := range ids {
+		if t, ok := s.todoNow(id); ok && id != "" {
+			if p, i, err := s.currentPlanAssignment(ctx, t); err == nil && p.Tasks[i].Guarded {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // fitNewAgent checks what a new Agent for task t would run on and settles its computer, launcher and permission mode.
 func (s *Service) fitNewAgent(ctx context.Context, sessionID string, m Device, t *PlanTask) error {
 	if err := s.nameTaskLauncher(ctx, sessionID, m, t); err != nil {
@@ -443,6 +473,12 @@ func (s *Service) fitNewAgent(ctx context.Context, sessionID string, m Device, t
 			t.Permission = configuredMode
 		case fit.allowAllOver(t.Permission):
 			t.Permission = "bypassPermissions"
+		}
+		if t.Guarded { // the card shows the mode it starts in, and a launcher without it is refused now
+			if !fit.supportsPermissionMode(proto.ModeDefault) {
+				return i18n.Err("assistant-models.err_permission_mode_unsupported")
+			}
+			t.Permission = proto.ModeDefault
 		}
 	}
 	// Unset: settled on the computer it lands on, so the card shows what will run (tasks_permission.go).

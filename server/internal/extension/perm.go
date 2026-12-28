@@ -61,7 +61,7 @@ func (p Permissions) validate() error {
 		}
 	}
 	for _, s := range p.Hub {
-		if _, ok := ScopeTitle(s); !ok || s == ScopeDecisionsWrite || s == ScopeA2ACallback || s == ScopeA2ALease {
+		if _, ok := ScopeTitle(s); !ok || s == ScopeDecisionsWrite || s == ScopeA2ACallback || s == ScopeA2ALease || s == ScopeA2ARoom {
 			errs = append(errs, fmt.Errorf("permissions.hub: %q is not a scope of the hub's API (%s, %s<extension id>)", s,
 				strings.Join(HubScopes, ", "), ScopeCallPrefix))
 		}

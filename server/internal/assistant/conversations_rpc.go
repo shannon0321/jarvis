@@ -121,7 +121,8 @@ func (h conversationHost) ConversationLocation(ctx context.Context) *time.Locati
 }
 
 func (h conversationHost) CanReadConversation(ctx context.Context, c proto.Session) bool {
-	return !h.s.isGuest(ctx, c.MachineID, c.SessionID) && !h.s.extensionHidesConversation(ctx, c)
+	// A shared chat's holds a colleague's words and the owner's private notes on them: no extension reads it.
+	return !h.s.isGuest(ctx, c.MachineID, c.SessionID) && !h.s.extensionHidesConversation(ctx, c) && !h.s.isRoomConversation(ctx, c.SessionID)
 }
 
 func (h conversationHost) ConversationOrigins() func(string) string {

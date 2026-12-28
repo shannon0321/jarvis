@@ -25,6 +25,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
@@ -423,7 +424,7 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 		switch kind := s.conversationKind(ctx, machine, session, role); {
 		case born == "":
 			if policy != nil {
-				access.Policy = access.Policy.Under(policy.For(kind))
+				access.Policy = access.Policy.Under(policy.For(kind.Policy()))
 			}
 		case derived != nil && derived.Extends == kind:
 			access.Policy = access.Policy.Under(derived)
@@ -442,10 +443,16 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 
 // conversationKind is what the disclosure table and the owner's tool policy key a conversation of role by.
 func (s *Service) conversationKind(ctx context.Context, machine, session string, role sessioncap.Role) sessioncap.Kind {
-	if role == sessioncap.Assistant && s.dispatchConversationClass(ctx, machine, session) == dispatchClassScheduled {
+	if role != sessioncap.Assistant {
+		return sessioncap.Kind(role)
+	}
+	if _, chat := s.roomAgent.RoomOf(session); chat {
+		return sessioncap.KindRoom
+	}
+	if s.dispatchConversationClass(ctx, machine, session) == dispatchClassScheduled {
 		return sessioncap.KindScheduled
 	}
-	return sessioncap.Kind(role)
+	return sessioncap.KindAssistant
 }
 
 // Discovery with a cursor must distinguish a denied/empty list from a failed
@@ -690,6 +697,12 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 			fence.class, fence.mutates = "", true
 		}
 	}
+	switch s.roomAgent.Rights(call.SessionID, cause, fence.class, call.Arguments) { // a colleague's words are behind it
+	case roomagent.Pass:
+		return ctx, nil
+	case roomagent.AskOwner:
+		fence.class, fence.mutates = "", true
+	}
 	args := i18n.Args{"tool": call.Name}
 	refuse := func(reason string) error { return i18n.Err("assistant-causality."+reason, args) }
 	switch causality.Fence(cause, fence.class, call.Arguments, fence.mutates, checked.Session != "" && s.elicitationReachable()) {
@@ -909,6 +922,8 @@ func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 		}
 	case "decisions":
 		return s.decisionTool
+	case "rooms":
+		return s.roomTool
 	case "rollover":
 		return s.rolloverTool
 	case "a2a":
@@ -939,6 +954,12 @@ func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 		}
 		return handler(s, ctx, machine, self, args)
 	}
+}
+
+// roomTool answers a conversation's tools of the chats shared with colleagues (assistant/rooms/roomagent).
+func (s *Service) roomTool(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+	text, err := s.roomAgent.Tool(ctx, call.SessionID, name, args)
+	return proto.TextResult(text, false), err
 }
 
 // knowledgeTool answers a session's knowledge tools: only the main conversation writes the owner's rules,

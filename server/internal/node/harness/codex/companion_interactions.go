@@ -48,6 +48,11 @@ func (p *companion) requestCard(s *companionSession, message Message) {
 	}
 	key := string(message.ID)
 	r.mu.Lock()
+	if reply, own := ownToolApproval(s, message.Method, params); own {
+		r.mu.Unlock()
+		p.wire.Reply(message.ID, reply)
+		return
+	}
 	now := r.cfg.Clock.Now().UTC()
 	hash := sha256.Sum256([]byte(s.row.SessionID + "\x00" + key + "\x00" + cmp.Or(params.ItemID, params.ElicitationID, params.ServerName)))
 	card := proto.Interaction{ID: fmt.Sprintf("ix_%x", hash[:16]), SessionID: s.row.SessionID, Cwd: s.row.Cwd,

@@ -160,13 +160,14 @@ type assistantLink struct{ h *Hub }
 // cards' switches and the finished push's timings (hub.json's, the hub's), the user's language. The manager's own
 // sections (owner, notes, agents, models, a card's wait) are in its manager.json, not here (AGENTS/operations/config.md
 // "manager.json").
-func (l assistantLink) Hello(context.Context) (assistantwire.Hello, error) {
+func (l assistantLink) Hello(ctx context.Context) (assistantwire.Hello, error) {
 	h := l.h
 	// SecretHandoffGate: this hub checks who approves a hand-off card (secret_handoff.go). ArchivedApart: it takes a
 	// machine's archived rows apart from its list (fleet.archived, fleet_link.go).
 	// QuietPush: this hub's push tiering switch, which the managers follow for what is not a hub push (cards they
 	// post, cards they hand up); a change sends manager.updated.
-	out := assistantwire.Hello{Locale: string(h.userLang()), SecretHandoffGate: true, ArchivedApart: true, QuietPush: h.push.pushGradingOn()}
+	out := assistantwire.Hello{Locale: string(h.userLang()), SecretHandoffGate: true, ArchivedApart: true, QuietPush: h.push.pushGradingOn(),
+		AssistantLook: h.assistantLook(ctx)}
 	if m, ok := h.mutesEvent(); ok { // the hub's mutes, before the manager pushes anything (fleet_link.go)
 		out.Mutes = m.Mutes
 	}

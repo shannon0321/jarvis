@@ -31,6 +31,9 @@ const (
 	// PickAnswer is the owner's answer to a question Persona queued (Ask, InternalSource only): completed at once,
 	// kept as a decision of its to-do, and the work that asked is woken with it; the main conversation relays nothing.
 	PickAnswer = "answer"
+	// PickRelease sends the words a shared chat's conversation held for the owner (release.go, InternalSource only):
+	// completed at once, delivered to the chat, and nothing is woken.
+	PickRelease = "release"
 )
 
 // ActionCustom is the reserved action_id for a free-form owner decision ("Other / custom instruction").
@@ -198,6 +201,11 @@ type CompleteRequest struct {
 	Evidence []Evidence `json:"evidence,omitempty"`
 }
 
+// Message is the exact words a release card sends.
+type Message struct {
+	Text string `json:"text"`
+}
+
 // Decision is one decision as the apps and the tools read it.
 type Decision struct {
 	ID                 string          `json:"id"`
@@ -225,6 +233,9 @@ type Decision struct {
 	Payload            json.RawMessage `json:"payload,omitempty"`
 	CreatedAt          time.Time       `json:"created_at"`
 	UpdatedAt          time.Time       `json:"updated_at"`
+	// RoomID is the chat shared with a colleague the decision is about; Message the words it would send there.
+	RoomID  string   `json:"room_id,omitempty"`
+	Message *Message `json:"message,omitempty"`
 }
 
 // Error is a refusal with the HTTP status and the stable code its route answers.

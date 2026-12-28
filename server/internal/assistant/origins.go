@@ -19,9 +19,9 @@ import (
 
 // Where an assistant conversation comes from (AGENTS/protocol/protocol.md "Origin of assistant chats", #3264): the user's own (the app,
 // a channel's /new) or one the hub opened by itself (a historical Inbox chat, a scheduled task, conversation_new, a
-// plugin's /agent). The apps keep the user's in "Recent" and fold the others away. An origin is noted when the hub starts
-// the conversation and never changes; conversations from before are backfilled from what the hub can still tell
-// (backfillOrigins), and what it can't is the user's.
+// plugin's /agent, a chat shared with a colleague, which is listed nowhere). The apps keep the user's in "Recent" and
+// fold the others away. An origin is noted when the hub starts the conversation and never changes; conversations from
+// before are backfilled from what the hub can still tell (backfillOrigins), and what it can't is the user's.
 //
 // The origins live in the assistant's store (settings assistant.origins) and go to the hub in the snapshot, like
 // the titles.
@@ -37,6 +37,8 @@ const (
 	OriginSpawned   = "spawned"
 	OriginLarkAgent = "lark_agent"
 	OriginExtension = "extension"
+	// OriginRoom is the assistant's conversation of a chat shared with a colleague (assistant/rooms/roomagent).
+	OriginRoom = proto.OriginRoom
 )
 
 // purposeLarkAgent is the model purpose the Feishu plugin's /agent conversations run under.
@@ -172,6 +174,18 @@ func (s *Service) originNoted(ctx context.Context, machine, id string) bool {
 	}
 	o := b.m[id]
 	return o != nil && (o.MachineID == "" || o.MachineID == machine)
+}
+
+// isRoomConversation: id is the conversation of a chat shared with a colleague.
+func (s *Service) isRoomConversation(ctx context.Context, id string) bool {
+	b := &s.origins
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.originsLocked(ctx) {
+		return false
+	}
+	o := b.m[id]
+	return o != nil && o.Origin == OriginRoom
 }
 
 func (s *Service) recordedInbox(ctx context.Context, machine, id string) bool {

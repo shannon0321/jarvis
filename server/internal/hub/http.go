@@ -442,7 +442,7 @@ func logRequests(h *Hub, next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, status: 200, lang: lang}
 		next.ServeHTTP(sw, r)
 		// Auth and ingress refusals are logged by securityError (masked, rate limited), WebSocket ones included.
-		if !sw.securityFailure && (sw.status >= 400 || (!longLived(r) && time.Since(start) > 2*time.Second)) {
+		if !sw.securityFailure && (sw.status >= 400 || h.slow(r, time.Since(start))) {
 			path := loggedPath(r.URL.Path)
 			why, outcome := "", strconv.Itoa(sw.status)
 			if sw.status >= 500 || sw.status == http.StatusConflict {
@@ -513,6 +513,11 @@ func loggedPath(p string) string {
 		}
 	}
 	return p
+}
+
+// slow reports that a request that took so long is worth a line of its own.
+func (h *Hub) slow(r *http.Request, took time.Duration) bool {
+	return took > 2*time.Second && !longLived(r) && !h.waitingRoute(r)
 }
 
 // longLived requests (WebSockets, a plugin's sockets and streams, a forwarded port's

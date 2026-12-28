@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,9 +18,11 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/readsize"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
@@ -665,6 +668,109 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 		go s.releaseAsksForInput(to, true)
 	}
 	return nil
+}
+
+// roomConversations are the conversations of the chats shared with colleagues (assistant/rooms/roomagent). A chat's
+// lines do not wait in the relay queue: the chat knows what its conversation has not read and tells it again when free.
+type roomConversations struct{ s *Service }
+
+func (c roomConversations) Row(ctx context.Context, session string) (proto.Session, bool) {
+	return c.s.session(ctx, c.s.conversationMachine(ctx, session, ""), session)
+}
+
+func (c roomConversations) Look(ctx context.Context, session string) roomagent.Seen {
+	machine := c.s.conversationMachine(ctx, session, "")
+	if row, ok := c.s.session(ctx, machine, session); ok && row.Assistant && !row.IsDeleted() && !c.s.conversationDeleted(ctx, session) {
+		return roomagent.Seen{Known: true, Busy: c.s.relayBusy(machine, row)}
+	}
+	return roomagent.Seen{Gone: c.s.conversationDeletedOrGone(ctx, session)}
+}
+
+// Start opens a chat's conversation under id, in the assistant's directory with its instructions, named after the chat.
+func (c roomConversations) Start(ctx context.Context, id string, m roomagent.Message) (string, error) {
+	sess, err := c.s.startConversation(c.s.roomTurn(ctx, m), startParams{Text: m.Text, Source: &m.Source, Origin: OriginRoom,
+		NewSessionID: id, PermissionMode: proto.ModeDefault})
+	if err != nil {
+		return "", err
+	}
+	c.s.titleSet(sess.MachineID, sess.SessionID, m.Title, titleByAssistant)
+	c.s.mcpChanges.notify() // its list of tools is a chat's
+	return sess.SessionID, nil
+}
+
+func (c roomConversations) Send(ctx context.Context, session string, m roomagent.Message) error {
+	s, ctx := c.s, c.s.roomTurn(ctx, m)
+	machine := s.conversationMachine(ctx, session, "")
+	params := map[string]any{"session_id": session, "text": m.Text, "message_source": &m.Source, "resume_only": true, "once_id": m.OnceID}
+	pick, kept, err := s.readModelPick(ctx, machine, session)
+	if err != nil {
+		return err
+	}
+	if !kept && proto.IsExternalLauncher(pick.Launcher) {
+		return i18n.Err("external-adapter.scope_required")
+	}
+	if kept {
+		if err := s.relayOnPick(ctx, machine, session, params, pick); err != nil {
+			return err
+		}
+	}
+	return s.call(ctx, machine, DeviceAssistantSend, params, nil)
+}
+
+// chatModeCalls are the node calls that start a conversation or change how it runs.
+var chatModeCalls = map[string]bool{DeviceAssistantSend: true, DeviceSessionSend: true, DeviceSessionSendOnce: true,
+	proto.MethodSessionSendUnseen: true, proto.MethodSessionSteer: true, assistantwire.DeviceAssistantAnswerAgain: true,
+	"session.modes": true, "session.start": true, "session.resume": true}
+
+// fixChatMode keeps a shared chat's conversation in the default permission mode, whatever the call names: a
+// colleague's words are behind its turns, so a command, a write or a fetch of the CLI's own asks the owner.
+func (s *Service) fixChatMode(ctx context.Context, method string, params map[string]any) bool {
+	if !chatModeCalls[method] {
+		return false
+	}
+	var id string
+	for _, key := range []string{"session_id", "new_session_id", "resume_session_id"} {
+		if id, _ = params[key].(string); id != "" {
+			break
+		}
+	}
+	if !s.chatConversation(ctx, id) {
+		return false
+	}
+	params["permission_mode"] = proto.ModeDefault
+	return true
+}
+
+// fixChatModeRaw is fixChatMode for a call of the app's, as the hub relays it.
+func (s *Service) fixChatModeRaw(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, bool) {
+	var params map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if !chatModeCalls[method] || dec.Decode(&params) != nil || !s.fixChatMode(ctx, method, params) {
+		return nil, false
+	}
+	out, err := json.Marshal(params)
+	return out, err == nil
+}
+
+// chatConversation: id is the conversation of a chat shared with a colleague, now or once.
+func (s *Service) chatConversation(ctx context.Context, id string) bool {
+	if id == "" {
+		return false
+	}
+	_, ok := s.roomAgent.RoomOf(id)
+	return ok || s.isRoomConversation(ctx, id)
+}
+
+// roomTurn is ctx as the turn m starts is: the owner's own words, or what a colleague's words caused.
+func (s *Service) roomTurn(ctx context.Context, m roomagent.Message) context.Context {
+	in := turnctx.Input{ID: m.OnceID, Origin: turnctx.System, Kind: proto.SourceRoom, Title: m.Source.Title}
+	if m.Owner != nil {
+		in.Origin, in.Owner = turnctx.Owner, &turnctx.OwnerInput{MessageID: m.Owner.ID, Text: m.Owner.Text}
+	} else if m.Cause.Trust != "" {
+		ctx = causality.WithContext(ctx, m.Cause)
+	}
+	return withTurnInput(ctx, in)
 }
 
 // relayDeliveryText is what a relayed message says in the conversation: a notice, a supervision message and an answer

@@ -228,7 +228,8 @@
       "legacy": [
         "todo",
         "decision",
-        "pairing"
+        "pairing",
+        "room"
       ]
     },
     "expected": {

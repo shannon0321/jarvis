@@ -48,12 +48,12 @@ func TestDenyDirs(t *testing.T) {
 		t.Fatalf("a conversation of the track is denied its own: %q", rules)
 	}
 
-	flags := n.claudeAssistantMCPAndTools("sess-123", assistant, true)
+	flags := n.claudeAssistantMCPAndTools("sess-123", assistant, true, "")
 	i := slices.Index(flags, "--disallowedTools")
 	if i < 0 || !slices.Contains(flags[i+1:], "Read(/"+finance+"/**)") || slices.Contains(flags[i+1:], "--disallowedTools") {
 		t.Fatalf("flags %q", flags)
 	}
-	if flags := n.claudeAssistantMCPAndTools("sess-123", finance, true); slices.ContainsFunc(flags, func(f string) bool { return strings.HasPrefix(f, "Read(") }) {
+	if flags := n.claudeAssistantMCPAndTools("sess-123", finance, true, ""); slices.ContainsFunc(flags, func(f string) bool { return strings.HasPrefix(f, "Read(") }) {
 		t.Fatalf("a track conversation's flags deny its own files: %q", flags)
 	}
 

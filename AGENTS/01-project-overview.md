@@ -37,6 +37,9 @@ node ◀── unix sockets ──▶ local agents (hooks, MCP server, runtimes)
 | `persona-projects` | A separate team-documents service with its own database. |
 | `password-wasm` | The browser's password client, built to WebAssembly for the web app. |
 
+A chat shared with a colleague joins two installations: the member's manager calls one route of the host's hub
+([Shared chats](protocol/rooms.md)).
+
 Hub, manager and node are deployed at different moments, so two parts of different versions talk to each other all
 the time. That is why `06-wire-contracts-and-extensions.md` matters for almost every change that crosses a process.
 

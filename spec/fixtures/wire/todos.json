@@ -927,5 +927,39 @@
         "/decisions/1/source": "supervisor"
       }
     }
+  },
+  {
+    "name": "todo_shared_chat",
+    "description": "A to-do of a shared chat names the chat and what the others there read on its card.",
+    "source": [
+      "server/internal/assistant/todo/item.go: Todo"
+    ],
+    "derived": true,
+    "decoder": "todo_supervision",
+    "input": {
+      "todos": [
+        {
+          "id": "example-chat-todo",
+          "title": "Check the export job",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "pinned_at": null,
+          "spaces": null,
+          "agents": null,
+          "quiet": false,
+          "room_id": "room_0123456789abcdef01234567",
+          "public_title": "Checking the export"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/todos/0/public_title": "Checking the export",
+        "/todos/0/room_id": "room_0123456789abcdef01234567"
+      }
+    }
   }
 ]

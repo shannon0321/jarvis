@@ -1,0 +1,8 @@
+{
+  "conversation_title": "与 {name} 的共享对话",
+  "release_title": "把这段话发给 {name}？",
+  "release_send": "发送",
+  "release_keep": "不发",
+  "push_subtitle": "共享对话",
+  "asked_note": "在共享对话里问的：\n{text}"
+}

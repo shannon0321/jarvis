@@ -1,0 +1,379 @@
+package rooms
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
+)
+
+// What the assistant's side of the rooms does with them.
+
+// retries are the pauses before a turn that failed is told again; after the last, a new line tries again.
+var retries = [...]time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 30 * time.Minute}
+
+// personOf is a side as a page shows it.
+func personOf(p roomstore.Person) assistantwire.RoomPerson {
+	var profile assistantwire.RoomProfile
+	_ = json.Unmarshal(p.Profile, &profile)
+	out := assistantwire.RoomPerson{Side: p.Side, Name: profile.Name, Assistant: profile.Assistant, Hue: profile.Hue, Look: profile.Look}
+	if data, ok := photoData(profile.Photo); ok {
+		out.Photo = photoHash(data)
+	}
+	return out
+}
+
+func photoHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// view is r as this side knows it.
+func (d *Domain) view(ctx context.Context, r roomstore.Room, me string) (Room, error) {
+	mine, _ := person(r, me)
+	out := Room{ID: r.ID, State: state(r), Me: personOf(mine), Session: r.Session, At: r.Created}
+	for _, p := range r.People {
+		if p.Side != me {
+			out.Others = append(out.Others, personOf(p))
+		}
+	}
+	unread, last, err := d.store().Unread(ctx, r.ID, me, r.Seen)
+	if !last.IsZero() {
+		out.At = last
+	}
+	out.Unread = unread
+	return out, err
+}
+
+// linesOf are lines with who wrote them.
+func linesOf(lines []roomstore.Line, r roomstore.Room, me string) []LineOf {
+	people := map[string]assistantwire.RoomPerson{}
+	for _, p := range r.People {
+		people[p.Side] = personOf(p)
+	}
+	out := make([]LineOf, 0, len(lines))
+	for _, l := range lines {
+		who := people[l.Side]
+		v := LineOf{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Name: who.Name, Assistant: l.Assistant, Mine: l.Side == me,
+			At: l.At, Held: l.Held}
+		if l.Assistant {
+			v.Name = who.Assistant
+		}
+		switch l.Kind {
+		case assistantwire.RoomKindSaid:
+			b := saidBody(l)
+			v.Text, v.Decided = b.Text, b.Decided
+		case assistantwire.RoomKindTask:
+			b := taskBody(l)
+			v.Card, v.Title, v.State = b.Card, b.Title, b.State
+		case assistantwire.RoomKindEvent:
+			v.What = eventBody(l).What
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// roomOfSession is the room whose conversation session is.
+func (d *Domain) roomOfSession(ctx context.Context, session string) (roomstore.Room, bool, error) {
+	st := d.store()
+	if session == "" || st == nil {
+		return roomstore.Room{}, false, nil
+	}
+	rooms, err := st.Rooms(ctx)
+	i := slices.IndexFunc(rooms, func(r roomstore.Room) bool { return r.Session == session && r.Removed == nil })
+	if err != nil || i < 0 {
+		return roomstore.Room{}, false, err
+	}
+	return rooms[i], true, nil
+}
+
+// OfSession is the room whose conversation session is.
+func (d *Domain) OfSession(session string) (Room, bool) {
+	ctx, cancel := context.WithTimeout(d.background(), 10*time.Second)
+	defer cancel()
+	r, found, err := d.roomOfSession(ctx, session)
+	if err != nil || !found {
+		if err != nil {
+			d.deps.Logf("rooms: session %s: %v", session, err)
+		}
+		return Room{}, false
+	}
+	me, err := d.self(ctx)
+	if err != nil {
+		return Room{}, false
+	}
+	room, err := d.view(ctx, r, me)
+	return room, err == nil
+}
+
+// Conversations are the chats' conversations, each with its chat, read without counting anything.
+func (d *Domain) Conversations(ctx context.Context) (map[string]string, error) {
+	st := d.store()
+	if st == nil {
+		return nil, nil
+	}
+	rooms, err := st.Rooms(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, r := range rooms {
+		if r.Session != "" && r.Removed == nil {
+			out[r.Session] = r.ID
+		}
+	}
+	return out, nil
+}
+
+// List is every room, the latest first.
+func (d *Domain) List(ctx context.Context) ([]Room, error) {
+	st := d.store()
+	if st == nil {
+		return nil, nil
+	}
+	me, err := d.self(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rooms, err := st.Rooms(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []Room
+	for _, r := range rooms {
+		if r.Removed != nil {
+			continue
+		}
+		room, err := d.view(ctx, r, me)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, room)
+	}
+	slices.SortStableFunc(out, func(a, b Room) int { return b.At.Compare(a.At) })
+	return out, nil
+}
+
+// Read is who is in room, its cards, and its lines: those after a number, or the newest ones without one, our own that
+// have not left last. At most 50 lines or 16 KB.
+func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, error) {
+	r, me, err := d.find(ctx, room)
+	if err != nil {
+		return Page{}, err
+	}
+	view, err := d.view(ctx, r, me)
+	if err != nil {
+		return Page{}, err
+	}
+	st := d.store()
+	newest, older, err := st.Page(ctx, room, 0, readLines)
+	if err != nil {
+		return Page{}, err
+	}
+	// Ours that have not left, but for the words the owner holds back.
+	var unsent []roomstore.Line
+	numbered := newest[:0:0]
+	for _, l := range newest {
+		switch {
+		case l.Seq != 0:
+			numbered = append(numbered, l)
+		case l.Held == "" || l.Held == assistantwire.RoomHeldOwner:
+			unsent = append(unsent, l)
+		}
+	}
+	page := Page{Room: view}
+	var lines []roomstore.Line
+	if after > 0 {
+		if numbered, err = st.After(ctx, room, after, readLines+1); err != nil {
+			return Page{}, err
+		}
+		lines = fit(append(numbered, unsent...))
+		page.More = len(lines) < len(numbered)
+	} else {
+		all := append(numbered, unsent...)
+		slices.Reverse(all)
+		lines = fit(all)
+		slices.Reverse(lines)
+		page.Earlier = older || len(lines) < len(all)
+	}
+	cards, err := st.Cards(ctx, room)
+	if err != nil {
+		return Page{}, err
+	}
+	cards = slices.DeleteFunc(cards, func(c roomstore.Line) bool { return taskBody(c).State == assistantwire.RoomCardGone })
+	page.Lines, page.Cards = linesOf(lines, r, me), linesOf(cards, r, me)
+	return page, nil
+}
+
+// fit is the first of lines that a read holds.
+func fit(lines []roomstore.Line) []roomstore.Line {
+	size, n := 0, 0
+	for n < len(lines) && n < readLines {
+		if size += len(lineText(lines[n])); size > readBytes && n > 0 {
+			break
+		}
+		n++
+	}
+	return lines[:n:n]
+}
+
+// Free says that session's turn ended: what waited for it goes in now.
+func (d *Domain) Free(session string) {
+	r, found, err := d.roomOfSession(d.background(), session)
+	if err != nil || !found {
+		return
+	}
+	changed := false
+	d.with(r.ID, func(l *live) {
+		l.busy = false
+		l.freed++
+		changed, l.mine = l.mine != "", ""
+	})
+	if changed {
+		d.touched(r.ID)
+		d.send(r.ID)
+	}
+	d.tell(r.ID)
+}
+
+// Doing is what everybody may know of session's turn (assistantwire.RoomThinking…), "" when it is over.
+func (d *Domain) Doing(session, doing string) {
+	if doing != theirNow(doing) {
+		return
+	}
+	r, found, err := d.roomOfSession(d.background(), session)
+	if err != nil || !found {
+		return
+	}
+	changed := false
+	d.with(r.ID, func(l *live) { changed, l.mine = l.mine != doing, doing })
+	if changed {
+		d.touched(r.ID)
+		d.send(r.ID)
+	}
+}
+
+// tell puts what our assistant has not read into the room's conversation, one turn at a time.
+func (d *Domain) tell(room string) {
+	start := false
+	d.with(room, func(l *live) {
+		if l.telling {
+			l.again = true
+		} else {
+			l.telling, start = true, true
+		}
+	})
+	if !start {
+		return
+	}
+	d.spawn(func() {
+		for again := true; again; {
+			d.turn(d.background(), room)
+			d.with(room, func(l *live) {
+				again, l.again = l.again && !l.busy, false
+				l.telling = again
+			})
+		}
+	})
+}
+
+// turn tells the conversation of an open room what it has not read, when that wakes it, or makes the conversation when
+// there is none.
+func (d *Domain) turn(ctx context.Context, room string) {
+	st := d.store()
+	me, err := d.self(ctx)
+	if st == nil || err != nil {
+		return
+	}
+	r, found, err := st.Room(ctx, room)
+	if err != nil || !found || state(r) != assistantwire.RoomStateOpen {
+		return
+	}
+	last, err := st.Last(ctx, room)
+	if err != nil {
+		d.deps.Logf("rooms: %s: %v", room, err)
+		return
+	}
+	var waiting bool
+	d.with(room, func(l *live) { waiting = l.busy || d.now().Before(l.retryAt) || l.gaveUp > 0 && last <= l.gaveUp })
+	if waiting {
+		return
+	}
+	talk, err := st.Talk(ctx, room, talkLines)
+	if err != nil {
+		d.deps.Logf("rooms: %s: %v", room, err)
+		return
+	}
+	if r.Session != "" && !wakes(talk, me, r.Heard) {
+		return
+	}
+	newest, more, err := st.Page(ctx, room, 0, talkLines)
+	if err != nil {
+		d.deps.Logf("rooms: %s: %v", room, err)
+		return
+	}
+	unread := slices.DeleteFunc(newest, func(l roomstore.Line) bool { return l.Seq <= r.Heard })
+	for _, l := range unread {
+		last = max(last, l.Seq) // a line that came since last was read is told now, not again
+	}
+	told, earlier := forTurn(unread, me)
+	if more && len(unread) > 0 && unread[0].Seq > r.Heard+1 {
+		earlier = true
+	}
+	view, err := d.view(ctx, r, me)
+	if err != nil {
+		d.deps.Logf("rooms: %s: %v", room, err)
+		return
+	}
+	turn := Turn{Room: view, Session: r.Session, OnceID: fmt.Sprintf("room:%s:%d-%d", room, r.Heard, last),
+		Lines: linesOf(told, r, me), Earlier: earlier}
+	if !earlier { // what was left out may be a colleague's words
+		turn.Owner = ownersTurn(told, me)
+	}
+	var freed int
+	d.with(room, func(l *live) { freed = l.freed })
+	session, err := d.deps.Tell(ctx, turn)
+	if errors.Is(err, ErrBusy) && r.Session != "" {
+		d.with(room, func(l *live) { l.busy = l.freed == freed })
+		return
+	}
+	if err == nil && session == "" {
+		err = errors.New("no conversation")
+	}
+	if err != nil {
+		d.retry(room, last)
+		d.deps.Logf("rooms: %s: tell: %v", room, err)
+		return
+	}
+	d.with(room, func(l *live) { l.tries, l.gaveUp, l.retryAt = 0, 0, time.Time{} })
+	if err := st.SetHeard(ctx, room, last); err != nil {
+		d.deps.Logf("rooms: %s: %v", room, err)
+	}
+	if session != r.Session {
+		if err := st.SetSession(ctx, room, session); err != nil {
+			d.deps.Logf("rooms: %s: %v", room, err)
+		}
+		d.touched(room)
+	}
+}
+
+// retry plans a failed turn's next try, or gives up until a line after last.
+func (d *Domain) retry(room string, last int64) {
+	d.with(room, func(l *live) {
+		if l.tries == len(retries) {
+			l.tries, l.gaveUp, l.retryAt = 0, max(last, 1), time.Time{}
+			return
+		}
+		l.retryAt = d.now().Add(retries[l.tries])
+		l.tries++
+	})
+	d.poke()
+}

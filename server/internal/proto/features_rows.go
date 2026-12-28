@@ -16,6 +16,8 @@ const (
 	RowsTodo     = "todo"
 	RowsDecision = "decision"
 	RowsPairing  = "pairing"
+	// RowsRoom is a chat shared with a colleague (assistantwire.RoomRow).
+	RowsRoom = "room"
 )
 
 // Row is one row of a set, opaque to the hub.

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnpush"
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -75,7 +76,19 @@ func (s *Service) noteStop(machine, sid string, p map[string]any) {
 // is a timer: a goroutine asleep through it would hold a stack per pending turn end (#2472).
 func (s *Service) notifyFinished(machine, id string, gen int) {
 	t := s.notifyTimings()
-	s.afterTurnCompletion(t.doneDelay(), func() { s.notifyFinishedNow(machine, id, gen, t) })
+	inChat := s.answeredInChat(id) // read while the turn is still the current one
+	s.afterTurnCompletion(t.doneDelay(), func() { s.notifyFinishedNow(machine, id, gen, t, inChat) })
+}
+
+// answeredInChat: the turn of a shared chat's conversation that just ended was brought the chat's lines, or the
+// owner's answer to a decision: what it says goes to the chat, and a push of its end would tell the owner nothing. A
+// turn the owner's own message started is still theirs to hear of.
+func (s *Service) answeredInChat(session string) bool {
+	if _, chat := s.roomAgent.RoomOf(session); !chat {
+		return false
+	}
+	t, ok := s.turnCtx.Current(session)
+	return ok && (t.Kind == proto.SourceRoom || t.Decided && t.Starter != turnctx.Owner)
 }
 
 // afterTurnCompletion owns a delayed completion so a fixture can stop one still pending and drain one already running
@@ -102,7 +115,7 @@ func (s *Service) afterTurnCompletion(delay time.Duration, run func()) {
 }
 
 // notifyFinishedNow is notifyFinished once its delay is over, with the timings it was read with.
-func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings) {
+func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings, inChat bool) {
 	sess, ok := s.decoratedSession(machine, id)
 	if ok && s.completionChildrenRunning(machine, sess) {
 		// Only the completion decision uses this copy; session state and reports stay intact.
@@ -120,9 +133,10 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings)
 	if w := sess.Wait; ok && !sess.Assistant && w != nil && (w.Kind == assistantwire.TodoWaitKindTimer || w.Kind == assistantwire.TodoWaitKindCommand) {
 		return // an Agent that wakes itself is not done: the end after that is the one told. A conversation has answered
 	}
-	// Bot turns are answered in the bot. Quiet tasks report in the main conversation (taskTurnEnded, #1731).
+	// Bot turns are answered in the bot, a shared chat's in the chat. Quiet tasks report in the main conversation
+	// (taskTurnEnded, #1731).
 	// The turn is over all the same: its start and its report mark are not the next turn's (#4133).
-	if !ok || s.channelAnsweredPush(id) || s.quietSession(machine, id) || sess.IsSupervisor() {
+	if !ok || inChat || s.channelAnsweredPush(id) || s.quietSession(machine, id) || sess.IsSupervisor() {
 		// Background work still running: the turn its reports start is this one's end (as settle holds it).
 		if !ok || sess.Status != proto.StatusWorking && !backgroundRunning(sess) {
 			if start, dropped := s.turnsBook().Drop(machine+"/"+id, gen); dropped {

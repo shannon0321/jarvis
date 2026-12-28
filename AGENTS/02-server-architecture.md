@@ -69,8 +69,11 @@ one stable package. The root supplies capabilities through interfaces defined by
 | `assistant/rowsync`, `hub/syncrows` | The changed rows of the shared lists: what the manager sends of them, and the hub's bounded in-memory relay to the apps |
 | `assistant/uiprefs` | The extension cards' arrangement and the browser preferences every app follows, their revisions and checks |
 | `assistant/owner` | The owner's name, photo and colour, and their checks |
+| `assistant/rooms`, `db/roomstore` | Chats shared with a colleague on another installation: their lines, the exchange between the two hubs, when the assistant is told ([Shared chats](protocol/rooms.md)) |
+| `assistant/roomlink` | A shared chat's call to the colleague's hub: the guarded request, its limits and what a refusal comes to |
 | `assistant/tasks`, `assistant/supervision`, `assistant/conversation` | Placement, brief clocks and launch, supervisor queues and review, conversation relays |
 | `assistant/continuity`, `assistant/rollover` | What a conversation that lost its context forgets and is given back; when the main one goes on in a fresh native segment |
+| `assistant/rooms/roomagent` | The assistant in a chat shared with a colleague: its conversation there, its tools, the task cards, the words held for the owner, what the colleague sees it at, the push and the look at the owner's line ([Shared chats](protocol/rooms.md)) |
 | `node/harness`, `node/gates`, `node/computeruse` | Native driver behavior, approvals and grants, desktop interactions |
 | `node/machine`, `node/files` | Machine observations and worktrees, path policy and mutations |
 | `node/assistantrt`, `node/sessions` | Headless lifecycle, queue and recovery, session state, history and watches |

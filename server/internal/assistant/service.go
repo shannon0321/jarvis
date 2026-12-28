@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -8,12 +9,16 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
+	"github.com/shannon0321/jarvis/server/internal/a2aengine"
+	"github.com/shannon0321/jarvis/server/internal/a2awire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/a2aproject"
 	"github.com/shannon0321/jarvis/server/internal/assistant/acceptance"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
@@ -45,6 +50,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/references"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
+	"github.com/shannon0321/jarvis/server/internal/assistant/roomlink"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rowsync"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rulefiles"
 	"github.com/shannon0321/jarvis/server/internal/assistant/saved"
@@ -69,7 +77,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/uiprefs"
 	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/egressguard"
+	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -123,6 +134,10 @@ type Options struct {
 	MachineControls  MachineControlPort
 	Wiring           WiringSourcePort
 	AuthRelay        AuthRelayPort
+	// RoomClock is the shared chats' time, and RoomEgress adjusts the guard of their calls to colleagues' hubs; nil:
+	// the wall clock, and the guard as it is. Tests drive a clock of their own and reach their own servers.
+	RoomClock  rooms.Clock
+	RoomEgress func(egressguard.Options) egressguard.Options
 }
 
 // Service is the assistant. It implements Handler.
@@ -132,6 +147,10 @@ type Service struct {
 	decisions         *decisions.Domain
 	rollover          *rollover.Domain
 	peerA2A           *peera2a.Domain
+	rooms             *rooms.Domain     // the chats shared with colleagues
+	roomAgent         *roomagent.Domain // the assistant in them
+	roomRuns          sync.WaitGroup    // what the chats run in the background
+	roomTime          roomagent.Clock   // the assistant's time in the chats; nil: the wall clock, tests replace it
 	ownerInputs       ownerfence.Book
 	lifecycle         *lifecycle.Domain
 	lifecycleHooks    *hookengine.Engine
@@ -426,6 +445,7 @@ func New(o Options) *Service {
 		Inbox: s.inboxView(), HubBase: s.webBase, Sealer: func() peera2a.Sealer { return s.models.secret }, PairingChanged: s.todosPushSoon, Logf: s.logf,
 		Hooks: peerHooks{s}})
 	s.peerA2A.RegisterRoutes(s.handle) // external A2A peers: news back through the decisions' delivery and the Inbox view
+	s.rooms = s.newRooms(o)
 	a2aproject.New(a2aproject.Dependencies{Store: storeOf[a2aproject.Store](s), Logf: s.logf}).RegisterRoutes(s.handle)
 	references.New(references.Dependencies{Store: storeOf[references.Store](s), Source: refSource{s}, Logf: s.logf}).RegisterRoutes(s.handle)
 	s.agents = s.newAgentsDomain()
@@ -524,6 +544,185 @@ func New(o Options) *Service {
 	return s
 }
 
+// newRooms are the chats shared with colleagues (assistant/rooms) and the assistant in them (rooms/roomagent). The
+// connection between hubs gives Me, Call and Revoke.
+func (s *Service) newRooms(o Options) *rooms.Domain {
+	s.roomAgent = s.newRoomAgent()
+	link := roomlink.New(roomlink.Dependencies{Egress: o.RoomEgress})
+	d := rooms.New(rooms.Dependencies{
+		Store: func() rooms.Store {
+			if st, ok := roomstore.Of(s.store()); ok {
+				return st
+			}
+			return nil
+		},
+		// The connection between hubs.
+		Me: s.roomProfile,
+		Call: func(ctx context.Context, to rooms.Link, in assistantwire.RoomSync) (assistantwire.RoomSync, error) {
+			out, err := link.Call(ctx, roomlink.To(to), in)
+			var refusal *roomlink.Refusal
+			if errors.As(err, &refusal) {
+				err = &rooms.Failure{Code: refusal.Code, Err: refusal.Err, After: refusal.After}
+			}
+			return out, err
+		},
+		Revoke: s.endRoomCredential,
+		// The assistant's side of a room.
+		Tell:  func(ctx context.Context, t rooms.Turn) (string, error) { return s.roomAgent.Tell(ctx, t) },
+		Judge: func(ctx context.Context, l rooms.Draft) rooms.Slip { return s.roomAgent.Judge(ctx, l) },
+		Notify: func(ctx context.Context, r rooms.Room, l assistantwire.RoomLine) {
+			s.roomAgent.Notify(ctx, r, l)
+		},
+		Guard: roomGuard,
+		Where: func(ctx context.Context, session string) string {
+			return s.conversationMachine(ctx, session, "")
+		},
+		Changed: func() {
+			s.rows.Changed(proto.RowsRoom)
+			s.roomAgent.Changed()
+		},
+		Spawn:   s.spawnRoom,
+		Manager: cmp.Or(s.id, assistantwire.AssistantID),
+		Sealer:  roomSealer{s},
+		Clock:   o.RoomClock,
+		Logf:    s.logf,
+	})
+	d.Register(s.handle, ownerOnly)
+	return d
+}
+
+func (s *Service) newRoomAgent() *roomagent.Domain {
+	return roomagent.New(roomagent.Dependencies{
+		Rooms:         func() roomagent.Rooms { return s.rooms },
+		Conversations: roomConversations{s}, Todos: roomTodos{s}, Decisions: roomCards{s},
+		Outgoing: s.roomOutgoing, Guard: roomGuard, Decided: s.decidedTurn,
+		Card:   func(session string) bool { return s.blockingInteraction("", session) },
+		Asked:  func(ctx context.Context) (map[string]bool, error) { return s.decisions.RoomsWaiting(ctx) },
+		Checks: s.chatCheckOf, Grants: s.grantsAnswer,
+		Model:    func() roomagent.Model { return lookModel{s} },
+		Push:     s.push,
+		Machine:  func(ctx context.Context, session string) string { return s.conversationMachine(ctx, session, "") },
+		Lang:     s.lang,
+		Location: s.location,
+		Clock:    s.roomTime,
+		Spawn:    s.spawnRoom,
+		Logf:     s.logf,
+	})
+}
+
+// chatCheckOf is the chat whose check agent works on: an open to-do of the chat whose task declares no irreversible
+// action, named by its id or by the session of an Agent on it; "" for none.
+func (s *Service) chatCheckOf(agent string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	on := func(t *Todo) bool {
+		return t.RoomID != "" && (t.ID == agent || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
+			return a.SessionID == agent && a.ReleasedAt == nil && a.DismissedAt == nil
+		}))
+	}
+	for _, t := range s.openTodos(ctx, on) {
+		p, i, err := s.currentPlanAssignment(ctx, t)
+		if err == nil && len(p.Tasks[i].Effects) == 0 {
+			return t.RoomID
+		}
+	}
+	return ""
+}
+
+// grantsAnswer says that an interaction_answer call lets something run: it allows an approval. A denial and the answer
+// to a question do not.
+func (s *Service) grantsAnswer(args json.RawMessage) bool {
+	var a interactionAnswer
+	if json.Unmarshal(args, &a) != nil {
+		return false // the tool refuses it
+	}
+	ix, ok := s.pendingIx(strings.TrimSpace(a.InteractionID))
+	if !ok {
+		return true // not a card this manager holds: take it for an approval
+	}
+	if ix.Kind == proto.IxQuestion {
+		return false
+	}
+	decision, err := ownerfence.ApprovalDecision(ix, a.Answers)
+	return err != nil || decision != assistantwire.ApprovalDeny
+}
+
+// cardWaits tells a shared chat that a card of its conversation opened or closed.
+func (s *Service) cardWaits(ix proto.Interaction) {
+	if s.chatConversation(context.Background(), ix.SessionID) {
+		s.roomAgent.WaitsChanged()
+	}
+}
+
+// spawnRoom runs what the chats do in the background.
+func (s *Service) spawnRoom(fn func()) {
+	s.roomRuns.Add(1)
+	go func() {
+		defer s.roomRuns.Done()
+		fn()
+	}()
+}
+
+// roomGuard is the red line over every text that leaves for a colleague: a password, a key or a private path.
+func roomGuard(text string) string { return a2aengine.ScanParts([]a2awire.Part{{Text: &text}}) }
+
+// roomOutgoing puts the words a conversation is about to send into a shared chat to the owner's rules for messages to
+// other people's Agents (A2ASend), and answers what to send.
+func (s *Service) roomOutgoing(ctx context.Context, session, room, text string) (string, error) {
+	machine := s.conversationMachine(ctx, session, "")
+	return s.sendA2A(ctx, machine, session, causality.FromContext(ctx),
+		hookwire.A2APayload{PeerKind: hookwire.PeerExternal, PeerID: room, Text: text},
+		func(rewritten string) bool {
+			return strings.TrimSpace(rewritten) != "" && utf8.RuneCountInString(rewritten) <= assistantwire.RoomTextMax
+		})
+}
+
+// lookModel is the model of the look at the owner's line: the one that judges Inbox messages (manager.json's
+// inbox.judge_ai over its ai), else the knowledge base's.
+type lookModel struct{ s *Service }
+
+func (m lookModel) Complete(ctx context.Context, system, user string, maxTokens int) (string, error) {
+	client := m.s.purposeModelFor("kb", "rooms.look")
+	if c := m.s.legacyModelConfig(ctx, "legacy.judge"); c.BaseURL != "" {
+		client = m.s.countedClient("kb", "rooms.look", "legacy.judge", c)
+	}
+	return client.Complete(ctx, system, user, maxTokens)
+}
+
+// roomProfile is this side as a colleague in a shared chat sees it: the owner and the assistant by name, the colour
+// and the photo of the two, and the assistant's face.
+func (s *Service) roomProfile(ctx context.Context) (assistantwire.RoomProfile, error) {
+	o, err := s.owner.Now(ctx)
+	h := s.hello(ctx)
+	return assistantwire.RoomProfile{Name: o.Name, Assistant: h.AssistantName, Hue: o.Hue, Look: h.AssistantLook, Photo: o.Photo}, err
+}
+
+// endRoomCredential has the hub end the credential of the link of a room this side hosts.
+func (s *Service) endRoomCredential(ctx context.Context, room string) error {
+	h, ok := s.hub.(interface {
+		EndScopedCredential(context.Context, string) error
+	})
+	if !ok {
+		return errors.New("this hub connection cannot end a credential")
+	}
+	return h.EndScopedCredential(ctx, extwire.A2ARoomPrefix+room)
+}
+
+// roomSealer seals the rooms' links with the manager's secret key, which is set after the rooms are made.
+type roomSealer struct{ s *Service }
+
+func (r roomSealer) Seal(plain string) (string, error)  { return r.s.sealKey(plain) }
+func (r roomSealer) Open(sealed string) (string, error) { return r.s.openKey(sealed) }
+
+// ownerOnly lets only the owner's own devices call fn.
+func ownerOnly(fn http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if userOnly(w, r) {
+			fn(w, r)
+		}
+	}
+}
+
 // handle adds one of the routes the hub relays.
 func (s *Service) handle(pattern string, fn http.HandlerFunc) {
 	s.routes = append(s.routes, pattern)
@@ -576,6 +775,9 @@ func (s *Service) lang(ctx context.Context) i18n.Lang {
 
 // call is a DeviceCall whose answer is read into out (nil: not read).
 func (s *Service) call(ctx context.Context, device, method string, params, out any) error {
+	if p, ok := params.(map[string]any); ok {
+		s.fixChatMode(ctx, method, p) // a shared chat's conversation asks before a command
+	}
 	sessionSend := method == DeviceSessionSend || method == DeviceSessionSendOnce
 	if p, ok := params.(map[string]any); ok && execution.AdmitsInput(method) {
 		if s.executionPaused(device, execution.Target(p)) {
@@ -822,7 +1024,9 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 				SessionID string `json:"session_id"`
 			}
 			if json.Unmarshal(res, &out) == nil {
-				s.noteCausalInput(ctx, device, out.SessionID, *turnIn)
+				// cause is what stands behind the input, inherited from what brought it: a new conversation that a
+				// colleague's words open is as outside as one they reach later.
+				s.noteCause(ctx, device, out.SessionID, turnIn.ID, cause)
 			}
 		}
 		if turnIn != nil {
@@ -1137,7 +1341,11 @@ func (s *Service) causalSend(ctx context.Context, machine, method string, params
 }
 
 func (s *Service) noteCausalInput(ctx context.Context, machine, session string, in turnctx.Input) {
-	if err := s.causal.Admit(ctx, s.canonical(machine), session, in.ID, in.CausalInput()); err != nil {
+	s.noteCause(ctx, machine, session, in.ID, in.CausalInput())
+}
+
+func (s *Service) noteCause(ctx context.Context, machine, session, input string, cause hookwire.CausalContext) {
+	if err := s.causal.Admit(ctx, s.canonical(machine), session, input, cause); err != nil {
 		s.logf("causality: record input: %v", err)
 	}
 }
@@ -1202,6 +1410,7 @@ func (s *Service) finishTurn(ctx context.Context, r SessionRef, stamped bool) {
 	go s.registerInlineTurn(context.WithoutCancel(ctx), r)
 	s.afterSettle(context.WithoutCancel(ctx), s.registerInlineTurnSettled, r.MachineID, r.SessionID)
 	s.availTurnEnded(ctx, r.MachineID, r.SessionID, time.Now()) // an assistant conversation's round (availability.go)
+	s.roomAgent.TurnEnded(r.SessionID)                          // a shared chat's conversation takes what waited
 	s.tasks.wakes.Stop(s.wakeKey(r.MachineID, r.SessionID), time.Now())
 	s.afterTaskEnd(context.WithoutCancel(ctx), r.MachineID, r.SessionID)
 	go s.workTurnEnded(context.WithoutCancel(ctx), r.MachineID, r.SessionID)    // its triage (agents_work_turns.go)
@@ -1272,6 +1481,7 @@ func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
 	s.followStarts(ctx, d)    // the app's starts, for launcher health (launcher_health_starts.go)
 	s.agentNamesChanged(d)
 	s.terminals.Listed(ctx, d.MachineID, d.Sessions) // the main conversation's banner (assistant/terminalwait)
+	s.roomAgent.Listed(d.Sessions)                   // what the colleague of each shared chat sees its assistant doing
 }
 
 func randomHex(n int) string {

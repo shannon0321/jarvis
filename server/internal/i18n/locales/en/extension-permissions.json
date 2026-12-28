@@ -70,6 +70,7 @@
   "scope_decisions_write": "Raise and withdraw items for you to decide",
   "scope_a2a_callback": "Report on tasks Persona delegated to an external Agent",
   "scope_a2a_lease": "Pull, renew and report the tasks Persona queued for one external Agent",
+  "scope_a2a_room": "Exchange the messages of one shared chat with a colleague",
   "scope_agents_read": "View agents and chats on your computers",
   "scope_agents_control": "Control agents (create, message, interrupt, answer questions, approve)",
   "scope_agents_permission_mode": "Change the permission mode of the chats it started itself",

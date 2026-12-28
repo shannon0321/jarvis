@@ -15,7 +15,7 @@ All paths in code examples start at the repository root unless a command changes
 | --- | --- |
 | Product and interaction | [Design system](design/DESIGN_SYSTEM.md) · [Principles](design/PRINCIPLES.md) · [Language and terminology](protocol/i18n.md) |
 | Client protocol | [HTTP and WebSocket](protocol/protocol.md) · [Agent states](protocol/agent-states.md) · [Deep links](protocol/deep-links.md) |
-| Connected systems | [Connectors](protocol/connector-protocol.md) · [External inbox](protocol/external-inbox-http.md) · [A2A](protocol/external-a2a.md) · [A2A in Chinese](protocol/external-a2a.zh-Hans.md) |
+| Connected systems | [Connectors](protocol/connector-protocol.md) · [External inbox](protocol/external-inbox-http.md) · [A2A](protocol/external-a2a.md) · [A2A in Chinese](protocol/external-a2a.zh-Hans.md) · [Shared chats](protocol/rooms.md) |
 | Contracts and tests | [Wire schemas](contracts/wire.md) · [Extensions](contracts/extension.md) · [Fixture catalog](fixtures/README.md) |
 | Runtimes | [Adapters](integrations/runtimes.md) · [Claude Code plugin](integrations/claude-code-plugin.md) · [Built-in Skills](integrations/builtin-skills.md) |
 | Development | [Scripts](scripts.md) · [Extension SDK](sdk/README.md) · [Web assets](packaging/web-client.md) |

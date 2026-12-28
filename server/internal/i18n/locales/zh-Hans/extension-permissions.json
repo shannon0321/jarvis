@@ -70,6 +70,7 @@
   "scope_decisions_write": "提交和撤回要你处理的事项",
   "scope_a2a_callback": "回报 Persona 委托给外部 Agent 的任务",
   "scope_a2a_lease": "拉取、续租并回报 Persona 为某个外部 Agent 排队的任务",
+  "scope_a2a_room": "与一位同事收发同一个共享聊天里的消息",
   "scope_agents_read": "看各台电脑上的 Agent 和对话",
   "scope_agents_control": "驱动 Agent（新建、发消息、打断、回答提问和批准）",
   "scope_agents_permission_mode": "更改它自己开的对话的权限模式",
