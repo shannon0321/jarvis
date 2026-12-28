@@ -70,13 +70,11 @@ that broke.
 | Where | What Tier 0 runs |
 | --- | --- |
 | `internal/prompts`, `internal/mcpserver` | Every test |
-| `internal/hub`, `internal/assistant` | Each test that mentions a golden, `WireSamples`, a `...BytesBudget` or `AgyDeclareBytes`. A new one is found by these words, so there is no list to add it to |
+| Any other package under `internal/` or `cmd/` (`internal/hub` and `internal/assistant` always included) | Each test that mentions a golden, `WireSamples`, `ROUTE_SCOPES`, `spec/fixtures`, a `...BytesBudget` or `AgyDeclareBytes`. A new one is found by these words, so there is no list to add it to; any suite that runs no test fails the gate |
 | `scripts/test/test_wire_schema.py` | Every test |
 
 This adds about 5 s with warm caches. The first run after an edit that `hub` or `assistant` compiles in also rebuilds
 their test binaries: allow it two minutes more. A targeted `go test` of them without `-race` has already built them.
-The goldens of other packages (`node`, `voice`, `extmgr`, the assistant's domain packages) run with their package in
-Tier 1 and in the release gate.
 
 ### The release gate, the nightly run and machine sizes
 

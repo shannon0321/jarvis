@@ -225,6 +225,7 @@ func TestTodoWriteOutcomeFixtures(t *testing.T) {
 		if got := receiptStates(store)[op]; got != want.Receipt {
 			t.Fatalf("%s: receipt %q, want %q", c.Name, got, want.Receipt)
 		}
-		noTodoSendState(t, apps.knows, c.Name+" asked again")
 	}
+	// A state for a case asked again would be the first one the next case reads, under another op. This is for the last.
+	noTodoSendState(t, apps.knows, "a case asked again")
 }

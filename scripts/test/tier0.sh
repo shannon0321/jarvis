@@ -26,39 +26,57 @@ python3 scripts/privacy_check.py --range "$base..HEAD" --worktree
 
 # Under the release build tags, from the shared build cache; server_test_env.py keeps the tests off the live profile.
 gogate() {
-    echo "tier0: go $1 ${2}"
-    step=$1 packages=$2
-    shift 2
-    (cd server && python3 -I ../scripts/test/server_test_env.py -- go "$step" -tags "$tags" "$@" $packages)
+    step=$1
+    shift
+    (cd server && python3 -I ../scripts/test/server_test_env.py -- go "$step" -tags "$tags" "$@")
 }
 tags=$(cat server/build-tags.txt)
+echo "tier0: go build ./..."
 gogate build ./...
+echo "tier0: go vet ./..."
 gogate vet ./...
 
 # The contract tests hold the code to what other parts, other versions and models read of it. A change can break one far
-# from the packages it touches, which are all that tier1.sh tests, so they always run. prompts and mcpserver hold little
-# else and run whole. hub and assistant are too large for that: a test there is one when it, from its func line to the
-# next, mentions a golden, the wire samples or a ceiling on declared bytes.
-contracts=$(awk '
-    /^func / { test = "" }
-    /^func Test/ { test = $2; sub(/[^A-Za-z0-9_].*/, "", test) }
-    test && /[Gg]olden|GOLDEN|WireSamples|BytesBudget|AgyDeclareBytes/ { names = names "|" test; test = "" }
-    END { print substr(names, 2) }' server/internal/hub/*_test.go server/internal/assistant/*_test.go)
-# The three suites need nothing of each other and run side by side. The last line names all that broke in any of them.
+# from the packages it touches, which are all that tier1.sh tests, so they always run. These packages hold little else
+# (archguard: the layering rules) and run whole.
+whole="./internal/archguard ./internal/prompts ./internal/mcpserver"
+# Of the others run the tests that name a record or a size ceiling themselves, from their func line to the next: a new
+# one counts in any package. hub and assistant are always asked for theirs, so that losing them all is a failure.
+words='[Gg]olden|GOLDEN|WireSamples|ROUTE_SCOPES|spec(/|", ")fixtures|BytesBudget|AgyDeclareBytes'
+picked=$(cd server && grep -rlE "$words" ./internal ./cmd --include='*_test.go' |
+    xargs awk -v words="$words" -v whole=" $whole " '
+        FNR == 1 || /^func / { test = "" }
+        /^func Test/ { test = $2; sub(/[^A-Za-z0-9_].*/, "", test) }
+        test && $0 ~ words {
+            package = FILENAME; sub(/\/[^\/]*$/, "", package)
+            if (!index(whole, " " package " ")) print package, test
+            test = ""
+        }')
+packages=$(printf '%s\n' ./internal/hub ./internal/assistant "$picked" | cut -d' ' -f1 | sort -u)
+tests=$(printf '%s\n' "$picked" | cut -d' ' -f2 | sort -u | paste -sd '|' -)
+
+# The suites need nothing of each other and run side by side, on the processors the release gate would take.
+go_p=$(python3 scripts/test/machine_limits.py go-p)
+export GO_TEST_P="$go_p" GOMAXPROCS="${GOMAXPROCS:-$go_p}"
 echo "tier0: layering and contract tests"
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
-gogate test "./internal/archguard ./internal/prompts ./internal/mcpserver" -count=1 >"$logs/1" 2>&1 & suites=$!
-gogate test "./internal/hub ./internal/assistant" -count=1 -run "^($contracts)\$" >"$logs/2" 2>&1 & suites="$suites $!"
+gogate test -count=1 $whole >"$logs/1" 2>&1 & suites=$!
+gogate test -count=1 -run "^($tests)\$" $packages >"$logs/2" 2>&1 & suites="$suites $!"
 python3 scripts/test/test_wire_schema.py >"$logs/3" 2>&1 & suites="$suites $!"
 broken=
 for suite in $suites; do wait "$suite" || broken=1; done
-cat "$logs"/*
-if [ -n "$broken" ]; then
-    echo "tier0: layering and contract tests failed:" \
-        $(sed -nE 's/^(--- FAIL|FAIL|ERROR): ([^ ]+).*/\2/p' "$logs"/*) >&2
+# All that failed: the tests, then their package. One that ran no test has not passed, whatever its exit status.
+failed=$(sed -nE -e 's/^(--- FAIL|FAIL|ERROR): ([^ ]+).*/\2/p' \
+    -e 's#^FAIL[[:space:]]+[^[:space:]]*/server/([^[:space:]]+).*#(\1)#p' \
+    -e 's#^(ok|\?)[[:space:]]+[^[:space:]]*/server/([^[:space:]]+).*\[no test.*#(\2 ran no test)#p' \
+    -e 's/^Ran 0 tests.*/(test_wire_schema.py ran no test)/p' "$logs"/*)
+if [ -n "$broken$failed" ]; then
+    cat "$logs"/*
+    echo "tier0: layering and contract tests failed:" $failed >&2
     exit 1
 fi
+echo "tier0: passed: $(cat "$logs"/* | grep -c '^ok') packages, test_wire_schema.py"
 
 fork=$(python3 scripts/ci/fork_point.py "$base")
 if [ -x web/node_modules/.bin/tsc ]; then
