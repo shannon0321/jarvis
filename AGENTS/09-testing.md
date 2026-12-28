@@ -86,6 +86,10 @@ concurrency: a changed Go line with a `go` statement, a channel operation, `sync
 runs, whatever the "release candidate" rows say about smaller checks for integrations. **Every night**
 `sh scripts/test/tier2.sh` runs the same gate with `-race` on every package.
 
+**A pass is recorded** under the tree of the code it tested: the ref `refs/release-gate/<tree>`, which every worktree of
+the clone shares (`scripts/test/gate_record.sh`). Commit before you run the gate. A run on uncommitted changes, or on a
+checkout that changes meanwhile, tests them and records nothing.
+
 | Subject | Rule |
 | --- | --- |
 | Tier 1 web tests | Those importing a changed module, those of the same name, those naming a changed file or locale key, the whole suite of a changed state machine (sync, outbox, store, feed, transcript) and 8 guard files; not all that `vitest related` reaches, so a release still runs everything. A laptop-class machine leaves more than 100 files, or the whole suite, to the build machine (`tier1.sh` exits 3; `TIER1_WEB_LIMIT=0` runs them) |

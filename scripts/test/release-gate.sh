@@ -4,7 +4,8 @@
 # unittest. -race runs on the concurrent packages of scripts/test/race_packages.py and not on the exempt ones; it runs on
 # every package when the release changes concurrency (changed_scope.py release-race), and every night (tier2.sh).
 # One gate runs at a time on a machine (gate_lock.py): a second one waits. Each suite runs even when an earlier one
-# failed; the exit status is non-zero when any did.
+# failed; the exit status is non-zero when any did. A pass on committed code is recorded by its tree (gate_record.sh),
+# which pushing main and deploying ask for. Uncommitted changes are tested all the same and never recorded.
 # Usage: sh scripts/test/release-gate.sh [--full-race] [base]
 # base is what the release is measured against, for the static gates and for the race decision: the last released
 # commit (default: origin/main, else main, as tier0.sh). GO_TEST_P, WEB_TEST_SHARDS and WEB_TEST_WORKERS override the
@@ -32,6 +33,7 @@ step() {
 }
 go_p=$(python3 scripts/test/machine_limits.py go-p) || exit 2
 GO_TEST_JOBS=$(python3 scripts/test/machine_limits.py go-jobs) || exit 2
+tree=$(sh scripts/test/gate_record.sh tree) || echo "release-gate: a pass will not be recorded" >&2
 export GO_TEST_JOBS GO_TEST_P="$go_p" GOMAXPROCS="${GOMAXPROCS:-$go_p}"
 gotest() {
   (cd server && python3 -I ../scripts/test/server_test_env.py -- \
@@ -72,4 +74,9 @@ if [ -n "$failed" ]; then
   echo "release-gate: failed:${failed#;}" >&2
   exit 1
 fi
-echo "release-gate: passed"
+# The checkout may have changed while the gate ran.
+if [ -n "$tree" ] && [ "$(sh scripts/test/gate_record.sh tree)" = "$tree" ] && sh scripts/test/gate_record.sh write "$tree"; then
+  echo "release-gate: passed, and recorded for the code of $(git rev-parse --short HEAD)"
+else
+  echo "release-gate: passed, but not recorded: commit the changes and run it again before a release"
+fi
