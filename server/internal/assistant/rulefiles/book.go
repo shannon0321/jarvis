@@ -91,22 +91,23 @@ type entry struct {
 }
 
 // member is one live conversation of a directory. It holds what it was Told last, else what the files said when its
-// context began: Loaded, once they were rewritten since, or what Kept says.
+// context began: Loaded, once they were rewritten since, or what Kept says. The texts are only compared, so it notes
+// their digests.
 type member struct {
-	Loaded        *Values        `json:"loaded,omitempty"`
-	LoadedDigests *loadedDigests `json:"loaded_digests,omitempty"`
-	Told          *Values        `json:"told,omitempty"`
-	Compacted     bool           `json:"compacted,omitempty"`
+	Loaded    *digests `json:"loaded_digests,omitempty"`
+	Told      *digests `json:"told_digests,omitempty"`
+	Compacted bool     `json:"compacted,omitempty"`
 }
 
-type loadedDigests struct {
+// digests are Values as they are compared.
+type digests struct {
 	NotesSHA string `json:"notes_sha"`
 	Language string `json:"language"`
 	Fixed    bool   `json:"fixed"`
 }
 
-func (v Values) loadedDigests() loadedDigests {
-	return loadedDigests{NotesSHA: assistantwire.InstructionSHA(v.Notes), Language: v.Language, Fixed: v.Fixed}
+func (v Values) digests() *digests {
+	return &digests{NotesSHA: assistantwire.InstructionSHA(v.Notes), Language: v.Language, Fixed: v.Fixed}
 }
 
 // Book is the bookkeeping of every prepared directory, keyed by machine and directory.
@@ -277,9 +278,8 @@ func (b *Book) Wrote(ctx context.Context, machine, dir string) {
 	if e := b.entry(key); ok && (e.Kept == nil || *e.Kept != v) {
 		// Preserve what already-running conversations read before changing the baseline for new ones.
 		for _, m := range e.Sessions {
-			if m.Loaded == nil && m.LoadedDigests == nil && e.Kept != nil {
-				digests := e.Kept.loadedDigests()
-				m.LoadedDigests = &digests
+			if m.Loaded == nil && e.Kept != nil {
+				m.Loaded = e.Kept.digests()
 			}
 			m.Compacted = false
 		}
@@ -329,14 +329,12 @@ func (b *Book) Notice(ctx context.Context, machine, dir, session string, current
 	if compacted && !m.Compacted {
 		m.Compacted, dirty = true, true
 	}
-	told := m.LoadedDigests
-	values := cmp.Or(m.Told, m.Loaded, e.Kept)
+	holds := cmp.Or(m.Told, m.Loaded)
 	if b.deps.Fresh != nil && b.deps.Fresh(machine, session) {
-		told, values = nil, cmp.Or(m.Told, e.Kept)
+		holds = m.Told
 	}
-	if values != nil && (told == nil || m.Told != nil) {
-		digests := values.loadedDigests()
-		told = &digests
+	if holds == nil && e.Kept != nil {
+		holds = e.Kept.digests()
 	}
 	if compacted && e.allCompacted() { // each conversation's summary reads the files again: they take the settings
 		e.release()
@@ -348,8 +346,9 @@ func (b *Book) Notice(ctx context.Context, machine, dir, session string, current
 	// Only Wrote knows what the files say. Without it the hold ended and they could not be written since (a local change
 	// in the way): the conversation gets the settings as they are.
 	notes, language := true, current.Language != ""
-	if told != nil {
-		notes, language = assistantwire.InstructionSHA(current.Notes) != told.NotesSHA, current.Language != told.Language || current.Fixed != told.Fixed
+	if holds != nil {
+		now := current.digests()
+		notes, language = now.NotesSHA != holds.NotesSHA, now.Language != holds.Language || now.Fixed != holds.Fixed
 	}
 	if !notes && !language {
 		return "", assistantwire.ViewErrorReceipt{}, false
@@ -364,8 +363,8 @@ func (b *Book) Notice(ctx context.Context, machine, dir, session string, current
 // segment took its first turn (Fresh): until then the one before it can go on instead, and it holds what it loaded.
 func (b *Book) Reloaded(ctx context.Context, session string) {
 	b.forget(ctx, session, func(m *member) bool {
-		hadLoaded := m.Loaded != nil || m.LoadedDigests != nil
-		m.Loaded, m.LoadedDigests = nil, nil
+		hadLoaded := m.Loaded != nil
+		m.Loaded = nil
 		return hadLoaded
 	})
 }
@@ -409,7 +408,7 @@ func (b *Book) Delivered(ctx context.Context, machine, session string, acks []as
 		if v, ok := b.offered[dirKey(machine, session)]; ok && v.digest() == r.Digest {
 			for _, e := range b.dirs {
 				if _, held := e.Sessions[session]; held {
-					e.Sessions[session].Told = &v
+					e.Sessions[session].Told = v.digests()
 				}
 			}
 			b.save(ctx)

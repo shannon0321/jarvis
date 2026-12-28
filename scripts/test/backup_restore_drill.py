@@ -109,6 +109,8 @@ def connect(path, *, readonly=False):
     conn.create_function("persona_now", 0, lambda: STAMP)
     conn.create_function("persona_time", 1, normalize_timestamp, deterministic=True)
     conn.create_function("persona_uuid", 0, lambda: str(uuid.uuid4()))
+    conn.create_function("persona_sha256", 1, lambda text: None if text is None else hashlib.sha256(text.encode()).hexdigest(),
+                         deterministic=True)
     conn.create_function("octet_length", 1, lambda text: len(text.encode()), deterministic=True)
     conn.execute("PRAGMA foreign_keys=ON")
     return conn

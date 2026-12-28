@@ -511,53 +511,36 @@ func TestAFailedRewriteAfterCompactionStillTellsTheConversation(t *testing.T) {
 	}
 }
 
-func TestLegacyLoadedNotesPruneOnlyConfirmedEndedSessions(t *testing.T) {
+// The book stores one text, what the directory's files say. What a conversation loaded and was told are digests, and
+// after a restart they still tell what it knows.
+func TestOnlyTheFilesTextIsStored(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	st, gone := &memStore{}, &ended{quiet: map[string]bool{"demo-live": true}}
-	const endedCount = 33
-	entry := entry{Kept: &before, Sessions: map[string]*member{
-		"demo-live": {Loaded: &before},
-	}}
-	for i := range endedCount {
-		id := fmt.Sprintf("demo-ended-%d", i)
-		entry.Sessions[id] = &member{Loaded: &Values{Notes: strings.Repeat("n", 12_000)}}
-		gone.end(id)
+	st, quiet := &memStore{}, &ended{quiet: map[string]bool{}}
+	b := newBook(st, quiet)
+	stored := func(want, not Values) {
+		t.Helper()
+		raw := string(st.data[settingKey])
+		if strings.Count(raw, want.Notes) != 1 || strings.Contains(raw, not.Notes) {
+			t.Fatalf("stored %s, want %q once and %q not at all", raw, want.Notes, not.Notes)
+		}
 	}
-	if err := st.PutSetting(ctx, settingKey, []record{{Machine: machine, Dir: dir, entry: entry}}); err != nil {
-		t.Fatal(err)
-	}
-	bytesBefore := len(st.data[settingKey])
-	b := newBook(st, gone)
-	b.load(ctx)
-	if len(st.data[settingKey]) != bytesBefore {
-		t.Fatal("first load wrote the rule book")
-	}
+	write(b, before)
+	b.Notice(ctx, machine, dir, "c1", before, false)
+	_, receipt, _ := b.Notice(ctx, machine, dir, "c1", after, false)
+	b.Delivered(ctx, machine, "c1", []assistantwire.ViewErrorReceipt{receipt})
+	stored(before, after) // told the new text while the files still say the old one
+	quiet.quiet["c1"] = true
 	write(b, after)
-	bytesAfter := len(st.data[settingKey])
-	if bytesBefore < 390_000 || bytesAfter >= 4_000 {
-		t.Fatalf("rule book bytes: %d before, %d after", bytesBefore, bytesAfter)
-	}
+	stored(after, before) // the files caught up: what it loaded is the old text now
 
-	// Model the previous binary's decoder, including its type for loaded.
-	var rollback []struct {
-		Sessions map[string]struct {
-			Loaded *Values `json:"loaded"`
-		} `json:"sessions"`
+	b = newBook(st, quiet)
+	if _, _, owed := b.Notice(ctx, machine, dir, "c1", after, false); owed {
+		t.Fatal("told again after a restart")
 	}
-	if _, err := st.Setting(ctx, settingKey, &rollback); err != nil {
-		t.Fatal(err)
-	}
-	if len(rollback) != 1 || len(rollback[0].Sessions) != 1 ||
-		rollback[0].Sessions["demo-live"].Loaded == nil || *rollback[0].Sessions["demo-live"].Loaded != before {
-		t.Fatal("rollback lost the live session's legacy loaded rules")
-	}
-	var rows []record
-	if _, err := st.Setting(ctx, settingKey, &rows); err != nil {
-		t.Fatal(err)
-	}
-	if rows[0].Sessions["demo-live"].LoadedDigests != nil {
-		t.Fatal("an unchanged legacy baseline was stored twice")
+	b.ContextLost(ctx, "c1")
+	if text, _, owed := b.Notice(ctx, machine, dir, "c1", after, false); !owed || !strings.Contains(text, after.Notes) {
+		t.Fatalf("without the block it holds only what it loaded, and is not told: %v %q", owed, text)
 	}
 }
 
@@ -576,7 +559,7 @@ func TestLoadedDigestsKeepNotesAndLanguageIndependent(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := rows[0].Sessions["demo"]
-	if m.Loaded != nil || m.LoadedDigests == nil || *m.LoadedDigests != before.loadedDigests() {
+	if m.Loaded == nil || *m.Loaded != *before.digests() {
 		t.Fatalf("stored loaded rules: %+v", m)
 	}
 	b = newBook(st, gone)
