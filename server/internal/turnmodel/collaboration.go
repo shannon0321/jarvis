@@ -29,6 +29,10 @@ type collaborationFields struct {
 	Delivery string          `json:"delivery"`
 	Reason   string          `json:"reason"`
 	Answers  json.RawMessage `json:"answers"`
+	// TaskID, State and Error are an external Agent's (assistant/peera2a): its delegated task.
+	TaskID string `json:"task_id"`
+	State  string `json:"state"`
+	Error  string `json:"error"`
 }
 
 func collaborationName(name string) string {
@@ -237,19 +241,50 @@ func projectHistoricalCollaboration(call proto.CollaborationFacet, item *proto.I
 		call.Status, call.Reason = receipt.Delivery, receipt.Reason
 	default:
 		switch text := strings.TrimSpace(item.Text); {
-		case strings.HasPrefix(text, "The user declined"), strings.Contains(text, "nothing was sent"):
+		case receipt.TaskID != "" && receipt.State != "": // an external Agent's answer from before it said delivery
+			call.Status = PeerDelivery(receipt.State, strings.HasPrefix(receipt.Note, "Withdrawn."))
+		case strings.HasPrefix(text, "The user declined"), strings.Contains(text, "nothing was sent"), strings.HasPrefix(text, "not sent:"):
 			call.Status = "failed"
 		case strings.HasPrefix(text, "Queued for "):
 			call.Status = "waiting"
-		default:
+		case externalAgent(call.TargetSessionID): // what nothing says arrived is not said to have arrived
+			call.Status = proto.InputUnconfirmed
+		default: // a send inside Persona went: its results say so in many ways, and its refusals are errors
 			call.Status = "delivered"
 		}
 	}
 	if call.Status == "failed" {
 		call.InputID = ""
-		call.Error = textfmt.Clip(textfmt.OneLine(cmp.Or(receipt.Note, item.Text)), 240)
+		call.Error = textfmt.Clip(textfmt.OneLine(cmp.Or(receipt.Note, receipt.Error, item.Text)), 240)
 	}
 	return &call
+}
+
+// externalAgent reports whether session addresses an external Agent or a task delegated to one: a2a_send's peer:<id> and
+// xa2a_ ids (assistantwire.PeerAddressPrefix and PeerTaskPrefix, which this package does not import).
+func externalAgent(session string) bool {
+	return strings.HasPrefix(session, "peer:") || strings.HasPrefix(session, "xa2a_")
+}
+
+// PeerDelivery is what became of a message to an external Agent, in the words of a send's delivery, by the state of
+// its delegated task (assistant/peera2a): one still pending waits; one the peer took, answers or finished was
+// delivered; one that failed, was refused before it left or was withdrawn earlier was not. withdrew: the send asked
+// for the withdrawal, which went through.
+func PeerDelivery(state string, withdrew bool) string {
+	switch state {
+	case "pending":
+		return "waiting"
+	case "accepted", "needs_input", "completed":
+		return "delivered"
+	case "failed", "blocked_dlp":
+		return "failed"
+	case "cancelled":
+		if withdrew {
+			return "delivered"
+		}
+		return "failed"
+	}
+	return proto.InputUnconfirmed
 }
 
 // Results may be the MCP JSON body or a human-readable receipt followed by its JSON address.

@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
+	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
 
 // The A2A tools (assistant/agents) address an external peer as peer:<id> beside the internal sessions: a2a_sessions
@@ -29,9 +30,13 @@ type sendArgs struct {
 
 // sent is what a2a_send answers for a peer.
 type sent struct {
-	TaskID      string      `json:"task_id"`
-	Peer        string      `json:"session_id"`
-	State       string      `json:"state"`
+	TaskID string `json:"task_id"`
+	Peer   string `json:"session_id"`
+	State  string `json:"state"`
+	// Delivery and Title are as for an Agent of this hub: what became of the message (turnmodel.PeerDelivery) and whom
+	// it went to.
+	Delivery    string      `json:"delivery"`
+	Title       string      `json:"title,omitempty"`
 	CallbackRef CallbackRef `json:"callback_ref"`
 	Summary     string      `json:"summary,omitempty"`
 	Error       string      `json:"error,omitempty"`
@@ -69,8 +74,7 @@ func (d *Domain) PeerSend(ctx context.Context, machine, session, todoID string, 
 		return nil, err
 	}
 	t := res.Task
-	out := sent{TaskID: t.ID, Peer: a.SessionID, State: t.State, CallbackRef: t.CallbackRef, Summary: clip(t.Summary, 600),
-		Error: t.Error}
+	out := d.sentOf(ctx, t, a.SessionID, false)
 	switch {
 	case res.Duplicate:
 		out.Note = "This request was delegated before; it was not sent again."
@@ -120,6 +124,19 @@ func (d *Domain) taskSend(ctx context.Context, machine, session string, assistan
 	if err != nil {
 		return nil, err
 	}
-	return sent{TaskID: t.ID, Peer: a2awire.PeerPrefix + t.PeerID, State: t.State, CallbackRef: t.CallbackRef,
-		Summary: clip(t.Summary, 600), Error: t.Error, Note: note}, nil
+	out := d.sentOf(ctx, t, a2awire.PeerPrefix+t.PeerID, a.Cancel)
+	out.Note = note
+	return out, nil
+}
+
+// sentOf is a2a_send's answer for task t, addressed as to; withdrew: the send asked for the withdrawal.
+func (d *Domain) sentOf(ctx context.Context, t Task, to string, withdrew bool) sent {
+	out := sent{TaskID: t.ID, Peer: to, State: t.State, Delivery: turnmodel.PeerDelivery(t.State, withdrew),
+		CallbackRef: t.CallbackRef, Summary: clip(t.Summary, 600), Error: t.Error}
+	if st, err := d.store(); err == nil {
+		if p, found, err := st.A2APeer(ctx, t.PeerID); err == nil && found {
+			out.Title = p.Name
+		}
+	}
+	return out
 }

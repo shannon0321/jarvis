@@ -109,6 +109,10 @@ CGNAT）或 `allow_loopback`。名片最多跟随 3 次同源重定向；RPC 不
 
 只有委托该任务的会话或助手自己的会话可以回答或撤回它。
 
+对外部 Agent 的 `a2a_send`，回答与对本 hub Agent 的一样：`delivery`（排队中为 `waiting`，对方收下为 `delivered`，
+被拒绝、发出前被拦下或此前已撤回为 `failed`；本次撤回成功显示 `delivered`）和 `title`（Agent 的名字），以及
+`task_id`、`session_id`、`state`。会话记录读旧的回答（没有 `delivery`）时按 `state` 判断。
+
 ## 督办以 A2A 任务呈现
 
 `GET /api/v1/a2a/projections?limit=`（仅主人）把被督办的待办只读投影为 A2A Task，不另存任何数据：`todo:<id>`；状态取自

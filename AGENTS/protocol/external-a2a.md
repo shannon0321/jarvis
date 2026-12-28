@@ -123,6 +123,11 @@ only as asked:
 
 Only the conversation that delegated a task, or one of the assistant's, may answer or cancel it.
 
+`a2a_send` to an external agent answers as it does for an Agent of this hub: `delivery` (`waiting` while pending,
+`delivered` once the peer took it, `failed` when it was refused, blocked before it left or withdrawn earlier; a
+withdrawal that went through reads `delivered`) and `title`, the agent's name, beside `task_id`, `session_id` and
+`state`. The transcript reads an older answer, which has no `delivery`, by its `state`.
+
 ## Supervision as A2A tasks
 
 `GET /api/v1/a2a/projections?limit=` (owner only) projects supervised to-dos as A2A Tasks without storing anything:
