@@ -28,6 +28,7 @@ type launcherFake struct {
 	ends     int
 	prints   []string // on stderr and stdout, by a launch that ends
 	dies     string   // a frame that the CLI gives as it is asked anything, before it ends
+	prelude  string   // a frame emitted before stalling when silent is true
 	silent   bool     // the launcher neither ends nor runs a CLI
 	launches int
 	given    []string // every line that any process was given
@@ -74,7 +75,7 @@ func (l *launcherFake) Spawn(_ context.Context, spec LaunchSpec) (Process, error
 		for lines.Scan() {
 			l.mu.Lock()
 			l.given = append(l.given, lines.Text())
-			silent := l.silent
+			silent, prelude := l.silent, l.prelude
 			l.mu.Unlock()
 			if fails {
 				continue
@@ -82,6 +83,10 @@ func (l *launcherFake) Spawn(_ context.Context, spec LaunchSpec) (Process, error
 			if dies != "" {
 				_, _ = fmt.Fprintln(p.outW, dies)
 				return
+			}
+			if silent && prelude != "" {
+				_, _ = fmt.Fprintln(p.outW, prelude)
+				continue
 			}
 			var request struct {
 				ID string `json:"request_id"`
@@ -543,6 +548,45 @@ func TestStopDuringClaudeHandshakeStopsUnheardProcess(t *testing.T) {
 		}
 		if row, ok := f.row(); !ok || row.Status != proto.StatusOffline {
 			t.Fatalf("stopped handshake left session listed=%t status=%q, want offline", ok, row.Status)
+		}
+	})
+}
+
+// Stopping a cold Claude send after the CLI emits its first frame but before it answers initialize still stops and reaps
+// that worker, so an immediate follow-up send starts a clean process instead of writing to the dying one.
+func TestStopAfterFirstFrameBeforeHandshakeReapsWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := launchedBy(t, &launcherFake{})
+		f.asleep(t)
+		f.launcherFake.mu.Lock()
+		f.silent = true
+		f.prelude = `{"type":"system","subtype":"init","session_id":"` + sid + `"}`
+		f.launcherFake.mu.Unlock()
+		sendErr := make(chan error, 1)
+		go func() {
+			sendErr <- f.peer.Call(t.Context(), "session.send", map[string]string{"session_id": sid, "text": launchPrompt}, nil)
+		}()
+		synctest.Wait()
+		f.launcherFake.mu.Lock()
+		first := f.last
+		f.launcherFake.mu.Unlock()
+		if err := f.peer.Call(t.Context(), "session.stop", map[string]string{"session_id": sid}, nil); err != nil {
+			t.Fatalf("session.stop: %v", err)
+		}
+		if err := <-sendErr; err == nil {
+			t.Fatal("stopped cold send succeeded instead of aborting")
+		}
+		if _, err := first.inW.Write([]byte("probe\n")); err == nil {
+			t.Fatal("stopped handshake left the heard-but-uninitialized process running")
+		}
+		f.launcherFake.mu.Lock()
+		f.silent, f.prelude = false, ""
+		f.launcherFake.mu.Unlock()
+		if err := f.peer.Call(t.Context(), "session.send", map[string]string{"session_id": sid, "text": "Second try"}, nil); err != nil {
+			t.Fatalf("follow-up send after stopped handshake failed: %v", err)
+		}
+		if lines, _ := f.told("Second try"); lines != 1 {
+			t.Fatalf("follow-up message was written %d times, want 1", lines)
 		}
 	})
 }

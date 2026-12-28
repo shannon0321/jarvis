@@ -437,7 +437,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				sessiontools.SetRuntimeRole(input, p.ToolRole, destination.toolPreparation())
 				sentAt := time.Now()
 				n.ttft.arm(destinationID, sentAt, "")
-				out, err := runtime.Call(ctx, destination.peer, runtimeSendWait(row), destination.label(), method, input)
+				out, err := runtimePeerCallTimeout(ctx, destination, runtimeSendWait(row), method, input)
 				said, err = out, unanswered(err)
 				if err == nil && recoveryID != "" {
 					n.prefixObserver().Recovery(destinationID, recoveryID, len(sendText)-len(text))
@@ -624,7 +624,11 @@ func runtimeSendWait(s proto.Session) time.Duration {
 }
 
 func runtimePeerCall(ctx context.Context, h *runtimeConn, method string, params any) (json.RawMessage, error) {
-	return runtime.Call(ctx, h.peer, runtimeCallTimeout, h.label(), method, params)
+	return runtimePeerCallTimeout(ctx, h, runtimeCallTimeout, method, params)
+}
+
+func runtimePeerCallTimeout(ctx context.Context, h *runtimeConn, timeout time.Duration, method string, params any) (json.RawMessage, error) {
+	return runtime.Call(ctx, h.peer, timeout, h.label(), method, params)
 }
 
 func (n *Node) runtimeStatus(h *runtimeConn, id string) string {

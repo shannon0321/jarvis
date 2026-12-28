@@ -61,7 +61,7 @@ func UsageLimitReset(text string, at time.Time) (time.Time, bool) {
 
 func parseUsageLimitReset(text string, at time.Time) (time.Time, bool) {
 	if m := usageLimitResetIn.FindStringSubmatch(text); m != nil && !at.IsZero() {
-		if in, err := time.ParseDuration(m[1]); err == nil {
+		if in, err := time.ParseDuration(strings.ToLower(m[1])); err == nil {
 			return at.Add(in).UTC(), true
 		}
 	}

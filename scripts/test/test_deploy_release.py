@@ -11,6 +11,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -278,6 +279,26 @@ class DeployReleaseTests(unittest.TestCase):
         self.git("reset", "-q", "--hard", other, cwd=self.trunk)
         self.assertIn("does not contain local refs/heads/main", self.deploy(code=2))
         self.assertFalse((self.work / "server/bin").exists(), "it was built all the same")
+
+    def test_a_failed_rollback_switch_keeps_the_previous_release_intact(self):
+        self.passed()
+        self.deploy()
+        self.assertEqual(self.live(), {self.new})
+        (self.state / "refused").write_text(self.old + "\n")
+        said = self.deploy("rollback", code=1)
+        self.assertEqual(self.live(), {self.new}, said)
+        self.assertIn(f"commit={self.old}", (self.state / "releases/hub/previous/bin/persona-hub").read_text())
+        self.assertIn(f"commit={self.old}", (self.state / "releases/hub/previous/bin/persona-manager").read_text())
+        (self.state / "refused").unlink()
+        self.deploy("rollback")
+        self.assertEqual(self.live(), {self.old})
+
+    def test_databases_query_succeeds_without_hub_json_on_first_install(self):
+        missing = self.base / "no-such-hub.json"
+        done = subprocess.run([sys.executable, str(ROOT / "scripts/deploy/release_report.py"), str(missing), "databases"],
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, "")
 
     def test_a_word_that_is_no_target_changes_nothing(self):
         self.passed()

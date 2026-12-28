@@ -54,3 +54,33 @@ func TestOnlyAMessageToAnAgentThatRunsHasTheShorterWait(t *testing.T) {
 		}
 	}
 }
+
+// An assistant conversation on a runtime that is asleep waits for its cold start as long as a start (not the 30s
+// running-call or 3s interject budget).
+func TestAssistantRuntimeColdSendWaitsAsAStart(t *testing.T) {
+	m := newAgyMachine(t)
+	synctest.Test(t, func(t *testing.T) {
+		m.t = t
+		m.host()
+		m.generation("v1", noderunner.Installed()).dial()
+		if err := m.start(time.Minute, "agy"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		m.open()[0].finish()
+		if err := m.manager.Call(t.Context(), "session.close", map[string]any{"session_id": agyMain}, nil); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		row, h, ok := m.n.runtimes.rowOf(agyMain)
+		if !ok || row.Status != proto.StatusOffline {
+			t.Fatalf("the session is %s (ok=%t), not asleep", row.Status, ok)
+		}
+		m.opensIn(65 * time.Second)
+		begun := time.Now()
+		_, err := m.n.assistantSendRuntime(t.Context(), h, agyMain, row.Cwd, "agy", "Wake up", nil, "", false, false, true, 0, nil, "", "", nil, true)
+		if err != nil || m.steps != 2 {
+			t.Fatalf("assistantSendRuntime ended after %s with %#v; steps=%d, want 2", time.Since(begun), err, m.steps)
+		}
+	})
+}

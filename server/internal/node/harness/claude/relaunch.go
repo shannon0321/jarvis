@@ -56,7 +56,7 @@ func (c *connection) relaunch(ctx context.Context, s *session, w *worker, p para
 		err = ctx.Err()
 	}
 	if err == nil {
-		err = c.open(s)
+		_, err = c.ready(ctx, s)
 	}
 	if err != nil {
 		s.mu.Lock()

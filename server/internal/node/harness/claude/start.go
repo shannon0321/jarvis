@@ -38,7 +38,7 @@ func (c *connection) ready(ctx context.Context, s *session) (*worker, error) {
 	s.mu.Lock()
 	s.launching, w = nil, s.worker
 	s.mu.Unlock()
-	if err != nil && w != nil && !w.heard.Load() {
+	if err != nil && w != nil {
 		w.stop()
 		<-w.done
 	}

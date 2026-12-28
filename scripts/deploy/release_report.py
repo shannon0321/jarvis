@@ -77,9 +77,12 @@ def report(config, manager_seconds, controller_seconds):
 
 
 def main():
-    with open(sys.argv[1]) as f:
-        config = json.load(f)
+    path = Path(sys.argv[1])
     question, *rest = sys.argv[2:]
+    if question == "databases" and not path.exists():
+        return 0
+    with open(path) as f:
+        config = json.load(f)
     if question == "databases":
         folder = Path(config.get("database_dir") or Path(sys.argv[1]).parent / "db")
         for part in ("hub",) if (config.get("assistant") or {}).get("external") else ("hub", "manager"):

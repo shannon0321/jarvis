@@ -486,7 +486,7 @@ switch_hub() {
   local status=0
   if [ -n "$HUB_PROGRAM" ]; then
     on_hub 'cd "$PERSONA_HOME" && rm -f "bin/'"$HUB_PROGRAM"'.prev" && ln "releases/hub/next/bin/'"$HUB_PROGRAM"'" "bin/'"$HUB_PROGRAM"'.prev"' || return 1
-    on_hub "bash -s -- --switch-only $HUB_PROGRAM" < ../scripts/deploy/hub-systemd.sh || status=$?
+    on_hub "PERSONA_HUB_NO_PUT_BACK=1 bash -s -- --switch-only $HUB_PROGRAM" < ../scripts/deploy/hub-systemd.sh || status=$?
     [ "$status" = 3 ] || return "$status"
   elif [ -n "$EDGE" ]; then
     echo "hub: nothing is serving; its edge starts the program in place"

@@ -214,8 +214,10 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 		text = withAttachedImages(text, paths)
 	}
+	row, hasRow := h.row(id)
+	wait := runtimeSendWait(row)
 	h.mu.Lock()
-	priority := h.hello.Caps.PriorityInput && interject && !supervisioninput.Is(ctx)
+	priority := h.hello.Caps.PriorityInput && interject && !supervisioninput.Is(ctx) && (!hasRow || wait == runtimeCallTimeout)
 	h.mu.Unlock()
 	// The runtime's native echo carries the original client message ID to reconcile delivery.
 	input := assistantrt.CompanionInput{
@@ -227,14 +229,13 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	sessiontools.SetRuntimeRole(params, "assistant", h.toolPreparation())
 	compactCommand := command && assistantrt.CommandWord(text) == "/compact"
 	var beforeSend *proto.Session
-	if !h.builtinAgy && h.agent() == "agy" && (!command || compactCommand) {
-		if row, ok := h.row(id); ok {
-			beforeSend = &row
-		}
+	if !h.builtinAgy && h.agent() == "agy" && (!command || compactCommand) && hasRow {
+		r := row
+		beforeSend = &r
 	}
 	var sentAt time.Time
 	trace, generation := proto.SendTraceID(clientMsgIDFrom(ctx)), proto.SendTraceID(toolTicketGeneration)
-	receipt, err := assistantrt.DeliverCompanion(ctx, runtimeCallTimeout, input, func(ctx context.Context, input assistantrt.CompanionInput) (json.RawMessage, error) {
+	receipt, err := assistantrt.DeliverCompanion(ctx, wait, input, func(ctx context.Context, input assistantrt.CompanionInput) (json.RawMessage, error) {
 		sentAt = time.Now()
 		n.logger.Printf("send_timing trace=%s generation=%s phase=admitted attempt=1 elapsed_ms=0", trace, generation)
 		if !command {
@@ -242,7 +243,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 		var said json.RawMessage
 		send := func() (err error) {
-			said, err = runtimePeerCall(ctx, h, "session.send", params)
+			said, err = runtimePeerCallTimeout(ctx, h, wait, "session.send", params)
 			return unanswered(err)
 		}
 		var err error

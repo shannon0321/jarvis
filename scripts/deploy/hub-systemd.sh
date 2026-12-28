@@ -148,7 +148,7 @@ switch_or_restart() {
       echo "hub: no edge to switch on (hub switch: exit $rc): restarting the service"
       return 1 ;;
   esac
-  if [ ${#prev[@]} -eq 0 ]; then
+  if [ "${PERSONA_HUB_NO_PUT_BACK:-}" = 1 ] || [ ${#prev[@]} -eq 0 ]; then
     echo "hub: the new binary did not take over; the old one serves on" >&2
   elif put_back; then
     echo "hub: the new binary did not take over; the old one serves on and is back in place" >&2

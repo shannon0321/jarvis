@@ -71,6 +71,7 @@ func TestUsageLimitReset(t *testing.T) {
 			time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC), true},
 		// Antigravity says how long the limit lasts: from when the text was written.
 		{agyQuotaText + "Resets in 8m34s.", at, at.Add(8*time.Minute + 34*time.Second), true},
+		{agyQuotaText + "Resets in 8M34S.", at, at.Add(8*time.Minute + 34*time.Second), true},
 		{agyQuotaText + "Resets in 1h14m35s.", at, at.Add(time.Hour + 14*time.Minute + 35*time.Second), true},
 		{agyQuotaText + "Resets in 142h0m16s.", at, at.Add(142*time.Hour + 16*time.Second), true},
 		{agyQuotaText + "Resets in 8m34s.", time.Time{}, time.Time{}, false},
