@@ -1,7 +1,7 @@
 // In which group the sidebar has an Agent by time, in what order, and when it goes from one to another.
 import { describe, expect, it } from "vitest";
 import { agentTimes, type TimeStand } from "./agent-times";
-import { agentKey, NO_PINS } from "./pins";
+import { agentKey } from "./pins";
 import type { Session } from "./types";
 
 // by this computer's calendar, wherever the test runs
@@ -10,7 +10,7 @@ const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
 const agent = (id: string, hours: number, over: Partial<Session> = {}): Session => ({ machine_id: "m1", session_id: id, title: id, cwd: "/work/app", status: "idle", state: "idle", started_at: ago(hours + 1), updated_at: ago(hours), ...over });
 const nobody: ReadonlyMap<string, TimeStand> = new Map();
 const list = (rows: Session[], over: Partial<Parameters<typeof agentTimes>[1]> = {}) => {
-  const { groups, stands } = agentTimes(rows, { pins: NO_PINS, now: NOW, away: new Set(), before: nobody, watched: false, ...over });
+  const { groups, stands } = agentTimes(rows, { now: NOW, away: new Set(), before: nobody, watched: false, ...over });
   return { stands, read: groups.map(({ time, rows }) => `${time}: ${rows.map((s) => s.session_id).join()}`) };
 };
 
@@ -32,11 +32,6 @@ describe("the list by time", () => {
     expect(list([agent("w", 30, { state: "working", status: "working" })], { away: new Set(["m1"]) }).read).toEqual(["yesterday: w"]);
   });
 
-  it("has the pinned ones at hand however long ago they did something, the last one pinned first; at work they stand with those at work", () => {
-    const pins = { spaces: [], sessions: ["m1/b", "m1/a", "m1/w"] };
-    expect(list([agent("a", 900), agent("b", 400), agent("w", 0, { state: "working", status: "working" }), agent("c", 1)], { pins }).read).toEqual(["active: w", "pinned: b,a", "today: c"]);
-  });
-
   it("moves nobody at rest for news of them, only for another day", () => {
     const rows = [agent("a", 1), agent("b", 3), agent("y", 26)], first = list(rows);
     expect(first.read).toEqual(["today: a,b", "yesterday: y"]);
@@ -46,12 +41,6 @@ describe("the list by time", () => {
     expect(list(news).read).toEqual(["today: b,a", "yesterday: y"]);
     expect(list([rows[0]!, rows[1]!, { ...rows[2]!, updated_at: ago(0.5) }], { before: first.stands }).read).toEqual(["today: y,a,b"]);
     expect(list(rows, { before: first.stands, now: NOW + 24 * HOUR }).read).toEqual(["yesterday: a,b", "week: y"]);
-  });
-
-  it("follows the pins", () => {
-    const rows = [agent("a", 1), agent("b", 2)], first = list(rows, { pins: { spaces: [], sessions: ["m1/a", "m1/b"] } });
-    expect(first.read).toEqual(["pinned: a,b"]);
-    expect(list(rows, { before: first.stands, pins: { spaces: [], sessions: ["m1/b", "m1/a"] } }).read).toEqual(["pinned: b,a"]);
   });
 
   it("moves nobody while somebody is at the list, and has a new one there at once", () => {

@@ -6,7 +6,7 @@ import { appArchiveDeps, restoreAgent, useArchived } from "../../lib/agent-archi
 import { resumeInTerminal, terminalResume } from "../../lib/agent-resume";
 import { findDispatchTarget } from "../../lib/handoff";
 import { togglePanel } from "../../lib/panel";
-import { agentKey, isPinned } from "../../lib/pins";
+import { agentKey, sessionPinChoice } from "../../lib/pins";
 import type { SessionView } from "../../lib/router";
 import { isMuted } from "../../lib/session-actions";
 import { placeWords } from "../../lib/session-place";
@@ -112,7 +112,7 @@ export const AgentTitle = memo(function AgentTitle({ session, name, detail, mach
   background?: number;
 }) {
   const { machine_id: mid, session_id: sid, cwd } = session;
-  const features = useStore((s) => s.features), pinned = useStore((s) => isPinned(session, s.pins)), muted = useStore((s) => isMuted(session, s.mutes));
+  const features = useStore((s) => s.features), pinned = useStore((s) => sessionPinChoice(session, s.pins)), muted = useStore((s) => isMuted(session, s.mutes));
   const archived = useArchived(mid, sid);
   const [renaming, setRenaming] = useState(false);
   const [info, setInfo] = useState(false);

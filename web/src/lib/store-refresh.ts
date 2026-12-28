@@ -1,6 +1,6 @@
 import { api, credentialOwner } from "./api";
 import { refreshAgentsDisplay } from "./agents-display";
-import { pinsOf, type AgentPins } from "./pins";
+import { pinsOf, UNREAD_PINS, type AgentPins } from "./pins";
 import { runtimeSessions } from "./runtime-list";
 import { SESSIONS_LIST_FEATURE } from "./session-list";
 import { ReadRetry, retryableRead } from "./read-retry";
@@ -19,7 +19,7 @@ const mutesSaves = { rev: 0, out: 0 };
 const pinsSaves = { rev: 0, out: 0 };
 
 /** Shows `next` at once and PUTs it; on failure puts back what was before, unless a later change came, and throws. */
-async function save<K extends "mutes" | "pins">(key: K, path: string, next: State[K], saves: { rev: number; out: number }) {
+async function save<K extends "mutes" | "pins">(key: K, path: string, next: State[K], saves: { rev: number; out: number }, beforeRollback?: () => void) {
   const owner = credentialOwner();
   const before = state[key];
   const change = ++saves.rev;
@@ -28,7 +28,10 @@ async function save<K extends "mutes" | "pins">(key: K, path: string, next: Stat
   try {
     await api(path, { method: "PUT", json: next });
   } catch (e) {
-    if (change === saves.rev && owner === credentialOwner()) set({ [key]: before } as Partial<State>);
+    if (change === saves.rev && owner === credentialOwner()) {
+      beforeRollback?.();
+      set({ [key]: before } as Partial<State>);
+    }
     throw e;
   } finally {
     saves.out--;
@@ -64,8 +67,8 @@ function stableMachines(prev: Machine[], next: Machine[]): Machine[] {
 }
 
 /** "Pin" (optimistic): PUT /pins; throws when the hub refuses, with the pins put back. */
-export function savePins(pins: AgentPins): Promise<void> {
-  return save("pins", "/pins", pins, pinsSaves);
+export function savePins(pins: AgentPins, beforeRollback?: () => void): Promise<void> {
+  return save("pins", "/pins", pins, pinsSaves, beforeRollback);
 }
 
 // refresh() calls, numbered the same way: one that started before the last one applied, or before reset(), is older
@@ -107,7 +110,7 @@ async function refreshMarks() {
   if (!fresh()) return;
   const patch: Partial<State> = {};
   if (mutes.status === "fulfilled" && mutesAt === mutesSaves.rev) patch.mutes = stableValue(state.mutes, { spaces: mutes.value.spaces ?? [], sessions: mutes.value.sessions ?? [], allowed: mutes.value.allowed ?? [] });
-  if (pins.status === "fulfilled" && pinsAt === pinsSaves.rev) patch.pins = stableValue(state.pins, pinsOf(pins.value));
+  if (pins.status === "fulfilled" && pinsAt === pinsSaves.rev) patch.pins = stableValue(state.pins === UNREAD_PINS ? undefined : state.pins, pinsOf(pins.value));
   set(patch);
   if ([mutes, pins].some((read) => read.status === "rejected" && retryableRead(read.reason))) marksRetry.later(() => void refreshMarks());
   else marksRetry.reset();

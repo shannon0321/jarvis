@@ -72,8 +72,8 @@ export function Collapse({ open, children, className = "", lazy: lazyProp, uncli
         willChange: moving ? (sidebarFold ? "grid-template-rows" : "opacity") : undefined,
       }}
       onTransitionEnd={(e) => e.target === e.currentTarget && e.propertyName === "grid-template-rows" && settle()}
-      // inert once closed, not while it closes: switching a long trace inert is a full style pass (34 ms for 650 steps)
-      inert={(!open && !moving) || undefined}
+      // A closing sidebar group leaves keyboard navigation immediately. Long chat traces become inert after the animation.
+      inert={(!open && (sidebarFold || !moving)) || undefined}
     >
       <div className="min-h-0 min-w-0">{mounted && children}</div>
     </div>

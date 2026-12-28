@@ -1,6 +1,6 @@
 // The sidebar's Agents by the computer they are on and the project they work in (lib/session-place.ts): which of them stand in the
 // list, and in what order. A row is where it was whatever its Agent does, and none leaves under the eyes.
-import { agentKey, type AgentPins } from "./pins";
+import { agentKey } from "./pins";
 import { sessionListState } from "./session-list-state";
 import { repositoryOfTree } from "./format";
 import { folderAbove, projectFolder, projectName } from "./session-place";
@@ -59,12 +59,12 @@ export function underWay(s: Session, now: number, away = false): boolean {
 }
 
 const DAY_MS = 86_400_000;
-/** Why an Agent stands in the list by itself, if it does. `true`: it is under way or pinned, or has a task that is open, also one that
+/** Why an Agent stands in the list by itself, if it does. `true`: it is under way or has a task that is open, also one that
  *  waits. "lately": it only did something within the last day, and a crowded folder keeps just the last of those (`standing`).
  *  Finished and never opened is no reason: most Agents were started by the assistant, and it has told what came of them. */
 export type Sight = boolean | "lately";
-export const inSight = (s: Session, pins: AgentPins, now: number, away = false): Sight =>
-  underWay(s, now, away) || Boolean(s.todo) || pins.sessions.includes(agentKey(s)) || (now - Date.parse(s.updated_at ?? "") < DAY_MS && "lately");
+export const inSight = (s: Session, now: number, away = false): Sight =>
+  underWay(s, now, away) || Boolean(s.todo) || (now - Date.parse(s.updated_at ?? "") < DAY_MS && "lately");
 
 /** A folder with more than CROWD in sight hides who is at work: of those there only "lately" it shows the KEPT that did something
  *  last. */
@@ -72,13 +72,13 @@ const CROWD = 12, KEPT = 6;
 
 /** The Agents (`agentKey`) that stand in the list: everybody with a reason to, but for those a crowded folder has no room for.
  *  `before`: who stood there. While somebody is at the list nobody goes (`watched`), and one that is on the screen under an opened
- *  line (`unfolded`) stays under the pointer. */
-export function standing(sessions: readonly Session[], before: ReadonlySet<string>, reason: (s: Session) => Sight, watched: boolean, unfolded: (s: Session) => boolean): ReadonlySet<string> {
-  const why = new Map(sessions.map((s) => [s, reason(s)])), out = noRoom(sessions, why, before, watched);
+ *  line (`unfolded`) stays under the pointer. Rows returning from the pins take their ordinary place immediately. */
+export function standing(sessions: readonly Session[], before: ReadonlySet<string>, reason: (s: Session) => Sight, watched: boolean, unfolded: (s: Session) => boolean, returning?: ReadonlySet<string>): ReadonlySet<string> {
+  const why = new Map(sessions.map((s) => [s, reason(s)])), out = noRoom(sessions, why, before, watched, returning);
   const now = new Set<string>();
   for (const s of sessions) {
     const key = agentKey(s), stands = Boolean(why.get(s)) && !out.has(s);
-    if (before.has(key) ? watched || stands : stands && !unfolded(s)) now.add(key);
+    if (before.has(key) ? watched || stands : stands && (returning?.has(key) || !unfolded(s))) now.add(key);
   }
   return now.size === before.size && [...now].every((key) => before.has(key)) ? before : now;
 }
@@ -86,7 +86,7 @@ export function standing(sessions: readonly Session[], before: ReadonlySet<strin
 /** Those a folder leaves out. Of its Agents that are there only "lately", a crowded one shows the KEPT that did something last. And
  *  while somebody is at the list (`watched`), none of them comes into a folder that already stands there, or rows would move under
  *  the pointer. */
-function noRoom(sessions: readonly Session[], why: ReadonlyMap<Session, Sight>, before: ReadonlySet<string>, watched: boolean): ReadonlySet<Session> {
+function noRoom(sessions: readonly Session[], why: ReadonlyMap<Session, Sight>, before: ReadonlySet<string>, watched: boolean, returning?: ReadonlySet<string>): ReadonlySet<Session> {
   const keyOf = projectKeys(sessions), folders = new Map<string, Session[]>(), out = new Set<Session>();
   for (const s of sessions) {
     const key = keyOf(s), folder = folders.get(key);
@@ -99,7 +99,10 @@ function noRoom(sessions: readonly Session[], why: ReadonlyMap<Session, Sight>, 
     // what was at work on a computer out of reach is not a thing of the past: one that only blinks moves nothing
     const lately = seen.filter((s) => why.get(s) === "lately" && !atWork(s)).sort((a, b) => Date.parse(b.updated_at ?? "") - Date.parse(a.updated_at ?? "") || byName(a, b));
     if (crowded) for (const s of lately.slice(KEPT)) out.add(s);
-    if (lookedAt) for (const s of lately) if (!before.has(agentKey(s))) out.add(s);
+    if (lookedAt) for (const s of lately) {
+      const key = agentKey(s);
+      if (!before.has(key) && !returning?.has(key)) out.add(s);
+    }
   }
   return out;
 }
@@ -112,7 +115,7 @@ export interface AgentProject {
   above: string;
   /** The computer its Agents are on. */
   machine: string;
-  /** Pinned ones first, then the one started last. */
+  /** The one started last first. */
   rows: Session[];
   /** Its Agents out of sight, in the same order. */
   earlier: Session[];
@@ -133,7 +136,7 @@ export const byName = (a: Session, b: Session) => names.compare(a.title ?? "", b
 /** The computers, and on each its projects. Both keep their place whoever works there, so that a heading is found where it was: the
  *  computers in the hub's order (`order`; one it does not name yet, as its first Agent comes), the projects by name, and last those in
  *  no folder. `keyOf`: projectKeys of all of them. `shown`: who stands in the list. */
-export function agentComputers(sessions: readonly Session[], keyOf: (s: Session) => string, shown: ReadonlySet<string>, pins: AgentPins, order: readonly string[] = []): AgentComputer[] {
+export function agentComputers(sessions: readonly Session[], keyOf: (s: Session) => string, shown: ReadonlySet<string>, order: readonly string[] = []): AgentComputer[] {
   const computers = new Map<string, AgentComputer>(), all = new Map<string, AgentProject>();
   for (const { machine_id: id } of sessions) if (!computers.has(id)) computers.set(id, { id, projects: [], old: [] });
   for (const { s } of sessions.map((s) => ({ s, at: placedAt(s).started })).sort((a, b) => b.at - a.at || byName(a.s, b.s))) {
@@ -143,11 +146,10 @@ export function agentComputers(sessions: readonly Session[], keyOf: (s: Session)
     if (!project.above && placedAt(s).folder) project.above = folderAbove(projectFolder(s));
     (shown.has(agentKey(s)) ? project.rows : project.earlier).push(s);
   }
-  const list = [...all.values()], pinned = (s: Session) => { const i = pins.sessions.indexOf(agentKey(s)); return i < 0 ? pins.sessions.length : i; };
+  const list = [...all.values()];
   for (const p of list) if (!list.some((o) => o !== p && o.machine === p.machine && o.name === p.name)) p.above = "";
   list.sort((a, b) => Number(!a.name) - Number(!b.name) || names.compare(a.name, b.name) || a.above.localeCompare(b.above) || a.key.localeCompare(b.key));
   for (const project of list) {
-    if (pins.sessions.length) project.rows.sort((a, b) => pinned(a) - pinned(b)); // the sort is stable
     const { projects, old } = computers.get(project.machine)!;
     (project.rows.length ? projects : old).push(project);
   }

@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./toast", () => ({ toast: vi.fn() }));
 
-import { flipMute, flipPin } from "./agent-actions";
+import { flipMute, flipPin, flipSpacePin } from "./agent-actions";
+import { NO_PINS } from "./pins";
 import { getState, refresh, reset } from "./store";
+import { set } from "./store-state";
 import type { Session } from "./types";
 
 const agent = (id: string): Session => ({ machine_id: "m", session_id: id, cwd: "/projects/demo", title: id, status: "idle" });
@@ -33,12 +35,21 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   reset();
+  set({ pins: NO_PINS });
   vi.stubGlobal("localStorage", { getItem: () => "mock-token", setItem: () => {}, removeItem: () => {} });
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   reset();
+});
+
+it("does not replace the hub's pin list before it has been read", async () => {
+  reset();
+  const held = heldHub();
+  await flipPin(agent("a"));
+  await flipSpacePin("m", "workspace");
+  expect(held).toEqual([]);
 });
 
 describe("pins and mutes: an older answer does not undo a newer change", () => {

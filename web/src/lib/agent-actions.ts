@@ -3,27 +3,29 @@
 import { t } from "../i18n";
 import { toast } from "./toast";
 import { errorText } from "./api";
-import { isPinned, isSpacePinned, spaceKey, togglePin, toggleSpacePin, toggled, type AgentPins } from "./pins";
+import { isPinned, isSpacePinned, spaceKey, togglePin, toggleSpacePin, toggled, UNREAD_PINS, type AgentPins } from "./pins";
 import { isMuted, toggleMute } from "./session-actions";
 import { getState, saveMutes, savePins } from "./store";
 import type { Session } from "./types";
 
-async function putPins(next: AgentPins, done: string) {
+async function putPins(next: AgentPins, done: string, beforeRollback?: () => void) {
   try {
-    await savePins(next);
+    await savePins(next, beforeRollback);
     toast(done, "ok");
   } catch (e) {
     toast(t("lib-agent-actions.save_failed", { error: errorText(e) }), "error");
   }
 }
 
-export function flipPin(s: Session) {
+export function flipPin(s: Session, beforeRollback?: () => void) {
   const pins = getState().pins;
-  return putPins(togglePin(s, pins), isPinned(s, pins) ? t("lib-agent-actions.unpinned") : t("lib-agent-actions.pinned"));
+  if (pins === UNREAD_PINS) return;
+  return putPins(togglePin(s, pins), isPinned(s, pins) ? t("lib-agent-actions.unpinned") : t("lib-agent-actions.pinned"), beforeRollback);
 }
 
 export function flipSpacePin(machineId: string, spaceName: string) {
   const pins = getState().pins;
+  if (pins === UNREAD_PINS) return;
   return putPins(toggleSpacePin(machineId, spaceName, pins), isSpacePinned(machineId, spaceName, pins) ? t("lib-agent-actions.space_unpinned") : t("lib-agent-actions.space_pinned"));
 }
 

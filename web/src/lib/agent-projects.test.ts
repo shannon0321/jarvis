@@ -1,7 +1,7 @@
 // In what order the sidebar has its Agents by folder, and which of them stand in it.
 import { describe, expect, it } from "vitest";
 import { agentComputers as computersOf, inSight, projectKeys, standing, startedAt, type AgentProject } from "./agent-projects";
-import { agentKey, NO_PINS } from "./pins";
+import { agentKey } from "./pins";
 import type { Session } from "./types";
 
 const NOW = Date.parse("2026-12-25T08:00:00Z");
@@ -11,8 +11,8 @@ const ids = (rows: Session[]) => rows.map((s) => s.session_id).join();
 const project = ({ name, above, rows, earlier }: AgentProject) => `${[name, above].filter(Boolean).join(" · ")}: ${ids(rows)}${earlier.length ? ` | ${ids(earlier)}` : ""}`;
 const all = (...rows: Session[]) => new Set(rows.map(agentKey));
 /** Each computer, its projects, and behind them those with nobody in sight. */
-const list = (rows: Session[], { shown = all(...rows), pins = NO_PINS, order = ["m1", "m2"] } = {}) =>
-  computersOf(rows, projectKeys(rows), shown, pins, order).map(({ id, projects, old }) => [id, projects.map(project), old.map(project)]);
+const list = (rows: Session[], { shown = all(...rows), order = ["m1", "m2"] } = {}) =>
+  computersOf(rows, projectKeys(rows), shown, order).map(({ id, projects, old }) => [id, projects.map(project), old.map(project)]);
 
 describe("the list by folder", () => {
   it("has the computers in the hub's order and on each its projects by name; the Agent started last is first in its own", () => {
@@ -35,7 +35,7 @@ describe("the list by folder", () => {
 
   it("knows a project by the key its fold was kept under before", () => {
     const rows = [agent("a", { repo_root: undefined, cwd: "/data/u/work_dev/" })];
-    expect(computersOf(rows, projectKeys(rows), all(...rows), NO_PINS)[0]!.projects[0]!.key).toBe('directory:["m1","/data/u/work_dev"]');
+    expect(computersOf(rows, projectKeys(rows), all(...rows))[0]!.projects[0]!.key).toBe('directory:["m1","/data/u/work_dev"]');
   });
 
   it("stands still whatever an Agent does: works, asks, ends, or is opened; and no project moves for a new one", () => {
@@ -54,11 +54,6 @@ describe("the list by folder", () => {
     expect(startedAt({ ...row, started_at: ago(9) })).toBe(NOW - 9 * 3600_000);
   });
 
-  it("has a pinned Agent first in its project, the last one pinned before the others, and moves no project for it", () => {
-    const rows = [agent("a", { started_at: ago(1) }), agent("b", { started_at: ago(2) }), agent("c", { started_at: ago(3) }), agent("n", { repo_root: "/n/notes", started_at: ago(9) })];
-    expect(list(rows, { pins: { spaces: [], sessions: ["m1/n", "m1/c", "m1/b"] } })).toEqual([["m1", ["app: c,b,a", "notes: n"], []]]);
-  });
-
   it("puts what is out of sight behind its project, and a project with nobody in sight behind those of its computer", () => {
     const rows = [agent("now"), agent("then", { started_at: ago(90) }), agent("gone", { repo_root: "/n/a", started_at: ago(200) }), agent("gone2", { repo_root: "/n/a", started_at: ago(100) }), agent("far", { machine_id: "m2" })];
     expect(list(rows, { shown: all(rows[0]!) })).toEqual([["m1", ["app: now | then"], ["a:  | gone2,gone"]], ["m2", [], ["app:  | far"]]]);
@@ -66,17 +61,16 @@ describe("the list by folder", () => {
 });
 
 describe("who stands in the list", () => {
-  const sees = (over: Partial<Session>, pins = NO_PINS) => inSight(agent("a", { updated_at: ago(50), ...over }), pins, NOW);
-  it("is who works, asks, goes on by itself, is pinned or did something within the day", () => {
+  const sees = (over: Partial<Session>) => inSight(agent("a", { updated_at: ago(50), ...over }), NOW);
+  it("is who works, asks, goes on by itself, or did something within the day", () => {
     expect(sees({})).toBe(false);
     expect([sees({ state: "working" }), sees({ state: "needs_you" }), sees({ owner_needs_you: true }), sees({ starting: true })]).toEqual([true, true, true, true]);
-    expect(sees({}, { spaces: [], sessions: ["m1/a"] })).toBe(true);
     expect([sees({ updated_at: ago(23) }), sees({ updated_at: ago(25) }), sees({ updated_at: undefined })]).toEqual(["lately", false, false]);
     expect(sees({ turn_error: "limit", turn_error_kind: "usage_limit", turn_error_resets_at: ago(-3) })).toBe(true);
   });
 
   it("is not who was at work on a computer that is out of reach, once a day has gone by", () => {
-    for (const hours of [2, 50]) expect(inSight(agent("a", { state: "working", updated_at: ago(hours) }), NO_PINS, NOW, true)).toBe(hours === 2 && "lately");
+    for (const hours of [2, 50]) expect(inSight(agent("a", { state: "working", updated_at: ago(hours) }), NOW, true)).toBe(hours === 2 && "lately");
   });
 
   it("is not who finished days ago and was never opened: the assistant started most of them, and told what came of them", () => {
@@ -87,9 +81,9 @@ describe("who stands in the list", () => {
 
 describe("a crowded folder", () => {
   /** As the sidebar asks who stands. */
-  const look = (rows: Session[], before: ReadonlySet<string> = new Set(), { watched = false, open = "", pins = NO_PINS, away = false } = {}) =>
-    standing(rows, before, (s) => agentKey(s) === open || inSight(s, pins, NOW, away), watched, () => false);
-  const folder = (rows: Session[], shown: ReadonlySet<string>) => computersOf(rows, projectKeys(rows), shown, NO_PINS)[0]!.projects[0]!;
+  const look = (rows: Session[], before: ReadonlySet<string> = new Set(), { watched = false, open = "", away = false } = {}) =>
+    standing(rows, before, (s) => agentKey(s) === open || inSight(s, NOW, away), watched, () => false);
+  const folder = (rows: Session[], shown: ReadonlySet<string>) => computersOf(rows, projectKeys(rows), shown)[0]!.projects[0]!;
   // forty started one after the other: two ask, fifteen work, six were done a short while ago and seventeen earlier in the day
   const ASKS = [4, 31], WORKS = [0, 3, 6, 8, 10, 13, 16, 18, 20, 23, 26, 29, 32, 35, 38], JUST = [1, 9, 15, 22, 30, 37];
   const forty = () => Array.from({ length: 40 }, (_, i) => agent(`a${i}`, { started_at: ago(i / 10), ...(ASKS.includes(i) ? { state: "needs_you" as const } : WORKS.includes(i) ? { state: "working" as const } : { updated_at: ago(JUST.includes(i) ? 1 + i / 100 : 5) }) }));
@@ -121,13 +115,13 @@ describe("a crowded folder", () => {
     expect(look([...rows, agent("a12")]).size).toBe(6 + 12);
   });
 
-  it("keeps who is at something, pinned, open or on an open task, on a computer out of reach too", () => {
+  it("keeps who is at something, open or on an open task, on a computer out of reach too", () => {
     const at = (id: string, over: Partial<Session> = {}) => agent(id, { updated_at: ago(20), ...over });
     const kept = [at("starting", { starting: true }), at("waits", { wait: { kind: "timer" } }), at("moves", { background_working: true }), at("owner", { owner_needs_you: true }),
-      at("limit", { turn_error: "limit", turn_error_kind: "usage_limit", turn_error_resets_at: ago(-3) }), at("task", { todo: { id: "t", title: "t" } }), at("pinned"), at("open")];
+      at("limit", { turn_error: "limit", turn_error_kind: "usage_limit", turn_error_resets_at: ago(-3) }), at("task", { todo: { id: "t", title: "t" } }), at("open")];
     const rows = [...Array.from({ length: 10 }, (_, i) => agent(`r${i}`)), ...kept];
     for (const away of [false, true])
-      expect([...look(rows, new Set(), { away, open: "m1/open", pins: { spaces: [], sessions: ["m1/pinned"] } })].join()).toBe([...rows.slice(0, 6), ...kept].map(agentKey).join());
+      expect([...look(rows, new Set(), { away, open: "m1/open" })].join()).toBe([...rows.slice(0, 6), ...kept].map(agentKey).join());
   });
 });
 

@@ -5,7 +5,7 @@ import { unreachable } from "./shell";
 import { nextLaunchExpiry, registerLaunchRowObserver, settledLaunches } from "./launch-handoff";
 import { heldRows, liveMarks, settleMarks, type SeenMarks } from "./seen-outbox";
 import { releaseAttachments } from "./attachments";
-import { NO_PINS, type AgentPins } from "./pins";
+import { UNREAD_PINS, type AgentPins } from "./pins";
 import type { AgentMutes } from "./agent-groups";
 import type { AgentLaunch } from "./new-agent";
 import type { OutboxEntry } from "./outbox";
@@ -84,7 +84,7 @@ const initialState = (): State => ({
   assistantSnapshotManager: null,
   assistantError: null,
   mutes: { spaces: [], sessions: [], allowed: [] },
-  pins: NO_PINS,
+  pins: UNREAD_PINS,
   loaded: false,
   launches: {},
   outbox: {},

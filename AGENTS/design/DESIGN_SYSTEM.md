@@ -474,10 +474,11 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
   it is there; with the message that was sent it stands the same way and is a link to it.
 - **There is one way out of the list, Archive.** It closes no Agent, can be taken back at once, and is found again under the `…` over the list. Delete
   stands in the menu only where there is no archive to go to.
-- The Agents stand by folder or by time. **By folder** (`lib/agent-projects.ts`) each computer has a heading, where
+- Pinned Agents stand directly under **Agents**, newest pin first. Both views group the remaining Agents, and the
+  counts describe those groups. **By folder** (`lib/agent-projects.ts`) each computer has a heading, where
   the Agents are on several, and under it each project: the folder of its main checkout, never a worktree, a branch or an id; the folder
   above follows where two have one name. The computers stand in the hub's order and the projects by name, so that a heading is found where
-  it was. **By time** (`lib/agent-times.ts`) stands who is under way, then the pinned ones, today, yesterday, the last 7 days and earlier.
+  it was. **By time** (`lib/agent-times.ts`) stands who is under way, then today, yesterday, the last 7 days and earlier.
 - **A heading folds what is under it with one press, and stays as the owner left it**, each view for itself: after a reload, and while
   new Agents come. It says how many stand under it and, folded, marks that one of them asks. A folded group keeps the row of the open
   conversation in sight, and does not open for it. A computer out of reach, the last 7 days and earlier start folded.
@@ -488,8 +489,8 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
 - Over the list stands one quiet line, **Agents**, and at its end Collapse all and, under **+**, a `…` that is always in sight. Its menu has the two views and the archived Agents. No switch
   stands in the column (the owner, 2026-12-25): what is chosen once in a while does not take a line of its own. Between that line and the list there is no
   edge: rows fade where they scroll under (`sidebar-scroll`).
-- **An Agent's row stays where it is, whatever the Agent does.** By folder the one started last is first, after those that are pinned. In
-  sight is who asks, works or goes on by itself, who is pinned or open, and who did something within a day (a folder with more than twelve
+- **An Agent's row stays where it is, whatever the Agent does.** By folder the one started last is first in each folder. In
+  sight is who asks, works or goes on by itself, who is open, and who did something within a day (a folder with more than twelve
   in sight keeps the six of these that did something last); the others are one line at the end of their project, **Earlier** and their
   number, and projects with nobody in sight the last line of their computer. By time a row moves only when its Agent starts or comes to
   rest, or a day ends. Nobody leaves or moves while the pointer or the focus is there.

@@ -9,6 +9,8 @@ export interface AgentPins {
 }
 
 export const NO_PINS: AgentPins = { spaces: [], sessions: [] };
+/** The store has yet to receive the hub's pins. A confirmed empty list is a different value. */
+export const UNREAD_PINS: AgentPins = { spaces: [], sessions: [] };
 
 export const agentKey = (s: Pick<Session, "machine_id" | "session_id">) => `${s.machine_id}/${s.session_id}`;
 export const spaceKey = (machineId: string, spaceName: string) => `${machineId}/${spaceName}`;
@@ -20,6 +22,23 @@ export function pinsOf(p: Partial<AgentPins> | null | undefined): AgentPins {
 
 export function isPinned(s: Pick<Session, "machine_id" | "session_id">, p: AgentPins): boolean {
   return p.sessions.includes(agentKey(s));
+}
+
+/** Split the sidebar's rows once, in the order set by the hub (newest pin first). */
+export function partitionPinnedSessions(rows: readonly Session[], pins: AgentPins) {
+  const pinned = new Map(pins.sessions.map((key): [string, Session | undefined] => [key, undefined]));
+  const unpinned = rows.filter((s) => {
+    const key = agentKey(s);
+    if (!pinned.has(key)) return true;
+    pinned.set(key, s);
+    return false;
+  });
+  return { pinned: [...pinned.values()].filter((s): s is Session => s !== undefined), unpinned };
+}
+
+/** Unknown until the hub has provided the list this action would replace. */
+export function sessionPinChoice(s: Pick<Session, "machine_id" | "session_id">, pins: AgentPins): boolean | undefined {
+  return pins === UNREAD_PINS ? undefined : isPinned(s, pins);
 }
 
 export function isSpacePinned(machineId: string, spaceName: string | undefined, p: AgentPins): boolean {

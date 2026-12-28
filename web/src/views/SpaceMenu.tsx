@@ -2,7 +2,7 @@
 import { flipSpaceMute, flipSpacePin } from "../lib/agent-actions";
 import { errorText } from "../lib/api";
 import { isSpaceMuted, unreadOf, type SpaceLike } from "../lib/agent-filter";
-import { isSpacePinned } from "../lib/pins";
+import { isSpacePinned, UNREAD_PINS } from "../lib/pins";
 import { getState, refresh, useStore } from "../lib/store";
 import type { Session } from "../lib/types";
 import type { MenuNode } from "../lib/node-actions";
@@ -65,7 +65,7 @@ export function SpaceMenu({
     ...(openPage && first?.space_id ? [{ key: "open", label: t("agentmenus.open_space"), icon: "layers" as const, onSelect: () => navigate(page) }] : []),
     ...(unread.length ? [{ key: "seen", label: markAllSeenLabel(unread.length), icon: "check" as const, onSelect: () => onMarkSeen(unread) }] : []),
     ...(first?.space_id && !first.source_kind ? [{ key: "rename", label: t("agentmenus.rename_space"), icon: "pencil" as const, onSelect: () => onRename(first) }] : []),
-    { key: "pin", label: pinned ? t("agentmenus.unpin_space") : t("agentmenus.pin_space"), icon: "pin", onSelect: () => void flipSpacePin(sp.machineId, sp.name) },
+    { key: "pin", label: pinned ? t("agentmenus.unpin_space") : t("agentmenus.pin_space"), icon: "pin", disabled: pins === UNREAD_PINS, onSelect: () => void flipSpacePin(sp.machineId, sp.name) },
     { key: "mute", label: muted ? t("agentmenus.unmute_space") : t("agentmenus.mute_space"), icon: muted ? "bell" : "bellOff", onSelect: () => void flipSpaceMute(sp.machineId, sp.name) },
     ...(first?.cwd ? [{ key: "new-worktree", label: t("worktree-actions.new_child"), icon: "git" as const, divider: true,
       disabled: !sources.length, detail: sources.length ? undefined : t("agentmenus.worktree_source_unavailable"),

@@ -9,8 +9,9 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: query.includes("reduced-motion"), media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
 });
 import { t } from "../../i18n";
+import { NO_PINS } from "../../lib/pins";
 import { setAllFolded } from "../../lib/sidebar-api";
-import { reset, upsertSession } from "../../lib/store";
+import { refresh, reset, upsertSession } from "../../lib/store";
 import { set } from "../../lib/store-state";
 import type { Machine, Session } from "../../lib/types";
 import { AgentList } from "./AgentList";
@@ -166,6 +167,123 @@ describe("who is in it, and where", () => {
     await choose("按时间");
     expect(read()).toEqual(["# 进行中 1", "lead", "# 今天 1", "1"]);
   });
+});
+
+it("lifts pins out of their folders in pin order and returns an unpinned Agent to its folder", async () => {
+  const rows = [
+    agent("desk"),
+    agent("laptop", { machine_id: "m2", repo_root: "/work/notes", started_at: ago(5) }),
+    agent("later-folder", { machine_id: "m2", repo_root: "/work/notes", started_at: ago(7) }),
+    agent("earlier-folder", { machine_id: "m2" }),
+  ];
+  await show(rows, { machines: [DEV, LAP], pins: { spaces: [], sessions: ["m2/later-folder", "m1/desk"] } });
+  expect(read()).toEqual(["later-folder", "desk", "## Laptop 2", "# app 1", "earlier-folder", "# notes 1", "laptop"]);
+  expect(row("later-folder").closest("section")).toBeNull();
+
+  await act(async () => set({ pins: { spaces: [], sessions: ["m2/later-folder"] } }));
+  const order = ["later-folder", "## Dev box 1", "# app 1", "desk", "## Laptop 2", "# app 1", "earlier-folder", "# notes 1", "laptop"];
+  expect(read()).toEqual(order);
+  expect(host.querySelectorAll('[data-sidebar-session-key="m2/later-folder"]')).toHaveLength(1);
+  row("later-folder").focus();
+  await act(async () => set({ pins: { spaces: [], sessions: [] } }));
+  expect(read()).toEqual(["## Dev box 1", "# app 1", "desk", "## Laptop 3", "# app 1", "earlier-folder", "# notes 2", "laptop", "later-folder"]);
+  expect(row("later-folder").closest("section")?.ariaLabel).toBe("notes");
+});
+
+const pinFromKeyboard = async (id: string) => {
+  await act(async () => {
+    row(id).focus();
+    row(id).dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
+    await vi.dynamicImportSettled();
+  });
+  const menu = document.querySelector<HTMLElement>("[role=menu]")!;
+  await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true })); });
+};
+
+it.each([false, true])("keeps keyboard focus after a pin and unpin with an active session: %s", async (active) => {
+  if (active) open = "s:m2/moved";
+  await show([agent("desk"), agent("moved", { machine_id: "m2", repo_root: "/work/notes" }),
+    agent("stay", { machine_id: "m2", repo_root: "/work/notes" })], { machines: [DEV, LAP], pins: NO_PINS });
+
+  await pinFromKeyboard("moved");
+  expect(document.activeElement).toBe(row("moved"));
+  expect(read()[0]).toBe("moved");
+  const notes = host.querySelector<HTMLButtonElement>('section[aria-label="notes"] [data-group-heading]')!;
+  await act(async () => notes.click());
+  await pinFromKeyboard("moved");
+  expect(read().find((line) => line.startsWith("# notes"))).toBe("# notes 2 …");
+  if (active) {
+    expect(document.activeElement?.getAttribute("data-sidebar-session-key")).toBe("m2/moved");
+    expect(document.activeElement?.getAttribute("aria-current")).toBe("page");
+    expect(document.activeElement?.closest("[inert]")).toBeNull();
+  } else {
+    expect(document.activeElement).toBe(notes);
+    expect(notes.ariaExpanded).toBe("false");
+  }
+});
+
+it.each([
+  { pinned: false, folded: false, earlier: false },
+  { pinned: true, folded: false, earlier: false },
+  { pinned: true, folded: true, earlier: false },
+  { pinned: false, folded: false, earlier: true },
+])("returns focus to the original row on pin rollback (pinned: $pinned, folded: $folded, Earlier expanded: $earlier)", async ({ pinned, folded, earlier }) => {
+  let finish!: (response: Response) => void;
+  const saving = new Promise<Response>((resolve) => { finish = resolve; });
+  vi.stubGlobal("fetch", vi.fn((url: string, request?: RequestInit) =>
+    url.endsWith("/pins") && request?.method === "PUT" ? saving : Promise.resolve(Response.json({}))));
+  const rows = [agent("stay"), agent("moved")];
+  if (earlier) rows.push(agent("old", { updated_at: ago(50) }));
+  await show(rows, { pins: pinned ? { spaces: [], sessions: ["m1/moved"] } : NO_PINS });
+  const location = () => row("moved")?.closest("section")?.ariaLabel ?? null;
+  expect(location()).toBe(pinned ? null : "app");
+  const heading = host.querySelector('[data-group-heading]');
+  if (folded) await press("app");
+  if (earlier) await press(t("sidebar.earlier"));
+  await pinFromKeyboard("moved");
+  expect(location()).toBe(pinned && !folded ? "app" : null);
+  expect(document.activeElement).toBe(folded ? heading : row("moved"));
+
+  const groups = host.querySelector("[data-sidebar-agent-groups]")!;
+  const hover = vi.spyOn(groups, "matches").mockImplementation((selector) => selector === ":hover");
+  await act(async () => finish(Response.json({ error: "busy" }, { status: 503 })));
+  hover.mockRestore();
+  expect(location()).toBe(pinned ? null : "app");
+  expect(document.activeElement).toBe(row("moved"));
+  if (earlier) expect(read()).toEqual(["# app 2", "moved", "stay", "[更早1]", "old"]);
+});
+
+it("keeps a watched folder steady when a pin changes on another computer", async () => {
+  await show([agent("aging", { updated_at: ago(23) }), agent("stay"), agent("remote", { machine_id: "m2" })],
+    { machines: [DEV, LAP], pins: NO_PINS });
+  row("aging").focus();
+  await pass(2);
+  expect(read()).toContain("aging");
+  await act(async () => set({ pins: { spaces: [], sessions: ["m2/remote"] } }));
+  expect(read()).toEqual(["remote", "## Dev box 2", "# app 2", "aging", "stay"]);
+  expect(document.activeElement).toBe(row("aging"));
+});
+
+it("replaces a cached last pin when a cold refresh receives an empty pin list", async () => {
+  const rows = [agent("desk"), agent("cached", { machine_id: "m2" })];
+  const machines = [DEV, LAP];
+  await show(rows, { machines, pins: { spaces: [], sessions: ["m2/cached"] } });
+  await start();
+  expect(read()[0]).toBe("cached");
+  await pinFromKeyboard("cached");
+  const menuItems = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+  expect(menuItems.find((item) => item.textContent?.startsWith(t("agentmenus.pin")))?.disabled).toBe(true);
+
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith("/pins")) return Response.json({ spaces: [], sessions: [] });
+    if (url.endsWith("/sessions")) return Response.json({ sessions: rows });
+    if (url.endsWith("/machines")) return Response.json({ machines });
+    return Response.json({});
+  });
+  vi.stubGlobal("fetch", fetch);
+  await act(async () => { await refresh(); });
+  expect(fetch.mock.calls.some(([url]) => url.endsWith("/pins"))).toBe(true);
+  expect(read()).toEqual(["## Dev box 1", "# app 1", "desk", "## Laptop 1", "# app 1", "cached"]);
 });
 
 describe("a group", () => {
@@ -347,15 +465,16 @@ describe("by time", () => {
   });
 
   it("has the pinned ones where they belong from the first frame on, before the hub has named them", async () => {
-    localStorage.setItem("persona.agentsByTime", "1");
-    await show(day, { pins: { spaces: [], sessions: ["m1/old"] } });
-    const list = ["# 进行中 1", "w", "# 置顶 1", "old", "# 今天 2", "2", "1", "# 昨天 1", "y", "# 近 7 天 1 …"];
+    const active = agent("other", { machine_id: "m2", state: "working", status: "working" });
+    const rows = [...day, active];
+    await show(rows, { machines: [DEV, LAP], pins: { spaces: [], sessions: ["m1/old", "m1/w"] } });
+    await choose("按时间");
+    const list = ["old", "w", "# 进行中 1", "other", "# 今天 2", "2", "1", "# 昨天 1", "y", "# 近 7 天 1 …"];
     expect(read()).toEqual(list);
-    await reload(day);
+    await reload(rows);
     expect(read()).toEqual(list);
     act(() => set({ pins: { spaces: [], sessions: [] } }));
-    await pass(0);
-    expect(read()).toEqual([...list.slice(0, 2), ...list.slice(4), "# 更早 1 …"]);
+    expect(read()).toEqual(["# 进行中 2", "other", "w", ...list.slice(4), "# 更早 1 …"]);
   });
 
   it("folds each time by itself, apart from the folders, and keeps that too", async () => {

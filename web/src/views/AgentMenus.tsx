@@ -5,7 +5,7 @@ import { sessionCanRename, sessionDeletable, sessionMenuActions } from "../lib/f
 import { appArchiveDeps, archiveAgent, archiveOffers } from "../lib/agent-archives";
 import { useFeed } from "../lib/feed";
 import { findDispatchTarget, jumpToDispatchMessage } from "../lib/handoff";
-import { isPinned } from "../lib/pins";
+import { sessionPinChoice } from "../lib/pins";
 import { isMuted } from "../lib/session-actions";
 import { getState, markSeen, useStore } from "../lib/store";
 import type { Session } from "../lib/types";
@@ -35,7 +35,7 @@ function referInMain(s: Session): void {
 
 /** What can be done with an Agent, word for word the same from its row and from the title of its conversation (chat/ConversationTitle.tsx): what
  *  it is for elsewhere, how it stands in the list, what becomes of it. What there is to copy of it is in its details. */
-export function agentMenuGroups(s: Session, o: { pinned: boolean; muted: boolean; hasDispatch: boolean; features: readonly string[]; /** In place of Archive, for one that is archived. */ restore?: MenuItem; onRename?: () => void; /** Only where nothing can be archived. */ onDelete?: () => void; onDetails: MenuItem["onSelect"]; detailsHint?: string; onNavigate?: () => void }): (MenuItem | false)[][] {
+export function agentMenuGroups(s: Session, o: { pinned: boolean | undefined; muted: boolean; hasDispatch: boolean; features: readonly string[]; /** In place of Archive, for one that is archived. */ restore?: MenuItem; onPin?: MenuItem["onSelect"]; onRename?: () => void; /** Only where nothing can be archived. */ onDelete?: () => void; onDetails: MenuItem["onSelect"]; detailsHint?: string; onNavigate?: () => void }): (MenuItem | false)[][] {
   const { onRename, onDelete, onNavigate } = o, archive = o.restore ? [o.restore] : archiveItems(s, o.features);
   return [
     [
@@ -44,7 +44,7 @@ export function agentMenuGroups(s: Session, o: { pinned: boolean; muted: boolean
       sessionMenuActions(s).includes("attach") && { key: "attach", label: t("chat-chatview.attach"), icon: "link", onSelect: () => void openLiveLink(s) },
     ],
     [
-      { key: "pin", label: o.pinned ? t("agentmenus.unpin") : t("agentmenus.pin"), icon: "pin", accel: "p", onSelect: () => void flipPin(s) },
+      { key: "pin", label: o.pinned ? t("agentmenus.unpin") : t("agentmenus.pin"), icon: "pin", accel: "p", disabled: o.pinned === undefined, onSelect: o.onPin ?? (() => void flipPin(s)) },
       { key: "mute", label: o.muted ? t("agentmenus.unmute") : t("agentmenus.mute"), icon: o.muted ? "bell" : "bellOff", onSelect: () => void flipMute(s) },
     ],
     [
@@ -69,8 +69,8 @@ function archiveItems(s: Session, features: readonly string[]): MenuItem[] {
 }
 
 /** `at`: where a right click opened it (the pointer); without it, beside `anchor`. */
-export function AgentRowMenu({ s, anchor, at = { anchor }, onClose, ...o }: { s: Session; anchor: HTMLElement; at?: MenuAt; onClose: () => void; onRename: (s: Session) => void; onDelete: (s: Session) => void; onDetails: (s: Session) => void; onNavigate?: () => void }) {
-  const pinned = useStore((st) => isPinned(s, st.pins));
+export function AgentRowMenu({ s, anchor, at = { anchor }, onClose, ...o }: { s: Session; anchor: HTMLElement; at?: MenuAt; onClose: () => void; onPin: (s: Session) => void; onRename: (s: Session) => void; onDelete: (s: Session) => void; onDetails: (s: Session) => void; onNavigate?: () => void }) {
+  const pinned = useStore((st) => sessionPinChoice(s, st.pins));
   const muted = useStore((st) => isMuted(s, st.mutes));
   const features = useStore((st) => st.features);
   const todos = useStore((st) => st.todos);
@@ -81,7 +81,7 @@ export function AgentRowMenu({ s, anchor, at = { anchor }, onClose, ...o }: { s:
   // what its rows open are chunks of their own: on their way while the pointer moves to them (#10382)
   useEffect(preloadAgentMenu, []);
   return <Menu anchor={at.anchor ?? null} point={at.point} onClose={onClose} align="right" width={224}
-    items={grouped(...agentMenuGroups(s, { pinned, muted, features, hasDispatch, onRename: () => o.onRename(s), onDelete: () => o.onDelete(s), onDetails: () => o.onDetails(s), onNavigate: o.onNavigate }))} />;
+    items={grouped(...agentMenuGroups(s, { pinned, muted, features, hasDispatch, onPin: () => o.onPin(s), onRename: () => o.onRename(s), onDelete: () => o.onDelete(s), onDetails: () => o.onDetails(s), onNavigate: o.onNavigate }))} />;
 }
 
 const LazySpaceMenu = lazyOverlay(() => import("./SpaceMenu").then((module) => module.SpaceMenu));
