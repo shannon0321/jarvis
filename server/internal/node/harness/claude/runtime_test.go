@@ -272,7 +272,7 @@ func connect(t *testing.T, configure ...func(*Config)) fixture {
 		}
 	}
 	f.peer.OnEvent = func(kind string, raw json.RawMessage) { f.events <- pushEvent{kind, bytes.Clone(raw)} }
-	cfg := Config{Spawner: spawnFake{started: f.process}, Clock: fakeClock{}, PluginDir: "plugins", ControlTimeout: time.Second,
+	cfg := Config{Spawner: spawnFake{started: f.process}, Clock: fakeClock{}, ControlTimeout: time.Second,
 		Launchers: func(string) []LauncherSpec {
 			return []LauncherSpec{{Name: "wrapped", Binary: "launcher", Args: []string{"--", "claude"}, Env: []string{"EXAMPLE_MODE=test"}}}
 		},
@@ -358,7 +358,7 @@ func TestRuntimeStartsStreamsMultimodalTurnsAndAcknowledgesLiveControls(t *testi
 	}
 	argv := strings.Join(p.spec.Args, " ")
 	for _, flag := range []string{"-p --input-format stream-json --output-format stream-json --include-partial-messages --verbose",
-		"--session-id " + sid, "--permission-mode plan", "--model sonnet", "--effort high", "--plugin-dir plugins", "--mcp-config mcp/" + sid + ".json", "Use Persona MCP a2a_create or a2a_send"} {
+		"--session-id " + sid, "--permission-mode plan", "--model sonnet", "--effort high", "--mcp-config mcp/" + sid + ".json", "Use Persona MCP a2a_create or a2a_send"} {
 		if !strings.Contains(argv, flag) {
 			t.Fatalf("argv %q lacks %q", argv, flag)
 		}

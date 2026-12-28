@@ -156,7 +156,7 @@ func TestClaudeSetContextPreservesSegmentsAndCompactThresholdAcrossTurns(t *test
 	if err := json.Unmarshal(raw, &ctl); err != nil || ctl.Request.Subtype != "get_context_usage" {
 		t.Fatalf("expected get_context_usage control request, got %s (%v)", raw, err)
 	}
-	p.emit(t, fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{"maxTokens":200000,"autoCompactThreshold":167000,"isAutoCompactEnabled":true,"categories":[{"id":"system_prompt","kind":"used","tokens":3000},{"id":"messages","kind":"used","tokens":2500},{"id":"free_space","kind":"free","tokens":161500}]}}}`, ctl.ID))
+	p.emit(t, fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{"maxTokens":200000,"autoCompactThreshold":167000,"isAutoCompactEnabled":true,"categories":[{"id":"system_prompt","kind":"used","tokens":3000},{"id":"messages","kind":"used","tokens":2500},{"id":"free_space","kind":"free","tokens":161500}],"memoryFiles":[{"path":"/r/AGENTS.md","type":"Project"},{"path":"/m/MEMORY.md","type":"AutoMem"}]}}}`, ctl.ID))
 
 	idleRow := waitRow(t, f, func(s proto.Session) bool {
 		return s.Status == proto.StatusIdle && s.Facets != nil && s.Facets.ContextTelemetry != nil &&
@@ -201,6 +201,9 @@ func TestClaudeSetContextPreservesSegmentsAndCompactThresholdAcrossTurns(t *test
 	// Compaction boundary clears stale pre-compaction segments while keeping CompactThresholdTokens.
 	p.emit(t, `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":168000,"post_tokens":24000}}`)
 	compactedRow := waitRow(t, f, func(s proto.Session) bool { return s.ContextTokens == 24000 })
+	if loaded := []string{"/r/AGENTS.md"}; !slices.Equal(workingRow.Facets.InstructionFiles, loaded) || !slices.Equal(compactedRow.Facets.InstructionFiles, loaded) {
+		t.Fatalf("instruction files = %q, then %q, want what Claude Code reported", workingRow.Facets.InstructionFiles, compactedRow.Facets.InstructionFiles)
+	}
 	if compactedRow.Facets == nil || compactedRow.Facets.ContextTelemetry == nil ||
 		compactedRow.Facets.ContextTelemetry.CompactThresholdTokens != 167000 ||
 		len(compactedRow.Facets.ContextTelemetry.Segments) != 0 {
@@ -216,6 +219,28 @@ func TestClaudeSetContextPreservesSegmentsAndCompactThresholdAcrossTurns(t *test
 	if !slices.Contains([]int32{1000000}, switchedRow.ContextWindow) {
 		t.Fatalf("context window = %d", switchedRow.ContextWindow)
 	}
+
+	// What the next process loaded is not known until it says so.
+	f.call(t, "session.close", map[string]any{"session_id": sid}, nil)
+	if row := waitRow(t, f, func(s proto.Session) bool { return s.Status == proto.StatusOffline }); len(row.Facets.InstructionFiles) != 1 {
+		t.Fatalf("a session at rest lost its instruction files: %q", row.Facets.InstructionFiles)
+	}
+	f.call(t, "session.resume", map[string]any{"resume_session_id": sid, "prompt": "Turn three", "client_msg_id": "third"}, nil)
+	_ = take(t, f.ctx, f.process)
+	if row := waitRow(t, f, func(s proto.Session) bool { return s.Status == proto.StatusWorking }); row.Facets.InstructionFiles == nil || len(row.Facets.InstructionFiles) != 0 {
+		t.Fatalf("a new process's instruction files: %#v, want none, and not an engine that never says", row.Facets.InstructionFiles)
+	}
+}
+
+// A Claude Code too old to say what it loaded is an engine that never says: its row has no list, not an empty one.
+func TestClaudeTooOldToSayItsInstructionFiles(t *testing.T) {
+	t.Parallel()
+	f := connect(t)
+	_ = take(t, f.ctx, f.hello)
+	p := f.start(t, "Turn one", nil)
+	_ = take(t, f.ctx, p.received)
+	p.emit(t, `{"type":"system","subtype":"init","model":"sonnet","claude_code_version":"2.1.329"}`, `{"type":"result","subtype":"success"}`)
+	_ = waitRow(t, f, func(s proto.Session) bool { return s.Facets != nil && s.Facets.InstructionFiles == nil })
 }
 
 func TestClaudeNativeCompactionDenominatorSurvivesResultModelAliases(t *testing.T) {

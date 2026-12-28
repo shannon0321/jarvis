@@ -207,6 +207,28 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
     expect(host.querySelector("[data-overview-runtime]")).toBeNull();
   });
 
+  it("lists the instruction files the runtime says it loaded, and the ones its folder has only for an engine that never says", async () => {
+    vi.useFakeTimers();
+    const file = (path: string) => ({ path, kind: path.endsWith(".claude/CLAUDE.md") ? "missing" : "file" });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const paths = new URL(String(input), location.href).searchParams.get("paths")?.split("\n");
+      return Response.json(paths ? { stats: paths.map(file) } : {});
+    }));
+    const listed = async (agent: string, instruction_files?: string[]) => {
+      upsertSession(baseSession({ agent, facets: { context_telemetry: { used_tokens: 1_000, limit_tokens: 10_000 }, instruction_files } }));
+      await act(async () => root.render(<AgentInspector agent={{ mid: "m1", sid: "s1" }} />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      for (const label of ["breakdown", "rule_files"] as const) {
+        const fold = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t(`chat-sessionoverview.${label}`)));
+        if (fold?.getAttribute("aria-expanded") === "false") await act(async () => fold.click());
+      }
+      return [...host.querySelectorAll<HTMLElement>("[data-overview-context] li button span[title]")].map((row) => row.title);
+    };
+    expect(await listed("codex")).toEqual(["/work/persona/AGENTS.md", "/work/persona/CLAUDE.md"]);
+    expect(await listed("claude", ["/work/persona/AGENTS.md"])).toEqual(["/work/persona/AGENTS.md"]);
+    expect(await listed("claude", [])).toEqual([]);
+  });
+
   it("shows pending and mismatch context states from contextProgress without a provisional progress bar", async () => {
     upsertSession(baseSession({
       facets: {

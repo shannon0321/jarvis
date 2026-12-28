@@ -22,6 +22,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
+	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 )
 
 type LaunchSpec struct {
@@ -212,7 +213,6 @@ func (r *Runtime) launch(ctx context.Context, row launch, persistent bool) (*wor
 	spec.Args = append(spec.Args, harnesspolicy.ClaudeTaskWorkerArgs(row.Mode, persistent && row.TaskWorker)...)
 	for _, arg := range []struct{ flag, value string }{
 		{"--model", cmp.Or(contextLaunch.Model, row.Model)}, {"--effort", row.Effort},
-		{"--plugin-dir", r.cfg.PluginDir},
 	} {
 		if arg.value != "" && !(arg.flag == "--effort" && arg.value == "auto") {
 			spec.Args = append(spec.Args, arg.flag, arg.value)
@@ -223,6 +223,11 @@ func (r *Runtime) launch(ctx context.Context, row launch, persistent bool) (*wor
 	}
 	if persistent {
 		r.reapOrphans() // one a crashed runner left may still be at work on this conversation
+		flags, env, err := ProjectInstructions(r.policyRoot(), row.Cwd, ExcludesInstructions(shellcmd.EnvValue(spec.Env, "CLAUDE_CONFIG_DIR"), row.Cwd))
+		if err != nil {
+			r.cfg.Logf("claude %s: its project's instructions: %v", row.ID, err)
+		}
+		spec.Args, spec.Env = append(spec.Args, flags...), append(spec.Env, env...)
 	}
 	if persistent && r.cfg.TicketIssuer != nil {
 		ticket, path, err := r.cfg.TicketIssuer(row.ID)

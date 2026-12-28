@@ -51,6 +51,7 @@ func TestAgentPlugin(t *testing.T) {
 			t.Fatal(err)
 		}
 		cwd := mkdir(t, filepath.Join(home, "proj"))
+		writeFile(t, filepath.Join(cwd, "AGENTS.md"), "rules\n") // no folder is added for it: a terminal's Claude would stop to ask about one
 		f.reply("workspace.list", map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1", "label": "proj"}}})
 		startHerdr(f, "w1:p2", proto.StatusIdle)
 		f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
@@ -141,5 +142,55 @@ func TestAgentAllowsOnlyItsOwnPersonaTools(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude", "settings.json")); !os.IsNotExist(err) {
 		t.Errorf("the machine's Claude settings were written: %v", err)
+	}
+}
+
+// The assistant's skills go to Claude as a plugin only where they are the assistant's and one, where claude loads it, and
+// where no setting has a switch on one of them, which a plugin's would not take.
+func TestAssistantSkillsPlugin(t *testing.T) {
+	n, home := readingClaudeHome(t)
+	if _, err := request(t, n, "assistant.prepare", map[string]any{"dir": ".persona/assistant", "rules_md": "rules\n"}); err != nil {
+		t.Fatal(err)
+	}
+	cwd := identity.AssistantDir(home)
+	settings := filepath.Join(cwd, ".claude", "settings.json")
+	writeFile(t, filepath.Join(cwd, ".claude", "skills", "folder", "SKILL.md"), "---\nname: declared\nuser-invocable: false\n---\n")
+	writeFile(t, filepath.Join(cwd, ".claude", "skills", "bare", "SKILL.md"), "No header.\n")
+	for _, tc := range []struct {
+		cwd, version, settings string
+		given                  bool
+	}{
+		{cwd, "2.1.358", `{"skillOverrides":{"folder":"off"}}`, false},
+		{cwd, "2.1.358", `{"skillOverrides":{"declared":"off"}}`, false},
+		{cwd, "2.1.358", `{"skillOverrides":{"bare":"off"}}`, false},
+		{cwd, "2.1.358", `{}`, true},
+		{cwd, "2.1.358", `{"skillOverrides":{"persona-view":"on","another":"off"}}`, true},
+		{cwd, "2.1.358", `{"skillOverrides":{"persona-view":"off"}}`, false},
+		{cwd, "2.1.358", `{"skillOverrides":{"persona-view":"user-invocable-only"}}`, false},
+		{cwd, "2.1.358", `{"skillOverrides":{"persona-view":"name-only"}}`, false},
+		{cwd, "2.1.358", `{"permissions":{"deny":["Skill(persona-view)"]}}`, false},
+		{cwd, "2.0.9", `{}`, false},
+		{home, "2.1.358", `{}`, false},
+	} {
+		writeFile(t, settings, tc.settings)
+		n.claudeV.set(tc.version)
+		want := ""
+		if tc.given {
+			want = filepath.Join(cwd, ".claude", "skills")
+		}
+		if got := n.assistantSkillsPlugin(t.Context(), "claude", "", tc.cwd); got != want {
+			t.Errorf("%s, claude %s, %s: %q, want %q", tc.cwd, tc.version, tc.settings, got, want)
+		}
+	}
+	// A folder that cannot be made one: its skills stay what Claude Code finds by itself.
+	writeFile(t, settings, `{}`)
+	n.claudeV.set("2.1.358")
+	manifest := filepath.Join(cwd, ".claude", "skills", ".claude-plugin")
+	if err := os.RemoveAll(manifest); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, manifest, "a file")
+	if got := n.assistantSkillsPlugin(t.Context(), "claude", "", cwd); got != "" {
+		t.Errorf("a folder without the manifest is given as the plugin %s", got)
 	}
 }

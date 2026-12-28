@@ -864,6 +864,7 @@ export interface SessionFacetsWire {
   context_binding?: LaunchBindingWire;
   context_telemetry?: ContextTelemetryWire;
   diagnostics?: SessionDiagnosticsWire;
+  instruction_files?: string[];
   interactive_terminal?: InteractiveTerminalWire;
   native_context?: NativeObservationWire;
   plan?: SessionPlanWire;

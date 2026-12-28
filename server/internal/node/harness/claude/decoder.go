@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
@@ -848,7 +847,9 @@ func (d *decoder) system(child string, e envelope, line []byte) (bool, string) {
 			harness.StartContext(&s.row, e.SessionID, s.launch.Binding)
 			d.saveState = true
 		}
-		s.overviewControl = claudeplugin.VersionAtLeast(e.Version, overviewControlVersion)
+		if s.overviewControl = HasContextUsage(e.Version); !s.overviewControl {
+			s.setFacets(func(f *proto.SessionFacets) { f.InstructionFiles = nil }) // this one never says them
+		}
 		s.row.Model = cmp.Or(e.Model, s.row.Model)
 		s.row.PermissionMode = cmp.Or(e.PermissionMode, s.row.PermissionMode)
 		s.activePermission = e.PermissionMode

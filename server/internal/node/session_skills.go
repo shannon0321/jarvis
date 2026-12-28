@@ -243,16 +243,7 @@ func (n *Node) slashLocalCommands(ctx context.Context, target slashcommands.Targ
 	if err != nil {
 		return nil
 	}
-	var own map[string]any
-	if path := n.launcherOwnSettings(ctx, target.Launcher); path != "" {
-		own, err = claudeprofile.ReadLauncherSettings(path, target.Cwd, n.home)
-		if err != nil {
-			return nil
-		}
-	}
-	skills, err = visibleClaudeSkills(skills, target.Profile, target.Cwd,
-		map[string]any{"skillOverrides": n.userSkillsOff(target.Profile, target.Cwd)}, own)
-	if err != nil {
+	if skills, err = n.launcherSkills(ctx, target.Launcher, target.Profile, target.Cwd, skills); err != nil {
 		return nil
 	}
 	rows := make([]proto.SlashCommand, 0, len(skills))

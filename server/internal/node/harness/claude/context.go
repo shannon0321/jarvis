@@ -3,11 +3,13 @@ package claude
 import (
 	"encoding/json"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/pathutil"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -38,6 +40,7 @@ type contextUsage struct {
 	} `json:"mcpTools"`
 	MemoryFiles []struct {
 		Path string `json:"path"`
+		Type string `json:"type"`
 	} `json:"memoryFiles"`
 	Skills *struct {
 		Included    int64 `json:"includedSkills"`
@@ -106,6 +109,29 @@ func (u contextUsage) apply(t *proto.ContextTelemetry) {
 		}
 		t.Segments = append(t.Segments, segment)
 	}
+}
+
+// InstructionFiles are the instruction files a get_context_usage answer lists as loaded, each by its own path. Claude
+// Code's memory and the file of imports Persona keeps below state (ProjectInstructions) are none. nil when it lists nothing.
+func InstructionFiles(raw json.RawMessage, state string) []string {
+	var usage contextUsage
+	if json.Unmarshal(raw, &usage) != nil || usage.MemoryFiles == nil {
+		return nil
+	}
+	own, files := filepath.Join(pathutil.Real(state), projectInstructions), []string{}
+	for _, file := range usage.MemoryFiles {
+		path := file.Path
+		if pathutil.Within(own, path) {
+			if path = pathutil.Real(path); filepath.Join(own, filepath.Base(filepath.Dir(path)), "CLAUDE.md") == path {
+				continue
+			}
+		}
+		switch file.Type {
+		case "Managed", "User", "Project", "Local":
+			files = append(files, path)
+		}
+	}
+	return files
 }
 
 func HasContextUsage(version string) bool {
@@ -202,7 +228,7 @@ func (c *connection) sampleOverview(s *session, w *worker, meter *proto.ContextM
 			telemetry.CacheWriteTokens = f.ContextTelemetry.CacheWriteTokens
 		}
 		native.apply(&telemetry)
-		f.ContextTelemetry = &telemetry
+		f.ContextTelemetry, f.InstructionFiles = &telemetry, InstructionFiles(raw, c.policyRoot())
 	})
 	s.mu.Unlock()
 	c.publish()

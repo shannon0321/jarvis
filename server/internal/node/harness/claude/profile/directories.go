@@ -41,15 +41,6 @@ func AbsoluteDirectory(home, value string) (string, bool) {
 	return filepath.Clean(dir), true
 }
 
-// DirectoryInstructions are the flags and the environment entry that make a start in dir read dir's CLAUDE.md and what
-// it imports. Claude Code finds them by itself only with the project setting source, which a launcher can leave out
-// (--setting-sources user); with the entry it reads those of every added directory, whatever the sources. dir goes
-// resolved, as Claude Code names its own working directory: it reads a path once, so a start that finds the files both
-// ways has them once. Not --append-system-prompt: a resumed conversation keeps the text it was first given.
-func DirectoryInstructions(dir string) (flags []string, env string) {
-	return []string{"--add-dir", pathutil.Real(dir)}, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1"
-}
-
 func SameSelection(a, b string) bool {
 	if a == DefaultSelection || b == DefaultSelection {
 		return a == b

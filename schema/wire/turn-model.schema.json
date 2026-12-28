@@ -303,6 +303,7 @@
         "artifacts": {"type": "array", "items": {"$ref": "#/$defs/ArtifactFacet"}},
         "context": {"$ref": "#/$defs/ContextMeter"},
         "context_telemetry": {"$ref": "#/$defs/ContextTelemetry"},
+        "instruction_files": {"type": "array", "items": {"type": "string"}, "x-go-pointer": true, "description": "The instruction files the runtime says it loaded, by path; none before it says. Absent for one that never says."},
         "native_context": {"$ref": "#/$defs/NativeObservation"},
         "context_binding": {"$ref": "#/$defs/LaunchBinding"},
         "background_tasks": {"$ref": "#/$defs/BackgroundTaskSnapshot"},

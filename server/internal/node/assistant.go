@@ -107,8 +107,8 @@ type assistantProc struct {
 	// conversation-map entry, but must not rewrite this older turn's retry budget before its result arrives.
 	turnRecovery *assistantTurnRecovery
 	ownerTurn    bool // the current input was verified as the owner's direct message
-	// instructions is the digest of the instructions file it read in cwd when it started (CLAUDE.md or AGENTS.md,
-	// instructionsDigest): the agent reads it only at start, so once the hub rewrites it (new prompts,
+	// instructions is the digest of the instructions files in cwd when it started (CLAUDE.md or AGENTS.md,
+	// instructionsDigest): the agent reads them only at start, so once the hub rewrites them (new prompts,
 	// assistant.prepare) the next idle message resumes the conversation in a fresh process (instructionsStale).
 	instructions string
 	canBypass    bool // started with --permission-mode bypassPermissions: only then can it switch there (needsRestartFor)
@@ -122,6 +122,7 @@ type assistantProc struct {
 	deltaArmed     bool   // a trailing send of the partial text is on its way (flushPartial)
 	inventory      assistantrt.TaskInventory
 	liveContext    *proto.SessionFacets
+	loaded         []string // the instruction files Claude Code says it loaded (readClaudeContext); nil for an engine that never says
 	contextReading bool
 	context        int    // tokens in the conversation's context at its last request (claude), or after a compaction
 	compacting     bool   // an explicit compaction is running
@@ -966,6 +967,9 @@ func (o claudeAssistantOutput) Init(version string, tools []string) {
 	p.mu.Lock()
 	if version != "" {
 		p.claudeVersion = version
+		if !claudecontext.HasContextUsage(version) {
+			p.loaded = nil
+		}
 		n.claudeV.set(version)
 	}
 	resumed := p.initSeen && !p.busy && !p.compacting
@@ -1178,9 +1182,13 @@ func (p *assistantProc) readClaudeContext(n *Node) {
 		defer cancel()
 		raw, err := p.controlAnswer(ctx, map[string]any{"subtype": "get_context_usage", "detail": "summary"})
 		sample, ok := claudecontext.DecodeContextUsage(raw)
+		loaded := claudecontext.InstructionFiles(raw, n.dir)
 		p.mu.Lock()
 		p.contextReading = false
 		changed := err == nil && ok && !p.busy && p.observeContextLocked(at, sample)
+		if err == nil && loaded != nil && !slices.Equal(loaded, p.loaded) {
+			p.loaded, changed = loaded, true
+		}
 		p.mu.Unlock()
 		if changed {
 			p.ownerOr(n).notifySessionsSoon()
@@ -1308,7 +1316,7 @@ func (n *Node) assistantSessions() []proto.Session {
 		updated := p.lastActive
 		turnError := p.turnError
 		turnErrorKind, pendingRestart := p.turnErrorKind, p.pendingRestart
-		liveContext := p.liveContext
+		liveContext, loaded := p.liveContext, p.loaded
 		var queued []string
 		if busy {
 			queued = p.queue.Texts() // typed while it works and not taken yet (assistant_queue.go)
@@ -1352,12 +1360,15 @@ func (n *Node) assistantSessions() []proto.Session {
 		if p.agent == "codex" && p.cx != nil {
 			p.cx.speedRow(&s)
 		}
-		if liveContext != nil {
+		if liveContext != nil || loaded != nil {
 			var facets proto.SessionFacets
 			if s.Facets != nil {
 				facets = *s.Facets
 			}
-			facets.ContextBinding, facets.NativeContext = liveContext.ContextBinding, liveContext.NativeContext
+			if liveContext != nil {
+				facets.ContextBinding, facets.NativeContext = liveContext.ContextBinding, liveContext.NativeContext
+			}
+			facets.InstructionFiles = loaded
 			s.Facets = &facets
 		}
 		n.decorate(&s)

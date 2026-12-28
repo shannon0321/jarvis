@@ -71,6 +71,11 @@ func Key(list []proto.Session, size int) string {
 		if f := s.Facets; f != nil {
 			w.quote(f.TurnPhase, '/')
 			w.quote(f.TurnThinkingPreview, '\n')
+			if f.InstructionFiles != nil { // the runtime says it after the turn: nothing else may change with it
+				w.b.WriteString("instructions:")
+				w.quotes(f.InstructionFiles)
+				w.b.WriteByte('\n')
+			}
 		}
 		writeUltracodeKey(&w, s)
 		if s.ServiceTier != "" || len(s.ServiceTiers) > 0 {

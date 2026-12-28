@@ -45,6 +45,8 @@ type assistantCompaction struct {
 	endpoint                     string
 	endpointKnown, ownToolSearch bool
 	toolSearchOff                bool
+	// skills: the conversation's --plugin-dir with the assistant's skills, "" for none (assistantSkillsPlugin).
+	skills string
 }
 
 // codexLimit is the model_auto_compact_token_limit a Codex start passes: a managed launcher's declared window (the main
@@ -390,6 +392,9 @@ func (n *Node) assistantCompactionSettings(id, cwd, settings string, c assistant
 	scope := skillscope.ForAssistant(n.nativeHarness("claude").SkillScope(), skillscope.Layout{Home: n.home, Cwd: cwd, ConfigDir: c.profile, Getenv: os.Getenv})
 	s["skillOverrides"] = skillscope.SwitchOff(s["skillOverrides"], append([]string{"design", "doctor", "plugin-authoring", "ui-ux-pro-max"}, scope.Off...)...)
 	n.assistantUserSetup(s, cwd, c.profile) // a private profile: ~/.claude's instructions out, the user's skill switches in
+	if c.skills != "" {
+		s["skillOverrides"] = skillscope.InPlugin(s["skillOverrides"], c.skills)
+	}
 	// One memory whichever profile the conversation runs in (memory_merge.go): Claude Code takes the directory from
 	// --settings before the profile's own settings. A guest keeps none (guestSettingsFile turns auto memory off).
 	if dir := n.conversationMemoryDir(id, cwd); dir != "" {

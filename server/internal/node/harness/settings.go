@@ -29,7 +29,15 @@ func ConfigTarget(p string) string {
 	return p
 }
 
+// maxSettings is far more than a settings file holds.
+const maxSettings = 1 << 20
+
+// ReadSettings reads a settings file, none for one that is missing. The file can be a repository's: not one without an
+// end, as a link to a device has none.
 func ReadSettings(path string) (map[string]any, error) {
+	if st, err := os.Stat(path); err == nil && (!st.Mode().IsRegular() || st.Size() > maxSettings) {
+		return nil, fmt.Errorf("%s is no settings file", path)
+	}
 	b, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err

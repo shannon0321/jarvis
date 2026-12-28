@@ -1,22 +1,26 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/skillscope"
 )
 
 // The agents Persona starts get Persona's skills (persona-office, #1300) as a plugin in the node's own directory,
 // loaded for that session only (claude --plugin-dir), like its --settings and --mcp-config: nothing goes into the
 // machine's Claude or Codex skills, so sessions the user starts themselves are left as they are. The assistant gets
-// them in its directory instead (assistantskills.Sync).
+// them in its directory instead (assistantskills.Sync), which its Claude starts load the same way.
 
 // pluginMinVersion is the first Claude Code taken to know --plugin-dir: an older one would refuse to start over it,
 // so it starts without the skills.
@@ -61,6 +65,30 @@ func (n *Node) assistantTools(legacyMCP bool) string {
 
 func (n *Node) assistantOfficeScript() string {
 	return filepath.Join(identity.AssistantDir(n.home), ".claude", "skills", "persona-office", "scripts", "office.sh")
+}
+
+// assistantSkillsPlugin is the --plugin-dir with the assistant's skills in cwd, which it makes a plugin. "" in a folder
+// that is not the assistant's, for a claude that loads no plugins, and while a setting has a switch, a rule or a policy on
+// skills: a plugin's take no switch, so that conversation keeps what Claude Code finds by itself.
+func (n *Node) assistantSkillsPlugin(ctx context.Context, launcher, profile, cwd string) string {
+	if !n.assistantDirectoryPrepared(cwd) || !n.claudeLoadsPlugins(ctx) {
+		return ""
+	}
+	dir := filepath.Join(cwd, ".claude", "skills")
+	profile = cmp.Or(profile, filepath.Join(n.home, ".claude"))
+	settings, err := n.launcherSkillSettings(ctx, launcher, profile, cwd)
+	if err != nil {
+		return ""
+	}
+	switches, err := claudeSkillSwitches(profile, cwd, settings...)
+	if err != nil || slices.ContainsFunc(skillscope.Names(dir), func(name string) bool { return cmp.Or(switches[name], "on") != "on" }) {
+		return ""
+	}
+	if err := assistantskills.WriteClaudePlugin(dir); err != nil {
+		n.logf("assistant skills: %v", err)
+		return ""
+	}
+	return dir
 }
 
 // claudeLoadsPlugins says whether this machine's claude takes --plugin-dir; not when its version is not known.

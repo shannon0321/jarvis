@@ -141,13 +141,30 @@ reply, in `agent_read` too, and not in a description that every request carries.
 `persona_call` shows the whole call (`assistant/session_rollover_request.md`).
 
 `assistant/rules.md` renders the shared standing rules. The node writes them to `AGENTS.md` and writes
-`CLAUDE.md` as a one-line import of that file. Claude Code finds that import by itself only with the project setting
-source, which a launcher can leave out, so each of the assistant's Claude starts but a guest's names its directory with
-`--add-dir` and sets `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` (`profile.DirectoryInstructions`). While live
-conversations hold a directory, saved About me notes and reply-language changes keep disk `AGENTS.md` frozen and reach
-running conversations through a one-off receipt-backed notice. Only a conversation with a long context cached holds it
-(`rulefiles.Cached`): disk files catch up once every such one has compacted, ended or gone quiet, and for a
-conversation's next native segment.
+`CLAUDE.md` as a one-line import of that file. While live conversations hold a directory, saved About me notes and
+reply-language changes keep disk `AGENTS.md` frozen and reach running conversations through a one-off receipt-backed
+notice. Only a conversation with a long context cached holds it (`rulefiles.Cached`): disk files catch up once every
+such one has compacted, ended or gone quiet, and for a conversation's next native segment.
+
+Claude Code finds a folder's instruction files and skills by itself only with the project setting source. A launcher
+can leave that source out, and it also switches on a repository's settings, hooks and MCP servers, so Persona never
+asks for it. Every Claude that Persona runs itself, a guest's excepted, is handed them instead, once on every launcher
+(`node/harness/claude/instructions.go`):
+
+| Start in | Instruction files | Skills |
+| --- | --- | --- |
+| The assistant's directory | That directory with `--add-dir` and the switch that reads an added folder's `CLAUDE.md` (`DirectoryInstructions`) | Its `.claude/skills`, a plugin as it is (`assistantSkillsPlugin`), with `--plugin-dir`; not while a setting, a rule or a policy limits skills, which a plugin's do not follow |
+| A folder of the owner's | The same for a folder of Persona's own whose `CLAUDE.md` imports the repository's files, `CLAUDE.md` or else `AGENTS.md` and the `.claude/rules` for every file, from its root down to the folder (`ProjectInstructions`) | An Agent has Persona's (`agent-plugin`); the repository's stay as the launcher has them |
+
+- The repository's own folder is never added: that could let its settings switch something on.
+- Claude Code imports nothing from above the folder it works in, so a file there is a link in a folder of its own. What
+  such a file imports stays out, but for an `AGENTS.md`. With the owner's `claudeMdExcludes` set, linked files stay out.
+- Files outside the repository stay out, above it (as with Codex) or behind a link in it, and so do the rules for some
+  files (`paths`) and the files of folders below the start where the launcher leaves the project source out.
+- A Claude in a terminal is handed nothing: there it stops at every start to ask the person about an added folder, so it
+  has the files only where its launcher keeps the project source.
+- What a conversation loaded is what its runtime reports (`SessionFacets.instruction_files`), never what a folder has.
+
 An assistant directory that negotiates instruction sync puts About me after all system and extension instructions
 and any track's local `SPACE.md`. The marked block and text appended at EOF are editable. The Node proposes those
 edits against the notes version last rendered there. The Manager saves an uncontested proposal as About me, then

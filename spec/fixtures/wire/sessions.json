@@ -359,6 +359,9 @@
                 }
               ]
             },
+            "instruction_files": [
+              "/work/example/AGENTS.md"
+            ],
             "background_tasks": {
               "items": [
                 {

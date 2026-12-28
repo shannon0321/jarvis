@@ -2,6 +2,7 @@ package sessiondigest
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -336,6 +337,20 @@ func TestListKeyAgreesWithFmt(t *testing.T) {
 	if listKeyFmt([]proto.Session{base}) == listKeyFmt([]proto.Session{variants["status"]}) ||
 		listKeyFmt([]proto.Session{base}) != listKeyFmt([]proto.Session{variants["updated_churn"]}) {
 		t.Fatal("fixture does not exercise both outcomes")
+	}
+}
+
+// The instruction files a runtime says it loaded change the key alone, the first word that it loaded none too.
+func TestListKeyInstructionFiles(t *testing.T) {
+	base, _ := listKeyVariants()
+	key := func(files []string) string {
+		s := base
+		s.Facets = &proto.SessionFacets{InstructionFiles: files}
+		return listKey([]proto.Session{s})
+	}
+	keys := []string{key(nil), key([]string{}), key([]string{"/r/AGENTS.md"}), key([]string{"/r/AGENTS.md", "/r/docs/more.md"})}
+	if slices.Sort(keys); len(slices.Compact(keys)) != 4 {
+		t.Fatalf("the key does not tell them apart: %q", keys)
 	}
 }
 

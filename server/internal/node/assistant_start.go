@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	claudecontext "github.com/shannon0321/jarvis/server/internal/node/harness/claude"
 	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -255,6 +256,9 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 	if toolSearch.forceOff {
 		n.logger.Printf("assistant %s: starts with every tool loaded: %s refused tool search for model %q", short(id), launcher, execution.Model)
 	}
+	if !guest {
+		compaction.skills = n.assistantSkillsPlugin(startCtx, launcher, compaction.profile, cwd)
+	}
 	var settingsErr error
 	settings, settingsErr = n.assistantCompactionSettings(id, cwd, settings, compaction, launchContext.Env...)
 	if settingsErr != nil {
@@ -273,15 +277,23 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 			return nil, settingsErr
 		}
 		args = append(args, guestSettingArgs()...)
-	} else { // its directory's CLAUDE.md: in the assistant's own, the standing rules and About me
-		flags, entry := claudeprofile.DirectoryInstructions(cwd)
-		args, startEnv = append(args, flags...), append(startEnv, entry)
+	} else {
+		flags, env := claudecontext.DirectoryInstructions(cwd) // the assistant's: the standing rules and About me
+		if !n.assistantDirectoryPrepared(cwd) {                // a task's, which the owner chose
+			var err error
+			if flags, env, err = claudecontext.ProjectInstructions(n.dir, cwd, claudecontext.ExcludesInstructions(compaction.profile, cwd)); err != nil {
+				n.logger.Printf("assistant %s: its project's instructions: %v", short(id), err)
+			}
+		}
+		args, startEnv = append(args, flags...), append(startEnv, env...)
 	}
 	if settings != "" {
 		args = append(args, "--settings", settings)
 	}
-	if hooks != "" {
-		args = append(args, "--plugin-dir", hooks)
+	for _, plugin := range []string{hooks, compaction.skills} {
+		if plugin != "" {
+			args = append(args, "--plugin-dir", plugin)
+		}
 	}
 	// Snapshot the connection capability once for the MCP config and its permission lists. Historical tool_use
 	// blocks under the old namespace remain valid on a resume with only Persona offered (verified on Claude Code 2.1.322);
@@ -385,7 +397,7 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 	p := &assistantProc{id: id, agent: "claude", launcher: launcher, cwd: cwd, cmd: cmd, stdin: pipes.Stdin, exited: make(chan struct{}), ready: make(chan struct{}),
 		stderrDone: make(chan struct{}), born: time.Now(), lastActive: time.Now(), mode: startMode, canBypass: startMode == proto.ModeBypass, model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution),
 		instructions: instructions, personaMCPOnly: !legacyMCP, origin: execution.Origin, declaredWindow: compaction.declared(),
-		toolSearch: toolSearch, endpoint: compaction.endpoint}
+		toolSearch: toolSearch, endpoint: compaction.endpoint, loaded: []string{}}
 	row := proto.Session{}
 	harness.StartContext(&row, id, execution.ContextBinding)
 	p.liveContext = row.Facets

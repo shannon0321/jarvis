@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/managerconf"
 )
 
 //go:embed all:builtin
@@ -179,6 +180,29 @@ func Sync(dir, user string, selection Selection, logf func(string, ...any)) erro
 		_ = os.Remove(at)
 	}
 	return nil
+}
+
+// skillsPlugin is the manifest that makes a folder of skills a Claude Code plugin as it is.
+const skillsPlugin = `{
+  "name": "persona",
+  "description": "The assistant's skills",
+  "skills": ["./"]
+}
+`
+
+// WriteClaudePlugin makes dir, a folder of skills, a plugin that Claude Code loads whole (claude --plugin-dir <dir>). It
+// finds the skills of .claude/skills by itself only with the project setting source, which a launcher can leave out; a
+// plugin's it loads whatever the sources. The manifest cannot name single skills: a link to one, as each of the user's
+// is here, is then not followed (measured on Claude Code 2.1.358).
+func WriteClaudePlugin(dir string) error {
+	path := filepath.Join(dir, ".claude-plugin", "plugin.json")
+	if old, err := os.ReadFile(path); err == nil && string(old) == skillsPlugin {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return managerconf.WriteFileAtomic(path, []byte(skillsPlugin), 0o644)
 }
 
 // migrate moves the skills an older personad copied into dir (the stamp says it did: every real directory there but

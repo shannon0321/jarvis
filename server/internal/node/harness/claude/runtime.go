@@ -56,7 +56,6 @@ type Config struct {
 	Logf             func(string, ...any)
 	OnUnhandledEvent func(UnhandledEvent)
 	TicketIssuer     func(sessionID string) (ticket string, mcpConfigPath string, err error)
-	PluginDir        string
 	Launchers        func(named string) []LauncherSpec // those the host lists, with named when it knows it
 	Transcript       func(string) string
 	Instance         string
@@ -692,7 +691,7 @@ func (r *Runtime) newSession(l launch) *session {
 	now := r.cfg.Clock.Now()
 	row := proto.Session{SessionID: l.ID, SourceKind: proto.SourceRuntime, Cwd: l.Cwd, Title: untitled, Agent: "claude",
 		AgentSurface: "cli", Launcher: l.Launcher, Model: l.Model, PermissionMode: cmp.Or(l.Mode, proto.ModeDefault), Effort: l.Effort,
-		Status: proto.StatusIdle, StartedByPersona: true, UpdatedAt: now, CanFork: true,
+		Status: proto.StatusIdle, StartedByPersona: true, UpdatedAt: now, CanFork: true, Facets: &proto.SessionFacets{InstructionFiles: []string{}},
 		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Interrupt: true, Approve: true, Fork: true, Rename: proto.Bool(true), Close: proto.Bool(true),
 			Rewind: proto.Bool(true), Modes: proto.Bool(true), Model: proto.Bool(true), Harness: &proto.HarnessCapabilities{
 				SendWhileBusy: claudeEngine.SendWhileBusy, ModelSwitchPolicy: claudeEngine.ModelSwitch,
@@ -728,6 +727,7 @@ func (c *connection) open(s *session) error {
 	s.mu.Lock()
 	s.worker, s.activePermission = w, ""
 	harness.StartContext(&s.row, cmp.Or(l.NativeID, l.ID), l.Binding)
+	s.setFacets(func(f *proto.SessionFacets) { f.InstructionFiles = []string{} }) // the last process's: this one says its own
 	if w.limits.ID != "" {
 		s.launch.Isolated = true
 		s.launch.Model = w.limits.ID

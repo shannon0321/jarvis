@@ -199,27 +199,6 @@ func TestClaudeInstructionsStaleWhenSharedRulesChange(t *testing.T) {
 	}
 }
 
-// rulesReader is a claude that keeps, per conversation, the instruction files Claude Code 2.1.358 gives its model: the
-// working directory's with the project setting source, an added directory's whatever the sources, each path once.
-const rulesReader = `case " $* " in *" stream-json "*) ;; *) exit ;; esac
-for a in "$@"; do
-	case $flag in
-	--setting-sources) sources=$a ;;
-	--add-dir) added=$a ;;
-	--session-id | --resume) id=$a ;;
-	esac
-	flag=$a
-done
-case ,${sources-user,project,local}, in *,project,*) own=$(pwd -P) ;; esac
-[ "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" = 1 ] && [ "$added" != "$own" ] || added=
-for dir in $own $added; do
-	[ "$(cat "$dir/CLAUDE.md")" = @AGENTS.md ] && cat "$dir/AGENTS.md"
-done >"$HOME/read-$id"
-read line
-echo '{"type":"system","subtype":"init"}'
-sleep 30
-`
-
 // The standing rules, About me among them, reach a main chat on every runtime and launcher: at its start, when it goes
 // on after they changed, and in the new session a rollover starts. A launcher that keeps only the user's setting sources
 // left every Claude chat without them.
@@ -234,20 +213,13 @@ func TestEveryRuntimeReadsTheStandingRules(t *testing.T) {
 
 	for _, launcher := range []string{"claude", "user-settings-only"} {
 		t.Run("Claude on "+launcher, func(t *testing.T) {
-			fakeClaudeHomeBash(t, rulesReader)
-			home := os.Getenv("HOME")
-			wrapper := "#!/bin/sh\nexec claude --setting-sources user \"$@\"\n"
-			if err := os.WriteFile(filepath.Join(home, "bin", "user-settings-only"), []byte(wrapper), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			probedLaunchers(t, map[string]string{launcher: "claude"})
-			n := codexTestNode(t)
-			withFakeHub(t, n)
+			n, home := readingClaudeHome(t)
 			dir := t.TempDir()
 			cwd := filepath.Join(t.TempDir(), "linked") // a home reached through a symlink
 			if err := os.Symlink(dir, cwd); err != nil {
 				t.Fatal(err)
 			}
+			n.assistantPrepared = map[string]assistantPrepareState{assistantPrepareDir(cwd): {}}
 			read := func(session, id string) string {
 				t.Helper()
 				ctx := context.Background()
@@ -258,11 +230,11 @@ func TestEveryRuntimeReadsTheStandingRules(t *testing.T) {
 					t.Fatal(err)
 				}
 				n.stopAssistant(id)
-				got, err := os.ReadFile(filepath.Join(home, "read-"+id))
+				got, err := os.ReadFile(filepath.Join(home, "text-"+id))
 				if err != nil {
 					t.Fatal(err)
 				}
-				return string(got)
+				return strings.TrimPrefix(string(got), "@AGENTS.md\n")
 			}
 			const first, next = "0f8fad5b-d9cb-469f-a165-70867728950e", "7d4a3c1e-1111-4222-8333-444455556666"
 			write(t, dir, before)

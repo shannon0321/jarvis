@@ -2748,6 +2748,12 @@
         "diagnostics": {
           "$ref": "#/$defs/SessionDiagnosticsWire"
         },
+        "instruction_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "interactive_terminal": {
           "$ref": "#/$defs/InteractiveTerminalWire"
         },

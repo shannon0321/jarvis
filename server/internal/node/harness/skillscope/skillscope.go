@@ -118,12 +118,25 @@ func AgyMask(home, workspace string) []string {
 
 // SwitchOff is a settings skillOverrides object (overrides, nil or not an object for none) with every name "off".
 func SwitchOff(overrides any, names ...string) map[string]any {
+	return override(overrides, "off", names)
+}
+
+// Names are those that root's skills answer to, and a switch may use: what each declares, and its folder's.
+func Names(root string) []string { return names(skillsIn(root)) }
+
+// InPlugin is overrides for a conversation that has root's skills from a plugin: the copies Claude Code may also find
+// in root stay in the owner's slash menu, and the model is told of each skill once. A plugin's take no switch.
+func InPlugin(overrides any, root string) map[string]any {
+	return override(overrides, "user-invocable-only", Names(root))
+}
+
+func override(overrides any, state string, names []string) map[string]any {
 	out, _ := overrides.(map[string]any)
 	if out == nil {
 		out = make(map[string]any, len(names))
 	}
 	for _, name := range names {
-		out[name] = "off"
+		out[name] = state
 	}
 	return out
 }

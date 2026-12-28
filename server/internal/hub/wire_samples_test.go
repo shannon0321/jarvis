@@ -660,6 +660,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 					{Key: "prompt", LabelKind: "system_prompt", Tokens: 100, Exact: true},
 					{Key: "mcp_tools_deferred", LabelKind: "mcp_tools_deferred", Tokens: 65, Allocation: "deferred", ItemCount: proto.Int64(1), Items: []string{"example__lookup"}},
 				}},
+			InstructionFiles: []string{"/work/example/AGENTS.md"},
 			BackgroundTasks: &proto.BackgroundTaskSnapshot{Items: []proto.BackgroundTaskItem{
 				{ID: "task-example", Kind: proto.BackgroundTaskKindAsyncCommand, Title: "Run example checks", DetailCommand: "go test ./...",
 					Status: proto.BackgroundTaskStatusRunning, StartedAt: now, CanStop: true},

@@ -423,12 +423,14 @@ type SessionFacets struct {
 	StartPhase string `json:"start_phase,omitempty"`
 	TurnPhase  string `json:"turn_phase,omitempty"`
 	// A bounded single-line native thinking preview for the active turn.
-	TurnThinkingPreview string                  `json:"turn_thinking_preview,omitempty"`
-	Plan                *SessionPlan            `json:"plan,omitempty"`
-	Timers              []TaskFacet             `json:"timers,omitempty"`
-	Artifacts           []ArtifactFacet         `json:"artifacts,omitempty"`
-	Context             *ContextMeter           `json:"context,omitempty"`
-	ContextTelemetry    *ContextTelemetry       `json:"context_telemetry,omitempty"`
+	TurnThinkingPreview string            `json:"turn_thinking_preview,omitempty"`
+	Plan                *SessionPlan      `json:"plan,omitempty"`
+	Timers              []TaskFacet       `json:"timers,omitempty"`
+	Artifacts           []ArtifactFacet   `json:"artifacts,omitempty"`
+	Context             *ContextMeter     `json:"context,omitempty"`
+	ContextTelemetry    *ContextTelemetry `json:"context_telemetry,omitempty"`
+	// The instruction files the runtime says it loaded, by path; none before it says. Absent for one that never says.
+	InstructionFiles    []string                `json:"instruction_files,omitzero"`
 	NativeContext       *NativeObservation      `json:"native_context,omitempty"`
 	ContextBinding      *LaunchBinding          `json:"context_binding,omitempty"`
 	BackgroundTasks     *BackgroundTaskSnapshot `json:"background_tasks,omitempty"`

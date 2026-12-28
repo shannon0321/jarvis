@@ -264,14 +264,17 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
   const worktree = session?.worktree;
   const revision = session?.rev;
 
+  // What the runtime says it loaded, nothing before it says; for one that never says, the files its folder has.
+  const loadedRules = session?.facets?.instruction_files;
+  const unreported = !loadedRules;
   const rules = useMemo(() => {
-    if (!cwd) return [];
+    if (!cwd || !unreported) return [];
     const root = worktree || repo;
     const dirs = root && root !== cwd && below(root, cwd) ? [cwd, root] : [cwd];
     return dirs.flatMap((dir) => ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"].map((name) => joinPath(dir, name)));
-  }, [cwd, repo, worktree]);
+  }, [cwd, repo, worktree, unreported]);
   const presence = usePathLinks(session ? mid : undefined, cwd, rules);
-  const presentRules = rules.filter((rule) => presence.stat(rule)?.kind === "file");
+  const presentRules = loadedRules ?? rules.filter((rule) => presence.stat(rule)?.kind === "file");
 
   const { rows: commands } = useCLISlashCommands(chat?.slashTarget, Boolean(session));
   const compactAvailable = commands.some((command) => command.name === "/compact" && command.execution !== "unavailable");

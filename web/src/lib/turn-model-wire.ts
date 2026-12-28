@@ -296,6 +296,10 @@ export interface SessionFacets {
   artifacts?: ArtifactFacet[];
   context?: ContextMeter;
   context_telemetry?: ContextTelemetry;
+  /**
+   * The instruction files the runtime says it loaded, by path; none before it says. Absent for one that never says.
+   */
+  instruction_files?: string[];
   native_context?: NativeObservation;
   context_binding?: LaunchBinding;
   background_tasks?: BackgroundTaskSnapshot;

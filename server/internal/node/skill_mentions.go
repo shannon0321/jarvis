@@ -95,15 +95,7 @@ func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assist
 			// Bounded local roots, not a claim to enumerate bundled, remote or plugin-only commands.
 			entries, err = assistantskills.LocalCatalog(roots)
 			if err == nil {
-				var own map[string]any
-				if settings := n.launcherOwnSettings(ctx, in.Launcher); settings != "" {
-					own, err = claudeprofile.ReadLauncherSettings(settings, in.Cwd, n.home)
-					if err != nil {
-						return out, errors.New("cannot establish the launcher's skill settings")
-					}
-				}
-				// The user's skill switches a private profile carries (assistant_user_setup.go) come before the launcher's.
-				entries, err = visibleClaudeSkills(entries, profile, in.Cwd, map[string]any{"skillOverrides": n.userSkillsOff(profile, in.Cwd)}, own)
+				entries, err = n.launcherSkills(ctx, in.Launcher, profile, in.Cwd, entries)
 			}
 		default:
 			err = errors.New("skill selection is unavailable for this runtime")
@@ -173,7 +165,45 @@ func readClaudeManagedSettings() ([]map[string]any, error) {
 	return out, nil
 }
 
+// launcherSkills are those of entries that a Claude conversation of launcher in cwd can use.
+func (n *Node) launcherSkills(ctx context.Context, launcher, profile, cwd string, entries []assistantskills.Entry) ([]assistantskills.Entry, error) {
+	settings, err := n.launcherSkillSettings(ctx, launcher, profile, cwd)
+	if err != nil {
+		return nil, err
+	}
+	return visibleClaudeSkills(entries, profile, cwd, settings...)
+}
+
+// launcherSkillSettings are what such a conversation has over its settings files: the user's skill switches a private
+// profile carries (assistant_user_setup.go), then the launcher's own settings.
+func (n *Node) launcherSkillSettings(ctx context.Context, launcher, profile, cwd string) ([]map[string]any, error) {
+	var own map[string]any
+	if settings := n.launcherOwnSettings(ctx, launcher); settings != "" {
+		var err error
+		if own, err = claudeprofile.ReadLauncherSettings(settings, cwd, n.home); err != nil {
+			return nil, errors.New("cannot establish the launcher's skill settings")
+		}
+	}
+	return []map[string]any{{"skillOverrides": n.userSkillsOff(profile, cwd)}, own}, nil
+}
+
 func visibleClaudeSkills(entries []assistantskills.Entry, profile, cwd string, launcherSettings ...map[string]any) ([]assistantskills.Entry, error) {
+	switches, err := claudeSkillSwitches(profile, cwd, launcherSettings...)
+	if err != nil {
+		return nil, err
+	}
+	out := entries[:0]
+	for _, e := range entries {
+		if switches[e.Name] != "off" {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// claudeSkillSwitches are the skillOverrides a Claude conversation in cwd has, by skill name. An error where a policy
+// may say more than they do.
+func claudeSkillSwitches(profile, cwd string, launcherSettings ...map[string]any) (map[string]string, error) {
 	// Never read the server-policy cache, which may contain credentials: its presence alone refuses.
 	if _, err := os.Stat(filepath.Join(profile, "remote-settings.json")); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("skill catalog is unavailable while a managed policy may apply")
@@ -228,13 +258,7 @@ func visibleClaudeSkills(entries []assistantskills.Entry, profile, cwd string, l
 			}
 		}
 	}
-	out := entries[:0]
-	for _, e := range entries {
-		if overrides[e.Name] != "off" {
-			out = append(out, e)
-		}
-	}
-	return out, nil
+	return overrides, nil
 }
 
 func (n *Node) selectedSkills(ctx context.Context, id, cwd, launcher, text string, execution modelExecution) ([]assistantskills.Entry, error) {
