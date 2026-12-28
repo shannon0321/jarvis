@@ -77,9 +77,35 @@ export function agentTasks(todos: readonly Todo[], agent: { mid: string; sid: st
   return inOrder(mine, agent, session?.todo?.id, (todo) => asking(todo.id) ? 0 : running(todo.id) ? 1 : 2);
 }
 
+const agentTodoIndex = new WeakMap<readonly Todo[], Map<string, Todo[]>>();
+
+function todosForAgent(todos: readonly Todo[], mid: string, sid: string): readonly Todo[] {
+  let index = agentTodoIndex.get(todos);
+  if (!index) {
+    index = new Map();
+    for (const todo of todos) {
+      if (!todo.agents?.length) continue;
+      const seen = new Set<string>();
+      for (const a of todo.agents) {
+        if (a.dismissed_at) continue;
+        const k = `${a.machine_id}/${a.session_id}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const list = index.get(k);
+        if (list) list.push(todo);
+        else index.set(k, [todo]);
+      }
+    }
+    agentTodoIndex.set(todos, index);
+  }
+  return index.get(`${mid}/${sid}`) ?? [];
+}
+
 /** The task the work of an Agent belongs to: the one it is on, else the one it had last, which stands first beside it too. */
 export function taskOfAgent(todos: readonly Todo[], agent: Pick<TodoAgent, "machine_id" | "session_id">): Todo | undefined {
   const { machine_id: mid, session_id: sid } = agent;
-  const { open, closed } = inOrder(todos.filter((todo) => todo.agents?.some((a) => a.session_id === sid && a.machine_id === mid && !a.dismissed_at)), { mid, sid });
+  const mine = todosForAgent(todos, mid, sid);
+  if (!mine.length) return undefined;
+  const { open, closed } = inOrder(mine, { mid, sid });
   return open[0] ?? closed[0];
 }

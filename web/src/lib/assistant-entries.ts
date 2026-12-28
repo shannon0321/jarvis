@@ -36,10 +36,23 @@ export interface AssistantEntriesInput {
 
 const sessionKey = (mid: string, sid: string) => `${mid}/${sid}`;
 
+const actionableTodosCache = new WeakMap<readonly Todo[], readonly Todo[]>();
+
+function actionableTodos(todos: readonly Todo[]): readonly Todo[] {
+  let cached = actionableTodosCache.get(todos);
+  if (!cached) {
+    cached = todos
+      .filter((todo) => !todo.done_at || todo.view?.next_actor === "owner")
+      .sort((a, b) => byTime(a.created_at, b.created_at) || a.id.localeCompare(b.id));
+    actionableTodosCache.set(todos, cached);
+  }
+  return cached;
+}
+
 export function assistantEntries(input: AssistantEntriesInput): AssistantEntries {
   const { sessions, interactions, now = Date.now() } = input;
   const lookup = withInteractionLookup(input.lookup ?? makeSessionLookup(sessions), interactions);
-  const todos = [...input.todos].sort((a, b) => byTime(a.created_at, b.created_at) || a.id.localeCompare(b.id));
+  const todos = actionableTodos(input.todos);
   const asksOf = new Map<string, Interaction[]>();
   for (const ix of [...interactions].sort((a, b) => byTime(a.created_at, b.created_at) || a.id.localeCompare(b.id))) {
     if (ix.supervisor_pending) continue;
@@ -91,7 +104,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
   }
 
   const agents: Session[] = [];
-  for (const { session, state } of dockAgents(sessions.map((s) => lookup(s.machine_id, s.session_id) ?? s), todos)) {
+  for (const { session, state } of dockAgents(sessions.map((s) => lookup(s.machine_id, s.session_id) ?? s), input.todos)) {
     const k = sessionKey(session.machine_id, session.session_id);
     if (folded.has(k)) continue;
     const [first, ...others] = (asksOf.get(k) ?? []).filter((ask) => !placedAsks.has(ask.id));

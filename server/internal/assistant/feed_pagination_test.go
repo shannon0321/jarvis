@@ -83,6 +83,8 @@ func TestFeedPaginationRejectsInvalidCursorState(t *testing.T) {
 		func(c *feedCursor) { c.AfterAt = c.Until.Add(time.Second) },
 		func(c *feedCursor) { c.AfterID = "" },
 		func(c *feedCursor) { c.Since = c.Until.Add(time.Second) },
+		func(c *feedCursor) { c.Limit = feedPage + 1 },
+		func(c *feedCursor) { c.Desc = true; c.Since = c.AfterAt },
 	} {
 		c := base
 		change(&c)
@@ -90,5 +92,98 @@ func TestFeedPaginationRejectsInvalidCursorState(t *testing.T) {
 		if _, err := parseFeedCursor(base64.RawURLEncoding.EncodeToString(raw), "chat"); err == nil {
 			t.Fatalf("accepted invalid cursor: %+v", c)
 		}
+	}
+}
+
+func TestFeedWindowDescKindsSlimAndDispatch(t *testing.T) {
+	for _, withDB := range []bool{false, true} {
+		name := "memory"
+		if withDB {
+			name = "sqlite"
+		}
+		t.Run(name, func(t *testing.T) {
+			var st Store
+			if withDB {
+				st = todoTestDB(t)
+			}
+			s, _ := newTaskServiceOn(t, st)
+			ctx := t.Context()
+			base := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Second)
+
+			conv := "main-window-chat"
+			seed := []struct {
+				id, kind, ref string
+				at            time.Time
+				body          any
+			}{
+				{"f1", feedTask, "todo_old", base.Add(1 * time.Second), nil},
+				{"f2", feedReceipt, "todo_old", base.Add(2 * time.Second), map[string]string{"text": "hidden receipt"}},
+				{"f3", feedReport, "todo_old", base.Add(3 * time.Second), map[string]string{"text": "hidden report"}},
+				{"f4", feedRouted, "todo_old", base.Add(4 * time.Second), map[string]string{"new_agent": "sess_old", "text": "started"}},
+				{"f5", feedNotice, "", base.Add(5 * time.Second), map[string]string{"text": "notice 1"}},
+				{"f6", feedReview, "todo_old", base.Add(6 * time.Second), map[string]string{"text": "hidden review"}},
+				{"f7", feedNotice, "", base.Add(7 * time.Second), map[string]string{"text": "notice 2"}},
+			}
+			for _, it := range seed {
+				if _, _, err := s.appendFeedItem(ctx, it.id, false, conv, it.kind, it.ref, it.body, it.at); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			path := "/api/v1/assistant/conversations/" + conv + "/feed"
+			code, first := inboxCall(t, s, "GET", path+"?paginate=1&order=desc&limit=2&kinds=task,routed,notice&slim=1", "")
+			if code != 200 {
+				t.Fatalf("first desc page: %d %v", code, first)
+			}
+			if _, hasCards := first["task_cards"]; hasCards {
+				t.Fatal("slim=1 must omit task_cards")
+			}
+			if _, hasViews := first["views"]; hasViews {
+				t.Fatal("slim=1 must omit views")
+			}
+			if first["order"] != "desc" {
+				t.Fatalf("order = %v, want desc", first["order"])
+			}
+			items := pageItems(t, first)
+			if len(items) != 2 || items[0].ID != "f7" || items[1].ID != "f5" {
+				t.Fatalf("page 1 items = %+v, want [f7, f5]", items)
+			}
+			cur, _ := first["next_cursor"].(string)
+			if cur == "" {
+				t.Fatal("expected next_cursor for older items")
+			}
+			code, second := inboxCall(t, s, "GET", path+"?cursor="+url.QueryEscape(cur)+"&slim=1", "")
+			if code != 200 {
+				t.Fatalf("second desc page: %d %v", code, second)
+			}
+			items2 := pageItems(t, second)
+			if len(items2) != 2 || items2[0].ID != "f4" || items2[1].ID != "f1" {
+				t.Fatalf("page 2 items = %+v, want [f4, f1]", items2)
+			}
+			if next, _ := second["next_cursor"].(string); next != "" {
+				t.Fatalf("expected exhausted cursor, got %q", next)
+			}
+
+			// Dispatch lookup finds the routed item by agent session id and task item by todo_id on demand.
+			code, disp := inboxCall(t, s, "GET", path+"?slim=1&todo_id=todo_old&agent=sess_old", "")
+			if code != 200 {
+				t.Fatalf("dispatch lookup: %d %v", code, disp)
+			}
+			ditems := pageItems(t, disp)
+			if len(ditems) != 2 || ditems[0].ID != "f1" || ditems[1].ID != "f4" {
+				t.Fatalf("dispatch items = %+v, want [f1, f4]", ditems)
+			}
+			// Invalid combinations are rejected with 400.
+			for _, bad := range []string{
+				"order=sideways",
+				"limit=0",
+				"cursor=" + url.QueryEscape(cur) + "&order=desc",
+				"cursor=" + url.QueryEscape(cur) + "&todo_id=todo_old",
+			} {
+				if code, _ := inboxCall(t, s, "GET", path+"?"+bad, ""); code != 400 {
+					t.Fatalf("query %q: status %d, want 400", bad, code)
+				}
+			}
+		})
 	}
 }

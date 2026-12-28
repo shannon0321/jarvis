@@ -951,4 +951,50 @@ describe("runtime search", () => {
       expect(reads()).toHaveLength(0);
     });
   });
+
+  describe("on-demand older task search (todos_recent_v1)", () => {
+    it("queries GET /todos?q= under todos_recent_v1 and renders older finished tasks", async () => {
+      const { MissionProvider } = await import("./cockpit/mission-context");
+      vi.useFakeTimers();
+      const calls: string[] = [];
+      const prevFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        calls.push(url);
+        if (url.includes("/todos?q=")) {
+          return Response.json({
+            todos: [{
+              id: "todo_old_1",
+              title: "Historical billing migration",
+              created_at: "2026-11-01T00:00:00Z",
+              updated_at: "2026-11-02T00:00:00Z",
+              done_at: "2026-11-02T00:00:00Z",
+              view: { phase: "done", section: "done", reason: "done", rank: 0, since: "2026-11-02T00:00:00Z" },
+            }],
+          });
+        }
+        return Response.json({});
+      }));
+      Object.assign(getState(), { features: ["todos_recent_v1"], todos: [], todosLoaded: true, loaded: true });
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      setPaletteQuery("billing");
+      try {
+        await act(async () => {
+          root.render(<MissionProvider><Palette open onClose={() => {}} onNewAgent={() => {}} /></MissionProvider>);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(250);
+        });
+        expect(calls.some((u) => u.includes("/todos?q=billing&limit=20"))).toBe(true);
+        expect(document.body.querySelector('[data-palette-task="todo_old_1"]')?.textContent).toContain("Historical billing migration");
+      } finally {
+        await act(async () => { root.unmount(); });
+        host.remove();
+        vi.useRealTimers();
+        vi.stubGlobal("fetch", prevFetch);
+        Object.assign(getState(), { features: [], todos: [] });
+      }
+    });
+  });
 });

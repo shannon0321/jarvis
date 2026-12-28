@@ -118,8 +118,9 @@ type Hub struct {
 	sessionsSent map[string][]sentSession
 	listCache    runtimeList // opt-in indexed transport rows; initialized by the first paginated reader
 	rows         struct {    // the changed rows the apps get (rowRelay, eventlog.go)
-		once  sync.Once
-		relay *syncrows.Relay
+		once          sync.Once
+		relay         *syncrows.Relay
+		todosWindowed bool // guarded by Hub.mu: at least one connected manager sends recent-only todo rows
 	}
 	// origins: what repository each listed directory holds, as its computer said when a catalog asked
 	// (sessions_catalog.go); has its own lock.

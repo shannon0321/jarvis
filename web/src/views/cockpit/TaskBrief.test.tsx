@@ -597,4 +597,25 @@ describe("a task the list does not have", () => {
     expect(heading().textContent).toContain("An older task");
     expect(q("[data-testid=todo-detail-pending]")).toBeNull();
   });
+
+  it("under todos_recent_v1 fetches an unlisted older task by id and marks 404 as gone", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/todos/old-done")) {
+        return Response.json({ todo: task("old-done", { title: "Archived milestone", done_at: at, view: todoView("completed") }) });
+      }
+      if (url.endsWith("/todos/really-gone")) {
+        return new Response(JSON.stringify({ error: "not found", code: "todo_not_found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      return Response.json({});
+    }));
+    load([], []);
+    Object.assign(getState(), { features: ["todos_recent_v1"] });
+    await draw("old-done");
+    await settle();
+    expect(heading().textContent).toContain("Archived milestone");
+    await draw("really-gone");
+    await settle();
+    expect(gone()).toBe(true);
+    Object.assign(getState(), { features: [] });
+  });
 });

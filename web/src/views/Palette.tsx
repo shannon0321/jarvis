@@ -22,8 +22,12 @@ import type { EvidenceSnippet } from "../lib/agent-chatlist-filter";
 import { SESSIONS_LIST_FEATURE } from "../lib/session-list";
 import { AGENT_ARCHIVES_FEATURE } from "../lib/agent-archives";
 import { openTask } from "../lib/handoff";
-import type { MissionRow } from "../lib/mission";
-import { compareTodosByClosure } from "../lib/todos";
+import { scoped, useScope } from "../lib/current-assistant";
+import { rowAlone, type MissionRow } from "../lib/mission";
+import { TODOS_RECENT_FEATURE } from "../lib/rows/wire";
+import { useTodoLookup } from "../lib/todo-owner-needs";
+import { searchTodos } from "../lib/todo-rows";
+import { compareTodosByClosure, type Todo } from "../lib/todos";
 import { href, navigate, type Route } from "../lib/router";
 import { composing } from "../lib/send-history";
 import { useAgentSessions } from "../lib/sessions";
@@ -170,7 +174,39 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   const bySession = useStore((s) => s.sessions);
   const bounded = useStore((s) => s.features.includes(SESSIONS_LIST_FEATURE));
   const runtimeSearchOn = useStore((s) => s.features.includes("sessions_search"));
+  const todosRecentOn = useStore((s) => s.features.includes(TODOS_RECENT_FEATURE));
+  const assistantScope = useScope();
+  const todoLookup = useTodoLookup();
   const runtimeSearch = useRuntimeSearch({ open: open && !managing, jump: mode === "jump", query: text, capable: runtimeSearchOn, bounded, module: agentSearch, loadError: saved.failed ? t("palette.saved_searches_failed") : "", owner: saved.owner });
+  // On-demand hub search for tasks finished more than 3 days ago (omitted from pushed rows under todos_recent_v1).
+  const [remoteTodos, setRemoteTodos] = useState<{ key: string; todos: Todo[]; loading: boolean }>({ key: "", todos: [], loading: false });
+  const todoSearchWant = open && !managing && mode === "jump" && !operators && todosRecentOn && Boolean(text.trim());
+  const todoSearchKey = todoSearchWant ? JSON.stringify([owner, text.trim()]) : "";
+  useEffect(() => {
+    if (!todoSearchKey) return;
+    const trimmed = text.trim();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setRemoteTodos({ key: todoSearchKey, todos: [], loading: true });
+      void searchTodos(trimmed, TASKS_FOUND, controller.signal).then(
+        (todos) => {
+          if (!controller.signal.aborted) setRemoteTodos({ key: todoSearchKey, todos, loading: false });
+        },
+        () => {
+          if (!controller.signal.aborted) setRemoteTodos({ key: todoSearchKey, todos: [], loading: false });
+        },
+      );
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [todoSearchKey, text]);
+  const remoteTodoHits = useMemo(
+    () => (todoSearchKey && remoteTodos.key === todoSearchKey ? scoped(remoteTodos.todos, assistantScope) : []),
+    [todoSearchKey, remoteTodos, assistantScope],
+  );
+  const remoteTodosLoading = Boolean(todoSearchKey) && (remoteTodos.key !== todoSearchKey || remoteTodos.loading);
   const mission = useMission();
   const lookOf = useLookOf();
   const panesOn = useStore((s) => s.features.includes("terminal_panes")), archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
@@ -273,9 +309,17 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     const savedRows: Row[] = !query && !saved.state.unsupported ? (saved.state.document?.searches ?? []).slice(0, 5).map((item) => ({ kind: "saved", key: `saved:${item.id}`, item })) : [];
     // every task there is, finished ones too: this is where last month's work is found
     const taskRow = (row: MissionRow, score = 1) => ({ kind: "task" as const, key: `t:${row.id}`, row, score });
+    const scoreTask = (row: MissionRow) => matchPaletteWords(row.title, query, [row.todo!.notes, row.todo!.project, row.todo!.id].join(" "));
     const tasks = operators ? [] : query
-      ? [...mission.tasks.values()].map((row) => taskRow(row, matchPaletteWords(row.title, query, [row.todo!.notes, row.todo!.project].join(" ")))).filter((hit) => hit.score)
-        .sort((a, b) => b.score - a.score || Number(a.row.place?.zone === "done") - Number(b.row.place?.zone === "done") || compareTodosByClosure(a.row.todo!, b.row.todo!)).slice(0, TASKS_FOUND)
+      ? (() => {
+        const now = Date.now();
+        const combined = [...mission.tasks.values()];
+        for (const todo of remoteTodoHits) {
+          if (!mission.tasks.has(todo.id)) combined.push(rowAlone(todo, todoLookup, now));
+        }
+        return combined.map((row) => taskRow(row, scoreTask(row))).filter((hit) => hit.score)
+          .sort((a, b) => b.score - a.score || Number(a.row.place?.zone === "done") - Number(b.row.place?.zone === "done") || compareTodosByClosure(a.row.todo!, b.row.todo!)).slice(0, TASKS_FOUND);
+      })()
       : [...new Set([...mission.needs.map(({ todo }) => todo && mission.tasks.get(todo.id)), ...mission.active, ...mission.waiting])].flatMap((row) => row?.todo ? [taskRow(row)] : []).slice(0, TASKS_AT_REST);
     // Loaded runtime pages stay reachable; other local rows keep a cap, a wider one under a search so that 30 Agents at
     // work are all found. What a search still leaves out is counted under the list.
@@ -283,7 +327,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     let others = 0;
     const window = all.filter((row) => remoteKeys.has(row.key) || others++ < cap);
     return { rows: [...recentRows, ...savedRows, ...orderGroups<Row & { score: number }>([tasks, window, go]).flat()], more: searching ? Math.max(0, others - cap) : 0 };
-  }, [mode, text, operators, agentSearch, sessions, machines, pins, interactions, machinePanes, places, settingsPlaces, recentChats, mission, saved.state.document, saved.state.unsupported, runtimeSearch.hits, runtimeSearch.loaded, runtimeSearch.supported, runtimeSearch.loading, runtimeSearch.loadingMore, runtimeSearch.hasMore, runtimeSearch.error, runtimeSearch.moreError, runtimeSearch.mergeHits, preferTab]);
+  }, [mode, text, operators, agentSearch, sessions, machines, pins, interactions, machinePanes, places, settingsPlaces, recentChats, mission, remoteTodoHits, todoLookup, saved.state.document, saved.state.unsupported, runtimeSearch.hits, runtimeSearch.loaded, runtimeSearch.supported, runtimeSearch.loading, runtimeSearch.loadingMore, runtimeSearch.hasMore, runtimeSearch.error, runtimeSearch.moreError, runtimeSearch.mergeHits, preferTab]);
 
   // command mode: what other modules offer for here, then the registered commands with their shortcuts
   const commands = useMemo((): Row[] => {
@@ -357,7 +401,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     if (r.kind === "command") r.cmd.run();
     else if (r.kind === "file") openFileHit(r);
     else if (r.kind === "place") navigate(r.hit.place.to);
-    else if (r.kind === "task") openTask(r.row.id);
+    else if (r.kind === "task") openTask(r.row.id, r.row.title);
     else navigate(r.hit.to);
   };
   const manage = (save = false) => {
@@ -560,7 +604,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
           )}
           {!command && runtimeSearch.Notice && <runtimeSearch.Notice search={runtimeSearch} onReturnFocus={() => input.current?.focus({ preventScroll: true })} />}
           {!command && <FilesNotice status={files.status} text={text} count={files.rows.length} />}
-          {shown.length === 0 && !command && files.status !== "loading" && !runtimeSearch.loading && !runtimeSearch.error && !runtimeSearch.moreError && saved.module &&
+          {shown.length === 0 && !command && files.status !== "loading" && !runtimeSearch.loading && !remoteTodosLoading && !runtimeSearch.error && !runtimeSearch.moreError && saved.module &&
             <saved.module.EmptySearch query={q} onNewAgent={() => { onClose(); onNewAgent(); }} />}
         </div>
         {!command && saved.module && <saved.module.SavedSearchFooter query={text} state={saved.state} onSave={() => manage(true)} />}

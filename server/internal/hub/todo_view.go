@@ -31,7 +31,8 @@ const (
 func (h *Hub) todoViewFeatures() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	features := []string{featureTodoView, featureTodoTimeline, featureTodoImages, assistantwire.CapabilityTodoRows}
+	features := []string{featureTodoView, featureTodoTimeline, featureTodoImages, assistantwire.CapabilityTodoRows,
+		assistantwire.CapabilityTodosRecent, assistantwire.CapabilityFeedWindow}
 	for _, id := range h.listManagers(ctx) {
 		features = slices.DeleteFunc(features, func(f string) bool { return h.archiveManagerHas(id, f) != http.StatusOK })
 	}

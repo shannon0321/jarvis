@@ -342,3 +342,95 @@ func TestAManagersRowsReachAnAppOverTheBus(t *testing.T) {
 		t.Fatalf("frame: %+v", f)
 	}
 }
+
+func TestRowsTodosRecentCapabilityGatesOlderClients(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tok := busToken(t, h, busAssistant, "Assistant")
+	r := dialRawBusWith(t, srv, tok, echoService)
+	if err := r.call("manager.hello", map[string]any{"id": busAssistant,
+		"capabilities": []string{assistantwire.CapabilityRows, assistantwire.CapabilityTodosRecent, assistantwire.CapabilityFeedWindow}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var out assistantwire.RowsPutResult
+	if err := r.call(assistantwire.MethodRowsPut, assistantwire.RowsPut{Kind: proto.RowsTodo, Full: true, Rows: todoRows(`{"v":1}`)}, &out); err != nil || out.Digest == "" {
+		t.Fatalf("rows.put: %+v, %v", out, err)
+	}
+	dial := func(features string) (*websocket.Conn, struct {
+		Features []string
+		Rows     *proto.HelloRows
+	}) {
+		t.Helper()
+		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?features="+features,
+			&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var head struct{ Type string }
+			if json.Unmarshal(raw, &head) == nil && head.Type == "hello" {
+				var hello struct {
+					Features []string
+					Rows     *proto.HelloRows
+				}
+				if err := json.Unmarshal(raw, &hello); err != nil {
+					t.Fatal(err)
+				}
+				return conn, hello
+			}
+		}
+	}
+	// An older client (rows_v1 without todos_recent_v1) keeps todo in legacy so it reads the full GET /api/v1/todos list.
+	oldConn, oldHello := dial("rows_v1,sessions_list,persona_contracts_v1")
+	if oldHello.Rows == nil || !slices.Contains(oldHello.Rows.Legacy, proto.RowsTodo) {
+		t.Fatalf("old client hello rows = %+v, want todo in legacy", oldHello.Rows)
+	}
+	for _, set := range oldHello.Rows.Sets {
+		if set.Kind == proto.RowsTodo {
+			t.Fatalf("old client received windowed todo set: %+v", set)
+		}
+	}
+	// A newer client (rows_v1 + todos_recent_v1) receives windowed todo sets and live updates.
+	newConn, newHello := dial("rows_v1,todos_recent_v1,sessions_list,persona_contracts_v1")
+	if newHello.Rows == nil || slices.Contains(newHello.Rows.Legacy, proto.RowsTodo) {
+		t.Fatalf("new client hello rows = %+v, unexpected todo legacy", newHello.Rows)
+	}
+	if !slices.Contains(newHello.Features, assistantwire.CapabilityTodosRecent) || !slices.Contains(newHello.Features, assistantwire.CapabilityFeedWindow) {
+		t.Fatalf("new client features = %v", newHello.Features)
+	}
+	if !slices.ContainsFunc(newHello.Rows.Sets, func(s proto.RowSet) bool { return s.Kind == proto.RowsTodo && s.Digest == out.Digest }) {
+		t.Fatalf("new client missing todo set: %+v", newHello.Rows.Sets)
+	}
+	// Live todo change goes to newConn and is skipped for oldConn; decision update still reaches oldConn.
+	if err := r.call(assistantwire.MethodRowsPut, assistantwire.RowsPut{Kind: proto.RowsTodo, Base: out.Digest, Rows: todoRows(`{"v":2}`)}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var decOut assistantwire.RowsPutResult
+	if err := r.call(assistantwire.MethodRowsPut, assistantwire.RowsPut{Kind: proto.RowsDecision, Full: true, Rows: []proto.Row{{ID: "d1", Row: json.RawMessage(`{"v":1}`)}}}, &decOut); err != nil {
+		t.Fatal(err)
+	}
+	readRows := func(conn *websocket.Conn) proto.RowsFrame {
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var head struct{ Type string }
+			if json.Unmarshal(raw, &head) == nil && head.Type == "rows" {
+				return rowsFrame(t, raw)
+			}
+		}
+	}
+	if f := readRows(newConn); f.Kind != proto.RowsTodo || f.Digest != out.Digest {
+		t.Fatalf("new client got %+v, want todo change", f)
+	}
+	if f := readRows(oldConn); f.Kind != proto.RowsDecision {
+		t.Fatalf("old client got %+v, want decision frame (todo frame must be suppressed)", f)
+	}
+}

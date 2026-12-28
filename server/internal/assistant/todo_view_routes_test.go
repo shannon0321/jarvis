@@ -23,7 +23,7 @@ func TestTodoViewBusHelloCapabilities(t *testing.T) {
 	b := NewBusHub(BusOptions{Hub: "http://127.0.0.1:1", Token: "t"})
 	p, _ := b.client.HelloParams().(map[string]any)
 	caps, _ := p["capabilities"].([]string)
-	for _, c := range []string{assistantwire.CapabilityTodoView, assistantwire.CapabilityTodoImages} {
+	for _, c := range []string{assistantwire.CapabilityTodoView, assistantwire.CapabilityTodoImages, assistantwire.CapabilityTodosRecent, assistantwire.CapabilityFeedWindow} {
 		if !slices.Contains(caps, c) {
 			t.Errorf("the manager does not name %s: %v", c, caps)
 		}
@@ -261,4 +261,166 @@ func TestATaskEnteringDoneSendsItsOwnRowOnly(t *testing.T) {
 func (s *Service) viewedTodo(ctx context.Context, id string) (listedTodo, bool, error) {
 	t, _, found, err := s.viewedTodoRuns(ctx, id)
 	return t, found, err
+}
+
+func TestTodoRowsWindowKeepsOpenRecentAndGoalTrees(t *testing.T) {
+	e := newTodoEnv(t, nil)
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	e.s.tview.now = func() time.Time { return now }
+	oldDone := now.Add(-10 * 24 * time.Hour)
+	recentDone := now.Add(-24 * time.Hour)
+
+	openSolo := e.create("Open solo")
+	recentSolo := e.create("Recent done")
+	oldSolo := e.create("Old done")
+	openGoal := e.create("Open goal")
+	oldStepUnderOpen := e.create("Old step under open goal")
+	closedGoal := e.create("Old closed goal")
+	oldStepUnderClosed := e.create("Old step under closed goal")
+	heldDelivery := e.create("Old closed held PR")
+	prereqOld := e.create("Old prerequisite")
+	waitingOpen := e.create("Open waiting on prereq")
+
+	ed := e.s.todos.Edit()
+	recentSoloT := ed.Item(recentSolo.ID)
+	recentSoloT.DoneAt = &recentDone
+	oldSoloT := ed.Item(oldSolo.ID)
+	oldSoloT.DoneAt = &oldDone
+	oldStepT := ed.Item(oldStepUnderOpen.ID)
+	oldStepT.PartOf = openGoal.ID
+	oldStepT.DoneAt = &oldDone
+	closedGoalT := ed.Item(closedGoal.ID)
+	closedGoalT.DoneAt = &oldDone
+	oldClosedStepT := ed.Item(oldStepUnderClosed.ID)
+	oldClosedStepT.PartOf = closedGoal.ID
+	oldClosedStepT.DoneAt = &oldDone
+	heldT := ed.Item(heldDelivery.ID)
+	heldT.DoneAt = &oldDone
+	heldT.PRURL = "https://example.test/pr/1"
+	heldT.Delivery = &TodoDelivery{State: "pr", At: oldDone}
+	prereqT := ed.Item(prereqOld.ID)
+	prereqT.DoneAt = &oldDone
+	prereqT.CancelledAt = &oldDone
+	waitingT := ed.Item(waitingOpen.ID)
+	waitingT.After = []string{prereqOld.ID}
+	ed.Close()
+
+	rows, _, err := e.s.todoRows(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, r := range rows {
+		got[r.ID] = true
+	}
+	for _, wantIn := range []string{openSolo.ID, recentSolo.ID, openGoal.ID, oldStepUnderOpen.ID, heldDelivery.ID, prereqOld.ID, waitingOpen.ID} {
+		if !got[wantIn] {
+			t.Errorf("todoRows omitted %s; got=%v", wantIn, got)
+		}
+	}
+	for _, wantOut := range []string{oldSolo.ID, closedGoal.ID, oldStepUnderClosed.ID} {
+		if got[wantOut] {
+			t.Errorf("todoRows kept >3d standalone/closed-goal todo %s", wantOut)
+		}
+	}
+	// GET /api/v1/todos without ?q= still returns the full set for legacy clients and extensions.
+	var full struct {
+		Todos []struct{ ID string } `json:"todos"`
+	}
+	if err := json.Unmarshal(e.must("GET", "/api/v1/todos", "").Body.Bytes(), &full); err != nil {
+		t.Fatal(err)
+	}
+	if len(full.Todos) != 10 {
+		t.Fatalf("full GET /api/v1/todos returned %d rows, want 10", len(full.Todos))
+	}
+}
+
+func TestTodoSearchFindsOlderFinishedTasks(t *testing.T) {
+	e := newTodoEnv(t, nil)
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	oldDone := now.Add(-30 * 24 * time.Hour)
+
+	openHit := e.create("Migration rollout checklist")
+	oldPrefix := e.create("Migration database backup")
+	oldNotes := e.create("Archive logs")
+	other := e.create("Unrelated item")
+	ed := e.s.todos.Edit()
+	t1 := ed.Item(oldPrefix.ID)
+	t1.DoneAt = &oldDone
+	t2 := ed.Item(oldNotes.ID)
+	t2.Notes = "Covers migration audit steps"
+	t2.DoneAt = &oldDone
+	_ = other
+	ed.Close()
+
+	w := e.must("GET", "/api/v1/todos?q=migration&limit=2", "")
+	var resp map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasCounts := resp["counts"]; hasCounts {
+		t.Fatalf("search response should not include counts: %s", w.Body.String())
+	}
+	var parsed struct {
+		Todos []listedTodo `json:"todos"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Todos) != 2 || parsed.Todos[0].ID != openHit.ID || parsed.Todos[1].ID != oldPrefix.ID {
+		t.Fatalf("search top 2 = %v, want [%s, %s]", []string{parsed.Todos[0].ID, parsed.Todos[1].ID}, openHit.ID, oldPrefix.ID)
+	}
+	// Searching by note words finds the 30-day-old closed task too.
+	w2 := e.must("GET", "/api/v1/todos?q=migration+audit", "")
+	if err := json.Unmarshal(w2.Body.Bytes(), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Todos) != 1 || parsed.Todos[0].ID != oldNotes.ID {
+		t.Fatalf("notes search = %+v, want [%s]", parsed.Todos, oldNotes.ID)
+	}
+	if bad := e.do("GET", "/api/v1/todos?q=migration&limit=0", ""); bad.Code != http.StatusBadRequest {
+		t.Fatalf("limit=0 status = %d, want 400", bad.Code)
+	}
+}
+
+func TestViewedTodoRunsMatchesFullProjection(t *testing.T) {
+	e := newTodoEnv(t, nil)
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	e.s.tview.now = func() time.Time { return now }
+	goal := e.create("Ship wave 2")
+	stepDone := e.create("Step done")
+	stepOpen := e.create("Step open")
+	dep := e.create("Upstream dependency")
+	blocked := e.create("Blocked task")
+	ed := e.s.todos.Edit()
+	doneAt := now.Add(-5 * 24 * time.Hour)
+	s1 := ed.Item(stepDone.ID)
+	s1.PartOf = goal.ID
+	s1.DoneAt = &doneAt
+	s2 := ed.Item(stepOpen.ID)
+	s2.PartOf = goal.ID
+	b := ed.Item(blocked.ID)
+	b.After = []string{dep.ID}
+	ed.Close()
+
+	fullList, _, err := e.s.todosViewed(t.Context(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range fullList {
+		got, _, found, err := e.s.viewedTodoRuns(t.Context(), want.ID)
+		if err != nil || !found {
+			t.Fatalf("viewedTodoRuns(%s): found=%v err=%v", want.ID, found, err)
+		}
+		if got.View == nil || want.View == nil {
+			t.Fatalf("%s: view nil got=%v want=%v", want.ID, got.View, want.View)
+		}
+		gv, wv := *got.View, *want.View
+		gv.Rank, wv.Rank = 0, 0
+		gb, _ := json.Marshal(gv)
+		wb, _ := json.Marshal(wv)
+		if string(gb) != string(wb) {
+			t.Fatalf("%s view mismatch:\ngot:  %s\nwant: %s", want.ID, gb, wb)
+		}
+	}
 }

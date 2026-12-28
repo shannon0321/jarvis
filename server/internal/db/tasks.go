@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -338,9 +340,94 @@ func scanFeed(rows Rows) ([]FeedRow, error) {
 	return out, rows.Err()
 }
 
+// FeedPageOptions controls bounded, filtered feed paging (newest or oldest first).
+type FeedPageOptions struct {
+	Since    time.Time
+	Until    time.Time
+	CursorAt time.Time
+	CursorID string
+	Kinds    []string
+	Desc     bool
+	Limit    int
+}
+
 // FeedPage keeps the initial change window while advancing through original
 // conversation positions. Updating an older card does not restart pagination.
 func (d *DB) FeedPage(ctx context.Context, conversation string, since, until, afterAt time.Time, afterID string, limit int) ([]FeedRow, error) {
+	return d.FeedPageFiltered(ctx, conversation, FeedPageOptions{
+		Since:    since,
+		Until:    until,
+		CursorAt: afterAt,
+		CursorID: afterID,
+		Limit:    limit,
+	})
+}
+
+// FeedPageFiltered lists a bounded page of conversation feed items matching opts.
+// When Desc is true or Kinds excludes legacy "message" cards, it scans assistant_feed_conversation directly.
+func (d *DB) FeedPageFiltered(ctx context.Context, conversation string, opts FeedPageOptions) ([]FeedRow, error) {
+	if opts.Limit <= 0 {
+		return nil, nil
+	}
+	hasKinds := len(opts.Kinds) > 0
+	if opts.Desc {
+		var b strings.Builder
+		args := []any{conversation, opts.Until}
+		b.WriteString(`SELECT id, conversation, at, kind, ref, body, after_seq FROM assistant_feed WHERE conversation = $1 AND at <= $2`)
+		if !opts.Since.IsZero() {
+			args = append(args, opts.Since)
+			b.WriteString(fmt.Sprintf(` AND at > $%d`, len(args)))
+		}
+		if !opts.CursorAt.IsZero() {
+			args = append(args, opts.CursorAt, opts.CursorID)
+			b.WriteString(fmt.Sprintf(` AND (at, id) < ($%d, $%d)`, len(args)-1, len(args)))
+		}
+		if hasKinds {
+			args = append(args, opts.Kinds)
+			b.WriteString(fmt.Sprintf(` AND kind IN (SELECT value FROM json_each($%d))`, len(args)))
+		}
+		args = append(args, opts.Limit)
+		b.WriteString(fmt.Sprintf(` ORDER BY at DESC, id DESC LIMIT $%d`, len(args)))
+		rows, err := d.pool.Query(ctx, b.String(), args...)
+		if err != nil {
+			return nil, err
+		}
+		return scanFeed(rows)
+	}
+	if hasKinds && !slices.Contains(opts.Kinds, "message") {
+		rows, err := d.pool.Query(ctx, `SELECT id, conversation, at, kind, ref, body, after_seq FROM assistant_feed
+			WHERE conversation = $1 AND at > $2 AND at <= $3
+			AND (at, id) > ($4, $5)
+			AND kind IN (SELECT value FROM json_each($6))
+			ORDER BY at, id LIMIT $7`,
+			conversation, opts.Since, opts.Until, opts.CursorAt, opts.CursorID, opts.Kinds, opts.Limit)
+		if err != nil {
+			return nil, err
+		}
+		return scanFeed(rows)
+	}
+	if hasKinds {
+		rows, err := d.pool.Query(ctx, `SELECT * FROM (SELECT id, conversation, at, kind, ref, body, after_seq FROM assistant_feed
+			WHERE conversation = $1 AND at > $2 AND at <= $3
+			AND (at, id) > ($4, $5) AND kind IN (SELECT value FROM json_each($7)) ORDER BY at, id LIMIT $6)
+			UNION ALL
+			SELECT * FROM (SELECT id, conversation, at, kind, ref, body, after_seq FROM assistant_feed
+			WHERE conversation = $1 AND kind = 'message' AND at <= $2
+			AND sent_at > $2 AND sent_at <= $3 AND (at, id) > ($4, $5)
+			ORDER BY at, id LIMIT $6)
+			UNION ALL
+			SELECT * FROM (SELECT id, conversation, at, kind, ref, body, after_seq FROM assistant_feed
+			WHERE conversation = $1 AND kind = 'message' AND at <= $2
+			AND updated_at > $2 AND updated_at <= $3 AND (at, id) > ($4, $5)
+			AND (sent_at IS NULL OR sent_at <= $2 OR sent_at > $3)
+			ORDER BY at, id LIMIT $6)
+			ORDER BY at, id LIMIT $6`,
+			conversation, opts.Since, opts.Until, opts.CursorAt, opts.CursorID, opts.Limit, opts.Kinds)
+		if err != nil {
+			return nil, err
+		}
+		return scanFeed(rows)
+	}
 	q := `SELECT * FROM (SELECT id, conversation, at, kind, ref, body, after_seq FROM assistant_feed
 		WHERE conversation = $1 AND at > $2 AND at <= $3
 		AND (at, id) > ($4, $5) ORDER BY at, id LIMIT $6)
@@ -356,7 +443,21 @@ func (d *DB) FeedPage(ctx context.Context, conversation string, since, until, af
 		AND (sent_at IS NULL OR sent_at <= $2 OR sent_at > $3)
 		ORDER BY at, id LIMIT $6)
 		ORDER BY at, id LIMIT $6`
-	rows, err := d.pool.Query(ctx, q, conversation, since, until, afterAt, afterID, limit)
+	rows, err := d.pool.Query(ctx, q, conversation, opts.Since, opts.Until, opts.CursorAt, opts.CursorID, opts.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanFeed(rows)
+}
+
+// FeedRoutedAgent finds routed feed items in conversation that started agent session_id (newest first).
+func (d *DB) FeedRoutedAgent(ctx context.Context, conversation, agent string, limit int) ([]FeedRow, error) {
+	if conversation == "" || agent == "" || limit <= 0 {
+		return nil, nil
+	}
+	rows, err := d.pool.Query(ctx, `SELECT id, conversation, at, kind, ref, body, after_seq FROM assistant_feed
+		WHERE conversation = $1 AND kind = 'routed' AND json_extract(body, '$.new_agent') = $2
+		ORDER BY at DESC, id DESC LIMIT $3`, conversation, agent, limit)
 	if err != nil {
 		return nil, err
 	}

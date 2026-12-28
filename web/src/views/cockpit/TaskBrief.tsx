@@ -4,10 +4,11 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { flushSync } from "react-dom";
 import { t } from "../../i18n";
 import { useTeamNames } from "../../lib/agent-title";
-import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
+import { credentialOwner, enc, subscribeCredentialOwner } from "../../lib/api";
 import { useScopedTodos } from "../../lib/current-assistant";
 import { openTask } from "../../lib/handoff";
-import { useShownManager } from "../../lib/manager-choice";
+import { managerHeaderFor, useShownManager } from "../../lib/manager-choice";
+import { TODOS_RECENT_FEATURE } from "../../lib/rows/wire";
 import { clock } from "../../lib/format";
 import { flashLit } from "../../lib/lit";
 import { compareTodosByCreation, todoClosedAt, type Todo } from "../../lib/todos";
@@ -46,9 +47,13 @@ import { WaitChain } from "./WaitChain";
 /** The task `id`, called `title` where it was opened. `agent`: whose conversation has the middle of the page. */
 export function TaskPage({ id, title, agent }: { id: string; title: string; agent?: AgentRef }) {
   const listed = useStore((s) => s.todos.find((x) => x.id === id));
+  const todosRecent = useStore((s) => s.features.includes(TODOS_RECENT_FEATURE));
   const manager = useShownManager();
-  // one named by another can be missing from a list that holds only a part: it is read the way its details are
-  const named = useMemo<Todo | undefined>(() => title ? { id, title, manager, light: true, created_at: "", updated_at: "" } : undefined, [id, title, manager]);
+  // one named by another, or omitted from a windowed recent list, is read by id from the hub
+  const named = useMemo<Todo | undefined>(
+    () => (title || todosRecent) ? { id, title, manager: managerHeaderFor(`/todos/${enc(id)}`) ?? manager, light: true, created_at: "", updated_at: "" } : undefined,
+    [id, title, todosRecent, manager],
+  );
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const detail = useTodoDetail(listed ?? named, owner);
   const offline = useShownOffline();
@@ -59,8 +64,8 @@ export function TaskPage({ id, title, agent }: { id: string; title: string; agen
   return <>
     <EmptyHead />
     <div className="min-h-0 flex-1 overflow-y-auto px-4.5 pt-4">
-      {named && !offline ? <TodoDetailPending error={detail.error} onRetry={detail.retry} />
-        : known || offline ? <p className="text-meta text-ink-2">{offline ? offline.title : t("assistant-taskpanel.gone")}</p>
+      {named && !offline && !detail.notFound ? <TodoDetailPending error={detail.error} onRetry={detail.retry} />
+        : known || offline || detail.notFound ? <p className="text-meta text-ink-2">{offline ? offline.title : t("assistant-taskpanel.gone")}</p>
         : error ? <ErrorNotice message={error} actions={<Button size="sm" onClick={() => void refreshTodos()}>{t("app.retry")}</Button>} /> : <Loading />}
     </div>
   </>;

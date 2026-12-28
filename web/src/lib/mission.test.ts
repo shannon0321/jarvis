@@ -471,3 +471,26 @@ describe("topics, subtasks with subtasks of their own", () => {
     expect(under({ vc1: { agents: on("a") }, polish: done })).toEqual([[], ["agent:mac/a"], []]);
   });
 });
+
+describe("settled finished-task memoization", () => {
+  it("reuses derived rows for tasks finished before today across session updates while still recomputing live work", () => {
+    const oldDone = at(60 * 48);
+    const list: Todo[] = [
+      todo("live", { agents: on("a") }),
+      todo("old-solo", { done_at: oldDone, view: view("done") }),
+      todo("old-goal", { done_at: oldDone, view: view("done") }),
+      todo("old-step", { part_of: "old-goal", done_at: oldDone, view: view("done") }),
+      todo("today-done", { done_at: at(10), view: view("done") }),
+    ];
+    const m1 = missionOf({ loaded: true, todos: list, needsYou: { actions: [], entries: ENTRIES }, lookup: makeSessionLookup([session("a", 5)]), interactions: [], now: NOW });
+    const m2 = missionOf({ loaded: true, todos: list, needsYou: { actions: [], entries: ENTRIES }, lookup: makeSessionLookup([session("a", 1)]), interactions: [], now: NOW + 1000 });
+    expect(m2.tasks.get("old-solo")).toBe(m1.tasks.get("old-solo"));
+    expect(m2.tasks.get("old-goal")).toBe(m1.tasks.get("old-goal"));
+    expect(m2.tasks.get("old-goal")?.group?.done).toBe(1);
+    expect(m2.tasks.get("live")?.movedAt).toBeGreaterThan(m1.tasks.get("live")!.movedAt);
+    expect(ids(m2.done)).toEqual(["today-done"]);
+    // Crossing midnight drops yesterday's "today-done" out of m.done.
+    const nextDay = missionOf({ loaded: true, todos: list, needsYou: { actions: [], entries: ENTRIES }, lookup: makeSessionLookup([session("a", 1)]), interactions: [], now: NOW + 24 * 3600_000 });
+    expect(ids(nextDay.done)).toEqual([]);
+  });
+});

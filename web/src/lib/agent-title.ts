@@ -12,12 +12,32 @@ function rowOf(store: SessionStoreSlice, mid: string | undefined, sid: string) {
   return { row: found.session && store.sessionSummaries.find((s) => s.machine_id === found.mid && s.session_id === found.sid) || found.session, sid: found.sid };
 }
 
+const todoTitlesCache = new WeakMap<readonly Todo[], Map<string, { title: string; cwd: string }>>();
+
+function todoAgentTitles(todos: readonly Todo[]): ReadonlyMap<string, { title: string; cwd: string }> {
+  let map = todoTitlesCache.get(todos);
+  if (!map) {
+    map = new Map();
+    for (const { agents } of todos) {
+      for (const agent of agents ?? []) {
+        if (agent.title && !map.has(agent.session_id)) {
+          map.set(agent.session_id, { title: agent.title, cwd: agent.cwd ?? "" });
+        }
+      }
+    }
+    todoTitlesCache.set(todos, map);
+  }
+  return map;
+}
+
 /** The title of the Agent `sid` (on `mid`, where that is known); undefined for one nobody has a title of. An archived one
  *  is no longer among the sessions: its task has kept its title. */
 export function agentTitle(store: SessionStoreSlice & { todos: readonly Todo[] }, mid: string | undefined, sid: string, preferTab?: boolean): string | undefined {
   const found = rowOf(store, mid, sid);
   if (found.row) return sessionTitle(found.row, preferTab);
-  for (const { agents } of store.todos) for (const agent of agents ?? []) if (agent.session_id === found.sid && agent.title) return sessionTitle({ title: agent.title, cwd: agent.cwd ?? "" }, preferTab);
+  if (!found.sid) return undefined;
+  const kept = todoAgentTitles(store.todos).get(found.sid);
+  if (kept) return sessionTitle(kept, preferTab);
 }
 
 /** That title, followed in the store: it comes in late, and it changes. */

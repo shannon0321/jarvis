@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -752,8 +753,40 @@ func (s *Service) taskRoutes() {
 			since = t
 		}
 		query := r.URL.Query()
-		paginated := query.Get("paginate") == "1" || query.Has("cursor")
-		if query.Has("cursor") && (query.Get("cursor") == "" || query.Has("since")) {
+		slim := query.Get("slim") == "1"
+		todoID, planID, agent := strings.TrimSpace(query.Get("todo_id")), strings.TrimSpace(query.Get("plan_id")), strings.TrimSpace(query.Get("agent"))
+		dispatchLookup := todoID != "" || planID != "" || agent != ""
+		order := strings.TrimSpace(query.Get("order"))
+		if order != "" && order != "asc" && order != "desc" {
+			apierr.Write(w, http.StatusBadRequest, errors.New("order must be asc or desc"))
+			return
+		}
+		desc := order == "desc"
+		var kinds []string
+		if rawKinds := strings.TrimSpace(query.Get("kinds")); rawKinds != "" {
+			for _, part := range strings.Split(rawKinds, ",") {
+				k := strings.TrimSpace(part)
+				if k == "" || slices.Contains(kinds, k) {
+					continue
+				}
+				if len(kinds) >= maxFeedKinds {
+					apierr.Write(w, http.StatusBadRequest, errors.New("too many feed kinds"))
+					return
+				}
+				kinds = append(kinds, k)
+			}
+		}
+		var limit int
+		if rawLimit := strings.TrimSpace(query.Get("limit")); rawLimit != "" {
+			n, err := strconv.Atoi(rawLimit)
+			if err != nil || n <= 0 {
+				apierr.Write(w, http.StatusBadRequest, errors.New("limit must be a positive integer"))
+				return
+			}
+			limit = min(n, feedPage)
+		}
+		paginated := !dispatchLookup && (query.Get("paginate") == "1" || query.Has("cursor") || desc || len(kinds) > 0 || limit > 0)
+		if query.Has("cursor") && (query.Get("cursor") == "" || query.Has("since") || query.Has("order") || query.Has("kinds") || query.Has("limit") || dispatchLookup) {
 			apierr.Write(w, http.StatusBadRequest, errFeedCursor)
 			return
 		}
@@ -764,10 +797,20 @@ func (s *Service) taskRoutes() {
 		}
 		var items []FeedItem
 		var nextCursor string
+		var resultDesc bool
 		var err error
-		if paginated {
-			items, nextCursor, err = s.pagedFeed(r.Context(), r.PathValue("id"), since, query.Get("cursor"))
-		} else {
+		switch {
+		case dispatchLookup:
+			items, err = s.dispatchFeedItems(r.Context(), r.PathValue("id"), todoID, planID, agent)
+		case paginated:
+			items, nextCursor, resultDesc, err = s.pagedFeedWith(r.Context(), r.PathValue("id"), feedPageQuery{
+				Since:  since,
+				Cursor: query.Get("cursor"),
+				Desc:   desc,
+				Kinds:  kinds,
+				Limit:  limit,
+			})
+		default:
 			items, err = s.feedItems(r.Context(), r.PathValue("id"), since)
 		}
 		if err != nil {
@@ -780,7 +823,7 @@ func (s *Service) taskRoutes() {
 		}
 		plans := s.feedPlans(r.Context(), items)
 		cfg := s.settings(r.Context())
-		if !ext && r.PathValue("id") == cfg.Main && fullRole(r) && query.Get("cursor") == "" {
+		if !ext && !dispatchLookup && r.PathValue("id") == cfg.Main && fullRole(r) && query.Get("cursor") == "" {
 			go s.reconcileInlineMain(context.Background(), SessionRef{MachineID: cfg.mainRouteMachine(), SessionID: cfg.Main})
 		}
 
@@ -794,11 +837,6 @@ func (s *Service) taskRoutes() {
 		if items == nil {
 			items = []FeedItem{}
 		}
-		views, err := s.conversationViews(r.Context(), r.PathValue("id"))
-		if err != nil {
-			apierr.Write(w, http.StatusServiceUnavailable, err)
-			return
-		}
 		actions, err := s.conversationViewActions(r.Context(), r.PathValue("id"))
 		if err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, err)
@@ -809,16 +847,28 @@ func (s *Service) taskRoutes() {
 			apierr.Write(w, http.StatusServiceUnavailable, err)
 			return
 		}
-		cards, cardErr := s.taskCards(r.Context(), items, plans)
-		if cardErr != nil {
-			s.logf("feed: task card projection: %v", cardErr)
+		out := map[string]any{"items": items, "plans": plans, "view_actions": actions, "view_blocks": blocks}
+		if !slim {
+			views, err := s.conversationViews(r.Context(), r.PathValue("id"))
+			if err != nil {
+				apierr.Write(w, http.StatusServiceUnavailable, err)
+				return
+			}
+			cards, cardErr := s.taskCards(r.Context(), items, plans)
+			if cardErr != nil {
+				s.logf("feed: task card projection: %v", cardErr)
+			}
+			if shown != nil && cards != nil {
+				cards = slices.DeleteFunc(cards, func(c TaskCard) bool { return !shown(c) })
+			}
+			out["task_cards"] = cards
+			out["views"] = views
 		}
-		if shown != nil && cards != nil {
-			cards = slices.DeleteFunc(cards, func(c TaskCard) bool { return !shown(c) })
-		}
-		out := map[string]any{"items": items, "plans": plans, "task_cards": cards, "views": views, "view_actions": actions, "view_blocks": blocks}
 		if paginated {
 			out["next_cursor"] = nextCursor
+		}
+		if resultDesc {
+			out["order"] = "desc"
 		}
 		s.writeConversationJSON(r.Context(), w, r.PathValue("id"), out)
 	})

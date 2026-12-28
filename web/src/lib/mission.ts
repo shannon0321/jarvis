@@ -4,7 +4,7 @@
 import { taskOfAgent } from "./agent-tasks";
 import { interactionAsk } from "./interaction-ask";
 import { waitingAgent } from "./interactive-terminals";
-import { t } from "../i18n";
+import { currentLanguage, t } from "../i18n";
 import { sessionTitle } from "./format";
 import type { NeedsYouResult } from "./needs-you";
 import type { OwnerAction } from "./owner-actions";
@@ -296,9 +296,92 @@ function byUrgency(a: MissionNeed, b: MissionNeed): number {
   return rank(a) - rank(b) || holdsUp(b) - holdsUp(a) || asked(a) - asked(b);
 }
 
+const NO_LOOKUP: SessionLookup = () => undefined;
+const NO_INTERACTIONS: Interaction[] = [];
+
+interface MissionTodosCache {
+  lang: string;
+  day: number;
+  byId: Map<string, Todo>;
+  children: Map<string, Todo[]>;
+  liveIds: Set<string>;
+  liveParents: Set<string>;
+  settledTasks: Map<string, MissionRow>;
+}
+
+const missionTodosCache = new WeakMap<readonly Todo[], MissionTodosCache>();
+
+/** A closed task from before today whose derived row depends only on the task itself and the UI language. */
+function isSettledDone(todo: Todo, day: number): boolean {
+  if (!todo.done_at || todo.start_error || todo.stalled || todo.orphaned) return false;
+  if (todoClosedAt(todo) >= day) return false;
+  const v = todo.view;
+  if (!v) return true;
+  return v.phase === "done" && v.section !== "waiting" && v.section !== "just_finished" && v.next_actor !== "owner";
+}
+
+function cachedTodos(todos: readonly Todo[], lang: string, day: number): MissionTodosCache {
+  const prev = missionTodosCache.get(todos);
+  if (prev && prev.lang === lang && prev.day === day) return prev;
+  const byId = new Map<string, Todo>();
+  for (const todo of todos) byId.set(todo.id, todo);
+  const children = new Map<string, Todo[]>();
+  for (const todo of todos) {
+    const parent = todo.part_of;
+    if (!parent || parent === todo.id || !byId.has(parent)) continue;
+    const siblings = children.get(parent);
+    if (siblings) siblings.push(todo);
+    else children.set(parent, [todo]);
+  }
+  for (const siblings of children.values()) siblings.sort(compareSubtasks);
+  // Any non-settled task pulls its whole goal tree into the live set so roll-ups stay exact.
+  const liveIds = new Set<string>();
+  const addDesc = (id: string) => {
+    const kids = children.get(id);
+    if (!kids) return;
+    for (const child of kids) {
+      if (liveIds.has(child.id)) continue;
+      liveIds.add(child.id);
+      addDesc(child.id);
+    }
+  };
+  for (const todo of todos) {
+    if (isSettledDone(todo, day)) continue;
+    liveIds.add(todo.id);
+    for (let at = todo.part_of, up = 0; at && up < MAX_PART_DEPTH && byId.has(at); up++) {
+      liveIds.add(at);
+      at = byId.get(at)?.part_of;
+    }
+  }
+  for (const id of [...liveIds]) addDesc(id);
+  const liveParents = new Set<string>();
+  const settledTasks = new Map<string, MissionRow>();
+  const settledInput = { lookup: NO_LOOKUP, interactions: NO_INTERACTIONS, now: day };
+  for (const todo of todos) {
+    if (liveIds.has(todo.id)) {
+      if (children.has(todo.id)) liveParents.add(todo.id);
+      continue;
+    }
+    settledTasks.set(todo.id, rowOf(todo, settledInput, byId, false));
+  }
+  const rolled = new Set<string>();
+  const rollSettled = (id: string) => {
+    const subtasks = children.get(id);
+    if (!subtasks || rolled.has(id) || liveIds.has(id)) return;
+    rolled.add(id);
+    for (const subtask of subtasks) rollSettled(subtask.id);
+    settledTasks.set(id, rollUp(settledTasks.get(id)!, subtasks, settledTasks, []));
+  };
+  for (const id of children.keys()) rollSettled(id);
+  const cache: MissionTodosCache = { lang, day, byId, children, liveIds, liveParents, settledTasks };
+  missionTodosCache.set(todos, cache);
+  return cache;
+}
+
 export function missionOf(input: MissionInput): Mission {
   const { todos, needsYou, lookup, now } = input;
-  const byId = new Map(todos.map((todo) => [todo.id, todo]));
+  const day = new Date(now).setHours(0, 0, 0, 0);
+  const { byId, children, liveIds, liveParents, settledTasks } = cachedTodos(todos, currentLanguage(), day);
   const taskOf = new Map(needsYou.entries.needsYou.flatMap((row) => row.kind === "agent" ? [] : row.asks.map((ix) => [ix.id, row.todo] as const)));
   const asked = (action: OwnerAction): MissionNeed => {
     const need = needOf(action, taskOf, byId, lookup);
@@ -311,17 +394,23 @@ export function missionOf(input: MissionInput): Mission {
   // work that broke off, or never began, says so on its row while the tray asks what to do about it
   const stopped = new Set(needs.flatMap(({ action }) => action.kind === "task_action" && action.action.kind === "recovery" ? [action.id] : []));
   const asking = new Set(needs.flatMap((need) => need.todo ? [need.todo.id] : []));
-  const tasks = new Map(todos.map((todo): [string, MissionRow] => {
-    const row = rowOf(todo, input, byId, asking.has(todo.id));
-    return [todo.id, { ...row, failed: row.failed || stopped.has(todo.id) }];
-  }));
-  const children = new Map<string, Todo[]>();
-  for (const todo of todos) {
-    const parent = todo.part_of;
-    if (!parent || parent === todo.id || !byId.has(parent)) continue;
-    const siblings = children.get(parent);
-    if (siblings) siblings.push(todo);
-    else children.set(parent, [todo]);
+  const tasks = new Map(settledTasks);
+  const recompute = new Set(liveIds);
+  const extraParents = new Set<string>();
+  const pullTree = (id: string) => {
+    recompute.add(id);
+    for (let at = byId.get(id)?.part_of, up = 0; at && up < MAX_PART_DEPTH && byId.has(at); up++) {
+      recompute.add(at);
+      if (children.has(at)) extraParents.add(at);
+      at = byId.get(at)?.part_of;
+    }
+  };
+  for (const id of asking) if (byId.has(id) && !recompute.has(id)) pullTree(id);
+  for (const id of stopped) if (byId.has(id) && !recompute.has(id)) pullTree(id);
+  for (const id of recompute) {
+    const todo = byId.get(id)!;
+    const row = rowOf(todo, input, byId, asking.has(id));
+    tasks.set(id, { ...row, failed: row.failed || stopped.has(id) });
   }
   // an Agent stands where the task it had last does: a subtask's in the nearest open goal or topic over it
   const agents: MissionRow[] = [], inGoal = new Map<string, MissionRow[]>();
@@ -340,11 +429,20 @@ export function missionOf(input: MissionInput): Mission {
     if (!subtasks || rolled.has(id)) return;
     rolled.add(id);
     for (const subtask of subtasks) roll(subtask.id);
-    tasks.set(id, rollUp(tasks.get(id)!, subtasks.sort(compareSubtasks), tasks, inGoal.get(id) ?? []));
+    tasks.set(id, rollUp(tasks.get(id)!, subtasks, tasks, inGoal.get(id) ?? []));
   };
-  for (const id of children.keys()) roll(id);
-  const day = new Date(now).setHours(0, 0, 0, 0);
-  const ordered = [...tasks.values()].sort((a, b) => comparePlaced({ todo: a.todo!, place: a.place! }, { todo: b.todo!, place: b.place! }));
+  for (const id of liveParents) roll(id);
+  for (const id of extraParents) roll(id);
+  for (const id of inGoal.keys()) roll(id);
+  const candidates: MissionRow[] = [];
+  for (const id of recompute) {
+    const row = tasks.get(id)!;
+    const todo = row.todo!;
+    const place = row.place!;
+    if (place.zone === "done" && todoClosedAt(todo) < day && !due.has(row.id)) continue;
+    candidates.push(row);
+  }
+  const ordered = candidates.sort((a, b) => comparePlaced({ todo: a.todo!, place: a.place! }, { todo: b.todo!, place: b.place! }));
   const active: MissionRow[] = [], waiting: MissionRow[] = [], reminders: MissionRow[] = [], done: MissionRow[] = [], undone: MissionRow[] = [];
   for (const row of ordered) {
     const todo = row.todo!;

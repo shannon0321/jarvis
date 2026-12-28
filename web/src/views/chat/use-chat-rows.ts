@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isAgentRole, type ConversationRole } from "../../lib/conversation-role";
-import { displayLines, loadedFrom, loadFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
+import { displayLines, loadedFrom, loadFeed, loadOlderFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
 import { withHandoffs, type HandoffRow } from "../../lib/rollover";
 import { stabilizeLines, stableValue } from "../../lib/stable-lines";
 import { pendingID, projectInputs, type LocalInput } from "../../lib/timeline-inputs";
@@ -91,6 +91,14 @@ export function useChatRows({ mid, sid, role, session,
   );
   const feedFrom = useMemo(() => isMain ? loadedFrom(earlier.liveItems) : undefined, [isMain, earlier.liveItems]);
   const feedFromSeq = earlier.liveItems[0]?.seq;
+  useEffect(() => {
+    if (!isMain) return;
+    if (tr.authoritative && !tr.hasMore) {
+      void loadOlderFeed(sid, Number.NEGATIVE_INFINITY);
+    } else if (feedFrom !== undefined) {
+      void loadOlderFeed(sid, feedFrom);
+    }
+  }, [isMain, sid, feedFrom, tr.authoritative, tr.hasMore]);
   const windowFeed = useMemo(() => {
     if (!earlier.liveItems.length) return NO_FEED;
     if (!tr.hasLater) return feed;

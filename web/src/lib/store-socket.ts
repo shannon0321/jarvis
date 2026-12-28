@@ -8,7 +8,7 @@ import { probeEdge } from "./edge-auth";
 import { setOfflineProbe } from "./feedback";
 import { ItemFragmentReader, ITEM_UPSERTS_FEATURE, VISIBLE_EXCHANGES_FEATURE } from "./item-upserts";
 import { afterEvent, afterHello, graceUntil, NO_CURSOR, RESTART_FAST_MS, retryDelay, shownConn, wsQuery, type Drop, type EventCursor } from "./reconnect";
-import { ROWS_FEATURE, SESSION_WATCHING_FEATURE } from "./rows/wire";
+import { ROWS_FEATURE, SESSION_WATCHING_FEATURE, TODOS_RECENT_FEATURE } from "./rows/wire";
 import { SESSIONS_LIST_CHANGES_FEATURE, SESSIONS_LIST_FEATURE } from "./session-list";
 import { SESSIONS_DELTA_FEATURE } from "./sessions-delta";
 import { isHubFrame, itemFragment, readSocketFrame, type HubFrame } from "./socket-frame";
@@ -156,7 +156,7 @@ export function connect() {
     }, 250);
   }
   consumer.opening();
-  const sock = new WebSocket(`${proto}//${location.host}${BASE}/api/v1/ws?${wsQuery(token, cursor, [SESSIONS_LIST_FEATURE, SESSIONS_LIST_CHANGES_FEATURE, SESSIONS_DELTA_FEATURE, SESSION_LIVE_FEATURE, "session_stream_v1", SESSION_WATCHING_FEATURE, "session_thinking_stream_v1", "session_turns_v1", "extension_ui_stream_v1", "persona_contracts_v1", ROWS_FEATURE])}`);
+  const sock = new WebSocket(`${proto}//${location.host}${BASE}/api/v1/ws?${wsQuery(token, cursor, [SESSIONS_LIST_FEATURE, SESSIONS_LIST_CHANGES_FEATURE, SESSIONS_DELTA_FEATURE, SESSION_LIVE_FEATURE, "session_stream_v1", SESSION_WATCHING_FEATURE, "session_thinking_stream_v1", "session_turns_v1", "extension_ui_stream_v1", "persona_contracts_v1", ROWS_FEATURE, TODOS_RECENT_FEATURE])}`);
   ws = sock;
   const current = () => ws === sock && owner === credentialOwner();
   attemptAt = Date.now();

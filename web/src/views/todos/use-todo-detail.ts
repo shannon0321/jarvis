@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { errorText } from "../../lib/api";
+import { ApiError, errorText } from "../../lib/api";
 import { defaultManager } from "../../lib/manager-choice";
 import { todoDetail } from "../../lib/todo-rows";
 import type { Todo } from "../../lib/todos";
@@ -10,6 +10,8 @@ export interface TodoDetailState {
   todo?: Todo;
   /** Why the first read of the selected to-do's detail failed, for the column to say with Retry. */
   error?: string;
+  /** True when the hub answered 404 for this to-do: it no longer exists. */
+  notFound?: boolean;
   retry: () => void;
 }
 
@@ -23,7 +25,7 @@ export function useTodoDetail(row: Todo | undefined, owner: string): TodoDetailS
   const latest = useRef(row);
   latest.current = row;
   const [snapshot, setSnapshot] = useState<{ identity: string; todo: Todo }>();
-  const [failure, setFailure] = useState<{ identity: string; error: string }>();
+  const [failure, setFailure] = useState<{ identity: string; error: string; notFound?: boolean }>();
   const [attempt, setAttempt] = useState(0);
   const todo = row?.light ? (snapshot?.identity === identity ? snapshot?.todo : undefined) : row;
   const shown = useRef<string | undefined>(undefined);
@@ -40,8 +42,9 @@ export function useTodoDetail(row: Todo | undefined, owner: string): TodoDetailS
       setFailure(undefined);
     }, (error) => {
       if (controller.signal.aborted) return;
+      const notFound = error instanceof ApiError && error.status === 404;
       if (shown.current === identity) toast(errorText(error));
-      else setFailure({ identity, error: errorText(error) });
+      else setFailure({ identity, error: errorText(error), notFound });
     });
     return () => controller.abort();
   }, [revision, identity, attempt]);
@@ -49,5 +52,11 @@ export function useTodoDetail(row: Todo | undefined, owner: string): TodoDetailS
     setFailure(undefined);
     setAttempt((n) => n + 1);
   };
-  return { todo, error: !todo && failure && failure.identity === identity ? failure.error : undefined, retry };
+  const failedHere = !todo && failure && failure.identity === identity;
+  return {
+    todo,
+    error: failedHere && !failure.notFound ? failure.error : undefined,
+    notFound: Boolean(failedHere && failure.notFound),
+    retry,
+  };
 }

@@ -146,6 +146,8 @@
     "todo_view",
     "todo_images",
     "todo_rows_v1",
+    "todos_recent_v1",
+    "feed_window_v1",
     "assistant_views",
     "assistant_html_bridge"
   ],

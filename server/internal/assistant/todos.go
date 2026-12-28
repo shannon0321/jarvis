@@ -708,9 +708,71 @@ func ownerRow(t *listedTodo, sessions []proto.Session) string {
 // that did, with no push, is not wrong for longer.
 const todoRowsRecheck = 5 * time.Minute
 
-// todoRows are the to-dos as the hub pushes them (assistant/rowsync).
+// todoRowsClosedWindow is how long a standalone finished to-do stays in the pushed rows set before moving to
+// on-demand lookup (GET /api/v1/todos?q= and GET /api/v1/todos/{id}).
+const todoRowsClosedWindow = 72 * time.Hour
+
+const (
+	todoSearchDefaultLimit = 20
+	todoSearchMaxLimit     = 50
+)
+
+func todoClosedTime(t *Todo) time.Time {
+	var at time.Time
+	if t.DoneAt != nil {
+		at = *t.DoneAt
+	}
+	if t.CancelledAt != nil && t.CancelledAt.After(at) {
+		at = *t.CancelledAt
+	}
+	if at.IsZero() {
+		return t.UpdatedAt
+	}
+	return at
+}
+
+// recentTodoIDs are the to-dos pushed through syncrows: every open to-do, every to-do finished within
+// todoRowsClosedWindow, every held delivery or open owner ask/decision, the full ancestor+descendant tree of any of
+// those (so open-goal step counts stay exact), and prerequisites of open to-dos.
+func (s *Service) recentTodoIDs(ctx context.Context, now time.Time) map[string]bool {
+	cutoff := now.Add(-todoRowsClosedWindow)
+	asks := s.todoAsks(ctx)
+	queued := s.decisions.PendingTodos(ctx)
+	todoRead := s.todos.Read()
+	defer todoRead.Close()
+	heads := map[string]bool{}
+	for id, t := range todoRead.Entries() {
+		if t.DoneAt == nil || !todoClosedTime(t).Before(cutoff) || t.Delivery.Held() || queued[id] > 0 {
+			heads[id] = true
+			continue
+		}
+		if _, hasAsk := asks[id]; hasAsk {
+			heads[id] = true
+		}
+	}
+	ids := todosAround(todoRead, heads)
+	for id := range heads {
+		t := todoRead.Item(id)
+		if t == nil || t.DoneAt != nil {
+			continue
+		}
+		for _, dep := range t.After {
+			if todoRead.Item(dep) != nil {
+				ids[dep] = true
+			}
+		}
+	}
+	return expandParkLinkedLocked(todoRead, ids)
+}
+
+// todoRows are the to-dos as the hub pushes them (assistant/rowsync): only the active window (recentTodoIDs).
 func (s *Service) todoRows(ctx context.Context) ([]proto.Row, time.Time, error) {
-	list, p, err := s.todosViewed(ctx, true)
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return nil, time.Time{}, err
+	}
+	now := s.todoViewNow()
+	ids := s.recentTodoIDs(ctx, now)
+	list, p, err := s.todosViewedOf(ctx, true, ids)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -725,6 +787,144 @@ func (s *Service) todoRows(ctx context.Context) ([]proto.Row, time.Time, error) 
 		out[i] = proto.Row{ID: id, Row: raw}
 	}
 	return out, time.Now().Add(todoRowsRecheck), nil
+}
+
+// matchTodoSearch scores t against normalized lowercase query q (matching palette-search.ts matchPaletteWords).
+func matchTodoSearch(t *Todo, q string, words []string) int {
+	title := strings.ToLower(t.Title)
+	if strings.HasPrefix(title, q) {
+		return 100
+	}
+	id := strings.ToLower(t.ID)
+	if id == q || strings.HasPrefix(id, q) {
+		return 90
+	}
+	if strings.Contains(title, q) {
+		return 80
+	}
+	hay := strings.ToLower(t.Notes + " " + t.Project + " " + t.ID)
+	for _, w := range words {
+		if !strings.Contains(title, w) && !strings.Contains(hay, w) {
+			return 0
+		}
+	}
+	return 40
+}
+
+func (s *Service) handleTodoSearch(w http.ResponseWriter, r *http.Request, rawQuery string) {
+	limit := todoSearchDefaultLimit
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil || n <= 0 {
+			apierr.Write(w, http.StatusBadRequest, errors.New("limit must be a positive integer"))
+			return
+		}
+		limit = min(n, todoSearchMaxLimit)
+	}
+	if err := s.ensureTodosLoaded(r.Context()); err != nil {
+		apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+		return
+	}
+	q := strings.ToLower(strings.Join(strings.Fields(rawQuery), " "))
+	words := strings.Fields(q)
+	type scored struct {
+		id      string
+		score   int
+		done    bool
+		closed  time.Time
+		created time.Time
+	}
+	todoRead := s.todos.Read()
+	var hits []scored
+	for _, t := range todoRead.Entries() {
+		sc := matchTodoSearch(t, q, words)
+		if sc == 0 {
+			continue
+		}
+		hits = append(hits, scored{
+			id:      t.ID,
+			score:   sc,
+			done:    t.DoneAt != nil,
+			closed:  todoClosedTime(t),
+			created: t.CreatedAt,
+		})
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		a, b := hits[i], hits[j]
+		if a.score != b.score {
+			return a.score > b.score
+		}
+		if a.done != b.done {
+			return !a.done
+		}
+		if a.done {
+			if !a.closed.Equal(b.closed) {
+				return a.closed.After(b.closed)
+			}
+		}
+		if !a.created.Equal(b.created) {
+			return a.created.After(b.created)
+		}
+		return a.id < b.id
+	})
+	ext := r.Header.Get(RoleHeader) == roleExtension
+	// Extensions filter out hidden rows after projection, so keep headroom before capping.
+	take := limit
+	if ext && len(hits) > take {
+		take = min(len(hits), max(limit*4, todoSearchMaxLimit))
+	}
+	if len(hits) > take {
+		hits = hits[:take]
+	}
+	if len(hits) == 0 {
+		todoRead.Close()
+		apierr.WriteJSON(w, map[string]any{"todos": []listedTodo{}})
+		return
+	}
+	matched := make(map[string]bool, len(hits))
+	for _, h := range hits {
+		matched[h.id] = true
+	}
+	ids := expandParkLinkedLocked(todoRead, todosAround(todoRead, matched))
+	todoRead.Close()
+	list, p, err := s.todosViewedOf(r.Context(), true, ids)
+	if err != nil {
+		apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+		return
+	}
+	if ext {
+		list = s.extensionRows(r.Context(), list, p)
+	} else if fullRole(r) {
+		s.addExpiredAnswerStatuses(r.Context(), list)
+	}
+	byID := make(map[string]listedTodo, len(list))
+	for i := range list {
+		if !matched[list[i].ID] {
+			continue
+		}
+		var sessions []proto.Session
+		if !ext && i < len(p.facts) {
+			sessions = p.facts[i].Sessions
+		}
+		todoActionView(&list[i], fullRole(r), sessions)
+		if list[i].View != nil {
+			view := *list[i].View
+			view.Rank = 0
+			list[i].View = &view
+		}
+		lightTodo(&list[i])
+		byID[list[i].ID] = list[i]
+	}
+	out := make([]listedTodo, 0, min(len(hits), limit))
+	for _, h := range hits {
+		if row, ok := byID[h.id]; ok {
+			out = append(out, row)
+			if len(out) == limit {
+				break
+			}
+		}
+	}
+	apierr.WriteJSON(w, map[string]any{"todos": out})
 }
 
 // rowsPut is the hub's rows.put; a hub in the tests has none, as an older one.
@@ -758,6 +958,10 @@ func (s *Service) todoRoutes() {
 	s.todoViewRoutes()
 	// Owner rows and full detail share the same triage and action projection.
 	s.handle("GET /api/v1/todos", func(w http.ResponseWriter, r *http.Request) {
+		if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+			s.handleTodoSearch(w, r, q)
+			return
+		}
 		list, p, err := s.todosViewed(r.Context(), true)
 		if err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)

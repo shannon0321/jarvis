@@ -46,20 +46,33 @@ function canActOnInteraction(ix: Interaction, session: Session | undefined): boo
   return ix.connection !== undefined || !session || interactionCanAnswer(ix, session);
 }
 
+const workerRunsCache = new WeakMap<readonly Todo[], { active: ReadonlyMap<string, number>; closed: ReadonlyMap<string, number> }>();
+const workerKey = (manager: string | undefined, mid: string, sid: string) => JSON.stringify([manager ?? "", mid, sid]);
+
+function workerRuns(todos: readonly Todo[]) {
+  let cached = workerRunsCache.get(todos);
+  if (!cached) {
+    const active = new Map<string, number>();
+    const closed = new Map<string, number>();
+    for (const todo of todos) for (const agent of todo.agents ?? []) {
+      if (agent.dismissed_at) continue;
+      const worker = workerKey(todo.manager, agent.machine_id, agent.session_id);
+      if (todo.done_at) {
+        closed.set(worker, Math.max(closed.get(worker) ?? 0, Date.parse(todo.done_at)));
+      } else if (!agent.released_at) {
+        active.set(worker, Math.max(active.get(worker) ?? 0, Date.parse(agent.linked_at) || 0));
+      }
+    }
+    cached = { active, closed };
+    workerRunsCache.set(todos, cached);
+  }
+  return cached;
+}
+
 /** A retained card from a closed worker belongs to that run until a later open binding takes ownership. */
 function activeOwnerInteractions(interactions: readonly Interaction[], todos: readonly Todo[], now: number): Interaction[] {
-  const active = new Map<string, number>();
-  const closed = new Map<string, number>();
-  const key = (manager: string | undefined, mid: string, sid: string) => JSON.stringify([manager ?? "", mid, sid]);
-  for (const todo of todos) for (const agent of todo.agents ?? []) {
-    if (agent.dismissed_at) continue;
-    const worker = key(todo.manager, agent.machine_id, agent.session_id);
-    if (todo.done_at) {
-      closed.set(worker, Math.max(closed.get(worker) ?? 0, Date.parse(todo.done_at)));
-    } else if (!agent.released_at) {
-      active.set(worker, Math.max(active.get(worker) ?? 0, Date.parse(agent.linked_at) || 0));
-    }
-  }
+  if (!interactions.length) return [];
+  const { active, closed } = workerRuns(todos);
   const seen = new Set<string>();
   return interactions.filter((ix) => {
     const created = Date.parse(ix.created_at ?? "");
@@ -68,7 +81,7 @@ function activeOwnerInteractions(interactions: readonly Interaction[], todos: re
         ix.supervisor_pending || ix.expires_at && !(Date.parse(ix.expires_at) > now) ||
         ix.kind === "question" && !ix.questions?.some((question) => question.question.trim()) ||
         ix.kind === "elicitation" && !ix.elicitation) return false;
-    const worker = key(ix.manager, ix.machine_id, ix.session_id);
+    const worker = workerKey(ix.manager, ix.machine_id, ix.session_id);
     const ended = closed.get(worker);
     if (ended !== undefined && created <= ended && !(active.has(worker) && active.get(worker)! <= created && active.get(worker)! >= ended)) return false;
     if (seen.has(ix.id)) return false;

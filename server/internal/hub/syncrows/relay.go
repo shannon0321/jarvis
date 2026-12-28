@@ -18,7 +18,7 @@ type Stream interface {
 	// Publish gives the message the stream's next number, runs commit with it and sends the message, its event_seq
 	// before rest, to every app that gets rows. All of it happens under the lock an app's hello is made under, so an app
 	// has either the frame or a hello that counts it.
-	Publish(rest []byte, commit func(seq int64))
+	Publish(frame proto.RowsFrame, rest []byte, commit func(seq int64))
 	// SendSession sends the apps that get rows and follow session its complete row.
 	SendSession(machine, session string, row json.RawMessage)
 }
@@ -285,7 +285,7 @@ func (r *Relay) publish(f proto.RowsFrame, commit func(seq int64)) {
 		r.deps.Logf("rows: %s/%s: %v", f.Kind, f.Scope, err)
 		return
 	}
-	r.deps.Stream.Publish(raw[1:], commit)
+	r.deps.Stream.Publish(f, raw[1:], commit)
 }
 
 // tellLegacy tells the apps which kinds are read the old way when that changed; write is held.
@@ -319,6 +319,13 @@ func (r *Relay) legacyLocked() []string {
 		}
 	}
 	return out
+}
+
+// Legacy are the kinds currently read the old way.
+func (r *Relay) Legacy() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string{}, r.legacy...)
 }
 
 // Paged: the session lists are read the old way now, so an app that gets rows gets the lists' hints too.

@@ -89,6 +89,8 @@ const viewAction = shape<ViewAction>({ key, action: string, client_msg_id: strin
   version: sequence, text: string,
 });
 
+export const FEED_WINDOW_FEATURE = "feed_window_v1";
+
 export interface FeedPage {
   items: FeedItem[];
   plans: TaskPlan[];
@@ -96,6 +98,7 @@ export interface FeedPage {
   view_blocks: string[];
   nextCursor: string | undefined;
   legacyTail: string | undefined;
+  order?: "asc" | "desc";
 }
 
 /** A missing cursor on the opening page identifies the old HTTP contract. A non-string cursor is malformed. */
@@ -114,6 +117,7 @@ export function decodeFeedPage(value: unknown): FeedPage | undefined {
   const actions = Array.isArray(value.view_actions) ? value.view_actions : record(value.view_actions) ? Object.values(value.view_actions) : [];
   return {
     items, plans, nextCursor, legacyTail,
+    order: value.order === "desc" ? "desc" : undefined,
     view_actions: actions.filter(viewAction),
     view_blocks: Array.isArray(value.view_blocks) ? value.view_blocks.filter(key) : [],
   };

@@ -3,6 +3,7 @@
 import { list, record, sequence, string } from "../wire-guards";
 
 export const ROWS_FEATURE = "rows_v1";
+export const TODOS_RECENT_FEATURE = "todos_recent_v1";
 export const SESSION_WATCHING_FEATURE = "session_watching_v1";
 
 export type RowKind = "session" | "todo" | "decision" | "pairing";

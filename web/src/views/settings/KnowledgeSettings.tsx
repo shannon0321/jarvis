@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { formatDate, t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
-import { loadFeed, useFeed } from "../../lib/feed";
+import { loadFeedNotices, useFeed } from "../../lib/feed";
 import { field, instructionConflict } from "../../lib/feed-content";
 import { useStore } from "../../lib/store";
 import { readKnowledgeRules, readKnowledgeStore } from "../../lib/knowledge-store";
@@ -103,7 +103,7 @@ function InstructionNotices() {
   const feed = useFeed((s) => main ? s.feeds[main] : undefined);
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    if (main) void loadFeed(main);
+    if (main) void loadFeedNotices(main);
   }, [main]);
   const reports = new Map<string, string>();
   for (const item of feed ?? []) {

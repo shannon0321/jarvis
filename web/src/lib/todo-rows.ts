@@ -1,6 +1,6 @@
 import { t } from "../i18n";
 import { api, enc } from "./api";
-import { MANAGER_HEADER } from "./manager-choice";
+import { MANAGER_HEADER, noteItemManager } from "./manager-choice";
 import type { TodoItemDetail } from "./todo-view-wire";
 import type { Todo } from "./todos";
 import type { TodoRows } from "./types";
@@ -62,4 +62,13 @@ export async function todoDetail(row: Todo, signal?: AbortSignal): Promise<Todo>
     headers: row.manager ? { [MANAGER_HEADER]: row.manager } : undefined,
   });
   return { ...todo, manager: row.manager, supervision_log: supervision };
+}
+
+/** Searches all tasks on the hub, including tasks finished more than 3 days ago that are omitted from pushed rows. */
+export async function searchTodos(query: string, limit: number, signal?: AbortSignal): Promise<Todo[]> {
+  const res = await api<{ todos?: Todo[] }>(`/todos?q=${enc(query)}&limit=${limit}`, { signal });
+  return (res.todos ?? []).map((row) => {
+    if (row.manager) noteItemManager(`/todos/${enc(row.id)}`, row.manager);
+    return { ...row, light: true };
+  });
 }

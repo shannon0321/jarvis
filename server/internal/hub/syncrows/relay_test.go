@@ -153,7 +153,7 @@ type hubSide struct {
 	followed []string
 }
 
-func (h *hubSide) Publish(rest []byte, commit func(int64)) {
+func (h *hubSide) Publish(_ proto.RowsFrame, rest []byte, commit func(int64)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.seq++

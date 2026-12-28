@@ -46,6 +46,9 @@ export function assistantAnswered(it: FeedItem): boolean {
  *  (today, message, view) stored in older databases are filtered out as well. */
 const RETIRED_FEED_KINDS: ReadonlySet<string> = new Set(["receipt", "report", "review", "today", "message", "view"]);
 
+/** Feed item kinds the conversation timeline or settings draw; sent to servers with `feed_window_v1` so undrawn kinds stay off the wire. */
+export const DRAWN_FEED_KINDS = ["plan", "task", "answered", "routed", "notice", "brief", "rule", "memory"] as const;
+
 export function drawnFeed(feed: FeedItem[]): FeedItem[] {
   return feed.filter((it) => !RETIRED_FEED_KINDS.has(it.kind) &&
     !sentByPersona(it) && !assistantAnswered(it) &&

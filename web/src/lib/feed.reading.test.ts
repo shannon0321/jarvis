@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setPairedToken } from "./api";
 import { conversationCards } from "./assistant-views";
-import { conversationHeaders, getFeedState, handledLater, loadFeed, type FeedItem } from "./feed";
+import { conversationHeaders, DRAWN_FEED_KINDS, FEED_WINDOW_FEATURE, getFeedState, handledLater, loadFeed, loadFeedNotices, loadOlderFeed, lookupDispatchFeed, type FeedItem } from "./feed";
 import { chooseManager, noteConversation, resetManagerChoice, setRosterDefault } from "./manager-choice";
 import { getState, reset } from "./store";
 import type { Session } from "./types";
@@ -201,5 +201,82 @@ describe("a feed and its briefing actions share the conversation's manager", () 
     chooseManager("m-work");
     await expectOwner(null);
     expect(conversationHeaders("unknown")).toBeUndefined();
+  });
+});
+
+describe("windowed descending feed (feed_window_v1)", () => {
+  beforeEach(() => {
+    Object.assign(getState(), { features: [FEED_WINDOW_FEATURE] });
+  });
+
+  it("loads newest drawn items in one slim request, pages older only on demand, and catches up forward on reconnect", async () => {
+    const newest = card("newest", oldAt + 300_000);
+    const middle = card("middle", oldAt + 200_000);
+    const oldest = card("oldest", oldAt + 100_000);
+    const arrived = card("arrived", oldAt + 400_000);
+    const urls: URL[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const u = new URL(url, "http://example.test");
+      urls.push(u);
+      if (u.searchParams.get("order") === "desc") {
+        return Response.json({ items: [newest, middle], plans: {}, next_cursor: "older-1", order: "desc" });
+      }
+      if (u.searchParams.get("cursor") === "older-1") {
+        return Response.json({ items: [oldest], plans: {}, next_cursor: "", order: "desc" });
+      }
+      if (u.searchParams.has("since")) {
+        return Response.json({ items: [arrived], plans: {}, next_cursor: "" });
+      }
+      return Response.json({ items: [], plans: {}, next_cursor: "" });
+    }));
+
+    await loadFeed(conversation);
+    expect(urls).toHaveLength(1);
+    expect(urls[0].searchParams.get("order")).toBe("desc");
+    expect(urls[0].searchParams.get("slim")).toBe("1");
+    expect(urls[0].searchParams.get("kinds")).toBe(DRAWN_FEED_KINDS.join(","));
+    expect(getFeedState().feeds[conversation]?.map((i) => i.id)).toEqual(["middle", "newest"]);
+
+    // Already covered: requesting a timestamp >= middle makes no network call.
+    await loadOlderFeed(conversation, oldAt + 250_000);
+    expect(urls).toHaveLength(1);
+
+    // Transcript scrolls earlier than middle: fetches older-1 once and marks exhausted.
+    await loadOlderFeed(conversation, oldAt + 150_000);
+    expect(urls).toHaveLength(2);
+    expect(urls[1].searchParams.get("cursor")).toBe("older-1");
+    expect(urls[1].searchParams.get("slim")).toBe("1");
+    expect(getFeedState().feeds[conversation]?.map((i) => i.id)).toEqual(["oldest", "middle", "newest"]);
+
+    // Reconnect catches up forward with since + kinds + slim.
+    await loadFeed(conversation);
+    expect(urls).toHaveLength(3);
+    expect(urls[2].searchParams.get("since")).toBeTruthy();
+    expect(urls[2].searchParams.get("order")).toBeNull();
+    expect(urls[2].searchParams.get("slim")).toBe("1");
+    expect(getFeedState().feeds[conversation]?.map((i) => i.id)).toEqual(["oldest", "middle", "newest", "arrived"]);
+  });
+
+  it("loads notices and looks up an older dispatch item on demand", async () => {
+    const conflict: FeedItem = { id: "instruction-conflict-1", conversation, at: new Date(oldAt).toISOString(), kind: "notice", body: { text: "sync conflict" } };
+    const dispatched: FeedItem = { id: "disp-1", conversation, at: new Date(oldAt).toISOString(), kind: "routed", ref: "todo_old", body: { new_agent: "sess_old" } };
+    const urls: URL[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const u = new URL(url, "http://example.test");
+      urls.push(u);
+      if (u.searchParams.get("kinds") === "notice") return Response.json({ items: [conflict], plans: {}, next_cursor: "", order: "desc" });
+      if (u.searchParams.get("todo_id") === "todo_old") return Response.json({ items: [dispatched], plans: {} });
+      return Response.json({ items: [], plans: {} });
+    }));
+    await loadFeedNotices(conversation);
+    expect(urls[0].searchParams.get("kinds")).toBe("notice");
+    expect(getFeedState().feeds[conversation]?.map((i) => i.id)).toContain("instruction-conflict-1");
+
+    const found = await lookupDispatchFeed(conversation, { todoId: "todo_old", sessionId: "sess_old" });
+    expect(found?.id).toBe("disp-1");
+    expect(urls[1].searchParams.get("slim")).toBe("1");
+    expect(urls[1].searchParams.get("todo_id")).toBe("todo_old");
+    expect(urls[1].searchParams.get("agent")).toBe("sess_old");
+    expect(getFeedState().feeds[conversation]?.map((i) => i.id)).toContain("disp-1");
   });
 });

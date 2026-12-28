@@ -702,14 +702,26 @@ interface DockAgent {
  * only when that todo was made by hand, so a task the todo list has not caught up with stays out too. A child session
  * folded under one of them is no entry of its own: its parent's entry carries its state (#5120).
  */
+const dockTodosCache = new WeakMap<readonly Todo[], { taskAgents: ReadonlySet<string>; manual: ReadonlySet<string> }>();
+
+function dockTodoSets(todos: readonly Todo[]) {
+  let cached = dockTodosCache.get(todos);
+  if (!cached) {
+    const taskAgents = new Set<string>();
+    const manual = new Set<string>();
+    for (const t of todos) {
+      if (!t.origin) manual.add(t.id);
+      else if (!t.done_at) for (const a of t.agents ?? []) if (!a.released_at) taskAgents.add(`${a.machine_id}/${a.session_id}`);
+    }
+    cached = { taskAgents, manual };
+    dockTodosCache.set(todos, cached);
+  }
+  return cached;
+}
+
 export function dockAgents(sessions: Session[], todos: readonly Todo[]): DockAgent[] {
   sessions = foldRows(sessions);
-  const taskAgents = new Set<string>();
-  const manual = new Set<string>();
-  for (const t of todos) {
-    if (!t.origin) manual.add(t.id);
-    else if (!t.done_at) for (const a of t.agents ?? []) if (!a.released_at) taskAgents.add(`${a.machine_id}/${a.session_id}`);
-  }
+  const { taskAgents, manual } = dockTodoSets(todos);
   const out: DockAgent[] = [];
   for (const s of sessions) {
     if (s.assistant) continue;

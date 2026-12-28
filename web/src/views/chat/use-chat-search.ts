@@ -11,7 +11,8 @@ import { forgetReveals, revealItem, undoReveals, clearReveal } from "./search-re
 import { jumpWhenOpen, peekJump, takeJump } from "../../lib/forward";
 import { foldHolding, untilStill, type ChatSearchHit, type SearchLoadOutcome } from "../../lib/chat-search";
 import { consumeDispatchMessageJump, findDispatchTarget, useDispatchMessageJump, type DispatchMessageTarget } from "../../lib/handoff";
-import { useStore } from "../../lib/store";
+import { FEED_WINDOW_FEATURE, lookupDispatchFeed } from "../../lib/feed";
+import { getState, useStore } from "../../lib/store";
 import { t } from "../../i18n";
 import type { Place } from "./chat-scroll-place";
 import type { useChatScroll } from "./use-chat-scroll";
@@ -258,6 +259,16 @@ export function useChatSearch({ mid, sid, scope, landAt, liveItems, tr, trNow, s
     void (async () => {
       const sc = scroller.current;
       if (!sc || !current()) return;
+      // Under feed_window_v1 Main loads only the newest feed window; ask the hub for the dispatch item on demand.
+      const initial = resolveTarget();
+      if (!initial.feedItemId && getState().features.includes(FEED_WINDOW_FEATURE)) {
+        const fetched = await lookupDispatchFeed(sid, { todoId: initial.todoId, planId: initial.planId, sessionId: initial.sid });
+        if (!current()) return;
+        if (fetched) {
+          target.feedItemId = fetched.id;
+          if (fetched.kind === "plan" && fetched.ref && !target.planId) target.planId = fetched.ref;
+        }
+      }
       for (let page = 0; page < 4 && current(); page++) {
         await nextFrame();
         if (!current()) return;

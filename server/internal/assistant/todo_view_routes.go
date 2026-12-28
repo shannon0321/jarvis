@@ -11,6 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -149,9 +150,99 @@ type todoItem struct {
 	assistantwire.TodoItemDetail
 }
 
-// viewedTodoRuns returns the to-do's row and the sessions read by its view for the action projection.
+// expandParkLinkedLocked adds any to-do sharing an active or linked worker with a parked-interaction to-do in ids,
+// plus its goal closure, so routeLinkedInteractions matches the full list.
+func expandParkLinkedLocked(todoRead todo.Inventory, ids map[string]bool) map[string]bool {
+	if len(ids) == 0 {
+		return ids
+	}
+	var shared map[[2]string]bool
+	for id := range ids {
+		t := todoRead.Item(id)
+		if t == nil || !hasParkInteractionLink(t.Supervision) {
+			continue
+		}
+		for _, a := range t.Agents {
+			if a.DismissedAt != nil || a.StartError != "" {
+				continue
+			}
+			if shared == nil {
+				shared = map[[2]string]bool{}
+			}
+			shared[[2]string{a.MachineID, a.SessionID}] = true
+		}
+	}
+	if len(shared) == 0 {
+		return ids
+	}
+	var extra map[string]bool
+	for id, t := range todoRead.Entries() {
+		if ids[id] {
+			continue
+		}
+		linked := hasParkInteractionLink(t.Supervision)
+		for _, a := range t.Agents {
+			if a.DismissedAt != nil || a.StartError != "" || a.ReleasedAt != nil && !linked {
+				continue
+			}
+			if shared[[2]string{a.MachineID, a.SessionID}] {
+				if extra == nil {
+					extra = map[string]bool{}
+				}
+				extra[id] = true
+				break
+			}
+		}
+	}
+	if len(extra) == 0 {
+		return ids
+	}
+	for id := range todosAround(todoRead, extra) {
+		ids[id] = true
+	}
+	return ids
+}
+
+// todosViewedOf works out the listed rows and views for the subset ids alone (nil: every to-do), matching the full
+// list's views including superseded failed starts.
+func (s *Service) todosViewedOf(ctx context.Context, briefs bool, ids map[string]bool) ([]listedTodo, todoProjection, error) {
+	list, err := s.listedTodosOf(ctx, briefs, ids)
+	if err != nil {
+		return nil, todoProjection{}, err
+	}
+	facts := s.todoFactsOf(ctx, list)
+	if ids != nil {
+		for i := range list {
+			if list[i].StartError != "" {
+				superseded := s.todoSuperseded()
+				for j := range facts {
+					facts[j].Superseded = superseded[facts[j].ID]
+				}
+				break
+			}
+		}
+	}
+	p := todoProjection{facts: facts, views: projection.Views(facts, s.todoViewNow())}
+	for i := range list {
+		list[i].View = &p.views[i]
+	}
+	return list, p, nil
+}
+
+// viewedTodoRuns returns the to-do's row and the sessions read by its view for the action projection, projecting only
+// id and what its view depends on (its goal tree and any shared-worker park peers).
 func (s *Service) viewedTodoRuns(ctx context.Context, id string) (listedTodo, []proto.Session, bool, error) {
-	list, p, err := s.todosViewed(ctx, false)
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return listedTodo{}, nil, false, err
+	}
+	todoRead := s.todos.Read()
+	if todoRead.Item(id) == nil {
+		todoRead.Close()
+		return listedTodo{}, nil, false, nil
+	}
+	ids := expandParkLinkedLocked(todoRead, todosAround(todoRead, map[string]bool{id: true}))
+	todoRead.Close()
+	list, p, err := s.todosViewedOf(ctx, false, ids)
 	if err != nil {
 		return listedTodo{}, nil, false, err
 	}

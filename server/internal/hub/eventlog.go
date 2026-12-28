@@ -222,7 +222,11 @@ func (h *Hub) helloLocked(c *client, hello map[string]any, stream string, after 
 		if resuming && stream == h.events.stream && after <= h.events.seq {
 			has = after // its rows are the table's up to there, however many other events it missed
 		}
-		hello["rows"], replays = h.rowRelay().Hello(has)
+		hr, rr := h.rowRelay().Hello(has)
+		if !c.todosRecent && h.rows.todosWindowed {
+			hr, rr = hideTodoRows(hr, rr)
+		}
+		hello["rows"], replays = hr, rr
 	}
 	b, err := json.Marshal(hello)
 	if err != nil {
@@ -250,7 +254,33 @@ func (h *Hub) rowRelay() *syncrows.Relay {
 // rowStream gives the relay the hub's stream to the apps and its index of session rows.
 type rowStream struct{ h *Hub }
 
-func (s rowStream) Publish(rest []byte, commit func(seq int64)) {
+func withTodoLegacy(kinds []string) []string {
+	if slices.Contains(kinds, proto.RowsTodo) {
+		return append([]string{}, kinds...)
+	}
+	return append(append([]string{}, kinds...), proto.RowsTodo)
+}
+
+// hideTodoRows keeps windowed todo rows away from older clients without todos_recent_v1 so they fall back to full GET /api/v1/todos.
+func hideTodoRows(hr proto.HelloRows, replays []proto.RowsFrame) (proto.HelloRows, []proto.RowsFrame) {
+	sets := make([]proto.RowSet, 0, len(hr.Sets))
+	for _, set := range hr.Sets {
+		if set.Kind != proto.RowsTodo {
+			sets = append(sets, set)
+		}
+	}
+	hr.Sets = sets
+	hr.Legacy = withTodoLegacy(hr.Legacy)
+	var kept []proto.RowsFrame
+	for _, f := range replays {
+		if f.Kind != proto.RowsTodo {
+			kept = append(kept, f)
+		}
+	}
+	return hr, kept
+}
+
+func (s rowStream) Publish(f proto.RowsFrame, rest []byte, commit func(seq int64)) {
 	h := s.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -259,10 +289,26 @@ func (s rowStream) Publish(rest []byte, commit func(seq int64)) {
 	}
 	seq := h.events.mark(time.Now())
 	commit(seq)
-	var frame []byte
+	windowed := h.rows.todosWindowed
+	var frame, legacyFrame []byte
 	for c := range h.clients {
 		if !c.rows {
 			continue
+		}
+		if windowed && !c.todosRecent {
+			if f.Kind == proto.RowsTodo {
+				continue
+			}
+			if f.Legacy != nil {
+				if legacyFrame == nil {
+					kinds := withTodoLegacy(*f.Legacy)
+					legacyFrame, _ = json.Marshal(proto.RowsFrame{Type: "rows", EventSeq: seq, Legacy: &kinds})
+				}
+				if legacyFrame != nil {
+					c.queue(legacyFrame)
+				}
+				continue
+			}
 		}
 		if frame == nil {
 			frame = append(fmt.Appendf(make([]byte, 0, len(rest)+40), `{"event_seq":%d,`, seq), rest...)
@@ -335,15 +381,51 @@ func (h *Hub) rowsRoute(w http.ResponseWriter, r *http.Request) {
 
 const maxRowSets = 256
 
-// rowsManagers tells the relay which connected managers cannot send their rows.
+// rowsManagers tells the relay which connected managers cannot send their rows, and tracks whether any connected
+// manager sends windowed (recent-only) todo rows so older clients without todos_recent_v1 stay on full GET /api/v1/todos.
 func (h *Hub) rowsManagers() {
 	var older []string
+	windowed := false
 	for _, p := range h.busRoster() {
-		if p.Role == bus.RoleManager && !slices.Contains(p.Capabilities, assistantwire.CapabilityRows) {
+		if p.Role != bus.RoleManager {
+			continue
+		}
+		if !slices.Contains(p.Capabilities, assistantwire.CapabilityRows) {
 			older = append(older, p.ID)
 		}
+		if slices.Contains(p.Capabilities, assistantwire.CapabilityTodosRecent) {
+			windowed = true
+		}
 	}
-	h.rowRelay().Managers(older)
+	relay := h.rowRelay()
+	relay.Managers(older)
+	legacy := relay.Legacy()
+	h.mu.Lock()
+	changed := h.rows.todosWindowed != windowed
+	h.rows.todosWindowed = windowed
+	if changed {
+		if h.events == nil {
+			h.events = newEventLog()
+		}
+		kinds := legacy
+		if windowed {
+			kinds = withTodoLegacy(kinds)
+		}
+		var frame []byte
+		for c := range h.clients {
+			if !c.rows || c.todosRecent {
+				continue
+			}
+			if frame == nil {
+				seq := h.events.mark(time.Now())
+				frame, _ = json.Marshal(proto.RowsFrame{Type: "rows", EventSeq: seq, Legacy: &kinds})
+			}
+			if frame != nil {
+				c.queue(frame)
+			}
+		}
+	}
+	h.mu.Unlock()
 }
 
 // rowsHold keeps the session rows of manager owner's computers as they are while it restarts.
