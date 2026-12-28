@@ -124,7 +124,7 @@ shadow for decoration. A state has a colour with one meaning, on a mark or a wor
 | It is open or chosen | a lighter grey, `--side-on` or `--accent-tint`, and ink; a tick is ink |
 | A switch that is on; Send once there is something to send | the brand's orange, `--accent` |
 | Needs you | amber `--amber` for marks and `--attention` for words |
-| Working | a blue mark (`--status-working`), its words in neutral ink; in the right column the branch to the Agent at work too |
+| Working | a blue mark (`--status-working`), its words in neutral ink |
 | Finished, not opened yet; a computer or a service that is there | `--green` |
 | How much of a quota is used | `--green`, amber from 80 %, `--red` from 90 %, number and line alike; at the foot of the sidebar each has its line under the maker's logo and the number, and the dock shows the one nearest its limit |
 | Runs by itself, in the background | violet, `--ai` |
@@ -530,8 +530,9 @@ drawer and the column floats; on a phone each is a page (3.4). Both keep their g
   aside and older work are found in ⌘K.
 - **One row for all work** (`views/cockpit/Row.tsx`), in the list of everything and inside a goal: a 16 px mark, the name, and at the
   right edge what neither the mark nor the branch says: when it closed, which task it waits for, how many of a goal's parts are at work.
-- **A task that has begun has a branch, always, and it says who has the baton** (`BatonLine.tsx`, `lib/baton.ts`; the owner on 2026-12-25:
-  a task that is handed in looked dead). At its start, lit, whoever has it: the Agent's logo or Main's bubble, the blue arc while they are at it,
+- **A task that has begun has a second line, always, and it says who has the baton** (`BatonLine.tsx`, `lib/baton.ts`; the owner on 2026-12-25:
+  a task that is handed in looked dead). Overview rows omit the curved tree elbow under the status mark so they align cleanly; tree
+  connectors live on the task detail page (`UnifiedTree.tsx`, `unified-tree.css`). At its start, lit, whoever has it: the Agent's logo or Main's bubble, the blue arc while they are at it,
   and how they stand: directory · model · level (never execution progress, the owner on 2026-12-25), "Main chat is checking it · 6 min", the question in amber, what it
   waits for. At its end, at half strength, the other of the two, with a tick once it has done its part. When the task is handed on the two trade
   places in one move (`--dur-layout`); the words and the arc leave and come back once they have landed, and nothing else moves.

@@ -1,5 +1,5 @@
 // One row for everything the right column lists, in the list of all and inside a goal: the mark of what it is, its name, what its
-// end has to say, and on a branch under a task that has begun whoever has it now, or a goal's parts (BatonLine.tsx).
+// end has to say, and under a task that has begun a second line for whoever has it now, or a goal's parts (BatonLine.tsx).
 import type { MouseEvent, ReactNode } from "react";
 import { t } from "../../i18n";
 import { setWhole, useCockpit } from "../../lib/cockpit";
@@ -11,17 +11,15 @@ import { RollCount } from "./RollCount";
 
 export { Mark, type MarkState } from "../../ui/WorkMark";
 
-/** The row opens what it names. With a mouse the branch under it is a target of its own and goes to whoever has the task, and so does the
- *  mark of one that asks, to its question (`onAsk`); a finger has the one target. */
-export function Row({ mark, title, tip, end, branch, lit: held, onOpen, onAsk, ids, task, current, warn, faint, roomy }: {
+/** The row opens what it names. With a mouse the second line under it is a target of its own and goes to whoever has the task, and so
+ *  does the mark of one that asks, to its question (`onAsk`); a finger has the one target. */
+export function Row({ mark, title, tip, end, branch, onOpen, onAsk, ids, task, current, warn, faint, roomy }: {
   mark: ReactNode;
   title: string;
   /** What its name does not say, for whoever points at it. */
   tip?: string;
   end?: ReactNode;
   branch?: ReactNode;
-  /** Somebody is at it: the branch leads to work. */
-  lit?: boolean;
   onOpen: () => void;
   onAsk?: () => void;
   /** The tasks it stands for: pointing at it lights them in the chat. */
@@ -38,7 +36,7 @@ export function Row({ mark, title, tip, end, branch, lit: held, onOpen, onAsk, i
 }) {
   const lit = useIsLit(ids);
   return (
-    <div className="ck-row" data-held={branch ? held ? "lit" : "" : undefined} data-current={current || undefined} data-lit={lit || undefined} data-faint={faint || undefined}>
+    <div className="ck-row" data-held={branch ? "" : undefined} data-current={current || undefined} data-lit={lit || undefined} data-faint={faint || undefined}>
       <button type="button" data-rail-stop data-rail-task={task} aria-current={current || undefined} title={[title, tip].filter(Boolean).join("\n")} onClick={onOpen} {...ids && litBy(ids, "rail")} className="ck-open"
         style={roomy ? { gridTemplateColumns: "16px minmax(calc(var(--spacing) * 24), 1fr) auto" } : undefined}>
         {mark}

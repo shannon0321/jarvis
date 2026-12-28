@@ -50,7 +50,7 @@ export function TaskRow({ row, now, agent, mark, end }: { row: MissionRow; now: 
     <Row task={row.id} title={row.title} ids={taskAnchorIds(row, tasks)} current={isOn(row, agent)} faint={state === "done" || state === "undone"} warn={row.place?.nudge && state === "waits"}
       mark={mark ?? <Mark calm state={row.failed && row.asking ? "failed" : state} />} onOpen={() => openTask(row.id, row.title)} onAsk={need ? () => revealNeed(need.key) : undefined}
       end={broke ? <span className="flex gap-1">{says && <><span className="truncate">{says}</span>·</>}{broke}</span> : says} roomy={Boolean(broke)}
-      tip={parts && partWords(parts)} lit={parts ? parts.live > 0 : baton?.has === "works" || baton?.has === "checks"}
+      tip={parts && partWords(parts)}
       branch={parts ? <><PartsStrip counts={parts} /><GoalChecker todo={row.todo} todos={todos} /></>
         : leads ? <WaitBranch waits={leads} baton={baton?.has ?? "outside"} />
           : baton && <BatonLine row={row} why={look.why} baton={baton} need={need} now={now} waits={[]} />} />
