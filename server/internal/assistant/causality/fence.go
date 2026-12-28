@@ -14,7 +14,7 @@ func Fence(c hookwire.CausalContext, name string, args json.RawMessage, mutates,
 	}
 	switch name {
 	case "report_to_supervisor", "ask_escalate", "interaction_answer", "task_review", "persona_call",
-		"task_plan", "a2a_send", "a2a_create", "todo_create", "todo_update":
+		"task_plan", "agent_send", "a2a_send", "a2a_create", "todo_create", "todo_update":
 		return hookwire.Pass
 	case "persona_settings":
 		var a struct{ Action string }

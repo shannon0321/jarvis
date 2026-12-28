@@ -42,7 +42,7 @@ type channelMeta struct {
 	CanReply     bool                               `json:"can_reply"`
 	ReplyTarget  json.RawMessage                    `json:"reply_target,omitempty"`
 	AddressedTo  string                             `json:"addressed_to,omitempty"`
-	TrustLevel   string                             `json:"trust_level"`
+	TrustLevel   string                             `json:"trust_level,omitempty"`
 }
 
 func shortID(name, v string) error {
@@ -92,10 +92,7 @@ func normalizeChannel(req Request, externalID string) (*channelMeta, error) {
 	if slices.Contains(addressees, req.AddressedTo) {
 		m.AddressedTo = req.AddressedTo
 	}
-	if m.TrustLevel == "" {
-		m.TrustLevel = assistantwire.TrustExternalUntrusted
-	}
-	if !slices.Contains(trustLevels, m.TrustLevel) {
+	if m.TrustLevel != "" && !slices.Contains(trustLevels, m.TrustLevel) {
 		return nil, badReq("invalid_channel", "trust_level must be owner_verified, external_untrusted or system")
 	}
 	if m.ChannelKind != "" && !slices.Contains(channelKinds, m.ChannelKind) {
@@ -162,7 +159,6 @@ func addChannel(n *normalized) error {
 			fmt.Fprintf(&b, " (%s)", m.Conversation.Name)
 		}
 	}
-	fmt.Fprintf(&b, "\nTrust: %s", m.TrustLevel)
 	n.spec.Context = clipRunes(b.String(), maxContextRunes)
 	return nil
 }

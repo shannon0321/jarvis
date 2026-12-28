@@ -107,7 +107,7 @@ func connectorEvent(it *InboxItem, now time.Time) assistantwire.InboxEvent {
 	}
 	return assistantwire.InboxEvent{
 		ItemID: it.ID, Version: inboxVersion(it), IngestOrigin: assistantwire.InboxFromConnector, Source: it.Source,
-		ThreadKey: "conn:" + it.Source + ":" + thread, Trust: assistantwire.TrustExternalUntrusted, Kind: it.Kind,
+		ThreadKey: "conn:" + it.Source + ":" + thread, Kind: it.Kind,
 		ChannelKind: channel, Conversation: &assistantwire.ChannelConversation{ID: thread, Name: it.Where},
 		Sender: it.Sender, AddressedTo: addressed, Title: it.Title, Text: cmp.Or(it.Context, it.Preview), URL: sourceLink(it).URL,
 		ArrivedAt: now,
@@ -130,7 +130,7 @@ func pushEvent(it *InboxItem, spec assistantwire.InboxHTTPItem) assistantwire.In
 	}
 	return assistantwire.InboxEvent{
 		ItemID: it.ID, Version: inboxVersion(it), IngestOrigin: origin, Source: source, AdapterID: spec.AdapterID,
-		ThreadKey: namespace + ":" + key, Trust: assistantwire.TrustExternalUntrusted, ClaimedTrust: spec.ClaimedTrust,
+		ThreadKey: namespace + ":" + key, ClaimedTrust: spec.ClaimedTrust,
 		Kind: it.Kind, ChannelKind: spec.ChannelKind, Conversation: spec.Conversation, Sender: spec.SenderDisplay,
 		AddressedTo: spec.AddressedTo, Title: spec.Title, Text: spec.Body, URL: spec.URL, ArrivedAt: spec.ArrivedAt,
 	}

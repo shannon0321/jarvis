@@ -87,7 +87,7 @@ type MainTarget struct {
 	SessionID string
 }
 
-// MainMessage is the rendered untrusted payload delivered to the main conversation.
+// MainMessage is the rendered Inbox message delivered to the main conversation.
 type MainMessage struct {
 	ItemID     string
 	OnceID     string
@@ -96,10 +96,10 @@ type MainMessage struct {
 	Sender     string
 	Title      string
 	Text       string
-	Observe    bool // a rule-triggered send uses the Manager's causal fence
+	Observe    bool // a rule-triggered send is one dispatch into the Inbox lineage
 }
 
-// MainDeliverer sends a rendered untrusted external message to the main conversation.
+// MainDeliverer sends a rendered external Inbox message to the main conversation.
 type MainDeliverer interface {
 	DeliverMain(ctx context.Context, msg MainMessage) (target MainTarget, code string, err error)
 }
@@ -438,7 +438,7 @@ func mainReceipt(n normalized, now time.Time) db.InboxDelivery {
 	return db.InboxDelivery{
 		RuleID: assistantwire.InboxRuleDeliverToMain, ItemID: n.spec.ID, Version: assistantwire.InboxItemVersion(n.spec.ID, n.spec.Last),
 		Source: assistantwire.InboxPushSource + n.spec.Source, AdapterID: n.spec.AdapterID, BatchKey: n.spec.ID,
-		Trust: assistantwire.TrustExternalUntrusted, State: assistantwire.InboxDeliveryRunning, RunID: n.onceID, Attempts: 1,
+		State: assistantwire.InboxDeliveryRunning, RunID: n.onceID, Attempts: 1,
 		NotBefore: now, LeaseUntil: &lease, StartedAt: &now, CreatedAt: now, UpdatedAt: now,
 	}
 }

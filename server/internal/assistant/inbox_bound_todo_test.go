@@ -136,11 +136,11 @@ func hasFallbackDelivery(s *Service, f *fakeHub, convID, itemID string) bool {
 	return false
 }
 
-// untrustedTurn: the conversation's input was stamped as outside content one dispatch on.
-func untrustedTurn(t *testing.T, st *linkedRepos, machine, session string) {
+// inboxDispatchTurn: the conversation received a rule-generated Inbox input.
+func inboxDispatchTurn(t *testing.T, st *linkedRepos, machine, session string) {
 	t.Helper()
 	state, err := st.CausalState(context.Background(), machine, session)
-	if err != nil || state.Trust != "external_untrusted" || state.DispatchGen != 1 {
+	if err != nil || state.Trust != "internal" || state.DispatchGen != 1 {
 		t.Fatalf("%s/%s causal %+v %v", machine, session, state, err)
 	}
 }
@@ -212,12 +212,12 @@ func TestBoundTodoQueuesForAWorkingAgent(t *testing.T) {
 	if src, _ := p["message_source"].(map[string]any); src == nil || src["kind"] != proto.SourceInbox || src["turn_id"] != row.RunID {
 		t.Fatalf("message source %v", p["message_source"])
 	}
-	for _, want := range []string{`"kind":"inbox"`, "<persona-envelope>", "<persona-untrusted-inbox-event>", "todo_id: " + todo.ID} {
+	for _, want := range []string{`"kind":"inbox"`, "<persona-envelope>", "Persona forwarded this event from an external Inbox source.", "todo_id: " + todo.ID} {
 		if text, _ := p["text"].(string); !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
 		}
 	}
-	untrustedTurn(t, st, "box", "sec00001")
+	inboxDispatchTurn(t, st, "box", "sec00001")
 	if len(calls()) != 0 {
 		t.Fatalf("a deterministic send made %d model calls", len(calls()))
 	}
@@ -278,7 +278,7 @@ func TestBoundTodoResumesAStoppedAgent(t *testing.T) {
 		t.Fatalf("starts %v", starts)
 	}
 	prompt, _ := starts[0]["prompt"].(string)
-	if !strings.Contains(prompt, `"kind":"inbox"`) || !strings.Contains(prompt, "<persona-untrusted-inbox-event>") {
+	if !strings.Contains(prompt, `"kind":"inbox"`) || !strings.Contains(prompt, "Persona forwarded this event from an external Inbox source.") {
 		t.Fatalf("resume prompt:\n%s", prompt)
 	}
 	if got := inboxRow(s, it.ID).TodoForward; got == nil || got.Status != assistantwire.InboxForwardResumed || got.SessionID != "sec00001" {
@@ -287,7 +287,7 @@ func TestBoundTodoResumesAStoppedAgent(t *testing.T) {
 	if row := boundRow(t, st, it.ID); row.State != assistantwire.InboxDeliveryDelivered {
 		t.Fatalf("row %+v", row)
 	}
-	untrustedTurn(t, st, "box", "sec00001")
+	inboxDispatchTurn(t, st, "box", "sec00001")
 	feed, _, err := s.feed(context.Background(), "conv1", time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -349,7 +349,7 @@ func TestBoundTodoFallsBackToTheSupervisor(t *testing.T) {
 			if row := boundRow(t, st, it.ID); row.State != assistantwire.InboxDeliveryDelivered || row.OutcomeRef != "session:server/conv1" {
 				t.Fatalf("row %+v", row)
 			}
-			untrustedTurn(t, st, "server", "conv1")
+			inboxDispatchTurn(t, st, "server", "conv1")
 			if s.taskInboxRecipient(context.Background(), todo.ID, "box", "sec00001") {
 				t.Fatal("nothing went to the agent, yet its turns are watched for it")
 			}

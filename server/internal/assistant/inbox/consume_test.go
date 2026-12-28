@@ -117,7 +117,7 @@ func TestArrivalsArePlannedOnce(t *testing.T) {
 	ev := events[0]
 	if ev.ItemID != it.ID || ev.Version != inboxVersion(it) || ev.IngestOrigin != assistantwire.InboxFromConnector ||
 		ev.Source != "example" || ev.ThreadKey != "conn:example:example-org/example-repo#12" ||
-		ev.Trust != assistantwire.TrustExternalUntrusted || ev.Title != "Add the example" || ev.Text != it.Context || ev.Sender != "bob" {
+		ev.Trust != "" || ev.Title != "Add the example" || ev.Text != it.Context || ev.Sender != "bob" {
 		t.Fatalf("event: %+v", ev)
 	}
 	rows, err := database.InboxDeliveriesOf(ctx, []string{it.ID})
@@ -241,7 +241,7 @@ func TestAStoreWithoutALedgerRefusesDeliveries(t *testing.T) {
 	}
 }
 
-// A push is planned as the manager attests it: namespaced apart from the connectors, untrusted whatever it claims. A
+// A push is planned as the manager attests it: namespaced apart from the connectors, with its claimed trust kept as metadata. A
 // rule's filing is in the row it returns.
 func TestPushedItemsAreAttested(t *testing.T) {
 	consumers := &planningConsumers{}
@@ -254,7 +254,7 @@ func TestPushedItemsAreAttested(t *testing.T) {
 	}
 	ev := consumers.seen()[0]
 	if ev.IngestOrigin != assistantwire.InboxFromHTTPPush || ev.Source != "http:github" || ev.ThreadKey != "http:github:Eve" ||
-		ev.Trust != assistantwire.TrustExternalUntrusted || ev.ClaimedTrust != "" || ev.Text != "look at this" ||
+		ev.Trust != "" || ev.ClaimedTrust != "" || ev.Text != "look at this" ||
 		ev.Version != assistantwire.InboxItemVersion("http:abc", "l1") {
 		t.Fatalf("plain push: %+v", ev)
 	}
@@ -268,7 +268,7 @@ func TestPushedItemsAreAttested(t *testing.T) {
 	}
 	ev = consumers.seen()[1]
 	if ev.IngestOrigin != assistantwire.InboxFromHTTPAdapter || ev.Source != "http:team-bot" || ev.AdapterID != "team-bot" ||
-		ev.ThreadKey != "adapter:team-bot:general/t1" || ev.Trust != assistantwire.TrustExternalUntrusted ||
+		ev.ThreadKey != "adapter:team-bot:general/t1" || ev.Trust != "" ||
 		ev.ClaimedTrust != assistantwire.TrustOwnerVerified {
 		t.Fatalf("adapter push: %+v", ev)
 	}

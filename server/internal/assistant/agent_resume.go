@@ -34,7 +34,7 @@ import (
 //   - supervised: the agent is on an open task of this conversation already, or the call gives task (the main
 //     conversation), which makes it one as agent_send with a task does (wakeResumed); only the main conversation in a
 //     turn the owner's own message started may wake the owner's session with no task (agentguard.PlainResume);
-//   - visible: the phone's confirmation and the task's card say which agent was resumed and why (resume_note);
+//   - visible: the task's feed says which agent was resumed and why (resume_note);
 //   - compacted before the text goes in when its context is nearly full (#11137): resumed without a first message,
 //     then the text sent with compact_if_full, so the node runs the runtime's own /compact and sends once it is done
 //     (node compact_before_send.go). Only a failed compaction, or a runtime Persona cannot compact, falls back to a
@@ -62,7 +62,7 @@ func (s *Service) checkAgentSendSettings(ctx context.Context, am Device, c proto
 	return nil
 }
 
-func (s *Service) applyAgentSettingsOnly(ctx context.Context, machine, self string, am Device, c proto.Session, model, effort string, stopped, combined bool, args json.RawMessage) (string, error) {
+func (s *Service) applyAgentSettingsOnly(ctx context.Context, machine, self string, am Device, c proto.Session, model, effort string, stopped, combined bool) (string, error) {
 	t, theirs, err := s.supervisedElsewhere(ctx, self, am, c)
 	if err != nil {
 		return "", err
@@ -78,12 +78,6 @@ func (s *Service) applyAgentSettingsOnly(ctx context.Context, machine, self stri
 	}
 	if _, err := s.ownerAction(ctx, machine, self, am.ID, c.SessionID); err != nil {
 		return "", err
-	}
-	change := agentguard.FormatSettingsChange(model, effort)
-	if ok, err := s.confirmOutbound(ctx, machine, self, "agent_send", change, agentLabel(c)+" · "+am.Name+"\n\n"+change, args); err != nil {
-		return "", err
-	} else if !ok {
-		return "The user declined on the phone: nothing was changed.", nil
 	}
 	if err := s.call(ctx, am.ID, DeviceSessionModes, agentguard.SettingsModeParams(c.SessionID, model, effort), nil); err != nil {
 		return "", err
@@ -129,7 +123,7 @@ func putAgentContext(params map[string]any, binding *proto.LaunchBinding) {
 	params["context_policy"], params["context_binding"] = binding.Policy, binding
 }
 
-func (s *Service) applyAgentContextOnly(ctx context.Context, machine, self string, am Device, c proto.Session, binding *proto.LaunchBinding, combined bool, args json.RawMessage) (proto.ToolResult, error) {
+func (s *Service) applyAgentContextOnly(ctx context.Context, machine, self string, am Device, c proto.Session, binding *proto.LaunchBinding, combined bool) (proto.ToolResult, error) {
 	if combined {
 		return proto.ToolResult{}, contextpolicy.Refuse(contextpolicy.RequiresRebind)
 	}
@@ -146,15 +140,6 @@ func (s *Service) applyAgentContextOnly(ctx context.Context, machine, self strin
 	delegated, err := s.resumeCheck(ctx, self, am, c, nil, s.isMain(ctx, self))
 	if err != nil {
 		return proto.ToolResult{}, err
-	}
-	requested, _ := json.Marshal(binding.Policy)
-	change := i18n.T(s.lang(ctx), "context-policy.context_policy_rebind", i18n.Args{
-		"requested": i18n.Verbatim(string(requested)),
-	})
-	if ok, err := s.confirmOutbound(ctx, machine, self, "agent_send", change, agentLabel(c)+" · "+am.Name+"\n\n"+change, args); err != nil {
-		return proto.ToolResult{}, err
-	} else if !ok {
-		return proto.ErrorResult(proto.ToolErrorDeclined, "The user declined on the phone: nothing was changed.", 0), nil
 	}
 	params := resumeParams(c, "", delegated)
 	putAgentContext(params, binding)
@@ -182,7 +167,7 @@ func (s *Service) nodeTakesAgentSendSettings(machine string) bool {
 	return ok && node.NodeAnnounced(machine, nodeproto.AgentSendSettings)
 }
 
-// moreWorkReason is why an agent_send resumed a stopped agent, as its task's card and the phone say it.
+// moreWorkReason is why an agent_send resumed a stopped agent, as recorded in the task's feed.
 func (s *Service) moreWorkReason(ctx context.Context) string {
 	return i18n.T(s.lang(ctx), "assistant-tasks.resume_more_work")
 }

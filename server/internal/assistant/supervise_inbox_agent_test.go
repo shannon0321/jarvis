@@ -47,9 +47,8 @@ func TestInboxGitHubCommentGoesToTheTaskAgent(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("agent got %d notes: %q", len(sent), sent)
 	}
-	for _, want := range []string{"NOT written by the owner", linkedPRURL, "maintainer", "Please merge current main",
-		"Open the canonical URL yourself", "report_to_supervisor", `kind="question"`, "speak for the owner", "before acting",
-		"stop and wait"} {
+	for _, want := range []string{"Persona forwarded this event from an external Inbox source.", linkedPRURL, "maintainer", "Please merge current main",
+		"Open the canonical URL", "report_to_supervisor", `kind="question"`, "before acting", "Wait for their decision."} {
 		if !strings.Contains(sent[0], want) {
 			t.Errorf("agent note lacks %q:\n%s", want, sent[0])
 		}

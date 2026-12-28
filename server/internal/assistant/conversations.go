@@ -638,7 +638,7 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 		ctx = supervision.WithRunTargets(ctx, targets)
 	}
 	if msg.InboxRun != "" {
-		cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: msg.InboxRun, Trust: hookwire.TrustExternalUntrusted})
+		cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: msg.InboxRun, Trust: hookwire.TrustInternal})
 		ctx = causality.WithContext(ctx, cause)
 	}
 	if q := msg.Quote; q != nil { // the owner's own words, as the hub verified them: the turn they start is the owner's

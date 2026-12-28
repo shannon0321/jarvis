@@ -169,7 +169,7 @@ func TestSendToMainGoesOncePerVersion(t *testing.T) {
 	r.run()
 	got := r.row(t, "a")
 	if got.State != assistantwire.InboxDeliveryDelivered || got.OutcomeRef != "session:m1/main" || !strings.HasPrefix(got.RunID, "inbox-run-") ||
-		got.Source != "http:demo" || got.BatchKey != "http:demo:t" || got.Trust != assistantwire.TrustExternalUntrusted || got.FinishedAt == nil {
+		got.Source != "http:demo" || got.BatchKey != "http:demo:t" || got.Trust != "" || got.FinishedAt == nil {
 		t.Fatalf("delivered: %+v", got)
 	}
 	sent := r.agents.requests()

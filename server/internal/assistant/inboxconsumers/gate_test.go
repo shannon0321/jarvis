@@ -33,7 +33,7 @@ func (r *decidingRules) Refresh() { r.refreshes++ }
 
 func arrived() assistantwire.InboxEvent {
 	return assistantwire.InboxEvent{ItemID: "example:1", Version: "v1", IngestOrigin: assistantwire.InboxFromConnector,
-		Source: "github", ThreadKey: "conn:github:demo#1", Trust: assistantwire.TrustExternalUntrusted, Kind: "review_requested",
+		Source: "github", ThreadKey: "conn:github:demo#1", Kind: "review_requested",
 		ChannelKind: "im_group", Conversation: &assistantwire.ChannelConversation{ID: "chat:10", Name: "Alerts"}, Sender: "Alice",
 		AddressedTo: "owner", Title: "[Dependabot] Bump demo", Text: "disk at 91%", AdapterID: "gw"}
 }
@@ -43,7 +43,7 @@ func TestReceivedPlansWhatTheRulesDecide(t *testing.T) {
 	at := time.Date(2026, 12, 25, 9, 30, 0, 0, time.UTC)
 	row := func(reason string) []db.InboxDelivery {
 		return []db.InboxDelivery{{RuleID: "fold", ItemID: "example:1", Version: "v1", Source: "github", AdapterID: "gw",
-			BatchKey: "conn:github:demo#1", Trust: assistantwire.TrustExternalUntrusted, State: assistantwire.InboxDeliveryDelivered,
+			BatchKey: "conn:github:demo#1", State: assistantwire.InboxDeliveryDelivered,
 			Reason: reason, Outcome: "Fold bumps", NotBefore: at, FinishedAt: &at, CreatedAt: at, UpdatedAt: at}}
 	}
 	for _, tc := range []struct {

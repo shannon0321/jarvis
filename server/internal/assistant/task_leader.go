@@ -1553,7 +1553,7 @@ func (s *Service) leaderAgentSend(ctx context.Context, lead TodoAgent, args json
 			return proto.ToolResult{}, err
 		}
 		if a.Text == "" {
-			return s.applyAgentContextOnly(ctx, lead.MachineID, lead.SessionID, m, c, binding, a.NextCheckIn != "", args)
+			return s.applyAgentContextOnly(ctx, lead.MachineID, lead.SessionID, m, c, binding, a.NextCheckIn != "")
 		}
 		if !contextpolicy.Equal(binding, contextpolicy.Binding(c)) || c.PendingInteractions != 0 {
 			return proto.ToolResult{}, contextpolicy.Refuse(contextpolicy.RequiresRebind)
@@ -1597,7 +1597,7 @@ func (s *Service) leaderAgentSend(ctx context.Context, lead TodoAgent, args json
 		if !ok {
 			return proto.ToolResult{}, fmt.Errorf("worker %s's Agent is not listed", w.ID)
 		}
-		return s.interruptSendGuarded(ctx, lead.MachineID, lead.SessionID, m, c, a.Text, args, func() bool {
+		return s.interruptSendGuarded(ctx, lead.MachineID, lead.SessionID, m, c, a.Text, func() bool {
 			return s.currentLeaderWorker(ctx, lead, w, agent)
 		})
 	}

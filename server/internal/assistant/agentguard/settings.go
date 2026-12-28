@@ -39,7 +39,7 @@ func SettingsOnlyCheck(label, machine string, c proto.Session, stopped, combined
 	return nil
 }
 
-// FormatSettingsChange formats non-empty model and effort values for receipts and confirmation summaries.
+// FormatSettingsChange formats non-empty model and effort values for receipts.
 func FormatSettingsChange(model, effort string) string {
 	var parts []string
 	if model != "" {

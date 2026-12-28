@@ -123,7 +123,7 @@ func (a inboxReader) Sent(ctx context.Context, id string, sent assistantwire.Inb
 // inboxAgents sends Inbox items to conversations for their consumers.
 type inboxAgents struct{ s *Service }
 
-// Deliver sends an item where to says, fenced as outside content, once under the run's id: bound_todo's message to a
+// Deliver sends an item where to says, with its Inbox source, once under the run's id: bound_todo's message to a
 // to-do's agent or its supervisor, else to the main conversation (the owner's "Send to Main", a retry or an observe
 // rule), the way a push's own delivery goes.
 func (a inboxAgents) Deliver(ctx context.Context, to inboxconsumers.AgentTarget, req inboxconsumers.AgentDeliveryRequest) (string, bool, error) {
@@ -178,7 +178,7 @@ func (s *Service) sendBoundAgent(ctx context.Context, to inboxconsumers.AgentTar
 	source := &proto.MessageSource{Kind: proto.SourceInbox, Title: clip(oneLine(req.Event.Source+": "+req.Event.Title), 80), TurnID: req.RunID}
 	text := prompts.MessageSourceText(req.Text, source)
 	params := map[string]any{"session_id": c.SessionID, "text": text, "once_id": req.RunID, "resume_only": true, "message_source": source}
-	cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: req.RunID, Trust: hookwire.TrustExternalUntrusted})
+	cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: req.RunID, Trust: hookwire.TrustInternal})
 	ctx = causality.WithContext(ctx, cause)
 	self := cmp.Or(supervisorOf(task), task.Origin)
 	if to.Stopped {
@@ -428,7 +428,7 @@ func (a inboxIngestAdapter) DeliverMain(ctx context.Context, msg inboxingest.Mai
 		return inboxingest.MainTarget{}, "", err
 	}
 	if msg.Observe {
-		cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: msg.OnceID, Trust: hookwire.TrustExternalUntrusted})
+		cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: msg.OnceID, Trust: hookwire.TrustInternal})
 		ctx = causality.WithContext(ctx, cause)
 	}
 	if err := a.s.call(ctx, machine, DeviceAssistantSend, params, nil); err != nil {

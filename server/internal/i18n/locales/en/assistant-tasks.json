@@ -61,7 +61,6 @@
   "outcome_question": "Outcome",
   "outcome_pitfall": "Pitfall",
   "adopt_failed": "Could not take it under supervision: {reason}",
-  "interrupt_summary": "Stop {agent} · {machine}",
   "worker_start_failed": "Worker {role} did not start: {reason}",
   "resume_note": "Resumed {agent} · {machine} (same session, with its context): {why}",
   "resume_more_work": "to go on with related work",

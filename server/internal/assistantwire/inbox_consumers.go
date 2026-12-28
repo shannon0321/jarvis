@@ -139,7 +139,7 @@ type InboxEvent struct {
 	AdapterID string `json:"adapter_id,omitempty"`
 	// ThreadKey names the conversation, namespaced by where it came in.
 	ThreadKey string `json:"thread_key"`
-	// Trust is always TrustExternalUntrusted; ClaimedTrust is what a push said of itself and grants nothing.
+	// Trust is the legacy hook field. ClaimedTrust is what a push said of itself and grants no permissions.
 	Trust        string               `json:"trust"`
 	ClaimedTrust string               `json:"claimed_trust,omitempty"`
 	Kind         string               `json:"kind,omitempty"`

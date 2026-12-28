@@ -53,6 +53,7 @@ func TestTaintFenceMatrix(t *testing.T) {
 		{"knowledge_read", "{}", false, false},
 		{"persona_call", "{}", true, false},
 		{"task_plan", "{}", true, false},
+		{"agent_send", "{}", true, false},
 		{"a2a_create", "{}", true, false},
 		{"a2a_send", "{}", true, false},
 	} {

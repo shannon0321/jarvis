@@ -158,7 +158,6 @@ func (h *Hooks) card(ctx context.Context, call assistantwire.ToolCall, id, diges
 	lines := []string{t("header", nil)}
 	var rules []any
 	onComputers := false
-	inboxEffects := false
 	for _, p := range changes {
 		rule, verb := p.rule, "add"
 		switch {
@@ -185,7 +184,6 @@ func (h *Hooks) card(ctx context.Context, call assistantwire.ToolCall, id, diges
 		}
 		lines = append(lines, line)
 		if p.rule != nil && rule.Event == hookwire.InboxReceived && rule.Observes() {
-			inboxEffects = true
 			if c := rule.Coalesce; c != nil {
 				lines = append(lines, t("inbox_batch", i18n.Args{"by": c.By, "batch": c.BatchSize()}))
 				if c.Cron != "" {
@@ -206,9 +204,6 @@ func (h *Hooks) card(ctx context.Context, call assistantwire.ToolCall, id, diges
 	}
 	if onComputers {
 		lines = append(lines, t("computers", nil))
-	}
-	if inboxEffects {
-		lines = append(lines, t("inbox_taint", nil))
 	}
 	lines = append(lines, t("digest", i18n.Args{"digest": fmt.Sprintf("%.12s", digest)}))
 	input, _ := json.Marshal(map[string]any{"setting": HooksKey, "action": "set", "digest": digest, "rules": rules})

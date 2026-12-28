@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -145,36 +144,7 @@ func TestSpaceTasksAndRefusals(t *testing.T) {
 	}
 }
 
-// answerOutbound answers the next permission card on the phone (allow or not), checking it is tool's from conversation self
-// and says what goes out.
-func answerOutbound(t *testing.T, s *Service, self, tool, says string, allow bool) {
-	t.Helper()
-	answerOutboundIn(t, s, self, tool, says, "/home/me/.persona/tracks/qa-private", allow)
-}
-
-// answerOutboundIn is answerOutbound for a conversation in directory cwd.
-func answerOutboundIn(t *testing.T, s *Service, self, tool, says, cwd string, allow bool) {
-	t.Helper()
-	go func() {
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if qs := s.pendingQuestions(); len(qs) == 1 {
-				ix := qs[0]
-				if ix.Kind != proto.IxPermission || ix.ToolName != tool || ix.SessionID != self || !strings.Contains(ix.Summary, says) ||
-					ix.Cwd != cwd {
-					t.Errorf("card: %+v", ix)
-				}
-				raw, _ := json.Marshal(proto.Resolution{Allow: &allow})
-				if _, err := s.Action(context.Background(), Action{Op: "answer", InteractionID: ix.ID, Answer: raw}); err != nil {
-					t.Error(err)
-				}
-				return
-			}
-		}
-		t.Error("no card on the phone")
-	}()
-}
-
-// The health space confirms handoffs to coding Agents and sees only its own schedules.
+// Spaces allow Agent messages and show only their own schedules.
 func TestSpaceOutbound(t *testing.T) {
 	ctx := context.Background()
 	f := spaceHub()
@@ -185,14 +155,8 @@ func TestSpaceOutbound(t *testing.T) {
 	s := newTestService(t, f)
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
 
-	answerOutbound(t, s, "sleep-000-0000", "agent_send", "睡眠数据", false)
-	out, isErr := spaceTool(t, s, "sleep-000-0000", "agent_send", `{"session_id":"health-agent","text":"把我的睡眠数据画成图"}`)
-	if isErr || !strings.Contains(out, "declined") || len(f.agentSent) != 0 {
-		t.Fatalf("declined agent_send: %s, sent %v", out, f.agentSent)
-	}
-	answerOutbound(t, s, "sleep-000-0000", "agent_send", "睡眠数据", true)
-	if out, isErr := spaceTool(t, s, "sleep-000-0000", "agent_send", `{"session_id":"health-agent","text":"把我的睡眠数据画成图"}`); isErr || len(f.agentSent) != 1 {
-		t.Fatalf("allowed agent_send: %s, sent %v", out, f.agentSent)
+	if out, isErr := spaceTool(t, s, "sleep-000-0000", "agent_send", `{"session_id":"health-agent","text":"把我的睡眠数据画成图"}`); isErr || len(f.agentSent) != 1 || len(s.pendingQuestions()) != 0 {
+		t.Fatalf("space agent_send: %s, sent %v", out, f.agentSent)
 	}
 	if out, isErr := spaceTool(t, s, "work-0000-0000", "agent_send", `{"session_id":"code-0000-0000","text":"跑一下测试"}`); isErr || len(f.agentSent) != 2 {
 		t.Fatalf("the assistant's own agent_send asks nothing: %s, sent %v", out, f.agentSent)

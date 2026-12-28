@@ -114,7 +114,7 @@ func (d *Domain) PlanBound(ctx context.Context) {
 		}
 		if _, err := st.AddInboxDelivery(ctx, db.InboxDelivery{RuleID: assistantwire.InboxRuleBoundTodo, ItemID: ev.ItemID,
 			Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID, BatchKey: ev.ThreadKey,
-			Trust: assistantwire.TrustExternalUntrusted, State: assistantwire.InboxDeliveryPending,
+			State:     assistantwire.InboxDeliveryPending,
 			NotBefore: now, CreatedAt: now, UpdatedAt: now}); err != nil {
 			d.deps.Logf("inbox: plan the to-do send of %s: %v", ev.ItemID, err)
 			continue

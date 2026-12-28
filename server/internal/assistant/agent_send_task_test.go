@@ -699,23 +699,15 @@ func onlyOpen(t *testing.T, s *Service, sid string) Todo {
 	return todo
 }
 
-// A reply to an Agent in the same health space still asks on the phone before it goes (an empty task is no reason to refuse it):
-// declined, nothing is sent and the receipt says so; allowed, it goes, and neither makes a task or a feed line.
-func TestAgentSendEmptyTaskAsksBeforeItGoes(t *testing.T) {
+func TestAgentSendEmptyTaskInSpaceGoesDirectly(t *testing.T) {
 	f := spaceHub()
 	f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "code-0000-0000", Cwd: "/home/me/.persona/tracks/qa-private/work", Agent: "claude",
 		Status: proto.StatusIdle, Title: "app"})
 	s := newTestService(t, f)
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
 	args := `{"session_id":"code-0000-0000","text":"Chart my sleep","task":{"title":"","done_when":[]}}`
-	answerOutbound(t, s, "sleep-000-0000", "agent_send", "Chart my sleep", false)
-	if out, isErr := spaceTool(t, s, "sleep-000-0000", "agent_send", args); isErr ||
-		!strings.Contains(out, "The user declined on the phone: nothing was sent to that agent.") || len(sentToAgent(f)) != 0 {
-		t.Fatalf("declined: %s, sent %q", out, sentToAgent(f))
-	}
-	answerOutbound(t, s, "sleep-000-0000", "agent_send", "Chart my sleep", true)
 	if out, isErr := spaceTool(t, s, "sleep-000-0000", "agent_send", args); isErr || !strings.Contains(out, "Sent to app on ") ||
-		len(sentToAgent(f)) != 1 || sentToAgent(f)[0] != "Chart my sleep" {
+		len(s.pendingQuestions()) != 0 || len(sentToAgent(f)) != 1 || sentToAgent(f)[0] != "Chart my sleep" {
 		t.Fatalf("allowed: %s, sent %q", out, sentToAgent(f))
 	}
 	if n, feed := len(s.todosOf(context.Background(), "*")), feedKinds(s, "sleep-000-0000")+feedKinds(s, "main-0000-0000"); n != 0 || feed != "" {
@@ -836,60 +828,6 @@ func TestAgentSendExitToAnotherConversationsAgentAsksNothing(t *testing.T) {
 	if !isErr || !strings.Contains(out, "asks to close the agent that task runs on") || len(s.pendingQuestions()) != 0 ||
 		len(sentToAgent(f)) != 0 {
 		t.Fatalf("%s, sent %q", out, sentToAgent(f))
-	}
-}
-
-// The check is made again once the phone answered (#3537): an agent that became another conversation's task while the
-// user was asked is not closed by an approved /exit, nor sent it wrapped as a side conversation, from agent_send or as
-// interrupt's text.
-func TestAgentSendExitRecheckedAfterThePhone(t *testing.T) {
-	for _, tc := range []struct{ name, tool, args string }{
-		{"send", "agent_send", `{"session_id":"code-0000-0000","text":"/exit"}`},
-		{"interrupt", "agent_send", `{"session_id":"code-0000-0000","text":"/exit","interrupt":true}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := spaceHub()
-			f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "code-0000-0000", Cwd: "/home/me/.persona/tracks/qa-private/work",
-				Agent: "claude", Status: proto.StatusIdle, Title: "app"})
-			s := newTestService(t, f)
-			setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
-			ctx := t.Context()
-			done := make(chan struct{})
-			var out string
-			var isErr bool
-			go func() {
-				defer close(done)
-				out, isErr = spaceTool(t, s, "sleep-000-0000", tc.tool, tc.args)
-			}()
-			var qs []proto.Interaction
-			waitFor(t, "the card on the phone", func() bool { qs = s.pendingQuestions(); return len(qs) > 0 })
-			if len(qs) != 1 {
-				t.Fatalf("no card on the phone: %+v", qs)
-			}
-			// While the phone is asked, the main conversation takes the agent under its supervision.
-			todo, err := s.createTodo(ctx, "Chart the app", "notes", "main-0000-0000", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.superviseTodo(ctx, todo.ID, "main-0000-0000", []string{"a chart"}, 30)
-			if err := s.linkTodoAgent(ctx, todo.ID, "server", "code-0000-0000", todo.Title, "/home/me/.persona/tracks/qa-private/work", "claude"); err != nil {
-				t.Fatal(err)
-			}
-			allow := true
-			raw, _ := json.Marshal(proto.Resolution{Allow: &allow})
-			if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: qs[0].ID, Answer: raw}); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("no answer after the phone")
-			}
-			if !isErr || !strings.Contains(out, "asks to close the agent that task runs on") || len(sentToAgent(f)) != 0 ||
-				len(f.interrupted()) != 0 {
-				t.Fatalf("%s, sent %q, interrupted %v", out, sentToAgent(f), f.interrupted())
-			}
-		})
 	}
 }
 

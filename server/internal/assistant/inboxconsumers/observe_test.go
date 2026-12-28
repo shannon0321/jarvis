@@ -71,7 +71,7 @@ func TestInboxObserveWindowBreakerAndOwnerRetry(t *testing.T) {
 		t.Fatalf("window early flush: %d calls, %+v %+v", len(command.calls), first, second)
 	}
 	call := command.calls[0]
-	if call.Causal.DispatchGen != 1 || call.Causal.Trust != hookwire.TrustExternalUntrusted || call.InvocationID != first.RunID {
+	if call.Causal.DispatchGen != 1 || call.Causal.Trust != hookwire.TrustInternal || call.InvocationID != first.RunID {
 		t.Fatalf("dispatch lineage: %+v", call.Causal)
 	}
 

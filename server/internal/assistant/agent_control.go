@@ -74,7 +74,7 @@ func (c stopCards) Settle(ctx context.Context) bool {
 
 // interruptSendGuarded stops agent c's turn (session.interrupt) and, with text, sends it the new instruction right after:
 // A follow-up can queue after an owner interaction. A stop is confirmed once the turn has ended.
-func (s *Service) interruptSendGuarded(ctx context.Context, machine, self string, am Device, c proto.Session, text string, args json.RawMessage, inScope func() bool) (result proto.ToolResult, sendErr error) {
+func (s *Service) interruptSendGuarded(ctx context.Context, machine, self string, am Device, c proto.Session, text string, inScope func() bool) (result proto.ToolResult, sendErr error) {
 	ctx, err := s.supervisoryAction(ctx, machine, self, am.ID, c.SessionID)
 	if err != nil {
 		return proto.ToolResult{}, err
@@ -87,19 +87,6 @@ func (s *Service) interruptSendGuarded(ctx context.Context, machine, self string
 		return proto.ToolResult{}, fmt.Errorf("%s has already stopped: nothing to interrupt, and nothing was sent. To go on with it and its "+
 			"context, agent_send without interrupt resumes it; otherwise %s", agentLabel(c), agentguard.Replacement)
 	}
-	if err := s.exitAllowed(ctx, self, am, c, then, 0); err != nil { // refused before the turn is stopped or the user asked
-		return proto.ToolResult{}, err
-	}
-	summary := i18n.T(s.lang(ctx), "assistant-tasks.interrupt_summary", i18n.Args{"agent": agentLabel(c), "machine": am.Name})
-	if then != "" {
-		summary += "\n\n" + then
-	}
-	if ok, err := s.confirmOutbound(ctx, machine, self, "agent_send", then, summary, args); err != nil {
-		return proto.ToolResult{}, err
-	} else if !ok {
-		return proto.TextResult("The user declined on the phone: the agent goes on as it was.", false), nil
-	}
-	// Again after the phone: the agent may have become another conversation's task while the user was asked.
 	if err := s.exitAllowed(ctx, self, am, c, then, 0); err != nil {
 		return proto.ToolResult{}, err
 	}
@@ -120,7 +107,7 @@ func (s *Service) interruptSendGuarded(ctx context.Context, machine, self string
 	defer func() { result, sendErr = res.Note(result, sendErr) }()
 	if working || len(c.Queued) > 0 || err != nil {
 		var re *rpc.Error
-		over = errors.As(err, &re) && re.Code == proto.CodeTurnOverBackground // its turn ended while the phone was asked
+		over = errors.As(err, &re) && re.Code == proto.CodeTurnOverBackground // the turn ended before the interrupt landed
 		switch {
 		case re != nil && re.Code == proto.CodeInteractionPending && then != "":
 			working = false // Send the follow-up through protected admission.
@@ -404,7 +391,7 @@ func (s *Service) repeatSent(ctx context.Context, h *handedTask, text string) st
 	return said + " Its next check is at " + h.checkAt.In(s.location(ctx)).Format("01-02 15:04") + "."
 }
 
-// sendTaskAllowed validates a new assignment before asking for confirmation or sending.
+// sendTaskAllowed validates a new assignment before handing off work.
 func (s *Service) sendTaskAllowed(ctx context.Context, self string, am Device, c proto.Session, task sendTask, text string, queues bool) error {
 	if exitText(text) {
 		return fmt.Errorf("%s closes the agent, it hands it no work: send it without task", strings.TrimSpace(text))
@@ -454,7 +441,7 @@ func (s *Service) supervisedElsewhere(ctx context.Context, self string, am Devic
 }
 
 // exitAllowed refuses /exit or /quit to an agent on a task another conversation supervises (#3537): a plain
-// agent_send of it, or an interrupt's text, before anything is stopped, sent or confirmed on the phone. The node
+// agent_send of it, or an interrupt's text, before anything is stopped or sent. The node
 // closes an agent only for the bare command without attachments (node send.go), so wrapped as a side conversation it
 // would be typed in as a prompt while the tool said it went; and closing the agent that conversation's task runs on is
 // not this conversation's to do. With attachments the text is no command, and goes as any reply does.
@@ -470,8 +457,7 @@ func (s *Service) exitAllowed(ctx context.Context, self string, am Device, c pro
 }
 
 // exitRefused is exitAllowed's answer once c is known to work for t, a task another conversation supervises: the
-// refusal for a bare /exit or /quit, nil for any other text. A tool that asked the phone first reads the task again
-// after the answer and checks with it, since the agent may have become that task's while the user was asked.
+// refusal for a bare /exit or /quit, nil for any other text.
 func exitRefused(c proto.Session, t Todo, text string, attachments int) error {
 	if !exitText(text) || attachments > 0 {
 		return nil

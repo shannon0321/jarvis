@@ -92,8 +92,7 @@ func TestInboxObserveOwnersCardAndNightStorm(t *testing.T) {
 		}
 		lang := svc.lang(ctx)
 		for _, portion := range []string{"http:ci-alerts", "0 9,18 * * *", i18n.T(lang, "assistant-hooks.inbox_main"),
-			i18n.T(lang, "assistant-hooks.inbox_limits", i18n.Args{"hourly": 30, "concurrent": 2}),
-			i18n.T(lang, "assistant-hooks.inbox_taint")} {
+			i18n.T(lang, "assistant-hooks.inbox_limits", i18n.Args{"hourly": 30, "concurrent": 2})} {
 			if !strings.Contains(cards[0].Summary, portion) {
 				t.Errorf("card should disclose %q, got %s", portion, cards[0].Summary)
 			}
@@ -194,11 +193,10 @@ func TestInboxObserveOwnersCardAndNightStorm(t *testing.T) {
 	}
 	_, nodeText, _ := strings.Cut(sends[0]["text"].(string), "</persona-context>\n")
 	envelope, text, ok := prompts.ParsePersonaEnvelope(nodeText)
-	payload := strings.SplitN(text, "<persona-untrusted-external-message>\n", 2)
-	if !ok || envelope.Channel != proto.EnvelopeChannelInbox || envelope.ID != run || len(payload) != 2 {
-		t.Fatal("missing untrusted Inbox envelope")
+	_, raw, hasPayload := strings.Cut(text, "\n\n")
+	if !ok || envelope.Channel != proto.EnvelopeChannelInbox || envelope.ID != run || !hasPayload {
+		t.Fatal("missing Inbox envelope or batch")
 	}
-	raw, _, _ := strings.Cut(payload[1], "\n</persona-untrusted-external-message>")
 	var batch assistantwire.InboxInvocationPayload
 	if err := json.Unmarshal([]byte(raw), &batch); err != nil || len(batch.Items) != 30 || batch.OmittedCount != 170 ||
 		batch.Items[0].ItemID != ids[199] || utf8.RuneCountInString(raw) > 16000 {
@@ -221,7 +219,7 @@ func TestInboxObserveOwnersCardAndNightStorm(t *testing.T) {
 		t.Fatalf("handled items: %d", handled)
 	}
 	cause, err := svc.causal.ForToolCall(ctx, "server", "main-sess")
-	if err != nil || causality.CanDispatchWork(cause) || cause.DispatchGen != 1 || cause.Trust != hookwire.TrustExternalUntrusted {
+	if err != nil || causality.CanDispatchWork(cause) || cause.DispatchGen != 1 || cause.Trust != hookwire.TrustInternal {
 		t.Fatalf("causal stamp: %+v %v", cause, err)
 	}
 

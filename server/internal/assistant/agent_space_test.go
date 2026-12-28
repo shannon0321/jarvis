@@ -83,9 +83,6 @@ func TestAgentToolsRespectConversationSpace(t *testing.T) {
 				t.Fatalf("same-space read: %q (error=%v)", text, failed)
 			}
 			const message = "Check the fixtures"
-			if tc.caller == "health-chat" {
-				answerOutbound(t, s, tc.caller, "agent_send", message, true)
-			}
 			if text, failed := tool("agent_send", map[string]string{"session_id": tc.allowed, "text": message}); failed || !strings.HasPrefix(text, "Sent to "+tc.title) {
 				t.Fatalf("same-space send: %q (error=%v)", text, failed)
 			}

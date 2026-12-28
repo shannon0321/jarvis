@@ -3,6 +3,5 @@
   "context_policy_out_of_range": "{field} 的请求值超出支持的 token 范围。",
   "context_policy_unverified": "所选启动器和模型尚无经过验证的 {field} 绑定。",
   "context_policy_requires_rebind": "请等 Agent 停止且没有排队的消息、后台任务或待答问题后重试。",
-  "context_policy_stale_binding": "上下文设置已变化。请刷新启动器和模型选择后重试。",
-  "context_policy_rebind": "恢复时应用上下文设置。请求值为 {requested}。"
+  "context_policy_stale_binding": "上下文设置已变化。请刷新启动器和模型选择后重试。"
 }

@@ -61,7 +61,6 @@
   "outcome_question": "做完的结论",
   "outcome_pitfall": "踩过的坑",
   "adopt_failed": "收编没成功：{reason}",
-  "interrupt_summary": "停下 {agent} · {machine}",
   "worker_start_failed": "执行者 {role} 未能启动：{reason}",
   "resume_note": "恢复了 {agent} · {machine}（同一个会话，带着原来的上下文）：{why}",
   "resume_more_work": "接着做相关的工作",

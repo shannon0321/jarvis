@@ -162,7 +162,7 @@ func RenderDecisionQueued(q DecisionQueued) string {
 // clipLineBytes is s on one line, its markers defused, at most n bytes, cut at a character boundary ("…" marks a
 // cut).
 func clipLineBytes(s string, n int) string {
-	s = strings.Join(strings.Fields(sanitizeUntrustedExternalText(s)), " ")
+	s = strings.Join(strings.Fields(escapePersonaTags(s)), " ")
 	if len(s) <= n {
 		return s
 	}

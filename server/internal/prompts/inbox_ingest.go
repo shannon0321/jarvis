@@ -7,13 +7,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-var (
-	externalMsgTagRe     = lazyre.New(`(?i)<\s*(/?)\s*persona-untrusted-external-message\b`)
-	externalContextTagRe = lazyre.New(`(?i)<\s*(/?)\s*persona-(context|envelope)\b`)
-)
+var personaContextTag = lazyre.New(`(?i)<\s*(/?)\s*persona-(context|envelope)\b`)
 
-// ExternalInboxMessage is an external HTTP-ingested message delivered to the
-// main conversation inside a canonical inbox envelope and untrusted-data fence.
+// ExternalInboxMessage is an Inbox item delivered in a canonical Persona envelope.
 type ExternalInboxMessage struct {
 	Language     string
 	ID           string
@@ -28,27 +24,22 @@ type ExternalInboxMessage struct {
 	OmittedCount int
 }
 
-func sanitizeUntrustedExternalText(s string) string {
-	s = externalMsgTagRe.ReplaceAllString(s, `<${1}persona_untrusted_external_message`)
-	s = externalContextTagRe.ReplaceAllString(s, `<${1}persona_${2}`)
-	return s
+func escapePersonaTags(s string) string {
+	return personaContextTag.ReplaceAllString(s, `<${1}persona_${2}`)
 }
 
-func sanitizeUntrustedExternalLine(s string) string {
+func sanitizeInboxLine(s string) string {
 	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.TrimSpace(s))
-	return sanitizeUntrustedExternalText(s)
+	return escapePersonaTags(s)
 }
 
-// RenderExternalInboxMessage renders an external HTTP inbox message wrapped in
-// a canonical Persona envelope (channel "inbox", kind "external_message") and
-// an untrusted-content fence so neither the model nor transcripts mistake it
-// for owner-authored instructions.
+// RenderExternalInboxMessage renders a message sent to Main by an HTTP Inbox caller.
 func RenderExternalInboxMessage(m ExternalInboxMessage) string {
 	return renderInboxMessage("inbox/external_message", m)
 }
 
 // RenderOwnerSentInboxMessage renders an Inbox item the owner sent to the main
-// conversation ("Send to Main"), in the same envelope and fence: the words are
+// conversation ("Send to Main"), in the same envelope: the words are
 // still the sender's, only the sending is the owner's.
 func RenderOwnerSentInboxMessage(m ExternalInboxMessage) string {
 	return renderInboxMessage("inbox/owner_send", m)
@@ -62,14 +53,14 @@ func renderInboxMessage(name string, m ExternalInboxMessage) string {
 	safe := ExternalInboxMessage{
 		Language:     m.Language,
 		ID:           m.ID,
-		ItemID:       sanitizeUntrustedExternalLine(m.ItemID),
-		Source:       sanitizeUntrustedExternalLine(m.Source),
-		ExternalID:   sanitizeUntrustedExternalLine(m.ExternalID),
-		Sender:       sanitizeUntrustedExternalLine(m.Sender),
-		Title:        sanitizeUntrustedExternalLine(m.Title),
-		Timestamp:    sanitizeUntrustedExternalLine(m.Timestamp),
-		Metadata:     sanitizeUntrustedExternalLine(m.Metadata),
-		Content:      sanitizeUntrustedExternalText(strings.TrimSpace(m.Content)),
+		ItemID:       sanitizeInboxLine(m.ItemID),
+		Source:       sanitizeInboxLine(m.Source),
+		ExternalID:   sanitizeInboxLine(m.ExternalID),
+		Sender:       sanitizeInboxLine(m.Sender),
+		Title:        sanitizeInboxLine(m.Title),
+		Timestamp:    sanitizeInboxLine(m.Timestamp),
+		Metadata:     sanitizeInboxLine(m.Metadata),
+		Content:      escapePersonaTags(strings.TrimSpace(m.Content)),
 		OmittedCount: m.OmittedCount,
 	}
 	envelopeTitle := safe.Source

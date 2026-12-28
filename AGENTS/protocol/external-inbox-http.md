@@ -12,7 +12,7 @@ program without maintaining channel plugins.
 2. **Explicit opt-in to the main conversation**: By default
    (`deliver_to_main: false`), messages only appear in Inbox. When the caller
    explicitly sets `deliver_to_main: true`, Persona also forwards the message
-   into the existing main conversation wrapped in an untrusted-content fence and
+   into the existing main conversation as an Inbox message with source attribution and
    canonical provenance envelope so it never impersonates an owner instruction.
 3. **Least-privilege authentication**: Reuses Persona's Hub Bearer token and
    scoped device credential system (`inbox.ingest`).
@@ -98,7 +98,7 @@ Authorization: Bearer <token>
 | `content` / `text` | string | Yes | Message body (`1-64000` chars, no NUL bytes). Either `content` or `text` may be provided; providing different values for both returns `400 conflicting_fields`. |
 | `timestamp` | string | No | Optional RFC3339 / RFC3339Nano timestamp (converted to UTC). Defaults to server receive time. |
 | `metadata` | object | No | Optional JSON object (`<= 32 KiB` compacted, no NUL bytes) stored verbatim on the Inbox item. If `metadata.url` is a valid `https://` URL without userinfo (`<= 2048` bytes), it is surfaced as the Inbox item's open link. |
-| `deliver_to_main` | boolean | No | Default `false`. When `true`, Persona also forwards the message to the existing main conversation under untrusted-content isolation. |
+| `deliver_to_main` | boolean | No | Default `false`. When `true`, Persona also forwards the message to the existing main conversation as an Inbox message with source attribution. |
 | `adapter_id` | string | No | The channel adapter that received the message (`1-64` chars, `^[a-z0-9][a-z0-9._-]{0,63}$`). Every field below needs it. A scoped credential must also hold the adapter's identity scope `outbox.dispatch:<adapter_id>` (the name issued credentials already carry), so one adapter cannot speak for another (`403 adapter_not_authorized`). |
 | `account_id` | string | No | The adapter's account (one bot of several). |
 | `channel_kind` | string | No | `im_dm`, `im_group`, `im_topic`, `email` or `webhook`. |
@@ -106,7 +106,7 @@ Authorization: Bearer <token>
 | `mentions` / `attachments` | array | No | At most 100 / 20 entries, stored as given. |
 | `quote` / `reply_target` | object | No | Stored as given. |
 | `can_reply` | boolean | No | Default `true`. Stored as given. |
-| `trust_level` | string | No | `owner_verified`, `external_untrusted` (default) or `system`. `owner_verified` in an `im_dm` marks the thread as the owner's. |
+| `trust_level` | string | No | `owner_verified`, `external_untrusted` or `system`. The adapter may omit this metadata. `owner_verified` in an `im_dm` marks the thread as the owner's. |
 
 The channel fields are stored on the item as `metadata.channel` (a request may not set `metadata.channel` itself).
 
@@ -146,24 +146,21 @@ The channel fields are stored on the item as `metadata.channel` (a request may n
 When `deliver_to_main: true` fails (for example, no main conversation exists or
 its host is offline), the HTTP status is still **`201 Created`** because the
 message was durably saved to Inbox. Persona never auto-starts a new main
-conversation from an untrusted external push.
+conversation from an external push.
 
-## Untrusted content isolation (`deliver_to_main: true`)
+## Inbox message provenance (`deliver_to_main: true`)
 
-External HTTP payloads are treated strictly as **untrusted data**, never as
-owner instructions:
+External HTTP deliveries retain the original sender and Inbox provenance:
 
 - The payload is wrapped in a canonical `<persona-envelope>` (`channel: "inbox"`,
-  `kind: "external_message"`) and a `<persona-untrusted-external-message>` fence
-  with embedded breakout tags escaped.
+  `kind: "external_message"`) with embedded Persona envelope and context tags escaped.
 - The message is sent with `VerbatimText: true` (no `@workspace` expansion),
   `resume_only: true`, `message_source.kind = "inbox"`, and a deterministic
   `once_id`, with **no** `client_msg_id` and **no** owner-authored provenance.
 - Turn tracking classifies it as `system` (preemptible by the owner), and UI
-  transcripts render it as an external Inbox notice rather than an owner bubble.
-- Instructions in the envelope explicitly forbid treating the external payload
-  as owner authorization or taking destructive/privileged actions without owner
-  confirmation.
+  transcripts render it as an external Inbox notice.
+- The message asks the conversation to get the owner's authorization for
+  destructive, irreversible or privileged actions.
 
 ## Examples
 

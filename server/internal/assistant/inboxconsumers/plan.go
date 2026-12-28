@@ -35,7 +35,7 @@ func (d *Domain) Received(ev assistantwire.InboxEvent) db.InboxPlan {
 				if err != nil {
 					// An approved schedule can lack an occurrence in the parser's search horizon.
 					plan.Deliveries = append(plan.Deliveries, db.InboxDelivery{RuleID: rule.ID, ItemID: ev.ItemID,
-						Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID, Trust: assistantwire.TrustExternalUntrusted,
+						Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID,
 						State: assistantwire.InboxDeliverySkipped, Reason: "schedule", NotBefore: now,
 						CreatedAt: now, UpdatedAt: now, FinishedAt: &now})
 					continue
@@ -47,7 +47,7 @@ func (d *Domain) Received(ev assistantwire.InboxEvent) db.InboxPlan {
 		}
 		plan.Deliveries = append(plan.Deliveries, db.InboxDelivery{RuleID: rule.ID, ItemID: ev.ItemID,
 			Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID, BatchKey: batchKey(rule, ev),
-			Trust: assistantwire.TrustExternalUntrusted, RuleDigest: ruleDigest(rule), State: assistantwire.InboxDeliveryPending,
+			RuleDigest: ruleDigest(rule), State: assistantwire.InboxDeliveryPending,
 			NotBefore: at, CreatedAt: now, UpdatedAt: now})
 	}
 	return plan
@@ -70,7 +70,7 @@ func (d *Domain) gate(in hookwire.Invocation, ev assistantwire.InboxEvent, now t
 		return plan // a note alone: the item says why, the ledger keeps nothing
 	}
 	plan.Deliveries = []db.InboxDelivery{{RuleID: rule, ItemID: ev.ItemID, Version: ev.Version, Source: ev.Source,
-		AdapterID: ev.AdapterID, BatchKey: ev.ThreadKey, Trust: assistantwire.TrustExternalUntrusted,
+		AdapterID: ev.AdapterID, BatchKey: ev.ThreadKey,
 		State: assistantwire.InboxDeliveryDelivered, Reason: reason,
 		Outcome:   textfmt.Clip(textfmt.OneLine(decision.Reason), maxNoteRunes),
 		NotBefore: now, FinishedAt: &now, CreatedAt: now, UpdatedAt: now}}

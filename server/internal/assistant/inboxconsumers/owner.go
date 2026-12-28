@@ -34,7 +34,7 @@ func (d *Domain) Send(ctx context.Context, itemID string) (assistantwire.InboxDe
 	now := d.deps.Clock.Now().UTC()
 	r, err := st.AddInboxDelivery(ctx, db.InboxDelivery{RuleID: assistantwire.InboxRuleOwnerSend, ItemID: ev.ItemID,
 		Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID, BatchKey: ev.ThreadKey,
-		Trust: assistantwire.TrustExternalUntrusted, State: assistantwire.InboxDeliveryPending,
+		State:     assistantwire.InboxDeliveryPending,
 		NotBefore: now, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		return assistantwire.InboxDeliverySummary{}, err

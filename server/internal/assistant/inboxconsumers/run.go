@@ -194,7 +194,7 @@ func (d *Domain) attemptBatch(ctx context.Context, rows []db.InboxDelivery, rule
 	default:
 		answer, execErr := d.deps.Rules.Execute(ctx, rule, hookwire.Invocation{Plane: hookwire.Manager,
 			Event: hookwire.InboxReceived, InvocationID: first.RunID, Payload: raw,
-			Causal: hookwire.CausalContext{RootID: first.RunID, DispatchGen: 1, Trust: hookwire.TrustExternalUntrusted}})
+			Causal: hookwire.CausalContext{RootID: first.RunID, DispatchGen: 1, Trust: hookwire.TrustInternal}})
 		outcome, err = answer.Reason, execErr
 		if err == nil && answer.Action == hookwire.Deny {
 			if outcome == "" {

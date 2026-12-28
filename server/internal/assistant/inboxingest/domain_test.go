@@ -501,11 +501,12 @@ func TestChannelFieldsAreOptionalAndRecordedOnTheItem(t *testing.T) {
 		Channel channelMeta `json:"channel"`
 	}
 	if err := json.Unmarshal(spec.Metadata, &meta); err != nil || meta.Channel.AdapterID != "owner-bot" || !meta.Channel.CanReply ||
-		meta.Channel.ExternalID != "om_9" || meta.Channel.AddressedTo != "both" || meta.Channel.Conversation.ParentMessageID != "om_77" ||
+		meta.Channel.ExternalID != "om_9" || meta.Channel.AddressedTo != "both" || meta.Channel.TrustLevel != assistantwire.TrustOwnerVerified ||
+		meta.Channel.Conversation.ParentMessageID != "om_77" ||
 		string(meta.Channel.ReplyTarget) != `{"channel_kind":"im_dm","conversation_id":"oc_1"}` {
 		t.Fatalf("item metadata: %s %v", spec.Metadata, err)
 	}
-	if !strings.Contains(spec.Context, "Channel: owner-bot / oc_1 (Alice)\nTrust: owner_verified") {
+	if !strings.Contains(spec.Context, "Channel: owner-bot / oc_1 (Alice)") {
 		t.Fatalf("context: %s", spec.Context)
 	}
 }
@@ -540,6 +541,31 @@ func TestAnUnknownAddresseeIsDroppedAndTheMessageKept(t *testing.T) {
 	}
 	if strings.Contains(string(book.specs[len(book.specs)-1].Metadata), "addressed_to") {
 		t.Fatalf("the unknown addressee was kept: %s", book.specs[len(book.specs)-1].Metadata)
+	}
+}
+
+func TestChannelTrustIsOnlyRecordedWhenSupplied(t *testing.T) {
+	t.Parallel()
+	for _, trust := range []string{"", assistantwire.TrustExternalUntrusted} {
+		book := &fakeBook{}
+		mux := channelMux(t, newFakeStore(), book)
+		body := `{"source":"alerts","external_id":"example","sender":"Bot","content":"Check the report","adapter_id":"alerts"`
+		if trust != "" {
+			body += `,"trust_level":"` + trust + `"`
+		}
+		if rec := postAs(mux, body+"}", ""); rec.Code != http.StatusCreated {
+			t.Fatalf("trust %q: %d %s", trust, rec.Code, rec.Body)
+		}
+		spec := book.specs[0]
+		var meta struct{ Channel map[string]any }
+		if err := json.Unmarshal(spec.Metadata, &meta); err != nil {
+			t.Fatal(err)
+		}
+		got, present := meta.Channel["trust_level"]
+		if spec.ClaimedTrust != trust || present != (trust != "") || (present && got != trust) ||
+			strings.Contains(spec.Context, "Trust:") {
+			t.Fatalf("trust %q: channel %+v, claimed %q, context %q", trust, meta.Channel, spec.ClaimedTrust, spec.Context)
+		}
 	}
 }
 

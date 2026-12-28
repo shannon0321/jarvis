@@ -189,9 +189,9 @@ func TestCausalReplayRefusedOpeningAndMissingStart(t *testing.T) {
 		t.Fatalf("ambiguous delivery = %v", err)
 	}
 	boundary(proto.EventTurnEnded, 1) // the previous turn's duplicate end
-	state("uncertain-inbox", hookwire.TrustExternalUntrusted, "1", true)
+	state("sys:uncertain-inbox", hookwire.TrustInternal, "1", true)
 	boundary(proto.EventTurnEnded, 2) // the new turn ended before a start was observed
-	state("uncertain-inbox", hookwire.TrustExternalUntrusted, "2", false)
+	state("sys:uncertain-inbox", hookwire.TrustInternal, "2", false)
 	owner("new")
 	state("own:new", hookwire.TrustOwner, "2", true)
 	if err := s.causal.End(ctx, ref.MachineID, ref.SessionID, ""); err != nil {

@@ -314,7 +314,6 @@ func (s *Service) reviewFromTool(ctx context.Context, machine, self string, args
 }
 
 func (s *Service) sendFromTool(ctx context.Context, machine, self string, args json.RawMessage) (proto.ToolResult, error) {
-	const agentSendName = "agent_send"
 	var a struct {
 		SessionID string `json:"session_id"`
 		Text      string `json:"text"`
@@ -367,7 +366,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		if !onlyText {
 			return proto.ToolResult{}, errors.New("interrupt accepts only optional follow-up text. Send task, handoff, model, effort, context_policy or attachments separately")
 		}
-		return s.interruptSendGuarded(ctx, machine, self, am, c, a.Text, args, nil)
+		return s.interruptSendGuarded(ctx, machine, self, am, c, a.Text, nil)
 	}
 	if c.SourceKind != "" && (c.Capabilities == nil || !c.Capabilities.Send) && !stoppedAgent(c) {
 		return proto.ToolResult{}, proto.RefuseWork(proto.WorkErrorViewOnly, fmt.Errorf("this Agent is view-only: %s", c.ReadOnlyReason))
@@ -396,9 +395,9 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	}
 	if settingsOnly {
 		if setsContext || binding != nil {
-			return s.applyAgentContextOnly(ctx, machine, self, am, c, binding, a.Task != nil || a.Handoff != nil || len(a.Attachments) > 0, args)
+			return s.applyAgentContextOnly(ctx, machine, self, am, c, binding, a.Task != nil || a.Handoff != nil || len(a.Attachments) > 0)
 		}
-		reply, err := s.applyAgentSettingsOnly(ctx, machine, self, am, c, a.Model, a.Effort, stopped, a.Task != nil || a.Handoff != nil || len(a.Attachments) > 0, args)
+		reply, err := s.applyAgentSettingsOnly(ctx, machine, self, am, c, a.Model, a.Effort, stopped, a.Task != nil || a.Handoff != nil || len(a.Attachments) > 0)
 		return proto.TextResult(reply, false), err
 	}
 	ctx, err = s.supervisoryAction(ctx, machine, self, am.ID, c.SessionID)
@@ -449,7 +448,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 			return proto.ToolResult{}, err
 		}
 	}
-	if a.Task != nil { // refused before the user is asked to confirm a send that would not go
+	if a.Task != nil {
 		if err := s.sendTaskAllowed(ctx, self, am, c, *a.Task, a.Text, behind != ""); err != nil {
 			return proto.ToolResult{}, err
 		}
@@ -473,21 +472,6 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 		}
 		if parent.title != "" && parent.first == "" {
 			parent = taskParent{} // A single new task stays standalone.
-		}
-	}
-	summary := agentLabel(c) + " · " + am.Name + "\n\n" + a.Text
-	if resume { // the phone says it resumes the agent, and why
-		summary = s.resumeNote(ctx, c, am, s.moreWorkReason(ctx)) + "\n\n" + a.Text
-	}
-	words := a.Text // the words the agent gets: the text, and a task's title and done_when
-	if a.Task != nil {
-		words = strings.Join(append([]string{a.Task.Title, a.Text}, a.Task.DoneWhen...), "\n\n")
-	}
-	if queued == nil { // a queued task was confirmed when it was queued
-		if ok, err := s.confirmOutbound(ctx, machine, self, agentSendName, words, summary, args); err != nil {
-			return proto.ToolResult{}, err
-		} else if !ok {
-			return proto.TextResult("The user declined on the phone: nothing was sent to that agent.", false), nil
 		}
 	}
 	parentLocked := parent.title != ""
@@ -526,7 +510,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 			}
 			return proto.ToolResult{}, err
 		}
-	} else if repeated != nil { // again after the phone: the Agent may have left that to-do meanwhile
+	} else if repeated != nil { // the Agent may have left that to-do meanwhile
 		if task, err = s.repeatedTask(ctx, self, am, c, *repeated, a.Text); err == nil && task == nil {
 			err = fmt.Errorf("%s no longer works on to-do %s; nothing was sent", agentLabel(c), strings.TrimSpace(repeated.TodoID))
 		}

@@ -83,9 +83,7 @@ func (s *Service) redactedNotice(ctx context.Context, l i18n.Lang, space string)
 	return i18n.T(l, "assistant-spaces.notice_title"), i18n.T(l, "assistant-spaces.notice_body")
 }
 
-// confirmOutbound asks the phone before conversation self hands text (said as summary) to somewhere outside it
-// (tool: another agent, a new one): true when the user allows it, at once when text needs no confirming (exitPolicy:
-// its own categories and its track's default categories).
+// confirmOutbound asks the owner before a conversation writes a to-do under a track policy that requires confirmation.
 func (s *Service) confirmOutbound(ctx context.Context, machine, self, tool, text, summary string, input json.RawMessage) (bool, error) {
 	if s.isMain(ctx, self) {
 		return true, nil

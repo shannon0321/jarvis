@@ -66,7 +66,7 @@ func TestMainDeliveryReceipt(t *testing.T) {
 		rec := st.rows["ci\x00run-3"]
 		if claimed.RuleID != assistantwire.InboxRuleDeliverToMain || claimed.ItemID != item.ID || claimed.RunID != rec.OnceID ||
 			claimed.State != assistantwire.InboxDeliveryRunning || claimed.LeaseUntil == nil || claimed.Source != "http:ci" ||
-			claimed.Trust != assistantwire.TrustExternalUntrusted || claimed.BatchKey != item.ID {
+			claimed.Trust != "" || claimed.BatchKey != item.ID {
 			t.Fatalf("%s: claimed %+v", name, claimed)
 		}
 		if len(st.settled) != 1 {
