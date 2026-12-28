@@ -239,8 +239,8 @@ func TestInjectedLineLanguage(t *testing.T) {
 	if got := prompts.InjectedLine(i18n.En, one); got != "The node restarted and 1 background task stopped" {
 		t.Fatalf("en one: %q", got)
 	}
-	clarify := &proto.Injected{Kind: proto.InjectedSystem, State: "decision_clarification", Line: "你追问了待定事项，等 Persona 先解释"}
-	if got := prompts.InjectedLine(i18n.En, clarify); got != "You asked Persona to explain a pending decision" {
+	clarify := &proto.Injected{Kind: proto.InjectedSystem, State: "decision_clarification", Line: "你追问了待定事项，等待解释"}
+	if got := prompts.InjectedLine(i18n.En, clarify); got != "You asked for a pending decision to be explained" {
 		t.Fatalf("en decision_clarification: %q", got)
 	}
 	if got := prompts.InjectedLine(i18n.ZhHans, clarify); got != clarify.Line {

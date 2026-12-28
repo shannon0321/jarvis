@@ -49,9 +49,9 @@ func injectedCases() []injectedCase {
 		{ID: "odc_0123456789ab", Question: "Ship on Friday?", Answer: "Yes, Friday", Note: "after 4pm freeze", Todo: "todo_1"},
 		{ID: "odc_ba9876543210", Question: "Rollout plan?", Answer: "Roll out 5% first", Custom: true},
 	})
-	resumed := &proto.Injected{Kind: proto.InjectedSystem, State: "decision_resumed", Line: "关联的待办已有结果，Persona 让任务接着做"}
-	dispatch := &proto.Injected{Kind: proto.InjectedSystem, State: "decision", Line: "你已拍板，Persona 正在去办"}
-	clarification := &proto.Injected{Kind: proto.InjectedSystem, State: "decision_clarification", Line: "你追问了待定事项，等 Persona 先解释"}
+	resumed := &proto.Injected{Kind: proto.InjectedSystem, State: "decision_resumed", Line: "关联的待办已有结果，任务接着做"}
+	dispatch := &proto.Injected{Kind: proto.InjectedSystem, State: "decision", Line: "你已拍板，正在去办"}
+	clarification := &proto.Injected{Kind: proto.InjectedSystem, State: "decision_clarification", Line: "你追问了待定事项，等待解释"}
 	wakeup := RenderDecisionWake(DecisionResumeWake, "Continue with option B.")
 	unmarkedWakeup, _ := BeforePersonaAuthorship(wakeup)
 	clippedLegacy := item("decision_clipped_legacy_receipt", "A clipped historical receipt still matches its original delivery.",
@@ -63,7 +63,7 @@ func injectedCases() []injectedCase {
 	agentCard := RenderAgentAnswer(AgentAnswer{Items: []AgentAnswerItem{{Question: "Ready?", Answer: "Yes"}}})
 	wake := RenderConditionWake(ConditionWake{ID: "watch_example", State: "changed", Hash: "sample"})
 	legacyWake, _ := BeforePersonaAuthorship(wake)
-	condition := &proto.Injected{Kind: proto.InjectedSystem, State: "changed", Line: "等待条件已结束，Persona 已唤醒会话"}
+	condition := &proto.Injected{Kind: proto.InjectedSystem, State: "changed", Line: "等待条件已结束，已唤醒会话"}
 	notice := "server/internal/prompts/assistant/task_notice.md"
 	run := "server/internal/prompts/assistant/task_run.md"
 	return []injectedCase{
@@ -99,7 +99,7 @@ func injectedCases() []injectedCase {
 			&proto.Injected{Kind: "followup", State: "interval", Title: "新邮件", Line: "定时任务「新邮件」开始运行", Detail: "看看邮箱有没有新邮件，有就告诉我。"}),
 		c("followup_wake", "叫醒等待中的 Agent。", "server/internal/prompts/agents/wake.md",
 			RenderAgentWake(AgentWake{Attempt: 2, Wait: "CI 跑完", Then: "合并", Agent: "构建", AgentLine: "好了"}),
-			&proto.Injected{Kind: "followup", State: "wake", Title: "CI 跑完", Line: "Persona 叫醒了它：看看「CI 跑完」好了没有"}),
+			&proto.Injected{Kind: "followup", State: "wake", Title: "CI 跑完", Line: "叫醒它看看「CI 跑完」好了没有"}),
 		c("system_lost_tasks", "node 重启丢了后台任务：数出几个。", "schema/wire/envelope.schema.json",
 			FormatPersonaEnvelope(proto.PersonaEnvelope{Channel: proto.EnvelopeChannelSystem, Kind: "lost_tasks", Args: map[string]string{"count": "2"}}, "Two background tasks stopped."),
 			&proto.Injected{Kind: "system", State: "lost_tasks", Line: "node 重启过，2 个后台任务停了"}),
@@ -124,17 +124,17 @@ func injectedCases() []injectedCase {
 				FormatPersonaEnvelope(proto.PersonaEnvelope{Channel: "hook", Kind: "demo"}, "Message body."), nil),
 		c("decision_dispatch", "主人拍板后发给主对话的决议指针：只显示一句话。", "server/internal/prompts/decisions/owner_resolved.md",
 			RenderDecisionDispatch([]DecisionPointer{{ID: "odc_0123456789ab", Action: "approve"}}),
-			&proto.Injected{Kind: proto.InjectedSystem, State: "decision", Line: "你已拍板，Persona 正在去办"}),
+			&proto.Injected{Kind: proto.InjectedSystem, State: "decision", Line: "你已拍板，正在去办"}),
 		c("decision_resumed", "待办等的外部决定已结束：唤醒任务接着做。", "server/internal/prompts/decisions/todo_resumed.md",
 			RenderDecisionResumed(DecisionResumed{ID: "odc_0123456789ab", Outcome: "completed", Ref: "https://example.com/pr/7", Evidence: "Approved and read back"}),
-			&proto.Injected{Kind: proto.InjectedSystem, State: "decision_resumed", Line: "关联的待办已有结果，Persona 让任务接着做"}),
+			&proto.Injected{Kind: proto.InjectedSystem, State: "decision_resumed", Line: "关联的待办已有结果，任务接着做"}),
 		c("decision_resumed_batch", "Multiple resolved decisions targeting one conversation are aggregated into one resumed wake.", "server/internal/prompts/decisions/owner_answered_batch.md",
 			batch, resumed),
 		c("decision_answered_stopped_worker", "An answered question whose worker stopped carries the worker's last line and still classifies as a resumed decision.", "server/internal/prompts/decisions/owner_answered.md",
 			stoppedReceipt, resumed),
 		c("decision_clarification", "Owner asks for clarification on a pending decision without resolving it.", "server/internal/prompts/decisions/owner_clarify.md",
 			RenderDecisionClarification(DecisionClarification{ID: "odc_0123456789ab", Title: "Ship on Friday?", Options: "Yes, Friday (recommended) | No, wait", Question: "What is the rollback plan?", Todo: "todo_1"}),
-			&proto.Injected{Kind: proto.InjectedSystem, State: "decision_clarification", Line: "你追问了待定事项，等 Persona 先解释"}),
+			&proto.Injected{Kind: proto.InjectedSystem, State: "decision_clarification", Line: "你追问了待定事项，等待解释"}),
 		item("decision_direct_receipt", "Direct delivery carries Persona authorship with no client ID.",
 			wakeup, "", resumed),
 		item("decision_replayed_receipt", "A handoff checkpoint and an unrelated delivery ID preserve Persona authorship.",
@@ -285,7 +285,7 @@ func TestSupervisionProjectionUsesPersistedSourceAndEnvelope(t *testing.T) {
 // The continue after a usage limit reset (#1710) is one line, as a wake is.
 func TestParseInjectedLimitContinue(t *testing.T) {
 	got := ParseInjected(RenderAgentLimitContinue(""))
-	if got == nil || got.Kind != proto.InjectedFollowup || got.State != "limit_continue" || got.Line != "用量额度重置了，Persona 让它接着做" {
+	if got == nil || got.Kind != proto.InjectedFollowup || got.State != "limit_continue" || got.Line != "用量额度重置了，让它接着做" {
 		t.Fatalf("ParseInjected = %+v", got)
 	}
 	if ParseInjected("⏰（Persona 叫你接着做）") != nil {
@@ -397,7 +397,7 @@ func TestParseInjectedLegacyChineseShapes(t *testing.T) {
 		{"scheduled task with an interval", "⏰ 盯部署（定时任务，每 30 分钟）\n（又到时间了，还是这个任务自己的对话：前几次的结果都在上面，接着做，和上次比有变化的地方说清楚。）\n\n看部署好了没有。",
 			&proto.Injected{Kind: "followup", State: "interval", Title: "盯部署", Line: "定时任务「盯部署」开始运行", Detail: "看部署好了没有。"}},
 		{"wake", "⏰（Persona 叫醒你，第 2 次）你上一轮停下时说在等「CI 跑完」，等到以后要「合并」。\n现在自己查一下等的事好了没有。",
-			&proto.Injected{Kind: "followup", State: "wake", Title: "CI 跑完", Line: "Persona 叫醒了它：看看「CI 跑完」好了没有"}},
+			&proto.Injected{Kind: "followup", State: "wake", Title: "CI 跑完", Line: "叫醒它看看「CI 跑完」好了没有"}},
 		{"lost tasks", "⚠️ 运行你的 node 刚重启过（换了版本，或者这台电脑没有常驻 node、hub 重启连带停了它），这段对话里还在跑的后台任务 / 监控随进程一起停了：\n- npm test\n- 监控 CI\n还需要的就重新启动。",
 			&proto.Injected{Kind: "system", State: "lost_tasks", Line: "node 重启过，2 个后台任务停了"}},
 		{"supervision", "📋 督办：你派出去的任务有 2 个要你处理\n（这是 Persona 的督办消息，不是用户发的。）\n<persona-supervision level=\"user\" />",

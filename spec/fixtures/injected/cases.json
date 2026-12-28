@@ -160,7 +160,7 @@
         "kind": "followup",
         "state": "wake",
         "title": "CI 跑完",
-        "line": "Persona 叫醒了它：看看「CI 跑完」好了没有"
+        "line": "叫醒它看看「CI 跑完」好了没有"
       }
     },
     {
@@ -263,7 +263,7 @@
       "expected": {
         "kind": "system",
         "state": "decision",
-        "line": "你已拍板，Persona 正在去办"
+        "line": "你已拍板，正在去办"
       }
     },
     {
@@ -276,7 +276,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -289,7 +289,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -302,7 +302,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -315,7 +315,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_clarification",
-        "line": "你追问了待定事项，等 Persona 先解释"
+        "line": "你追问了待定事项，等待解释"
       }
     },
     {
@@ -329,7 +329,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -343,7 +343,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -357,7 +357,7 @@
       "expected": {
         "kind": "system",
         "state": "decision",
-        "line": "你已拍板，Persona 正在去办"
+        "line": "你已拍板，正在去办"
       }
     },
     {
@@ -371,7 +371,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_clarification",
-        "line": "你追问了待定事项，等 Persona 先解释"
+        "line": "你追问了待定事项，等待解释"
       }
     },
     {
@@ -386,7 +386,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -401,7 +401,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -415,7 +415,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -429,7 +429,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -443,7 +443,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -457,7 +457,7 @@
       "expected": {
         "kind": "system",
         "state": "decision_resumed",
-        "line": "关联的待办已有结果，Persona 让任务接着做"
+        "line": "关联的待办已有结果，任务接着做"
       }
     },
     {
@@ -583,7 +583,7 @@
       "expected": {
         "kind": "system",
         "state": "changed",
-        "line": "等待条件已结束，Persona 已唤醒会话"
+        "line": "等待条件已结束，已唤醒会话"
       }
     },
     {
@@ -597,7 +597,7 @@
       "expected": {
         "kind": "system",
         "state": "changed",
-        "line": "等待条件已结束，Persona 已唤醒会话"
+        "line": "等待条件已结束，已唤醒会话"
       }
     },
     {

@@ -68,6 +68,7 @@ one stable package. The root supplies capabilities through interfaces defined by
 | `assistant/wiring`, `db/wiringstore` | Settings › Capabilities: what is wired up, read from what the manager holds (no computer asked, nothing written), its pauses and dry run, and the record since the restart |
 | `assistant/rowsync`, `hub/syncrows` | The changed rows of the shared lists: what the manager sends of them, and the hub's bounded in-memory relay to the apps |
 | `assistant/uiprefs` | The extension cards' arrangement and the browser preferences every app follows, their revisions and checks |
+| `assistant/owner` | The owner's name, photo and colour, and their checks |
 | `assistant/tasks`, `assistant/supervision`, `assistant/conversation` | Placement, brief clocks and launch, supervisor queues and review, conversation relays |
 | `assistant/continuity`, `assistant/rollover` | What a conversation that lost its context forgets and is given back; when the main one goes on in a fresh native segment |
 | `node/harness`, `node/gates`, `node/computeruse` | Native driver behavior, approvals and grants, desktop interactions |

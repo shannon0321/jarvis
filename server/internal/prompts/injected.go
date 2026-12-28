@@ -165,7 +165,7 @@ func parseLegacyInjection(text string, clippedReceipt bool) *proto.Injected {
 	case head == PeerTaskMarker && strings.TrimSpace(rest) != "":
 		return &proto.Injected{Kind: proto.InjectedSystem, State: "peer_task", Line: i18n.T(i18n.ZhHans, "injected.peer_task")}
 	case head == "<persona-answer-again />" && strings.TrimSpace(rest) != "":
-		return &proto.Injected{Kind: proto.InjectedSystem, State: "answer_again", Line: "Persona 正在补问"}
+		return &proto.Injected{Kind: proto.InjectedSystem, State: "answer_again", Line: i18n.T(i18n.ZhHans, "injected.answer_again")}
 	case strings.HasPrefix(head, "<persona-wake"):
 		return parseWakeMarker(head, rest)
 	case strings.HasPrefix(head, "🔔 Task “"), strings.HasPrefix(head, "🔔 任务「"):
@@ -180,18 +180,18 @@ func parseLegacyInjection(text string, clippedReceipt bool) *proto.Injected {
 		return &proto.Injected{Kind: proto.InjectedTaskNotice, State: state, Title: m[1], Machine: m[3],
 			Line: "任务「" + m[1] + "」" + noticeLines[state]}
 	case head == "<persona-limit-continue />" && strings.TrimSpace(rest) != "":
-		return &proto.Injected{Kind: proto.InjectedFollowup, State: "limit_continue", Line: "用量额度重置了，Persona 让它接着做"}
+		return &proto.Injected{Kind: proto.InjectedFollowup, State: "limit_continue", Line: i18n.T(i18n.ZhHans, "injected.limit_continue")}
 	case strings.HasPrefix(head, "<persona-limit-continue"):
 		return nil
 	case strings.HasPrefix(head, limitContinueHead):
 		// Only hubs that write it mark it: it is not in the shared fixtures the apps' own recognition runs.
-		return &proto.Injected{Kind: proto.InjectedFollowup, State: "limit_continue", Line: "用量额度重置了，Persona 让它接着做"}
+		return &proto.Injected{Kind: proto.InjectedFollowup, State: "limit_continue", Line: i18n.T(i18n.ZhHans, "injected.limit_continue")}
 	case strings.HasPrefix(head, "⏰（"):
 		m := wakeHeadRe.FindStringSubmatch(head)
 		if m == nil {
 			return nil
 		}
-		return &proto.Injected{Kind: proto.InjectedFollowup, State: "wake", Title: m[1], Line: "Persona 叫醒了它：看看「" + m[1] + "」好了没有"}
+		return wakeInjected(m[1])
 	case strings.HasPrefix(head, "⏰ "):
 		m := followupHeadRe.FindStringSubmatch(head)
 		if m == nil {
@@ -288,8 +288,12 @@ func parseWakeMarker(head, body string) *proto.Injected {
 	if raw != string(canonical) {
 		return nil
 	}
-	return &proto.Injected{Kind: proto.InjectedFollowup, State: "wake", Title: meta.Title,
-		Line: "Persona 叫醒了它：看看「" + meta.Title + "」好了没有"}
+	return wakeInjected(meta.Title)
+}
+
+func wakeInjected(title string) *proto.Injected {
+	return &proto.Injected{Kind: proto.InjectedFollowup, State: "wake", Title: title,
+		Line: i18n.T(i18n.ZhHans, "injected.wake", i18n.Args{"title": title})}
 }
 
 // inboxMetadata is the language-independent identity of an Inbox followup.

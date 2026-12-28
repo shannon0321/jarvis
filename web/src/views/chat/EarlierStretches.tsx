@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSync
 import { planStretches, sameItems, splitStretches, stretchWindows } from "../../lib/engine-stretches";
 import type { ConversationRole } from "../../lib/conversation-role";
 import { buildTaskIndex } from "../../lib/tasks";
-import { useAssistantName } from "../../lib/assistant-identity";
 import { presentChat } from "../../lib/chat-lines";
 import { type ChatLine } from "../../lib/timeline-types";
 import { namedPictures } from "../../lib/turn-images";
@@ -81,7 +80,6 @@ export default memo(function EarlierStretches({ mid, sid, scope, history, live, 
     return drawn.length === previous.length && drawn.every((stretch, i) => stretch === previous[i]) ? previous : drawn;
   }, [plan.shown, windows, sid, earlierItems, liveItemsByStretch, expandFold, folds]);
   last.current = stretches;
-  const name = useAssistantName(); // some of their lines name the assistant
 
   const { rows, dayKeys } = useMemo(() => {
     // Derive the live divider guard from the exact rows that the earlier windows draw.
@@ -98,7 +96,7 @@ export default memo(function EarlierStretches({ mid, sid, scope, history, live, 
       });
     });
     return { rows, dayKeys: [...seen] };
-  }, [stretches, role, name]);
+  }, [stretches, role]);
   const hasMore = next !== undefined;
   useLayoutEffect(() => {
     report(scope, { hasMore, loading, loadEarlier, stretches, dayKeys, projectedLivePage: earlierPage });

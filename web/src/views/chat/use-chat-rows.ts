@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAssistantName } from "../../lib/assistant-identity";
 import { isAgentRole, type ConversationRole } from "../../lib/conversation-role";
 import { displayLines, loadedFrom, loadFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
 import { withHandoffs, type HandoffRow } from "../../lib/rollover";
@@ -50,8 +49,6 @@ export function useChatRows({ mid, sid, role, session,
   // a line that comes out the same as last time keeps its object, so a push re-renders only the lines it changed
   // (lib/stable-lines.ts); the task index likewise, or every row reading the context would render again
   const chatPresentation = useRef<ChatPresentation | undefined>(undefined);
-  // some lines name the assistant: at a new name nothing of the last projection is taken over
-  const name = useAssistantName(), presentedName = useRef(name);
   // An Agent without any transcript input or streamed text uses the progress fallback. A Persona chat owns its
   // early feedback in the transcript even before its first actual row.
   const anchored = !tr.previewInput || earlier.liveItems.some((item) => item.id === tr.previewInput)
@@ -61,12 +58,11 @@ export function useChatRows({ mid, sid, role, session,
   const liveInput = activePreview ? tr.previewInput ?? (tr.streamEnded ? earlier.liveItems.at(-1)?.id : undefined) : undefined;
   const lines = useMemo(() => {
     const timeline = tr.hasLater ? earlier.liveItems : projectInputs(earlier.liveItems, inputs);
-    const next = presentChat(timeline, { live: liveInTranscript, liveInput, role }, presentedName.current === name ? chatPresentation.current : undefined);
-    presentedName.current = name;
+    const next = presentChat(timeline, { live: liveInTranscript, liveInput, role }, chatPresentation.current);
     const lines = stabilizeLines(chatPresentation.current?.lines, next.lines);
     chatPresentation.current = { ...next, lines };
     return lines;
-  }, [earlier.liveItems, tr.hasLater, inputs, liveInTranscript, liveInput, role, name]);
+  }, [earlier.liveItems, tr.hasLater, inputs, liveInTranscript, liveInput, role]);
   const quiet = liveInTranscript && leftOut(lines, earlier.liveItems);
   // a DayLine over the first line of each new calendar day; day-only keys keep them stable as pages and
   // midnight arrivals land. Days the earlier stretches already open with a divider are not repeated here.
@@ -122,6 +118,6 @@ export function useChatRows({ mid, sid, role, session,
   const transcriptRows = isMain ? assistantLines : chatRows;
   const lastLine = lines.at(-1);
   const latestLines = useMemo(() => tr.latestItems ? presentChat(tr.latestItems, { live: lastLive, liveInput: tr.previewInput, role }).lines : lines,
-    [tr.latestItems, tr.previewInput, lastLive, role, lines, name]);
+    [tr.latestItems, tr.previewInput, lastLive, role, lines]);
   return { lines, lastLine, latestLines, rows: transcriptRows, partial: feedUnread, dayTaken, activePreview, busySegment, tasks };
 }

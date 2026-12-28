@@ -18,12 +18,8 @@ import { WithAssistantName } from "../lib/assistant-identity";
 import { resetRoster, setRoster, type Manager } from "../lib/managers";
 import { getState, reset } from "../lib/store";
 import type { Todo } from "../lib/todos";
-import type { Item } from "../lib/types";
 import { todoView } from "../test-support/todo-view";
 import { DecisionReceipt } from "./chat/DecisionReceipt";
-import { useChatRows } from "./chat/use-chat-rows";
-import type { Stitched } from "./chat/useEarlierStretches";
-import type { Transcript } from "./chat/useTranscript";
 import { MissionProvider, useMissionPart } from "./cockpit/mission-context";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -110,23 +106,5 @@ describe("a new name", () => {
     expect(said("[data-task]")).toBe("Friday 在处理");
     named("Kira");
     expect(said("[data-task]")).toBe("Kira 在处理");
-  });
-
-  it("is in a chat line the web words itself, among lines it had already settled", async () => {
-    named("Friday");
-    const item = (id: string, seq: number, role: "user" | "assistant", text: string) => ({ id, seq, role, kind: "text", text, ts: "2026-12-01T00:00:00Z" }) as Item;
-    const items = [item("wake", 1, "user", '<persona-wake>{"title":"CI"}</persona-wake>\nCheck it.'), item("a1", 2, "assistant", "Done."),
-      item("u2", 3, "user", "Thanks"), item("a2", 4, "assistant", "Glad to.")];
-    const tr = { items, hasLater: false, hasMore: false, authoritative: true } as unknown as Transcript;
-    const earlier = { liveItems: items, stretches: [], stretchDays: [] } as unknown as Stitched;
-    const inputs: never[] = [], turn = { streaming: false, lastLive: false, canShowPreview: false };
-    function Chat() {
-      const { lines } = useChatRows({ mid: "box", sid: "side", role: "assistant", tr, earlier, turn, outgoing: 0, inputs });
-      return <ul>{lines.map((line) => line.kind === "segment" && <li key={line.id}>{line.seg.user?.injected?.line}</li>)}</ul>;
-    }
-    await draw(<Chat />);
-    expect(said("li")).toBe("Friday 叫醒了它：看看「CI」好了没有");
-    named("Kira");
-    expect(said("li")).toBe("Kira 叫醒了它：看看「CI」好了没有");
   });
 });

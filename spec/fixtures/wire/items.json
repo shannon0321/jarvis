@@ -184,7 +184,7 @@
             ],
             "kind": "system",
             "state": "decision",
-            "line": "你已拍板，Persona 正在去办"
+            "line": "你已拍板，正在去办"
           }
         },
         {
@@ -220,7 +220,7 @@
             ],
             "kind": "system",
             "state": "decision_resumed",
-            "line": "关联的待办已有结果，Persona 让任务接着做"
+            "line": "关联的待办已有结果，任务接着做"
           }
         }
       ],
