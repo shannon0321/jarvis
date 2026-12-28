@@ -127,7 +127,7 @@ type HealthObservation struct {
 	Source       string
 	Kind         string // the error's class when the outcome says it (a start's coded refusal); "": ClassifyLauncherError
 	// ResetsAt: a usage limit's reset as the outcome's Source knew it (an Agent's own record of the limit); nil: read
-	// off Error's words when they name a time zone.
+	// off Error's words.
 	ResetsAt *time.Time
 	// At: when the outcome happened, when that was before it is recorded (an Agent's turn whose usage limit has no
 	// known reset: its transcript's time, launcherLimitTurnSettled); zero: now. The record's evidence is that old.
@@ -151,7 +151,8 @@ const terminalBlockedReason = "not available in this computer's terminal: its sh
 	"Persona lists and checks launchers in (another shell, a container, an rc file that returns early). Define the launcher where " +
 	"the terminal's shell reads it, or add it to Persona as a model provider; a start with it that works clears this"
 
-// RecordHealth keeps r as launcher's latest on machine; the apps are told when its state changes.
+// RecordHealth keeps r as launcher's latest on machine; the apps are told when its state changes, or when it fails after
+// the failure on file no longer held.
 //
 // A usage limit in force changes only by the design table in docs/server/launcher-health.md ("Usage-limit record
 // rules", #9386): a failure folds into it (foldLimit), a pass clears its answering model's families, an older result
@@ -219,6 +220,9 @@ func (s *Domain) RecordHealth(ctx context.Context, machine, launcher string, r H
 		b.recs[key] = rec
 	}
 	before, old := rec.State, *rec
+	if before != "" && before != HealthOK && !rec.Unusable(now) {
+		before = "lapsed" // counted as usable since (Unusable): a new failure is a change of its own
+	}
 	if r.Source != HealthSourceStart && rec.Kind == ErrKindNotInTerminal && rec.Unusable(s.now()) {
 		// The check runs in the login shell, where the launcher works; the terminal is what cannot run it. Only a
 		// start says otherwise (#1642): a session already running says nothing of a new terminal tab.

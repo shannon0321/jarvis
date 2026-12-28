@@ -22,8 +22,8 @@ const (
 )
 
 // Decorate completes what the session list says of a usage limit (sess decorated with its turn error): Claude
-// Code's own line for one counts as one when the node did not say (an older node, an older Claude Code), its reset
-// read off its words when they name a time zone. Known gateway quota/capacity wording also completes older nodes
+// Code's own line for one counts as one when the node did not say (an older node, an older Claude Code). A reset the
+// node did not name is read off the error's words. Known gateway quota/capacity wording also completes older nodes
 // that did not classify it. A kind the node gave stands. Other kinds carry no usage-limit metadata.
 func Decorate(sess *proto.Session) {
 	if sess.TurnErrorKind == "" {

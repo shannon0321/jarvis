@@ -486,8 +486,8 @@ type Session struct {
 	TurnErrorKind string `json:"turn_error_kind,omitempty"`
 	// TurnErrorResetsAt is when the subscription usage limit that ended the turn resets (TurnErrorKind
 	// TurnErrorUsageLimit): what the agent's record says (Claude Code's quotaLimits.resetsAt, the full window of a Codex
-	// rollout's own rate limits), else what the hub reads off Claude Code's words when they name a time zone. Nil: not
-	// known, and nothing waits for it. Only a subscription's limit has one: a gateway's or an API key's 429 never does.
+	// rollout's own rate limits), else what the hub reads off the error's words when they place it. Nil: not known, and
+	// nothing waits for it. Only a subscription's limit has one: a gateway's or an API key's 429 never does.
 	TurnErrorResetsAt *time.Time `json:"turn_error_resets_at,omitempty"`
 	// TurnErrorCode says what is wrong when the hub or node can tell from TurnError:
 	// one of the TurnError* values below, for a client fix card (sign in, the key, the model) or for upstream-stall

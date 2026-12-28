@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
@@ -172,4 +174,48 @@ func TestTheHealthRecordsLeaveOutWhatNoLongerHolds(t *testing.T) {
 	if want := []string{"signed out", "used up", "works"}; !slices.Equal(got, want) {
 		t.Fatalf("records %v, want %v", got, want)
 	}
+}
+
+// A limit whose words say how long it lasts holds a launcher for that long, not for the hours a failure with no known
+// reset does. It is logged and told to the apps although the record on file says failing already: that one is from a
+// limit long over, and the launcher has counted as usable since.
+func TestAShortQuotaLimitHoldsALauncherForAsLongAsItSays(t *testing.T) {
+	const quota = "Individual quota reached. Please upgrade your subscription to increase your limits."
+	const lasts = 8*time.Minute + 34*time.Second
+	s, f := launcherHealthHubOn(t, newStorelessService)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		var logs []string
+		s.logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+		meets := func(words string) {
+			f.setSessions("l4", familyLimitTurn("s1", words, time.Now(), nil))
+			s.launcherLimitTurnSettled(ctx, "l4", "s1")
+		}
+		meets(quota)
+		time.Sleep(7 * 24 * time.Hour) // sleep-ok: the fake clock of a synctest bubble, no wall time
+		if r, bad := s.launcherUnusable(ctx, "l4", "work"); bad || r.State != healthFailing {
+			t.Fatalf("a week later: unusable %t, %+v", bad, r)
+		}
+
+		logs = nil
+		f.mu.Lock()
+		f.events = nil
+		f.mu.Unlock()
+		meets(quota + " Resets in 8m34s.")
+		reset := time.Now().Add(lasts)
+		if r, bad := s.launcherUnusable(ctx, "l4", "work"); !bad || r.ResetsAt == nil || !r.ResetsAt.Equal(reset) {
+			t.Fatalf("at the limit: unusable %t until %v, want until %v", bad, r.ResetsAt, reset)
+		}
+		if len(logs) != 1 || !strings.Contains(logs[0], "work on l4: ") || !strings.Contains(logs[0], "failing (usage_limit: "+quota) || f.eventTypes() != "launcher_health" {
+			t.Fatalf("the new limit was logged as %q and told to the apps as %q", logs, f.eventTypes())
+		}
+		time.Sleep(lasts - time.Nanosecond) // sleep-ok: the fake clock of a synctest bubble, no wall time
+		if _, bad := s.launcherUnusable(ctx, "l4", "work"); !bad {
+			t.Fatal("usable before the reset")
+		}
+		time.Sleep(time.Nanosecond) // sleep-ok: the fake clock of a synctest bubble, no wall time
+		if r, bad := s.launcherUnusable(ctx, "l4", "work"); bad {
+			t.Fatalf("still off after its reset: %+v", r)
+		}
+	})
 }

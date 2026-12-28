@@ -82,8 +82,8 @@ type LauncherHealth struct {
 	Repairs       int            `json:"repairs,omitempty"`
 	Repair        *LauncherFixed `json:"repair,omitempty"`
 	BlockedReason string         `json:"blocked_reason,omitempty"`
-	// ResetsAt: Kind is ErrKindUsageLimit and this is when the limit resets (read off the check's words when they name a
-	// time zone, or an agent's own record of the limit): the launcher counts as Unusable until then, and no longer after.
+	// ResetsAt: Kind is ErrKindUsageLimit and this is when the limit resets (read off the check's words, or an agent's
+	// own record of the limit): the launcher counts as Unusable until then, and no longer after.
 	// With LimitModels it is the latest of their resets, unknown while any of theirs is.
 	ResetsAt *time.Time `json:"resets_at,omitempty"`
 	// LimitModels: Kind is ErrKindUsageLimit and these model families' own limits are used up (opus, sonnet, haiku), or

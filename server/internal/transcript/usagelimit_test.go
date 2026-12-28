@@ -25,6 +25,8 @@ func TestUsageLimitText(t *testing.T) {
 	}
 }
 
+const agyQuotaText = "Individual quota reached. Please upgrade your subscription to increase your limits. "
+
 func TestUsageLimitReset(t *testing.T) {
 	sh, _ := time.LoadLocation("Asia/Shanghai")
 	ny, _ := time.LoadLocation("America/New_York")
@@ -67,6 +69,12 @@ func TestUsageLimitReset(t *testing.T) {
 		// A date already past this year is next year's.
 		{"You've hit your weekly limit · resets Jan 2, 9am (UTC)", time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC),
 			time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC), true},
+		// Antigravity says how long the limit lasts: from when the text was written.
+		{agyQuotaText + "Resets in 8m34s.", at, at.Add(8*time.Minute + 34*time.Second), true},
+		{agyQuotaText + "Resets in 1h14m35s.", at, at.Add(time.Hour + 14*time.Minute + 35*time.Second), true},
+		{agyQuotaText + "Resets in 142h0m16s.", at, at.Add(142*time.Hour + 16*time.Second), true},
+		{agyQuotaText + "Resets in 8m34s.", time.Time{}, time.Time{}, false},
+		{agyQuotaText + "Resets in 5 hours.", at, time.Time{}, false},
 		// No time zone: the clock of a machine the reader may not be on.
 		{"You've hit your usage limit. Try again at 3:05 PM.", at, time.Time{}, false},
 		{"Usage limit reached · limit resets 4:20pm", at, time.Time{}, false},

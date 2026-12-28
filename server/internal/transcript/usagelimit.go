@@ -27,6 +27,9 @@ func UsageLimitText(text string) bool {
 var usageLimitReset = lazyre.New(`(?i)\bresets (?:at )?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* (\d{1,2})(?:, (\d{4}))?(?:,| at) )?` +
 	`(\d{1,2})(?::(\d{2}))?\s?([ap]m) \(([A-Za-z]+(?:/[A-Za-z0-9_+\-]+)*)\)`)
 
+// usageLimitResetIn is how Antigravity says it: "Resets in 8m34s", from when the text was written.
+var usageLimitResetIn = lazyre.New(`(?i)\bresets in (\d[\dhms]*)`)
+
 // fiveHourLimit is how Claude Code names its 5-hour window on the line before the reset ("You've hit your 5-hour
 // limit", "session limit" in older versions). The weekly, Opus and Sonnet limits have their own names.
 var fiveHourLimit = lazyre.New(`(?i)\b(?:5-hour|session) limit\b`)
@@ -38,9 +41,9 @@ var months = map[string]time.Month{"jan": time.January, "feb": time.February, "m
 	"may": time.May, "jun": time.June, "jul": time.July, "aug": time.August, "sep": time.September, "oct": time.October,
 	"nov": time.November, "dec": time.December}
 
-// UsageLimitReset is when the limit text speaks of resets, read off its words (usageLimitReset), as the first such
-// moment after at (when the text was written). A clock time without a time zone is not read: it is the local time of
-// a machine the reader may not be on. False when the words name no time this can place.
+// UsageLimitReset is when the limit text speaks of resets, read off its words (usageLimitReset, usageLimitResetIn), as
+// the first such moment after at (when the text was written). A clock time without a time zone is not read: it is the
+// local time of a machine the reader may not be on. False when the words name no time this can place.
 //
 // Claude Code writes the time alone when the reset is at most 24 hours off, whichever limit it is, and the date with it
 // further off. A time alone that is not after at is tomorrow's, except on a 5-hour limit's line: it resets within
@@ -57,6 +60,11 @@ func UsageLimitReset(text string, at time.Time) (time.Time, bool) {
 }
 
 func parseUsageLimitReset(text string, at time.Time) (time.Time, bool) {
+	if m := usageLimitResetIn.FindStringSubmatch(text); m != nil && !at.IsZero() {
+		if in, err := time.ParseDuration(m[1]); err == nil {
+			return at.Add(in).UTC(), true
+		}
+	}
 	m := usageLimitReset.FindStringSubmatch(text)
 	if m == nil || at.IsZero() {
 		return time.Time{}, false
