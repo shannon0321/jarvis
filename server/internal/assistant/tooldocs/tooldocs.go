@@ -74,7 +74,7 @@ func (s *Store) Lookup(cat Catalog, req Request) (string, bool) {
 	idx := slices.IndexFunc(cat.Tools, func(t proto.Tool) bool { return t.Name == name })
 	if idx < 0 {
 		if slices.Contains(cat.Disabled, name) {
-			return name + " is disabled by the owner's tool policy.", true
+			return fmt.Sprintf("%q is disabled by the owner's tool policy.", name), true
 		}
 		return missingToolError(fmt.Sprintf("Tool %q is not available in this session.", name), cat.Tools), true
 	}
@@ -285,7 +285,7 @@ func missingToolError(prefix string, tools []proto.Tool) string {
 	if len(names) == 0 {
 		return prefix + " No Persona tools are currently available in this session."
 	}
-	return prefix + " Available tools: " + strings.Join(names, ", ") + "."
+	return prefix + "\nAvailable tools: " + strings.Join(names, ", ") + "."
 }
 
 func unknownTopicError(toolName, topic string, topics []Topic) string {

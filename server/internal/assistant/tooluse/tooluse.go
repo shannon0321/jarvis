@@ -125,8 +125,8 @@ func (b *Book) Record(c Call) {
 	counts := Counts{Calls: 1}
 	if !c.OK {
 		counts.Errors = 1
-		if c.Refusal != "" {
-			counts.Refusals = map[string]int{reason(c.Refusal, c.Args): 1}
+		if why := reason(c.Refusal, c.Args); why != "" {
+			counts.Refusals = map[string]int{why: 1}
 		}
 	}
 	b.mu.Lock()
@@ -148,12 +148,17 @@ func (b *Book) add(day, runtime, tool string, c Counts) {
 	}
 	sum := tools[tool]
 	sum.Calls, sum.Errors = sum.Calls+c.Calls, sum.Errors+c.Errors
-	if sum.Refusals == nil {
-		sum.Refusals = map[string]int{}
-	}
-	for why, times := range c.Refusals {
-		if sum.Refusals[why] > 0 || len(sum.Refusals) < maxRefusals {
-			sum.Refusals[why] += times
+	if len(c.Refusals) > 0 {
+		if sum.Refusals == nil {
+			sum.Refusals = map[string]int{}
+		}
+		for why, times := range c.Refusals {
+			if why == "" {
+				continue
+			}
+			if sum.Refusals[why] > 0 || len(sum.Refusals) < maxRefusals {
+				sum.Refusals[why] += times
+			}
 		}
 	}
 	tools[tool] = sum
@@ -209,7 +214,8 @@ func cloneMap(m map[string]Counts) map[string]Counts {
 	return out
 }
 
-// Usage is each tool's calls since since (whole days, UTC) on runtime; "" counts every runtime.
+// Usage is each tool's call and error totals since since (whole days, UTC) on runtime; "" counts every runtime.
+// Per-day refusal reasons stay in the stored usage document rather than this aggregate.
 func (b *Book) Usage(runtime string, since time.Time) map[string]Counts {
 	first := since.UTC().Format(time.DateOnly)
 	b.mu.Lock()

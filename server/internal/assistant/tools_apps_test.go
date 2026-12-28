@@ -120,8 +120,8 @@ func TestInteractionAnswerValidatesAnswers(t *testing.T) {
 		{"no answers", nil, "answers is required"},
 		{"a question left unanswered", map[string]any{}, "every question"},
 		{"a key that is not the question", map[string]any{"another question": "发"}, "not a question"},
-		{"an option that is not offered", map[string]any{"发吗？": "也许"}, "发, 不发"},
-		{"an answer with no option at all", map[string]any{"发吗？": ""}, "发, 不发"},
+		{"an option that is not offered", map[string]any{"发吗？": "也许"}, `"发", "不发"`},
+		{"an answer with no option at all", map[string]any{"发吗？": ""}, `"发", "不发"`},
 		{"not a label", map[string]any{"发吗？": 1}, "takes an option label"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

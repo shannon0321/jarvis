@@ -84,7 +84,7 @@ func TestAnAssignmentNamesCriteriaByNumberOrText(t *testing.T) {
 	}{
 		{"", nil, 0, "needs a title"},
 		{"x", []string{"4"}, 0, "none of the to-do's"},
-		{"x", []string{"nope"}, 0, "1. tests pass"},
+		{"x", []string{"nope"}, 0, `1. "tests pass"`},
 		{"x", nil, -1, "expect_minutes"},
 		{strings.Repeat("a", 61), nil, 0, "at most 60"},
 	} {

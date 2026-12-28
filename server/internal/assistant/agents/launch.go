@@ -283,23 +283,23 @@ func (s *Domain) validateLaunchDirectory(ctx context.Context, dev assistantwire.
 		return fmt.Errorf("%w: %s", errA2AInvalid, apierr.English(err))
 	}
 	if identity.IsManagedOrReservedStartDir(cwd, dev.Home, "") {
-		return fmt.Errorf("%w: cannot auto-create managed or reserved directory %s (such as worktrees, assistant, or tracks)", errA2AInvalid, cwd)
+		return fmt.Errorf("%w: cannot auto-create managed or reserved directory %q (such as worktrees, assistant, or tracks)", errA2AInvalid, cwd)
 	}
 	parent := proto.NodeParent(cwd)
 	if parent == "" {
-		return fmt.Errorf("%w: parent directory of %s does not exist on %s", errA2AInvalid, cwd, dev.ID)
+		return fmt.Errorf("%w: parent directory of %q does not exist on %s", errA2AInvalid, cwd, dev.ID)
 	}
 	var parentResolved proto.Workspace
 	if perr := s.nodes.Call(vctx, dev.ID, "workspace.resolve", map[string]any{"path": parent, "terminal": true}, &parentResolved); perr != nil {
 		if isA2AMissingDirErr(perr) {
-			return fmt.Errorf("%w: parent directory %s does not exist on %s; create_dir only creates a single level when the parent already exists", errA2AInvalid, parent, dev.ID)
+			return fmt.Errorf("%w: parent directory %q does not exist on %s; create_dir only creates a single level when the parent already exists", errA2AInvalid, parent, dev.ID)
 		}
 		return nil
 	}
 	base := proto.NodeBase(cwd)
 	for _, root := range []string{parentResolved.ID, parentResolved.Cwd} {
 		if root != "" && base != "" && identity.IsManagedOrReservedStartDir(proto.NodeJoin(root, base), dev.Home, "") {
-			return fmt.Errorf("%w: cannot auto-create managed or reserved directory %s (such as worktrees, assistant, or tracks)", errA2AInvalid, cwd)
+			return fmt.Errorf("%w: cannot auto-create managed or reserved directory %q (such as worktrees, assistant, or tracks)", errA2AInvalid, cwd)
 		}
 	}
 	return nil

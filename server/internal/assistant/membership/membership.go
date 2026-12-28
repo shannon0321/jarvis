@@ -130,14 +130,14 @@ func resolve(c string, todo []string) (string, bool) {
 	return "", false
 }
 
-// Numbered lists criteria as " 1. text 2. text", or " no criteria".
+// Numbered lists criteria as ` 1. "text" 2. "text"`, or " no criteria".
 func Numbered(criteria []string) string {
 	if len(criteria) == 0 {
 		return " no criteria"
 	}
 	var b strings.Builder
 	for i, c := range criteria {
-		fmt.Fprintf(&b, " %d. %s", i+1, c)
+		fmt.Fprintf(&b, " %d. %q", i+1, c)
 	}
 	return b.String()
 }

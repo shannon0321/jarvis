@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -121,7 +122,11 @@ func (e *Engine) Change(ctx context.Context, c Change) (ChangeResult, error) {
 			}
 			names := sortedKeys(domains)
 			if len(names) != 1 {
-				return nil, fmt.Errorf("name the domain of the page; the store has: %s", strings.Join(names, ", "))
+				quoted := make([]string, len(names))
+				for i, n := range names {
+					quoted[i] = strconv.Quote(n)
+				}
+				return nil, fmt.Errorf("name the domain of the page; the store has: %s", strings.Join(quoted, ", "))
 			}
 			c.Set["domain"] = names[0]
 		}
@@ -517,7 +522,7 @@ func largestSections(page []byte) string {
 	slices.SortStableFunc(sections, func(a, b Section) int { return cmp.Compare(len(b.Text), len(a.Text)) })
 	var sizes []string
 	for _, s := range sections[:min(5, len(sections))] {
-		sizes = append(sizes, fmt.Sprintf("%s (%d bytes)", s.Heading, len(s.Text)))
+		sizes = append(sizes, fmt.Sprintf("%q (%d bytes)", s.Heading, len(s.Text)))
 	}
 	return strings.Join(sizes, " | ")
 }

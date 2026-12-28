@@ -57,7 +57,7 @@ func TestARefusedCallIsRecordedWithWhy(t *testing.T) {
 	for _, want := range []string{
 		`"todo_get":{"calls":1,"errors":1,"refusals":{"no to-do …: todo_list has their ids":1}}`,
 		`"schedule_state_set":{"calls":1,"errors":1,"refusals":{"schedule_state_set requires the current run key and state text":1}}`,
-		`"tool_info":{"calls":1,"errors":1,"refusals":{"Tool … is not available in this session. Available tools: `,
+		`"tool_info":{"calls":1,"errors":1,"refusals":{"Tool … is not available in this session.":1}}`,
 		`"no_such_tool":{"calls":1,"errors":1}`,
 	} {
 		if !strings.Contains(string(stored), want) {

@@ -2,6 +2,7 @@ package toolreg
 
 import (
 	"slices"
+	"sync"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -97,9 +98,17 @@ func builtins() []ToolManifest {
 	return out
 }
 
+var builtinNames = sync.OnceValue(func() map[string]bool {
+	set := make(map[string]bool)
+	for _, m := range builtins() {
+		set[m.Name] = true
+	}
+	return set
+})
+
 // Builtin is whether name is one of the manager's own tools, not an extension's or an MCP source's.
 func Builtin(name string) bool {
-	return slices.ContainsFunc(builtins(), func(m ToolManifest) bool { return m.Name == name })
+	return builtinNames()[name]
 }
 
 // AssistantNames are the tools only assistant conversations get; prompt checks read them.

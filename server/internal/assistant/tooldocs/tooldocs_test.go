@@ -111,7 +111,7 @@ func TestLookupEnforcesPermissionsAndTeachingErrors(t *testing.T) {
 
 	// Owner-disabled tool gives policy refusal.
 	out, isErr = store.Lookup(cat, Request{Name: "machine_redeploy"})
-	if !isErr || out != "machine_redeploy is disabled by the owner's tool policy." {
+	if !isErr || out != `"machine_redeploy" is disabled by the owner's tool policy.` {
 		t.Fatalf("disabled tool: isErr=%v out=%q", isErr, out)
 	}
 

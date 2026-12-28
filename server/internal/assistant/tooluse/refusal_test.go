@@ -42,6 +42,10 @@ func TestTheRecordSaysWhichRefusalItWasAndNotWhatSomebodyWrote(t *testing.T) {
 		"the owner's answer":     {"This question was already answered.\n<persona-context>\n- Tell Bob no.\n</persona-context>", ``, "This question was already answered."},
 		"a list of problems":     {"Nothing was written.\n- task 2: no such computer\n- task 3: Bob", ``, "Nothing was written. - task N: no such computer"},
 		"a refusal that is JSON": {`{"change":{},"error":"question \"Who is Bob?\" does not find the page"}`, ``, "question … does not find the page"},
+		"quoted unmatched paren": {`criterion "x" is none of the to-do's (it has 1. "Confirm a) Bob's invoice fix" 2. "Deploy (v2 (mobile))"); try again`, ``, "criterion … is none of the to-do's …; try again"},
+		"depth-3 nested parens":  {`you are on todo_3b511f7cbf5d276f (Deploy API (v2 (Bob's mobile))): wait`, ``, "you are on todo_N …: wait"},
+		"multiline arg line 1":   {"rejected: Meet me at the old mill on Friday\nextra detail", `{"text":"Meet me at the old mill on Friday\nBring the contract"}`, "rejected: …"},
+		"short before long arg":  {"rejected: Meet me at the old mill on Friday at 3pm", `{"summary":"Meet me at the old mill","text":"Meet me at the old mill on Friday at 3pm"}`, "rejected: …"},
 	} {
 		kept, record := refusals(t, newFakeHost(), c.args, c.refusal)
 		if !maps.Equal(kept, map[string]int{c.want: 1}) {
@@ -93,5 +97,8 @@ func TestTheReasonsOfAToolAreCapped(t *testing.T) {
 	f.advance(24 * time.Hour)
 	if kept, _ := refusals(t, f, ``, "reason six"); !maps.Equal(kept, map[string]int{"reason six": 1}) {
 		t.Fatalf("the next day kept %v", kept)
+	}
+	if kept, _ := refusals(t, newFakeHost(), ``, "   \n\t  "); len(kept) != 0 {
+		t.Fatalf("whitespace-only refusal kept %v", kept)
 	}
 }

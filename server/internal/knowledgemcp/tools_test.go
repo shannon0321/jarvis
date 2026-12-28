@@ -226,7 +226,7 @@ func TestKnowledgePageByteBudget(t *testing.T) {
 	size := len(raw) - len(old) + len(large)
 	want := fmt.Sprintf("the page would have %d bytes, %d over its limit", size, size-limit)
 	patch := payload(map[string]any{"ref": created.Ref, "edits": []map[string]string{{"old": old, "new": large}}})
-	if text, failed := s.Text(ctx, "knowledge_patch", patch); !failed || !strings.HasPrefix(text, want) || !strings.Contains(text, "the largest sections: Valve (") || len(*commits) != 1 {
+	if text, failed := s.Text(ctx, "knowledge_patch", patch); !failed || !strings.HasPrefix(text, want) || !strings.Contains(text, `the largest sections: "Valve" (`) || len(*commits) != 1 {
 		t.Fatalf("patch returned %q, want %q; commits = %d", text, want, len(*commits))
 	}
 	createServer, createCommits := testServer(t)
@@ -657,7 +657,7 @@ func TestRefusedWritesSayWhatToChange(t *testing.T) {
 	}{
 		{"missing text", map[string]any{"ref": ref, "edits": edits{ok, {"old": "new valve", "new": "x"}}}, "edit 2 of 2: the old text is not on the page"},
 		{"repeated text", map[string]any{"ref": ref, "edits": edits{{"old": "valve.", "new": "x"}}}, "edit 1 of 1: the old text occurs 2 times"},
-		{"missing section", map[string]any{"ref": ref, "edits": edits{{"section": "Valves", "text": "x"}}}, `no section "Valves"; the page has: Balloon recovery | Valve | Steps | Return | Steps | Evidence`},
+		{"missing section", map[string]any{"ref": ref, "edits": edits{{"section": "Valves", "text": "x"}}}, `no section "Valves"; the page has: "Balloon recovery" | "Valve" | "Steps" | "Return" | "Steps" | "Evidence"`},
 		{"repeated section", map[string]any{"ref": ref, "edits": edits{{"section": "Steps", "text": "x"}}}, `2 sections are called "Steps"`},
 		{"nothing to append", map[string]any{"ref": ref, "edits": edits{{"append": "Valve", "text": " "}}}, "use exactly one edit pair"},
 		{"text for a heading", map[string]any{"ref": ref, "edits": edits{{"append": "Vent\nOpen it.", "text": "x"}}}, "a heading is one line"},
@@ -672,7 +672,7 @@ func TestRefusedWritesSayWhatToChange(t *testing.T) {
 			t.Errorf("%s: %s", tc.name, text)
 		}
 	}
-	if text, failed := s.Text(t.Context(), "knowledge_read", payload(map[string]string{"ref": ref, "section": "Vent"})); !failed || !strings.Contains(text, "the page has: Balloon recovery | Valve") {
+	if text, failed := s.Text(t.Context(), "knowledge_read", payload(map[string]string{"ref": ref, "section": "Vent"})); !failed || !strings.Contains(text, `the page has: "Balloon recovery" | "Valve"`) {
 		t.Errorf("read of a missing section: %s", text)
 	}
 	if len(*commits) != 1 {

@@ -257,6 +257,39 @@ func TestTheRulesPageAndAboutMeComeFirstOfThreePlaces(t *testing.T) {
 	}
 }
 
+// Even in a large KB where the replaced term appears on many pages while the rule's unchanged subject word is rare,
+// the rule's own page is still reported when its body keeps the dropped term.
+func TestOwnPageIsFlaggedEvenWhenDroppedWordIsCommonAcrossALargeKB(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{}
+	for i := range 25 {
+		name := fmt.Sprintf("page-%02d", i)
+		body := "Standard operational runbook."
+		if i < 12 {
+			body = "General tasks use Codex and never use experimental paths."
+		}
+		files["knowledge/entities/runbooks/"+name+".md"] = runbookPage(name, name, body)
+	}
+	s := rulesStore(t, files)
+	article := ruleArticle("billing-model", "Billing tasks run on Codex, never Claude.", ScopeGlobal, "")
+	article.Markdown += "\n## Steps\nAlways dispatch billing tasks to Codex and never use Claude.\n"
+	if _, err := s.engine.Create(t.Context(), article, "test/main"); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.engine.Document(t.Context(), rulePage("billing-model"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.engine.Patch(t.Context(), doc.Ref, PagePatch{Rule: &RuleWrite{Rule: "Billing tasks run on Claude.",
+		Proof: "the owner: \u201cBilling runs on Claude now\u201d"}}, "test/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(result.Old, func(c Copy) bool { return c.Page == rulePage("billing-model") }) {
+		t.Fatalf("own page missing from still_says_the_old: %+v", result.Old)
+	}
+}
+
 func TestOnlyTheOwnerChangesWhatAPageSaysOfARule(t *testing.T) {
 	t.Parallel()
 	const note = "knowledge/entities/decisions/valves.md"

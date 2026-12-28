@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -479,7 +480,7 @@ func findSection(sections []Section, heading string) ([]Section, error) {
 			count++
 		}
 		if s.Level > 0 {
-			known = append(known, s.Heading)
+			known = append(known, strconv.Quote(s.Heading))
 		}
 	}
 	switch {

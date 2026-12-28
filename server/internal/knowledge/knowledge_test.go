@@ -303,7 +303,7 @@ func TestAPageAtItsLimitNamesWhatIsLarge(t *testing.T) {
 	page := "---\ntitle: Balloon\n---\n# Balloon\n\n## Old readings\n" + strings.Repeat("a", pageLimit) + "\n\n## Valve\nInspect it.\n"
 	err := validatePageSizes(map[string]update{"knowledge/balloon.md": {after: []byte(page)}})
 	want := fmt.Sprintf("the page would have %d bytes, %d over its limit", len(page), len(page)-pageLimit)
-	if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.Contains(err.Error(), fmt.Sprintf(": Old readings (%d bytes) | Valve (", pageLimit+len("## Old readings\n\n"))) {
+	if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.Contains(err.Error(), fmt.Sprintf(`: "Old readings" (%d bytes) | "Valve" (`, pageLimit+len("## Old readings\n\n"))) {
 		t.Fatalf("error = %v", err)
 	}
 }

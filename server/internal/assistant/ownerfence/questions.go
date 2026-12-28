@@ -63,7 +63,7 @@ func InteractionAnswers(ix proto.Interaction, args json.RawMessage) (map[string]
 	for _, q := range ix.Questions {
 		v, ok := byQuestion[q.Question]
 		if !ok {
-			return nil, fmt.Errorf("every question needs an answer, %q has none (options: %s)", q.Question, OptionLabels(q))
+			return nil, fmt.Errorf("every question needs an answer, %q has none (options: %s)", q.Question, quotedOptionLabels(q))
 		}
 		var one string
 		if len(q.Options) == 0 {
@@ -76,7 +76,7 @@ func InteractionAnswers(ix proto.Interaction, args json.RawMessage) (map[string]
 		var many []string
 		if json.Unmarshal(v, &many) != nil {
 			if json.Unmarshal(v, &one) != nil {
-				return nil, fmt.Errorf("%q takes an option label or an array of them (options: %s)", q.Question, OptionLabels(q))
+				return nil, fmt.Errorf("%q takes an option label or an array of them (options: %s)", q.Question, quotedOptionLabels(q))
 			}
 			if !q.MultiSelect {
 				answers[q.Question] = optionLabel(q, one)
@@ -86,7 +86,7 @@ func InteractionAnswers(ix proto.Interaction, args json.RawMessage) (map[string]
 		}
 		if many != nil {
 			if !q.MultiSelect && len(many) > 1 {
-				return nil, fmt.Errorf("%q takes one option (options: %s)", q.Question, OptionLabels(q))
+				return nil, fmt.Errorf("%q takes one option (options: %s)", q.Question, quotedOptionLabels(q))
 			}
 			for i, a := range many {
 				many[i] = optionLabel(q, a)
@@ -152,15 +152,15 @@ func CheckOptions(q proto.Question, answer string) error {
 	picked := 0
 	for _, label := range strings.Split(answer, ", ") {
 		if !offered[label] {
-			return fmt.Errorf("%q is not one of %q's options (%s)", label, q.Question, OptionLabels(q))
+			return fmt.Errorf("%q is not one of %q's options (%s)", label, q.Question, quotedOptionLabels(q))
 		}
 		picked++
 	}
 	if picked == 0 {
-		return fmt.Errorf("%q needs an option (options: %s)", q.Question, OptionLabels(q))
+		return fmt.Errorf("%q needs an option (options: %s)", q.Question, quotedOptionLabels(q))
 	}
 	if !q.MultiSelect && picked > 1 {
-		return fmt.Errorf("%q takes one option (options: %s)", q.Question, OptionLabels(q))
+		return fmt.Errorf("%q takes one option (options: %s)", q.Question, quotedOptionLabels(q))
 	}
 	return nil
 }
@@ -272,6 +272,14 @@ func OptionLabels(q proto.Question) string {
 	labels := make([]string, len(q.Options))
 	for i, o := range q.Options {
 		labels[i] = o.Label
+	}
+	return strings.Join(labels, ", ")
+}
+
+func quotedOptionLabels(q proto.Question) string {
+	labels := make([]string, len(q.Options))
+	for i, o := range q.Options {
+		labels[i] = strconv.Quote(o.Label)
 	}
 	return strings.Join(labels, ", ")
 }

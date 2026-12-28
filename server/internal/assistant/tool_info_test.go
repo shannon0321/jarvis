@@ -87,7 +87,7 @@ func TestToolInfoCoversEagerLazyRolesPermissionsAndLocalOverrides(t *testing.T) 
 		t.Fatal(err)
 	}
 	out, isErr = call("server", "conv1", true, `{"name":"agent_archive"}`)
-	if !isErr || out != "agent_archive is disabled by the owner's tool policy." {
+	if !isErr || out != `"agent_archive" is disabled by the owner's tool policy.` {
 		t.Fatalf("disabled tool should return policy refusal: isErr=%v out=%q", isErr, out)
 	}
 

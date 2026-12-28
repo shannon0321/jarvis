@@ -705,6 +705,13 @@ func staleCopies(pages []Page, own, aboutMe string, old []string) []Copy {
 	if aboutMe != "" {
 		places = append(places, &place{name: "About me", lines: strings.Split(aboutMe, "\n"), text: strings.ToLower(aboutMe)})
 	}
+	var ownText string
+	for _, p := range places {
+		if p.name == own {
+			ownText = p.text
+			break
+		}
+	}
 	bare := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), "") }
 	for _, sentence := range old {
 		var words []string
@@ -722,12 +729,20 @@ func staleCopies(pages []Page, own, aboutMe string, old []string) []Copy {
 			}
 		}
 		// The words that name what the sentence is about are those few places have.
-		rare := slices.DeleteFunc(slices.Clone(words), func(w string) bool { return found[w] == 0 || found[w] > max(8, len(places)/20) })
-		if len(rare) == 0 {
-			rare = slices.DeleteFunc(slices.Clone(words), func(w string) bool { return found[w] == 0 })
-			slices.SortStableFunc(rare, func(a, b string) int { return cmp.Compare(found[a], found[b]) })
-			rare = rare[:min(len(rare), 2)]
+		rarest := func(list []string) []string {
+			r := slices.DeleteFunc(slices.Clone(list), func(w string) bool { return found[w] == 0 || found[w] > max(8, len(places)/20) })
+			if len(r) == 0 {
+				r = slices.DeleteFunc(slices.Clone(list), func(w string) bool { return found[w] == 0 })
+				slices.SortStableFunc(r, func(a, b string) int { return cmp.Compare(found[a], found[b]) })
+				r = r[:min(len(r), 2)]
+			}
+			return r
 		}
+		rare := rarest(words)
+		// For the rule's own page, remove words still in the new rule and restrict to words present on that page
+		// before rarity filtering, so kept subject words or other pages' rare words cannot hide dropped terms.
+		ownDropped := slices.DeleteFunc(slices.Clone(words), func(w string) bool { return Mentions(rule, w) > 0 || Mentions(ownText, w) == 0 })
+		ownTelling := rarest(ownDropped)
 		whole := bare(sentence)
 		says := func(text string, words []string) int { // how many of words, and a hundred for the whole sentence
 			n := 0
@@ -742,7 +757,7 @@ func staleCopies(pages []Page, own, aboutMe string, old []string) []Copy {
 		for _, p := range places {
 			telling, enough := rare, max(1, min(2, len(rare)))
 			if p.name == own {
-				telling, enough = slices.DeleteFunc(slices.Clone(rare), func(w string) bool { return Mentions(rule, w) > 0 }), 1
+				telling, enough = ownTelling, 1
 			}
 			score := says(p.text, telling)
 			if score < enough || score <= p.score {

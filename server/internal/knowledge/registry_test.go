@@ -73,7 +73,7 @@ func TestAPageWithoutADomainLearnsWhichThereAre(t *testing.T) {
 	page := Article{Kind: "runbook", Questions: []string{"\u6c34\u6cf5", "pump"},
 		Markdown: "# Pump\n\n\u6c34\u6cf5 pump\n\n## Evidence\n- 2026-01-01 test Checked."}
 	s := newStore(t, "local", map[string]string{domain("optics"): `{"name":"Optics"}`, domain("hydraulics"): `{"name":"Hydraulics"}`})
-	if _, err := s.engine.Create(t.Context(), page, "test/fixture"); err == nil || !strings.HasSuffix(err.Error(), "the store has: hydraulics, optics") {
+	if _, err := s.engine.Create(t.Context(), page, "test/fixture"); err == nil || !strings.HasSuffix(err.Error(), `the store has: "hydraulics", "optics"`) {
 		t.Fatalf("create: %v", err)
 	}
 	s = newStore(t, "local", map[string]string{domain("optics"): `{"name":"Optics"}`})

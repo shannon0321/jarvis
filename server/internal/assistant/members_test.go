@@ -382,7 +382,7 @@ func TestANamedAgentJoinsTheAgentsAtWorkAsAMember(t *testing.T) {
 	}
 	// A criterion the to-do does not have is refused before anything is sent.
 	f.setSessions("mac", proto.Session{SessionID: "helper-00002", MachineID: "mac", Cwd: "/code/web", Agent: "claude", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()})
-	if _, err := giveTask(t, s, "conv1", "helper-00002", "x", map[string]any{"title": "more", "machine": "mac", "todo_id": todo.ID, "done_when": []string{"7"}}); err == nil || !strings.Contains(err.Error(), "none of the to-do's") || !strings.Contains(err.Error(), "1. PR 合并到 master") {
+	if _, err := giveTask(t, s, "conv1", "helper-00002", "x", map[string]any{"title": "more", "machine": "mac", "todo_id": todo.ID, "done_when": []string{"7"}}); err == nil || !strings.Contains(err.Error(), "none of the to-do's") || !strings.Contains(err.Error(), `1. "PR 合并到 master"`) {
 		t.Fatalf("an unknown criterion: %v", err)
 	}
 	if got := deliveredTo(f, "helper-00002"); len(got) != 0 || len(todoWorkingMembers(todoNow(s, todo.ID))) != 2 {
