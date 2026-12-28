@@ -148,8 +148,8 @@ export function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const token = getToken();
   if (cold && token) {
-    // Give a fast hello the only read. If it takes longer, show the REST snapshots while waiting for the socket.
-    // The normal hello refresh still covers changes between these snapshots and the start of the event stream.
+    // Give a fast hello the only read. If it takes longer, show the main conversation from its REST snapshot while waiting for
+    // the socket; the hello's refresh still covers what changed since. The lists wait: only the hello says how they come.
     sidebarTimer = setTimeout(() => {
       if (owner !== credentialOwner()) return;
       consumer.coldStart();

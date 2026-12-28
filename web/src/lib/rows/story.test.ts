@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getCachedDecisions, resetCachedDecisions } from "../decisions";
+import { getFeedState, loadFeed } from "../feed";
 import { runtimeIdentity, runtimeOrder, runtimeSessions } from "../runtime-list";
 import { SessionList } from "../session-list";
 import { cardSessionRow, connect, getSession, getState, putTodo, refreshTodos, removeTodo, reset } from "../store";
@@ -229,6 +230,48 @@ describe("to-dos as rows", () => {
     expect(shown()).toEqual(["t:t"]);
     expect(getState().todosError).toBeNull();
     expect(asked("/todos")).toHaveLength(1);
+  });
+
+  it("asks for no to-dos before the hello, not for Main's feed either, and reads them once after it", async () => {
+    const main = "main-chat";
+    vi.stubGlobal("localStorage", { getItem: () => "own-login", setItem: () => {}, removeItem: () => {} }); // the feed it reads goes with it
+    answers["/assistant"] = () => ({ manager: "assistant", machine_id: "box", main, conversations: [] });
+    answers[`/assistant/conversations/${main}/feed`] = () => ({ items: [{ id: "f1", conversation: main, at: "2030-01-01T00:00:00Z", kind: "receipt", ref: "t", body: { title: "t", state: "done" } }], plans: [] });
+    answers["/rows"] = rowsAnswer({ "todo/assistant": { digest: "d1", rows: [todo("t")] } });
+    connect();
+    Socket.last.onopen?.();
+    await settle(300);
+    expect(getState().assistant?.main).toBe(main); // Main is drawn from the request
+    await loadFeed(main);
+    expect(getFeedState().feeds[main]).toHaveLength(1);
+    await settle(5_000);
+    expect(asked("/todos")).toEqual([]);
+    Socket.last.push(hello({ sets: [set("todo", "assistant", "d1")], legacy: [] }));
+    await settle(FRAME);
+    expect(shown()).toEqual(["t:t"]);
+    await settle(10_000);
+    expect(asked("/rows")).toHaveLength(1);
+    expect(asked("/todos")).toEqual([]);
+  });
+
+  it("asks for nothing a second time while the rows are on their way", async () => {
+    let arrive = () => {};
+    answers["/rows"] = (url) => new Response(new ReadableStream({ start(body) {
+      const page = rowsAnswer({ "todo/assistant": { digest: "d1", rows: [todo("t")] }, "decision/assistant": { digest: "d", rows: [] }, "pairing/assistant": { digest: "p", rows: [] }, "session/m": { digest: "s", rows: [] } })(url);
+      arrive = () => { body.enqueue(new TextEncoder().encode(JSON.stringify(page))); body.close(); };
+    } }), { headers: { "Content-Type": "application/json" } });
+    await open({ sets: [set("todo", "assistant", "d1"), set("decision", "assistant", "d"), set("pairing", "assistant", "p"), set("session", "m", "s")], legacy: [] });
+    const lists = () => ["/todos", "/decisions", "/a2a/pairing-requests", "/sessions"].flatMap(asked);
+    await settle(30_000);
+    await vi.dynamicImportSettled();
+    await settle();
+    expect(lists()).toEqual([]);
+    arrive();
+    await settle(FRAME);
+    expect(shown()).toEqual(["t:t"]);
+    await settle(10_000);
+    expect(lists()).toEqual([]);
+    expect(asked("/rows")).toHaveLength(1);
   });
 
   it("keeps a loaded list through a failed read by request, and asks again quietly a few times", async () => {

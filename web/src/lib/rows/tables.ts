@@ -25,7 +25,7 @@ interface RowSet extends SetName {
 }
 
 export interface RowsPort {
-  read(sets: readonly SetName[]): Promise<RowsPage>;
+  read(sets: readonly SetName[], signal: AbortSignal): Promise<RowsPage>;
   /** Runs `run` after `ms`; returns what cancels it. */
   after(ms: number, run: () => void): () => void;
   visible(): boolean;
@@ -52,8 +52,8 @@ export class RowTables {
   private sets = new Map<string, RowSet>();
   private granted = false;
   private legacy: ReadonlySet<string> = new Set();
-  private generation = 0;
-  private reading = false;
+  /** The read whose answer is on its way. */
+  private reading?: AbortController;
   private failures = 0;
   private timer?: () => void;
   private due = Infinity;
@@ -98,16 +98,8 @@ export class RowTables {
     }
     this.port.mode();
     this.schedule(0);
-    this.coldTimer?.();
-    this.coldTimer = undefined;
     this.wentCold.clear();
-    if (this.granted) this.coldTimer = this.port.after(COLD_MS, () => {
-      for (const kind of this.kinds) {
-        if (!this.on(kind) || this.loaded(kind)) continue;
-        this.wentCold.add(kind);
-        this.port.cold(kind);
-      }
-    });
+    this.awaitFirst();
   }
 
   frame(frame: RowsFrame): void {
@@ -201,9 +193,24 @@ export class RowTables {
     this.port.changed(set, ids);
   }
 
+  /** The kinds no set came of yet, which the page has not read the old way either. */
+  private missing(): string[] { return this.kinds.filter((kind) => this.on(kind) && !this.loaded(kind) && !this.wentCold.has(kind)); }
+
+  /** Gives the first set of each kind COLD_MS to come, then has the page read that list the old way. It runs only while no answer is
+   *  on its way: a second download beside a slow one makes both slower. */
+  private awaitFirst(): void {
+    this.coldTimer?.();
+    this.coldTimer = this.missing().length ? this.port.after(COLD_MS, () => {
+      for (const kind of this.missing()) {
+        this.wentCold.add(kind);
+        this.port.cold(kind);
+      }
+    }) : undefined;
+  }
+
   private stopReading(): void {
-    this.generation++;
-    this.reading = false;
+    this.reading?.abort();
+    this.reading = undefined;
     this.timer?.();
     this.timer = undefined;
     this.due = Infinity;
@@ -227,16 +234,16 @@ export class RowTables {
     const wanted = [...this.sets.values()].filter((set) => set.dirty && set.hub !== undefined);
     if (!wanted.length) return;
     if (!this.port.visible()) { this.waitsForPage = true; return; }
-    const generation = this.generation;
-    this.reading = true;
+    const reading = this.reading = new AbortController();
+    this.coldTimer?.();
     for (const set of wanted) {
       set.held = []; // the hub had made these when it answers
       set.news = false;
     }
     // A failed read says nothing of the rows: the lists keep what they have, and a cold one says its own read's error.
-    const page = await this.port.read(wanted.map(({ kind, scope }) => ({ kind, scope }))).catch(() => undefined);
-    if (generation !== this.generation) return;
-    this.reading = false;
+    const page = await this.port.read(wanted.map(({ kind, scope }) => ({ kind, scope })), reading.signal).catch(() => undefined);
+    if (this.reading !== reading) return;
+    this.reading = undefined;
     if (page) {
       const answered = new Map(page.sets.map((set) => [keyOf(set.kind, set.scope), set]));
       for (const set of wanted) {
@@ -248,6 +255,7 @@ export class RowTables {
         else { set.hub = undefined; set.held = []; }
       }
     }
+    this.awaitFirst();
     const behind = [...this.sets.values()].some((set) => set.dirty && set.hub !== undefined);
     this.failures = !page || behind ? this.failures + 1 : 0;
     // The last try is not followed by another by itself.

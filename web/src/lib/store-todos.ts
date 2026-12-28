@@ -199,6 +199,7 @@ export function removeTodo(todo: Todo) {
 let pushed: { owner: string; again: boolean } | undefined;
 
 export function todosPushed() {
+  if (!rowsAnswered()) return; // the hello on its way reads the list, or brings its rows
   if (rowsOn("todo") && !rowsCold("todo")) return; // the changed rows themselves come
   const owner = credentialOwner();
   if (pushed?.owner === owner) {

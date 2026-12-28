@@ -54,11 +54,11 @@ function changed({ kind, scope }: SetName, ids: readonly string[]): void {
 const shown = () => typeof document === "undefined" || document.visibilityState !== "hidden";
 
 const tables = new RowTables(KINDS, {
-  async read(sets) {
+  async read(sets, signal) {
     const asked = credentialOwner();
     const query = new URLSearchParams();
     if (sets.length <= NAMED_SETS_MOST) for (const { kind, scope } of sets) query.append("set", `${kind}/${scope}`);
-    const page = decodeRowsPage(await api<unknown>(`/rows${query.size ? `?${query}` : ""}`));
+    const page = decodeRowsPage(await api<unknown>(`/rows${query.size ? `?${query}` : ""}`, { signal }));
     // Another login's rows never reach this one's tables.
     if (!page || asked !== credentialOwner() || asked !== owner) throw new Error(t("paged-agents.invalid_page"));
     return page;

@@ -29,7 +29,7 @@ import { dispatchSessionStream, itemWatchCursor, reconnectSessionStreams, resetS
 import { getSession, invalidateSessionLists, lookUpTaskAgents, markConversationDeleted, pushSession, pushSessionDelta, replaceMachineSessions, resetSessionRows, setSessionListMode } from "./store-sessions";
 import { appSocketReady, configureAppSocket, receiptsAllowed, resetAppSocket, send } from "./store-socket";
 import { applyPendingSessions, resetState, set, state, subscribe, useStore, type State } from "./store-state";
-import { refreshTodos, resetTodoReads, todosPushed } from "./store-todos";
+import { resetTodoReads, todosPushed } from "./store-todos";
 import { id, list, string } from "./wire-guards";
 import type { AgentLaunch } from "./new-agent";
 
@@ -278,10 +278,7 @@ onRuntimeChanges((upsert, remove) => cardRowsChanged(upsert, remove.map(runtimeR
 configureAppSocket({
   receive: dispatchFrame,
   opening: resetSessionText,
-  coldStart() {
-    void refreshAssistant().catch(() => {});
-    void refreshTodos();
-  },
+  coldStart: () => void refreshAssistant().catch(() => {}),
   visible: resumeListDisplay,
 });
 

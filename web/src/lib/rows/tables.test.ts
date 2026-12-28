@@ -94,11 +94,11 @@ class TruthHub {
   }
 }
 
-function page(kinds = ["todo"], read?: (names: readonly SetName[]) => Promise<RowsPage>) {
+function page(kinds = ["todo"], read?: (names: readonly SetName[], signal: AbortSignal) => Promise<RowsPage>) {
   const clock = fakeClock();
   const seen = { reads: [] as (readonly SetName[])[], changed: [] as { set: SetName; ids: readonly string[] }[], cold: [] as string[], modes: 0, visible: true };
   const tables = new RowTables(kinds, {
-    read: (names) => { seen.reads.push(names); return read ? read(names) : new Promise(() => {}); },
+    read: (names, signal) => { seen.reads.push(names); return read ? read(names, signal) : new Promise(() => {}); },
     after: clock.after, visible: () => seen.visible,
     changed: ({ kind, scope }, ids) => seen.changed.push({ set: { kind, scope }, ids }),
     mode: () => { seen.modes++; }, cold: (kind) => seen.cold.push(kind),
@@ -285,6 +285,36 @@ describe("the rules of a set", () => {
     expect(tables.isCold("todo")).toBe(false);
   });
 
+  it("asks for no list the old way while an answer is on its way, however long it takes", async () => {
+    let give: (page: RowsPage) => void = () => {};
+    const { tables, clock, seen } = page(["todo"], () => new Promise((done) => { give = done; }));
+    tables.hello(hello("d1"));
+    await clock.advance(COLD_MS * 10);
+    expect(seen.cold).toEqual([]);
+    give(answer("d1", [{ id: "x", row: row(1) }]));
+    await clock.advance(COLD_MS * 10);
+    expect(rowsOf(tables, "todo", "a")).toEqual({ x: { n: 1 } });
+    expect(seen.cold).toEqual([]);
+    expect(seen.reads).toHaveLength(1);
+  });
+
+  it("waits out a slow answer without a kind, and the read of a set named meanwhile, before it asks for that kind's list", async () => {
+    const gives: ((page: RowsPage) => void)[] = [];
+    const { tables, clock, seen } = page(["session", "todo", "decision"], () => new Promise((done) => { gives.push(done); }));
+    tables.hello({ sets: [{ kind: "session", scope: "m", digest: "s1" }], legacy: [] });
+    await clock.advance(COLD_MS * 2);
+    tables.frame({ is: "ready", kind: "todo", scope: "a", digest: "d1" }); // its owner is back: a read of it follows this one
+    gives[0]!({ event_stream: "s", event_seq: 1, sets: [{ kind: "session", scope: "m", digest: "s1", rows: [] }] });
+    await clock.advance(COLD_MS * 2);
+    expect(seen.reads.map((names) => names.map(({ kind }) => kind))).toEqual([["session"], ["todo"]]);
+    expect(seen.cold).toEqual([]);
+    gives[1]!(answer("d1", []));
+    await clock.advance(COLD_MS - 1);
+    expect(seen.cold).toEqual([]);
+    await clock.advance(1);
+    expect(seen.cold).toEqual(["decision"]);
+  });
+
   it("takes a list the old way for the kinds the hub names, and drops a set whose owner is gone", async () => {
     const { tables, clock, seen } = page(["todo"], async () => answer("d1", [{ id: "x", row: row(1) }]));
     expect(tables.on("todo")).toBe(false);
@@ -311,5 +341,22 @@ describe("the rules of a set", () => {
     give(answer("d1", [{ id: "x", row: row(1) }]));
     await clock.advance(1_000);
     expect(tables.of("todo")).toEqual([]);
+  });
+
+  it("cancels the answer on its way when the connection comes back, before it asks again", async () => {
+    const asked: AbortSignal[] = [];
+    const { tables, clock } = page(["todo"], (_, signal) => new Promise((done, fail) => {
+      asked.push(signal);
+      signal.addEventListener("abort", () => fail(signal.reason));
+      if (asked.length === 2) done(answer("d2", [{ id: "x", row: row(2) }]));
+    }));
+    tables.hello(hello("d1"));
+    await clock.advance(COLD_MS);
+    expect(asked.map((signal) => signal.aborted)).toEqual([false]);
+    tables.hello(hello("d2"));
+    expect(asked.map((signal) => signal.aborted)).toEqual([true]);
+    await clock.advance(10 * COLD_MS);
+    expect(asked.map((signal) => signal.aborted)).toEqual([true, false]);
+    expect(rowsOf(tables, "todo", "a")).toEqual({ x: { n: 2 } });
   });
 });
