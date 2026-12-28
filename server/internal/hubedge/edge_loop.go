@@ -217,7 +217,7 @@ func (e *edge) switchTo(r switchReq) error {
 }
 
 // overlaps: old may be drained rather than released when green takes over: both speak drain (protocol 2), green's
-// standby said it changes nothing the two would share (Overlap: no migration, no storage cutover), and this is not a
+// standby said it changes nothing the two would share (Overlap: no migration), and this is not a
 // way back (a rollback replaces a slot that may be hanging, as fast as it can). Anything else is the strict order.
 func (e *edge) overlaps(old, green *proc, kind string) bool {
 	return !e.o.Strict && old != nil && old.alive() && old.hello.Proto >= 2 && green.hello.Proto >= 2 && green.overlap &&

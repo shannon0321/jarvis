@@ -57,7 +57,6 @@ The server is built from these Go modules (server/go.mod), each under its own li
   github.com/coder/websocket                ISC
   github.com/creack/pty                     MIT
   github.com/fsnotify/fsnotify              BSD-3-Clause
-  github.com/jackc/pgx/v5                   MIT
   github.com/klauspost/compress             BSD-3-Clause, parts Apache-2.0 and MIT
   github.com/lengzhao/jiebago               MIT
   github.com/lnquy/cron                     MIT

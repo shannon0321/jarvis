@@ -21,10 +21,11 @@ func Path(home, dir, name string) string {
 	return filepath.Join(dir, name)
 }
 
-var ErrMigrationRequired = errors.New("migrate the legacy database before starting")
+// ErrMigrationRequired: starting would open an empty file and lose sight of what the old database held.
+var ErrMigrationRequired = errors.New("the configuration names an old PostgreSQL database, which this version cannot import: restore the SQLite file from a backup")
 
-// Resolve returns the database to open. Old configurations must point to a
-// populated migration result before the new runtime can start.
+// Resolve returns the database to open. A configuration that names an old
+// PostgreSQL database (legacy) needs its SQLite file to be there already.
 func Resolve(home, dir, name, legacy string) (string, error) {
 	if dir != "" && !filepath.IsAbs(dir) {
 		return "", errors.New("database directory must be absolute")

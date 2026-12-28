@@ -46,7 +46,7 @@ var Shared = []string{"internal/acceptloop", "internal/aiwire", "internal/apierr
 	"internal/bus", "internal/channel", "internal/clitext", "internal/compat", "internal/connectorwire", "internal/conversationlog", "internal/db", "internal/dbpath",
 	"internal/devicewire", "internal/dialogwire", "internal/errreport", "internal/extwire", "internal/i18n",
 	"internal/identity", "internal/keylock", "internal/launcherdiag", "internal/lazyre", "internal/link", "internal/managerconf", "internal/memtrim", "internal/modelretry", "internal/netaddr",
-	"internal/netproxy", "internal/nodeproto", "internal/operations/backup", "internal/operations/storagecutover", "internal/osproc", "internal/pgjson", "internal/preview", "internal/procinfo", "internal/procs", "internal/prompts",
+	"internal/netproxy", "internal/nodeproto", "internal/operations/backup", "internal/osproc", "internal/pgjson", "internal/preview", "internal/procinfo", "internal/procs", "internal/prompts",
 	"internal/proto", "internal/redact", "internal/rpc", "internal/screen", "internal/secretkey", "internal/selfsettings", "internal/sessionhistory", "internal/sessionlist", "internal/sessionorigin", "internal/sessionsearch", "internal/streams",
 	"internal/textfmt", "internal/tokenuse", "internal/transcript", "internal/turnmodel", "internal/update"}
 

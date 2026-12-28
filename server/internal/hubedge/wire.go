@@ -83,8 +83,8 @@ type Msg struct {
 	Edge    string `json:"edge,omitempty"` // status: the edge's own version (Version and Build are the serving slot's)
 	OK      bool   `json:"ok,omitempty"`
 	Reason  string `json:"reason,omitempty"`
-	// Overlap: standby, this slot would apply no migration to the database the serving slot uses and runs no
-	// storage cutover, so the serving one may be drained rather than released; done, the switch drained it.
+	// Overlap: standby, this slot would apply no migration to the database the serving slot uses, so the serving one
+	// may be drained rather than released; done, the switch drained it.
 	Overlap bool `json:"overlap,omitempty"`
 }
 

@@ -28,14 +28,14 @@ import (
 //	               the edge to switch (the answer says how that went); /stream pauses after its first chunk at a test gate
 //	               and ends it with "end <name> <slot>". Their standby says Overlap (no migration).
 //	m2             v2 with a migration: its standby does not say Overlap
+//	m3             the same, and its migration lasts until the test ends it (envTestMigration); POST /op keeps its body
 //	bad-standby    exits before it says standby
 //	bad-activate   says standby, then fails when activated
 //
 // Drained, a slot closes its listener, says drained and lets its requests finish; released, it gives them 2 s.
 const envTestPort = "HUBEDGE_TEST_PORT"
-const envTestControl = "HUBEDGE_TEST_CONTROL"
-const envTestCutover = "HUBEDGE_TEST_CUTOVER"
-const envTestOrder = "HUBEDGE_TEST_ORDER" // a file each slot appends "activate <name>" and "exit <name>" to
+const envTestMigration = "HUBEDGE_TEST_MIGRATION" // the directory m3 and its test meet in
+const envTestOrder = "HUBEDGE_TEST_ORDER"         // a file each slot appends "activate <name>" and "exit <name>" to
 
 func TestMain(m *testing.M) {
 	if os.Getenv(EnvSlot) != "" {
@@ -54,9 +54,6 @@ func fakeSlot(name string) int {
 	if n, err := strconv.Atoi(strings.TrimLeft(name, "vm")); err == nil {
 		build = int64(n)
 	}
-	if name == "cutover" {
-		build = 2
-	}
 	s.Hello(name, build)
 	if name == "bad-standby" {
 		return 1
@@ -72,47 +69,13 @@ func fakeSlot(name string) int {
 		s.Failed("cannot migrate")
 		return 1
 	}
-	address := "127.0.0.1:" + os.Getenv(envTestPort)
-	cutover := os.Getenv(envTestCutover)
-	if name == "cutover" {
-		if s.Standby {
-			if err := os.WriteFile(filepath.Join(cutover, "old-exited"), nil, 0600); err != nil {
-				return 2
-			}
-			for deadline := time.Now().Add(5 * time.Second); ; {
-				if _, err := os.Stat(filepath.Join(cutover, "release-import")); err == nil {
-					break
-				}
-				if time.Now().After(deadline) {
-					return 2
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			if err := s.PrepareListeners(address); err != nil {
-				s.Failed(err.Error())
-				return 2
-			}
-			defer s.ClosePrepared()
-			s.Ready()
-			if err := s.AwaitActive(context.Background(), os.Getenv(envTestControl), build); err != nil {
-				s.Failed(err.Error())
-				return 2
-			}
-			if err := os.WriteFile(filepath.Join(cutover, "authority"), []byte("commit"), 0600); err != nil {
-				return 2
-			}
-			if _, err := os.Stat(filepath.Join(cutover, "crash")); err == nil {
-				if err := os.WriteFile(filepath.Join(cutover, "new-write"), []byte("committed SQLite state"), 0600); err != nil {
-					return 2
-				}
-				return 1 // the legacy edge must retry this binary, never the previous PostgreSQL one
-			}
-		} else if raw, err := os.ReadFile(filepath.Join(cutover, "authority")); err != nil || string(raw) != "commit" {
-			s.Failed("storage authority has not committed")
+	migration := os.Getenv(envTestMigration)
+	if name == "m3" {
+		if err := os.WriteFile(filepath.Join(migration, "began"), nil, 0o600); err != nil || !appears(filepath.Join(migration, "end")) {
 			return 2
 		}
 	}
-	ln, err := s.Listen(address)
+	ln, err := s.Listen("127.0.0.1:" + os.Getenv(envTestPort))
 	if err != nil {
 		s.Failed(err.Error())
 		return 1
@@ -125,8 +88,8 @@ func fakeSlot(name string) int {
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/op":
-			if name != "cutover" || r.Method != http.MethodPost {
-				http.Error(w, "wrong storage epoch", http.StatusConflict)
+			if name != "m3" || r.Method != http.MethodPost {
+				http.Error(w, "not the migrated slot", http.StatusConflict)
 				return
 			}
 			body, err := io.ReadAll(r.Body)
@@ -134,7 +97,7 @@ func fakeSlot(name string) int {
 				http.Error(w, "request body", http.StatusBadRequest)
 				return
 			}
-			f, err := os.OpenFile(filepath.Join(cutover, "queued-op"), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+			f, err := os.OpenFile(filepath.Join(migration, "op"), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 			if err != nil {
 				http.Error(w, "operation processed twice", http.StatusConflict)
 				return
@@ -201,6 +164,16 @@ func fakeSlot(name string) int {
 	return 0
 }
 
+// appears waits for a file the other side of a test writes.
+func appears(path string) bool {
+	for deadline := time.Now().Add(7 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // note appends "<what> <name>" to the order file, when the test keeps one.
 func note(name, what string) {
 	if path := os.Getenv(envTestOrder); path != "" {
@@ -250,7 +223,6 @@ func startEdge(t *testing.T, first string, tweak func(*Options)) *testEdge {
 	t.Setenv(envTestPort, port)
 	te := &testEdge{t: t, dir: dir, url: "http://" + ln.Addr().String(), control: filepath.Join(dir, "control.sock"),
 		done: make(chan error, 1), logs: &strings.Builder{}}
-	t.Setenv(envTestControl, te.control)
 	o := Options{Listeners: []net.Listener{ln}, Binary: te.binary(first), RunDir: filepath.Join(dir, "run"),
 		Control: te.control, Version: "edge-test",
 		Logf: func(f string, a ...any) {
@@ -535,17 +507,20 @@ func tcpPair(t *testing.T) (*net.TCPConn, *net.TCPConn) {
 	return a.(*net.TCPConn), b.(*net.TCPConn)
 }
 
-func TestCutoverForwardsAnAcceptedRequestOnlyToTheCommittedSlot(t *testing.T) {
-	cutover := t.TempDir()
-	t.Setenv(envTestCutover, cutover)
+// Nothing serves while a strict switch waits for the new slot's migration: a request that comes then is held, and the
+// new slot alone gets it, once.
+func TestARequestDuringAMigrationReachesOnlyTheMigratedSlot(t *testing.T) {
+	migration := t.TempDir()
+	t.Setenv(envTestMigration, migration)
 	te := startEdge(t, "v1", nil)
-	te.waitFor("v1")
 	switchDone := make(chan error, 1)
 	go func() {
-		_, err := Switch(te.control, te.binary("cutover"), te.binary("v1"), 10*time.Second, nil)
+		_, err := Switch(te.control, te.binary("m3"), te.binary("v1"), 10*time.Second, nil)
 		switchDone <- err
 	}()
-	waitCutoverMarker(t, cutover, "old-exited")
+	if !appears(filepath.Join(migration, "began")) {
+		t.Fatal("the new slot never began its migration")
+	}
 	const operation = "fixture operation"
 	gotConn := make(chan struct{}, 1)
 	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { gotConn <- struct{}{} }}
@@ -569,14 +544,14 @@ func TestCutoverForwardsAnAcceptedRequestOnlyToTheCommittedSlot(t *testing.T) {
 	select {
 	case <-gotConn:
 	case err := <-response:
-		t.Fatalf("request failed before activation: %v", err)
+		t.Fatalf("request failed during the migration: %v", err)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if _, err := os.Stat(filepath.Join(cutover, "queued-op")); !os.IsNotExist(err) {
-		t.Fatal("the old slot processed a request during cutover")
+	if _, err := os.Stat(filepath.Join(migration, "op")); !os.IsNotExist(err) {
+		t.Fatal("a slot processed the request before the migration ended")
 	}
-	if err := os.WriteFile(filepath.Join(cutover, "release-import"), nil, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(migration, "end"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-switchDone; err != nil {
@@ -585,46 +560,23 @@ func TestCutoverForwardsAnAcceptedRequestOnlyToTheCommittedSlot(t *testing.T) {
 	if err := <-response; err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := os.ReadFile(filepath.Join(cutover, "queued-op")); err != nil || string(raw) != operation {
-		t.Fatalf("queued operation was not delivered exactly once: %q %v", raw, err)
+	if raw, err := os.ReadFile(filepath.Join(migration, "op")); err != nil || string(raw) != operation {
+		t.Fatalf("the held request was not delivered exactly once: %q %v", raw, err)
 	}
 }
 
-func TestCutoverDoesNotReturnToPostgresAfterTheCandidateWrites(t *testing.T) {
-	cutover := t.TempDir()
-	t.Setenv(envTestCutover, cutover)
-	for _, name := range []string{"release-import", "crash"} {
-		if err := os.WriteFile(filepath.Join(cutover, name), nil, 0600); err != nil {
-			t.Fatal(err)
-		}
+// A slot that crashes once it serves is started again on its own binary: the one before it may not know what this one
+// already wrote.
+func TestACrashedSlotStartsAgainOnItsOwnBinary(t *testing.T) {
+	te := startEdge(t, "v1", nil)
+	if _, err := Switch(te.control, te.binary("v2"), te.binary("v1"), 10*time.Second, nil); err != nil {
+		t.Fatal(err)
 	}
-	t.Run("legacy edge restart of the failed slot", func(t *testing.T) {
-		te := startEdge(t, "v1", nil)
-		if _, err := Switch(te.control, te.binary("cutover"), te.binary("v1"), 10*time.Second, nil); err != nil {
-			t.Fatal(err)
-		}
-		waitCutoverMarker(t, cutover, "new-write")
-		te.waitFor("cutover")
-	})
-	t.Run("fresh edge started from the staged candidate", func(t *testing.T) {
-		te := startEdge(t, "cutover", nil)
-		te.waitFor("cutover")
-		if raw, err := os.ReadFile(filepath.Join(cutover, "new-write")); err != nil || string(raw) != "committed SQLite state" {
-			t.Fatalf("the write was lost on a restart: %q %v", raw, err)
-		}
-	})
-}
-
-func waitCutoverMarker(t *testing.T, directory, name string) {
-	t.Helper()
-	deadline := time.Now().Add(7 * time.Second)
-	for {
-		if _, err := os.Stat(filepath.Join(directory, name)); err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("cutover did not reach %s", name)
-		}
-		time.Sleep(10 * time.Millisecond)
+	crashed := strings.Fields(te.waitFor("v2"))[1]
+	if body, err := te.get("/crash"); err == nil {
+		t.Fatalf("the slot answered %q instead of crashing", body)
+	}
+	if next := strings.Fields(te.waitFor("v2"))[1]; next == crashed {
+		t.Fatalf("slot %s still serves after its crash", next)
 	}
 }

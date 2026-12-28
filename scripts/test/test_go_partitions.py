@@ -61,7 +61,7 @@ class PartitionTests(unittest.TestCase):
         self.assertEqual(gp.PACKAGES["./internal/db"], 8)
         for name in ("./internal/db", "./internal/db/", module):
             self.assertEqual(gp.partitioned(name), "./internal/db")
-        for name in (module + "/dbtest", module + "/legacyimport", "./internal/db/dbtest",
+        for name in (module + "/dbtest", module + "/wiringstore", "./internal/db/dbtest",
                      "github.com/example/persona/server/internal/hub/db"):
             self.assertFalse(gp.is_partitioned(name), name)
 

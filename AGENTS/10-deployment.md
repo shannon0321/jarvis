@@ -91,7 +91,7 @@ contains its commit, which is going back.
 | Leaves the node service of the hub's machine alone: it sends no signal and restarts nothing, and beside a Hub that runs as `persona-hub` it does not replace the resident node's `personad` | The manager's rollout updates that computer first ("Computers that update themselves") |
 | Stages the build of each named computer beside its running one (`personad.staged`: checksum and `version` run there). After the switch it goes in place and the resident is asked for a verified reload (`node-launchd.sh restart-verify`) | The script reads the version from the serving controller (the resident host) for up to 15 s and reports `pending_reload` while the host still finishes work it runs itself: headless conversations, built-in companions still in the host, starts and launcher switches (`reload.HostWork`). Terminal Agents and drivers in runners never hold it back and keep running through the activation |
 | Reads back the commit that the hub answers with and the page it serves, then prints a line for the Manager and one for each machine (`controller current / 2 draining sessions`, from the update view's `release`) | A `pending_reload`, an outdated controller or a draining count is not a failure: the controller activates once its host's own work ends, and old runners finish their sessions there |
-| Starts the runtime with two SQLite files under `PERSONA_HOME/db` | A legacy PostgreSQL install requires a verified import before either process starts |
+| Starts the runtime with two SQLite files under `PERSONA_HOME/db` | A configuration that still names a PostgreSQL database starts only when both files are there: this version cannot import one |
 
 ### Rolling back
 
@@ -138,7 +138,7 @@ is stopped. That is the owner's decision.
 The edge starts the new hub next to the one serving and lets it check itself (its configuration, its database) before
 anything changes. Its standby then says whether it would apply a migration to the hub's database: it overlaps only when
 the migrations it carries are exactly the ones the database recorded (`server/internal/hub/overlap`); any difference,
-an error while telling, a storage cutover or a way back after a failed update is the strict order.
+an error while telling or a way back after a failed update is the strict order.
 
 | Order | What happens | What a client sees |
 | --- | --- | --- |
@@ -207,34 +207,7 @@ patching forward on a live system.
 - Put a machine name, address, token or account into the repository, a log or a commit message. The privacy scan
   blocks the commit.
 
-## Moving an installed PostgreSQL runtime to SQLite
-
-Rehearse the exact candidate pair and verify both stores before the deployment lock. Legacy configurations stay in
-place for the importer and rollback before the SQLite writer boundary. The native Linux or macOS Hub edge must
-already be running. The Manager must run as an independent service with its resident node keeping managed turns.
-
-Under the Hub publish lock, arm a private `releases/hub/sqlite-cutover/<full candidate commit>/plan.json` under
-`PERSONA_HOME`. It contains `commit`, the verified `rehearsal_dir`, the configured `database_dir`, and the
-`importer_sha256` of the staged `persona-migrate-sqlite` in that same private directory. The final data directory
-must not yet exist. The plan is applied only to its exact commit.
-
-- Install the candidate Manager at the watched executable path. The old Manager waits for idle, drains and
-  replaces itself. Verify `manager-drained` is the PID of the service using the candidate Manager inode. The
-  candidate waits without opening a database or accepting work.
-- Stage the candidate Hub at the installed startup path and retain the old binary as the explicit pre-activation
-  fallback. Verify the service startup path resolves to the staged candidate so a restart cannot reopen PostgreSQL
-  during the handoff. Ask the live edge to switch using the native `hub switch` command.
-- The standby verifies the staged importer and both rehearsal files. The edge holds new connections and waits
-  for the old Hub's process to exit. The new slot then verifies quiescent PostgreSQL sources, reruns the import
-  and publishes the exact SQLite pair. It binds its listeners, reads back its active PID and build from the edge,
-  and records `sqlite-authoritative` before startup writes. The edge may queue new connections for up to 60 seconds.
-- Verify Hub health on the candidate commit, then write the candidate commit followed by a newline to the
-  mode-0600 `activate-manager` file. The Manager rechecks the authority marker and the two databases before
-  connecting. Read back its executable version and verify its bus, devices and data.
-- Before the authority marker, a failed switch may return to the preserved PostgreSQL binaries. After the marker,
-  restart or fix the SQLite candidate using the published files. PostgreSQL is left untouched and cannot receive
-  later SQLite writes through a binary rollback. Never restart an old binary over the previous databases after
-  authority changes. Retain the old data, the verified candidate pair and activation evidence separately.
+## Backups
 
 The offline drill `scripts/test/backup_restore_drill.py --execute --binary /path/to/personad` uses an isolated
 SQLite fixture and compares database rows and runtime files after restore. Running `personad backup create`

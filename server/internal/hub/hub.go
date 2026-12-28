@@ -19,7 +19,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/hub/overlap"
 	"github.com/shannon0321/jarvis/server/internal/hub/syncrows"
 	"github.com/shannon0321/jarvis/server/internal/hubedge"
-	"github.com/shannon0321/jarvis/server/internal/operations/storagecutover"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
@@ -239,13 +238,6 @@ func Run(ctx context.Context, b update.Build) error {
 	cfg, err := LoadConfig()
 	if err != nil {
 		return err
-	}
-	if plan, err := storagecutover.Load(cfg.dir, b.Commit); err != nil {
-		return err
-	} else if plan != nil {
-		if err := plan.RequireAuthoritative(); err != nil {
-			return err
-		}
 	}
 	return runConfigured(ctx, b, cfg, updating, nil)
 }

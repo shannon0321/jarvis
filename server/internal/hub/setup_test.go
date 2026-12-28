@@ -768,7 +768,7 @@ func TestSetupStopsWithoutADatabase(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"database_url":"postgres://owner@example.com/old"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.setup(t.Context()); !errors.Is(err, ErrSetupStopped) || !strings.Contains(out.String(), "migrate the legacy database") {
+	if err := e.setup(t.Context()); !errors.Is(err, ErrSetupStopped) || !strings.Contains(out.String(), "names an old PostgreSQL database") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }

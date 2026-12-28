@@ -48,7 +48,6 @@ type Slot struct {
 	failed   chan string // switch_failed reasons
 
 	mu       sync.Mutex
-	prepared map[string]*SlotListener // bound before storage authority changes, keyed by port
 	serving  bool
 	actOnce  sync.Once
 	relOnce  sync.Once
@@ -162,8 +161,8 @@ func (s *Slot) Failed(reason string) { s.send(Msg{T: MsgFailed, Reason: reason})
 func (s *Slot) Confirmed() { s.send(Msg{T: MsgConfirmed}) }
 
 // StandbyReady says a standby slot checked itself, then waits for activate. ErrReleased: told to stop instead.
-// overlap: it would apply no migration to the database the serving slot uses (and runs no storage cutover), so the
-// edge may drain that one rather than release it; false keeps the strict order.
+// overlap: it would apply no migration to the database the serving slot uses, so the edge may drain that one rather
+// than release it; false keeps the strict order.
 func (s *Slot) StandbyReady(ctx context.Context, overlap bool) error {
 	s.send(Msg{T: MsgStandby, Overlap: overlap})
 	select {
@@ -217,68 +216,5 @@ func (s *Slot) Listen(addr string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	prepared := s.prepared[port]
-	delete(s.prepared, port)
-	s.mu.Unlock()
-	if prepared != nil {
-		return prepared, nil
-	}
 	return ListenSlot(path, tcp)
-}
-
-// PrepareListeners binds slots before the edge changes its active pointer.
-// The kernel holds relayed connections until the HTTP server starts accepting.
-func (s *Slot) PrepareListeners(addresses ...string) error {
-	s.prepared = make(map[string]*SlotListener, len(addresses))
-	for _, address := range addresses {
-		if address == "" {
-			continue
-		}
-		_, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return err
-		}
-		if s.prepared[port] != nil {
-			return fmt.Errorf("slot listener port %s is configured twice", port)
-		}
-		listener, err := s.Listen(address)
-		if err != nil {
-			return err
-		}
-		s.prepared[port] = listener.(*SlotListener)
-	}
-	return nil
-}
-
-// ClosePrepared releases listeners that startup did not take over.
-func (s *Slot) ClosePrepared() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, listener := range s.prepared {
-		_ = listener.Close()
-	}
-	s.prepared = nil
-}
-
-// AwaitActive verifies that the edge has committed to this process. A Ready
-// message alone cannot establish that across an edge failure or timeout.
-func (s *Slot) AwaitActive(ctx context.Context, control string, build int64) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		state, err := call(control, Msg{T: MsgStatus}, 250*time.Millisecond, nil)
-		if err == nil && state.PID == os.Getpid() && state.Slot == s.Name && state.Build == build {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("edge did not confirm candidate as active: %w", ctx.Err())
-		case <-s.Released():
-			return ErrReleased
-		case <-ticker.C:
-		}
-	}
 }

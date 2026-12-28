@@ -272,23 +272,6 @@ offers a retry. A historical conversation keeps its recorded launcher and agent 
 - `auto_update_nodes` (default `true`; only an explicit `false` keeps it off): the managers update the computers' nodes by themselves, one at a time once a release has stood 30 minutes, and stop at the first fault (`AGENTS/10-deployment.md` "Computers that update themselves"; the hub hands it over in `devices.config`).
   Off, a node changes only when someone picks **Redeploy** for its computer.
 
-## Importing from PostgreSQL
-
-On the Hub host, run the migration command against a new directory for the rehearsal.
-
-```bash
-persona-migrate-sqlite --from-persona-home --output-dir /path/to/sqlite-rehearsal
-```
-
-The command reads the existing Hub and Manager connection settings in memory. The source connections use
-read-only repeatable-read snapshots. Both SQLite files become visible together after row counts, content
-hashes, sequence cursors and SQLite integrity checks pass. The JSON output contains the verification
-results. Use `--verify-only` to compare an existing pair with an unchanged source, or use
-`--hub-dsn-env` and `--manager-dsn-env` to name environment variables that supply the source connections.
-
-For the final copy, fence PostgreSQL writers first and pass `--require-quiescent`. Keep the existing
-sealing keys, PostgreSQL data and previous backups through cutover. The native handoff and writer boundary are defined in [Deployment](../10-deployment.md#moving-an-installed-postgresql-runtime-to-sqlite).
-
 ## manager.json
 
 A manager's own sections of the configuration are in its `manager.json`, not in `hub.json`: the hub reads none of them (`server/internal/managerconf`). When its `hub.json` still has some, the hub says once at start which: an edit there does nothing.

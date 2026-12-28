@@ -16,7 +16,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
-	"github.com/shannon0321/jarvis/server/internal/operations/storagecutover"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
@@ -134,18 +133,6 @@ func RunBuiltin(ctx context.Context, build update.Build, out io.Writer) error {
 			return ConfigError{errors.New("another persona-manager assistant runs on this data directory as a service already")}
 		}
 		return err
-	}
-	plan, err := storagecutover.Load(home, build.Commit)
-	if err != nil {
-		return ConfigError{err}
-	}
-	if plan != nil {
-		if err := plan.WaitForActivation(ctx); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return ConfigError{err}
-		}
 	}
 	watch := newBinaryWatch(out)
 	for {

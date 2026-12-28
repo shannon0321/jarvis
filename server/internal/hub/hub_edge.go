@@ -11,12 +11,10 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/dbpath"
 	"github.com/shannon0321/jarvis/server/internal/hub/overlap"
 	"github.com/shannon0321/jarvis/server/internal/hubedge"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
-	"github.com/shannon0321/jarvis/server/internal/operations/storagecutover"
 	"github.com/shannon0321/jarvis/server/internal/procs"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
@@ -172,24 +170,12 @@ func RunSlot(ctx context.Context, b update.Build) error {
 	if err != nil {
 		return fail(err)
 	}
-	plan, err := storagecutover.Load(cfg.dir, b.Commit)
-	if err != nil {
-		return fail(err)
-	}
-	if plan != nil && updating {
-		return fail(errors.New("SQLite cutover requires the explicit deployment switch"))
-	}
 	if slot.Standby {
 		cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		unchanged := false // no migration to apply: the serving slot may drain beside this one (never across a cutover)
-		if plan != nil {
-			target := filepath.Dir(dbpath.Path(cfg.dir, cfg.DatabaseDir, dbpath.Hub))
-			err = plan.ValidateStandby(cctx, target)
-		} else {
-			var path string
-			if path, err = cfg.databasePath(); err == nil {
-				unchanged, err = overlap.Check(cctx, path)
-			}
+		unchanged := false // no migration to apply: the serving slot may drain beside this one
+		path, err := cfg.databasePath()
+		if err == nil {
+			unchanged, err = overlap.Check(cctx, path)
 		}
 		cancel()
 		if err != nil {
@@ -200,31 +186,6 @@ func RunSlot(ctx context.Context, b update.Build) error {
 				return nil // not wanted after all
 			}
 			return err
-		}
-		if plan != nil {
-			output, err := plan.Import(ctx)
-			if len(output) != 0 {
-				logger.Printf("SQLite cutover: %s", output)
-			}
-			if err != nil {
-				return fail(err)
-			}
-			defer slot.ClosePrepared()
-			if err := slot.PrepareListeners(cfg.Listen, cfg.Public.TLSListen); err != nil {
-				return fail(err)
-			}
-			slot.Ready()
-			if err := slot.AwaitActive(ctx, ControlPath(), b.Number); err != nil {
-				return fail(err)
-			}
-			if err := plan.MarkAuthoritative(); err != nil {
-				return fail(err)
-			}
-		}
-	}
-	if plan != nil {
-		if err := plan.RequireAuthoritative(); err != nil {
-			return fail(err)
 		}
 	}
 	// The edge's release is the planned stop, like SIGTERM (restart.go beginStop).

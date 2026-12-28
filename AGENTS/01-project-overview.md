@@ -35,7 +35,6 @@ node ◀── unix sockets ──▶ local agents (hooks, MCP server, runtimes)
 | `persona-link` | Connector that keeps a computer reachable from the hub. |
 | `personad` | All of the above in one binary; the entry point services installed earlier still run. |
 | `persona-projects` | A separate team-documents service with its own database. |
-| `persona-migrate-sqlite` | Offline verification and import of legacy PostgreSQL snapshots into the Hub and Manager files. |
 | `password-wasm` | The browser's password client, built to WebAssembly for the web app. |
 
 Hub, manager and node are deployed at different moments, so two parts of different versions talk to each other all
