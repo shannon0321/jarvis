@@ -9,8 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'scripts/deploy/hub-systemd.sh'
+from test_hub_switch_deploy import sent
 
 
 def agents(home: Path) -> dict:
@@ -60,7 +59,7 @@ class HubRestartOnMac(unittest.TestCase):
         (fake / 'launchctl').chmod(0o755)
         env = {**os.environ, 'HOME': str(home), 'PATH': f'{fake}:{os.environ["PATH"]}',
                'PERSONA_HOME': str(home / '.persona')}  # never this machine's, which a session of Persona's inherits
-        return subprocess.run(['/bin/bash', str(SCRIPT)], capture_output=True, text=True, env=env)
+        return sent(env, bash='/bin/bash')
 
     def test_restarts_the_agent_running_this_roots_hub(self):
         with tempfile.TemporaryDirectory() as d:

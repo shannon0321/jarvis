@@ -86,7 +86,8 @@ the clone shares (`scripts/test/gate_record.sh`). Commit before you run the gate
 runs: a run that starts with uncommitted changes, or ends on other code than it started with, records nothing, but an
 edit that is put back before the end goes unnoticed. A record stays in its clone; `git fetch <that clone>
 'refs/release-gate/*:refs/release-gate/*'` takes it to another one. Without a record the `pre-push` hook refuses `main` on
-the public origin and `deploy.sh` refuses to deploy; both name the command to run.
+the public origin, `deploy.sh` refuses to deploy, and `hub-systemd.sh`, run by hand, refuses to switch a hub to the
+build. Each names the command to run.
 
 | Subject | Rule |
 | --- | --- |

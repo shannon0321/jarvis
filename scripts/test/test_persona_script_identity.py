@@ -240,7 +240,8 @@ class PersonaScriptIdentityTests(unittest.TestCase):
             root = home / 'hub profile'
             env = environment(home, PERSONA_HOME=str(root), XDG_CONFIG_HOME=str(config))
             env['PATH'] = str(commands) + ':' + env['PATH']
-            result = subprocess.run(['bash', str(ROOT / 'scripts/deploy/hub-systemd.sh')], env=env, capture_output=True, text=True, timeout=10)
+            from test_hub_switch_deploy import sent
+            result = sent(env, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse((home / '.config').exists())
             self.assertEqual(identity.data_dir(home, identity.service_environment(home, {'XDG_CONFIG_HOME': str(config)}, 'hub')), str(root))
@@ -288,7 +289,8 @@ class PersonaScriptIdentityTests(unittest.TestCase):
             root = home / 'profile $ with " \\ %h'
             env = environment(home, PERSONA_HOME=str(root), **{FORMER_PREFIX + 'HOME': 'ignored'})
             env['PATH'] = str(commands) + ':' + env['PATH']
-            result = subprocess.run(['bash', str(ROOT / 'scripts/deploy/hub-systemd.sh')], env=env, capture_output=True, text=True, timeout=10)
+            from test_hub_switch_deploy import sent
+            result = sent(env, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             unit = home / '.config/systemd/user/personad.service'
             values = identity.service_environment(home, {})

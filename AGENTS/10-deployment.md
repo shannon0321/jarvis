@@ -73,6 +73,8 @@ scripts/deploy/deploy.sh rollback        # put back what the last release on the
 
 This is the one way to release, run in a checkout of the commit. Do not push `main`, copy programs into a state root or
 switch the hub by hand, and do not write a script that does. When the command lacks something, change the command.
+`hub-systemd.sh` asks for the gate's record as well: it puts a build without one live only when the running build already
+contains its commit, which is going back.
 
 | What it does | Consequence for you |
 | --- | --- |

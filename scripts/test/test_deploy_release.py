@@ -219,6 +219,15 @@ class DeployReleaseTests(unittest.TestCase):
         self.deploy()
         self.assertEqual(self.live(), {self.new})
 
+    def test_code_that_changes_while_it_is_built_goes_nowhere(self):
+        self.passed()
+        for meanwhile in ("echo untested > ../code.txt", "echo untested > ../code.txt; git commit -qam untested"):
+            with self.subTest(meanwhile=meanwhile):
+                self.env["MEANWHILE"] = meanwhile
+                self.assertIn("the checkout changed while it was built; nothing was deployed", self.deploy(code=2))
+                self.assertEqual((self.live(), self.main()), ({self.old}, {self.old}))
+                self.git("reset", "-q", "--hard", self.new, cwd=self.work)
+
     def test_a_release_takes_no_other_one_back(self):
         self.passed()
         other = self.git("commit-tree", self.old + "^{tree}", "-p", self.old, "-m", "other", cwd=self.trunk)

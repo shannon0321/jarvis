@@ -5,6 +5,9 @@
 # Usage: sh scripts/test/gate_record.sh tree            print the checkout's tree; fails when it has uncommitted changes
 #        sh scripts/test/gate_record.sh write <tree>    release-gate.sh does this once that tree passed
 #        sh scripts/test/gate_record.sh check <commit>  fails, and says what to run, when that code has no passing run
+#        sh scripts/test/gate_record.sh switch <version of a program> <version that serves>
+#                                                       check for the commit a hub's program was built from, except that
+#                                                       going back needs no record: what serves contains that commit
 set -eu
 case "${1:-}" in
 tree)
@@ -28,8 +31,19 @@ check)
         exit 1
     fi
     ;;
+switch)
+    # A build's version is what git describe says of its commit, then the build time (deploy.sh).
+    if ! commit=$(git rev-parse --verify --quiet "${2%-*}^{commit}"); then
+        echo "release gate: the program is of build ${2:-(it does not say)}, which names no commit of this clone" >&2
+        exit 1
+    fi
+    if serving=$(git rev-parse --verify --quiet "${3%-*}^{commit}") && git merge-base --is-ancestor "$commit" "$serving"; then
+        exit 0
+    fi
+    sh "$0" check "$commit"
+    ;;
 *)
-    echo "usage: gate_record.sh tree | write <tree> | check <commit>" >&2
+    echo "usage: gate_record.sh tree | write <tree> | check <commit> | switch <version> <serving version>" >&2
     exit 2
     ;;
 esac

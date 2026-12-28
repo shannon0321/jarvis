@@ -7,11 +7,21 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'scripts/deploy/hub-systemd.sh'
+
+
+def sent(env, *args, bash='bash', **options):
+    """hub-systemd.sh as deploy.sh sends it: on stdin, behind the exports that name the state root and the unit (a switch
+    alone needs only PERSONA_HOME)."""
+    names = '' if args else subprocess.run(
+        [sys.executable, str(ROOT / 'scripts/persona_identity.py'), '--shell', '--service', 'hub', '--prepare'],
+        env=env, capture_output=True, text=True, check=True).stdout
+    return subprocess.run([bash, '-s', '--', *args], input=names + SCRIPT.read_text(), capture_output=True, text=True, env=env, **options)
 
 
 @unittest.skipUnless(shutil.which('bash') and os.name == 'posix', 'needs bash on a Unix')
@@ -46,7 +56,7 @@ class HubSwitchOnDeploy(unittest.TestCase):
         env.pop('PERSONA_HUB_SOCKET', None)
         env.pop('PERSONA_HUB_EDGE', None)
         env.update(extra)
-        return subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, env=env)
+        return sent(env)
 
     def unit(self) -> str:
         return (self.home / '.config/systemd/user/personad.service').read_text()
@@ -197,7 +207,7 @@ class HubProgramKeptOnDeploy(unittest.TestCase):
         for key in ('PERSONA_HUB_SOCKET', 'PERSONA_HUB_EDGE', '_PERSONA_STATE_DIR', '_PERSONA_HUB_UNIT'):
             env.pop(key, None)
         env.update(extra)
-        return subprocess.run(['bash', str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=5)
+        return sent(env, *args, timeout=5)
 
     def calls(self) -> list:
         p = self.home / 'calls'
@@ -385,6 +395,110 @@ class HubProgramKeptOnDeploy(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which('bash') and os.name == 'posix', 'needs bash on a Unix')
+class OnlyGatedBuildsGoLive(unittest.TestCase):
+    """Run from a clone, by a person or a script of their own, it asks for the release gate's record of the program."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.root, self.clone = self.home / 'state', self.home / 'clone'
+        (self.root / 'bin').mkdir(parents=True)
+        for name in ('scripts/deploy/hub-systemd.sh', 'scripts/persona_identity.py', 'scripts/test/gate_record.sh'):
+            (self.clone / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, self.clone / name)
+        executable(self.home / 'fakebin/systemctl', '#!/bin/sh\necho "systemctl $*" >> "$HOME/calls"\n')
+        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(('GIT_', 'PERSONA_', '_PERSONA_'))},
+                    'HOME': str(self.home), 'XDG_CONFIG_HOME': str(self.home / '.config'), 'PERSONA_HOME': str(self.root),
+                    'PATH': f'{self.home / "fakebin"}:{os.environ["PATH"]}',
+                    'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_AUTHOR_NAME': 'Test User',
+                    'GIT_AUTHOR_EMAIL': 'test@example.com', 'GIT_COMMITTER_NAME': 'Test User', 'GIT_COMMITTER_EMAIL': 'test@example.com'}
+        self.git('init', '-q', '-b', 'main')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'before')
+        self.before = self.git('rev-parse', '--short', 'HEAD')
+        self.git('commit', '-q', '--allow-empty', '-m', 'live')
+        self.live = self.git('rev-parse', '--short', 'HEAD')
+        (self.clone / 'code.txt').write_text('new')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'new')
+        self.new = self.git('rev-parse', '--short', 'HEAD')
+
+    def git(self, *args):
+        return subprocess.run(['git', *args], cwd=self.clone, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def switch(self, build, *args, serving=None):
+        """Puts a program of that build in place of the live one and runs the script from the clone: its result, whether the
+        edge was asked to switch or a service was touched, and the build that is in place afterwards."""
+        status = f'edge v1 (protocol 2); slot a serving {serving or self.live + "-202601010000"}, build 1, pid 1 (/bin/persona-hub)'
+        for name, version in (('persona-hub', build), ('persona-hub.prev', self.live + '-202601010000')):
+            executable(self.root / 'bin' / name, f"""#!/bin/sh
+case "$*" in
+  version) echo '{version}' ;;
+  "hub switch --status") echo '{status}' ;;
+  *) echo "$*" >> "$HOME/calls" ;;
+esac
+""")
+        calls = self.home / 'calls'
+        calls.unlink(missing_ok=True)
+        r = subprocess.run(['bash', str(self.clone / 'scripts/deploy/hub-systemd.sh'), *(args or ('--switch-only', 'persona-hub'))],
+                           env=self.env, capture_output=True, text=True, timeout=10)
+        there = (self.root / 'bin/persona-hub').read_text().split("version) echo '")[1].split("'")[0]
+        return r, calls.exists(), there.split('-')[0]
+
+    def test_a_build_without_a_record_is_refused_and_does_not_stay_in_place(self):
+        r, moved, there = self.switch(self.new + '-202601020000')
+        self.assertEqual((r.returncode, moved, there), (1, False, self.live), r.stderr)
+        self.assertIn('    sh scripts/test/release-gate.sh\n', r.stderr)
+        self.assertIn('the program before is back in place', r.stderr)
+        tree = self.git('rev-parse', self.new + '^{tree}')
+        self.git('update-ref', 'refs/release-gate/' + tree, tree)
+        r, moved, there = self.switch(self.new + '-202601020000')
+        self.assertEqual((r.returncode, moved, there), (0, True, self.new), r.stderr)
+
+    def test_going_back_needs_no_record(self):
+        for build in (self.before, self.live):
+            with self.subTest(build=build):
+                r, moved, there = self.switch(build + '-202601010000')
+                self.assertEqual((r.returncode, moved, there), (0, True, build), r.stderr)
+
+    def test_a_build_that_names_no_commit_of_the_clone_is_refused(self):
+        for build in ('unknown', 'unknown-202601020000', self.new + '-dirty-202601020000', ''):
+            with self.subTest(build=build):
+                r, moved, there = self.switch(build)
+                self.assertEqual((r.returncode, moved), (1, False), r.stderr)
+                self.assertIn('names no commit of this clone', r.stderr)
+
+    def test_a_service_start_asks_too(self):
+        (self.root / 'hub.json').write_text('{}')
+        unit = self.home / '.config/systemd/user/personad.service'
+        unit.parent.mkdir(parents=True)
+        unit.write_text(f'[Service]\nExecStart="{self.root}/bin/persona-hub" run\n')
+        r, moved, _ = self.switch(self.new + '-202601020000', '')
+        self.assertEqual((r.returncode, moved), (1, False), r.stderr)
+        self.assertFalse(unit.with_name('personad.service.d').exists(), 'the unit was rewritten')
+        self.assertEqual(self.switch(self.live + '-202601010000', '')[:2][0].returncode, 0)
+        r, moved, _ = self.switch(self.live + '-202601010000', '', serving=' ')  # nothing serves, so nothing goes back
+        self.assertEqual((r.returncode, moved), (1, False), r.stderr)
+
+    def test_a_mac_asks_too(self):
+        # Told apart by its uname and by having no systemctl: only these tools are on its PATH.
+        tools = self.home / 'tools'
+        executable(tools / 'uname', '#!/bin/sh\necho Darwin\n')
+        executable(tools / 'launchctl', '#!/bin/sh\necho "launchctl $*" >> "$HOME/calls"\n')
+        for tool in ('bash', 'cat', 'dirname', 'git', 'id', 'python3', 'sed', 'sh'):
+            os.symlink(shutil.which(tool), tools / tool)
+        self.env['PATH'] = str(tools)
+        agent = self.home / 'Library/LaunchAgents/my.hub.plist'
+        agent.parent.mkdir(parents=True)
+        agent.write_bytes(plistlib.dumps({'Label': 'my.hub', 'ProgramArguments': [str(self.root / 'bin/persona-hub'), 'run']}))
+        r, moved, _ = self.switch(self.new + '-202601020000', '')
+        self.assertEqual((r.returncode, moved), (1, False), r.stderr)
+        r, moved, _ = self.switch(self.live + '-202601010000', '')
+        self.assertEqual((r.returncode, moved), (0, True), r.stderr)
+
+
+@unittest.skipUnless(shutil.which('bash') and os.name == 'posix', 'needs bash on a Unix')
 class UnitProgramReader(unittest.TestCase):
     """hub-systemd.sh reads a unit's ExecStart as the hub's self-update does (unitPrograms): both over one table,
     server/internal/hub/testdata/exec_start.json (TestExecProgram there)."""
@@ -447,7 +561,7 @@ class HubProgramOnAMac(unittest.TestCase):
             for tool in ('python3', 'dirname', 'id', 'cp', 'mv', 'cat', 'sh'):
                 os.symlink(shutil.which(tool), tools / tool)
             env = {'HOME': str(home), 'PATH': str(tools), 'PERSONA_HOME': str(root)}
-            r = subprocess.run([shutil.which('bash'), str(SCRIPT)], capture_output=True, text=True, env=env)
+            r = sent(env, bash=shutil.which('bash'))
             calls = (home / 'calls').read_text().splitlines() if (home / 'calls').exists() else []
             return r, [c.replace(str(root), '<root>') for c in calls], os.getuid()
 

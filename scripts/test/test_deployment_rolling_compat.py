@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
+from test_hub_switch_deploy import sent
 from test_persona_script_identity import identity, executable, environment
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,9 +42,7 @@ class DeploymentRollingCompatibilityTests(unittest.TestCase):
             commands = home / "commands"
             commands.mkdir()
             executable(commands / "systemctl", '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\nexit 0\n')
-            result = subprocess.run(["bash", str(ROOT / "scripts/deploy/hub-systemd.sh")],
-                                    env=environment(home, PATH=str(commands) + ":" + os.environ["PATH"]),
-                                    capture_output=True, text=True, timeout=10)
+            result = sent(environment(home, PATH=str(commands) + ":" + os.environ["PATH"]), timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(unit.read_text(), original)
             self.assertFalse(unit.with_name('personad.service').exists())

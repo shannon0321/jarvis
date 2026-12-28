@@ -7,6 +7,7 @@
 # (`persona-hub run`) once its owner switched to it, else personad (`personad hub`). This script never switches an
 # install from one to the other.
 set -euo pipefail
+SELF="${BASH_SOURCE[0]:-}" # empty when the script comes on stdin, as deploy.sh sends it
 # unit_program <unit file>: the program a systemd unit runs, read as systemd reads it and as the hub's self-update does
 # (unitPrograms in server/internal/hub/selfupdate_services.go; scripts/test/test_hub_switch_deploy.py runs both over
 # one table): the last ExecStart in [Service] (key and value trimmed), the drop-ins' after the unit's, an empty one
@@ -71,7 +72,7 @@ if [ "${1:-}" = --switch-only ]; then
   _PERSONA_HUB_BIN="$_PERSONA_STATE_DIR/bin/personad"
   _PERSONA_HUB_UNIT=
 elif [ -z "${_PERSONA_HUB_UNIT:-}" ]; then
-  _env=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../persona_identity.py" --shell --service hub --prepare) || exit $?
+  _env=$(python3 "$(dirname "$SELF")/../persona_identity.py" --shell --service hub --prepare) || exit $?
   eval "$_env"; unset _env
 fi
 ROOT="$_PERSONA_STATE_DIR"
@@ -85,6 +86,22 @@ put_back() {
   local file
   file=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$BIN") && [ -n "$file" ] || return 1
   cp -p "$BIN.prev" "$file.new" && mv "$file.new" "$file"
+}
+# gated: the program may go live: its code passed the release gate, or the build that serves contains its commit already,
+# which is going back (scripts/test/gate_record.sh). On stdin this script has no clone to ask: deploy.sh, which sends it
+# so, has asked. A program that is refused does not stay in place, where the next start would run it.
+gated() {
+  local build serving
+  [ -n "$SELF" ] || return 0
+  build=$("$BIN" version 2>/dev/null) || build=
+  serving=$("$BIN" hub switch --status 2>/dev/null | sed -n 's/^edge .* serving \([^,]*\),.*/\1/p') || serving= # no edge
+  (cd "$(dirname "$SELF")" && sh ../test/gate_record.sh switch "$build" "$serving") && return 0
+  if [ -n "$switch_only" ] && put_back; then
+    echo "hub: not switched, and the program before is back in place. Release with scripts/deploy/deploy.sh" >&2
+  else
+    echo "hub: not started on that program. Release with scripts/deploy/deploy.sh" >&2
+  fi
+  exit 1
 }
 # use_split_hub: the service runs this root's persona-hub, so the deploy switches to it and the unit keeps it.
 use_split_hub() {
@@ -146,6 +163,7 @@ if [ -n "$switch_only" ]; then
     echo "hub: switch-only requires the staged program and its executable .prev" >&2
     exit 1
   fi
+  gated
   switch_or_restart
   exit 0
 fi
@@ -182,6 +200,7 @@ PY
     exit 1
   fi
   [ "${found%%$'\t'*}" != persona-hub ] || use_split_hub
+  gated
   switch_or_restart && exit 0
   launchctl kickstart -k "gui/$(id -u)/$label"
   echo "hub: restarted launchd agent $label"
@@ -201,6 +220,7 @@ runs=$(SPLIT_HUB="$SPLIT_HUB" unit_program "$SERVICE_FILE") || exit 1
 if [ -n "$runs" ] && [ "$runs" = "$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$SPLIT_HUB")" ]; then
   use_split_hub
 fi
+gated
 PERSONA_HUB_SOCKET="${PERSONA_HUB_SOCKET:-1}" _PERSONA_HUB_RUNS="$BIN" python3 - <<'PY'
 import json, os, re
 from pathlib import Path
