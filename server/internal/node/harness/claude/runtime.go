@@ -25,7 +25,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
-// A cold wrapper can take longer to initialize or begin reading stdin than a running CLI.
+// A cold wrapper can take longer to give its model catalog than a running CLI.
 const startupTimeout = 40 * time.Second
 
 type Clock interface{ Now() time.Time }
@@ -108,6 +108,7 @@ type session struct {
 	turn             string
 	activeTools      []activeTool
 	cancelInputRPC   context.CancelFunc
+	launching        context.CancelFunc // ends the launch that ready waits for; nil while there is none
 	interruption     *interruptFlight
 	liveTurn         proto.LiveAnchor
 	items            map[string][]proto.Item
@@ -432,10 +433,22 @@ func (c *connection) request(ctx context.Context, method string, raw json.RawMes
 	if method == "session.interrupt" || method == "session.stop" {
 		return c.interrupt(ctx, s, p.CancelQueued)
 	}
+	if method == "session.close" && !p.OnlyIdle {
+		s.stopLaunch()
+	}
 	s.op.Lock()
 	defer s.op.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	c.mu.Lock()
+	listed := c.sessions[id] == s
+	c.mu.Unlock()
+	if !listed { // its start failed, or it went to another runner, while this waited
+		if method == "session.close" {
+			return nil, nil
+		}
+		return nil, unsent(refuse("not_found"))
 	}
 	s.mu.Lock()
 	if w := s.worker; w != nil {
@@ -560,9 +573,14 @@ func (c *connection) start(ctx context.Context, p params) (any, error) {
 	}
 	start := launch{Binding: p.ContextBinding, Isolated: l.CatalogOnly, TaskWorker: p.TaskWorker, ID: id, ResumeID: p.ResumeID, Cwd: p.Cwd, Launcher: l.Name, Model: model, Mode: p.Mode, Effort: p.Effort}
 	s := c.newSession(start)
-	s.row.WorkspaceID = p.WorkspaceID
+	s.row.WorkspaceID, s.row.Starting = p.WorkspaceID, true
 	s.op.Lock()
 	defer s.op.Unlock()
+	ctx, release, err := c.beginInputRPC(ctx, s) // a Stop ends the start, and its message with it
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	c.mu.Lock()
 	if c.sessions[id] != nil {
 		c.mu.Unlock()
@@ -571,11 +589,15 @@ func (c *connection) start(ctx context.Context, p params) (any, error) {
 	c.sessions[id] = s
 	c.mu.Unlock()
 	p.Text = cmp.Or(p.Text, p.Prompt)
-	err = c.open(s)
+	c.publish() // as starting: the host finds it there for a Stop or a Close
+	_, err = c.ready(ctx, s)
 	if err == nil {
-		err = c.keepSession(s) // before anything lists it: a restart lists it again under this id
+		err = c.keepSession(s) // before it is listed as started: a restart lists it again under this id
 	}
 	if err == nil {
+		s.mu.Lock()
+		s.row.Starting = false
+		s.mu.Unlock()
 		c.publish()
 		if p.Text != "" || len(p.Images) != 0 {
 			_, err = c.send(ctx, s, p)
@@ -624,6 +646,11 @@ func (c *connection) resume(ctx context.Context, p params) (any, error) {
 	}
 	s.op.Lock()
 	defer s.op.Unlock()
+	ctx, release, err := c.beginInputRPC(ctx, s) // as in a start
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	s.mu.Lock()
 	archived, offline := s.row.Archived, s.worker == nil
 	previous := s.launch
@@ -659,13 +686,15 @@ func (c *connection) resume(ctx context.Context, p params) (any, error) {
 		s.launch.Binding = cmp.Or(p.ContextBinding, s.launch.Binding)
 		s.row.Launcher = s.launch.Launcher
 		s.mu.Unlock()
-		if err := c.open(s); err != nil {
+		if _, err := c.ready(ctx, s); err != nil {
 			s.mu.Lock()
 			s.launch = previous
 			s.row.Launcher, s.row.Model = previous.Launcher, previous.Model
 			s.row.Effort, s.row.PermissionMode = previous.Effort, cmp.Or(previous.Mode, proto.ModeDefault)
 			s.row.RequestedModel = requested
+			rec := s.record()
 			s.mu.Unlock()
+			c.keepLogged(rec)
 			c.publish()
 			return nil, err
 		}
@@ -739,7 +768,9 @@ func (c *connection) open(s *session) error {
 	if w.limits.ContextWindow > 0 {
 		s.row.ContextWindow = proto.Tokens32(w.limits.ContextWindow)
 	}
-	s.row.Status = harness.ReopenedStatus(&s.row)
+	if s.turn == "" { // the turn of a clean retry goes on, whichever launch it takes
+		s.row.Status = harness.ReopenedStatus(&s.row)
+	}
 	harness.ClearIdleStop(&s.row)
 	if s.modelResult == nil && !s.native {
 		s.row.SetStartPhase(proto.StartSpawned)
@@ -905,9 +936,6 @@ func (c *connection) check(ctx context.Context, p params) (any, error) {
 	}
 	s := c.newSession(launch{ID: uuid(), Launcher: p.Launcher, Cwd: p.Cwd, Model: model})
 	s.modelResult = make(chan checkResult, 1)
-	if err := c.open(s); err != nil {
-		return nil, err
-	}
 	defer func() {
 		s.mu.Lock()
 		w := s.worker
@@ -942,7 +970,7 @@ func (c *connection) queryModels(ctx context.Context, l LauncherSpec, cwd string
 	return decodeModelCatalog(raw)
 }
 
-// Busy reports a session running a turn or waiting on a card: a runner then never steps aside for a newer build.
+// Busy reports a session starting, running a turn or waiting on a card: a runner then never steps aside for a newer build.
 func (r *Runtime) Busy() bool {
 	r.mu.Lock()
 	sessions := make([]*session, 0, len(r.sessions))
@@ -952,7 +980,7 @@ func (r *Runtime) Busy() bool {
 	r.mu.Unlock()
 	for _, s := range sessions {
 		s.mu.Lock()
-		busy := s.turn != "" || s.row.Status == proto.StatusWorking || s.row.Status == proto.StatusBlocked
+		busy := s.launching != nil || s.turn != "" || s.row.Status == proto.StatusWorking || s.row.Status == proto.StatusBlocked
 		s.mu.Unlock()
 		if busy {
 			return true

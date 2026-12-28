@@ -26,6 +26,14 @@ project controls, settings and catalogs at the adapter boundary.
 
 Managed conversations use the selected launcher listed under Settings › Models. The node invokes a managed entry through `personad launch` to apply its saved arguments and environment. Shell aliases, functions and PATH wrappers run in the interactive shell. Use that entry point for local setup and environment exports. Forward the CLI arguments with `"$@"` and send any setup output to stderr so stdout carries the CLI's structured stream.
 
+No adapter writes an input before its CLI has answered. A launch whose process ends before the CLI's first frame is
+started again up to three times, two seconds apart (`harness.Launch`). When none comes up, the start or the send fails
+as not delivered: `launch_failed`, or `unavailable` for Antigravity. A launcher that shows no CLI within two minutes is
+ended, with `agent_start_stalled` or `agy_start_timeout`. A process that ends after its first frame may have done more
+than Persona knows, so it is never started again for the same message. The log and `launch_failed` describe the process
+by its exit status, its running time and fixed phrases, because what a launcher prints can hold credentials or a
+request's text.
+
 On a Claude Code launch for a worker bound to a to-do, the configured bypass mode denies the model's
 `EnterPlanMode` tool through the CLI's deny list. Explicit plan-mode launches retain their configured mode.
 The managed runtime retains the worker's launch policy when it resumes the conversation.

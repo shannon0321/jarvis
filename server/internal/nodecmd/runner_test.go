@@ -1,6 +1,7 @@
 package nodecmd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -63,7 +64,16 @@ func newFakeClaudeProc() *fakeClaudeProc {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	p := &fakeClaudeProc{inR: inR, inW: inW, outR: outR, outW: outW, done: make(chan struct{})}
-	go func() { _, _ = io.Copy(io.Discard, inR) }()
+	go func() { // a CLI that is up answers what it is asked
+		for lines := bufio.NewScanner(inR); lines.Scan(); {
+			var request struct {
+				ID string `json:"request_id"`
+			}
+			if json.Unmarshal(lines.Bytes(), &request) == nil && request.ID != "" {
+				_, _ = fmt.Fprintf(outW, `{"type":"control_response","response":{"subtype":"success","request_id":%q}}`+"\n", request.ID)
+			}
+		}
+	}()
 	return p
 }
 

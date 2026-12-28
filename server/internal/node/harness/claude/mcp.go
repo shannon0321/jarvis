@@ -25,7 +25,8 @@ func (c *connection) prepareSupervisorTools(ctx context.Context, req assistantwi
 	if w == nil || row.Archived {
 		return out, refuse("not_found")
 	}
-	if _, err := w.control(ctx, startupTimeout, map[string]any{"subtype": "initialize"}); err != nil {
+	w, err := c.ready(ctx, s)
+	if err != nil {
 		return out, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.ControlTimeout)

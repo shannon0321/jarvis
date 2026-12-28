@@ -51,16 +51,16 @@ func (d *decoder) recoverRejected(e *envelope) bool {
 	rec := s.record()
 	s.mu.Unlock()
 	d.w.stop()
-	err = d.keep(rec)
-	if err == nil {
-		ctx, cancel := context.WithTimeout(d.ctx, startupTimeout)
-		err = replacement.write(ctx, retry.message())
+	go d.follow(s, replacement)
+	if err := d.keep(rec); err != nil {
+		replacement.stop()
+	} else if w, err := d.ready(d.ctx, s); err == nil {
+		ctx, cancel := context.WithTimeout(d.ctx, d.cfg.ControlTimeout)
+		if w.write(ctx, retry.message()) != nil {
+			w.stop()
+		}
 		cancel()
 	}
-	if err != nil {
-		replacement.stop()
-	}
-	go d.follow(s, replacement)
 	s.mu.Lock()
 	return true
 }

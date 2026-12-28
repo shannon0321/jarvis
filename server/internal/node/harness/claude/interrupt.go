@@ -89,6 +89,9 @@ func (c *connection) interrupt(ctx context.Context, s *session, clear bool) (any
 	if s.cancelInputRPC != nil {
 		s.cancelInputRPC()
 	}
+	if s.launching != nil {
+		s.launching()
+	}
 	if s.worker == nil || s.turn == "" || s.interruption != nil {
 		s.mu.Unlock()
 		return receipt, nil

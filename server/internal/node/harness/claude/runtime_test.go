@@ -137,14 +137,16 @@ func TestManagedSupervisorInitializesItsMCPBeforeInput(t *testing.T) {
 }
 
 func testSlowSupervisorInitialize(t *testing.T) {
+	started := make(chan *childFake, 1)
 	f := connect(t, func(cfg *Config) {
+		cfg.Spawner = spawnFake{started: started, readDelay: 28 * time.Second}
 		cfg.TicketIssuer = func(string) (string, string, error) {
 			return "fixture-ticket", "fixture-mcp.json", nil
 		}
 	})
 	const id = "9f0431b4-2d48-4c45-8a70-b74a418ca782"
 	f.call(t, "session.start", map[string]any{"session_id": id, "cwd": "/fixture"}, nil)
-	p := take(t, f.ctx, f.process)
+	p := take(t, f.ctx, started)
 	if !slices.Contains(p.spec.Args, "--mcp-config") {
 		t.Fatal("native startup did not mount the session MCP server")
 	}
@@ -154,22 +156,14 @@ func testSlowSupervisorInitialize(t *testing.T) {
 		done <- f.peer.Call(f.ctx, assistantwire.DeviceSessionPrepareTools,
 			assistantwire.PrepareToolsRequest{SessionID: id, Role: assistantwire.ManagedRoleLeader}, &result)
 	}()
-	for _, response := range []struct{ command, payload string }{
-		{"initialize", "{}"},
-		{"mcp_status", `{"mcpServers":[{"name":"persona","status":"connected"}]}`},
-	} {
-		var req struct {
-			ID      string `json:"request_id"`
-			Request struct{ Subtype string }
-		}
-		if err := json.Unmarshal(take(t, f.ctx, p.received), &req); err != nil || req.Request.Subtype != response.command {
-			t.Fatalf("native readiness request = %+v, %v", req, err)
-		}
-		if response.command == "initialize" {
-			time.Sleep(28 * time.Second)
-		}
-		p.emit(t, fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":%s}}`, req.ID, response.payload))
+	var req struct {
+		ID      string `json:"request_id"`
+		Request struct{ Subtype string }
 	}
+	if err := json.Unmarshal(take(t, f.ctx, p.received), &req); err != nil || req.Request.Subtype != "mcp_status" {
+		t.Fatalf("native readiness request = %+v, %v", req, err)
+	}
+	p.emit(t, fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{"mcpServers":[{"name":"persona","status":"connected"}]}}}`, req.ID))
 	if err := take(t, f.ctx, done); err != nil || result.Reachable != "mcp" {
 		t.Fatalf("native readiness = %+v, %v", result, err)
 	}
@@ -181,6 +175,7 @@ type spawnFake struct {
 	started   chan *childFake
 	readDelay time.Duration
 	waitErr   error
+	banner    string // what the launcher prints before its CLI's first frame
 }
 type childFake struct {
 	spec     LaunchSpec
@@ -199,8 +194,15 @@ func (f spawnFake) Spawn(_ context.Context, spec LaunchSpec) (Process, error) {
 		asks: make(chan json.RawMessage, 64), waitErr: f.waitErr}
 	go func() {
 		time.Sleep(f.readDelay)
+		if f.banner != "" {
+			_, _ = fmt.Fprintln(out, f.banner)
+		}
 		sc := bufio.NewScanner(in)
 		for sc.Scan() {
+			if bytes.Contains(sc.Bytes(), []byte(`"request_id":"`+handshake+`"`)) {
+				_, _ = fmt.Fprintf(out, `{"type":"control_response","response":{"subtype":"success","request_id":%q}}`+"\n", handshake)
+				continue
+			}
 			to := p.received
 			if bytes.Contains(sc.Bytes(), []byte(`"get_context_usage"`)) {
 				to = p.asks
@@ -701,13 +703,16 @@ func TestRuntimeForksAtANativeMessageAndResumesTheSameConversation(t *testing.T)
 
 func TestRuntimeKeepsLongToolInputInItsToolAndDropsStartupAndTaskChatter(t *testing.T) {
 	t.Parallel()
-	f := connect(t)
+	f := connect(t, func(cfg *Config) {
+		launcher := cfg.Spawner.(spawnFake)
+		launcher.banner = "Launcher environment loaded for the configured profile"
+		cfg.Spawner = launcher
+	})
 	_ = take(t, f.ctx, f.hello)
 	p := f.start(t, "Review the design", nil)
 	_ = take(t, f.ctx, p.received)
 
-	p.emit(t, "Launcher environment loaded for the configured profile",
-		`{"type":"system","subtype":"init","model":"sonnet"}`,
+	p.emit(t, `{"type":"system","subtype":"init","model":"sonnet"}`,
 		`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","model":"sonnet"}}}`,
 		`{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"design-call","name":"Bash","input":{}}}}`)
 	command := "WT=/workspace; sed -n '/^### 3.6/,/^### 3.7/p;/^## UI change self-check/,$p' \"$WT/docs/design/DESIGN_SYSTEM.md\" # " + strings.Repeat("long-argument ", 7000)

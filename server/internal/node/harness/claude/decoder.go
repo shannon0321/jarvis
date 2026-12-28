@@ -147,7 +147,6 @@ type decoder struct {
 	plans           map[string]*transcript.PlanTracker
 	seen            map[string]bool
 	rateLimitWarned map[string]bool
-	started         bool
 	saveState       bool
 	lastAnswer      string
 }
@@ -175,7 +174,7 @@ func (c *connection) follow(s *session, w *worker) {
 			break
 		}
 	}
-	exit := w.proc.Wait()
+	w.exit = w.proc.Wait()
 	if w.forget != nil {
 		w.forget()
 	}
@@ -184,13 +183,29 @@ func (c *connection) follow(s *session, w *worker) {
 		return
 	}
 	s.mu.Lock()
+	id, launcher, current, launching := s.row.SessionID, s.row.Launcher, s.worker == w, s.launching != nil
+	interrupted := s.turn != ""
+	s.mu.Unlock()
+	if !current || launching && !w.heard.Load() {
+		return // ready says so in the latter case, and starts it again
+	}
+	if !launching {
+		c.ended(s, w, eof && w.exit == nil && c.ctx.Err() == nil && (w.ctx == nil || w.ctx.Err() == nil))
+	}
+	if s.modelResult == nil && c.ctx.Err() == nil && (w.exit != nil || interrupted || !w.heard.Load()) {
+		c.cfg.Logf("claude: process exited: %s session_id=%q launcher=%q stderr=%q", w.status(), id, launcher, stderrSummary(w.stderr.String()))
+	}
+}
+
+// ended leaves the session as its process w did. clean: the process ended by itself, without an error.
+func (c *connection) ended(s *session, w *worker, clean bool) {
+	s.mu.Lock()
 	if s.worker != w {
 		s.mu.Unlock()
 		return
 	}
-	id, launcher, interrupted := s.row.SessionID, s.row.Launcher, s.turn != ""
-	end := harness.ProcessLost
-	if eof && exit == nil && c.ctx.Err() == nil && (w.ctx == nil || w.ctx.Err() == nil) && s.quiet(c.cfg.Clock.Now()) {
+	interrupted, end := s.turn != "", harness.ProcessLost
+	if clean && s.quiet(c.cfg.Clock.Now()) {
 		end = harness.ProcessExitedQuietly
 	}
 	if interrupted {
@@ -223,13 +238,6 @@ func (c *connection) follow(s *session, w *worker) {
 		}
 		return
 	}
-	if c.ctx.Err() == nil && (exit != nil || interrupted) {
-		status := "exit status 0"
-		if exit != nil {
-			status = exit.Error()
-		}
-		c.cfg.Logf("claude: process exited: %s session_id=%q launcher=%q stderr=%q", status, id, launcher, stderrSummary(w.stderr.String()))
-	}
 	c.publishSoon()
 }
 
@@ -255,17 +263,26 @@ func readLine(r *bufio.Reader) ([]byte, bool, error) {
 
 func (d *decoder) consume(line []byte, large bool) {
 	line = bytes.TrimSpace(line)
-	if len(line) == 0 || !d.started && line[0] != '{' || transcript.ClaudeInterruptDiagnostic(string(line)) {
-		return // Launcher startup output precedes the first native stream-json frame.
+	if len(line) == 0 || transcript.ClaudeInterruptDiagnostic(string(line)) {
+		return
 	}
 	var e envelope
 	kind, reason := "invalid_json", "malformed_json"
 	if large {
 		kind, reason = "oversized", "line_too_large"
 	} else if json.Unmarshal(line, &e) == nil {
-		d.started = true
 		kind = cmp.Or(e.Type, "missing_type")
 		reason = ""
+	}
+	if !d.w.heard.Load() {
+		if e.Type == "" {
+			return // Launcher startup output precedes the first native stream-json frame.
+		}
+		d.w.heard.Store(true)
+	}
+	if e.Type == "control_response" && e.Response.ID == handshake {
+		d.w.acknowledge(e.Response)
+		return
 	}
 	if e.Type == "control_response" && reason == "" {
 		if e.Response.ID == "" || e.Response.Subtype != "success" && e.Response.Subtype != "error" {

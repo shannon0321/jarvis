@@ -38,8 +38,8 @@ var assistantStartWait = 8 * time.Second
 // 2.5 s later, and a machine with old long-running claude processes reinstalls every minute or two. A start in that
 // window got "command not found: claude" and the user saw "send to claude: write |1: file already closed".
 var (
-	assistantStartRetries    = 3
-	assistantStartRetryDelay = 2 * time.Second
+	assistantStartRetries    = harness.LaunchRetries
+	assistantStartRetryDelay = harness.LaunchRetryDelay
 )
 
 // awaitStart waits up to d for a freshly spawned process to start; one that exits first failed to start, and the

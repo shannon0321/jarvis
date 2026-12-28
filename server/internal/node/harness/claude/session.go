@@ -100,18 +100,10 @@ func (c *connection) send(ctx context.Context, s *session, p params) (any, error
 		}
 		return delivery(queued), nil
 	}
-	w := s.worker
 	s.mu.Unlock()
-	if w == nil {
-		if err := c.open(s); err != nil {
-			return nil, err
-		}
-		s.mu.Lock()
-		w = s.worker
-		s.mu.Unlock()
-		if w == nil {
-			return nil, refuse("offline")
-		}
+	w, err := c.ready(ctx, s)
+	if err != nil {
+		return nil, err
 	}
 	in := &input{id: uuid(), client: p.ClientMsgID, text: p.Text, context: p.Context, images: p.Images}
 	s.mu.Lock()
@@ -135,12 +127,8 @@ func (c *connection) send(ctx context.Context, s *session, p params) (any, error
 	} else {
 		c.begin(s, in.id)
 	}
-	timeout := c.cfg.ControlTimeout
-	if !w.firstInputWritten {
-		timeout = max(timeout, startupTimeout)
-	}
 	s.mu.Unlock()
-	writeCtx, cancel := context.WithTimeout(ctx, timeout)
+	writeCtx, cancel := context.WithTimeout(ctx, c.cfg.ControlTimeout)
 	defer cancel()
 	if err := w.write(writeCtx, in.message()); err != nil {
 		s.mu.Lock()
@@ -151,7 +139,6 @@ func (c *connection) send(ctx context.Context, s *session, p params) (any, error
 		return nil, errUncertain
 	}
 	s.mu.Lock()
-	w.firstInputWritten = true
 	if ctx.Err() != nil {
 		s.mu.Unlock()
 		return nil, &rpc.Error{Code: "assistant_delivery_unknown", Data: json.RawMessage(`{"delivered":"unknown"}`)}

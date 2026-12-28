@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assetrecovery"
@@ -54,23 +55,25 @@ func (execSpawner) Spawn(ctx context.Context, spec LaunchSpec) (Process, error) 
 }
 
 type worker struct {
-	used              idlereap.Stamp
-	wakeAt            time.Time // guarded by the session mutex
-	cron              bool      // guarded by the session mutex
-	matcher           *assetrecovery.Matcher
-	limits            proto.ProviderModel
-	proc              Process
-	stderr            *osproc.TailBuffer
-	ctx               context.Context
-	cancel            context.CancelFunc
-	forget            func() // drops the worker's record once it exits
-	done              chan struct{}
-	writeGate         chan struct{}
-	mu                sync.Mutex
-	next              int
-	acks              map[string]chan controlResponse
-	cards             map[string]context.CancelFunc // guarded by the session mutex
-	firstInputWritten bool                          // guarded by the session mutex
+	used      idlereap.Stamp
+	wakeAt    time.Time // guarded by the session mutex
+	cron      bool      // guarded by the session mutex
+	matcher   *assetrecovery.Matcher
+	limits    proto.ProviderModel
+	proc      Process
+	stderr    *osproc.TailBuffer
+	ctx       context.Context
+	cancel    context.CancelFunc
+	forget    func() // drops the worker's record once it exits
+	born      time.Time
+	done      chan struct{}
+	exit      error       // how the process ended, set before done closes
+	heard     atomic.Bool // its CLI gave a frame
+	writeGate chan struct{}
+	mu        sync.Mutex
+	next      int
+	acks      map[string]chan controlResponse
+	cards     map[string]context.CancelFunc // guarded by the session mutex
 }
 
 type controlResponse struct {
@@ -119,7 +122,13 @@ func (w *worker) control(ctx context.Context, timeout time.Duration, request map
 	w.mu.Lock()
 	w.next++
 	id := "persona-" + strconv.Itoa(w.next)
+	w.mu.Unlock()
+	return w.ask(ctx, id, request)
+}
+
+func (w *worker) ask(ctx context.Context, id string, request map[string]any) (json.RawMessage, error) {
 	ack := make(chan controlResponse, 1)
+	w.mu.Lock()
 	w.acks[id] = ack
 	w.mu.Unlock()
 	defer func() {
@@ -252,44 +261,79 @@ func (r *Runtime) launch(ctx context.Context, row launch, persistent bool) (*wor
 		cancel()
 		return nil, err
 	}
-	w := &worker{matcher: matcher, limits: limits, proc: proc, stderr: stderr, ctx: processCtx, cancel: cancel, forget: r.recordWorker(row.ID, proc), done: make(chan struct{}),
+	w := &worker{matcher: matcher, limits: limits, proc: proc, stderr: stderr, ctx: processCtx, cancel: cancel, forget: r.recordWorker(row.ID, proc), born: r.cfg.Clock.Now(), done: make(chan struct{}),
 		writeGate: make(chan struct{}, 1), acks: make(map[string]chan controlResponse)}
 	w.used.Touch(r.cfg.Clock.Now())
 	return w, nil
 }
 
-// stderrSummary describes the last diagnostics using fixed phrases. Stderr may
-// contain credentials or arbitrary request data, so no source text reaches logs.
-func stderrSummary(stderr string) string {
-	lines := strings.FieldsFunc(stderr, func(r rune) bool { return r == '\n' || r == '\r' })
-	var summary []string
-	for i := len(lines) - 1; i >= 0 && len(summary) < 3; i-- {
-		line := strings.ToLower(strings.TrimSpace(lines[i]))
-		switch {
-		case line == "":
-			continue
-		case strings.Contains(line, "lease") && strings.Contains(line, "expir"):
-			summary = append(summary, "lease expired")
-		case strings.Contains(line, "lease") && strings.Contains(line, "renew"):
-			summary = append(summary, "lease renewal")
-		case strings.Contains(line, "unauthorized") || strings.Contains(line, "authentication failed"):
-			summary = append(summary, "authentication failure")
-		case strings.Contains(line, "permission denied") || strings.Contains(line, "forbidden"):
-			summary = append(summary, "permission denied")
-		case strings.Contains(line, "rate limit") || strings.Contains(line, "too many requests"):
-			summary = append(summary, "rate limited")
-		case strings.Contains(line, "timed out") || strings.Contains(line, "deadline exceeded"):
-			summary = append(summary, "timed out")
-		case strings.Contains(line, "connection refused") || strings.Contains(line, "connection reset") || strings.Contains(line, "broken pipe"):
-			summary = append(summary, "connection failed")
-		case strings.Contains(line, "command not found") || strings.Contains(line, "no such file or directory"):
-			summary = append(summary, "command or file missing")
-		default:
-			summary = append(summary, "[redacted]")
+// stderrLines are what a process printed last, in fixed phrases, the latest
+// first; "" for a line that none of them fits. Stderr may contain credentials
+// or arbitrary request data, so no source text leaves this function.
+func stderrLines(stderr string) []string {
+	var phrases []string
+	for line := range strings.FieldsFuncSeq(strings.ToLower(stderr), func(r rune) bool { return r == '\n' || r == '\r' }) {
+		has := func(words ...string) bool {
+			return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(line, word) })
 		}
+		phrase := ""
+		switch {
+		case strings.TrimSpace(line) == "":
+			continue
+		case has("lease") && has("expir"):
+			phrase = "lease expired"
+		case has("lease") && has("renew"):
+			phrase = "lease renewal"
+		case has("unauthorized", "authentication failed"):
+			phrase = "authentication failure"
+		case has("permission denied", "forbidden"):
+			phrase = "permission denied"
+		case has("rate limit", "too many requests"):
+			phrase = "rate limited"
+		case has("timed out", "deadline exceeded"):
+			phrase = "timed out"
+		case has("connection refused", "connection reset", "broken pipe"):
+			phrase = "connection failed"
+		case has("command not found", "no such file or directory"):
+			phrase = "command or file missing"
+		case has("network", "proxy") && has("fail", "refus", "error", "unavailable", "unreachable"):
+			phrase = "network check failed"
+		case has("refused"):
+			phrase = "refused by the launcher"
+		}
+		phrases = append(phrases, phrase)
 	}
-	slices.Reverse(summary)
-	return strings.Join(summary, " | ")
+	slices.Reverse(phrases)
+	return phrases
+}
+
+// stderrSummary describes the last three diagnostics for the log.
+func stderrSummary(stderr string) string {
+	lines := stderrLines(stderr)
+	lines = lines[:min(len(lines), 3)]
+	for i, phrase := range lines {
+		lines[i] = cmp.Or(phrase, "[redacted]")
+	}
+	slices.Reverse(lines)
+	return strings.Join(lines, " | ")
+}
+
+func (w *worker) status() string {
+	if w.exit != nil {
+		return w.exit.Error()
+	}
+	return "exit status 0"
+}
+
+// ending says how the process ended, how long it ran until now, and what it
+// last named as the reason.
+func (w *worker) ending(now time.Time) string {
+	text := w.status() + " after " + now.Sub(w.born).Round(100*time.Millisecond).String()
+	lines := stderrLines(w.stderr.String())
+	if i := slices.IndexFunc(lines, func(phrase string) bool { return phrase != "" }); i >= 0 {
+		text += ": " + lines[i]
+	}
+	return text
 }
 
 // CatalogEffortArg reads the last effort flag before the prompt separator.
