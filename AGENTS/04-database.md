@@ -29,6 +29,10 @@ Keep applied SQLite migrations unchanged. A migration adds compatible schema cha
 The write transaction applies changes and records their versions together in `schema_migrations`. The PostgreSQL
 versions imported during the switch are retained in `legacy_schema_migrations`.
 
+A table goes with the last code that uses it: `TestEveryTableIsNamedByCode` fails for one that no code names. Drop it
+in the release after the one that stopped using it, because a rollback starts the previous build on the migrated file,
+and ask the owner first: the rows are theirs. The test also names the tables the owner keeps although nothing uses them.
+
 ## Store implementation
 
 - Store methods live in `server/internal/db` and use hand-written SQL through the Go SQLite driver.
