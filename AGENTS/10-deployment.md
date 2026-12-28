@@ -88,7 +88,7 @@ contains its commit, which is going back.
 | Copies the Hub's and the Manager's database when the build has a migration that the live one lacks: after everything is staged, before any program is in place. It prints the two files | A copy that fails ends the release there, with the live build untouched ("Before a migration" below) |
 | Switches the hub behind its edge (`scripts/deploy/hub-systemd.sh --switch-only`) and leaves the service units alone. When the switch fails, the old hub keeps serving and the files go back | A failed release leaves the owner on the old version, not on nothing. The switch overlaps when it can ("The hub's switch" below). Only where no hub runs yet, or its edge is too old for the build, is the service installed or restarted |
 | Leaves the Manager to start again on its new program once nothing is going on | A release that you start from the main conversation ends with "manager: still on ...". That is not a failure |
-| Leaves the node service of the hub's machine alone: it sends no signal and restarts nothing, and where the Hub runs as `persona-hub` it does not replace the node's `personad` | The manager's rollout updates that computer first ("Computers that update themselves") |
+| Leaves the node service of the hub's machine alone: it sends no signal and restarts nothing, and beside a Hub that runs as `persona-hub` it does not replace the resident node's `personad` | The manager's rollout updates that computer first ("Computers that update themselves") |
 | Stages the build of each named computer beside its running one (`personad.staged`: checksum and `version` run there). After the switch it goes in place and the resident is asked for a verified reload (`node-launchd.sh restart-verify`) | The script reads the version from the serving controller (the resident host) for up to 15 s and reports `pending_reload` while the host still finishes work it runs itself: headless conversations, built-in companions still in the host, starts and launcher switches (`reload.HostWork`). Terminal Agents and drivers in runners never hold it back and keep running through the activation |
 | Reads back the commit that the hub answers with and the page it serves, then prints a line for the Manager and one for each machine (`controller current / 2 draining sessions`, from the update view's `release`) | A `pending_reload`, an outdated controller or a draining count is not a failure: the controller activates once its host's own work ends, and old runners finish their sessions there |
 | Starts the runtime with two SQLite files under `PERSONA_HOME/db` | A legacy PostgreSQL install requires a verified import before either process starts |
@@ -97,8 +97,9 @@ contains its commit, which is going back.
 
 `scripts/deploy/deploy.sh rollback` puts back everything the last release on the hub replaced and switches the hub to it.
 It builds nothing and needs no test run, because that build was live. `main` stays where it is, and the next release goes
-on from there. The same command once more takes the newer build again. To go back further, revert on `main` and release
-that: a commit with exactly the files of a build that passed the gate has its record already.
+on from there. The same command once more takes the newer build again. It refuses when the hub's programs were replaced by
+another route since, for it would take that release back unseen. To go back further, revert on `main` and release that: a
+commit with exactly the files of a build that passed the gate has its record already.
 
 ### Before a migration
 

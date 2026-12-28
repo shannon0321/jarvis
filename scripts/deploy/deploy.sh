@@ -496,7 +496,8 @@ switch_hub() {
 }
 
 # go_live: what is staged takes the place of what is installed: the programs, which the hub switches to, then the web
-# client. When the hub does not take them, all is as before. What was replaced stays as releases/hub/previous.
+# client. When the hub does not take them, all is as before. What was replaced stays as releases/hub/previous, with the
+# version that replaced it.
 go_live() {
   local folder
   if on_hub '[ -d "$PERSONA_HOME/releases/hub/next/bin" ]'; then
@@ -510,7 +511,7 @@ go_live() {
     fi
   fi
   on_hub 'python3 - "$PERSONA_HOME/web" "$PERSONA_HOME/releases/hub/next/web" --switch' < ../scripts/deploy/publish_web.py || return 1
-  on_hub 'cd "$PERSONA_HOME/releases/hub" && rm -rf previous && mv next previous'
+  on_hub 'cd "$PERSONA_HOME/releases/hub" && { "$PERSONA_HOME/bin/persona-hub" version > next/replaced-by 2>/dev/null || true; } && rm -rf previous && mv next previous'
 }
 
 # verify_live [commit]: the hub answers with that commit, and serves the web client in place.
@@ -539,8 +540,16 @@ land() {
 }
 
 if [ -n "$ROLLBACK" ]; then
-  if ! on_hub 'cd "$PERSONA_HOME/releases/hub/previous" && [ -n "$(find . -type f | head -n 1)" ]' 2>/dev/null; then
+  if ! on_hub 'cd "$PERSONA_HOME/releases/hub/previous" && [ -n "$(find bin web -type f | head -n 1)" ]' 2>/dev/null; then
     echo "deploy: nothing to go back to: deploy.sh has replaced no build on this hub" >&2
+    exit 2
+  fi
+  # Another release in between, by hand or the hub's own update, would be taken back unseen. A program that does not even
+  # say its version has to go.
+  since=$(on_hub 'now=$("$PERSONA_HOME/bin/persona-hub" version 2>/dev/null) || exit 0
+[ "$now" = "$(cat "$PERSONA_HOME/releases/hub/previous/replaced-by")" ] || echo "$now"')
+  if [ -n "$since" ]; then
+    echo "deploy: the hub's programs are of $since, which deploy.sh did not put there; the build it kept is from before that. Revert on main and release that instead" >&2
     exit 2
   fi
   # The web client that goes back takes along the assets of the one it replaces, for the pages that are open. Going back
@@ -580,10 +589,11 @@ PLATFORMS=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)
 # to a machine whose node runs it (devices/deploy.go nodeBinary). The connector (cmd/persona-link) goes there too: a
 # switch of an ssh computer to Persona Link sends it (devices/connector_package.go). Machines this script installs get
 # personad.
-# PROGRAMS: what goes into the hub's bin/ besides the node packages. Where the hub runs as persona-hub, personad there is
-# the program of that machine's resident node alone, which the manager's rollout updates like any other computer's.
+# PROGRAMS: what goes into the hub's bin/ besides the node packages. Beside a hub that runs as persona-hub, personad is the
+# program of the resident node alone (node-attach.sock is its socket), and the manager's rollout updates that node like any
+# other computer's.
 PROGRAMS=(persona-hub persona-manager)
-[ "$HUB_PROGRAM" = persona-hub ] || PROGRAMS+=(personad)
+if [ "$HUB_PROGRAM" != persona-hub ] || ! on_hub '[ -S "$PERSONA_HOME/node-attach.sock" ]'; then PROGRAMS+=(personad); fi
 if [ -n "$HUB_TOO" ] || [ ${#NODES[@]} -gt 0 ]; then
   for plat in "${PLATFORMS[@]}"; do build "$plat" personad persona-node persona-link; done
   if [ -n "$HUB_TOO" ]; then

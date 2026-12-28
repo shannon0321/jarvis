@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -131,6 +132,9 @@ class DeployReleaseTests(unittest.TestCase):
             path = self.state / "bin" / name
             path.write_text(PROGRAM.format(version="v-old", commit=self.old).replace("${TMPDIR}", "$TMPDIR"))
             path.chmod(0o755)
+        resident = socket.socket(socket.AF_UNIX)
+        self.addCleanup(resident.close)
+        resident.bind(os.path.relpath(self.state / "node-attach.sock"))  # the whole path can be too long for a socket
         (self.state / "bin/deployed-commits.txt").write_text(f"# persona deployed commits v1\n{self.old} live\n")
         (self.state / "bin/nodes/persona-node-linux-amd64").write_text("old package\n")
         (self.state / "bin/nodes/persona-node-linux-amd64.version").write_text("v-old\n")
@@ -202,14 +206,22 @@ class DeployReleaseTests(unittest.TestCase):
         self.assertFalse((self.base / "tmp/systemctl").exists())
         self.assertIn(self.old, (self.state / "bin/personad").read_text())
 
+        # A release by another route: the build that was kept is no longer the one before.
+        path = self.state / "bin/persona-hub"
+        path.write_text(path.read_text().replace(f"commit={self.new}", f"commit={self.old}").replace("version=", "version=by-hand-"))
+        self.assertIn("which deploy.sh did not put there", self.deploy("rollback", code=2))
+        self.assertEqual((self.state / "serving").read_text().strip(), self.new)
+
     def test_a_hub_on_another_machine_takes_the_same_release_over_ssh(self):
         config = self.base / "config.json"
         config.write_text(json.dumps({"hub": {"machine": "server"}, "machines": [
             {"id": "server", "ssh": "server.example.test", "os": "linux", "arch": "amd64"}]}))
         del self.env["PERSONA_HOME"]
         self.env.update(PERSONA_CONFIG=str(config), REMOTE_HOME=str(self.state.parent))
+        (self.state / "node-attach.sock").unlink()  # no resident node: nobody else would replace that program
         self.passed()
         said = self.deploy()
+        self.assertIn(self.new, (self.state / "bin/personad").read_text())
         self.assertEqual((self.live(), self.main()), ({self.new}, {self.new}), said)
         self.assertTrue((self.state / "releases/hub" / ("hub-" + self.new) / "verified.json").is_file(), said)
         self.deploy("rollback")
