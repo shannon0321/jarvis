@@ -13,7 +13,7 @@
   "wait_task": "Waits for {what}",
   "wait_tasks": "Waits for {what} and others ({count} in all)",
   "wait_turn": "In line to start",
-  "wait_start": "Waits for {assistant} to hand it out",
+  "wait_start": "Waits for {assistant}",
   "wait_agent": "Waits for {who} to answer",
   "wait_answer": "Waits for another Agent to answer",
   "wait_command": "Waits for {what}",
