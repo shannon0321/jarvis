@@ -2,8 +2,10 @@ package assistant
 
 import (
 	"context"
+	"slices"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -43,6 +45,13 @@ func (s *Service) moveWorkerQuestions(ctx context.Context, id, from, to string) 
 }
 
 func (s *Service) currentSupervisorSignal(g superviseSignal) superviseSignal {
+	if supervision.Signal(g).TaskQuestion() {
+		cfg, _ := s.settingsLastGood(context.Background())
+		if cfg.Main != "" && slices.ContainsFunc(cfg.Former, func(f FormerMain) bool { return f.SessionID == g.To }) {
+			g.To = cfg.Main
+		}
+		return g
+	}
 	if g.SupervisorUp || g.Unreachable || g.Kind == taskleader.KindMainCloseout || g.Kind == sigAccepted || g.Kind == sigTodoReady || g.Kind == sigParentCloseout || g.Kind == sigDeliveryUpdate {
 		return g
 	}

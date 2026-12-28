@@ -46,11 +46,10 @@ type BriefEvent struct {
 	// keeps the clock where it was, and an estimate a supervisor or the owner sets starts the count again.
 	Auto bool `json:"auto,omitempty"`
 	// A supervision entry's (kind supervision, uplink): Act (send, rework, answer, attach, detach, move), the member's
-	// session, Change the message's first 200 characters, and a rework's round and kind. By is the supervisor Agent.
-	Act        string `json:"act,omitempty"`
-	Member     string `json:"member,omitempty"`
-	Round      int    `json:"round,omitempty"`
-	ReworkKind string `json:"rework_kind,omitempty"`
+	// session, Change the message's first 200 characters, and a rework's round. By is the supervisor Agent.
+	Act    string `json:"act,omitempty"`
+	Member string `json:"member,omitempty"`
+	Round  int    `json:"round,omitempty"`
 }
 
 // BriefCriterion is one criterion's result when the work ended: met, not_met, unchecked (nobody checked it), or dropped

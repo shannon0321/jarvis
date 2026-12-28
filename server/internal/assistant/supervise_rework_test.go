@@ -1,0 +1,474 @@
+package assistant
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
+)
+
+func storedReworkLedger(t *testing.T, s *Service, id string) *Supervision {
+	t.Helper()
+	rows, err := s.supervisionDB().ListTodoSupervision(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.TodoID == id {
+			return supervisionFromRow(row)
+		}
+	}
+	t.Fatalf("no review ledger for %s", id)
+	return nil
+}
+
+func TestTaskReviewKeepsTenReworksAndNamesOnlyConsecutiveCriteria(t *testing.T) {
+	s, f, task := newSupervisedServiceOn(t, todoTestDB(t))
+	holdDigests(s)
+	f.setSessions("box", workerRow(task.Agents[0], proto.StatusIdle, time.Now()))
+	for i, criterion := range []int{1, 1, 2, 1, 1, 1, 1, 2, 2, 2} {
+		round := i + 1
+		gap := fmt.Sprintf("Missing evidence for attempt %d", round)
+		args := reworkOneGap(task.ID, gap)
+		args["rework"].(map[string]any)["criteria"] = []int{criterion}
+		reply, err := reviewErr(s, task.ID, args)
+		if err != nil || !strings.Contains(reply, fmt.Sprintf("Rework round %d ", round)) {
+			t.Fatalf("round %d: %q, %v", round, reply, err)
+		}
+		wantHint := round == 6 || round == 7 || round == 10
+		if strings.Contains(reply, "Change the approach") != wantHint ||
+			wantHint && (!strings.Contains(reply, task.Supervision.DoneWhen[criterion-1]) ||
+				!strings.Contains(reply, "a smaller piece, another Agent, or another model")) {
+			t.Fatalf("round %d: hint wanted %v, got %q", round, wantHint, reply)
+		}
+		v := storedReworkLedger(t, s, task.ID)
+		r := v.LastReview()
+		if v.Round != round || len(v.Reviews) != round || r.Round != round || r.Note != gap ||
+			len(r.Checks) != 1 || r.Checks[0].Criterion != task.Supervision.DoneWhen[criterion-1] || r.Checks[0].Met {
+			t.Fatalf("round %d: %+v, last review %+v", round, v, r)
+		}
+	}
+	if onlyTodo(s).ID != task.ID || len(f.sentToAgents()) != 10 {
+		t.Fatal("the ten rounds should reach the original worker on the original task")
+	}
+}
+
+func TestTaskReviewRecordsTheRoundBeforeWorkerDelivery(t *testing.T) {
+	s, f, task := newSupervisedServiceOn(t, todoTestDB(t))
+	holdDigests(s)
+	f.setSessions("box", workerRow(task.Agents[0], proto.StatusIdle, time.Now()))
+	failSends(f, errors.New("synthetic delivery failure"))
+	reply, err := reviewErr(s, task.ID, reworkOneGap(task.ID, "Test evidence is missing"))
+	if err == nil || !strings.Contains(err.Error(), "recorded rework round 1") || !strings.Contains(err.Error(), "synthetic delivery failure") {
+		t.Fatalf("delivery failure: %q, %v", reply, err)
+	}
+	if v := storedReworkLedger(t, s, task.ID); v.Round != 1 || v.LastReview().Note != "Test evidence is missing" {
+		t.Fatalf("delivery failure lost the review: %+v", v)
+	}
+}
+
+func TestTaskLeaderReworkQuestionGrantsTenMoreOnTheSameTask(t *testing.T) {
+	s, f, root, task := escalatingLeader(t)
+	ctx := t.Context()
+	rework := func(gap string) string {
+		t.Helper()
+		res := leaderCall(s, "task_review", reworkOneGap(task.ID, gap))
+		if res.IsError {
+			t.Fatalf("rework: %s", resultText(res))
+		}
+		return resultText(res)
+	}
+	for range 10 {
+		rework("The previous check is missing")
+	}
+	if reply := rework("The latest check failed"); !strings.Contains(reply, "queued for the conversation above") {
+		t.Fatalf("round 11: %s", reply)
+	}
+	waiting := storedReworkLedger(t, s, task.ID)
+	e := waiting.Escalation
+	if waiting.Round != 10 || len(waiting.Reviews) != 10 || e == nil || e.ReworkRound != 10 ||
+		e.ReplyTo != root.Origin || !strings.Contains(e.Body, "The latest check failed") || !strings.Contains(e.Body, "I recommend continuing") {
+		t.Fatalf("waiting ledger: %+v, question %+v", waiting, e)
+	}
+	rework("The latest check failed")
+	s.sendDigest(ctx)
+	messages := strings.Join(f.noticesTo(root.Origin), "\n")
+	if strings.Count(messages, "The latest check failed") != 1 || !strings.Contains(messages, task.ID) || len(f.pushed()) != 0 ||
+		!strings.Contains(messages, "rework.approve_question") || strings.Contains(messages, "or agent_send (reports)") {
+		t.Fatalf("upward question: %q, pushes %v", messages, f.pushed())
+	}
+	if len(f.sentToAgents()) != 10 {
+		t.Fatal("the question dispatched a round past the budget")
+	}
+
+	if _, err := runJSON(t, s, root.Origin, "agent_send", map[string]any{
+		"session_id": "s1", "text": "Do not grant any more rounds to " + task.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if v := storedReworkLedger(t, s, task.ID); v.Escalation == nil || v.Control.ReworkLimit != 0 {
+		t.Fatalf("a chat refusal released the budget: %+v", v)
+	}
+	approve := reworkOneGap(task.ID, "Start with the smaller check.")
+	approve["rework"].(map[string]any)["approve_question"] = todorecord.QuestionKey(task.ID, e.At)
+	if reply, err := runJSON(t, s, root.Origin, "task_review", approve); err != nil || !strings.Contains(reply, "Rework round 11 ") {
+		t.Fatalf("the upper approval did not send round 11: %q, %v", reply, err)
+	}
+	if v := storedReworkLedger(t, s, task.ID); v.Escalation != nil || v.Round != 11 || v.Control.ReworkLimit != 20 {
+		t.Fatalf("the approval did not extend this task: %+v", v)
+	}
+	for round := 12; round <= 20; round++ {
+		if reply := rework("The smaller check still fails"); !strings.Contains(reply, fmt.Sprintf("Rework round %d ", round)) {
+			t.Fatalf("round %d: %s", round, reply)
+		}
+	}
+	if reply := rework("One check remains"); !strings.Contains(reply, "at round 20") {
+		t.Fatalf("round 21: %s", reply)
+	}
+	if _, err := runJSON(t, s, root.Origin, "task_review", approve); err == nil {
+		t.Fatal("a previous approval granted another batch")
+	}
+	if v := storedReworkLedger(t, s, task.ID); v.Round != 20 || len(v.Reviews) != 20 || v.Escalation == nil ||
+		v.Control.ReworkLimit != 20 || v.Escalation.ReworkRound != 20 || !v.Escalation.At.After(e.At) {
+		t.Fatalf("the next group did not end at twenty: %+v", v)
+	}
+	if got := s.openTodos(ctx, func(*Todo) bool { return true }); len(got) != 2 {
+		t.Fatalf("expected only the supervisor's task and its original worker task, got %d tasks", len(got))
+	}
+}
+
+func TestMainReworkUsesOneOwnerDecisionAndOnlyItsAnswerExtendsTheBudget(t *testing.T) {
+	s, f, task := newSupervisedServiceOn(t, todoTestDB(t))
+	holdDigests(s)
+	f.setSessions("box", workerRow(task.Agents[0], proto.StatusIdle, time.Now()))
+	ctx := t.Context()
+	for range 10 {
+		reviewTask(t, s, task.ID, reworkVerb("The integration check still fails"))
+	}
+	for range 2 {
+		reply := reviewTask(t, s, task.ID, reworkVerb("The integration check still fails"))
+		if !strings.Contains(reply, "Needs you") {
+			t.Fatalf("owner question: %q", reply)
+		}
+	}
+	list, err := s.decisions.List(ctx)
+	if err != nil || len(list) != 1 || list[0].TodoID != task.ID ||
+		!strings.Contains(list[0].Card.Summary, "The integration check still fails") || len(list[0].Card.Actions) != 2 || list[0].Card.Recommend != "o1" {
+		t.Fatalf("owner's queue: %+v, %v", list, err)
+	}
+	prior := list[0]
+	approve := func(card decisions.Decision) {
+		t.Helper()
+		if _, err := s.decisions.Resolve(ctx, decisions.ResolveRequest{
+			ID: card.ID, ActionID: card.Card.Recommend, ExpectedStateHash: card.StateHash,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s.decisions.Deliver(ctx)
+	}
+
+	other, err := s.decisions.Request(ctx, decisions.RequestArgs{
+		Question: "Which example should we use?", Options: []string{"Use the small example"},
+		Recommend: "1", TodoID: task.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approve(other.Decision)
+	if v := storedReworkLedger(t, s, task.ID); v.Control.ReworkLimit != 0 || v.Escalation == nil || v.Round != 10 {
+		t.Fatalf("an unrelated decision released the budget: %+v", v)
+	}
+	approve(prior)
+	if v := storedReworkLedger(t, s, task.ID); v.Control.ReworkLimit != 20 || v.Escalation != nil || v.Round != 10 {
+		t.Fatalf("the answer did not extend the task: %+v", v)
+	}
+	if reply := reviewTask(t, s, task.ID, reworkVerb("Try the smaller case first")); !strings.Contains(reply, "Rework round 11 ") {
+		t.Fatalf("next rework: %q", reply)
+	}
+}
+
+func TestReworkQuestionRecoversOnceAcrossManagerRestarts(t *testing.T) {
+	db := todoTestDB(t)
+	s, _, root, task := escalatingLeaderOn(t, db)
+	ctx := t.Context()
+	if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool { v.Round = 10; return true }); err != nil {
+		t.Fatal(err)
+	}
+	const gap = "Recheck the example deployment"
+	if result := leaderCall(s, "task_review", reworkOneGap(task.ID, gap)); result.IsError {
+		t.Fatal(resultText(result))
+	}
+	// Recover a question whose ledger committed immediately before a Manager stop.
+	e := storedReworkLedger(t, s, task.ID).Escalation
+	if e == nil {
+		t.Fatal("no durable question")
+	}
+	key := todorecord.QuestionKey(task.ID, e.At)
+	if err := s.saveSupervisePending(func(pending map[string]superviseSignal) {
+		for id, g := range pending {
+			if g.Key == key {
+				delete(pending, id)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restart := func() string {
+		t.Helper()
+		fresh, fake := newQuietServiceOn(t, db)
+		holdDigests(fresh)
+		lead, _ := todoSupervisorAgent(root)
+		worker, _ := workerAgent(task)
+		fake.setSessions("box", workerRow(lead, proto.StatusIdle, time.Now()), workerRow(worker, proto.StatusIdle, time.Now()))
+		fresh.sendDigest(ctx)
+		return strings.Join(fake.noticesTo(root.Origin), "\n")
+	}
+	if first := restart(); strings.Count(first, gap) != 1 {
+		t.Fatalf("the replacement Manager did not deliver the recorded question once: %q", first)
+	}
+
+	var fingerprints map[string]supervision.Fingerprint
+	if _, err := db.Setting(ctx, superviseDedupKey, &fingerprints); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := false
+	for id, receipt := range fingerprints {
+		if receipt.Hash == key && receipt.Key == "" {
+			confirmed = true
+			receipt.At = e.At.Add(-time.Hour)
+			fingerprints[id] = receipt
+		}
+	}
+	if !confirmed {
+		t.Fatal("the replacement Manager did not confirm delivery")
+	}
+	if err := db.PutSetting(ctx, superviseDedupKey, fingerprints); err != nil {
+		t.Fatal(err)
+	}
+	if again := restart(); strings.Contains(again, gap) {
+		t.Fatalf("a second restart repeated the already delivered question: %q", again)
+	}
+}
+
+func TestMainCanAcceptWhenTheSupervisorAsksForMoreRework(t *testing.T) {
+	s, _, root, task := escalatingLeader(t)
+	if _, _, err := s.updateSupervision(t.Context(), task.ID, func(v *Supervision) bool { v.Round = 10; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if result := leaderCall(s, "task_review", reworkOneGap(task.ID, "Check the missing result")); result.IsError {
+		t.Fatal(resultText(result))
+	}
+	proof := acceptEveryCriterion(task)
+	if result := leaderCall(s, "task_review", proof); !result.IsError {
+		t.Fatalf("the asker bypassed the pending question: %s", resultText(result))
+	}
+	if reply, err := runJSON(t, s, root.Origin, "task_review", proof); err != nil || !strings.Contains(reply, "accepted and closed") {
+		t.Fatalf("Main could not accept the work: %q, %v", reply, err)
+	}
+	if v := storedReworkLedger(t, s, task.ID); v.Round != 10 || v.Control.ReworkLimit != 0 || v.Escalation != nil || v.State != reviewAccepted {
+		t.Fatalf("accepting the task did not consume the question without extending rework: %+v", v)
+	}
+}
+
+func TestOwnerDeclineOrCustomAnswerDoesNotGrantMoreRework(t *testing.T) {
+	for _, pick := range []string{"o2", decisions.ActionCustom} {
+		t.Run(pick, func(t *testing.T) {
+			s, f, task := newSupervisedServiceOn(t, todoTestDB(t))
+			holdDigests(s)
+			f.setSessions("box", workerRow(task.Agents[0], proto.StatusIdle, time.Now()))
+			ctx := t.Context()
+			if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool { v.Round = 10; return true }); err != nil {
+				t.Fatal(err)
+			}
+			reviewTask(t, s, task.ID, reworkVerb("Recheck the integration"))
+			list, err := s.decisions.List(ctx)
+			if err != nil || len(list) != 1 || len(list[0].Card.Actions) != 2 {
+				t.Fatalf("owner's rework decision: %+v, %v", list, err)
+			}
+			if reply, err := reviewErr(s, task.ID, acceptEveryCriterion(task)); err == nil ||
+				!strings.Contains(err.Error(), "Wait for the decision") || strings.Contains(err.Error(), "agent_send") {
+				t.Fatalf("Main did not get the owner wait instruction: %q, %v", reply, err)
+			}
+			in := decisions.ResolveRequest{ID: list[0].ID, ActionID: pick, ExpectedStateHash: list[0].StateHash}
+			if pick == decisions.ActionCustom {
+				in.CustomText = "Stop reworking this task."
+			}
+			if _, err := s.decisions.Resolve(ctx, in); err != nil {
+				t.Fatal(err)
+			}
+			s.decisions.Deliver(ctx)
+			if v := storedReworkLedger(t, s, task.ID); v.Round != 10 || v.Control.ReworkLimit != 0 || v.Escalation != nil {
+				t.Fatalf("a non-approval did not settle the question with its original limit: %+v", v)
+			}
+			if reply := reviewTask(t, s, task.ID, acceptEveryCriterion(task)); !strings.Contains(reply, "accepted and closed") {
+				t.Fatalf("Main could not accept after the owner answered: %q", reply)
+			}
+		})
+	}
+}
+
+func TestForwardedReworkQuestionNeedsTheOwnersApproval(t *testing.T) {
+	s, _, root, task := escalatingLeader(t)
+	ctx := t.Context()
+	if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool { v.Round = 10; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if result := leaderCall(s, "task_review", reworkOneGap(task.ID, "Verify the integration report")); result.IsError {
+		t.Fatal(resultText(result))
+	}
+	before := storedReworkLedger(t, s, task.ID).Escalation
+	if reply, err := runJSON(t, s, root.Origin, "ask_escalate", map[string]any{
+		"todo_id": task.ID, "reason": "The owner chooses whether to keep reworking", "recommend": "Approve",
+	}); err != nil || !strings.Contains(reply, "Needs you") {
+		t.Fatalf("forward to the owner: %q, %v", reply, err)
+	}
+	late := reworkOneGap(task.ID, "Send another check")
+	late["rework"].(map[string]any)["approve_question"] = todorecord.QuestionKey(task.ID, before.At)
+	if _, err := runJSON(t, s, root.Origin, "task_review", late); err == nil {
+		t.Fatal("Main approved after forwarding the decision to the owner")
+	}
+	if _, err := runJSON(t, s, root.Origin, "task_review", acceptEveryCriterion(task)); err == nil {
+		t.Fatal("Main accepted after forwarding the decision to the owner")
+	}
+	cards, err := s.decisions.List(ctx)
+	if err != nil || len(cards) != 1 || len(cards[0].Card.Actions) != 2 {
+		t.Fatalf("owner's rework decision: %+v, %v", cards, err)
+	}
+	card := cards[0]
+	if _, err := s.decisions.Resolve(ctx, decisions.ResolveRequest{
+		ID: card.ID, ActionID: card.Card.Recommend, ExpectedStateHash: card.StateHash,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.decisions.Deliver(ctx)
+	if v := storedReworkLedger(t, s, task.ID); v.Round != 10 || v.Control.ReworkLimit != 20 || v.Escalation != nil {
+		t.Fatalf("the owner did not extend the existing task: %+v", v)
+	}
+}
+
+func TestReworkDoesNotDisplaceAnOrdinaryQuestionWaitingOnTheOwner(t *testing.T) {
+	s, _, root, task := escalatingLeader(t)
+	ctx := t.Context()
+	if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool { v.Round = 10; return true }); err != nil {
+		t.Fatal(err)
+	}
+	report := leaderCall(s, "report_to_supervisor", map[string]any{
+		"kind": "question", "todo_id": task.ID, "text": "Which release window should we use?",
+	})
+	if report.IsError {
+		t.Fatal(resultText(report))
+	}
+	if _, err := runJSON(t, s, root.Origin, "ask_escalate", map[string]any{
+		"todo_id": task.ID, "reason": "Choose a release window", "recommend": "Friday", "options": []string{"Friday", "Monday"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := s.decisions.List(ctx)
+	if err != nil || len(cards) != 1 || cards[0].Card.Title != "Choose a release window" {
+		t.Fatalf("the ordinary decision did not reach the owner: %+v, %v", cards, err)
+	}
+	card := cards[0]
+	if result := leaderCall(s, "task_review", reworkOneGap(task.ID, "Recheck the deployment")); result.IsError {
+		t.Fatal(resultText(result))
+	}
+	budget := storedReworkLedger(t, s, task.ID).Escalation
+	if budget == nil || budget.ReworkRound != 10 {
+		t.Fatalf("the rework threshold did not open its own question: %+v", budget)
+	}
+	checkOwnerWait := func() {
+		t.Helper()
+		if reply, err := runJSON(t, s, root.Origin, "task_review", acceptEveryCriterion(task)); err == nil ||
+			!strings.Contains(err.Error(), "waiting for the owner's answer") {
+			t.Fatalf("acceptance missed the owner's pending ordinary decision: %q, %v", reply, err)
+		}
+	}
+	checkOwnerWait()
+	approve := reworkOneGap(task.ID, "Use the narrower check")
+	approve["rework"].(map[string]any)["approve_question"] = todorecord.QuestionKey(task.ID, budget.At)
+	if reply, err := runJSON(t, s, root.Origin, "task_review", approve); err != nil || !strings.Contains(reply, "Rework round 11 ") {
+		t.Fatalf("the budget approval should still send its rework: %q, %v", reply, err)
+	}
+	checkOwnerWait()
+	if _, err := s.decisions.Resolve(ctx, decisions.ResolveRequest{
+		ID: card.ID, ActionID: card.Card.Recommend, ExpectedStateHash: card.StateHash,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.decisions.Deliver(ctx)
+	if reply, err := runJSON(t, s, root.Origin, "task_review", acceptEveryCriterion(task)); err != nil || !strings.Contains(reply, "accepted and closed") {
+		t.Fatalf("Main could not accept after the owner answered: %q, %v", reply, err)
+	}
+}
+
+func TestOwnerReworkQuestionSurvivesMainHandover(t *testing.T) {
+	s, f, task := newSupervisedServiceOn(t, todoTestDB(t))
+	holdDigests(s)
+	f.setSessions("box", workerRow(task.Agents[0], proto.StatusIdle, time.Now()))
+	ctx := t.Context()
+	if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool { v.Round = 10; return true }); err != nil {
+		t.Fatal(err)
+	}
+	reviewTask(t, s, task.ID, reworkVerb("Recheck the integration"))
+	before := storedReworkLedger(t, s, task.ID).Escalation
+	setSettings(t, s, func(cfg *Settings) { cfg.Main = "conv2" })
+	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv2", Assistant: true, Status: proto.StatusIdle})
+	if !s.handOverTask(ctx, todoNow(s, task.ID), "conv1", "conv2", func(v *Supervision) bool { return v.Supervisor == "conv1" }) {
+		t.Fatal("Main's task was not handed over")
+	}
+	if v := storedReworkLedger(t, s, task.ID); v.Supervisor != "conv2" || v.Escalation == nil || !v.Escalation.At.Equal(before.At) {
+		t.Fatalf("the Main handover lost the pending owner decision: %+v", v)
+	}
+	if _, err := runJSON(t, s, "conv2", "task_review", acceptEveryCriterion(task)); err == nil {
+		t.Fatal("the new Main accepted while the rework question was with the owner")
+	}
+	cards, err := s.decisions.List(ctx)
+	if err != nil || len(cards) != 1 {
+		t.Fatalf("owner's rework decision: %+v, %v", cards, err)
+	}
+	card := cards[0]
+	if _, err := s.decisions.Resolve(ctx, decisions.ResolveRequest{
+		ID: card.ID, ActionID: card.Card.Recommend, ExpectedStateHash: card.StateHash,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.decisions.Deliver(ctx)
+	if v := storedReworkLedger(t, s, task.ID); v.Round != 10 || v.Control.ReworkLimit != 20 || v.Escalation != nil {
+		t.Fatalf("the original approval did not apply after handover: %+v", v)
+	}
+}
+
+func TestReworkReadsLegacyReviewsWithoutReclassifyingOrRewritingKinds(t *testing.T) {
+	row := db.TodoSupervisionRow{Round: 3, Reviews: json.RawMessage(`[
+		{"verdict":"rework","round":1,"note":"First gap","rework_kind":"repeated_error","stalled_rework_rounds":1},
+		{"verdict":"rework","round":2,"note":"Second gap","rework_kind":"external_input","stalled_rework_rounds":1},
+		{"verdict":"rework","round":3,"note":"Latest gap","rework_kind":"substantive_new"}
+	]`)}
+	v := supervisionFromRow(row)
+	if v.Round != 3 || len(v.Reviews) != 3 || v.LastReview().Round != 3 || v.LastReview().Note != "Latest gap" {
+		t.Fatalf("legacy ledger: %+v", v)
+	}
+	if raw := string(v.Row("todo_1").Reviews); strings.Contains(raw, "rework_kind") || strings.Contains(raw, "stalled_rework_rounds") {
+		t.Fatalf("rewritten legacy counters: %s", raw)
+	}
+}
+
+func TestReworkDoesNotReplaceTheFiveNoOpSupervisorBreaker(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	task := Todo{Supervision: &Supervision{Round: 3, Reviews: []TaskReview{{At: at, Verdict: reviewRework, Round: 3}}}}
+	workers := func() []proto.Session { return nil }
+	for i := 1; i <= 5; i++ {
+		now := at.Add(time.Duration(i) * time.Minute)
+		task.Supervision.Runs = append(task.Supervision.Runs, SupervisionRun{At: now, Summary: supervision.RunSummary{Action: supervision.NoEffect}})
+		if since, stopped := supervisionStopped(task, now, workers); stopped != (i == 5) || stopped && !since.Equal(now) {
+			t.Fatalf("after %d no-ops, stopped %v at %v", i, stopped, since)
+		}
+	}
+}

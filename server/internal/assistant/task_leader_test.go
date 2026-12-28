@@ -522,10 +522,10 @@ func TestTaskLeaderReviewsItsWorkers(t *testing.T) {
 		t.Fatalf("a refused review changed the worker: %+v", cur.Supervision)
 	}
 
-	// rework: the gaps go to the worker; the third goes up instead.
+	// Rework sends the recorded gaps to the worker.
 	pushes := len(f.pushed())
 	res := review("s1", reworkOneGap(w1.ID, "补一个深色模式截图"))
-	if res.IsError || !strings.Contains(res.Content[0].Text, "Rework round 1 (repeated_error; stalled 1 of 2)") {
+	if res.IsError || !strings.Contains(res.Content[0].Text, "Rework round 1 ") {
 		t.Fatalf("rework: %+v", res)
 	}
 	if got := sendsTo(f, "box", w1.Agents[0].SessionID); len(got) != 1 || !strings.Contains(got[0], "补一个深色模式截图") {
@@ -610,18 +610,6 @@ func TestTaskLeaderDoesNotCreateCardlessOwnerWaits(t *testing.T) {
 	}
 	if current := todoNow(s, w.ID); current.Supervision.State != "" || len(f.notices()) != 0 {
 		t.Fatal("the retired verb created an owner wait or woke Main")
-	}
-	for i := 1; i <= maxReworkRounds; i++ {
-		if res := leaderCall(s, "task_review", reworkOneGap(w.ID, "still missing")); res.IsError {
-			t.Fatalf("rework %d: %+v", i, res)
-		}
-	}
-	res = leaderCall(s, "task_review", reworkOneGap(w.ID, "still missing"))
-	if !res.IsError || !strings.Contains(res.Content[0].Text, "stalled-round cap") {
-		t.Fatalf("rework cap: %+v", res)
-	}
-	if v := todoNow(s, w.ID).Supervision; v.State != reviewRework || v.Round != maxReworkRounds {
-		t.Fatalf("the rework cap manufactured a pending owner decision: %+v", v)
 	}
 }
 

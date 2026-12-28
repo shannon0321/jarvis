@@ -19,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
 // ---- the supervision message ----
@@ -549,13 +550,21 @@ func (s *Service) digestEntry(ctx context.Context, g superviseSignal, web string
 		supervision.Superseded(supervision.Signal(g), v.LastReview(), v.Parking() != nil) { // reviewed since: pruned before it wakes anyone
 		return prompts.SuperviseEntry{}, false
 	}
+	selfDescribing := supervision.Signal(g).TaskQuestion()
+	if selfDescribing {
+		q, _ := openTodoEscalation(t)
+		if q == nil || q.ReplyTo == "" || g.Key != todorecord.QuestionKey(t.ID, q.At) {
+			return prompts.SuperviseEntry{}, false
+		}
+		g.Detail = q.Body
+	}
 	if supervision.HeldWhileStopped(supervision.Signal(g)) {
 		if _, stopped := supervisionStopped(t, time.Now(), func() []proto.Session { return s.taskAgents(ctx, t) }); stopped {
 			return prompts.SuperviseEntry{}, false
 		}
 	}
 	e := prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: g.Kind, Detail: g.Detail, Link: deeplink.Todo(t.ID),
-		Quiet: t.Quiet, Session: g.Session, Machine: g.Machine}
+		Quiet: t.Quiet, Session: g.Session, Machine: g.Machine, OmitRule: selfDescribing}
 	if t.Supervision != nil {
 		e.Facts = digestfmt.Facts(v.SpecRev, db.AlignTodoCriteria(v.DoneWhen, v.Criteria), criteria.ReadEvidence(v.CriterionEvidence, time.Now(), s.independentVerifier(t)))
 	}

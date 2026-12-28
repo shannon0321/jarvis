@@ -28,13 +28,12 @@ type Supervision struct {
 	State             string                            `json:"state"` // "" going on, or one of review*
 	// Parked: what a parked task waits for (parked.go); nil unless State is parked. Read off its latest review each time
 	// the ledger is copied, not kept on its own.
-	Parked              *Parked                 `json:"parked,omitempty"`
-	Round               int                     `json:"round"`                           // total reworks so far
-	StalledReworkRounds int                     `json:"stalled_rework_rounds,omitempty"` // consecutive stalled/low-ROI reworks
-	Reviews             []todorecord.TaskReview `json:"reviews"`
-	Runs                []todorecord.Run        `json:"runs,omitempty"`
-	RunStartedAt        *time.Time              `json:"run_started_at,omitempty"`
-	RunStartedSignals   []string                `json:"run_started_signals,omitempty"`
+	Parked            *Parked                 `json:"parked,omitempty"`
+	Round             int                     `json:"round"` // total reworks so far
+	Reviews           []todorecord.TaskReview `json:"reviews"`
+	Runs              []todorecord.Run        `json:"runs,omitempty"`
+	RunStartedAt      *time.Time              `json:"run_started_at,omitempty"`
+	RunStartedSignals []string                `json:"run_started_signals,omitempty"`
 	// Escalation: its supervisor Agent's open question or blocker to the conversation above (todorecord.Escalation).
 	Escalation *todorecord.Escalation `json:"escalation,omitempty"`
 	// PendingSince: when the task entered pending_review (updateSupervision keeps it: set on the way in, kept while the
@@ -99,9 +98,12 @@ func (v *Supervision) Assigned() bool {
 
 // Supervise gives v to supervisor: a supervisor Agent ("machine/session") with the conversation above it, or a
 // conversation, above "". Nothing else writes who supervises a to-do that has one. Work that was verified and waits for
-// Main stays verified, and what the one before asked above is asked no more.
+// Main stays verified. Questions of the previous seat end, while an owner rework decision stays on the task.
 func (v *Supervision) Supervise(supervisor, source, above string) {
-	v.Supervisor, v.SupervisorSource, v.Above, v.Escalation = supervisor, source, above, nil
+	v.Supervisor, v.SupervisorSource, v.Above = supervisor, source, above
+	if !v.Escalation.OwnerReworkQuestion() {
+		v.Escalation = nil
+	}
 	if c := v.Control.Closeout; c != nil {
 		c.Supervisor = supervisor
 	}

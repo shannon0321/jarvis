@@ -168,6 +168,7 @@ const (
 // Control is persisted with the supervision ledger. A signal carries the epoch
 // of the state that admitted it. A reopened task also fences its earlier work.
 type Control struct {
+	ReworkLimit     int                                     `json:"rework_limit,omitempty"` // last round authorized by an answer
 	Closeout        *Closeout                               `json:"closeout,omitempty"`
 	Epoch           uint64                                  `json:"epoch,omitempty"`
 	ProcessedEvents map[string]DeliveryReceipt              `json:"processed_events,omitempty"`

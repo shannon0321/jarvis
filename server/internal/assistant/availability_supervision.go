@@ -16,9 +16,8 @@ import (
 // supervision message gathers several tasks' signals, the token counts are per conversation or per machine), so the
 // read puts a conversation's day of output next to that day's acceptances and leaves the division to the reader.
 const (
-	// taskReviewedEvent: a conversation or a task leader's agent gave a task_review. Detail: todo, verdict (as
-	// written: a rework past its rounds is needs_user), round (the task's rework rounds so far in all, as its ledger
-	// counts them), rework_rounds (those since the task was last accepted: what this acceptance took), conversation
+	// taskReviewedEvent: a conversation or a task leader's agent gave a task_review. Detail: todo, verdict, round
+	// (the task's rework rounds so far, as its ledger counts them), rework_rounds (those since the task was last accepted: what this acceptance took), conversation
 	// (the reviewer), role (the supervisor* constants), model and effort (what the reviewer ran on, supervisorRuns;
 	// absent when not known). An acceptance is recorded once it closed the task: not of a task that was closed
 	// already, nor when the close failed or closed nothing (a concern).

@@ -11,6 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/acceptance"
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -175,9 +176,9 @@ func ranOf(t Todo) acceptance.Ran {
 
 // acceptGuard is the check the write of an acceptance makes against t as it is then (updateSupervisionGuarded): a
 // closed to-do, a pending decision, or a hub acceptance whose evidence is stale. It says why in refused.
-func (s *Service) acceptGuard(ctx context.Context, was Todo, strict bool, a reviewRequest, refused *error) func(Todo) bool {
+func (s *Service) acceptGuard(ctx context.Context, was Todo, a reviewRequest, waiting func(Todo) error, refused *error) func(Todo) bool {
 	ran, hub := ctx.Value(hubActingKey{}).(acceptance.Ran)
-	if !hub && !strict && a.Verdict != reviewAccepted {
+	if !hub && a.lead == nil && a.Verdict != reviewAccepted {
 		return nil
 	}
 	return func(cur Todo) bool {
@@ -188,7 +189,7 @@ func (s *Service) acceptGuard(ctx context.Context, was Todo, strict bool, a revi
 			*refused = fmt.Errorf("task %s is already closed (%s): nothing more to record", cur.ID, cmp.Or(cur.DoneReason, "accepted"))
 		default:
 			if a.Verdict == reviewAccepted {
-				*refused = todoAcceptanceWait(cur, a.Outcome, a.lead != nil)
+				*refused = waiting(cur)
 			}
 			return *refused == nil
 		}
@@ -196,15 +197,25 @@ func (s *Service) acceptGuard(ctx context.Context, was Todo, strict bool, a revi
 	}
 }
 
-// acceptanceWait refuses an acceptance of t that would lose a decision still open; asker says a supervisor Agent calls.
-func todoAcceptanceWait(t Todo, outcome string, asker bool) error {
+// todoAcceptanceWait keeps an open question with whoever can settle it.
+func todoAcceptanceWait(t Todo, a reviewRequest, reviewer, main string) error {
 	if t.DoneAt != nil {
 		return nil
 	}
-	if e, _ := openTodoEscalation(t); outcome != outcomeCannot && e != nil && e.Kind == upReportQuestion {
-		return acceptance.OpenDecision(t.ID, e.Text, asker)
+	e, _ := openTodoEscalation(t)
+	if a.Outcome == outcomeCannot || e == nil || e.Kind != upReportQuestion {
+		return nil
 	}
-	return nil
+	if e.OwnerReworkQuestion() {
+		return acceptance.WaitForOwner(t.ID)
+	}
+	if e.ReworkRound != 0 {
+		if supervision.CanAnswerRework(e, reviewer, main) {
+			return nil
+		}
+		return acceptance.WaitForReworkApproval(t.ID)
+	}
+	return acceptance.OpenDecision(t.ID, e.Text, a.lead != nil)
 }
 
 // dirBranch is the branch of a's working directory as its node says now ("" when it cannot say: offline, not a

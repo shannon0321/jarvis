@@ -6,12 +6,10 @@ summary: Rework round accounting, parking waits on external blockers or other to
 
 ## `rework`
 
-- `rework.gaps` (1–6 items): concrete, actionable defects the Agent must fix; pass `rework.member` (session ID) when a to-do has multiple Agents.
-- Round kinds tracked by Persona:
-  - `external_input`: owner input arrived this turn (does not count as stalled).
-  - `substantive_new`: at least one criterion moved to `met` since the previous rework (resets stalled count).
-  - `repeated_error`: stalled round. A 3rd stalled round or any round past 10 total is refused — accept if remaining items are minor nitpicks, close, or ask the owner.
-- Recording `rework` updates the ledger once all Agents have stopped; send the rework prompt to the Agent via `agent_send` (or start a replacement with `task_plan(todo_id)`).
+- Give concrete, actionable defects in `rework.gaps` (1–6 items), the affected one-based `done_when` numbers in `rework.criteria`, and `rework.member` (session ID) when several Agents work on the task.
+- Persona records the round before sending instructions to the worker. From the third consecutive round on a criterion, the result asks you to try a smaller piece, another Agent, or another model.
+- After 10 rounds the next request records the gaps as a question for the conversation above or, for Main, the owner. Approval grants 10 more rounds on the same task.
+- To approve from above, call `task_review(rework)` on that task with `approve_question` set to the exact key in the question and `gaps` for the next round. If the work meets the criteria, you can accept it directly.
 
 ## `wait`
 

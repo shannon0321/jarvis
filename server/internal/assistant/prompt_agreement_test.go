@@ -254,6 +254,11 @@ func TestGoldenSupervisionTexts(t *testing.T) {
 			{Criterion: "Light and dark screenshots", Evidence: "Light screenshot only"}},
 		Note: "Capture the dark screenshot.",
 	}))
+	golden(t, "supervise.rework_question", prompts.RenderReworkQuestion(prompts.ReworkQuestion{
+		Task: "todo_example1", Round: 10, More: 10, Gaps: "The dark screenshot is missing.",
+		Question: "question/todo_example1/2026-01-01T00:00:00Z",
+	}))
+	golden(t, "supervise.rework_hint", prompts.RenderReworkHint([]string{"Light and dark screenshots"}))
 }
 
 // The tool_docs references say the same of the tools as their descriptions and schemas: each parameter, check
@@ -273,7 +278,7 @@ func TestReferencesAgreeWithTheToolSchemas(t *testing.T) {
 	for _, c := range []promptClaim{
 		{"task_plan", "task_plan", false, []string{"on_done", "wake", "part_of", "todo_id", "supervisor"}},
 		{"task_plan", "task_review", false, []string{"wait"}},
-		{"task_review", "task_review", false, []string{"accept", "rework", "wait", "close", "evidence", "gaps", "in", "summary", "also_done"}},
+		{"task_review", "task_review", false, []string{"accept", "rework", "wait", "close", "evidence", "gaps", "criteria", "approve_question", "in", "summary", "also_done"}},
 		{"task_review", "task_review", false, []string{"label", "actor", "link", "after"}},
 		{"task_review", "task_review", false, []string{"verification", "criterion", "criterion_id", "subject_fingerprint", "policy", "result", "proof", "ttl"}},
 		{"task_review", "todo_update", false, []string{"checks", "done_when", "why"}},

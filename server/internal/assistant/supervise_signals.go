@@ -622,20 +622,20 @@ func (s *Service) signalReplacing(old *superviseSignal, g superviseSignal) {
 }
 
 // queueSignal persists a mandatory decision without applying optional notice suppression.
-func (s *Service) queueSignal(g superviseSignal) {
-	s.queueSignalReplacing(nil, g)
+func (s *Service) queueSignal(g superviseSignal) error {
+	return s.queueSignalReplacing(nil, g)
 }
 
 // queueSignalReplacing also removes the older stretch it supersedes from the durable outbox.
-func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) {
+func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) error {
 	if !g.Deliverable() {
-		return
+		return nil
 	}
 	// An unstamped stop observed during a wait must not escape as a
 	// fresh notification when the queued digest runs after resumption.
 	if g.Epoch != 0 || g.Kind == sigWorkerStopped {
 		if t, ok := s.todoNow(g.Todo); (!ok && g.Epoch != 0) || (ok && !g.currentEpoch(t)) {
-			return
+			return nil
 		}
 	}
 	if !nativeWorkerQuestion(g) {
@@ -659,9 +659,13 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 		t, _ := s.todoNow(g.Todo)
 		closed = t.ClosedForGood()
 	}
-	if b.AdmitLocked(old, g, closed, s.updateSupervisePending) {
+	var err error
+	if b.AdmitLocked(old, g, closed, func(change func(map[string]superviseSignal)) {
+		err = s.saveSupervisePending(change)
+	}) {
 		s.scheduleDigestLocked(time.Now())
 	}
+	return err
 }
 func (s *Service) clearSent(list []superviseSignal) {
 	b := &s.supervise

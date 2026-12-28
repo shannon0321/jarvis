@@ -8,6 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
 // Signal is one thing about one task the supervisor should know. Key names the stretch of state it is about:
@@ -98,6 +99,11 @@ func (g Signal) MatchesControl(epoch uint64, phase string, next *time.Time, park
 	}
 	return phase == WaitingExternal && g.Kind == "check_due" && !parked.IsZero() && next != nil &&
 		CheckKey(parked) == CheckKey(*next)
+}
+
+// TaskQuestion is a ledger question whose delivery identity can be restored.
+func (g Signal) TaskQuestion() bool {
+	return g.Kind == "worker_input" && g.SupervisorUp && g.Report == "question" && strings.HasPrefix(g.Key, todorecord.TaskQuestionPrefix)
 }
 
 // NativeWorkerQuestion identifies a decision tied to a live native interaction.

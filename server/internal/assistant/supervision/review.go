@@ -1,8 +1,10 @@
 package supervision
 
 import (
+	"slices"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
@@ -12,50 +14,66 @@ type TaskHandoffTarget = todorecord.TaskHandoffTarget
 
 type TaskHandoff = todorecord.TaskHandoff
 
-// StalledReworkRounds returns the effective consecutive stalled rework count for the current
-// supervision round. It reconstructs cleanly from persisted Reviews JSON (without needing a new DB column)
-// and treats legacy/unaccounted Round counts conservatively as stalled for full backward compatibility.
-func StalledReworkRounds(reviews []TaskReview, round, stalled int) int {
-	if round <= 0 {
-		return 0
-	}
-	var last *TaskReview
-	for i := len(reviews) - 1; i >= 0; i-- {
-		r := &reviews[i]
-		if (r.Verdict == "accepted" && !r.UserCheck) || r.Verdict == "cancelled" {
-			break
-		}
-		if r.Verdict == "rework" {
-			last = r
-			break
-		}
-	}
-	if last == nil {
-		return max(stalled, round)
-	}
-	base := last.StalledReworkRounds
-	if last.ReworkKind == "" && last.StalledReworkRounds == 0 {
-		base = max(1, last.Round)
-	}
-	if round > last.Round {
-		base += round - last.Round
-	}
-	return max(stalled, base)
+// ReworkBatch is the number of rounds granted at the start and by each answer.
+const ReworkBatch = 10
+
+func ReworkAvailable(round, limit int) bool {
+	return round < max(ReworkBatch, limit)
 }
 
-// ApplyReworkAccounting updates round and stalled rework counters for one rework verdict.
-func ApplyReworkAccounting(reviews []TaskReview, round, stalled *int, kind string) (int, int) {
-	cur := StalledReworkRounds(reviews, *round, *stalled)
-	*round++
-	switch kind {
-	case "external_input":
-		*stalled = cur
-	case "substantive_new":
-		*stalled = 0
-	default:
-		*stalled = cur + 1
+// CanAnswerRework identifies the conversation above or the current Main.
+func CanAnswerRework(question *Escalation, self, main string) bool {
+	return question != nil && question.ReworkRound != 0 && question.ReplyTo != "" && self != "" &&
+		(self == question.ReplyTo || self == main)
+}
+
+// GrantRework consumes approval for this exhausted set of rounds once.
+func GrantRework(round int, limit *int, question *Escalation) bool {
+	if question == nil || question.ReworkRound != round || ReworkAvailable(round, *limit) {
+		return false
 	}
-	return *round, *stalled
+	*limit = round + ReworkBatch
+	return true
+}
+
+// RepeatedCriteria finds criteria that failed in each of the last three
+// rework rounds. A wait between rounds does not change what was reworked.
+func RepeatedCriteria(reviews []TaskReview) []string {
+	if len(reviews) == 0 {
+		return nil
+	}
+	last := reviews[len(reviews)-1]
+	if last.Verdict != "rework" || last.Round < 3 {
+		return nil
+	}
+	var repeated []string
+	for _, check := range last.Checks {
+		if !check.Met && !slices.Contains(repeated, check.Criterion) {
+			repeated = append(repeated, check.Criterion)
+		}
+	}
+	next := last.Round - 1
+	for i := len(reviews) - 2; i >= 0 && len(repeated) > 0; i-- {
+		r := reviews[i]
+		switch r.Verdict {
+		case "accepted", "cancelled", MainCloseout:
+			return nil
+		case "rework":
+			if r.Round != next {
+				return nil
+			}
+			repeated = slices.DeleteFunc(repeated, func(name string) bool {
+				return !slices.ContainsFunc(r.Checks, func(c assistantwire.ReviewCheck) bool {
+					return !c.Met && c.Criterion == name
+				})
+			})
+			if next == last.Round-2 {
+				return repeated
+			}
+			next--
+		}
+	}
+	return nil
 }
 
 // EndPark closes the historical wait and consumes only the deadline that belonged to it.

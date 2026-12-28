@@ -31,7 +31,7 @@ const briefRequest = shape<NonNullable<TaskBrief["request"]>>({ text: string, at
 const briefEvent = shape<BriefEvent>({ at: string, kind: string }, {
   todo_id: string, by: string, change: string, why: string, done_when: strings, expect_minutes: number,
   added: strings, dropped: strings, approval: briefRequest, auto: boolean, act: string, member: string,
-  round: number, rework_kind: string,
+  round: number,
 });
 const briefCriterion = shape<BriefCriterion>({ criterion: string, state: string }, {
   evidence: string, change: string, changed_at: string,

@@ -90,13 +90,15 @@ func (m *RuleMemory) Prepare(session string, entries []prompts.SuperviseEntry) *
 	}
 	for i := range entries {
 		e := &entries[i]
-		d.kinds[e.Kind] = true
+		if !e.OmitRule {
+			d.kinds[e.Kind] = true
+		}
 		prev := r.tasks[e.ID]
 		changed := e.SpecChange != nil || e.Facts != nil && prev.seq > 0 && prev.spec != e.Facts.Revision
 		// Each waiting worker needs a decision, even if another worker
 		// already received the same kind of wake in this session.
 		decision := e.Kind == "worker_input" || e.Kind == "worker_stopped" && e.Session != "" && e.Last != ""
-		e.OmitRule = r.kinds[e.Kind] && !changed && !decision
+		e.OmitRule = e.OmitRule || r.kinds[e.Kind] && !changed && !decision
 		if e.Facts == nil {
 			continue
 		}

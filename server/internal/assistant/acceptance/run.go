@@ -135,6 +135,14 @@ func OpenDecision(id, question string, asker bool) error {
 		"with agent_send to the supervisor, or ask the owner and send them their choice; then accept again", id, question)
 }
 
+func WaitForOwner(id string) error {
+	return fmt.Errorf("task %s is waiting for the owner's answer. Wait for the decision before accepting", id)
+}
+
+func WaitForReworkApproval(id string) error {
+	return fmt.Errorf("task %s is waiting for a decision from the conversation above. Wait for it before accepting", id)
+}
+
 // Due says typed checks are to run for a review of doneWhen pending since since: some are declared, and by has recorded
 // no result on rows, the ledger, since that review began.
 func Due(doneWhen []string, checks []Check, rows []db.TodoCriterion, since *time.Time, by string) bool {

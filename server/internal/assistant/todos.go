@@ -136,6 +136,7 @@ func (s *Service) ensureTodosLoaded(ctx context.Context) error {
 func (s *Service) finishTodoLoad(ctx context.Context) {
 	s.rehomeSupervisedTodos(ctx)
 	s.restoreSupervisePending(ctx)
+	s.restoreReworkQuestions(ctx)
 	s.settleLegacyReviews(ctx)
 	s.syncLinkedTodoTokens()
 }

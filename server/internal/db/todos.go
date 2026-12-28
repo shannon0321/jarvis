@@ -930,7 +930,7 @@ func lockTodoAgentMembership(ctx context.Context, tx *Tx, todoID, machineID, ses
 
 // ReplaceTodoLeader releases a sole leader and links the Agent responsible for
 // the whole to-do in one transaction. Both sessions retain their history.
-func (d *DB) ReplaceTodoLeader(ctx context.Context, id, supervisor, state, resumed string, old, replacement TodoAgentRow) error {
+func (d *DB) ReplaceTodoLeader(ctx context.Context, id, supervisor, state, resumed string, preserveQuestion bool, old, replacement TodoAgentRow) error {
 	return d.Transaction(ctx, func(tx *Tx) error {
 		first, second := old, replacement
 		if first.MachineID > second.MachineID || first.MachineID == second.MachineID && first.SessionID > second.SessionID {
@@ -961,9 +961,9 @@ func (d *DB) ReplaceTodoLeader(ctx context.Context, id, supervisor, state, resum
 			return ErrTodoAgentAssigned
 		}
 		at := replacement.LinkedAt
-		ledger, err := tx.Exec(ctx, `UPDATE todo_supervision SET supervisor_source = 'explicit', above = '', escalation = NULL, updated_at = $3,
-            state = $5, pending_since = NULL
-            WHERE todo_id = $1 AND supervisor = $2 AND state = $4 AND waits IS NULL`, id, supervisor, at, state, resumed)
+		ledger, err := tx.Exec(ctx, `UPDATE todo_supervision SET supervisor_source = 'explicit', above = '',
+			escalation = CASE WHEN $6 THEN escalation ELSE NULL END, updated_at = $3, state = $5, pending_since = NULL
+			WHERE todo_id = $1 AND supervisor = $2 AND state = $4 AND waits IS NULL`, id, supervisor, at, state, resumed, preserveQuestion)
 		if err != nil {
 			return err
 		}

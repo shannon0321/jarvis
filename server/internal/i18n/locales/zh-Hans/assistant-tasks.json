@@ -96,5 +96,9 @@
   "admission_queue_timeout": "排队等待超过 {limit} 仍未启动，放弃本次启动。最后一次原因：{reason}",
   "start_link_lost": "和「{machine}」的连接断了，重连后也没看到任务起来：{reason}",
   "start_machine_busy": "「{machine}」一直连着，但在等待时间内没回应（电脑可能太忙）：{reason}",
-  "start_link_down": "和「{machine}」的连接断了，等了一阵也没重连上：{reason}"
+  "start_link_down": "和「{machine}」的连接断了，等了一阵也没重连上：{reason}",
+  "rework_question_title": "给此任务再增加 {more} 轮返工吗？",
+  "rework_question_recommend": "批准再返工 {more} 轮",
+  "rework_question_decline": "保持当前返工上限",
+  "rework_question_context": "建议缩小工作范围，或更换 Agent 或模型。最新差距：{gaps}"
 }

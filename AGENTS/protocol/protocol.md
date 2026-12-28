@@ -1068,13 +1068,13 @@ Provider responses carry only the description and `has_key`, never secrets.
                 "expect_minutes":30,                                    // estimated minutes, 0 / absent = not given
                 "state":"",       // "" in progress | pending_review awaiting review | ready_for_main_closeout verified and awaiting Main | rework being reworked | parked waiting on purpose until a time | accepted accepted | cancelled cancelled
                                   // (for accepted / cancelled the to-do is done; after the user reopens it, it counts as in progress)
-                                  // a plan's task that takes the to-do over with a new Agent (continues / todo_id) starts a new round:
-                                  // state goes back to "" and round to 0, the earlier review stays in reviews
+                                  // a takeover after a final verdict starts a new supervision round; the earlier review stays in reviews.
+                                  // replacing an Agent while closeout is still open preserves the rework budget
                 // only while state is parked (additive): what the task waits for in one sentence, until when (RFC 3339),
                 // what kind of thing it waits on (owner_priority | someone_else | external_event | date) and how many times in a row it was parked with no agent turn in between;
                 // a parked task is open and is not waiting on the user. Clients that do not know the state show the task as in progress
                 "parked":{"reason":"The design team has to pick the icon set first","until":"...","waiting_on":"someone_else","count":1},
-                "round":1,        // how many rework rounds, at most 2
+                "round":1,        // rework rounds sent back, in sets of 10 with an answer from above between sets
                 "reviews":[{"at":"...","verdict":"ready_for_main_closeout|accepted|rework|parked|cancelled","round":1,   // round only on rework; older reviews may say needs_user; "by":"reviewer" on a rework the independent review started
                             "checks":[{"criterion":"Light / dark screenshots posted in the PR","met":false,"evidence":"Only the light one"}],"note":"Add the dark screenshot"}],
                 // its agent's latest report to the supervisor (report_to_supervisor); absent until it reports, and after a hub restart until it reports again

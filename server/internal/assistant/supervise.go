@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
-	"github.com/shannon0321/jarvis/server/internal/assistant/signalrule"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -34,8 +32,7 @@ import (
 // the main conversation as one supervision message (the quiet tasks' notices are among them), at most every few minutes, and
 // an ordinary follow-up finishes quietly. The assistant records the verdict with task_review:
 // accepted closes the todo; its agents close later, tasks_close.go.
-// rework sends the gaps back to the agent (at
-// most maxReworkRounds times), parked waits for something else until a time
+// rework sends the gaps back to the agent, parked waits for something else until a time
 // (parked.go), cancelled ends it.
 //
 // A supervised todo is never closed by the hub's judge (done.go): a finished stretch of work waits for review instead.
@@ -45,16 +42,6 @@ const (
 	reviewAccepted  = todo.ReviewAccepted
 	reviewRework    = todo.ReviewRework
 	reviewCancelled = todo.ReviewCancelled
-)
-
-// maxReworkRounds is the strict circuit breaker for consecutive stalled rework rounds (repeated_error, or an older
-// review's low_roi_edge or unspecified kind).
-const maxReworkRounds = 2
-
-// The rework kinds that are no stalled round (signalrule.ReworkKind derives a rework's kind).
-const (
-	reworkExternalInput  = "external_input"
-	reworkSubstantiveNew = "substantive_new"
 )
 
 type Supervision = todo.Supervision
@@ -88,26 +75,8 @@ func supervisionFromRow(r db.TodoSupervisionRow) *Supervision {
 	_ = json.Unmarshal(r.Runs, &v.Runs)
 	_ = json.Unmarshal(r.Checks, &v.Checks)
 	v.Revision, v.SpecRev, v.SpecUpdatedAt, v.SeenSpecRev = r.Revision, r.SpecRev, r.SpecUpdatedAt, r.SeenSpecRev
-	v.StalledReworkRounds = stalledReworkRounds(v)
 	v.Escalation = supervision.ReadEscalation(r.Escalation)
 	return v.Clone()
-}
-
-func stalledReworkRounds(v *Supervision) int {
-	if v == nil {
-		return 0
-	}
-	return supervision.StalledReworkRounds(v.Reviews, v.Round, v.StalledReworkRounds)
-}
-
-// stalledReworkError applies the consecutive stalled-round limit to repeated rework.
-func stalledReworkError(id string, v *Supervision, kind string) error {
-	if signalrule.StalledReworkKind(kind) {
-		if count := stalledReworkRounds(v); count >= maxReworkRounds {
-			return fmt.Errorf("task %s was sent back %d times already (stalled-round cap %d): accept it as it is, close it, or ask the owner how to proceed", id, count, maxReworkRounds)
-		}
-	}
-	return nil
 }
 
 // autoEstimateKey marks a ledger write as the hub's own estimate extension, which is not a scope change.
@@ -202,8 +171,8 @@ func (s *Service) superviseTodo(ctx context.Context, id, supervisor string, done
 }
 
 // startSupervisionRound: a plan's task took todo id over to start a new Agent on it (task_plan with todo_id;
-// takeTodoForTask), so the work from here is a new round of its supervision (#11553): a final verdict or a closeout from
-// before it stays in the reviews as history, and the rework rounds count from here. More work sent to an accepted
+// takeTodoForTask). Final verdicts stay in the history and a fresh lifecycle starts its own rework count. An open
+// closeout returns to work with its existing budget and question. More work sent to an accepted
 // task's Agent, a message on its card or a Reopen by hand starts no new round (#3156, #7539). A to-do with no ledger
 // gets none here.
 func (s *Service) startSupervisionRound(ctx context.Context, id string) {
@@ -217,10 +186,17 @@ func (s *Service) startSupervisionRound(ctx context.Context, id string) {
 
 func resetSupervisionRound(v *Supervision) bool {
 	last := v.LastReview()
-	if last == nil || last.Verdict != reviewAccepted && last.Verdict != reviewCancelled && last.Verdict != supervision.MainCloseout {
+	if last == nil {
 		return false
 	}
-	v.State, v.Round, v.StalledReworkRounds = "", 0, 0
+	if last.Verdict == supervision.MainCloseout {
+		v.State = supervision.ResumedState(v.Round)
+		return true
+	}
+	if last.Verdict != reviewAccepted && last.Verdict != reviewCancelled || v.Escalation.OwnerReworkQuestion() {
+		return false
+	}
+	v.State, v.Round, v.Control.ReworkLimit = "", 0, 0
 	return true
 }
 

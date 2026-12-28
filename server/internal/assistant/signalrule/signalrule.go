@@ -5,7 +5,6 @@
 package signalrule
 
 import (
-	"slices"
 	"strings"
 	"time"
 )
@@ -49,32 +48,6 @@ func Repeats(text, said string) bool {
 		return true
 	}
 	return strings.Contains(a, b) && len(b)*5 >= len(a)*4
-}
-
-// Rework kinds, as a review records them (ReworkKind).
-const (
-	reworkExternalInput  = "external_input"
-	reworkSubstantiveNew = "substantive_new"
-	reworkRepeatedError  = "repeated_error"
-)
-
-// ReworkKind derives a rework's kind: the owner's own input this turn is not a stalled round; a criterion recorded met
-// since the previous rework (previous zero: there was none) restarts the stalled count; anything else is another round
-// of the same.
-func ReworkKind(ownerTurn bool, previous time.Time, metAt []time.Time) string {
-	switch {
-	case ownerTurn:
-		return reworkExternalInput
-	case !previous.IsZero() && slices.ContainsFunc(metAt, previous.Before):
-		return reworkSubstantiveNew
-	}
-	return reworkRepeatedError
-}
-
-// StalledReworkKind reports whether kind counts toward the tight 2-round stalled/low-ROI cap. A rework with no kind
-// counts as stalled, as before kinds existed.
-func StalledReworkKind(kind string) bool {
-	return kind != reworkExternalInput && kind != reworkSubstantiveNew
 }
 
 // Scaled is how long a task that should take expect minutes may go without what a floor watches for (no progress,

@@ -47,7 +47,7 @@ func AdmitReview(a ReviewAdmission) (submit bool, acknowledgement string, err er
 type ReviewState struct {
 	State, CheckNote, Supervisor string
 	NextCheckAt                  *time.Time
-	Round, StalledRounds         int
+	Round                        int
 	Reviews                      []TaskReview
 	Control                      Control
 }
@@ -58,7 +58,6 @@ type ReviewEffect struct {
 	Covered                     Coverage
 	Receipts                    []DeliveryReceipt
 	Revision, SpecRevision      int
-	ReworkKind                  string
 	Park                        *ReviewPark
 	CloseoutPR                  string
 	AlsoDone                    []string
@@ -84,8 +83,8 @@ func (d *Domain) ApplyReview(v *ReviewState, e ReviewEffect) time.Time {
 	r := TaskReview{At: at, Verdict: e.Verdict, Checks: e.Checks, Note: e.Note, By: e.By, Reviewer: e.Reviewer, WorkerTurn: e.Covered.Turn}
 	v.Control.Cover(e.Covered, e.Verdict, at)
 	if e.Verdict == "rework" {
-		r.Round, r.StalledReworkRounds = ApplyReworkAccounting(v.Reviews, &v.Round, &v.StalledRounds, e.ReworkKind)
-		r.ReworkKind = e.ReworkKind
+		v.Round++
+		r.Round = v.Round
 	}
 	if e.Park != nil {
 		p := e.Park

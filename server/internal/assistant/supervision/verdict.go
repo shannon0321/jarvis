@@ -41,8 +41,10 @@ type Proof struct {
 
 // Rework is what is still missing, written to the Agent; Member names the Agent of a to-do with several.
 type Rework struct {
-	Gaps   []string `json:"gaps"`
-	Member string   `json:"member"`
+	Gaps            []string `json:"gaps"`
+	Criteria        []int    `json:"criteria"`
+	Member          string   `json:"member"`
+	ApproveQuestion string   `json:"approve_question"`
 }
 
 // Wait is when the task is checked next (In or Until), what for (Note, For), and what outside it waits on: the
@@ -145,9 +147,18 @@ func ReadVerdict(args json.RawMessage) (Verdict, error) {
 		v.Accept.AlsoDone = nonBlank(v.Accept.AlsoDone)
 	case v.Rework != nil:
 		v.Rework.Gaps, v.Rework.Member = nonBlank(v.Rework.Gaps), strings.TrimSpace(v.Rework.Member)
+		v.Rework.ApproveQuestion = strings.TrimSpace(v.Rework.ApproveQuestion)
+		if len(v.Rework.ApproveQuestion) > 200 {
+			missing = append(missing, "rework.approve_question (the current question key)")
+		}
 		if len(v.Rework.Gaps) == 0 {
 			missing = append(missing, "rework.gaps (what is still missing, written to the Agent)")
 		}
+		if len(v.Rework.Criteria) > 6 || slices.ContainsFunc(v.Rework.Criteria, func(n int) bool { return n < 1 }) {
+			missing = append(missing, "rework.criteria (up to six criterion numbers from 1)")
+		}
+		slices.Sort(v.Rework.Criteria)
+		v.Rework.Criteria = slices.Compact(v.Rework.Criteria)
 	case v.Wait != nil:
 		w := v.Wait
 		w.For, w.Until, w.Source, w.On = strings.TrimSpace(w.For), strings.TrimSpace(w.Until), strings.TrimSpace(w.Source), strings.TrimSpace(w.On)
@@ -193,7 +204,7 @@ func ReadVerdict(args json.RawMessage) (Verdict, error) {
 func (v *Verdict) dropStubs() {
 	accept := v.Accept != nil && (len(v.Verification) > 0 || len(nonBlank(v.Accept.AlsoDone)) > 0 ||
 		slices.ContainsFunc(v.Accept.Evidence, func(p Proof) bool { return p.Criterion != 0 || !blank(p.Proof) }))
-	rework := v.Rework != nil && (len(nonBlank(v.Rework.Gaps)) > 0 || !blank(v.Rework.Member))
+	rework := v.Rework != nil && (len(nonBlank(v.Rework.Gaps)) > 0 || len(v.Rework.Criteria) > 0 || !blank(v.Rework.Member, v.Rework.ApproveQuestion))
 	wait := v.Wait != nil && (len(nonBlank(v.Wait.After)) > 0 || !blank(v.Wait.In, v.Wait.Note, v.Wait.For, v.Wait.Until,
 		v.Wait.Label, v.Wait.Summary, v.Wait.Actor, v.Wait.Link, v.Wait.Watch, v.Wait.Source, v.Wait.On))
 	closing := v.Close != nil && !blank(v.Close.Why) // outcome is an enum: models that fill every property pick one

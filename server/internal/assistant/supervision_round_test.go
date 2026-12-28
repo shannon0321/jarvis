@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 )
 
 // #11553: a plan's task that takes a to-do over (task_plan continues, or its todo_id) starts a new round of the
@@ -27,6 +29,25 @@ func TestTodoIDTakeoverStartsANewSupervisionRound(t *testing.T) {
 	}
 	if len(got.Supervision.Reviews) != 1 || got.Supervision.Reviews[0].Verdict != reviewAccepted {
 		t.Fatalf("the earlier acceptance left the history: %+v", got.Supervision.Reviews)
+	}
+}
+
+func TestTodoIDTakeoverKeepsTheOpenReworkBudgetAndQuestion(t *testing.T) {
+	e := newThreadEnv(t, nil)
+	e.stoppedAgent01()
+	at := time.Now().Add(-time.Hour)
+	question := &supervision.Escalation{At: at, Kind: "question", From: "m1", ReworkRound: 10, Text: "Keep reworking?"}
+	putTodo(e.s, Todo{ID: "todo_x", Title: "Verify the integration", Origin: "m1",
+		Supervision: &Supervision{Supervisor: "m1", State: supervision.MainCloseout, Round: 10,
+			Reviews: []TaskReview{{At: at, Verdict: supervision.MainCloseout}}, Escalation: question},
+		Agents: []TodoAgent{{MachineID: "box", SessionID: "agent01"}}})
+	if _, err := e.s.toolTaskPlan(t.Context(), "m1", reuseArgs("todo_x")); err != nil {
+		t.Fatal(err)
+	}
+	newAgentOn(t, e, "todo_x")
+	current := todoNow(e.s, "todo_x")
+	if current.Supervision.Round != 10 || current.Supervision.Escalation == nil || !current.Supervision.Escalation.At.Equal(at) {
+		t.Fatalf("a replacement worker bypassed the rework budget or owner hold: %+v", current.Supervision)
 	}
 }
 

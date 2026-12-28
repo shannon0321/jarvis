@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
 // The questions Persona itself queues for the owner (InternalSource): the open question a to-do's supervisor reported
@@ -60,7 +61,7 @@ func OpenQuestion(todo string, at time.Time, body, reason, recommend string, opt
 	if len(options) == 0 && strings.TrimSpace(recommend) != "" {
 		options = []string{recommend}
 	}
-	return AskRequest{Key: "question/" + todo + "/" + at.UTC().Format(time.RFC3339Nano), Question: reason, Context: body,
+	return AskRequest{Key: todorecord.QuestionKey(todo, at), Question: reason, Context: body,
 		Options: options, Recommend: recommend, TodoID: todo}
 }
 
@@ -186,6 +187,17 @@ func (d *Domain) PendingTodos(ctx context.Context) map[string]int {
 
 // OpenFor: a decision about to-do todo waits for the owner, was put off, or is being acted on. A hub with no store has none.
 func (d *Domain) OpenFor(ctx context.Context, todo string) (bool, error) {
+	return d.openFor(ctx, todo, nil)
+}
+
+// OpenQuestionFor reports whether the owner still holds a forwarded task question.
+func (d *Domain) OpenQuestionFor(ctx context.Context, todo string) (bool, error) {
+	return d.openFor(ctx, todo, func(r db.ExternalDecision) bool {
+		return r.Source == InternalSource && strings.HasPrefix(r.DedupeKey, todorecord.TaskQuestionPrefix)
+	})
+}
+
+func (d *Domain) openFor(ctx context.Context, todo string, filter func(db.ExternalDecision) bool) (bool, error) {
 	if d == nil {
 		return false, nil
 	}
@@ -194,7 +206,9 @@ func (d *Domain) OpenFor(ctx context.Context, todo string) (bool, error) {
 		return false, nil
 	}
 	rows, err := st.ExternalDecisions(ctx, []string{StatePending, StateSnoozed, StateExecuting}, time.Time{}, 0)
-	return slices.ContainsFunc(rows, func(r db.ExternalDecision) bool { return r.TodoID == todo }), err
+	return slices.ContainsFunc(rows, func(r db.ExternalDecision) bool {
+		return r.TodoID == todo && (filter == nil || filter(r))
+	}), err
 }
 
 // clipRunes is s on one line, at most n runes ("…" marks a cut).

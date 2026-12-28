@@ -23,6 +23,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
 // Outside decisions (#8235): an authorized script or extension raises the same
@@ -513,17 +514,35 @@ func (h decisionsHost) NoteTodo(ctx context.Context, id, line string) error {
 
 // RecordDecision keeps the owner's answer to a question of the queue as theirs on to-do id: it ends the open question
 // of its supervisor and a park that waits on them. The queue's id and the question make a retry find the first.
-func (h decisionsHost) RecordDecision(ctx context.Context, id, decision, question, answer string) error {
+func (h decisionsHost) RecordDecision(ctx context.Context, id string, answer decisions.QuestionAnswer) error {
 	st := h.s.todoDB()
 	if st == nil {
 		return errors.New("the to-dos are not stored")
 	}
-	row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: decisionText(question), Choice: decisionText(answer),
-		Source: db.DecisionManual, SourceMessage: decision, CreatedAt: decisionNow()}
+	row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: decisionText(answer.Question), Choice: decisionText(answer.Text),
+		Source: db.DecisionManual, SourceMessage: answer.ID, CreatedAt: decisionNow()}
 	ok, err := h.s.insertDecision(ctx, st, row)
+	if err != nil {
+		return err
+	}
 	if ok {
 		h.s.decisionsChanged(ctx, id, row.CreatedAt)
 	}
+	t, found := h.s.todoNow(id)
+	e, _ := openTodoEscalation(t)
+	if !found || !e.OwnerReworkQuestion() || answer.Key != todorecord.QuestionKey(id, e.At) {
+		return nil
+	}
+	_, _, err = h.s.updateSupervisionGuarded(ctx, id, func(current Todo) bool {
+		q, _ := openTodoEscalation(current)
+		return q.OwnerReworkQuestion() && q.At.Equal(e.At)
+	}, func(v *Supervision) bool {
+		if answer.Recommended && !supervision.GrantRework(v.Round, &v.Control.ReworkLimit, v.Escalation) {
+			return false
+		}
+		v.Escalation = nil
+		return true
+	})
 	return err
 }
 

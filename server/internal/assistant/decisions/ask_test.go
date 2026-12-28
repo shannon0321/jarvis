@@ -24,13 +24,13 @@ type recordingHost struct {
 	fail    bool
 }
 
-func (h *recordingHost) RecordDecision(_ context.Context, todo, decision, question, answer string) error {
+func (h *recordingHost) RecordDecision(_ context.Context, todo string, answer QuestionAnswer) error {
 	h.rmu.Lock()
 	defer h.rmu.Unlock()
 	if h.fail {
 		return errors.New("the store is busy")
 	}
-	h.records = append(h.records, record{todo, decision, question, answer})
+	h.records = append(h.records, record{todo, answer.ID, answer.Question, answer.Text})
 	return nil
 }
 

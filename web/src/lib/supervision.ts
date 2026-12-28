@@ -62,7 +62,6 @@ export interface TaskReview {
   /** The conversation ID or supervisor Agent's machine/session that gave this review. */
   reviewer?: string;
   round?: number;
-  rework_kind?: string;
   checks?: ReviewCheck[];
   note?: string;
   reason?: string;

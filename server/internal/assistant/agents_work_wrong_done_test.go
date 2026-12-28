@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -111,26 +110,25 @@ func TestReopeningRecordsWhoClosedTheTodo(t *testing.T) {
 
 // task_review sending back a supervised task that waited for review because the judge found it done counts; one
 // sent back while it was not waiting for review (the agent was told more before it stopped again) does not, nor does
-// an acceptance, nor a rework refused past the last round.
+// an acceptance, nor a request that goes up as a question.
 func TestReworkRecordsIfTheJudgeFoundTheTaskDone(t *testing.T) {
-	s, f, todo := newSupervisedService(t)
-	ctx := context.Background()
+	s, f, todo := newSupervisedServiceOn(t, todoTestDB(t))
+	holdDigests(s)
+	ctx := t.Context()
 
 	waitsForReview(t, s, f, todo.ID, "做完了，PR 已合并")
 	reviewTask(t, s, todo.ID, reworkVerb("截图只有浅色，补深色"))
 	reviewTask(t, s, todo.ID, reworkVerb("顺便补一个单测")) // not waiting for review
-	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Round = maxReworkRounds; return true }); err != nil {
+	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Round = 10; return true }); err != nil {
 		t.Fatal(err)
 	}
 	waitsForReview(t, s, f, todo.ID, "深色截图和单测都补上了")
-	// Past the last round a rework is refused and records nothing.
-	raw, _ := json.Marshal(reworkOneGap(todo.ID, "还是不对"))
-	if _, err := s.runTool(ctx, "server", "conv1", "task_review", raw); err == nil || !strings.Contains(err.Error(), "stalled-round cap") {
-		t.Fatalf("a rework past the last round: %v", err)
+	if result := reviewTask(t, s, todo.ID, reworkVerb("还是不对")); !strings.Contains(result, "Needs you") {
+		t.Fatalf("a rework past the last round: %q", result)
 	}
 
 	var judged []bool
-	for _, d := range eventsOf(testEvents(s), reviewReworkEvent)[todo.ID] {
+	for _, d := range eventsOf(recentStoredWorkEvents(t, s), reviewReworkEvent)[todo.ID] {
 		b, _ := d["judged_done"].(bool)
 		judged = append(judged, b)
 	}

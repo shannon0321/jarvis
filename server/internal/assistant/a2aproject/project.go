@@ -261,15 +261,14 @@ func verificationOf(e assistantwire.CriterionEvidence, now time.Time) verificati
 
 // review is the part of a task_review verdict (assistant/supervision TaskReview) that the projection reads.
 type review struct {
-	At         time.Time                   `json:"at"`
-	Verdict    string                      `json:"verdict"`
-	By         string                      `json:"by"`
-	Reviewer   string                      `json:"reviewer"`
-	Round      int                         `json:"round"`
-	ReworkKind string                      `json:"rework_kind"`
-	Note       string                      `json:"note"`
-	Reason     string                      `json:"reason"`
-	Checks     []assistantwire.ReviewCheck `json:"checks"`
+	At       time.Time                   `json:"at"`
+	Verdict  string                      `json:"verdict"`
+	By       string                      `json:"by"`
+	Reviewer string                      `json:"reviewer"`
+	Round    int                         `json:"round"`
+	Note     string                      `json:"note"`
+	Reason   string                      `json:"reason"`
+	Checks   []assistantwire.ReviewCheck `json:"checks"`
 }
 
 // reviewsOf reads a ledger's reviews, oldest first as it keeps them; one it cannot read is left out.
@@ -290,15 +289,14 @@ func reviewsOf(raw json.RawMessage) []review {
 
 // reviewData is one verdict in the review artifact.
 type reviewData struct {
-	Verdict    string      `json:"verdict"`
-	At         string      `json:"at,omitempty"`
-	By         string      `json:"by,omitempty"`
-	Reviewer   string      `json:"reviewer,omitempty"`
-	Round      int         `json:"round,omitempty"`
-	ReworkKind string      `json:"rework_kind,omitempty"`
-	Note       string      `json:"note,omitempty"`
-	Reason     string      `json:"reason,omitempty"`
-	Checks     []checkData `json:"checks,omitempty"`
+	Verdict  string      `json:"verdict"`
+	At       string      `json:"at,omitempty"`
+	By       string      `json:"by,omitempty"`
+	Reviewer string      `json:"reviewer,omitempty"`
+	Round    int         `json:"round,omitempty"`
+	Note     string      `json:"note,omitempty"`
+	Reason   string      `json:"reason,omitempty"`
+	Checks   []checkData `json:"checks,omitempty"`
 }
 
 // checkData is a verdict's reading of one criterion.
@@ -318,7 +316,7 @@ func reviewArtifactOf(reviews []review) (a2awire.Artifact, bool) {
 	parts := make([]a2awire.Part, 0, len(reviews))
 	for _, r := range reviews {
 		d := reviewData{Verdict: label(r.Verdict), By: label(r.By), Reviewer: label(r.Reviewer), Round: r.Round,
-			ReworkKind: label(r.ReworkKind), Note: clip(clean(r.Note), maxMessageRunes), Reason: clip(clean(r.Reason), maxMessageRunes)}
+			Note: clip(clean(r.Note), maxMessageRunes), Reason: clip(clean(r.Reason), maxMessageRunes)}
 		if !r.At.IsZero() {
 			d.At = stamp(r.At)
 		}

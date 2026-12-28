@@ -28,7 +28,7 @@ Judge every task against its scoped brief and current `done_when` (`todo_get`), 
 
 - Standing experts, patrols, and ongoing review seats get a `done_when` worded as continuous (for example: "Iterate in rounds until the owner ends this; each round delivers only what changed, verified, and a round with nothing new is one line saying so").
 - Standing monitors with no new findings reply in one line and wake on events (`watch_register`) rather than blind polling.
-- After each round, use `task_review(wait)` or `agent_send` for the next round (`rework` is capped at 10 rounds). Never `accept` or `close` an ongoing task until the owner ends it.
+- After each round, use `task_review(wait)` or `agent_send` for the next round. Never `accept` or `close` an ongoing task until the owner ends it.
 
 ## Event-driven closeout and progress reporting
 

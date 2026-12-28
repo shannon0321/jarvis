@@ -11,19 +11,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/acceptance"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
+	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
-	"github.com/shannon0321/jarvis/server/internal/assistant/signalrule"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
+	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
@@ -35,15 +38,15 @@ const reviewVerified = "verified"
 
 // reviewRequest is a review requested by the supervisor or the manager.
 type reviewRequest struct {
-	TodoID, Member, Verdict, ReworkKind string
-	Checks                              []ReviewCheck
-	Verification                        []assistantwire.CriterionVerification
-	Note, Outcome, Reason               string
-	AlsoDone                            []string
-	handoff                             criteria.Handoff
-	Park                                Parked     // parked's, as readPark checked it
-	lead                                *TodoAgent // authenticated supervisor, never decoded from tool input
-	model                               bool       // a model's verdict: rework kind is derived
+	TodoID, Member, Verdict string
+	Checks                  []ReviewCheck
+	Verification            []assistantwire.CriterionVerification
+	Note, Outcome, Reason   string
+	ApproveQuestion         string
+	AlsoDone                []string
+	handoff                 criteria.Handoff
+	Park                    Parked     // parked's, as readPark checked it
+	lead                    *TodoAgent // authenticated supervisor, never decoded from tool input
 }
 
 func (s *Service) toolTaskReview(ctx context.Context, self string, args json.RawMessage) (string, error) {
@@ -59,7 +62,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 }
 
 func reviewOf(v supervision.Verdict, now time.Time) (reviewRequest, error) {
-	a := reviewRequest{TodoID: v.TodoID, model: true, Verification: v.Verification}
+	a := reviewRequest{TodoID: v.TodoID, Verification: v.Verification}
 	switch {
 	case v.Accept != nil:
 		a.Verdict, a.Outcome, a.AlsoDone = reviewAccepted, outcomeDone, v.Accept.AlsoDone
@@ -68,6 +71,10 @@ func reviewOf(v supervision.Verdict, now time.Time) (reviewRequest, error) {
 		}
 	case v.Rework != nil:
 		a.Verdict, a.Member, a.Note = reviewRework, v.Rework.Member, v.Rework.Note()
+		a.ApproveQuestion = v.Rework.ApproveQuestion
+		for _, n := range v.Rework.Criteria {
+			a.Checks = append(a.Checks, ReviewCheck{Number: n})
+		}
 	case v.Wait != nil:
 		p, err := readWait(*v.Wait, now)
 		if err != nil {
@@ -157,7 +164,8 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			return "", err
 		}
 	}
-	reviewerRef := s.ownerInputRef(s.settings(ctx).mainRouteMachine(), self)
+	cfg := s.settings(ctx)
+	reviewerRef := s.ownerInputRef(cfg.mainRouteMachine(), self)
 	verifier, _ := ownerfence.ObserverOf(ctx)
 	if a.lead != nil {
 		reviewerRef = verifier
@@ -204,9 +212,6 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		if member, err = s.memberFor(t, a.Member); err != nil {
 			return "", err
 		}
-		if a.model {
-			a.ReworkKind = s.reworkKindOf(ctx, self, t)
-		}
 	}
 	if t.DoneAt != nil && t.DoneBy == db.DoneByReview && a.Verdict == reviewAccepted {
 		plan, _, _ := s.taskTerminalPlan(ctx, t)
@@ -215,14 +220,12 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			return fmt.Sprintf("Task %s (%q) is already accepted and closed.", t.ID, t.Title) + terminalCleanupWords(terminalCleanupStatus(plan)), nil
 		}
 	}
-	if a.Verdict == reviewRework {
-		if err := stalledReworkError(t.ID, t.Supervision, a.ReworkKind); err != nil {
-			return "", err
-		}
-	}
 	var current []string
 	if t.Supervision != nil {
 		current = t.Supervision.DoneWhen
+	}
+	if a.Verdict == reviewRework && len(current) == 1 && len(a.Checks) == 0 {
+		a.Checks = []ReviewCheck{{Number: 1}}
 	}
 	var byNumber bool
 	if a.Checks, a.Verification, byNumber, err = criteria.ResolveReview(current, a.Checks, a.Verification, time.Now()); err != nil {
@@ -242,9 +245,27 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	}
 	checks := criteria.ReviewEvidence(verification.Checks)
 	verdict, note := a.Verdict, clip(a.Note, 2000)
+	waiting := func(cur Todo) error { return todoAcceptanceWait(cur, a, reviewer, cfg.Main) }
 	deliveryNote := ""
 	if verdict == reviewAccepted { // Both independent verification and final acceptance must pass the same gates.
-		if deliveryNote, err = s.acceptanceGates(ctx, t, verification.Checks, a.Outcome, a.lead != nil); err != nil {
+		if a.Outcome != outcomeCannot && t.DoneAt == nil {
+			open, err := s.decisions.OpenQuestionFor(ctx, t.ID)
+			if err != nil {
+				return "", fmt.Errorf("check the owner's task decisions: %w", err)
+			}
+			if open {
+				return "", acceptance.WaitForOwner(t.ID)
+			}
+		}
+		if err := waiting(t); err != nil {
+			return "", err
+		}
+		if t.Supervision != nil && a.Outcome != outcomeCannot {
+			if err := criteria.Complete(t.Supervision.DoneWhen, verification.Checks); err != nil {
+				return "", err
+			}
+		}
+		if deliveryNote, err = s.acceptedDeliveryError(ctx, t, a.Outcome); err != nil {
 			return "", err
 		}
 	}
@@ -273,6 +294,8 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	var ruledOn supervision.VerdictTurn // the worker turn a supervisor Agent's verdict speaks of
 	var criteriaErr, stale error
 	var v Supervision
+	var question *supervision.Escalation
+	var asked, approvedAbove bool
 	// A final verdict and the close it gives are one write; what comes of the close waits until the verdict is reported.
 	var follow func(context.Context)
 	var remaining []Todo
@@ -292,12 +315,17 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			parkEffect = &supervision.ReviewPark{At: park.Until, Reason: park.Reason, On: park.WaitingOn, After: park.After, Gate: park.Gate, Agents: s.taskAgents(ctx, t)}
 			running = parkEffect.Running()
 		}
-		guard := s.acceptGuard(ctx, t, a.lead != nil, a, &stale)
+		guard := s.acceptGuard(ctx, t, a, waiting, &stale)
 		if specVerdict {
 			guard = s.specReviewGuard(ctx, t, self, reviewerRef, guard, &stale)
 		}
 		check := guard
+		var reviewTodo Todo
 		guard = func(current Todo) bool {
+			if verdict == reviewRework && current.DoneAt != nil {
+				stale = fmt.Errorf("task %s closed before rework was recorded", current.ID)
+				return false
+			}
 			if !allowed(current) || final && !s.isMain(ctx, self) && !s.ownsTodo(ctx, self, current, true) {
 				stale = errors.New("review authority changed; read todo_get again")
 				return false
@@ -320,6 +348,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 					return other.ID != current.ID && other.ID != parent && !isOutsideDecisionTodo(other.ID) && workerParentOf(*other, parent) == parent
 				})
 			}
+			reviewTodo = current
 			return check == nil || check(current)
 		}
 		receipts := s.supervise.runs.AppliedReceipts(s.sessionKey(reviewerRef.Machine, reviewerRef.Session), t.ID)
@@ -335,6 +364,28 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 				criteriaErr = criteria.ErrChanged
 				return false
 			}
+			if verdict == reviewRework {
+				open, _ := openTodoEscalation(reviewTodo)
+				switch {
+				case a.ApproveQuestion != "":
+					if !supervision.CanAnswerRework(open, reviewer, cfg.Main) ||
+						a.ApproveQuestion != todorecord.QuestionKey(t.ID, open.At) ||
+						!supervision.GrantRework(v.Round, &v.Control.ReworkLimit, open) {
+						criteriaErr = errors.New("the rework approval does not match a question you can answer; read todo_get again")
+						return false
+					}
+					approvedAbove = true
+				case !supervision.ReworkAvailable(v.Round, v.Control.ReworkLimit):
+					question = open
+					if open != nil && open.ReworkRound != 0 {
+						return false
+					}
+					question = s.newReworkQuestion(cfg, reviewTodo, self, note, v.Round, open)
+					v.Escalation, asked = question, true
+					v.Control.MarkProcessed(v.Supervisor, v.Revision, receipts)
+					return true
+				}
+			}
 			if verdict == reviewParked {
 				var question string
 				if open, _ := openTodoEscalation(t); open != nil {
@@ -344,7 +395,9 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 				if criteriaErr != nil {
 					return false
 				}
-				v.Escalation = nil // an escalation from an earlier assignment no longer applies
+				if v.Escalation != nil && v.Escalation.ReworkRound == 0 {
+					v.Escalation = nil // an escalation from an earlier assignment no longer applies
+				}
 			}
 			if a.Verdict == reviewAccepted && a.Outcome != outcomeCannot {
 				if criteriaErr = s.applyAcceptanceEvidence(t, v, a, verifier, verification); criteriaErr != nil {
@@ -352,26 +405,21 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 				}
 			}
 			judgedDone = v.State == reviewPending
-			if final && !s.isLeaderRef(v.Supervisor) {
+			if final && !approvedAbove && !s.isLeaderRef(v.Supervisor) {
 				v.Supervisor = self // the main conversation takes over an old main conversation's task, not a task leader's
 			} else if v.Supervisor == "" {
 				v.Supervisor = cmp.Or(t.Origin, self) // a to-do nobody handed out is followed up by whoever parked it
 			}
-			if verdict == reviewRework {
-				if criteriaErr = stalledReworkError(t.ID, v, a.ReworkKind); criteriaErr != nil {
-					return false
-				}
-			}
 			state := supervision.ReviewState{State: v.State, CheckNote: v.CheckNote, NextCheckAt: v.NextCheckAt,
-				Supervisor: v.Supervisor, Round: v.Round, StalledRounds: v.StalledReworkRounds, Reviews: v.Reviews, Control: v.Control}
+				Supervisor: v.Supervisor, Round: v.Round, Reviews: v.Reviews, Control: v.Control}
 			at := s.supervisionFlow.ApplyReview(&state, supervision.ReviewEffect{
 				Verdict: verdict, Note: note, By: reviewBy, Reviewer: reviewer, Checks: checks,
 				Covered: covered, Receipts: receipts, Revision: v.Revision, SpecRevision: v.SpecRev,
-				ReworkKind: a.ReworkKind, Park: parkEffect, CloseoutPR: t.PRURL, AlsoDone: a.AlsoDone,
+				Park: parkEffect, CloseoutPR: t.PRURL, AlsoDone: a.AlsoDone,
 			})
 			applyReviewChecks(v, checks, at, by)
 			v.State, v.CheckNote, v.NextCheckAt = state.State, state.CheckNote, state.NextCheckAt
-			v.Round, v.StalledReworkRounds, v.Reviews, v.Control = state.Round, state.StalledRounds, state.Reviews, state.Control
+			v.Round, v.Reviews, v.Control = state.Round, state.Reviews, state.Control
 			if verdict != reviewParked {
 				v.Escalation = nil
 			}
@@ -388,6 +436,16 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	}
 	if criteriaErr != nil {
 		return "", criteriaErr
+	}
+	if question != nil {
+		if asked {
+			s.superviseNote(ctx, t, BriefEvent{By: reviewer, Act: uplink.ActEscalate, Change: note, Why: upReportQuestion})
+			if a.lead != nil {
+				s.noteVerdictTurn(t.ID, a.lead.SessionID, upReportQuestion, ruledOn)
+			}
+			s.supervise.runs.NoteEffect(reviewerRef.Session, t.ID, supervision.RunSummary{Action: supervision.EffectQuestion}, question.At)
+		}
+		return s.sendReworkQuestion(ctx, t.ID, question)
 	}
 	if closes && follow == nil {
 		return "", fmt.Errorf("task %s was closed or changed meanwhile, so this review closed nothing: read it again with todo_get", t.ID)
@@ -425,9 +483,6 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		result = s.recordBriefResult(ctx, t, checks, a.AlsoDone, "", verdict)
 	}
 	body := reviewFeedBody{Title: t.Title, Verdict: verdict, Round: v.Round, Note: note, Checks: checks, Result: result}
-	if verdict == reviewRework {
-		body.ReworkKind = a.ReworkKind
-	}
 	if verdict == reviewParked { // what it waits for is what the line says; an older app shows it as the note
 		body.Note, body.Until, body.WaitingOn = cmp.Or(note, park.Reason), park.Until, park.WaitingOn
 	}
@@ -518,38 +573,105 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		return fmt.Sprintf("Task %s (%q) will be checked at %s%s.", t.ID, t.Title, park.Until.In(s.location(ctx)).Format(toolTimeLayout), supervision.PredecessorCheck(park.After)), nil
 	}
 	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Checks: reworkChecks(checks), Note: note})
+	hint := ""
+	if repeated := supervision.RepeatedCriteria(v.Reviews); len(repeated) > 0 {
+		hint = prompts.RenderReworkHint(repeated)
+	}
 	sent, err := s.sendToMember(agentguard.WithFeedConversation(ctx, self), t, member, text)
 	if err != nil {
-		return "", fmt.Errorf("recorded rework round %d, but sending it to the agent failed: %v (send it with agent_send)", v.Round, err)
+		return "", fmt.Errorf("recorded rework round %d, but sending it to the agent failed: %v (send it with agent_send)%s", v.Round, err, hint)
 	}
 	s.reworkMember(ctx, t, member)
-	return fmt.Sprintf("Rework round %d (%s; stalled %d of %d) of task %s (%q) is %s. ", v.Round, a.ReworkKind,
-		stalledReworkRounds(&v), maxReworkRounds, t.ID, t.Title, sent) + reviewAgainNote, nil
+	return fmt.Sprintf("Rework round %d of task %s (%q) is %s. When the agent stops again you get a supervision message to review it again.", v.Round, t.ID, t.Title, sent) + hint, nil
 }
 
-// reworkKindOf derives the kind of a model's rework of t by conversation self (signalrule.ReworkKind): the owner's own
-// turn (ownerTurn), or a criterion found met since t's previous rework. What the worker says of its own work is no
-// finding: one that keeps claiming a criterion its supervisor rejects would never reach the cap on stalled rounds.
-func (s *Service) reworkKindOf(ctx context.Context, self string, t Todo) string {
-	var previous time.Time
-	var metAt []time.Time
-	if v := t.Supervision; v != nil {
-		for _, r := range v.Reviews {
-			if r.Verdict == reviewRework {
-				previous = r.At
-			}
+func (s *Service) newReworkQuestion(cfg Settings, t Todo, self, gaps string, round int, previous *supervision.Escalation) *supervision.Escalation {
+	from := t.Supervision.Supervisor
+	if lead, seated := todoSupervisorAgent(t); seated {
+		from = leaderRef(lead.MachineID, lead.SessionID)
+	}
+	to := ""
+	if self != cfg.Main {
+		to = s.conversationAboveIn(cfg, t)
+		if to == self {
+			to = cfg.Main
 		}
-		for _, c := range v.Criteria {
-			if c.State == "met" && c.At != nil && !strings.HasPrefix(c.By, criteria.ByAgent) {
-				metAt = append(metAt, *c.At)
+	}
+	var earlier string
+	if previous != nil {
+		earlier = cmp.Or(previous.Body, previous.Text)
+	}
+	at := time.Now().UTC()
+	body := prompts.RenderReworkQuestion(prompts.ReworkQuestion{
+		Task: t.ID, Round: round, More: supervision.ReworkBatch, Gaps: gaps, Earlier: earlier,
+		Question: todorecord.QuestionKey(t.ID, at),
+	})
+	e := supervision.Escalate(upReportQuestion, body, from, at)
+	e.Text = clip(oneLine(gaps+"\n"+earlier), supervision.EscalationTextMost)
+	e.ReworkRound, e.ReplyTo = round, to
+	return e
+}
+
+func (s *Service) sendReworkQuestion(ctx context.Context, todo string, e *supervision.Escalation) (string, error) {
+	if e.ReplyTo != "" {
+		machine, session, _ := parseLeaderRef(e.From)
+		err := s.queueSignal(superviseSignal{Todo: todo, Kind: sigWorkerInput, Report: upReportQuestion, SupervisorUp: true,
+			To: e.ReplyTo, Key: todorecord.QuestionKey(todo, e.At), At: e.At, Machine: machine, Session: session,
+			Detail: e.Body, SourcePermission: devicewire.SourcePermissionFrom(ctx)})
+		if err != nil {
+			return "", fmt.Errorf("recorded the rework question for task %s but could not queue it: %w", todo, err)
+		}
+		return fmt.Sprintf("Task %s is at round %d. The question %s is queued for the conversation above. Approval through task_review grants %d more rounds on this task.", todo, e.ReworkRound, todorecord.QuestionKey(todo, e.At), supervision.ReworkBatch), nil
+	}
+	return s.askReworkOwner(ctx, todo, e)
+}
+
+func (s *Service) askReworkOwner(ctx context.Context, todo string, e *supervision.Escalation) (string, error) {
+	if e.ReplyTo != "" {
+		v, moved, err := s.updateSupervisionGuarded(ctx, todo, func(current Todo) bool {
+			q, _ := openTodoEscalation(current)
+			return q != nil && q.At.Equal(e.At)
+		}, func(v *Supervision) bool {
+			v.Escalation.ReplyTo = ""
+			return true
+		})
+		if err != nil {
+			return "", err
+		}
+		if !moved {
+			return "", fmt.Errorf("the rework question for task %s changed; read todo_get again", todo)
+		}
+		e = v.Escalation
+	}
+	lang := s.lang(ctx)
+	args := i18n.Args{"more": supervision.ReworkBatch}
+	question := i18n.T(lang, "assistant-tasks.rework_question_title", args)
+	approve := i18n.T(lang, "assistant-tasks.rework_question_recommend", args)
+	decline := i18n.T(lang, "assistant-tasks.rework_question_decline")
+	summary := i18n.T(lang, "assistant-tasks.rework_question_context", i18n.Args{"gaps": e.Text})
+	in := decisions.OpenQuestion(todo, e.At, summary, question, approve, []string{approve, decline})
+	in.ResumePolicy = decisions.ResumeWakeMain
+	res, err := s.decisions.Ask(ctx, in)
+	if err != nil {
+		return "", fmt.Errorf("recorded the rework question for task %s: its decision card could not be queued: %w", todo, err)
+	}
+	return prompts.RenderDecisionQueued(prompts.DecisionQueued{ID: res.Decision.ID, Todo: todo, Created: res.Created}), nil
+}
+
+// restoreReworkQuestions reconnects an open budget question to its original
+// delivery identity if the Manager stopped between writing it and queueing it.
+func (s *Service) restoreReworkQuestions(ctx context.Context) {
+	tasks := s.openTodos(ctx, func(t *Todo) bool {
+		return t.Supervision != nil && t.Supervision.Escalation != nil && t.Supervision.Escalation.ReworkRound != 0
+	})
+	for _, t := range tasks {
+		if q, _ := openTodoEscalation(t); q != nil {
+			if _, err := s.sendReworkQuestion(ctx, t.ID, q); err != nil {
+				s.logf("task %s: restore rework question: %v", t.ID, err)
 			}
 		}
 	}
-	return signalrule.ReworkKind(s.ownerTurn(ctx, self), previous, metAt)
 }
-
-// reviewAgainNote ends every rework reply: the supervisor is told where its next look comes from.
-const reviewAgainNote = "When the agent stops again you get a supervision message to review it again."
 
 func reworkChecks(list []ReviewCheck) []prompts.SuperviseCheck {
 	out := make([]prompts.SuperviseCheck, 0, len(list))
@@ -563,12 +685,11 @@ func reworkChecks(list []ReviewCheck) []prompts.SuperviseCheck {
 const feedReview = "review"
 
 type reviewFeedBody struct {
-	Title      string        `json:"title"`
-	Verdict    string        `json:"verdict"`
-	Round      int           `json:"round,omitempty"`
-	ReworkKind string        `json:"rework_kind,omitempty"`
-	Note       string        `json:"note,omitempty"`
-	Checks     []ReviewCheck `json:"checks,omitempty"`
+	Title   string        `json:"title"`
+	Verdict string        `json:"verdict"`
+	Round   int           `json:"round,omitempty"`
+	Note    string        `json:"note,omitempty"`
+	Checks  []ReviewCheck `json:"checks,omitempty"`
 	// By identifies the automatic reviewer when there was one.
 	By string `json:"by,omitempty"`
 	// A parked review's (parked.go): until when it waits and on what kind of thing; Note says for what.
@@ -738,18 +859,4 @@ func (s *Service) resumeStoppedTaskAgent(ctx context.Context, t Todo, c proto.Se
 		putAgentContext(params, binding)
 	}
 	return s.resumeAndSend(ctx, t.Origin, am, c, false, params, "rework of this task", text, "", nil)
-}
-
-// acceptanceGates checks pending decisions, current criteria and delivery before any acceptance; asker says a
-// supervisor Agent calls.
-func (s *Service) acceptanceGates(ctx context.Context, t Todo, checks []ReviewCheck, outcome string, asker bool) (note string, err error) {
-	if err := todoAcceptanceWait(t, outcome, asker); err != nil {
-		return "", err
-	}
-	if v := t.Supervision; v != nil && outcome != outcomeCannot {
-		if err := criteria.Complete(v.DoneWhen, checks); err != nil {
-			return "", err
-		}
-	}
-	return s.acceptedDeliveryError(ctx, t, outcome)
 }

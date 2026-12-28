@@ -3,7 +3,11 @@
     "at": "2026-12-01T09:10:00Z",
     "kind": "steer",
     "by": {
-      "kind": "persona"
+      "kind": "persona",
+      "conversation": {
+        "conversation_id": "conv1",
+        "is_main": true
+      }
     },
     "says": "Send the daily report.",
     "to": {
@@ -19,7 +23,11 @@
       "at": "2026-12-01T09:10:00Z",
       "kind": "steer",
       "by": {
-        "kind": "persona"
+        "kind": "persona",
+        "conversation": {
+          "conversation_id": "conv1",
+          "is_main": true
+        }
       },
       "says": "Send the daily report.",
       "to": {
@@ -34,7 +42,11 @@
       "at": "2026-12-01T09:00:00Z",
       "kind": "steer",
       "by": {
-        "kind": "persona"
+        "kind": "persona",
+        "conversation": {
+          "conversation_id": "conv1",
+          "is_main": true
+        }
       },
       "says": "Use the east region.",
       "to": {

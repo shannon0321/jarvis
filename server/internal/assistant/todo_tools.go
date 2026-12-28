@@ -408,7 +408,7 @@ func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t T
 		}
 	}
 	for _, asked := range s.openQuestions(ctx, t) {
-		if e, from := openTodoEscalation(asked); from == leaderRef(s.canonical(machine), self) || (s.isMain(ctx, self) || s.ownsTodo(ctx, self, asked, false)) && s.conversationAbove(ctx, asked) == self {
+		if e, from := openTodoEscalation(asked); (self != "" && from == self) || from == leaderRef(s.canonical(machine), self) || s.canAnswerEscalation(ctx, self, asked) {
 			view.Escalation += e.ToolLine(asked.ID, from)
 		}
 	}

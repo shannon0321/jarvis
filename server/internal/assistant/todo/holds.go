@@ -37,6 +37,9 @@ func (t Todo) OpenQuestion() (*todorecord.Escalation, string) {
 		return nil, ""
 	}
 	e, from := t.Supervision.Escalation, t.Supervision.Supervisor
+	if e.OwnerReworkQuestion() {
+		return e, e.From
+	}
 	if lead, seated := t.SupervisorAgent(); seated {
 		from = lead.MachineID + "/" + lead.SessionID
 		if !e.Current(from, lead.LinkedAt) {

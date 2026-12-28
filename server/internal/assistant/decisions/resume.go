@@ -165,7 +165,9 @@ func (d *Domain) prepareResume(ctx context.Context, st Store, r db.ExternalDecis
 			recorded += " (" + r.Note + ")"
 		}
 		if rec, ok := d.d.Host.(Recorder); ok && recordTodo != "" {
-			if err := rec.RecordDecision(ctx, recordTodo, r.ID, card.Title, recorded); err != nil {
+			reply := QuestionAnswer{ID: r.ID, Key: r.DedupeKey, Question: card.Title, Text: recorded,
+				Recommended: card.Recommend != "" && r.ActionID == card.Recommend}
+			if err := rec.RecordDecision(ctx, recordTodo, reply); err != nil {
 				d.d.Logf("decisions: keep the answer to %s on to-do %s: %v", r.ID, recordTodo, err)
 				return pendingResume{}, false // tried again with the next delivery
 			}

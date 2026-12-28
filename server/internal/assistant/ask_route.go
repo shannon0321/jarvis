@@ -353,6 +353,17 @@ func (s *Service) escalateToolAsk(ctx context.Context, self string, args json.Ra
 		return "", err
 	}
 	if len(ids) == 0 { // the question reached Main as a report, which no card carries: the owner's queue holds it
+		s.taskActions.acquire(t.ID)
+		defer s.taskActions.release(t.ID)
+		current, _ := s.todoNow(t.ID)
+		q, _ := openTodoEscalation(current)
+		if q == nil || !q.At.Equal(open.At) {
+			return "", fmt.Errorf("the question for task %s changed; read todo_get again", t.ID)
+		}
+		open = q
+		if open.ReworkRound != 0 {
+			return s.askReworkOwner(ctx, t.ID, open)
+		}
 		res, err := s.decisions.Ask(ctx, decisions.OpenQuestion(t.ID, open.At, cmp.Or(open.Body, open.Text), a.Reason, a.Recommend, a.Options))
 		if err != nil {
 			return "", err

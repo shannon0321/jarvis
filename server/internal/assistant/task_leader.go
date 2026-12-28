@@ -104,11 +104,14 @@ func (s *Service) selfWorkerSignal(g superviseSignal, lead TodoAgent) bool {
 // before the Agent took it over, else t's ledger supervisor, else (a to-do with no ledger) its origin, else the main
 // conversation.
 func (s *Service) conversationAbove(ctx context.Context, t Todo) string {
+	return s.conversationAboveIn(s.settings(ctx), t)
+}
+
+func (s *Service) conversationAboveIn(cfg Settings, t Todo) string {
 	above, supervisor, origin := "", "", t.Origin // a ledger names its own supervisor: the origin stands in for a to-do with none
 	if v := t.Supervision; v != nil {
 		above, supervisor, origin = v.Above, v.Supervisor, ""
 	}
-	cfg := s.settings(ctx)
 	former := func(c string) bool {
 		return slices.ContainsFunc(cfg.Former, func(f FormerMain) bool { return f.SessionID == c })
 	}
@@ -331,14 +334,15 @@ func (s *Service) replaceLeaderLink(ctx context.Context, root Todo, lead, next T
 		}
 	}
 	todoRead.Close()
+	preserveQuestion := t.Supervision.Escalation.OwnerReworkQuestion()
 	if st := s.todoDB(); st != nil {
 		swap, ok := st.(interface {
-			ReplaceTodoLeader(context.Context, string, string, string, string, db.TodoAgentRow, db.TodoAgentRow) error
+			ReplaceTodoLeader(context.Context, string, string, string, string, bool, db.TodoAgentRow, db.TodoAgentRow) error
 		})
 		if !ok {
 			return Todo{}, errors.New("the to-do store does not support replacing a leader")
 		}
-		if err := swap.ReplaceTodoLeader(ctx, t.ID, t.Supervision.Supervisor, t.Supervision.State, supervision.ResumedState(t.Supervision.Round), db.TodoAgentRow{MachineID: lead.MachineID, SessionID: lead.SessionID, Source: lead.Source},
+		if err := swap.ReplaceTodoLeader(ctx, t.ID, t.Supervision.Supervisor, t.Supervision.State, supervision.ResumedState(t.Supervision.Round), preserveQuestion, db.TodoAgentRow{MachineID: lead.MachineID, SessionID: lead.SessionID, Source: lead.Source},
 			db.TodoAgentRow{MachineID: next.MachineID, SessionID: next.SessionID, Title: next.Title, Cwd: next.Cwd,
 				Agent: next.Agent, Source: next.Source, LinkedAt: next.LinkedAt}); err != nil {
 			return Todo{}, err
@@ -359,7 +363,9 @@ func (s *Service) replaceLeaderLink(ctx context.Context, root Todo, lead, next T
 	item.Agents = append(item.Agents, next)
 	item.UpdatedAt = next.LinkedAt
 	item.Supervision.SupervisorSource, item.Supervision.Above, item.Supervision.UpdatedAt = autosupervise.Explicit, "", next.LinkedAt
-	item.Supervision.Escalation = nil
+	if !preserveQuestion {
+		item.Supervision.Escalation = nil
+	}
 	item.Supervision.State, item.Supervision.PendingSince = supervision.ResumedState(item.Supervision.Round), nil
 	todoEdit.DeactivateAgent([2]string{lead.MachineID, lead.SessionID})
 	todoEdit.ActivateAgent([2]string{next.MachineID, next.SessionID}, t.ID)
@@ -643,6 +649,10 @@ func (h supervisionLeaderReports) OpenEscalation(ctx context.Context, r supervis
 	var reviewed Todo
 	_, written, err := s.updateSupervisionGuarded(ctx, r.Task, func(current Todo) bool {
 		_, a, on := s.leaderTask(ctx, r.Machine, r.Session)
+		if q, _ := openTodoEscalation(current); q != nil && q.ReworkRound != 0 {
+			fenced = fmt.Errorf("task %s already has a rework question waiting for an answer", r.Task)
+			return false
+		}
 		fenced = supervision.FenceQuestion(r.Task, &e, current.AwaitingMain(), current.Supervision.LastReview())
 		seat, _ := todoSupervisorAgent(current)
 		if fenced != nil || !on || !a.LinkedAt.Equal(r.LinkedAt) || current.DoneAt != nil ||
@@ -690,6 +700,9 @@ func (s *Service) mainAdvancedTask(ctx context.Context, self string, t Todo, at 
 }
 
 func (s *Service) canAnswerEscalation(ctx context.Context, self string, t Todo) bool {
+	if e, _ := openTodoEscalation(t); e != nil && e.ReworkRound != 0 {
+		return supervision.CanAnswerRework(e, self, s.settings(ctx).Main)
+	}
 	return (s.isMain(ctx, self) || s.ownsTodo(ctx, self, t, false)) && s.conversationAbove(ctx, t) == self
 }
 
@@ -699,7 +712,7 @@ func (s *Service) askedBy(ctx context.Context, ref string) []Todo {
 	return s.openTodos(ctx, func(t *Todo) bool { q, from := t.OpenQuestion(); return q != nil && from == ref })
 }
 
-// mainAnswered settles the questions the reply names, or all this supervisor asked when it names none.
+// mainAnswered settles ordinary reports the reply names, or all those of this supervisor when it names none.
 func (s *Service) mainAnswered(ctx context.Context, a ownerfence.Action, ref, text string) {
 	asked := s.askedBy(ctx, ref)
 	if named := slices.DeleteFunc(slices.Clone(asked), func(t Todo) bool { return !strings.Contains(text, t.ID) }); len(named) > 0 {
@@ -707,14 +720,14 @@ func (s *Service) mainAnswered(ctx context.Context, a ownerfence.Action, ref, te
 	}
 	for _, t := range asked {
 		e := t.Supervision.Escalation
-		if e.At.After(a.StartedAt) || !s.canAnswerEscalation(ctx, a.Supervisor.Session, t) {
+		if e.ReworkRound != 0 || e.At.After(a.StartedAt) || !s.canAnswerEscalation(ctx, a.Supervisor.Session, t) {
 			continue
 		}
 		id := supervision.EventIdentity(supervision.Signal{Todo: t.ID, Kind: sigWorkerInput, Machine: a.Target.Machine, Session: a.Target.Session, At: e.At})
 		reply := reportReply(a.Supervisor.Session, ref, id, cmp.Or(e.Body, e.Text), text)
 		_, changed, err := s.updateSupervisionGuarded(ctx, t.ID, func(current Todo) bool {
 			q, from := current.OpenQuestion()
-			return from == ref && q.At.Equal(e.At) && current.Origin == t.Origin &&
+			return from == ref && q.ReworkRound == 0 && q.At.Equal(e.At) && current.Origin == t.Origin &&
 				supervisorOf(current) == supervisorOf(t) && current.Supervision.Above == t.Supervision.Above
 		}, func(v *Supervision) bool {
 			v.Escalation = nil
@@ -739,7 +752,7 @@ func (s *Service) escalationAnswered(ctx context.Context, machine, session strin
 func (s *Service) endEscalation(ctx context.Context, id string, at time.Time) {
 	if t, ok := s.todoNow(id); ok && t.Supervision != nil && t.Supervision.Escalation != nil {
 		_, changed, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
-			if v.Escalation == nil || v.Escalation.At.After(at) {
+			if v.Escalation == nil || v.Escalation.ReworkRound != 0 || v.Escalation.At.After(at) {
 				return false
 			}
 			v.Escalation = nil

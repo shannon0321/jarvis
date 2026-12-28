@@ -39,7 +39,10 @@ func TestTodoLeaderReplacementCommitsOneExecutorAndKeepsTheLeaderHistory(t *test
 	if err := d.CreateTodo(ctx, TodoRow{ID: "root", Title: "Sample", CreatedAt: at, UpdatedAt: at}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PutTodoSupervision(ctx, TodoSupervisionRow{TodoID: "root", Supervisor: "main", SupervisorSource: "plan", UpdatedAt: at}); err != nil {
+	question := json.RawMessage(`{"kind":"question","text":"Check again?","rework_round":10}`)
+	if err := d.PutTodoSupervision(ctx, TodoSupervisionRow{
+		TodoID: "root", Supervisor: "main", SupervisorSource: "plan", UpdatedAt: at, Round: 10, Escalation: question,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	old := TodoAgentRow{MachineID: "box", SessionID: "leader", Source: "leader"}
@@ -47,13 +50,13 @@ func TestTodoLeaderReplacementCommitsOneExecutorAndKeepsTheLeaderHistory(t *test
 		t.Fatal(err)
 	}
 	next := TodoAgentRow{MachineID: "other", SessionID: "executor", Source: "manual", LinkedAt: at.Add(time.Second)}
-	if err := d.ReplaceTodoLeader(ctx, "root", "stale-supervisor", "", "", old, next); !errors.Is(err, ErrTodoLeaderChanged) {
+	if err := d.ReplaceTodoLeader(ctx, "root", "stale-supervisor", "", "", false, old, next); !errors.Is(err, ErrTodoLeaderChanged) {
 		t.Fatalf("stale supervisor replaced the leader: %v", err)
 	}
-	if err := d.ReplaceTodoLeader(ctx, "root", "main", "rework", "", old, next); !errors.Is(err, ErrTodoLeaderChanged) {
+	if err := d.ReplaceTodoLeader(ctx, "root", "main", "rework", "", false, old, next); !errors.Is(err, ErrTodoLeaderChanged) {
 		t.Fatalf("review changed: %v", err)
 	}
-	if err := d.ReplaceTodoLeader(ctx, "root", "main", "", "", old, next); err != nil {
+	if err := d.ReplaceTodoLeader(ctx, "root", "main", "", "", true, old, next); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := d.ListAllTodoAgents(ctx)
@@ -66,7 +69,8 @@ func TestTodoLeaderReplacementCommitsOneExecutorAndKeepsTheLeaderHistory(t *test
 		}
 	}
 	ledger, err := d.ListTodoSupervision(ctx)
-	if err != nil || len(ledger) != 1 || ledger[0].Supervisor != "main" || ledger[0].SupervisorSource != "explicit" {
+	if err != nil || len(ledger) != 1 || ledger[0].Supervisor != "main" || ledger[0].SupervisorSource != "explicit" ||
+		ledger[0].Round != 10 || string(ledger[0].Escalation) != string(question) {
 		t.Fatalf("supervision: %+v, %v", ledger, err)
 	}
 }

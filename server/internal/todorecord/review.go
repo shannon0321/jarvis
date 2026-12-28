@@ -13,16 +13,14 @@ import (
 
 // TaskReview is one review: the assistant's verdict, with each criterion's evidence or gap.
 type TaskReview struct {
-	At                  time.Time                   `json:"at"`
-	Verdict             string                      `json:"verdict"`
-	By                  string                      `json:"by,omitempty"`                    // "reviewer": the independent reviewer's rework (#2173); "judge": the done judge's own acceptance (#3128); "" the supervisor's
-	Reviewer            string                      `json:"reviewer,omitempty"`              // who reviewed: a conversation's id, or a supervisor Agent's ref (not set for the hub's)
-	WorkerTurn          string                      `json:"worker_turn,omitempty"`           // the worker turn it ruled on (CausalTurn; "" with no single worker)
-	Round               int                         `json:"round,omitempty"`                 // the total rework round it started (rework)
-	ReworkKind          string                      `json:"rework_kind,omitempty"`           // external_input, substantive_new, repeated_error, low_roi_edge (rework)
-	StalledReworkRounds int                         `json:"stalled_rework_rounds,omitempty"` // consecutive stalled/low-ROI rework rounds after this rework
-	Checks              []assistantwire.ReviewCheck `json:"checks,omitempty"`
-	Note                string                      `json:"note,omitempty"`
+	At         time.Time                   `json:"at"`
+	Verdict    string                      `json:"verdict"`
+	By         string                      `json:"by,omitempty"`          // "reviewer": the independent reviewer's rework (#2173); "judge": the done judge's own acceptance (#3128); "" the supervisor's
+	Reviewer   string                      `json:"reviewer,omitempty"`    // who reviewed: a conversation's id, or a supervisor Agent's ref (not set for the hub's)
+	WorkerTurn string                      `json:"worker_turn,omitempty"` // the worker turn it ruled on (CausalTurn; "" with no single worker)
+	Round      int                         `json:"round,omitempty"`       // the total rework round it started (rework)
+	Checks     []assistantwire.ReviewCheck `json:"checks,omitempty"`
+	Note       string                      `json:"note,omitempty"`
 	// UserCheck: an acceptance of an older build that still wanted the owner to look themselves (#3240).
 	UserCheck bool `json:"user_check,omitempty"`
 	// The decision of an older build's needs_user review (#3804): why only the owner can decide, what is to be decided, the
@@ -138,31 +136,47 @@ type Look struct {
 	Until time.Time `json:"until"`
 }
 
-// Escalation is a supervisor Agent's open question or blocker, reported to the conversation above with
+// Escalation is an open task question or blocker, raised to the conversation above with
 // report_to_supervisor (kind question or blocked): what it said and when. While it is open the to-do waits on Main or
 // the owner, not on anything outside, so task_review wait is refused (WaitRefused). It ends when the owner or Main
 // writes into the supervisor's session, an owner's decision is recorded on the to-do, or the to-do is closed or sent
 // back for rework. An open question blocks acceptance.
 type Escalation struct {
-	Kind string    `json:"kind"`
-	Text string    `json:"text"`
-	At   time.Time `json:"at"`
-	From string    `json:"-"`
-	Body string    `json:"-"`
+	Kind        string    `json:"kind"`
+	Text        string    `json:"text"`
+	At          time.Time `json:"at"`
+	From        string    `json:"-"`
+	Body        string    `json:"-"`
+	ReworkRound int       `json:"-"`
+	ReplyTo     string    `json:"-"`
 }
+
+// OwnerReworkQuestion belongs to the task until the owner's decision is applied.
+func (e *Escalation) OwnerReworkQuestion() bool {
+	return e != nil && e.ReworkRound != 0 && e.ReplyTo == ""
+}
+
+// QuestionKey identifies one question across the supervision outbox and the owner's queue.
+func QuestionKey(todo string, at time.Time) string {
+	return TaskQuestionPrefix + todo + "/" + at.UTC().Format(time.RFC3339Nano)
+}
+
+const TaskQuestionPrefix = "question/"
 
 // escalationRecord stores the report's body and the source assignment alongside the existing summary.
 type escalationRecord struct {
 	*Escalation
-	From string `json:"from,omitempty"`
-	Body string `json:"body,omitempty"`
+	From        string `json:"from,omitempty"`
+	Body        string `json:"body,omitempty"`
+	ReworkRound int    `json:"rework_round,omitempty"`
+	ReplyTo     string `json:"reply_to,omitempty"`
 }
 
 func (e *Escalation) Record() json.RawMessage {
 	if e == nil {
 		return nil
 	}
-	raw, _ := json.Marshal(escalationRecord{Escalation: e, From: e.From, Body: e.Body})
+	raw, _ := json.Marshal(escalationRecord{Escalation: e, From: e.From, Body: e.Body, ReworkRound: e.ReworkRound, ReplyTo: e.ReplyTo})
 	return raw
 }
 
@@ -172,6 +186,7 @@ func ReadEscalation(raw json.RawMessage) *Escalation {
 		return nil
 	}
 	r.Escalation.From, r.Escalation.Body = r.From, r.Body
+	r.Escalation.ReworkRound, r.Escalation.ReplyTo = r.ReworkRound, r.ReplyTo
 	return r.Escalation
 }
 

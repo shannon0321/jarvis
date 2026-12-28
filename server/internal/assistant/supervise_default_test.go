@@ -562,7 +562,7 @@ func TestSideOriginCannotAcceptUnsupervisedLegacyTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.review(ctx, "side1", reviewRequest{TodoID: todo.ID, Verdict: reviewAccepted, Outcome: outcomeDone, model: true}); err == nil {
+	if _, err := s.review(ctx, "side1", reviewRequest{TodoID: todo.ID, Verdict: reviewAccepted, Outcome: outcomeDone}); err == nil {
 		t.Fatal("the side origin accepted and closed a task without main review")
 	}
 	if todoNow(s, todo.ID).DoneAt != nil {

@@ -1,4 +1,4 @@
-Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned verification probes on a supervised to-do, judging against current done_when criteria from todo_get. A Supervisor Agent's accept closes ordinary subtasks while root goals and effect tasks route to Main; never accept an ongoing role per round (use wait or agent_send). Close unsupervised items with todo_update instead, and call tool_info("task_review") for verification reuse, rework caps, and wait parking.
+Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned verification probes on a supervised to-do, judging against current done_when criteria from todo_get. A Supervisor Agent's accept closes ordinary subtasks while root goals and effect tasks route to Main; never accept an ongoing role per round (use wait or agent_send). Close unsupervised items with todo_update instead, and call tool_info("task_review") for verification, rework rounds, and waits.
 
 ```json
 {
@@ -32,10 +32,12 @@ Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned
     "rework": {
       "type": "object",
       "required": ["gaps"],
-      "description": "gaps for the Agent; member if several.",
+      "description": "Records gaps before sending them back. After 10 rounds the next request asks above. Approval grants 10 more rounds on this task.",
       "properties": {
         "gaps": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string"}},
-        "member": {"type": "string"}
+        "criteria": {"type": "array", "maxItems": 6, "items": {"type": "integer", "minimum": 1}, "description": "Current done_when numbers the gaps concern. Name them so repeated gaps on a criterion are recognized."},
+        "approve_question": {"type": "string", "maxLength": 200, "description": "For the conversation above. Use the exact open question key to approve 10 more rounds and send these gaps."},
+        "member": {"type": "string", "description": "Worker session ID when several Agents work on the task."}
       }
     },
     "wait": {

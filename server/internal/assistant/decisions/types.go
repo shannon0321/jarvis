@@ -41,10 +41,15 @@ const ActionCustom = "__custom__"
 // refresh or withdraw a decision under it.
 const InternalSource = "persona.internal"
 
-// Recorder is a Host that keeps the owner's answer to a queued question as a decision of to-do todo (decision: the
-// queue's id, so a retry finds the first).
+// QuestionAnswer is the owner's answer to one queued question.
+type QuestionAnswer struct {
+	ID, Key, Question, Text string
+	Recommended             bool
+}
+
+// Recorder keeps the answer on its to-do and can match it to the exact question.
 type Recorder interface {
-	RecordDecision(ctx context.Context, todo, decision, question, answer string) error
+	RecordDecision(ctx context.Context, todo string, answer QuestionAnswer) error
 }
 
 // Keeper is a Host that keeps what the owner answered in one go where they talk to Persona, as the answers are taken: whoever

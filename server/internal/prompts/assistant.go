@@ -712,6 +712,15 @@ type SuperviseCheck struct {
 
 func RenderSuperviseRework(r SuperviseRework) string { return render("assistant/supervise_rework", r) }
 
+type ReworkQuestion struct {
+	Task, Gaps, Earlier, Question string
+	Round, More                   int
+}
+
+func RenderReworkQuestion(q ReworkQuestion) string { return render("assistant/rework_question", q) }
+
+func RenderReworkHint(names []string) string { return " " + render("assistant/rework_hint", names) }
+
 // RenderTaskScopeChanged is the message an Agent gets when its supervisor changes what done means: the whole list as
 // it is now, as RenderTaskDoneWhen words it (agents/scope_changed).
 func RenderTaskScopeChanged(criteria []string) string {

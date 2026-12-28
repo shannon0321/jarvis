@@ -208,7 +208,7 @@ func TestArtifactsCarryEachCriterionsEvidenceAndTheVerdicts(t *testing.T) {
 	if review.Name != "review" || len(review.Parts) != 2 || string(review.Metadata) != `{"verdict":"accepted"}` {
 		t.Fatalf("review = %s", mustJSON(review))
 	}
-	if string(review.Parts[0].Data) != `{"verdict":"rework","at":"2026-12-10T12:10:00.000Z","round":1,"rework_kind":"substantive_new","note":"Deploy failed","checks":[{"criterion":"Deployed","met":false,"evidence":"502"}]}` ||
+	if string(review.Parts[0].Data) != `{"verdict":"rework","at":"2026-12-10T12:10:00.000Z","round":1,"note":"Deploy failed","checks":[{"criterion":"Deployed","met":false,"evidence":"502"}]}` ||
 		string(review.Parts[1].Data) != `{"verdict":"accepted","at":"2026-12-10T12:20:00.000Z","by":"judge","reviewer":"main"}` {
 		t.Fatalf("review parts = %s / %s", review.Parts[0].Data, review.Parts[1].Data)
 	}

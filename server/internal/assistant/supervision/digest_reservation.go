@@ -99,7 +99,7 @@ func (d *Domain) ReserveDigest(ctx context.Context, signals []DeliverySignal, no
 			sending = append(sending, id)
 		}
 		fingerprint := Fingerprint{Hash: hash, At: now.UTC(), Key: g.Key, Delivery: receipt, Quiet: g.QuietKey}
-		if g.Kind != "worker_input" {
+		if g.Kind != "worker_input" || g.TaskQuestion() {
 			fingerprint.Todo = g.Todo
 		}
 		next[key] = fingerprint

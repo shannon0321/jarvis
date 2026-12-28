@@ -29,7 +29,6 @@ export interface BriefEvent {
   act?: "send" | "rework" | "answer" | "escalate" | "attach" | "detach" | "move" | (string & {});
   member?: string;
   round?: number;
-  rework_kind?: string;
 }
 
 type CriterionState = "met" | "not_met" | "unchecked" | "dropped";

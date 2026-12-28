@@ -66,34 +66,12 @@ func TestSameWork(t *testing.T) {
 	}
 }
 
-func TestScaledAndReworkKinds(t *testing.T) {
+func TestScaled(t *testing.T) {
 	if got := Scaled(20*time.Minute, 10); got != 20*time.Minute {
 		t.Errorf("floor: %v", got)
 	}
 	if got := Scaled(20*time.Minute, 90); got != 135*time.Minute {
 		t.Errorf("one and a half times the estimate: %v", got)
-	}
-	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
-	for _, c := range []struct {
-		name     string
-		owner    bool
-		previous time.Time
-		met      []time.Time
-		want     string
-	}{
-		{"the owner's turn", true, at, nil, "external_input"},
-		{"a criterion met since the previous rework", false, at, []time.Time{at.Add(-time.Hour), at.Add(time.Minute)}, "substantive_new"},
-		{"nothing met since", false, at, []time.Time{at.Add(-time.Hour)}, "repeated_error"},
-		{"the first rework", false, time.Time{}, []time.Time{at}, "repeated_error"},
-	} {
-		if got := ReworkKind(c.owner, c.previous, c.met); got != c.want {
-			t.Errorf("%s: ReworkKind = %q, want %q", c.name, got, c.want)
-		}
-	}
-	for kind, want := range map[string]bool{"": true, "external_input": false, "substantive_new": false, "repeated_error": true, "low_roi_edge": true} {
-		if got := StalledReworkKind(kind); got != want {
-			t.Errorf("StalledReworkKind(%q) = %v", kind, got)
-		}
 	}
 }
 
