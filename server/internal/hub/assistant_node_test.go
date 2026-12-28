@@ -31,9 +31,17 @@ type assistantNode struct {
 	compacts   []string
 	compactErr error
 	retireErr  error
+	// answer, when set, takes a request before the above; false leaves it to them. It holds mu.
+	answer func(method string, params map[string]any) (any, bool)
 }
 
 func newAssistantNode(t *testing.T, h *Hub) *assistantNode {
+	t.Helper()
+	return newNamedAssistantNode(t, h, "server", "server")
+}
+
+// newNamedAssistantNode is newAssistantNode for a computer of this id and name.
+func newNamedAssistantNode(t *testing.T, h *Hub, id, name string) *assistantNode {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h2nR, h2nW := io.Pipe()
@@ -46,6 +54,11 @@ func newAssistantNode(t *testing.T, h *Hub) *assistantNode {
 		_ = json.Unmarshal(params, &p)
 		n.mu.Lock()
 		defer n.mu.Unlock()
+		if n.answer != nil {
+			if out, ok := n.answer(method, p); ok {
+				return out, nil
+			}
+		}
 		switch method {
 		case "launchers.model.check":
 			if agent := n.modelChecks[fmt.Sprint(p["name"])+"\x00"+fmt.Sprint(p["model"])]; agent != "" {
@@ -113,10 +126,10 @@ func newAssistantNode(t *testing.T, h *Hub) *assistantNode {
 	go func() { _ = hubSide.Serve(ctx, n2hR) }()
 	go func() { _ = nodeSide.Serve(ctx, h2nR) }()
 	t.Cleanup(func() { cancel(); _ = h2nW.Close(); _ = n2hW.Close() })
-	n.m = newMachine(h, MachineConfig{ID: "server", Name: "server", Kind: "local"})
+	n.m = newMachine(h, MachineConfig{ID: id, Name: name, Kind: "local"})
 	n.m.peer = hubSide
 	h.machines = append(h.machines, n.m)
-	h.byID["server"] = n.m
+	h.byID[id] = n.m
 	return n
 }
 
