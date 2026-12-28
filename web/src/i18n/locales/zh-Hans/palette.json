@@ -14,7 +14,7 @@
   "run": "执行",
   "open": "打开",
   "commands": "命令",
-  "place_persona": "Persona 主对话",
+  "place_persona": "{assistant} 主对话",
   "group_places": "前往",
   "words_persona": "助手 主对话",
   "words_home": "总览",
@@ -39,6 +39,6 @@
   "saved_searches_failed": "无法加载搜索工具。",
   "saved_searches_retry": "重试",
   "more_hits": "还有 {count} 条，输入关键词进一步缩小",
-  "hand_to_main": "交给主对话…",
-  "hand_to_main_hint": "告诉主对话怎么做（可留空）"
+  "hand_to_main": "交给 {assistant}…",
+  "hand_to_main_hint": "告诉 {assistant} 怎么做（可留空）"
 }

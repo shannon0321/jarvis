@@ -45,7 +45,7 @@
   "review_missing": "缺口",
   "said_to_interrupting": "打断「{title}」并告诉它",
   "plan_failed_reason": "任务没派出去：{reason}",
-  "dispatch_reason_owner_input": "这一步必须你本人确认，Persona 不能代点",
+  "dispatch_reason_owner_input": "这一步必须你本人确认，{assistant} 不能代点",
   "dispatch_reason_too_long": "参数超长",
   "dispatch_reason_cycle": "任务依赖顺序有冲突",
   "dispatch_reason_invalid_params": "参数格式有问题",

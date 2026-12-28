@@ -8,6 +8,7 @@ import { navigate } from "../../lib/router";
 import { getState } from "../../lib/store";
 import { toast } from "../../ui/atoms";
 import { t } from "../../i18n";
+import { assistantName } from "../../lib/assistant-identity";
 
 /** Persona's main conversation (its composer's draft key and route), else a new conversation. */
 export function personaTarget(): { key: string; go: () => void } {
@@ -16,9 +17,9 @@ export function personaTarget(): { key: string; go: () => void } {
   return { key: newMainDraft(), go: () => navigate({ name: "persona" }) };
 }
 
-/** Who gets it: "the current chat" when a composer is on the page, else Persona. */
+/** Who gets it: "the current chat" when a composer is on the page, else the assistant. */
 export function handoffLabel(): string {
-  return usableComposer() ? t("link-handoff.current_chat") : "Persona";
+  return usableComposer() ? t("link-handoff.current_chat") : assistantName();
 }
 
 export function giveContext(ref: ContextRef) {

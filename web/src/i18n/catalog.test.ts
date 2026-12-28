@@ -339,13 +339,14 @@ describe("code", () => {
     expect(unused, "delete these from every language under src/i18n/locales").toEqual([]);
   });
 
-  // interpolate() and tRich() leave a placeholder with no value as a literal `{name}` on the page
+  // interpolate() and tRich() leave a placeholder with no value as a literal `{name}` on the page; `{assistant}` they
+  // fill by themselves (index.ts setAssistantName)
   it("passes every placeholder a key's text uses", () => {
     const missing = [...scans].flatMap(([f, s]) =>
       s.keys.flatMap((call) => {
         const { line, key, vars } = call;
         if (!vars) return [];
-        const lacks = [...new Set(texts(call).flatMap(placeholders))].filter((p) => !vars.includes(p));
+        const lacks = [...new Set(texts(call).flatMap(placeholders))].filter((p) => p !== "assistant" && !vars.includes(p));
         return lacks.length ? [`${f}:${line} ${key} lacks ${lacks.join(", ")}`] : [];
       }),
     );

@@ -9,7 +9,7 @@
   "schedule_about": "早报这类到点自己跑的事",
   "agents": "干活的 Agent",
   "agents_default": "没指定时也用它",
-  "agents_default_only": "新开的 Agent 默认用它，主对话派活时可以另选",
+  "agents_default_only": "新开的 Agent 默认用它，{assistant} 派活时可以另选",
   "ask_agents": "把{kinds}的模型从 {setup} 换成：",
   "supervises": "{kind}督办",
   "small": "后台小活",

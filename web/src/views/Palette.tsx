@@ -1,3 +1,4 @@
+import { useAssistantName } from "../lib/assistant-identity";
 import { shownManager, useShownManager } from "../lib/manager-choice";
 // ⌘K: Beautiful UI's Search, over every agent — and the terminal panes of the computers
 // (lib/terminals.ts, the /terminal page's data). `>` first (or ⌘⇧P) is command mode: the registered commands with their
@@ -175,7 +176,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   // "Go to" (the Mac's quick open): Persona and every page
   const { pages } = useNavPages();
   // the pages come anew each render: kept by what they are, so the list (and the highlight under it) stays put
-  const hasAssistant = Boolean(assistant);
+  const hasAssistant = Boolean(assistant), assistantName = useAssistantName();
   const pagesKey = pages.map((p) => [p.k, p.label, p.icon, href(p.to)].join("\u0001")).join("\n");
   const places = useMemo<PlaceInput[]>(
     () => [
@@ -184,7 +185,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
       ...(archives ? [{ key: "archives", title: t("agentmenus.archived_agents"), icon: "archive" as const, to: { name: "agent-archives" } as Route }] : []),
     ].map((p) => ({ ...p, words: agentSearch?.placeWords(p.key) ?? "" })),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `pages` is new each render; pagesKey says what it holds
-    [hasAssistant, pagesKey, archives, agentSearch],
+    [hasAssistant, assistantName, pagesKey, archives, agentSearch],
   );
   // Settings' own pages, found by name once something is typed: Capabilities only where the server serves it
   const wired = useStore((s) => s.features.includes(WIRING_FEATURE)), phone = useMedia(PHONE);

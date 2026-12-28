@@ -15,7 +15,7 @@
   "action_pick_model": "换个模型",
   "action_revert_main_model": "恢复到上次可用",
   "action_open_admin": "打开管理界面",
-  "revert_done": "主对话已恢复到上次可用的配置。",
+  "revert_done": "{assistant} 已恢复到上次可用的配置。",
   "revert_nothing": "没有可以恢复的上次可用配置。",
   "revert_failed": "没能恢复：{error}",
   "turn_not_logged_in": "模型没接好：Claude Code 命令行没登录",

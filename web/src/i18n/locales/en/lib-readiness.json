@@ -15,7 +15,7 @@
   "action_pick_model": "Choose another model",
   "action_revert_main_model": "Revert to last working",
   "action_open_admin": "Open hub admin",
-  "revert_done": "The main chat is back on its last working setup.",
+  "revert_done": "{assistant} is back on its last working setup.",
   "revert_nothing": "There's no earlier working setup to go back to.",
   "revert_failed": "Couldn't revert: {error}",
   "turn_not_logged_in": "Model not connected: Claude Code CLI isn't signed in",

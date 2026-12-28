@@ -38,7 +38,7 @@ export function recorderLabel(r: Recorder): string {
   if (r.kind === "supervisor") return t("todos.recorded_by_supervisor");
   if (r.kind === "main") return t("todos.recorded_by_main");
   if (r.kind === "conversation") {
-    return r.conversation?.title ? t("todos.recorded_by_conversation", { title: r.conversation.title }) : t("todos.recorded_by_hub");
+    return r.conversation?.title ? t("todos.recorded_by_conversation", { title: r.conversation.title }) : t("todos.recorded_by_main");
   }
   return r.name ? t("todos.recorded_by_agent_named", { name: r.name }) : t("todos.recorded_by_agent");
 }

@@ -1,6 +1,7 @@
 // The picked message as a forward (#3899, #3838, #9469): who wrote it and where, its text as the chat holds it. Only the
 // chunks that forward, copy or export picked messages load it (ForwardDialog, Picking, ExportImage), not the first screen:
 // the chat hands Forward to its picks and itself (ForwardBatch.from). No DOM here.
+import { assistantName } from "./assistant-identity";
 import { tabLabel } from "./format";
 import type { ForwardChat, ForwardDraft, ForwardPick, ForwardRole, ForwardSource } from "./forward";
 import { agentLabel } from "./mentions";
@@ -11,7 +12,7 @@ import { inMadeUpFolder, projectName } from "./session-place";
 export function forwardDraftOf(c: ForwardChat, p: ForwardPick): ForwardDraft {
   const s = c.session;
   const role: ForwardRole = p.isUser ? "user" : p.from ? "other" : c.assistant ? "persona" : "agent";
-  const author = p.from ?? (role === "persona" ? "Persona" : s ? agentLabel(s) : "Claude");
+  const author = p.from ?? (role === "persona" ? assistantName() : s ? agentLabel(s) : "Claude");
   const project = c.assistant || !s ? "" : inMadeUpFolder(s) ? projectName(s) : [s.space_name, tabLabel(s)].filter(Boolean).join(" › ");
   // a message of yours is its transcript line's text blocks (with the images that came with them); a reply its item
   const entry = p.itemId.split("#")[0];

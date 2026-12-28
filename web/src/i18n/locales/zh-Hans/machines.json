@@ -19,7 +19,7 @@
   "load_failed": "读取不到机器的监控：{error}",
   "empty_title": "还没有电脑",
   "empty_unavailable": "现在看不到机器",
-  "empty_body_add": "添加一台，Persona 就能在上面替你干活。",
+  "empty_body_add": "添加一台，{assistant} 就能在上面替你干活。",
   "add": "添加电脑",
   "pending_joined": "有一台电脑想加入：{name}，是你的吗？",
   "pending_waiting": "等这台电脑用配对链接连上来，连上后在这里确认是你的。",

@@ -41,7 +41,7 @@
   "secure": "一次性凭据",
   "status": "外部助手连接",
   "result_saving": "正在核对请求，请稍候。",
-  "result_waiting": "已登记，正在等待助手主动连接。主对话会告诉你检查结果。",
+  "result_waiting": "已登记，正在等待助手主动连接。{assistant} 会告诉你检查结果。",
   "result_review": "已读取名片，请回到对话中核对接收地址。",
   "result_declined": "已取消，连接未更改。",
   "result_completed": "操作已完成。请在主对话中查看结果。",

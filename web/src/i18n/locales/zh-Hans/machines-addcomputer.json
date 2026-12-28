@@ -32,7 +32,7 @@
   "expired": "这个链接已经过期，那台电脑还没连上来。",
   "new_code": "重新生成",
   "joined": "有一台电脑想加入：{name}，是你的吗？",
-  "joined_hint": "确认之后，Persona 才会在上面替你干活、把模型的 Key 给它。不认识就拒绝，它会被删掉。",
+  "joined_hint": "确认之后，{assistant} 才会在上面替你干活，模型的 Key 也才会发给它。不认识就拒绝，它会被删掉。",
   "confirm": "是我的电脑",
   "reject": "不是，删掉",
   "confirmed": "已添加：{name}",

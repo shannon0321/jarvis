@@ -9,7 +9,7 @@
   "schedule_about": "What runs by itself at its time, such as a morning briefing",
   "agents": "Working Agents",
   "agents_default": "whatever has no pick of its own",
-  "agents_default_only": "New Agents start with it; the main chat can pick another for a task",
+  "agents_default_only": "New Agents start with it; {assistant} can pick another for a task",
   "ask_agents": "Change the model for {kinds} from {setup} to: ",
   "supervises": "supervising {kind}",
   "small": "Small jobs",

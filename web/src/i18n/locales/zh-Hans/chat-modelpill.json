@@ -18,7 +18,7 @@
   "follow_default": "恢复跟随默认",
   "undo_pick": "撤销单独选择",
   "provider_gone": "这台电脑上已经没有这个供应商了",
-  "pick_dropped": "「{launcher}」跑不了 Persona 对话，已换回默认",
+  "pick_dropped": "「{launcher}」跑不了 {assistant} 的对话，已换回默认",
   "context_label": "会话信息 · 上下文 · {value}",
   "context_tokens": "{value} tokens",
   "context_wait": "等待确认",

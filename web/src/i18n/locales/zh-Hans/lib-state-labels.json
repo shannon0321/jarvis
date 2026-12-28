@@ -13,7 +13,7 @@
   "wait_task": "等 {what} 做完",
   "wait_tasks": "等 {what} 等 {count} 项做完",
   "wait_turn": "排队开工",
-  "wait_start": "等主对话安排",
+  "wait_start": "等 {assistant} 安排",
   "wait_agent": "等「{who}」回话",
   "wait_answer": "等另一个 Agent 回话",
   "wait_command": "等后台命令 {what}",

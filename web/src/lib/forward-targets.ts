@@ -1,5 +1,6 @@
 // Forward to's lists (#3899, iOS ForwardTargets): which chats a forward may go to, the recent ones first, the rest by
 // computer, and what a search finds. Built from the sessions this page already holds; nothing is fetched. No DOM here.
+import { assistantName } from "./assistant-identity";
 import { sessionCan, sessionTitle, stateOf } from "./format";
 import { agentLabel, folderName } from "./mentions";
 import { inMadeUpFolder, projectName } from "./session-place";
@@ -30,7 +31,7 @@ export function takesForward(s: Session, from: string, ended: boolean, online: (
 
 /** A row's second line: who answers there and its project, and its computer where rows mix computers. */
 export function targetDetail(s: Session, machine?: string): string {
-  if (s.assistant) return "Persona";
+  if (s.assistant) return assistantName();
   const project = inMadeUpFolder(s) ? projectName(s) : s.space_name?.trim() || folderName(s.cwd);
   return [agentLabel(s), project, machine].filter(Boolean).join(" · ");
 }

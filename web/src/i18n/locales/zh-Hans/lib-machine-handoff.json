@@ -4,6 +4,6 @@
   "line_agent": "- Agent「{title}」（会话 ID：{sid}，没有关联待办）",
   "how": "做法：每一项都在 {target} 上开一个新任务，提示里带上原待办的要求和简短的进展说明；新的 Agent 在 {target} 上开始工作之后，再停掉 {source} 上原来的 Agent。完成后在这里告诉我结果。",
   "open_chat": "打开对话",
-  "sent": "已发给 Persona",
+  "sent": "已发给 {assistant}",
   "not_sent": "没发出去，打开对话看看原因"
 }

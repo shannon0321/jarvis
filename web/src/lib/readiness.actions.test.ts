@@ -148,7 +148,7 @@ describe("actions", () => {
   describe("revert to last working", () => {
     it("puts the main chat back, says so and tries the setup at once", async () => {
       runAction("revert_main_model", { onHelp: vi.fn() });
-      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith("主对话已恢复到上次可用的配置。", "ok"));
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith("Persona 已恢复到上次可用的配置。", "ok"));
       await vi.waitFor(() => expect(currentReadiness()?.probe?.ok).toBe(true));
       expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /api/v1/assistant/recovery/revert", "GET /api/v1/assistant/readiness?probe=1"]);
     });

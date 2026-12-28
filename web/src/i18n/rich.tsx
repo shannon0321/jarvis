@@ -7,8 +7,9 @@ import { t, type Vars } from "./index";
  * orders it its own way.
  */
 export function tRich(key: string, parts: Record<string, ReactNode>): ReactNode[] {
+  // a node keeps its placeholder through t(), so that t() does not fill in what it has itself (`{assistant}`)
   const plain: Vars = {};
-  for (const [k, v] of Object.entries(parts)) if (typeof v === "string" || typeof v === "number") plain[k] = v;
+  for (const [k, v] of Object.entries(parts)) plain[k] = typeof v === "string" || typeof v === "number" ? v : `{${k}}`;
   const text = t(key, plain);
   return text.split(/(\{\w+\})/g).map((piece, i) => {
     const m = /^\{(\w+)\}$/.exec(piece);

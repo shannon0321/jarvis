@@ -473,6 +473,46 @@ describe("A2A inline collaboration cards", () => {
   });
 });
 
+describe("A message to an external Agent", () => {
+  const answer = (task: string, peer: string) => JSON.stringify({ task_id: task, session_id: peer, state: "accepted", callback_ref: { kind: "conversation", id: "main" } });
+  const card = (session: string, result: Partial<Item>) => {
+    const [seg] = segments([
+      { id: "u", seq: 1, role: "user", kind: "text", text: "Ask them" },
+      { id: "call", seq: 2, role: "assistant", kind: "tool_use", tool_use_id: "s", tool_name: "mcp__persona__a2a_send", tool_input: { session_id: session, text: "Check the report" } },
+      { id: "result", seq: 3, role: "user", kind: "tool_result", tool_use_id: "s", ...result },
+    ]);
+    act(() => root.render(<ChatContext.Provider value={baseCtx("assistant")}><SegmentView seg={seg} live={false} mid="devbox" sid="caller-session" expandFold={async () => true} /></ChatContext.Provider>));
+    openWork();
+    return host.querySelector<HTMLElement>('[data-a2a-card="send"]')!;
+  };
+  const name = (el: HTMLElement) => el.querySelector("[data-work-process-title]")?.textContent;
+  const opened = (el: HTMLElement) => {
+    act(() => el.click());
+    return location.pathname + location.search;
+  };
+
+  it.each([
+    ["a new task", "peer:alpha#skill:web", answer("xa2a_1f2e", "peer:alpha#skill:web")],
+    ["a reply to a task", "xa2a_1f2e", answer("xa2a_1f2e", "peer:alpha")],
+  ])("names the Agent %s went to and opens that delegation, never a session page", (_what, session, text) => {
+    const el = card(session, { text });
+    expect([el.tagName, name(el), el.getAttribute("aria-label")]).toEqual(["BUTTON", "alpha", "打开交给「alpha」的任务"]);
+    expect(el.getAttribute("data-a2a-target")).toBeNull();
+    expect(opened(el)).toBe("/todos?view=external&task=xa2a_1f2e");
+  });
+
+  it("opens the external assistants in Settings for a message that made no task", () => {
+    const el = card("peer:alpha", { text: "not sent: alpha is disabled", is_error: true });
+    expect([name(el), el.getAttribute("aria-label")]).toEqual(["alpha", "在外部助手中打开「alpha」"]);
+    expect(opened(el)).toBe("/settings?tab=connections&connection=alpha");
+  });
+
+  it("is no button when there is nothing to open", () => {
+    const el = card("peer:", { text: "not sent: no such Agent", is_error: true });
+    expect([el.tagName, name(el)]).toEqual(["DIV", "外部助手"]);
+  });
+});
+
 describe("Collaboration transcript receipts", () => {
   it("nests canonical receipts and uses the exact input anchor and CLI", () => {
     const [seg] = segments([

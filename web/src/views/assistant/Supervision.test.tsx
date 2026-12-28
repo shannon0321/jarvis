@@ -38,7 +38,7 @@ describe("a supervised task", () => {
     expect([html.match(/data-criterion-toggle/g)?.length, html.includes("pull/7 merged")]).toEqual([1, false]);
   });
   it.each([
-    ["agent:box/s1", "自报"], ["supervisor:main", "主对话核实"], ["supervisor:box/lead", "督办核实"], ["judge", "Persona 核实"],
+    ["agent:box/s1", "自报"], ["supervisor:main", "Persona 核实"], ["supervisor:box/lead", "督办核实"], ["judge", "Persona 核实"],
   ])("says who recorded the evidence of %s in the task detail, not the raw reference", (by, words) => {
     const detail: Todo = { ...todo, supervision: {
       supervisor: "main", done_when: ["Tests pass"],

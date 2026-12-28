@@ -220,7 +220,7 @@ describe("its first line", () => {
   });
 
   it.each([
-    ["todo_main_acceptance", "Main supervises", "Checked by Main chat", null],
+    ["todo_main_acceptance", "Persona supervises", "Checked by Persona", null],
     ["todo_scheduled_acceptance", "Supervised by Nightly report audit", "Checked by Nightly report audit", "/s/example-host/scheduled-audit"],
   ])("replays the %s response into the verdict and criterion links", async (name, supervised, checked, destination) => {
     await initI18n("en");
@@ -238,7 +238,7 @@ describe("its first line", () => {
       expect(recorder.textContent).toBe(checked);
       expect([line().getAttribute("href"), recorder.getAttribute("href")]).toEqual([destination, destination]);
       if (destination) {
-        expect(host.textContent).not.toMatch(/Main supervises|Checked by Main chat/);
+        expect(host.textContent).not.toMatch(/Persona supervises|Checked by Persona/);
         for (const link of [line(), recorder]) {
           history.replaceState(null, "", "/");
           await click(link);

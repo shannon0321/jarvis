@@ -3,7 +3,7 @@ import { unwrapToolCall } from "./a2a-cards";
 import { isRecord, toolString } from "./persona-tool-address";
 import { workProcessAddress } from "./persona-action-cards";
 import { scheduleCard } from "./schedule-cards";
-import { parseA2ACall, promptHeadline, type A2ACall } from "./work-collaboration";
+import { externalTarget, parseA2ACall, promptHeadline, type A2ACall, type ExternalTarget } from "./work-collaboration";
 import { dispatchFailureReasonKind, type DispatchFailureReasonKind, feedTaskPlan, legacySendRefusal, sendAction, workReceipt, workRefusal, workRefusalReason, workSendTarget, workToolFailed } from "./work-actions";
 import { id, list, shape } from "./wire-guards";
 import { withoutModelOnlyBlocks } from "./transcript-prose";
@@ -36,7 +36,7 @@ interface Operation {
 
 type ToolStep = Extract<Step, { kind: "tool" }>;
 type WorkCard =
-  | { card: "collaboration"; call: A2ACall; action: "create" | ReturnType<typeof sendAction>; fallbackTitle?: string }
+  | { card: "collaboration"; call: A2ACall; action: "create" | ReturnType<typeof sendAction>; fallbackTitle?: string; external?: ExternalTarget }
   | { card: "schedule"; schedule: NonNullable<ReturnType<typeof scheduleCard>> }
   | { card: "dispatch"; tool: string; tasks: { title: string; prompt: string; todoId?: string }[] }
   | { card: "handoff"; plan?: TaskPlan; todoId?: string; targets?: { machine_id: string; session_id: string }[]; wake?: string; preview?: string };
@@ -98,6 +98,7 @@ export function workOperation(step: Step): WorkOperation | undefined {
   return { ...base, kind, card: "collaboration", call, action,
     code: code ?? legacySendRefusal(call.error),
     fallbackTitle: call.kind === "create" ? promptHeadline(call.prompt) : undefined,
+    external: call.kind === "send" ? externalTarget(call.sessionId, raw) : undefined,
     outcome: status === "starting" || status === "sending" ? "pending" : status,
     todoIds: call.kind === "send" && call.todoId ? [call.todoId] : [] };
 }

@@ -7,7 +7,7 @@
   "compact": "自动压缩线",
   "capacity": "模型容量",
   "usable": "可用容量",
-  "rollover": "主对话换段线",
+  "rollover": "{assistant} 换段线",
   "custom": "自定义",
   "purpose": "继承自用途设置",
   "tier": "继承自模型方案",
@@ -40,7 +40,7 @@
   "difference": "模型确认的数值与请求值不同，请核对下方两项设置。",
   "awaiting": "正在等待模型确认实际可用容量和压缩线。",
   "no_limit": "当前会话尚未报告可确认的上限。",
-  "until_rollover": "到达换段线后，主对话会在本轮结束时换段。",
+  "until_rollover": "到达换段线后，{assistant} 会在本轮结束时换段。",
   "until_compact": "已用比例以自动压缩线为准。",
   "until_full": "已用比例以会话报告的上限为准。"
 }

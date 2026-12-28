@@ -18,7 +18,7 @@
   "state_failed": "Not done",
   "state_resolved_externally": "Handled elsewhere",
   "state_cancelled_externally": "Cancelled elsewhere",
-  "done_relay_main": "Sent. Persona is on it.",
+  "done_relay_main": "Sent. {assistant} is on it.",
   "done_answer": "Answer sent.",
   "done_snooze": "OK, it comes back later.",
   "done_dismiss": "Ignored.",
@@ -53,7 +53,7 @@
   "receipt_sent_other": "{count} decisions confirmed",
   "more_one": "{count} more",
   "more_other": "{count} more",
-  "hand_many_to_main": "Hand {count} questions to Main",
+  "hand_many_to_main": "Hand {count} questions to {assistant}",
   "hand_many_to_main_words": "Please take these {count} questions over:\n{list}",
-  "receipt_passed_on": "The conversation that asked is gone. Main picks it up."
+  "receipt_passed_on": "The conversation that asked is gone. {assistant} picks it up."
 }

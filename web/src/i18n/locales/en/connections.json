@@ -41,7 +41,7 @@
   "secure": "One-time credential",
   "status": "External assistant connection",
   "result_saving": "Checking your request…",
-  "result_waiting": "Registered. Waiting for the assistant to connect. Main chat will report the result.",
+  "result_waiting": "Registered. Waiting for the assistant to connect. {assistant} will report the result.",
   "result_review": "Card retrieved. Return to the chat to review the destination.",
   "result_declined": "Canceled. The connection is unchanged.",
   "result_completed": "Done. Check the result in main chat.",

@@ -257,15 +257,35 @@ function withoutFullStop(value: string): string {
   return v.slice(0, -1);
 }
 
+/** What `{assistant}` says in any text, handed in by lib/assistant-identity.ts, as i18n imports nothing above it;
+ *  "Persona", as an unnamed assistant is called, until then. */
+let assistantName = () => "Persona";
+
+export function setAssistantName(name: () => string) {
+  assistantName = name;
+}
+
+/** Chinese puts a space between a Latin word and a Chinese one, none between two Chinese ones: where a name written in
+ *  Chinese meets Chinese words, the space the catalog holds for `{assistant}` goes. */
+function closeUp(text: string, name: string): string {
+  if (/^\p{Script=Han}/u.test(name)) text = text.replace(/(\p{Script=Han}|[，。：；！？、「」（）]) (?=\{assistant\})/gu, "$1");
+  if (/\p{Script=Han}$/u.test(name)) text = text.replace(/(\{assistant\}) (?=\p{Script=Han})/gu, "$1");
+  return text;
+}
+
 /**
  * The text of `key` (`<namespace>.<name>`) in the page's language. A numeric `count` picks `<key>_one` / `<key>_other`
- * by the language's plural rules when those exist. An unknown key comes back as itself (the catalog test catches it).
+ * by the language's plural rules when those exist. `{assistant}` is the current assistant's name unless `vars` gives one.
+ * An unknown key comes back as itself (the catalog test catches it).
  */
 export function t(key: string, vars?: Vars): string {
   // Each catalog chooses its own plural form before fallback: merging English suffixes into a CJK catalog
   // would shadow that language's unsuffixed entry (count_items vs the English count_items_other).
   const text = lookup(lang, key, vars) ?? lookup(FALLBACK_LANG, key, vars) ?? lookup(SOURCE_LANG, key, vars);
-  return text === undefined ? missing(key) : interpolate(text, vars);
+  if (text === undefined) return missing(key);
+  if (!text.includes("{assistant}")) return interpolate(text, vars);
+  const named = { assistant: assistantName(), ...vars };
+  return interpolate(closeUp(text, String(named.assistant)), named);
 }
 
 /** An unknown key's text: the key. Under test, a key asked for before the rest is in throws instead: in the build,

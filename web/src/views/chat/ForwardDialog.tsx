@@ -17,6 +17,7 @@ import { imagePayload, MAX_IMAGE } from "../../lib/attachments";
 import { imageLimitsFor } from "../../lib/image-limits";
 import { sendDraft, type DraftImage } from "../../lib/drafts";
 import type { ForwardBatch, ForwardDraft } from "../../lib/forward";
+import { useAssistantName } from "../../lib/assistant-identity";
 import { forwardDraftOf } from "../../lib/forward-draft";
 import { forwardRuns } from "../../lib/forward-group";
 import { forwardLimit, forwardRef, forwardRoute } from "../../lib/forward-block";
@@ -158,6 +159,7 @@ function StartNow({ batch, onClose }: { batch: ForwardBatch; onClose: () => void
 function ForwardPicker({ batch, open, onClose }: { batch: ForwardBatch; open: boolean; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState("");
+  const assistant = useAssistantName(); // its row, and what the other rows of it say
   const [error, setError] = useState("");
   const drafts = useMemo(() => batch.drafts ?? batch.from?.picks.map((p) => forwardDraftOf(batch.from!.chat, p)) ?? [], [batch]);
   const draft = drafts[0];
@@ -185,7 +187,7 @@ function ForwardPicker({ batch, open, onClose }: { batch: ForwardBatch; open: bo
         online: (mid) => held.machines.find((m) => m.id === mid)?.online === true,
         conversationTitle: (s) => conversationTitle(s),
       }),
-    [held, from, main, query],
+    [held, from, main, query, assistant],
   );
 
   const pick = async (target: Target) => {
@@ -249,7 +251,7 @@ function ForwardPicker({ batch, open, onClose }: { batch: ForwardBatch; open: bo
                 </button>
               )}
               {select && <hr aria-hidden className="mx-2.5 my-1 border-line" />}
-              {from !== main && <FixedRow icon="main" title="Persona" detail={t("chat-forwardto.main_chat")} busy={busy === "persona"} disabled={Boolean(busy)} onClick={() => void pick({ kind: "persona" })} id="persona" />}
+              {from !== main && <FixedRow icon="main" title={assistant} detail={t("chat-forwardto.main_chat")} busy={busy === "persona"} disabled={Boolean(busy)} onClick={() => void pick({ kind: "persona" })} id="persona" />}
               <FixedRow icon="plus" title={t("chat-forwardto.new_agent")} detail={t("chat-forwardto.new_agent_detail")} busy={busy === "new"} disabled={Boolean(busy)} onClick={() => void pick({ kind: "new" })} id="new" />
             </>
           )}

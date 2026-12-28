@@ -413,7 +413,7 @@ describe("keys a component handles itself (the terminal's find bar)", () => {
 describe("opening Persona (#5581)", () => {
   it("is a global command on Mod+Alt+P, free of the other commands on both platforms", () => {
     const def = SHORTCUTS.find((s) => s.id === "persona")!;
-    expect(def).toMatchObject({ chord: "Mod+Alt+P", scope: "global", label: "打开 Persona" });
+    expect(def).toMatchObject({ chord: "Mod+Alt+P", scope: "global", label: "打开主对话" });
     expect(def.overlay).toBeFalsy();
     expect(SHORTCUTS.filter((o) => o.id !== "persona").some((o) => expandChord(o.chord).includes(def.chord))).toBe(false);
     expect(formatChord(def.chord, "mac")).toBe("⌥⌘P");

@@ -64,7 +64,7 @@ it.each([
   const root = createRoot(host);
   try {
     act(() => root.render(<WorkerSupervisionCard session={session} />));
-    expect(host.querySelector('[data-worker-supervision="main"]')?.textContent).toContain("主对话正在处理 · 不用你处理");
+    expect(host.querySelector('[data-worker-supervision="main"]')?.textContent).toContain("Persona 正在处理 · 不用你处理");
     // whole on a phone, over two lines in English: its second half is what calms
     expect(host.querySelector("[data-turn-phase-label]")?.classList.contains("truncate")).toBe(false);
     expect(host.textContent).not.toContain("待验收");

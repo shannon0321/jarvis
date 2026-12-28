@@ -1726,7 +1726,7 @@ describe("supervisor", () => {
       seed({ assistant: { machine_id: "m1", main: "main", conversations: [] },
         todos: [{ ...release, agents: [], supervision: { supervisor: "main" }, supervisor_pending: true }] });
       await open("root");
-      expect([line().dataset.supervisor, line().textContent]).toEqual(["main", "主对话督办"]);
+      expect([line().dataset.supervisor, line().textContent]).toEqual(["main", "Persona 督办"]);
       seed({ todos: [release] });
       await open("root");
       expect([line().dataset.supervisor, line().textContent]).toEqual(["m1/s-lead", "督办 Agent"]);

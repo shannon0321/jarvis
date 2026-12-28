@@ -146,8 +146,8 @@ describe("the reply bar", () => {
       await draw();
       enter();
       act(() => button("更多消息操作").click());
-      expect(menuRows()).toEqual(["引用", "交给主对话…", "转发", "作为上下文"]);
-      const hand = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "交给主对话…")!;
+      expect(menuRows()).toEqual(["引用", "交给 Persona…", "转发", "作为上下文"]);
+      const hand = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "交给 Persona…")!;
       await act(async () => hand.click());
       await act(async () => { await vi.dynamicImportSettled(); });
       const card = document.querySelector<HTMLElement>('[role="dialog"]')!;
@@ -407,7 +407,7 @@ describe("on a touch screen", () => {
     try {
       await draw();
       await hold();
-      expect(menuRows()).toEqual(["复制", "引用", "选择文字", "交给主对话…", "更多…"]);
+      expect(menuRows()).toEqual(["复制", "引用", "选择文字", "交给 Persona…", "更多…"]);
     } finally {
       Object.assign(getState(), { assistant: null });
     }

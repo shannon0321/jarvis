@@ -6,5 +6,5 @@
   "unexpected": "The hub did not issue a token with the selected permissions.",
   "scope_a2a_callback_peer": "Report results of tasks delegated to one external Agent",
   "scope_a2a_lease": "Collect and report tasks for one assistant",
-  "broad_callback": "This credential can report for every external assistant, more than it needs. Ask the main chat for one limited to a single assistant, then sign this one out."
+  "broad_callback": "This credential can report for every external assistant, more than it needs. Ask {assistant} for one limited to a single assistant, then sign this one out."
 }

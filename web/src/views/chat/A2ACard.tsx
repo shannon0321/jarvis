@@ -2,9 +2,12 @@ import { memo } from "react";
 import { t } from "../../i18n";
 import { sessionIDEngine } from "../../lib/agent-kind";
 import { useAgentTitle } from "../../lib/agent-title";
+import { useAssistantName } from "../../lib/assistant-identity";
 import { directly } from "../../lib/handoff";
 import { navigate } from "../../lib/router";
+import { settingsHref } from "../../lib/settings-href";
 import { useStore } from "../../lib/store";
+import { mediaMatches, PHONE } from "../../lib/viewport";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
 import { cx, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -45,7 +48,7 @@ function failureHint(code: string | undefined, reason: string | undefined) {
 export const A2ACard = memo(function A2ACard({ operation, mid, healed }: {
   operation: Extract<WorkOperation, { card: "collaboration" }>; mid: string; healed?: boolean;
 }) {
-  const { call, action } = operation;
+  const { call, action, external } = operation;
   const address = decodeSessionAddress(call.machineId, call.sessionId);
   const resolved = call.kind === "send" && call.resolvedTarget;
   const session = useStore((s) => {
@@ -56,6 +59,7 @@ export const A2ACard = memo(function A2ACard({ operation, mid, healed }: {
   const todo = useStore((s) => todoId ? s.todos.find((x) => x.id === todoId) : undefined);
   const queuedBehind = call.kind === "send" ? call.queuedBehind : undefined;
   const priorTitle = useStore((s) => queuedBehind ? s.todos.find((x) => x.id === queuedBehind)?.title : undefined);
+  useAssistantName(); // a refusal's words name the assistant, and the card is memoized
 
   const create = call.kind === "create";
   const badge = action === "handoff" ? t("chat-a2acard.handoff") : action === "stop" ? t("chat-a2acard.stop") :
@@ -66,11 +70,11 @@ export const A2ACard = memo(function A2ACard({ operation, mid, healed }: {
   const at = call.at;
   const targetMid = session?.machine_id || address.machineId || mid;
   const targetSid = session?.session_id || address.sessionId;
-  const title = useAgentTitle(session?.machine_id, session?.session_id ?? "") ||
-    (call.title === targetSid ? undefined : call.title) ||
-    todo?.title ||
-    operation.fallbackTitle ||
-    t("chat-a2acard.peer_fallback");
+  const agentTitle = useAgentTitle(session?.machine_id, session?.session_id ?? "");
+  const named = call.title === targetSid ? undefined : call.title;
+  const title = external
+    ? named || external.peer || t("chat-a2acard.external_agent")
+    : agentTitle || named || todo?.title || operation.fallbackTitle || t("chat-a2acard.peer_fallback");
   const launcher = call.launcher || sessionIDEngine(targetSid);
   const lead = session ? <SessionMark s={session} size={15} decorative /> :
     launcher ? <AgentMark agent={launcher} size={15} decorative /> : <Icon name={create ? "agent" : "send"} size={15} />;
@@ -93,9 +97,14 @@ export const A2ACard = memo(function A2ACard({ operation, mid, healed }: {
       />
     );
   }
-  const canOpen = Boolean(targetMid && targetSid) && (status !== "failed" || uncertain) && status !== "starting";
-  const to = canOpen ? { name: "session", mid: targetMid, sid: targetSid!, at } as const : undefined;
-  const jump = to && (() => navigate(to, false, directly(to)));
+  const canOpen = external
+    ? Boolean(external.task || external.peer)
+    : Boolean(targetMid && targetSid) && (status !== "failed" || uncertain) && status !== "starting";
+  const to = canOpen && !external ? { name: "session", mid: targetMid, sid: targetSid!, at } as const : undefined;
+  // for an external Agent: its delegation, or for a message without one the external assistants in Settings
+  const jump = external
+    ? canOpen ? () => navigate(external.task ? { name: "todos", view: "external", task: external.task } : settingsHref("connections", external.peer!, mediaMatches(PHONE))) : undefined
+    : to && (() => navigate(to, false, directly(to)));
   const pending = status === "starting" || status === "sending" || status === "delivering";
   // that it arrived goes without saying, as that a queued task has gone on to its Agent
   const asMeant = status === "started" || status === "delivered" || status === "visible" || status === "accepted" && Boolean(queuedBehind) || action === "stop" && status !== "failed";
@@ -127,10 +136,12 @@ export const A2ACard = memo(function A2ACard({ operation, mid, healed }: {
       preview={preview}
       detail={status === "failed" && !uncertain ? <span className="break-words text-red">{create ? t("chat-a2acard.check_create") : failureHint(operation.code, operation.refusal)}</span> : queuedDetail ?? heldDetail}
       onClick={jump}
-      ariaLabel={canOpen ? t("chat-a2acard.open_session", { title }) : undefined}
+      ariaLabel={!canOpen ? undefined : external
+        ? t(external.task ? "chat-a2acard.open_delegation" : "chat-a2acard.open_external", { title })
+        : t("chat-a2acard.open_session", { title })}
       data={{
         "data-a2a-card": action === "send" && todoId ? "dispatch" : action,
-        "data-a2a-target": canOpen ? `${targetMid}/${targetSid}` : undefined,
+        "data-a2a-target": to ? `${targetMid}/${targetSid}` : undefined,
         "data-tool-use": call.toolUseId,
         "data-items": operation.items,
       }}

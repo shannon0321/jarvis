@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useScopedTodos } from "../../lib/current-assistant";
 import { usePairingsRead } from "../../lib/a2a-pairing";
+import { useAssistantName } from "../../lib/assistant-identity";
 import { useDecisions } from "../../lib/decisions";
 import { useInteractiveTerminalsKnown } from "../../lib/interactive-terminals";
 import { useShownManager } from "../../lib/manager-choice";
@@ -67,12 +68,13 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   const lookup = useTodoLookup();
   const minute = useTodoMinute();
   const needsYou = useNeedsYou();
+  const name = useAssistantName(); // its rows' words name the assistant
   const away = useStore((s) => JSON.stringify(s.machines.flatMap((m) => m.online === false ? [[m.id, machineWithHub(m.id, s.machines)]] : [])));
   // Recompute the rail and the badge together when the next reminder comes due.
   const mission = useMemo(() => {
     const all = missionOf({ loaded, todos, needsYou, lookup, interactions, offline: new Map<string, string>(JSON.parse(away)), now: Date.now() });
     return allRead ? all : { ...EMPTY, tasks: all.tasks };
-  }, [loaded, allRead, todos, needsYou, lookup, interactions, away, minute]);
+  }, [loaded, allRead, todos, needsYou, lookup, interactions, away, minute, name]);
 
   // Found while drawing, so work that finished is never counted as today's for a frame before its card stands.
   const [seen, setSeen] = useState<{ mission: Mission; fresh: readonly string[]; reopened: ReadonlyMap<string, number> }>({

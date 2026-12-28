@@ -106,7 +106,7 @@ describe("who recorded a criterion", () => {
     expect(recorderLabel(recorderOf(t, "hub")!)).toBe("Persona 核实");
     expect(recorderLabel(recorderOf(t, "supervisor:m/lead")!)).toBe("督办核实");
     expect(recorderLabel(recorderOf(t, "supervisor:conversation-1")!)).toBe("Persona 核实");
-    expect(recorderLabel(recorderOf(t, "supervisor:main", { conversation_id: "main", is_main: true })!)).toBe("主对话核实");
+    expect(recorderLabel(recorderOf(t, "supervisor:main", { conversation_id: "main", is_main: true })!)).toBe("Persona 核实");
     expect(recorderLabel(recorderOf(t, "agent:m/b")!)).toBe("自报");
     expect(recorderLabel(recorderOf(t, "agent:m/a")!)).toBe("Server side 自报");
   });
@@ -183,7 +183,7 @@ describe("how far the checking is, in the one wording every place says", () => {
   it("tells an Agent's own word, a rework, a supervisor's proof and an acceptance apart", () => {
     expect(read({ ...by(AGENT, AGENT, AGENT), state: "pending_review" })).toEqual(["claimed", "Agent 自报 3/3 · 待核对", ["claimed", "claimed", "claimed"]]);
     expect(read({ ...by(SUPERVISOR, SUPERVISOR, "no"), state: "rework", round: 2 })).toEqual(["rework", "已核对 2/3 · 第 2 轮返工", ["met", "met", "missing"]]);
-    expect(read({ ...by(SUPERVISOR, SUPERVISOR, SUPERVISOR), state: "ready_for_main_closeout" })).toEqual(["verified", "已核对 3/3 · 等主对话验收", ["met", "met", "met"]]);
+    expect(read({ ...by(SUPERVISOR, SUPERVISOR, SUPERVISOR), state: "ready_for_main_closeout" })).toEqual(["verified", "已核对 3/3 · 等 Persona 验收", ["met", "met", "met"]]);
     // what Main accepts it takes the Agent's word for too
     expect(read({ ...by(SUPERVISOR, SUPERVISOR, AGENT), state: "accepted" })).toEqual(["accepted", "已验收", ["met", "met", "met"]]);
   });

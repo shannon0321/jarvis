@@ -45,7 +45,7 @@
   "review_missing": "Missing",
   "said_to_interrupting": "Stopped \"{title}\" and told it",
   "plan_failed_reason": "Couldn't dispatch tasks: {reason}",
-  "dispatch_reason_owner_input": "you need to confirm this step yourself; Persona can't click it for you",
+  "dispatch_reason_owner_input": "you need to confirm this step yourself; {assistant} can't click it for you",
   "dispatch_reason_too_long": "parameters were too long",
   "dispatch_reason_cycle": "task dependencies form a cycle",
   "dispatch_reason_invalid_params": "parameters were invalid",

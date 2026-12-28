@@ -32,7 +32,7 @@
   "expired": "This link has expired and the computer hasn't connected.",
   "new_code": "New link",
   "joined": "A computer wants to join: {name}. Is it yours?",
-  "joined_hint": "Only once you confirm does Persona work on it and give it your model keys. If you don't know it, reject it and it's removed.",
+  "joined_hint": "{assistant} works on it, and it gets your model keys, only once you confirm. If you don't know it, reject it and it's removed.",
   "confirm": "It's mine",
   "reject": "No, remove",
   "confirmed": "Added {name}",

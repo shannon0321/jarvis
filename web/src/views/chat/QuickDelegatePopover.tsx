@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { t } from "../../i18n";
 import { taskOfAgent } from "../../lib/agent-tasks";
 import { fullItem } from "../../lib/api";
+import { useAssistantName } from "../../lib/assistant-identity";
 import { useLightLayer } from "../../lib/back-close";
 import { withContexts } from "../../lib/context-xml";
 import { mainConversation } from "../../lib/conversation-role";
@@ -58,6 +59,7 @@ async function handToMain({ chatKey, chatTitle, itemId, text, ts }: HandedReply,
 function QuickDelegatePopover({ reply, at, open, onClose }: { reply: HandedReply; at: Rect; open: boolean; onClose: () => void }) {
   const [words, setWords] = useState("");
   const phone = useMedia(PHONE);
+  useAssistantName(); // it has a root of its own, which the app's redraw at a new name does not reach
   const ime = useComposition();
   const field = useRef<HTMLTextAreaElement>(null);
   const sent = useRef(false);

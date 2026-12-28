@@ -14,7 +14,7 @@
   "run": "Run",
   "open": "Open",
   "commands": "Commands",
-  "place_persona": "Persona main chat",
+  "place_persona": "Main chat with {assistant}",
   "group_places": "Go to",
   "words_persona": "assistant",
   "words_home": "overview",
@@ -39,6 +39,6 @@
   "saved_searches_failed": "Could not load search tools.",
   "saved_searches_retry": "Retry",
   "more_hits": "{count} more. Type to narrow the search.",
-  "hand_to_main": "Hand to Main chat…",
-  "hand_to_main_hint": "What should Main chat do? (optional)"
+  "hand_to_main": "Hand to {assistant}…",
+  "hand_to_main_hint": "What should {assistant} do? (optional)"
 }

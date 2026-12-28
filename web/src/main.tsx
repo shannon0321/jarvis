@@ -34,8 +34,8 @@ if (target) {
   root.render(createElement(StrictMode, null, createElement(ScreenView, { target })));
 } else {
   // Error reports start with the app: they go out only if the hub's hello has the feature.
-  const [{ App }] = await Promise.all([import("./App"), import("./lib/error-reports-start")]);
-  root.render(createElement(StrictMode, null, createElement(App)));
+  const [{ AppRoot }] = await Promise.all([import("./app-root"), import("./lib/error-reports-start")]);
+  root.render(createElement(StrictMode, null, createElement(AppRoot)));
   // An open page picks up a new build (lib/new-version.ts) and a language another tab picked (lib/language-sync.ts): by
   // itself when idle, else a toast that stays.
   const [{ startNewVersion }, { startLanguageSync }, { toast }, { t }] = await Promise.all([import("./lib/new-version"), import("./lib/language-sync"), import("./ui/atoms"), import("./i18n")]);

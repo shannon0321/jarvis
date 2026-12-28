@@ -184,7 +184,7 @@ describe("whose turn it is", () => {
     expect(says(shared(""))).toEqual(["work 正在做", "lead 等提交"]);
     expect(says(shared("pending_review", { round: 1 }))).toEqual(["lead 正在核对第 2 轮", "work 已交付，等核对"]);
     expect(says(shared("rework", { round: 2 }))).toEqual(["work 正在返工（第 2 轮）", "lead 已打回，等返工"]);
-    expect(says(shared("ready_for_main_closeout"))).toEqual(["lead 复核通过，等主对话验收", "work 已交付"]);
+    expect(says(shared("ready_for_main_closeout"))).toEqual(["lead 复核通过，等 Persona 验收", "work 已交付"]);
     expect(says(shared(""), [], true)).toEqual(["work 等你决定", "lead 等提交"]);
   });
 

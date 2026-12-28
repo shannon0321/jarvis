@@ -66,7 +66,7 @@ describe("going back to the last working setup from a turn error", () => {
   it("reverts, says so, and stops offering it once there is nothing left to go back to", async () => {
     await show("auth_failed", "team-relay");
     await act(async () => button("恢复到上次可用")!.click());
-    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith("主对话已恢复到上次可用的配置。", "ok"));
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith("Persona 已恢复到上次可用的配置。", "ok"));
     expect(requests).toContainEqual({ path: "/api/v1/assistant/recovery/revert", method: "POST" });
     await vi.waitFor(() => expect(button("恢复到上次可用")).toBeUndefined());
     expect(button("去修")).toBeDefined();

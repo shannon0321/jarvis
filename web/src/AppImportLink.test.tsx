@@ -18,7 +18,7 @@ describe("a page opened with an import link", () => {
     const take = main.indexOf("\ntakeImportLinkOnStart();");
     expect(take).toBeGreaterThan(0);
     expect(take).toBeLessThan(main.indexOf("await "));
-    expect(take).toBeLessThan(main.indexOf("import(\"./App\")"));
+    expect(take).toBeLessThan(main.indexOf("import(\"./app-root\")")); // App with the assistant's name
   });
 
   it("takes one opened on the same page, where only the fragment changes, and its history entry with it", () => {

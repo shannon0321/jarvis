@@ -1,7 +1,7 @@
 {
   "refresh": "Refresh",
   "last_error": "Last problem: {error}",
-  "a2a_no_peers": "No external assistants connected. Tell the main chat who you want to connect and it will help you prepare.",
+  "a2a_no_peers": "No external assistants connected. Tell {assistant} who you want to connect and it will help you prepare.",
   "a2a_peer_enabled": "On",
   "a2a_peer_disabled": "Off",
   "a2a_enabled_count": "{count} enabled",

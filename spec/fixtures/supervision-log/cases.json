@@ -1157,16 +1157,16 @@
         },
         "words": {
           "en": {
-            "standing": "Asks Main: Two exports disagree. Which one is right?",
+            "standing": "Asks Persona: Two exports disagree. Which one is right?",
             "log": [
-              "Asks Main｜Two exports disagree. Which one is right?",
+              "Asks Persona｜Two exports disagree. Which one is right?",
               "Sent back, round 1｜The zone is missing in the CSV"
             ]
           },
           "zh-Hans": {
-            "standing": "问主对话：Two exports disagree. Which one is right?",
+            "standing": "问 Persona：Two exports disagree. Which one is right?",
             "log": [
-              "问主对话｜Two exports disagree. Which one is right?",
+              "问 Persona｜Two exports disagree. Which one is right?",
               "第 1 轮退回｜The zone is missing in the CSV"
             ]
           }

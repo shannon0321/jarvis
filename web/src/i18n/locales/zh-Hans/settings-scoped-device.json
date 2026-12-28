@@ -6,5 +6,5 @@
   "unexpected": "Hub 未签发具有所选权限的令牌。",
   "scope_a2a_callback_peer": "回报指定外部 Agent 的委托结果",
   "scope_a2a_lease": "仅领取和回报指定助手的任务",
-  "broad_callback": "这个凭据能为所有外部助手回报结果，权限给宽了。请让主对话换成只限一个助手的凭据，再让它退出。"
+  "broad_callback": "这个凭据能为所有外部助手回报结果，权限给宽了。请让 {assistant} 换成只限一个助手的凭据，再让它退出。"
 }

@@ -8,6 +8,7 @@ import type { ResumedDecision } from "../../lib/continuity-wire";
 import { DECISION_CUSTOM_ACTION } from "../../lib/decision-drafts";
 import { replaceEchoes, type Echo } from "../../lib/decision-echo";
 import { ownersAnswers } from "../../lib/decision-receipt";
+import { useAssistantName } from "../../lib/assistant-identity";
 import { openTask } from "../../lib/handoff";
 import { useStore } from "../../lib/store";
 import { Collapse, cx } from "../../ui/atoms";
@@ -38,6 +39,7 @@ export function DecisionReceipt({ decisions, echo, line, passedOn }: Props) {
   const { card, early, arrives } = useArrival(ids);
   useLayoutEffect(() => { if (!echo) replaceEchoes(ids); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, as it comes in
   const sending = echo === "sending" || early;
+  useAssistantName(); // it stands in memoized lines, which a new name does not reach
   return (
     <section ref={card} data-decision-receipt={sending ? "sending" : "sent"} data-echo={echo ? ids.join(" ") : undefined} className={cx("dr max-w-full px-3.5 pt-2.5 pb-3 sm:max-w-[420px]", many ? "w-full" : "w-fit min-w-[min(100%,17rem)]", other ? "mx-auto" : "ml-auto")}>
       <header className="flex h-5 min-w-0 items-center gap-2 text-label text-ink-3">

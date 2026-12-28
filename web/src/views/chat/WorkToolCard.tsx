@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { t } from "../../i18n";
+import { useAssistantName } from "../../lib/assistant-identity";
 import { openTask } from "../../lib/handoff";
 import type { WorkOperation } from "../../lib/work-operation";
 import type { DispatchFailureReasonKind } from "../../lib/work-actions";
@@ -36,6 +37,7 @@ export function HealedDispatchRow({
   data?: Record<string, string | undefined>;
 }) {
   const [open, setOpen] = useState(false);
+  useAssistantName(); // its row is memoized, which a new name does not reach
   const label = kind === "generic"
     ? t("assistant-tasks.dispatch_healed")
     : t("assistant-tasks.dispatch_healed_reason", { reason: dispatchReasonText(kind) });
@@ -72,6 +74,7 @@ export function HealedDispatchRow({
 export function WorkToolCard({ operation, healed }: { operation: Extract<WorkOperation, { card: "dispatch" }>; healed?: boolean }) {
   const { tasks, raw, failureKind, refusal } = operation;
   const data = { "data-work-tool": operation.tool, "data-tool-use": operation.callId, "data-items": operation.items };
+  useAssistantName(); // its row is memoized, which a new name does not reach
   const badge = t("assistant-tasks.work_dispatch");
   if (operation.outcome === "failed") {
     if (failureKind === "offered") return <WorkProcessCard lead={<Icon name="todo" size={15} />} badge={badge} title={dispatchReasonText(failureKind)} preview={raw} data={data} />;

@@ -14,6 +14,6 @@
   "launcher_model_unavailable": "The launcher doesn’t offer the selected model or effort. Refresh the model list or make another selection.",
   "launcher_model_unavailable_named": "The launcher doesn’t offer {model} with the selected settings. Refresh the model list or make another selection.",
   "item_page_incomplete": "The conversation page was incomplete. Try again.",
-  "direct_owner_input_required": "You need to confirm this step yourself; Persona can't click it for you",
+  "direct_owner_input_required": "You need to confirm this step yourself; {assistant} can't click it for you",
   "with_reason": "{text} ({reason})"
 }

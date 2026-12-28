@@ -18,7 +18,7 @@
   "ask": "Change in chat",
   "ask_text": "Please change the knowledge store's setup. It is now: {state}.",
   "rules": "Your rules",
-  "rules_empty": "No rules yet. Tell the main chat something that should always hold, and it is recorded here.",
+  "rules_empty": "No rules yet. Tell {assistant} something that should always hold, and it is recorded here.",
   "new_rule": "Add rule in chat",
   "new_rule_text": "Please record a new standing rule: ",
   "edit_in_chat": "Edit in chat",

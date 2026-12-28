@@ -7,7 +7,7 @@
   "compact": "Auto-compaction threshold",
   "capacity": "Model capacity",
   "usable": "Usable capacity",
-  "rollover": "Main rollover threshold",
+  "rollover": "{assistant}’s rollover threshold",
   "custom": "Custom",
   "purpose": "From use settings",
   "tier": "From profile",
@@ -40,7 +40,7 @@
   "difference": "The model reported different limits. Compare the actual and requested values below.",
   "awaiting": "The model hasn't confirmed the limits yet.",
   "no_limit": "No confirmed limit is available for this session.",
-  "until_rollover": "At the threshold, Main starts a new segment after this turn.",
+  "until_rollover": "At the threshold, {assistant} starts a new segment after this turn.",
   "until_compact": "Usage is measured against the auto-compaction threshold.",
   "until_full": "Usage is measured against the reported context limit."
 }

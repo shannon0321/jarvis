@@ -21,7 +21,7 @@
   "load_failed": "Couldn't load machine monitoring: {error}",
   "empty_title": "No computers yet",
   "empty_unavailable": "Can't see machines right now",
-  "empty_body_add": "Add one and Persona can get work done on it for you.",
+  "empty_body_add": "Add one and {assistant} can get work done on it for you.",
   "add": "Add computer",
   "pending_joined": "A computer wants to join: {name}. Is it yours?",
   "pending_waiting": "Waiting for this computer to connect with its pairing link. Confirm it here once it does.",

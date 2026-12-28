@@ -4,6 +4,6 @@
   "line_agent": "- Agent \"{title}\" (session ID: {sid}, no to-do)",
   "how": "How: for each one, start a new task on {target} whose prompt carries the earlier to-do's request and a short note on where it stands. Stop the original Agent on {source} only after the new one has started on {target}. Tell me here when it's done.",
   "open_chat": "Open chat",
-  "sent": "Sent to Persona",
+  "sent": "Sent to {assistant}",
   "not_sent": "Didn't send. Open the chat to see why"
 }

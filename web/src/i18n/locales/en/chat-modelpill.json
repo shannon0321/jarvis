@@ -18,7 +18,7 @@
   "follow_default": "Follow default",
   "undo_pick": "Undo pick",
   "provider_gone": "This provider isn't on this computer anymore",
-  "pick_dropped": "{launcher} can't run Persona chats, so this chat is back on the default",
+  "pick_dropped": "{launcher} can't run chats with {assistant}, so this chat is back on the default",
   "context_label": "Session info · Context · {value}",
   "context_tokens": "{value} tokens",
   "context_wait": "Pending",

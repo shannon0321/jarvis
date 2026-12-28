@@ -84,6 +84,19 @@ function cleanBodyText(text: string): string {
   return withoutModelOnlyBlocks(text).trim();
 }
 
+/** A message to an external Agent (`peer:<id>`) or to a task delegated to one (`xa2a_…`): the Agent and, once the hub
+ *  answered with it, the delegation. Neither is a session of this installation's. */
+export interface ExternalTarget { peer?: string; task?: string }
+
+/** `address`: what the message went to; `result`: the call's result text, the hub's answer. */
+export function externalTarget(address: string, result: string | undefined): ExternalTarget | undefined {
+  if (!/^(peer:|xa2a_)/.test(address)) return;
+  const receipt = parseResultJson(result);
+  const peer = [str(receipt?.session_id), address].find((id) => id.startsWith("peer:"))?.slice("peer:".length).split("#")[0];
+  const task = [str(receipt?.task_id), address].find((id) => /^xa2a_[\w-]+$/.test(id));
+  return { peer, task };
+}
+
 /** Extracts structured card state from an `a2a_create` or `a2a_send` tool step. */
 export function parseA2ACall(step: Extract<Step, { kind: "tool" }>, fallbackMid?: string, unwrapped = unwrapToolCall(step.use)): A2ACall | null {
   const facet = step.result?.facets?.collaboration ?? step.use.facets?.collaboration;
