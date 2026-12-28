@@ -16,8 +16,8 @@ import (
 // withClaudeVersion makes the claude version the tests' nodes ask for v until the test ends.
 func withClaudeVersion(t *testing.T, v string) {
 	t.Helper()
-	claudeVersionOf = func(context.Context) string { return v }
-	t.Cleanup(func() { claudeVersionOf = func(context.Context) string { return "" } })
+	claudeVersionProbe = func(context.Context) (string, bool) { return v, false }
+	t.Cleanup(func() { claudeVersionProbe = func(context.Context) (string, bool) { return "", false } })
 }
 
 // The node writes each set of hooks twice: in its settings file and as a plugin, the same hooks in both. The Agents'

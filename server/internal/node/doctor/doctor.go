@@ -161,6 +161,15 @@ func (d *Doctor) Run(ctx context.Context, opts DoctorOptions) DoctorReport {
 			return c
 		}
 	}
+	if probe := opts.claudeProbe(); probe != nil { // read once: --fix never changes Claude Code's version
+		var once sync.Once
+		var v string
+		var missing bool
+		opts.ClaudeProbe = func(ctx context.Context) (string, bool) {
+			once.Do(func() { v, missing = probe(ctx) })
+			return v, missing
+		}
+	}
 	rep := d.checks(ctx, opts)
 	if !opts.Fix {
 		return rep

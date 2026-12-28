@@ -472,6 +472,7 @@ func New(version string) (*Node, error) {
 		driving:      map[string]bool{},
 		events:       newHerdrEvents(),
 		cdirs:        newClaudeDirs(),
+		claudeV:      claudeVersionCache{file: filepath.Join(dir, "claude-version")},
 		hooks:        &hookTurns{},
 		codices:      newCodexRegistry(),
 		runtimes:     newRuntimeRegistry(),
@@ -2812,19 +2813,29 @@ func claudeVersion(ctx context.Context) string {
 }
 
 // claudeProbe asks claude's version in the login shell, and says whether the shell found no claude at all (missing).
-// Only a shell that could not find the command is missing: a run that took longer than its 10 s on a busy machine,
-// an rc file that failed, or output with no version leaves the version unknown this time, not Claude Code absent.
+// Only a shell that could not find the command is missing: a run that took longer than claudeProbeTimeout on a busy
+// machine, an rc file that failed, or output with no version leaves the version unknown this time, not Claude Code absent.
 func claudeProbe(ctx context.Context) (string, bool) { return (&Node{}).probeClaudeVersion(ctx) }
 
+// claudeProbeTimeout is long enough for a claude that is a launcher which first checks its connection (up to ~25 s
+// measured); cold starts cap their own wait below a runner's 30 s HostCall limit (claudeVersionWait).
+const claudeProbeTimeout = 45 * time.Second
+
 func (n *Node) probeClaudeVersion(ctx context.Context) (version string, missing bool) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, claudeProbeTimeout)
 	defer cancel()
 	cmd, err := n.launcherCmd(ctx, "claude", "", "--version")
 	if err != nil {
 		return "", false
 	}
 	out, err := cmd.Output()
-	return claudeProbeResult(out, err, ctx.Err() != nil)
+	version, missing = claudeProbeResult(out, err, ctx.Err() != nil)
+	if version != "" {
+		n.claudeV.set(version)
+	} else if missing {
+		n.claudeV.clear()
+	}
+	return version, missing
 }
 
 // claudeProbeResult reads claudeProbe's run: its stdout, its error, and whether its time ran out.

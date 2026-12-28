@@ -438,4 +438,25 @@ func TestPrintDoctorOneLinePerCheck(t *testing.T) {
 	}
 }
 
+func TestDoctorFixProbesClaudeVersionOnce(t *testing.T) {
+	e := newDoctorEnv(t)
+	e.healthy(t)
+	if err := os.Remove(filepath.Join(e.opts.Dir, "claude-settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	e.opts.Fix = true
+	e.opts.ClaudeProbe = func(context.Context) (string, bool) {
+		calls++
+		return "2.1.358", false
+	}
+	rep := RunDoctor(context.Background(), e.opts)
+	if !rep.OK || len(rep.Fixed) == 0 {
+		t.Fatalf("report = %+v", rep)
+	}
+	if calls != 1 {
+		t.Errorf("ClaudeProbe called %d times during fix, want 1", calls)
+	}
+}
+
 func checkGenerated(opts DoctorOptions) []DoctorCheck { return newDoctor().CheckGenerated(opts) }

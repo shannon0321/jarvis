@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 )
+
+// doctorClaudeProbeTimeout keeps node.doctor's Claude probe below the hub's 45 s RPC deadline so an unanswered launcher
+// returns a warn report instead of failing the RPC.
+const doctorClaudeProbeTimeout = 30 * time.Second
 
 // The web machine page's "What this computer can do" card asks the node for the same report `personad node doctor` prints.
 // The checks run in this process, so the sockets are looked at by the node that owns them.
@@ -20,10 +25,15 @@ func (n *Node) doctorOptions() DoctorOptions {
 	if n.doctorAt != nil {
 		return n.doctorAt()
 	}
+	probeClaude := func(ctx context.Context) (string, bool) {
+		ctx, cancel := context.WithTimeout(ctx, doctorClaudeProbeTimeout)
+		defer cancel()
+		return n.probeClaudeVersion(ctx)
+	}
 	opts := DoctorOptions{
 		Dir: n.dir, Bin: n.bin,
 		NodeSock: nodeclient.SocketPath(), RuntimeSock: RuntimeSocketPath(),
-		ClaudeConfigDir: claudeDirOf(n.home), ClaudeVersion: func(ctx context.Context) string { v, _ := n.probeClaudeVersion(ctx); return v }, ClaudeProbe: n.probeClaudeVersion,
+		ClaudeConfigDir: claudeDirOf(n.home), ClaudeVersion: func(ctx context.Context) string { v, _ := probeClaude(ctx); return v }, ClaudeProbe: probeClaude,
 	}
 	if def, err := DefaultDoctorOptions(); err == nil {
 		opts.HerdrSock, opts.AgyHome = def.HerdrSock, def.AgyHome

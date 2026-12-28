@@ -993,7 +993,6 @@ func (o claudeAssistantOutput) Init(version string, tools []string) {
 		if !claudecontext.HasContextUsage(version) {
 			p.loaded = nil
 		}
-		n.claudeV.set(version)
 	}
 	resumed := p.initSeen && !p.busy && !p.compacting
 	p.initSeen = true
@@ -1002,6 +1001,9 @@ func (o claudeAssistantOutput) Init(version string, tools []string) {
 	}
 	p.mu.Unlock()
 	p.askClaudeContext()
+	if version != "" {
+		n.claudeV.set(version)
+	}
 	if tools != nil {
 		n.prefixObserver().Tools(p.id, tools)
 	}

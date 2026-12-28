@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/skillscope"
 )
 
@@ -99,36 +101,118 @@ func (n *Node) claudeLoadsPlugins(ctx context.Context) bool {
 	return claudeplugin.VersionAtLeast(n.claudeV.get(ctx), pluginMinVersion)
 }
 
-// claudeVersionCache records Claude's version when an explicit start or check needs it.
+// claudeVersionCache keeps Claude's version as a start or a question last said it, in file over the node's restarts. The
+// question runs claude in the login shell, behind whatever launcher it has there, and can take longer than a short wait;
+// a claude of no known version starts without Persona's plugins. So a start waits for it only while none is known (and
+// never holds the lock across the shell call or past a runner's wait), an unanswered question takes nothing back, and a
+// missing claude clears the cached version and file.
 type claudeVersionCache struct {
-	mu sync.Mutex
-	v  string
-	at time.Time
+	mu      sync.Mutex
+	file    string // "" for memory only
+	v       string
+	at      time.Time
+	done    chan struct{} // non-nil while one question is out; closed when answered
+	started time.Time
 }
 
+// claudeVersionFor is how long a version is not asked for again.
 const claudeVersionFor = 10 * time.Minute
 
-// claudeVersionOf is how the version is asked (tests replace it).
-var claudeVersionOf = claudeVersion
+// claudeVersionWait is how long a cold start with no known version waits for the first answer before letting the start go
+// on while the question finishes in the background: shorter than a runner's 30 s wait on the node.
+var claudeVersionWait = 25 * time.Second
+
+// claudeVersionProbe is how the version is asked (tests replace it).
+var claudeVersionProbe = claudeProbe
 
 func (c *claudeVersionCache) set(v string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.v, c.at = v, time.Now()
+	c.known()
+	c.keep(v)
 	return v
+}
+
+func (c *claudeVersionCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clearLocked()
 }
 
 func (c *claudeVersionCache) peek() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.v
+	return c.known()
 }
 
 func (c *claudeVersionCache) get(ctx context.Context) string {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.at.IsZero() || time.Since(c.at) > claudeVersionFor {
-		c.v, c.at = claudeVersionOf(ctx), time.Now()
+	v := c.known()
+	if !c.at.IsZero() && time.Since(c.at) <= claudeVersionFor {
+		c.mu.Unlock()
+		return v
+	}
+	wait := c.done
+	if wait == nil {
+		wait = make(chan struct{})
+		c.done = wait
+		c.started = time.Now()
+		ask := claudeVersionProbe
+		probeCtx := context.WithoutCancel(ctx)
+		go func() {
+			said, missing := ask(probeCtx)
+			c.mu.Lock()
+			c.done = nil
+			switch {
+			case said != "":
+				c.keep(said)
+			case missing:
+				c.clearLocked()
+			default:
+				c.keep(c.v)
+			}
+			c.mu.Unlock()
+			close(wait)
+		}()
+	}
+	started := c.started
+	c.mu.Unlock()
+	if v != "" {
+		return v
+	}
+	remaining := claudeVersionWait - time.Since(started)
+	if remaining <= 0 {
+		return c.peek()
+	}
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	select {
+	case <-wait:
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	return c.peek()
+}
+
+// known, keep and clearLocked read, write and remove the version for one that holds mu.
+func (c *claudeVersionCache) known() string {
+	if c.at.IsZero() && c.v == "" && c.file != "" {
+		said, _ := os.ReadFile(c.file)
+		c.v = parseClaudeVersion(string(said))
 	}
 	return c.v
+}
+
+func (c *claudeVersionCache) keep(v string) {
+	if v != "" && v != c.v && c.file != "" {
+		_ = managerconf.WriteFileAtomic(c.file, []byte(v), 0o600) // asked again after the next restart, then
+	}
+	c.v, c.at = v, time.Now()
+}
+
+func (c *claudeVersionCache) clearLocked() {
+	if c.file != "" {
+		_ = os.Remove(c.file)
+	}
+	c.v, c.at = "", time.Now()
 }

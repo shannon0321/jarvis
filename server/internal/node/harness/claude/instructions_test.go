@@ -170,10 +170,13 @@ func TestProjectInstructionsLeaveExcludesToTheOwner(t *testing.T) {
 		filepath.Join(dir, ".claude/settings.json"):       "",
 		filepath.Join(dir, ".claude/settings.local.json"): "",
 	} {
-		want := []string{above, filepath.Join(dir, "AGENTS.md")}
+		own := filepath.Join(dir, "AGENTS.md")
+		want := []string{above, own}
 		if file != "" {
 			write(t, file, `{"claudeMdExcludes":["**/AGENTS.md"]}`)
-			want = want[1:]
+			if want = nil; importable(dir, own) {
+				want = []string{own}
+			}
 		}
 		folders, err := project(t, filepath.Join(home, "state"), dir, ExcludesInstructions(config, dir))
 		if got, _ := handed(t, folders); !slices.Equal(got, want) || (err != nil) != (file != "") {
@@ -194,7 +197,9 @@ func TestProjectInstructionsForgetUnusedFolders(t *testing.T) {
 		if err != nil || len(folders) != 1 {
 			t.Fatalf("%q, %v", folders, err)
 		}
-		return folders[0]
+		own := filepath.Join(state, projectInstructions)
+		key, _, _ := strings.Cut(filepath.ToSlash(strings.TrimPrefix(folders[0], own+string(filepath.Separator))), "/")
+		return filepath.Join(own, key)
 	}
 	gone, kept := start(), start()
 	for folder, age := range map[string]time.Duration{gone: unusedFor + time.Hour, kept: unusedFor - time.Hour} {
@@ -285,6 +290,12 @@ func TestProjectInstructionsFollowTheFolder(t *testing.T) {
 	if _, files := start(); !slices.Equal(files, []string{"CLAUDE.md", "a/CLAUDE.md"}) {
 		t.Errorf("after CLAUDE.md came: given %q", files)
 	}
+}
+
+// importable: the scratch folder of a run can have a name that Markdown breaks, and then every file is a link.
+func importable(dir, file string) bool {
+	_, ok := importPath(dir, file)
+	return ok
 }
 
 func realDir(t *testing.T, dir string) string {

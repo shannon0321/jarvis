@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
@@ -19,7 +21,7 @@ import (
 
 // Tests start claude without the plugin unless one says which claude it is: asking a real one would make what they
 // expect depend on the machine.
-func init() { claudeVersionOf = func(context.Context) string { return "" } }
+func init() { claudeVersionProbe = func(context.Context) (string, bool) { return "", false } }
 
 func TestVersionAtLeast(t *testing.T) {
 	for v, want := range map[string]bool{"2.1.0": true, "2.1.318": true, "2.2.0-beta": true, "3.0.0": true, "2.0.99": false, "1.9.9": false,
@@ -38,7 +40,7 @@ func TestAgentPlugin(t *testing.T) {
 		version string
 		flag    bool
 	}{{"2.1.318", true}, {"2.0.9", false}, {"", false}} {
-		claudeVersionOf = func(context.Context) string { return tc.version }
+		claudeVersionProbe = func(context.Context) (string, bool) { return tc.version, false }
 		n, f, home := herdrNode(t)
 		if err := n.writeClaudeConfig(); err != nil {
 			t.Fatal(err)
@@ -71,7 +73,127 @@ func TestAgentPlugin(t *testing.T) {
 			t.Errorf("claude %q: typed %v, want %s", tc.version, typed, want)
 		}
 	}
-	claudeVersionOf = func(context.Context) string { return "" }
+	claudeVersionProbe = func(context.Context) (string, bool) { return "", false }
+}
+
+// Once known, Claude's version holds over a node's restart and over unanswered questions, updates on a new version, and
+// clears both memory and disk when Claude is no longer installed.
+func TestClaudeVersionOutlastsASlowQuestion(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "claude-version")
+	withClaudeVersion(t, "2.1.358")
+	if v := (&claudeVersionCache{file: file}).get(t.Context()); v != "2.1.358" {
+		t.Fatalf("first asked: %q", v)
+	}
+	type reply struct {
+		v       string
+		missing bool
+	}
+	restarted, asked, answer := &claudeVersionCache{file: file}, make(chan struct{}, 2), make(chan reply)
+	claudeVersionProbe = func(context.Context) (string, bool) { asked <- struct{}{}; r := <-answer; return r.v, r.missing }
+	if v := restarted.peek(); v != "2.1.358" {
+		t.Errorf("after a restart: %q", v)
+	}
+	for _, r := range []reply{{v: "", missing: false}, {v: "2.1.360", missing: false}} {
+		for range 2 { // the question is out: neither start waits for it, and it is asked once
+			if v := restarted.get(t.Context()); v != "2.1.358" {
+				t.Errorf("while asked again: %q", v)
+			}
+		}
+		<-asked
+		answer <- r
+		waitFor(t, "the answer", func() bool { restarted.mu.Lock(); defer restarted.mu.Unlock(); return restarted.done == nil })
+		if v, want := restarted.get(t.Context()), cmp.Or(r.v, "2.1.358"); v != want {
+			t.Errorf("answered %+v: %q, want %q", r, v, want)
+		}
+		restarted.mu.Lock()
+		restarted.at = time.Now().Add(-claudeVersionFor - time.Second)
+		restarted.mu.Unlock()
+	}
+	if len(asked) != 0 {
+		t.Error("asked more than once at a time")
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "2.1.360" {
+		t.Errorf("kept %q, %v", b, err)
+	}
+	// When Claude is uninstalled (missing=true), both cached version and persisted file are cleared.
+	if v := restarted.get(t.Context()); v != "2.1.360" {
+		t.Errorf("before uninstall answer: %q", v)
+	}
+	<-asked
+	answer <- reply{v: "", missing: true}
+	waitFor(t, "uninstall answer", func() bool { restarted.mu.Lock(); defer restarted.mu.Unlock(); return restarted.done == nil })
+	if v := restarted.peek(); v != "" {
+		t.Errorf("after missing: %q, want empty", v)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("claude-version file still exists after missing: %v", err)
+	}
+}
+
+// A cold start caps its wait while the first question finishes in the background (without a second wait in the same
+// launch, never holding the lock across the shell probe), ignores corrupted disk content, and does not let a slow empty
+// answer erase a version reported in the meantime.
+func TestClaudeVersionColdStartDoesNotBlockLockOrRunner(t *testing.T) {
+	prevWait := claudeVersionWait
+	claudeVersionWait = 20 * time.Millisecond
+	t.Cleanup(func() { claudeVersionWait = prevWait })
+
+	file := filepath.Join(t.TempDir(), "claude-version")
+	if err := os.WriteFile(file, []byte("not-a-version\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asked, answer := make(chan struct{}, 2), make(chan string)
+	withClaudeVersion(t, "")
+	claudeVersionProbe = func(context.Context) (string, bool) { asked <- struct{}{}; return <-answer, false }
+
+	cold := &claudeVersionCache{file: file}
+	got := make(chan string, 1)
+	go func() { got <- cold.get(t.Context()) }()
+	<-asked
+	// While the cold probe is running, peek must not block and corrupted disk text yields "".
+	if v := cold.peek(); v != "" {
+		t.Errorf("peek during cold probe: %q", v)
+	}
+	// The cold start returns after claudeVersionWait without waiting forever.
+	if v := <-got; v != "" {
+		t.Errorf("cold wait expired: %q", v)
+	}
+	// A second get() in the same cold window returns immediately without waiting another claudeVersionWait.
+	cold.mu.Lock()
+	cold.started = time.Now().Add(-2 * time.Second)
+	cold.mu.Unlock()
+	claudeVersionWait = time.Second
+	t0 := time.Now()
+	if v := cold.get(t.Context()); v != "" {
+		t.Errorf("second cold get: %q", v)
+	}
+	if time.Since(t0) >= 500*time.Millisecond {
+		t.Errorf("second cold get waited %v, expected immediate return", time.Since(t0))
+	}
+	claudeVersionWait = 20 * time.Millisecond
+	// Once the background probe finishes, the version is kept in memory and overwrites the bad file.
+	answer <- "2.1.358"
+	waitFor(t, "cold probe to finish", func() bool { cold.mu.Lock(); defer cold.mu.Unlock(); return cold.done == nil })
+	if v := cold.get(t.Context()); v != "2.1.358" {
+		t.Errorf("after background answer: %q", v)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "2.1.358" {
+		t.Errorf("kept %q, %v", b, err)
+	}
+
+	// A set() arriving during an in-flight cold probe is never blocked or clobbered by an empty probe result.
+	cold2 := &claudeVersionCache{file: filepath.Join(t.TempDir(), "claude-version-2")}
+	go func() { got <- cold2.get(t.Context()) }()
+	<-asked
+	if v := cold2.set("2.1.359"); v != "2.1.359" {
+		t.Errorf("set during cold probe: %q", v)
+	}
+	answer <- ""
+	waitFor(t, "cold2 probe to finish", func() bool { cold2.mu.Lock(); defer cold2.mu.Unlock(); return cold2.done == nil })
+	<-got
+	if v := cold2.peek(); v != "2.1.359" {
+		t.Errorf("empty answer overwrote set version: %q", v)
+	}
 }
 
 // The assistant is allowed Persona's tools and its own copy of the office skill's script, at its exact path.
