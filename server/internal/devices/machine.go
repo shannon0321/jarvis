@@ -143,9 +143,10 @@ type Machine struct {
 	stateWrites                *nodestate.Writer[queuedNodeState]
 	// eventRetire admits an ordinary event callback or retires its connection; never lets a retired event follow the replacement.
 	eventRetire sync.Mutex
-	link        *mgrLink      // kind link: the link Persona Link keeps open, nil while there is none
-	linkDown    error         // why the last link went away
-	linkUp      chan struct{} // a link arrived
+	inventory   *inventoryHandoff // under eventRetire, for the current peer only
+	link        *mgrLink          // kind link: the link Persona Link keeps open, nil while there is none
+	linkDown    error             // why the last link went away
+	linkUp      chan struct{}     // a link arrived
 	// presence: what its Persona Link last said about the user (presence.go).
 	presence *presence
 	// herdrAsked: when the node last said whether herdr's server answers (herdr.go, its row).

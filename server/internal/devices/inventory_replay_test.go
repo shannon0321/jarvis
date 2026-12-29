@@ -1,0 +1,91 @@
+package devices
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+func TestConfigureNodeFiltersLegacyInventoryBeforeHandoff(t *testing.T) {
+	d, _, m, _ := dirsHub(t)
+	f := connectDirsNode(t, m)
+	ctx := context.Background()
+	d.opts.Own = func(context.Context, string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{"codex_homes_blocked": json.RawMessage(`["~/bots/*"]`)}
+	}
+	reply := &devicewire.ConnectedReply{Configure: map[string]json.RawMessage{"codex": json.RawMessage(`{
+ "homes":["/home/me/bots/one","/work"],
+ "servers":[{"id":"hidden","home":"/home/me/bots/one","endpoint":"unix:///hidden"}],
+ "usage_homes":["/home/me/bots/one"],"joined":{"aaaaaaaa":"one"}}`)}}
+	m.configureNode(ctx, m.peer, d.withOwn(ctx, m.cfg.ID, reply), true)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	raw := f.configure[0]["codex"]
+	var got proto.CodexConfig
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Homes) != 1 || got.Homes[0] != "/work" || len(got.Servers) != 0 || got.UsageHomes == nil || len(*got.UsageHomes) != 0 || got.Joined["aaaaaaaa"] != "one" {
+		t.Errorf("legacy node saw blocked inventory: %s", raw)
+	}
+}
+
+// A node may report from inside node.configure, before its reply is read.
+// A refused call releases nothing, and an accepted one releases the report once.
+func TestInventoryRequiresConfiguredPeer(t *testing.T) {
+	d, _, m, _ := dirsHub(t)
+	ctx := context.Background()
+	m.dialNode = func(context.Context) (net.Conn, error) {
+		client, server := net.Pipe()
+		node := rpc.New("n", server)
+		node.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+			if method != "node.configure" {
+				return proto.NodeInfo{}, nil
+			}
+			var cfg struct {
+				Codex json.RawMessage `json:"codex"`
+			}
+			if err := json.Unmarshal(params, &cfg); err != nil {
+				return nil, err
+			}
+			if err := node.Notify("codex.inventory", cfg.Codex); err != nil {
+				return nil, err
+			}
+			if string(cfg.Codex) == "{}" {
+				return nil, errors.New("refused")
+			}
+			return struct{}{}, nil
+		}
+		go func() { defer server.Close(); _ = node.Serve(ctx, server) }()
+		return client, nil
+	}
+	m.cfg.Kind = "ssh"
+	c, err := m.establish(ctx, cfgPath(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.close()
+	m.mu.Lock()
+	m.peer, m.online = c.peer, true
+	m.mu.Unlock()
+	configure := func(raw string) {
+		reply := &devicewire.ConnectedReply{Configure: map[string]json.RawMessage{"codex": json.RawMessage(raw)}}
+		m.configureNode(ctx, c.peer, reply, true)
+	}
+	c.peer.OnEvent("codex.inventory", json.RawMessage(`{}`))
+	configure("{}")
+	c.peer.OnEvent("codex.inventory", json.RawMessage(`{}`))
+	const joined = `{"joined":{"aaaaaaaa":"one"}}`
+	configure(joined)
+	c.peer.OnEvent("codex.inventory", json.RawMessage(`{"homes":["/work"]}`))
+	events := d.host().eventsOf(m.cfg.ID, "codex.inventory")
+	if len(events) != 2 || string(events[0]) != joined || string(events[1]) != `{"homes":["/work"]}` {
+		t.Fatalf("inventories reaching hub=%q", events)
+	}
+}

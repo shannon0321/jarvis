@@ -967,7 +967,7 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 			m.hub.toSubscribersWith(m.cfg.ID, p.SessionID, proto.FeatureSessionTurns, liveframes.Boundary{Type: event, MachineID: m.cfg.ID, TurnBoundary: p})
 		}
 	case sessionInventoryEvent:
-		m.acceptSessionInventory(params)
+		m.rememberCodexInventory(params)
 	case "session.echo":
 		m.recordEcho(params)
 	case "hook.event": // what it says of the session's turn is the manager's (assistant/fleet.go); the apps see it

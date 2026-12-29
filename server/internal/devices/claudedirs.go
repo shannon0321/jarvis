@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy/codexinventory"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -138,9 +139,15 @@ func (m *Machine) configureNode(ctx context.Context, peer *rpc.Peer, hub *device
 		}
 		params["keep_sessions"] = keep
 	}
+	var handoff *inventoryHandoff
 	if hub != nil {
 		for k, v := range hub.Configure {
-			if _, ours := params[k]; !ours {
+			if _, ours := params[k]; ours {
+				continue
+			}
+			if k == codexinventory.Config {
+				handoff = m.prepareInventory(peer, hub.Configure, params)
+			} else {
 				params[k] = v
 			}
 		}
@@ -150,7 +157,10 @@ func (m *Machine) configureNode(ctx context.Context, peer *rpc.Peer, hub *device
 	if _, ok := params["hub_features"]; !ok {
 		params["hub_features"] = []string{}
 	}
-	_ = peer.Call(ctx, "node.configure", params, nil)
+	err := peer.Call(ctx, "node.configure", params, nil)
+	if handoff != nil {
+		m.finishInventory(handoff, err)
+	}
 	var calls []devicewire.NodeCall
 	if hub != nil {
 		calls = hub.Calls

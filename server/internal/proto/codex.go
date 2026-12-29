@@ -147,20 +147,35 @@ func CodexHomePatterns(patterns []string, home string, resolve func(string) stri
 
 // HomeBlocked: home (absolute, as the node names it) is one of c.BlockedHomes or under one.
 func (c CodexConfig) HomeBlocked(home string) bool {
-	return home != "" && home != c.LegacyHome && DirPatternMatchedBy(home, "", c.BlockedHomes) != ""
+	return c.homeBlockedOn(home, "", "")
+}
+
+func (c CodexConfig) homeBlockedOn(dir, home, real string) bool {
+	if dir == "" || len(c.BlockedHomes) == 0 {
+		return false
+	}
+	named := func(p string) string { return HomeNamed(ExpandHome(p, home), home, real) }
+	return named(dir) != named(c.LegacyHome) && DirPatternMatchedOn(dir, home, real, c.BlockedHomes) != ""
 }
 
 // WithoutBlockedHomes is c without the homes its BlockedHomes block and without the app-servers in them.
 func (c CodexConfig) WithoutBlockedHomes() CodexConfig {
+	return c.WithoutBlockedHomesOn("", "")
+}
+
+// WithoutBlockedHomesOn also matches configured paths written with ~ or
+// either spelling of the remote computer's home.
+func (c CodexConfig) WithoutBlockedHomesOn(home, real string) CodexConfig {
 	if len(c.BlockedHomes) == 0 {
 		return c
 	}
-	c.Homes = slices.DeleteFunc(slices.Clone(c.Homes), c.HomeBlocked)
+	blocked := func(dir string) bool { return c.homeBlockedOn(dir, home, real) }
+	c.Homes = slices.DeleteFunc(slices.Clone(c.Homes), blocked)
 	if c.UsageHomes != nil {
-		active := slices.DeleteFunc(append([]string{}, *c.UsageHomes...), c.HomeBlocked)
+		active := slices.DeleteFunc(append([]string{}, *c.UsageHomes...), blocked)
 		c.UsageHomes = &active
 	}
-	c.Servers = slices.DeleteFunc(slices.Clone(c.Servers), func(s CodexServer) bool { return c.HomeBlocked(s.Home) })
+	c.Servers = slices.DeleteFunc(slices.Clone(c.Servers), func(s CodexServer) bool { return blocked(s.Home) })
 	return c
 }
 

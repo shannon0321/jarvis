@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy/codexinventory"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -19,20 +20,16 @@ func MergeInventory(cfg *proto.CodexConfig, c proto.CodexConfig, ownerHome, defa
 			cfg.BlockedIDs = append(cfg.BlockedIDs, id)
 		}
 	}
-	if c.Discovery != nil {
-		v := *c.Discovery
-		cfg.Discovery = &v
-	}
 	if c.LegacyHome != "" && !hasThreads {
 		cfg.LegacyHome = CanonicalHome(c.LegacyHome, ownerHome)
 	}
 	if cfg.LegacyHome == "" {
 		cfg.LegacyHome = CanonicalHome(cmp.Or(c.LegacyHome, defaultHome), ownerHome)
 	}
-	for _, home := range append(c.Homes, defaultHome) {
-		p := CanonicalHome(home, ownerHome)
-		if p != "" && !slices.Contains(cfg.Homes, p) && !cfg.HomeBlocked(p) {
-			cfg.Homes = append(cfg.Homes, p)
+	inputs := proto.CodexConfig{Discovery: c.Discovery}
+	for _, home := range slices.Concat(c.Homes, []string{defaultHome}) {
+		if p := CanonicalHome(home, ownerHome); p != "" && !cfg.HomeBlocked(p) {
+			inputs.Homes = append(inputs.Homes, p)
 		}
 	}
 	for _, s := range c.Servers {
@@ -40,16 +37,10 @@ func MergeInventory(cfg *proto.CodexConfig, c proto.CodexConfig, ownerHome, defa
 		if s.ID == "" || s.Home == "" || s.Endpoint == "" || cfg.HomeBlocked(s.Home) {
 			continue
 		}
-		i := slices.IndexFunc(cfg.Servers, func(v proto.CodexServer) bool { return v.ID == s.ID })
-		if i >= 0 {
-			cfg.Servers[i] = s
-		} else {
-			cfg.Servers = append(cfg.Servers, s)
-		}
-		if !slices.Contains(cfg.Homes, s.Home) {
-			cfg.Homes = append(cfg.Homes, s.Home)
-		}
+		inputs.Servers = append(inputs.Servers, s)
+		inputs.Homes = append(inputs.Homes, s.Home)
 	}
+	*cfg = codexinventory.Merge(*cfg, inputs)
 	if cfg.Joined == nil {
 		cfg.Joined = map[string]string{}
 	}

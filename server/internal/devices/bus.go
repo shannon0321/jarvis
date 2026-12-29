@@ -11,6 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/devices/slashcommands"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy/codexinventory"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -171,6 +172,65 @@ func (d *Devices) withOwn(ctx context.Context, machine string, hub *devicewire.C
 		out.Configure[k] = v
 	}
 	return out
+}
+
+// A node can report synchronously inside node.configure. Hold its latest
+// snapshot until the call succeeds. No report from an unconfigured peer
+// (including an incoming replacement) can overwrite the saved inventory.
+type inventoryHandoff struct {
+	peer    *rpc.Peer
+	ready   bool
+	pending json.RawMessage
+}
+
+func (h *inventoryHandoff) admit(peer *rpc.Peer, raw json.RawMessage) bool {
+	if h == nil || h.peer != peer {
+		return false
+	}
+	if !h.ready {
+		h.pending = raw
+	}
+	return h.ready
+}
+
+func (m *Machine) prepareInventory(peer *rpc.Peer, fields map[string]json.RawMessage, params map[string]any) *inventoryHandoff {
+	m.mu.Lock()
+	home, real := m.info.Home, m.info.HomeReal
+	m.mu.Unlock()
+	cfg, err := codexinventory.ForNode(fields, home, real)
+	if err != nil {
+		m.d.logf("[%s] node inventory: %v", m.cfg.ID, err)
+		return nil
+	}
+	if cfg == nil {
+		return nil
+	}
+	params[codexinventory.Config] = cfg
+	m.eventRetire.Lock()
+	defer m.eventRetire.Unlock()
+	// A bus rehook can reuse an already configured node connection.
+	if m.inventory != nil || !m.nodeConnected(peer) {
+		return nil
+	}
+	m.inventory = &inventoryHandoff{peer: peer}
+	return m.inventory
+}
+
+func (m *Machine) finishInventory(handoff *inventoryHandoff, err error) {
+	m.eventRetire.Lock()
+	defer m.eventRetire.Unlock()
+	if m.inventory != handoff {
+		return
+	}
+	if err != nil {
+		m.inventory = nil
+		return
+	}
+	handoff.ready = true
+	if handoff.pending != nil {
+		m.onEvent(codexinventory.Event, handoff.pending)
+		handoff.pending = nil
+	}
 }
 
 // rehook does the hub's part of every live connection again: the hub is new (it restarted) or the manager's

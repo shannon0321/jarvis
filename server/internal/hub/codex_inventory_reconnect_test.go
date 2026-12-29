@@ -69,7 +69,7 @@ func TestCodexInventoryKeptAcrossReconnect(t *testing.T) {
 			m := h.machineByID("box")
 			handed(m)
 			event(m, kept)
-			intact("while connected", m.codexConfig(context.Background()))
+			intact("while connected", *m.codexConfig(context.Background()))
 
 			// The node reconnects (a laptop waking, a hub upgrade): a new Node's first report, then devices.connected.
 			at = at.Add(time.Minute)

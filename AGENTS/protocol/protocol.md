@@ -5463,6 +5463,12 @@ a change asks for nothing secret, so it is made at once, without an approval car
 `node.configure` (`codex_homes_blocked: [...]`, `[]` when none) on every connection, before the extensions load, and
 again when they change; when it cannot read them it leaves the field out, which keeps the node's patterns.
 
+On reconnect, the hub hands over the last accepted report, including one awaiting a deferred write. An unreadable
+record leaves `codex` absent. The adapter applies configured discovery and server IDs over retained values, then
+filters blocked paths, including known home aliases. Devices applies its current exclusions before sending
+`node.configure`, even for an older node. It forwards inventory only for a peer that accepted the handoff, keeping
+the latest report made inside the call until it succeeds. A late connection cannot acknowledge a newer one.
+
 A node that takes `codex_homes_blocked` applies them before the `codex` inventory handed in the same call. It drops
 the matching homes, their app-servers and their threads, closes those connections, and from then on neither reads such
 a home's rollouts or databases, nor looks at a Codex process running with it, nor connects to its app-servers; what

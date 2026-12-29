@@ -99,7 +99,7 @@ func TestBlockedCodexHomeLeavesTheKeptInventory(t *testing.T) {
 			t.Fatalf("%s: homes %v, servers %v; want only %s and its app-server", what, c.Homes, c.Servers, own)
 		}
 	}
-	check("handed to a new connection", m.codexConfig(ctx))
+	check("handed to a new connection", *m.codexConfig(ctx))
 	var kept proto.CodexConfig
 	if ok, err := store.Setting(ctx, codexInventoryKey("box"), &kept); !ok || err != nil {
 		t.Fatalf("nothing kept: %v", err)

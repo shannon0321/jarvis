@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/devices/sessionstream"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy/codexinventory"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -140,6 +141,7 @@ func (m *Machine) run(ctx context.Context) {
 		m.d.pathEnded(connPath, true, err, routeLasted, planned || conn.restarting.Load())
 		conn.close()
 		m.eventRetire.Lock()
+		m.inventory = nil
 		m.detach(err, planned)
 		m.eventRetire.Unlock()
 		dropped = lastDrop{at: time.Now(), reason: dropReason(err), via: connVia}
@@ -348,6 +350,9 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 		case <-peer.Done():
 			return
 		default:
+		}
+		if event == codexinventory.Event && !m.inventory.admit(peer, params) {
+			return
 		}
 		if event == "session.text_patch" {
 			var patch proto.SessionTextPatch
