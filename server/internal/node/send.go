@@ -116,7 +116,8 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		// The switch the user picked, which their own message carries out (launcher_switch.go, engine_switch.go), read
 		// once for the turn. One kept with the record waits for the hub's copy of it after a node restart.
 		var ps *proto.PendingSwitch
-		if opts.ApplySwitch && (kind == "claude" || kind == "codex") {
+		moves := n.nativeHarness(kind).TerminalSwitch()
+		if opts.ApplySwitch && moves.Agent != "" {
 			_ = n.state.Loaded(ctx)
 			ps = n.pendingSwitch(id)
 		}
@@ -145,7 +146,8 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 			// On its app-server (codex_daemon.go): a turn or a steer, nothing typed — a draft in its box stays as it is.
 			return n.sendCodex(ctx, id, text, images)
 		}
-		if kind == "claude" && ps != nil && ps.Agent == "" {
+		resumeLauncher := ps != nil && ps.Agent == "" && moves.LauncherPolicy != ""
+		if resumeLauncher {
 			n.leaveLimitQuestion(ctx, id, pane) // the switch moves it off its usage limit: Claude Code's question about it goes
 		}
 		if kind == "claude" && host.ParsePane(pane).Kind == host.Tmux && ownerDeliveryOf(ctx) != nil {
@@ -156,7 +158,7 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		if err := n.checkPaneFor(ctx, pane, kind, opts); err != nil { // sendsafe.go
 			return err
 		}
-		if kind == "claude" && ps != nil && ps.Agent == "" { // one to the other engine waits, above
+		if resumeLauncher {
 			// The user's own message carries out the switch to another launcher they picked (launcher_switch.go): the
 			// agent is quit and resumed there, in the same terminal, and the message goes to it. While the agent is busy
 			// the message goes on the launcher it runs on and the switch waits; a failed switch is dropped with nothing

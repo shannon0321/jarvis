@@ -32,3 +32,28 @@ func TestLiveClaudeSessionReportsItsTerminalControls(t *testing.T) {
 		t.Fatalf("read-only Claude capabilities changed to %+v", row.Capabilities)
 	}
 }
+
+func TestTerminalSwitchStaysSeparateFromManagedOperations(t *testing.T) {
+	t.Parallel()
+	caps := &proto.SessionCapabilities{Send: true, Terminal: true, Harness: &proto.HarnessCapabilities{}}
+	row := proto.Session{Capabilities: caps, PaneID: "w1:p1", PendingSwitch: &proto.PendingSwitch{Launcher: "relay"}}
+	adapter := New(builtinProfile("codex"), NativeDisplay{})
+	adapter.DecorateChannels(&row)
+	if h := row.Capabilities.Harness; h.LauncherSwitchPolicy != "" || h.EngineHandoffTarget != "claude" || h.SlashCommands || caps.Harness.EngineHandoffTarget != "" {
+		t.Fatalf("terminal pick leaked or lost a capability: %+v", h)
+	}
+	row.SourceKind = proto.SourceRuntime
+	row.Capabilities.Harness.LauncherSwitchPolicy = proto.LauncherSwitchPolicyHandoff
+	row.Capabilities.Harness.EngineHandoffTarget = ""
+	adapter.DecorateChannels(&row)
+	if h := row.Capabilities.Harness; h.LauncherSwitchPolicy != proto.LauncherSwitchPolicyHandoff || h.EngineHandoffTarget != "" {
+		t.Fatalf("overrode runtime policy: %+v", h)
+	}
+	for _, agent := range []string{"agy", "runtime", "unknown"} {
+		row := proto.Session{Agent: agent, Capabilities: caps, PaneID: "w1:p1"}
+		New(builtinProfile(agent), NativeDisplay{}).DecorateChannels(&row)
+		if h := row.Capabilities.Harness; h.LauncherSwitchPolicy != "" || h.EngineHandoffTarget != "" {
+			t.Fatalf("%s offered a terminal switch: %+v", agent, h)
+		}
+	}
+}

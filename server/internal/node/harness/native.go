@@ -29,9 +29,10 @@ const (
 
 // Profile is what the node's own drivers need to know of a CLI beyond its declaration (harnesspolicy.Engine).
 type Profile struct {
-	ID     string
-	Route  StartRoute
-	Family harnesspolicy.Family // the engine declaration's
+	ID        string
+	Route     StartRoute
+	switching TerminalSwitch
+	Family    harnesspolicy.Family // the engine declaration's
 	// HerdrIntegration: herdr ships an integration that recognizes the CLI by HERDR_AGENT.
 	HerdrIntegration        bool
 	NativeTitle             bool
@@ -62,6 +63,7 @@ func Profiles() []Profile {
 		p := &profiles[i]
 		e, shipped := harnesspolicy.EngineOf(p.ID)
 		p.Family, p.SlashCommands = e.Family, shipped
+		p.switching = terminalSwitch(e, p.Route)
 		id := p.ID
 		p.Hooks.Models = append(p.Hooks.Models, func(_ context.Context, catalog proto.LauncherModels) (proto.LauncherModels, error) {
 			return modelcatalog.Project(id, catalog), nil
@@ -154,13 +156,27 @@ func (a *Native) ProjectSession(row *proto.Session) {
 
 func (a *Native) DecorateChannels(row *proto.Session) {
 	caps := row.Capabilities
-	if !a.HasSlashCommands() || caps == nil || caps.Harness == nil || !caps.Send || row.Assistant ||
-		row.PendingSwitch != nil || row.AgentSurface == "desktop" || row.Starting || row.Status == proto.StatusOffline ||
-		row.SourceKind != proto.SourceRuntime && (row.AwaitingFirstMessage || host.ParsePane(row.PaneID).Kind != host.Herdr) {
+	if caps == nil || caps.Harness == nil || !caps.Send || row.Assistant ||
+		row.AgentSurface == "desktop" || row.Starting || row.Status == proto.StatusOffline {
+		return
+	}
+	slash := a.HasSlashCommands() && row.PendingSwitch == nil &&
+		(row.SourceKind == proto.SourceRuntime || !row.AwaitingFirstMessage && host.ParsePane(row.PaneID).Kind == host.Herdr)
+	var moves TerminalSwitch
+	if row.SourceKind == "" && row.PaneID != "" && caps.Terminal && !row.IsSubagent && !row.Archived {
+		moves = a.TerminalSwitch()
+	}
+	if !slash && moves.Agent == "" {
 		return
 	}
 	copy, descriptor := *caps, *caps.Harness
-	descriptor.SlashCommands, copy.Harness = true, &descriptor
+	if slash {
+		descriptor.SlashCommands = true
+	}
+	if moves.Agent != "" {
+		descriptor.LauncherSwitchPolicy, descriptor.EngineHandoffTarget = moves.LauncherPolicy, moves.HandoffTarget
+	}
+	copy.Harness = &descriptor
 	row.Capabilities = &copy
 }
 

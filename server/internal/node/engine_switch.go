@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/handoffnote"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -69,17 +70,6 @@ func engineHistoryOf(ctx context.Context) ([]proto.EngineLeg, bool) {
 	return slices.Clone(legs), ok
 }
 
-// agentEngine is the engine a live agent runs: "claude" or "codex", "" for any other.
-func agentEngine(a host.Agent) string {
-	switch a.Agent {
-	case "", "claude":
-		return "claude"
-	case "codex":
-		return "codex"
-	}
-	return ""
-}
-
 // engineOwnLauncher is the launcher session id runs on with engine, and whether that is known: a Claude Code
 // session's as ownLauncher says, a Codex session's from its record (Persona started or resumed it); else plain codex,
 // not known.
@@ -123,58 +113,55 @@ type enginePlan struct {
 	ref host.PaneRef
 	// from and to are the engines ("claude", "codex"); own is the launcher the session runs on, the one a rollback
 	// resumes it on.
-	from, to, own string
+	from, to harness.TerminalSwitch
+	own      string
 	// cwd is the conversation's directory: where a fresh session of the other engine starts.
 	cwd string
 	// legs are the conversation's earlier stretches, as the session's record has them.
 	legs []proto.EngineLeg
-	// parked is the earlier session of the other engine that a switch back resumes ("" for a fresh one), its stretch's
-	// index in legs and its own directory.
-	parked    string
+	// The earlier session to resume has its own directory and stretch in legs.
 	parkedLeg int
 	parkedCwd string
 	// model is the model the handoff names: the one picked, else the one the launcher names for itself ("" when
 	// neither says). fresh and resume are what the starts run with.
 	model         string
-	fresh, resume modelExecution
+	fresh, resume harness.SwitchStart
 }
 
 // planEngineSwitch checks the switch ps of session id to the engine ps.Agent and works out how to carry it out: the
 // session (switchSession), its own launcher, the conversation's directory, the launcher picked and the parked
 // session to resume, when there is one that can be.
 func (n *Node) planEngineSwitch(ctx context.Context, id string, ps proto.PendingSwitch) (*enginePlan, error) {
-	to := ps.Agent
-	if to != "claude" && to != "codex" {
-		return nil, fmt.Errorf("unknown engine %q", to)
+	to := n.nativeHarness(ps.Agent).TerminalSwitch()
+	if ps.Agent == "" || to.Agent == "" {
+		return nil, fmt.Errorf("unknown engine %q", ps.Agent)
 	}
 	if ps.Model != "" && !proto.ValidModelID(ps.Model) {
 		return nil, fmt.Errorf("invalid model %q", ps.Model)
 	}
-	if err := validEngineEffort(to, ps.Effort); err != nil {
-		return nil, err
+	if to.Route == harness.StartCodex && ps.Effort != "" && !proto.ValidModelID(ps.Effort) {
+		return nil, fmt.Errorf("unknown effort level %q", ps.Effort)
 	}
 	a, h, ref, err := n.switchSession(ctx, id, true)
 	if err != nil {
 		return nil, err
 	}
-	p := &enginePlan{a: a, h: h, ref: ref, from: agentEngine(a), to: to, parkedLeg: -1}
-	if p.from == to {
-		return nil, engineUnsupported("it runs " + handoffnote.EngineName(to) + " already")
+	p := &enginePlan{a: a, h: h, ref: ref, from: n.nativeHarness(a.Agent).TerminalSwitch(), to: to, parkedLeg: -1}
+	if p.from.HandoffTarget != to.Agent {
+		return nil, engineUnsupported("it runs " + handoffnote.EngineName(to.Agent) + " already")
 	}
-	own, known := n.engineOwnLauncher(id, p.from)
+	own, known := n.engineOwnLauncher(id, p.from.Agent)
 	if !known {
 		return nil, engineUnsupported("Persona cannot tell which launcher it runs on (it did not start it), so it could not bring it back on it")
 	}
-	if p.from == "codex" {
+	p.own = own
+	if p.from.Route == harness.StartCodex {
 		if _, ok := n.codexLauncher(ctx, own); !ok {
 			return nil, engineUnsupported(fmt.Sprintf("its launcher %s no longer runs Codex, so it could not be brought back on it", own))
 		}
-	}
-	p.own = own
-	if p.from == "claude" {
-		p.cwd = n.switchCwd(id, a)
-	} else {
 		p.cwd = n.codexCwd(id)
+	} else {
+		p.cwd = n.switchCwd(id, a)
 	}
 	if !dirExists(p.cwd) {
 		return nil, engineUnsupported("Persona cannot tell which folder its conversation belongs to")
@@ -182,29 +169,24 @@ func (n *Node) planEngineSwitch(ctx context.Context, id string, ps proto.Pending
 	if err := n.checkEngineLauncher(ctx, ps.Launcher, to, ps.Model); err != nil {
 		return nil, err
 	}
+	if err := n.validLauncherModes(ctx, ps.Launcher, to.Agent, "", ps.Effort); err != nil {
+		return nil, err
+	}
 	if st, ok := n.state.Get(id); ok {
 		p.legs = slices.Clone(st.EngineHistory)
 	}
-	p.fresh = modelExecution{Model: ps.Model}
-	if to == "codex" && ps.Effort != effortAuto {
-		p.fresh.Effort = ps.Effort // -c model_reasoning_effort (control.go): "auto" is the launcher's own
-	}
-	p.resume = p.fresh
+	p.fresh = to.Start("", ps.Model, ps.Effort)
 	for k := len(p.legs) - 1; k >= 0; k-- {
-		if p.legs[k].Agent != to {
+		if p.legs[k].Agent != to.Agent {
 			continue
 		}
 		parked := p.legs[k].SessionID
-		var why string
-		if to == "claude" {
-			p.parkedCwd, p.resume.Model, why = n.claudeParked(ctx, parked, ps)
-		} else {
-			p.parkedCwd, why = n.codexParked(ctx, parked, ps.Launcher)
-		}
+		cwd, model, why := n.parkedSwitch(ctx, to, parked, ps)
 		if why != "" {
-			n.logf("session %s: its earlier %s session %s is not resumed (%s): a fresh one takes the conversation", id, handoffnote.EngineName(to), parked, why)
+			n.logf("session %s: its earlier %s session %s is not resumed (%s): a fresh one takes the conversation", id, handoffnote.EngineName(to.Agent), parked, why)
 		} else {
-			p.parked, p.parkedLeg = parked, k
+			p.parkedLeg, p.parkedCwd = k, cwd
+			p.resume = to.Start(parked, model, ps.Effort)
 		}
 		break // only the most recent stretch of that engine
 	}
@@ -212,15 +194,12 @@ func (n *Node) planEngineSwitch(ctx context.Context, id string, ps proto.Pending
 	return p, nil
 }
 
-// validEngineEffort refuses an effort the start of engine to cannot take ("" and "auto": the launcher's own).
-func validEngineEffort(to, effort string) error {
-	if to != "codex" {
-		return validModes("", effort)
+func (n *Node) parkedSwitch(ctx context.Context, to harness.TerminalSwitch, id string, ps proto.PendingSwitch) (cwd, model, why string) {
+	if to.Route == harness.StartClaude {
+		return n.claudeParked(ctx, id, ps)
 	}
-	if effort != "" && !proto.ValidModelID(effort) {
-		return fmt.Errorf("unknown effort level %q", effort)
-	}
-	return nil
+	cwd, why = n.codexParked(ctx, id, ps.Launcher)
+	return cwd, ps.Model, why
 }
 
 // codexCwd is the directory Codex session id runs in: its record's, else the one its rollout's session_meta names.
@@ -238,15 +217,15 @@ func (n *Node) codexCwd(id string) string {
 }
 
 // checkEngineLauncher checks that launcher can start engine to on this computer (with model, when one is given).
-func (n *Node) checkEngineLauncher(ctx context.Context, launcher, to, model string) error {
+func (n *Node) checkEngineLauncher(ctx context.Context, launcher string, to harness.TerminalSwitch, model string) error {
 	agent, err := n.launcherEngine(ctx, launcher)
 	if err != nil {
 		return err
 	}
-	if agent != to {
-		return refusal(proto.CodeSwitchOtherAgent, fmt.Sprintf("launcher %s runs %s, not %s", launcher, agent, handoffnote.EngineName(to)), nil)
+	if agent != to.Agent {
+		return refusal(proto.CodeSwitchOtherAgent, fmt.Sprintf("launcher %s runs %s, not %s", launcher, agent, handoffnote.EngineName(to.Agent)), nil)
 	}
-	if to == "codex" {
+	if to.Route == harness.StartCodex {
 		if _, ok := n.codexLauncher(ctx, launcher); !ok {
 			// a shell function that runs Codex: codex-start cannot run it without a shell (codex_start.go)
 			if err := n.codexFunctionLauncher(ctx, launcher, true); err != nil {
@@ -569,7 +548,7 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 	pctx, cancel := context.WithTimeout(ctx, switchProbeWait)
 	plan, err := n.planEngineSwitch(pctx, id, ps)
 	var backErr error // why the agent could not be brought back on its own launcher
-	if err == nil && from == "claude" {
+	if err == nil && plan.from.Route == harness.StartClaude {
 		_, _, backErr = n.checkSwitchLauncher(pctx, id, plan.own, "")
 	}
 	cancel()
@@ -577,7 +556,7 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 	if err == nil {
 		full, err = n.engineHandoff(pctx, handoffSpans(plan.legs, -1, id, from), from, ps.Agent, false)
 	}
-	if err == nil && plan.parked != "" {
+	if err == nil && plan.resume.SessionID != "" {
 		delta, err = n.engineHandoff(pctx, handoffSpans(plan.legs, plan.parkedLeg, id, from), from, ps.Agent, true)
 	}
 	if err != nil {
@@ -589,7 +568,7 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 	var r resumed // what a Claude Code agent runs with: its modes, the model to come back on (launcher_switch.go)
 	var back modelExecution
 	modeNow := prev.AppMode // a Codex agent's mode is its record's
-	if from == "claude" {
+	if plan.from.Route == harness.StartClaude {
 		r, back = n.resumeWith(id, sendOpts{}), n.ranExecution(id, prev)
 		modeNow = r.mode
 	}
@@ -619,20 +598,20 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 	// The earlier session the switch resumes is held from before the first Ctrl+C until the switch ends: a message to
 	// it and the user's Resume of it wait, so no second writer of its conversation starts (resumeParked). One the user's
 	// Resume is starting right now is not resumed here: a fresh session takes the conversation.
-	if plan.parked != "" {
+	if parked := plan.resume.SessionID; parked != "" {
 		why := "it is being started right now"
-		if n.switches().hold(plan.parked) {
+		if n.switches().hold(parked) {
 			// Looked at again once held: one resumed elsewhere since the plan goes to a fresh session at once.
 			if why = n.parkedNow(ctx, plan, ps); why == "" {
-				defer n.switches().end(plan.parked)
+				defer n.switches().end(parked)
 			} else {
-				n.switches().end(plan.parked)
+				n.switches().end(parked)
 			}
 		}
 		if why != "" {
 			n.logf("session %s: its earlier %s session %s is not resumed (%s): a fresh one takes the conversation", id,
-				handoffnote.EngineName(ps.Agent), plan.parked, why)
-			plan.parked = ""
+				handoffnote.EngineName(ps.Agent), parked, why)
+			plan.resume = harness.SwitchStart{}
 		}
 	}
 	// From the first Ctrl+C on, on its own clock (launcher_switch.go).
@@ -676,34 +655,34 @@ type engineCarry struct {
 func (n *Node) carryOutEngine(ctx context.Context, c *engineCarry) (string, error) {
 	p := c.plan
 	a, h, ref := p.a, p.h, p.ref
-	c.legs = append(slices.Clone(p.legs), proto.EngineLeg{SessionID: c.id, Agent: p.from, Until: time.Now().UTC()})
-	n.logf("session %s: switching from %s (launcher %s) to %s (launcher %s, model %q) in %s", c.id, handoffnote.EngineName(p.from), p.own,
-		handoffnote.EngineName(p.to), c.ps.Launcher, p.model, a.PaneID)
+	c.legs = append(slices.Clone(p.legs), proto.EngineLeg{SessionID: c.id, Agent: p.from.Agent, Until: time.Now().UTC()})
+	n.logf("session %s: switching from %s (launcher %s) to %s (launcher %s, model %q) in %s", c.id, handoffnote.EngineName(p.from.Agent), p.own,
+		handoffnote.EngineName(p.to.Agent), c.ps.Launcher, p.model, a.PaneID)
 	if quit, err := n.quitAgent(ctx, c.id, a.PaneID); err != nil || !quit {
 		return "", refusal(proto.CodeSwitchNotStopped, fmt.Sprintf("the agent did not quit (%v); it runs on %s as before", err, p.own), nil)
 	}
-	shells, dir, err := n.shellAfterQuit(ctx, c.id, p.from, a, h, ref)
+	shells, dir, err := n.shellAfterQuit(ctx, c.id, p.from.Agent, a, h, ref)
 	if err != nil {
 		n.logf("session %s: switch: %v", c.id, err)
 		return "", refusal(proto.CodeSwitchFailedStopped, fmt.Sprintf("the agent quit, but its terminal did not come back to a shell prompt: %v", err), nil)
 	}
 	n.carryTodo(ctx, h, ref, a)
-	if p.parked != "" {
-		id, err := n.startEngine(ctx, c, &sessions.PendingHandoff{Text: c.delta, From: p.from, To: p.to, Model: p.model, Resumed: true}, shells, dir)
+	if p.resume.SessionID != "" {
+		id, err := n.startEngine(ctx, c, &sessions.PendingHandoff{Text: c.delta, From: p.from.Agent, To: p.to.Agent, Model: p.model, Resumed: true}, shells, dir)
 		if err == nil {
 			return id, nil
 		}
 		if maybeDelivered(err) {
 			return n.unconfirmedSwitch(ctx, c, id, "", err)
 		}
-		n.logf("session %s: its earlier %s session %s did not come up (%v): a fresh one takes the conversation", c.id, handoffnote.EngineName(p.to), p.parked, err)
+		n.logf("session %s: its earlier %s session %s did not come up (%v): a fresh one takes the conversation", c.id, handoffnote.EngineName(p.to.Agent), p.resume.SessionID, err)
 		if shells, dir, err = n.clearPane(ctx, c.id, a, h, ref); err != nil {
 			n.logf("session %s: could not clear the terminal: %v", c.id, err)
 			return "", refusal(proto.CodeSwitchFailedStopped, fmt.Sprintf("the earlier %s session did not come up, and the terminal did not come back to a shell prompt: %v",
-				handoffnote.EngineName(p.to), err), nil)
+				handoffnote.EngineName(p.to.Agent), err), nil)
 		}
 	}
-	fresh := &sessions.PendingHandoff{Text: c.full, From: p.from, To: p.to, Model: p.model}
+	fresh := &sessions.PendingHandoff{Text: c.full, From: p.from.Agent, To: p.to.Agent, Model: p.model}
 	id, startErr := n.startEngine(ctx, c, fresh, shells, dir)
 	if startErr == nil {
 		return id, nil
@@ -711,7 +690,7 @@ func (n *Node) carryOutEngine(ctx context.Context, c *engineCarry) (string, erro
 	if maybeDelivered(startErr) {
 		return n.unconfirmedSwitch(ctx, c, id, handoffMessage(fresh, c.text), startErr)
 	}
-	n.logf("session %s: %s did not come up on launcher %s: %v", c.id, handoffnote.EngineName(p.to), c.ps.Launcher, startErr)
+	n.logf("session %s: %s did not come up on launcher %s: %v", c.id, handoffnote.EngineName(p.to.Agent), c.ps.Launcher, startErr)
 	err = c.backErr
 	if err == nil {
 		if shells, dir, err = n.clearPane(ctx, c.id, a, h, ref); err == nil {
@@ -721,10 +700,10 @@ func (n *Node) carryOutEngine(ctx context.Context, c *engineCarry) (string, erro
 	if err != nil {
 		n.logf("session %s: could not bring the agent back on launcher %s: %v", c.id, p.own, err)
 		return "", refusal(proto.CodeSwitchFailedStopped, fmt.Sprintf("%s did not come up on launcher %s (%v), nor the agent again on %s (%v); it has stopped",
-			handoffnote.EngineName(p.to), c.ps.Launcher, startErr, p.own, err), nil)
+			handoffnote.EngineName(p.to.Agent), c.ps.Launcher, startErr, p.own, err), nil)
 	}
 	n.logf("session %s: back on launcher %s", c.id, p.own)
-	return "", refusal(proto.CodeSwitchFailed, fmt.Sprintf("%s did not come up on launcher %s (%v); the agent is back on %s", handoffnote.EngineName(p.to),
+	return "", refusal(proto.CodeSwitchFailed, fmt.Sprintf("%s did not come up on launcher %s (%v); the agent is back on %s", handoffnote.EngineName(p.to.Agent),
 		c.ps.Launcher, startErr, p.own), nil)
 }
 
@@ -746,25 +725,22 @@ func (n *Node) startEngine(ctx context.Context, c *engineCarry, h *sessions.Pend
 	sctx, cancel := switchStartCtx(withEngineHistory(ctx, c.legs), p.a, p.h, p.ref, shells, dir, cwd)
 	defer cancel()
 	began := time.Now()
-	id, err := p.parked, error(nil)
-	fresh := p.fresh
-	switch {
-	case h.Resumed:
+	id, err := p.resume.SessionID, error(nil)
+	if h.Resumed {
 		err = n.resumeParked(sctx, c, cwd, prompt)
-	case p.to == "codex":
-		var s *proto.Session
-		if s, err = n.start(sctx, cwd, ps.Launcher, prompt, "", p.a.WorkspaceID, c.mode, "", "", "", "codex", fresh); err != nil {
-			return "", err
-		}
-		return s.SessionID, nil
-	default:
-		id = identity.NewUUID()
-		_, err = n.start(sctx, cwd, ps.Launcher, prompt, "", p.a.WorkspaceID, c.mode, ps.Effort, "", id, "claude", fresh)
-		if err != nil && !maybeDelivered(err) {
+	} else {
+		start := p.fresh
+		id = start.SessionID
+		var session *proto.Session
+		session, err = n.start(sctx, cwd, ps.Launcher, prompt, "", p.a.WorkspaceID, c.mode, start.Effort, "", id, p.to.Agent,
+			modelExecution{Model: start.Model, Effort: start.ModelEffort})
+		if err == nil {
+			id = session.SessionID
+		} else if id != "" && !maybeDelivered(err) {
 			n.state.SetEngineHistory(id, nil)
 		}
 	}
-	if err == nil && p.to == "claude" && n.firstPromptHeldBack(id, began) {
+	if err == nil && p.to.Route == harness.StartClaude && n.firstPromptHeldBack(id, began) {
 		n.logf("session %s: its first message was held back by a dialog: the handoff waits for the next message", id)
 		held := *h
 		held.At = began.UTC()
@@ -787,32 +763,34 @@ func (n *Node) firstPromptHeldBack(id string, began time.Time) bool {
 // Codex thread to resume any more is not resumed here.
 func (n *Node) resumeParked(ctx context.Context, c *engineCarry, cwd, prompt string) error {
 	p, ps := c.plan, c.ps
+	id := p.resume.SessionID
 	// The start's own first prompt takes it again: only waited out here, within the start's time.
-	if err := n.waitTyping(ctx, p.parked); err != nil {
-		return fmt.Errorf("a message to session %s is still going in: %w", p.parked, err)
+	if err := n.waitTyping(ctx, id); err != nil {
+		return fmt.Errorf("a message to session %s is still going in: %w", id, err)
 	}
 	_ = n.refreshHosts(ctx)
-	if a, live := n.agent(p.parked); live {
-		return fmt.Errorf("session %s runs again (in %s)", p.parked, a.PaneID)
+	if a, live := n.agent(id); live {
+		return fmt.Errorf("session %s runs again (in %s)", id, a.PaneID)
 	}
-	prev, had := n.state.Get(p.parked)
+	prev, had := n.state.Get(id)
 	var err error
-	if p.to == "claude" {
-		if err = n.openElsewhereRefusal(p.parked); err == nil {
+	if p.to.Route == harness.StartClaude {
+		if err = n.openElsewhereRefusal(id); err == nil {
 			var s *proto.Session
-			s, err = n.start(ctx, cwd, ps.Launcher, prompt, p.parked, p.a.WorkspaceID, c.mode, ps.Effort, "", "", "claude", p.resume)
+			s, err = n.start(ctx, cwd, ps.Launcher, prompt, id, p.a.WorkspaceID, c.mode, p.resume.Effort, "", "", p.to.Agent,
+				modelExecution{Model: p.resume.Model})
 			if err == nil && s.PaneID != p.a.PaneID {
 				// it came up somewhere else meanwhile: start found it running and typed nothing
-				err = fmt.Errorf("session %s runs in %s", p.parked, s.PaneID)
+				err = fmt.Errorf("session %s runs in %s", id, s.PaneID)
 			}
 		}
-	} else if _, why := n.codexParked(ctx, p.parked, ps.Launcher); why != "" {
-		err = fmt.Errorf("Codex thread %s is not resumed: %s", p.parked, why)
+	} else if _, why := n.codexParked(ctx, id, ps.Launcher); why != "" {
+		err = fmt.Errorf("Codex thread %s is not resumed: %s", id, why)
 	} else {
 		err = n.resumeParkedCodex(ctx, c, prompt)
 	}
 	if err != nil && !maybeDelivered(err) {
-		n.state.PutBack(p.parked, prev, had)
+		n.state.PutBack(id, prev, had)
 	}
 	return err
 }
@@ -836,15 +814,10 @@ func (n *Node) waitTyping(ctx context.Context, id string) error {
 // runs again, or its checks no longer pass (claudeParked, codexParked).
 func (n *Node) parkedNow(ctx context.Context, plan *enginePlan, ps proto.PendingSwitch) string {
 	_ = n.refreshHosts(ctx)
-	if _, live := n.agent(plan.parked); live {
+	if _, live := n.agent(plan.resume.SessionID); live {
 		return "it runs again"
 	}
-	var why string
-	if plan.to == "claude" {
-		_, _, why = n.claudeParked(ctx, plan.parked, ps)
-	} else {
-		_, why = n.codexParked(ctx, plan.parked, ps.Launcher)
-	}
+	_, _, why := n.parkedSwitch(ctx, plan.to, plan.resume.SessionID, ps)
 	return why
 }
 
@@ -857,15 +830,15 @@ func (n *Node) parkedNow(ctx context.Context, plan *enginePlan, ps proto.Pending
 // away from, and the thread, once it shows, takes the conversation. The pending switch is dropped by the caller.
 func (n *Node) unconfirmedSwitch(ctx context.Context, c *engineCarry, id, prompt string, err error) (string, error) {
 	p := c.plan
-	n.logf("session %s: %s may have the message but did not show it in time (%v): the switch stops here", c.id, handoffnote.EngineName(p.to), err)
+	n.logf("session %s: %s may have the message but did not show it in time (%v): the switch stops here", c.id, handoffnote.EngineName(p.to.Agent), err)
 	switch {
 	case id != "":
 		n.engineSwitched(ctx, c, id)
-	case p.to == "codex":
+	case p.to.Route == harness.StartCodex:
 		n.watchLateCodex(c, prompt)
 	}
 	return "", uncertain(fmt.Errorf("%s started in the terminal with the message, but did not show in time that it took it: look at the terminal "+
-		"before sending the message again (%v)", handoffnote.EngineName(p.to), err))
+		"before sending the message again (%v)", handoffnote.EngineName(p.to.Agent), err))
 }
 
 // tookUpAgain: session id, which a switch left at left, runs again or has a switch picked for it since: the user took
@@ -938,11 +911,11 @@ func (n *Node) watchLateCodex(c *engineCarry, prompt string) {
 // directory, with the mode, model and effort of the switch. Its record then names that launcher and the history.
 func (n *Node) resumeParkedCodex(ctx context.Context, c *engineCarry, prompt string) error {
 	p, ps := c.plan, c.ps
-	id := p.parked
+	id := p.resume.SessionID
 	if path := n.codexPath(id); path != "" && n.codices != nil && n.codexHeldNow(path) {
 		return errors.New("a Codex has the thread open")
 	}
-	launch, argv, err := n.codexResumeArgv(ctx, ps.Launcher, c.mode, p.parkedCwd, p.resume)
+	launch, argv, err := n.codexResumeArgv(ctx, ps.Launcher, c.mode, p.parkedCwd, modelExecution{Model: p.resume.Model, Effort: p.resume.ModelEffort})
 	if err != nil {
 		return err
 	}
@@ -959,7 +932,7 @@ func (n *Node) resumeParkedCodex(ctx context.Context, c *engineCarry, prompt str
 	}
 	codexResumes.Delete(id)
 	st := sessions.Record{Pane: p.a.PaneID, Launcher: ps.Launcher, Cwd: p.parkedCwd, StartedAt: time.Now().UTC(), Model: p.resume.Model,
-		ModelEffort: p.resume.Effort, EngineHistory: c.legs}
+		ModelEffort: p.resume.ModelEffort, EngineHistory: c.legs}
 	if had && !prev.StartedAt.IsZero() {
 		st.StartedAt = prev.StartedAt
 	}
@@ -978,9 +951,9 @@ func (n *Node) comeBack(ctx context.Context, c *engineCarry, shells []string, di
 	p := c.plan
 	sctx, cancel := switchStartCtx(ctx, p.a, p.h, p.ref, shells, dir, p.cwd)
 	defer cancel()
-	if p.from == "claude" {
+	if p.from.Route == harness.StartClaude {
 		n.state.RestoreLaunch(c.id, c.prev, c.had, p.own)
-		_, err := n.start(sctx, p.cwd, p.own, "", c.id, p.a.WorkspaceID, c.backMode, c.backEffort, "", "", "claude", c.back)
+		_, err := n.start(sctx, p.cwd, p.own, "", c.id, p.a.WorkspaceID, c.backMode, c.backEffort, "", "", p.from.Agent, c.back)
 		n.state.RestoreLaunch(c.id, c.prev, c.had, p.own) // the start wrote a new record, whether it came up or not
 		return err
 	}
@@ -1044,11 +1017,11 @@ func (n *Node) engineSwitchedTo(ctx context.Context, c *engineCarry, newID strin
 	p := c.plan
 	recorded := n.state.Update(newID, func(v *sessions.Record) bool {
 		v.EngineHistory, v.PendingSwitch = slices.Clone(c.legs), nil
-		if p.to == "codex" && c.ps.Model != "" && v.Model == "" {
+		if p.to.Route == harness.StartCodex && c.ps.Model != "" && v.Model == "" {
 			v.Model = c.ps.Model // what a Resume of it runs (resumeOtherWith)
 		}
-		if p.to == "codex" && v.ModelEffort == "" {
-			v.ModelEffort = p.fresh.Effort
+		if p.to.Route == harness.StartCodex && v.ModelEffort == "" {
+			v.ModelEffort = p.fresh.ModelEffort
 		}
 		return true
 	})
@@ -1056,11 +1029,11 @@ func (n *Node) engineSwitchedTo(ctx context.Context, c *engineCarry, newID strin
 		// A session Persona has no record of (a parked Codex thread started elsewhere, a late thread): one now, or the
 		// conversation's chain would end at the session switched away from and both be rows.
 		st := sessions.Record{Pane: p.a.PaneID, Launcher: c.ps.Launcher, Cwd: p.cwd, StartedAt: time.Now().UTC(), EngineHistory: slices.Clone(c.legs)}
-		if newID == p.parked {
+		if newID == p.resume.SessionID {
 			st.Cwd = p.parkedCwd
 		}
-		if p.to == "codex" {
-			st.Model, st.ModelEffort = c.ps.Model, p.fresh.Effort
+		if p.to.Route == harness.StartCodex {
+			st.Model, st.ModelEffort = c.ps.Model, p.fresh.ModelEffort
 			if c.mode == "plan" {
 				st.AppMode = c.mode
 			}
@@ -1078,11 +1051,11 @@ func (n *Node) engineSwitchedTo(ctx context.Context, c *engineCarry, newID strin
 	}
 	if old {
 		n.switches().setPending(c.id, nil)
-		if p.from == "codex" {
+		if p.from.Route == harness.StartCodex {
 			n.forgetCodexJoin(c.id)
 		}
 	}
-	if p.to == "claude" {
+	if p.to.Route == harness.StartClaude {
 		n.noteSwitchedModel(newID, c.ps)
 	}
 	if p.a.Tokens[personaTabToken] == c.id {

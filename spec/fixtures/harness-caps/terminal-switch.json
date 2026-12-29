@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "claude",
+      "definition": "HarnessCapabilities",
+      "sample": {
+        "send_while_busy": "persona_fifo",
+        "model_switch_policy": "live",
+        "launcher_switch_policy": "resume",
+        "engine_handoff_target": "codex"
+      },
+      "pick": {
+        "from": "claude",
+        "launcher": "cx",
+        "effort": "xhigh"
+      },
+      "input": "Check the compiled sample."
+    },
+    {
+      "name": "codex",
+      "definition": "HarnessCapabilities",
+      "sample": {
+        "send_while_busy": "persona_fifo",
+        "model_switch_policy": "next_turn",
+        "engine_handoff_target": "claude"
+      },
+      "pick": {
+        "from": "codex",
+        "launcher": "claude",
+        "effort": "high"
+      },
+      "input": "Review the sample output."
+    }
+  ]
+}

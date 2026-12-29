@@ -12,7 +12,7 @@ import { t } from "../i18n";
 import { ApiError, credentialOwner, errorText, HubTimeoutError, onCredentialChange } from "./api";
 import { agentId, sessionAgent } from "./agent-kind";
 import { modelShort } from "./context-usage";
-import { sessionCan, stateOf } from "./format";
+import { stateOf } from "./format";
 import type { AssistantLauncher } from "./assistant-chat";
 import {
   ALL_EFFORTS, defaultModel, forgetCustomModel, launcherModels, listedModel, machineLaunchers, MODEL_PICKER_READ_MS, modelName, withoutCustom, type AgentModel, type LauncherDefault, type LauncherModels, type UnavailableLauncher,
@@ -365,19 +365,6 @@ export const sessionEngine = (s: Session): string => agentId(sessionAgent(s).age
 /** The hub moves a running Agent between Claude Code and Codex with the user's next message (#5054,
  *  AGENTS/protocol/protocol.md). */
 export const ENGINE_SWITCH_FEATURE = "engine_switch";
-
-/** Whether `s` may move to the other engine on a hub with ENGINE_SWITCH_FEATURE: a running Claude Code Agent whose model
- *  the app switches in a terminal (as for another launcher, #5035), or a Codex Agent in a terminal (its own row: a Codex
- *  app thread or a runtime's session has a source; a runtime's Claude Code switches its model there, not its engine,
- *  #8142). The node refuses the rest (`switch_unsupported`). */
-export function engineSwitchable(s: Session): boolean {
-  if (harnessCapabilities(s).engine_handoff_target) {
-    return !s.assistant && !s.is_subagent && !s.archived && sessionCan(s, "send") && stateOf(s) !== "offline";
-  }
-  const behavior = sessionHarnessBehavior(s);
-  if (behavior.terminalModel) return !s.source_kind && canSwitchModel(s);
-  return Boolean(behavior.handoff) && !s.assistant && !s.source_kind && Boolean(s.pane_id) && sessionCan(s, "send") && stateOf(s) !== "offline";
-}
 
 /** What the panel can change on the session now: its model (Claude Code in a terminal, a runtime that says so), its effort (a
  *  Codex thread on its app-server too). */

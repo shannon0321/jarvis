@@ -169,6 +169,10 @@ model, effort and permission changes, interruption, steering and slash commands.
 channels it supports and advertises those capabilities. Native protocol differences stay in the adapter, behind the
 Persona ↔ CLI boundary. Keep launcher- or model-specific parsing out of the Web and Hub.
 
+**Rule.** A terminal adapter projects the engine's switch policy only for operations its pane driver supports.
+Keep a runtime's negotiated choices intact. **Reject** granting a terminal a managed-only operation or filling a
+missing target by name when either switch field was declared. Only legacy terminal rows need inference.
+
 The fast gate (`scripts/ci/cli_channels.py`) counts the places in the server and the Web that choose by a CLI's name,
 outside its adapter, the table of the CLIs (`server/internal/harnesspolicy`) and the marks. A change may move them and
 remove them; it may not add to them.

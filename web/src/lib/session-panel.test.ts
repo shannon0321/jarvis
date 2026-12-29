@@ -4,7 +4,9 @@
 // `pending` and its warning note, picking the session's own launcher drops it first; another engine, a Codex thread and
 // an older hub stay as before. Also what the pill says of the pending switch, and which send refusals are the switch's.
 import { describe, expect, it } from "vitest";
+import moves from "../../../spec/fixtures/harness-caps/terminal-switch.json";
 import { t } from "../i18n";
+import { decodeSessionRow } from "./session-row-decoder";
 import { ApiError } from "./api";
 import type { LauncherModels } from "./launcher-models";
 import { rowSetup, shownEffort } from "./model-panel";
@@ -325,6 +327,37 @@ describe("a session a runtime runs", () => {
 describe("a launcher of the other engine", () => {
   const engine: PanelOptions = { switching: true, engineSwitch: true };
   const terminalCodex = (x: Partial<Session> = {}) => session({ agent: "codex", launcher: "cx", model: "gpt-5.5", effort: "medium", pane_id: "w1:p2", ...x });
+
+  it.each(moves.cases)("replays the $name terminal pick on the node's advertised route", ({ name: agent, sample: harness, pick }) => {
+    const s = decodeSessionRow({ session_id: "s1", status: "idle", agent, launcher: pick.from, pane_id: "p1",
+      capabilities: { send: true, terminal: true, harness } }, "test")!;
+    expect(provider(s, pick.launcher, engine).unavailable).toBeUndefined();
+    expect(pickPlan(s, { provider: pick.launcher, model: raw(pick.launcher)!.models[0].id, effort: pick.effort }, raw, engine)).toEqual([pick]);
+    if (!harness.launcher_switch_policy) {
+      expect(pickPlan(s, { provider: "cx", model: "gpt-5.5" }, raw, engine)).toBeNull();
+    }
+  });
+
+  it("uses terminal inference only when both switch fields are absent", () => {
+    const caps = { send_while_busy: "persona_fifo", model_switch_policy: "live" } as const;
+    const runtime = { source_kind: "runtime", started_by_persona: true } as const;
+    const explicit = { ...caps, launcher_switch_policy: "resume", engine_handoff_target: "codex" };
+    for (const x of [
+      { archived: true }, { is_subagent: true },
+      { capabilities: { send: true, harness: { ...caps, launcher_switch_policy: "resume" } } },
+      { ...runtime, capabilities: { send: true, harness: { ...caps, engine_handoff_target: "codex" } } },
+      { ...runtime, started_by_persona: false, capabilities: { send: true, harness: explicit } },
+    ]) {
+      const s = session(x);
+      expect(provider(s, "cx", engine).unavailable).toBeDefined();
+      expect(pickPlan(s, { provider: "cx", model: "gpt-5.5" }, raw, engine)).toBeNull();
+    }
+    for (const x of [{}, runtime]) {
+      const s = session({ ...x, capabilities: { send: true, harness: explicit } });
+      expect(provider(s, "cx", engine).unavailable).toBeUndefined();
+      expect(pickPlan(s, { provider: "cx", model: "gpt-5.5" }, raw, engine)).toEqual([{ launcher: "cx", from: "claude" }]);
+    }
+  });
 
   it("is picked on a hub that moves the conversation there, and needs a new conversation without it", () => {
     const cx = provider(session(), "cx", engine);

@@ -10,6 +10,7 @@
 // effort and speed only. Loaded with the panel, not with the composer.
 import { harnessCapabilities, sessionHarnessBehavior, stagesModelChange } from "./harness-capabilities";
 import { t } from "../i18n";
+import { sessionCan, stateOf } from "./format";
 import { agentId, agentName } from "./agent-kind";
 import { defaultModel, launcherAgent, modelName, typedModelOffered, type AgentModel, type LauncherModels } from "./launcher-models";
 import { launcherBlock, launcherWarning } from "./launcher-health";
@@ -18,7 +19,7 @@ import { cleanSetup, type PanelConfig, type PanelModel, type PanelProvider, type
 import { canQueueTerminalEffort, canSwitchModel, isCurrentModel, modelBusy, sessionLauncher } from "./model-switch";
 import { launcherTitle, providerTitle } from "./provider-names";
 import { effortTitle } from "./session-actions";
-import { currentModelRow, engineSwitchable, modelLabel, namesEfforts, pendingEngine, rowEfforts, sessionEngine, sessionSwitches, type ModelList } from "./session-models";
+import { currentModelRow, modelLabel, namesEfforts, pendingEngine, rowEfforts, sessionEngine, sessionSwitches, type ModelList } from "./session-models";
 import type { Launcher, Session } from "./types";
 
 const hasFast = (s: Session) => Boolean(s.service_tiers?.some((x) => x.id === "priority"));
@@ -69,17 +70,20 @@ export interface PanelOptions {
   displayModel?: string;
 }
 
-/** Whether `s` may move to another launcher of its engine: on a hub that does it, a Claude Code Agent whose model the
- *  app switches in a terminal (a runtime's session switches only its model; the node refuses the rest,
- *  `switch_unsupported`, #8142). */
-const switchesLauncher = (s: Session, o: PanelOptions): boolean =>
-  Boolean(o.switching) && !s.assistant && !s.is_subagent && !s.archived && canSwitchModel(s) &&
-  (Boolean(harnessCapabilities(s).launcher_switch_policy) || !s.source_kind && sessionHarnessBehavior(s).terminalModel === true);
-
-/** Whether `s` may move to a launcher of `engine`, the other engine, with its next message (#5054). */
-const switchesEngine = (s: Session, engine: string, o: PanelOptions): boolean =>
-  Boolean(o.engineSwitch) && engine !== "" &&
-  engine === (harnessCapabilities(s).engine_handoff_target ?? sessionHarnessBehavior(s).handoff) && engineSwitchable(s);
+/** The panel and its request use one decision. Only terminal peers predating both fields need inference. */
+function canMoveTo(s: Session, engine: string, o: PanelOptions): boolean {
+  if (s.assistant || s.is_subagent || s.archived || !sessionCan(s, "send") || stateOf(s) === "offline") return false;
+  const { launcher_switch_policy: policy, engine_handoff_target: target } = harnessCapabilities(s);
+  const same = engine === sessionEngine(s);
+  if (same ? !o.switching : !o.engineSwitch) return false;
+  if (s.source_kind && (s.source_kind !== "runtime" || !s.started_by_persona || !policy)) return false;
+  if (policy !== undefined || target !== undefined) {
+    return same ? Boolean(policy) && canSwitchModel(s) : engine === target;
+  }
+  const legacy = sessionHarnessBehavior(s);
+  if (legacy.terminalModel) return canSwitchModel(s) && (same || engine === legacy.handoff);
+  return !same && Boolean(s.pane_id) && engine === legacy.handoff;
+}
 
 /** The panel's providers and state for `s`: `launchers` the computer's (undefined before they are read), `listOf` what
  *  was read for each. The session's own launcher is always there, at its place in the list or first. */
@@ -87,7 +91,6 @@ export function sessionPanel(s: Session, launchers: Launcher[] | undefined, list
   const own = sessionLauncher(s);
   const engine = sessionEngine(s);
   const modelSwitch = canSwitchModel(s);
-  const switching = switchesLauncher(s, o);
   const all = launchers ?? [];
   const names = all.some((l) => l.name === own) ? all.map((l) => l.name) : [own, ...all.map((l) => l.name)];
   const ownList = listOf(own).list;
@@ -100,7 +103,7 @@ export function sessionPanel(s: Session, launchers: Launcher[] | undefined, list
     const kind = mine ? engine : agentId(launcherAgent(name, all, e.list));
     // another launcher of the engine, on a hub that switches to it with the next message; or one of the other engine, on
     // a hub that moves the conversation there (#5054)
-    const other = !mine && ((switching && kind === engine) || switchesEngine(s, kind, o));
+    const other = !mine && canMoveTo(s, kind, o);
     const launcher = all.find((l) => l.name === name);
     const defaultRow = currentModelRow(e.list?.models ?? [], launcher?.model) ?? defaultModel(e.list?.models ?? []);
     const defaultName = defaultRow ? (defaultRow.resolved ? modelLabel(defaultRow.resolved) : modelName(defaultRow)) : launcher?.model ? modelLabel(launcher.model) : undefined;
@@ -210,7 +213,7 @@ export function launcherEngine(name: string, list: LauncherModels | null | undef
 /** A pick on another launcher: the switch the next message carries out; nothing when that very switch waits already. */
 function switchPlan(s: Session, config: PanelConfig, list: LauncherModels | null | undefined, o: PanelOptions): ModeStep[] | null {
   const kind = launcherEngine(config.provider, list, o) ?? sessionEngine(s);
-  if (kind === sessionEngine(s) ? !switchesLauncher(s, o) : !switchesEngine(s, kind, o)) return null;
+  if (!canMoveTo(s, kind, o)) return null;
   const row = list?.models.find((m) => m.id === config.model);
   if (!row && !validModelId(config.model)) return null;
   const model = row?.default ? undefined : config.model;

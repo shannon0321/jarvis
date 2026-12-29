@@ -306,7 +306,7 @@ func (n *Node) launcherModes(ctx context.Context, id, launcher, from, model, mod
 // is not running: what launcherModes takes its own launcher by.
 func (n *Node) liveEngine(id string) string {
 	if a, live := n.agent(id); live {
-		return agentEngine(a)
+		return n.nativeHarness(a.Agent).TerminalSwitch().Agent
 	}
 	return "claude"
 }
@@ -319,15 +319,15 @@ func (n *Node) switchEngine(ctx context.Context, id, launcher string) (string, e
 	if !live {
 		return "", nil
 	}
-	from := agentEngine(a)
-	if from == "" {
+	target := n.nativeHarness(a.Agent).TerminalSwitch().HandoffTarget
+	if target == "" {
 		return "", nil
 	}
 	to, err := n.launcherEngine(ctx, launcher)
 	if err != nil {
 		return "", err
 	}
-	if (to == "claude" || to == "codex") && to != from {
+	if to == target {
 		return to, nil
 	}
 	return "", nil
@@ -426,7 +426,8 @@ func (n *Node) switchSession(ctx context.Context, id string, engine bool) (host.
 	if !live {
 		return a, nil, ref, n.noPaneForModes(id) // a claude in a terminal Persona does not drive
 	}
-	if a.Agent != "" && a.Agent != "claude" && (!engine || a.Agent != "codex") {
+	moves := n.nativeHarness(a.Agent).TerminalSwitch()
+	if engine && moves.HandoffTarget == "" || !engine && moves.LauncherPolicy == "" {
 		return a, nil, ref, unsupported(a.Agent + " runs in this terminal")
 	}
 	h, ref, err := n.paneHost(a.PaneID)

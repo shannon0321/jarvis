@@ -384,12 +384,6 @@ func pickFor(t *testing.T, n *Node, id string, params map[string]any) error {
 	return err
 }
 
-// The user's next message moves the conversation to Codex: the claude is quit in its pane and Codex started in the
-// same shell through codex-start, in the conversation's folder, with the handoff block and then the user's words as
-// its first message (nothing typed a second time). The new thread's record names the Claude Code stretch it continues
-// and the model and effort picked (what a resume runs), the old session's names none, and the list shows the conversation once: the Codex row, with the conversation's
-// title. The to-do the claude's pane was linked to is handed on (persona_from), and the pane Persona opened for the
-// old session is marked as the new one's.
 // The list leaves out every session named in another listed row's history, never the row itself, and of two records
 // that still name each other the one switched away from last wins; the row shows its first stretch's title unless its
 // own is manual.
@@ -549,6 +543,9 @@ func TestEngineSwitchStopsWhenTheFirstPromptIsUnconfirmed(t *testing.T) {
 	}
 	if starts := typedStarts(f, "w1:p1"); len(starts) != 1 || !strings.Contains(starts[0], "--resume "+sidA) {
 		t.Fatalf("typed %q", starts)
+	}
+	if prompts := promptsTo(f); len(prompts) != 1 || strings.Count(prompts[0], "and now?") != 1 {
+		t.Fatalf("unconfirmed first input: %q", prompts)
 	}
 	if st, _ := n.state.Get(sidA); len(st.EngineHistory) != 2 || st.EngineHistory[1].SessionID != sidB || st.PendingSwitch != nil {
 		t.Errorf("the resumed session's record = %+v", st)
@@ -792,5 +789,163 @@ func TestEngineSwitchLooksAgainBeforeTheQuit(t *testing.T) {
 	}
 	if starts := typedStarts(f, "w1:p1"); len(starts) != 1 || !sessionIDArg.MatchString(starts[0]) {
 		t.Fatalf("typed %q", starts)
+	}
+}
+
+// The panel consumes the same descriptors and emits these session.modes requests.
+func TestTerminalSwitchReplay(t *testing.T) {
+	var replay struct {
+		Cases []struct {
+			Name   string
+			Sample proto.HarnessCapabilities
+			Pick   map[string]any
+			Input  string
+		}
+	}
+	b, err := os.ReadFile("../../../spec/fixtures/harness-caps/terminal-switch.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &replay); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range replay.Cases {
+		t.Run(step.Name, func(t *testing.T) {
+			var n *Node
+			var f *fakeHerdr
+			var cwd string
+			var id, parked string
+			files := make(chan codexStartFile, 2)
+			if step.Name == "claude" {
+				var home string
+				n, f, home, cwd, _ = switchNode(t, proto.StatusIdle, nil)
+				id, parked = sidA, switchedThread
+				n.codices = newCodexRegistry()
+				n.codices.scan = func() []codexProcess { return nil }
+				n.configureCodex(proto.CodexConfig{})
+				writeThread(t, home, parked, cwd, "Original request")
+				n.state.SetEngineHistory(id, []proto.EngineLeg{{SessionID: parked, Agent: "codex", Until: time.Now().UTC()}})
+				f.after(func(c herdrCall) {
+					if c.Method != "pane.send_input" {
+						return
+					}
+					if match := startFileRE.FindStringSubmatch(str(c.Params["text"])); match != nil {
+						raw, err := os.ReadFile(match[1])
+						if err != nil {
+							t.Error(err)
+						}
+						var file codexStartFile
+						if err := json.Unmarshal(raw, &file); err != nil {
+							t.Error(err)
+						}
+						files <- file
+						f.setScreens("w1:p1", cxReady, cxReady)
+						f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", parked, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")}, nil))
+					}
+				})
+			} else {
+				n, f, _, cwd, _ = codexSwitchNode(t)
+				id, parked = sidB, sidA
+				claudeComesUp(t, f, cwd, func(string) bool { return true })
+			}
+			row := rowOf(t, n, id)
+			h := row.Capabilities.Harness
+			if h.LauncherSwitchPolicy != step.Sample.LauncherSwitchPolicy || h.EngineHandoffTarget != step.Sample.EngineHandoffTarget ||
+				h.ModelSwitchPolicy != step.Sample.ModelSwitchPolicy || h.SendWhileBusy != step.Sample.SendWhileBusy {
+				t.Errorf("row switch capabilities = %+v", h)
+			}
+			if err := pickFor(t, n, id, step.Pick); err != nil {
+				t.Fatal(err)
+			}
+			if ps := rowOf(t, n, id).PendingSwitch; ps == nil || ps.Agent != step.Sample.EngineHandoffTarget || len(drove(f)) != 0 {
+				t.Fatalf("staged %+v, terminal %v", ps, drove(f))
+			}
+			quitsOn(f, "w1:p1", id, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, id))
+			if err := tellTo(t, n, id, step.Input); err != nil {
+				t.Fatal(err)
+			}
+			messages := promptsTo(f)
+			for len(files) > 0 {
+				file := <-files
+				args := strings.Join(file.Argv, " ")
+				if !strings.Contains(args, "resume "+parked) || !strings.Contains(args, "model_reasoning_effort="+str(step.Pick["effort"])) {
+					t.Errorf("resume args %q", file.Argv)
+				}
+				messages = append(messages, file.Prompt)
+			}
+			if len(messages) != 1 || strings.Count(messages[0], step.Input) != 1 || !strings.HasSuffix(messages[0], step.Input) || !strings.Contains(messages[0], `resumed="1"`) {
+				t.Fatalf("delivered %q", messages)
+			}
+			st, _ := n.state.Get(parked)
+			if legs := st.EngineHistory; len(legs) != 2 || legs[0].SessionID != parked || legs[1].SessionID != id || !legs[0].Until.Before(legs[1].Until) || n.pendingSwitch(id) != nil {
+				t.Fatalf("history after switch = %+v", legs)
+			}
+		})
+	}
+}
+
+func TestTerminalSwitchRechecksTheLauncherBeforeQuit(t *testing.T) {
+	n, f, _, _, _ := switchNode(t, proto.StatusIdle, nil)
+	if err := pick(t, n, map[string]any{"launcher": "cx", "effort": "ultra"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pick(t, n, map[string]any{"launcher": "cx", "effort": "imaginary"}); rpcCode(err) != "invalid_argument" {
+		t.Fatalf("unsupported start effort: %v", err)
+	}
+	if ps := n.pendingSwitch(sidA); ps == nil || ps.Effort != "ultra" {
+		t.Fatalf("lost prior pick: %+v", ps)
+	}
+	n.setManaged([]proto.ManagedLauncher{{Name: "cx", Agent: agyAgent, BaseURL: "https://example.com"}})
+	err := tell(t, n, "Keep this draft.", true)
+	if code, data := refusalOf(t, err); code != proto.CodeSwitchOtherAgent || data["delivered"] != deliveredNone || n.pendingSwitch(sidA) != nil || len(drove(f)) != 0 {
+		t.Fatalf("changed launcher: %v, %v, typed %v", err, data, drove(f))
+	}
+}
+
+func TestTerminalSwitchFailedStartRestoresWithoutInput(t *testing.T) {
+	n, f, _, cwd, _ := switchNode(t, proto.StatusIdle, nil)
+	if err := pick(t, n, map[string]any{"launcher": "cx", "from": "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	quitsToShell(f, cwd)
+	claudeComesUp(t, f, cwd, func(cmd string) bool { return strings.Contains(cmd, "--resume") })
+	err := tell(t, n, "Keep this draft.", true)
+	if code, data := refusalOf(t, err); code != proto.CodeSwitchFailed || data["delivered"] != deliveredNone {
+		t.Fatalf("rollback receipt: %v, %v", err, data)
+	}
+	starts := typedStarts(f, "w1:p1")
+	if len(starts) != 1 || !strings.Contains(starts[0], "--resume "+sidA) || len(promptsTo(f)) != 0 || n.pendingSwitch(sidA) != nil {
+		t.Fatalf("rollback: %q prompts %v", starts, promptsTo(f))
+	}
+}
+
+func TestTerminalSwitchLateThreadKeepsNewerPick(t *testing.T) {
+	n, f, home, cwd, _ := switchNode(t, proto.StatusIdle, nil)
+	pick := proto.PendingSwitch{Launcher: "cx", Agent: "codex", Effort: "high"}
+	plan, err := n.planEngineSwitch(t.Context(), sidA, pick)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := time.Now()
+	c := &engineCarry{id: sidA, plan: plan, ps: pick, legs: []proto.EngineLeg{{SessionID: sidA, Agent: "claude", Until: left}}}
+	n.mu.Lock()
+	delete(n.agents, sidA)
+	n.mu.Unlock()
+	n.state.SetPendingSwitch(sidA, &proto.PendingSwitch{Launcher: "work", At: left.Add(time.Second)})
+	f.reply("pane.process_info", map[string]any{"process_info": map[string]any{"foreground_processes": []any{map[string]any{"pid": 1, "name": "codex", "argv0": "codex"}}}})
+	const prompt = "Finish the sample."
+	writeThread(t, home, switchedThread, cwd, prompt)
+	old := lateCodexWait
+	lateCodexWait = time.Second
+	t.Cleanup(func() { lateCodexWait = old })
+	_, err = n.unconfirmedSwitch(t.Context(), c, "", prompt, unconfirmedStart(context.DeadlineExceeded))
+	if _, data := refusalOf(t, err); data["delivered"] != deliveredUnknown {
+		t.Fatalf("uncertain receipt %v", data)
+	}
+	n.firstWait.Wait()
+	st, _ := n.state.Get(switchedThread)
+	ps := n.pendingSwitch(sidA)
+	if len(st.EngineHistory) != 1 || st.EngineHistory[0].SessionID != sidA || st.ModelEffort != "high" || ps == nil || ps.Launcher != "work" || len(drove(f)) != 0 {
+		t.Fatalf("late thread: history %+v, newer pick %+v, typed %v", st.EngineHistory, ps, drove(f))
 	}
 }
