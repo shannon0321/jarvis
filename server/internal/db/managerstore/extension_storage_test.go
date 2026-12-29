@@ -211,7 +211,7 @@ func TestStorageConcurrentTransformsSerializeAcrossPools(t *testing.T) {
 	if _, err := d.ExtensionStorage(t.Context(), scope, fixtureInitial(), fixtureStorageUpdate("0")); err != nil {
 		t.Fatal(err)
 	}
-	other, err := openSets(t.Context(), d.Path(), db.AllSets)
+	other, err := openSets(t.Context(), d.Path(), db.ManagerSet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestStorageLockOrderAcrossInstallations(t *testing.T) {
 	if err := d.WriteRow(ctx, `UPDATE extension_storage_spaces SET extension_key=$2 WHERE plugin=$1 RETURNING id`, rowA.ID, rowB.ID).Scan(&activeA); err != nil {
 		t.Fatal(err)
 	}
-	other, err := openSets(ctx, d.Path(), db.AllSets)
+	other, err := openSets(ctx, d.Path(), db.ManagerSet)
 	if err != nil {
 		t.Fatal(err)
 	}

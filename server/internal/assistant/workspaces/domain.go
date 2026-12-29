@@ -72,6 +72,11 @@ func New(deps Dependencies) *Domain {
 	if deps.Canonical == nil {
 		deps.Canonical = func(id string) string { return id }
 	}
+	if deps.NodeCall == nil {
+		deps.NodeCall = func(context.Context, string, string, any, any) error {
+			return errors.New("workspaces: node call unavailable")
+		}
+	}
 	if deps.SessionsWhere == nil {
 		deps.SessionsWhere = func(string, func(*proto.Session) bool) ([]proto.Session, int) { return nil, 0 }
 	}

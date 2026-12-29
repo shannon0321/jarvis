@@ -129,7 +129,7 @@ func TestExtensionStorageQueueRenewDurabilityAndExactReplay(t *testing.T) {
 	firstResult := dbQueueRenewAcceptanceJSON(t, first)
 
 	// A separate pool must observe both the extended lease and its receipt.
-	other, err := openSets(context.Background(), database.Path(), db.AllSets)
+	other, err := openSets(context.Background(), database.Path(), db.ManagerSet)
 	if err != nil {
 		t.Fatal(err)
 	}

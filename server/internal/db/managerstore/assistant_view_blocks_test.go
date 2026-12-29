@@ -198,7 +198,7 @@ func TestAssistantViewErrorsPeekAndAck(t *testing.T) {
 		t.Fatalf("empty conversation %+v", got)
 	}
 	// Recorded problems survive a new connection (a hub restart).
-	d2, err := openSets(ctx, d.Path(), db.AllSets)
+	d2, err := openSets(ctx, d.Path(), db.ManagerSet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestAssistantViewErrorsPassMarkOrdersLateRecords(t *testing.T) {
 		t.Fatalf("after an older pass %v", got)
 	}
 	// The mark outlives the connection (a hub restart).
-	d2, err := openSets(ctx, d.Path(), db.AllSets)
+	d2, err := openSets(ctx, d.Path(), db.ManagerSet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +361,7 @@ func TestAssistantViewErrorsSameItemValidAndInvalidDoNotDeadlock(t *testing.T) {
 		}
 	}
 	// Left to themselves, with acks of the same reply in between, over two pools: never an error.
-	d2, err := openSets(ctx, d.Path(), db.AllSets)
+	d2, err := openSets(ctx, d.Path(), db.ManagerSet)
 	if err != nil {
 		t.Fatal(err)
 	}

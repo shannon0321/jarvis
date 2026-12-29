@@ -12,7 +12,7 @@ func TestFeedPageUpdatedCardsDoNotStarveProgress(t *testing.T) {
 	// DELETE removes the fixture rows but retains index pages that can change a
 	// later planner assertion after statistics refresh. Keep this bulk fixture
 	// in its own migrated clone, including its table/index/catalog state.
-	d, err := openSets(context.Background(), migratedDatabase(t, db.AllSets), db.AllSets)
+	d, err := openSets(context.Background(), migratedDatabase(t, db.ManagerSet), db.ManagerSet)
 	if err != nil {
 		t.Fatal(err)
 	}

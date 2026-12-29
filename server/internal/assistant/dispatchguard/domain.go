@@ -114,15 +114,13 @@ type Dependencies struct {
 	Logf  func(string, ...any)
 }
 
-// Domain owns policy evaluation, its in-memory fallback for storeless tests, and its clock.
+// Domain owns policy evaluation and its clock.
 type Domain struct {
 	store func() Store
 	logf  func(string, ...any)
 
 	mu    sync.Mutex
 	clock func() time.Time
-	set   bool
-	value Policy
 }
 
 // New constructs a dispatchguard Domain.
@@ -165,16 +163,14 @@ func (d *Domain) now() time.Time {
 	return fn().UTC()
 }
 
-// Load reads the active policy from the backing store, or the in-memory fallback when no store is attached.
+// Load reads the active policy from the backing store, or reports none when no store is attached.
 func (d *Domain) Load(ctx context.Context) (Policy, bool, error) {
 	if st := d.store(); st != nil {
 		var g Policy
 		ok, err := st.Setting(ctx, SettingKey, &g)
 		return g, ok, err
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.value.Clone(), d.set, nil
+	return Policy{}, false, nil
 }
 
 func allTools() map[string]bool {

@@ -45,7 +45,7 @@ func attachReadOnlySets(ctx context.Context, path string, sets db.Sets) (*Store,
 
 func open(t testing.TB) *Store {
 	t.Helper()
-	d, err := openSets(t.Context(), dbtest.Path(t), db.AllSets)
+	d, err := openSets(t.Context(), dbtest.Path(t), db.ManagerSet)
 	if err != nil {
 		t.Fatal(err)
 	}

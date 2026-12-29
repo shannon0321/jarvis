@@ -19,7 +19,7 @@ func TestStorageDurabilityAfterPoolRestartAndFailedCommit(t *testing.T) {
 	if _, err := d.ExtensionStorage(ctx, scope, fixtureInitial(), fixtureStorageUpdate("durable")); err != nil {
 		t.Fatal(err)
 	}
-	other, err := openSets(ctx, d.Path(), db.AllSets)
+	other, err := openSets(ctx, d.Path(), db.ManagerSet)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -460,7 +460,7 @@ func New(o Options) *Service {
 			return out
 		},
 		HasMachine:    func(id string) bool { return s.devs != nil && s.devs.Has(id) },
-		Canonical:     func(id string) string { return s.devs.Canonical(id) },
+		Canonical:     s.canonical,
 		NodeCall:      s.nodeCall,
 		SessionsWhere: s.nodeSessionsWhere,
 		RequestLang:   s.requestLang,

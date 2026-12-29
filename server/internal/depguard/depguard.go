@@ -51,7 +51,7 @@ var Shared = []string{"internal/acceptloop", "internal/aiwire", "internal/apierr
 	"internal/textfmt", "internal/tokenuse", "internal/transcript", "internal/turnmodel", "internal/update"}
 
 // HubExceptions are manager-side packages the hub still links, and may only shrink: internal/extension (and what it
-// pulls in) for the looks the hub serves and the database's extension types, until extensions are a part of their own.
+// pulls in) for the looks the hub serves, until extensions are a part of their own.
 var HubExceptions = []string{"internal/extension", "internal/extension/egress", "internal/extension/sandbox",
 	"internal/extension/sourcevalidate"}
 
