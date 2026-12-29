@@ -25,6 +25,6 @@
   "repo_context_path": "Path: {path}",
   "repo_context_url": "URL: {url}",
   "repo_context_purpose": "Purpose: {purpose}",
-  "search_main": "Search tasks, Agents, skills and files",
+  "search_main": "Search People, tasks, Agents, skills and files",
   "search_skills": "Search skills, files and sessions"
 }

@@ -83,7 +83,7 @@ export function parse(path: string, search = ""): Route {
   if (p[0] === "overview") return { name: "home" };
   if (p[0] === "assistant") return { name: "profile" };
   if (p[0] === "welcome") return { name: "welcome" };
-  if (p[0] === "chat" && p[1] && !p[2]) return { name: "chat", id: p[1] };
+  if ((p[0] === "chat" || p[0] === "rooms") && p[1] && !p[2]) return { name: "chat", id: p[1] };
   if (p[0] === "people" && !p[1]) return { name: "people" };
   if (p[0] === "routines") return { name: "routines" };
   if (p[0] === "inbox" && !p[1]) return { name: "inbox" };

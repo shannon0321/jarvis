@@ -1,9 +1,7 @@
 package assistant
 
-// A workspace the user @-mentioned in the assistant's composer (#5594): the
-// client sends <persona-context kind="workspace" title="…" machine="<id>" cwd="<folder>"> in front of the message, and
-// here the block becomes what the assistant needs to work there — the computer and folder to dispatch to, the
-// knowledge base's projects there and the agents that worked there lately.
+// Leading composer references give the assistant the workspace to dispatch to or the shared chat to read.
+// The original room address stays in its tag so the transcript still links to the same chat.
 
 import (
 	"context"
@@ -34,15 +32,15 @@ const (
 	workspaceListWait = 3 * time.Second
 )
 
-// fillWorkspaces is withWorkspaces, and whether text holds only the user's own words after it (own, secret_handoff.go
-// handoffUserTurn): every block at its start was a workspace mention it wrote anew, naming only the kind "workspace" (as
+// fillMentions expands leading workspace and Main chat references. Only fully resolved workspaces count
+// as the user's own words for secret handoff. Each must name only the kind "workspace" (as
 // its own attribute, not data-kind), and no other context block is anywhere in it. A block an app put in it carries
 // someone else's words (a mail or a Lark message handed on from the Inbox, a page's selection used as context or for an
 // AI edit, another conversation's message, a document, a to-do's decisions): such a message is not the user's asking,
 // whoever sent it (the decision on #3962).
-func (s *Service) fillWorkspaces(ctx context.Context, text string) (filled string, own bool) {
-	if !strings.Contains(text, `kind="workspace"`) {
-		return text, !contextTagRe.MatchString(text)
+func (s *Service) fillMentions(ctx context.Context, text string, main bool) (filled string, own bool) {
+	if !contextTagRe.MatchString(text) {
+		return text, true
 	}
 	own = true
 	var b strings.Builder
@@ -55,14 +53,21 @@ func (s *Service) fillWorkspaces(ctx context.Context, text string) (filled strin
 		block := rest[:m[1]]
 		tag := rest[m[2]:m[3]]
 		attrs := contextAttrs(tag)
-		replaced := false
-		if attrs["kind"] == "workspace" {
+		workspace := false
+		switch attrs["kind"] {
+		case "context":
+			// Keep the original address and any other attributes. A resend already carries the note.
+			id := attrs["room_id"]
+			if main && strings.HasPrefix(id, "room_") && attrs["url"] == "/rooms/"+id && strings.TrimSpace(rest[m[4]:m[5]]) == "" {
+				block = rest[:m[4]] + "\n" + prompts.RenderRoomMention() + "\n" + rest[m[5]:m[1]]
+			}
+		case "workspace":
 			if filled, ok := s.workspaceBlock(ctx, attrs); ok {
 				lead := block[:len(block)-len(strings.TrimLeft(block, " \t\r\n"))]
-				block, replaced = lead+filled, true
+				block, workspace = lead+filled, true
 			}
 		}
-		own = own && replaced && onlyWorkspaceKind(tag)
+		own = own && workspace && onlyWorkspaceKind(tag)
 		b.WriteString(block)
 		rest = rest[m[1]:]
 	}

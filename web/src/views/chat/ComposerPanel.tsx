@@ -75,6 +75,7 @@ export type MentionRow =
   | { kind: "skill"; id: string; skill: MentionSkill }
   | { kind: "file"; id: string; name: string; detail: string; insert: string; dir: boolean }
   | { kind: "workspace"; id: string; name: string; detail: string; workspace: Workspace }
+  | { kind: "room"; id: string; name: string }
   | { kind: "task"; id: string; name: string; detail: string; todo: Todo }
   | RepositoryMentionRow
   | { kind: "session"; id: string; name: string; detail: string; session: Session };
@@ -120,7 +121,7 @@ function useSessionCatalog(enabled: boolean) {
 }
 
 export interface AssistantMentions {
-  tasks?: (query: string, limit: number) => MentionRow[];
+  references?: (query: string, limit: number) => MentionRow[];
   rows: (query: string) => MentionRow[];
   browsingRows?: (query: string) => MentionRow[];
   loading: boolean;
@@ -142,11 +143,13 @@ export function useMentionRows(query: string, source: MentionSource | undefined,
       const machine = known.get(id);
       return machine ? [machine.name, machine.hostname].join(" ") : id;
     };
-    return otherSessions(pool, source?.self, query, machineSearch).map((s) => ({
-      kind: "session", id: `session:${s.machine_id}/${s.session_id}`, name: sessionTitle(s),
-      detail: sessionDetail(s, known.get(s.machine_id)?.name || s.machine_id), session: s,
-    }));
-  }, [pool, source?.self, query, machines]);
+    return otherSessions(pool, source?.self, query, machineSearch)
+      .filter(s => !assistant?.references || s.origin !== "room")
+      .map((s) => ({
+        kind: "session", id: `session:${s.machine_id}/${s.session_id}`, name: sessionTitle(s),
+        detail: sessionDetail(s, known.get(s.machine_id)?.name || s.machine_id), session: s,
+      }));
+  }, [pool, source?.self, query, machines, assistant?.references]);
   // Composer remounts this panel when the execution environment changes.
   const cache = useRef(new Map<string, FsListing | null>());
   const [, setTick] = useState(0);
@@ -191,7 +194,7 @@ export function useMentionRows(query: string, source: MentionSource | undefined,
       const term = query.toLowerCase();
       return source.addresses.filter((r) => r.name.toLowerCase().startsWith(term) || r.detail.toLowerCase().startsWith(term));
     }
-    const tasks = assistant?.tasks?.(query, query.trim() ? MAX_ROWS : EMPTY_PER_GROUP) ?? [];
+    const references = assistant?.references?.(query, query.trim() ? MAX_ROWS : EMPTY_PER_GROUP) ?? [];
     if (target) {
       const entries = (listing?.entries ?? []).filter((e) => nameMatches(e.name, target.filter));
       const ordered = [...byPrefix(entries.filter((e) => e.dir), (e) => e.name, target.filter), ...byPrefix(entries.filter((e) => !e.dir), (e) => e.name, target.filter)];
@@ -204,7 +207,7 @@ export function useMentionRows(query: string, source: MentionSource | undefined,
         dir: e.dir,
       }));
       const repoRows = assistant?.browsingRows ? assistant.browsingRows(query) : [];
-      return [...tasks, ...[...fileRows, ...repoRows].slice(0, MAX_ROWS), ...sessionRows];
+      return [...references, ...[...fileRows, ...repoRows].slice(0, MAX_ROWS), ...sessionRows];
     }
     const q = query.toLowerCase();
     const out: MentionRow[] = [];
@@ -225,7 +228,7 @@ export function useMentionRows(query: string, source: MentionSource | undefined,
     }
     // A large skill inventory must not crowd the existing resource groups out of the empty panel.
     const matches: MentionRow[] = matchingSkills(skills ?? [], q).map(skill => ({ kind: "skill", id: `skill:${skill.id}`, skill }));
-    return [...tasks, ...matches, ...(q.trim() ? out : firstOfEach(out)).slice(0, MAX_ROWS), ...sessionRows];
+    return [...references, ...matches, ...(q.trim() ? out : firstOfEach(out)).slice(0, MAX_ROWS), ...sessionRows];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, source, listing, cwd, files, assistant, skills, sessionRows]);
 
@@ -274,7 +277,7 @@ export function ComposerPanel({
 }) {
   const [search, setSearch] = useState("");
   const q = from === "plus" ? search : query;
-  const searchLabel = t(assistant?.tasks ? "chat-composerpanel.search_main" : source?.skills ? "chat-composerpanel.search_skills" : "chat-composerpanel.search");
+  const searchLabel = t(assistant?.references ? "chat-composerpanel.search_main" : source?.skills ? "chat-composerpanel.search_skills" : "chat-composerpanel.search");
   const browsing = Boolean(source && browseTarget(q, source.cwd));
   const empty = !q.trim();
   const catalog = useSkillCatalog(source?.skills, machineId, source?.cwd, memory);
@@ -355,7 +358,7 @@ export function ComposerPanel({
   const group = (e: Entry) => {
     if (e.kind === "action") return t("chat-composerpanel.add");
     if (e.row.kind === "address") return e.row.group;
-    return t(({ task: "chat-composerpanel.tasks", skill: "chat-composerpanel.skills", file: "chat-composerpanel.files",
+    return t(({ task: "chat-composerpanel.tasks", room: "rooms.people", skill: "chat-composerpanel.skills", file: "chat-composerpanel.files",
       session: "chat-composerpanel.sessions", workspace: "chat-composerpanel.workspaces",
       repository: "chat-composerpanel.repositories" } as const)[e.row.kind]);
   };
@@ -386,13 +389,14 @@ export function ComposerPanel({
       </button>
     );
     if (r.kind === "skill") return <SkillRow skill={r.skill} common={common} />;
-    if (r.kind === "session" || r.kind === "task") {
+    if (r.kind === "session" || r.kind === "task" || r.kind === "room") {
+      const detail = r.kind === "room" ? "" : r.detail;
       return (
-        <button key={r.id} {...common} aria-label={`${r.name} · ${r.detail}`} className="relative flex min-h-11 w-full items-center gap-2 rounded-control px-2.5 py-1 text-left text-sm text-ink">
-          <Icon name={r.kind === "task" ? "todo" : "chat"} size={16} className="shrink-0 text-ink-3" />
+        <button key={r.id} {...common} aria-label={detail ? `${r.name} · ${detail}` : r.name} className="relative flex min-h-11 w-full items-center gap-2 rounded-control px-2.5 py-1 text-left text-sm text-ink">
+          <Icon name={({ task: "todo", session: "chat", room: "users" } as const)[r.kind]} size={16} className="shrink-0 text-ink-3" />
           <span className="grid min-w-0 gap-px">
             <span className="truncate">{highlightedName(r.name)}</span>
-            <span className="truncate text-xs text-ink-3">{r.detail}</span>
+            {detail && <span className="truncate text-xs text-ink-3">{detail}</span>}
           </span>
         </button>
       );

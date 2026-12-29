@@ -107,6 +107,9 @@ type RoomRead struct {
 	Next      int64 // read on after this
 }
 
+// RenderRoomMention tells Main how to use a shared chat address from the composer.
+func RenderRoomMention() string { return render("rooms/mention", nil) }
+
 // RenderRoomRead is that answer.
 func RenderRoomRead(d RoomRead) string { return render("rooms/read", d) }
 

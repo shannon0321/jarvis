@@ -24,6 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomstest"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
@@ -495,6 +496,63 @@ func TestWhatAColleaguesWordsMayStartAlone(t *testing.T) {
 	task["title"] = "Push the fix now"
 	if out, _ := r.call(session, "task_plan", map[string]any{"tasks": []any{task}}); strings.Contains(out, "outside content") {
 		t.Fatalf("the owner's turn asked: %s", out)
+	}
+}
+
+// Replay the exact Main composer selection from MentionSessions.test.tsx through the Manager.
+func TestMainReceivesRoomMention(t *testing.T) {
+	r := newRoomFixture(t)
+	raw, err := os.ReadFile("../../../spec/fixtures/cockpit/room_mention.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := strings.TrimSpace(string(raw))
+	send := func(text string) string {
+		t.Helper()
+		out, err := r.s.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: "conv1", Params: map[string]any{"text": text}})
+		if err != nil || out["is_main"] != true {
+			t.Fatalf("Main send: %v, %v", out, err)
+		}
+		return out["text"].(string)
+	}
+	text := send(message)
+	quote := leadingContextRe.FindStringSubmatch(text)
+	if len(quote) != 3 || !strings.Contains(quote[2], "room_read") || !strings.Contains(quote[2], "room_send") {
+		t.Fatalf("missing room tool guidance in Main: %s", text)
+	}
+	attrs := contextAttrs(quote[1])
+	if attrs["room_id"] != testRoom || attrs["url"] != "/rooms/"+testRoom || attrs["title"] != "Bob & Kira" || !strings.HasSuffix(text, "\n\nWhat changed?") {
+		t.Fatalf("lost room address or owner text: %s", text)
+	}
+	if out, failed := r.call("conv1", "room_read", map[string]any{"room_id": attrs["room_id"]}); failed || !strings.Contains(out, "Kira") {
+		t.Fatalf("read mentioned chat: %s", out)
+	}
+	legacy := func(body string) string {
+		return compat.LegacyContextTags(strings.Replace(body, `kind="context"`, `kind="context" extra="preserved"`, 1))
+	}
+	if got := send(legacy(message)); got != legacy(text) {
+		t.Fatalf("legacy or unknown attributes changed: %s", got)
+	}
+	if send(text) != text || len(r.said(testRoom)) != 0 {
+		t.Fatal("replaying the reference changed the message or posted to the chat")
+	}
+}
+
+func TestRoomMentionScope(t *testing.T) {
+	s, f := newQuietService(t)
+	f.setSessions("server", proto.Session{SessionID: "side", Assistant: true})
+	const room = `<persona-context kind="context" title="Group" url="/rooms/` + testRoom + `" room_id="` + testRoom + `"></persona-context>`
+	for _, tc := range []struct{ session, text string }{
+		{"side", room},
+		{"conv1", "Example: " + room},
+		{"conv1", strings.Replace(room, testRoom, otherRoom, 1)},
+		{"conv1", strings.Replace(room, "></", ">quoted text</", 1)},
+		{"conv1", strings.Replace(room, `kind="context"`, `kind="forward"`, 1)},
+	} {
+		out, err := s.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: tc.session, Params: map[string]any{"text": tc.text}})
+		if err != nil || out["text"] != tc.text {
+			t.Errorf("%s: changed %q: %v, %v", tc.session, tc.text, out, err)
+		}
 	}
 }
 
@@ -1628,6 +1686,7 @@ func TestTheOwnersOutgoingRulesHoldForAChat(t *testing.T) {
 
 // The text a model reads about a shared chat.
 func TestGoldenRoomPrompts(t *testing.T) {
+	golden(t, "room_mention", prompts.RenderRoomMention())
 	people := prompts.RoomPeople{Owner: "Alice", Assistant: "Friday", Other: "Bob", OtherAssistant: "Kira", OtherTeam: "Billing"}
 	bob := prompts.RoomLine{Seq: 3, At: "05-06 14:27", Name: "Bob", Person: "Bob", Text: prompts.RoomText("@Friday can we move it?\nTo 21:30.")}
 	kira := prompts.RoomLine{Seq: 4, At: "05-06 14:28", Name: "Kira", Person: "Bob", Assistant: true, Text: prompts.RoomText("I asked.")}

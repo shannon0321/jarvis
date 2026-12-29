@@ -6,15 +6,19 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import roomMention from "../../../../spec/fixtures/cockpit/room_mention.txt?raw";
+import roomRows from "../../../../spec/fixtures/wire/rooms.json";
 import taskMention from "../../../../spec/fixtures/cockpit/task_mention.txt?raw";
 import { initI18n, t } from "../../i18n";
 import { MissionProvider } from "../cockpit/mission-context";
 import { getContexts } from "../../lib/links";
 import { parseUserText } from "../../lib/turn-input";
 import { loadPages } from "../../lib/lazy-page";
+import { recordSent } from "../../lib/send-history";
+import { decodeRoomRow } from "../../lib/rooms";
 import { runtimeSessions } from "../../lib/runtime-list";
 import { applyCompleteSessions, getState, reset } from "../../lib/store";
-import type { Session } from "../../lib/types";
+import type { RoomRow, Session } from "../../lib/types";
 import { Composer, type Outgoing } from "./Composer";
 import type { MentionSource } from "./ComposerPanel";
 
@@ -39,6 +43,12 @@ const TARGET = row("9AB0-preview", {
 /** The sidebar's title, whole. */
 const TARGET_LABEL = "devbox › Team Kanban TPM监控页面优化";
 
+let rooms: RoomRow[] = [];
+vi.mock("../../lib/rooms", async (orig) => ({
+  ...(await orig<typeof import("../../lib/rooms")>()),
+  useRooms: () => ({ rooms, here: true }),
+}));
+
 const api = vi.fn(async (path: string, _init?: unknown): Promise<unknown> => {
   if (path.startsWith("/sessions?")) return { sessions: LISTED, remove: [], total: LISTED.length, has_more: false, revision: "r1" };
   if (path === "/workspaces") return { workspaces: [] };
@@ -62,6 +72,7 @@ beforeAll(() => loadPages());
 beforeEach(async () => {
   Element.prototype.scrollIntoView ??= () => {}; // jsdom has none
   api.mockClear();
+  rooms = [];
   localStorage.clear();
   // a paging hub's list, read as the store reads it on hello (summary rows), and one chat opened here
   runtimeSessions.setSummary(true);
@@ -243,7 +254,7 @@ describe("@ other sessions on a paging hub (#12983)", () => {
   });
 });
 
-describe("Main task mentions", () => {
+describe("Main mentions", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("fine"), media: query, addEventListener() {}, removeEventListener() {} }));
@@ -272,6 +283,73 @@ describe("Main task mentions", () => {
     </MissionProvider>));
     return send;
   };
+
+  const sample = (name: string) => decodeRoomRow(roomRows.find(row => row.name === name)!.input)!;
+  it.each(["en", "zh-Hans"] as const)("attaches one shared chat by name, member or assistant in %s", async (lang) => {
+    const pair = sample("room_row_open"), group = sample("room_row_group");
+    rooms = [pair, group, sample("room_row_invited")];
+    act(() => applyCompleteSessions([row("shared", { origin: "room", title: "Bob & Kira", assistant: true })]));
+    const send = await show(lang);
+    const name = lang === "en" ? "Bob & Kira" : "Bob 和 Kira";
+    const path = "/rooms/" + pair.id;
+    await type("@");
+    expect([...host.querySelectorAll("[data-picker-group]")].map(el => el.textContent)).toContain(lang === "en" ? "People" : "成员");
+    expect(options()).not.toContain(t("rooms.invitation"));
+    await type("@Otto");
+    expect(options()).toHaveLength(0);
+    await type("@rollout Bob");
+    expect(options()).toEqual([expect.stringContaining("Rollout tonight")]);
+    key("Escape");
+    expect(options()).toHaveLength(0);
+    await type("");
+    await type("@kiRA");
+    expect(options()).toEqual([expect.stringContaining(name), expect.stringContaining("Rollout tonight")]);
+    key("ArrowDown");
+    expect(host.querySelector('[aria-selected="true"]')?.textContent).toContain("Rollout tonight");
+    key("ArrowUp");
+    key(lang === "en" ? "Tab" : "Enter");
+    expect(box().value).toBe("");
+    const chip = () => host.querySelectorAll(`a[href="${path}"]`);
+    expect(chip()).toHaveLength(1);
+    expect(chip()[0].textContent).toBe(name);
+    act(() => { vi.advanceTimersToNextFrame(); });
+    await type("@Bob");
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="option"]')!.click());
+    expect(chip()).toHaveLength(1);
+    await type("What changed?");
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-composer.send")}"]`)!.click());
+    const text = send.mock.calls[0][0].text;
+    expect(text).toBe(lang === "en" ? roomMention.trim() : roomMention.trim().replace("Bob &amp; Kira", name));
+    expect(chip()).toHaveLength(0);
+    key("ArrowUp");
+    expect(chip()).toHaveLength(1);
+    expect(box().value).toBe("What changed?");
+  });
+
+  it.each(["shared chat", "Agent"])("recalls the words without a private room address in another %s", async (target) => {
+    const send = vi.fn(async (_m: Outgoing) => true);
+    recordSent("persona-new", roomMention.trim().replace("Bob &amp; Kira", "Plan @Kira"));
+    await act(async () => root.render(<Composer draftKey="another" placeholder="" textOnly={target === "shared chat"} onSend={send} />));
+    await act(async () => {
+      box().focus();
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "r", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="option"]')!.click());
+    expect(box().value).toBe("What changed?");
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-composer.send")}"]`)!.click());
+    expect(send.mock.calls[0][0].text).toBe("What changed?");
+  });
+
+  it("keeps a group whose name is also a hidden context title, alongside a task of that name", async () => {
+    const group = sample("room_row_group");
+    rooms = [{ ...group, name: "Interjection" }];
+    const send = await show("en");
+    await type("Summarize @Interjection");
+    expect([...host.querySelectorAll("[data-picker-group]")].map(el => el.textContent)).toEqual(["People", "Tasks"]);
+    key("Enter");
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-composer.send")}"]`)!.click());
+    expect(parseUserText(send.mock.calls[0][0].text).contexts).toMatchObject([{ url: "/rooms/" + group.id }]);
+  });
 
   it("searches open and finished titles alongside skills and Agents, keeping each keyboard selection distinct", async () => {
     await show("zh-Hans");

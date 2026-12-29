@@ -5,6 +5,8 @@ import { Collapse, cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { t } from "../../i18n";
+import { roomOf } from "../../lib/room-mention";
+import { RoomRef } from "../link/RoomRef";
 import { agentOf, AgentRef } from "../link/AgentRef";
 
 // What a message carries besides what the user wrote. An Agent it is about stands there by its logo and name and leads to it. The rest (picked page
@@ -24,13 +26,16 @@ export function contextSummary(cs: Context[]): string {
 }
 
 export function ContextGroup({ contexts }: { contexts: Context[] }) {
-  const rest = contexts.filter((c) => !agentOf(c));
+  const rest: Context[] = [];
+  const links = [];
+  for (const [i, c] of contexts.entries()) {
+    const to = agentOf(c);
+    if (to) links.push(<AgentRef key={i} {...to} title={c.title} url={c.url!} />);
+    else if (roomOf(c)) links.push(<RoomRef key={i} title={c.title} url={c.url!} />);
+    else rest.push(c);
+  }
   return <>
-    {rest.length < contexts.length && (
-      <div className="flex max-w-full flex-wrap justify-end gap-x-1">
-        {contexts.map((c, i) => { const to = agentOf(c); return to && <AgentRef key={i} {...to} title={c.title} url={c.url!} />; })}
-      </div>
-    )}
+    {links.length > 0 && <div className="flex max-w-full flex-wrap justify-end gap-x-1">{links}</div>}
     {rest.length > 0 && <Folded contexts={rest} />}
   </>;
 }

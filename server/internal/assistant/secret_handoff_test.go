@@ -220,6 +220,7 @@ func TestOwnWordsAreTheUsersOnly(t *testing.T) {
 	ctx := context.Background()
 	const ws = `<persona-context kind="workspace" title="App" machine="box" cwd="/code/app">`
 	for text, own := range map[string]bool{
+		`<persona-context kind="context" url="/rooms/room_a" room_id="room_a"></persona-context> fix CI`: false,
 		"fix CI with my token":                    true,
 		ws + "App · Box</persona-context> fix CI": true,
 		ws + "a resolved one</persona-context>" + ws + "another</persona-context> fix CI":                              true,
@@ -241,7 +242,7 @@ func TestOwnWordsAreTheUsersOnly(t *testing.T) {
 		`<persona-context>a snapshot</persona-context> hi`:                                                             false,
 		ws + "a</persona-context> and <persona-context kind=\"context\" title=\"Mail\">b</persona-context>":            false,
 	} {
-		if _, got := r.s.fillWorkspaces(ctx, text); got != own {
+		if _, got := r.s.fillMentions(ctx, text, true); got != own {
 			t.Errorf("%q: own %v", text, !own)
 		}
 	}

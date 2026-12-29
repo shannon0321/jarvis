@@ -109,6 +109,8 @@ it("canonicalizes old collaboration links without forwarding unrelated parameter
 
 it("opens a shared chat at its own address, as a conversation", () => {
   const chat = parse("/chat/room_1");
+  expect(parse("/rooms/room_1")).toEqual(chat);
+  expect(linkRoute("/rooms/room_1")).toEqual({ kind: "page", path: "/rooms/room_1" });
   expect(chat).toEqual({ name: "chat", id: "room_1" });
   expect([routePath(chat), isConversation(chat), sidebarActiveKey(chat), routeAfterSwitch(chat)]).toEqual(["/chat/room_1", true, "c:room_1", { name: "persona" }]);
   expect(parse("/chat").name).toBe("not-found");

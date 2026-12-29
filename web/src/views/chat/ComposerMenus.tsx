@@ -12,6 +12,7 @@ import { addContext, newContext, type ContextRef } from "../../lib/links";
 import { inlineMention, inlineMentionRanges, taskMentionURL } from "../../lib/inline-mentions";
 import { mentionAt, replaceToken, sessionQuote, workspaceContext, type MentionToken } from "../../lib/mentions";
 import { machineWithHub } from "../../lib/mesh";
+import { roomMention } from "../../lib/room-mention";
 import { skillContext } from "../../lib/skill-mentions";
 import { getState } from "../../lib/store";
 import { toast } from "../../ui/atoms";
@@ -136,12 +137,14 @@ export function useComposerMenus({
     focusAfter(caret);
   };
 
-  // A typed @ leaves the chosen label inline with its structured context. The + menu still attaches references.
+  // Shared chats attach as links above the input. Other typed @ selections keep their inline labels.
   const pickRow = (r: MentionRow, at: MentionToken | null, attach = false) => {
     let ref: ContextRef | undefined;
     if (r.kind === "session") {
       const q = sessionQuote(r.session);
       ref = newContext("context", q.title, q.url, q.text);
+    } else if (r.kind === "room") {
+      ref = roomMention(r.id, r.name);
     } else if (r.kind === "task") {
       // A todo_id tag attribute hands a pending question to Main. A mention is a quote only.
       const { id, title } = r.todo;
@@ -161,7 +164,7 @@ export function useComposerMenus({
     if (ref) {
       let out: ReturnType<typeof replaceToken> | undefined;
       if (at) {
-        if (attach) {
+        if (attach || r.kind === "room") {
           out = replaceToken(draft, at, "");
           changeText(out.text, out.caret, ref);
         } else {

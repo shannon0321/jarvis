@@ -1,4 +1,4 @@
-// Main's picker reads tasks from the mission and loads workspaces and repositories on demand.
+// Main's picker uses the same tasks and shared chats as the sidebar and loads workspaces and repositories on demand.
 import { useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { taskLook } from "../../lib/mission";
@@ -8,6 +8,7 @@ import { byTime } from "../../lib/times";
 import { workspaceDetail, workspaceMatches, workspaceTitle } from "../../lib/mentions";
 import { loadMentionRepositories, repositoryMentionRows, type MentionRepository } from "../../lib/mentions-repositories";
 import { machineWithHub } from "../../lib/mesh";
+import { roomName, useRooms } from "../../lib/rooms";
 import { useStore } from "../../lib/store";
 import type { Machine } from "../../lib/types";
 import type { HostWorkspace as Workspace, WorkspaceCatalogList as WorkspaceList } from "../../lib/workspace-catalog";
@@ -62,12 +63,21 @@ export function AssistantComposerPanel(props: PanelProps) {
   const workspaces = useWorkspaces(wantWorkspaces);
   const repositories = useRepositories(props.source?.repositories);
 
+  const { rooms } = useRooms();
   const tasks = useMissionPart((m) => props.from === "at" ? m.tasks : undefined);
   const online = useMissionPart((m) => m.online);
   const assistant = useMemo<AssistantMentions>(() => ({
-    tasks: tasks && ((query, limit) => {
+    references: tasks && ((query, limit) => {
       const q = query.trim().toLowerCase();
-      return [...tasks.values()].flatMap(row => {
+      const chats = rooms.flatMap(room => {
+        if (room.state !== "open") return [];
+        const name = roomName(room);
+        const people = room.people.filter(p => !p.left).flatMap(p => [p.name, p.assistant]);
+        const score = matchPaletteWords(name, q, people.join(" "));
+        return score ? [{ room, name, score }] : [];
+      }).sort((a, b) => b.score - a.score).slice(0, limit)
+        .map(({ room, name }) => ({ kind: "room" as const, id: room.id, name }));
+      const matches = [...tasks.values()].flatMap(row => {
         const name = row.title.replace(/\btodo_\w+\b/g, "").trim();
         const score = matchPaletteWords(name, q, "");
         return name && score ? [{ row, name, score }] : [];
@@ -75,7 +85,8 @@ export function AssistantComposerPanel(props: PanelProps) {
         .sort((a, b) => b.score - a.score || Number(a.row.place?.zone === "done") - Number(b.row.place?.zone === "done")
           || byTime(b.row.todo!.updated_at, a.row.todo!.updated_at))
         .slice(0, limit)
-        .map(({ row, name }) => ({ kind: "task", id: `task:${row.id}`, name, detail: taskLook(row, online).word, todo: row.todo! }));
+        .map(({ row, name }) => ({ kind: "task" as const, id: `task:${row.id}`, name, detail: taskLook(row, online).word, todo: row.todo! }));
+      return [...chats, ...matches];
     }),
     rows: (query: string) => {
       const out: MentionRow[] = [];
@@ -93,7 +104,7 @@ export function AssistantComposerPanel(props: PanelProps) {
     },
     browsingRows: wantRepositories ? (query: string) => repositoryMentionRows(repositories ?? [], query) : undefined,
     loading: Boolean((wantWorkspaces && workspaces === null) || (wantRepositories && repositories === null)),
-  }), [tasks, online, wantWorkspaces, wantRepositories, machines, workspaces, repositories]);
+  }), [rooms, tasks, online, wantWorkspaces, wantRepositories, machines, workspaces, repositories]);
 
   return <ComposerPanel {...props} assistant={assistant} />;
 }

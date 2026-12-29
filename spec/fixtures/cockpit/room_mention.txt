@@ -1,0 +1,5 @@
+<persona-context kind="context" title="Bob &amp; Kira" url="/rooms/room_000000000000000000000001" room_id="room_000000000000000000000001">
+
+</persona-context>
+
+What changed?

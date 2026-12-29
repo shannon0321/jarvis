@@ -53,7 +53,7 @@ type humanSend struct {
 
 // withoutContext is a vouched message's words, or its line's, compared without any context block: the ones the
 // transcript drops from every user line, and the workspace mentions, which the app wrote one way and the manager sent
-// filled in (a vouched message holds no other block, workspace_mention.go fillWorkspaces).
+// filled in (a vouched message holds no other block, workspace_mention.go fillMentions).
 func withoutContext(text string) string {
 	return transcript.ViewErrorsRe.ReplaceAllString(contextBlockRe.ReplaceAllString(text, ""), "")
 }

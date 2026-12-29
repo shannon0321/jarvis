@@ -16,9 +16,9 @@ export function baseOf(href: string | null | undefined): string {
 export const BASE = typeof document === "undefined" ? "" : baseOf(document.querySelector("base")?.getAttribute("href"));
 
 /** Whether `ref` is a page of this hub written as its path alone, as a model is given one to link to: an Agent's
- *  or Persona's conversation, at one message or not, or a to-do (AGENTS/protocol/deep-links.md). A name with a dot is a
+ *  or Persona's conversation, a shared chat or a to-do (AGENTS/protocol/deep-links.md). A name with a dot is a
  *  file's, unless a message of it is asked for. */
-export const isPagePath = (ref: string): boolean => /^\/(?:s\/[^/?#\s]+|persona|todos)\/(?:[^/?#\s.]+(?:\?\S*)?|[^/?#\s]+\?at=\S+)$/.test(ref);
+export const isPagePath = (ref: string): boolean => /^\/(?:s\/[^/?#\s]+|persona|todos|rooms)\/(?:[^/?#\s.]+(?:\?\S*)?|[^/?#\s]+\?at=\S+)$/.test(ref);
 
 /** A path of the app ("/s/…") without the sub-path it is served under; a path outside it stays as it is. */
 export function stripBase(pathname: string, base = BASE): string {

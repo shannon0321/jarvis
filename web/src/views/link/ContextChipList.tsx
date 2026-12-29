@@ -2,11 +2,13 @@
 // left column in small; of a page it is the passage, or its title for a whole one; a workspace, a repository, a skill, a file and a task by their
 // names. A forwarded message is a card of its own (views/chat/ForwardCard.tsx ForwardBars), not a chip.
 import { WHOLE, type ContextRef } from "../../lib/links";
+import { roomOf } from "../../lib/room-mention";
 import { taskOf } from "../../lib/turn-input";
 import { EASE } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { t } from "../../i18n";
 import { agentOf, AgentWord } from "./AgentRef";
+import { RoomRef } from "./RoomRef";
 
 const ICONS: Record<ContextRef["kind"], IconName> = { context: "quote", forward: "quote", edit: "spark", skill: "spark", workspace: "folder", repository: "git", file: "file" };
 
@@ -33,16 +35,16 @@ export function ContextChipList({ refs, onRemove }: { refs: ContextRef[]; onRemo
   return (
     <div className="flex flex-wrap gap-1.5 px-0.5 pt-0.5" aria-label={t("link-contextchips.label")}>
       {refs.map((r) => {
-        const agent = agentOf(r), { kind, label, tip, icon = ICONS[r.kind] } = words(r), tall = r.kind === "skill" || r.kind === "file";
+        const room = roomOf(r), agent = agentOf(r), { kind, label, tip, icon = ICONS[r.kind] } = words(r), tall = r.kind === "skill" || r.kind === "file";
         return (
           <span
             key={r.id}
-            title={agent ? r.title : tip}
+            title={room ? undefined : agent ? r.title : tip}
             data-context-agent={agent && `${agent.mid}/${agent.sid}`}
             className={`flex ${tall ? "h-8 max-w-full pointer-coarse:min-h-11" : "h-7 max-w-[280px]"} min-w-0 items-center gap-1.5 rounded-full bg-accent-tint pr-1 pl-2.5 ${agent ? "text-meta" : "text-label"} text-ink`}
             style={agent ? undefined : { animation: `pop-in 180ms ${EASE} both` }}
           >
-            {agent ? <AgentWord {...agent} title={r.title} /> : <>
+            {room ? <RoomRef url={r.url} title={r.title} /> : agent ? <AgentWord {...agent} title={r.title} /> : <>
               <Icon name={icon} size={12} className="shrink-0 text-ink-3" />
               {kind && <span className="shrink-0 text-submeta font-semibold text-ink-3">{kind}</span>}
               <span className="min-w-0 truncate">{label}</span>

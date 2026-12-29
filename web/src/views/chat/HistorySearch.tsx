@@ -10,15 +10,21 @@ import { readHistory } from "../../lib/send-history";
 import { useComposition } from "../../lib/ime";
 import { moveActive, readAllHistory, searchAction, searchSent } from "../../lib/send-history-search";
 import { cx, EASE } from "../../ui/atoms";
-import { splitComposerDraft } from "../../lib/skill-mentions";
+import { roomOf } from "../../lib/room-mention";
+import { composerDraft, splitComposerDraft } from "../../lib/skill-mentions";
 import { isInlineMention } from "../../lib/inline-mentions";
 
 function historyLabel(text: string): string {
   const split = splitComposerDraft(text);
-  return [...split.refs.filter((r) => !isInlineMention(r)).map((s) => `${s.title} · ${s.text.split("\n")[0]}`), split.text].filter(Boolean).join("\n");
+  return [...split.refs.filter((r) => !isInlineMention(r)).map((s) => s.text ? `${s.title} · ${s.text.split("\n")[0]}` : s.title), split.text].filter(Boolean).join("\n");
 }
 
-export function HistorySearch({ onPick, onClose }: { onPick: (text: string) => void; onClose: () => void }) {
+export function HistorySearch({ draftKey, textOnly, onPick, onClose }: {
+  draftKey: string;
+  textOnly?: boolean;
+  onPick: (text: string) => void;
+  onClose: () => void;
+}) {
   const id = useId();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -45,7 +51,11 @@ export function HistorySearch({ onPick, onClose }: { onPick: (text: string) => v
     const source = candidates.find((entry) => entry.text === text);
     // Recheck synchronously as well: a click may arrive before React commits a deletion or account change.
     if (!source || credentialOwner() !== opened.owner || conversationDeletionScope() !== opened.scope) return;
-    if (readHistory(source.draftKey).some((entry) => entry.text === source.text && entry.at === source.at)) onPick(source.text);
+    if (!readHistory(source.draftKey).some((entry) => entry.text === source.text && entry.at === source.at)) return;
+    // A room address stays in the conversation that selected it. Public chat accepts only the visible words.
+    if (source.draftKey === draftKey) return onPick(text);
+    const draft = splitComposerDraft(text);
+    onPick(textOnly ? draft.text : composerDraft(draft.refs.filter(ref => !roomOf(ref)), draft.text));
   };
 
   return (

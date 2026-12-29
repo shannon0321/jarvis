@@ -321,7 +321,7 @@ export const Composer = memo(function Composer({
     >
       <ComposerMenus {...menus.panels} />
       {history.searching && (
-        <Suspense fallback={null}><HistorySearch onPick={history.pick} onClose={history.closeSearch} /></Suspense>
+        <Suspense fallback={null}><HistorySearch draftKey={draftKey} textOnly={textOnly} onPick={history.pick} onClose={history.closeSearch} /></Suspense>
       )}
       {pill && (
         <Suspense fallback={null}>

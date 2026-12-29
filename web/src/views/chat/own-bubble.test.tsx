@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import roomMention from "../../../../spec/fixtures/cockpit/room_mention.txt?raw";
 import { isOwnMessage } from "../../lib/turn-input";
 import { segments } from "../../lib/turn-segments";
 import type { Item } from "../../lib/types";
@@ -35,6 +36,16 @@ describe("the user's own bubble", () => {
     const html = render(item);
     if (own) expect(html).toContain("bg-user-bubble");
     else expect(html).not.toContain("bg-user-bubble");
+  });
+
+  it("links directly to a mentioned People chat once, with or without the Manager's note", () => {
+    for (const text of [roomMention, roomMention.replace("\n\n</", "\nRead the shared chat.\n</")]) {
+      const html = render(u(1, text));
+      expect(html.match(/href="\/rooms\/room_000000000000000000000001"/g)).toHaveLength(1);
+      expect(html.replace(/<[^>]*>/g, "").match(/Bob &amp; Kira/g)).toHaveLength(1);
+      expect(html).toContain("What changed?");
+      expect(html).not.toContain("Read the shared chat.");
+    }
   });
 
   it("a relayed message is a source block, never a user bubble", () => {

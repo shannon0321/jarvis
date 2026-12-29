@@ -12,7 +12,7 @@ vi.hoisted(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, m
 let host: HTMLDivElement, root: Root;
 const pick = vi.fn(), close = vi.fn();
 const secret = skillDraft([{ id: "skill-private", kind: "skill", title: "Private skill", text: "Private metadata", url: "", attrs: { ref: "opaque-private-skill" } }], "Private sent text");
-const mount = () => act(() => root.render(<HistorySearch onPick={pick} onClose={close} />));
+const mount = () => act(() => root.render(<HistorySearch draftKey="history-hub/current" onPick={pick} onClose={close} />));
 const option = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((row) => row.textContent?.includes(text))!;
 beforeEach(() => {
   reset(); localStorage.clear(); setToken("history-owner"); pick.mockClear(); close.mockClear();

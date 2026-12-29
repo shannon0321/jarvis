@@ -1,4 +1,5 @@
 import { CONTEXT_RE } from "./compatibility";
+import { roomMention, roomOf } from "./room-mention";
 import { contextXML } from "./context-xml";
 import { inlineMentionAt, isInlineMention, shiftInlineMentions } from "./inline-mentions";
 import type { MentionSkill, SkillCatalog } from "./types";
@@ -41,13 +42,13 @@ export function skillEditText(contexts: Context[], text: string): string {
   })), text);
 }
 
-export function composerSelection(ref: { kind: string; attrs?: Record<string, string> }): boolean {
-  return ref.kind === "skill" || isInlineMention(ref);
+export function composerSelection(ref: { kind: string; url?: string; attrs?: Record<string, string> }): boolean {
+  return ref.kind === "skill" || !!roomOf(ref) || isInlineMention(ref);
 }
 
 /** A draft or history entry with explicit selections. The text after the separator retains its original whitespace. */
 export function composerDraft(refs: ContextRef[], text: string): string {
-  const selected = refs.filter((r) => isInlineMention(r) ? inlineMentionAt(r, text) : r.kind === "skill");
+  const selected = refs.filter((r) => isInlineMention(r) ? inlineMentionAt(r, text) : composerSelection(r));
   return selected.length ? `${selected.map(contextXML).join("\n")}\n\n${text}` : text;
 }
 
@@ -98,7 +99,10 @@ function splitSelections(raw: string, includeFiles: boolean, includeInline: bool
     const tag = leading.exec(rest);
     if (!tag) break;
     const { kind, title, url, ...attrs } = tagAttrs(tag[1]);
-    if (includeInline && inlineKinds.has(kind) && isInlineMention({ attrs })) {
+    const room = includeInline && roomOf({ kind, url, attrs });
+    if (room) {
+      skills.push(roomMention(room, title));
+    } else if (includeInline && inlineKinds.has(kind) && isInlineMention({ attrs })) {
       skills.push({ id: `mention:${attrs.inline_start}:${skills.length}`, kind: kind as ContextRef["kind"], title: title ?? "", url: url ?? "", text: tag[2].trim(), attrs });
     } else if ((kind === "skill" && attrs.ref) || (includeFiles && kind === "file" && attrs.path)) {
       const id = `${kind}:${kind === "file" ? attrs.path : attrs.ref}`;

@@ -978,9 +978,9 @@ func (s *Service) startRoutes() {
 			guestTools, in.ReportTasks = in.Guest.Tools, false // it hands nothing out
 		}
 		origin, ref := requestOrigin(r, in.Purpose)
-		own := false // only the user's words in it, as filled in (workspace_mention.go fillWorkspaces)
+		own := false // only the user's words in it, as filled in (workspace_mention.go fillMentions)
 		if in.Guest == nil && in.Via != "handoff" {
-			in.Prompt, own = s.fillWorkspaces(ctx, in.Prompt) // as SendParams does for the next messages
+			in.Prompt, own = s.fillMentions(ctx, in.Prompt, in.Main) // as SendParams does for the next messages
 		}
 		// The main conversation is the assistant's, on its machine.
 		ctx, note := withLauncherNote(ctx)
@@ -1124,7 +1124,7 @@ func (s *Service) sendParams(ctx context.Context, p SendParams) (map[string]any,
 }
 
 // sendParamsOwn is sendParams, and whether the message's text holds only the sender's own words as it goes (own,
-// workspace_mention.go fillWorkspaces): no context block an app put in it, workspace mentions aside where they were
+// workspace_mention.go fillMentions): no context block an app put in it, workspace mentions aside where they were
 // filled in, and not what the old main conversation left. A text that is not filled in (a guest's, a
 // conversation the manager does not list) is the sender's only with no context block at all.
 func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]any, bool, error) {
@@ -1195,7 +1195,7 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 	}
 	s.leaveOutRefusedEffort(ctx, p.MachineID, params) // the hub sends it itself, so call does not see it
 	if text, ok := params["text"].(string); ok && !p.VerbatimText {
-		text, own = s.fillWorkspaces(ctx, text) // an @-mentioned workspace: where it is and what worked there (workspace_mention.go)
+		text, own = s.fillMentions(ctx, text, main)
 		if main {
 			seeded, carried, err := s.legacyContextPending(ctx, p.SessionID)
 			if err != nil {
