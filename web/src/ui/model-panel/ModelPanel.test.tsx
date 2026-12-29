@@ -1011,6 +1011,7 @@ describe("back", () => {
     media.full = false;
     localStorage.clear();
     navigatedBack.length = 0;
+    history.pushState(null, "", "/");
     anchor = document.createElement("button");
     document.body.append(anchor);
     host = document.createElement("div");
@@ -1022,16 +1023,17 @@ describe("back", () => {
     act(() => root.unmount());
     host.remove();
     anchor.remove();
-    await settle();
+    if (onOverlayEntry()) await settle();
   });
 
   const flush = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
 
-  // back-close's 0 ms timer, then the Back it causes (jsdom's popstate comes after a task)
-  const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+  // A page close schedules Back. Wait for the history traversal itself.
+  const nextPop = () => new Promise<void>((resolve) => addEventListener("popstate", () => resolve(), { once: true }));
+  const settle = () => act(nextPop);
 
   const goBack = () => act(async () => {
-    const popped = new Promise((r) => addEventListener("popstate", r, { once: true }));
+    const popped = nextPop();
     history.back();
     await popped;
   });
@@ -1077,7 +1079,6 @@ describe("back", () => {
     act(() => root.render(<Harness {...props} />));
     await flush();
     if (!props.sheet) return;
-    await settle();
     act(() => document.body.querySelector<HTMLButtonElement>("[data-pill]")!.click());
     await flush();
   };
@@ -1129,10 +1130,11 @@ describe("back", () => {
       const onSheetClose = vi.fn();
       await mount({ sheet: true, onSheetClose });
       expect(overlayDepth()).toBe(2);
+      const popped = nextPop();
       act(() => row("Sonnet").click());
       await flush();
       expect(panel()).toBeNull();
-      await settle();
+      await act(() => popped);
       expect(overlayDepth()).toBe(1);
       expect(onSheetClose).not.toHaveBeenCalled();
       expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
