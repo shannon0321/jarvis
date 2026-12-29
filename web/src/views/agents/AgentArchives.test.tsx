@@ -132,15 +132,26 @@ describe("Archived agents", () => {
     expect(el.textContent).toContain(t("agents-archives.unsupported_title"));
   });
 
-  it("goes back to the main conversation from its header, never to the gateway's Agents; on a phone every page's bar does", async () => {
+  it("keeps no wide-screen back arrow in its header", async () => {
     history.replaceState(null, "", "/agents/archived");
     act(() => root.render(<AgentArchives />));
     await flush();
-    const back = el.querySelector<HTMLButtonElement>(`header button[aria-label="${t("agents-archives.back")}"]`);
-    expect(back).not.toBeNull();
-    expect(back!.className.match(/\S*hidden\b/g)).toEqual(["max-sm:hidden"]);
-    act(() => back!.click());
-    expect(location.pathname).toBe("/");
+    expect(el.querySelectorAll("header button")).toHaveLength(1);
+    expect(el.querySelector<HTMLButtonElement>(`header button[aria-label="${t("agents-archives.refresh")}"]`)).not.toBeNull();
+  });
+
+  it("progressively renders large archived lists instead of mounting every row at once", async () => {
+    hub.archived = Array.from({ length: 200 }, (_, i) => row(`s-${i}`, { title: `Archived ${i}` }));
+    act(() => root.render(<AgentArchives />));
+    await flush();
+    expect(titles()).toHaveLength(80);
+    expect(el.querySelector("[data-agent-archives-more]")).not.toBeNull();
+    const scroller = el.querySelector<HTMLDivElement>(".overflow-y-auto")!;
+    Object.defineProperty(scroller, "scrollHeight", { value: 1000, configurable: true });
+    Object.defineProperty(scroller, "clientHeight", { value: 800, configurable: true });
+    Object.defineProperty(scroller, "scrollTop", { value: 150, configurable: true });
+    act(() => scroller.dispatchEvent(new Event("scroll")));
+    expect(titles()).toHaveLength(160);
   });
 
   it("gives its search box a 44 px touch target", async () => {

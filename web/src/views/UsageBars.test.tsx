@@ -189,7 +189,8 @@ describe("a prepaid balance in the sidebar (#11825)", () => {
     expect(html).toContain(">—<");
     expect(html).toContain("账号 a");
     expect(html.match(/role="progressbar"/g)).toHaveLength(1);
-    expect(html).toContain("opacity-60");
+    expect(html).toContain("data-stale");
+    expect(html).not.toContain("opacity-60");
     // the words behind it are the popover's (it is not first-screen code)
     expect(renderToStaticMarkup(<UsagePopover initialView="detailed" accounts={[failed]} now={NOW} />)).toContain("余额无法读取");
   });

@@ -317,19 +317,3 @@ export function watchTerminalCompaction(
     promise,
   };
 }
-
-/** Convenience wrapper when `/compact` has already been delivered. */
-export function waitForTerminalCompaction(
-  mid: string,
-  sid: string,
-  snapshot: TerminalCompactionSnapshot,
-  getItems: () => readonly Item[],
-  subscribeItems: (fn: () => void) => () => void,
-  signal: AbortSignal,
-  timeoutMs = DEFAULT_WAIT_MS,
-  settleMs = TERMINAL_SETTLE_MS,
-): Promise<"done" | "failed" | "cancelled"> {
-  const watcher = watchTerminalCompaction(mid, sid, snapshot, getItems, subscribeItems, signal, timeoutMs, settleMs);
-  watcher.markDelivered();
-  return watcher.promise;
-}

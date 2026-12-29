@@ -8,5 +8,6 @@
   "source_builtin": "Built-in",
   "source_skill": "Skill",
   "source_command": "Command",
-  "loading_cli": "Loading CLI commands…"
+  "loading_cli": "Loading CLI commands…",
+  "load_failed": "Couldn't load CLI commands"
 }

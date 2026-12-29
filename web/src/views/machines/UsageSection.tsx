@@ -139,7 +139,7 @@ function UsageReport({ mid, heading }: { mid: string; heading: (right: React.Rea
           data-selected={range === k}
           onClick={() => (setRange(k), setHover(null))}
           className={cx(
-            "relative z-[1] flex h-7 items-center whitespace-nowrap rounded-chip px-2.5 text-[12px] leading-tight transition-colors duration-150",
+            "touch-hit relative z-[1] flex h-7 items-center whitespace-nowrap rounded-chip px-2.5 text-[12px] leading-tight transition-colors duration-150",
             range === k ? "font-medium text-ink" : "text-ink-3 hover:text-ink",
           )}
         >
@@ -181,7 +181,7 @@ function UsageReport({ mid, heading }: { mid: string; heading: (right: React.Rea
                   aria-checked={stacked === s}
                   data-selected={stacked === s}
                   onClick={() => setStacked(s)}
-                  className={cx("relative z-[1] flex h-6 items-center whitespace-nowrap rounded-chip px-2 text-[11.5px] leading-tight transition-colors duration-150", stacked === s ? "font-medium text-ink" : "text-ink-3 hover:text-ink")}
+                  className={cx("touch-hit relative z-[1] flex h-6 items-center whitespace-nowrap rounded-chip px-2 text-[11.5px] leading-tight transition-colors duration-150", stacked === s ? "font-medium text-ink" : "text-ink-3 hover:text-ink")}
                 >
                   {s ? t("machines-usage.by_kind") : t("machines-usage.total")}
                 </button>
@@ -308,7 +308,7 @@ function Legend({ data, picked, hidden, onToggle }: { data: MachineUsage; picked
             aria-pressed={!off}
             onClick={() => onToggle(k)}
             title={t("machines-usage.legend_hint")}
-            className={cx("flex items-center gap-1.5 whitespace-nowrap rounded-[6px] px-1 py-0.5 text-[12px] hover:bg-inset", off ? "text-ink-3 line-through decoration-ink-3/60" : "text-ink-2")}
+            className={cx("touch-hit flex items-center gap-1.5 whitespace-nowrap rounded-[6px] px-1 py-0.5 text-[12px] hover:bg-inset", off ? "text-ink-3 line-through decoration-ink-3/60" : "text-ink-2")}
           >
             <span aria-hidden className="inline-block size-2 rounded-full" style={{ background: off ? "var(--line)" : USAGE_COLOR[k] }} />
             {kindName(k)}

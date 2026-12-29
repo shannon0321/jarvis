@@ -207,7 +207,7 @@ function BubbleText({ id, text: full, blocks, about, continued, ts, mid, sid, ow
         <Fragment key={start}>
           <PathText text={text.slice(mentions[i - 1]?.end ?? 0, start)} mid={mid} cwd={cwd} />
           <a href={linkHref(url)} onClick={(event) => clickLink(event, url)} data-session-mention={!task || undefined} data-task-mention={task || undefined}
-            className="rounded-chip bg-accent/14 px-1 font-medium text-accent-ink hover:underline dark:bg-accent/22">
+            className="touch-hit rounded-chip bg-accent/14 px-1 font-medium text-accent-ink hover:underline dark:bg-accent/22">
             {text.slice(start, end)}
           </a>
         </Fragment>

@@ -13,9 +13,14 @@ import {
   resolveFailedTurnPayload,
   snapshotTerminalCompaction,
   waitForAssistantCompaction,
-  waitForTerminalCompaction,
   watchTerminalCompaction,
 } from "./compact-recovery";
+
+function waitForTerminalCompaction(...args: Parameters<typeof watchTerminalCompaction>) {
+  const watcher = watchTerminalCompaction(...args);
+  watcher.markDelivered();
+  return watcher.promise;
+}
 import { openPickerCommand } from "./composer-commands";
 import { onModelPicker } from "./model-switch";
 import { onPermissionPicker } from "./permissions-command";

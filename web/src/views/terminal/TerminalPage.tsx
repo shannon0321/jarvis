@@ -226,7 +226,7 @@ function MachineBlock({
     <div className="mt-2">
       {named && (
         <div className="group/fold relative flex h-7 items-center pointer-coarse:min-h-11" {...contextMenuProps((at) => open(node, at, name))}>
-          <button type="button" aria-expanded={!hide} onClick={toggle} className="flex h-7 min-w-0 flex-1 items-center gap-2 px-2.5 text-left pointer-coarse:min-h-11">
+          <button type="button" aria-expanded={!hide} onClick={toggle} className="touch-hit flex h-7 min-w-0 flex-1 items-center gap-2 px-2.5 text-left pointer-coarse:min-h-11 pointer-coarse:pl-3.5">
             <Icon name={computerIcon(machine)} size={12} className={machine.online ? "text-ink-2" : "text-ink-3"} />
             <span className={cx("min-w-0 flex-1 truncate text-[12.5px] font-semibold", machine.online ? "text-ink" : "text-ink-3")}>{machine.name}</span>
             {!machine.online && <span className="shrink-0 whitespace-nowrap text-[11px] text-ink-3">{t("terminal-terminalpage.offline")}</span>}
@@ -277,8 +277,8 @@ function SpaceBlock({ machine, sp, shown, onOpenShell, open }: { machine: Machin
   const node = termSpaceNode(mid, sp, machine.online, { fold: { folded, toggle }, onOpenShell: sp.canOpen ? () => onOpenShell(sp) : undefined });
   return (
     <div className="mt-1">
-      <div className="group/fold relative flex h-7 items-center gap-1.5 pr-1 pl-2.5" {...contextMenuProps((at) => open(node, at, t("terminal-terminalpage.space_header", { name: sp.label })))}>
-        <button type="button" aria-expanded={!hide} onClick={toggle} className="flex h-7 min-w-0 flex-1 items-center gap-1.5 text-left">
+      <div className="group/fold relative flex h-7 items-center gap-1.5 pr-1 pl-2.5 pointer-coarse:min-h-11 pointer-coarse:pl-3.5" {...contextMenuProps((at) => open(node, at, t("terminal-terminalpage.space_header", { name: sp.label })))}>
+        <button type="button" aria-expanded={!hide} onClick={toggle} className="touch-hit flex h-7 min-w-0 flex-1 items-center gap-1.5 text-left pointer-coarse:min-h-11">
           <Icon name="layers" size={12} className="shrink-0 text-ink-3" />
           <span className="min-w-0 truncate text-[12px] font-medium text-ink-2">{sp.label}</span>
           {sp.branch && <span className="min-w-0 shrink truncate rounded-chip bg-field px-1.5 text-[10.5px] text-ink-3">{sp.branch}</span>}
@@ -310,7 +310,7 @@ function TabBlock({ machine, sp, t: tab, shown, open }: { machine: Machine; sp: 
     <div>
       {labelled && (
         <div className="group/fold relative" {...contextMenuProps((at) => open(tabNode, at, tabHeader))}>
-          <button type="button" aria-expanded={!hide} onClick={toggle} className="block w-full truncate px-2.5 pt-1 pl-7 text-left text-[11px] text-ink-3">
+          <button type="button" aria-expanded={!hide} onClick={toggle} className="touch-hit block w-full truncate px-2.5 pt-1 pl-7 text-left text-[11px] text-ink-3 pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center pointer-coarse:pt-0 pointer-coarse:pl-8">
             {tab.label}
           </button>
           <FoldMark folded={hide} className="top-[calc(50%+2px)] left-4 -translate-y-1/2" />

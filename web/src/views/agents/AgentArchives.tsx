@@ -3,14 +3,14 @@ import { transcriptPreview } from "../../lib/transcript-prose";
 // archived from the Agents list, newest activity first, searchable on its title, folder, computer, agent and last
 // words. A row opens its chat (read from its transcript); "Restore" puts it back in the Agents list. What the hub
 // lists is what is archived: a session with new activity comes back by itself and leaves this list.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { appArchiveDeps, AGENT_ARCHIVES_FEATURE, listArchived, noteArchivedList, restoreAgent } from "../../lib/agent-archives";
 import { agentName, sessionAgent } from "../../lib/agent-kind";
 import { errorText } from "../../lib/api";
 import { ago, baseName, sessionTitle } from "../../lib/format";
 import { machineWithHub } from "../../lib/mesh";
 import { inMadeUpFolder, projectName } from "../../lib/session-place";
-import { href, navigate, onLinkClick, type Route } from "../../lib/router";
+import { href, onLinkClick, type Route } from "../../lib/router";
 import { useStore } from "../../lib/store";
 import type { Machine, Session } from "../../lib/types";
 import { SessionMark } from "../../ui/AgentMark";
@@ -30,6 +30,8 @@ export function filterArchived(rows: Session[], query: string, machines: Machine
   );
 }
 
+const ARCHIVE_PAGE_SIZE = 80;
+
 export function AgentArchives() {
   const supported = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
   const featuresKnown = useStore((s) => s.features.length > 0);
@@ -38,7 +40,10 @@ export function AgentArchives() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(ARCHIVE_PAGE_SIZE);
   const [restoring, setRestoring] = useState<Set<string>>(() => new Set());
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
   const nowMs = useNow(60_000);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -63,6 +68,24 @@ export function AgentArchives() {
   }, [supported, load]);
 
   const hits = useMemo(() => filterArchived(rows ?? [], query, machines), [rows, query, machines]);
+  useEffect(() => setLimit(ARCHIVE_PAGE_SIZE), [query, rows]);
+  const visible = useMemo(() => hits.slice(0, limit), [hits, limit]);
+  const hasMore = limit < hits.length;
+  useEffect(() => {
+    if (!hasMore || typeof IntersectionObserver === "undefined") return;
+    const node = moreRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setLimit((n) => Math.min(hits.length, n + ARCHIVE_PAGE_SIZE));
+        }
+      },
+      { root: scrollerRef.current, rootMargin: "320px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, hits.length]);
   const keyOf = (s: Session) => `${s.machine_id}/${s.session_id}`;
 
   const restore = async (s: Session) => {
@@ -80,9 +103,6 @@ export function AgentArchives() {
   return (
     <div className="flex h-full flex-col">
       <PageHead>
-        {/* opened from the Agents list's menu and from search, so back is Main, as a request's page goes: the Agents list
-            itself is the sidebar, and `/a` is a different list */}
-        <IconButton icon="chevronLeft" label={t("agents-archives.back")} onClick={() => navigate({ name: "persona" })} className="max-sm:hidden" />
         <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">
           {t("agents-archives.title")}
           {rows && rows.length > 0 && <span className="ml-2 text-[12px] font-normal text-ink-3 tabular-nums">{rows.length}</span>}
@@ -90,7 +110,17 @@ export function AgentArchives() {
         {supported && <IconButton icon="retry" label={t("agents-archives.refresh")} onClick={() => void load()} busy={loading} />}
       </PageHead>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div
+        ref={scrollerRef}
+        onScroll={(e) => {
+          if (!hasMore) return;
+          const el = e.currentTarget;
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 360) {
+            setLimit((n) => Math.min(hits.length, n + ARCHIVE_PAGE_SIZE));
+          }
+        }}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
         <div className="mx-auto max-w-[760px] px-4 py-5 sm:px-8 sm:py-6">
           {!supported && featuresKnown ? (
             <Empty icon="archive" title={t("agents-archives.unsupported_title")}>
@@ -130,9 +160,10 @@ export function AgentArchives() {
               {rows !== null && rows.length > 0 && hits.length === 0 && <Empty icon="search" title={t("agents-archives.no_results", { query: query.trim() })} />}
               {hits.length > 0 && (
                 <div data-agent-archives className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
-                  {hits.map((s) => (
+                  {visible.map((s) => (
                     <ArchivedRow key={keyOf(s)} s={s} now={nowMs} machine={machineWithHub(s.machine_id, machines)} busy={restoring.has(keyOf(s))} onRestore={() => void restore(s)} />
                   ))}
+                  {hasMore && <div ref={moreRef} data-agent-archives-more className="h-1" aria-hidden="true" />}
                 </div>
               )}
             </>

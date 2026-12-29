@@ -384,13 +384,25 @@ it("sends only the classification and the five innermost application frames to t
   r.capture(error, {
     mechanism: "page_boundary", componentStack: "at PrivateName (https://example.com/private.js?token=value:1:2)",
   });
-  r.capture(new Error("synthetic-other"), { mechanism: "onerror" });
+  const uncaught = new Error("synthetic-secret-uncaught");
+  uncaught.stack = `Error: synthetic-secret-uncaught\n    at run (${ORIGIN}/assets/App-Abcd1234.js:9:2)`;
+  r.capture(uncaught, { mechanism: "onerror" });
+  r.capture(new Error("synthetic-secret-rejection"), { mechanism: "unhandledrejection" });
+  expect(r.captureFreeze({
+    durationMs: 5_400,
+    mechanism: "long-animation-frame",
+    frames: [
+      { file: `${ORIGIN}/assets/App-Abcd1234.js?token=synthetic-secret`, function: "heavyWork", in_app: false },
+      { file: "https://example.com/assets/vendor-Abcd1234.js", function: "external", in_app: false },
+    ],
+  })).toBe(true);
   await r.flush();
-  expect(sent.flat()).toHaveLength(1);
-  const report = sent.flat()[0];
-  expect(report).toMatchObject({ source: "web", kind: "exception", message: "null_access",
+  const flushed = sent.flat();
+  expect(flushed).toHaveLength(4);
+  const [boundary, onerrorReport, rejectionReport, freezeReport] = flushed;
+  expect(boundary).toMatchObject({ source: "web", kind: "exception", message: "null_access",
     tags: { mechanism: "page_boundary", category: "null_access" } });
-  const frames = report.exceptions?.[0]?.frames;
+  const frames = boundary.exceptions?.[0]?.frames;
   expect(frames).toEqual([
     { function: "run", line: 5, column: 1 },
     { function: "run", line: 4, column: 1 },
@@ -398,5 +410,19 @@ it("sends only the classification and the five innermost application frames to t
     { function: "render", line: 2, column: 3 },
     { function: "load", line: 1, column: 2 },
   ].map((frame) => ({ ...frame, file: "/assets/App-Abcd1234.js", in_app: true })));
-  expect(JSON.stringify(sent)).not.toMatch(/secret|private|onerror|forged|https:\/\/|prefix/i);
+  expect(onerrorReport).toMatchObject({
+    source: "web", kind: "exception", level: "error", message: "uncaught",
+    tags: { mechanism: "onerror", category: "uncaught" },
+    exceptions: [{ type: "Error", frames: [{ file: "/assets/App-Abcd1234.js", line: 9, column: 2, in_app: true, function: "run" }] }],
+  });
+  expect(rejectionReport).toMatchObject({
+    source: "web", kind: "exception", level: "error", message: "rejection",
+    tags: { mechanism: "unhandledrejection", category: "rejection" },
+  });
+  expect(freezeReport).toMatchObject({
+    source: "web", kind: "anr", level: "warning", message: "freeze_5s",
+    tags: { mechanism: "long-animation-frame", category: "freeze_5s" },
+    exceptions: [{ type: "ANR", frames: [{ file: "/assets/App-Abcd1234.js", in_app: true, function: "heavyWork" }] }],
+  });
+  expect(JSON.stringify(sent)).not.toMatch(/secret|private|forged|https:\/\/|prefix|external/i);
 });

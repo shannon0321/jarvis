@@ -10,7 +10,7 @@ import { errorCategory, webBuild } from "./error-diagnostics";
 import type { ErrorBreadcrumb, ErrorException, ErrorFrame, ErrorLevel, ErrorReport } from "./extension-wire";
 
 export const ERROR_REPORTS_FEATURE = "error_reports";
-const LOCAL_WEB_REPORTS_FEATURE = "web_error_reports";
+export const LOCAL_WEB_REPORTS_FEATURE = "web_error_reports";
 export const QUEUE_KEY = "persona.errorReports";
 export const MAX_QUEUE = 50;
 export const MAX_AGE_MS = 7 * 24 * 3600_000;
@@ -115,6 +115,30 @@ function localExceptionFrames(frames: readonly ErrorFrame[] = []): ErrorFrame[] 
     if (!path || !line || !column || line < 1 || line >= 1e8 || column < 1 || column >= 1e8) return [];
     return [{ file: path, line, column, in_app, function: /^[$A-Za-z_][\w$.]{0,79}$/.test(name ?? "") ? name : undefined }];
   }).slice(-5);
+}
+
+function localFreezeFrames(frames: readonly ErrorFrame[] = []): ErrorFrame[] {
+  return frames.flatMap(({ in_app, function: name, file }) => {
+    const path = in_app && file?.startsWith("/") && file.match(/\/assets\/[\w.-]{1,100}-[\w-]{8,32}\.js$/)?.[0];
+    if (!path) return [];
+    return [{ file: path, in_app: true, function: /^[$A-Za-z_][\w$.]{0,79}$/.test(name ?? "") ? name : undefined }];
+  }).slice(-5);
+}
+
+function localExceptionCategory(error: unknown, mechanism?: string): string {
+  const cat = errorCategory(error);
+  if (cat !== "render") return cat;
+  if (mechanism === "unhandledrejection") return "rejection";
+  if (mechanism === "onerror") return "uncaught";
+  return cat;
+}
+
+function freezeCategory(durationMs: number): string {
+  if (durationMs >= 5_000) return "freeze_5s";
+  if (durationMs >= 2_000) return "freeze_2s";
+  if (durationMs >= 1_000) return "freeze_1s";
+  if (durationMs >= 500) return "freeze_500ms";
+  return "freeze_250ms";
 }
 
 /** A React component stack (ErrorInfo.componentStack) as frames, innermost last: one per component, with its file and
@@ -261,7 +285,7 @@ export class ErrorReporter {
         ? localReport({
           id: this.deps.uuid(), time: new Date(this.deps.now()).toISOString(), source: "web", kind: "exception", level: "error",
           release: typeof document !== "undefined" ? webBuild(document) : "",
-          tags: { mechanism: opts.mechanism ?? "", category: errorCategory(error) },
+          tags: { mechanism: opts.mechanism ?? "", category: localExceptionCategory(error, opts.mechanism) },
         }, exceptionFrames(error, this.deps.origin))
         : this.build(error, opts.level ?? "error", opts.mechanism, opts.componentStack);
       if (!report) return;
@@ -281,29 +305,44 @@ export class ErrorReporter {
    *  breadcrumbs already kept. Frames are script paths only (scriptFrame again, so a full URL cannot ride along).
    *  `false` when the feature is off or it is under the threshold, so the caller can report a later freeze. */
   captureFreeze(hit: { durationMs: number; mechanism: string; frames: ErrorFrame[]; startedAt?: number }): boolean {
-    if (this.busy || this.gate === "off" || this.gate === "local") return false;
+    if (this.busy || this.gate === "off") return false;
     if (!Number.isFinite(hit.durationMs) || hit.durationMs < FREEZE_MS) return false;
     let queued = false;
     this.guard(() => {
       if (this.gate === "off") return;
-      const text = truncate(`Main thread blocked for ${Math.round(hit.durationMs)}ms`, MAX_MESSAGE);
       const frames = cleanFreezeFrames(hit.frames, this.deps.origin);
-      const exception: ErrorException = { type: "ANR", value: text };
-      if (frames.length) exception.frames = frames;
       const when = typeof hit.startedAt === "number" && Number.isFinite(hit.startedAt) ? hit.startedAt : this.deps.now();
-      const report: ErrorReport = {
-        id: this.deps.uuid(),
-        source: "web",
-        kind: "anr",
-        level: "warning",
-        time: new Date(when).toISOString(),
-        ...this.deps.platform,
-        message: text,
-        exceptions: [exception],
-      };
-      if (this.crumbs.length) report.breadcrumbs = this.crumbs.slice();
-      if (hit.mechanism === "long-animation-frame" || hit.mechanism === "longtask") report.tags = { mechanism: hit.mechanism };
-      const key = `anr|${text}|${topFrame(report)}`;
+      let report: ErrorReport | null;
+      if (this.gate === "local") {
+        const mechanism = hit.mechanism === "long-animation-frame" || hit.mechanism === "longtask" ? hit.mechanism : "freeze";
+        report = localReport({
+          id: this.deps.uuid(),
+          source: "web",
+          kind: "anr",
+          level: "warning",
+          time: new Date(when).toISOString(),
+          release: typeof document !== "undefined" ? webBuild(document) : "",
+          tags: { mechanism, category: freezeCategory(hit.durationMs) },
+        }, localFreezeFrames(frames));
+      } else {
+        const text = truncate(`Main thread blocked for ${Math.round(hit.durationMs)}ms`, MAX_MESSAGE);
+        const exception: ErrorException = { type: "ANR", value: text };
+        if (frames.length) exception.frames = frames;
+        report = {
+          id: this.deps.uuid(),
+          source: "web",
+          kind: "anr",
+          level: "warning",
+          time: new Date(when).toISOString(),
+          ...this.deps.platform,
+          message: text,
+          exceptions: [exception],
+        };
+        if (this.crumbs.length) report.breadcrumbs = this.crumbs.slice();
+        if (hit.mechanism === "long-animation-frame" || hit.mechanism === "longtask") report.tags = { mechanism: hit.mechanism };
+      }
+      if (!report) return;
+      const key = `anr|${report.message}|${topFrame(report)}`;
       const now = this.deps.now();
       for (const [k, at] of this.recent) if (now - at > DEDUPE_MS) this.recent.delete(k);
       if (this.recent.has(key)) {
@@ -477,17 +516,39 @@ export class ErrorReporter {
   }
 }
 
-/** The local sink takes boundary classifications and shipped script locations. Strip other fields from queued reports. */
-function localReport(report: ErrorReport, frames = localExceptionFrames(report.exceptions?.at(-1)?.frames)): ErrorReport | null {
-  const { mechanism, category } = report.tags ?? {};
-  if (mechanism !== "page_boundary" && mechanism !== "row_boundary") return null;
-  if (category !== "chunk_load" && category !== "null_access" && category !== "react_render" && category !== "render") return null;
+/** The local sink takes bounded error/freeze classifications and shipped script locations. Strip other fields from queued reports. */
+function localReport(report: ErrorReport, frames?: ErrorFrame[]): ErrorReport | null {
   const release = /^[\w-]{8,32}$/.test(report.release ?? "") ? report.release : undefined;
+  if (report.kind === "anr") {
+    const rawMechanism = report.tags?.mechanism;
+    const mechanism = rawMechanism === "long-animation-frame" || rawMechanism === "longtask" || rawMechanism === "freeze" ? rawMechanism : "freeze";
+    let category = report.tags?.category;
+    if (!category) {
+      const m = /blocked for (\d+)ms/.exec(report.message ?? "");
+      if (m) category = freezeCategory(Number(m[1]));
+    }
+    if (category !== "freeze_250ms" && category !== "freeze_500ms" && category !== "freeze_1s" && category !== "freeze_2s" && category !== "freeze_5s") {
+      return null;
+    }
+    const usedFrames = frames ?? localFreezeFrames(report.exceptions?.at(-1)?.frames);
+    return {
+      id: report.id, source: "web", kind: "anr", time: report.time, release,
+      level: "warning", message: category, tags: { mechanism, category },
+      ...(usedFrames.length ? { exceptions: [{ type: "ANR", frames: usedFrames }] } : {}),
+    };
+  }
+  const mechanism = report.tags?.mechanism;
+  if (mechanism !== "page_boundary" && mechanism !== "row_boundary" && mechanism !== "onerror" && mechanism !== "unhandledrejection") return null;
+  const category = report.tags?.category ?? localExceptionCategory(report.message ?? "", mechanism);
+  if (category !== "chunk_load" && category !== "null_access" && category !== "react_render" && category !== "render" && category !== "uncaught" && category !== "rejection") {
+    return null;
+  }
+  const usedFrames = frames ?? localExceptionFrames(report.exceptions?.at(-1)?.frames);
   return {
     id: report.id, source: "web", kind: "exception", time: report.time, release,
-    level: category === "chunk_load" || mechanism === "row_boundary" ? "warning" : "fatal",
+    level: category === "chunk_load" || mechanism === "row_boundary" ? "warning" : mechanism === "onerror" || mechanism === "unhandledrejection" ? "error" : "fatal",
     message: category, tags: { mechanism, category },
-    ...(frames.length ? { exceptions: [{ type: "Error", frames }] } : {}),
+    ...(usedFrames.length ? { exceptions: [{ type: "Error", frames: usedFrames }] } : {}),
   };
 }
 

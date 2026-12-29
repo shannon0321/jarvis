@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { SessionDelta, applySessionDelta, isCodexHistory, sessionRefreshed, sessionSnapshot } from "./sessions-delta";
+import { SessionDelta, isCodexHistory, sessionRefreshed, sessionSnapshot } from "./sessions-delta";
 import type { Session } from "./types";
+
+function applySessionDelta(base: Session[], upsert: Session[], remove: string[]): Session[] {
+  const delta = new SessionDelta();
+  delta.add(upsert, remove);
+  return delta.apply(base);
+}
 
 const s = (id: string, patch: Partial<Session> = {}): Session =>
   ({ machine_id: "m", session_id: id, title: id, cwd: "/code/app", status: "idle", state: "idle", ...patch }) as Session;

@@ -144,11 +144,11 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now }: { 
             const label = tr("usage.used_label", { name: a.name, percent: shown(used) });
             const hint = [label, from.length ? tr("usage.sources_title", { sources: from.join(" · ") }) : "", a.stale ? tr("usage.stale_title") : ""].filter(Boolean).join(" · ");
             return (
-              <span key={a.id} data-usage-summary={a.id} className={cx(ITEM, a.stale && "opacity-60")} title={hint}>
+              <span key={a.id} data-usage-summary={a.id} data-stale={a.stale ? "" : undefined} className={ITEM} title={hint}>
                 <span className={WORDS}>
                   <AgentMark agent={usageProvider(a.provider)} label={a.name} decorative size={13} />
                   <span className="sr-only">{a.name}</span>
-                  <span className={cx(VALUE, valueTone(used))}>{shown(used)}</span>
+                  <span className={cx(VALUE, a.stale ? "text-ink-3" : valueTone(used))}>{shown(used)}</span>
                 </span>
                 <Meter used={used} label={label} line />
               </span>
@@ -179,10 +179,10 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now }: { 
  *  caution-coloured, but only the first shows an amount. */
 function BalanceSummary({ a }: { a: UsageAccount }) {
   return (
-    <span data-usage-summary={a.id} className={cx("max-w-full px-1", NO_METER, WORDS, a.stale && "opacity-60")} title={a.balance ? `${a.name} · ${a.balance.currency} ${a.balance.amount}` : a.name}>
+    <span data-usage-summary={a.id} data-stale={a.stale ? "" : undefined} className={cx("max-w-full px-1", NO_METER, WORDS)} title={a.balance ? `${a.name} · ${a.balance.currency} ${a.balance.amount}` : a.name}>
       <AgentMark agent={usageProvider(a.provider)} label={a.name} decorative size={13} />
       <span className="sr-only">{a.name}</span>
-      <span className={cx("truncate text-submeta font-medium tabular-nums", !a.balance || Number(a.balance.amount) === 0 ? "text-orange" : "text-ink")}>
+      <span className={cx("truncate text-submeta font-medium tabular-nums", a.stale ? "text-ink-3" : !a.balance || Number(a.balance.amount) === 0 ? "text-orange" : "text-ink")}>
         {a.balance ? `${a.balance.currency} ${a.balance.amount}`.trim() : "—"}
       </span>
     </span>

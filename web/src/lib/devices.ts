@@ -5,8 +5,6 @@ import { byTime } from "./times";
 import { api, enc } from "./api";
 import { t } from "../i18n";
 
-export const SCOPED_DEVICE_MINT = "scoped_device_mint_v1";
-
 export function revokeDeviceToken(id: string) {
   return api(`/auth/tokens/${enc(id)}`, { method: "DELETE" });
 }

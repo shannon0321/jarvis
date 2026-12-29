@@ -66,7 +66,7 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
   return (
     <div className="chat-source" data-message-source={msg.source!.kind} data-source-conversation={source.conversation_id} data-origin-kind={provenance.kind} data-origin-transport={provenance.transport} data-items={[msg.id, ...msg.images.map((item) => item.id)].join(" ")}>
       {(scheduled || !msg.continuedSource) && (origin ? (
-        <a className="chat-source-label focus-ring-inset hover:underline" href={href(origin)}
+        <a className="chat-source-label touch-hit focus-ring-inset hover:underline" href={href(origin)}
           onClick={(event) => onLinkClick(event, origin, directly(origin))} title={label}>@{label}</a>
       ) : <span className="chat-source-label" title={label}>@{label}</span>)}
       <div className={cx("chat-source-body", long && !open && "chat-source-folded")} data-source-folded={long && !open || undefined} ref={(el) => {

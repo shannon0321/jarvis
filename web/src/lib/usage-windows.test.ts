@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initI18n } from "../i18n";
-import { balanceAccounts, balanceEmpty, balanceText } from "./usage-balance";
+import { balanceEmpty, balanceText } from "./usage-balance";
 import { fullest, isBalanceAccount, isCritical, isWarn, liveAccounts, parsePinnedUsageAccounts, providerTitle, sampleAge, selectSidebarUsageAccounts, sourceNames, topAccounts, windowMinutes, type UsageAccount, type UsageWindow } from "./usage-windows";
 import { accountPace, countdown, groupByDevice, groupByProvider, pace, planNote, providerTimeline, remainingText, resetLabel, sortedWindows, sortForCard, timelinePosition, windowKey } from "./usage-groups";
 
@@ -179,14 +179,14 @@ describe("prepaid balances (#11825)", () => {
     const got = liveAccounts([bal("ds", "12.34"), account("ok", 10)], NOW);
     expect(got.map((a) => a.id)).toEqual(["ds", "ok"]);
     expect(isBalanceAccount(got[0])).toBe(true);
-    expect(balanceAccounts(got).map((a) => a.id)).toEqual(["ds"]);
+    expect(got.filter(isBalanceAccount).map((a) => a.id)).toEqual(["ds"]);
     expect(topAccounts(got).map((a) => a.id)).toEqual(["ok"]);
     expect(balanceText(got[0].balance!)).toBe("CNY 12.34");
   });
   it("leaves a DeepSeek account that reports windows as an ordinary bar account", () => {
     const gateway: UsageAccount = { id: "ds-window", provider: "deepseek", name: "DeepSeek gateway", windows: [win("7d", 10080, 10, 24 * H)], sampled_at: at(-60_000) };
     expect(isBalanceAccount(gateway)).toBe(false);
-    expect(balanceAccounts([gateway])).toEqual([]);
+    expect([gateway].filter(isBalanceAccount)).toEqual([]);
     expect(topAccounts([gateway]).map((a) => a.id)).toEqual(["ds-window"]);
   });
   it("keeps a genuine zero apart from a failed read", () => {

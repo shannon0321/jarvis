@@ -8,17 +8,6 @@ import type { UploadProgress } from "./types";
 import { BASE } from "./base";
 import { currentLanguage, t } from "../i18n";
 
-/** hello `features`: uploads take `dest=dir` (#4858 part 1). */
-export const UPLOAD_DIR_FEATURE = "upload_dir";
-/** hello `features`: rename / move / trash / restore (#4858 part 2). */
-export const FILE_EDIT_FEATURE = "file_edit";
-/** New folders, text files and zips (#5828; AGENTS/protocol/protocol.md "Changing files"). */
-export const FILE_MKDIR_FEATURE = "file_mkdir";
-export const FILE_WRITE_FEATURE = "file_write";
-export const FILE_ZIP_FEATURE = "file_zip";
-/** Copy and duplicate (#5830). */
-export const FILE_COPY_FEATURE = "file_copy";
-
 /** What an upload with a name already there does: `replace` it, or `keep` both ("name 2.extension", as Finder does). */
 export type Conflict = "replace" | "keep";
 

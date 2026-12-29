@@ -172,4 +172,15 @@ describe("nothing matching", () => {
     expect(options()).toHaveLength(0);
     expect(card()).toBeNull();
   });
+
+  it("shows CLI loading and failure status instead of hiding a failed read as empty", () => {
+    act(() => root.render(
+      <SlashPalette rows={[]} active={0} onHover={onHover} onPick={onPick} onClose={() => {}} within={{ current: null }} loading cliLoading />,
+    ));
+    expect(host.textContent).toBe(t("chat-slashpalette.loading_cli"));
+    act(() => root.render(
+      <SlashPalette rows={[]} active={0} onHover={onHover} onPick={onPick} onClose={() => {}} within={{ current: null }} failed />,
+    ));
+    expect(host.textContent).toBe(t("chat-slashpalette.load_failed"));
+  });
 });

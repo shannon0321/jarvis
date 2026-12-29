@@ -192,9 +192,9 @@ export function InboxRow({ item, mixed, picked, onPick, onChanged, onDelivery }:
   const external = item.trust_level === "external_untrusted";
   const todo = item.linked_todo_id || item.todo_id;
   const target = outcome && outcome.kind !== "links" ? refTarget(outcome.delivery?.ref) : null;
-  const titleText = <span ref={title.ref} className={cx("text-card-title font-semibold text-ink [overflow-wrap:anywhere]", open ? "block" : "line-clamp-2")}>{item.title}</span>;
+  const titleText = <span ref={title.ref} className={cx("text-card-title font-semibold [overflow-wrap:anywhere]", state === "archived" ? "text-ink-2" : "text-ink", open ? "block" : "line-clamp-2")}>{item.title}</span>;
   return (
-    <li onKeyDown={key} className={cx("group/row flex gap-2 rounded-card px-3 py-2.5 shadow-card pointer-coarse:py-3 max-sm:py-3", picked ? "bg-accent-tint" : "bg-surface", state === "archived" && "opacity-80")}
+    <li onKeyDown={key} className={cx("group/row flex gap-2 rounded-card px-3 py-2.5 shadow-card pointer-coarse:py-3 max-sm:py-3", picked ? "bg-accent-tint" : "bg-surface")}
       data-inbox-id={item.id} data-inbox-state={state}>
       {onPick && (
         <label className="touch-hit flex w-7 shrink-0 cursor-pointer items-start justify-center pt-0.5">
@@ -236,7 +236,7 @@ export function InboxRow({ item, mixed, picked, onPick, onChanged, onDelivery }:
             ? <button type="button" aria-expanded={open} aria-busy={opening || undefined} className="block w-full min-w-0 rounded-chip text-left">{titleText}</button>
             : <p className="min-w-0">{titleText}</p>}
           {(open || rest) && (
-            <p ref={preview.ref} className={cx("mt-0.5 whitespace-pre-wrap break-words text-meta leading-relaxed text-ink-2", !open && "line-clamp-2")}>
+            <p ref={preview.ref} className={cx("mt-0.5 whitespace-pre-wrap break-words text-meta leading-relaxed", state === "archived" ? "text-ink-3" : "text-ink-2", !open && "line-clamp-2")}>
               {full ?? rest}
             </p>
           )}

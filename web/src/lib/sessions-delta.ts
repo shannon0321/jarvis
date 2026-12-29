@@ -7,13 +7,6 @@ import type { Session } from "./types";
 
 export const SESSIONS_DELTA_FEATURE = "sessions_delta";
 
-/** A delta over `base`: changed sessions replace theirs in place, new ones go after, gone ones go. */
-export function applySessionDelta(base: Session[], upsert: Session[], remove: string[]): Session[] {
-  const delta = new SessionDelta();
-  delta.add(upsert, remove);
-  return delta.apply(base);
-}
-
 /** Combine writes in wire order. Removing a row cancels its pending
  * insertion. Recreating it puts it after the surviving base and additions. */
 export class SessionDelta {

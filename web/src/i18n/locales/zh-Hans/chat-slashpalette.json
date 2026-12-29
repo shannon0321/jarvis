@@ -8,5 +8,6 @@
   "source_builtin": "内置",
   "source_skill": "技能",
   "source_command": "命令",
-  "loading_cli": "正在加载 CLI 命令…"
+  "loading_cli": "正在加载 CLI 命令…",
+  "load_failed": "无法加载 CLI 命令"
 }

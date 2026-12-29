@@ -523,14 +523,14 @@ export function TerminalPanel({
   const resumable = agentRow && (isStoppedAgent(session) || (paneOffline && stateOf(session!) === "offline") || resume.phase === "resuming");
 
   const dir = cwd || session?.cwd || "";
-  const subtitle = [label ?? (session ? sessionTitle(session) : ""), machine].filter(Boolean).join(" · ");
+  const title = label || (session ? sessionTitle(session) : "") || t("session-terminalpanel.title");
   // pane → full: the pane surface still drives its own pane while it fades, so the other opens after it
   const waitFor = (mode: TerminalMode) => (surfaces.from === "pane" && mode === "full" ? SURFACE_MS + 40 : 0);
   const order: TerminalMode[] = surfaces.leaving ? [surfaces.leaving, surfaces.shown] : [surfaces.shown];
 
   return (
     <div ref={root} className="@container flex min-h-0 flex-1 flex-col">
-      {!embedded && <PanelHeader title={t("session-terminalpanel.title")} subtitle={subtitle} />}
+      {!embedded && <PanelHeader title={title} subtitle={machine} />}
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-1" data-terminal-toolbar>
         {supported && <ModeToggle mode={surfaces.shown} onChange={choose} />}
         <PaneActions key={key} mid={mid} sid={sid} fullSupported={supported} onSplit={() => choose("full")} />
