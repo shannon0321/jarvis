@@ -14,14 +14,21 @@ import (
 
 // ---- interactions ----
 
+// InsertInteraction preserves the original card on replay. Only a pending permission
+// can lose its Always choice when the same hook reconnects with a refusal.
 func (d *Store) InsertInteraction(ctx context.Context, ix proto.Interaction) error {
 	payload, err := json.Marshal(ix)
 	if err != nil {
 		return err
 	}
 	_, err = d.Exec(ctx, `INSERT INTO interactions (id, machine_id, session_id, kind, payload, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`,
-		ix.ID, ix.MachineID, ix.SessionID, ix.Kind, string(payload), ix.CreatedAt)
+		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO UPDATE SET
+		payload = json_remove(json_set(interactions.payload, '$.always_honored', json('false')),
+			'$.always_keys', '$.always_label', '$.always_scope')
+		WHERE $7 AND interactions.status = 'pending' AND interactions.kind = excluded.kind
+			AND interactions.machine_id = excluded.machine_id AND interactions.session_id = excluded.session_id`,
+		ix.ID, ix.MachineID, ix.SessionID, ix.Kind, string(payload), ix.CreatedAt,
+		ix.Resumable && ix.Kind == proto.IxPermission && ix.RefusesAlways())
 	return err
 }
 

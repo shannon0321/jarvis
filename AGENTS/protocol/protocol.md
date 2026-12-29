@@ -1257,7 +1257,9 @@ For assistant conversations the Manager requires a store and 1–32 revocable ke
 a `directory` rule or a specific `saved` set such as a command or gate route. A native choice with
 its own description uses `named` and `always_label`. Runtime `keep_always` grants cover the tool.
 Hook routes, secrets, fields, shared chats and tracks requiring individual confirmation cannot
-use remembered node grants. The scope does not change who may answer.
+use remembered grants. Brokered tools apply these restrictions before looking up saved keys.
+A reconnect can withdraw Always from the same pending request. The restriction survives a
+Manager restart and leaves the original request, owner and deadline in place.
 
 **Reject** Inferring a grant from the CLI name or parsing storage keys on a card with a scope.
 The same agent can have a terminal hook and a one-call stream request. Only legacy cards without

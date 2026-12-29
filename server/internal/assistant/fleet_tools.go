@@ -298,12 +298,12 @@ func (s *Service) confirmMCPSource(ctx context.Context, call mcpsources.Call) er
 	}
 	if !call.Once {
 		ix.AlwaysKeys = []string{call.ApprovalKey}
-		if _, ok := s.alwaysAllowed(ctx, ix); ok {
-			return nil
-		}
 	}
 	ix.AlwaysScope = proto.AlwaysSaved
-	ix = nodeCard(ix, s.fleetStore() != nil, false, true)
+	ix = s.projectNodeCard(ctx, ix, true)
+	if _, ok := s.alwaysAllowed(ctx, ix); ok {
+		return nil
+	}
 	ix.ToolTitle = toolTitle(s.lang(ctx), ix.ToolName)
 	asked := time.Now()
 	r, err := s.waitCard(ctx, ix, nil, cardOfManager)

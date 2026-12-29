@@ -31,6 +31,11 @@ const (
 	AlwaysNamed     AlwaysScope = "named"
 )
 
+// RefusesAlways distinguishes an explicit veto from a legacy card without a decision.
+func (ix Interaction) RefusesAlways() bool {
+	return ix.AlwaysScope == AlwaysNone || ix.AlwaysHonored != nil && !*ix.AlwaysHonored
+}
+
 // AnsweredByAssistant marks a resolution the assistant gave for the user (Resolution.AnsweredBy).
 const AnsweredByAssistant = "assistant"
 

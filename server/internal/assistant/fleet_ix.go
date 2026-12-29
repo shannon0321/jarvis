@@ -428,6 +428,13 @@ func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *
 				s.fleet.mu.Unlock()
 				return proto.Resolution{Dismiss: true}, nil
 			}
+			// A reconnect can withdraw a choice, never revive it or replace the card's holder.
+			var restricted *proto.Interaction
+			if !p.claimed && ix.RefusesAlways() && !p.ix.RefusesAlways() && p.ix.Kind == proto.IxPermission &&
+				p.ix.MachineID == ix.MachineID && p.ix.SessionID == ix.SessionID {
+				projectAlways(&p.ix, proto.AlwaysNone)
+				restricted = new(p.ix)
+			}
 			p.agentAsks = p.agentAsks || origin == cardOfAgent // a card the history brought back: its hook says whose it is
 			if p.orphaned != nil {
 				p.orphaned.Stop() // fired but not decided yet: it finds p.orphaned nil and leaves the card to the hook
@@ -442,6 +449,10 @@ func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *
 				restartPrepared = true
 			}
 			s.fleet.mu.Unlock()
+			if restricted != nil {
+				s.record(*restricted)
+				s.show(*restricted)
+			}
 			if restartPrepared {
 				s.startPreparedTimer(p)
 			}
@@ -457,6 +468,9 @@ func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *
 		if ended {
 			if status == "expired" && ix.AssistantQuestion == proto.QuestionWaiting {
 				return s.expiredNativeQuestion(ctx, ix), nil
+			}
+			if ix.RefusesAlways() {
+				r.Always = false
 			}
 			return r, nil
 		}
@@ -509,6 +523,9 @@ func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *
 	}
 	var release <-chan struct{}
 	if again {
+		if ix.RefusesAlways() {
+			s.record(ix)
+		}
 		release = s.trackNativeQuestion(p, ix)
 		// A card the history has as pending and this manager does not hold was left by a manager that restarted: its
 		// node may claim it before the hub's handshake restores the others (restoreInteractions), so it finds its route
@@ -1367,20 +1384,21 @@ func nodeCard(ix proto.Interaction, remembers, confirms, assistant bool) proto.I
 		return ix
 	}
 	scope := ownerfence.NodeScope(ix)
-	if confirms || ix.SessionID == "" || (assistant || len(ix.AlwaysKeys) > 0) && (!remembers || !validAlwaysKeys(ix)) {
+	needsStore := assistant || len(ix.AlwaysKeys) > 0
+	if confirms || ix.SessionID == "" || needsStore && (!remembers || !validAlwaysKeys(ix)) {
 		scope = proto.AlwaysNone
 	}
-	return projectAlways(ix, scope)
+	projectAlways(&ix, scope)
+	return ix
 }
 
 // projectAlways publishes one decision. A refusal also removes any keys that could match an earlier grant.
-func projectAlways(ix proto.Interaction, scope proto.AlwaysScope) proto.Interaction {
-	kept := scope != proto.AlwaysNone && mayKeepAlways(ix)
+func projectAlways(ix *proto.Interaction, scope proto.AlwaysScope) {
+	kept := scope != proto.AlwaysNone && mayKeepAlways(*ix)
 	if !kept {
 		scope, ix.AlwaysKeys, ix.AlwaysLabel = "", nil, ""
 	}
 	ix.AlwaysHonored, ix.AlwaysScope = &kept, scope
-	return ix
 }
 
 // ixInAssistant matches the card's directory. For questions, the listed session also identifies hosted panes.
@@ -1430,7 +1448,8 @@ func (s *Service) ownCard(ctx context.Context, ix proto.Interaction) proto.Inter
 	if strings.TrimSpace(ix.AlwaysLabel) != "" {
 		scope = proto.AlwaysNamed
 	}
-	return projectAlways(ix, scope)
+	projectAlways(&ix, scope)
+	return ix
 }
 
 // toolTitle is one of the manager's own tools by its name for people ("Computer control"), "" for any other.
@@ -1478,7 +1497,7 @@ func personaToolTitle(l i18n.Lang, name string, input json.RawMessage) string {
 
 func mayKeepAlways(ix proto.Interaction) bool {
 	return ix.Kind == proto.IxPermission && ix.HookRoute == "" && !ix.Secret && len(ix.Fields) == 0 &&
-		(ix.AlwaysHonored == nil || *ix.AlwaysHonored)
+		!ix.RefusesAlways()
 }
 
 func validAlwaysKeys(ix proto.Interaction) bool {
@@ -1494,6 +1513,11 @@ func (s *Service) alwaysAllowed(ctx context.Context, ix proto.Interaction) (prot
 	st := s.fleetStore()
 	if st == nil || !alwaysCard(ix) {
 		return proto.Resolution{}, false
+	}
+	if ix.Resumable {
+		if held, ok := s.pendingIx(ix.ID); ok && held.RefusesAlways() {
+			return proto.Resolution{}, false
+		}
 	}
 	ok, err := st.AlwaysAllowed(ctx, ix.SessionID, ix.AlwaysKeys)
 	if err != nil {

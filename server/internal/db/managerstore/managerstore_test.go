@@ -849,3 +849,22 @@ func migrationsBefore(t *testing.T, part, suffix string) (fstest.MapFS, string) 
 	t.Fatalf("no %s migration ends in %s", part, suffix)
 	return nil, ""
 }
+
+func TestResumablePermissionRetainsRefusalAcrossRestart(t *testing.T) {
+	d := open(t)
+	now := time.Now()
+	ix := proto.Interaction{ID: "ask", Kind: proto.IxPermission, MachineID: "host", SessionID: "agent", ToolName: "Read",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour), Resumable: true, AlwaysHonored: new(true), AlwaysScope: proto.AlwaysTool, AlwaysKeys: []string{"tool:Read"}}
+	refusal := ix
+	refusal.AlwaysHonored, refusal.ToolName = new(false), "Other"
+	for _, card := range []proto.Interaction{ix, refusal, ix} {
+		if err := d.InsertInteraction(t.Context(), card); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept, _, err := d.ExpireStaleInteractions(t.Context())
+	if err != nil || len(kept) != 1 || kept[0].ToolName != ix.ToolName || !kept[0].RefusesAlways() ||
+		len(kept[0].AlwaysKeys) != 0 || kept[0].AlwaysScope != "" {
+		t.Fatalf("recovered %+v, %v", kept, err)
+	}
+}

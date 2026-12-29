@@ -264,3 +264,36 @@ func TestRestrictedPermissionCannotReuseASavedGrant(t *testing.T) {
 		}
 	}
 }
+
+func TestResumablePermissionLosesAlwaysOnRefusal(t *testing.T) {
+	ft := newFleetTest(t)
+	ix := alwaysIx("ix_reclaim", "agent", "tool:Bash")
+	ix.CreatedAt = time.Now().UTC()
+	disconnect := func(card proto.Interaction) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if r, err := ft.s.nodeInteraction(ctx, card); err != nil || !r.Dismiss {
+			t.Fatalf("disconnect: %+v, %v", r, err)
+		}
+	}
+	disconnect(ix)
+	refusal := ix
+	refusal.AlwaysHonored = new(false)
+	disconnect(refusal)
+	events := ft.toldOf(assistantwire.EventFleetInteraction)
+	var last assistantwire.FleetInteraction
+	if len(events) != 2 || json.Unmarshal(events[1], &last) != nil || honored(last.Interaction) != "false" {
+		t.Fatalf("expected the same card with Always withdrawn: %s", events)
+	}
+	if ok, err := ft.s.answerApproval(t.Context(), ix.MachineID, ix.SessionID, ix.ID, assistantwire.ApprovalAlways, ""); ok || err == nil {
+		t.Fatal("the previous choice survived reconnect")
+	}
+	if err := ft.s.resolve(ix.ID, proto.Resolution{Allow: new(true), Always: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, r, err := ft.st.InteractionOutcome(t.Context(), ix.ID)
+	if _, reused := ft.s.alwaysAllowed(t.Context(), ix); err != nil || r == nil || !r.Allowed() || r.Always || reused {
+		t.Fatalf("outcome = %+v, error = %v, reused = %v", r, err, reused)
+	}
+}

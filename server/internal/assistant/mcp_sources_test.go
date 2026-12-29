@@ -642,3 +642,24 @@ func TestLegoBundleIsOneCardMadeWholeOrNotAtAll(t *testing.T) {
 		t.Fatalf("a misspelled dry_run wrote: %+v", res)
 	}
 }
+
+func TestSharedChatBrokerIgnoresSavedGrant(t *testing.T) {
+	r := newRoomFixture(t)
+	call := mcpsources.Call{Machine: "server", Session: r.open(), Name: "example_read", ApprovalKey: "mcp:example:read"}
+	if err := r.db.AllowAlways(t.Context(), call.Session, call.Name, []string{call.ApprovalKey}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.s.confirmMCPSource(t.Context(), call) }()
+	waitFor(t, "broker decision", func() bool { return len(done) > 0 || len(r.s.pendingInteractions()) > 0 })
+	if len(done) > 0 {
+		t.Fatalf("broker skipped confirmation: %v", <-done)
+	}
+	card := r.s.pendingInteractions()[0]
+	if err := r.s.resolve(card.ID, proto.Resolution{Allow: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || honored(card) != "false" || len(card.AlwaysKeys) != 0 {
+		t.Fatalf("card = %+v, denied = %v", card, err)
+	}
+}

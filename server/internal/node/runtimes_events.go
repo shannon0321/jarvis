@@ -288,7 +288,7 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	// for the whole tool. Never accept a runtime's storage keys or widen its rule.
 	ix.AlwaysKeys = nil
 	if ix.Kind == proto.IxPermission {
-		offered := ix.AlwaysScope != proto.AlwaysNone && strings.TrimSpace(ix.AlwaysLabel) != ""
+		offered := !ix.RefusesAlways() && strings.TrimSpace(ix.AlwaysLabel) != ""
 		ix.AlwaysScope = proto.AlwaysNone
 		switch {
 		case offered && !keepAlways:
@@ -296,6 +296,8 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 		case offered && strings.TrimSpace(ix.ToolName) != "" && len(ix.Fields) == 0 && !runtimeInSpace(h, ix):
 			ix.AlwaysKeys = []string{"runtime:" + rt + ":tool:" + ix.ToolName}
 			ix.AlwaysScope = proto.AlwaysTool
+		default:
+			ix.AlwaysLabel = "" // Older managers only understand the label and keys.
 		}
 	}
 	ix.CreatedAt = now
@@ -322,6 +324,9 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 		return nil, err
 	}
 	res.Dismiss = !ok
+	if ix.RefusesAlways() {
+		res.Always = false
+	}
 	return res, nil
 }
 

@@ -1197,6 +1197,8 @@ func TestRuntimeAskAlwaysKeys(t *testing.T) {
 			[]string{"runtime:dsh:tool:Bash"}},
 		{"not offered", map[string]any{"kind": "permission", "session_id": "session-7", "tool_name": "Bash", "tool_use_id": "c3",
 			"always_keys": []string{"runtime:dsh:tool:Bash"}}, nil},
+		{"explicit refusal", map[string]any{"kind": "permission", "session_id": "session-7", "tool_name": "Bash",
+			"tool_use_id": "declined", "always_label": "Always", "always_honored": false}, nil},
 		{"no tool", map[string]any{"kind": "permission", "session_id": "session-7", "tool_use_id": "c4", "always_label": "x"}, nil},
 		{"a card with fields", map[string]any{"kind": "permission", "session_id": "session-7", "tool_name": "Bash", "tool_use_id": "c5",
 			"always_label": "x", "fields": []map[string]any{{"key": "pw", "label": "密码", "secret": true}}}, nil},
@@ -1214,8 +1216,8 @@ func TestRuntimeAskAlwaysKeys(t *testing.T) {
 		if len(c.want) != 0 {
 			scope = proto.AlwaysTool
 		}
-		if got.Kind == proto.IxPermission && got.AlwaysScope != scope {
-			t.Errorf("%s: scope %q, want %q", c.name, got.AlwaysScope, scope)
+		if got.Kind == proto.IxPermission && (got.AlwaysScope != scope || scope == proto.AlwaysNone && got.AlwaysLabel != "") {
+			t.Errorf("%s: scope %q, label %q, want %q", c.name, got.AlwaysScope, got.AlwaysLabel, scope)
 		}
 	}
 }
