@@ -81,6 +81,7 @@ func TestIdleBeforeRoomReplyDoesNotPublishFailure(t *testing.T) {
 		row  proto.Session
 	}{
 		{"idle", proto.Session{Status: proto.StatusIdle}},
+		{"previous interrupted turn", proto.Session{Status: proto.StatusIdle, TurnInterrupted: true}},
 		{"previous interruption", proto.Session{Status: proto.StatusInterrupted}},
 		{"previous stop", proto.Session{Status: proto.StatusIdle, TurnErrorKind: proto.TurnErrorStopped}},
 		{"previous error", proto.Session{Status: proto.StatusIdle, TurnError: "failed"}},
@@ -96,7 +97,10 @@ func checkRoomReplyAfterStaleInventory(t *testing.T, row proto.Session) {
 	const room, line = "room_x", "line_000000000000000000000001"
 	id := rooms.DeliveryID(room, line, line)
 	row.UpdatedAt = time.Unix(100, 0)
-	items := []proto.Item{{Role: "user", Kind: proto.KindText, Source: RoomSource("room", id), TS: row.UpdatedAt.Add(time.Second)}}
+	items := []proto.Item{
+		roomNotice(proto.NoticeCodeRuntimeError),
+		{Role: "user", Kind: proto.KindText, Source: RoomSource("room", id), TS: row.UpdatedAt.Add(time.Second)},
+	}
 	captured := &captureReply{}
 	d := New(Dependencies{
 		Rooms:         func() Rooms { return captured },
@@ -109,6 +113,10 @@ func checkRoomReplyAfterStaleInventory(t *testing.T, row proto.Session) {
 	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
 		t.Fatalf("input alone: sent=%v err=%v", captured.sent, err)
 	}
+	items = append(items, roomNotice(proto.NoticeCodeRetrying), roomNotice(proto.NoticeCodeUsageLimitWarning))
+	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
+		t.Fatalf("nonterminal notices: sent=%v err=%v", captured.sent, err)
+	}
 	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindToolUse, TS: row.UpdatedAt.Add(2 * time.Second)})
 	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
 		t.Fatalf("in-flight tool: sent=%v err=%v", captured.sent, err)
@@ -117,6 +125,10 @@ func checkRoomReplyAfterStaleInventory(t *testing.T, row proto.Session) {
 	if err := d.Finish(t.Context(), "session", room, line, line, false); err != nil || len(captured.sent) != 1 || captured.sent[0].Text != "Ready." {
 		t.Fatalf("final reply: sent=%v err=%v", captured.sent, err)
 	}
+}
+
+func roomNotice(code string) proto.Item {
+	return proto.Item{Role: "system", Kind: proto.KindNotice, Facets: &proto.ItemFacets{Notice: &proto.NoticeFacet{Code: code}}}
 }
 
 func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
@@ -136,6 +148,10 @@ func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 		{"tool only", "", proto.StatusIdle, "failure"},
 		{"stopped", "", proto.StatusIdle, ""},
 		{"running", "", proto.StatusWorking, ""},
+		{proto.NoticeCodeRuntimeError, "", proto.StatusOffline, "failure"},
+		{proto.NoticeCodeAPIError, "", proto.StatusIdle, "failure"},
+		{proto.NoticeCodeUsageLimit, "", proto.StatusIdle, "failure"},
+		{proto.NoticeCodeInterrupted, "", proto.StatusIdle, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			captured := &captureReply{}
@@ -157,6 +173,8 @@ func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 						answer.Kind = proto.KindToolUse
 					case "stopped":
 						answer.Kind, answer.Text = proto.KindNotice, transcript.InterruptedNotice
+					case proto.NoticeCodeRuntimeError, proto.NoticeCodeAPIError, proto.NoticeCodeUsageLimit, proto.NoticeCodeInterrupted:
+						answer = roomNotice(tc.name)
 					}
 					return []proto.Item{{Seq: 1, Kind: proto.KindText, Role: "user", Text: "called", Source: RoomSource("room", id)}, answer}, false, nil
 				},

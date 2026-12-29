@@ -4,11 +4,78 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+type roomInventory struct {
+	roomagent.Conversations
+	row proto.Session
+}
+
+func (c *roomInventory) Row(_ context.Context, session string) (proto.Session, bool) {
+	return c.row, session == c.row.SessionID
+}
+
+func TestRoomRuntimeErrorReleasesPendingCall(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	session := row(t, bob, room).Session.SessionID
+	inventory := &roomInventory{row: proto.Session{SessionID: session, Status: proto.StatusIdle, UpdatedAt: n.Clock.Now()}}
+	var items []proto.Item
+	var published []string
+	agent := roomagent.New(roomagent.Dependencies{
+		Rooms:         func() roomagent.Rooms { return bob.Domain },
+		Conversations: inventory,
+		Page: func(context.Context, string, int) ([]proto.Item, bool, error) {
+			return items, false, nil
+		},
+		Outgoing: func(_ context.Context, _, _, text string) (string, error) {
+			published = append(published, text)
+			return text, nil
+		},
+	})
+	bob.Configure = func(d *rooms.Dependencies) {
+		d.Finish = func(ctx context.Context, session, room, line, answers string, _, posted bool) error {
+			return agent.Finish(ctx, session, room, line, answers, posted)
+		}
+	}
+	bob.Start()
+	bob.Told = nil
+	first := say(t, n, alice, bob, room, "@Kira first")
+	second := say(t, n, alice, bob, room, "@Kira second")
+	check := func(pending string, calls, replies int) {
+		t.Helper()
+		r, found, err := bob.Store.Room(t.Context(), room)
+		if err != nil || !found || r.Pending != pending || len(bob.Told) != calls || len(published) != replies {
+			t.Fatalf("pending=%q calls=%d replies=%v found=%v err=%v", r.Pending, len(bob.Told), published, found, err)
+		}
+	}
+	check(first, 1, 0)
+	// The runtime notice reaches the transcript before the inventory catches up.
+	at := n.Clock.Now()
+	items = []proto.Item{
+		{Role: "user", Kind: proto.KindText, TS: at, Source: roomagent.RoomSource("chat", bob.Told[0].OnceID)},
+		{Role: "system", Kind: proto.KindNotice, Facets: &proto.ItemFacets{Notice: &proto.NoticeFacet{Code: proto.NoticeCodeRuntimeError}}},
+	}
+	agent.Listed([]proto.Session{inventory.row})
+	check(second, 2, 1)
+
+	// An error row alone settles the next call only once it postdates the input.
+	items = []proto.Item{{Role: "user", Kind: proto.KindText, TS: at, Source: roomagent.RoomSource("chat", bob.Told[1].OnceID)}}
+	inventory.row.UpdatedAt, inventory.row.TurnError = at, "internal detail"
+	agent.Listed([]proto.Session{inventory.row})
+	check(second, 2, 1)
+	inventory.row.UpdatedAt = at.Add(time.Second)
+	agent.Listed([]proto.Session{inventory.row})
+	agent.Listed([]proto.Session{inventory.row})
+	check("", 2, 2)
+	if published[0] == "" || published[0] != published[1] || published[1] == inventory.row.TurnError {
+		t.Fatalf("unexpected public failure notices: %v", published)
+	}
+}
 
 // A turn that ends while Tell is still answering that the conversation is busy is not lost: what waited goes in at once.
 func TestATurnThatEndsWhileTellAnswersIsNotLost(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/transcript"
+	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
 
 // TurnEnded releases the room queue. The queue drains the persisted
@@ -42,15 +42,20 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 	if posted || reply.stopped {
 		return nil
 	}
-	if reply.latest && (reply.awaiting || reply.toolAt.After(row.UpdatedAt)) {
-		return rooms.ErrBusy
-	}
-	// A cached stop or error predating this input belongs to an earlier turn.
-	if reply.latest && !row.UpdatedAt.Before(reply.inputAt) {
-		if row.Status == proto.StatusInterrupted || row.TurnErrorKind == proto.TurnErrorStopped {
-			return nil
+	if reply.latest {
+		if reply.toolAt.After(row.UpdatedAt) {
+			return rooms.ErrBusy
 		}
-		reply.failed = reply.failed || row.TurnError != ""
+		// A terminal row can be the only outcome. It must postdate this input.
+		if !reply.inputAt.IsZero() && row.UpdatedAt.After(reply.inputAt) {
+			if row.TurnInterrupted || row.Status == proto.StatusInterrupted || row.TurnErrorKind == proto.TurnErrorStopped {
+				return nil
+			}
+			reply.failed = reply.failed || row.TurnError != ""
+		}
+		if reply.awaiting && !reply.failed {
+			return rooms.ErrBusy
+		}
 	}
 	if reply.failed || utf8.RuneCountInString(reply.text) > assistantwire.RoomTextMax {
 		reply.text = ""
@@ -105,8 +110,13 @@ func finalText(items []proto.Item, id string) (reply, bool) {
 			continue
 		}
 		switch {
-		case it.Kind == proto.KindNotice && it.Text == transcript.InterruptedNotice:
+		case turnmodel.IsInterruptedNotice(it):
 			out.stopped = true
+		case it.Kind == proto.KindNotice:
+			switch turnmodel.NoticeCode(it) {
+			case proto.NoticeCodeRuntimeError, proto.NoticeCodeAPIError, proto.NoticeCodeUsageLimit:
+				out.failed, out.awaiting, out.toolAt = true, false, time.Time{}
+			}
 		case it.Role == "assistant" && it.Kind == proto.KindToolUse:
 			out.text, out.awaiting, out.toolAt = "", false, it.TS
 		case it.Role == "assistant" && !it.Narration && (it.Kind == proto.KindText || it.Kind == ""):
