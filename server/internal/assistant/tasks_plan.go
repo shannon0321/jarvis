@@ -201,7 +201,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		slots[i], t.ReservedTodoID = id, id
 		unconfirmed[id] = reuse.unconfirmed
 	}
-	problems = append(problems, s.supersedeProblems(ctx, sessionID, tasks)...)
+	problems = append(problems, s.supersedeProblems(ctx, sessionID, tasks, reused)...)
 	for i := range tasks {
 		ids, err := s.resolveRelated(slots[i], tasks[i].RelatedTo, slots)
 		problems = appendTaskError(problems, i, err)

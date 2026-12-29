@@ -21,7 +21,7 @@ type profileTaskStore struct {
 	plans  map[string]db.TaskPlanRow
 }
 
-func (st *profileTaskStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) error {
+func (st *profileTaskStore) CreateTaskPlanWithTodos(_ context.Context, p db.TaskPlanRow, _ db.TaskPlanTree) error {
 	st.planMu.Lock()
 	defer st.planMu.Unlock()
 	p.Tasks = slices.Clone(p.Tasks)

@@ -466,3 +466,72 @@ func TestTaskPlanMixedTopicValidatesMovesBeforeAdmittingSiblings(t *testing.T) {
 		}
 	})
 }
+
+func TestTaskPlanMovesOnlyIntoExistingTopicSurviveReload(t *testing.T) {
+	store := todoTestDB(t)
+	env := newTodoEnv(t, store)
+	requestTestSetup(t, env)
+	s := env.s
+	args := map[string]any{"part_of": "Release", "group": "Packaging", "tasks": []any{batchTask("Build package")}}
+	pieceTool(t, s, "conv1", "task_plan", args)
+	requestTestIdle(t, s)
+	group, build := mustTodo(t, s, "Packaging"), mustTodo(t, s, "Build package")
+	check, err := s.createTodo(t.Context(), "Check package", "", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reuse := batchTask(check.Title)
+	reuse["todo_id"], reuse["after"] = check.ID, []string{build.ID}
+	args["tasks"] = []any{reuse}
+	pieceTool(t, s, "conv1", "task_plan", args)
+	requestTestIdle(t, s)
+	reloadTodos(t, s)
+	if got := todoNow(s, check.ID); got.PartOf != group.ID || !slices.Equal(got.After, []string{build.ID}) {
+		t.Fatalf("lost move after reload: parent=%q, after=%v", got.PartOf, got.After)
+	}
+}
+
+func TestTaskPlanCannotReplaceAndReuseTheSameTask(t *testing.T) {
+	env := newTodoEnv(t, todoTestDB(t))
+	requestTestSetup(t, env)
+	s, ctx := env.s, t.Context()
+	original, err := s.createTodo(ctx, "Existing task", "", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace, reuse := batchTask("Replacement"), batchTask(original.Title)
+	replace["supersedes"], reuse["todo_id"] = original.ID, original.ID
+	before := todoCount(s)
+	for _, batch := range [][]any{{replace, reuse}, {reuse, replace}} {
+		_, err := runJSON(t, s, "conv1", "task_plan", map[string]any{"part_of": "Release", "group": "Packaging", "tasks": batch})
+		requestTestIdle(t, s)
+		if err == nil || !strings.Contains(err.Error(), "written=false") || !strings.Contains(err.Error(), "supersedes") {
+			t.Fatalf("conflicting batch admitted: %v, starts=%d", err, len(taskStartMachines(env.f)))
+		}
+	}
+	reloadTodos(t, s)
+	plans, err := s.conversationPlans(ctx, "conv1")
+	if err != nil || len(plans) != 0 || todoCount(s) != before || len(taskStartMachines(env.f)) != 0 || todoNow(s, original.ID).DoneAt != nil {
+		t.Fatalf("conflicting plan left work: %v, %v", plans, err)
+	}
+}
+
+func TestTaskPlanClaimRespectsLaterOwnerClose(t *testing.T) {
+	env := newTodoEnv(t, todoTestDB(t))
+	requestTestSetup(t, env)
+	s, ctx := env.s, t.Context()
+	original, err := s.createTodo(ctx, "Existing task", "", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := PlanTask{ReuseTodo: original.ID}
+	if err := s.claimTodoForTask(ctx, "conv1", &task); err != nil {
+		t.Fatal(err)
+	}
+	env.must(http.MethodPatch, "/api/v1/todos/"+original.ID, `{"done":true}`)
+	_, err = s.takeTodoForTask(ctx, "plan_replacement", "conv1", &task)
+	reloadTodos(t, s)
+	if err == nil || todoNow(s, original.ID).DoneAt == nil || s.taskStartOnWay(original.ID) {
+		t.Fatalf("earlier claim overrode the owner or stayed reserved: %v", err)
+	}
+}

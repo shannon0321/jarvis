@@ -532,7 +532,11 @@ func (s *Service) todoForTask(ctx context.Context, conversation, id string, name
 	if t, _ := s.todoNow(id); named && ownersOwn(t) && s.isMain(ctx, conversation) && (len(scope) == 0 || scope[0] == nil) {
 		return t, nil
 	}
-	return s.taskTodoForConversation(ctx, conversation, id, scope...)
+	t, err := s.taskTodoForConversation(ctx, conversation, id, scope...)
+	if err == nil && t.ClosedForGood() && !hubClosedTask(&t) {
+		return Todo{}, notReusable(id, "it is already done")
+	}
+	return t, err
 }
 
 // ownersOwn: t is an open to-do the owner keeps, no task of a conversation, and no Agent works on it.
@@ -554,9 +558,6 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id string, tas
 	if err != nil {
 		return todoReuse{}, err
 	}
-	if t.ClosedForGood() && !hubClosedTask(&t) {
-		return todoReuse{}, notReusable(id, "it is already done")
-	}
 	var reuse todoReuse
 	if queue := s.requestStartQueue(ctx, t); queue != nil {
 		if s.tasks.launches.State(id, nil, true, queue) != assistantwire.TodoLaunchUnconfirmed {
@@ -573,9 +574,6 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id string, tas
 		t, err = s.todoForTask(ctx, conversation, id, task.Agent != nil, scope...)
 		if err != nil {
 			return todoReuse{}, err
-		}
-		if t.ClosedForGood() && !hubClosedTask(&t) {
-			return todoReuse{}, notReusable(id, "it is already done")
 		}
 	}
 	if s.startRemedying(ctx, t) {
@@ -710,7 +708,7 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 		case cur.DoneAt != nil:
 			open := false
 			if _, err := s.editTodoGuarded(ctx, id, db.TodoEdit{Done: &open}, func(current Todo) error {
-				if current.DoneAt == nil || !current.DoneAt.Equal(*cur.DoneAt) {
+				if !hubClosedTask(&current) || !current.DoneAt.Equal(*cur.DoneAt) {
 					return db.ErrTodoChanged
 				}
 				return nil
