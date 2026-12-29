@@ -37,7 +37,7 @@ export function MenuPanel({
   failure?: string;
   rows: readonly (HTMLElement | null)[];
   /** Scroll the active row into view after keyboard navigation. */
-  keyed: { readonly current: boolean };
+  keyed: { current: boolean };
   place: MenuPlacement;
   /** The panel's own cap, under the window's. */
   maxHeight?: number;
@@ -153,7 +153,7 @@ export function MenuPanel({
       style={{ ...pos, animation: "pop-in 160ms var(--ease-out-strong) both", transformOrigin: origin }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      onScroll={measureMore}
+      onScroll={() => { keyed.current = false; measureMore(); }}
     >
       {more.up && <div aria-hidden data-menu-more="up" className="pointer-events-none sticky top-0 z-20 -mb-6 h-6 bg-linear-to-b from-surface to-transparent" />}
       {header && <div className={cx("px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-ink-3", !headerAsWritten && "tracking-[0.01em]")}>{header}</div>}

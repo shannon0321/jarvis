@@ -166,3 +166,22 @@ it("shows the stored value if a refreshed list no longer offers it", () => {
   expect(trigger().value).toBe("a");
   expect(change).not.toHaveBeenCalled();
 });
+
+it("keeps a manually scrolled list in place across refreshes until another navigation key", () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ value: String(i), label: String(i) }));
+  const render = () => act(() => root.render(<Select value="0" options={[...many]} onChange={change} />));
+  render();
+  act(() => trigger().click());
+  const box = list()!;
+  Object.defineProperties(box, { clientHeight: { value: 180 }, scrollHeight: { value: 1080 } });
+  box.getBoundingClientRect = () => new DOMRect(0, 0, 240, 180);
+  for (const row of box.querySelectorAll<HTMLElement>("[role=option]")) {
+    row.getBoundingClientRect = () => new DOMRect(0, Number(row.dataset.value) * 36 - box.scrollTop, 240, 36);
+  }
+  box.scrollTop = 400;
+  act(() => { box.dispatchEvent(new Event("scroll")); });
+  render();
+  expect(box.scrollTop).toBe(400);
+  key("ArrowDown");
+  expect(box.scrollTop).toBeLessThan(36);
+});
