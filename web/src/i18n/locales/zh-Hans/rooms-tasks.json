@@ -2,8 +2,6 @@
   "tasks_in_chat": "这个聊天里的任务",
   "all_tasks": "全部任务",
   "nothing_yet": "还没有任务。{assistant} 在这个聊天里接下的事会列在这里。",
-  "only_you_see_these": "这些只有你看得到，聊天里只显示标题和状态。",
-  "only_you_see_this": "这一栏只有你看得到。",
   "who_reads": "谁在看这个聊天",
   "you": "你",
   "your_assistant": "你的助手",

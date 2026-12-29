@@ -11,7 +11,6 @@ import { isGroup, partnerOf, readersOf, useRoom, whoseAssistant } from "../../li
 import { stateName } from "../../lib/state-labels";
 import type { RoomRow } from "../../lib/types";
 import { Button, Loading, toast } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
 import { lazyDialog } from "../../ui/LazyOverlay";
 import { PageHead } from "../../ui/PageHead";
 import "../cockpit/cockpit.css";
@@ -49,9 +48,6 @@ export function ChatTasks({ room: id, agent }: { room: string; agent?: AgentRef 
               <Zone id="reminders" title={t("cockpit.reminders")} rows={reminders} pinnedCount={pinned(reminders)} render={(row) => row.todo && <ReminderRow key={row.id} todo={row.todo} due={row.asking} />} />
             </TasksOf.Provider>
             {!mission.loaded ? <Loading /> : !some && <p className="px-2.5 py-1 text-meta text-ink-3">{t("rooms-tasks.nothing_yet")}</p>}
-            <p data-only-you className="flex items-start gap-1.5 px-2.5 pt-2 text-label text-ink-3">
-              <Icon name="lock" size={12} className="mt-0.5 shrink-0" />{t(some ? "rooms-tasks.only_you_see_these" : "rooms-tasks.only_you_see_this")}
-            </p>
             {room ? <Chat room={room} /> : here && <p className="px-2.5 pt-4 text-meta text-ink-3">{t("rooms-tasks.gone")}</p>}
           </div>
         </div>

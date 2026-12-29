@@ -225,6 +225,26 @@ describe("the column beside a chat", () => {
     expect(rows()).toEqual(["t_for", "t_own", "t_with", "t_answered"]);
   });
 
+  it.each([
+    ["en", "Only you see these. The chat shows a title and a state.", ["t_for", "t_with", "t_answered"]],
+    ["en", "Only you see this panel.", []],
+    ["zh-Hans", "这些只有你看得到，聊天里只显示标题和状态。", ["t_for", "t_with", "t_answered"]],
+    ["zh-Hans", "这一栏只有你看得到。", []],
+  ] as const)("shows the tasks and readers without the privacy note (%s, %s)", async (lang, note, taskIds) => {
+    await initI18n(lang);
+    try {
+      if (taskIds.length === 0) getState().todos = todos.filter((todo) => todo.room_id !== ROOM);
+      await draw(<Column chat={ROOM} />);
+      const rail = host.querySelector("[data-chat-tasks]")!;
+      expect(rows()).toEqual(taskIds);
+      if (taskIds.length === 0) expect(rail.textContent).toContain(t("rooms-tasks.nothing_yet"));
+      expect(rail.querySelector("[data-chat-readers] h3")?.textContent).toBe(t("rooms-tasks.who_reads") + "4");
+      expect(rail.textContent).not.toContain(note);
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  });
+
   it("mutes the chat, and asks once before it disconnects", async () => {
     await draw(<Column chat={ROOM} />);
     await click(host.querySelector('[data-testid="chat-mute"]'));
