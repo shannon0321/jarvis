@@ -354,3 +354,68 @@ func TestTee(t *testing.T) {
 		t.Fatalf("only error lines while on, whole, without the time; a reported write skipped: %+v", got)
 	}
 }
+
+func TestLocalWebSummaryAcceptsUncaughtAndFreeze(t *testing.T) {
+	t.Parallel()
+	frame := wire.ErrorFrame{InApp: true, File: "/assets/index-Ab12Cd34.js", Line: 42, Column: 7, Function: "renderRow"}
+	for _, tc := range []struct {
+		name      string
+		report    wire.ErrorReport
+		wantOK    bool
+		wantFP    string
+		wantStack string
+	}{
+		{
+			name: "onerror uncaught with script frame",
+			report: wire.ErrorReport{
+				ID: "err-1", Source: wire.ErrorSourceWeb, Kind: wire.ErrorKindException,
+				Tags:       map[string]string{"mechanism": "onerror", "category": "uncaught"},
+				Exceptions: []wire.ErrorException{{Type: "TypeError", Frames: []wire.ErrorFrame{frame}}},
+			},
+			wantOK:    true,
+			wantFP:    "onerror:uncaught stack=[renderRow /assets/index-Ab12Cd34.js:42:7]",
+			wantStack: " stack=[renderRow /assets/index-Ab12Cd34.js:42:7]",
+		},
+		{
+			name: "unhandledrejection with chunk_load",
+			report: wire.ErrorReport{
+				ID: "err-2", Source: wire.ErrorSourceWeb, Kind: wire.ErrorKindException,
+				Tags: map[string]string{"mechanism": "unhandledrejection", "category": "chunk_load"},
+			},
+			wantOK: true,
+			wantFP: "unhandledrejection:chunk_load",
+		},
+		{
+			name: "freeze long-animation-frame with script frame without line/col",
+			report: wire.ErrorReport{
+				ID: "frz-1", Source: wire.ErrorSourceWeb, Kind: wire.ErrorKindAnr,
+				Tags:       map[string]string{"mechanism": "long-animation-frame", "category": "freeze_5s"},
+				Exceptions: []wire.ErrorException{{Type: "ANR", Frames: []wire.ErrorFrame{{InApp: true, File: "/assets/index-Ab12Cd34.js", Function: "renderRow"}}}},
+			},
+			wantOK:    true,
+			wantFP:    "long-animation-frame:freeze_5s stack=[renderRow /assets/index-Ab12Cd34.js]",
+			wantStack: " stack=[renderRow /assets/index-Ab12Cd34.js]",
+		},
+		{
+			name: "rejects freeze category on exception kind",
+			report: wire.ErrorReport{
+				ID: "bad-1", Source: wire.ErrorSourceWeb, Kind: wire.ErrorKindException,
+				Tags: map[string]string{"mechanism": "onerror", "category": "freeze_1s"},
+			},
+			wantOK: false,
+		},
+		{
+			name: "rejects uncaught category on anr kind",
+			report: wire.ErrorReport{
+				ID: "bad-2", Source: wire.ErrorSourceWeb, Kind: wire.ErrorKindAnr,
+				Tags: map[string]string{"mechanism": "longtask", "category": "uncaught"},
+			},
+			wantOK: false,
+		},
+	} {
+		got, stack, ok := LocalWebSummary(tc.report)
+		if ok != tc.wantOK || (ok && (got.Fingerprint != tc.wantFP || stack != tc.wantStack)) {
+			t.Errorf("%s: ok=%v fp=%q stack=%q, want ok=%v fp=%q stack=%q", tc.name, ok, got.Fingerprint, stack, tc.wantOK, tc.wantFP, tc.wantStack)
+		}
+	}
+}

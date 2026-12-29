@@ -402,11 +402,38 @@ func progressivePage(s toolSnapshot, declared []declaration, query, cursor strin
 }
 
 func catalogNames(tools []declaration) map[string]any {
-	page := catalogPage{Tools: []catalogEntry{}, Available: toolNames(tools)}
+	page := catalogPage{Tools: []catalogEntry{}, Available: foldCatalogNames(toolNames(tools))}
 	if jsonBytes(page) > catalogPageBytes {
 		page.Available, page.Sources, page.Hint = nil, catalogSources(tools), prompts.RenderCatalogSources()
 	}
 	return catalogResult(page, false)
+}
+
+// foldCatalogNames collapses large built-in tool families (such as android_*) in persona_call {} listings just like
+// PersonaCallDeclaration's description does, while keeping search queries matching every individual tool.
+func foldCatalogNames(names []string) []string {
+	androidCount := 0
+	for _, name := range names {
+		if strings.HasPrefix(name, "android_") {
+			androidCount++
+		}
+	}
+	if androidCount <= 6 {
+		return names
+	}
+	out := make([]string, 0, len(names)-androidCount+1)
+	folded := false
+	for _, name := range names {
+		if strings.HasPrefix(name, "android_") {
+			if !folded {
+				out = append(out, "android_* ("+strconv.Itoa(androidCount)+")")
+				folded = true
+			}
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 func toolNames(tools []declaration) []string {

@@ -179,6 +179,15 @@ func EnginesOf(f Family) []Engine {
 	return out
 }
 
+// EngineIDs are the IDs of all registered native CLI engines in declaration order.
+func EngineIDs() []string {
+	out := make([]string, len(engines))
+	for i, e := range engines {
+		out[i] = e.ID
+	}
+	return out
+}
+
 // ModelSwitchOf is when a model change takes effect on engine id: its declaration, else live (a runtime that offers a
 // model switch applies it as it says).
 func ModelSwitchOf(id string) string {

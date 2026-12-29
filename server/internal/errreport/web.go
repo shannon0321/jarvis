@@ -17,23 +17,43 @@ var (
 // independently of the browser. Exception text and component frames never enter the journal.
 func LocalWebSummary(r wire.ErrorReport) (wire.ErrorReport, string, bool) {
 	category, mechanism := r.Tags["category"], r.Tags["mechanism"]
-	if r.Source != wire.ErrorSourceWeb || r.Kind != wire.ErrorKindException ||
-		(mechanism != "page_boundary" && mechanism != "row_boundary") || !idPattern.MatchString(r.ID) {
+	if r.Source != wire.ErrorSourceWeb || !idPattern.MatchString(r.ID) {
 		return wire.ErrorReport{}, "", false
 	}
-	switch category {
-	case "chunk_load", "null_access", "react_render", "render":
+	switch r.Kind {
+	case wire.ErrorKindException:
+		switch mechanism {
+		case "page_boundary", "row_boundary", "onerror", "unhandledrejection":
+		default:
+			return wire.ErrorReport{}, "", false
+		}
+		switch category {
+		case "chunk_load", "null_access", "react_render", "render", "uncaught", "rejection":
+		default:
+			return wire.ErrorReport{}, "", false
+		}
+	case wire.ErrorKindAnr:
+		switch mechanism {
+		case "longtask", "long-animation-frame", "freeze":
+		default:
+			return wire.ErrorReport{}, "", false
+		}
+		switch category {
+		case "freeze_250ms", "freeze_500ms", "freeze_1s", "freeze_2s", "freeze_5s":
+		default:
+			return wire.ErrorReport{}, "", false
+		}
 	default:
 		return wire.ErrorReport{}, "", false
 	}
-	stack := webStack(r.Exceptions)
+	stack := webStack(r.Kind, r.Exceptions)
 	return wire.ErrorReport{
 		ID: r.ID, Fingerprint: mechanism + ":" + category + stack, Message: category,
 		Tags: map[string]string{"mechanism": mechanism},
 	}, stack, true
 }
 
-func webStack(exceptions []wire.ErrorException) string {
+func webStack(kind string, exceptions []wire.ErrorException) string {
 	if len(exceptions) == 0 {
 		return ""
 	}
@@ -44,10 +64,18 @@ func webStack(exceptions []wire.ErrorException) string {
 	var locations []string
 	for i := len(inner.Frames) - 1; i >= 0 && len(locations) < 5; i-- {
 		f := inner.Frames[i]
-		if !f.InApp || !webAssetPath.MatchString(f.File) || f.Line < 1 || f.Line > 99_999_999 || f.Column < 1 || f.Column > 99_999_999 {
+		if !f.InApp || !webAssetPath.MatchString(f.File) {
 			continue
 		}
-		where := fmt.Sprintf("%s:%d:%d", f.File, f.Line, f.Column)
+		var where string
+		if kind == wire.ErrorKindAnr && f.Line == 0 && f.Column == 0 {
+			where = f.File
+		} else {
+			if f.Line < 1 || f.Line > 99_999_999 || f.Column < 1 || f.Column > 99_999_999 {
+				continue
+			}
+			where = fmt.Sprintf("%s:%d:%d", f.File, f.Line, f.Column)
+		}
 		if webFunction.MatchString(f.Function) {
 			where = f.Function + " " + where
 		}

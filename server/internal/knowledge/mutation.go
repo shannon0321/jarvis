@@ -115,6 +115,7 @@ func (e *Engine) Change(ctx context.Context, c Change) (ChangeResult, error) {
 			c.Paths = append(slices.Clone(c.Paths), dest)
 			c.Operation = "move"
 		}
+		var domainErr error
 		if c.createOnly && c.Set["domain"] == "" {
 			domains, err := loadNamed(root, "domains")
 			if err != nil {
@@ -126,9 +127,13 @@ func (e *Engine) Change(ctx context.Context, c Change) (ChangeResult, error) {
 				for i, n := range names {
 					quoted[i] = strconv.Quote(n)
 				}
-				return nil, fmt.Errorf("name the domain of the page; the store has: %s", strings.Join(quoted, ", "))
+				domainErr = fmt.Errorf("name the domain of the page; the store has: %s", strings.Join(quoted, ", "))
+				if c.rule == nil {
+					return nil, domainErr
+				}
+			} else {
+				c.Set["domain"] = names[0]
 			}
-			c.Set["domain"] = names[0]
 		}
 		if c.expected != "" {
 			data, err := readPage(root, c.Paths[0])
@@ -143,7 +148,13 @@ func (e *Engine) Change(ctx context.Context, c Change) (ChangeResult, error) {
 				return nil, err
 			}
 			if rules, err = planRule(root, corpus.pages, &c, e.now()); err != nil {
+				if domainErr != nil {
+					return nil, fmt.Errorf("%s; %s", domainErr.Error(), err.Error())
+				}
 				return nil, err
+			}
+			if domainErr != nil {
+				return nil, domainErr
 			}
 			result.message = c.Message
 			if rules.question != nil {

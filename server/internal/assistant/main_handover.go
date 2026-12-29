@@ -87,6 +87,9 @@ func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
 	if from == "" || to == "" || s.isLeaderRef(from) {
 		return 0
 	}
+	if from != to && s.ruleFiles != nil {
+		s.ruleFiles.ReleaseSession(ctx, from)
+	}
 	if s.conditions != nil {
 		toMachine := s.canonical(s.settings(ctx).mainRouteMachine())
 		if err := s.conditions.ReassignSession(ctx, from, toMachine, to); err != nil {

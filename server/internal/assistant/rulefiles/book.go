@@ -359,6 +359,33 @@ func (b *Book) Notice(ctx context.Context, machine, dir, session string, current
 	return text, assistantwire.ViewErrorReceipt{ItemID: ReceiptID, Digest: current.digest()}, true
 }
 
+// ReleaseSession drops a replaced or closed session from every directory's hold so a replacement Main chat
+// immediately writes and reads the current About me rules from disk instead of inheriting the old session's hold.
+func (b *Book) ReleaseSession(ctx context.Context, session string) {
+	if session == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load(ctx)
+	changed := false
+	for key, e := range b.dirs {
+		if _, ok := e.Sessions[session]; !ok {
+			continue
+		}
+		delete(e.Sessions, session)
+		changed = true
+		if len(e.Sessions) == 0 {
+			delete(b.dirs, key)
+		} else if e.allCompacted() {
+			e.release()
+		}
+	}
+	if changed {
+		b.save(ctx)
+	}
+}
+
 // Reloaded: conversation session has gone on in a new native segment, which read the files as it started. Not before that
 // segment took its first turn (Fresh): until then the one before it can go on instead, and it holds what it loaded.
 func (b *Book) Reloaded(ctx context.Context, session string) {

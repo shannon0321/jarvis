@@ -273,3 +273,21 @@ func TestMoreSaysWhenThePreviewIsNotEverything(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenedInboxItemShowsHumanBodyWithoutAgentWrapper(t *testing.T) {
+	t.Parallel()
+	_, book, mux := newView(t)
+	// New ingested item stores raw Body alongside Agent-oriented Context.
+	book.items["http:a"]["body"] = "Please approve the deploy."
+	book.items["http:a"]["context"] = "Source: chat-bridge\nExternal ID: ext-1\nSender: Alice\nTimestamp: 2026-12-10T04:00:00Z\nTitle: Deploy\n\nPlease approve the deploy.\n\nMetadata: {\"channel\":{\"adapter_id\":\"chat-bridge\"}}"
+	// Legacy stored item only has buildContext-formatted Context without Body.
+	book.items["http:b"]["context"] = "Source: ci-alerts\nExternal ID: ci-2\nSender: Bot\nTimestamp: 2026-12-10T04:01:00Z\nTitle: Build failed\n\nStep 3 exited with status 1.\n\nMetadata: {\"run\":99}"
+
+	var a, b Detail
+	if rec := do(mux, "GET", "/api/v1/inbox/items/http:a", "", ""); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &a) != nil || a.Content != "Please approve the deploy." {
+		t.Fatalf("new item content = %q (%d)", a.Content, rec.Code)
+	}
+	if rec := do(mux, "GET", "/api/v1/inbox/items/http:b", "", ""); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &b) != nil || b.Content != "Step 3 exited with status 1." {
+		t.Fatalf("legacy item content = %q (%d)", b.Content, rec.Code)
+	}
+}

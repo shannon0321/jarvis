@@ -1522,3 +1522,12 @@ func TestA2ACreateDetachesAfterSixtySecondsWhileStartKeepsFullTimeout(t *testing
 		t.Fatalf("observed timeouts = %v, want both %v (a2a_create wait) and %v (deliverLaunch)", gotDurations, a2aCreateWait, 5*time.Minute)
 	}
 }
+
+func TestA2AUnknownFieldRefusalNamesAcceptedFields(t *testing.T) {
+	t.Parallel()
+	s, _, _, _, from, to := a2aFixture(t)
+	text, failed := a2aTool(t, s, from.Ref, "a2a_send", map[string]any{"session_id": to.Session, "message": "hello"})
+	if !failed || !strings.Contains(text, `unknown field "message"`) || !strings.Contains(text, "accepted fields:") || !strings.Contains(text, "text") {
+		t.Fatalf("unknown field refusal = %q (failed=%v)", text, failed)
+	}
+}

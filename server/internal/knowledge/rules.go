@@ -365,7 +365,20 @@ func checkRule(p Page, repos map[string]bool) error {
 	case len(m.AppliesTo) != 1:
 		return errors.New("applies_to is global or one repo:<id>")
 	}
-	return cmp.Or(checkSentence(m.Rule), checkScope(m.AppliesTo[0], repos), checkUntil(m.Until))
+	var problems []string
+	if err := checkSentence(m.Rule); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if err := checkScope(m.AppliesTo[0], repos); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if err := checkUntil(m.Until); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
 }
 
 // checkChangedRules checks the rule fields of the changed pages among pages that have other ones than before. A change
@@ -501,25 +514,50 @@ func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan ruleP
 	case next.Rule != current.Rule:
 		next.Until = "" // an end named for the old sentence does not end the new one
 	}
+	var problems []string
 	if next.Rule == "" {
-		return plan, errors.New("this page states no rule; give rule, the owner's rule in one sentence")
+		problems = append(problems, "this page states no rule; give rule, the owner's rule in one sentence")
+	} else if err := checkSentence(next.Rule); err != nil {
+		problems = append(problems, err.Error())
 	}
+	scopeOK := false
 	if next.AppliesTo == "" {
-		return plan, errors.New("give applies_to: global for all work, or repo:<id> of a repository page")
+		problems = append(problems, "give applies_to: global for all work, or repo:<id> of a repository page")
+	} else if err := checkScope(next.AppliesTo, currentRepositories(pages)); err != nil {
+		problems = append(problems, err.Error())
+	} else {
+		scopeOK = true
 	}
-	if err := cmp.Or(checkSentence(next.Rule), checkScope(next.AppliesTo, currentRepositories(pages)), checkUntil(next.Until)); err != nil {
-		return plan, err
+	if err := checkUntil(next.Until); err != nil {
+		problems = append(problems, err.Error())
 	}
 
 	inForce := slices.DeleteFunc(rulesOf(pages), func(r Rule) bool { return !r.InForce(now) })
 	// The rules handed out together with the new one.
 	var beside []Rule
-	for _, r := range inForce {
-		if next.AppliesTo == ScopeGlobal || r.Scope == ScopeGlobal || r.Scope == next.AppliesTo {
-			beside = append(beside, r)
+	if scopeOK {
+		for _, r := range inForce {
+			if next.AppliesTo == ScopeGlobal || r.Scope == ScopeGlobal || r.Scope == next.AppliesTo {
+				beside = append(beside, r)
+			}
+		}
+		slices.SortFunc(beside, func(a, b Rule) int { return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Page, b.Page)) })
+		if again {
+			if _, ok := findRule(inForce, same); !ok {
+				problems = append(problems, fmt.Sprintf("same: names no rule in force; in force: %s", ruleList(beside)))
+			}
+		} else if w.Replaces != "" && w.Replaces != "none" {
+			if _, ok := findRule(beside, w.Replaces); !ok {
+				problems = append(problems, fmt.Sprintf("replaces names no rule in force in this scope; give a page of these, same:<page>, or none: %s", ruleList(beside)))
+			}
 		}
 	}
-	slices.SortFunc(beside, func(a, b Rule) int { return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Page, b.Page)) })
+	if len(problems) == 1 {
+		return plan, errors.New(problems[0])
+	}
+	if len(problems) > 1 {
+		return plan, errors.New(strings.Join(problems, "; "))
+	}
 
 	if again { // said again as another page has it: only its proof is added there
 		rule, ok := findRule(inForce, same)

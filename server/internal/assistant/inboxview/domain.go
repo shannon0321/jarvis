@@ -144,6 +144,7 @@ type stored struct {
 	Title       string     `json:"title"`
 	Sender      string     `json:"sender"`
 	Preview     string     `json:"preview"`
+	Body        string     `json:"body"`
 	Context     string     `json:"context"`
 	DoneAt      *time.Time `json:"done_at"`
 	StartedAt   time.Time  `json:"started_at"`
@@ -180,9 +181,10 @@ func decode(raw json.RawMessage) (Detail, bool) {
 	if json.Unmarshal(raw, &s) != nil || s.ID == "" || s.MergedInto != "" {
 		return Detail{}, false
 	}
+	content := cmp.Or(strings.TrimSpace(s.Body), humanInboxContent(s.Context), s.Preview)
 	d := Detail{Item: Item{ID: s.ID, Source: s.Source, Sender: s.Sender, Title: s.Title, Preview: s.Preview,
 		TodoID: s.TodoID, DoneAt: s.DoneAt, StartedAt: s.StartedAt, UpdatedAt: s.UpdatedAt, More: more(s),
-		version: cmp.Or(s.Version, assistantwire.InboxItemVersion(s.ID, s.Last))}, Content: cmp.Or(s.Context, s.Preview)}
+		version: cmp.Or(s.Version, assistantwire.InboxItemVersion(s.ID, s.Last))}, Content: content}
 	if s.Source == httpSource && s.AccountName != "" {
 		d.Source = s.AccountName
 	}
@@ -209,13 +211,35 @@ func decode(raw json.RawMessage) (Detail, bool) {
 	return d, true
 }
 
+// humanInboxContent strips the Agent-facing wrapper written by inboxingest.buildContext
+// ("Source: ...\nExternal ID: ...\nSender: ...\nTimestamp: ...\n[Title: ...\n]\n<body>[\n\nMetadata: ...]")
+// so opened messages in the web Inbox show the message's own words while Agents keep the full Context.
+func humanInboxContent(raw string) string {
+	text := strings.TrimSpace(raw)
+	if !strings.HasPrefix(text, "Source: ") {
+		return text
+	}
+	head, body, ok := strings.Cut(text, "\n\n")
+	if !ok {
+		return text
+	}
+	if !strings.Contains(head, "\nExternal ID: ") || !strings.Contains(head, "\nSender: ") || !strings.Contains(head, "\nTimestamp: ") {
+		return text
+	}
+	if idx := strings.LastIndex(body, "\n\nMetadata: "); idx >= 0 {
+		body = body[:idx]
+	}
+	return strings.TrimSpace(body)
+}
+
 // more says whether an item holds more than its preview: the ingest cuts a long push's preview with "…", and a
 // connector's item may hold the conversation before its latest message.
 func more(s stored) bool {
 	if s.Source == httpSource {
 		return strings.HasSuffix(s.Preview, "…")
 	}
-	return s.Context != "" && strings.Join(strings.Fields(s.Context), " ") != strings.Join(strings.Fields(s.Preview), " ")
+	content := cmp.Or(strings.TrimSpace(s.Body), humanInboxContent(s.Context))
+	return content != "" && strings.Join(strings.Fields(content), " ") != strings.Join(strings.Fields(s.Preview), " ")
 }
 
 func (i Item) matches(q Query) bool {

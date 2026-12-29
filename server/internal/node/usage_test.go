@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -529,6 +530,18 @@ func TestCodexUsageMapsNativeThreadsToLaunchers(t *testing.T) {
 		b := m.buckets[usageKey{at.Unix(), "gpt-test", tc.launcher, tokenuse.Codex}]
 		if b == nil || b.Requests != 1 || b.Input != 2 {
 			t.Fatalf("%s usage = %+v", tc.launcher, b)
+		}
+	}
+}
+
+func TestEveryRegisteredEngineHasAUsageAdapter(t *testing.T) {
+	t.Parallel()
+	n, _ := testNode(t)
+	n.usageFileWindows.Store(true)
+	agents := n.usageAgents()
+	for _, engine := range harnesspolicy.EngineIDs() {
+		if !slices.Contains(agents, engine) {
+			t.Errorf("registered engine %q has no usage adapter in usageAdapters() (%v)", engine, agents)
 		}
 	}
 }

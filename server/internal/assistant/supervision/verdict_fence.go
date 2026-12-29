@@ -1,5 +1,10 @@
 package supervision
 
+import (
+	"strings"
+	"time"
+)
+
 // VerdictTurnEvent is the work event of one verdict, question or block a supervisor Agent recorded, with the worker turn
 // it speaks of (VerdictTurn.Detail). Every one is recorded, not only the mismatches: whether the runtimes name their
 // turns steadily is read off the current ones, and refusing a superseded verdict waits for that.
@@ -32,6 +37,22 @@ type VerdictTurn struct {
 	Answered bool
 }
 
+// nativeTurnID extracts the native turn ID from a causal turn key, ignoring any appended stretch suffix.
+// It returns ok=false for empty keys or stretch-timestamp fallback keys without a native turn ID.
+func nativeTurnID(key string) (string, bool) {
+	if key == "" {
+		return "", false
+	}
+	id, _, _ := strings.Cut(key, stretchSep)
+	if id == "" {
+		return "", false
+	}
+	if _, err := time.Parse(time.RFC3339Nano, id); err == nil {
+		return "", false
+	}
+	return id, true
+}
+
 func (v VerdictTurn) Outcome() string {
 	switch {
 	case v.Session == "":
@@ -40,6 +61,17 @@ func (v VerdictTurn) Outcome() string {
 		return VerdictUntold
 	case v.Told.Turn == v.Current:
 		return VerdictCurrent
+	}
+	toldID, toldOK := nativeTurnID(v.Told.Turn)
+	curID, curOK := nativeTurnID(v.Current)
+	if toldOK && curOK {
+		if toldID == curID {
+			return VerdictCurrent
+		}
+		return VerdictSuperseded
+	}
+	if toldOK != curOK || v.Current == "" {
+		return VerdictUntold
 	}
 	return VerdictSuperseded
 }

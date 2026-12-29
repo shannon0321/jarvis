@@ -226,6 +226,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, true, err
 		}
+		ctx = i18n.With(ctx, i18n.En)
 		p.Name = compat.MCPCallToolName(p.Name) // an older node's MCP server passes Antigravity's spelling on
 		ctx, traced := mcptrace.Start(ctx, s.logf, "manager", p.Name, p.TraceID)
 		failed := false

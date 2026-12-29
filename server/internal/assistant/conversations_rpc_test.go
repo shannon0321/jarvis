@@ -245,8 +245,12 @@ func TestExtensionMessagesRefuse(t *testing.T) {
 		}
 	}
 	for _, p := range []string{`{}`, `{"id":"main-0000-0000","limit":501}`, `{"id":"main-0000-0000","after_seq":-1}`, `{"id":"main-0000-0000","since":"yesterday"}`, `{"id":"main-0000-0000","text":"x"}`} {
-		if err := askConversations(t, s, assistantwire.MethodAssistantMessages, p, &res); convCode(err) != bus.CodeInvalidParams {
+		err := askConversations(t, s, assistantwire.MethodAssistantMessages, p, &res)
+		if convCode(err) != bus.CodeInvalidParams {
 			t.Errorf("%s: %v", p, err)
+		}
+		if strings.Contains(p, `"text"`) && (!strings.Contains(err.Error(), "accepted fields:") || !strings.Contains(err.Error(), "after_seq")) {
+			t.Errorf("unknown field refusal should list accepted fields: %v", err)
 		}
 	}
 	var list assistantwire.AssistantConversationsResult

@@ -290,7 +290,7 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 					}
 				}
 				if err != nil {
-					return proto.TextResult("Persona hub error: "+err.Error(), true), nil
+					return proto.TextResult("Persona hub error: "+i18n.English(err), true), nil
 				}
 				return res, nil
 			})

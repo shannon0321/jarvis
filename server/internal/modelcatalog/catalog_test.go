@@ -1,11 +1,13 @@
 package modelcatalog
 
 import (
+	"cmp"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -338,6 +340,50 @@ func TestAccepts(t *testing.T) {
 		}
 		if !Accepts(tc.engine, tc.listed, "") {
 			t.Errorf("no level is refused for %q", tc.engine)
+		}
+	}
+}
+
+// Main's automatic rollover must trigger strictly below every native CLI's compaction threshold so Main rolls over
+// cleanly before any CLI compacts the conversation behind Persona's back.
+func TestMainRolloverIsBelowEveryCLIsCompactionThreshold(t *testing.T) {
+	t.Parallel()
+	for engine, decl := range profiles {
+		for _, rule := range decl.ContextRules {
+			cap := rule.Capability
+			if cap.AutoCompact != nil && cap.AutoCompact.Max > 0 {
+				if harnesspolicy.MainRolloverTrigger >= cap.AutoCompact.Max {
+					t.Errorf("%s (%s): MainRolloverTrigger (%d) >= auto_compact.max (%d)", engine, rule.Pattern, harnesspolicy.MainRolloverTrigger, cap.AutoCompact.Max)
+				}
+			}
+			for _, w := range cap.Windows {
+				usable := cmp.Or(w.UsableTokens, w.Tokens)
+				compactAt := usable
+				if cap.CompactWindowOffset > 0 && usable > cap.CompactWindowOffset {
+					compactAt = usable - cap.CompactWindowOffset
+				}
+				if got := harnesspolicy.MainRolloverTokens(w.Tokens); got >= compactAt {
+					t.Errorf("%s (%s) nominal window %d: MainRolloverTokens(%d) = %d >= compaction threshold %d", engine, rule.Pattern, w.Tokens, w.Tokens, got, compactAt)
+				}
+				if got := harnesspolicy.MainRolloverTokens(usable); got >= compactAt {
+					t.Errorf("%s (%s) usable window %d: MainRolloverTokens(%d) = %d >= compaction threshold %d", engine, rule.Pattern, usable, usable, got, compactAt)
+				}
+			}
+			if cap.DefaultWindowTokens > 0 && cap.CompactWindowOffset > 0 {
+				for _, w := range []int{cap.DefaultWindowTokens, 1_000_000} {
+					compactAt := w - cap.CompactWindowOffset
+					if got := harnesspolicy.MainRolloverTokens(w); got >= compactAt {
+						t.Errorf("%s (%s) window %d: MainRolloverTokens = %d >= compaction threshold %d", engine, rule.Pattern, w, got, compactAt)
+					}
+				}
+			}
+		}
+	}
+	// Codex defaults to 90% auto-compact (codex_cache.go); Main rollover must stay below it on every standard window.
+	for _, window := range []int{200_000, 256_000, 400_000, 1_000_000} {
+		compactAt := window * 90 / 100
+		if got := harnesspolicy.MainRolloverTokens(window); got >= compactAt {
+			t.Errorf("codex window %d: MainRolloverTokens = %d >= 90%% compaction (%d)", window, got, compactAt)
 		}
 	}
 }

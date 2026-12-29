@@ -810,6 +810,9 @@ func (s *Service) clearMain(ctx context.Context, expect string) (string, error) 
 }
 
 func (s *Service) closeMain(ctx context.Context, machine string, c proto.Session) {
+	if s.ruleFiles != nil && c.SessionID != "" {
+		s.ruleFiles.ReleaseSession(ctx, c.SessionID)
+	}
 	s.withdrawAskUser(SessionRef{MachineID: machine, SessionID: c.SessionID})
 	if c.PaneID != "" {
 		return

@@ -14,6 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -264,7 +265,7 @@ func (n *Node) relayCLICall(ctx context.Context, c net.Conn, req sockRequest, se
 		"guest": n.guestOf(session) != nil}
 	n.putSourcePermission(c, params, session, req.Name, req.Args)
 	if err := n.peer.Call(ctx, "mcp.call", params, &res); err != nil {
-		return proto.ErrorResult(proto.ToolErrorUnavailable, "Persona hub error: "+err.Error(), 0)
+		return proto.ErrorResult(proto.ToolErrorUnavailable, "Persona hub error: "+i18n.English(err), 0)
 	}
 	return res
 }

@@ -16,7 +16,7 @@ import (
 func (d *Domain) EncodeExternal(spec assistantwire.InboxHTTPItem) (raw []byte, doneAt *time.Time, deliveries []managerstore.InboxDelivery, archivedByGate bool, err error) {
 	it := InboxItem{
 		ID: spec.ID, Source: pushedSource, Kind: "external", Account: "http:" + spec.Source, AccountName: spec.Source,
-		Where: spec.Source, Title: spec.Title, Sender: spec.SenderDisplay, Preview: spec.Preview, Context: spec.Context,
+		Where: spec.Source, Title: spec.Title, Sender: spec.SenderDisplay, Preview: spec.Preview, Body: spec.Body, Context: spec.Context,
 		StartedAt: spec.Timestamp, UpdatedAt: spec.Timestamp, Count: 1, Last: spec.Last, Tier: TierAction,
 		TriagedBy: "rules", TriagedAt: spec.Last, TriageRev: 1, FolderOf: spec.Last,
 		ArrivedOf: spec.Last, ArrivedAt: spec.ArrivedAt, Meta: spec.Metadata, ChainSeq: 1,

@@ -576,3 +576,27 @@ func TestLoadedDigestsKeepNotesAndLanguageIndependent(t *testing.T) {
 		t.Fatalf("language delta: %q", text)
 	}
 }
+
+func TestReleaseSessionDropsReplacedMainHold(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, live := &memStore{}, &ended{}
+	b := newBook(st, live)
+	write(b, before)
+	b.Notice(ctx, machine, dir, "main-old", before, false)
+	if got := write(b, after); got != before {
+		t.Fatalf("live main-old should hold before: %+v", got)
+	}
+	b.ReleaseSession(ctx, "main-old")
+	if got := write(b, after); got != after {
+		t.Fatalf("after releasing replaced main, disk files should update to after: %+v", got)
+	}
+	if _, _, owed := b.Notice(ctx, machine, dir, "main-new", after, false); owed {
+		t.Fatal("replacement main read current files from disk and should not receive a replacement notice")
+	}
+	// Survives restart without resurrecting the released hold.
+	again := newBook(st, live)
+	if got := write(again, after); got != after {
+		t.Fatalf("after restart, released hold returned: %+v", got)
+	}
+}

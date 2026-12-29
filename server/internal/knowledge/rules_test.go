@@ -350,6 +350,35 @@ func TestARuleIsRefusedWhenItsFieldsDoNotHold(t *testing.T) {
 	}
 }
 
+func TestARuleRefusalReportsEveryFieldProblemAtOnce(t *testing.T) {
+	t.Parallel()
+	s := rulesStore(t, nil)
+	bad := ruleArticle("multi", strings.Repeat("x", maxRuleRunes+1), "repo:nowhere", "")
+	bad.Rule.Until = "next week"
+	_, err := s.engine.Create(t.Context(), bad, "test/main")
+	if err == nil {
+		t.Fatal("expected refusal for multiple invalid rule fields")
+	}
+	msg := err.Error()
+	for _, want := range []string{"one sentence of at most", "repo:nowhere", "YYYY-MM-DD"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("combined refusal %q missing %q", msg, want)
+		}
+	}
+	// Invalid rule sentence combined with an unknown replaces target reports both together.
+	s.rule(t, "existing", "Keep PRs small.", ScopeGlobal, "")
+	badReplace := ruleArticle("multi-replace", strings.Repeat("y", maxRuleRunes+1), ScopeGlobal, "no-such-rule")
+	_, err = s.engine.Create(t.Context(), badReplace, "test/main")
+	if err == nil {
+		t.Fatal("expected refusal for invalid sentence and replaces")
+	}
+	for _, want := range []string{"one sentence of at most", "replaces names no rule"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("combined replaces refusal %q missing %q", err.Error(), want)
+		}
+	}
+}
+
 func TestOneHandoutNeverOutgrowsFifteenRulesOrItsBytes(t *testing.T) {
 	t.Parallel()
 	s := rulesStore(t, nil)

@@ -570,3 +570,31 @@ func TestPersonaCallReadsAnEmptyLoadAsNone(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonaCallEmptyArgsFoldsAndroidTools(t *testing.T) {
+	tools := []proto.Tool{
+		{Name: "a2a_send", Description: "Send a message.", DeferLoading: true},
+		{Name: "todo_list", Description: "List to-dos.", DeferLoading: true},
+	}
+	for i := range 36 {
+		tools = append(tools, proto.Tool{Name: fmt.Sprintf("android_action_%02d", i), Description: "Control Android.", DeferLoading: true})
+	}
+	fakeNode(t, func(int) ([]byte, error) {
+		return json.Marshal(proto.MCPToolsSnapshot{Tools: tools, Assistant: new(true)})
+	})
+	var c progressiveCatalog
+	out, failed := progressiveText(t, &c, t.Context(), `{}`)
+	var page catalogPage
+	if failed || json.Unmarshal([]byte(out), &page) != nil {
+		t.Fatalf("empty listing failed=%v out=%q", failed, out)
+	}
+	want := []string{"a2a_send", "todo_list", "android_* (36)"}
+	if !slices.Equal(page.Available, want) {
+		t.Fatalf("available = %v, want %v", page.Available, want)
+	}
+	// Searching for android still returns individual tools.
+	search, failed := progressiveText(t, &c, t.Context(), `{"query":"android_action_00"}`)
+	if failed || !strings.Contains(search, `"name":"android_action_00"`) {
+		t.Fatalf("android search = %q (failed=%v)", search, failed)
+	}
+}
