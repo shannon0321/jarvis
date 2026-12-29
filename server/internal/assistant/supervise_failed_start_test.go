@@ -367,6 +367,8 @@ func TestOwnerCanRetryASupervisedWorkersFailedStart(t *testing.T) {
 	waitFor(t, "the failed start recorded for the owner", func() bool {
 		return todoNow(s, worker).FailedStart() && !s.taskStartOnWay(worker)
 	})
+	// The failed task is visible before the start finishes recording its kept pane.
+	requestTestIdle(t, s)
 	_, p, i, err := s.remedyOf(t.Context(), worker)
 	if err != nil {
 		t.Fatal(err)

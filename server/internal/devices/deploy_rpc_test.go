@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -271,19 +272,26 @@ func TestLinkedDeployAbortOnBadAcknowledgment(t *testing.T) {
 }
 
 func TestLinkedDeployWaitsAgainWhenCommitBecomesBusy(t *testing.T) {
-	_, m, n, bin := linkedDeployFixture(t, kindLink)
-	n.busyCommit = true
-	record := nodeDeployRecord{Target: "new-build", State: "queued"}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := m.performRPCDeployment(ctx, bin, &record); err != nil {
-		t.Fatal(err)
-	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.begin != 2 || n.commits != 2 || n.aborts != 1 || n.confirms != 1 {
-		t.Fatalf("begin=%d commits=%d aborts=%d confirms=%d", n.begin, n.commits, n.aborts, n.confirms)
-	}
+	// Measure the retry deadline on the protocol clock, independent of host scheduling.
+	synctest.Test(t, func(t *testing.T) {
+		_, m, n, bin := linkedDeployFixture(t, kindLink)
+		n.busyCommit = true
+		record := nodeDeployRecord{Target: "new-build", State: "queued"}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		started := time.Now()
+		if err := m.performRPCDeployment(ctx, bin, &record); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(started); elapsed < m.deployRetry {
+			t.Fatalf("retried after %v, want at least %v", elapsed, m.deployRetry)
+		}
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.begin != 2 || n.commits != 2 || n.aborts != 1 || n.confirms != 1 {
+			t.Fatalf("begin=%d commits=%d aborts=%d confirms=%d", n.begin, n.commits, n.aborts, n.confirms)
+		}
+	})
 }
 
 func TestLinkedDeployDoesNotTransferWhileBusy(t *testing.T) {

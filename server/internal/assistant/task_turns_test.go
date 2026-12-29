@@ -84,7 +84,7 @@ func TestCompletionReplayRejectsStaleLedger(t *testing.T) {
 	for _, change := range []string{"machine", "session", "native turn", "judgment", "told", "missing", "unchanged"} {
 		t.Run(change, func(t *testing.T) {
 			s, _ := newQuietService(t)
-			s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
+			freezeDigestTimers(t.Context(), s)
 			old := taskTurn{Machine: "box", Session: "session", Key: "turn-a", Seen: time.Now(),
 				Signal: &turnSignal{Kind: sigWorkerFault, Key: "signal-a", Machine: "box", Detail: "Needs review"}}
 			current := old
