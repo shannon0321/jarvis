@@ -822,6 +822,7 @@ func TestTerminalSwitchReplay(t *testing.T) {
 				id, parked = sidA, switchedThread
 				n.codices = newCodexRegistry()
 				n.codices.scan = func() []codexProcess { return nil }
+				n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
 				n.configureCodex(proto.CodexConfig{})
 				writeThread(t, home, parked, cwd, "Original request")
 				n.state.SetEngineHistory(id, []proto.EngineLeg{{SessionID: parked, Agent: "codex", Until: time.Now().UTC()}})

@@ -53,14 +53,20 @@ func TestRoomCannotReadMainOrItsPrivateWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	personal, err := r.s.createTodo(t.Context(), "Personal errand", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	r.f.setItems(proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Private reply"})
 	for _, in := range []map[string]any{{"conversation": "conv1"}, {"session_id": "conv1"}} {
 		if out, failed := r.call(session, "agent_read", in); !failed {
 			t.Errorf("read Main with %v: %s", in, out)
 		}
 	}
-	if out, failed := r.call(session, "todo_get", map[string]any{"id": task.ID}); !failed {
-		t.Errorf("read Main task: %s", out)
+	for _, id := range []string{task.ID, personal.ID} {
+		if out, failed := r.call(session, "todo_get", map[string]any{"id": id}); !failed {
+			t.Errorf("read private task %s: %s", id, out)
+		}
 	}
 	row := r.s.taskTodoRow(t.Context(), "todo_room_check", "Room check", "", session, "", "")
 	row.RoomID, row.PartOf, row.RelatedIDs = testRoom, task.ID, []string{task.ID}
@@ -75,9 +81,13 @@ func TestRoomCannotReadMainOrItsPrivateWait(t *testing.T) {
 		{"todo_get", map[string]any{"id": row.ID, "include_related_history": true}},
 	} {
 		out, failed := r.call(session, read.name, read.args)
-		if failed || !strings.Contains(out, row.Title) || strings.Contains(out, task.Title) || strings.Contains(out, task.ID) {
+		if failed || !strings.Contains(out, row.Title) || strings.Contains(out, task.Title) || strings.Contains(out, task.ID) ||
+			strings.Contains(out, personal.Title) || strings.Contains(out, personal.ID) {
 			t.Errorf("%s crossed the room boundary: %s", read.name, out)
 		}
+	}
+	if out, failed := r.call("conv1", "todo_list", map[string]any{}); failed || !strings.Contains(out, task.Title) || !strings.Contains(out, personal.Title) {
+		t.Errorf("Main lost its own to-dos: %s", out)
 	}
 	if out, _ := r.call(session, "agents_list", map[string]any{"kind": "conversations"}); strings.Contains(out, "conv1") {
 		t.Errorf("listed Main conversation: %s", out)
