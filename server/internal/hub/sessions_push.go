@@ -12,7 +12,6 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -92,7 +91,7 @@ func legacyWorkLink(s *proto.Session) bool {
 }
 
 func sentRow(s *proto.Session, raw []byte, stamp bool, manager string) sentSession {
-	row := sentSession{id: s.SessionID, history: harnesspolicy.OnDemand(s), legacyHistory: harnesspolicy.LegacyOnDemand(s), raw: raw}
+	row := sentSession{id: s.SessionID, history: s.OnDemand(), legacyHistory: s.LegacyOnDemand(), raw: raw}
 	if s.Work != nil && s.Work.Link != nil {
 		session := *s
 		if legacyWorkLink(&session) {

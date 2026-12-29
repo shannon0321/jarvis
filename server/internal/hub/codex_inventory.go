@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy/codexinventory"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -39,7 +38,7 @@ func (m *Machine) codexConfig(ctx context.Context) *proto.CodexConfig {
 	m.mu.Lock()
 	home, real := m.info.Home, m.info.HomeReal
 	m.mu.Unlock()
-	cfg := codexinventory.Configure(kept, proto.CodexConfig{
+	cfg := kept.ConfigureInventory(proto.CodexConfig{
 		Discovery: m.cfg.CodexDiscovery, Homes: m.cfg.CodexHomes, Servers: m.cfg.CodexServers,
 	}, home, real)
 	return &cfg
@@ -62,11 +61,11 @@ func (m *Machine) handInventory(ctx context.Context, at time.Time, fields map[st
 	if m.managed && (!m.connected || !at.Equal(m.connectedAt)) {
 		return
 	}
-	fields[codexinventory.Config] = raw
+	fields[proto.CodexInventoryConfig] = raw
 	m.hookedAt = at
 }
 
-const sessionInventoryEvent = codexinventory.Event
+const sessionInventoryEvent = proto.CodexInventoryEvent
 
 func (m *Machine) rememberCodexInventory(raw json.RawMessage) {
 	h := m.hub
@@ -85,7 +84,7 @@ func (m *Machine) rememberCodexInventory(raw json.RawMessage) {
 	if json.Unmarshal(raw, &cfg) != nil {
 		return
 	}
-	cfg = codexinventory.Report(cfg, home, real)
+	cfg = cfg.InventoryReport(home, real)
 
 	// Pin admission to the connection that sent the report. The store write
 	// itself is serialized separately and runs without the machine lock.

@@ -2,6 +2,7 @@ package proto
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -165,6 +166,62 @@ func (h *SessionHierarchy) empty() bool {
 		h.FoldedSide == "" &&
 		h.Children == nil && len(h.EngineHistory) == 0 && h.CompletedTodo == nil && h.TodoRole == "" && len(h.Aliases) == 0 &&
 		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && !h.Deleted && !h.ExplicitArchiveRestore
+}
+
+// OnDemand identifies rows fetched by request on the sessions_delta channel.
+// A retained list can predate the declaration.
+func (s *Session) OnDemand() bool {
+	if h := s.Hierarchy; h != nil && h.OnDemand != nil {
+		return *h.OnDemand
+	}
+	return s.LegacyOnDemand()
+}
+
+// LegacyOnDemand identifies inventory a delta reader can fetch without sessions_on_demand_v1.
+func (s *Session) LegacyOnDemand() bool {
+	return s.SourceKind == "codex_history"
+}
+
+// ProjectHistory preserves the source declaration across manager projections.
+func (s *Session) ProjectHistory() {
+	if s.OnDemand() {
+		s.SetOnDemand(true)
+	}
+}
+
+func (s *Session) coordinatorRuntime() bool {
+	return s.SourceKind == SourceRuntime && s.SourceInstanceID == "agy"
+}
+
+// ChildOnly reports whether the coordinator owns this worker's interactions.
+// The reserved title is evidence only on legacy companion rows without a user title or a direct question.
+func (s *Session) ChildOnly() bool {
+	if h := s.Hierarchy; h != nil && h.ChildOnly != nil {
+		return *h.ChildOnly
+	}
+	if !s.coordinatorRuntime() || s.AskingParentSessionID() != "" {
+		return false
+	}
+	if s.IsSubagent || (s.ParentSessionID != "" && s.ParentSessionID != s.SessionID) ||
+		(s.RootSessionID != "" && s.RootSessionID != s.SessionID) {
+		return true
+	}
+	role, named := strings.CutPrefix(strings.TrimSpace(s.Title), "Swarm Worker (")
+	role, closed := strings.CutSuffix(role, ")")
+	return !s.TitleManual && s.TitleSource != TitleSourceManual && named && closed && strings.TrimSpace(role) != ""
+}
+
+// ProjectChild pins the interaction owner before a display title can replace
+// the source title. Explicit false keeps a renamed coordinator independent.
+func (s *Session) ProjectChild() bool {
+	child := s.ChildOnly()
+	if s.coordinatorRuntime() {
+		s.SetChildOnly(child)
+	}
+	if child {
+		s.IsSubagent = true
+	}
+	return child
 }
 
 // SetOnDemand declares delta eligibility without changing shared row metadata.

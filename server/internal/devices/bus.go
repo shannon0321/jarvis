@@ -208,7 +208,7 @@ func (m *Machine) prepareInventory(peer *rpc.Peer, fields map[string]json.RawMes
 	if cfg == nil {
 		return nil
 	}
-	params[codexinventory.Config] = cfg
+	params[proto.CodexInventoryConfig] = cfg
 	m.eventRetire.Lock()
 	defer m.eventRetire.Unlock()
 	// A bus rehook can reuse an already configured node connection.
@@ -231,7 +231,7 @@ func (m *Machine) finishInventory(handoff *inventoryHandoff, err error) {
 	}
 	handoff.awaiting = nil
 	if handoff.pending != nil {
-		m.onEvent(codexinventory.Event, handoff.pending)
+		m.onEvent(proto.CodexInventoryEvent, handoff.pending)
 		handoff.pending = nil
 	}
 }

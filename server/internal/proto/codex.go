@@ -22,6 +22,59 @@ type CodexConfig struct {
 	Joined     map[string]string `json:"joined,omitempty"` // public session id -> stable instance id
 }
 
+const (
+	CodexInventoryEvent  = "codex.inventory"
+	CodexInventoryConfig = "codex"
+)
+
+// MergeInventory keeps local thread identity and applies the incoming discovery setting,
+// homes and servers. A stable server ID has one slot, even in a legacy record
+// containing several entries for it. The last definition wins.
+func (base CodexConfig) MergeInventory(incoming CodexConfig) CodexConfig {
+	if incoming.Discovery != nil {
+		base.Discovery = Bool(*incoming.Discovery)
+	}
+	var homes []string
+	for _, list := range [][]string{base.Homes, incoming.Homes} {
+		for _, home := range list {
+			if !slices.Contains(homes, home) {
+				homes = append(homes, home)
+			}
+		}
+	}
+	base.Homes = homes
+	base.Servers = MergeCodexServers(base.Servers, incoming.Servers)
+	return base
+}
+
+// MergeCodexServers selects the last definition for each ID before path validation.
+// Dropping a blocked winner first would revive its superseded endpoint.
+func MergeCodexServers(lists ...[]CodexServer) []CodexServer {
+	var out []CodexServer
+	for _, list := range lists {
+		for _, s := range list {
+			if i := slices.IndexFunc(out, func(v CodexServer) bool { return v.ID == s.ID }); i >= 0 {
+				out[i] = s
+			} else {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// ConfigureInventory applies the machine's explicit inputs before filtering. A blocked
+// replacement must not uncover an older endpoint with the same ID.
+func (kept CodexConfig) ConfigureInventory(inputs CodexConfig, home, real string) CodexConfig {
+	return kept.MergeInventory(inputs).WithUsageHomes(inputs.Homes, MergeCodexServers(inputs.Servers)).WithoutBlockedHomesOn(home, real)
+}
+
+// InventoryReport normalizes a snapshot from a peer that may still send duplicate IDs.
+func (cfg CodexConfig) InventoryReport(home, real string) CodexConfig {
+	cfg.Servers = MergeCodexServers(cfg.Servers)
+	return cfg.WithoutBlockedHomesOn(home, real)
+}
+
 // WithUsageHomes attaches the active configuration separately from historical inventory.
 func (c CodexConfig) WithUsageHomes(homes []string, servers []CodexServer) CodexConfig {
 	active := append([]string{}, homes...)

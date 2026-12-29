@@ -18,7 +18,7 @@ func TestBlockedReplacementDoesNotRestoreAnEarlierServerOrItsQuota(t *testing.T)
 		{ID: "box", Home: "/former", Endpoint: "unix:///former"},
 		{ID: "box", Home: "~/blocked", Endpoint: "unix:///blocked"},
 	}}
-	got := Configure(kept, inputs, "/home/me", "/data/me")
+	got := kept.ConfigureInventory(inputs, "/home/me", "/data/me")
 	if len(got.Servers) != 0 || got.UsageHomes == nil || !slices.Equal(*got.UsageHomes, []string{"~/own"}) || got.Joined["aaaaaaaa"] != "box" {
 		t.Fatalf("configured inventory = %+v", got)
 	}

@@ -1,5 +1,4 @@
-// Package codexinventory reconciles the non-secret Codex record at both ends
-// of node.configure. Only the node can resolve paths on its filesystem.
+// Package codexinventory filters node.configure and checks the inventory handoff for Devices.
 package codexinventory
 
 import (
@@ -9,59 +8,6 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
-
-const (
-	Event  = "codex.inventory"
-	Config = "codex"
-)
-
-// Merge keeps local thread identity and applies the incoming discovery setting,
-// homes and servers. A stable server ID has one slot, even in a legacy record
-// containing several entries for it. The last definition wins.
-func Merge(base, incoming proto.CodexConfig) proto.CodexConfig {
-	if incoming.Discovery != nil {
-		base.Discovery = proto.Bool(*incoming.Discovery)
-	}
-	var homes []string
-	for _, list := range [][]string{base.Homes, incoming.Homes} {
-		for _, home := range list {
-			if !slices.Contains(homes, home) {
-				homes = append(homes, home)
-			}
-		}
-	}
-	base.Homes = homes
-	base.Servers = Servers(base.Servers, incoming.Servers)
-	return base
-}
-
-// Servers selects the last definition for each ID before path validation.
-// Dropping a blocked winner first would revive its superseded endpoint.
-func Servers(lists ...[]proto.CodexServer) []proto.CodexServer {
-	var out []proto.CodexServer
-	for _, list := range lists {
-		for _, s := range list {
-			if i := slices.IndexFunc(out, func(v proto.CodexServer) bool { return v.ID == s.ID }); i >= 0 {
-				out[i] = s
-			} else {
-				out = append(out, s)
-			}
-		}
-	}
-	return out
-}
-
-// Configure applies the machine's explicit inputs before filtering. A blocked
-// replacement must not uncover an older endpoint with the same ID.
-func Configure(kept, inputs proto.CodexConfig, home, real string) proto.CodexConfig {
-	return Merge(kept, inputs).WithUsageHomes(inputs.Homes, Servers(inputs.Servers)).WithoutBlockedHomesOn(home, real)
-}
-
-// Report normalizes a snapshot from a peer that may still send duplicate IDs.
-func Report(cfg proto.CodexConfig, home, real string) proto.CodexConfig {
-	cfg.Servers = Servers(cfg.Servers)
-	return cfg.WithoutBlockedHomesOn(home, real)
-}
 
 // nodeConfig keeps the extensions of the configuration and each server
 // alongside the typed view used for filtering and handoff acknowledgement.
@@ -80,7 +26,7 @@ type nodeServer struct {
 // to a peer that may not enforce them. Keep the reported patterns distinct so
 // the node can acknowledge a change made while it was away.
 func ForNode(fields map[string]json.RawMessage, home, real string) (*nodeConfig, error) {
-	raw := fields[Config]
+	raw := fields[proto.CodexInventoryConfig]
 	var cfg *nodeConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil || cfg == nil {
 		return nil, err
@@ -91,7 +37,7 @@ func ForNode(fields map[string]json.RawMessage, home, real string) (*nodeConfig,
 			return nil, err
 		}
 	}
-	// Carry the last definition's extensions only for IDs retained by Report.
+	// Carry the last definition's extensions only for IDs retained by InventoryReport.
 	extensions := make(map[string]jsontext.Value, len(cfg.Servers))
 	for _, server := range cfg.Servers {
 		cfg.CodexConfig.Servers = append(cfg.CodexConfig.Servers, server.CodexServer)
@@ -99,7 +45,7 @@ func ForNode(fields map[string]json.RawMessage, home, real string) (*nodeConfig,
 	}
 	reported := cfg.BlockedHomes
 	cfg.BlockedHomes = slices.Concat(reported, patterns)
-	cfg.CodexConfig = Report(cfg.CodexConfig, home, real)
+	cfg.CodexConfig = cfg.CodexConfig.InventoryReport(home, real)
 	cfg.BlockedHomes = reported
 	cfg.Servers = cfg.Servers[:0]
 	for _, server := range cfg.CodexConfig.Servers {

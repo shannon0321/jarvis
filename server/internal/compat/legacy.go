@@ -3,6 +3,7 @@
 package compat
 
 import (
+	"cmp"
 	"net/http"
 	"regexp"
 	"strings"
@@ -143,4 +144,26 @@ func Looks(name string) string {
 		return "persona-blob"
 	}
 	return name
+}
+
+// LegacyStartPending decodes the launchers understood before agents.start_params
+// returned an explicit acknowledgement. New engines use the manager's acknowledgement.
+func LegacyStartPending(l proto.Launcher, runtimeAsync bool) bool {
+	if l.Source == proto.SourceClaudeDesktop || l.Source == "codex_app" || l.Name == "claude-desktop" || l.Name == "codex-app" {
+		return false
+	}
+	agent := cmp.Or(l.AgentType, l.Agent)
+	if agent == "" {
+		agent = l.Name
+		if agent != "codex" && agent != "agy" {
+			agent = "claude"
+		}
+	}
+	switch agent {
+	case "claude":
+		return runtimeAsync || l.Source != agent
+	case "codex", "agy":
+		return runtimeAsync
+	}
+	return false
 }

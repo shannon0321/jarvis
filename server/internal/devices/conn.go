@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/devices/sessionstream"
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy/codexinventory"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -351,7 +350,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 			return
 		default:
 		}
-		if event == codexinventory.Event && !m.inventory.admit(peer, params) {
+		if event == proto.CodexInventoryEvent && !m.inventory.admit(peer, params) {
 			return
 		}
 		if event == "session.text_patch" {

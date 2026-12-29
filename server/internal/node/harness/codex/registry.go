@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy/codexinventory"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -32,7 +31,7 @@ func MergeInventory(cfg *proto.CodexConfig, c proto.CodexConfig, ownerHome, defa
 			inputs.Homes = append(inputs.Homes, p)
 		}
 	}
-	for _, s := range codexinventory.Servers(c.Servers) {
+	for _, s := range proto.MergeCodexServers(c.Servers) {
 		s.Home = CanonicalHome(s.Home, ownerHome)
 		if s.ID == "" || s.Home == "" || s.Endpoint == "" || cfg.HomeBlocked(s.Home) {
 			continue
@@ -40,7 +39,7 @@ func MergeInventory(cfg *proto.CodexConfig, c proto.CodexConfig, ownerHome, defa
 		inputs.Servers = append(inputs.Servers, s)
 		inputs.Homes = append(inputs.Homes, s.Home)
 	}
-	*cfg = codexinventory.Merge(*cfg, inputs)
+	*cfg = cfg.MergeInventory(inputs)
 	if cfg.Joined == nil {
 		cfg.Joined = map[string]string{}
 	}

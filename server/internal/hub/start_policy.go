@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
+	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -37,7 +37,7 @@ func (m *Machine) legacyStartAck(params map[string]any) string {
 		}
 	}
 	resume, _ := params["resume_session_id"].(string)
-	if asked, _ := params["async"].(bool); asked && resume == "" && harnesspolicy.CanStartPending(launcher, m.announces(nodeproto.RuntimeAsyncStart)) {
+	if asked, _ := params["async"].(bool); asked && resume == "" && compat.LegacyStartPending(launcher, m.announces(nodeproto.RuntimeAsyncStart)) {
 		return assistantwire.StartPending
 	}
 	return assistantwire.StartReady

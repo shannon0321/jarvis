@@ -16,7 +16,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentnaming"
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
-
 	"github.com/shannon0321/jarvis/server/internal/assistant/fleettext"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
@@ -565,8 +564,8 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	for i := range list {
 		list[i].MachineID, list[i].OwnerNeedsYou = machine, false
 		turnmodel.ApplyLegacyOverview(&list[i])
-		harnesspolicy.ProjectHistory(&list[i])
-		harnesspolicy.ProjectChild(&list[i])
+		list[i].ProjectHistory()
+		list[i].ProjectChild()
 		list[i].PendingInteractions = counts[list[i].SessionID]
 		if list[i].Assistant && list[i].Space == "" {
 			list[i].Space = identity.SpaceOf(list[i].Cwd)

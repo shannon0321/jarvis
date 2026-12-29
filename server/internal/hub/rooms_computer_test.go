@@ -56,7 +56,7 @@ func (c *computer) answer(method string, p map[string]any) (any, bool) {
 	switch method {
 	case "session.items":
 		id, _ := p["session_id"].(string)
-		return map[string]any{"items": c.responses[id]}, true
+		return map[string]any{"items": slices.Clone(c.responses[id])}, true
 	case "workspace.resolve":
 		path, _ := p["path"].(string)
 		return proto.Workspace{Cwd: path, Available: true}, true
@@ -70,13 +70,13 @@ func (c *computer) answer(method string, p map[string]any) (any, bool) {
 		text, _ := p["text"].(string)
 		if text != "" {
 			c.received = append(c.received, message{session: session, text: text})
-		}
-		if c.responses == nil {
-			c.responses = map[string][]proto.Item{}
-		}
-		delete(c.responses, session)
-		if text != "" {
-			c.responses[session] = []proto.Item{{Kind: proto.KindText, Role: "user", Text: text}, {Kind: proto.KindText, Role: "assistant", Text: "I checked."}}
+			if c.responses == nil {
+				c.responses = map[string][]proto.Item{}
+			}
+			// A private follow-up can arrive before the previous public reply is collected.
+			c.responses[session] = append(c.responses[session],
+				proto.Item{Kind: proto.KindText, Role: "user", Text: text},
+				proto.Item{Kind: proto.KindText, Role: "assistant", Text: "I checked."})
 		}
 		return map[string]any{"session_id": session}, true
 	case "session.modes":
@@ -255,10 +255,12 @@ func (i *installation) turn(session string, act func()) {
 		say = i.reports
 	}
 	say(session, proto.StatusWorking)
+	var call string
 	if room != "" {
 		st, _ := roomstore.Of(i.db)
 		chat, _, _ := st.Room(i.net.t.Context(), room)
-		if chat.Pending != "" {
+		call = chat.Pending
+		if call != "" {
 			i.net.until(i.name+" sees the call in progress", func() bool {
 				if i.atWork(room) {
 					return true
@@ -273,10 +275,14 @@ func (i *installation) turn(session string, act func()) {
 	if room != "" {
 		// A computer lists its sessions with every change, and its last word is "idle". A list that showed the turn at work
 		// may be worked off after the turn's end, so it says so again, every half second, while the chat still shows work.
+		st, _ := roomstore.Of(i.db)
 		listed := time.Now()
 		i.net.until(i.name+"'s chat shows its turn over", func() bool {
 			row, _ := i.row(room)
-			if !i.atWork(room) || i.does(room, row.Me, assistantwire.RoomAsking) {
+			// A private decision card may appear before the public reply is collected.
+			// Finish this call before starting the next scripted turn in the same session.
+			chat, found, err := st.Room(i.net.t.Context(), room)
+			if err == nil && found && (call == "" || chat.Pending != call) && (!i.atWork(room) || i.does(room, row.Me, assistantwire.RoomAsking)) {
 				return true
 			}
 			if time.Since(listed) > 500*time.Millisecond {
@@ -344,11 +350,9 @@ func (i *installation) reply(session, text string) {
 	c := i.computer
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, m := range slices.Backward(c.received) {
-		if m.session == session {
-			c.responses[session] = []proto.Item{{Kind: proto.KindText, Role: "user", Text: m.text}, {Kind: proto.KindText, Role: "assistant", Text: text}}
-			return
-		}
+	items := c.responses[session]
+	if len(items) == 0 {
+		i.net.t.Fatal("missing call")
 	}
-	i.net.t.Fatal("missing call")
+	items[len(items)-1].Text = text
 }

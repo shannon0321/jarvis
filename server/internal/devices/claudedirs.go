@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy/codexinventory"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -145,7 +144,7 @@ func (m *Machine) configureNode(ctx context.Context, peer *rpc.Peer, hub *device
 			if _, ours := params[k]; ours {
 				continue
 			}
-			if k == codexinventory.Config {
+			if k == proto.CodexInventoryConfig {
 				handoff = m.prepareInventory(peer, hub.Configure, params)
 			} else {
 				params[k] = v

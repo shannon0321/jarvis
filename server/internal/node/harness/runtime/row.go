@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
@@ -114,7 +113,7 @@ func (p Profile) Normalize(list []proto.Session) ([]proto.Session, map[string]st
 		// What a runtime declared, never more: no terminal, no attach, cards always answerable (they are its own asks).
 		s.SourceKind, s.SourceInstanceID, s.SourceThreadID, s.ParentThreadID = proto.SourceRuntime, rt, p.CodexThreads[s.SessionID], ""
 		s.Host = ""
-		coordinated := harnesspolicy.ProjectChild(s)
+		coordinated := s.ProjectChild()
 		s.SetAskingParentSessionID("")
 		// Rename and rewind (#6294) are for the runtime's own top-level sessions, not a sub-Agent's row: a "<session>@<id>"
 		// is an agent inside a session, not one the runtime lists, and a session another one started folds under it.

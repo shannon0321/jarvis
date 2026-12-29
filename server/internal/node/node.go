@@ -587,7 +587,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	defer n.fileService().CloseWatch()
 	n.cdirs.report = func(dirs []string) { _ = n.peer.Notify("claude.dirs", map[string]any{"dirs": dirs}) }
 	go n.watchClaudePlugin(ctx) // claudeplugin.go
-	n.codices.report = func(cfg proto.CodexConfig) { _ = n.peer.Notify("codex.inventory", cfg) }
+	n.codices.report = func(cfg proto.CodexConfig) { _ = n.peer.Notify(proto.CodexInventoryEvent, cfg) }
 	go n.runCodex(ctx)
 	var adopted []*assistantProc
 	if n.keeper != nil { // before the state loads: a conversation taken over has lost no background task

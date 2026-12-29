@@ -17,7 +17,6 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
-	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/hub/liveframes"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -192,7 +191,7 @@ func (h *Hub) indexStampedLocked(mid string, list []proto.Session, stamp bool, m
 	for k, i := range rows {
 		row := &list[i]
 		root := row.FoldedUnder()
-		childOnly := harnesspolicy.ChildOnly(row)
+		childOnly := row.ChildOnly()
 		if childOnly && !seen[root] {
 			// A retained row can predate the manager's fold. Keep known lineage for child lookups.
 			root = ""

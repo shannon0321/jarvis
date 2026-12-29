@@ -75,7 +75,7 @@ one stable package. The root supplies capabilities through interfaces defined by
 | `assistant/tasks`, `assistant/supervision`, `assistant/conversation` | Placement, brief clocks and launch, supervisor queues and review, conversation relays |
 | `assistant/continuity`, `assistant/rollover` | What a conversation that lost its context forgets and is given back; when the main one goes on in a fresh native segment |
 | `assistant/rooms/roomagent` | The assistant in a chat shared with a colleague: its conversation there, its tools, the task cards, the words held for the owner, what the colleague sees it at, the push and the look at the owner's line ([Shared chats](protocol/rooms.md)) |
-| `harnesspolicy/codexinventory` | Codex inventory precedence and pre-disclosure filtering shared by the store handoff, Devices and the node adapter. Reject independent server-ID merges in transport code (`TestCodexInventoryLegacyHandoff`). |
+| `proto`, `harnesspolicy/codexinventory` | Wire records own session visibility and inventory precedence. Devices filters the handoff before disclosure. Reject independent server-ID merges in transport code (`TestCodexInventoryLegacyHandoff`) and Hub dependencies on the harness policy. |
 | `node/harness`, `node/gates`, `node/computeruse` | Native driver behavior, approvals and grants, desktop interactions |
 | `node/machine`, `node/files` | Machine observations and worktrees, path policy and mutations |
 | `node/assistantrt`, `node/sessions` | Headless lifecycle, queue and recovery, session state, history and watches |
