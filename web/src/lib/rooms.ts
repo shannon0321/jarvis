@@ -111,13 +111,12 @@ export function useRoomNeeds(): (room: RoomRow) => number {
 }
 
 /** The public room that owns the conversation or its worker's permission card. */
-export function usePermissionRoom(mid: string, sid: string, interaction: string): string {
+export function usePermissionRoom(mid: string, sid: string, interaction: string): RoomRow | undefined {
   const taskRoom = useMissionPart((mission) => mission.needs.find((need) => need.action.kind === "interaction" && need.action.id === interaction)?.todo?.room_id);
   const manager = useShownManager();
   const subscribe = useCallback((listener: () => void) => rooms.subscribe(manager, listener), [manager]);
   const read = () => rooms.peek(manager).find((room) => taskRoom ? room.id === taskRoom : room.session?.machine_id === mid && room.session.session_id === sid);
-  const room = useSyncExternalStore(subscribe, read, read);
-  return room ? roomName(room) : "";
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 // ---- profile photos ----

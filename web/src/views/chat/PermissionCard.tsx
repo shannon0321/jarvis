@@ -7,13 +7,13 @@ import { missingPermissions, screenPath, showsScreen } from "../../lib/computer"
 import type { DraftImage } from "../../lib/drafts";
 import { useInspectorChat } from "../../lib/inspector-chat";
 import { machineWithHub } from "../../lib/mesh";
-import { usePermissionRoom } from "../../lib/rooms";
+import { roomName, usePermissionRoom } from "../../lib/rooms";
 import { sendToSession } from "../../lib/outbox";
 import { parseCallArgs, personaToolAddress, toolString } from "../../lib/persona-tool-address";
 import { usePictureFaults } from "../../lib/picture-faults";
 import { allowBody, denyBody } from "../../lib/quick-answers";
 import { cardToolName } from "../../lib/turn-labels";
-import type { Interaction, Machine } from "../../lib/types";
+import type { Interaction, Machine, RoomRow } from "../../lib/types";
 import { Button, cx, Kbd, SECRET_INPUT, Switch, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
@@ -115,9 +115,8 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
   // A reference is typed in plain text, once the owner says it is one; never guessed from what was typed (DESIGN_SYSTEM.md 1.2 rule 4).
   const [references, setReferences] = useState<Record<string, boolean>>({});
   const fieldId = useId();
-  // a shared chat's conversation is on no page of its own: its card says on which computer the call would run, and has no
-  // computer's terminal to be left to
-  const ofChat = usePermissionRoom(ix.machine_id, ix.session_id, ix.id);
+  // A shared chat's card identifies its local assistant and computer. It has no terminal to hand the request back to.
+  const room = usePermissionRoom(ix.machine_id, ix.session_id, ix.id);
   const handBack = useStore(() => {
     const session = getSession(ix.machine_id, ix.session_id);
     return !session || sessionCan(session, "terminal");
@@ -193,7 +192,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
       cardKeys={keys}
       tapGuard={tapGuard}
       note={scope}
-      onDismiss={handBack && !ofChat && !launcher && !isGate(ix) ? () => go({ dismiss: true }) : undefined}
+      onDismiss={handBack && !room && !launcher && !isGate(ix) ? () => go({ dismiss: true }) : undefined}
       busy={busy}
       footer={
         <>
@@ -216,7 +215,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
         </>
       }
     >
-      <PermissionBody ix={ix} ofChat={ofChat} busy={busy} canSend={canSend} onOverlayOpen={setOverlayOpen} onDenyAndRedirect={denyAndRedirect}>
+      <PermissionBody ix={ix} room={room} busy={busy} canSend={canSend} onOverlayOpen={setOverlayOpen} onDenyAndRedirect={denyAndRedirect}>
         {secretFields.length > 0 && (
           <div className="mt-1 flex flex-col gap-2">
             {secretFields.map((f, i) => {
@@ -322,7 +321,7 @@ function TargetOverlay({ target }: { target: VerifiedTarget }) {
  *  what the tool does and nothing else does, or a gate gives only its reason: the owner judges that call by its input. */
 function PermissionBody({
   ix,
-  ofChat,
+  room,
   busy,
   canSend,
   onOverlayOpen,
@@ -330,8 +329,7 @@ function PermissionBody({
   children,
 }: {
   ix: Interaction;
-  /** It is what a shared chat's conversation asks. */
-  ofChat: string;
+  room?: RoomRow;
   busy: boolean;
   canSend: boolean;
   onOverlayOpen: (open: boolean) => void;
@@ -406,6 +404,7 @@ function PermissionBody({
   const rawJsonLead = Boolean(verified && !gate && lead && lead.startsWith("{") && lead.endsWith("}") && parseCallArgs(lead));
   const shownLead = rawJsonLead ? undefined : lead;
   const machines = useStore((s) => s.machines);
+  const assistant = room?.people[0].assistant.trim();
   const screen = useMemo(() => peripheralScreenTarget(ix, machines), [ix, machines]);
   const screenFact = screen
     ? screen.locked ? t("chat-sessionoverview.screen_locked", { name: screen.name })
@@ -444,7 +443,13 @@ function PermissionBody({
 
   return (
     <div className="flex flex-col gap-2">
-      {ofChat && <p data-permission-where className="text-label leading-snug text-ink-3">{t("rooms-tasks.runs_on", { room: ofChat, computer: machineWithHub(ix.machine_id, machines) })}</p>}
+      {room && <p data-permission-where className="text-label leading-snug text-ink-3 [overflow-wrap:anywhere]">
+        {t("rooms-tasks.runs_on", {
+          assistant: assistant ? t("rooms-tasks.permission_actor", { name: assistant }) : t("names.your_assistant"),
+          computer: machineWithHub(ix.machine_id, machines),
+          room: roomName(room),
+        })}
+      </p>}
       {from && <p data-permission-from title={from} className="whitespace-pre-wrap break-words text-[12px] leading-snug text-ink-3 [overflow-wrap:anywhere]">{from}</p>}
       {needsProbe && candidate && (
         <img ref={imgRef} src={candidate.src} alt="" className="hidden" onLoad={handleImageLoad} onError={handleImageError} />

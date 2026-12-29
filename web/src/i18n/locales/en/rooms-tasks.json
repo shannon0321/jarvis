@@ -37,5 +37,6 @@
   "open_group": "Open the group {chat}",
   "read_by": "Read by",
   "chat": "Chat",
-  "runs_on": "{room} · On {computer}"
+  "permission_actor": "{name} (your assistant)",
+  "runs_on": "{assistant} · on {computer} · in “{room}”"
 }

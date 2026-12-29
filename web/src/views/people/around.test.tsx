@@ -362,8 +362,8 @@ describe("the palette", () => {
 describe("what the assistant's conversation of a chat asks", () => {
   const chat = OPEN.session!;
   // as the server sends a chat conversation's card: it keeps no Always (assistant/fleet_ix.go)
-  const asks = { id: "ix_rm", machine_id: chat.machine_id, session_id: chat.session_id, kind: "permission", created_at: at, agent: "claude",
-    tool_name: "Bash", tool_input: { command: "rm -rf ~/notes/old" }, always_honored: false } as Interaction;
+  const asks = { id: "ix_command", machine_id: chat.machine_id, session_id: chat.session_id, kind: "permission", created_at: at, agent: "codex",
+    tool_name: "run_command", tool_input: { command: "echo ready" }, always_honored: false } as Interaction;
   const conversation = { machine_id: chat.machine_id, session_id: chat.session_id, title: "Room conversation", cwd: "/w", status: "working", state: "needs_you",
     assistant: true, origin: "room", updated_at: at } as unknown as Session;
   const focus = { compactDock: false, short: false, keyboard: false, cardField: false, dismissKeyboard: () => {} };
@@ -376,28 +376,40 @@ describe("what the assistant's conversation of a chat asks", () => {
     interactions: [asks],
   });
 
-  it("stands over its box and in Main's tray under the chat's name, counts once, and one answer settles all", async () => {
-    waits();
-    await draw(<>
-      <div data-chat-dock id="main-dock"><ChatDockCards mid="mac" sid="main" isMain cards={{ pending: [], dockAnswered: [] }} focus={focus} /></div>
-      <div data-chat-dock id="chat-dock"><Questions /></div>
-      <Count />
-    </>);
-    const main = () => host.querySelector("#main-dock [data-decision-dock]"), over = () => host.querySelector("#chat-dock [data-decision-dock]");
-    expect(over()!.textContent).toContain("rm -rf ~/notes/old");
-    // where it would run, and nothing that would allow it from then on
-    expect(over()!.querySelector("[data-permission-where]")!.textContent).toBe("Bob 和 Kira · 在 Server 上");
-    const offered = [...over()!.querySelectorAll("button")].map((button) => button.textContent);
-    expect(offered).not.toContain(t("chat-interactions.always_allow"));
-    expect(offered).not.toContain(t("chat-interactions.hand_back"));
-    expect(main()!.querySelector("[data-need-source]")!.textContent).toBe("Bob 和 Kira");
-    expect(over()!.querySelector("[data-need-source]")).toBeNull();
-    expect(host.querySelector("[data-count]")!.textContent).toBe("1");
+  it.each([
+    ["en", "Friday", "Bob & Kira", "Friday (your assistant) · on Server · in “Bob & Kira”"],
+    ["zh-Hans", "Friday", "Bob 和 Kira", "Friday（你的助手） · 在 Server 上 · 来自「Bob 和 Kira」"],
+    ["en", "", "Bob & Kira", "Your assistant · on Server · in “Bob & Kira”"],
+    ["zh-Hans", "", "Bob 和 Kira", "你的助手 · 在 Server 上 · 来自「Bob 和 Kira」"],
+  ] as const)("attributes the local tool request in both trays (%s, name %j) and settles it once", async (lang, assistant, roomTitle, subtitle) => {
+    await initI18n(lang);
+    try {
+      const [me, ...peers] = OPEN.people;
+      rooms = [{ ...OPEN, people: [{ ...me, assistant }, ...peers] }];
+      waits();
+      await draw(<>
+        <div data-chat-dock id="main-dock"><ChatDockCards mid="mac" sid="main" isMain cards={{ pending: [], dockAnswered: [] }} focus={focus} /></div>
+        <div data-chat-dock id="chat-dock"><Questions /></div>
+        <Count />
+      </>);
+      const main = () => host.querySelector("#main-dock [data-decision-dock]"), over = () => host.querySelector("#chat-dock [data-decision-dock]");
+      expect(over()!.textContent).toContain("echo ready");
+      expect(over()!.querySelector("[data-permission-where]")?.textContent).toBe(subtitle);
+      expect(main()!.querySelector("[data-permission-where]")?.textContent).toBe(subtitle);
+      const offered = [...over()!.querySelectorAll("button")].map((button) => button.textContent);
+      expect(offered).not.toContain(t("chat-interactions.always_allow"));
+      expect(offered).not.toContain(t("chat-interactions.hand_back"));
+      expect(main()!.querySelector("[data-need-source]")!.textContent).toBe(roomTitle);
+      expect(over()!.querySelector("[data-need-source]")).toBeNull();
+      expect(host.querySelector("[data-count]")!.textContent).toBe("1");
 
-    await click([...over()!.querySelectorAll("button")].find((button) => button.textContent!.startsWith(t("chat-interactions.allow"))));
-    expect(writes.map(({ path }) => path)).toEqual([`/interactions/${asks.id}/resolve`]);
-    expect(over()).toBeNull();
-    expect(main()).toBeNull();
+      await click([...over()!.querySelectorAll("button")].find((button) => button.textContent!.startsWith(t("chat-interactions.allow"))));
+      expect(writes.map(({ path }) => path)).toEqual([`/interactions/${asks.id}/resolve`]);
+      expect(over()).toBeNull();
+      expect(main()).toBeNull();
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 
   it("leads from Main's tray to the chat", async () => {
@@ -411,6 +423,6 @@ describe("what the assistant's conversation of a chat asks", () => {
     waits();
     Object.assign(getState(), { assistant: { machine_id: "mac", main: "", conversations: [] } });
     await draw(<PersonaAssistant />);
-    expect(host.querySelector("[data-new-conversation] [data-decision-dock]")!.textContent).toContain("rm -rf ~/notes/old");
+    expect(host.querySelector("[data-new-conversation] [data-decision-dock]")!.textContent).toContain("echo ready");
   });
 });
