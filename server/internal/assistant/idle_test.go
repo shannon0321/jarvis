@@ -2,12 +2,15 @@ package assistant
 
 import (
 	"context"
+	"io"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // The manager is idle unless its own work is going on: one of its conversations on a turn (or their machine not
@@ -110,3 +113,33 @@ func TestManagerIdle(t *testing.T) {
 type fakeServing struct{ n atomic.Int64 }
 
 func (f *fakeServing) Serving() int64 { return f.n.Load() }
+
+// A completed handler still holds the manager while the hub has not read the reply.
+func TestManagerReloadWaitsForReplyWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &BusHub{svc: New(Options{Hub: newFakeHub()}), helloed: make(chan struct{})}
+		close(b.helloed)
+		input, send := io.Pipe()
+		reply, output := io.Pipe()
+		defer send.Close()
+		defer reply.Close()
+		peer := rpc.New("s", output)
+		peer.TrackReplies = true
+		peer.OnRequest = b.answer
+		go peer.Serve(t.Context(), input)
+		if _, err := io.WriteString(send, `{"id":"h1","method":"http.request","params":{"method":"GET","path":"/"}}`+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if b.answering.Load() != 1 {
+			t.Fatal("released the request before writing its reply")
+		}
+		if _, err := reply.Read(make([]byte, 4096)); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if b.answering.Load() != 0 {
+			t.Fatal("still answering after the reply was written")
+		}
+	})
+}

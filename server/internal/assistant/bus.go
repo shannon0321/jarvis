@@ -506,7 +506,10 @@ func busError(err error) error {
 // of the hub (a machine that is offline, a node link that dropped) reaches the app as the hub's own error would.
 func (b *BusHub) answer(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	b.answering.Add(1)
-	defer b.answering.Add(-1)
+	done := func() { b.answering.Add(-1) }
+	if !rpc.AfterReply(ctx, done) {
+		defer done() // in-process extension call
+	}
 	out, err := b.request(ctx, method, params)
 	var ce *codedError
 	if errors.As(err, &ce) {

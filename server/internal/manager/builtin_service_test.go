@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant"
@@ -361,6 +362,34 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 	}
 	t.Fatalf("timed out waiting for %s", what)
+}
+
+// A verified replacement can take over as soon as the first probe's drain has finished.
+func TestBuiltinReloadAfterDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "manager")
+		if err := os.WriteFile(path, []byte("replacement"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		old := checkBinary
+		defer func() { checkBinary = old }()
+		checkBinary = func(context.Context, string) error { return nil }
+		watch := &binaryWatch{path: path, out: io.Discard}
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		draining := false
+		probe := func(context.Context) (bool, string) {
+			if !draining {
+				draining = true
+				return false, "answering a request"
+			}
+			return true, ""
+		}
+		if !watch.next(ctx, func() assistant.Idle { return probe }) {
+			t.Fatalf("still waiting for the replacement after %v", time.Since(start))
+		}
+	})
 }
 
 // (a) A new binary that runs: the manager starts again on it only once it is idle, saying what it waits for.

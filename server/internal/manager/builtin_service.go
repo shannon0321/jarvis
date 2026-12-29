@@ -512,8 +512,8 @@ func (e *env) builtinStatus(ctx context.Context, always bool) {
 // that does not run, or that it cannot start on, is not tried again: it goes on with the code it runs until another
 // file is there.
 var (
-	binaryCheck = time.Minute      // how often it looks at the file
-	idleCheck   = 10 * time.Second // how often it asks whether it is idle, once a new binary passed its check
+	binaryCheck = time.Second      // how often to look for a replacement or recheck a pending one
+	idleCheck   = 10 * time.Second // how long a single idle probe may take
 	versionWait = 30 * time.Second // how long the new binary's `version -v` may take
 )
 
@@ -671,7 +671,7 @@ func (w *binaryWatch) waitIdle(ctx context.Context, idle func() assistant.Idle) 
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(idleCheck):
+		case <-time.After(binaryCheck):
 		}
 	}
 }

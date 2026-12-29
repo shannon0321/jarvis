@@ -230,3 +230,24 @@ func TestARefusalThatSaysWhenIsNotTriedSooner(t *testing.T) {
 		n.Clock.Advance(15 * time.Minute)
 	}
 }
+
+// A call with a wait can also bring messages. Even if its reply is lost during
+// replacement, the next exchange must converge without duplicating either side.
+func TestSyncAcrossHostReload(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	alice.Domain.DrainSync()
+	alice.Say(room, "From Alice.")
+	bob.Say(room, "From Bob.")
+	n.Advance(5 * time.Second)
+	n.Lose = func() (bool, bool) { return false, true }
+	if _, err := bob.Domain.Exchange(t.Context(), room, assistantwire.RoomWaitMax); err == nil {
+		t.Fatal("expected a lost reply")
+	}
+	want := []string{"01 Alice: connected", "02 Alice: From Alice.", "03 Bob: From Bob."}
+	same(t, said(t, alice, room), want...)
+	alice.Start()
+	n.Lose = nil
+	exchange(t, bob, room)
+	same(t, said(t, alice, room), want...)
+	same(t, said(t, bob, room), want...)
+}

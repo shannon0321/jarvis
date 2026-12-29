@@ -29,7 +29,7 @@ type Domain struct {
 	ending  bool            // Run is ending: nothing more starts
 	wg      sync.WaitGroup
 	started time.Time     // the host counts a member away from then on
-	news    chan struct{} // closed, and made anew, when something reads differently: a waiting answer looks again
+	news    chan struct{} // closed on change to wake sync calls, nil while draining for reload
 	side    string
 	joining map[string]bool // invitations being taken now
 	rooms   map[string]*live
@@ -454,8 +454,10 @@ func (d *Domain) with(room string, fn func(l *live)) {
 // Each of those sees for itself whether it has something to say: a group's line concerns every link of it.
 func (d *Domain) touched() {
 	d.mu.Lock()
-	close(d.news)
-	d.news = make(chan struct{})
+	if d.news != nil {
+		close(d.news)
+		d.news = make(chan struct{})
+	}
 	for _, l := range d.rooms {
 		if l.link != nil {
 			select {
@@ -468,11 +470,15 @@ func (d *Domain) touched() {
 	d.deps.Changed()
 }
 
-// changes is closed at the next touched.
-func (d *Domain) changes() <-chan struct{} {
+// DrainSync wakes waiting calls and makes subsequent calls answer immediately.
+// Each exchange still applies incoming lines and answers from the caller's cursor.
+func (d *Domain) DrainSync() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.news
+	if d.news != nil {
+		close(d.news)
+		d.news = nil
+	}
 }
 
 // poke makes Run look at the deadlines again.

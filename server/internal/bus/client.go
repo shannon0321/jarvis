@@ -242,6 +242,7 @@ func (c *Client) session(ctx context.Context) (helloed bool, err error) {
 		}
 	}()
 	p := rpc.New("s", conn)
+	p.TrackReplies = true // a manager drains through the reply write before re-exec
 	p.OnRequest, p.OnEvent, p.Cancels = c.OnRequest, c.OnEvent, c.Cancels
 	served := make(chan error, 1)
 	go func() { served <- p.Serve(sctx, conn) }()

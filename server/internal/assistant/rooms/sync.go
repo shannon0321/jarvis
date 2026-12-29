@@ -278,10 +278,11 @@ func (d *Domain) answer(ctx context.Context, room, me string, asked []assistantw
 		})
 	}
 	for {
-		changes := d.changes()
-		var newer <-chan struct{}
-		superseded := false
-		d.with(room, func(l *live) { newer, superseded = l.newer, turn != l.waiter })
+		var changes, newer <-chan struct{}
+		var superseded bool
+		d.with(room, func(l *live) {
+			changes, newer, superseded = d.news, l.newer, turn != l.waiter
+		})
 		r, found, err := d.store().Room(ctx, room)
 		if err != nil {
 			return none, err
@@ -298,7 +299,7 @@ func (d *Domain) answer(ctx context.Context, room, me string, asked []assistantw
 			until = busy
 		}
 		now := d.now()
-		if !out.news && !superseded && now.Before(until) {
+		if changes != nil && !out.news && !superseded && now.Before(until) {
 			select {
 			case <-ctx.Done():
 				return none, ctx.Err()
