@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 // The mission rail over the real store: what became of a piece of work moves its line and nothing else, and it asks nothing
 // itself (DecisionDock.test.tsx has the questions). The hub is faked; the data made up.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -97,6 +99,24 @@ describe("the rail beside the main conversation", () => {
     todos = [...[0, 1, 2].map((i) => reminder(`due${i}`, at)), ...[0, 1].map((i) => reminder(`later${i}`, "2099-01-01T00:00:00Z"))];
     await openRail();
     expect([listed("reminders"), folds("reminders")]).toEqual([["due0", "due1", "due2"], [t("cockpit.more_running", { count: 2 })]]);
+  });
+
+  it("keeps the date in the reminder button and lets the title shrink beside both actions", async () => {
+    const style = document.head.appendChild(document.createElement("style"));
+    onTestFinished(() => style.remove());
+    style.textContent = readFileSync(join(__dirname, "cockpit.css"), "utf8");
+    todos = [{ ...personal, title: "Collect the parcel from the station ".repeat(4) }];
+    await openRail();
+    const row = zone("reminders")!.querySelector("li")!;
+    const [task, actions] = row.children;
+    expect(task.querySelector<HTMLTimeElement>("[data-rail-task] time")?.dateTime).toBe(at);
+    expect(getComputedStyle(row).display).toBe("flex");
+    expect(parseFloat(getComputedStyle(task).minWidth)).toBe(0);
+    expect(getComputedStyle(task.querySelector("[data-flip-title]")!).textOverflow).toBe("ellipsis");
+    expect(getComputedStyle(actions).position).not.toBe("absolute");
+    expect(getComputedStyle(actions).flexShrink).toBe("0");
+    expect([...actions.querySelectorAll("button")].map((b) => b.textContent))
+      .toEqual([t("assistant-tasks.personal_complete"), t("cockpit.reminder_defer")]);
   });
 
   it("unfolds a long list ten rows at a time, and folds it back in one press from any depth", async () => {

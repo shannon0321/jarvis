@@ -12,10 +12,10 @@ import { Mark, Row } from "./Row";
  *  the tray now. */
 export function ReminderRow({ todo, due }: { todo: Todo; due?: boolean }) {
   return (
-    <li data-flip={todo.id} className="group/reminder relative">
+    <li data-flip={todo.id} className="ck-reminder">
       <Row mark={<Mark state={due ? "needs" : "reminder"} />} title={todo.title} task={todo.id} ids={[todo.id]} onOpen={() => openTask(todo.id)}
-        end={todo.remind_at && <time dateTime={todo.remind_at} className="group-focus-within/reminder:invisible group-hover/reminder:invisible group-has-data-keep/reminder:invisible">{reminderWhen(todo.remind_at)}</time>} />
-      <div className="absolute inset-y-0 right-1.5 hidden items-center group-focus-within/reminder:flex group-hover/reminder:flex has-data-keep:flex [@media(hover:none)]:!hidden">
+        end={todo.remind_at && <time dateTime={todo.remind_at}>{reminderWhen(todo.remind_at)}</time>} />
+      <div className="ck-reminder-actions">
         <ReminderActions todo={todo} compact />
       </div>
     </li>
@@ -38,8 +38,6 @@ export function reminderAfterDays(days: number, now = new Date()): string {
   date.setHours(9, 0, 0, 0);
   return date.toISOString();
 }
-
-const UNDER = "absolute top-full right-0 z-10 w-64 rounded-control bg-surface p-2 shadow-float";
 
 /** `compact`: on a row, where what is typed or went wrong stands on a card of its own under it. `data-keep`: something
  *  of it is open, so it stays when the pointer goes. */
@@ -83,15 +81,17 @@ export function ReminderActions({ todo, canComplete = true, compact }: { todo: T
       { key: "custom", label: t("cockpit.reminder_custom"), onSelect: () => setCustom(true) },
       ...(todo.remind_at ? [{ key: "clear", label: t("cockpit.reminder_clear"), onSelect: () => defer(null) }] : []),
     ]} />}
-    {custom && <form className={cx("flex flex-wrap items-center gap-1", compact && UNDER)} onSubmit={(event) => {
-      event.preventDefault();
-      if (at > Date.now()) defer(new Date(at).toISOString());
-    }}>
-      <input className="min-w-0 max-w-full rounded-control border border-line bg-surface px-1 py-1 text-label text-ink"
-        type="datetime-local" aria-label={t("cockpit.reminder_custom")} value={date} onChange={(event) => setDate(event.target.value)} required />
-      <Button type="submit" size="sm" disabled={busy || !(at > Date.now())}>{t("common.save")}</Button>
-      <Button tone="quiet" size="sm" onClick={() => setCustom(false)}>{t("common.cancel")}</Button>
-    </form>}
-    {error && <p role="alert" className={cx("text-label text-red", compact && !custom && UNDER)}>{error}</p>}
+    {(custom || error) && <div className={compact ? "absolute top-full right-0 z-10 w-64 rounded-control bg-surface p-2 shadow-float" : undefined}>
+      {custom && <form className="flex flex-wrap items-center gap-1" onSubmit={(event) => {
+        event.preventDefault();
+        if (at > Date.now()) defer(new Date(at).toISOString());
+      }}>
+        <input className="min-w-0 max-w-full rounded-control border border-line bg-surface px-1 py-1 text-label text-ink"
+          type="datetime-local" aria-label={t("cockpit.reminder_custom")} value={date} onChange={(event) => setDate(event.target.value)} required />
+        <Button type="submit" size="sm" disabled={busy || !(at > Date.now())}>{t("common.save")}</Button>
+        <Button tone="quiet" size="sm" onClick={() => setCustom(false)}>{t("common.cancel")}</Button>
+      </form>}
+      {error && <p role="alert" className="text-label text-red">{error}</p>}
+    </div>}
   </>;
 }

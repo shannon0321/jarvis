@@ -95,6 +95,15 @@ div.ck-wait:hover, div.ck-wait:active { background: none; color: var(--ink-3); }
 .ck-ground .ck-row[data-current]::before { content: ""; position: absolute; z-index: -1; inset: 4px; border-radius: 8px; background: var(--side-on); box-shadow: var(--side-on-edge); }
 [data-rail-zone="waiting"] .ck-open { color: var(--ink-2); }
 [data-rail-zone="reminders"] .ck-open { color: var(--ink-3); }
+.ck-reminder { position: relative; display: flex; align-items: center; }
+.ck-reminder > .ck-row { min-width: 0; flex: 1; }
+.ck-reminder-actions { display: none; flex: none; padding-inline-end: 6px; }
+@media (hover: hover) {
+  .ck-reminder:is(:hover, :focus-within, :has([data-keep])):has(.ck-reminder-actions > *) {
+    & time { display: none; }
+    & .ck-reminder-actions { display: flex; }
+  }
+}
 
 /* a row on its way out of a list. It does not come in once more: put where it closes up, it would run its entrance again */
 [data-leaving] { position: absolute; z-index: 1; pointer-events: none; }
