@@ -49,10 +49,15 @@ func syntheticSessions(mid string, n int) []proto.Session {
 // rebuilds the machine's index rows (listCache.machines).
 func indexedMachineHub(n int) (*Hub, *Machine) {
 	h := newTestHub(&testing.T{})
+	// Initialize the reader before installing the fixture. A pending first
+	// publication to the row relay would also allocate during the measurement.
+	h.sessionListIndex()
 	m := newMachine(h, MachineConfig{ID: "demo", Kind: "local"})
 	h.machines, h.byID["demo"] = append(h.machines, m), m
 	m.sessions = syntheticSessions("demo", n)
-	h.sessionListIndex()
+	h.sessionsMu.Lock()
+	h.indexKeptLocked(m)
+	h.sessionsMu.Unlock()
 	return h, m
 }
 
