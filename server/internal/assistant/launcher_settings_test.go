@@ -487,15 +487,17 @@ func TestLocalLauncherSettingsUsePickerCatalog(t *testing.T) {
 		{Name: "agy", Source: "agy", AgentType: "agy"},
 		{Name: "local-wrapper", Source: "zshrc", AgentType: "claude"},
 	}
+	f.hello.Models.Launchers = map[string][]proto.Launcher{"server": {{Name: "configured-only", AgentType: "codex"}}}
 	f.agentModels = map[string][]proto.AgentModel{
-		"codex":         {{ID: "code-model", Efforts: []string{"low", "high"}, DefaultEffort: "high"}},
-		"agy":           {{ID: "local-model", Efforts: []string{"high"}}},
-		"local-wrapper": {{ID: "alias", Resolved: "resolved", Efforts: []string{"low"}}},
+		"configured-only": {{ID: "configured-model", Efforts: []string{"high"}}},
+		"codex":           {{ID: "code-model", Efforts: []string{"low", "high"}, DefaultEffort: "high"}},
+		"agy":             {{ID: "local-model", Efforts: []string{"high"}}},
+		"local-wrapper":   {{ID: "alias", Resolved: "resolved", Efforts: []string{"low"}}},
 	}
 	get := func(name string) proto.ToolResult {
 		return s.Tool(t.Context(), ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "main", Arguments: json.RawMessage(`{"action":"get","key":"launchers","value":{"name":"` + name + `"}}`)})
 	}
-	for _, l := range f.launcherList {
+	for _, l := range sessionLaunchers(f.launcherList, f.hello.Models.Launchers["server"]) {
 		r := get(l.Name)
 		var got struct {
 			Name, Machine string

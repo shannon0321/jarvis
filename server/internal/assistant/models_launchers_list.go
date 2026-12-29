@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -341,6 +342,31 @@ func (s *Service) pickerLaunchersSeen(ctx context.Context, machine string, seen 
 	return s.pickerLaunchersFrom(ctx, machine, s.machineLaunchersFrom(ctx, machine, seen, ask))
 }
 
+// localLauncherModels uses the New Agent picker inventory, including machine-specific wrappers.
+func (s *Service) localLauncherModels(ctx context.Context, name, want string) (string, proto.LauncherModels, error) {
+	ctx, cancel := context.WithTimeout(ctx, modelcatalog.ManagerReadTimeout)
+	defer cancel()
+	var has []string
+	for _, m := range s.zshrcLaunchers(ctx, false) {
+		picker := s.pickerLaunchersSeen(ctx, m.MachineID, m.Launchers, false)
+		if _, ok := launcherNamed(picker, name); ok {
+			has = append(has, m.MachineID)
+		}
+	}
+	if len(has) == 0 || proto.IsExternalLauncher(name) {
+		return "", proto.LauncherModels{}, errors.New("launcher_not_managed")
+	}
+	machine, ok := s.pickMachine(ctx, has, want)
+	if !ok {
+		return "", proto.LauncherModels{}, i18n.Err("assistant-models_launchers.err_all_offline")
+	}
+	rows, err := s.askLauncherModels(ctx, machine, name, false)
+	if err != nil {
+		return "", proto.LauncherModels{}, errors.New("launcher_models_unavailable")
+	}
+	return machine, rows, nil
+}
+
 // assistantLaunchers are the machine's launchers backed by a provider the main conversation supports.
 func (s *Service) assistantLaunchers(ctx context.Context, machine string) ([]proto.Launcher, error) {
 	picker, err := s.pickerLaunchers(ctx, machine)
@@ -548,7 +574,7 @@ func (s *Service) askLauncherModels(ctx context.Context, machine, name string, r
 
 type launcherCatalogMemoKey struct{}
 
-// launcherCatalogMemo pins one directory read per source while projecting settings for one launcher.
+// launcherCatalogMemo shares the latest read per source within a settings operation.
 type launcherCatalogMemo map[[2]string]struct {
 	catalog proto.LauncherModels
 	err     error
@@ -561,8 +587,8 @@ func (s *Service) readLauncherCatalog(ctx context.Context, machine, name string,
 	}
 	key := [2]string{machine, name}
 	entry, ok := memo[key]
-	if !ok {
-		entry.catalog, entry.err = s.loadLauncherCatalog(ctx, machine, name, false, false)
+	if !ok || reprobe {
+		entry.catalog, entry.err = s.loadLauncherCatalog(ctx, machine, name, false, reprobe)
 		memo[key] = entry
 	}
 	return entry.catalog, entry.err

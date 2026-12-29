@@ -73,7 +73,7 @@ func (s *Service) setModelTiers(ctx context.Context, value json.RawMessage) (*ow
 		}
 	}
 	s.models.mu.Lock()
-	ps, _, err := s.modelProfilesLocked(ctx)
+	ps, seeded, err := s.modelProfilesLocked(ctx)
 	s.models.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -93,16 +93,27 @@ func (s *Service) setModelTiers(ctx context.Context, value json.RawMessage) (*ow
 	if err := s.checkTierContext(ctx, proposal); err != nil {
 		return nil, err
 	}
-	if proposal.Unchanged() && edit.Tier != "" {
-		return &ownChange{summary: "Nothing to change: tier " + edit.Tier + " is already like that in every profile named."}, nil
+	if proposal.Unchanged() {
+		summary := "Nothing to change in the selected tiers."
+		if edit.Tier != "" {
+			summary = "Nothing to change: tier " + edit.Tier + " is already like that in every profile named."
+			if !seeded {
+				return &ownChange{summary: summary}, nil
+			}
+		}
+		return &ownChange{summary: summary, apply: func(ctx context.Context) (string, error) {
+			// Initialize matching templates on a first set without recording a fictitious edit.
+			if seeded {
+				_, err := s.getModelTiers(ctx)
+				return summary, err
+			}
+			return summary, nil
+		}}, nil
 	}
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
 	return &ownChange{applyChecksProposal: true, cardText: proposal.Card, apply: func(ctx context.Context) (string, error) {
-		if proposal.Unchanged() {
-			return "Nothing to change in the selected tiers.", nil
-		}
 		ctx = context.WithValue(ctx, launcherCatalogMemoKey{}, launcherCatalogMemo{})
 		if err := s.checkTierContext(ctx, proposal); err != nil {
 			return "", err

@@ -139,7 +139,7 @@ func TestNativeContextReplayProjectsCapacityAndMainRolloverSeparately(t *testing
 }
 
 func TestContextPolicySettingsToolReportsAndRefusesBeforeSaving(t *testing.T) {
-	s, f, _, _ := contextReplayService(t)
+	s, f, _, capability := contextReplayService(t)
 	tiers := map[string]ModelTier{"standard": {Launcher: "codex"}, "review": {Launcher: "codex", Model: "other-model"}}
 	putTierProfiles(t, s, "economy", tiers, tiers)
 	tool := func(action, value string) proto.ToolResult {
@@ -206,7 +206,19 @@ func TestContextPolicySettingsToolReportsAndRefusesBeforeSaving(t *testing.T) {
 	}
 	checkReport(tool("get", ""))
 
-	bulk := tool("set", `{"tiers":["standard","review"],"profiles":["economy"],"launcher":"codex","context_policy":{"auto_compact_tokens":150000}}`)
+	// This model appears only on the picker's explicit recheck of a missing ID.
+	f.answerNode(assistantwire.DeviceLaunchersModels, func(_ string, raw json.RawMessage) (any, error) {
+		var req struct{ Refresh bool }
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		rows := proto.LauncherModels{Agent: "codex", CatalogFingerprint: "new-catalog", AllowTypedModel: new(false)}
+		if req.Refresh {
+			rows.Models = []proto.AgentModel{{ID: "new-model", ContextCapability: capability}}
+		}
+		return rows, nil
+	})
+	bulk := tool("set", `{"tiers":["standard","review"],"profiles":["economy"],"launcher":"codex","model":"new-model","context_policy":{"auto_compact_tokens":150000}}`)
 	if bulk.IsError {
 		t.Fatal(bulk.Content[0].Text)
 	}

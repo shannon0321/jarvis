@@ -524,3 +524,17 @@ func TestBulkTierEditIsOneRevisionAndOneReceipt(t *testing.T) {
 	}
 	requireProfileStoreUnchanged(t, store.memStore, before, puts)
 }
+
+func TestFirstTierSetMatchingTemplatesActivatesTheProfile(t *testing.T) {
+	for _, selector := range []string{`"tier":"standard"`, `"all":true`} {
+		s, _, _ := modelService(t)
+		setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.claude", Model: "template-model"})
+		r := s.Tool(t.Context(), ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "conv1",
+			Arguments: json.RawMessage(`{"action":"set","key":"model_profiles.tiers","value":{` + selector + `,"speed":""}}`)})
+		got, err := s.tierModel(t.Context(), "standard")
+		_, state := storedTiers(t, s)
+		if r.IsError || err != nil || got.Model != "template-model" || len(state.Events) != 1 || state.Events[0].Action != "seed" {
+			t.Fatalf("%s: result %+v, tier %+v, %v, events %+v", selector, r, got, err, state.Events)
+		}
+	}
+}
