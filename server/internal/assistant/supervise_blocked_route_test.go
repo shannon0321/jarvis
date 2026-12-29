@@ -31,6 +31,7 @@ func TestAWorkersBlockGoesToItsSupervisorAgentNotStraightToMain(t *testing.T) {
 // it over with the wait and the check it has.
 func TestAParkedTaskKeepsItsWaitWhenItsSupervisionChangesHands(t *testing.T) {
 	s, f, todo := autoRequest(t)
+	waitFor(t, "the original worker start to finish", func() bool { return s.taskStarting.Load() == 0 })
 	until := time.Now().Add(3 * time.Hour).UTC().Truncate(time.Second)
 	if _, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool {
 		v.State, v.NextCheckAt = reviewParked, &until

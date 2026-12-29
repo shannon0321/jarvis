@@ -77,6 +77,7 @@ func TestEveryCriterionTypedAndMetStillRequiresMain(t *testing.T) {
 	if _, err := declareChecks(s, todo.ID, bothTyped); err != nil {
 		t.Fatal(err)
 	}
+	freezeDigestTimers(t.Context(), s) // send one digest below after the checks and the worker stop
 	reviewWaits(t, s, todo.ID)
 	s.tasks.outcomeRuns.Wait()
 	got := todoNow(s, todo.ID)

@@ -34,7 +34,7 @@ let host: HTMLDivElement;
 let root: Root;
 const until = async (check: () => void) => {
   for (let i = 0; i < 200; i++) {
-    await act(async () => { await new Promise((ok) => setTimeout(ok, 5)); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5); });
     try {
       return check();
     } catch {
@@ -60,6 +60,7 @@ const items = () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]"
 const save = () => items().find((i) => i.textContent?.includes(t("chat-messageactions.save_as_prompt")));
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   hub.prompts = [{ id: "sp1", name: "review-this-diff", text: "Old." }];
   hub.posted.length = 0;
   host = document.createElement("div");
@@ -67,8 +68,11 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount());
+  // The editor owns a separate root that unmounts after its exit animation.
+  await act(async () => { await vi.runOnlyPendingTimersAsync(); });
+  vi.useRealTimers();
   host.remove();
   document.body.innerHTML = "";
   resetSavedPrompts();
@@ -78,7 +82,7 @@ it("opens the editor filled with your message, named from its first words", asyn
   render(true);
   await openMenu();
   expect(save()).toBeTruthy();
-  act(() => save()!.click());
+  await act(async () => { save()!.click(); await vi.dynamicImportSettled(); });
   const name = () => document.querySelector<HTMLInputElement>('[data-testid="saved-prompt-name"]');
   await until(() => expect(name()?.value).toBe("review-this-diff-2"));
   expect(document.querySelector("[role=dialog]")?.textContent).toContain(t("chat-savedprompts.title_from_message"));
@@ -92,7 +96,7 @@ it("closes on a press outside as it opened, but keeps the text once it was edite
   const box = () => document.querySelector<HTMLTextAreaElement>('[data-testid="saved-prompt-text"]')!;
   const open = async () => {
     await openMenu();
-    act(() => save()!.click());
+    await act(async () => { save()!.click(); await vi.dynamicImportSettled(); });
     await until(() => expect(shown()).not.toBeNull());
   };
   render(true);
@@ -110,6 +114,8 @@ it("closes on a press outside as it opened, but keeps the text once it was edite
   pressEscape();
   expect(shown()).not.toBeNull();
   expect(box().value).toBe("Review it for races.");
+  const cancel = [...shown()!.querySelectorAll("button")].find((button) => button.textContent === t("common.cancel"));
+  act(() => cancel!.click());
 });
 
 it("is not on a reply's menu", async () => {
