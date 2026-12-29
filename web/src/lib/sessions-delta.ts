@@ -21,19 +21,17 @@ export class SessionDelta {
 
   apply(base: Session[]): Session[] {
     if (!this.removed.size && !this.changed.size) return base;
-    const aliases = aliasOwners(this.changed.values());
     const out: Session[] = [];
     const retained = new Set<string>();
     for (const row of base) {
       const id = row.session_id;
       if (this.removed.has(id)) continue;
       const next = this.changed.get(id);
-      if (!next && aliases.get(id)) continue;
       out.push(next ? sessionFromSnapshot(row, next) : row);
       retained.add(id);
     }
     for (const [id, row] of this.changed) if (!retained.has(id)) out.push(row);
-    return out.length === base.length && out.every((row, i) => row === base[i]) ? base : out;
+    return mergedRows(out, base, (owner, prior) => this.changed.has(owner.session_id) && !this.changed.has(prior.session_id));
   }
 }
 
@@ -48,17 +46,27 @@ export function sessionRow(rows: Session[] | undefined, id: string) {
   return index.get(id);
 }
 
-/** A public alias replaces a retained ID only when a single row on that machine claims it. */
-function aliasOwners(rows: Iterable<Session>) {
-  const owners = new Map<string, string | null>();
+/** All surviving rows on one machine participate, including owners outside the update. */
+export function aliasOwners(rows: Session[]) {
+  const owners = new Map<string, Session | null>();
   for (const row of rows) {
-    for (const id of row.aliases ?? []) {
+    if (!row.aliases) continue;
+    for (const id of row.aliases) {
       if (id === row.session_id) continue;
       const owner = owners.get(id);
-      owners.set(id, owner === undefined || owner === row.session_id ? row.session_id : null);
+      owners.set(id, owner === undefined || owner?.session_id === row.session_id ? row : null);
     }
   }
   return owners;
+}
+
+function mergedRows(rows: Session[], previous: Session[], supersedes: (owner: Session, prior: Session) => boolean) {
+  const owners = aliasOwners(rows);
+  if (owners.size) rows = rows.filter((row) => {
+    const owner = owners.get(row.session_id);
+    return !owner || !supersedes(owner, row);
+  });
+  return rows.length === previous.length && rows.every((row, i) => row === previous[i]) ? previous : rows;
 }
 
 /** An older source declared its inventory through source_kind. Explicit false is authoritative. */
@@ -72,10 +80,9 @@ export function sessionSnapshot(list: Session[], over: Session[], deltaHub: bool
   const rows = list.map((row) => sessionFromSnapshot(previous.get(row.session_id), row));
   if (deltaHub) {
     for (const row of list) previous.delete(row.session_id);
-    const aliases = aliasOwners(list);
-    for (const row of previous.values()) if (onDemand(row) && !aliases.get(row.session_id)) rows.push(row);
+    for (const row of previous.values()) if (onDemand(row)) rows.push(row);
   }
-  return rows.length === over.length && rows.every((row, i) => row === over[i]) ? over : rows;
+  return mergedRows(rows, over, (owner, prior) => deltaHub && !previous.has(owner.session_id) && previous.has(prior.session_id));
 }
 
 /** Merge only the part of GET that the socket does not own. A later push wins even
@@ -83,20 +90,18 @@ export function sessionSnapshot(list: Session[], over: Session[], deltaHub: bool
 export function sessionRefreshed(rest: Session[], over: Session[], deltaHub: boolean, complete = true, pushed?: ReadonlySet<string>): Session[] {
   if (!deltaHub && complete) return rest;
   const accepts = (row: Session) => !deltaHub || onDemand(row) && !pushed?.has(row.session_id);
-  const held = aliasOwners(over.filter((row) => !accepts(row)));
-  const fresh = new Map<string, Session>();
-  for (const row of rest) if (accepts(row) && !held.get(row.session_id)) fresh.set(row.session_id, row);
-  const aliases = aliasOwners(fresh.values());
+  const fresh = new Map(rest.filter(accepts).map((row) => [row.session_id, row]));
   const rows: Session[] = [];
   for (const row of over) {
     const next = fresh.get(row.session_id);
-    fresh.delete(row.session_id);
     if (!accepts(row)) rows.push(row);
     else if (next) rows.push(sessionFromSnapshot(row, next));
-    else if (!complete && !aliases.get(row.session_id)) rows.push(row);
+    else if (!complete) rows.push(row);
   }
-  for (const row of fresh.values()) rows.push(row);
-  return rows.length === over.length && rows.every((row, i) => row === over[i]) ? over : rows;
+  for (const row of fresh.values()) if (!sessionRow(over, row.session_id)) rows.push(row);
+  // A push takes precedence over GET, and GET over a retained partial-list row.
+  return mergedRows(rows, over, (owner, prior) => accepts(prior) &&
+    (!accepts(owner) || fresh.has(owner.session_id) && !fresh.has(prior.session_id)));
 }
 
 /** A Codex session known only from its rollout on the machine (`source_kind: codex_history`). */

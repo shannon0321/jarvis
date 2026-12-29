@@ -256,6 +256,29 @@ describe("session inventory coverage", () => {
     expect(getSession("other", "same")?.machine_id).toBe("other");
   });
 
+  it.each([
+    ["delta", ["b"], [], ["alias", "b", "c"]],
+    ["delta", ["c"], [], ["alias", "b", "c"]],
+    ["delta", ["b", "c"], [], ["alias", "b", "c"]],
+    ["single", ["b"], [], ["alias", "b", "c"]],
+    ["partial GET", ["c"], [], ["alias", "b", "c"]],
+    ["snapshot", ["b"], [], ["b", "alias", "c"]],
+    ["delta", ["b"], ["alias"], ["b", "c"]],
+    ["delta", ["b"], ["c"], ["b"]],
+  ] as const)("checks all remaining alias owners after %s updates %j and removes %j", async (source, ids, remove, expected) => {
+    const owner = (id: string) => session(id, { aliases: ["alias"] });
+    const updates = ids.map((id) => ({ ...owner(id), title: "Changed" }));
+    getState().sessions = { demo: [history("alias"), owner("b"), { ...owner("c"), on_demand: true }] };
+    inventory = { sessions: source === "partial GET" ? updates : [], complete: false };
+    hello(source === "partial GET" ? [] : ["sessions_delta"]);
+    if (source === "snapshot") Socket.last.push({ type: "sessions", machine_id: "demo", sessions: updates });
+    if (source === "single") Socket.last.push({ type: "session", session: updates[0] });
+    if (source === "delta") Socket.last.push({ type: "sessions_delta", machine_id: "demo", upsert: updates, remove });
+    await settle();
+    expect(getState().sessions.demo.map((row) => row.session_id)).toEqual(expected);
+    for (const id of ids) expect(getSession("demo", id)?.title).toBe("Changed");
+  });
+
   it("keeps newer pushes and direct questions when a partial GET lacks machine coverage", async () => {
     getState().sessions = { demo: [history("kept")] };
     inventory = { sessions: [history("changed"), history("gone")], complete: false };

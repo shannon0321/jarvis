@@ -7,7 +7,7 @@ import { rowsLoaded } from "./rows/store";
 import { isSessionSummary, sessionFromPatch, sessionFromSnapshot, sessionFromSummary } from "./session-entity";
 import { sessionTuple } from "./session-identity";
 import { decodeSessionInventory } from "./session-row-decoder";
-import { SessionDelta, sessionRow, SESSIONS_DELTA_FEATURE, sessionRefreshed, sessionSnapshot } from "./sessions-delta";
+import { aliasOwners, SessionDelta, sessionRow, SESSIONS_DELTA_FEATURE, sessionRefreshed, sessionSnapshot } from "./sessions-delta";
 import { askAboutUnlisted, forgetAssistantConversation, syncAssistant } from "./store-assistant";
 import { forgetSessionStream } from "./store-session-streams";
 import { send } from "./store-socket";
@@ -327,7 +327,9 @@ export function replaceMachineSessions(mid: string, rows: Session[]) {
 
 export function pushSession(row: Session) {
   sessionsChanged(row.machine_id, [row]);
-  applyCompleteSessions([row], row.aliases?.filter((id) => id !== row.session_id).map((id) => sessionTuple(row.machine_id, id)));
+  const owners = row.aliases && aliasOwners([...(state.sessions[row.machine_id] ?? []), row]);
+  const replaced = row.aliases?.filter((id) => owners?.get(id) === row);
+  applyCompleteSessions([row], replaced?.map((id) => sessionTuple(row.machine_id, id)));
   if (state.assistant?.machine_id === row.machine_id) askAboutUnlisted([row]);
 }
 
