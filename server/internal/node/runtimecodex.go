@@ -28,42 +28,37 @@ func (h *runtimeConn) setCodexThreads(m map[string]string) {
 type codexClaim struct {
 	session string
 	live    bool
+	updated time.Time
 }
 
-// codexThreads is the session each named Codex thread is, as the runtime answering for the session lists it:
-// thread → session; nil when no session names one. Two sessions naming one thread (an agent closed and another that
-// took its conversation over): the one that is not offline, then the one used last, then the lower id, so the answer
-// does not change from list to list. It runs for every list: what it compares is kept by value, not as a copy of
-// each row.
-func (b *runtimeRegistry) codexThreads() map[string]codexClaim {
+type runtimeThreads map[string]codexClaim
+
+// claim keeps the live session, then the most recent, then the lower id.
+func (threads *runtimeThreads) claim(thread string, s *proto.Session) {
+	if thread == "" {
+		return
+	}
+	if *threads == nil {
+		*threads = make(runtimeThreads)
+	}
+	c := codexClaim{session: s.SessionID, live: s.Status != proto.StatusOffline, updated: s.UpdatedAt}
+	if p, ok := (*threads)[thread]; !ok || codex.PreferThreadClaim(c.session, c.live, c.updated, p.session, p.live, p.updated) {
+		(*threads)[thread] = c
+	}
+}
+
+// codexThreads resolves claims outside a session list build.
+func (b *runtimeRegistry) codexThreads() runtimeThreads {
 	if b == nil {
 		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out map[string]codexClaim
-	var used map[string]time.Time // thread → when the session picked for it was last used
-	for _, h := range b.conns {
-		h.mu.Lock()
-		if len(h.codexThreads) > 0 {
-			for i := range h.sessions {
-				s := &h.sessions[i]
-				t := h.codexThreads[s.SessionID]
-				if t == "" || b.owner[s.SessionID] != h {
-					continue
-				}
-				if out == nil {
-					out, used = map[string]codexClaim{}, map[string]time.Time{}
-				}
-				c := codexClaim{session: s.SessionID, live: s.Status != proto.StatusOffline}
-				if p, ok := out[t]; !ok || codex.PreferThreadClaim(c.session, c.live, s.UpdatedAt, p.session, p.live, used[t]) {
-					out[t], used[t] = c, s.UpdatedAt
-				}
-			}
-		}
-		h.mu.Unlock()
-	}
-	return out
+	var threads runtimeThreads
+	b.walkOwnersLocked(func(h *runtimeConn, s *proto.Session) {
+		threads.claim(h.codexThreads[s.SessionID], s)
+	})
+	return threads
 }
 
 // managedCodexCaller is the live built-in Codex session that owns a thread.

@@ -70,11 +70,9 @@ func (n *Node) claudeFile(t string) string {
 	return ""
 }
 
-// setTranscripts replaces the transcripts this runtime's sessions are in and returns the sessions whose transcript
+// setTranscriptsLocked replaces the transcripts this runtime's sessions are in and returns the sessions whose transcript
 // changed (a new one, another one, or none any more).
-func (h *runtimeConn) setTranscripts(m map[string]string) (changed []string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (h *runtimeConn) setTranscriptsLocked(m map[string]string) (changed []string) {
 	for id, t := range m {
 		if h.transcripts[id] != t {
 			changed = append(changed, id)
@@ -221,20 +219,12 @@ func (b *runtimeRegistry) isWatched(id string) bool {
 // with what the transcript says, as for an agent in a terminal: the last words, what it is doing, background tasks,
 // subagents, the revision the apps pull on. The runtime's status, title, model and modes stay, and so does the
 // background work it lists itself, beside the transcript's: what the runtime started for the session outside Claude
-// Code (Paseo: the agents this one created, #4494). Returns the Claude session id the transcript is (its own row is
-// left out of the list), "" when the row has none here.
-func (n *Node) mergeRuntimeTranscript(s *proto.Session, pass *listPass) string {
-	t := n.runtimes.transcriptOf(s.SessionID)
-	if t == "" {
-		return ""
-	}
-	p := n.transcriptPathIn(s.SessionID, pass)
-	if p == "" {
-		return ""
-	}
+// Code (Paseo: the agents this one created, #4494). The caller supplies the scoped
+// path for the captured row. Its children and workflows use that same path.
+func (n *Node) mergeRuntimeTranscript(s *proto.Session, p string) bool {
 	st, err := os.Stat(p)
 	if err != nil {
-		return ""
+		return false
 	}
 	m := n.meta(p, st)
 	if s.Title == "" || s.Title == "Claude Code" {
@@ -258,7 +248,8 @@ func (n *Node) mergeRuntimeTranscript(s *proto.Session, pass *listPass) string {
 		s.Queued = m.queue
 	}
 	own := s.Background
-	n.setBackground(s, m) // as for a pane's session: its workflows, and the background tasks not shown as them
+	dir := transcriptSubagentDir(p)
+	setBackground(s, m, workflowsIn(s.SessionID, dir, m.wf, m.wfScript))
 	// Paseo's native inventory can name the same Claude task as the transcript. Keep the transcript's richer
 	// details (including its local output file), and add only work it does not already describe.
 	seen := make(map[string]bool, len(s.Background)+len(own))
@@ -272,8 +263,8 @@ func (n *Node) mergeRuntimeTranscript(s *proto.Session, pass *listPass) string {
 		}
 	}
 	s.Loop, s.Goal, s.Plan = m.loop, m.goal, m.plan
-	s.Subagents = n.subagents(s.SessionID)
-	return t
+	s.Subagents = subagentsIn(s.SessionID, dir, time.Time{})
+	return true
 }
 
 // runtimeAgyFields never enters proto.Session: neither the hub nor daemons can name a local brain.

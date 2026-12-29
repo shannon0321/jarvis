@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -213,5 +214,104 @@ func TestRuntimeRowNamesTheIdsItsConversationWentBy(t *testing.T) {
 		if _, ok := got[id]; ok {
 			t.Fatalf("%s is listed beside the row of its conversation", id)
 		}
+	}
+}
+
+func TestRuntimeInventoryKeepsTheDisconnectedWinnersTranscript(t *testing.T) {
+	n, live := listNode(t)
+	b := n.runtimes
+	live.hello.Runtime = "online"
+	b.setSessions(live, []proto.Session{{SessionID: "plain", Status: proto.StatusIdle, Cwd: "/live"}})
+	const id = "shared"
+	for i, name := range []string{"zeta", "alpha"} {
+		tr := listID(i)
+		path := sdkTranscript(t, n, tr, name+" answer")
+		dir := transcriptSubagentDir(path)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeSubagent(t, dir, name, "{}", time.Minute)
+		h := b.add(nil)
+		h.hello.Runtime = name
+		b.publishSessions(h, []proto.Session{{
+			SessionID: id, SourceKind: proto.SourceRuntime, Agent: "claude",
+			Status: proto.StatusIdle, Title: name, Cwd: "/away",
+		}}, map[string]string{id: tr})
+		b.remove(h)
+	}
+	if dirs := (machineCheckoutAgents{n}).LiveDirectories(); !slices.Equal(dirs, []string{"/live"}) {
+		t.Fatalf("connected directories = %v", dirs)
+	}
+	prefix := []proto.Session{{SessionID: "prefix"}}
+	rows, inv := b.appendSessionsMeta(prefix)
+	if len(rows) != 3 || rows[0].SessionID != "prefix" || rows[1].SessionID != "plain" ||
+		rows[2].Title != "alpha" || rows[2].Status != proto.StatusOffline {
+		t.Fatalf("unexpected runtime rows: %+v", rows)
+	}
+	if len(inv.meta) != 2 || inv.meta[0] != (runtimeRowMeta{}) || inv.meta[1].transcript != listID(1) || inv.meta[1].rowVersion != 0 {
+		t.Fatalf("metadata after prefix = %+v", inv.meta)
+	}
+	if got := n.runtimeTranscript(id); got != listID(1) {
+		t.Fatalf("disconnected RPC transcript = %q", got)
+	}
+
+	// Ownership changes between collecting the inventory and opening any files.
+	replacement := b.add(nil)
+	replacement.hello.Runtime = "replacement"
+	b.publishSessions(replacement, []proto.Session{{
+		SessionID: id, Title: "replacement", Cwd: "/current", Status: proto.StatusWorking,
+	}}, map[string]string{id: listID(0)})
+	a := sessionInventory{n: n, pass: newListPass()}
+	seen := map[string]bool{"plain": true}
+	rows, peak := a.mergeRuntimeRows(rows, len(prefix), inv, seen)
+	if peak != 3 || len(rows) != 2 || rows[0].SessionID != "prefix" || rows[1].LastText != "alpha answer" ||
+		!slices.Equal(rows[1].Aliases(), []string{listID(1)}) || !seen[listID(1)] || seen[listID(0)] ||
+		len(rows[1].Subagents) != 1 || rows[1].Subagents[0].SessionID != "shared@alpha" {
+		t.Fatalf("captured winner changed during merge: rows=%+v seen=%v", rows, seen)
+	}
+	current, _ := a.AppendRuntime(nil, map[string]bool{})
+	if len(current) != 2 || current[1].Title != "replacement" || current[1].LastText != "zeta answer" || n.runtimeTranscript(id) != listID(0) {
+		t.Fatalf("live winner = %+v", current)
+	}
+	if dirs := (machineCheckoutAgents{n}).LiveDirectories(); !slices.Equal(dirs, []string{"/live", "/current"}) {
+		t.Fatalf("replacement directories = %v", dirs)
+	}
+}
+
+func TestRuntimeInventoryInvalidatesCachedAliasesWhenAnAwayRowLeaves(t *testing.T) {
+	for _, reason := range []string{"empty list", "expiry"} {
+		t.Run(reason, func(t *testing.T) {
+			n, h := listNode(t)
+			t.Cleanup(freshOffline)
+			b := n.runtimes
+			parent, child := listID(1), listID(2)
+			writeFork(t, n, parent, "")
+			writeFork(t, n, child, parent)
+			h.hello.Runtime = "parent"
+			b.publishSessions(h, []proto.Session{{SessionID: parent}}, map[string]string{parent: parent})
+			b.remove(h)
+			other := b.add(nil)
+			other.hello.Runtime = "child"
+			b.publishSessions(other, []proto.Session{{SessionID: "branch", Status: proto.StatusOffline}}, map[string]string{"branch": child})
+			check := func(want ...string) {
+				t.Helper()
+				a := sessionInventory{n: n, pass: newListPass()}
+				rows, _ := a.AppendRuntime(nil, map[string]bool{})
+				if got := rows[0].Aliases(); !slices.Equal(got, want) {
+					t.Fatalf("aliases = %v, want %v", got, want)
+				}
+			}
+			check(child)
+			if reason == "empty list" {
+				back := b.add(nil)
+				back.hello.Runtime = "parent"
+				b.setSessions(back, nil)
+			} else {
+				gone := b.away["parent"]
+				gone.gone = time.Now().Add(-unlistedKeep - time.Minute)
+				b.away["parent"] = gone
+			}
+			check(child, parent)
+		})
 	}
 }

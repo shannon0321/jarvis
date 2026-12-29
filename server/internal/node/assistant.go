@@ -228,30 +228,42 @@ func (n *Node) recordedInbox(id string) bool {
 // isAssistantSessionIn is isAssistantSession with the assistant's project name and a Codex rollout's stat taken once
 // per list pass (listPass).
 func (n *Node) isAssistantSessionIn(id string, pass *listPass) bool {
+	if assistant, known := n.assistantSessionState(id); known {
+		return assistant
+	}
+	if n.assistantTranscript(n.transcriptPathIn(id, pass), pass) {
+		return true
+	}
+	// A conversation an agent runtime runs, listed before this node kept its state.
+	s, _, ok := n.runtimes.rowOf(id)
+	return ok && identity.IsAssistantDir(s.Cwd)
+}
+
+func (n *Node) assistantSessionState(id string) (assistant, known bool) {
 	n.mu.Lock()
 	_, ok := n.procs[id]
 	a := n.agents[id]
 	n.mu.Unlock()
 	if ok || n.externalStarts.has(id) {
-		return true
+		return true, true
 	}
 	// A real host pane is stronger evidence than a working directory: users may resume a terminal session there.
 	// Keep owned headless processes above this check, even if a stale host snapshot still mentions the session.
 	if a.PaneID != "" {
-		return false
+		return false, true
 	}
 	if st, ok := n.state.Get(id); ok && (identity.IsAssistantDir(st.Cwd) || n.roomState(st)) {
-		return true
+		return true, true
 	}
-	if p := n.transcriptPathIn(id, pass); p != "" && (compat.IsAssistantTranscript(filepath.Base(filepath.Dir(p))) ||
-		isAssistantProject(filepath.Base(filepath.Dir(p)), pass.assistantProject(n))) {
-		return true
+	return false, false
+}
+
+func (n *Node) assistantTranscript(path string, pass *listPass) bool {
+	if path == "" {
+		return false
 	}
-	// A conversation an agent runtime runs (assistant_runtime.go), listed before this node kept its state.
-	if s, _, ok := n.runtimes.rowOf(id); ok && identity.IsAssistantDir(s.Cwd) {
-		return true
-	}
-	return false
+	project := filepath.Base(filepath.Dir(path))
+	return compat.IsAssistantTranscript(project) || isAssistantProject(project, pass.assistantProject(n))
 }
 
 // assistantResumable: conversation id can be continued, its process is running or its transcript is still on disk.

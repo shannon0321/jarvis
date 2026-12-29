@@ -725,3 +725,39 @@ func TestConcurrentSessionListWithCachedOfflineFacetsIsRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestRuntimeInventoryCachesOnlyTheScopedTranscript(t *testing.T) {
+	n, h := listNode(t)
+	h.hello.Runtime = "recorder"
+	const id = "shared"
+	row := proto.Session{SessionID: id, SourceKind: proto.SourceRuntime, Status: proto.StatusOffline,
+		Agent: "claude", Cwd: "/w/private", Capabilities: &proto.SessionCapabilities{}}
+	publish := func(tr, text string) {
+		t.Helper()
+		sdkTranscript(t, n, tr, text)
+		n.runtimes.publishSessions(h, []proto.Session{row}, n.foundTranscripts(map[string]string{id: tr}))
+	}
+	check := func(want, hidden string) {
+		t.Helper()
+		a := sessionInventory{n: n, pass: newListPass()}
+		seen := map[string]bool{}
+		rows, _ := a.AppendRuntime(nil, seen)
+		a.DecorateKeptRow(&rows[0])
+		s := rows[0]
+		if s.LastText != want || s.Capabilities.Fork != (hidden != "") ||
+			seen[listID(1)] != (hidden == listID(1)) || seen[listID(2)] != (hidden == listID(2)) {
+			t.Fatalf("last text %q, fork %v, seen %v, want %q hiding %q", s.LastText, s.Capabilities.Fork, seen, want, hidden)
+		}
+	}
+	publish(listID(1), "first")
+	check("first", listID(1))
+	check("first", listID(1))
+	// Only the validated reference changes, not the connection or the row version.
+	publish(listID(2), "second")
+	check("second", listID(2))
+	n.sessionScope = &nodeSessionScope{dir: row.Cwd, claude: filepath.Join(n.home, ".claude"), codex: filepath.Join(n.home, ".codex")}
+	check("", "")
+	if got := n.runtimeTranscript(id); got != "" {
+		t.Fatalf("scoped RPC exposed transcript %q", got)
+	}
+}

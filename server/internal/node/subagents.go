@@ -32,7 +32,10 @@ func splitSubagent(id string) (parent, agent string, ok bool) {
 }
 
 func (n *Node) subagentDir(parent string) string {
-	p := n.transcriptPath(parent)
+	return transcriptSubagentDir(n.transcriptPath(parent))
+}
+
+func transcriptSubagentDir(p string) string {
 	if p == "" {
 		return ""
 	}
@@ -84,7 +87,10 @@ func (n *Node) subagents(parent string) []proto.Subagent {
 // subagentsSince is subagents bounded by the current host process start time procStart (when known): any subagent
 // whose transcript has not moved since procStart belonged to a previous process and cannot still be running.
 func (n *Node) subagentsSince(parent string, procStart time.Time) []proto.Subagent {
-	dir := n.subagentDir(parent)
+	return subagentsIn(parent, n.subagentDir(parent), procStart)
+}
+
+func subagentsIn(parent, dir string, procStart time.Time) []proto.Subagent {
 	if dir == "" {
 		return nil
 	}

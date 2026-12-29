@@ -68,10 +68,14 @@ func (a machineCheckoutAgents) LiveDirectories() []string {
 			dirs = append(dirs, start.Cwd)
 		}
 	}
-	for _, session := range a.n.runtimes.appendSessions(nil) {
-		if session.Status != proto.StatusOffline {
-			dirs = append(dirs, session.Cwd)
-		}
+	if b := a.n.runtimes; b != nil {
+		b.mu.Lock()
+		b.walkOwnersLocked(func(_ *runtimeConn, s *proto.Session) {
+			if s.Status != proto.StatusOffline {
+				dirs = append(dirs, s.Cwd)
+			}
+		})
+		b.mu.Unlock()
 	}
 	return dirs
 }

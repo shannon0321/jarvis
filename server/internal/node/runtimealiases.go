@@ -33,9 +33,9 @@ var forkLineCache = struct {
 // aliasesOf is what the conversation of a runtime's row under id, transcript t here, is known by besides id: t, then
 // the sessions t was forked from, newest first, back to id or to a session another row lists (listed), where its line
 // is another conversation's.
-func (n *Node) aliasesOf(id, t string, listed func(string) bool) []string {
+func (n *Node) aliasesOf(id, t, path string, listed func(string) bool) []string {
 	out := []string{t}
-	for _, s := range n.forkLine(t) {
+	for _, s := range n.forkLine(t, path) {
 		if s == id || listed(s) {
 			break
 		}
@@ -48,11 +48,7 @@ func (n *Node) aliasesOf(id, t string, listed func(string) bool) []string {
 // (forkedFrom, written on every record a fork copied), then that one's, while each is a transcript here; a session
 // whose transcript is gone ends the line, its id known from its fork's records. Nil when t is no fork, or its first
 // record is not whole yet (asked again next time).
-func (n *Node) forkLine(t string) []string {
-	p := n.ownTranscriptPath(t)
-	if p == "" {
-		return nil
-	}
+func (n *Node) forkLine(t, p string) []string {
 	forkLineCache.Lock()
 	line, ok := forkLineCache.of[p]
 	forkLineCache.Unlock()

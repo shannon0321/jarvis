@@ -523,16 +523,16 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		if json.Unmarshal(params, &p) != nil {
 			return
 		}
-		var moved []string
+		var transcripts map[string]string
+		var agyMoved []string
 		if !h.isDaemon() { // a daemon's offline sessions are not resumed in this machine's terminal engine
 			rt := h.id()
 			x := runtimeRowExtras(params, len(p.Sessions), rt == agyRuntimeID)
 			// …nor read from this machine's transcripts: a daemon names none (runtimetranscript.go).
-			ts := x.transcripts
+			transcripts = x.transcripts
 			if n != nil {
-				ts = n.foundTranscripts(ts)
+				transcripts = n.foundTranscripts(transcripts)
 			}
-			moved = h.setTranscripts(ts)
 			if rt == agyRuntimeID {
 				var home string
 				if n == nil {
@@ -540,7 +540,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 				} else {
 					home = n.home
 				}
-				moved = append(moved, h.setAgyRefs(x.agys, home)...)
+				agyMoved = h.setAgyRefs(x.agys, home)
 			}
 			h.setCodexThreads(x.threads) // …nor are its Codex threads this machine's (runtimecodex.go)
 			if x.unlistedSaid && rh.reg.setUnlisted(h, x.unlisted) {
@@ -561,7 +561,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 			})
 		}
 		h.compactionRows.Lock()
-		rewatch, driven := rh.reg.setSessions(h, list)
+		rewatch, driven, moved := rh.reg.publishSessions(h, list, transcripts)
 		for _, id := range compacted {
 			n.recordCompactionCheckpoint(id)
 		}
@@ -594,7 +594,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 				}
 			}
 		}
-		for _, id := range moved {
+		for _, id := range append(moved, agyMoved...) {
 			n.transcriptMoved(h, id)
 		}
 		for id, attempt := range rewatch {

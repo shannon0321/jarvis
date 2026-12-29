@@ -14,27 +14,26 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/claude"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// forkable checks for a native fork or a local Claude transcript that the node can copy.
+// forkable checks for a local terminal session that the node can copy.
 func (n *Node) forkable(s proto.Session) bool {
 	if !n.forkTarget(s) {
 		return false
 	}
-	if s.SourceKind == proto.SourceRuntime {
-		if s.Capabilities != nil && s.Capabilities.Fork {
-			return true
-		}
-		t := n.runtimes.transcriptOf(s.SessionID)
-		return t != "" && (s.Agent == "" || s.Agent == "claude") &&
-			!n.runtimeAssistant(s.SessionID) && n.claudeTranscript(t, false) != ""
-	}
-	if _, codex := n.codexSource(s.SessionID); codex || s.SourceKind != "" || (s.Agent != "" && s.Agent != "claude") || !validID(s.SessionID) || n.runtimeAssistant(s.SessionID) {
+	if _, codex := n.codexSource(s.SessionID); codex || s.SourceKind != "" || !claude.CanForkTranscript(s.Agent) || !validID(s.SessionID) || n.runtimeAssistant(s.SessionID) {
 		return false
 	}
 	return n.claudeTranscript(s.SessionID, false) != ""
+}
+
+// runtimeForkable accepts native fork support or a validated local Claude transcript.
+func (n *Node) runtimeForkable(s proto.Session, local bool) bool {
+	return n.forkTarget(s) && (s.Capabilities != nil && s.Capabilities.Fork ||
+		local && claude.CanForkTranscript(s.Agent))
 }
 
 func (n *Node) forkTarget(s proto.Session) bool {
@@ -129,7 +128,7 @@ func (n *Node) forkRuntime(ctx context.Context, s proto.Session, at string) (str
 	if t != "" {
 		src = n.claudeTranscript(t, true)
 	}
-	if src == "" || !n.forkable(s) {
+	if src == "" || !n.runtimeForkable(s, !n.runtimeAssistant(s.SessionID)) {
 		return "", refusal("fork_unsupported", "", nil)
 	}
 	uuid, _, _ := strings.Cut(at, "#")

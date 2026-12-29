@@ -3,6 +3,12 @@ package claude
 
 import "github.com/shannon0321/jarvis/server/internal/transcript"
 
+// CanForkTranscript reports whether a local JSONL copy can back a fork for
+// this agent. Legacy terminal sessions can have no agent name.
+func CanForkTranscript(agent string) bool {
+	return agent == "" || agent == "claude"
+}
+
 // Reader decodes JSONL records before the transcript reader projects their shared fields.
 type Reader struct{}
 

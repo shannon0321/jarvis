@@ -47,7 +47,7 @@ func (b *runtimeRegistry) leftRows(h *runtimeConn, id string) {
 	}
 	h.mu.Unlock()
 	if len(a.rows) == 0 {
-		delete(b.away, id)
+		b.forgetAway(id)
 		return
 	}
 	a.gone = time.Now()
@@ -79,10 +79,13 @@ func awayRow(s proto.Session) proto.Session {
 	return s
 }
 
-// backAgain drops what runtime id kept listing while it was away: its list, now that it is back, says what it has.
-// Callers hold b.mu.
-func (b *runtimeRegistry) backAgain(id string) {
-	delete(b.away, id)
+// forgetAway invalidates cached fork aliases when a disconnected row stops
+// bounding its descendants, even if the returning runtime lists nothing.
+func (b *runtimeRegistry) forgetAway(id string) {
+	if _, ok := b.away[id]; ok {
+		delete(b.away, id)
+		b.idsGen++
+	}
 }
 
 // awayNow is the runtimes that left within unlistedKeep, by id, in order; those that left longer ago are forgotten.
@@ -91,7 +94,7 @@ func (b *runtimeRegistry) awayNow() []string {
 	ids := make([]string, 0, len(b.away))
 	for id, a := range b.away {
 		if time.Since(a.gone) > unlistedKeep {
-			delete(b.away, id)
+			b.forgetAway(id)
 			continue
 		}
 		ids = append(ids, id)
@@ -100,34 +103,31 @@ func (b *runtimeRegistry) awayNow() []string {
 	return ids
 }
 
-// appendAway appends the rows of the runtimes that left (awayNow) that no connection lists, each id once. Callers
-// hold b.mu.
-func (b *runtimeRegistry) appendAway(dst []proto.Session) []proto.Session {
+// walkAwayLocked visits each disconnected winner with the transcript from that same list.
+// Connected owners take precedence, then the first runtime in awayNow order.
+func (b *runtimeRegistry) walkAwayLocked(visit func(*proto.Session, string)) map[string]bool {
 	if len(b.away) == 0 {
-		return dst
+		return nil
 	}
-	var seen map[string]bool
+	seen := map[string]bool{}
 	for _, id := range b.awayNow() {
-		for i := range b.away[id].rows {
-			sid := b.away[id].rows[i].SessionID
-			if b.owner[sid] != nil || seen[sid] {
+		a := b.away[id]
+		for i := range a.rows {
+			s := &a.rows[i]
+			if b.owner[s.SessionID] != nil || seen[s.SessionID] {
 				continue
 			}
-			if seen == nil {
-				seen = map[string]bool{}
-			}
-			seen[sid] = true
-			dst = append(dst, b.away[id].rows[i])
+			seen[s.SessionID] = true
+			visit(s, a.transcripts[s.SessionID])
 		}
 	}
-	return dst
+	return seen
 }
 
-// awayTranscript is the transcript of session id when it is a row of a runtime that left (appendAway), "" for any
-// other. Callers hold b.mu.
+// awayTranscript uses the same order as walkAwayLocked for independent calls. Callers hold b.mu.
 func (b *runtimeRegistry) awayTranscript(id string) string {
-	for _, a := range b.away { // rarely more than one: the order matters only for an id two runtimes listed
-		if t := a.transcripts[id]; t != "" && time.Since(a.gone) <= unlistedKeep {
+	for _, rt := range b.awayNow() {
+		if t := b.away[rt].transcripts[id]; t != "" {
 			return t
 		}
 	}

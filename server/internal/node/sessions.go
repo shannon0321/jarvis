@@ -230,144 +230,98 @@ func (a *sessionInventory) AppendPending(out []proto.Session, seen map[string]bo
 	return out
 }
 
-func (a *sessionInventory) AppendRuntime(out []proto.Session, seen map[string]bool) ([]proto.Session, int) {
-	n, pass := a.n, a.pass
-	// Runtimes (runtimes.go): listed as they say, appended straight into the list and dropped there when already seen.
-	from := len(out)
-	out, meta, idsGen := n.runtimes.appendSessionsMeta(out)
-	if pass != nil {
-		pass.runtimes = n.runtimes.codexThreads() // conversations that are Codex threads here: listed once (runtimecodex.go)
+func (n *Node) runtimeOfflineKey(s *proto.Session, rm runtimeRowMeta, idsGen uint64) (sessions.RuntimeOfflineKey, bool) {
+	if s.Status != proto.StatusOffline || rm.rowVersion == 0 {
+		return sessions.RuntimeOfflineKey{}, false
 	}
+	st, stVer, _ := n.state.GetVersioned(s.SessionID)
+	if st.PendingSwitch != nil || st.AwaitingFirstMessage {
+		return sessions.RuntimeOfflineKey{}, false
+	}
+	n.mu.Lock()
+	m := n.modes[s.SessionID]
+	_, liveProc := n.procs[s.SessionID]
+	livePane := n.agents[s.SessionID].PaneID != ""
+	n.mu.Unlock()
+	if liveProc || livePane || n.externalStarts.has(s.SessionID) {
+		return sessions.RuntimeOfflineKey{}, false
+	}
+	var compactState, compactErr string
+	var compactStart, compactEnd int64
+	if s.Compaction != nil {
+		compactState, compactErr = s.Compaction.State, s.Compaction.Error
+		if !s.Compaction.StartedAt.IsZero() {
+			compactStart = s.Compaction.StartedAt.UnixNano()
+		}
+		if s.Compaction.FinishedAt != nil && !s.Compaction.FinishedAt.IsZero() {
+			compactEnd = s.Compaction.FinishedAt.UnixNano()
+		}
+	}
+	var rowGen uint64
+	if rm.transcript != "" && rm.transcript != s.SessionID {
+		rowGen = idsGen
+	}
+	return sessions.RuntimeOfflineKey{
+		ConnSerial:       rm.connSerial,
+		RowVersion:       rm.rowVersion,
+		StateVersion:     stVer,
+		Transcript:       rm.transcript,
+		AgyRoot:          rm.agy.Root,
+		AgyConv:          rm.agy.Conversation,
+		Mode:             m.Mode,
+		ModeAt:           m.ModeAt.UnixNano(),
+		Effort:           m.Effort,
+		EffortAt:         m.EffortAt.UnixNano(),
+		RowIDsGen:        rowGen,
+		ControllerDriven: s.ControllerDriven,
+		RunnerDriven:     s.RunnerDriven,
+		RunnerStale:      s.RunnerStale,
+		CompactionState:  compactState,
+		CompactionError:  compactErr,
+		CompactionStart:  compactStart,
+		CompactionEnd:    compactEnd,
+	}, true
+}
+
+// runtimeRowAssistant uses the listed location and scoped transcript even if the
+// registry has already handed the conversation to another connection.
+func (a *sessionInventory) runtimeRowAssistant(s *proto.Session, transcript, path string) bool {
+	if !runtimeSessionID(s.SessionID) {
+		return false
+	}
+	if assistant, known := a.n.assistantSessionState(s.SessionID); known {
+		return assistant
+	}
+	if transcript == "" {
+		path = a.n.ownTranscriptPath(s.SessionID)
+	}
+	return a.n.assistantTranscript(path, a.pass) || identity.IsAssistantDir(s.Cwd)
+}
+
+func (a *sessionInventory) AppendRuntime(out []proto.Session, seen map[string]bool) ([]proto.Session, int) {
+	from := len(out)
+	out, inventory := a.n.runtimes.appendSessionsMeta(out)
+	if a.pass != nil {
+		a.pass.runtimes = inventory.threads
+	}
+	return a.mergeRuntimeRows(out, from, inventory, seen)
+}
+
+// mergeRuntimeRows decorates the snapshot after the registry locks have been released.
+func (a *sessionInventory) mergeRuntimeRows(out []proto.Session, from int, inventory runtimeInventory, seen map[string]bool) ([]proto.Session, int) {
 	peak := len(out)
 	j := from
-	var rowIDs map[string]bool // the runtimes' rows, where the line of a fork stops (aliasesOf)
 	for i := from; i < len(out); i++ {
 		s := &out[i]
 		if seen[s.SessionID] {
 			continue
 		}
 		var rm runtimeRowMeta
-		if i-from < len(meta) {
-			rm = meta[i-from]
+		if i-from < len(inventory.meta) {
+			rm = inventory.meta[i-from]
 		}
-		st, stVer, _ := n.state.GetVersioned(s.SessionID)
-		cacheable := s.Status == proto.StatusOffline && rm.rowVersion != 0 && st.PendingSwitch == nil && !st.AwaitingFirstMessage
-		var cacheKey sessions.RuntimeOfflineKey
-		if cacheable {
-			n.mu.Lock()
-			m := n.modes[s.SessionID]
-			_, liveProc := n.procs[s.SessionID]
-			livePane := n.agents[s.SessionID].PaneID != ""
-			n.mu.Unlock()
-			if liveProc || livePane || n.externalStarts.has(s.SessionID) {
-				cacheable = false
-			} else {
-				var compactState, compactErr string
-				var compactStart, compactEnd int64
-				if s.Compaction != nil {
-					compactState, compactErr = s.Compaction.State, s.Compaction.Error
-					if !s.Compaction.StartedAt.IsZero() {
-						compactStart = s.Compaction.StartedAt.UnixNano()
-					}
-					if s.Compaction.FinishedAt != nil && !s.Compaction.FinishedAt.IsZero() {
-						compactEnd = s.Compaction.FinishedAt.UnixNano()
-					}
-				}
-				var rowGen uint64
-				if rm.transcript != "" && rm.transcript != s.SessionID {
-					rowGen = idsGen
-				}
-				cacheKey = sessions.RuntimeOfflineKey{
-					ConnSerial:       rm.connSerial,
-					RowVersion:       rm.rowVersion,
-					StateVersion:     stVer,
-					Transcript:       rm.transcript,
-					AgyRoot:          rm.agy.Root,
-					AgyConv:          rm.agy.Conversation,
-					Mode:             m.Mode,
-					ModeAt:           m.ModeAt.UnixNano(),
-					Effort:           m.Effort,
-					EffortAt:         m.EffortAt.UnixNano(),
-					RowIDsGen:        rowGen,
-					ControllerDriven: s.ControllerDriven,
-					RunnerDriven:     s.RunnerDriven,
-					RunnerStale:      s.RunnerStale,
-					CompactionState:  compactState,
-					CompactionError:  compactErr,
-					CompactionStart:  compactStart,
-					CompactionEnd:    compactEnd,
-				}
-				if cached, ok := n.lookupRuntimeOffline(s.SessionID, cacheKey); ok {
-					*s = cached.Row
-					for _, h := range cached.Hidden {
-						seen[h] = true
-					}
-					if pass != nil {
-						if pass.offlineForkable == nil {
-							pass.offlineForkable = map[string]bool{}
-						}
-						pass.offlineForkable[s.SessionID] = cached.Forkable
-					}
-					seen[s.SessionID] = true
-					if j != i {
-						out[j] = *s
-					}
-					j++
-					continue
-				}
-			}
-		}
-
-		st, _ = n.decorateState(s, false)
-		n.markRuntimeStopped(s, st.StopCause)
-		if pick := st.PendingSwitch; pick != nil && time.Since(pick.At) <= switchMaxAge {
-			s.PendingSwitch = pick
-		}
-		if n.runtimeAssistant(s.SessionID) {
-			if mode := n.assistantModeOf(s.SessionID); mode != "" { // the assistant keeps its mode (assistant_runtime.go)
-				s.PermissionMode = mode
-			}
-		}
-		var hidden []string
-		// A conversation in a Claude transcript here (runtimetranscript.go): what it says, and its own row goes. Under
-		// an id of its own, the ids it went by go too, named on the row for the manager's archive (runtimealiases.go).
-		if t := n.mergeRuntimeTranscript(s, pass); t != "" {
-			seen[t] = true
-			hidden = append(hidden, t)
-			if t != s.SessionID {
-				if rowIDs == nil {
-					rowIDs = make(map[string]bool, len(out)-from)
-					for k := from; k < len(out); k++ {
-						rowIDs[out[k].SessionID] = true
-					}
-				}
-				aliases := n.aliasesOf(s.SessionID, t, func(id string) bool { return rowIDs[id] })
-				for _, a := range aliases {
-					seen[a] = true
-					hidden = append(hidden, a)
-				}
-				s.SetAliases(aliases)
-			}
-		} else {
-			n.mergeRuntimeAgy(s, rm.agy)
-			if s.Agent == agyAgent && s.SourceInstanceID == agyRuntimeID {
-				n.markAgyExternalTerminal(s)
-			}
-		}
-		if cacheable {
-			forkable := n.forkable(*s)
-			if pass != nil {
-				if pass.offlineForkable == nil {
-					pass.offlineForkable = map[string]bool{}
-				}
-				pass.offlineForkable[s.SessionID] = forkable
-			}
-			n.putRuntimeOffline(s.SessionID, sessions.RuntimeOfflineEntry{
-				Key:      cacheKey,
-				Row:      *s,
-				Hidden:   hidden,
-				Forkable: forkable,
-			})
+		for _, id := range a.mergeRuntimeRow(s, rm, &inventory) {
+			seen[id] = true
 		}
 		seen[s.SessionID] = true
 		if j != i {
@@ -375,10 +329,65 @@ func (a *sessionInventory) AppendRuntime(out []proto.Session, seen map[string]bo
 		}
 		j++
 	}
-	out = append(out[:from], harness.DeduplicateRuntimeMirrors(out[from:j], func(id string) string { return n.runtimes.agyOf(id).Conversation })...)
+	out = append(out[:from], harness.DeduplicateRuntimeMirrors(out[from:j], func(id string) string { return a.n.runtimes.agyOf(id).Conversation })...)
 	clear(out[len(out):peak])
 
 	return out, peak
+}
+
+// mergeRuntimeRow returns the other transcript IDs hidden by this row, including on cache hits.
+func (a *sessionInventory) mergeRuntimeRow(s *proto.Session, rm runtimeRowMeta, inventory *runtimeInventory) []string {
+	n := a.n
+	cacheKey, cacheable := n.runtimeOfflineKey(s, rm, inventory.idsGen)
+	if cacheable {
+		if cached, ok := n.lookupRuntimeOffline(s.SessionID, cacheKey); ok {
+			*s = cached.Row
+			s.SetForkSupport(cached.Forkable)
+			return cached.Hidden
+		}
+	}
+
+	var path string
+	if rm.transcript != "" {
+		path = n.claudeFile(rm.transcript)
+	}
+	assistant := a.runtimeRowAssistant(s, rm.transcript, path)
+	st, _ := n.decorateState(s, false)
+	n.markRuntimeStopped(s, st.StopCause)
+	if pick := st.PendingSwitch; pick != nil && time.Since(pick.At) <= switchMaxAge {
+		s.PendingSwitch = pick
+	}
+	if assistant {
+		if mode := n.assistantModeOf(s.SessionID); mode != "" { // the assistant keeps its mode (assistant_runtime.go)
+			s.PermissionMode = mode
+		}
+	}
+	var hidden []string
+	// A conversation in a Claude transcript here (runtimetranscript.go): what it says, and its own row goes. Under
+	// an id of its own, the ids it went by go too, named on the row for the manager's archive (runtimealiases.go).
+	merged := path != "" && n.mergeRuntimeTranscript(s, path)
+	if merged {
+		if rm.transcript != s.SessionID {
+			hidden = n.aliasesOf(s.SessionID, rm.transcript, path, inventory.listed)
+			s.SetAliases(hidden)
+		}
+	} else {
+		n.mergeRuntimeAgy(s, rm.agy)
+		if s.Agent == agyAgent && s.SourceInstanceID == agyRuntimeID {
+			n.markAgyExternalTerminal(s)
+		}
+	}
+	forkable := n.runtimeForkable(*s, merged && !assistant && isClaudeTranscript(path, rm.transcript))
+	if cacheable {
+		n.putRuntimeOffline(s.SessionID, sessions.RuntimeOfflineEntry{
+			Key:      cacheKey,
+			Row:      *s,
+			Hidden:   hidden,
+			Forkable: forkable,
+		})
+	}
+	s.SetForkSupport(forkable)
+	return hidden
 }
 
 func (a *sessionInventory) AppendNative(out []proto.Session, seen map[string]bool) []proto.Session {
@@ -438,13 +447,7 @@ func (a *sessionInventory) DecorateKeptRow(s *proto.Session) {
 	n := a.n
 	s.WorkspaceCwd = n.sessionWorkspaceCwd(s.Cwd)
 	n.fillDiscoveredGitPlace(s, "")
-	if a.pass != nil {
-		if forkable, ok := a.pass.offlineForkable[s.SessionID]; ok {
-			s.SetForkSupport(forkable)
-		} else {
-			s.SetForkSupport(n.forkable(*s))
-		}
-	} else {
+	if s.SourceKind != proto.SourceRuntime {
 		s.SetForkSupport(n.forkable(*s))
 	}
 	if s.Capabilities != nil && s.Capabilities.Harness == nil {

@@ -608,8 +608,8 @@ func (b *runtimeRegistry) compactionsFinished(h *runtimeConn, list []proto.Sessi
 	return done
 }
 
-// setSessions records a runtime's list and returns sessions to rewatch and driven ids.
-func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) (map[string]runtimeWatchAttempt, []string) {
+// publishSessions replaces the rows and their transcript references in one registry transaction.
+func (b *runtimeRegistry) publishSessions(h *runtimeConn, list []proto.Session, transcripts map[string]string) (map[string]runtimeWatchAttempt, []string, []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	h.mu.Lock()
@@ -630,10 +630,11 @@ func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) (map
 		}
 	}
 	h.setSessionsLocked(list)
+	moved := h.setTranscriptsLocked(transcripts)
 	h.listed = true
 	rt := h.hello.Runtime
 	h.mu.Unlock()
-	b.backAgain(rt) // its rows while it was away (runtimeaway.go): this list says what it has
+	b.forgetAway(rt) // its rows while it was away (runtimeaway.go): this list says what it has
 	b.recomputeOwners()
 	rewatch := map[string]runtimeWatchAttempt{}
 	var driven []string
@@ -665,7 +666,7 @@ func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) (map
 		}
 	}
 	h.mu.Unlock()
-	return rewatch, driven
+	return rewatch, driven, moved
 }
 
 func (b *runtimeRegistry) ownerOf(id string) *runtimeConn {
@@ -684,119 +685,79 @@ type runtimeRowMeta struct {
 	agy        agy.Ref
 }
 
-// appendSessionsMeta appends every connected runtime's sessions to dst together with each row's cache metadata
-// (connection serial, per-row version, transcript id and agy ref) under a single registry lock pass.
-// When no row is offline and none carries a transcript or agy ref, meta stays nil so live lists allocate nothing extra.
-func (b *runtimeRegistry) appendSessionsMeta(dst []proto.Session) ([]proto.Session, []runtimeRowMeta, uint64) {
-	if b == nil {
-		return dst, nil, 0
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+// walkOwnersLocked visits the winning rows in connection order with both registry and
+// connection locked. The visitor only reads local state. Callers hold b.mu.
+func (b *runtimeRegistry) walkOwnersLocked(visit func(*runtimeConn, *proto.Session)) {
 	conns := make([]*runtimeConn, 0, len(b.conns))
 	for _, h := range b.conns {
 		conns = append(conns, h)
 	}
 	sort.Slice(conns, func(i, j int) bool { return conns[i].serial < conns[j].serial })
-	base := len(dst)
-	total := 0
-	for _, a := range b.away {
-		total += len(a.rows)
-	}
-	for _, h := range conns {
-		h.mu.Lock()
-		total += len(h.sessions)
-		h.mu.Unlock()
-	}
-	var meta []runtimeRowMeta
-	setMeta := func(idx int, rm runtimeRowMeta) {
-		if meta == nil {
-			meta = make([]runtimeRowMeta, total)
-		}
-		meta[idx] = rm
-	}
 	for _, h := range conns {
 		h.mu.Lock()
 		for i := range h.sessions {
-			id := h.sessions[i].SessionID
-			if b.owner[id] == h {
-				row := h.sessions[i]
-				h.stampDriverLocked(&row)
-				if compact := b.compactions[id]; compact != nil {
-					row.Compaction = compact.State()
-				}
-				idx := len(dst) - base
-				dst = append(dst, row)
-				tr := h.transcripts[id]
-				agyRef := h.agys[id]
-				var ver uint64
-				if row.Status == proto.StatusOffline {
-					if h.rowVers == nil {
-						h.rowVers = make(map[string]uint64)
-					}
-					ver = h.rowVers[id]
-					if ver == 0 {
-						h.rowSeq++
-						ver = h.rowSeq
-						h.rowVers[id] = ver
-					}
-				}
-				if ver != 0 || tr != "" || agyRef != (agy.Ref{}) {
-					setMeta(idx, runtimeRowMeta{
-						connSerial: h.serial,
-						rowVersion: ver,
-						transcript: tr,
-						agy:        agyRef,
-					})
-				}
+			s := &h.sessions[i]
+			if b.owner[s.SessionID] == h {
+				visit(h, s)
 			}
 		}
 		h.mu.Unlock()
 	}
-	beforeAway := len(dst)
-	dst = b.appendAway(dst)
-	for i := beforeAway; i < len(dst); i++ {
-		if tr := b.awayTranscript(dst[i].SessionID); tr != "" {
-			setMeta(i-base, runtimeRowMeta{
-				connSerial: -1,
-				rowVersion: 0, // away rows are short-lived; never cached across ticks
-				transcript: tr,
-			})
-		}
-	}
-	return dst, meta, b.idsGen
 }
 
-// appendSessions appends every connected runtime's sessions to dst, each id once, in the order the runtimes connected:
-// straight into the caller's list (sessionList's), not into a slice of their own grown row by row and copied again.
-// Then the rows the runtimes that left are still listed with (runtimeaway.go). b.mu is held while each connection's
-// rows are read under its h.mu, the order setSessions takes them in; nothing here calls out of the registry.
-func (b *runtimeRegistry) appendSessions(dst []proto.Session) []proto.Session {
+type runtimeInventory struct {
+	owners  map[string]*runtimeConn // recomputeOwners replaces the map as a whole
+	away    map[string]bool
+	meta    []runtimeRowMeta
+	threads runtimeThreads
+	idsGen  uint64
+}
+
+func (inv *runtimeInventory) listed(id string) bool {
+	return inv.owners[id] != nil || inv.away[id]
+}
+
+// appendSessionsMeta writes straight into the caller's buffer. Metadata indexes
+// start after the caller's prefix and stop at the last row that needs any.
+func (b *runtimeRegistry) appendSessionsMeta(dst []proto.Session) ([]proto.Session, runtimeInventory) {
+	var inv runtimeInventory
 	if b == nil {
-		return dst
+		return dst, inv
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	conns := make([]*runtimeConn, 0, len(b.conns))
-	for _, h := range b.conns {
-		conns = append(conns, h)
-	}
-	sort.Slice(conns, func(i, j int) bool { return conns[i].serial < conns[j].serial })
-	for _, h := range conns {
-		h.mu.Lock()
-		for i := range h.sessions {
-			if b.owner[h.sessions[i].SessionID] == h {
-				row := h.sessions[i]
-				h.stampDriverLocked(&row)
-				if compact := b.compactions[row.SessionID]; compact != nil {
-					row.Compaction = compact.State()
-				}
-				dst = append(dst, row)
-			}
+	base := len(dst)
+	appendRow := func(row *proto.Session, m runtimeRowMeta) {
+		idx := len(dst) - base
+		dst = append(dst, *row)
+		if row.Status != proto.StatusOffline && m.transcript == "" && m.agy == (agy.Ref{}) {
+			return
 		}
-		h.mu.Unlock()
+		if inv.meta == nil {
+			inv.meta = make([]runtimeRowMeta, 0, len(b.owner))
+		}
+		inv.meta = append(inv.meta, make([]runtimeRowMeta, idx+1-len(inv.meta))...)
+		inv.meta[idx] = m
 	}
-	return b.appendAway(dst)
+	b.walkOwnersLocked(func(h *runtimeConn, s *proto.Session) {
+		id := s.SessionID
+		row := *s
+		h.stampDriverLocked(&row)
+		if compact := b.compactions[id]; compact != nil {
+			row.Compaction = compact.State()
+		}
+		inv.threads.claim(h.codexThreads[id], s)
+		appendRow(&row, runtimeRowMeta{
+			connSerial: h.serial, rowVersion: h.rowVers[id],
+			transcript: h.transcripts[id], agy: h.agys[id],
+		})
+	})
+	inv.owners = b.owner
+	inv.away = b.walkAwayLocked(func(s *proto.Session, transcript string) {
+		appendRow(s, runtimeRowMeta{transcript: transcript})
+	})
+	inv.idsGen = b.idsGen
+	return dst, inv
 }
 
 // launcherOwners maps each launcher name the runtimes offer to the one connection that answers for it: the one

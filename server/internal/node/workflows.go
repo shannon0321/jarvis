@@ -70,7 +70,11 @@ type wfEntry struct {
 // subagents) and the workflow runs. A workflow's task stays in Background only while its run is running, so a
 // client that only knows Background still sees it, and one that has ended (or stalled) is not counted.
 func (n *Node) setBackground(s *proto.Session, m quickMeta) {
-	s.Workflows = n.workflows(s.SessionID, m.wf, m.wfScript)
+	setBackground(s, m, n.workflows(s.SessionID, m.wf, m.wfScript))
+}
+
+func setBackground(s *proto.Session, m quickMeta, workflows []proto.Workflow) {
+	s.Workflows = workflows
 	running := map[string]bool{}
 	for _, w := range s.Workflows {
 		running[w.TaskID] = w.Running
@@ -92,7 +96,10 @@ func (n *Node) workflows(parent string, runs []proto.Workflow, scripts map[strin
 	if len(runs) == 0 {
 		return nil
 	}
-	dir := n.subagentDir(parent)
+	return workflowsIn(parent, n.subagentDir(parent), runs, scripts)
+}
+
+func workflowsIn(parent, dir string, runs []proto.Workflow, scripts map[string]string) []proto.Workflow {
 	if dir == "" {
 		return nil
 	}

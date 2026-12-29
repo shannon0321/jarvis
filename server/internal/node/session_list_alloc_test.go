@@ -25,6 +25,15 @@ var listT0 = time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
 // listID is the fixtures' session id number i.
 func listID(i int) string { return fmt.Sprintf("0e000000-0000-4000-8000-%012d", i) }
 
+func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) {
+	b.publishSessions(h, list, nil)
+}
+
+func (b *runtimeRegistry) appendSessions(dst []proto.Session) []proto.Session {
+	rows, _ := b.appendSessionsMeta(dst)
+	return rows
+}
+
 // listNode is a node with one connected runtime and nothing else to list: no engine, no running Claude, no Codex.
 func listNode(tb testing.TB) (*Node, *runtimeConn) {
 	tb.Helper()
