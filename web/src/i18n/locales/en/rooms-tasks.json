@@ -9,7 +9,7 @@
   "your_assistant": "your assistant",
   "mute": "Mute",
   "unmute": "Unmute",
-  "disconnect": "Disconnect from {person}…",
+  "disconnect": "Disconnect…",
   "disconnect_title": "Disconnect from {person}?",
   "disconnect_body": "It ends for good: nobody can write in this chat any more. {person} keeps what they have already read, and so do you. Your tasks stay.",
   "disconnect_confirm": "Disconnect",

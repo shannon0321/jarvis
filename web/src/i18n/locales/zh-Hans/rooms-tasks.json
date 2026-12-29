@@ -9,7 +9,7 @@
   "your_assistant": "你的助手",
   "mute": "屏蔽通知",
   "unmute": "恢复通知",
-  "disconnect": "与 {person} 断开连接…",
+  "disconnect": "断开连接…",
   "disconnect_title": "与 {person} 断开连接？",
   "disconnect_body": "断开后不能恢复，这个聊天里谁都不能再发消息。{person} 已经看到的内容仍在对方那里，你这边也保留。你的任务不受影响。",
   "disconnect_confirm": "断开连接",
