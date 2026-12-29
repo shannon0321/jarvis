@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
-	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -27,17 +25,13 @@ func (s *Service) resolvePreparedAnswer(ctx context.Context, p *pending, r proto
 			return errors.New("a standing or remembered authorization cannot approve a prepared card")
 		}
 	}
-	if !editedAnswerAllowed(p.ix, r) {
-		return errInvalidEditedAnswer
-	}
-	for _, f := range p.ix.Fields {
-		if r.Allow != nil && *r.Allow && !f.Optional && strings.TrimSpace(r.Values[f.Key]) == "" {
-			return i18n.Err("hub-hub.fill_in", i18n.Args{"field": f.Label})
-		}
+	s.fleet.mu.Lock()
+	if err := validateCardAnswer(p.ix, r); err != nil {
+		s.fleet.mu.Unlock()
+		return err
 	}
 	r.Values = declaredValues(p.ix, r.Values)
 
-	s.fleet.mu.Lock()
 	if s.fleet.interactions[p.ix.ID] != p || p.prepared.terminal || p.claimed {
 		kept := r
 		if p.resolution != nil {

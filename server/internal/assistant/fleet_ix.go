@@ -343,11 +343,20 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 			return r, nil
 		}
 	}
-	if r, ok := s.alwaysAllowed(ctx, ix); ok {
-		if ix.Resumable { // its hook's earlier attempt left the card pending: it is answered too
-			_ = s.resolveRemembered(ix.ID, r, false)
+	if ix.Resumable && ownerfence.OffersAlways(ix) {
+		refused, err := s.pendingRefusesAlways(ctx, ix.ID)
+		if err != nil {
+			return proto.Resolution{}, err
 		}
-		return r, nil
+		if refused {
+			projectAlways(&ix, proto.AlwaysNone)
+		}
+	}
+	if r, ok := s.alwaysAllowed(ctx, ix); ok {
+		// A reconnect can withdraw the grant between lookup and claim. Rejoin its wait in that case.
+		if !ix.Resumable || !errors.Is(s.resolveRemembered(ix.ID, r, false), errGrantWithdrawn) {
+			return r, nil
+		}
 	}
 	if ix.Detachable {
 		return s.waitDetachedCard(ctx, ix)
@@ -785,6 +794,25 @@ func editedAnswerAllowed(ix proto.Interaction, r proto.Resolution) bool {
 		strings.TrimSpace(r.EditedText) != "" && r.PlainAllowWithEditedText()
 }
 
+// validateCardAnswer runs under the claim lock. A stale client can still allow once,
+// but a withdrawn grant supplies no user answer at all.
+func validateCardAnswer(ix proto.Interaction, r proto.Resolution) error {
+	if r.Remembered && !alwaysCard(ix) {
+		return errGrantWithdrawn
+	}
+	if !editedAnswerAllowed(ix, r) {
+		return errInvalidEditedAnswer
+	}
+	if r.Allow != nil && *r.Allow {
+		for _, f := range ix.Fields {
+			if !f.Optional && strings.TrimSpace(r.Values[f.Key]) == "" {
+				return i18n.Err("hub-hub.fill_in", i18n.Args{"field": f.Label})
+			}
+		}
+	}
+	return nil
+}
+
 // resolve answers an interaction. A screen card acts right away and its error comes back (the dialog changed:
 // nothing pressed, a new card follows).
 func (s *Service) resolve(id string, r proto.Resolution) error {
@@ -831,8 +859,9 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 	s.fleet.mu.Lock()
 	prepared := s.fleet.interactions[id]
 	isPrepared := prepared != nil && prepared.prepared != nil
+	connection := prepared != nil && prepared.ix.IsConnection()
 	s.fleet.mu.Unlock()
-	if prepared != nil && prepared.ix.IsConnection() {
+	if connection {
 		if !isPrepared || !prepared.prepared.connection || authorization != nil || !approvalops.ValidDecision(ctx, prepared.ix, r, time.Now()) {
 			return errConnectionDecision
 		}
@@ -870,24 +899,16 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		s.fleet.mu.Unlock()
 		return errInvalidQuestionCancel
 	}
-	if p != nil && !editedAnswerAllowed(p.ix, r) {
-		s.fleet.mu.Unlock()
-		return errInvalidEditedAnswer
-	}
 	if p != nil && p.ix.Kind == proto.IxElicitation && !r.Dismiss &&
 		r.Action != "accept" && r.Action != "decline" && r.Action != "cancel" {
 		s.fleet.mu.Unlock()
 		return errInvalidElicitation
 	}
-	if p != nil && r.Allow != nil && *r.Allow {
-		for _, f := range p.ix.Fields {
-			if !f.Optional && strings.TrimSpace(r.Values[f.Key]) == "" {
-				s.fleet.mu.Unlock()
-				return i18n.Err("hub-hub.fill_in", i18n.Args{"field": f.Label})
-			}
-		}
-	}
 	if p != nil {
+		if err := validateCardAnswer(p.ix, r); err != nil {
+			s.fleet.mu.Unlock()
+			return err
+		}
 		if p.ix.Kind == proto.IxPlan {
 			r.ModeActor = devicewire.ModeActorOf(ctx)
 			if r.ModeActor == nil && r.AnsweredBy == proto.AnsweredByAssistant {
@@ -1508,16 +1529,28 @@ func alwaysCard(ix proto.Interaction) bool {
 	return mayKeepAlways(ix) && ix.SessionID != "" && validAlwaysKeys(ix)
 }
 
+var errGrantWithdrawn = errors.New("the pending permission no longer accepts a remembered grant")
+
+// pendingRefusesAlways reads the same pending decision even when a hook reconnects before FleetUp restores it.
+func (s *Service) pendingRefusesAlways(ctx context.Context, id string) (bool, error) {
+	if ix, ok := s.pendingIx(id); ok {
+		return ix.RefusesAlways(), nil
+	}
+	st, ok := s.store().(interactionRecorder)
+	if !ok {
+		return false, nil
+	}
+	read, cancel := context.WithTimeout(context.WithoutCancel(ctx), historyTimeout)
+	defer cancel()
+	record, err := st.InteractionRecord(read, id)
+	return record != nil && record.Status == "pending" && record.Interaction.RefusesAlways(), err
+}
+
 // alwaysAllowed: every key ix names was granted with "Always allow in this session" in its conversation.
 func (s *Service) alwaysAllowed(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
 	st := s.fleetStore()
 	if st == nil || !alwaysCard(ix) {
 		return proto.Resolution{}, false
-	}
-	if ix.Resumable {
-		if held, ok := s.pendingIx(ix.ID); ok && held.RefusesAlways() {
-			return proto.Resolution{}, false
-		}
 	}
 	ok, err := st.AlwaysAllowed(ctx, ix.SessionID, ix.AlwaysKeys)
 	if err != nil {

@@ -286,6 +286,11 @@ func TestResumablePermissionLosesAlwaysOnRefusal(t *testing.T) {
 	if len(events) != 2 || json.Unmarshal(events[1], &last) != nil || honored(last.Interaction) != "false" {
 		t.Fatalf("expected the same card with Always withdrawn: %s", events)
 	}
+	// This grant was looked up before reconnect but reaches the claim after withdrawal.
+	stale := proto.Resolution{Allow: new(true), Always: true, Remembered: true}
+	if err := ft.s.resolveRemembered(ix.ID, stale, false); err != errGrantWithdrawn {
+		t.Fatalf("stale grant: %v", err)
+	}
 	if ok, err := ft.s.answerApproval(t.Context(), ix.MachineID, ix.SessionID, ix.ID, assistantwire.ApprovalAlways, ""); ok || err == nil {
 		t.Fatal("the previous choice survived reconnect")
 	}
@@ -295,5 +300,31 @@ func TestResumablePermissionLosesAlwaysOnRefusal(t *testing.T) {
 	_, r, err := ft.st.InteractionOutcome(t.Context(), ix.ID)
 	if _, reused := ft.s.alwaysAllowed(t.Context(), ix); err != nil || r == nil || !r.Allowed() || r.Always || reused {
 		t.Fatalf("outcome = %+v, error = %v, reused = %v", r, err, reused)
+	}
+}
+
+func TestResumablePermissionBeforeFleetRestore(t *testing.T) {
+	db := todoTestDB(t)
+	ft := newFleetTestOn(t, db)
+	incoming := alwaysIx("ix_early", "agent", "tool:Bash")
+	incoming.CreatedAt = time.Now().UTC()
+	held := incoming
+	projectAlways(&held, proto.AlwaysNone)
+	if err := db.InsertInteraction(t.Context(), held); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AllowAlways(t.Context(), incoming.SessionID, incoming.ToolName, incoming.AlwaysKeys); err != nil {
+		t.Fatal(err)
+	}
+	reply := startSupervisorQuestion(t, ft, incoming)
+	ft.s.restoreInteractions(t.Context())
+	if card, ok := ft.s.pendingIx(incoming.ID); !ok || honored(card) != "false" || len(card.AlwaysKeys) != 0 {
+		t.Fatalf("restored card = %+v, held = %v", card, ok)
+	}
+	if err := ft.s.resolve(incoming.ID, proto.Resolution{Allow: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-reply; !r.UserDenied() {
+		t.Fatalf("reply = %+v", r)
 	}
 }
