@@ -16,7 +16,7 @@ import (
 // marshalledDelta is how sessionsDelta used to build its message and the map it returns, kept as the reference the
 // hand-built bytes are checked against.
 func marshalledDelta(machine string, list []sentSession, have map[string][]byte) ([]byte, map[string][]byte) {
-	shown := forDelta(list, have)
+	shown := forDelta(list, have, true)
 	next := make(map[string][]byte, len(shown))
 	upsert, remove := []json.RawMessage{}, []string{}
 	for _, s := range shown {
@@ -40,7 +40,7 @@ func marshalledDelta(machine string, list []sentSession, have map[string][]byte)
 
 func haveOf(list []sentSession) map[string][]byte {
 	have := map[string][]byte{}
-	for _, s := range forDelta(list, nil) {
+	for _, s := range forDelta(list, nil, true) {
 		have[s.id] = s.raw
 	}
 	return have
@@ -77,7 +77,7 @@ func TestSessionsDeltaBytes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			wantMsg, wantNext := marshalledDelta(c.machine, c.list, maps.Clone(c.have))
-			gotMsg, gotNext := sessionsDelta(c.machine, c.list, c.have)
+			gotMsg, gotNext := sessionsDelta(c.machine, c.list, c.have, true)
 			if !bytes.Equal(gotMsg, wantMsg) {
 				t.Fatalf("message\n got %s\nwant %s", gotMsg, wantMsg)
 			}
@@ -108,13 +108,13 @@ func BenchmarkSessionsDelta(b *testing.B) {
 	b.Run("unchanged", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			sessionsDelta("box", same, have)
+			sessionsDelta("box", same, have, true)
 		}
 	})
 	b.Run("one-changed", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			sessionsDelta("box", one, have)
+			sessionsDelta("box", one, have, true)
 		}
 	})
 }

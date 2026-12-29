@@ -652,7 +652,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	// The snapshot includes an offline row. The same ID later moves to on-demand history.
 	sessions[1].SetAliases([]string{"previous"})
 	sessions[1].SetChildOnly(false)
-	snapshot := sessionsMessage("m1", forDelta(encodeSessions(sessions), nil))
+	snapshot := sessionsMessage("m1", forDelta(encodeSessions(sessions), nil, true))
 	sessions[1].SetOnDemand(true)
 	add("sessions", "sessions_list", "会话列表保留状态、模式和后台任务信息。", "sessions", httpJSON(map[string]any{"sessions": sessions}),
 		map[string]any{"/sessions/0/state": "needs_you", "/sessions/0/rev": 120, "/sessions/0/permission_mode": "plan", "/sessions/0/background/0/kind": "shell", "/sessions/1/state": "offline", "/sessions/1/on_demand": true, "/sessions/1/child_only": false, "/sessions/2/owner_needs_you": true},

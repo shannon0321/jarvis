@@ -175,7 +175,7 @@ func TestDeltaAppsShareOneComputation(t *testing.T) {
 		x.h.takeFleetSessions(assistantwire.FleetSessions{MachineID: "box", Sessions: list()})
 		enc := x.h.sessionsSent["box"]
 		for i, c := range x.apps {
-			want, next := sessionsDelta("box", enc, shadow[c])
+			want, next := sessionsDelta("box", enc, shadow[c], false)
 			shadow[c] = next
 			var got []byte
 			if len(c.out) > 0 {

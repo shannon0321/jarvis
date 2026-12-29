@@ -233,6 +233,29 @@ describe("session inventory coverage", () => {
     expect(getSession("other", "past")).toBeUndefined();
   });
 
+  it.each(["snapshot", "delta", "single", "partial GET"])("keeps only the current public ID after a rename by %s", async (source) => {
+    const prior = history("prior");
+    const current = session("current", { aliases: ["prior"] });
+    getState().sessions = { demo: [prior, history("unrelated")] };
+    inventory = { sessions: [source === "partial GET" ? current : prior], complete: false };
+    hello(source === "partial GET" ? [] : ["sessions_delta"]);
+    if (source === "single") Socket.last.push({ type: "session", session: current });
+    if (source === "snapshot") Socket.last.push({ type: "sessions", machine_id: "demo", sessions: [current] });
+    if (source === "delta") Socket.last.push({ type: "sessions_delta", machine_id: "demo", upsert: [current] });
+    await settle();
+    expect(getState().sessions.demo.map((s) => s.session_id).sort()).toEqual(["current", "unrelated"]);
+    expect(getSession("demo", "current")?.aliases).toEqual(["prior"]);
+  });
+
+  it("retains ambiguous aliases and keeps alias claims scoped to one machine", async () => {
+    getState().sessions = { demo: [history("shared"), history("same")], other: [session("same", { machine_id: "other" })] };
+    inventory = { sessions: [session("one", { aliases: ["shared", "same"] }), session("two", { aliases: ["shared"] })], complete: false };
+    hello([]);
+    await settle();
+    expect(getState().sessions.demo.map((s) => s.session_id).sort()).toEqual(["one", "shared", "two"]);
+    expect(getSession("other", "same")?.machine_id).toBe("other");
+  });
+
   it("keeps newer pushes and direct questions when a partial GET lacks machine coverage", async () => {
     getState().sessions = { demo: [history("kept")] };
     inventory = { sessions: [history("changed"), history("gone")], complete: false };

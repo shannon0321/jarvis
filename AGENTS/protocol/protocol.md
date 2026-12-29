@@ -2470,6 +2470,8 @@ active inventory and the native task lifecycle carries the resulting state.
   1. On connect, sends one full `sessions` list per machine as a snapshot, **without on-demand rows** (clients fetch them from `GET /api/v1/sessions`);
   2. After that only sends `{"type":"sessions_delta","machine_id","upsert":[Session…],"remove":[session_id…]}`: new or changed sessions (the whole object, not half of it) and the ids that are gone;
      nothing is sent if nothing changed. A row with `on_demand: true` appears in deltas only if the connection already knows its ID, including when a live session becomes history. If the field is absent, `source_kind: codex_history` carries the legacy meaning. An explicit false overrides it.
+- A client declares `sessions_on_demand_v1` in the socket URL for the snapshot or in `client_hello` for subsequent deltas. Until declared, the Hub pushes every unfamiliar on-demand source so the reader can discover it even if it recognizes only the legacy history source. Reject sharing a computed delta across different inventory capabilities.
+- A new row's unique public alias replaces that retained ID on the same machine. Reject an ambiguous alias as evidence of replacement.
 - The hub tracks, per connection, every session of every machine each client holds (`client.have`); snapshots and deltas are computed and queued under the same lock, so a delta is always computed against what the client really has.
 - Reconnecting after a disconnect means a new snapshot, which fills in any missed changes.
 - Compatibility: a client that doesn't send `features` gets full lists (identical ones not sent); a hub without `sessions_delta` in `hello.features` sends full lists, and the client handles them as full lists.

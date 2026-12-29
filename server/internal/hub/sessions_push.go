@@ -22,6 +22,7 @@ import (
 // list each time, as before, though never the same list twice. A machine's list is ~1 KB a session and up to 150
 // sessions, and one session changes at a time: the phone downloaded and decoded ~2.6 MB a minute of lists.
 const featureSessionsDelta = "sessions_delta"
+const featureSessionsOnDemand = "sessions_on_demand_v1"
 
 // wantsFeature: the app listed feature in the WebSocket URL's ?features= (comma-separated).
 func wantsFeature(r *http.Request, feature string) bool {
@@ -43,9 +44,9 @@ func urlFeatures(r *http.Request) map[string]bool {
 type sentSession struct {
 	id string
 	// On-demand rows enter the delta stream only after the client has seen their live ID.
-	history bool
-	legacy  json.RawMessage // only when a typed work link needs its legacy scheme
-	raw     json.RawMessage
+	history, legacyHistory bool
+	legacy                 json.RawMessage // only when a typed work link needs its legacy scheme
+	raw                    json.RawMessage
 }
 
 // encodeStamped is encodeSessions of list as stamped with manager (stamped), without the copy of the list: a session
@@ -91,7 +92,7 @@ func legacyWorkLink(s *proto.Session) bool {
 }
 
 func sentRow(s *proto.Session, raw []byte, stamp bool, manager string) sentSession {
-	row := sentSession{id: s.SessionID, history: harnesspolicy.OnDemand(s), raw: raw}
+	row := sentSession{id: s.SessionID, history: harnesspolicy.OnDemand(s), legacyHistory: harnesspolicy.LegacyOnDemand(s), raw: raw}
 	if s.Work != nil && s.Work.Link != nil {
 		session := *s
 		if legacyWorkLink(&session) {
@@ -271,15 +272,15 @@ func sessionsMessage(machine string, list []sentSession) []byte {
 }
 
 // eligible uses the snapshot baseline for both change detection and publication.
-func (s sentSession) eligible(known bool) bool {
-	return !s.history || known
+func (s sentSession) eligible(known, onDemand bool) bool {
+	return known || !s.history || !(onDemand || s.legacyHistory)
 }
 
 // forDelta is what a delta app gets of list, given what it has.
-func forDelta(list []sentSession, have map[string][]byte) []sentSession {
+func forDelta(list []sentSession, have map[string][]byte, onDemand bool) []sentSession {
 	out := make([]sentSession, 0, len(list))
 	for _, s := range list {
-		if _, had := have[s.id]; !s.eligible(had) {
+		if _, had := have[s.id]; !s.eligible(had, onDemand) {
 			continue
 		}
 		out = append(out, s)
@@ -291,15 +292,15 @@ func forDelta(list []sentSession, have map[string][]byte) []sentSession {
 // every delta app on every push, and most pushes change nothing for a given app's machine list, so that case is
 // checked first without allocating and gives back have itself. A list naming a session twice, which no node sends,
 // may then hide that one of have's sessions went; the next change removes it.
-func sessionsDelta(machine string, list []sentSession, have map[string][]byte) ([]byte, map[string][]byte) {
-	if unchanged(list, have) {
+func sessionsDelta(machine string, list []sentSession, have map[string][]byte, onDemand bool) ([]byte, map[string][]byte) {
+	if unchanged(list, have, onDemand) {
 		return nil, have
 	}
 	next := make(map[string][]byte, len(list))
 	var upsert []json.RawMessage
 	for _, s := range list {
 		old, had := have[s.id]
-		if !s.eligible(had) {
+		if !s.eligible(had, onDemand) {
 			continue
 		}
 		next[s.id] = s.raw
@@ -321,11 +322,11 @@ func sessionsDelta(machine string, list []sentSession, have map[string][]byte) (
 }
 
 // unchanged: an app with have needs nothing for list (what forDelta shows of it is have, byte for byte).
-func unchanged(list []sentSession, have map[string][]byte) bool {
+func unchanged(list []sentSession, have map[string][]byte, onDemand bool) bool {
 	n := 0
 	for _, s := range list {
 		old, had := have[s.id]
-		if !s.eligible(had) {
+		if !s.eligible(had, onDemand) {
 			continue
 		}
 		if !had || !bytes.Equal(old, s.raw) {
@@ -406,13 +407,17 @@ func (h *Hub) broadcastSessions(m *Machine, list []proto.Session) {
 	var local [16]*client
 	var full [2][]byte
 	legacy, distinct := legacyRows(enc)
-	// Delta apps that have the same map (snapshotSessions hands an app the map another has when they are equal, and the
-	// apps with one map get the same next) get the same message and the same next: worked out once for them all.
+	// Delta apps that share the same map (snapshotSessions shares equal baselines) and the
+	// same inventory contract get the same message and next map, computed once per baseline and contract.
 	type delta struct {
 		msg  []byte
 		next map[string][]byte
 	}
-	var deltas [2]map[uintptr]delta
+	type deltaKey struct {
+		base     uintptr
+		onDemand bool
+	}
+	var deltas [2]map[deltaKey]delta
 	var hint *listHint
 	for _, c := range h.clientSnapshot(local[:0]) {
 		var b []byte
@@ -435,12 +440,12 @@ func (h *Hub) broadcastSessions(m *Machine, list []proto.Session) {
 		}
 		if c.delta {
 			have := c.have[m.cfg.ID]
-			key := mapIdentity(have)
+			key := deltaKey{mapIdentity(have), c.wants(featureSessionsOnDemand)}
 			d, done := deltas[kind][key]
 			if !done {
-				d.msg, d.next = sessionsDelta(m.cfg.ID, rows, have)
+				d.msg, d.next = sessionsDelta(m.cfg.ID, rows, have, key.onDemand)
 				if deltas[kind] == nil {
-					deltas[kind] = map[uintptr]delta{}
+					deltas[kind] = map[deltaKey]delta{}
 				}
 				deltas[kind][key] = d
 			}
@@ -472,7 +477,7 @@ func (h *Hub) snapshotSessions(c *client, m *Machine) {
 	h.sessionsMu.Lock()
 	defer h.sessionsMu.Unlock()
 	kept := m.keptSessions()
-	shown := forDelta(m.encodeKept(h.shown(m.cfg.ID, kept), h.machineOwner(m.cfg.ID), m.rawsFor(kept)), nil)
+	shown := forDelta(m.encodeKept(h.shown(m.cfg.ID, kept), h.machineOwner(m.cfg.ID), m.rawsFor(kept)), nil, c.wants(featureSessionsOnDemand))
 	if !c.canonical() {
 		shown, _ = legacyRows(shown)
 	}

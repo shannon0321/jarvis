@@ -12,6 +12,11 @@ func OnDemand(s *proto.Session) bool {
 	if h := s.Hierarchy; h != nil && h.OnDemand != nil {
 		return *h.OnDemand
 	}
+	return LegacyOnDemand(s)
+}
+
+// LegacyOnDemand identifies inventory a delta reader can fetch without sessions_on_demand_v1.
+func LegacyOnDemand(s *proto.Session) bool {
 	return s.SourceKind == "codex_history"
 }
 

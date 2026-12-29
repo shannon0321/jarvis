@@ -69,7 +69,7 @@ export const CLIENT_VERSION = "1";
  */
 export const CLIENT_PONG_TIMEOUT = 45;
 export const DIRECT_USER_SEND = "direct_user_send";
-export const CLIENT_FEATURES = ["elicitation", "extension_auth", "managers", "extension_ui_stream_v1", "persona_contracts_v1", "persona_card_ring", "closeout.markdown.v1", DIRECT_USER_SEND];
+export const CLIENT_FEATURES = ["elicitation", "extension_auth", "managers", "extension_ui_stream_v1", "persona_contracts_v1", "persona_card_ring", "closeout.markdown.v1", "sessions_on_demand_v1", DIRECT_USER_SEND];
 
 // A read the hub has not answered by then fails instead of loading forever (#4492): a restarting hub, a stuck node or a
 // half-dead network. Longer than the hub's own cut-offs for asking a computer (30–40 s), so when the hub has an error

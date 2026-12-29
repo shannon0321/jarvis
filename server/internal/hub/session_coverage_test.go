@@ -35,10 +35,45 @@ func TestInventoryOwnershipReplay(t *testing.T) {
 	}
 	rows[1].SetOnDemand(true)
 	next := encodeSessions(rows)
-	msg, after := sessionsDelta("demo", next, have)
+	msg, after := sessionsDelta("demo", next, have, true)
 	var delta pushed
 	if err := json.Unmarshal(msg, &delta); err != nil || len(delta.Upsert) != 1 || delta.Upsert[0].SessionID != "live" ||
-		!slices.Equal(delta.Upsert[0].Aliases(), []string{"native"}) || len(delta.Remove) != 0 || len(after) != 3 || !unchanged(next, after) {
+		!slices.Equal(delta.Upsert[0].Aliases(), []string{"native"}) || len(delta.Remove) != 0 || len(after) != 3 || !unchanged(next, after, true) {
 		t.Fatalf("unexpected transition %s (%v)", msg, err)
+	}
+}
+
+func TestOnDemandInventoryRequiresAReader(t *testing.T) {
+	h, m := hierarchyHub(t)
+	m.sessions = []proto.Session{{MachineID: "demo", SessionID: "known"}}
+	peer := func(extended bool) *client {
+		c := &client{role: roleFull, out: make(chan []byte, 8), delta: true, have: map[string]map[string][]byte{}, urlFeatures: map[string]bool{"sessions_on_demand_v1": extended}}
+		addTestClient(h, c)
+		h.snapshotSessions(c, m)
+		drainPushed(c)
+		return c
+	}
+	older, newer := peer(false), peer(true)
+	if mapIdentity(older.have["demo"]) != mapIdentity(newer.have["demo"]) {
+		t.Fatal("equivalent baselines should share their bytes")
+	}
+	m.sessions[0].SetOnDemand(true)
+	m.sessions = append(m.sessions, proto.Session{MachineID: "demo", SessionID: "unseen", Agent: "example"}, proto.Session{MachineID: "demo", SessionID: "rollout", SourceKind: "codex_history"})
+	m.sessions[1].SetOnDemand(true)
+	h.broadcastSessions(m, m.sessions)
+	for _, tc := range []struct {
+		c    *client
+		want []string
+	}{{older, []string{"known", "unseen"}}, {newer, []string{"known"}}} {
+		got := sessionIDs(applyPushed(map[string]proto.Session{}, drainPushed(tc.c)))
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("delta %v, want %v", got, tc.want)
+		}
+	}
+	for _, extended := range []bool{false, true} {
+		c := peer(extended)
+		if got := len(c.have["demo"]); extended && got != 0 || !extended && got != 2 {
+			t.Errorf("snapshot with opt-in %v listed %d", extended, got)
+		}
 	}
 }
