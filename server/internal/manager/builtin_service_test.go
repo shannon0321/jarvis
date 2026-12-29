@@ -289,7 +289,7 @@ const goodBinary = "#!/bin/sh\necho personad test\n"
 // runBuiltin runs RunBuiltin until done is closed (or a restart worked), with main standing in for the manager:
 // it is given the idle the manager would give, and runs until its context ends. It returns the output, how many
 // times the manager ran, and RunBuiltin's error.
-func runBuiltin(t *testing.T, idle assistant.Idle, during func(run int), done <-chan struct{}) (string, int, error) {
+func runBuiltin(t *testing.T, idle func(context.Context) (bool, string), during func(run int), done <-chan struct{}) (string, int, error) {
 	t.Helper()
 	var out syncBuffer
 	runs, err := runBuiltinTo(t, &out, idle, during, done)
@@ -297,7 +297,7 @@ func runBuiltin(t *testing.T, idle assistant.Idle, during func(run int), done <-
 }
 
 // runBuiltinTo is runBuiltin writing to out, for a test that waits on a line while RunBuiltin runs.
-func runBuiltinTo(t *testing.T, out *syncBuffer, idle assistant.Idle, during func(run int), done <-chan struct{}) (int, error) {
+func runBuiltinTo(t *testing.T, out *syncBuffer, idle func(context.Context) (bool, string), during func(run int), done <-chan struct{}) (int, error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -323,7 +323,12 @@ func runBuiltinTo(t *testing.T, out *syncBuffer, idle assistant.Idle, during fun
 		}
 		n := int(runs.Add(1))
 		if h.Ready != nil {
-			h.Ready(idle)
+			h.Ready(func(ctx context.Context) (func() bool, string) {
+				if ok, why := idle(ctx); !ok {
+					return nil, why
+				}
+				return func() bool { return true }, ""
+			})
 		}
 		if during != nil {
 			go during(n)
@@ -378,15 +383,15 @@ func TestBuiltinReloadAfterDrain(t *testing.T) {
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		draining := false
-		probe := func(context.Context) (bool, string) {
-			if !draining {
-				draining = true
-				return false, "answering a request"
+		var probes int
+		probe := func(context.Context) (func() bool, string) {
+			probes++
+			if probes == 1 {
+				return nil, "busy"
 			}
-			return true, ""
+			return func() bool { return probes == 3 }, "" // a call got in during probe two
 		}
-		if !watch.next(ctx, func() assistant.Idle { return probe }) {
+		if !watch.next(ctx, func() assistant.Idle { return probe }) || probes != 3 {
 			t.Fatalf("still waiting for the replacement after %v", time.Since(start))
 		}
 	})
@@ -484,7 +489,10 @@ func TestBuiltinIdleThatHangsDoesNotStartTheNewBinary(t *testing.T) {
 	var out bytes.Buffer
 	watch := &binaryWatch{out: &out}
 	if watch.waitIdle(ctx, func() assistant.Idle {
-		return func(context.Context) (bool, string) { <-stuck; return true, "" }
+		return func(context.Context) (func() bool, string) {
+			<-stuck
+			return func() bool { return true }, ""
+		}
 	}) || restarts.Load() != 0 || !strings.Contains(out.String(), "does not answer") {
 		t.Fatalf("busy check allowed a restart: %s", out.String())
 	}

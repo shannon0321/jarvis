@@ -1739,16 +1739,15 @@ func TestManagerReloadDrainsRoomSync(t *testing.T) {
 			return reply.Rooms[0]
 		}
 		initial := answer(poll(0, 0)) // acknowledge the connection event before waiting for news
+		resident := func(string) bool { return true }
 		pending := poll(assistantwire.RoomWaitMax, initial.Have)
 		synctest.Wait()
-		if b.answering.Load() != 1 {
+		if b.answering != 1 {
 			t.Fatalf("sync did not wait: %+v", answer(pending))
 		}
-		resident := func(string) bool { return true }
 		start := time.Now()
-		b.Idle(ctx, r.s, nil, resident)
-		synctest.Wait()
-		if ok, why := b.Idle(ctx, r.s, nil, resident); !ok {
+		commit, why := b.Idle(ctx, r.s, nil, resident)
+		if commit == nil {
 			t.Fatalf("room sync held the binary reload: %s", why)
 		}
 		first := answer(pending)
@@ -1756,6 +1755,9 @@ func TestManagerReloadDrainsRoomSync(t *testing.T) {
 			t.Fatalf("unexpected drain reply: %+v", first)
 		}
 		answer(poll(assistantwire.RoomWaitMax, first.Have)) // reconnect while reload is pending
+		if commit() {
+			t.Fatal("a reconnect should invalidate the outstanding probe")
+		}
 		if elapsed := time.Since(start); elapsed > time.Second {
 			t.Fatalf("sync took %s during reload", elapsed)
 		}

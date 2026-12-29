@@ -88,8 +88,11 @@ type BusHub struct {
 	events  chan busEvent // the hub's events, taken in the order they came
 	conns   atomic.Uint64 // the connections whose hello was answered: the current one's number (busEvent.conn)
 	pending atomic.Int64  // events received and not yet taken
-	// answering: the hub's requests being answered now (a tool call, an app's call): idle (idle.go) waits for them.
-	answering atomic.Int64
+	// Under mu, a reload can close admission only at the same quiet boundary it checked.
+	answering int           // through the reply write
+	admitted  uint64        // advances even when a call finishes during the idle check
+	drained   chan struct{} // closed by the last reply when the watcher is waiting
+	reloading bool
 
 	// deltas are the text a followed conversation writes (session.delta), the latest one per conversation: one waits
 	// in events for each at most, so they never crowd out the others (bus_events.go).
@@ -505,10 +508,16 @@ func busError(err error) error {
 // answer is request with the hub's coded errors given back their code: an answer the assistant could not give because
 // of the hub (a machine that is offline, a node link that dropped) reaches the app as the hub's own error would.
 func (b *BusHub) answer(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	b.answering.Add(1)
-	done := func() { b.answering.Add(-1) }
-	if !rpc.AfterReply(ctx, done) {
-		defer done() // in-process extension call
+	b.mu.Lock()
+	if b.reloading {
+		b.mu.Unlock()
+		return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: i18n.T(i18n.From(ctx), "hub-assistant_link.offline")}
+	}
+	b.admitted++
+	b.answering++
+	b.mu.Unlock()
+	if !rpc.AfterReply(ctx, b.answered) {
+		defer b.answered() // in-process extension call
 	}
 	out, err := b.request(ctx, method, params)
 	var ce *codedError

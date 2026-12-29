@@ -616,8 +616,8 @@ func (w *binaryWatch) next(ctx context.Context, idle func() assistant.Idle) bool
 
 // idleAnswer is one answer of the manager's Idle.
 type idleAnswer struct {
-	idle bool
-	why  string
+	commit func() bool
+	why    string
 }
 
 // waitIdle waits for a fresh idle result. A late check is discarded before it is tried again.
@@ -641,8 +641,8 @@ func (w *binaryWatch) waitIdle(ctx context.Context, idle func() assistant.Idle) 
 				go func(ch chan<- idleAnswer, most time.Duration) {
 					pctx, cancel := context.WithTimeout(ctx, most)
 					defer cancel()
-					ok, busy := p(pctx)
-					ch <- idleAnswer{ok, busy}
+					commit, busy := p(pctx)
+					ch <- idleAnswer{commit, busy}
 				}(asked, idleCheck) // read here: the check may outlive this wait
 			}
 			why = noAnswer
@@ -650,8 +650,11 @@ func (w *binaryWatch) waitIdle(ctx context.Context, idle func() assistant.Idle) 
 				select {
 				case a := <-asked:
 					asked = nil
-					if a.idle {
-						return true
+					if a.commit != nil {
+						if a.commit() {
+							return true
+						}
+						continue // another request got in, wait for its reply
 					}
 					why = a.why
 				case <-time.After(idleCheck):

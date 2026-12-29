@@ -1,14 +1,18 @@
 package assistant
 
 import (
+	"bufio"
 	"context"
 	"io"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -31,7 +35,8 @@ func TestManagerIdle(t *testing.T) {
 	}
 	busy := func(want string) {
 		t.Helper()
-		ok, why := b.Idle(ctx, s, ext, residentNode)
+		commit, why := b.Idle(ctx, s, ext, residentNode)
+		ok := commit != nil
 		if want == "" && !ok {
 			t.Fatalf("not idle: %s", why)
 		}
@@ -66,9 +71,13 @@ func TestManagerIdle(t *testing.T) {
 	busy("does not answer")
 	busy("")
 
-	b.answering.Add(1)
-	busy("request(s) of the hub's")
-	b.answering.Add(-1)
+	b.answering++
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if commit, why := b.Idle(cancelled, s, ext, residentNode); commit != nil || !strings.Contains(why, "request(s) of the hub's") {
+		t.Fatalf("interrupted with a hub reply outstanding: %q", why)
+	}
+	b.answered()
 	s.nodeAnswering.Add(1)
 	busy("request(s) of the computers'")
 	s.nodeAnswering.Add(-1)
@@ -119,6 +128,8 @@ func TestManagerReloadWaitsForReplyWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := &BusHub{svc: New(Options{Hub: newFakeHub()}), helloed: make(chan struct{})}
 		close(b.helloed)
+		writes := 0
+		b.svc.handle("POST /write", func(http.ResponseWriter, *http.Request) { writes++ })
 		input, send := io.Pipe()
 		reply, output := io.Pipe()
 		defer send.Close()
@@ -127,19 +138,59 @@ func TestManagerReloadWaitsForReplyWrite(t *testing.T) {
 		peer.TrackReplies = true
 		peer.OnRequest = b.answer
 		go peer.Serve(t.Context(), input)
-		if _, err := io.WriteString(send, `{"id":"h1","method":"http.request","params":{"method":"GET","path":"/"}}`+"\n"); err != nil {
-			t.Fatal(err)
+		start := func() {
+			if _, err := io.WriteString(send, `{"id":"h1","method":"http.request","params":{"method":"POST","path":"/write"}}`+"\n"); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
 		}
-		synctest.Wait()
-		if b.answering.Load() != 1 {
-			t.Fatal("released the request before writing its reply")
+		resident := func(string) bool { return true }
+		commit, why := b.Idle(t.Context(), b.svc, &startWhileChecking{start}, resident)
+		if commit == nil || commit() {
+			t.Fatalf("a request during the probe must invalidate the result: %q", why)
 		}
-		if _, err := reply.Read(make([]byte, 4096)); err != nil {
-			t.Fatal(err)
+		// Match the reconnect cadence. Every probe starts with a reply outstanding
+		// and must wake between calls, before the next second's probe.
+		reader := bufio.NewReader(reply)
+		for i := 1; i <= 3; i++ {
+			if i > 1 {
+				<-time.After(time.Second) // virtual time
+				start()
+			}
+			ready := make(chan func() bool, 1)
+			go func() {
+				claim, _ := b.Idle(t.Context(), b.svc, nil, resident)
+				ready <- claim
+			}()
+			synctest.Wait()
+			select {
+			case <-ready:
+				t.Fatal("released the request before writing its reply")
+			default:
+			}
+			if _, err := reader.ReadBytes('\n'); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			select {
+			case claim := <-ready:
+				if writes != i || claim == nil || i == 3 && !claim() {
+					t.Fatalf("probe %d failed after %d writes", i, writes)
+				}
+			default:
+				t.Fatal("the last reply did not wake the watcher")
+			}
 		}
-		synctest.Wait()
-		if b.answering.Load() != 0 {
-			t.Fatal("still answering after the reply was written")
+		_, err := b.answer(t.Context(), assistantwire.MethodHTTP, []byte(`{"method":"POST","path":"/write"}`))
+		if e := rpc.ErrorFrom(err); e == nil || e.Code != assistantwire.CodeAssistantOffline || writes != 3 {
+			t.Fatalf("admitted a request after committing reload: %v", err)
 		}
 	})
+}
+
+type startWhileChecking struct{ start func() }
+
+func (s *startWhileChecking) Serving() int64 {
+	s.start()
+	return 0
 }
