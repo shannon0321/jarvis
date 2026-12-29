@@ -8,6 +8,7 @@ import { t } from "../../i18n";
 import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
 import { connect, reset } from "../../lib/store";
 import type { ExternalDecision, RoomRow } from "../../lib/types";
+import { Toasts } from "../../ui/atoms";
 import { MissionProvider } from "../cockpit/mission-context";
 import { PeopleList } from "./PeopleList";
 
@@ -102,7 +103,8 @@ async function open(initial: RoomRow[]) {
     rows: { sets: [{ kind: "room", scope: "assistant", digest: `d${digest}` }], legacy: ["session", "todo", "decision", "pairing"] } });
   const go = () => (e: React.MouseEvent) => e.preventDefault();
   // what waits for the owner is the mission's to count, which says it once its lists were read or it waited for them
-  await act(async () => root.render(createElement(MissionProvider, null, createElement(PeopleList, { activeKey: "c:room_2", go }))));
+  await act(async () => root.render(createElement(MissionProvider, null,
+    createElement(PeopleList, { activeKey: "c:room_2", go }), createElement(Toasts))));
   await settle(2000);
 }
 
@@ -189,13 +191,18 @@ describe("connecting", () => {
     expect(document.body.textContent).toContain("和 Carol 连接");
   });
 
-  it("makes an invitation, keeps its text to copy, and waits", async () => {
+  it("copies the full invitation without displaying it or the redundant hint", async () => {
+    const invitation = "Paste this whole message into your Persona:\n\npersona-connect:eyJ2IjoxfQ";
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { onLine: true, clipboard: { writeText } });
     await open([]);
     await press(button(t("rooms.connect")));
+    expect(dialog()!.textContent).not.toContain("用任意聊天工具发给同事。");
+    expect(dialog()!.querySelector("label")!.textContent).toBe(t("rooms.paste_label"));
     let reachable = false;
     answer = (path, body) => path === "/auth/tokens" ? Response.json({ id: "dev_1", token: "secret", role: "scoped", scopes: body!.scopes })
       : path === "/endpoints" ? Response.json({ endpoints: [] })
-      : reachable ? Response.json({ invitation: "Paste this whole message\npersona-connect:xyz" })
+      : reachable ? Response.json({ invitation })
       : Response.json({ error: "Nobody else can reach the address in this invitation.", code: "room_address" }, { status: 400 });
     await press(button(t("rooms.make")));
     expect(document.querySelector("[data-testid=rooms-error]")!.textContent).toBe(t("rooms.own_unreachable"));
@@ -204,11 +211,21 @@ describe("connecting", () => {
     await press(button(t("rooms.make")));
     const made = posted("/rooms")[0].body!.id as string;
     await push([room(made, { state: "invited", people: [me] })]);
-    expect(document.querySelector("[data-invitation]")!.textContent).toBe("Paste this whole message\npersona-connect:xyz");
-    // closed and opened again from its row, the text is still there
+    expect(dialog()!.textContent).not.toContain("persona-connect:");
+    expect(dialog()!.textContent).not.toContain("Paste this whole message");
+    expect(dialog()!.querySelector("[role=status]")!.textContent).toBe(t("rooms.waiting_paste"));
+    const copy = button(t("rooms.copy"))!;
+    await press(copy);
+    expect(writeText.mock.calls).toEqual([[invitation]]);
+    expect(copy.querySelector('[data-turn="copy-check"][data-on]')).not.toBeNull();
+    expect(document.querySelector("[aria-live] .sr-only")!.textContent).toBe(t("ui-atoms.copied"));
+    expect(document.querySelector("[data-toast-tone]")).toBeNull();
+    await settle(3000);
     await press(document.querySelector("[role=dialog] button[aria-label]"));
     await press(chatRows()[0]);
-    expect(document.querySelector("[data-invitation]")!.textContent).toContain("persona-connect:xyz");
+    await press(button(t("rooms.copy")));
+    expect(writeText.mock.calls).toEqual([[invitation], [invitation]]);
+    await settle(3000);
     await push([]);
     expect(document.body.textContent).toContain(t("rooms.over"));
   });

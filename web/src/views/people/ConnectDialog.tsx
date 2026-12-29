@@ -86,8 +86,6 @@ export function ConnectDialog({ open, room, onClose }: { open: boolean; room?: s
     invitations.delete(id);
     onClose();
   });
-  const copy = (words: string) => void copyText(words, { done: t("rooms.copied") });
-
   let title = t("rooms.connect"), body: React.ReactNode, footer: React.ReactNode;
   if (!named) {
     body = <p className="text-meta leading-relaxed text-ink-2">{t("rooms.names_first")}</p>;
@@ -95,10 +93,7 @@ export function ConnectDialog({ open, room, onClose }: { open: boolean; room?: s
   } else if (!at) {
     body = (
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-2">
-          <Button tone="primary" icon="link" busy={busy} disabled={busy} onClick={() => void make()} testId="rooms-invite">{t("rooms.make")}</Button>
-          <p className="text-label text-ink-3">{t("rooms.make_hint")}</p>
-        </div>
+        <Button tone="primary" icon="link" busy={busy} disabled={busy} onClick={() => void make()} testId="rooms-invite">{t("rooms.make")}</Button>
         <form className="flex flex-col gap-1.5 border-t border-line pt-3" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void paste(); }}>
           <label htmlFor="rooms-paste" className="text-label font-medium text-ink-2">{t("rooms.paste_label")}</label>
           <textarea id="rooms-paste" data-testid="rooms-paste" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("rooms.paste_placeholder")}
@@ -114,13 +109,15 @@ export function ConnectDialog({ open, room, onClose }: { open: boolean; room?: s
     footer = seen ? <Button tone="primary" onClick={() => { setAt(undefined); setSeen(false); }}>{t("rooms.make_new")}</Button> : undefined;
   } else if (found.state === "invited") {
     title = t("rooms.title_waiting");
-    const words = invitations.get(found.id);
+    const invitation = invitations.get(found.id);
     body = (
       <div className="flex flex-col gap-3">
-        {words ? <>
-          <p data-invitation className="max-h-32 overflow-y-auto rounded-control bg-inset px-3 py-2 font-mono text-label leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-ink-2 select-all">{words}</p>
-          <Button tone="primary" icon="copy" onClick={() => copy(words)} testId="rooms-copy">{t("rooms.copy")}</Button>
-        </> : <p className="text-meta text-ink-2">{t("rooms.text_gone")}</p>}
+        {invitation
+          ? <Button tone="primary" icon="copy" className="group" aria-label={t("rooms.copy")} onClick={() => void copyText(invitation)} testId="rooms-copy">
+            <span className="group-has-data-on:hidden">{t("rooms.copy")}</span>
+            <span className="hidden group-has-data-on:inline">{t("ui-atoms.copied")}</span>
+          </Button>
+          : <p className="text-meta text-ink-2">{t("rooms.text_gone")}</p>}
         <p role="status" className="flex items-start gap-2 text-label leading-relaxed text-ink-3"><Spinner size={12} className="mt-0.5 shrink-0" />{t("rooms.waiting_paste")}</p>
       </div>
     );
