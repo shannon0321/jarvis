@@ -57,8 +57,8 @@ function withdraw(room: string, line: TalkLine) {
 
 /** The five seconds in which a line of ours can still be taken back. */
 function Leaving({ at, onTake }: { at: string; onTake: () => void }) {
-  const deadline = Date.parse(at);
-  const seconds = Math.min(5, Math.ceil((deadline - useNow(250, Date.now() < deadline)) / 1000));
+  const seconds = Math.min(5, Math.ceil((Date.parse(at) - Date.now()) / 1000));
+  useNow(250, seconds > 0);
   if (seconds <= 0) return <Under data-sending="">{t("rooms.sending")}</Under>;
   return (
     <Under data-leaves="">
@@ -107,6 +107,7 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
   const corner = mine ? "rounded-tr-[6px]" : "rounded-tl-[6px]";
   let under: ReactNode = null;
   if (line.held === "five_seconds" && line.leaves_at) under = <Leaving at={line.leaves_at} onTake={() => withdraw(room, line)} />;
+  else if (line.sending?.uncertain) under = <Under><span>{t("lib-outbox.delivery_unknown")}</span><Press data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Press></Under>;
   else if (line.sending?.failed) under = <Under data-failed=""><span className="text-red">{t("rooms.not_sent", { why: line.sending.failed })}</span><Press onClick={() => sayAgain(line.id)}>{t("rooms.try_again")}</Press><Press data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Press></Under>;
   else if (line.sending) under = <Under data-sending=""><span>{t("rooms.sending")}</span>{!line.sending.busy && <Press data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Press>}</Under>;
   else if (waits) under = <Under data-waits=""><span className="flex items-center gap-1"><Icon name="clock" size={11} className="text-status-waiting" />{t("rooms.waits_for", { person: waitsFor! })}</span><Press data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Press></Under>;

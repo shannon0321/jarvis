@@ -25,11 +25,14 @@ describe("following a chat", () => {
       return createElement("div", { ref: (element: HTMLDivElement | null) => {
         scroller.current = element;
         if (element) Object.defineProperties(element, {
+          getBoundingClientRect: { configurable: true, value: () => new DOMRect(0, above, 100, 500) },
           scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
           scrollHeight: { configurable: true, get: () => height }, clientHeight: { configurable: true, get: () => 500 },
         });
       } }, createElement("div", { ref: content },
-        createElement("div", { "data-private": "", key: first }),
+        createElement("div", { key: first, ref: (row: HTMLDivElement | null) => {
+          if (row) row.getBoundingClientRect = () => new DOMRect(0, above + 115 - scrollTop, 100, 40);
+        } }),
         createElement("div", { "data-line": "kept", ref: (row: HTMLDivElement | null) => {
           if (row) row.getBoundingClientRect = () => new DOMRect(0, above + rowBottom - scrollTop - 40, 100, 40);
         } })));

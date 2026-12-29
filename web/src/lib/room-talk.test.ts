@@ -9,6 +9,7 @@ import * as talkOf from "./room-talk";
 import * as store from "./store-state";
 import * as socket from "./store-socket";
 import { setPairedToken } from "./credentials";
+import { keepChoice, storedValue } from "./compatibility";
 import { renewCredentialEpoch } from "./credential-epoch";
 import type { RoomLine, RoomRow } from "./types";
 
@@ -161,6 +162,36 @@ describe("a chat's lines", () => {
     expect([talk.more, talk.loadingOlder, calls.length]).toEqual([false, false, 3]);
   });
 
+  it("uses a queued revision's predecessor to connect the history", async () => {
+    const bridge = deferred(), prepend = deferred();
+    answer = (call) => call.url.includes("before=11") ? prepend.promise : page(11, 60);
+    await show(ROOM);
+    await act(async () => talk.older());
+    answer = () => bridge.promise;
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    answer = () => page(62, 111);
+    await show({ ...ROOM, rev: ROOM.rev + 2 });
+    bridge.resolve(page(60, 109));
+    await settle();
+    prepend.resolve(page(1, 10));
+    await settle();
+    expect(texts()).toEqual(Array.from({ length: 111 }, (_, i) => String(i + 1)));
+  });
+
+  it("does not extend coverage with an isolated numbered receipt", async () => {
+    const prepend = deferred();
+    answer = (call) => call.url.includes("before=11") ? prepend.promise : page(11, 60);
+    await show(ROOM);
+    await act(async () => talk.older());
+    answer = (call) => call.method === "GET" ? page(66, 115) : json(said(65, "Mine", ME, { id: String(call.body!.id) }));
+    await act(async () => talkOf.say(ROOM.id, "Mine"));
+    await settle();
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    prepend.resolve(page(1, 10));
+    await settle();
+    expect([texts()[0], texts().length, talk.more]).toEqual(["66", 50, true]);
+  });
+
   it("cannot finish a replacement window with the previous prepend", async () => {
     const late = deferred(), bridge = deferred();
     answer = (call) => call.url.includes("before=51") ? late.promise : page(51, 100);
@@ -261,14 +292,50 @@ describe("the owner's own line", () => {
     expect(texts()).toEqual([]);
   });
 
-  it("retains the words with an explicit failure when withdrawal is refused", async () => {
-    answer = (call) => call.method === "GET" ? json({ lines: [], more: false }) : call.body?.do ? refused("room_line_sent") : offline();
+  it("preserves a withdrawal through an intervening echo and a lost response", async () => {
+    const taking = deferred();
+    answer = (call) => call.method === "GET" ? json({ lines: [], more: false }) : offline();
     await show(ROOM);
     await act(async () => talkOf.say(ROOM.id, "Wait"));
-    await act(async () => { await expect(talkOf.takeBack(ROOM.id, talk.lines[0].id)).rejects.toMatchObject({ code: "room_line_sent" }); });
+    const id = talk.lines[0].id;
+    const echo = said(undefined, "Wait", ME, { id, held: "five_seconds" });
+    answer = (call) => call.method === "GET" ? json({ lines: [echo], more: false }) : taking.promise;
+    let result: Promise<boolean>;
+    await act(async () => { result = talkOf.takeBack(ROOM.id, id); });
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    expect(storedValue("persona.roomSending")).toContain("Wait");
+    taking.resolve(refused("offline", 503));
+    await act(async () => { await expect(result).rejects.toMatchObject({ status: 503 }); });
+    answer = () => json({ lines: [], more: false });
+    await show({ ...ROOM, rev: ROOM.rev + 2 });
+    expect([texts(), talk.lines[0].sending?.uncertain]).toEqual([["Wait"], true]);
+    await load();
+    await settle(15_000);
+    expect(posted("/lines")).toHaveLength(1);
+  });
+
+  it("reports a sent refusal separately and reconciles the delivered line without a retry", async () => {
+    answer = (call) => call.method === "GET" ? json({ lines: [], more: false }) : offline();
+    await show(ROOM);
+    await act(async () => talkOf.say(ROOM.id, "Wait"));
+    const id = talk.lines[0].id;
+    answer = (call) => call.method === "GET" ? json({ lines: [said(1, "Wait", ME, { id })], more: false }) : refused("room_line_sent");
+    await act(async () => { await expect(talkOf.takeBack(ROOM.id, id)).rejects.toMatchObject({ code: "room_line_sent" }); });
     await settle(15_000);
     expect([texts(), posted("/lines").length]).toEqual([["Wait"], 1]);
-    expect(talk.lines[0].sending?.failed).toBeTruthy();
+    expect([talk.lines[0].seq, talk.lines[0].sending]).toEqual([1, undefined]);
+  });
+
+  it("keeps a withdrawn line out of a page requested before the withdrawal", async () => {
+    const held = said(undefined, "Wait", ME, { held: "five_seconds" }), delayed = deferred();
+    answer = () => json({ lines: [held], more: false });
+    await show(ROOM);
+    answer = (call) => call.method === "GET" ? delayed.promise : json({});
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    await act(async () => { await talkOf.takeBack(ROOM.id, held.id); });
+    delayed.resolve(json({ lines: [said(1, "New"), held], more: false }));
+    await settle();
+    expect(texts()).toEqual(["New"]);
   });
 
   it("does not place a late send after the page confirmed it and the owner took it back", async () => {
@@ -294,7 +361,8 @@ describe("the owner's own line", () => {
     await show(ROOM);
     await act(async () => { talk.older(); talkOf.say(ROOM.id, "Previous"); });
     const pending = talk.lines.at(-1)!;
-    const taken = talkOf.takeBack(ROOM.id, current.id);
+    let taken!: Promise<boolean>;
+    await act(async () => { taken = talkOf.takeBack(ROOM.id, current.id); });
     await act(async () => setPairedToken("owner"));
     const next = deferred();
     answer = (call) => call.url.includes("before=") ? next.promise : json({ lines: [current], more: true });
@@ -308,6 +376,15 @@ describe("the owner's own line", () => {
     next.resolve(json({ lines: [said(2, "Older")], more: false }));
     await settle();
     expect(texts()).toEqual(["Older", "Current"]);
+  });
+
+  it("keeps unscoped legacy words for recovery without posting them under a new login", async () => {
+    keepChoice("persona.roomSending", JSON.stringify([{ id: "legacy", room: ROOM.id, text: "Keep", at: ROOM.at }]));
+    renewCredentialEpoch();
+    await load();
+    await settle(15_000);
+    expect(posted("/lines")).toEqual([]);
+    expect(storedValue("persona.roomSending")).toContain("Keep");
   });
 
   it("does not restore a previous login's send on a fresh page", async () => {

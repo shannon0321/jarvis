@@ -61,7 +61,7 @@ export function decodeRoomLines(value: unknown): Page | undefined {
 /** A line as a page shows it: the server's, or one of ours it does not have yet. */
 export type TalkLine = RoomLine & {
   /** Not on the server: being asked right now (`busy`), about to be asked again, or `failed` with why. */
-  sending?: { busy: boolean; failed?: string };
+  sending?: { busy: boolean; failed?: string; uncertain?: boolean };
 };
 
 export interface RoomCard { card: string; title: string; state: string }
@@ -112,7 +112,7 @@ export const audienceName = (room: RoomRow): string => isGroup(room) ? t("rooms.
 interface Talk extends Page {
   /** The room revision requested, cleared on failure. */
   rev?: number;
-  loading?: { again: boolean };
+  loading?: { again: boolean; taken: Set<string> };
   older?: { before: number };
   error?: string;
   olderError?: string;
@@ -156,17 +156,20 @@ export async function readRoom(room: string, rev?: number): Promise<void> {
     if (rev !== undefined) change(room, { rev });
     return;
   }
-  const read = { again: false };
+  const read = { again: false, taken: new Set<string>() };
   change(room, { loading: read, rev });
   const current = () => talks.get(room)?.loading === read;
   do {
     read.again = false;
+    read.taken.clear();
     try {
       const page = decodeRoomLines(await api<unknown>(roomPath(room, `/lines?limit=${PAGE}`)));
       if (!page) throw unreadable();
       const held = talks.get(room);
       if (held?.loading !== read) return;
-      if (read.again) continue;
+      // Even a superseded page can connect two windows. Only withdrawals completed
+      // while reading supersede that page's unnumbered lines.
+      if (read.taken.size) page.lines = page.lines.filter((line) => line.seq !== undefined || !read.taken.has(line.id));
       change(room, { ...merge(held, page), error: undefined });
       arrived(page.lines);
       await readOpenQuestions(room, page, current);
@@ -214,15 +217,20 @@ export async function readOlder(room: string): Promise<void> {
 
 // ---- our own lines on their way ----
 
-interface Sending { id: string; room: string; text: string; at: string; epoch?: string; failed?: string }
+interface Sending { id: string; room: string; text: string; at: string; epoch?: string; failed?: string; uncertain?: boolean }
 interface Pending extends Sending { retry?: ReturnType<typeof setTimeout>; withdrawing?: boolean }
 const SENDING_KEY = "persona.roomSending";
-const isSending = shape<Sending>({ id, room: id, text: string, at: string }, { epoch: string, failed: string });
+const isSending = shape<Sending>({ id, room: id, text: string, at: string }, { epoch: string, failed: string, uncertain: boolean });
 function restored(): Sending[] {
   try {
     const kept: unknown = JSON.parse((typeof localStorage === "undefined" ? null : storedValue(SENDING_KEY)) ?? "[]");
     const epoch = credentialEpoch();
-    return Array.isArray(kept) ? kept.filter(isSending).filter((line) => line.epoch === undefined || line.epoch === epoch) : [];
+    if (!Array.isArray(kept)) return [];
+    return kept.filter(isSending).flatMap((line) => {
+      // A legacy record has recoverable words but no proof that this login may send them.
+      if (line.epoch === undefined) return [{ ...line, uncertain: true }];
+      return line.epoch === epoch ? [line] : [];
+    });
   } catch {
     return [];
   }
@@ -240,7 +248,7 @@ function setSending(next: Pending[]): void {
   sending = next;
   // Reloading during withdrawal must keep the words without automatically sending them again.
   const saved = next.map(({ retry, withdrawing, ...line }) =>
-    withdrawing ? { ...line, failed: t("lib-outbox.delivery_unknown") } : line);
+    withdrawing ? { ...line, uncertain: true } : line);
   keepChoice(SENDING_KEY, saved.length ? JSON.stringify(saved) : null);
   sendingListeners.forEach((listener) => listener());
 }
@@ -252,7 +260,8 @@ function replace(line: Pending, next: Pending): void {
 /** The server holds these: they are not on their way any more. */
 function arrived(lines: readonly RoomLine[]): void {
   const held = new Set(lines.map((line) => line.id));
-  if (sending.some((line) => held.has(line.id))) setSending(sending.filter((line) => !held.has(line.id)));
+  const next = sending.filter((line) => line.withdrawing || !held.has(line.id));
+  if (next.length !== sending.length) setSending(next);
 }
 
 /** Puts one line the server answered with into the room's lines. */
@@ -274,7 +283,9 @@ async function post(line: Pending, attempt = 0): Promise<void> {
     const answer = readLine(await api<unknown>(roomPath(room, "/lines"), { method: "POST", json: { id, text } }));
     if (answer?.id !== id) throw unreadable();
     if (!current()) return; // already reconciled by the room, withdrawn or signed out
-    place(room, answer);
+    // A numbered receipt proves delivery, never coverage of the intervening history.
+    if (answer.seq === undefined) place(room, answer);
+    else refreshHistory(room);
     arrived([answer]);
   } catch (e) {
     if (!current()) return;
@@ -288,7 +299,12 @@ async function post(line: Pending, attempt = 0): Promise<void> {
     } else replace(line, { ...line, failed: errorText(e) });
   }
 }
-for (const line of sending) if (!line.failed) void post(line);
+for (const line of sending) if (!line.failed && !line.uncertain) void post(line);
+
+function refreshHistory(room: string): void {
+  const held = talks.get(room);
+  if (held) void readRoom(room, held.rev);
+}
 
 /** The owner's own words to everybody: on screen at once, on the server under this id however often it takes. */
 export function say(room: string, text: string): void {
@@ -310,26 +326,36 @@ export function sayAgain(id: string): void {
 const act = (room: string, path: string, json: unknown = {}) => api<unknown>(roomPath(room, path), { method: "POST", json });
 
 /** Takes back a line that has not left; one the server never got is gone already. */
-export async function takeBack(room: string, line: string): Promise<boolean> {
+export async function takeBack(room: string, id: string): Promise<boolean> {
   const owner = credentialOwner();
-  const pending = sending.find((one) => one.id === line);
-  if (pending?.withdrawing) return false;
-  const taking = pending && { ...pending, retry: undefined, failed: undefined, withdrawing: true };
-  if (pending && taking) replace(pending, taking);
+  const pending = sending.find((one) => one.id === id);
+  const line = pending ?? talks.get(room)?.lines.find((one) => one.id === id);
+  if (!line || pending?.withdrawing) return false;
+  const taking: Pending = {
+    room, id, epoch: credentialEpoch(), withdrawing: true,
+    text: "text" in line ? line.text : saidText(line), at: line.at,
+  };
+  if (pending) replace(pending, taking);
+  else setSending([...sending, taking]);
   try {
-    await act(room, `/lines/${enc(line)}`, { do: "take_back" });
+    await act(room, `/lines/${enc(id)}`, { do: "take_back" });
   } catch (e) {
     if (owner !== credentialOwner()) return false;
+    if (e instanceof ApiError && e.code === "room_line_sent") {
+      setSending(sending.filter((one) => one !== taking));
+      refreshHistory(room);
+      throw e;
+    }
     if (!(pending && e instanceof ApiError && e.code === "room_unknown")) {
-      if (taking && sending.includes(taking)) replace(taking, { ...taking, withdrawing: false, failed: errorText(e) });
+      replace(taking, { ...taking, withdrawing: false, uncertain: true });
       throw e;
     }
   }
   if (owner !== credentialOwner()) return false;
-  if (taking) setSending(sending.filter((one) => one !== taking));
+  setSending(sending.filter((one) => one !== taking));
   const held = talks.get(room);
-  if (held?.loading) held.loading.again = true;
-  if (held) change(room, { lines: held.lines.filter((one) => one.id !== line) });
+  held?.loading?.taken.add(id);
+  if (held) change(room, { lines: held.lines.filter((one) => one.id !== id) });
   return true;
 }
 /** Lets a line go that the server held back ("Send it anyway"). */
@@ -445,7 +471,7 @@ export function useRoomTalk(room: RoomRow | undefined) {
     const held = new Set(talk.lines.map((line) => line.id));
     const ours = waiting.filter((line) => line.room === key && !held.has(line.id)).map((line): TalkLine => ({
       id: line.id, kind: "said", side: me, at: line.at, body: { text: line.text },
-      sending: { busy: !line.retry && !line.failed, failed: line.failed },
+      sending: { busy: !line.retry && !line.failed && !line.uncertain, failed: line.failed, uncertain: line.uncertain },
     }));
     return ours.length ? [...talk.lines, ...ours] : talk.lines;
   }, [talk.lines, waiting, key, me]);
