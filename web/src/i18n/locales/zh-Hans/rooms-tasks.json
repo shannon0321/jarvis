@@ -37,5 +37,5 @@
   "open_group": "打开群聊「{chat}」",
   "read_by": "会看到的人",
   "chat": "聊天",
-  "runs_on": "在 {computer} 上"
+  "runs_on": "{room} · 在 {computer} 上"
 }

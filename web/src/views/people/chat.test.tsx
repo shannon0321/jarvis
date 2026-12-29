@@ -27,7 +27,7 @@ const ME = "side_a", BOB = "side_b";
 /** Each test a chat of its own: what was read of one stays with the page. */
 let ID = "room_0", rooms = 0;
 const people = [{ side: ME, name: "Alice", assistant: "Friday", hue: "orange" }, { side: BOB, name: "Bob", assistant: "Kira", hue: "teal" }];
-const open = (patch: Partial<RoomRow> = {}): RoomRow => ({ id: ID, state: "open", me: ME, people, rev: 1, at: "2030-01-01T11:00:00Z", unread: 0, session: { machine_id: "server", session_id: "s1" }, ...patch });
+const open = (patch: Partial<RoomRow> = {}): RoomRow => ({ id: ID, state: "open", calls: true, me: ME, people, rev: 1, at: "2030-01-01T11:00:00Z", unread: 0, session: { machine_id: "server", session_id: "s1" }, ...patch });
 const said = (seq: number | undefined, side: string, text: string, patch: Partial<RoomLine> = {}): RoomLine =>
   ({ id: patch.id ?? `line_${seq}`, ...(seq !== undefined && { seq }), kind: "said", side, at: "2030-01-01T11:00:00Z", body: { text }, ...patch });
 
@@ -151,19 +151,21 @@ describe("room permissions", () => {
   it("changes only this room and follows the owner row after a push", async () => {
     await show(open({ default_permission_mode: "plan" }), feature);
     expect(picker()?.getAttribute("aria-label")).toContain("Friday");
-    expect(picker()?.textContent).toBe("计划模式");
-    expect(host.querySelector("[data-shared-composer] [data-room-permission]")).toBeNull();
+    expect(picker()?.getAttribute("aria-label")).toContain("计划模式");
+    expect(host.querySelector("[data-shared-composer] [data-composer-setup]")?.lastElementChild).toBe(picker());
+    expect(host.querySelectorAll("[data-room-permission]")).toHaveLength(1);
+    expect(picker()?.textContent).toBe("");
     await press(picker());
-    expect(option("跟随对话设置")?.getAttribute("aria-checked")).toBe("true");
+    expect(option(modeTitle("plan"))?.getAttribute("aria-checked")).toBe("true");
     await press(option("自动审批"));
     expect(sent("PATCH", `/rooms/${ID}`).map((c) => c.body)).toEqual([{ permission_mode: "auto" }]);
-    expect(picker()?.textContent).toBe("计划模式");
+    expect(picker()?.getAttribute("aria-label")).toContain("计划模式");
     Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2",
       rows: [{ id: ID, row: { ...room, permission_mode: "auto" } }] });
     await settle();
-    expect(picker()?.textContent).toBe("自动审批");
+    expect(picker()?.getAttribute("aria-label")).toContain("自动审批");
     await press(picker());
-    await press(option("跟随对话设置"));
+    await press(option(modeTitle("plan")));
     expect(sent("PATCH", `/rooms/${ID}`).at(-1)?.body).toEqual({ permission_mode: "" });
     expect(sent("POST", `/rooms/${ID}/lines`)).toHaveLength(0);
   });
@@ -174,7 +176,7 @@ describe("room permissions", () => {
       await show(open({ default_permission_mode: "default", session: undefined }), feature);
       await press(picker());
       expect(document.body.textContent).toContain("Friday’s permissions in this chat");
-      expect(option("Follow settings")?.getAttribute("aria-checked")).toBe("true");
+      expect(option(modeTitle("default"))?.getAttribute("aria-checked")).toBe("true");
       await press(option(modeTitle(BYPASS_MODE)));
       expect(document.body.textContent).toContain("even when a colleague");
       expect(sent("PATCH", `/rooms/${ID}`)).toHaveLength(0);
@@ -196,37 +198,82 @@ describe("room permissions", () => {
   });
 });
 
-describe("the message box", () => {
-  it("writes to everybody under the line's own id, turns to the assistant when called by name, and brings words over only when asked", async () => {
+describe("direct room actions", () => {
+  it("answers the original line, shows who tapped and grants another three calls", async () => {
+    const prompt = { line: "line_1", at: open().at, text: "Start now?" };
+    const ask = said(1, BOB, "", { kind: "ask", assistant: true, body: { question: prompt.text, people: [ME] },
+      ask: { over: false, agreed: false, missing: [ME], answers: [] } });
+    lines = [ask, said(2, BOB, "", { kind: "event", body: { what: "stopped" } })];
+    await show(open({ prompts: [prompt], paused: "line_2" }), ["room_calls_v1"]);
+    await press(button(t("rooms.yes")));
+    expect(sent("POST", "/rooms/" + ID + "/lines/line_1")[0]?.body).toEqual({ do: "yes" });
+    await press(button(t("rooms.continue_calls")));
+    expect(sent("POST", "/rooms/" + ID + "/lines/line_2")[0]?.body).toEqual({ do: "continue" });
+    lines = [{ ...ask, ask: { missing: [], answers: [{ side: ME, at: prompt.at, yes: true, person: true }], over: true, agreed: true } }];
+    Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2", rows: [{ id: ID, row: open({ rev: 2 }) }] });
+    await settle();
+    expect(host.querySelector("[data-answer-room]")).toBeNull();
+    expect(sent("POST", "/sessions/server/s1/messages")).toEqual([]);
+  });
+
+  it("quotes an earlier call and never echoes a public answer as private", async () => {
+    lines = [said(1, ME, "@Kira time?"), said(2, BOB, "Morning."), said(3, BOB, "", {
+      assistant: true, body: { text: "At noon.", answers: "line_1" },
+    })];
     await show();
-    expect([side(), box().placeholder]).toEqual(["all", "发给 Bob 和 Kira…"]);
+    expect(host.querySelector("blockquote")?.textContent).toContain("@Kira time?");
+    expect(host.querySelector("[data-private]")).toBeNull();
+  });
+});
+
+describe("the message box", () => {
+  it("writes to everybody under the line's own id, keeps names in the room, and brings words over only when asked", async () => {
+    await show(open(), ["room_calls_v1"]);
+    expect(host.querySelector('[data-tab="all"]')?.textContent).toBe("房间");
+    expect([side(), box().placeholder]).toEqual(["all", "发到房间… @ 可以叫助手"]);
     await type("See you then");
     await send();
     const [post] = sent("POST", `/rooms/${ID}/lines`);
     expect(post.body).toMatchObject({ text: "See you then", id: expect.stringMatching(/^line_[0-9a-f]{24}$/) });
     await type("Friday, hold the release");
-    expect([side(), box().value]).toEqual(["own", "Friday, hold the release"]);
-    // the other tab is empty, and says nothing of what was taken from it
-    await press(host.querySelector('[data-tab="all"]'));
-    expect([side(), box().value]).toEqual(["all", ""]);
+    expect([side(), box().value]).toEqual(["all", "Friday, hold the release"]);
+    await press(host.querySelector('[data-tab="own"]'));
+    expect([side(), box().value]).toEqual(["own", ""]);
     expect(host.querySelector("[data-left]")!.textContent).toContain("Friday, hold the release");
     await press(button(t("rooms.bring")));
     expect(box().value).toBe("Friday, hold the release");
     expect(sent("POST", `/rooms/${ID}/lines`)).toHaveLength(1);
   });
 
-  it("offers the assistant for @, taken with Enter, and nothing but a press turns it back", async () => {
-    await show();
+  it("picks a visible address without changing the audience", async () => {
+    await show(open({ away_since: "2030-01-01T10:00:00Z" }), ["room_calls_v1"]);
+    await act(async () => box().focus());
     await type("@");
-    expect(host.querySelector('[role="listbox"]')!.textContent).toContain("Friday");
+    const rows = [...document.querySelectorAll("[data-room-address]")];
+    expect(rows.map((row) => row.getAttribute("data-room-address"))).toEqual([ME, BOB]);
+    expect(rows[1].textContent).toContain("离线");
     await enter();
     await settle();
-    expect([side(), box().value]).toEqual(["own", ""]);
+    expect([side(), box().value]).toEqual(["all", "@Friday "]);
+    expect(host.querySelector("[data-composer-mirror] .composer-mention")?.textContent).toBe("@Friday");
+    await press(host.querySelector('[data-tab="own"]'));
     await type("Bob, are you there?");
     expect(side()).toBe("own");
     await send();
     expect(sent("POST", "/sessions/server/s1/messages")[0].body).toMatchObject({ text: "Bob, are you there?" });
     expect(sent("POST", `/rooms/${ID}/lines`)).toEqual([]);
+  });
+
+  it("addresses a namesake person without calling an assistant", async () => {
+    const namesake = { side: "side_c", name: "Kira", assistant: "Otto", hue: "teal" };
+    await show(open({ name: "Group", people: [...people, namesake] }), ["room_calls_v1"]);
+    await act(async () => box().focus());
+    await type("@");
+    await press(document.querySelector('[data-room-address="person-side_c"]'));
+    expect(box().value).toBe("@ Kira ");
+    await type("@");
+    await press(document.querySelector('[data-room-address="side_b"]'));
+    expect(box().value).toBe("@Kira ");
   });
 
   it("waits for the assistant's conversation on its tab, and is gone from a chat that ended", async () => {

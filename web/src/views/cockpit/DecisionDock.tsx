@@ -118,6 +118,7 @@ export function batchHandable(need: MissionNeed): BatchHandEntry | undefined {
       ) return undefined;
       return { todo, need };
     }
+    case "room_question":
     case "pairing":
     case "terminal_input":
       return undefined;

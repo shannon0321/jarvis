@@ -56,16 +56,10 @@ const saidInChat = (step: Step) => step.kind === "tool" && Boolean(step.result) 
 /** The assistant's private conversation as blocks: what the owner wrote there, what the assistant did and wrote. */
 export function privateBlocks(lines: readonly ChatLine[]): Block[] {
   return lines.flatMap((line): Block[] => {
-    if (line.kind === "supervision" || line.kind === "rollover") return privateBlocks(line.lines);
-    if (line.kind === "apiError" || line.kind === "notice") return line.item.text ? [{ kind: "words", id: line.item.id, ts: line.item.ts, words: { by: "note", text: line.item.text } }] : [];
     if (line.kind !== "segment") return [];
     const { seg, live } = line, user = seg.user, out: Block[] = [];
-    const notice = user?.injected;
-    if (user && notice?.kind === "system" && (notice.state === "decision" || notice.state === "decision_resumed")) {
-      out.push({ kind: "decision", id: user.id, ts: user.ts, decisions: notice.decisions ?? [], line: notice.line });
-    } else if (user && !notice && user.source?.kind !== ROOM_SOURCE && (user.text || user.images.length)) {
-      out.push({ kind: "words", id: user.id, ts: user.ts, words: { by: "owner", text: user.text, images: user.images } });
-    }
+    if (!user || user.injected || user.source || !user.text && !user.images.length) return [];
+    out.push({ kind: "words", id: user.id, ts: user.ts, words: { by: "owner", text: user.text, images: user.images } });
     for (const node of workBlocks(seg.steps.filter((step) => !saidInChat(step)), { live, turnStart: seg.start })) {
       if (node.kind === "group") out.push({ kind: "work", id: node.id, ts: firstTs(node), group: node });
       else if (node.step.kind === "text" && node.step.item.text) out.push({ kind: "words", id: node.step.id, ts: node.step.item.ts, words: { by: "assistant", text: node.step.item.text } });
@@ -73,6 +67,22 @@ export function privateBlocks(lines: readonly ChatLine[]): Block[] {
     if (seg.answer?.text) out.push({ kind: "words", id: seg.answer.id, ts: seg.answer.ts, words: { by: "assistant", text: seg.answer.text } });
     return out;
   });
+}
+
+/** Room steps belong to the call that started the turn. Private answers never enter this index. */
+export function callWork(lines: readonly ChatLine[]): Map<string, WorkGroupNode[]> {
+  const work = new Map<string, WorkGroupNode[]>();
+  for (const line of lines) {
+    if (line.kind !== "segment") continue;
+    const { seg, live } = line;
+    const source = seg.user?.source;
+    if (source?.kind !== ROOM_SOURCE || !source.turn_id) continue;
+    const id = source.turn_id.slice(source.turn_id.lastIndexOf(":") + 1);
+    const groups = workBlocks(seg.steps.filter((step) => !saidInChat(step)), { live, turnStart: seg.start })
+      .filter((node) => node.kind === "group");
+    if (groups.length) work.set(id, [...work.get(id) ?? [], ...groups]);
+  }
+  return work;
 }
 
 /** A release card's answer belongs at the original question, including when the owner kept the words private. */
@@ -94,7 +104,7 @@ export function releaseReceipts(room: string, decisions: readonly ExternalDecisi
 
 function rowOf(line: TalkLine, me: string): Row | Extract<Block, { kind: "kept" }> | undefined {
   // The owner's approval card shows the held words once.
-  if (line.held === "owner") return undefined;
+  if (line.held === "owner" || line.kind === "continue") return undefined;
   const mine = line.side === me;
   // that a question is over is said by the question itself
   if (line.kind === "event") return line.body.what === "closed" ? undefined : { kind: "event", key: line.id, line };

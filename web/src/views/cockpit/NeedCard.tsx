@@ -1,3 +1,4 @@
+import { RoomAnswer } from "../people/RoomAnswer";
 import { useEffect } from "react";
 import { useColumn } from "../../lib/entry";
 import type { InteractiveTerminalWait } from "../../lib/interactive-terminals";
@@ -37,6 +38,10 @@ export function NeedBody({ need, onTerminal }: { need: MissionNeed; onTerminal: 
   let body;
   switch (action.kind) {
     case "interaction": body = <InteractionCard ix={action.interaction} />; break;
+    case "room_question": body = <div className="flex flex-wrap items-center justify-between gap-2 p-2 text-meta">
+      <span className="min-w-0 [overflow-wrap:anywhere]">{action.prompt.text} {action.prompt.if_yes}</span>
+      <RoomAnswer room={action.room} line={action.id} />
+    </div>; break;
     case "decision": body = <DecisionCard decision={action.decision} />; break;
     case "task_action":
       body = action.action.kind === "personal" ? <PersonalTaskActionRow todo={action.todo} revision={action.revision} />

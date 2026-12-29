@@ -1,7 +1,7 @@
 // The rows of a shared chat. Sides tell whose words they are: the owner and their assistant on the right, the colleague and
 // theirs on the left. Shapes tell who: a person speaks in a filled bubble under a round picture, an assistant writes on paper
 // under its face. What only the owner of this screen sees stands in a dashed frame.
-import { memo, useState, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatList, t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
 import { imageURL } from "../../lib/api";
@@ -66,6 +66,24 @@ function Leaving({ at, onTake }: { at: string; onTake: () => void }) {
   );
 }
 
+function Reply({ text, untrusted }: { text: string; untrusted: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const body = ref.current!;
+    const measure = () => setLong(body.scrollHeight > parseFloat(getComputedStyle(body).lineHeight) * 3 + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [text]);
+  return <>
+    <div data-reply ref={ref} className={open ? "" : "max-h-[3lh] overflow-hidden"}><Markdown text={text} small untrusted={untrusted} /></div>
+    {long && <button type="button" className="touch-hit h-7 text-label font-medium text-ink-2 hover:underline" aria-expanded={open} onClick={() => setOpen(!open)}>{t(open ? "rooms.reply_less" : "rooms.reply_more")}</button>}
+  </>;
+}
+
 interface SaidProps {
   room: string;
   line: TalkLine;
@@ -73,13 +91,14 @@ interface SaidProps {
   mine: boolean;
   joins: boolean;
   card?: Card;
+  quote?: { name: string; text: string };
   narrow?: boolean;
   /** The other side cannot be reached: what has not left waits for them. */
   waitsFor?: string;
 }
 
 /** Somebody's line: a person's words, an assistant's, or a task's card. */
-export const Said = memo(function Said({ room, line, person, mine, joins, card, narrow, waitsFor }: SaidProps) {
+export const Said = memo(function Said({ room, line, person, mine, joins, card, quote, narrow, waitsFor }: SaidProps) {
   const assistant = Boolean(line.assistant);
   const waits = mine && line.seq === undefined && !line.held && !line.sending && Boolean(waitsFor);
   const held = Boolean(line.held === "five_seconds" || line.sending || waits);
@@ -106,14 +125,15 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
         ) : <span className="sr-only">{assistant ? person.assistant : person.name}</span>}
         {card ? <RoomCard title={card.title} state={card.state} onOpen={mine && line.todo_id ? () => openTask(line.todo_id!) : undefined} className={corner} /> : (
           <div data-held={held || undefined} className={cx("max-w-full rounded-[16px] text-[length:var(--chat-secondary)] leading-[1.6] text-ink [overflow-wrap:anywhere]", corner, assistant && "room-written", held ? "room-private px-[13px] py-[7px]" : cx("px-3.5 py-2", assistant ? "bg-surface shadow-hairline" : "bg-user-bubble"))}>
-            <Markdown text={saidText(line)} small untrusted={!mine} />
+            {quote && <blockquote className="mb-1 max-w-full truncate border-l-2 border-line pl-2 text-label text-ink-3">{t("rooms.reply_to", { name: quote.name })} · {quote.text}</blockquote>}
+            {assistant ? <Reply text={saidText(line)} untrusted={!mine} /> : <Markdown text={saidText(line)} small untrusted={!mine} />}
           </div>
         )}
         {under}
       </div>
     </div>
   );
-}, (a, b) => a.room === b.room && a.line === b.line && a.mine === b.mine && a.joins === b.joins && a.narrow === b.narrow && a.waitsFor === b.waitsFor
+}, (a, b) => a.room === b.room && sameValue(a.quote,b.quote) && a.line === b.line && a.mine === b.mine && a.joins === b.joins && a.narrow === b.narrow && a.waitsFor === b.waitsFor
   && a.card?.state === b.card?.state && a.card?.title === b.card?.title && sameValue(a.person, b.person));
 
 const PrivateLine = ({ room, me, words, own, at }: { room: string; me: RoomPerson; words: Words; own?: PrivateHandles; at?: string }) => (
@@ -277,6 +297,6 @@ export function eventWords(room: RoomRow, line: TalkLine): string {
 }
 
 /** A line that says what happened, and one of a kind this version cannot show. */
-export function Note({ children, at }: { children: string; at?: string }) {
+export function Note({ children, at }: { children: ReactNode; at?: string }) {
   return <p data-note className="self-center px-4 text-center text-label text-ink-3">{children}{at && ` · ${clock(at)}`}</p>;
 }

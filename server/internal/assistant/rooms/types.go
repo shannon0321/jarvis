@@ -228,6 +228,8 @@ type Turn struct {
 	Call      LineOf // The addressed line, or the question or call whose result has arrived.
 	First     bool
 	Returned  bool
+	Resumed   bool
+	Answers   string
 	Missing   []string
 	Lines     []LineOf // Background on a call, answers on a return.
 	Earlier   bool

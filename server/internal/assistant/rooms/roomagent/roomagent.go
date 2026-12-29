@@ -118,9 +118,10 @@ type Clock interface {
 type Dependencies struct {
 	Rooms         func() Rooms
 	Conversations Conversations
-	// PublicTurn is the current room call. Reply reads the completed input and final text together.
+	// A reconnect restores only an input verified in the running transcript.
 	PublicTurn func(session string) string
-	Reply      func(ctx context.Context, session string) ([]proto.Item, bool)
+	Page       func(ctx context.Context, session string, before int) ([]proto.Item, bool, error)
+	Rebind     func(session, id string)
 
 	Todos     Todos
 	Decisions Decisions

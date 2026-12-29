@@ -35,7 +35,19 @@ import { useEscapeClose } from "../../ui/overlay";
 import { t } from "../../i18n";
 import { matchingSkills, type MentionSkill, type SkillSource } from "../../lib/skill-mentions";
 
+export interface AddressRow {
+  kind: "address";
+  id: string;
+  name: string;
+  detail: string;
+  group: string;
+  mark: React.ReactNode;
+  insert: string;
+}
+
 export interface MentionSource {
+  /** A closed list of addresses inserts plain text without attaching private context. */
+  addresses?: AddressRow[];
   /** The session's folder: relative paths and the first listing start here. */
   cwd?: string;
   /** This chat's draft key ("mid/sid"), left out of the sessions. */
@@ -59,6 +71,7 @@ export interface MentionSource {
 }
 
 export type MentionRow =
+  | AddressRow
   | { kind: "skill"; id: string; skill: MentionSkill }
   | { kind: "file"; id: string; name: string; detail: string; insert: string; dir: boolean }
   | { kind: "workspace"; id: string; name: string; detail: string; workspace: Workspace }
@@ -174,6 +187,10 @@ export function useMentionRows(query: string, source: MentionSource | undefined,
   const listing = cacheKey ? cache.current.get(cacheKey) : undefined;
   const rows = useMemo<MentionRow[]>(() => {
     if (!source) return [];
+    if (source.addresses) {
+      const term = query.toLowerCase();
+      return source.addresses.filter((r) => r.name.toLowerCase().startsWith(term) || r.detail.toLowerCase().startsWith(term));
+    }
     const tasks = assistant?.tasks?.(query, query.trim() ? MAX_ROWS : EMPTY_PER_GROUP) ?? [];
     if (target) {
       const entries = (listing?.entries ?? []).filter((e) => nameMatches(e.name, target.filter));
@@ -337,6 +354,7 @@ export function ComposerPanel({
 
   const group = (e: Entry) => {
     if (e.kind === "action") return t("chat-composerpanel.add");
+    if (e.row.kind === "address") return e.row.group;
     return t(({ task: "chat-composerpanel.tasks", skill: "chat-composerpanel.skills", file: "chat-composerpanel.files",
       session: "chat-composerpanel.sessions", workspace: "chat-composerpanel.workspaces",
       repository: "chat-composerpanel.repositories" } as const)[e.row.kind]);
@@ -361,6 +379,12 @@ export function ComposerPanel({
       );
     }
     const r = e.row;
+    if (r.kind === "address") return (
+      <button key={r.id} {...common} data-room-address={r.id} className="relative flex h-8 w-full items-center gap-2 rounded-control px-2 text-meta text-ink pointer-coarse:h-11">
+        {r.mark}<span className="truncate">{highlightedName(r.name)}</span>
+        <span className="ml-auto truncate text-label text-ink-3">{r.detail}</span>
+      </button>
+    );
     if (r.kind === "skill") return <SkillRow skill={r.skill} common={common} />;
     if (r.kind === "session" || r.kind === "task") {
       return (
@@ -383,7 +407,7 @@ export function ComposerPanel({
   };
 
   return (
-    <PickerMenu root={root} mode={from} label={t("chat-composerpanel.label")}
+    <PickerMenu root={root} mode={from} label={source?.addresses ? t("rooms.assistants") : t("chat-composerpanel.label")}
       items={entries} current={current} itemKey={itemKey} group={group} onHover={setActive} onPick={choose}
       renderRow={row} title={skill?.name} detail={skill && <SkillDetail skill={skill} />}
       onBlur={(e) => {
@@ -430,7 +454,7 @@ export function ComposerPanel({
         </div>
       )}
       footer={<><SkillCatalogStatus status={skillStatus} />
-        {from === "at" && empty && entries.length > 0 && <div className="mt-1 shrink-0 border-t border-line px-2.5 pt-1.5 pb-1 text-xs text-ink-3">{searchLabel}</div>}
+        {from === "at" && !source?.addresses && empty && entries.length > 0 && <div className="mt-1 shrink-0 border-t border-line px-2.5 pt-1.5 pb-1 text-xs text-ink-3">{searchLabel}</div>}
       </>} />
   );
 }

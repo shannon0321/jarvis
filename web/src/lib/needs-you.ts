@@ -15,6 +15,8 @@ import { directoryVisibleCards, useAgentSessions } from "./sessions";
 import { ownerInteractions, type OwnerAction } from "./owner-actions";
 import { stateCount, stateName } from "./state-labels";
 import { useHeldDecisions, withHeld } from "./seal";
+import { useRooms } from "./rooms";
+import type { RoomRow } from "./types";
 import { useStore } from "./store";
 import type { AnsweredCard } from "./store-interactions";
 import { isPersonalTodo } from "./todo-actions";
@@ -41,6 +43,7 @@ export function needsYouCountLabel(count: number): string {
 }
 
 export interface ComputeNeedsYouInput {
+  rooms?: readonly RoomRow[];
   todos: Todo[];
   sessions: Session[];
   taskRows?: Record<string, Session>;
@@ -101,6 +104,9 @@ export function computeNeedsYou(input: ComputeNeedsYouInput): NeedsYouResult {
       ? [{ kind: "task_action", id: item.todo.id, revision: item.action.revision, todo: item.todo, action: item.action }]
       : item.asks.map(toAction)),
     ...standaloneAsks.map(toAction),
+    ...(input.rooms ?? []).flatMap((room) => (room.prompts ?? []).map((prompt): OwnerAction => ({
+      kind: "room_question", room: room.id, id: prompt.line, revision: prompt.at, prompt,
+    }))),
     ...decisions.map((decision): OwnerAction => ({ kind: "decision", id: decision.id, revision: decision.state_hash, decision })),
     ...pairings.map((pairing): OwnerAction => ({ kind: "pairing", id: pairing.peer_id, revision: pairing.requested_at, pairing })),
     ...terminals.map((terminal): OwnerAction => ({ kind: "terminal_input", id: terminal.id, revision: terminal.started_at!, terminal })),
@@ -114,6 +120,7 @@ export function computeNeedsYou(input: ComputeNeedsYouInput): NeedsYouResult {
  */
 export function useNeedsYou(): NeedsYouResult {
   const manager = useShownManager();
+  const { rooms } = useRooms();
   const picked = useChosenManager();
   const roster = useRoster();
   const multi = multiManager(roster);
@@ -176,7 +183,7 @@ export function useNeedsYou(): NeedsYouResult {
   }, [scopedTodos, reminderNow]);
   return useMemo(
     () => computeNeedsYou({
-      todos: scopedTodos,
+      rooms, todos: scopedTodos,
       sessions: scopedSessions,
       taskRows,
       interactions: scopedInteractions,
@@ -189,7 +196,7 @@ export function useNeedsYou(): NeedsYouResult {
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- minute turns an overdue wait into a nudge
     [
-      scopedTodos,
+      rooms, scopedTodos,
       scopedSessions,
       taskRows,
       scopedInteractions,

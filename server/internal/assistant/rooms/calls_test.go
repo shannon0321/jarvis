@@ -105,6 +105,20 @@ func TestRoomCallsAndReturns(t *testing.T) {
 		t.Fatal("fourth woke")
 	}
 	log = append(log, roomstore.Line{Kind: assistantwire.RoomKindContinue, Body: json.RawMessage(`{"pause":"pause"}`)})
+	room.Heard = int64(len(log))
+	for i := range log {
+		if log[i].Assistant && log[i].Side == us {
+			log[i].Collected = true
+		}
+	}
+	released, _, _ := nextTurn(log, nil, room, us, now)
+	if !released.Resumed || released.Call.ID != fourth {
+		t.Fatalf("lost a paused call across an intervening completion: %v", released)
+	}
+	log[len(log)-2].Collected = true
+	if again, _, _ := nextTurn(log, nil, room, us, now); again.Call.ID != "" {
+		t.Fatal("resumed twice")
+	}
 	if classify(log).blocked[fourth] {
 		t.Fatal("continue lost the fourth call")
 	}

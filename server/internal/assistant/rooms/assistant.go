@@ -399,7 +399,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	}
 	turn.Room, turn.Session, turn.First = view, r.Session, r.Heard == 0
 	if turn.Call.ID != "" {
-		turn.OnceID = "room:" + room + ":" + turn.Call.ID
+		turn.OnceID = DeliveryID(room, turn.Call.ID, turn.Answers)
 	}
 	var freed int
 	d.with(room, func(l *live) { freed, l.modeChanged = l.freed, false })
@@ -418,7 +418,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	}
 	d.with(room, func(l *live) { l.tries, l.gaveUp, l.retryAt = 0, 0, time.Time{} })
 	returned, pending := "", ""
-	if turn.Returned {
+	if turn.Returned || turn.Resumed {
 		returned = turn.Call.ID
 	}
 	if d.deps.Finish != nil {

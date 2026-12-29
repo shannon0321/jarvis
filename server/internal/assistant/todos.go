@@ -1034,7 +1034,7 @@ func (r roomTodos) Cards(ctx context.Context) ([]rooms.Card, bool) {
 			if c.State == assistantwire.RoomCardDone {
 				if t, ok := s.todoNow(c.Todo); ok && t.PlanID != "" {
 					if plan, i, err := s.currentPlanAssignment(ctx, t); err == nil {
-						c.Call, _ = strings.CutPrefix(plan.Tasks[i].RoomCall, "room:"+c.Room+":")
+						c.Call = rooms.AnsweredLine(plan.Tasks[i].RoomCall)
 					}
 				}
 			}

@@ -5,7 +5,7 @@ import { chatLines } from "../../lib/chat-lines";
 import type { TalkLine } from "../../lib/room-talk";
 import type { Item } from "../../lib/types";
 import type { WorkNode } from "../../lib/work-groups";
-import { privateBlocks, timeline, type Block, type Row } from "./timeline";
+import { callWork, privateBlocks, timeline, type Block, type Row } from "./timeline";
 
 const ME = "side_a", BOB = "side_b";
 const at = (minute: number) => new Date(Date.UTC(2030, 0, 1, 12, minute)).toISOString();
@@ -24,9 +24,9 @@ const shape = (rows: Row[]): string[] => rows.map((row) =>
 describe("the owner's private conversation", () => {
   const item = (n: number, role: string, kind: string, more: Partial<Item> = {}) => ({ id: `i${n}`, seq: n, ts: at(n), role, kind, ...more }) as Item;
 
-  it("leaves out what only brought the room's lines in and what Persona typed, and keeps what was done and said about them", () => {
+  it("keeps only the private input and its own answer", () => {
     const items = [
-      item(1, "user", "text", { text: "the room's lines", source: { kind: "room" } as Item["source"] }),
+      item(1, "user", "text", { text: "the room's lines", source: { kind: "room", turn_id: "room:test:call" } as Item["source"] }),
       item(2, "assistant", "tool_use", { tool_name: "mcp__persona__knowledge_search", tool_use_id: "t1", tool_input: { query: "x" } }),
       item(3, "user", "tool_result", { tool_use_id: "t1", text: "one page" }),
       item(4, "assistant", "text", { text: "Looked it up." }),
@@ -37,7 +37,7 @@ describe("the owner's private conversation", () => {
       item(8, "assistant", "text", { text: "I have seen to it." }),
     ];
     const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
-    expect(blocks.map((block) => block.kind === "words" ? `${block.words.by}:${block.words.text}` : block.kind)).toEqual(["work", "assistant:Looked it up.", "owner:Can we promise it?", "assistant:Yes.", "assistant:I have seen to it."]);
+    expect(blocks.map((block) => block.kind === "words" ? `${block.words.by}:${block.words.text}` : block.kind)).toEqual(["owner:Can we promise it?", "assistant:Yes."]);
   });
 
   it("does not say again as a step what the assistant wrote into the chat; what it read and what failed stay", () => {
@@ -46,17 +46,18 @@ describe("the owner's private conversation", () => {
       item(n + 1, "user", "tool_result", { tool_use_id: id, text: "ok", ...result }),
     ];
     const items = [
-      item(1, "user", "text", { text: "the room's lines", source: { kind: "room" } as Item["source"] }),
+      item(1, "user", "text", { text: "the room's lines", source: { kind: "room", turn_id: "room:test:call" } as Item["source"] }),
       ...used(2, "r1", "room_read"),
       ...used(4, "s1", "room_send", { outcome: { status: "failed" } as Item["outcome"] }),
       ...used(6, "s2", "room_send"),
     ];
     const names = (node: WorkNode): string[] => node.kind === "group" ? node.children.flatMap(names) : node.step.kind === "tool" ? [node.step.use.tool_use_id!] : [];
     const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
-    expect(blocks.flatMap((block) => block.kind === "work" ? names(block.group) : [])).toEqual(["r1", "s1"]);
+    expect(blocks).toEqual([]);
+    expect(callWork(chatLines(items, { role: "assistant" })).get("call")?.flatMap(names)).toEqual(["r1", "s1"]);
   });
 
-  it("puts a saved decision receipt between the private question and follow-up", () => {
+  it("omits an internal continuation with no private owner input", () => {
     const receipt = { kind: "system", state: "decision_resumed", line: "Decision resolved",
       decisions: [{ id: "odc_example", question: "Keep the draft?", answer: "Yes" }] } as const;
     const items = [
@@ -64,9 +65,7 @@ describe("the owner's private conversation", () => {
       item(2, "user", "text", { text: "Internal continuation", injected: { ...receipt, decisions: [...receipt.decisions] } }),
       item(3, "assistant", "text", { text: "I kept it." }),
     ];
-    expect(shape(timeline([], privateBlocks(chatLines(items, { role: "assistant" })), ME, false))).toEqual([
-      "private(Keep the draft?,decision,I kept it.)",
-    ]);
+    expect(shape(timeline([], privateBlocks(chatLines(items, { role: "assistant" })), ME, false))).toEqual([]);
   });
 });
 

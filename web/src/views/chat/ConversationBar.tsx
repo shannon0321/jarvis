@@ -1,5 +1,5 @@
 // The row under the box of a conversation that exists, Main's and an Agent's (ComposerBar.tsx has its look and why it is there).
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { contextLabel, contextProgress } from "../../lib/context-progress";
 import { useColumn } from "../../lib/entry";
 import { backTo, inspectedSession, leaveColumn, openInspector } from "../../lib/panel";
@@ -34,19 +34,20 @@ export function ContextRing({ session, main }: { session: Session; main: boolean
   );
 }
 
-export const ConversationBar = memo(function ConversationBar({ session, main, away }: {
+export const ConversationBar = memo(function ConversationBar({ session, main, away, permission }: {
+  permission?: ReactNode;
   /** None while it is not read yet: the row keeps its height. */
   session?: Session | null;
   main: boolean;
   /** Its computer is out of reach: its values are there to be read. */
   away: boolean;
 }) {
-  if (!session) return <ComposerBar />;
+  if (!session) return <ComposerBar>{permission}</ComposerBar>;
   return (
     <ComposerBar>
       <ContextRing session={session} main={main} />
       {main ? <AssistantModelPill session={session} /> : <AgentModelPill session={session} away={away} />}
-      <PermissionPill session={session} main={main} away={away} />
+      {permission === undefined ? <PermissionPill session={session} main={main} away={away} /> : permission}
     </ComposerBar>
   );
 });

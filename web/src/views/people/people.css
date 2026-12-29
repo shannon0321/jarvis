@@ -15,5 +15,5 @@
 .room-tab-sheet { position: absolute; top: 0; left: 0; height: 33px; border: 1px var(--edge-style) var(--edge); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--sheet);
   transition: transform var(--dur-state) var(--ease-out-strong), width var(--dur-state) var(--ease-out-strong); }
 .room-tab-sheet[data-ready="false"] { transition: none; }
-@media (pointer: coarse) { .room-tabs { height: 41px; } .room-tab { height: 40px; } .room-tab-sheet { height: 41px; } }
+@media (pointer: coarse) { .room-tabs { height: 45px; } .room-tab { height: 44px; } .room-tab-sheet { height: 45px; } }
 @media (prefers-reduced-motion: reduce) { .room-tab-sheet { transition: none; } }

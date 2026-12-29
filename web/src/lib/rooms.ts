@@ -94,6 +94,7 @@ export const roomUnread = (room: RoomRow): boolean => room.unread > 0 && !room.m
 export interface ChatPlace { id: string; name: string; machine_id?: string; session_id?: string }
 export const chatPlaces = (list: readonly RoomRow[]): ChatPlace[] => list.map((room) => ({ id: room.id, name: roomName(room), ...room.session }));
 export function chatOfAction(action: OwnerAction, chats: readonly ChatPlace[]): ChatPlace | undefined {
+  if (action.kind === "room_question") return chats.find((chat) => chat.id === action.room);
   if (action.kind === "decision") return chats.find((chat) => chat.id === action.decision.room_id);
   if (action.kind !== "interaction") return undefined;
   const { machine_id, session_id } = action.interaction;
@@ -109,13 +110,14 @@ export function useRoomNeeds(): (room: RoomRow) => number {
   return useCallback((room: RoomRow) => roomNeeds(room, needs), [needs]);
 }
 
-/** Whether the conversation `sid` of computer `mid` is a shared chat's, followed: it is listed nowhere, so whatever asks on its
- *  behalf says where it runs. */
-export function useChatConversation(mid: string, sid: string): boolean {
+/** The public room that owns the conversation or its worker's permission card. */
+export function usePermissionRoom(mid: string, sid: string, interaction: string): string {
+  const taskRoom = useMissionPart((mission) => mission.needs.find((need) => need.action.kind === "interaction" && need.action.id === interaction)?.todo?.room_id);
   const manager = useShownManager();
   const subscribe = useCallback((listener: () => void) => rooms.subscribe(manager, listener), [manager]);
-  const read = () => rooms.peek(manager).some((room) => room.session?.machine_id === mid && room.session.session_id === sid);
-  return useSyncExternalStore(subscribe, read, read);
+  const read = () => rooms.peek(manager).find((room) => taskRoom ? room.id === taskRoom : room.session?.machine_id === mid && room.session.session_id === sid);
+  const room = useSyncExternalStore(subscribe, read, read);
+  return room ? roomName(room) : "";
 }
 
 // ---- profile photos ----

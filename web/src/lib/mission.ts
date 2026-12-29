@@ -150,6 +150,7 @@ function needOf(action: OwnerAction, taskOf: ReadonlyMap<string, Todo>, todos: R
       return { key, action, todo, session: { mid: ix.machine_id, sid: ix.session_id }, ask: oneLine(interactionAsk(ix)) || todo?.title || t("app.title_request"),
         from: todo?.title ?? (row ? sessionTitle(row) : ""), at: timeMs(ix.created_at) };
     }
+    case "room_question": return { key, action, ask: action.prompt.text, from: "", chat: action.room, at: timeMs(action.prompt.at) };
     case "decision": {
       const todo = action.decision.todo_id ? todos.get(action.decision.todo_id) : undefined;
       return { key, action, todo, ask: oneLine(action.decision.card.title), from: [action.decision.card.source_label, todo?.title].filter(Boolean).join(" · "), at: timeMs(action.decision.created_at) };

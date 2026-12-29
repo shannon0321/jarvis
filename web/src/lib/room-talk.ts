@@ -301,6 +301,7 @@ export async function takeBack(room: string, line: string): Promise<void> {
   if (held) change(room, { lines: held.lines.filter((one) => one.id !== line) });
 }
 /** Lets a line go that the server held back ("Send it anyway"). */
+export const answerLine = (room: string, line: string, choice: "yes" | "no" | "continue") => act(room, "/lines/" + enc(line), { do: choice });
 export const sendAnyway = (room: string, line: string) => act(room, `/lines/${enc(line)}`, { do: "send" });
 /** "Same words, connect". */
 export const agreeRoom = (room: string) => act(room, "/agree");

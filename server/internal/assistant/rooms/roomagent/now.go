@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 // TurnEnded releases the room queue. The queue drains the persisted
@@ -28,50 +31,88 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 	if !known {
 		return errors.New("room session unavailable")
 	}
-	if row.Status == proto.StatusWorking || row.Starting || row.Status == proto.StatusBlocked {
-		d.wait(session, true)
-		return rooms.ErrBusy
+	id := rooms.DeliveryID(room, line, answers)
+	reply, err := d.readReply(ctx, session, id)
+	if err != nil {
+		return err
 	}
-	if row.Status == proto.StatusInterrupted || row.TurnErrorKind == proto.TurnErrorStopped {
+	if reply.latest {
+		if row.Status == proto.StatusInterrupted || row.TurnErrorKind == proto.TurnErrorStopped {
+			return nil
+		}
+		if row.Status == proto.StatusWorking || row.Starting || row.Status == proto.StatusBlocked {
+			d.deps.Rebind(session, id)
+			d.wait(session, true)
+			return rooms.ErrBusy
+		}
+		if row.TurnError != "" {
+			reply.failed = true
+		}
+	}
+	if reply.stopped {
 		return nil
 	}
-	id := "room:" + room + ":" + line
-	items, ok := d.deps.Reply(ctx, session)
-	if !ok {
-		return errors.New("room history unavailable")
+	if reply.failed || utf8.RuneCountInString(reply.text) > assistantwire.RoomTextMax {
+		reply.text = ""
 	}
-	text, matched := finalText(items, id)
-	if !matched || text == "" && row.TurnError == "" {
-		return errors.New("room reply has not arrived")
-	}
-	if row.TurnError != "" {
-		text = ""
-	}
-	return d.publish(ctx, session, room, id, answers, text)
+	return d.publish(ctx, session, room, id, answers, reply.text)
 }
 
-func finalText(items []proto.Item, id string) (string, bool) {
+type reply struct {
+	text                    string
+	latest, stopped, failed bool
+}
+
+// readReply walks toward older input until it finds the admitted delivery.
+// A later private message cannot supply either the answer or its outcome.
+func (d *Domain) readReply(ctx context.Context, session, id string) (reply, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	before := 0
+	for {
+		items, more, err := d.deps.Page(ctx, session, before)
+		if err != nil {
+			return reply{}, err
+		}
+		if found, ok := finalText(items, id); ok {
+			found.latest = found.latest && before == 0
+			return found, nil
+		}
+		if !more || len(items) == 0 || items[0].Seq <= 0 || before > 0 && items[0].Seq >= before {
+			return reply{}, errors.New("room input not yet visible")
+		}
+		before = items[0].Seq
+	}
+}
+
+func finalText(items []proto.Item, id string) (reply, bool) {
+	var out reply
 	matched := false
-	text := ""
 	for _, it := range items {
 		if it.Role == "user" && it.Kind == proto.KindText && !it.Queued && !it.Wake {
 			if matched {
-				break
+				return out, true
 			}
 			source := prompts.ItemSource(it)
 			matched = source != nil && source.Kind == proto.SourceRoom && source.TurnID == id
-		}
-		if !matched || it.Role != "assistant" {
 			continue
 		}
-		if it.Kind == proto.KindToolUse {
-			text = ""
+		if !matched {
+			continue
 		}
-		if !it.Narration && (it.Kind == proto.KindText || it.Kind == "") {
-			text = strings.TrimSpace(it.Text)
+		switch {
+		case it.Kind == proto.KindNotice && it.Text == transcript.InterruptedNotice:
+			out.stopped = true
+		case it.Role != "assistant":
+			continue
+		case it.Kind == proto.KindToolUse:
+			out.text = ""
+		case !it.Narration && (it.Kind == proto.KindText || it.Kind == ""):
+			out.text, out.failed = strings.TrimSpace(it.Text), it.IsError
 		}
 	}
-	return text, matched
+	out.latest = true
+	return out, matched
 }
 
 func (d *Domain) publish(ctx context.Context, session, room, id, line, text string) error {
@@ -85,7 +126,9 @@ func (d *Domain) publish(ctx context.Context, session, room, id, line, text stri
 	}
 	text, err := d.deps.Outgoing(ctx, session, room, text)
 	if err != nil {
-		return err
+		// The policy or owner refused this delivery. Retrying it would ask twice.
+		d.deps.Logf("rooms: %s: outgoing reply refused", room)
+		return nil
 	}
 	held := d.deps.Guard(text) != ""
 	said, err := chats.Send(ctx, rooms.Say{Room: room, Text: text, OnceID: id, Answers: line, ShowFirst: held})
@@ -153,8 +196,7 @@ func (d *Domain) say(session, doing string) {
 		if id == "" {
 			return
 		}
-		_, address, _ := strings.Cut(strings.TrimPrefix(id, "room:"), ":")
-		line, _, _ := strings.Cut(address, ":")
+		line := rooms.AnsweredLine(id)
 		if line != "" {
 			doing += ":" + line
 		}

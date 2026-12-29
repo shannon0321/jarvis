@@ -7,7 +7,7 @@ import { missingPermissions, screenPath, showsScreen } from "../../lib/computer"
 import type { DraftImage } from "../../lib/drafts";
 import { useInspectorChat } from "../../lib/inspector-chat";
 import { machineWithHub } from "../../lib/mesh";
-import { useChatConversation } from "../../lib/rooms";
+import { usePermissionRoom } from "../../lib/rooms";
 import { sendToSession } from "../../lib/outbox";
 import { parseCallArgs, personaToolAddress, toolString } from "../../lib/persona-tool-address";
 import { usePictureFaults } from "../../lib/picture-faults";
@@ -116,7 +116,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
   const fieldId = useId();
   // a shared chat's conversation is on no page of its own: its card says on which computer the call would run, and has no
   // computer's terminal to be left to
-  const ofChat = useChatConversation(ix.machine_id, ix.session_id);
+  const ofChat = usePermissionRoom(ix.machine_id, ix.session_id, ix.id);
   const handBack = useStore(() => {
     const session = getSession(ix.machine_id, ix.session_id);
     return !session || sessionCan(session, "terminal");
@@ -331,7 +331,7 @@ function PermissionBody({
 }: {
   ix: Interaction;
   /** It is what a shared chat's conversation asks. */
-  ofChat: boolean;
+  ofChat: string;
   busy: boolean;
   canSend: boolean;
   onOverlayOpen: (open: boolean) => void;
@@ -444,7 +444,7 @@ function PermissionBody({
 
   return (
     <div className="flex flex-col gap-2">
-      {ofChat && <p data-permission-where className="text-[12px] leading-snug text-ink-3">{t("rooms-tasks.runs_on", { computer: machineWithHub(ix.machine_id, machines) })}</p>}
+      {ofChat && <p data-permission-where className="text-label leading-snug text-ink-3">{t("rooms-tasks.runs_on", { room: ofChat, computer: machineWithHub(ix.machine_id, machines) })}</p>}
       {from && <p data-permission-from title={from} className="whitespace-pre-wrap break-words text-[12px] leading-snug text-ink-3 [overflow-wrap:anywhere]">{from}</p>}
       {needsProbe && candidate && (
         <img ref={imgRef} src={candidate.src} alt="" className="hidden" onLoad={handleImageLoad} onError={handleImageError} />

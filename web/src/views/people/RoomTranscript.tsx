@@ -1,23 +1,25 @@
 // The lines of a shared chat without its box, for the chat's page and for the quick look beside another page. It reads them
 // itself, with the owner's private conversation about the chat merged in by time, fills the height it is given, scrolls, and
 // marks what is on screen as read.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { useAway, useEchoes } from "../../lib/decision-echo";
 import { useDecisions } from "../../lib/decisions";
 import { clock } from "../../lib/format";
 import { useShownManager } from "../../lib/manager-choice";
 import { useMissionPart } from "../../lib/mission-store";
-import { markSeen, useRoomTalk, type TalkLine } from "../../lib/room-talk";
+import { questionOf, saidText, markSeen, useRoomTalk } from "../../lib/room-talk";
 import { isGroup, partnerOf, personOf, useRoom } from "../../lib/rooms";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { RoomRow } from "../../lib/types";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
 import { cx, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { WorkGroup } from "../chat/WorkGroup";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
 import { eventWords, Fold, Note, Now, PrivateBox, Said, type PrivateHandles } from "./ChatRows";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
+import { RoomAnswer } from "./RoomAnswer";
 import { RollCall } from "./RollCall";
 import { Strip } from "./Strip";
 import { releaseReceipts, timeline, type Block, type Row } from "./timeline";
@@ -61,7 +63,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const awayFromTray = useAway();
   const echoes = useEchoes();
   const { list: decisions } = useDecisions(useShownManager());
-  const needs = useMissionPart((mission) => mission.needs.filter((need) => room.state === "open" && need.chat === room.id && !awayFromTray(need.action)));
+  const needs = useMissionPart((mission) => mission.needs.filter((need) => room.state === "open" && need.chat === room.id && need.action.kind !== "room_question" && !awayFromTray(need.action)));
   const blocks = own?.blocks ?? NO_BLOCKS;
   const group = isGroup(room);
   const rows = useMemo(() => {
@@ -105,16 +107,34 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
 
   const away = room.state === "open" ? room.away_since : undefined;
   const context = useMemo((): ChatContextValue => ({ tasks: emptyTaskIndex(), subagents: [], scope: `room:${room.id}`, workflowCalls: NO_WORKFLOW_CALLS, lineStyle: "assistant" }), [room.id]);
+  const work = (id: string) => {
+    const groups = own?.work.get(id);
+    return <>
+      {room.now?.filter((one) => one.answers === id && !(one.side === room.me && groups?.length)).map((one) =>
+        <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}
+      {handles && groups?.map((g) => <div key={g.id} data-call-work={id} className="mx-10 min-w-0 text-tool-ink">
+        <WorkGroup g={g} p={{ mid: handles.mid, sid: handles.sid, scope: "room:" + room.id + ":", expandFold: handles.expandFold }} />
+      </div>)}
+    </>;
+  };
   const draw = (row: Row) => {
     switch (row.kind) {
       case "event": {
         const what = row.line.body.what;
-        return <Note key={row.key} at={what === "connected" || what === "started" ? row.line.at : undefined}>{eventWords(room, row.line)}</Note>;
+        return <Note key={row.key} at={what === "connected" || what === "started" ? row.line.at : undefined}>{eventWords(room, row.line)}{room.paused === row.line.id && <RoomAnswer room={room.id} line={row.line.id} resume />}</Note>;
       }
-      case "ask": return <RollCall key={row.key} room={room} line={row.line} />;
+      case "ask": return <Fragment key={row.key}><RollCall room={room} line={row.line} />{work(row.line.id)}</Fragment>;
       case "said": {
         const person = personOf(room, row.line.side);
-        return person && <Said key={row.key} room={room.id} line={row.line as TalkLine} person={person} mine={row.mine} joins={row.joins} card={row.card} narrow={narrow} waitsFor={away && keeper?.name} />;
+        const line = row.line;
+        const quoted = line.body.answers && talk.lines.find((other) => other.id === line.body.answers);
+        const caller = quoted && personOf(room, quoted.side);
+        const quote = quoted && caller && quoted.seq && line.seq && quoted.seq + 1 < line.seq
+          ? { name: quoted.assistant ? caller.assistant : caller.name, text: questionOf(quoted)?.question ?? saidText(quoted) } : undefined;
+        return person && <Fragment key={row.key}>
+          <Said room={room.id} line={line} person={person} mine={row.mine} joins={row.joins} card={row.card} quote={quote} narrow={narrow} waitsFor={away && keeper?.name} />
+          {work(line.id)}
+        </Fragment>;
       }
       case "newer": {
         const person = personOf(room, row.line.side);
@@ -145,7 +165,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
             )}
             {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
             {rows.map(draw)}
-            {room.now?.filter((one) => !shownInTimeline(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}
+            {room.now?.filter((one) => !one.answers && !shownInTimeline(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}
           </div>
         </div>
       </ChatContext.Provider>

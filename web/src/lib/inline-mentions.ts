@@ -122,3 +122,16 @@ export function editInlineMentions(refs: ContextRef[], before: string, after: st
     return inlineMentionAt(next, after) ? [next] : [];
   });
 }
+
+/** Paint visible addresses in a plain-text draft. They have no link or attached context. */
+export function addressRanges(text: string, rows: readonly { insert: string }[]) {
+  const labels = rows.map(({ insert }) => insert.trimEnd()).sort((a, b) => b.length - a.length);
+  const ranges: ReturnType<typeof linkedMentionRanges> = [];
+  for (const match of text.matchAll(/(^|[^\p{L}\p{N}_])([@\uFF20])/gu)) {
+    const start = match.index + match[1].length;
+    const label = labels.find((s) => text.slice(start + 1, start + s.length).toLowerCase() === s.slice(1).toLowerCase()
+      && !/^[\p{L}\p{N}_]/u.test(text.slice(start + s.length)));
+    if (label) ranges.push({ start, end: start + label.length, url: "", task: false });
+  }
+  return ranges;
+}

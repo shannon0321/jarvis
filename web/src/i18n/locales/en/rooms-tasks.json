@@ -37,5 +37,5 @@
   "open_group": "Open the group {chat}",
   "read_by": "Read by",
   "chat": "Chat",
-  "runs_on": "On {computer}"
+  "runs_on": "{room} · On {computer}"
 }

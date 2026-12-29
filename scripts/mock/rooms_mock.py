@@ -25,6 +25,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
+import re
+
 import rooms_groups
 import rooms_people_mock
 
@@ -207,13 +209,22 @@ class Rooms:
             if room.get(key):
                 row[key] = room[key]
         if room["state"] == "open":
+            row["calls"] = True
             row["default_permission_mode"] = "default"
+            for q in rooms_groups.questions(room["lines"], [ME] + room["others"]):
+                if q["closed"] or ME not in q["asked"] or ME in q["answers"]:
+                    continue
+                line = q["line"]
+                row.setdefault("prompts", []).append({"line": line["id"], "text": line["body"]["question"], "at": line["at"]})
             if room.get("permission_mode"):
                 row["permission_mode"] = room["permission_mode"]
         if room["muted"]:
             row["muted"] = True
-        doing = [{"side": side, "doing": what} for side, what in room["now"].items() if what]
+        doing = [{"side": side, "doing": what, "answers": room.get("calls", {}).get(side, "")} for side, what in room["now"].items() if what]
         if doing:
+            for entry in doing:
+                if not entry["answers"]:
+                    del entry["answers"]
             row["now"] = doing
         return row
 
@@ -412,8 +423,10 @@ class Rooms:
         if line is None:
             return
         text = line["body"]["text"].lower()
+        if "@" in text or "＠" in text:
+            return
         name = self.hub.BUILTIN_ASSISTANT.lower()
-        held = "for_assistant" if text.startswith((name + ",", "@" + name)) else "private" if "private" in text else ""
+        held = "for_assistant" if text.startswith(name + ",") else "private" if "private" in text else ""
         if held:
             line["held"] = held
             line.pop("leaves_at", None)
@@ -424,7 +437,7 @@ class Rooms:
         if line is None or room["state"] != "open":
             return
         self._release(room, line)
-        self._answer(room, line["body"]["text"])
+        self._answer(room, line)
 
     def _release(self, room, line):
         line.pop("held", None)
@@ -433,27 +446,21 @@ class Rooms:
         room["lines"].sort(key=lambda l: l.get("seq", 10 ** 9))
         room["rev"] += 1
 
-    def _answer(self, room, asked):
-        """Bob's side: Kira thinks, checks and writes. In a group only whom the words name does."""
-        if room.get("name"):
-            named = [p for p in (self._person(s) for s in room["others"] if s not in room["left"])
-                     if p["name"].lower() in asked.lower() or p["assistant"].lower() in asked.lower()]
-            for person in named:
-                self._later(0.8, lambda side=person["side"]: room["now"].update({side: "writing"}))
-                self._later(3.0, lambda side=person["side"]: (room["now"].pop(side, None),
-                                                              self._write(room, side, "said", {"text": "Noted."}, assistant=True)))
-            return
-        if BOB not in room["others"] or room.get("away_since"):
-            return
-        for delay, doing in ((0.8, "thinking"), (2.2, "checking"), (4.0, "writing")):
-            self._later(delay, lambda doing=doing: room["now"].update({BOB: doing}))
+    def _answer(self, room, line):
+        for side in [ME] + room["others"]:
+            if side in room.get("left", []) or (side != ME and room.get("away_since")):
+                continue
+            name = self._person(side)["assistant"]
+            if not re.search(r"(?<!\w)[@＠]" + re.escape(name) + r"(?!\w)", line["body"]["text"], re.I):
+                continue
+            room["now"][side] = "thinking"
+            room.setdefault("calls", {})[side] = line["id"]
 
-        def reply():
-            room["now"].pop(BOB, None)
-            answer = "Looked it up: that works for billing." if "?" in asked else "Noted."
-            self._write(room, BOB, "said", {"text": answer}, assistant=True)
+            def reply(side=side):
+                room["now"].pop(side, None)
+                self._write(room, side, "said", {"text": "The release is at 22:00.", "answers": line["id"]}, assistant=True)
 
-        self._later(5.2, reply)
+            self._later(3, reply)
 
     def line(self, h, req):
         do = req.json().get("do")
@@ -461,6 +468,14 @@ class Rooms:
             room = self._find(h, req)
             if room is None:
                 return True
+            if do in ("yes", "no"):
+                ask = req.match["line"]
+                self._write(room, ME, "answer", {"ask": ask, "yes": do == "yes", "person": True}, assistant=True)
+                for q in rooms_groups.questions(room["lines"], [ME] + room["others"]):
+                    if q["line"]["id"] == ask and not rooms_groups.state(q)["missing"]:
+                        self._write(room, ME, "event", {"what": "closed", "ask": ask})
+                self.push()
+                return h.send_json({})
             line = next((l for l in room["lines"] if l["id"] == req.match["line"] and l["side"] == ME), None)
             if line is None:
                 return self._refuse(h, "room_unknown", 404)
@@ -472,7 +487,7 @@ class Rooms:
                 return self._refuse(h, "room_line_secret", 409)
             else:
                 self._release(room, line)
-                self._answer(room, line["body"]["text"])
+                self._answer(room, line)
             room["rev"] += 1
         self.push()
         return h.send_json({})
@@ -584,6 +599,7 @@ def register(d):
     one = r"/api/v1/rooms/(?P<id>room_[0-9a-zA-Z_]+)"
     d.feature("rows_v1")
     d.feature("room_permission_mode_v1")
+    d.feature("room_calls_v1")
     d.hello(rooms.hello)
     d.route("GET", "/api/v1/rows", rooms.read_rows)
     d.route("GET", "/api/v1/endpoints", rooms.endpoints)

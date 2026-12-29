@@ -102,8 +102,8 @@ describe("a group's chat", () => {
     await show(group({ people: [people[0], people[1], { ...people[2], left: true }, people[3]] }));
     expect(host.querySelector("h1")!.textContent).toContain("Rollout tonight");
     expect(host.querySelector("[data-audience]")!.textContent).toContain("共享 · 3 人");
-    expect(host.querySelector('[data-tab="all"]')!.textContent).toContain("全部 3 人");
-    expect(host.querySelector<HTMLTextAreaElement>("[data-composer-input]")!.placeholder).toBe("发给 Rollout tonight…");
+    expect(host.querySelector('[data-tab="all"]')!.textContent).toBe("房间");
+    expect(host.querySelector<HTMLTextAreaElement>("[data-composer-input]")!.placeholder).toBe("发到房间…");
     expect([...host.querySelectorAll("[data-note]")].map((note) => note.textContent)).toEqual([expect.stringContaining("你建了这个群聊，成员有 Bob、Carol和Dan"), "Carol 退出了群聊"]);
   });
 

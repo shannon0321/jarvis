@@ -10,6 +10,7 @@ import type { RoomPerson, RoomRow } from "../../lib/types";
 import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
+import { RoomAnswer } from "./RoomAnswer";
 import { RoomAvatar, RoomFace } from "./parts";
 
 export function RollCall({ room, line }: { room: RoomRow; line: TalkLine }) {
@@ -25,15 +26,22 @@ export function RollCall({ room, line }: { room: RoomRow; line: TalkLine }) {
   // somebody who left before it was over is asked no more
   const asked = question.people.filter((side) => answers.has(side) || state.missing.includes(side)).flatMap((side) => personOf(room, side) ?? []);
   const named = (people: RoomPerson[]) => formatList(people.map((one) => one.side === room.me ? t("rooms.you_object") : one.name));
-  const everyone = isGroup(room) && room.people.every((one) => one.side === line.side || one.left || question.people.includes(one.side));
+  const everyone = isGroup(room) && room.people.every((one) => one.left || question.people.includes(one.side));
   const name = asker?.assistant ?? "";
   const no = asked.filter((one) => answers.get(one.side)?.yes === false), silent = asked.filter((one) => !answers.has(one.side));
   const yes = answers.size - no.length;
   const [icon, tone, verdict]: [IconName, string, string] = no.length
     ? ["x", "text-red", [t("rooms.said_no", { people: named(no) }), ...(silent.length ? [t("rooms.no_answer_from", { people: named(silent) })] : [])].join(" · ")]
     : silent.length ? ["clock", "text-attention", t("rooms.no_answer_from", { people: named(silent) })]
-      : ["check", "text-green", t("rooms.all_yes", { count: yes, all: asked.length })];
+      : ["check", "text-green", asked.length === 1 ? t("rooms.said_yes", { people: named(asked) }) : t("rooms.all_yes", { count: yes, all: asked.length })];
 
+  const pending = !settled && room.prompts?.some((p) => p.line === line.id);
+  if (pending && asked.length === 1) return (
+    <div data-ask={line.id} className="flex flex-wrap items-center gap-2 rounded-control bg-surface px-3 py-1.5 text-meta text-ink">
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{name} · {question.question} {question.if_yes}</span>
+      <RoomAnswer room={room.id} line={line.id} />
+    </div>
+  );
   if (!open) return (
     <button type="button" data-ask={line.id} data-ask-over={state.over || undefined} aria-expanded={false} onClick={() => setChosen(true)}
       className="group touch-hit -mx-1.5 flex w-[calc(100%+12px)] min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-left text-[length:var(--chat-secondary)] text-tool-ink focus-ring-inset">
@@ -55,7 +63,7 @@ export function RollCall({ room, line }: { room: RoomRow; line: TalkLine }) {
         {state.over ? <><Icon name={icon} size={11} className="shrink-0" /><span className="truncate">{verdict}</span></>
           : <span className="tabular-nums">{t("rooms.answered", { count: answers.size, all: asked.length })}</span>}
       </span>
-      <span className="col-span-2 col-start-2 text-meta font-medium text-ink [overflow-wrap:anywhere] @lg:col-span-1">{question.question}</span>
+      <span className="col-span-2 col-start-2 text-meta font-medium text-ink [overflow-wrap:anywhere] @lg:col-span-1">{question.question} {question.if_yes}</span>
     </span>
   );
   return (
@@ -65,13 +73,13 @@ export function RollCall({ room, line }: { room: RoomRow; line: TalkLine }) {
         ? <button type="button" aria-expanded onClick={() => setChosen(false)} className="flex min-w-0 items-start gap-2.5 px-3.5 py-2.5 text-left focus-ring-inset">{head}<Chevron open from="down" size={12} /></button>
         : <div className="flex min-w-0 items-start gap-2.5 px-3.5 py-2.5">{head}</div>}
       <ul>
-        {asked.map((person) => <Row key={person.side} room={room} person={person} answer={answers.get(person.side)} over={settled} />)}
+        {asked.map((person) => <Row key={person.side} line={pending ? line.id : undefined} room={room} person={person} answer={answers.get(person.side)} over={settled} />)}
       </ul>
     </section>
   );
 }
 
-function Row({ room, person, answer, over }: { room: RoomRow; person: RoomPerson; answer?: { yes: boolean; note?: string; person?: boolean }; over: boolean }) {
+function Row({ line, room, person, answer, over }: { line?: string; room: RoomRow; person: RoomPerson; answer?: { yes: boolean; note?: string; person?: boolean }; over: boolean }) {
   const mine = person.side === room.me;
   const doing = over ? undefined : room.now?.find((one) => one.side === person.side)?.doing;
   const words = answer
@@ -87,7 +95,7 @@ function Row({ room, person, answer, over }: { room: RoomRow; person: RoomPerson
       <Icon name={answer ? answer.yes ? "check" : "x" : "clock"} size={13} className={answer ? answer.yes ? "text-green" : "text-red" : "text-ink-3"} />
       <span aria-hidden className="flex"><RoomAvatar room={room.id} person={person} size={20} /></span>
       <span className="truncate font-medium text-ink">{mine ? t("rooms.you_name", { name: person.name }) : person.name}</span>
-      <span className={cx("col-span-2 col-start-3 row-start-2 min-w-0 [overflow-wrap:anywhere] @lg:col-span-1 @lg:col-start-4 @lg:row-start-1", answer ? "text-ink" : "text-ink-3")}>{words}</span>
+      <span className={cx("col-span-2 col-start-3 row-start-2 min-w-0 [overflow-wrap:anywhere] @lg:col-span-1 @lg:col-start-4 @lg:row-start-1", answer ? "text-ink" : "text-ink-3")}>{line && mine ? <RoomAnswer room={room.id} line={line} /> : words}</span>
       {answer && !answer.person && <span className="col-start-4 row-start-1 max-w-[9rem] truncate text-label text-ink-3 @lg:col-start-5">{t("rooms.via", { assistant: person.assistant })}</span>}
     </li>
   );

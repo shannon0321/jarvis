@@ -4,7 +4,7 @@ import { transferFiles, releaseAttachments } from "../../lib/attachments";
 import { useComposition } from "../../lib/ime";
 import { lazyPage } from "../../lib/lazy-page";
 import { activateComposer, getContexts, registerComposer, removeContext, type ComposerHandle } from "../../lib/links";
-import { isInlineMention, linkedMentionRanges } from "../../lib/inline-mentions";
+import { addressRanges, isInlineMention, linkedMentionRanges } from "../../lib/inline-mentions";
 import { removeQuote, setQuotes, useQuotes, type DraftImage } from "../../lib/drafts";
 import { composerDraft } from "../../lib/skill-mentions";
 import type { ComposerCommand as Command } from "../../lib/extension-prompts";
@@ -93,7 +93,6 @@ export const Composer = memo(function Composer({
   blocked,
   voice,
   textOnly,
-  take,
   note,
 }: {
   draftKey: string;
@@ -153,8 +152,6 @@ export const Composer = memo(function Composer({
   /** Words only (a shared chat's box for everybody): no "+", no files or pictures pasted or dropped in, and nothing the app
    *  adds to "the composer" lands here. */
   textOnly?: boolean;
-  /** The words as typed; true when the caller takes them elsewhere: the box is then emptied. */
-  take?: (words: string) => boolean;
   /** A line of the caller's inside the box, over what is typed. */
   note?: React.ReactNode;
 }) {
@@ -183,7 +180,7 @@ export const Composer = memo(function Composer({
   const quotes = useQuotes(draftKey).list;
   const quote = quotes.length > 0;
   const detachedContexts = contexts.filter((ref) => !isInlineMention(ref));
-  const mentions = useMemo(() => linkedMentionRanges(contexts, draft), [contexts, draft]);
+  const mentions = useMemo(() => mention?.addresses ? addressRanges(draft, mention.addresses) : linkedMentionRanges(contexts, draft), [contexts, draft, mention?.addresses]);
   const field = useComposerField(input, { draft, draftKey, disabled, autoFocus, editingPrompt, composing: ime.composing });
   const menus = useComposerMenus({
     draft, draftKey, contexts, input, fileInput, within: box, focusAfter, editor, disabled, machineId,
@@ -426,7 +423,7 @@ export const Composer = memo(function Composer({
                     onFocusChange?.(true);
                   }}
                   onBlur={blur}
-                  onChange={(e) => { if (take?.(e.target.value)) clear(); else menus.onChange(e.target.value, e.target.selectionStart); }}
+                  onChange={(e) => menus.onChange(e.target.value, e.target.selectionStart)}
                   onSelect={menus.trackCaret}
                   onClick={menus.trackCaret}
                   onPaste={(e) => {

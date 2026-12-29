@@ -1,7 +1,7 @@
 import { isHeldLevel, ownerAtOnce } from "./attention";
 import type { AnsweredCard } from "./store-interactions";
 import { openAsk, type SessionLookup, type Todo } from "./todos";
-import type { A2APairingRequest, ExternalDecision, Interaction, Session } from "./types";
+import type { A2APairingRequest, ExternalDecision, Interaction, RoomPrompt, Session } from "./types";
 import type { InteractiveTerminalWait } from "./interactive-terminals";
 import { interactionCanAnswer } from "./format";
 import { isPersonalTodo, personalReminderDue } from "./todo-actions";
@@ -11,6 +11,7 @@ export type TaskOwnerAction =
   | { kind: "question" | "recovery"; id: string; revision: string };
 
 export type OwnerAction =
+  | { kind: "room_question"; id: string; revision: string; room: string; prompt: RoomPrompt }
   | { kind: "interaction"; id: string; revision: string; interaction: Interaction }
   | { kind: "decision"; id: string; revision: string; decision: ExternalDecision }
   | { kind: "task_action"; id: string; revision: string; todo: Todo; action: TaskOwnerAction }

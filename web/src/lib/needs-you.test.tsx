@@ -330,3 +330,13 @@ describe("one count of what needs you (tab title, the tray and its line, Main's 
     expect(setBadge.mock.calls.map(([count]) => count)).toEqual([0, 5]);
   });
 });
+
+it("counts an unanswered room line once and clears it on the owner's tap", () => {
+  const base = { todos: [], sessions: [], interactions: [], decisionsNeeds: [], pairingRequests: [] };
+  const question = { line: "line_a", at: AT, text: "Ready?" };
+  const room = { id: "room_a", state: "open" as const, me: "mine", people: [], rev: 1, at: AT, unread: 0 };
+  const pending = computeNeedsYou({ ...base, rooms: [{ ...room, prompts: [question] }] });
+  expect(pending.count).toBe(1);
+  expect(pending.actions).toEqual([{ kind: "room_question", room: room.id, prompt: question, id: question.line, revision: AT }]);
+  expect(computeNeedsYou({ ...base, rooms: [room] }).count).toBe(0);
+});

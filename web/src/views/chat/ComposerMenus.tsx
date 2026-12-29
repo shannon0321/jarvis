@@ -114,8 +114,8 @@ export function useComposerMenus({
   useEffect(() => setActive(0), [query, skillEnvironment, draftKey]);
 
   // @: the token just before the caret (lib/mentions.ts)
-  const atToken = !disabled && mention && focused && !dismissed && query === null && caret <= draft.length ? mentionAt(draft, caret) : null;
-  const token = atToken && (!composing || menusShown.current.at) && atToken.start !== dismissedMention.current &&
+  const atToken = !disabled && mention && focused && !dismissed && query === null && caret <= draft.length ? mentionAt(mention.addresses ? draft.replace(/＠/gu, "@") : draft, caret) : null;
+  const token = atToken && !(mention?.addresses && /\s$/u.test(atToken.query)) && (!composing || menusShown.current.at) && atToken.start !== dismissedMention.current &&
     !inlineMentionRanges(contexts, draft).some(({ start, end }) => start <= atToken.start && atToken.start < end) ? atToken : null;
   const mOpen = Boolean(token);
   menusShown.current = { slash: slashOpen, at: mOpen };
@@ -180,9 +180,9 @@ export function useComposerMenus({
       focusAfter(out?.caret);
       return;
     }
-    if (r.kind !== "file") return;
+    if (r.kind !== "file" && r.kind !== "address") return;
     if (!at) return insertText(r.insert);
-    if (!r.dir) dismissedMention.current = at.start;
+    if (r.kind === "file" && !r.dir) dismissedMention.current = at.start;
     const out = replaceToken(draft, at, r.insert);
     changeText(out.text, out.caret);
     setCaret(out.caret);
@@ -317,7 +317,7 @@ export function useComposerMenus({
       slash, slashSkillActive,
       mention, machineId, planMode, skillEnvironment, catalogMemory, panel, token, closePlus, pickPanel,
       plusOpen: plusOpen && !disabled,
-      attach: disabled || editor ? undefined : machineId ? "files" as const : "images" as const,
+      attach: disabled || editor || mention?.addresses ? undefined : machineId ? "files" as const : "images" as const,
     },
   };
 }

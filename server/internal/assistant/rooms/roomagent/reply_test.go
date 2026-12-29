@@ -1,7 +1,14 @@
 package roomagent
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -27,11 +34,11 @@ func TestRoomAnswerBindsOneFinalTextToItsInput(t *testing.T) {
 			{Role: "user", Kind: proto.KindText, Text: "private request"},
 			{Role: "assistant", Kind: proto.KindText, Text: "private answer"},
 		}
-		if got, ok := finalText(events, id); !ok || got != "At noon." {
-			t.Errorf("%s: %q %v", cli, got, ok)
+		if got, ok := finalText(events, id); !ok || got.text != "At noon." || got.latest {
+			t.Errorf("%s: %+v %v", cli, got, ok)
 		}
-		if got, ok := finalText(events[:4], id); !ok || got != "" {
-			t.Errorf("%s exposed a step: %q %v", cli, got, ok)
+		if got, ok := finalText(events[:4], id); !ok || got.text != "" {
+			t.Errorf("%s exposed a step: %+v %v", cli, got, ok)
 		}
 		if _, ok := finalText(events, "room:room_x:line_000000000000000000000002"); ok {
 			t.Error("another turn was accepted")
@@ -40,5 +47,99 @@ func TestRoomAnswerBindsOneFinalTextToItsInput(t *testing.T) {
 		if _, ok := finalText(events, id); ok {
 			t.Error("admitted a legacy private answer")
 		}
+	}
+}
+
+type captureReply struct {
+	Rooms
+	sent []rooms.Say
+}
+
+func (c *captureReply) OfSession(string) (rooms.Room, bool) {
+	return rooms.Room{ID: "room_x", State: assistantwire.RoomStateOpen, Me: assistantwire.RoomPerson{Assistant: "Friday"}}, true
+}
+func (c *captureReply) Send(_ context.Context, s rooms.Say) (rooms.Said, error) {
+	c.sent = append(c.sent, s)
+	return rooms.Said{}, nil
+}
+
+type replyConversation struct {
+	Conversations
+	row proto.Session
+}
+
+func (c replyConversation) Row(context.Context, string) (proto.Session, bool) { return c.row, true }
+
+func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
+	t.Parallel()
+	const line = "line_000000000000000000000001"
+	const room = "room_x"
+	id := rooms.DeliveryID(room, line, line)
+	for _, tc := range []struct {
+		name               string
+		text, latestStatus string
+		want               string
+	}{
+		{"older", "Public", proto.StatusInterrupted, "Public"},
+		{"refused", "Do not send", proto.StatusIdle, ""},
+		{"oversize", strings.Repeat("a", assistantwire.RoomTextMax+1), proto.StatusIdle, "failure"},
+		{"tool only", "", proto.StatusIdle, "failure"},
+		{"stopped", "", proto.StatusIdle, ""},
+		{"running", "", proto.StatusWorking, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			captured := &captureReply{}
+			calls := 0
+			rebound := ""
+			d := New(Dependencies{Rooms: func() Rooms { return captured },
+				Conversations: replyConversation{row: proto.Session{Status: tc.latestStatus}},
+				Rebind:        func(session, got string) { rebound = got },
+				Page: func(_ context.Context, session string, before int) ([]proto.Item, bool, error) {
+					if before == 0 && tc.name == "older" {
+						return []proto.Item{{Seq: 9, Kind: proto.KindText, Role: "user", Text: "private question"}, {Seq: 10, Kind: proto.KindText, Role: "assistant", Text: "private answer"}}, true, nil
+					}
+					if tc.name == "older" && before != 9 {
+						t.Fatal(before)
+					}
+					answer := proto.Item{Role: "assistant", Kind: proto.KindText, Text: tc.text}
+					switch tc.name {
+					case "tool only":
+						answer.Kind = proto.KindToolUse
+					case "stopped":
+						answer.Kind, answer.Text = proto.KindNotice, transcript.InterruptedNotice
+					}
+					return []proto.Item{{Seq: 1, Kind: proto.KindText, Role: "user", Text: "called", Source: RoomSource("room", id)}, answer}, false, nil
+				},
+				Outgoing: func(_ context.Context, session, room, text string) (string, error) {
+					calls++
+					if tc.name == "refused" {
+						return "", errors.New("denied")
+					}
+					return text, nil
+				}})
+			err := d.Finish(t.Context(), "session", room, line, line)
+			if tc.name == "running" {
+				if !errors.Is(err, rooms.ErrBusy) || rebound != id {
+					t.Fatal("unbound recovery", err, rebound)
+				}
+				return
+			}
+			if err != nil || calls > 1 {
+				t.Fatal(err, calls)
+			}
+			if tc.want == "" {
+				if len(captured.sent) > 0 {
+					t.Fatal("posted refused or stopped text")
+				}
+				return
+			}
+			if len(captured.sent) != 1 {
+				t.Fatal("missing answer")
+			}
+			got := captured.sent[0]
+			if got.Answers != line || got.Text == "" || tc.want == "failure" && !strings.Contains(got.Text, "Friday") || tc.want != "failure" && got.Text != tc.want {
+				t.Fatalf("unexpected reply %.100q", got.Text)
+			}
+		})
 	}
 }

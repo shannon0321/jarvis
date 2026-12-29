@@ -50,7 +50,8 @@ function Questions() {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const OPEN = samples.find((one) => one.name === "room_row_open")!.input as unknown as RoomRow;
+const sample = samples.find((one) => one.name === "room_row_open")!.input as unknown as RoomRow;
+const OPEN = { ...sample, prompts: undefined, paused: undefined };
 const ROOM = OPEN.id;
 const at = "2030-01-01T10:00:00.000Z";
 const task = (id: string, title: string, patch: Partial<Todo> = {}): Todo =>
@@ -385,7 +386,7 @@ describe("what the assistant's conversation of a chat asks", () => {
     const main = () => host.querySelector("#main-dock [data-decision-dock]"), over = () => host.querySelector("#chat-dock [data-decision-dock]");
     expect(over()!.textContent).toContain("rm -rf ~/notes/old");
     // where it would run, and nothing that would allow it from then on
-    expect(over()!.querySelector("[data-permission-where]")!.textContent).toBe("在 Server 上");
+    expect(over()!.querySelector("[data-permission-where]")!.textContent).toBe("Bob 和 Kira · 在 Server 上");
     const offered = [...over()!.querySelectorAll("button")].map((button) => button.textContent);
     expect(offered).not.toContain(t("chat-interactions.always_allow"));
     expect(offered).not.toContain(t("chat-interactions.hand_back"));

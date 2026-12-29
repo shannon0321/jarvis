@@ -605,7 +605,7 @@ func (s *Service) newRooms(o Options) *rooms.Domain {
 			return clip(oneLine(t.DoneReason), 1000)
 		},
 		Finish: func(ctx context.Context, session, room, line, answers string, owner bool) error {
-			id := "room:" + room + ":" + line
+			id := rooms.DeliveryID(room, line, answers)
 			cause := roomagent.ExternalCause(id)
 			if owner {
 				cause = hookwire.CausalContext{RootID: line, Trust: hookwire.TrustOwner}
@@ -643,8 +643,22 @@ func (s *Service) newRoomAgent() *roomagent.Domain {
 		Rooms:         func() roomagent.Rooms { return s.rooms },
 		Conversations: roomConversations{s}, Todos: roomTodos{s}, Decisions: roomCards{s},
 		PublicTurn: s.publicRoomTurn,
-		Reply: func(ctx context.Context, session string) ([]proto.Item, bool) {
-			return s.lastTurnItems(ctx, s.conversationMachine(ctx, session, ""), session)
+		Page: func(ctx context.Context, session string, before int) ([]proto.Item, bool, error) {
+			var res struct {
+				Items []proto.Item `json:"items"`
+				More  bool         `json:"has_more"`
+			}
+			params := map[string]any{"session_id": session, "turns": 1, "lazy_images": true}
+			if before != 0 {
+				params["before_seq"] = before
+			}
+			err := s.call(ctx, s.conversationMachine(ctx, session, ""), DeviceSessionItems, params, &res)
+			return res.Items, res.More, err
+		},
+		Rebind: func(session, id string) {
+			if t, ok := s.turnCtx.Current(session); ok && t.Running && t.TurnID == "" {
+				s.turnCtx.Delivered(session, turnctx.Input{ID: id, Kind: proto.SourceRoom, Origin: turnctx.System})
+			}
 		},
 		Outgoing: s.roomOutgoing, Guard: roomGuard, Decided: s.decidedTurn,
 		Card:   func(session string) bool { return s.blockingInteraction("", session) },

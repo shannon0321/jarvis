@@ -3,6 +3,7 @@ package rooms
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -116,11 +117,12 @@ func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string, n
 				due = deadline
 			}
 		}
-		if l.Seq <= r.Heard {
+		_, resumed := c.resumed[l.ID]
+		if l.Seq <= r.Heard && (!resumed || l.Collected) {
 			continue
 		}
 		if l.Call != "" && l.Side == me {
-			return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Result: l.Todo}, l.Seq, due
+			return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Result: l.Todo, Answers: l.Call}, l.Seq, due
 		}
 		if l.Kind == assistantwire.RoomKindEvent && eventBody(l).What == assistantwire.RoomAskClosed {
 			if q := find(qs, eventBody(l).Ask); q != nil && q.line.Side == me && q.closed != nil && q.closed.ID == l.ID {
@@ -135,7 +137,7 @@ func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string, n
 			start--
 		}
 		background, earlier := forTurn(t[start:i], me)
-		turn := Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Lines: linesOf(background, r, me), Earlier: earlier}
+		turn := Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Lines: linesOf(background, r, me), Earlier: earlier, Resumed: resumed}
 		if l.Side == me && !l.Assistant {
 			turn.Owner = &OwnerLine{ID: l.ID, Text: turn.Call.Text}
 		}
@@ -170,3 +172,16 @@ func answersFor(call roomstore.Line, recipients []Mention, later []roomstore.Lin
 	}
 	return answers, missing
 }
+
+// DeliveryID distinguishes results while retaining the original call as the
+// last component for the public activity and the owner's work transcript.
+func DeliveryID(room, line, answers string) string {
+	id := "room:" + room + ":" + line
+	if answers != "" && answers != line {
+		return id + ":" + answers
+	}
+	return id
+}
+
+// AnsweredLine separates the visible address from a check's own delivery.
+func AnsweredLine(id string) string { return id[strings.LastIndexByte(id, ':')+1:] }
