@@ -292,20 +292,28 @@ describe("the owner's own line", () => {
     expect(texts()).toEqual([]);
   });
 
-  it("preserves a withdrawal through an intervening echo and a lost response", async () => {
-    const taking = deferred();
+  it.each(["before", "after"])("keeps the words when a held echo arrives %s the withdrawal response is lost", async (order) => {
+    const taking = deferred(), reading = deferred();
     answer = (call) => call.method === "GET" ? json({ lines: [], more: false }) : offline();
     await show(ROOM);
     await act(async () => talkOf.say(ROOM.id, "Wait"));
     const id = talk.lines[0].id;
     const echo = said(undefined, "Wait", ME, { id, held: "five_seconds" });
-    answer = (call) => call.method === "GET" ? json({ lines: [echo], more: false }) : taking.promise;
+    answer = (call) => call.method === "GET" ? reading.promise : taking.promise;
     let result: Promise<boolean>;
     await act(async () => { result = talkOf.takeBack(ROOM.id, id); });
     await show({ ...ROOM, rev: ROOM.rev + 1 });
-    expect(storedValue("persona.roomSending")).toContain("Wait");
+    const deliver = async () => {
+      reading.resolve(json({ lines: [echo], more: false }));
+      await settle();
+    };
+    if (order === "before") await deliver();
+    const saved = () => JSON.parse(storedValue("persona.roomSending") ?? "[]");
+    expect(saved()).toMatchObject([{ text: "Wait", failed: expect.stringMatching(/./) }]);
     taking.resolve(refused("offline", 503));
     await act(async () => { await expect(result).rejects.toMatchObject({ status: 503 }); });
+    if (order === "after") await deliver();
+    expect(saved()).toMatchObject([{ text: "Wait", failed: expect.stringMatching(/./) }]);
     answer = () => json({ lines: [], more: false });
     await show({ ...ROOM, rev: ROOM.rev + 2 });
     expect([texts(), talk.lines[0].sending?.uncertain]).toEqual([["Wait"], true]);

@@ -210,6 +210,7 @@ export async function readOlder(room: string): Promise<void> {
     if (now?.older !== older) return;
     const known = new Set(now.lines.map((line) => line.id));
     change(room, { lines: [...page.lines.filter((line) => !known.has(line.id)), ...now.lines], more: page.more, older: undefined, olderError: undefined });
+    arrived(page.lines);
   } catch (e) {
     if (talks.get(room)?.older === older) change(room, { older: undefined, olderError: errorText(e) });
   }
@@ -246,9 +247,10 @@ const onSending = (listener: () => void) => {
 function setSending(next: Pending[]): void {
   for (const line of sending) if (line.retry && !next.includes(line)) clearTimeout(line.retry);
   sending = next;
-  // Reloading during withdrawal must keep the words without automatically sending them again.
-  const saved = next.map(({ retry, withdrawing, ...line }) =>
-    withdrawing ? { ...line, uncertain: true } : line);
+  // Older pages use a nonempty failure to stop automatic replay. Keep that signal
+  // on disk until the server confirms delivery or the withdrawal succeeds.
+  const saved = next.map(({ retry, withdrawing, ...line }) => withdrawing || line.uncertain
+    ? { ...line, uncertain: true, failed: t("lib-outbox.delivery_unknown") } : line);
   keepChoice(SENDING_KEY, saved.length ? JSON.stringify(saved) : null);
   sendingListeners.forEach((listener) => listener());
 }
@@ -257,10 +259,13 @@ function replace(line: Pending, next: Pending): void {
   setSending(sending.map((one) => one === line ? next : one));
 }
 
-/** The server holds these: they are not on their way any more. */
+/** A held echo settles a send, but only numbered delivery settles an uncertain withdrawal. */
 function arrived(lines: readonly RoomLine[]): void {
-  const held = new Set(lines.map((line) => line.id));
-  const next = sending.filter((line) => line.withdrawing || !held.has(line.id));
+  const held = new Map(lines.map((line) => [line.id, line]));
+  const next = sending.filter((line) => {
+    const echo = held.get(line.id);
+    return !echo || (line.withdrawing || line.uncertain) && echo.seq === undefined;
+  });
   if (next.length !== sending.length) setSending(next);
 }
 
