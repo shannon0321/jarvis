@@ -88,12 +88,13 @@ export function terminalPermissionRestart(session: Session): boolean {
 }
 
 type SessionIdentity = Partial<Pick<Session, "agent" | "agent_label" | "agent_surface" | "source_kind" | "space_kind" | "launcher">>;
+const LEGACY_DESKTOP_SOURCE = "claude_desktop";
 export function defaultSessionLauncher(s: SessionIdentity): string {
   if (s.launcher) return s.launcher;
   const agent = agentId(sessionAgent(s).agent);
-  if (agent === "agy") return "agy";
   if (agent === "codex") return s.space_kind === "codex_app" || s.agent_surface === "desktop" ? "codex-app" : agent;
-  return DEFAULT_AGENT_LAUNCHER;
+  if (s.source_kind === LEGACY_DESKTOP_SOURCE || s.space_kind === LEGACY_DESKTOP_SOURCE) return "claude-desktop";
+  return Object.hasOwn(legacyHarnesses, agent) ? agent : DEFAULT_AGENT_LAUNCHER;
 }
 
 export function sessionHarnessBehavior(s: Pick<Session, "agent" | "source_kind" | "agent_label" | "agent_surface">): LegacyHarness {
@@ -155,10 +156,8 @@ export function archiveCloseOperation(s: Session): "retire" | "companion" | "pan
   const c = s.capabilities;
   if (s.deleted || s.agent_surface === "desktop" || c?.close === false) return;
   const legacy = sessionHarnessBehavior(s);
-  if (s.source_kind === "runtime") {
-    if (c?.close && (c.harness?.supports_native_archive ?? legacy.companionResume)) return "companion";
-    return;
-  }
+  // Native archive support alone never turns a standalone close into an archive.
+  if (s.source_kind === "runtime") return c?.close && legacy.companionResume ? "companion" : undefined;
   if (s.source_kind || c?.harness && (!c.terminal || !c.harness.resumable_when_started)) return;
   if (legacy.companionResume) return "pane";
   if (legacy.resumeWithoutStart || s.started_by_persona && harnessCapabilities(s).resumable_when_started) return "retire";

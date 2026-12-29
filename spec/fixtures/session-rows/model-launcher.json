@@ -4,5 +4,6 @@
   { "row": { "session_id": "profile", "agent": "agy", "launcher": "work" }, "provider": "work" },
   { "row": { "session_id": "desktop", "source_kind": "codex_history", "space_kind": "codex_app" }, "provider": "codex-app" },
   { "row": { "session_id": "terminal", "source_kind": "codex_history" }, "provider": "codex" },
+  { "row": { "session_id": "desktop-import", "agent": "claude", "source_kind": "claude_desktop", "space_kind": "claude_desktop" }, "provider": "claude-desktop" },
   { "row": { "session_id": "unnamed" }, "provider": "claude" }
 ]

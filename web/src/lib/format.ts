@@ -13,7 +13,11 @@ export function sessionCan(s: Session | undefined, operation: keyof SessionCapab
   if (operation === "attach") return Boolean(s.source_kind && s.capabilities?.attach === true && !s.attached);
   if (operation === "close") return s.capabilities?.close ?? sessionCan(s, "terminal");
   if (!s.source_kind && !s.capabilities) return true;
-  return s.capabilities?.[operation] === true;
+  const c = s.capabilities;
+  if (operation === "send" && c?.terminal && c.resume_by !== undefined && (s.status === "offline" || s.status === "interrupted")) {
+    return c.send === true && c.resume_by.includes("owner");
+  }
+  return c?.[operation] === true;
 }
 
 /** Rename (#6294): the node's `capabilities.rename` where it says (a runtime's session, which has no terminal), else as
@@ -36,8 +40,7 @@ export function terminalRestart(s: Session | undefined): "manual" | "message" | 
     const restart = c.harness ? c.harness.resumable_when_started : !s.source_kind || isCodexHistory(s);
     return c.read && restart ? "manual" : undefined;
   }
-  if (!s.pane_id && (c.resume_by === undefined || c.resume_by.includes("owner")) &&
-      harnessCapabilities(s).resumable_when_started) return "message";
+  if (!s.pane_id && sessionCan(s, "send") && harnessCapabilities(s).resumable_when_started) return "message";
 }
 
 export function isStoppedAgent(s: Session | undefined): boolean {

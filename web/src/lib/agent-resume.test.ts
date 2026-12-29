@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
+import { sessionCan } from "./format";
 import { resumeAgent, resumeInTerminal, resumeState, subscribeResume, terminalResume } from "./agent-resume";
 import type { Session } from "./types";
 
@@ -83,9 +84,13 @@ describe("Resume in terminal: when an Agent's ⋯ offers it (#5521)", () => {
     const caps = { read: true, terminal: true, send: true, stop_cause: "exit" };
     const exited = { ...stopped, capabilities: caps };
     expect(terminalResume(exited)).toBe("available");
+    expect(sessionCan(exited, "send")).toBe(true);
+    expect(sessionCan({ ...exited, capabilities: { ...caps, resume_by: ["owner"] } }, "send")).toBe(true);
     expect(terminalResume({ ...exited, capabilities: { ...caps, resume_by: ["owner"] } })).toBe("available");
     for (const resume_by of [[], ["assistant"], ["future"]]) {
-      expect(terminalResume({ ...exited, capabilities: { ...caps, resume_by } })).toBe("hidden");
+      const denied = { ...exited, capabilities: { ...caps, resume_by } };
+      expect(terminalResume(denied)).toBe("hidden");
+      expect(sessionCan(denied, "send")).toBe(false);
     }
     const manual = { ...stopped, capabilities: { ...caps, send: false, stop_cause: "user", resume_by: [] } };
     expect(terminalResume(manual)).toBe("available");

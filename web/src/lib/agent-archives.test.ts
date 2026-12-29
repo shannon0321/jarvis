@@ -47,8 +47,10 @@ describe("what the menus offer", () => {
   it("takes closing and retirement from the declared operations independently of native archive", () => {
     const harness = { send_while_busy: "reject", model_switch_policy: "unsupported", supports_native_archive: true };
     const companion = { ...open, agent: "example", source_kind: "runtime", pane_id: undefined };
-    expect(closeOffer({ ...companion, capabilities: { harness, close: true } }, both)).toBe("archive");
+    expect(closeOffer({ ...companion, capabilities: { harness, close: true } }, both)).toBe("close");
+    expect(closeOffer({ ...companion, agent: "agy", capabilities: { harness, close: true } }, both)).toBe("archive");
     expect(closeOffer({ ...companion, capabilities: { harness } }, both)).toBe("no");
+    expect(closeOffer({ ...companion, agent: "codex", capabilities: { harness, close: true } }, both)).toBe("close");
     const terminal = { ...open, agent: "codex", started_by_persona: true };
     const caps = { terminal: true, harness: { ...harness, resumable_when_started: true } };
     expect(closeOffer({ ...terminal, capabilities: caps }, both)).toBe("archive");

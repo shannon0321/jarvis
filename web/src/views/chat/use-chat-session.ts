@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { t } from "../../i18n";
 import { useArchived } from "../../lib/agent-archives";
-import { waitingSuccessor, waitsForFirstMessage } from "../../lib/codex-waiting";
+import { waitingSuccessor, waitsForFirstMessage, type WaitingAddress } from "../../lib/codex-waiting";
 import { conversationRole, isAgentRole } from "../../lib/conversation-role";
 import { sessionCan } from "../../lib/format";
 import { CLEAR_MAIN_FEATURE } from "../../lib/main-clear";
@@ -14,7 +14,7 @@ import { agyTerminalAlias } from "../../lib/session-view";
 import { sessionRow } from "../../lib/sessions-delta";
 import { hubHas, useStore } from "../../lib/store";
 import { stableSubagents } from "../../lib/tasks";
-import type { Session, Subagent } from "../../lib/types";
+import type { Subagent } from "../../lib/types";
 import { useAssistantTitle, useManagerOffline } from "../ManagerParts";
 
 interface SessionOptions {
@@ -26,7 +26,7 @@ interface SessionOptions {
 }
 export function useChatSession({ mid, sid, inPage, offline, landAt }: SessionOptions) {
   const { session, detail, retry: retryDetail, known, recovering } = useRuntimeSession(mid, sid);
-  const waiting = useRef<Session | undefined>(undefined);
+  const waiting = useRef<WaitingAddress | undefined>(undefined);
   const inventory = useStore((s) => {
     if (!inPage) return;
     if (!rowsOn("session")) return sessionRow(s.sessions[mid], sid) ?? s.sessions[mid];
@@ -34,13 +34,15 @@ export function useChatSession({ mid, sid, inPage, offline, landAt }: SessionOpt
   });
   useEffect(() => {
     const prior = waiting.current;
-    if (!inventory || "session_id" in inventory) {
+    if (!inventory) return;
+    if ("session_id" in inventory) {
       waiting.current = waitsForFirstMessage(inventory) ? inventory : undefined;
       return;
     }
-    waiting.current = undefined;
-    const next = prior?.machine_id === mid && prior.session_id === sid
-      ? waitingSuccessor(inventory, prior)?.session_id
+    const pending = prior?.machine_id === mid && prior.session_id === sid;
+    // The pane is evidence only at replacement. A declared alias can arrive in a later frame.
+    if (pending && prior.pane_id) waiting.current = { machine_id: mid, session_id: sid };
+    const next = pending ? waitingSuccessor(inventory, prior)?.session_id
       : agyTerminalAlias(inventory.filter((s) => s.machine_id === mid), sid);
     if (next) navigate({ name: "session", mid, sid: next, at: landAt }, true);
   }, [inventory, mid, sid, landAt]);
