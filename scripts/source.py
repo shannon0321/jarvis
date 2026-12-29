@@ -173,21 +173,37 @@ def source(action, root, installed):
         apply(action, root, installed, releases, Path(folder))
 
 
+def check_assets(web, managed):
+    """Only the installer's inventory may be exchanged and retired."""
+    if web.is_symlink() or (web.exists() and not web.is_dir()):
+        raise RuntimeError("unmanaged web path")
+    owned = set()
+    if managed and (web / publish_web.HISTORY).is_file():
+        owned.add(publish_web.HISTORY)
+        owned.update(*publish_web.history(web))
+    for path in web.rglob("*"):
+        names = ("assets", "admin", "admin/assets") if path.is_dir() and owned else owned
+        if path.is_symlink() or path.relative_to(web).as_posix() not in names:
+            raise RuntimeError(f"unmanaged web content at {path}")
+
+
 def apply(action, root, installed, releases, work):
     current = root / "bin/personad"
-    if current.is_symlink() or any((root / name).exists() for name in ("bin/persona-hub", "bin/persona-manager", "web/index.html")):
+    if current.is_symlink() or any((root / name).exists() for name in ("bin/persona-hub", "bin/persona-manager")):
         raise RuntimeError("use the publisher of this split or externally managed installation")
     receipt = releases / "state.json"
     state = json.loads(receipt.read_text()) if receipt.exists() else {}
     if any(key is not None and not re.fullmatch("[0-9a-f]{64}", key) for key in state.values()):
         raise ValueError("invalid source generation")
     active, pending = state.get("active"), state.get("pending")
+    web = root / "web"
     if action == "install":
         if active or (not pending and (installed or current.exists() or (root / "hub.json").exists())):
             raise RuntimeError("hub already installed, use upgrade")
     elif not active:
         raise RuntimeError("complete the source installation first")
 
+    check_assets(web, active or pending)
     if active:
         settings = config(root, installed)
         before = program(releases, active)
@@ -212,7 +228,6 @@ def apply(action, root, installed, releases, work):
     if key == active:
         print(f"Hub already running {version}")
         return
-    web = root / "web"
     publish_web.prepare(web, candidate.parent / "web", work / "web", former=True)
 
     if active:
@@ -236,6 +251,13 @@ def apply(action, root, installed, releases, work):
             restore(current, before, work, settings, state, receipt)
             raise
     publish_web.switch(web, work / "web")
+    # A file could have arrived during setup or handover. Never discard it
+    # with the temporary directory.
+    try:
+        check_assets(work / "web", active or pending)
+    except (OSError, ValueError, RuntimeError):
+        publish_web.switch(web, work / "web")
+        raise
     save(receipt, {"active": key, "previous": active})
     # Only retire a predecessor recorded by this installer.
     for old in {state.get("previous"), pending} - {None, key, active}:

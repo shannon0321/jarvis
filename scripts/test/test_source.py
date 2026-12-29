@@ -216,3 +216,19 @@ class SourceInstall(unittest.TestCase):
         web = self.root / "web"
         self.assertFalse((web / "index.html").exists())
         self.assertEqual({p.read_text() for p in (web / "assets").iterdir()}, {x * 40 for x in "bcd"})
+
+    def test_unowned_web_content_survives_install_and_upgrade_without_a_switch(self):
+        web = self.root / "web"
+        web.mkdir(parents=True)
+        note = web / "notes.txt"
+        note.write_text("keep me")
+        with self.assertRaisesRegex(RuntimeError, "unmanaged web"):
+            self.invoke("install")
+        self.assertEqual((note.read_text(), self.calls), ("keep me", []))
+        note.unlink()
+        self.invoke("install")
+        note = web / "assets/extra-12345678.js"
+        note.write_text("keep me too")
+        with self.assertRaisesRegex(RuntimeError, "unmanaged web"):
+            self.invoke("upgrade")
+        self.assertEqual((note.read_text(), self.calls), ("keep me too", ["setup"]))
