@@ -47,11 +47,12 @@ type Report struct {
 	Skipped []string
 }
 
-// Apply moves every binding on tier name onto tier t when its session is live and idle on t's launcher.
-func (d *Domain) Apply(ctx context.Context, name string, t assistantwire.ModelTier, bindings []Binding) Report {
+// Apply moves idle sessions whose bound tier changed on their launcher.
+func (d *Domain) Apply(ctx context.Context, updates map[string]assistantwire.ModelTier, bindings []Binding) Report {
 	var r Report
 	for _, b := range bindings {
-		if b.Tier != name || b.Session == "" {
+		t, ok := updates[b.Tier]
+		if !ok || b.Session == "" {
 			continue
 		}
 		ref := fmt.Sprintf("%s/%s (%s of %s)", b.Machine, b.Session, b.Role, b.TodoID)

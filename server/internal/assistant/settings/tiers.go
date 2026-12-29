@@ -17,6 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -33,12 +34,11 @@ type TierProfile struct {
 	ID, Name  string
 	Tiers     map[string]assistantwire.ModelTier
 	UpdatedAt time.Time
-	Active    bool
 }
 
 // persona_settings model_profiles.tiers: the tiers of the model
 // profiles, read and edited in a conversation, so they can be set up from every app without an editor of their own.
-// A set changes one tier in every profile unless it names some, so a switch keeps it. What it would change is checked
+// A set changes the selected tiers in every profile unless it names some. What it would change is checked
 // first (a launcher no computer has never reaches the card), shown on the approval card, and saved at the revision the
 // card was made from: profiles edited in the meantime are a conflict, never overwritten.
 
@@ -47,6 +47,9 @@ type TierProfile struct {
 type TierEdit struct {
 	ContextPolicy  *proto.ContextPolicy `json:"context_policy"`
 	Tier           string               `json:"tier"`
+	Tiers          []string             `json:"tiers"`
+	All            bool                 `json:"all"`
+	Except         []string             `json:"except"`
 	Launcher       *string              `json:"launcher"`
 	Model          *string              `json:"model"`
 	Effort         *string              `json:"effort"`
@@ -60,14 +63,45 @@ type TierEdit struct {
 	ApplyToIdleSessions bool `json:"apply_to_idle_sessions"`
 }
 
-// tierChange is what a set does to one profile: the tier before and after (nil: none).
+// tierChange identifies one changed tier in one profile.
 type tierChange struct {
-	ID, Name      string
-	Before, After *assistantwire.ModelTier
+	ID, Name, Tier string
+	Before, After  *assistantwire.ModelTier
 }
 
-// editTiers applies e to ps (fresh from the store; changed in place) and says what changed in which profile. Only the
-// tiers are checked: something else in a profile that no longer holds (a deleted provider) does not stop a tier edit.
+func (e TierEdit) names(tiers map[string]assistantwire.ModelTier) []string {
+	if e.All {
+		names := slices.Sorted(maps.Keys(tiers))
+		return slices.DeleteFunc(names, func(name string) bool { return slices.Contains(e.Except, name) })
+	}
+	if e.Tier != "" {
+		return []string{e.Tier}
+	}
+	return e.Tiers
+}
+
+func (e TierEdit) patch(t assistantwire.ModelTier) assistantwire.ModelTier {
+	if e.Launcher != nil && strings.TrimSpace(*e.Launcher) != t.Launcher {
+		t = assistantwire.ModelTier{Launcher: strings.TrimSpace(*e.Launcher), Description: t.Description, Title: t.Title}
+	}
+	for _, f := range []struct {
+		set  *string
+		into *string
+	}{{e.Model, &t.Model}, {e.Effort, &t.Effort}, {e.Speed, &t.Speed}, {e.PermissionMode, &t.PermissionMode}, {e.Description, &t.Description}, {e.Title, &t.Title}} {
+		if f.set != nil {
+			*f.into = strings.TrimSpace(*f.set)
+		}
+	}
+	if e.ContextPolicy != nil {
+		t.ContextPolicy = e.ContextPolicy
+		if contextpolicy.Empty(t.ContextPolicy) {
+			t.ContextPolicy = nil
+		}
+	}
+	return t
+}
+
+// editTiers works on a private snapshot. Only changed tiers need a current model ID.
 func editTiers(profiles []TierProfile, e TierEdit, now time.Time) ([]tierChange, error) {
 	targets := e.Profiles
 	if len(targets) == 0 {
@@ -81,65 +115,48 @@ func editTiers(profiles []TierProfile, e TierEdit, now time.Time) ([]tierChange,
 		if i < 0 {
 			return nil, fmt.Errorf("no model profile %q (profiles: %s)", id, profileIDs(profiles))
 		}
-		p := profiles[i]
-		p.Tiers = maps.Clone(p.Tiers)
-		was, had := p.Tiers[e.Tier]
-		if e.Remove {
-			if !had {
-				continue
+		p := &profiles[i]
+		tiers := maps.Clone(p.Tiers)
+		start := len(changes)
+		for _, name := range e.names(tiers) {
+			was, had := tiers[name]
+			c := tierChange{ID: p.ID, Name: p.Name, Tier: name}
+			if had {
+				c.Before = &was
 			}
-			delete(p.Tiers, e.Tier)
-		} else {
-			t := was
-			if e.Launcher != nil && strings.TrimSpace(*e.Launcher) != t.Launcher {
-				t = assistantwire.ModelTier{Launcher: strings.TrimSpace(*e.Launcher), Description: t.Description, Title: t.Title}
-			}
-			for _, f := range []struct {
-				set  *string
-				into *string
-			}{{e.Model, &t.Model}, {e.Effort, &t.Effort}, {e.Speed, &t.Speed}, {e.PermissionMode, &t.PermissionMode}, {e.Description, &t.Description}, {e.Title, &t.Title}} {
-				if f.set != nil {
-					*f.into = strings.TrimSpace(*f.set)
+			if e.Remove {
+				if !had {
+					continue
 				}
-			}
-			if !had && t.Launcher == "" {
-				return nil, fmt.Errorf("%s (%s) has no tier %s yet: give its launcher to add it there, or name other profiles", p.Name, p.ID, e.Tier)
-			}
-			if e.ContextPolicy != nil {
-				t.ContextPolicy = e.ContextPolicy
-				if contextpolicy.Empty(t.ContextPolicy) {
-					t.ContextPolicy = nil
+				delete(tiers, name)
+			} else {
+				t := e.patch(was)
+				if had && equalTier(t, was) {
+					continue
 				}
+				if !had && t.Launcher == "" {
+					return nil, fmt.Errorf("%s (%s) has no tier %s yet: give its launcher to add it there, or name other profiles", p.Name, p.ID, name)
+				}
+				if err := CheckTierModel(name, t); err != nil {
+					return nil, fmt.Errorf("%s (%s): %w", p.Name, p.ID, err)
+				}
+				if tiers == nil {
+					tiers = map[string]assistantwire.ModelTier{}
+				}
+				tiers[name], c.After = t, &t
 			}
-			if had && equalTier(t, was) {
-				continue
-			}
-			if p.Tiers == nil {
-				p.Tiers = map[string]assistantwire.ModelTier{}
-			}
-			p.Tiers[e.Tier] = t
+			changes = append(changes, c)
 		}
-		if err := CheckTiers(p.Tiers); err != nil {
+		if len(changes) == start {
+			continue
+		}
+		if err := CheckTiers(tiers); err != nil {
 			return nil, fmt.Errorf("%s (%s): %w", p.Name, p.ID, err)
 		}
-		if t, ok := p.Tiers[e.Tier]; ok {
-			if err := CheckTierModel(e.Tier, t); err != nil { // only the tier edited: another's old model blocks nothing
-				return nil, fmt.Errorf("%s (%s): %w", p.Name, p.ID, err)
-			}
+		if len(tiers) == 0 {
+			tiers = nil
 		}
-		if len(p.Tiers) == 0 {
-			p.Tiers = nil
-		}
-		c := tierChange{ID: p.ID, Name: p.Name}
-		if had {
-			c.Before = &was
-		}
-		if t, ok := p.Tiers[e.Tier]; ok {
-			c.After = &t
-		}
-		p.UpdatedAt = now
-		profiles[i] = p
-		changes = append(changes, c)
+		p.Tiers, p.UpdatedAt = tiers, now
 	}
 	if e.Remove && len(changes) == 0 {
 		return nil, fmt.Errorf("no profile named has a tier %s", e.Tier)
@@ -153,7 +170,7 @@ func sameTierChanges(a, b []tierChange) bool {
 		return (x == nil) == (y == nil) && (x == nil || equalTier(*x, *y))
 	}
 	return slices.EqualFunc(a, b, func(x, y tierChange) bool {
-		return x.ID == y.ID && same(x.Before, y.Before) && same(x.After, y.After)
+		return x.ID == y.ID && x.Tier == y.Tier && same(x.Before, y.Before) && same(x.After, y.After)
 	})
 }
 
@@ -181,11 +198,26 @@ func ParseTierEdit(v json.RawMessage) (TierEdit, error) {
 	dec := json.NewDecoder(bytes.NewReader(v))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&input); err != nil {
-		return e, fmt.Errorf("value must be an object: %s (%v)", ModelTiersValue, err)
+		return e, fmt.Errorf("value must be an object: %s (%v)", prompts.ModelTiersValue(), err)
 	}
 	e.Tier = strings.TrimSpace(e.Tier)
-	if !modelTierName.MatchString(e.Tier) {
-		return e, i18n.Err("assistant-model_profiles.err_tier_name", i18n.Args{"tier": e.Tier})
+	names := e.Tiers
+	switch {
+	case e.All && e.Tier == "" && e.Tiers == nil:
+		names = e.Except
+	case e.All || e.Except != nil:
+		return e, errors.New("use all: true with optional except and no tier or tiers")
+	case e.Tier != "" && e.Tiers == nil:
+		names = []string{e.Tier}
+	case e.Tier != "" || len(e.Tiers) == 0:
+		return e, errors.New("give tier, a non-empty tiers list, or all: true")
+	}
+	for i, name := range names {
+		name = strings.TrimSpace(name)
+		if !modelTierName.MatchString(name) {
+			return e, i18n.Err("assistant-model_profiles.err_tier_name", i18n.Args{"tier": name})
+		}
+		names[i] = name
 	}
 	policy, err := contextpolicy.Decode(input.ContextPolicy)
 	if err != nil {
@@ -194,7 +226,7 @@ func ParseTierEdit(v json.RawMessage) (TierEdit, error) {
 	e.ContextPolicy = policy
 	given := e.ContextPolicy != nil || e.Launcher != nil || e.Model != nil || e.Effort != nil || e.Speed != nil || e.PermissionMode != nil || e.Description != nil || e.Title != nil
 	switch {
-	case e.Remove && (given || e.ApplyToIdleSessions):
+	case e.Remove && (e.Tier == "" || given || e.ApplyToIdleSessions):
 		return e, errors.New("remove takes only tier and profiles")
 	case !e.Remove && !given:
 		return e, errors.New("give what to set (launcher, model, effort, speed, permission_mode, description, title, context_policy), or remove: true")
@@ -221,7 +253,7 @@ func (p TierProposal) CheckLaunchers(takesEffort func(launcher, effort string) b
 		switch {
 		case c.After == nil:
 		case !takesEffort(c.After.Launcher, c.After.Effort):
-			return fmt.Errorf("%s (%s): %w", c.Name, c.ID, ProfileEffortError(p.edit.Tier, c.After.Effort, proto.EffortLevels))
+			return fmt.Errorf("%s (%s): %w", c.Name, c.ID, ProfileEffortError(c.Tier, c.After.Effort, proto.EffortLevels))
 		case c.After.PermissionMode != "" && !slices.Contains(modes(c.After.Launcher), c.After.PermissionMode):
 			return fmt.Errorf("%s (%s): %w", c.Name, c.ID, i18n.Err("assistant-models.err_permission_mode_unsupported"))
 		}
@@ -241,9 +273,20 @@ func (p TierProposal) CheckContext(check func(assistantwire.ModelTier) error) er
 }
 
 func (p TierProposal) Card(l i18n.Lang) string {
+	if p.edit.Tier == "" {
+		byProfile := make(map[string][]string)
+		for _, c := range p.changes {
+			byProfile[c.ID] = append(byProfile[c.ID], c.Tier)
+		}
+		var lines []string
+		for _, id := range slices.Sorted(maps.Keys(byProfile)) {
+			lines = append(lines, id+" · "+strings.Join(byProfile[id], ", "))
+		}
+		return strings.Join(lines, "\n")
+	}
 	lines := make([]string, 0, len(p.changes))
 	for _, c := range p.changes {
-		lines = append(lines, i18n.T(l, "assistant-settings_tool.change_model_tier", i18n.Args{"profile": c.Name, "tier": p.edit.Tier,
+		lines = append(lines, i18n.T(l, "assistant-settings_tool.change_model_tier", i18n.Args{"profile": c.Name, "tier": c.Tier,
 			"before": tierCardText(l, c.Before), "after": tierCardText(l, c.After)}))
 	}
 	return strings.Join(lines, "\n")
@@ -263,13 +306,27 @@ func (p TierProposal) Apply(profiles []TierProfile, revision int64, now time.Tim
 	}
 	fields := make([]string, 0, len(changes))
 	for _, c := range changes {
-		fields = append(fields, c.ID+".tiers."+p.edit.Tier)
+		fields = append(fields, c.ID+".tiers."+c.Tier)
 	}
 	return fields, nil
 }
 
+// Updates returns only the tiers changed in the profile in use at commit time.
+func (p TierProposal) Updates(active string) map[string]assistantwire.ModelTier {
+	out := make(map[string]assistantwire.ModelTier)
+	for _, c := range p.changes {
+		if c.ID == active && c.After != nil {
+			out[c.Tier] = *c.After
+		}
+	}
+	return out
+}
+
 func (p TierProposal) Result(profiles []TierProfile, active string) string {
 	changes, e := p.changes, p.edit
+	if e.Tier == "" {
+		return fmt.Sprintf("Saved %d tier changes.", len(changes))
+	}
 	var done, without []string
 	for _, c := range changes {
 		done = append(done, c.ID)
@@ -312,7 +369,7 @@ func FormatTiers(profiles []TierProfile, active string) string {
 	var b strings.Builder
 	for _, p := range profiles {
 		b.WriteString("- " + p.Name + " (" + p.ID + ")")
-		if p.Active {
+		if p.ID == active {
 			b.WriteString(", in use")
 		}
 		b.WriteByte(':')
@@ -338,16 +395,6 @@ func FormatTiers(profiles []TierProfile, active string) string {
 	b.WriteString("Effort levels: " + strings.Join(proto.EffortLevels, ", ") + ", and any other a model of the launcher lists (Codex: minimal, ultra).")
 	return b.String()
 }
-
-// ModelTiersValue is the shape of model_profiles.tiers' set value, as the setting's list entry says it.
-const ModelTiersValue = `{"tier": a name (lowercase letters, digits, _ -), "launcher": a launcher name, "model": a model id ("" the launcher's default), ` +
-	`"effort": a level ("" the launcher's), "speed": standard | fast | ultrafast ("" the launcher's), ` +
-	`"context_policy": {context_window_tokens?, auto_compact_tokens?} (positive token counts, replaces this tier's overrides, {} restores inheritance), ` +
-	`"permission_mode": default | acceptEdits | plan | auto | bypassPermissions ("" the launcher's), "description": when to use it (one line, at most 100 characters), ` +
-	`"title": the kind of work as the user calls it, in their language, which Settings shows in place of the name (at most 24 characters), ` +
-	`"profiles": [profile ids] (default: every profile), "remove": true to delete it, "apply_to_idle_sessions": true to also move ` +
-	`the idle sessions of open tasks on the tier to its new model}; a field left out keeps the tier's own ` +
-	`(a different launcher drops model, effort, speed, permission_mode and context_policy), a new tier needs its launcher`
 
 // CheckTiers is what saving tiers needs (normalized in place): names, a launcher each, model ids, effort levels
 // and one-line descriptions. Whether a launcher exists is the editor's to check (settings_tiers.go): a ~/.zshrc one

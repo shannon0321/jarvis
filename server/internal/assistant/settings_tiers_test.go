@@ -465,3 +465,62 @@ func TestPeerLaunchNamesACatalogOnlyLaunchersExactIDs(t *testing.T) {
 		t.Fatalf("exact catalog id: %+v, %v", params, err)
 	}
 }
+
+func TestBulkTierEditIsOneRevisionAndOneReceipt(t *testing.T) {
+	s, _, store := modelService(t)
+	call := func(args string, wantError bool) string {
+		t.Helper()
+		r := s.Tool(t.Context(), ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "c1", Arguments: json.RawMessage(args)})
+		if r.IsError != wantError {
+			t.Fatalf("%s: %+v", args, r)
+		}
+		return r.Content[0].Text
+	}
+	const set = `{"action":"set","key":"model_profiles.tiers",`
+	const patch = `"value":{"all":true,"except":["keep"],"model":"next","effort":"high","speed":"fast","permission_mode":"plan","description":"Shared"}}`
+	out := call(set+`"dry_run":true,`+patch, false)
+	if strings.Count(out, "receipt: ") != 1 || !strings.Contains(out, `"dry_run":true`) {
+		t.Fatal(out)
+	}
+	if ps, state := storedTiers(t, s); len(ps.Profiles) != 0 || state.Active != "" || len(state.Events) != 0 {
+		t.Fatalf("dry run seeded profiles: %+v, %+v", ps, state)
+	}
+	old := ModelTier{Launcher: "claude", Model: "old", Title: "Daily"}
+	putTierProfiles(t, s, "economy", map[string]ModelTier{"a": old, "b": old, "keep": old}, map[string]ModelTier{"c": old})
+	out = call(`{"action":"describe","key":"model_profiles"}`, true)
+	if !strings.Contains(out, "Did you mean model_profiles.tiers?") {
+		t.Fatal(out)
+	}
+	out = call(`{"action":"describe","key":"model_profiles.tiers"}`, false)
+	for _, field := range []string{`"tier"`, `"tiers"`, `"all"`, `"except"`, "apply_to_idle_sessions", "dry_run"} {
+		if !strings.Contains(out, field) {
+			t.Fatalf("describe missing %s: %s", field, out)
+		}
+	}
+	before, puts := profileStoreSnapshot(store.memStore)
+	call(set+`"value":{"tiers":["a","b"],"model":"next"}}`, true) // The second profile has neither.
+	out = call(set+`"dry_run":true,`+patch, false)
+	if !strings.Contains(out, "economy · a, b") || !strings.Contains(out, "performance · c") || strings.Count(out, "receipt: ") != 1 {
+		t.Fatal(out)
+	}
+	requireProfileStoreUnchanged(t, store.memStore, before, puts)
+	out = call(set+patch, false)
+	if !strings.Contains(out, "Saved 3 tier changes.") || strings.Count(out, "receipt: ") != 1 {
+		t.Fatal(out)
+	}
+	ps, state := storedTiers(t, s)
+	if ps.Revision != 2 || len(state.Events) != 1 || strings.Join(state.Events[0].Changed, ",") != "economy.tiers.a,economy.tiers.b,performance.tiers.c" {
+		t.Fatalf("revision %d, events %+v", ps.Revision, state.Events)
+	}
+	want := ModelTier{Launcher: "claude", Model: "next", Effort: "high", Speed: "fast", PermissionMode: "plan", Description: "Shared", Title: "Daily"}
+	if len(ps.Profiles[0].Tiers) != 3 || len(ps.Profiles[1].Tiers) != 1 || ps.Profiles[0].Tiers["keep"] != old ||
+		ps.Profiles[0].Tiers["a"] != want || ps.Profiles[0].Tiers["b"] != want || ps.Profiles[1].Tiers["c"] != want {
+		t.Fatalf("tiers: %+v", ps.Profiles)
+	}
+	before, puts = profileStoreSnapshot(store.memStore)
+	out = call(set+patch, false)
+	if !strings.Contains(out, "Nothing to change") || strings.Count(out, "receipt: ") != 1 {
+		t.Fatal(out)
+	}
+	requireProfileStoreUnchanged(t, store.memStore, before, puts)
+}

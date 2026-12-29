@@ -273,7 +273,11 @@ func (d *Domain[P]) current(ctx context.Context, entry Entry) string {
 	if entry.NoCurrent || entry.Get == nil {
 		return ""
 	}
-	v, err := entry.Get(ctx)
+	read := entry.Meta.ReceiptValue
+	if read == nil {
+		read = entry.Get
+	}
+	v, err := read(ctx)
 	if err != nil {
 		return ""
 	}

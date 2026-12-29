@@ -68,3 +68,35 @@ func todoWith(t *testing.T, s *Service, title, worker, lead string) Todo {
 	}
 	return it
 }
+
+func TestBulkTierEditMovesOnlyChangedActiveBindingsAfterSave(t *testing.T) {
+	f := newFakeHub().withMachine()
+	f.launcherList = []proto.Launcher{{Name: "fast", Model: "old"}}
+	s := newTestService(t, f)
+	tiers := map[string]ModelTier{"work": {Launcher: "fast", Model: "old", Effort: "low"}, "supervisor-work": {Launcher: "fast", Model: "lead", Effort: "high"}}
+	putTierProfiles(t, s, "economy", tiers, tiers)
+	todoWith(t, s, "Work", "worker", "leader")
+	f.setSessions("server", proto.Session{SessionID: "worker", Launcher: "fast", Model: "old", Status: proto.StatusIdle},
+		proto.Session{SessionID: "leader", Launcher: "fast", Model: "lead", Status: proto.StatusIdle})
+	set := func(profile string, dryRun bool) string {
+		t.Helper()
+		args, _ := json.Marshal(map[string]any{"action": "set", "key": "model_profiles.tiers", "dry_run": dryRun,
+			"value": map[string]any{"tiers": []string{"work", "supervisor-work"}, "model": "next", "profiles": []string{profile}, "apply_to_idle_sessions": true}})
+		r := s.Tool(t.Context(), ToolCall{Name: "persona_settings", Arguments: args, MachineID: "server", SessionID: "c1"})
+		if r.IsError {
+			t.Fatal(r.Content[0].Text)
+		}
+		return r.Content[0].Text
+	}
+	set("economy", true)
+	set("performance", false)
+	if calls := modeCalls(f, ""); len(calls) != 0 {
+		t.Fatalf("unexpected moves: %v", calls)
+	}
+	out := set("economy", false)
+	calls := modeCalls(f, "")
+	if len(calls) != 2 || calls[0]["session_id"] != "worker" || calls[0]["effort"] != "low" || calls[1]["session_id"] != "leader" || calls[1]["effort"] != "high" ||
+		calls[0]["model"] != "next" || calls[1]["model"] != "next" || !strings.Contains(out, "moved to the new model: 2") || strings.Count(out, "receipt: ") != 1 {
+		t.Fatalf("moves %v, result %s", calls, out)
+	}
+}

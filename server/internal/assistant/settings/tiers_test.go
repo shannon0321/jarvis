@@ -45,3 +45,17 @@ func TestApplyToIdleSessionsGoesWithASetAndNeverWithARemove(t *testing.T) {
 		}
 	}
 }
+
+func TestTierSelectorsAreUnambiguous(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		`{"tiers":[],"model":"m"}`, `{"tiers":["a","Bad"],"model":"m"}`,
+		`{"tier":"a","tiers":["b"],"model":"m"}`, `{"tier":"a","all":true,"model":"m"}`,
+		`{"tiers":["b"],"all":true,"model":"m"}`, `{"tiers":["a"],"except":["b"],"model":"m"}`,
+		`{"all":true,"except":["Bad"],"model":"m"}`, `{"all":true,"remove":true}`,
+	} {
+		if _, err := ParseTierEdit([]byte(raw)); err == nil {
+			t.Errorf("%s accepted", raw)
+		}
+	}
+}

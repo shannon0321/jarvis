@@ -34,6 +34,11 @@ func RenderSettingsIndex(domains []SettingsDomain) string {
 	return strings.TrimSpace(render("assistant/settings_index", struct{ Domains []SettingsDomain }{domains}))
 }
 
+// ModelTiersValue describes the selectors and fields accepted by model_profiles.tiers.
+func ModelTiersValue() string {
+	return strings.TrimSpace(render("assistant/settings_model_tiers", nil))
+}
+
 // SettingsLaunchers is the describe of persona_settings' launchers key.
 func SettingsLaunchers() string {
 	return strings.TrimSpace(render("assistant/settings_launchers", nil))

@@ -82,6 +82,7 @@ func (s *Service) setModelTiers(ctx context.Context, value json.RawMessage) (*ow
 	if err != nil {
 		return nil, err
 	}
+	ctx = context.WithValue(ctx, launcherCatalogMemoKey{}, launcherCatalogMemo{})
 	if err := proposal.CheckLaunchers(func(launcher, effort string) bool {
 		return s.acceptsEffort(ctx, "", launcher, effort)
 	}, func(launcher string) []string {
@@ -92,26 +93,30 @@ func (s *Service) setModelTiers(ctx context.Context, value json.RawMessage) (*ow
 	if err := s.checkTierContext(ctx, proposal); err != nil {
 		return nil, err
 	}
-	if proposal.Unchanged() {
+	if proposal.Unchanged() && edit.Tier != "" {
 		return &ownChange{summary: "Nothing to change: tier " + edit.Tier + " is already like that in every profile named."}, nil
 	}
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
 	return &ownChange{applyChecksProposal: true, cardText: proposal.Card, apply: func(ctx context.Context) (string, error) {
+		if proposal.Unchanged() {
+			return "Nothing to change in the selected tiers.", nil
+		}
+		ctx = context.WithValue(ctx, launcherCatalogMemoKey{}, launcherCatalogMemo{})
 		if err := s.checkTierContext(ctx, proposal); err != nil {
 			return "", err
 		}
 		var bindings []tiersync.Binding // read before the save, while the old tier still names them
 		if edit.ApplyToIdleSessions {
-			bindings = s.tierBindings(ctx, s.supervisionTiers(ctx), edit.Tier)
+			bindings = s.tierBindings(ctx, s.supervisionTiers(ctx))
 		}
-		out, err := s.saveTierEdit(ctx, proposal, ProfileActor{Kind: "assistant"})
+		out, active, err := s.saveTierEdit(ctx, proposal, ProfileActor{Kind: "assistant"})
 		if err != nil || !edit.ApplyToIdleSessions {
 			return out, err
 		}
 		sync := tiersync.New(tiersync.Dependencies{Sessions: tierSessions{s}})
-		return out + "\n" + sync.Apply(ctx, edit.Tier, s.supervisionTiers(ctx)[edit.Tier], bindings).Line(), nil
+		return out + "\n" + sync.Apply(ctx, proposal.Updates(active), bindings).Line(), nil
 	}}, nil
 }
 
@@ -198,17 +203,17 @@ func (s *Service) tierContextSettingsDetails(ctx context.Context) any {
 	return map[string]any{"context": out}
 }
 
-// tierBindings are the worker and supervisor sessions of the open tasks that run on tier name under tiers.
-func (s *Service) tierBindings(ctx context.Context, tiers supervision.Tiers, name string) []tiersync.Binding {
+// tierBindings are the worker and supervisor sessions of open tasks under the pre-edit tiers.
+func (s *Service) tierBindings(ctx context.Context, tiers supervision.Tiers) []tiersync.Binding {
 	var out []tiersync.Binding
 	workerTier := s.todoWorkerTier(ctx)
 	for _, t := range s.todosWhere(ctx, "*", func(t *Todo) bool { return t.DoneAt == nil }) {
 		tier := workerTier(tiers, t)
-		if w, ok := workerAgent(t); ok && tier == name {
-			out = append(out, tiersync.Binding{TodoID: t.ID, Role: tiersync.RoleWorker, Machine: w.MachineID, Session: w.SessionID, Tier: name})
+		if w, ok := workerAgent(t); ok {
+			out = append(out, tiersync.Binding{TodoID: t.ID, Role: tiersync.RoleWorker, Machine: w.MachineID, Session: w.SessionID, Tier: tier})
 		}
-		if l, ok := t.SupervisorAgent(); ok && supervision.SupervisorPreset(tiers, tier) == name {
-			out = append(out, tiersync.Binding{TodoID: t.ID, Role: tiersync.RoleSupervisor, Machine: l.MachineID, Session: l.SessionID, Tier: name})
+		if l, ok := t.SupervisorAgent(); ok {
+			out = append(out, tiersync.Binding{TodoID: t.ID, Role: tiersync.RoleSupervisor, Machine: l.MachineID, Session: l.SessionID, Tier: supervision.SupervisorPreset(tiers, tier)})
 		}
 	}
 	return out
@@ -262,7 +267,7 @@ func (s *Service) saveTierContext(ctx context.Context, profile, tier string, ver
 	if err := s.checkTierContext(ctx, proposal); err != nil {
 		return http.StatusBadRequest, err
 	}
-	_, err = s.saveTierEdit(ctx, proposal, actor)
+	_, _, err = s.saveTierEdit(ctx, proposal, actor)
 	if err == nil {
 		return http.StatusOK, nil
 	}
@@ -279,25 +284,25 @@ func (s *Service) checkTierContext(ctx context.Context, proposal settings.TierPr
 	})
 }
 
-func (s *Service) saveTierEdit(ctx context.Context, proposal settings.TierProposal, actor ProfileActor) (string, error) {
+func (s *Service) saveTierEdit(ctx context.Context, proposal settings.TierProposal, actor ProfileActor) (result, active string, err error) {
 	s.models.mu.Lock()
 	defer s.models.mu.Unlock()
 	ps, seeded, err := s.modelProfilesLocked(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	now := time.Now().UTC()
 	tiers := tierProfiles(ps.Profiles)
 	changed, err := proposal.Apply(tiers, ps.Revision, now)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	for i, p := range tiers {
 		ps.Profiles[i].Tiers, ps.Profiles[i].UpdatedAt = p.Tiers, p.UpdatedAt
 	}
 	state, err := s.readModelProfileState(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if seeded {
 		s.catalog.SeedProfile(&state)
@@ -305,10 +310,10 @@ func (s *Service) saveTierEdit(ctx context.Context, proposal settings.TierPropos
 	state.Record(ModelProfileEvent{At: now, Action: "save", By: actor, Changed: changed})
 	ps.Revision++
 	if err := s.putModelProfileSettings(ctx, map[string]any{models.ProfilesKey: ps, models.ProfileStateKey: state}); err != nil {
-		return "", err
+		return "", "", err
 	}
 	s.ProfileChanged(ctx)
-	return proposal.Result(tiers, state.Active), nil
+	return proposal.Result(tiers, state.Active), state.Active, nil
 }
 
 // getModelTiers lists the tiers of every profile, storing the templates on the first read: a tier runs only once its
@@ -330,9 +335,18 @@ func (s *Service) getModelTiers(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
-	tiers := tierProfiles(ps.Profiles)
-	for i := range tiers {
-		tiers[i].Active = tiers[i].ID == state.Active
+	return settings.FormatTiers(tierProfiles(ps.Profiles), state.Active), nil
+}
+
+// A receipt must not save template profiles during a dry run or before a failed edit.
+func (s *Service) tierReceipt(ctx context.Context) (string, error) {
+	ps, ok, err := s.readModelProfiles(ctx)
+	if err != nil || !ok {
+		return "", err
 	}
-	return settings.FormatTiers(tiers, state.Active), nil
+	state, err := s.readModelProfileState(ctx)
+	if err != nil {
+		return "", err
+	}
+	return settings.FormatTiers(tierProfiles(ps.Profiles), state.Active), nil
 }

@@ -547,6 +547,29 @@ func (s *Service) providerModels(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-models_launchers.err_no_models"))
 		return
 	}
+	machine, err := s.providerMachine(ctx, name, r.URL.Query().Get("machine"))
+	if err != nil {
+		apierr.Write(w, http.StatusNotFound, err)
+		return
+	}
+	if machine == "" {
+		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-models_launchers.err_all_offline"))
+		return
+	}
+	res, err := s.askLauncherModels(ctx, machine, name, r.URL.Query().Get("refresh") == "1")
+	if err != nil {
+		writeLauncherModelsErr(w, err)
+		return
+	}
+	apierr.WriteJSON(w, struct {
+		proto.LauncherModels
+		Machine string `json:"machine"`
+	}{s.withCustomModels(ctx, machine, name, res), machine})
+}
+
+// providerMachine chooses an online source for the model picker and settings.
+// An empty machine means the launcher exists but all its computers are offline.
+func (s *Service) providerMachine(ctx context.Context, name, want string) (string, error) {
 	found, everywhere := name == "claude", name == "claude"
 	var has []string
 	for _, v := range s.launcherViews(ctx) {
@@ -554,8 +577,7 @@ func (s *Service) providerModels(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if v.Kind == "api" {
-			apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-models_launchers.err_api_no_models"))
-			return
+			return "", i18n.Err("assistant-models_launchers.err_api_no_models")
 		}
 		found = true
 		if compat.Source(v.Source) == "persona" { // personad launch runs on every computer in the provider's scope
@@ -572,8 +594,7 @@ func (s *Service) providerModels(w http.ResponseWriter, r *http.Request) {
 		has = append(has, v.Machines...)
 	}
 	if !found {
-		apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-models_launchers.err_no_provider"))
-		return
+		return "", i18n.Err("assistant-models_launchers.err_no_provider")
 	}
 	if everywhere {
 		has = has[:0]
@@ -581,20 +602,26 @@ func (s *Service) providerModels(w http.ResponseWriter, r *http.Request) {
 			has = append(has, d.ID)
 		}
 	}
-	machine, ok := s.pickMachine(ctx, has, r.URL.Query().Get("machine"))
-	if !ok {
-		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-models_launchers.err_all_offline"))
-		return
-	}
-	res, err := s.askLauncherModels(ctx, machine, name, r.URL.Query().Get("refresh") == "1")
+	machine, _ := s.pickMachine(ctx, has, want)
+	return machine, nil
+}
+
+// localLauncherModels reads the same native projection as the picker, without remembered typed IDs.
+func (s *Service) localLauncherModels(ctx context.Context, name, want string) (string, proto.LauncherModels, error) {
+	ctx, cancel := context.WithTimeout(ctx, modelcatalog.ManagerReadTimeout)
+	defer cancel()
+	machine, err := s.providerMachine(ctx, name, want)
 	if err != nil {
-		writeLauncherModelsErr(w, err)
-		return
+		return "", proto.LauncherModels{}, err
 	}
-	apierr.WriteJSON(w, struct {
-		proto.LauncherModels
-		Machine string `json:"machine"`
-	}{s.withCustomModels(ctx, machine, name, res), machine})
+	if machine == "" {
+		return "", proto.LauncherModels{}, i18n.Err("assistant-models_launchers.err_all_offline")
+	}
+	rows, err := s.askLauncherModels(ctx, machine, name, false)
+	if err != nil {
+		return "", proto.LauncherModels{}, errors.New("launcher_models_unavailable")
+	}
+	return machine, rows, nil
 }
 
 // writeLauncherModelsErr answers a failed /model list: a node too old to list them is 404 like an older hub (the apps

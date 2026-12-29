@@ -24,6 +24,7 @@ import (
 // LauncherControl connects the settings tool to the Web editor's transactions
 // and the Manager's native owner approval coordinator.
 type LauncherControl struct {
+	LocalModels  func(ctx context.Context, name, want string) (string, proto.LauncherModels, error)
 	Approve      func(context.Context, proto.Interaction, approval.Operation) (approval.Outcome, error)
 	Random       func(int) string
 	Validate     func(context.Context, LauncherInput) error
@@ -51,9 +52,9 @@ func (c LauncherControl) mainLauncher(ctx context.Context, name string) bool {
 }
 
 func LauncherSetting() assistantwire.Setting {
-	return assistantwire.Setting{Key: "launchers", Title: "Managed launchers", Actions: []string{"list", "get", "add", "set", "sync", "remove", "test", "restore", "import"},
+	return assistantwire.Setting{Key: "launchers", Title: "Launchers", Actions: []string{"list", "get", "add", "set", "sync", "remove", "test", "restore", "import"},
 		DryRun: assistantwire.DryRunCardPreview,
-		About:  "Managed gateways and model counts, hidden shell launchers and shell alias imports. Add, remove, import, base_url, key, header and env changes require a native owner card.",
+		About:  "Get {name} for a local CLI's model IDs and efforts or a managed gateway's details. List shows managed gateways, counts and hidden shell launchers. Add, remove, import, base_url, key, header and env changes require a native owner card.",
 		Value:  "{name, display_name?, share?, scope_machines?, own_service?, catalog_only?, delivery?, base_url?, key_mode?, models?, tier models, context_policy?, model_context_policies?, proxy?, timeout_ms?, header_names?, env_names?, machine_key_modes?}; context policies take positive integer context_window_tokens and auto_compact_tokens; omit either to inherit. Add also needs model (share: selected defaults own_service to use unless set); test takes {name, models?} (up to 8, at once, 8 s each); restore {name}; import {machine, alias?, hide_aliases?}. Never supply credentials."}
 }
 
@@ -160,6 +161,21 @@ func launcherResult(value any) proto.ToolResult {
 	return out
 }
 
+func localLauncherResult(name, machine string, catalog proto.LauncherModels) proto.ToolResult {
+	type model struct {
+		ID            string            `json:"id"`
+		Efforts       []string          `json:"efforts,omitempty"`
+		DefaultEffort string            `json:"default_effort,omitempty"`
+		Resolved      string            `json:"resolved,omitempty"`
+		Variants      map[string]string `json:"variants,omitempty"`
+	}
+	rows := make([]model, 0, len(catalog.Models))
+	for _, m := range catalog.Models {
+		rows = append(rows, model{m.ID, m.Efforts, m.DefaultEffort, m.Resolved, m.Variants})
+	}
+	return launcherResult(map[string]any{"name": name, "machine": machine, "agent": catalog.Agent, "models": rows, "locked": catalog.Locked})
+}
+
 func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCall, raw json.RawMessage, c LauncherControl, lang i18n.Lang) proto.ToolResult {
 	var asked struct {
 		Action string `json:"action"`
@@ -189,14 +205,21 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 		return launcherResult(d.withHidden(ctx, map[string]any{"launchers": out}))
 	}
 	i := slices.IndexFunc(list, func(l StoredLauncher) bool { return l.Name == v.Name })
+	if action == "get" {
+		if i >= 0 {
+			return launcherResult(d.launcherDetail(ctx, list[i]))
+		}
+		machine, catalog, err := c.LocalModels(ctx, v.Name, call.MachineID)
+		if err != nil {
+			return proto.TextResult(i18n.English(err), true)
+		}
+		return localLauncherResult(v.Name, machine, catalog)
+	}
 	var old *StoredLauncher
 	if i >= 0 {
 		old = &list[i]
 	} else if action != "add" {
 		return proto.TextResult("launcher_not_managed", true)
-	}
-	if action == "get" {
-		return launcherResult(d.launcherDetail(ctx, *old))
 	}
 	if action == "add" && (old != nil || c.Taken(ctx, list, v.Name)) {
 		return proto.TextResult("launcher_name_taken", true)

@@ -19,7 +19,11 @@ func (d *Domain[P]) describe(ctx context.Context, key string, entries []Entry) (
 	if key == "" {
 		return "", errors.New("describe takes a key (list shows the domains, list with a prefix their keys)")
 	}
+	var matches []string
 	for _, e := range entries {
+		if strings.HasPrefix(e.Key, key+".") {
+			matches = append(matches, e.Key)
+		}
 		if e.Key != key {
 			continue
 		}
@@ -48,6 +52,9 @@ func (d *Domain[P]) describe(ctx context.Context, key string, entries []Entry) (
 		return "", err
 	}
 	for _, st := range hub {
+		if strings.HasPrefix(st.Key, key+".") {
+			matches = append(matches, st.Key)
+		}
 		if st.Key == key {
 			in := prompts.SettingsDescribe{Key: st.Key, Title: st.Title, About: st.About, Actions: strings.Join(st.Actions, ", "),
 				Value: st.Value, Risk: st.Risk, Applies: st.Applies, Schema: string(st.Schema), Current: st.Current, Relayed: true,
@@ -57,6 +64,9 @@ func (d *Domain[P]) describe(ctx context.Context, key string, entries []Entry) (
 			}
 			return prompts.RenderSettingsDescribe(in), nil
 		}
+	}
+	if len(matches) > 0 {
+		return "", fmt.Errorf("no setting %q. Did you mean %s?", key, strings.Join(matches, ", "))
 	}
 	return "", fmt.Errorf("no setting %q (list shows the domains, list with a prefix their keys)", key)
 }

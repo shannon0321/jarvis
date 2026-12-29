@@ -205,6 +205,21 @@ func TestContextPolicySettingsToolReportsAndRefusesBeforeSaving(t *testing.T) {
 		t.Fatalf("settings refusal = %+v", refused)
 	}
 	checkReport(tool("get", ""))
+
+	bulk := tool("set", `{"tiers":["standard","review"],"profiles":["economy"],"launcher":"codex","context_policy":{"auto_compact_tokens":150000}}`)
+	if bulk.IsError {
+		t.Fatal(bulk.Content[0].Text)
+	}
+	ps, _ := storedTiers(t, s)
+	for _, name := range []string{"standard", "review"} {
+		tier, _ := tierOf(ps, "economy", name)
+		if tier.ContextPolicy == nil || tier.ContextPolicy.AutoCompactTokens == nil || *tier.ContextPolicy.AutoCompactTokens != 150000 {
+			t.Errorf("%s policy: %+v", name, tier.ContextPolicy)
+		}
+	}
+	if other, _ := tierOf(ps, "performance", "review"); other.ContextPolicy != nil {
+		t.Fatalf("edited another profile: %+v", other)
+	}
 }
 
 func TestContextPolicyLauncherSavesFromNodeCatalog(t *testing.T) {

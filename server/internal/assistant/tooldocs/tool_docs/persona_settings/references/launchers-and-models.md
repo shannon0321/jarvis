@@ -2,7 +2,15 @@
 summary: Managing launchers (add/set/sync/import/restore) and model use bindings (models.<use>) in persona_settings.
 ---
 
-# `persona_settings`: managed launchers and model uses
+# `persona_settings` launchers, tiers and model uses
+
+## Local launchers (Main only)
+
+Use `{"action":"get","key":"launchers","value":{"name":"codex"}}` for the local CLI catalog. The result names the online computer and lists model IDs with supported efforts and default effort where available.
+
+## Agent presets (`model_profiles.tiers`)
+
+Set one `tier`, a list of `tiers`, or `all: true` with optional `except`. For example, `{"action":"set","key":"model_profiles.tiers","dry_run":true,"value":{"all":true,"except":["review"],"model":"example","effort":"high"}}` previews a single atomic edit. Supply `profiles` to limit it to those profile IDs. With `apply_to_idle_sessions: true`, the saved edit also moves idle sessions bound to changed tiers in the active profile.
 
 ## Managed launchers (`key: "launchers"`, Main only)
 

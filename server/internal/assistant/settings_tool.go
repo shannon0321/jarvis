@@ -213,10 +213,9 @@ func (s *Service) ownSettings() []ownSetting {
 		{Setting: Setting{Key: "model_profiles.tiers", Title: "Agent presets (the model profiles' tiers)", Actions: getSet,
 			About: "the Agent presets: each model profile's named tiers, what task_plan's tier and the New Agent " +
 				"form's presets run on (launcher, model, effort) and when to use each. An attached supervisor tries " +
-				"\"supervisor-<tier>\" for the worker's tier, then \"supervisor\", then \"simple\". Get lists every profile's tiers. Set adds, " +
-				"changes or removes one tier, in every profile unless profiles names some (a switch then keeps it)",
-			Value: settings.ModelTiersValue},
-			get: s.getModelTiers,
+				"\"supervisor-<tier>\" for the worker's tier, then \"supervisor\", then \"simple\". Get lists every profile's tiers. Set saves the selected tiers together with one receipt",
+			Value: prompts.ModelTiersValue()},
+			get: s.getModelTiers, meta: settings.Meta{ReceiptValue: s.tierReceipt},
 			set: s.setModelTiers, details: s.tierContextSettingsDetails},
 		{Setting: Setting{Key: admissionSettingsKey, Title: "Execution Agent admission gate", Actions: getSet,
 			About: "the lines an execution Agent's start is checked against on every computer: enabled, load_per_core, min_memory_bytes, " +
@@ -267,7 +266,8 @@ func (s *Service) manageLaunchers(ctx context.Context, call ToolCall, raw json.R
 
 func (s *Service) launcherControl() models.LauncherControl {
 	return models.LauncherControl{
-		Approve: s.waitPreparedCard, Random: randomHex, Main: s.mainLauncherNow, Lock: &s.models.mu, ImportPreview: s.importPreview, Import: s.importAliases,
+		LocalModels: s.localLauncherModels,
+		Approve:     s.waitPreparedCard, Random: randomHex, Main: s.mainLauncherNow, Lock: &s.models.mu, ImportPreview: s.importPreview, Import: s.importAliases,
 		Validate: s.validateLauncher, CheckContext: s.checkLauncherContext, Seal: s.sealKeyReferences, Save: s.saveLauncher, Delete: s.deleteLauncher,
 		Taken: func(ctx context.Context, list []storedLauncher, name string) bool {
 			return slices.ContainsFunc(s.launcherViewsFrom(ctx, s.zshrcLaunchers(ctx, false), list), func(v LauncherView) bool { return v.Name == name })

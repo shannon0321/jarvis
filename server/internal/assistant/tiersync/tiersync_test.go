@@ -50,7 +50,7 @@ func TestOnlyIdleSessionsOnTheTiersLauncherMoveToItsNewModel(t *testing.T) {
 	}
 	bindings = append(bindings, Binding{TodoID: "todo_1", Role: RoleSupervisor, Machine: "desk", Session: "s-lead", Tier: "work"},
 		Binding{TodoID: "todo_2", Role: RoleWorker, Machine: "desk", Session: "s-idle", Tier: "simple"})
-	r := New(Dependencies{Sessions: f}).Apply(t.Context(), "work", assistantwire.ModelTier{Launcher: "gateway", Model: "new", Effort: "high"}, bindings)
+	r := New(Dependencies{Sessions: f}).Apply(t.Context(), map[string]assistantwire.ModelTier{"work": {Launcher: "gateway", Model: "new", Effort: "high"}}, bindings)
 	if strings.Join(f.applied, " ") != "desk/s-idle=new@high desk/s-lead=new@high" || len(r.Updated) != 2 || len(r.Skipped) != 7 {
 		t.Fatalf("applied %v report %+v", f.applied, r)
 	}

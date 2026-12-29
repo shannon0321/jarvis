@@ -478,3 +478,40 @@ func TestManagedLauncherSettingsRestoreImportAndOwnerTypedHeaders(t *testing.T) 
 		t.Fatal("unmasked history")
 	}
 }
+
+func TestLocalLauncherSettingsUsePickerCatalog(t *testing.T) {
+	s, f, _ := modelService(t)
+	setSettings(t, s, func(v *Settings) { v.Main = "main"; v.MachineID = "server"; v.MainMachineID = "server" })
+	f.launcherList = []proto.Launcher{
+		{Name: "codex", Source: "path", AgentType: "codex"},
+		{Name: "agy", Source: "agy", AgentType: "agy"},
+		{Name: "local-wrapper", Source: "zshrc", AgentType: "claude"},
+	}
+	f.agentModels = map[string][]proto.AgentModel{
+		"codex":         {{ID: "code-model", Efforts: []string{"low", "high"}, DefaultEffort: "high"}},
+		"agy":           {{ID: "local-model", Efforts: []string{"high"}}},
+		"local-wrapper": {{ID: "alias", Resolved: "resolved", Efforts: []string{"low"}}},
+	}
+	get := func(name string) proto.ToolResult {
+		return s.Tool(t.Context(), ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "main", Arguments: json.RawMessage(`{"action":"get","key":"launchers","value":{"name":"` + name + `"}}`)})
+	}
+	for _, l := range f.launcherList {
+		r := get(l.Name)
+		var got struct {
+			Name, Machine string
+			Models        []proto.AgentModel
+		}
+		if r.IsError || json.Unmarshal(r.StructuredContent, &got) != nil || got.Name != l.Name || got.Machine != "server" || string(r.StructuredContent) != r.Content[0].Text {
+			t.Fatalf("%s: %+v", l.Name, r)
+		}
+		want := machineModels(t, s, "server", l.Name).Models
+		if len(want) == 0 || !slices.EqualFunc(got.Models, want, func(a, b proto.AgentModel) bool {
+			return a.ID == b.ID && a.Resolved == b.Resolved && slices.Equal(a.Efforts, b.Efforts) && a.DefaultEffort == b.DefaultEffort
+		}) {
+			t.Fatalf("%s: settings %+v, picker %+v", l.Name, got.Models, want)
+		}
+	}
+	if r := get("unknown"); !r.IsError {
+		t.Fatalf("unknown launcher: %+v", r)
+	}
+}

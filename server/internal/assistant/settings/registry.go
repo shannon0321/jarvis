@@ -41,6 +41,8 @@ type Meta struct {
 	Applies   string          // when a change takes effect; empty: once saved
 	Preflight string          // what is checked before a change is saved
 	Schema    json.RawMessage // the value's JSON Schema, when it has one
+	// ReceiptValue reads without side effects when an explicit get initializes the setting.
+	ReceiptValue func(context.Context) (string, error)
 	// Raw reads the value as set takes it back: with it each change answers with a revert_token.
 	Raw func(context.Context) (json.RawMessage, error)
 }
