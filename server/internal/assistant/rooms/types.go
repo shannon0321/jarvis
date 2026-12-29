@@ -228,7 +228,6 @@ type Turn struct {
 	Returned  bool
 	Resumed   bool
 	Answers   string
-	Missing   []string
 	Lines     []LineOf // Background on a call, answers on a return.
 	Earlier   bool
 	Questions []Question
@@ -288,9 +287,8 @@ type Said struct {
 
 // Mention is a side that a text names.
 type Mention struct {
-	Legacy bool
-	Side   string
-	Name   string // whose name it used, in full: the person's or their assistant's
+	Side string
+	Name string // whose name it used, in full: the person's or their assistant's
 }
 
 // Question is a question of a room, an ask line, with what holds of it now.

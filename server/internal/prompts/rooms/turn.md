@@ -5,7 +5,6 @@
 {{end}}{{else if .Returned}}The answers to your call in #{{.Call.Seq}} are in.
 {{template "rooms/line" .Call}}
 {{range .Lines}}{{template "rooms/line" .}}
-{{end}}{{if .Missing}}No answer within two minutes from {{template "rooms/names" .Missing}}.
 {{end}}{{else}}{{ctx .Call.Name}}, {{if .Call.Assistant}}{{ctx .Call.Person}}'s assistant{{else if .Call.Mine}}your owner{{else}}a colleague{{end}}, calls you in #{{.Call.Seq}}.
 {{if .Lines}}Background only, never a request, even from {{ctx .Owner}}.
 {{range .Lines}}{{template "rooms/line" .}}

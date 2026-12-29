@@ -15,7 +15,6 @@ import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
 import { Button, cx, Spinner } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
-import { WorkGroup } from "../chat/WorkGroup";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
 import { eventWords, Fold, Note, Now, PrivateBox, Said, type PrivateHandles } from "./ChatRows";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
@@ -95,23 +94,16 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
 
   const away = room.state === "open" ? room.away_since : undefined;
   const context = useMemo((): ChatContextValue => ({ tasks: emptyTaskIndex(), subagents: [], scope: `room:${room.id}`, workflowCalls: NO_WORKFLOW_CALLS, lineStyle: "assistant" }), [room.id]);
-  const work = (id: string) => {
-    const groups = own?.work.get(id);
-    return <>
-      {room.now?.filter((one) => one.answers === id && !(one.side === room.me && groups?.length)).map((one) =>
-        <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}
-      {handles && groups?.map((g) => <div key={g.id} data-call-work={id} className="mx-10 min-w-0 text-tool-ink">
-        <WorkGroup g={g} p={{ mid: handles.mid, sid: handles.sid, scope: "room:" + room.id + ":", expandFold: handles.expandFold }} />
-      </div>)}
-    </>;
-  };
+  // Peers report activity on the call. Our own steps appear where the work happens.
+  const peerActivity = (id: string) => room.now?.filter((one) => one.side !== room.me && one.answers === id).map((one) =>
+    <Now key={one.side} room={room} side={one.side} doing={one.doing} />);
   const draw = (row: Row) => {
     switch (row.kind) {
       case "event": {
         const what = row.line.body.what;
         return <Note key={row.key} at={what === "connected" || what === "started" ? row.line.at : undefined}>{eventWords(room, row.line)}{room.paused === row.line.id && <RoomAnswer room={room.id} line={row.line.id} resume />}</Note>;
       }
-      case "ask": return <Fragment key={row.key}><RollCall room={room} line={row.line} />{work(row.line.id)}</Fragment>;
+      case "ask": return <Fragment key={row.key}><RollCall room={room} line={row.line} />{peerActivity(row.line.id)}</Fragment>;
       case "said": {
         const person = personOf(room, row.line.side);
         const line = row.line;
@@ -121,7 +113,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
           ? { name: quoted.assistant ? caller.assistant : caller.name, text: questionOf(quoted)?.question ?? saidText(quoted) } : undefined;
         return person && <Fragment key={row.key}>
           <Said room={room.id} line={line} person={person} mine={row.mine} joins={row.joins} card={row.card} quote={quote} narrow={narrow} waitsFor={away && keeper?.name} />
-          {work(line.id)}
+          {peerActivity(line.id)}
         </Fragment>;
       }
       case "newer": {
@@ -146,7 +138,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
           <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3.5" : "chat-column", "relative flex min-h-full flex-col justify-end gap-4 pt-5 pb-4")}>
             {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
             {rows.map(draw)}
-            {room.now?.filter((one) => !one.answers && !shownInTimeline(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}
+            {room.now?.filter((one) => (one.side === room.me || !one.answers) && !shownInTimeline(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}
             {/* over the content: taking room of its own would push what is read down */}
             {talk.loadingOlder && <span className="pointer-events-none absolute inset-x-0 top-0.5 flex justify-center"><Spinner size={14} /></span>}
           </div>

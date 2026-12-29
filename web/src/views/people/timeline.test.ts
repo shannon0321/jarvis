@@ -5,7 +5,7 @@ import { chatLines } from "../../lib/chat-lines";
 import type { TalkLine } from "../../lib/room-talk";
 import type { Item } from "../../lib/types";
 import type { WorkNode } from "../../lib/work-groups";
-import { callWork, privateBlocks, timeline, type Block, type Row } from "./timeline";
+import { privateBlocks, timeline, type Block, type Row } from "./timeline";
 
 const ME = "side_a", BOB = "side_b";
 const at = (minute: number) => new Date(Date.UTC(2030, 0, 1, 12, minute)).toISOString();
@@ -24,7 +24,7 @@ const shape = (rows: Row[]): string[] => rows.map((row) =>
 describe("the owner's private conversation", () => {
   const item = (n: number, role: string, kind: string, more: Partial<Item> = {}) => ({ id: `i${n}`, seq: n, ts: at(n), role, kind, ...more }) as Item;
 
-  it("keeps only the private input and its own answer", () => {
+  it("keeps room work without repeating public words alongside a private exchange", () => {
     const items = [
       item(1, "user", "text", { text: "the room's lines", source: { kind: "room", turn_id: "room:test:call" } as Item["source"] }),
       item(2, "assistant", "tool_use", { tool_name: "mcp__persona__knowledge_search", tool_use_id: "t1", tool_input: { query: "x" } }),
@@ -37,7 +37,7 @@ describe("the owner's private conversation", () => {
       item(8, "assistant", "text", { text: "I have seen to it." }),
     ];
     const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
-    expect(blocks.map((block) => block.kind === "words" ? `${block.words.by}:${block.words.text}` : block.kind)).toEqual(["owner:Can we promise it?", "assistant:Yes."]);
+    expect(blocks.map((block) => block.kind === "words" ? `${block.words.by}:${block.words.text}` : block.kind)).toEqual(["work", "owner:Can we promise it?", "assistant:Yes."]);
   });
 
   it("does not say again as a step what the assistant wrote into the chat; what it read and what failed stay", () => {
@@ -53,8 +53,7 @@ describe("the owner's private conversation", () => {
     ];
     const names = (node: WorkNode): string[] => node.kind === "group" ? node.children.flatMap(names) : node.step.kind === "tool" ? [node.step.use.tool_use_id!] : [];
     const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
-    expect(blocks).toEqual([]);
-    expect(callWork(chatLines(items, { role: "assistant" })).get("call")?.flatMap(names)).toEqual(["r1", "s1"]);
+    expect(blocks.flatMap((block) => block.kind === "work" ? names(block.group) : [block.kind])).toEqual(["r1", "s1"]);
   });
 
   it("omits an internal continuation with no private owner input", () => {

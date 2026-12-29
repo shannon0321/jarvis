@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
@@ -13,21 +12,24 @@ import (
 const (
 	stopAfter      = 3
 	groupStopAfter = stopAfter
-	answerWindow   = 2 * time.Minute
 )
 
 // A call consumes one place regardless of the number of recipients. An
 // answer has its own identity and never needs to address its caller.
 type conversation struct {
 	calls   map[string][]Mention
+	answers map[string][]roomstore.Line
 	paused  bool
 	pause   string
 	blocked map[string]bool
-	resumed map[string]time.Time
+	resumed map[string]bool
 }
 
 func classify(t []roomstore.Line) conversation {
-	c := conversation{calls: map[string][]Mention{}, blocked: map[string]bool{}, resumed: map[string]time.Time{}}
+	c := conversation{
+		calls: map[string][]Mention{}, answers: map[string][]roomstore.Line{},
+		blocked: map[string]bool{}, resumed: map[string]bool{},
+	}
 	count := 0
 	var pause string
 	var pending []string
@@ -45,18 +47,21 @@ func classify(t []roomstore.Line) conversation {
 			count = min(stopAfter, len(pending))
 			for _, id := range pending[:count] {
 				delete(c.blocked, id)
-				c.resumed[id] = l.At
+				c.resumed[id] = true
 			}
 			pending = pending[count:]
 		case assistantwire.RoomKindSaid:
+			body := saidBody(l)
 			if !l.Assistant {
 				count, pause, pending = 0, "", nil
+			} else if l.Seq != 0 && c.calls[body.Answers] != nil {
+				c.answers[body.Answers] = append(c.answers[body.Answers], l)
 			}
 			var names []assistantwire.RoomPerson
 			if len(l.Names) == 0 || json.Unmarshal(l.Names, &names) != nil {
 				continue
 			}
-			recipients := Calls(saidBody(l).Text, l.Side, l.Assistant, names)
+			recipients := Calls(body.Text, l.Side, l.Assistant, names)
 			if len(recipients) == 0 {
 				continue
 			}
@@ -95,38 +100,28 @@ func continued(l roomstore.Line) string {
 
 // nextTurn reads the first unhandled request. It leaves later calls on the
 // numbered log, including ones arriving while another turn is busy.
-func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string, now time.Time) (Turn, int64, time.Time) {
+func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (Turn, int64) {
 	c := classify(t)
-	var due time.Time
 	for i, l := range t {
 		if l.Seq == 0 || c.blocked[l.ID] {
 			continue
 		}
 		calls := c.calls[l.ID]
 		if l.Assistant && l.Side == me && len(calls) > 0 && !l.Collected {
-			start := l.At
-			if at, ok := c.resumed[l.ID]; ok {
-				start = at
-			}
-			deadline := start.Add(answerWindow)
-			answers, missing := answersFor(l, calls, t[i+1:], deadline, !now.Before(deadline))
-			if len(missing) == 0 || !now.Before(deadline) {
-				return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Returned: true, Lines: linesOf(answers, r, me), Missing: missing}, r.Heard, due
-			}
-			if due.IsZero() || deadline.Before(due) {
-				due = deadline
+			if answers := c.answersFor(l.ID); answers != nil {
+				return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Returned: true, Lines: linesOf(answers, r, me)}, r.Heard
 			}
 		}
-		_, resumed := c.resumed[l.ID]
+		resumed := c.resumed[l.ID]
 		if l.Seq <= r.Heard && (!resumed || l.Collected) {
 			continue
 		}
 		if l.Call != "" && l.Side == me {
-			return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Result: l.Todo, Answers: l.Call}, l.Seq, due
+			return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Result: l.Todo, Answers: l.Call}, l.Seq
 		}
 		if l.Kind == assistantwire.RoomKindEvent && eventBody(l).What == assistantwire.RoomAskClosed {
 			if q := find(qs, eventBody(l).Ask); q != nil && q.line.Side == me && q.closed != nil && q.closed.ID == l.ID {
-				return Turn{Call: linesOf([]roomstore.Line{q.line}, r, me)[0], Questions: []Question{q.view(me, peopleOf(r))}}, l.Seq, due
+				return Turn{Call: linesOf([]roomstore.Line{q.line}, r, me)[0], Questions: []Question{q.view(me, peopleOf(r))}}, l.Seq
 			}
 		}
 		if !slices.ContainsFunc(calls, func(m Mention) bool { return m.Side == me }) {
@@ -141,36 +136,23 @@ func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string, n
 		if l.Side == me && !l.Assistant {
 			turn.Owner = &OwnerLine{ID: l.ID, Text: turn.Call.Text}
 		}
-		return turn, l.Seq, due
+		return turn, l.Seq
 	}
-	return Turn{}, r.Heard, due
+	return Turn{}, r.Heard
 }
 
-func answersFor(call roomstore.Line, recipients []Mention, later []roomstore.Line, deadline time.Time, expired bool) ([]roomstore.Line, []string) {
+// answersFor returns the first reply from each recipient once all have answered.
+func (c conversation) answersFor(call string) []roomstore.Line {
+	replies := c.answers[call]
 	var answers []roomstore.Line
-	var missing []string
-	for _, m := range recipients {
-		var answer roomstore.Line
-		for _, l := range later {
-			if l.At.After(deadline) || l.Side != m.Side || !l.Assistant || l.Kind != assistantwire.RoomKindSaid || l.Seq == 0 {
-				continue
-			}
-			id := saidBody(l).Answers
-			if id == call.ID {
-				answer = l
-				break
-			}
-			if expired && m.Legacy && id == "" && answer.ID == "" {
-				answer = l
-			}
+	for _, m := range c.calls[call] {
+		i := slices.IndexFunc(replies, func(l roomstore.Line) bool { return l.Side == m.Side })
+		if i < 0 {
+			return nil
 		}
-		if answer.ID == "" {
-			missing = append(missing, m.Name)
-		} else {
-			answers = append(answers, answer)
-		}
+		answers = append(answers, replies[i])
 	}
-	return answers, missing
+	return answers
 }
 
 // DeliveryID distinguishes results while retaining the original call as the

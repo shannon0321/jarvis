@@ -50,36 +50,24 @@ const firstTs = (node: WorkNode): string | undefined =>
 /** A call that put words into the chat: they stand in it as the assistant's line, so no step says it again. */
 const saidInChat = (step: Step) => step.kind === "tool" && Boolean(step.result) && !workToolFailed(step.result) && personaCall(step.use)?.tool.did === "chat_change";
 
-/** The assistant's private conversation as blocks: what the owner wrote there, what the assistant did and wrote. */
+/** Room turns contribute only their work, at the time of each group. The call and reply are already public lines. */
 export function privateBlocks(lines: readonly ChatLine[]): Block[] {
   return lines.flatMap((line): Block[] => {
     if (line.kind !== "segment") return [];
     const { seg, live } = line, user = seg.user, out: Block[] = [];
-    if (!user || user.injected || user.source || !user.text && !user.images.length) return [];
-    out.push({ kind: "words", id: user.id, ts: user.ts, words: { by: "owner", text: user.text, images: user.images } });
+    if (!user) return [];
+    const roomTurn = user.source?.kind === ROOM_SOURCE && user.source.turn_id;
+    if (!roomTurn) {
+      if (user.injected || user.source || !user.text && !user.images.length) return [];
+      out.push({ kind: "words", id: user.id, ts: user.ts, words: { by: "owner", text: user.text, images: user.images } });
+    }
     for (const node of workBlocks(seg.steps.filter((step) => !saidInChat(step)), { live, turnStart: seg.start })) {
       if (node.kind === "group") out.push({ kind: "work", id: node.id, ts: firstTs(node), group: node });
-      else if (node.step.kind === "text" && node.step.item.text) out.push({ kind: "words", id: node.step.id, ts: node.step.item.ts, words: { by: "assistant", text: node.step.item.text } });
+      else if (!roomTurn && node.step.kind === "text" && node.step.item.text) out.push({ kind: "words", id: node.step.id, ts: node.step.item.ts, words: { by: "assistant", text: node.step.item.text } });
     }
-    if (seg.answer?.text) out.push({ kind: "words", id: seg.answer.id, ts: seg.answer.ts, words: { by: "assistant", text: seg.answer.text } });
+    if (!roomTurn && seg.answer?.text) out.push({ kind: "words", id: seg.answer.id, ts: seg.answer.ts, words: { by: "assistant", text: seg.answer.text } });
     return out;
   });
-}
-
-/** Room steps belong to the call that started the turn. Private answers never enter this index. */
-export function callWork(lines: readonly ChatLine[]): Map<string, WorkGroupNode[]> {
-  const work = new Map<string, WorkGroupNode[]>();
-  for (const line of lines) {
-    if (line.kind !== "segment") continue;
-    const { seg, live } = line;
-    const source = seg.user?.source;
-    if (source?.kind !== ROOM_SOURCE || !source.turn_id) continue;
-    const id = source.turn_id.slice(source.turn_id.lastIndexOf(":") + 1);
-    const groups = workBlocks(seg.steps.filter((step) => !saidInChat(step)), { live, turnStart: seg.start })
-      .filter((node) => node.kind === "group");
-    if (groups.length) work.set(id, [...work.get(id) ?? [], ...groups]);
-  }
-  return work;
 }
 
 function rowOf(line: TalkLine, me: string): Row | Extract<Block, { kind: "kept" }> | undefined {

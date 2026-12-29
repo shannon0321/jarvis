@@ -79,7 +79,6 @@ type RoomTurn struct {
 	Opening  bool
 	Call     RoomLine
 	Returned bool
-	Missing  []string
 	Lines    []RoomLine
 	Left     bool
 	Ended    []RoomQuestion

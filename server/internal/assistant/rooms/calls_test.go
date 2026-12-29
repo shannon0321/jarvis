@@ -3,11 +3,12 @@ package rooms
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 )
 
 func TestOnlyExactCalls(t *testing.T) {
@@ -61,36 +62,48 @@ func TestRoomCallsAndReturns(t *testing.T) {
 		log = append(log, roomstore.Line{Kind: assistantwire.RoomKindTask, Side: them, Assistant: true, Seq: int64(len(log) + 1)})
 	}
 	for _, side := range []string{us, them, third} {
-		if turn, _, _ := nextTurn(log, nil, room, side, now); turn.Call.ID != "" {
+		if turn, _ := nextTurn(log, nil, room, side); turn.Call.ID != "" {
 			t.Fatal("plain line woke", side)
 		}
 	}
 	first := add(us, "@Friday what time?", "", false)
 	second := add(them, "@Friday another request", "", false)
-	turn, heard, _ := nextTurn(log, nil, room, us, now)
+	turn, heard := nextTurn(log, nil, room, us)
 	if turn.Call.ID != first || turn.Owner == nil || len(turn.Lines) != 23 {
 		t.Fatalf("wrong request or background %+v", turn)
 	}
 	room.Heard = heard
-	turn, room.Heard, _ = nextTurn(log, nil, room, us, now)
+	turn, room.Heard = nextTurn(log, nil, room, us)
 	if turn.Call.ID != second || turn.Owner != nil {
 		t.Fatal("queued call lost or trusted")
 	}
+	at := len(log)
 	call := add(us, "@Kira @Echo ready?", first, true)
 	add(them, "yes", call, true)
-	if turn, _, due := nextTurn(log, nil, room, us, now); turn.Returned || !due.Equal(now.Add(2*time.Minute)) {
-		t.Fatal("early or missing deadline")
+	add(them, "another answer", call, true)
+	add(third, "unrelated", "", true)
+	now = now.Add(10 * time.Minute)
+	if turn, _ := nextTurn(log, nil, room, us); turn.Call.ID != "" {
+		t.Fatal("partial answers woke the caller", turn)
 	}
-	if turn, _, _ := nextTurn(log, nil, room, us, now.Add(2*time.Minute)); !turn.Returned || !slices.Equal(turn.Missing, []string{"Echo"}) || len(turn.Lines) != 1 {
-		t.Fatal("incomplete timeout", turn)
+	owner := add(us, "@Friday check again", "", false)
+	peer := add(third, "@Friday are you there?", "", true)
+	turn, room.Heard = nextTurn(log, nil, room, us)
+	if turn.Call.ID != owner || turn.Owner == nil {
+		t.Fatal("pending answers blocked the owner", turn)
+	}
+	turn, room.Heard = nextTurn(log, nil, room, us)
+	if turn.Call.ID != peer || turn.Owner != nil {
+		t.Fatal("pending answers blocked the peer", turn)
 	}
 	add(third, "no", call, true)
-	turn, _, _ = nextTurn(log, nil, room, us, now)
-	if !turn.Returned || len(turn.Lines) != 2 || len(turn.Missing) != 0 {
+	turn, heard = nextTurn(log, nil, room, us)
+	if !turn.Returned || turn.Call.ID != call || heard != room.Heard ||
+		len(turn.Lines) != 2 || turn.Lines[0].Text != "yes" || turn.Lines[1].Text != "no" {
 		t.Fatal("answers", turn)
 	}
-	log[54].Collected = true
-	if turn, _, _ := nextTurn(log, nil, room, us, now); turn.Returned {
+	log[at].Collected = true
+	if turn, _ := nextTurn(log, nil, room, us); turn.Call.ID != "" {
 		t.Fatal("duplicate")
 	}
 	add(them, "@Friday continue", "", true)
@@ -111,12 +124,12 @@ func TestRoomCallsAndReturns(t *testing.T) {
 			log[i].Collected = true
 		}
 	}
-	released, _, _ := nextTurn(log, nil, room, us, now)
+	released, _ := nextTurn(log, nil, room, us)
 	if !released.Resumed || released.Call.ID != fourth {
 		t.Fatalf("lost a paused call across an intervening completion: %v", released)
 	}
 	log[len(log)-2].Collected = true
-	if again, _, _ := nextTurn(log, nil, room, us, now); again.Call.ID != "" {
+	if again, _ := nextTurn(log, nil, room, us); again.Call.ID != "" {
 		t.Fatal("resumed twice")
 	}
 	if classify(log).blocked[fourth] {

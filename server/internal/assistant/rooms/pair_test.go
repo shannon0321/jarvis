@@ -223,7 +223,7 @@ func TestLinesBothWays(t *testing.T) {
 
 // An assistant's line leaves at once; it wakes the other assistant and tells nobody's owner.
 func TestAssistantLines(t *testing.T) {
-	_, alice, bob, room := pair(t)
+	n, alice, bob, room := pair(t)
 	alice.Told, bob.Told = nil, nil
 	out, err := alice.Domain.Send(context.Background(), rooms.Say{Room: room, Text: "@Kira, when does your release go out?"})
 	if err != nil || out.Seq != 2 || out.Away {
@@ -237,10 +237,25 @@ func TestAssistantLines(t *testing.T) {
 	if len(bob.Notified) != 0 || len(alice.Told) != 0 {
 		t.Fatalf("Bob was notified %v, Alice told %+v", bob.Notified, alice.Told)
 	}
+	if due := alice.Domain.Tick(t.Context()); !due.IsZero() {
+		t.Errorf("unanswered call scheduled a wake in %s", due.Sub(n.Clock.Now()))
+	}
+	for _, elapsed := range []time.Duration{2*time.Minute + time.Second, 8 * time.Minute} {
+		n.Advance(elapsed)
+		exchange(t, bob, room)
+		if len(alice.Told) != 0 || len(bob.Told) != 1 || len(alice.Lines(room)) != 2 {
+			t.Fatalf("silence: turns %d/%d, lines %v", len(alice.Told), len(bob.Told), said(t, alice, room))
+		}
+	}
 	if _, err := bob.Domain.Send(context.Background(), rooms.Say{Room: room, Text: "Friday, at 21:30.", Answers: out.Line}); err != nil {
 		t.Fatal(err)
 	}
 	exchange(t, bob, room)
+	n.Advance(time.Minute)
+	if len(alice.Told) != 1 || !alice.Told[0].Returned || alice.Told[0].Call.ID != out.Line ||
+		len(alice.Told[0].Lines) != 1 || alice.Told[0].Lines[0].Text != "Friday, at 21:30." {
+		t.Fatalf("late answer: %+v", alice.Told)
+	}
 	want := []string{"01 Alice: connected", "02 Friday: @Kira, when does your release go out?", "03 Kira: Friday, at 21:30."}
 	same(t, said(t, alice, room), want...)
 	same(t, said(t, bob, room), want...)

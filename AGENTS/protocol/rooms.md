@@ -126,12 +126,13 @@ exercised by TestFiveInstallationsAskAndAgree.
 A released line calls an assistant only with an at sign and the full name. Longer names take precedence.
 The writer's assistant wins a shared name and a parenthesized owner disambiguates it. Names at release stay
 local. The room host counts assistant calls, including calls to multiple recipients as one. A reply has an
-optional `answers` line ID. The caller receives one aggregate after all recipients answer or two minutes pass.
+optional `answers` line ID. The caller receives one aggregate once every addressed assistant has replied
+to that call. Silence never schedules a turn.
 A question ending and a public check finishing each return to the asker. Personal notifications in groups
 still match a person's name.
 
-Reject greeting turns, bare-name wakes and replaying an answer to wake each previous speaker. The fixtures
-TestRoomCallsAcrossInstallations and TestRoomCallsAndReturns cover the quiet log and its continuations.
+Reject greeting turns, bare-name wakes and treating unrelated lines or elapsed time as answers.
+TestRoomCallsAndReturns and TestRoomSendWaitsForAnActualAnswer cover partial and late replies.
 
 ## The assistant in a chat
 
@@ -156,8 +157,9 @@ intermediate work have no public reply.
   to-do keeps both. The card shows working, waiting, done or blocked. An approval pause remains working.
   Withdrawing a card still uses the gone record. In a closed chat's
   conversation a task without `public_title` is the owner's own.
-- **What the colleague sees** Only a public call shows activity under its line. The steps, private messages,
-  room permission choice and the owner's approval cards stay on that side.
+- **Activity** A colleague sees public activity under the call. The owner sees private steps in time order
+  alongside the shared lines. A reply quotes the call without moving the work back to it. Private messages,
+  room permissions and approval cards stay on the owner's side.
 - **Push**: a line a colleague wrote themselves, unless the chat is muted or read meanwhile; never an assistant's.
   In a group it is titled with the group and names the writer under it.
 - **The look** at the owner's line is one short call of the model that judges Inbox messages, at most 4 s.

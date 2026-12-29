@@ -678,6 +678,29 @@ func (r *recorded) Write(p []byte) (int, error) {
 
 func (r *recorded) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
+func TestRoomSendWaitsForAnActualAnswer(t *testing.T) {
+	t.Parallel()
+	n := newInstallations(t)
+	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
+	room := n.connect(alice, bob)
+	friday, kira := n.chat(alice, room), n.chat(bob, room)
+	const call, reply = "@Kira when is the meeting?", "At noon."
+	alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": call}) })
+	n.readsIn(bob, kira, call)
+	n.clock.Advance(10 * time.Minute)
+	bob.turn(kira, func() { bob.reply(kira, reply) })
+
+	var next message
+	n.until("Friday receives the first turn after the call", func() bool {
+		var ok bool
+		next, ok = alice.computer.take(func(m message) bool { return m.session == friday })
+		return ok
+	})
+	if !strings.Contains(next.text, reply) || alice.woken() != 1 || len(alice.lines(room)) != 3 {
+		t.Fatalf("turns %d, lines %d, first turn %q", alice.woken(), len(alice.lines(room)), next.text)
+	}
+}
+
 // Replay the shape of a busy room from the host's log through both managers,
 // the node inputs, the colleague link and both owners' pages.
 func TestRoomCallsAcrossInstallations(t *testing.T) {

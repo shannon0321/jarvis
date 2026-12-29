@@ -382,12 +382,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		d.deps.Logf("rooms: %s: %v", room, err)
 		return
 	}
-	turn, until, due := nextTurn(talk, questions(asked, r.People), r, me, d.now())
-	var changed bool
-	d.with(room, func(l *live) { changed = l.answersDue != due; l.answersDue = due })
-	if changed {
-		d.poke()
-	}
+	turn, until := nextTurn(talk, questions(asked, r.People), r, me)
 	if turn.Call.ID == "" && r.Session != "" {
 		return
 	}

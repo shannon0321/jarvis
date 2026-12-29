@@ -84,7 +84,7 @@ func (d *Domain) message(ctx context.Context, t rooms.Turn, opening bool) (Messa
 	turn := prompts.RoomTurn{RoomPeople: people(t.Room), ID: t.OnceID, Title: title, Room: t.Room.ID, Opening: opening || t.First, Left: t.Earlier}
 
 	turn.Call = d.line(ctx, t.Call)
-	turn.Returned, turn.Missing = t.Returned, t.Missing
+	turn.Returned = t.Returned
 	for _, q := range t.Questions {
 		turn.Ended = append(turn.Ended, d.question(ctx, t.Room, q))
 	}

@@ -127,7 +127,7 @@ func Calls(text, writer string, assistant bool, people []assistantwire.RoomPerso
 		if pick.Side == "" || assistant && pick.Side == writer || slices.ContainsFunc(out, func(m Mention) bool { return m.Side == pick.Side }) {
 			continue
 		}
-		out = append(out, Mention{Side: pick.Side, Name: pick.Assistant, Legacy: !pick.Calls})
+		out = append(out, Mention{Side: pick.Side, Name: pick.Assistant})
 	}
 	return out
 }

@@ -227,6 +227,41 @@ describe("direct room actions", () => {
     expect(host.querySelector("blockquote")?.textContent).toContain("@Kira time?");
     expect(host.querySelector("[data-private]")).toBeNull();
   });
+
+  it("places room work after intervening lines and before the public reply", async () => {
+    const at = (minute: number) => new Date(Date.UTC(2030, 0, 1, 11, minute)).toISOString();
+    lines = [
+      said(1, BOB, "@Friday time?", { at: at(1) }),
+      said(2, BOB, "New update.", { at: at(2) }),
+    ];
+    items = [
+      { id: "input", seq: 1, role: "user", kind: "text", ts: at(3), text: "Room input", source: { kind: "room", turn_id: `room:${ID}:line_1` } },
+      { id: "read", seq: 2, role: "assistant", kind: "tool_use", ts: at(3), tool_name: "mcp__persona__room_read", tool_use_id: "read", tool_input: {} },
+    ];
+    const conversation = { ...room.session, title: "Room", cwd: "", origin: "room", assistant: true };
+    const order = () => [...host.querySelectorAll<HTMLElement>("[data-line], [data-work-group], [data-now]")].map(({ dataset }) => dataset.line ?? dataset.workGroup ?? dataset.now);
+    await show(open({ now: [{ side: ME, doing: "checking", answers: "line_1" }] }));
+    await act(async () => Socket.last.push({ type: "session", session: { ...conversation, status: "working", state: "working" } }));
+    await settle();
+    expect(order()).toEqual(["line_1", "line_2", "live"]);
+
+    const completed: Item[] = [
+      { id: "result", seq: 3, role: "user", kind: "tool_result", ts: at(4), tool_use_id: "read", text: "Room history" },
+      { id: "reply", seq: 4, role: "assistant", kind: "text", ts: at(5), text: "At noon." },
+    ];
+    items.push(...completed);
+    lines.push(said(3, ME, "", { at: at(5), assistant: true, body: { text: "At noon.", answers: "line_1" } }));
+    await act(async () => {
+      Socket.last.push({ type: "items", ...room.session, items: completed, from_seq: 3, to_seq: 4 });
+      Socket.last.push({ type: "session", session: { ...conversation, status: "done", state: "idle" } });
+      Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2", rows: [{ id: ID, row: open({ rev: 2 }) }] });
+    });
+    await settle();
+    expect(order()).toEqual(["line_1", "line_2", "done", "line_3"]);
+    expect(host.querySelector("[data-private] [data-trace]")).not.toBeNull();
+    expect(host.querySelector("[data-private-words]")).toBeNull();
+    expect(host.querySelector("blockquote")?.textContent).toContain("@Friday time?");
+  });
 });
 
 describe("the message box", () => {

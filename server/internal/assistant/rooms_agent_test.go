@@ -1634,7 +1634,7 @@ func TestGoldenRoomPrompts(t *testing.T) {
 	golden(t, "room_turn.reopened", prompts.RenderRoomTurn(prompts.RoomTurn{RoomPeople: people, ID: "room:room_x:4-5", Title: "Chat with Bob",
 		Room: "room_x", Opening: true, Lines: []prompts.RoomLine{bob, kira}, Call: alice, Left: true}))
 	golden(t, "room_turn.lines", prompts.RenderRoomTurn(prompts.RoomTurn{RoomPeople: people, ID: "room:room_x:2-6", Title: "Chat with Bob",
-		Room: "room_x", Call: alice, Returned: true, Lines: []prompts.RoomLine{kira}, Missing: []string{"Otto"},
+		Room: "room_x", Call: alice, Returned: true, Lines: []prompts.RoomLine{kira},
 		Waiting: []prompts.RoomTodo{{ID: "todo_x", Title: "Ask when it ships"}}}))
 	golden(t, "room_read", prompts.RenderRoomRead(prompts.RoomRead{RoomPeople: people, Room: "room_x", State: "open",
 		Cards: []prompts.RoomLine{card}, Lines: []prompts.RoomLine{bob, kira, mine}, Left: true, More: true, Next: 4})+
