@@ -35,7 +35,8 @@ func setContextBinding(s *row, binding *proto.LaunchBinding) {
 	if s.Facets != nil {
 		f = *s.Facets
 	}
-	f.ContextBinding, s.Facets = binding, &f
+	f.ContextBinding, f.NativeContext = binding, nil
+	s.Facets = &f
 }
 
 // applyContextHistoryLocked is the authority after an exported checkpoint.
@@ -72,10 +73,18 @@ func setNativeContext(s *row, n *native) {
 	row := (*proto.Session)(&s.sessionRow)
 	o := contextpolicy.Native(*row)
 	if o == nil || o.Generation != n.contextGeneration {
-		harness.StartContextGeneration(row, n.conversation, n.contextGeneration, contextpolicy.Binding(*row))
+		binding := contextpolicy.Binding(*row)
+		harness.StartContextGeneration(row, n.conversation, n.contextGeneration, binding)
 		// The host applies a preset, independently of the exact checkpoint override.
 		preset := cmp.Or(n.profile.ContextPreset, agy.ContextWindowPreset(n.profile.Window))
-		window := cmp.Or(agy.ParseContextWindowPreset(preset), n.initialWindow)
-		harness.DeclareContextWindow(row, agy.WindowForModel(cmp.Or(s.Model, n.appliedModel()), window))
+		window := agy.ParseContextWindowPreset(preset)
+		model := cmp.Or(s.Model, n.appliedModel())
+		if window == 0 && proto.SameLauncherModel(model, n.initialContext.Model) {
+			window = n.initialContext.Window
+		}
+		if window == 0 && binding != nil && proto.SameLauncherModel(model, binding.Model) && binding.Capability != nil && binding.Capability.Evidence != "" {
+			window = binding.Capability.DefaultWindowTokens
+		}
+		harness.DeclareContextWindow(row, window)
 	}
 }

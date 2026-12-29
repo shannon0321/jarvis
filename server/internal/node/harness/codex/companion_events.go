@@ -295,7 +295,8 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 			r.keepLocked()
 		}
 	case "thread/settings/updated":
-		s.row.Model, s.row.Effort = cmp.Or(e.Settings.Model, s.row.Model), cmp.Or(e.Settings.ReasoningEffort, e.Settings.Effort, s.row.Effort)
+		s.applyModel(e.Settings.Model)
+		s.row.Effort = cmp.Or(e.Settings.ReasoningEffort, e.Settings.Effort, s.row.Effort)
 	case "thread/archived", "thread/unarchived":
 		s.row.Archived, activity = method == "thread/archived", false
 		r.keepLocked()

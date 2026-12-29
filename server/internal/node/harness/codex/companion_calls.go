@@ -832,9 +832,7 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 					s.activePermission = s.threadPermission
 				}
 			}
-			if model != "" || response.Model != "" {
-				s.row.Model = cmp.Or(response.Model, model)
-			}
+			s.applyModel(cmp.Or(response.Model, model))
 			s.row.Effort = cmp.Or(response.Effort, effort)
 			if pick != nil && s.row.PendingSwitch == pick {
 				// This turn used or superseded the selection it saw at admission.

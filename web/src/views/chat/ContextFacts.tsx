@@ -26,7 +26,7 @@ export function contextFacts(session: Session, { reading, limit, rollover, compa
     rows.push([name, [value, requested, contextSource(source)].filter(Boolean).join(" · ")]);
   };
   const usable = reading.usable_window_tokens;
-  const capacity = native?.selected_window_tokens ?? (usable == null ? reading.context_window : undefined);
+  const capacity = usable == null ? reading.context_window : native?.selected_window_tokens;
   const label = t(reading.state && !usable ? "context-policy.window" : "context-policy.capacity");
   fact(label, capacity, binding?.policy.context_window_tokens, binding?.window_source);
   if (capacity !== usable) fact(t("context-policy.usable"), usable);

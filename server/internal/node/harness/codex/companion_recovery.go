@@ -339,11 +339,7 @@ func (r *Runtime) sendRecoveryTurn(ctx context.Context, s *companionSession, app
 				s.activePermission = s.threadPermission
 			}
 		}
-		if snap.model != "" {
-			s.row.Model = snap.model
-		} else if reply.Model != "" {
-			s.row.Model = reply.Model
-		}
+		s.applyModel(cmp.Or(snap.model, reply.Model))
 		if snap.effort != "" {
 			s.row.Effort = snap.effort
 		} else if reply.Effort != "" {

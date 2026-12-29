@@ -84,6 +84,23 @@ func TestAGYContextKeepsItsWindowWhenTheFirstExportNamesTheModel(t *testing.T) {
 	})
 }
 
+func TestAGYOpeningContextNeedsAMatchingWindow(t *testing.T) {
+	t.Parallel()
+	n := native{conversation: "thread", contextGeneration: "generation"}
+	open := func(model string) int64 {
+		s := row{sessionRow: sessionRow{Model: model}}
+		setNativeContext(&s, &n)
+		return contextpolicy.Project(proto.Session(s.sessionRow)).ContextWindow
+	}
+	if got := open("fixture"); got != 0 {
+		t.Fatalf("unreported window = %d", got)
+	}
+	n.initialContext = agy.ContextSnapshot{Model: "fixture", Window: 512000}
+	if open("fixture") != 512000 || open("other") != 0 {
+		t.Fatal("resumed window did not follow the exported model")
+	}
+}
+
 func TestAGYContextPolicyPartialOverrideDoesNotApplyTheLegacyWindow(t *testing.T) {
 	t.Parallel()
 	preset := proto.ContextWindowChoice{Tokens: 512000, UsableTokens: 480000, NativeSetting: "512K"}
@@ -102,11 +119,15 @@ func TestAGYContextPolicyPartialOverrideDoesNotApplyTheLegacyWindow(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := row{nativeRow: nativeRow{Main: true, Window: 256000}}
+			s := row{sessionRow: sessionRow{Model: binding.Model}, nativeRow: nativeRow{Main: true, Window: 256000}}
 			setContextBinding(&s, binding)
 			profile := (&Runtime{}).profileFor(s)
 			if profile.Window != 0 || profile.ContextPreset != tc.preset || profile.CompactOverride != tc.compact {
 				t.Fatalf("partial policy leaked the legacy checkpoint window: %+v", profile)
+			}
+			setNativeContext(&s, &native{conversation: "thread", contextGeneration: "generation", profile: profile})
+			if got := contextpolicy.Project(proto.Session(s.sessionRow)); got.ContextWindow != 512000 || got.LimitTokens != 0 {
+				t.Fatalf("catalog window before ACP usage = %+v", got)
 			}
 		})
 	}

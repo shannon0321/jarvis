@@ -7,12 +7,14 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -380,6 +382,11 @@ func TestCompanionDoesNotResumeOrReplayAfterLosingTheNativeSendReply(t *testing.
 }
 
 func TestCompanionSettingsAreAppliedOnTheNextNativeTurn(t *testing.T) {
+	home := t.TempDir()
+	const models = `{"client_version":"0.177.3","models":[{"slug":"fixture","context_window":200000},{"slug":"other-model","context_window":500000}]}`
+	if err := os.WriteFile(filepath.Join(home, "models_cache.json"), []byte(models), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct{ launcher, dialect, effort, wantEffort string }{
 		{"codex", "codex", "", "future"}, {"codex-relay", "codex", "high", "high"},
 	} {
@@ -389,7 +396,10 @@ func TestCompanionSettingsAreAppliedOnTheNextNativeTurn(t *testing.T) {
 			defer cancel()
 			node, app := companionOnFixture(t, ctx, dialect)
 			go func() {
-				app.startedThread()
+				app.answer(app.receive("initialize"), ThreadContextSource{Home: home, UserAgent: "fixture/0.177.3"})
+				app.receive("initialized")
+				app.answer(app.receive("thread/start"), map[string]any{"thread": map[string]string{"id": "thread-main"}, "model": "fixture"})
+				app.answer(app.receive("config/read"), map[string]any{"config": map[string]any{}})
 				first := app.receive("turn/start")
 				if !strings.Contains(string(first.Params), `"model":"other-model"`) ||
 					!strings.Contains(string(first.Params), `"effort":"`+tc.wantEffort+`"`) ||
@@ -417,7 +427,7 @@ func TestCompanionSettingsAreAppliedOnTheNextNativeTurn(t *testing.T) {
 			}
 			var row proto.Session
 			callFixture(t, ctx, node, "session.info", map[string]string{"session_id": id}, &row)
-			if row.Model != "fixture" || row.PendingSwitch == nil || dialect == "codex" && row.PermissionMode != proto.ModeBypass {
+			if row.Model != "fixture" || contextpolicy.Project(row).ContextWindow != 200000 || row.PendingSwitch == nil || dialect == "codex" && row.PermissionMode != proto.ModeBypass {
 				t.Fatalf("current turn was overwritten before the next input: %+v", row)
 			}
 			callFixture(t, ctx, node, "session.send", map[string]string{"session_id": id, "text": "Continue", "client_msg_id": "pick-1", "effort": tc.effort}, nil)
@@ -425,6 +435,9 @@ func TestCompanionSettingsAreAppliedOnTheNextNativeTurn(t *testing.T) {
 			callFixture(t, ctx, node, "session.info", map[string]string{"session_id": id}, &row)
 			if row.Model != "other-model" || row.Effort != tc.wantEffort || row.PendingSwitch != nil {
 				t.Fatalf("new model and effort not confirmed: model=%q effort=%q pending=%v", row.Model, row.Effort, row.PendingSwitch)
+			}
+			if got := contextpolicy.Project(row); got.ContextWindow != 500000 || got.LimitTokens != 0 {
+				t.Fatalf("window after the switch and before usage = %+v", got)
 			}
 		})
 	}

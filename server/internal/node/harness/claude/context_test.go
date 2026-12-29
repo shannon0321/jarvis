@@ -66,6 +66,25 @@ func (p *childFake) reply(t *testing.T, id, model string, tokens int64) {
 
 const summarizingInit = `{"type":"system","subtype":"init","model":"claude-opus-5-6","claude_code_version":"2.1.358"}`
 
+func TestClaudeIdleManagedWindowWithoutSummarySupport(t *testing.T) {
+	t.Parallel()
+	f := connect(t, func(c *Config) {
+		c.Launchers = func(string) []LauncherSpec {
+			return []LauncherSpec{{Name: "wrapped", Binary: "launcher", Catalog: []proto.ProviderModel{{ID: "fixture", ContextWindow: 512000}}}}
+		}
+	})
+	binding, err := contextpolicy.Bind("wrapped", "fixture", "", "revision", nil, contextpolicy.LegacyContext(proto.ManagedLauncher{MaxContext: 400000}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct{ Session proto.Session }
+	f.call(t, "session.start", map[string]any{"session_id": sid, "cwd": t.TempDir(), "launcher": "wrapped", "model": "fixture", "context_binding": binding}, &result)
+	got := contextpolicy.Project(result.Session)
+	if got.ContextWindow != 400000 || got.UsedTokens != nil || got.LimitTokens != 0 || got.AutoCompactAtTokens != 0 {
+		t.Fatalf("managed session before any reply = %+v", got)
+	}
+}
+
 func TestClaudeIdleStartReadsContextFromInitializeBeforeAnyTurn(t *testing.T) {
 	t.Parallel()
 	f := catalogFixture(t, func(c *Config) {

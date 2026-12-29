@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"path"
@@ -231,6 +232,9 @@ func ResultContextSample(row proto.Session, model string, window int64) proto.Na
 func (s *session) startReading() {
 	harness.StartContext(&s.row, s.transcript(), s.launch.Binding)
 	window := s.worker.limits.ContextWindow
+	if b := s.launch.Binding; b != nil && b.LegacyContext != nil {
+		window = cmp.Or(b.LegacyContext.MaxContext, window)
+	}
 	s.row.ContextWindow = proto.Tokens32(window)
 	harness.DeclareContextWindow(&s.row, window)
 	s.setFacets(func(f *proto.SessionFacets) { f.InstructionFiles = []string{} })

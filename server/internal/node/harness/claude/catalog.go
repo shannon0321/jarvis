@@ -28,17 +28,21 @@ func refuseEffort(m proto.ProviderModel, effort string) error {
 }
 
 func (l LauncherSpec) selection(model, effort string) (proto.ProviderModel, error) {
-	if !l.CatalogOnly {
-		return proto.ProviderModel{}, nil
-	}
 	id := cmp.Or(model, l.Model)
 	for _, m := range l.Catalog {
 		if m.ID == id {
+			if !l.CatalogOnly {
+				// The declaration supplies metadata without locking the model or its effort.
+				return proto.ProviderModel{ContextWindow: m.ContextWindow}, nil
+			}
 			if !allowedEffort(m, effort) {
 				return proto.ProviderModel{}, refuseEffort(m, effort)
 			}
 			return m, nil
 		}
+	}
+	if !l.CatalogOnly {
+		return proto.ProviderModel{}, nil
 	}
 	return proto.ProviderModel{}, &rpc.Error{Code: "invalid_model", Message: fmt.Sprintf("model %q is not in launcher %q catalog", id, l.Name)}
 }

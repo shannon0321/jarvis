@@ -342,9 +342,7 @@ func (rh *RuntimeHost) launchersOf(kind, named string) []claude.LauncherSpec {
 		if l.CatalogOnly || shell == "" { // a closed catalog runs in no shell of the owner's
 			spec.Binary, spec.Args = n.bin, append([]string{"launch", l.Name}, own...)
 		}
-		if spec.CatalogOnly = l.CatalogOnly; l.CatalogOnly {
-			spec.Catalog = l.Models
-		}
+		spec.CatalogOnly, spec.Catalog = l.CatalogOnly, l.Models
 		byName[l.Name] = spec
 	}
 	launchers := make([]claude.LauncherSpec, 0, len(byName))

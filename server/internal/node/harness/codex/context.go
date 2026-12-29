@@ -134,6 +134,16 @@ func (t ThreadContext) Start(row *proto.Session, thread string, binding *proto.L
 	harness.DeclareContextWindow(row, t.window(row.Model, nil))
 }
 
+// applyModel changes the window when the server accepts the model, never while a pick is pending.
+func (s *companionSession) applyModel(model string) {
+	if model == "" || model == s.row.Model {
+		return
+	}
+	s.row.Model = model
+	harness.SwitchContextModel(&s.row, false)
+	harness.DeclareContextWindow(&s.row, s.contextConfig.window(model, nil))
+}
+
 // ContextSample joins the native counter and usable window with the settings
 // actually admitted for this thread. The trigger is known only when the
 // observed window agrees with the native model math in the same scope.

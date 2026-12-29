@@ -281,6 +281,7 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
     upsertSession(baseSession({
       facets: {
         context_telemetry: { state: "awaiting_confirmation", limit_tokens: 900_000 },
+        native_context: { native_thread: "s1", generation: "prior", sequence: 1, cycle: 0, binding_fingerprint: "prior", selected_window_tokens: 512_000 },
         context_binding: { fingerprint: "f1", catalog_fingerprint: "c1", launcher: "claude", model: "sonnet", policy: { context_window_tokens: 900_000 }, window_source: "call" },
       },
     }));
@@ -289,6 +290,7 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
     const pending = host.querySelector("[data-overview-context-state=pending]")!;
     expect(pending.textContent).toContain(t("chat-modelpill.context_wait"));
     expect(pending.textContent).toContain(t("context-policy.awaiting"));
+    expect(host.querySelector("[data-context-facts]")?.textContent).not.toContain("512,000");
 
     upsertSession(baseSession({
       facets: {

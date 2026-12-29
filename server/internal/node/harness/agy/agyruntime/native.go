@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	"github.com/shannon0321/jarvis/server/internal/launcherdiag"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -61,7 +62,7 @@ type native struct {
 	profile           ServerProfile
 	conversation      string
 	contextGeneration string
-	initialWindow     int // model window in the resumed conversation's export
+	initialContext    agy.ContextSnapshot
 	contextExport     int // newest exported sequence applied, under Runtime.mu
 	contextCycles     int // checkpoint count in that export
 	a2a               bool
@@ -307,7 +308,7 @@ func (r *Runtime) open(ctx context.Context, n *native, s row) error {
 	n.conversation = state.SessionID
 	if r.cfg.ContextHistory != nil && s.Conversation == n.conversation {
 		baseline := r.cfg.ContextHistory(n.conversation)
-		n.initialWindow = baseline.Window
+		n.initialContext = baseline
 		n.contextExport, n.contextCycles = baseline.Sequence, baseline.Cycles
 	}
 	catalog := catalogOf(state.Models)
