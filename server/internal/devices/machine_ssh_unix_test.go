@@ -2,15 +2,21 @@
 
 package devices
 
-import (
-	"errors"
-	"syscall"
-)
+import "time"
 
-func proxyProcessAlive(pid int) bool {
-	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
-}
-
-func killProxyProcess(pid int) {
-	_ = syscall.Kill(pid, syscall.SIGKILL)
+func (g *fakeSSHGroup) processes() sshProcesses {
+	return sshProcesses{
+		stopGroup: func(pid int, force bool) error {
+			if pid == sshPID && force {
+				g.parent, g.proxy = false, false
+			}
+			return nil
+		},
+		sweepGroup: func(pid int, within time.Duration) bool {
+			if pid == sshPID && within == shutdownStepTimeout && g.reaped {
+				g.proxy = false
+			}
+			return !g.parent && !g.proxy
+		},
+	}
 }

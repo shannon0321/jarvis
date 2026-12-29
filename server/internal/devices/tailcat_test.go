@@ -3,8 +3,8 @@ package devices
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +24,14 @@ func (m *Machine) connect(ctx context.Context) error {
 }
 
 // sshDown is ssh failing the way it does to a machine behind NAT.
-func sshDown(ctx context.Context) *exec.Cmd {
-	return exec.CommandContext(ctx, "sh", "-c", "echo 'ssh: connect to host box port 22: Operation timed out' >&2; exit 255")
+func sshDown(context.Context) nodeCommand {
+	cmd := (&fakeSSHGroup{}).command()
+	cmd.start = func() (nodeStdio, error) {
+		return nodeStdio{stdin: io.Discard, stdout: strings.NewReader(""),
+			stderr: strings.NewReader("ssh: connect to host box port 22: Operation timed out\n"),
+			wait:   func() error { return errors.New("exit status 255") }}, nil
+	}
+	return cmd
 }
 
 // tailcatMachine is a machine reachable both ways, with its timings shortened.

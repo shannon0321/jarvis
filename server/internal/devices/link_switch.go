@@ -658,14 +658,15 @@ func (r *linkSwitchRun) ssh(ctx context.Context, what, script string, stdin io.R
 // ssh connection's is (machine.go open).
 func runSSH(ctx context.Context, _ string, argv []string, stdin io.Reader, stdout io.Writer) (int, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	stopSSHTreeOnCancel(cmd)
+	processes := systemSSHProcesses()
+	processes.stopOnCancel(cmd)
 	cmd.WaitDelay = shutdownStepTimeout
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, io.Discard
 	if err := cmd.Start(); err != nil {
 		return -1, err
 	}
 	err := cmd.Wait()
-	sweepSSHProcessTree(cmd.Process.Pid)
+	processes.sweep(cmd.Process.Pid)
 	if err == nil {
 		return 0, nil
 	}

@@ -3,10 +3,12 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import signal
 import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 import gate_lock as gl
 
@@ -53,15 +55,43 @@ class GateLockTests(unittest.TestCase):
         os.close(found[0][0])
         self.assertIn("test gate: waiting for pid %d" % os.getpid(), said[0])
 
+    def test_wait_and_execution_use_separate_monotonic_intervals(self):
+        with patch.object(gl.time, "monotonic", side_effect=[100.0, 932.25, 1401.75]), \
+                patch.object(gl, "run", return_value=7):
+            status, out = self.main("--", "gate")
+        self.assertEqual(status, 7)
+        self.assertEqual(out.splitlines(), ["release-gate: lock wait=832.250s", "release-gate: execution=469.500s exit=7"])
+
     def test_the_lock_is_free_again_after_the_command_and_its_status_is_passed_on(self):
         status, _ = self.main("--", sys.executable, "-c", "raise SystemExit(7)")
         self.assertEqual(status, 7)
         status, _ = self.main("--no-wait", "--", sys.executable, "-c", "pass")
         self.assertEqual(status, 0)
 
+    def test_cancellation_reaches_the_command_group_and_releases_the_lock(self):
+        previous = signal.getsignal(signal.SIGTERM)
+
+        def terminate():
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return -signal.SIGTERM
+
+        with patch.object(gl.subprocess, "Popen") as launch, patch.object(gl.os, "killpg") as kill:
+            launch.return_value.pid = 42
+            launch.return_value.wait.side_effect = terminate
+            status, out = self.main("--", "gate")
+        self.assertTrue(launch.call_args.kwargs["start_new_session"])
+        kill.assert_called_once_with(42, signal.SIGTERM)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+        self.assertEqual(status, 143)
+        self.assertIn("exit=143", out)
+        descriptor, _ = gl.acquire(self.path, False, self.fail)
+        self.assertIsNotNone(descriptor)
+        os.close(descriptor)
+
     def test_a_signalled_command_exits_128_plus_the_signal(self):
-        status, _ = self.main("--", sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
+        status, out = self.main("--", sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
         self.assertEqual(status, 137)
+        self.assertIn("exit=137", out)
 
     def test_a_gate_inside_the_gate_is_not_locked_again(self):
         # the command is told the lock is held, and a gate it starts on the same file runs at once

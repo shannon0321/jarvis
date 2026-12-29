@@ -3,7 +3,6 @@ package devices
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -23,15 +22,10 @@ type betterPathResumeFixture struct {
 
 func newBetterPathResumeFixture(t *testing.T) *betterPathResumeFixture {
 	t.Helper()
+	d, logs := loggedDevices(t)
 	r := &betterPathResumeFixture{
-		d:    newTestDevices(t),
-		n:    &residentNode{release: make(chan struct{}), slowSeen: make(chan struct{})},
-		logs: &benchLog{},
-	}
-	quiet := r.d.logf
-	r.d.logf = func(format string, args ...any) {
-		r.logs.add(fmt.Sprintf(format, args...))
-		quiet(format, args...)
+		d: d, logs: logs,
+		n: &residentNode{release: make(chan struct{}), slowSeen: make(chan struct{})},
 	}
 	r.m = newMachine(r.d, MachineConfig{ID: "box", Name: "box", Kind: "ssh"})
 	r.m.dialNode = func(ctx context.Context) (net.Conn, error) {
@@ -53,9 +47,10 @@ func newBetterPathResumeFixture(t *testing.T) *betterPathResumeFixture {
 	f.health[r.better.key] = &pathHealth{failUntil: time.Now().Add(time.Hour)}
 	f.mu.Unlock()
 	runMachine(t, r.m)
-	eventually(t, 10*time.Second, "connected, resumable through the original path", func() bool {
-		return r.m.reachable() && r.m.activePathKey() == r.mine.key && r.logs.count("lanes=on resume=on") > 0
-	})
+	waitForResumable(t, r.m, r.logs)
+	if r.m.activePathKey() != r.mine.key {
+		t.Fatalf("initial connection took the wrong path: %q", r.logs.since(0))
+	}
 	return r
 }
 
@@ -87,9 +82,10 @@ func TestMachineResumesOverABetterPath(t *testing.T) {
 	}
 
 	r.failOldPathAndCut()
-	eventually(t, 10*time.Second, "the connection on the better path", func() bool {
-		return m.reachable() && m.activePathKey() == better.key
-	})
+	logs.waitFor(t, " resumed after ")
+	if !m.reachable() || m.activePathKey() != better.key {
+		t.Errorf("not connected over the better path: %q", logs.since(0))
+	}
 	close(n.release)
 	if err := <-call; err != nil {
 		t.Errorf("the call in flight: %v", err)
@@ -121,6 +117,16 @@ func TestMachineResumesOverABetterPath(t *testing.T) {
 	}
 }
 
+// The reconnect and the reason for giving up the previous peer are published by different goroutines.
+func (r *betterPathResumeFixture) waitForFallback(t *testing.T) {
+	t.Helper()
+	r.logs.waitFor(t, "] connected over local")
+	r.logs.waitFor(t, "connection not resumed")
+	if !r.m.reachable() || r.m.activePathKey() != r.better.key || r.logs.count("] connected over ") != 2 {
+		t.Fatalf("expected one fresh connection over the better path: %q", r.logs.since(0))
+	}
+}
+
 // A refused resume on the better path still ends in a full reconnect there. The extra transport before the fresh
 // connection proves that the manager tried rpc.resume on the better path rather than reconnecting immediately.
 func TestMachineFallsBackWhenBetterPathResumeIsRefused(t *testing.T) {
@@ -129,9 +135,7 @@ func TestMachineFallsBackWhenBetterPathResumeIsRefused(t *testing.T) {
 	r.n.restarted = true
 	r.n.mu.Unlock()
 	r.failOldPathAndCut()
-	eventually(t, 10*time.Second, "connected anew over the better path", func() bool {
-		return r.m.reachable() && r.m.activePathKey() == r.better.key && r.logs.count("] connected over ") == 2
-	})
+	r.waitForFallback(t)
 	if transports, fresh := r.n.counts(); transports != 3 || fresh != 2 {
 		t.Errorf("%d transports, %d served from the start: want 3 and 2 (a refused better-path resume, then a full reconnect)", transports, fresh)
 	}
@@ -159,9 +163,7 @@ func TestMachineFallsBackWhenBetterPathResumeTransportFails(t *testing.T) {
 		return r.n.dial(ctx)
 	}
 	r.failOldPathAndCut()
-	eventually(t, 10*time.Second, "connected anew after the better-path resume transport failed", func() bool {
-		return r.m.reachable() && r.m.activePathKey() == r.better.key && r.logs.count("] connected over ") == 2
-	})
+	r.waitForFallback(t)
 	if got := betterDials.Load(); got != 2 {
 		t.Errorf("the better path was dialed %d times: want a failed resume dial, then a fresh connection", got)
 	}

@@ -282,11 +282,31 @@ func TestBackgroundEndedRetention(t *testing.T) {
 	}
 }
 
+// queuedScan holds the first large read until the caller has observed the pending state.
+func queuedScan(t *testing.T) (*bgScan, func()) {
+	release, done := make(chan struct{}), make(chan struct{})
+	sc := &bgScan{syncLimit: 1 << 10, run: func(scan func()) {
+		select {
+		case <-release:
+			scan()
+		case <-t.Context().Done():
+		}
+		close(done)
+	}}
+	return sc, func() {
+		t.Helper()
+		close(release)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the background read never finished")
+		}
+	}
+}
+
 // A big transcript's first read runs off the caller's path: the first call answers "not known yet" at once, a later
 // one has the tasks, and appended lines are read in line again.
 func TestBackgroundTasksBigFirstReadIsAsync(t *testing.T) {
-	defer func(v int64) { bgSyncLimit = v }(bgSyncLimit)
-	bgSyncLimit = 1 << 10
 	src, err := os.ReadFile(filepath.Join("..", "transcript", "testdata", "claude-notifications.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -301,19 +321,14 @@ func TestBackgroundTasksBigFirstReadIsAsync(t *testing.T) {
 	if err := os.WriteFile(path, src, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{bgScans: map[string]*bgScan{}}
+	sc, finish := queuedScan(t)
+	n := &Node{bgScans: map[string]*bgScan{path: sc}}
 	if _, _, _, pending := n.backgroundTasks(path); !pending {
 		t.Fatal("a big first read should not run on the caller's path")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, _, _, pending := n.backgroundTasks(path); !pending {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the background read never finished")
-		}
-		time.Sleep(10 * time.Millisecond)
+	finish()
+	if _, _, _, pending := n.backgroundTasks(path); pending {
+		t.Fatal("the background read is still pending")
 	}
 	if got := n.bgScans[path].meta.Background; !reflect.DeepEqual(got, want.Background) {
 		t.Errorf("background tasks\n got %+v\nwant %+v", got, want.Background)
