@@ -5,11 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
 type Authorize func(context.Context, *Probe) error
@@ -23,7 +28,7 @@ func (d *Domain) Tool(ctx context.Context, owner Ref, name string, args json.Raw
 			Change   bool   `json:"wake_on_change"`
 			Expected string `json:"equals_json"`
 		}
-		if err := decode(args, &in); err != nil {
+		if err := decode(name, args, &in); err != nil {
 			return nil, err
 		}
 		if in.Expected != "" {
@@ -58,7 +63,7 @@ func (d *Domain) Tool(ctx context.Context, owner Ref, name string, args json.Raw
 		}
 		return out, nil
 	case "watch_list":
-		if err := decode(args, &struct{}{}); err != nil {
+		if err := decode(name, args, &struct{}{}); err != nil {
 			return nil, err
 		}
 		if _, err := d.snapshot(ctx); err != nil {
@@ -69,7 +74,7 @@ func (d *Domain) Tool(ctx context.Context, owner Ref, name string, args json.Raw
 		var in struct {
 			ID string `json:"watch_id"`
 		}
-		if err := decode(args, &in); err != nil {
+		if err := decode(name, args, &in); err != nil {
 			return nil, err
 		}
 		return map[string]string{"watch_id": in.ID}, d.Cancel(ctx, owner, in.ID)
@@ -79,7 +84,7 @@ func (d *Domain) Tool(ctx context.Context, owner Ref, name string, args json.Raw
 			TTL  int64 `json:"ttl_seconds"`
 			Wait int64 `json:"wait_seconds"`
 		}
-		if err := decode(args, &in); err != nil {
+		if err := decode(name, args, &in); err != nil {
 			return nil, err
 		}
 		lease, err := d.Acquire(ctx, owner, in.ResourceRequest, duration(in.TTL, 300), duration(in.Wait, 3600))
@@ -88,7 +93,7 @@ func (d *Domain) Tool(ctx context.Context, owner Ref, name string, args json.Raw
 		var in struct {
 			ID string `json:"lease_id"`
 		}
-		if err := decode(args, &in); err != nil {
+		if err := decode(name, args, &in); err != nil {
 			return nil, err
 		}
 		if name == "lease_release" {
@@ -100,7 +105,7 @@ func (d *Domain) Tool(ctx context.Context, owner Ref, name string, args json.Raw
 		var in struct {
 			Key string `json:"key"`
 		}
-		if err := decode(args, &in); err != nil {
+		if err := decode(name, args, &in); err != nil {
 			return nil, err
 		}
 		if _, err := d.snapshot(ctx); err != nil {
@@ -121,7 +126,7 @@ func duration(value, fallback int64) time.Duration {
 	return time.Duration(value) * time.Second
 }
 
-func decode(raw json.RawMessage, out any) error {
+func decode(name string, raw json.RawMessage, out any) error {
 	if len(raw) == 0 {
 		raw = json.RawMessage("{}")
 	}
@@ -131,7 +136,15 @@ func decode(raw json.RawMessage, out any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(out); err != nil {
-		return err
+		var schema struct {
+			Properties map[string]json.RawMessage
+		}
+		_ = json.Unmarshal(prompts.Tool(name).InputSchema, &schema)
+		fields := slices.Sorted(maps.Keys(schema.Properties))
+		if len(fields) == 0 {
+			return fmt.Errorf("%w. %s takes no arguments", err, name)
+		}
+		return fmt.Errorf("%w. %s accepts only %s", err, name, strings.Join(fields, ", "))
 	}
 	if decoder.Decode(new(any)) != io.EOF {
 		return errors.New("unexpected data after the JSON value")

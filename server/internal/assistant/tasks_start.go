@@ -110,58 +110,24 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 			return nil, err
 		}
 		s.resolveTaskRepo(ctx, task)
-		task.RequestGate = s.planRequestGate(*task)
 		slots[i] = firstNonEmpty(task.ReuseTodo, task.ReservedTodoID)
 		supervisors[i] = supervisor(*task)
 	}
-	if parent.title != "" || parent.requestedTitle != "" || parent.group != "" {
+	if parent.needsResolution() {
 		s.taskParentMu.Lock()
 		defer s.taskParentMu.Unlock()
-		// A concurrent plan may already have saved the first standalone task
-		// or created the parent since validation.
-		var err error
-		if parent.group != "" && dispatch.scoped != nil {
-			parent, err = s.resolveSupervisorPlanGroup(ctx, dispatch.scoped, parent.grandparent, parent.group)
-		} else if parent.group != "" {
-			parent, err = s.resolveTaskGroup(ctx, origin, parent.grandparent, parent.group)
-		} else if ref := parent.requestedTitle; ref != "" {
-			parent, err = s.planParent(ctx, p.Conversation, p.Tasks, &planwire.Parent{Ref: ref})
-		} else {
-			parent, err = s.refreshTaskParent(ctx, p.Conversation, parent)
-		}
-		if err != nil {
-			return nil, err
-		}
-		for i := range p.Tasks {
-			task := &p.Tasks[i]
-			task.PartOf = parent.id
-			task.RequestGate = s.planRequestGate(*task, parent)
-			supervisors[i] = supervisor(*task)
-		}
-		if parent.id == "" && parent.requestedTitle != "" {
-			p.Tasks[0].DeferredParentTitle = parent.requestedTitle
-		}
 	}
-	order, problems := s.planPieces(ctx, p.Tasks, slots, parent)
-	if err := planwire.Rejected(problems); err != nil {
-		return nil, err
-	}
-	if dispatch.scoped != nil {
-		if err := dispatch.scoped.recheck(ctx); err != nil {
-			return nil, planwire.Rejected([]error{err})
-		}
-	}
-	p.State = planStarted
-	if existing, err := s.loadPlan(ctx, p.ID); err == nil && existing != nil {
-		if _, err := s.movePlan(ctx, p, existing.State); err != nil {
-			return nil, err
-		}
-	} else if err := s.savePlan(ctx, p); err != nil {
+	order, err := s.admitPlan(ctx, p, slots, &parent, dispatch.scoped)
+	if err != nil {
 		return nil, err
 	}
 	defer s.discardEmptyTaskParent(ctx, parent)
-	if err := s.createTaskParent(ctx, origin, p.Tasks[0].Project, parent); err != nil {
-		return nil, err
+	if parent.group == "" {
+		if err := s.createTaskParent(ctx, origin, p.Tasks[0].Project, parent); err != nil {
+			return nil, err
+		}
+	} else {
+		s.todosChanged(ctx)
 	}
 	var feedTodos []string
 	for _, i := range order {
@@ -203,12 +169,10 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 			}
 			before = todo
 			todo, err = s.startPieces(ctx, *t, todo)
+		} else if parent.group != "" {
+			todo, _ = s.todoNow(t.ReservedTodoID)
 		} else {
-			title := s.taskTitle(ctx, t.Title, t.Prompt)
-			row := s.taskTodoRow(ctx, t.ReservedTodoID, title, t.Prompt, origin, p.ID, t.Project)
-			row.PartOf, row.After = t.PartOf, t.After
-			row.RoomID, row.PublicTitle = t.RoomID, t.PublicTitle
-			todo, err = s.insertTodo(ctx, row)
+			todo, err = s.insertTodo(ctx, s.planTodoRow(ctx, origin, p.ID, *t))
 		}
 		if err != nil {
 			t.Error = err.Error()
@@ -315,6 +279,103 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 		}
 	}
 	return p, nil
+}
+
+func (s *Service) planTodoRow(ctx context.Context, origin, planID string, task PlanTask) db.TodoRow {
+	title := s.taskTitle(ctx, task.Title, task.Prompt)
+	row := s.taskTodoRow(ctx, task.ReservedTodoID, title, task.Prompt, origin, planID, task.Project)
+	row.PartOf, row.After = task.PartOf, task.After
+	row.RoomID, row.PublicTitle = task.RoomID, task.PublicTitle
+	return row
+}
+
+// admitPlan resolves the original request again under the parent lock. An explicit
+// topic holds the inventory write order through validation, commit and publication.
+func (s *Service) admitPlan(ctx context.Context, p *TaskPlan, slots []string, parent *taskParent, scoped *supervisorPlan) ([]int, error) {
+	resolve := parent.needsResolution()
+	if parent.group != "" {
+		finish := s.todos.BeginWrite()
+		defer finish()
+	}
+	var err error
+	switch {
+	case parent.group != "" && scoped != nil:
+		*parent, err = s.resolveSupervisorPlanGroup(ctx, scoped, parent.grandparent, parent.group)
+	case parent.requestedTitle != "" || parent.group != "":
+		ref := cmp.Or(parent.requestedTitle, parent.grandparent)
+		*parent, err = s.planParent(ctx, p.Conversation, p.Tasks, &planwire.Parent{Ref: ref, Group: parent.group})
+	case parent.title != "":
+		*parent, err = s.refreshTaskParent(ctx, p.Conversation, *parent)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for i := range p.Tasks {
+		task := &p.Tasks[i]
+		if resolve {
+			task.PartOf = parent.id
+		}
+		task.RequestGate = s.planRequestGate(*task, *parent)
+	}
+	if parent.id == "" && parent.requestedTitle != "" {
+		p.Tasks[0].DeferredParentTitle = parent.requestedTitle
+	}
+	order, problems := s.planPieces(ctx, p.Tasks, slots, *parent)
+	if err := planwire.Rejected(problems); err != nil {
+		return nil, err
+	}
+	origin := p.Conversation
+	if scoped != nil {
+		origin = scoped.origin
+		if err := scoped.recheck(ctx); err != nil {
+			return nil, planwire.Rejected([]error{err})
+		}
+	}
+	p.State = planStarted
+	if parent.group != "" {
+		return order, s.createTaskGroup(ctx, p, origin, *parent, order)
+	}
+	if existing, err := s.loadPlan(ctx, p.ID); err == nil && existing != nil {
+		_, err = s.movePlan(ctx, p, existing.State)
+		return order, err
+	}
+	return order, s.savePlan(ctx, p)
+}
+
+func (s *Service) createTaskGroup(ctx context.Context, p *TaskPlan, origin string, parent taskParent, order []int) error {
+	tree := db.TaskPlanTree{First: parent.first, Root: parent.grandparent}
+	project := p.Tasks[0].Project
+	if parent.rootTitle != "" {
+		if first, ok := s.todoNow(parent.first); ok {
+			project = first.Project
+		}
+		tree.Rows = append(tree.Rows, s.taskTodoRow(ctx, tree.Root, parent.rootTitle, "", origin, "", project))
+	}
+	if parent.title != "" {
+		row := s.taskTodoRow(ctx, parent.id, parent.title, "", origin, "", project)
+		row.PartOf = tree.Root
+		tree.Rows = append(tree.Rows, row)
+	}
+	for _, i := range order {
+		task := &p.Tasks[i]
+		if task.ReuseTodo == "" {
+			task.TodoID = task.ReservedTodoID
+			tree.Rows = append(tree.Rows, s.planTodoRow(ctx, origin, p.ID, *task))
+		}
+	}
+	if err := s.savePlanWithTodos(ctx, p, tree); err != nil {
+		return err
+	}
+	edit := s.todos.Edit()
+	defer edit.Close()
+	for _, row := range tree.Rows {
+		edit.InsertRow(row)
+	}
+	if tree.First != "" {
+		first := edit.Item(tree.First)
+		first.PartOf, first.UpdatedAt = tree.Root, p.UpdatedAt
+	}
+	return nil
 }
 
 // seatPlan has the tasks of plan p supervised by whom they are to be (seatTask), once all of them are there.

@@ -1095,7 +1095,7 @@ func (s *Service) supervisorMayContinue(t Todo, root, caller string) bool {
 }
 
 func (s *Service) resolveSupervisorPlanGroup(ctx context.Context, scoped *supervisorPlan, root, group string) (taskParent, error) {
-	parent, err := s.resolveTaskGroup(ctx, scoped.origin, root, group)
+	parent, err := s.resolveTaskGroup(ctx, scoped.origin, taskParent{id: root}, group)
 	if err == nil && parent.title == "" {
 		if t, _ := s.todoNow(parent.id); !s.supervisorMayWrite(t, scoped.root, scoped.caller) {
 			return taskParent{}, fmt.Errorf("group %s is outside your supervision seat: %w", parent.id, errLeaderScope)

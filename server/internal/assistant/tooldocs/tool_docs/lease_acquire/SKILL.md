@@ -15,5 +15,5 @@ Use `lease_acquire(key, mode, ttl_seconds?, wait_seconds?)` to coordinate access
 
 ## Common pitfalls
 
-- **If the response says queued, stop your turn**: Persona resumes your session when the grant arrives or `wait_seconds` expires — never poll `lease_list` in a loop.
-- **Always release with `lease_release(lease_id)`** when done, and renew long holds via `lease_renew(lease_id)` before `ttl_seconds` elapses.
+- **If the state is `waiting`, stop your turn**: Persona resumes your session when the grant arrives or `wait_seconds` expires — never poll `lease_list` in a loop.
+- Use the resource only when `state` is `held`. Pass the returned `id` as `lease_id` alone to `lease_renew` before expiry and `lease_release` when done.

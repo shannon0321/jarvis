@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -133,5 +134,34 @@ func TestRevertTokenIsLeftOutForLongValues(t *testing.T) {
 	key, value, err := RevertOf(json.RawMessage(`"` + revertToken("ui.theme", json.RawMessage(`"dark"`)) + `"`))
 	if err != nil || key != "ui.theme" || string(value) != `"dark"` {
 		t.Fatalf("round trip: %q %s %v", key, value, err)
+	}
+}
+
+func TestDiscoverySeparatesListPagingFromLocalAndCardChanges(t *testing.T) {
+	t.Parallel()
+	current, writes := 20, 0
+	d := intDomain(&current, &writes, &toolHub{})
+	d.deps.Directory = &toolDirectory{}
+	d.deps.Now = time.Now
+	for _, tc := range []struct {
+		args, want string
+		refused    bool
+	}{
+		{`{"action":"list","prefix":"assistant.","max_bytes":1024}`, "available settings", false},
+		{`{"action":"describe","key":"assistant.idle_release_minutes"}`, "dry_run: true", false},
+		{`{"action":"get","key":"assistant.idle_release_minutes"}`, "20", false},
+		{`{"action":"get","key":"assistant.idle_release_minutes","max_bytes":1024}`, "paging is available only for list", true},
+		{`{"action":"set","key":"assistant.idle_release_minutes","value":30,"dry_run":true}`, "nothing was saved", false},
+		{`{"action":"describe","key":"launchers"}`, "launchers answered", false},
+		{`{"action":"get","key":"launchers"}`, "launchers answered", false},
+		{`{"action":"set","key":"launchers","dry_run":true}`, "owner's card", true},
+	} {
+		got := text(t, d.Tool(t.Context(), assistantwire.ToolCall{}, json.RawMessage(tc.args)), tc.refused)
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s returned %s", tc.args, got)
+		}
+	}
+	if writes != 0 {
+		t.Fatal("preview saved a change")
 	}
 }

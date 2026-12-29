@@ -43,15 +43,21 @@ func Transcript(head string, items []proto.Item, linkToItem func(string) string,
 
 // JoinTranscript is head and blocks, keeping the newest TranscriptMaxBytes.
 func JoinTranscript(head string, blocks []string) string {
+	text, _ := JoinTranscriptWithCut(head, blocks)
+	return text
+}
+
+// JoinTranscriptWithCut also reports whether the transcript lost its beginning.
+func JoinTranscriptWithCut(head string, blocks []string) (string, bool) {
 	out := head + "\n\n" + strings.Join(blocks, "")
 	if len(out) > TranscriptMaxBytes {
 		start := len(out) - TranscriptMaxBytes
 		for start < len(out) && !utf8.RuneStart(out[start]) {
 			start++
 		}
-		out = "…(earlier part cut)\n" + out[start:]
+		return "…(earlier part cut)\n" + out[start:], true
 	}
-	return out
+	return out, false
 }
 
 // formatTextBlock is one message, cut to maxRunes (0: whole); cut reports whether it was.

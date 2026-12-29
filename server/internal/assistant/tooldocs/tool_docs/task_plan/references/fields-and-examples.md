@@ -13,7 +13,7 @@ summary: Detailed field rules, brief construction, hierarchy (part_of/group), co
 ## Field reference
 
 - `part_of` (top-level): links every task in the batch under one parent (`todo_` ID or new goal title). For a fix, release, or verification of earlier work, pass the earlier task's `todo_` ID so Persona attaches to (and reopens if needed) its parent.
-- `group` (top-level): with a root `todo_` ID in `part_of`, creates or reuses a topic group (`goal → group → task`), even for one task. Passing a group ID in `part_of` attaches directly.
+- `group` (top-level): requires an open root `todo_` ID in `part_of` or, from Main, a goal title. Creates or reuses a topic group (`goal → group → task`), even for one task. Passing a group ID in `part_of` attaches directly.
 - `title`: short label in the owner's language (narrow screens truncate long titles). Never include model names, machine names, or reply text.
 - `prompt`: complete assignment (goal, owner bounds, facts the Agent cannot discover itself). Persona appends `done_when` and framework rules once.
 - `done_when`: 1–6 checkable outcomes in the owner's language (<=300 chars each). For read-only tasks, state read-only bounds in `prompt` and what evidence the answer must include. For continuous/standing roles, word `done_when` as continuous ("Iterate in rounds until the owner ends this; each round delivers only what changed, verified, and a round with nothing new is one line saying so").
@@ -50,6 +50,7 @@ Multi-repo goal under one Supervisor Agent with topic grouping and staged depend
 ```json
 {
   "part_of": "Login token format",
+  "group": "Parser changes",
   "tasks": [
     {
       "title": "Update server token parser",

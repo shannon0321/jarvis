@@ -26,7 +26,7 @@ Use `persona_settings` to inspect (`list`, `describe`, `get`), dry-run (`dry_run
 
 ## Common pitfalls
 
-- **Always `describe` before `set`**, and use `dry_run: true` for policy, hooks, or bundle previews.
+- Use `list(prefix="<domain>.")` → `describe(key)` → `get` or `set` with that key. Only `list` accepts paging. Use `dry_run: true` only where `describe` offers it.
 - **Stop while a native owner card is pending** (for `sensitive` / `secret` keys, external connections, launcher gateways/keys, or widening policy/hooks).
 - **Risk `self`** (Main's own model/launcher/computer) probes live before saving and auto-rolls back if the next turn fails.
 - **Standing authorizations**: never invent a quote or widen a grant's scope; always `get` first and keep unchanged grants by ID.

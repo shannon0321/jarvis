@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/shannon0321/jarvis/server/internal/jsonsubset"
 )
 
 func TestMCPToolsUseEnglishInstructions(t *testing.T) {
@@ -62,5 +64,61 @@ func TestCriterionSchemasLeaveTheLengthToTheServerAndTakeNumbers(t *testing.T) {
 	if !reflect.DeepEqual(item.Required, []string{"subject_fingerprint"}) || item.Properties["criterion"]["type"] != "integer" ||
 		item.Properties["criterion_id"] == nil {
 		t.Errorf("task_review verification item = %+v", item)
+	}
+}
+
+func TestReviewSchemasRequireCompleteProbesAndPermitCacheReferencesOnlyWithAccept(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"task_review", "leader_task_review"} {
+		schema, err := jsonsubset.Compile(Tool(name).InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			fields        string
+			accept, valid bool
+		}{
+			{`,"policy":"cacheable","result":"pass","proof":"tested"`, false, true},
+			{`,"policy":"fresh_required","result":"pass","proof":"observed"`, true, true},
+			{`,"result":"pass","proof":"tested"`, false, false},
+			{`,"policy":"cacheable","proof":"tested"`, false, false},
+			{`,"policy":"cacheable","result":"pass"`, true, false},
+			{"", false, false},
+			{"", true, true},
+		} {
+			args := `{"todo_id":"todo_example","verification":[{"criterion":1,"subject_fingerprint":"build"` + tc.fields + `}]`
+			if tc.accept {
+				args += `,"accept":{}`
+			}
+			value, err := jsonsubset.Decode([]byte(args + "}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if problem := jsonsubset.Validate(schema, value); (problem == "") != tc.valid {
+				t.Errorf("%s: %v got %q", name, tc, problem)
+			}
+		}
+	}
+}
+
+func TestPlanReceiptSharesOnlyIdenticalRulesAcrossCatalogs(t *testing.T) {
+	t.Parallel()
+	shared := RenderRulesReceipt(RulesReceipt{Names: strings.Fields(strings.Repeat("release-check review-evidence ", 7)), Scope: "global"})
+	batch := PlanReceipt{Plan: "example", Tasks: []PlanReceiptTask{
+		{Title: "Build", TodoID: "build", Rules: shared, Catalog: []string{"build-guide"}},
+		{Title: "Docs", TodoID: "docs", Rules: "docs-only"},
+		{Title: "Check", TodoID: "check", Rules: shared, Catalog: []string{"test-guide"}},
+		{Title: "Failed", Error: "unavailable", Rules: "not sent"},
+	}}
+	out := RenderPlanReceipt(batch)
+	if strings.Count(out, shared) != 1 || !strings.Contains(out, "For build, check, "+shared) || !strings.Contains(out, "For docs, docs-only") || strings.Contains(out, "not sent") {
+		t.Fatal(out)
+	}
+	for _, row := range []struct{ title, page string }{{"Build", "build-guide"}, {"Check", "test-guide"}} {
+		_, rest, _ := strings.Cut(out, "- "+row.title)
+		line, _, _ := strings.Cut(rest, "\n")
+		if !strings.Contains(line, row.page) {
+			t.Fatal(out)
+		}
 	}
 }

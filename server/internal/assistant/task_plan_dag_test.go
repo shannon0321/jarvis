@@ -360,3 +360,71 @@ func TestTaskPlanDeferredParentTitleStaysWithinItsConversation(t *testing.T) {
 		t.Fatalf("group %q crossed conversation or standalone boundaries", second.PartOf)
 	}
 }
+
+func TestTaskPlanFirstTopicAdmission(t *testing.T) {
+	todoStores(t, func(t *testing.T, env *todoEnv, st *db.DB) {
+		s := env.s
+		requestTestSetup(t, env)
+		count := todoCount(s)
+		args := func(title string) map[string]any {
+			task := batchTask(title)
+			task["agent"] = "new: parallel"
+			return map[string]any{"part_of": "Release", "group": "Packaging", "tasks": []map[string]any{task}}
+		}
+		pieceRefused(t, s, "conv2", "task_plan", args("Foreign"), "Main")
+		invalid := args("Build")
+		bad := batchTask("Check")
+		bad["after"] = []string{"#2"}
+		invalid["tasks"] = append(invalid["tasks"].([]map[string]any), bad)
+		pieceRefused(t, s, "conv1", "task_plan", invalid, "cannot reference itself")
+		plans, err := s.conversationPlans(t.Context(), "conv1")
+		if err != nil || len(plans) != 0 || todoCount(s) != count || len(taskStartMachines(env.f)) != 0 {
+			t.Fatalf("rejected plan left work behind: %v, %v", plans, err)
+		}
+
+		start := func(title string) func() {
+			return func() {
+				if _, err := runJSON(t, s, "conv1", "task_plan", args(title)); err != nil {
+					t.Errorf("%s: %v", title, err)
+				}
+			}
+		}
+		together(start("Build"), start("Publish notes"))
+		requestTestIdle(t, s)
+		if st != nil {
+			reloadTodos(t, s)
+		}
+		root, topic := mustTodo(t, s, "Release"), mustTodo(t, s, "Packaging")
+		if todoCount(s) != count+4 || root.PartOf != "" || topic.PartOf != root.ID || !pureTaskContainer(root) || !pureTaskContainer(topic) {
+			t.Fatalf("expected one root and one topic: %+v, %+v", root, topic)
+		}
+		for _, title := range []string{"Build", "Publish notes"} {
+			if child := mustTodo(t, s, title); child.PartOf != topic.ID || len(child.Agents) != 1 {
+				t.Fatalf("task did not dispatch under the shared topic: %+v", child)
+			}
+		}
+	})
+}
+
+func TestTaskPlanTopicKeepsDeferredSiblingAndBatchDependencies(t *testing.T) {
+	store := todoTestDB(t)
+	env := newTodoEnv(t, store)
+	requestTestSetup(t, env)
+	s := env.s
+	pieceTool(t, s, "conv1", "task_plan", map[string]any{"part_of": "Release", "tasks": []any{batchTask("Write notes")}})
+	requestTestIdle(t, s)
+	first := mustTodo(t, s, "Write notes")
+	check := batchTask("Check archives")
+	check["after"] = []string{"#2"}
+	out := pieceTool(t, s, "conv1", "task_plan", map[string]any{
+		"part_of": "Release", "group": "Packaging", "tasks": []any{check, batchTask("Build archives")},
+	})
+	requestTestIdle(t, s)
+	reloadTodos(t, s)
+	root, topic := mustTodo(t, s, "Release"), mustTodo(t, s, "Packaging")
+	build, verify := mustTodo(t, s, "Build archives"), mustTodo(t, s, "Check archives")
+	if topic.PartOf != root.ID || todoNow(s, first.ID).PartOf != root.ID || !strings.Contains(out, topic.ID) ||
+		build.PartOf != topic.ID || verify.PartOf != topic.ID || !slices.Equal(verify.After, []string{build.ID}) || len(verify.Agents) != 0 {
+		t.Fatalf("incorrect tree, receipt or start order: %s", out)
+	}
+}

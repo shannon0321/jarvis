@@ -35,9 +35,39 @@ type FeedRow struct {
 	Body         json.RawMessage `json:"body"`
 }
 
+// TaskPlanTree holds new rows and the standalone first task, if a later batch gives it a root.
+type TaskPlanTree struct {
+	Rows        []TodoRow
+	First, Root string
+}
+
 func (d *DB) CreateTaskPlan(ctx context.Context, p TaskPlanRow) error {
-	_, err := d.pool.Exec(ctx, `INSERT INTO task_plans (id, conversation, tasks, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-		p.ID, p.Conversation, p.Tasks, p.State, p.CreatedAt, p.UpdatedAt)
+	return d.CreateTaskPlanWithTodos(ctx, p, TaskPlanTree{})
+}
+
+// CreateTaskPlanWithTodos commits the plan and its complete initial tree before dispatch.
+func (d *DB) CreateTaskPlanWithTodos(ctx context.Context, p TaskPlanRow, tree TaskPlanTree) error {
+	err := d.Transaction(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO task_plans (id, conversation, tasks, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`,
+			p.ID, p.Conversation, p.Tasks, p.State, p.CreatedAt, p.UpdatedAt); err != nil {
+			return err
+		}
+		for _, row := range tree.Rows {
+			if err := CreateTodoTx(ctx, tx, row); err != nil {
+				return err
+			}
+		}
+		if tree.First != "" {
+			result, err := tx.Exec(ctx, `UPDATE todos SET part_of = $2, updated_at = $3 WHERE id = $1 AND part_of = ''`, tree.First, tree.Root, p.UpdatedAt)
+			if err != nil {
+				return err
+			}
+			if result.RowsAffected() == 0 {
+				return ErrTodoChanged
+			}
+		}
+		return nil
+	})
 	if err == nil {
 		d.planGen.Add(1)
 	}

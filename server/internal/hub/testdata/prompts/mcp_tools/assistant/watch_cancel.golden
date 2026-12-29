@@ -1,6 +1,6 @@
 {
   "name": "watch_cancel",
-  "description": "Cancel one of this session's pending conditions without waking it.",
+  "description": "Pass only watch_id (the id from watch_register or watch_list) to cancel your pending watch without a wake.",
   "input_schema": {
     "type": "object",
     "properties": {

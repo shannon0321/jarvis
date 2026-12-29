@@ -324,7 +324,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		}
 		row := prompts.PlanReceiptTask{
 			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, Phase: t.Phase, Unenforced: t.Unenforced, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID],
-			Rules: t.rulesReceipt, Joins: t.joins, Resumed: t.Wake == wakeResumed, Follows: t.Follows}
+			Rules: t.rulesReceipt, Catalog: t.Catalog, Joins: t.joins, Resumed: t.Wake == wakeResumed, Follows: t.Follows}
 		if t.Agent != nil {
 			row.Agent, row.Follows = short(t.Agent.Session), ""
 		}
