@@ -114,7 +114,7 @@ func (s *Service) recoveryState(ctx context.Context, todos []Todo, isWorker bool
 // knowledgeRules are the owner's standing rules for work at p, as recovery entries.
 func (s *Service) knowledgeRules(ctx context.Context, p knowledge.Place) (out []prompts.RecoveryEntry) {
 	for _, rule := range s.knowledge.RulesOnly(ctx, p).Rules {
-		out = append(out, prompts.RecoveryEntry{Source: "knowledge/" + rule.Name, Text: rule.Text})
+		out = append(out, prompts.RecoveryStandingRule(prompts.StandingRule{Rule: rule.Text, Name: rule.Name}))
 	}
 	return out
 }

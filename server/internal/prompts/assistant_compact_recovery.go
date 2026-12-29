@@ -12,12 +12,18 @@ func RenderCompactInstructions(language string) string {
 	return render("assistant/compact_instructions", struct{ Language string }{language})
 }
 
-// RecoveryEntry keeps a source reference and its exact text together under one byte budget.
+// RecoveryEntry keeps a source reference and the text it contributes to recovery.
 type RecoveryEntry struct {
 	Source, Text string
 	DecisionTask string // decisions share their task reference after selection
 	Closed       bool   // a recent choice on a closed task only uses spare room
 	todo         *recoveryTodo
+	standing     bool
+}
+
+// RecoveryStandingRule carries an owner's Knowledge rule in full after context loss.
+func RecoveryStandingRule(rule StandingRule) RecoveryEntry {
+	return RecoveryEntry{Source: "knowledge/" + rule.Name, Text: rule.Rule, standing: true}
 }
 
 // CompactRecovery are the records a conversation goes on from once its context is lost: after a compaction
@@ -64,7 +70,7 @@ func (d CompactRecovery) Sections() []RecoverySection {
 
 func RenderCompactRecovery(d CompactRecovery) string { return render("assistant/compact_recovery", d) }
 
-// RenderBoundedCompactRecovery is the recovery message within budget bytes; "" when not even its frame fits.
+// RenderBoundedCompactRecovery budgets the recovery records other than standing Knowledge rules.
 func RenderBoundedCompactRecovery(data CompactRecovery, budget int) string {
 	d, ok := data.within(budget, RenderCompactRecovery)
 	if !ok {
@@ -73,23 +79,34 @@ func RenderBoundedCompactRecovery(data CompactRecovery, budget int) string {
 	return RenderCompactRecovery(d)
 }
 
-// Within is the part of the records that takes at most budget bytes, as a message carries it.
+// Within keeps standing Knowledge rules and fits the other records into budget bytes.
 func (data CompactRecovery) Within(budget int) CompactRecovery {
 	d, _ := data.within(budget, func(r CompactRecovery) string { return render("assistant/recovery_records", r.Sections()) })
 	return d
 }
 
-// within is the part of the records that render writes in budget bytes, their text safe inside a context block; false
-// when render needs more without any.
+// within budgets the optional records and sanitizes text for a context block.
 func (data CompactRecovery) within(budget int, render func(CompactRecovery) string) (CompactRecovery, bool) {
 	d := data
 	d.State, d.Finished, d.Rules, d.Decisions, d.Pins, d.Knowledge, d.Images = nil, nil, nil, nil, nil, nil, nil
+	// The ordinary recovery budget still makes room for task state and references.
+	// Standing Knowledge rules carry their own full text, independently of that budget.
+	var standing, otherRules []RecoveryEntry
+	for _, e := range data.Rules {
+		if e.standing {
+			e.Source, e.Text = ContextBody(e.Source), ContextBody(e.Text)
+			standing = append(standing, e)
+		} else {
+			otherRules = append(otherRules, e)
+		}
+	}
 	// Charge each entry its rendered frame plus its exact body. Reordering choices within a task
 	// leaves one task reference and one decision ID per choice, so it cannot change the total.
 	used := len(render(d))
 	available := budget - used
 	if available < 0 {
-		return d, false
+		d.Rules = standing
+		return d, len(standing) > 0
 	}
 	// Each section gets a first pass. Preserve source order even if a long,
 	// indivisible quote has to wait for the unused shares of other sections.
@@ -101,7 +118,7 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 		clip   bool // pass 2 clips rune-safely instead of dropping overlong entries (non-negotiable Rules)
 		chosen map[int]RecoveryEntry
 	}
-	rules := section{in: data.Rules, out: &d.Rules, share: 20, clip: true}
+	rules := section{in: otherRules, out: &d.Rules, share: 20, clip: true}
 	state := section{in: data.State, out: &d.State, share: 25, state: true}
 	// Decisions arrive open first. Only the open ones compete for a share alongside live state.
 	open := 0
@@ -188,6 +205,7 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 	add(&section{in: data.Finished, out: &d.Finished}, budget-used, false)
 	add(&section{in: data.Decisions[open:], out: &d.Decisions}, budget-used, false)
 	add(&section{in: data.Images, out: &d.Images}, budget-used, false)
+	d.Rules = append(standing, d.Rules...)
 	return d, true
 }
 

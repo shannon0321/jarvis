@@ -10,7 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// The most the records of a checkpoint take.
+// The checkpoint budgets for records other than standing Knowledge rules.
 const (
 	MainBytes   = 16 * 1024
 	WorkerBytes = 3 * 1024

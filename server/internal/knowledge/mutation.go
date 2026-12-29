@@ -211,19 +211,13 @@ func (e *Engine) Change(ctx context.Context, c Change) (ChangeResult, error) {
 			return nil, err
 		}
 		if c.rule != nil {
-			states := ruleStates(changes)
-			if !rules.confirm {
-				scope := ruleFields(c.Paths[0], changes[c.Paths[0]].after).AppliesTo
-				if err := overBudget(rulesOf(overlay), e.now(), []string{scope}); err != nil {
-					return nil, err
-				}
-				if len(rules.old) > 0 {
-					if result.Old = staleCopies(overlay, c.Paths[0], c.rule.AboutMe, rules.old); len(result.Old) > 0 {
-						result.Hint = "Say it once: rewrite these lines on the rule's own page, and on the others put a link to it in their place."
-					}
-				}
+			if len(rules.old) > 0 {
+				result.Old = staleCopies(overlay, c.Paths[0], c.rule.AboutMe, rules.old)
 			}
-			result.Rule = rules.describe(c, states, e.now().UTC().Format(time.DateOnly))
+			if len(result.Old) > 0 {
+				result.Hint = "Say it once: rewrite these lines on the rule's own page, and on the others put a link to it in their place."
+			}
+			result.Rule = rules.describe(c, ruleStates(changes), e.now().UTC().Format(time.DateOnly))
 			result.Hint = cmp.Or(result.Hint, rules.hint)
 		}
 		if err := planRecall(root, c, *result, changes); err != nil {

@@ -17,6 +17,6 @@ Store each directive in exactly one place so rules never drift or bloat per-turn
 ## Hygiene rules
 
 - **Keep one copy.** When an About me preference becomes a standing rule, remove it from `assistant.notes`.
-- **Retire superseded rules explicitly.** When a new standing rule replaces an older one, name the superseded page in `replaces` (`same:PAGE` or the replaced rule page path) so stale rules leave the standing rule budget.
-- **Respect the standing rule byte budget.** Keep each `rule` to one crisp, enforceable sentence; put rationale, examples, and evidence in the page body.
+- **Retire superseded rules explicitly.** When a new standing rule replaces an older one, name the superseded page in `replaces` (`same:PAGE` or the replaced rule page path) so only the current rule is handed out.
+- **Write the full instruction in `rule`.** Include conditions and exceptions that Agents must follow. Use the page body for rationale and evidence.
 - **Never store credentials or raw task logs in knowledge pages.**

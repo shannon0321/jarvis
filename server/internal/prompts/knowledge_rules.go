@@ -1,6 +1,6 @@
 package prompts
 
-// StandingRule is one of the owner's standing rules as a hand-out names it: the sentence and its page's short name.
+// StandingRule is one of the owner's standing rules as a hand-out names it: the full text and its page's short name.
 type StandingRule struct{ Rule, Name string }
 
 // CatalogPage is one L1 catalog or compaction re-read entry: its entity ID, short title, and count of missing code names.
@@ -14,7 +14,6 @@ type CatalogPage struct {
 // (Rules + ReadPages).
 type WorkingKnowledge struct {
 	Rules     []StandingRule
-	Left      int
 	Catalog   []CatalogPage
 	ReadPages []CatalogPage
 }
@@ -32,11 +31,9 @@ func RenderCatalog(pages []CatalogPage) string {
 	return RenderWorkingKnowledge(WorkingKnowledge{Catalog: pages})
 }
 
-// StandingRuleChanges are the rules added, changed and ended since a conversation or Agent was last told them, and how
-// many of those in force for its work do not fit.
+// StandingRuleChanges are the rules added, changed and ended since a conversation or Agent was last told them.
 type StandingRuleChanges struct {
 	Added, Changed, Ended []StandingRule
-	Left                  int
 }
 
 // RenderStandingRuleChanges is what such a change tells before the next message (agents/working_knowledge_change).
@@ -47,9 +44,8 @@ func RenderStandingRuleChanges(c StandingRuleChanges) string {
 // RenderRulesToCheck is what todo_get adds for the main conversation about a task it supervises (tools/rules_to_check).
 func RenderRulesToCheck(rules []StandingRule) string { return render("tools/rules_to_check", rules) }
 
-// RulesReceipt names the rules a task received and any omissions.
+// RulesReceipt names the rules a task received.
 type RulesReceipt struct {
-	Left   int
 	Scope  string
 	Names  []string
 	Unread bool

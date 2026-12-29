@@ -86,31 +86,46 @@ func TestARuleIsWrittenWithTheOwnersProofAsItsEvidence(t *testing.T) {
 func TestARuleBesideOthersIsNotWrittenUntilWhatItReplacesIsAnswered(t *testing.T) {
 	t.Parallel()
 	s := rulesStore(t, nil)
-	s.rule(t, "models-old", "Company work runs on the old model.", ScopeGlobal, "")
+	s.rule(t, "none", "Company work runs on the old model.", ScopeGlobal, "")
 	s.rule(t, "sidebar", "The sidebar groups by folder.", "repo:persona", "none")
-	before := s.files(t)
+	before, commits := s.files(t), s.git.called("commit")
+	assertStoreUnchanged := func(attempt string) {
+		t.Helper()
+		if !equalFiles(s.files(t), before) || s.git.called("commit") != commits {
+			t.Fatalf("%s changed the store", attempt)
+		}
+	}
 
 	asked, err := s.engine.Create(t.Context(), ruleArticle("models-new", "Company work runs on the tier in Settings.", ScopeGlobal, ""), "test/main")
 	if err != nil || asked.Status != "answer_replaces" || asked.Commit != "" || asked.Hint == "" {
 		t.Fatalf("asked = %+v, %v", asked, err)
 	}
 	// A global rule goes into every hand-out, so every rule in force is beside it.
-	if len(asked.Rules) != 2 || asked.Rules[0].Page != rulePage("models-old") || asked.Rules[1].Scope != "repo:persona" {
+	if len(asked.Rules) != 2 || asked.Rules[0].Page != rulePage("none") || asked.Rules[1].Scope != "repo:persona" {
 		t.Fatalf("rules in force = %+v", asked.Rules)
 	}
-	if got := s.files(t); !equalFiles(got, before) {
-		t.Fatal("a question wrote to the store")
-	}
+	assertStoreUnchanged("asking what to replace")
 
-	replaced := s.rule(t, "models-new", "Company work runs on the tier in Settings.", ScopeGlobal, rulePage("models-old"))
+	refused, err := s.engine.Create(t.Context(), ruleArticle("models-new", " ", ScopeGlobal, "decision:none"), "test/main")
+	if err == nil || refused.Status != "rejected" || refused.Commit != "" {
+		t.Fatalf("refused = %+v, %v", refused, err)
+	}
+	assertStoreUnchanged("refusing a replacement")
+
+	const unrelated = "Record the decision in Settings."
+	s.rule(t, "settings-notes", unrelated, ScopeGlobal, "none")
+	if got := s.inForce(t); !slices.Equal(got, []string{"Company work runs on the old model.", unrelated}) {
+		t.Fatalf("bare none should keep the existing rule: %q", got)
+	}
+	replaced := s.rule(t, "models-new", "Company work runs on the tier in Settings.", ScopeGlobal, "decision:none")
 	if replaced.Rule.Action != "replaced" || !slices.Equal(replaced.Rule.Old, []string{"Company work runs on the old model."}) || len(replaced.Rule.Pages) != 2 {
 		t.Fatalf("change = %+v", replaced.Rule)
 	}
-	old := s.text(t, rulePage("models-old"))
+	old := s.text(t, rulePage("none"))
 	if !strings.Contains(old, "status: superseded") || !strings.Contains(old, "superseded_by: decision:models-new") {
 		t.Fatalf("replaced page:\n%s", old)
 	}
-	if got := s.inForce(t, "repo:persona"); !slices.Equal(got, []string{"Company work runs on the tier in Settings.", "The sidebar groups by folder."}) {
+	if got := s.inForce(t, "repo:persona"); !slices.Equal(got, []string{"Company work runs on the tier in Settings.", unrelated, "The sidebar groups by folder."}) {
 		t.Fatalf("in force = %q", got)
 	}
 }
@@ -331,7 +346,7 @@ func TestARuleIsRefusedWhenItsFieldsDoNotHold(t *testing.T) {
 	for name, a := range map[string]Article{
 		"unknown repository": ruleArticle("a", "Keep it short.", "repo:nowhere", ""),
 		"a workspace scope":  ruleArticle("b", "Keep it short.", "workspace:home", ""),
-		"two lines":          ruleArticle("c", strings.Repeat("x", maxRuleRunes+1), ScopeGlobal, ""),
+		"blank rule":         ruleArticle("c", " \n ", ScopeGlobal, ""),
 		"no scope":           ruleArticle("d", "Keep it short.", "", ""),
 	} {
 		if result, err := s.engine.Create(t.Context(), a, "test/main"); err == nil {
@@ -353,62 +368,48 @@ func TestARuleIsRefusedWhenItsFieldsDoNotHold(t *testing.T) {
 func TestARuleRefusalReportsEveryFieldProblemAtOnce(t *testing.T) {
 	t.Parallel()
 	s := rulesStore(t, nil)
-	bad := ruleArticle("multi", strings.Repeat("x", maxRuleRunes+1), "repo:nowhere", "")
+	bad := ruleArticle("multi", " \n ", "repo:nowhere", "")
 	bad.Rule.Until = "next week"
 	_, err := s.engine.Create(t.Context(), bad, "test/main")
 	if err == nil {
 		t.Fatal("expected refusal for multiple invalid rule fields")
 	}
 	msg := err.Error()
-	for _, want := range []string{"one sentence of at most", "repo:nowhere", "YYYY-MM-DD"} {
+	for _, want := range []string{"must contain text", "repo:nowhere", "YYYY-MM-DD"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("combined refusal %q missing %q", msg, want)
 		}
 	}
-	// Invalid rule sentence combined with an unknown replaces target reports both together.
+	// Invalid rule text combined with an unknown replaces target reports both together.
 	s.rule(t, "existing", "Keep PRs small.", ScopeGlobal, "")
-	badReplace := ruleArticle("multi-replace", strings.Repeat("y", maxRuleRunes+1), ScopeGlobal, "no-such-rule")
+	badReplace := ruleArticle("multi-replace", "Invalid\x00 rule.", ScopeGlobal, "no-such-rule")
 	_, err = s.engine.Create(t.Context(), badReplace, "test/main")
 	if err == nil {
-		t.Fatal("expected refusal for invalid sentence and replaces")
+		t.Fatal("expected refusal for invalid rule text and replaces")
 	}
-	for _, want := range []string{"one sentence of at most", "replaces names no rule"} {
+	for _, want := range []string{"must not contain NUL bytes", "replaces names no rule"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("combined replaces refusal %q missing %q", err.Error(), want)
 		}
 	}
 }
 
-func TestOneHandoutNeverOutgrowsFifteenRulesOrItsBytes(t *testing.T) {
+func TestPublishDetailedStandingRules(t *testing.T) {
 	t.Parallel()
-	s := rulesStore(t, nil)
-	for i := range MaxRules - 1 {
-		s.rule(t, fmt.Sprintf("r%02d", i), fmt.Sprintf("Rule number %02d holds.", i), ScopeGlobal, "none")
-	}
-	// The fifteenth fits; for one repository it fills the hand-out, so the next one there is refused.
-	s.rule(t, "repo-rule", "Desk keeps its colours.", "repo:persona", "none")
-	for _, scope := range []string{ScopeGlobal, "repo:persona"} {
-		a := ruleArticle("one-more", "One rule too many.", scope, "none")
-		if _, err := s.engine.Create(t.Context(), a, "test/main"); err == nil ||
-			!strings.Contains(err.Error(), "merge two or end one") || !strings.Contains(err.Error(), `"Rule number 00 holds." (global, `) {
-			t.Errorf("%s: %v", scope, err)
+	s := newStore(t, "remote", nil)
+	var want []string
+	for i := range 16 {
+		title := fmt.Sprintf("check-%02d", i)
+		rule := fmt.Sprintf("Verify checkpoint %02d. Do not waive the evidence.\n\n", i) +
+			strings.Repeat("Record the expected and actual result. ", 6) + "Reject a missing result."
+		result := s.rule(t, title, rule, ScopeGlobal, "none")
+		if result.Status != "published" || !result.Published {
+			t.Fatalf("%s did not publish: %+v", title, result)
 		}
+		want = append(want, rule)
 	}
-	// Bytes: a few long rules fill it long before fifteen.
-	long := rulesStore(t, nil)
-	for i := range 7 {
-		long.rule(t, fmt.Sprintf("l%d", i), fmt.Sprintf("%d %s", i, strings.Repeat("\u89c4", 90)), ScopeGlobal, "none")
-	}
-	a := ruleArticle("l7", strings.Repeat("\u77e9", 90), ScopeGlobal, "none")
-	if _, err := long.engine.Create(t.Context(), a, "test/main"); err == nil || !strings.Contains(err.Error(), "bytes") {
-		t.Errorf("bytes: %v", err)
-	}
-	rules, err := long.engine.Rules(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if kept, left := Within(Select(rules, ruleDay)); len(kept) != 7 || left != 0 {
-		t.Errorf("kept %d, left %d", len(kept), left)
+	if got := s.inForce(t); !slices.Equal(got, want) {
+		t.Fatalf("published rule set did not match the input: got %d rules, want %d", len(got), len(want))
 	}
 }
 
@@ -680,12 +681,33 @@ func TestAnEndDateStaysUntilTheOwnerDropsIt(t *testing.T) {
 	}
 	// New words said to be the same rule are not written, and the answer says so.
 	result, err = s.patchRule(t, rulePage("freeze"), PagePatch{Rule: &RuleWrite{Rule: "Freeze releases.", Replaces: "same:freeze", Proof: "freeze"}})
-	if err != nil || !strings.Contains(result.Hint, "Kept this page's sentence (No releases this week.)") || !strings.Contains(result.Hint, "2026-01-31") {
+	if err != nil || !strings.Contains(result.Hint, "Kept this page's rule (No releases this week.)") || !strings.Contains(result.Hint, "2026-01-31") {
 		t.Fatalf("result = %+v, %v", result, err)
 	}
 	result, err = s.patchRule(t, rulePage("freeze"), PagePatch{Rule: &RuleWrite{Until: "none", Proof: "for good"}})
 	if err != nil || result.Rule == nil || result.Rule.Action != "changed" || s.only(t).Until != "" {
 		t.Fatalf("result = %+v, %v, until %q", result, err, s.only(t).Until)
+	}
+}
+
+func TestFormattingAnExpiredRuleKeepsItsEndDateAndProof(t *testing.T) {
+	t.Parallel()
+	s := rulesStore(t, nil)
+	const original = "Freeze releases. Accept fixes for open incidents."
+	const formatted = "Freeze releases.\n\nAccept fixes for open incidents."
+	article := ruleArticle("freeze", original, ScopeGlobal, "")
+	article.Rule.Until = "2026-01-01"
+	if _, err := s.engine.Create(t.Context(), article, "test/main"); err != nil {
+		t.Fatal(err)
+	}
+	before := s.only(t)
+	result, err := s.patchRule(t, rulePage("freeze"), PagePatch{Rule: &RuleWrite{Rule: formatted, Proof: "Format as two paragraphs."}})
+	if err != nil || result.Commit == "" {
+		t.Fatalf("formatting rule: %+v, %v", result, err)
+	}
+	got := s.only(t)
+	if got.Text != formatted || got.Until != before.Until || got.InForce(ruleDay) || !slices.Contains(got.Quotes, before.Quotes[0]) {
+		t.Fatalf("formatted rule = %+v", got)
 	}
 }
 
