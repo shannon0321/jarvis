@@ -380,6 +380,8 @@ func (s *Service) waitInteractionPrepared(ctx context.Context, ix proto.Interact
 	return s.waitCard(ctx, ix, prepared, cardOfHub)
 }
 
+var errLiveOwnerGrant = errors.New("this operation requires live owner authorization; use report_to_supervisor to ask that Main handle it")
+
 func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *preparedApproval, origin cardOrigin) (proto.Resolution, error) {
 	// A live owner grant cannot be delegated or inferred from a task decision.
 	// Refuse at admission so no supervised caller waits on an unanswerable card.
@@ -387,7 +389,7 @@ func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *
 	live := route == hookwire.AskOwner || ix.Kind == proto.IxPermission && origin != cardOfAgent && route != hookwire.AskSupervisor
 	if live && prepared == nil && !reservedCard(ix) && routable(ix) {
 		if _, _, managed := s.questionSupervisor(ctx, ix); managed {
-			return proto.Resolution{}, errors.New("this operation requires live owner authorization; use report_to_supervisor to ask that Main handle it")
+			return proto.Resolution{}, errLiveOwnerGrant
 		}
 	}
 	ix = cleanTitle(ix)
@@ -811,7 +813,8 @@ func (s *Service) resolveAnswer(ctx context.Context, id string, r proto.Resoluti
 func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Resolution, remember bool, authorization *standingResolution,
 	approver *assistantwire.HandoffApprover) error {
 	r.ModeActor = nil // provenance is never taken from an answer body
-	mainSession := s.settings(ctx).Main
+	cfg := s.settings(ctx)
+	mainSession := cfg.Main
 	s.fleet.mu.Lock()
 	prepared := s.fleet.interactions[id]
 	isPrepared := prepared != nil && prepared.prepared != nil
@@ -913,7 +916,7 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 	// browser card, an owner quote or a concurrent reassign cannot skip a hop.
 	if p != nil && p.route != nil && (!r.Dismiss || devicewire.IsOwnerAnswer(ctx)) {
 		a, ok := ownerfence.ActionOf(ctx)
-		authorized := ok && p.route.heldBy(a.Supervisor)
+		authorized := ok && p.route.heldBy(cfg, a.Supervisor)
 		if authorization != nil {
 			authorized = p.route.to == mainSession && mainSession != ""
 		}

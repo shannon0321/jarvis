@@ -199,8 +199,8 @@ func (s *Service) admitSupervisedWrite(ctx context.Context, machine, method stri
 	return nil
 }
 
-func (r *askRoute) heldBy(caller ownerfence.Ref) bool {
-	return r.to != "" && (r.to == caller.Session || r.to == leaderRef(caller.Machine, caller.Session))
+func (r *askRoute) heldBy(cfg Settings, caller ownerfence.Ref) bool {
+	return r.to != "" && cfg.mainNow(r.to) == r.to && (r.to == caller.Session || r.to == leaderRef(caller.Machine, caller.Session))
 }
 
 // A message carrying the owner's words follows the same edge as a card answer.
@@ -208,9 +208,10 @@ func (s *Service) workerQuestionAuthority(ctx context.Context, a ownerfence.Acti
 	if a.Supervisor.Session == "" {
 		return nil
 	}
+	cfg := s.settings(ctx)
 	s.fleet.mu.Lock()
 	for _, p := range s.fleet.interactions {
-		if !p.claimed && p.route != nil && p.ix.MachineID == a.Target.Machine && p.ix.SessionID == a.Target.Session && !p.route.heldBy(a.Supervisor) {
+		if !p.claimed && p.route != nil && p.ix.MachineID == a.Target.Machine && p.ix.SessionID == a.Target.Session && !p.route.heldBy(cfg, a.Supervisor) {
 			s.fleet.mu.Unlock()
 			return ownerfence.RoutedQuestionError(false)
 		}
@@ -227,8 +228,8 @@ func (s *Service) workerQuestionAuthority(ctx context.Context, a ownerfence.Acti
 	if !sending || !asked && !s.agentSupervised(t) && !isTodoSupervisorTurn(t, a.Target.Machine, a.Target.Session) {
 		return nil
 	}
-	parent := askRoute{to: s.taskParent(t, a.Target.Machine, a.Target.Session, s.settings(ctx))}
-	if !parent.heldBy(a.Supervisor) {
+	parent := askRoute{to: s.taskParent(t, a.Target.Machine, a.Target.Session, cfg)}
+	if !parent.heldBy(cfg, a.Supervisor) {
 		return ownerfence.RoutedQuestionError(false)
 	}
 	return nil

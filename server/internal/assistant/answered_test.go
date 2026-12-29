@@ -234,9 +234,8 @@ func answeredIn(t *testing.T, s *Service, conversation string) (items []FeedItem
 	return items, bodies
 }
 
-// The owner answers one question of a to-do's supervisor and one of Main's in one go. Main hears of its own alone, and its chat keeps
-// both at once, before the message, in the words the domain keeps: one record, of no single to-do.
-func TestWhatTheOwnerAnswersIsKeptInMainWhoeverItGoesTo(t *testing.T) {
+// A batch mixing legacy and current decisions creates one record and one Main wake.
+func TestWhatTheOwnerAnswersIsKeptAndDeliveredTogetherInMain(t *testing.T) {
 	s, f, root, _ := escalatingLeader(t)
 	ctx := t.Context()
 	aside, err := s.decisions.Ask(ctx, decisions.AskRequest{Key: "question/port", Question: "Which port?", Options: []string{"8080", "9090"}, TodoID: root.ID})
@@ -264,8 +263,8 @@ func TestWhatTheOwnerAnswersIsKeptInMainWhoeverItGoesTo(t *testing.T) {
 	s.decisions.Deliver(ctx)
 	waitFor(t, "Main hears of its own question", func() bool { return len(f.noticesTo(root.Origin)) == 1 })
 	text := f.noticesTo(root.Origin)[0]
-	if strings.Contains(text, "Which port?") {
-		t.Fatalf("Main was told what went to the supervisor: %s", text)
+	if !strings.Contains(text, "Which port?") || !strings.Contains(text, "Friday, after lunch") {
+		t.Fatalf("Main missed a decision: %s", text)
 	}
 	got := s.receipts("server", root.Origin).Item(ctx, proto.Item{Role: "user", Kind: proto.KindText, Text: text})
 	if in := prompts.DisplayInjection(got); in == nil || len(in.Decisions) != 2 || in.Decisions[0].Answer != "8080" || in.Decisions[1].Answer != "Friday, after lunch" {

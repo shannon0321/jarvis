@@ -24,6 +24,7 @@ func signalRoute(g superviseSignal) taskleader.Destination {
 func (s *Service) moveWorkerQuestions(ctx context.Context, id, from, to string) {
 	var cards []proto.Interaction
 	s.supervise.routingMu.Lock()
+	to = cmp.Or(s.settings(ctx).mainNow(to), to)
 	s.fleet.mu.Lock()
 	for _, p := range s.fleet.interactions {
 		if r := p.route; r != nil && !p.claimed && !p.told && r.todo == id && r.to == from && from != to {

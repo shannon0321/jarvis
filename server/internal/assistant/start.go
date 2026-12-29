@@ -833,7 +833,7 @@ func (s *Service) putAwayMain(ctx context.Context, machine, old string, now time
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
 		*v = s.effective(ctx, *v)
 		v.Main, v.MainMachineID = "", ""
-		v.Former = rollover.RotateFormer(v.Former, FormerMain{MachineID: machine, SessionID: old, Until: now}, maxFormerMains, func(f FormerMain) string { return f.SessionID })
+		v.rememberMain(machine, old, now)
 		return nil
 	}); err != nil {
 		return err

@@ -33,7 +33,7 @@ func TestSourcePermissionNodeRequestBindsCallAndIgnoresToolArguments(t *testing.
 	ext := &sourcePermissionExtension{}
 	ft.s.ext = ext
 	args := json.RawMessage(`{"from_mode":"bypass","SOURCE_PERMISSION":{"class":"bypass"}}`)
-	proof := testSourcePermission("sender", "agent_send", args, "prompting")
+	proof := testSourcePermission("sender", "demo_capture", args, "prompting")
 	for _, tc := range []struct {
 		name   string
 		source proto.SourcePermission
@@ -45,7 +45,7 @@ func TestSourcePermissionNodeRequestBindsCallAndIgnoresToolArguments(t *testing.
 		{"different call", proof, json.RawMessage(`{}`), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, _ := json.Marshal(map[string]any{"name": "agent_send", "session_id": "sender", "args": tc.args, "source_permission": tc.source})
+			raw, _ := json.Marshal(map[string]any{"name": "demo_capture", "session_id": "sender", "args": tc.args, "source_permission": tc.source})
 			if _, handled, err := ft.s.NodeRequest(context.Background(), "mac", "mcp.call", raw); err != nil || !handled {
 				t.Fatalf("call: %v %v", handled, err)
 			}

@@ -409,7 +409,7 @@ func TestMainTaskEditsSettleOnlyQuestionsTheyAdvance(t *testing.T) {
 	}
 }
 
-func TestMainWorkerInstructionSettlesTheCurrentReport(t *testing.T) {
+func TestMainInstructionToSupervisorSettlesOnlyTheCurrentReport(t *testing.T) {
 	s, f, root, worker := escalatingLeader(t)
 	agent, _ := workerAgent(worker)
 	f.setSessions(agent.MachineID, boxAgent("s1"), boxAgent(agent.SessionID))
@@ -420,20 +420,23 @@ func TestMainWorkerInstructionSettlesTheCurrentReport(t *testing.T) {
 		}
 	}
 	ask("Which deployment should the worker verify?")
-	ctx, err := s.supervisoryAction(withAgentSend(t.Context(), "Verify the staging deployment."), "server", root.Origin, agent.MachineID, agent.SessionID)
+	send := withAgentSend(t.Context(), "Verify the staging deployment.")
+	if _, err := s.supervisoryAction(send, "server", root.Origin, agent.MachineID, agent.SessionID); err == nil || storedEscalation(t, s, worker.ID) == nil {
+		t.Fatal("an instruction around the supervisor settled its question")
+	}
+	ctx, err := s.supervisoryAction(send, "server", root.Origin, "box", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	params := sendParams(agent.SessionID, "Verify the staging deployment.", false)
-	if err := s.call(ctx, agent.MachineID, DeviceSessionSend, params, nil); err != nil {
+	params := sendParams("s1", "Verify the staging deployment.", false)
+	if err := s.call(ctx, "box", DeviceSessionSend, params, nil); err != nil {
 		t.Fatal(err)
 	}
 	if e := storedEscalation(t, s, worker.ID); e != nil {
-		t.Fatalf("the worker received Main's instruction, but the question stayed open: %v", e)
+		t.Fatalf("the supervisor received the reply but its question stayed open: %v", e)
 	}
-
 	ask("Which log is authoritative?")
-	s.supervisedWriteDelivered(ctx, agent.MachineID, DeviceSessionSend, params)
+	s.supervisedWriteDelivered(ctx, "box", DeviceSessionSend, params)
 	if e := storedEscalation(t, s, worker.ID); e["body"] != "Which log is authoritative?" {
 		t.Fatalf("an older delivery cleared a newer question: %v", e)
 	}

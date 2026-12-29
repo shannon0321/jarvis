@@ -37,6 +37,12 @@ import (
 // Between main/new or main/clear and the owner's next message there is no main conversation. The replaced one still
 // answers its Agents, but it may close no task any more, so no verdict is asked of it (reviewTo).
 
+// rememberMain records the previous binding in the same settings write that
+// changes Main. Card claims see the change before delivery can resume.
+func (v *Settings) rememberMain(machine, id string, until time.Time) {
+	v.Former = rollover.RotateFormer(v.Former, FormerMain{MachineID: machine, SessionID: id, Until: until}, maxFormerMains, func(f FormerMain) string { return f.SessionID })
+}
+
 // supervising is who supervises the to-do with ledger v: the conversation or supervisor Agent it names, else origin,
 // which handed the to-do out.
 func supervising(v *Supervision, origin string) string {
@@ -96,7 +102,7 @@ func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
 			s.logf("assistant: hand over watches from %s to %s: %v", short(from), short(to), err)
 		}
 	}
-	moved := 0
+	var moved []string
 	for _, t := range s.todosOf(ctx, "*") {
 		if t.DoneAt != nil || t.Cancelled() {
 			continue
@@ -107,16 +113,27 @@ func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
 			continue
 		}
 		if s.handOverTask(ctx, t, from, to, heldBy) {
-			moved++
+			moved = append(moved, t.ID)
 		}
 	}
-	if moved > 0 {
-		s.logf("assistant: %d open task(s) of the replaced main conversation %s handed to %s", moved, short(from), short(to))
+	if len(moved) > 0 {
+		// Main startup can hold the book a digest needs. Join the routing
+		// lock after startup, including cards still choosing their holder.
+		if from != to {
+			s.taskStarting.Add(1)
+			go func() {
+				defer s.taskStarting.Add(-1)
+				for _, id := range moved {
+					s.moveWorkerQuestions(context.WithoutCancel(ctx), id, from, to)
+				}
+			}()
+		}
+		s.logf("assistant: %d open task(s) of the replaced main conversation %s handed to %s", len(moved), short(from), short(to))
 		s.supervise.mu.Lock()
 		s.retryDigestLocked(0) // for the stops that waited (reviewTo)
 		s.supervise.mu.Unlock()
 	}
-	return moved
+	return len(moved)
 }
 
 // setTodoOrigin gives to-do id to conversation origin: the stored row, then memory, which setTodoRow leaves alone for
@@ -195,7 +212,6 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, hel
 		}
 	}
 	if supervised && from != to {
-		s.moveWorkerQuestions(ctx, t.ID, from, to)
 		s.taskCard(ctx, to, t.ID, wakeActive) // its card follows it (the old conversation keeps its history)
 	}
 	if moved {
@@ -328,7 +344,7 @@ func (h rolloverHost) switchLegacyMain(ctx context.Context, req rollover.Cutover
 	if _, err := h.s.updateSettings(ctx, func(v *Settings) error {
 		*v = h.s.effective(ctx, *v)
 		v.Main, v.MainMachineID = newSess.SessionID, newSess.MachineID
-		v.Former = rollover.RotateFormer(v.Former, FormerMain{MachineID: req.MachineID, SessionID: req.PreviousSessionID, Until: now}, maxFormerMains, func(f FormerMain) string { return f.SessionID })
+		v.rememberMain(req.MachineID, req.PreviousSessionID, now)
 		return nil
 	}); err != nil {
 		h.s.main.Mu.Unlock()

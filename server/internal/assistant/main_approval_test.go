@@ -16,6 +16,7 @@ func quietWorkerPrompt(t *testing.T) (*fleetTest, proto.Interaction) {
 	t.Helper()
 	ft := newFleetTest(t)
 	todo := supervisorQuestionTodo(t, ft, sourceLeader, false)
+	ft.s.publish(t.Context())
 	if row, ok := ft.s.decoratedSession("mac", supervisorQuestionWorker); !todo.Quiet || !ok || !row.Quiet {
 		t.Fatalf("the worker's task is not quiet: %+v", row)
 	}

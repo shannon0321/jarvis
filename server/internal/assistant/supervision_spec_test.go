@@ -133,11 +133,14 @@ func TestMainSteeringDoesNotChangeTheSpecOrBrief(t *testing.T) {
 	before := todoNow(s, todo.ID).Supervision.SpecRev
 	beforeSends := len(sendsTo(f, lead.MachineID, lead.SessionID))
 	const instruction = "Use the staging database for investigation."
-	if out, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": member.SessionID, "text": instruction}); err != nil {
+	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": member.SessionID, "text": instruction}); err == nil {
+		t.Fatal("Main skipped its supervisor")
+	}
+	if out, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"session_id": lead.SessionID, "text": instruction}); err != nil {
 		t.Fatalf("agent_send: %s, %v", out, err)
 	}
-	if len(sendsTo(f, lead.MachineID, lead.SessionID)) != beforeSends || todoNow(s, todo.ID).Supervision.SpecRev != before {
-		t.Fatal("steering changed the spec or woke its supervisor")
+	if len(sendsTo(f, lead.MachineID, lead.SessionID)) != beforeSends+1 || todoNow(s, todo.ID).Supervision.SpecRev != before {
+		t.Fatal("steering changed the spec or missed its supervisor")
 	}
 	if brief, _ := s.briefOfTodo(todo.ID); len(brief.Log) > 0 {
 		for _, event := range brief.Log {
@@ -146,7 +149,7 @@ func TestMainSteeringDoesNotChangeTheSpecOrBrief(t *testing.T) {
 			}
 		}
 	}
-	if got := s.ownerInputs.LastDirectInput(s.ownerInputRef(member.MachineID, member.SessionID)); got.Text == instruction {
+	if got := s.ownerInputs.LastDirectInput(s.ownerInputRef(lead.MachineID, lead.SessionID)); got.Text == instruction {
 		t.Fatalf("Main's instruction acquired direct owner authority: %+v", got)
 	}
 }

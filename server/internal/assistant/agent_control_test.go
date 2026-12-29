@@ -334,7 +334,7 @@ func TestAgentInterruptRetiresWithdrawnPermission(t *testing.T) {
 	}
 	s.superviseTodo(ctx, todo.ID, "conv1", nil, 0)
 	ix := proto.Interaction{ID: "ix-interrupted", MachineID: mid, SessionID: sid, Kind: proto.IxPermission, ToolName: "Bash"}
-	go func() { _, _ = s.waitInteraction(ctx, ix) }()
+	go func() { _, _ = s.nodeInteraction(ctx, ix) }()
 	phase := func() string {
 		current := todoNow(s, todo.ID)
 		return current.Supervision.ControlPhaseFor(current)

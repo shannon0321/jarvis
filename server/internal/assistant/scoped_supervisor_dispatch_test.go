@@ -348,8 +348,14 @@ func TestScopedSupervisorDispatchTaint(t *testing.T) {
 	}
 	putGuard(t, s, DispatchGuard{})
 	before := len(s.todosOf(t.Context(), "*"))
-	cards, res := answerCards(t, s, true, call)
-	approvedCard := oneUntrustedCard(t, cards, "task_plan")
+	// A supervisor cannot obtain a live owner grant through a raw card.
+	cards, refused = answerCards(t, s, true, call)
+	if len(cards) != 0 || !refused.IsError || !strings.Contains(resultText(refused), "report_to_supervisor") || len(s.todosOf(t.Context(), "*")) != before {
+		t.Fatalf("untrusted dispatch escaped supervision: %s", resultText(refused))
+	}
+	// An already verified call must still propagate its untrusted origin.
+	approved := causalToolCheck{s.canonical(lead.MachineID), lead.SessionID, "task_plan", string(raw)}
+	res := call(context.WithValue(t.Context(), causalToolCheckKey{}, approved))
 	child := scopedDispatchChild(t, s, res, root, lead, root.ID)
 	waitFor(t, "the tainted worker link", func() bool { return len(todoNow(s, child.ID).Agents) == 1 })
 	agent := todoNow(s, child.ID).Agents[0]
@@ -359,8 +365,7 @@ func TestScopedSupervisorDispatchTaint(t *testing.T) {
 	}
 
 	cards, denied := answerCards(t, s, false, call)
-	deniedCard := oneUntrustedCard(t, cards, "task_plan")
-	if !denied.IsError || deniedCard.ID == approvedCard.ID {
+	if !denied.IsError || len(cards) != 0 {
 		t.Fatalf("same call reused the owner's earlier approval: %s", resultText(denied))
 	}
 	ownerApp(s, false)

@@ -148,6 +148,8 @@ func TestACardHoldsItsTodoOnlyWhileItsAgentIsAssigned(t *testing.T) {
 // has the changed rows sent, and the row is the one from before once it is over.
 func TestAHoldNothingWritesReachesThePushedRow(t *testing.T) {
 	s, _, todo := newSupervisedServiceOn(t, todoTestDB(t))
+	s.supervise.digestMu.Lock() // Keep the supervisor turn separate from the hold transition.
+	defer s.supervise.digestMu.Unlock()
 	worker, ctx := todoNow(s, todo.ID).Agents[0], t.Context()
 	todosTold(t, s)
 	var pushes atomic.Int32 // the pusher's goroutine counts, the steps read

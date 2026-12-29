@@ -728,6 +728,8 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 			Kind: proto.IxPermission, ToolName: call.Name, ToolInput: input, Private: true, HookRoute: string(hookwire.AskOwner),
 			Summary: summary})
 		switch {
+		case errors.Is(err, errLiveOwnerGrant):
+			return ctx, err
 		case err != nil:
 			s.logf("causality: ask the owner about %s: %v", call.Name, err)
 			return ctx, refuse("owner_offline")

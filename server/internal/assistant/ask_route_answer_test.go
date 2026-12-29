@@ -211,6 +211,7 @@ func TestNativeSupervisorCardWakesMainAndFollowsHandover(t *testing.T) {
 	f.known["conv2"] = true
 	f.mu.Unlock()
 	s.handOverMainTasks(t.Context(), task.Origin, "conv2")
+	waitFor(t, "pending question delivery", func() bool { return s.taskStarting.Load() == 0 })
 	if held := s.heldAsks(task.ID, "conv2"); len(held) != 1 {
 		t.Fatalf("handover: holder=%s ledger=%+v", s.cardHolder(t.Context(), ix.ID), todoNow(s, task.ID).Supervision)
 	}
@@ -284,5 +285,45 @@ func TestMainSettlesASupervisorReportFromAScheduledOrigin(t *testing.T) {
 	s.supervisedWriteDelivered(sent, "box", DeviceSessionSend, sendParams("s1", reply, false))
 	if q, _ := todoNow(s, root.ID).OpenQuestion(); q != nil {
 		t.Fatalf("Main's reply did not settle the question: %+v", q)
+	}
+}
+
+// A new Main cannot wait for routing, but must collect a question whose
+// creator already chose the old Main and still owns the routing lock.
+func TestMainHandoverIncludesAnInFlightCard(t *testing.T) {
+	s, f, task := newSupervisedServiceOn(t, todoTestDB(t))
+	holdDigests(s)
+	ctx := t.Context()
+	ix := testNativeQuestion(t, "box", "s1", "", askUserArgs)
+	p := &pending{ix: ix, done: make(chan proto.Resolution, 1)}
+	s.fleet.mu.Lock()
+	s.ixMapLocked()[ix.ID] = p
+	s.fleet.mu.Unlock()
+	s.supervise.routingMu.Lock()
+	id, to, ok := s.questionSupervisor(ctx, ix)
+	if !ok || id != task.ID || to != "conv1" {
+		s.supervise.routingMu.Unlock()
+		t.Fatalf("initial route: %s %s", id, to)
+	}
+	runtimeChats(f, to, "conv2")
+	if w := serve(s, "PUT", "/api/v1/assistant", `{"main":"conv2"}`); w.Code != http.StatusOK {
+		s.supervise.routingMu.Unlock()
+		t.Fatalf("change Main: %d %s", w.Code, w.Body)
+	}
+	s.fleet.mu.Lock()
+	p.route = &askRoute{todo: id, to: to}
+	p.ix.SupervisorPending = true
+	s.fleet.mu.Unlock()
+	former, err := s.supervisoryAction(ctx, "server", to, ix.MachineID, ix.SessionID, ix.CreatedAt)
+	if err == nil {
+		_, err = s.answerQuestion(former, ix.MachineID, ix.SessionID, ix.ID, map[string]string{"Push it to beta?": "Yes"}, "")
+	}
+	s.supervise.routingMu.Unlock()
+	if err == nil || len(p.done) != 0 {
+		t.Fatal("former Main could answer before transfer")
+	}
+	waitFor(t, "handover finished", func() bool { return s.taskStarting.Load() == 0 })
+	if _, ok := s.routedTo(ix.ID, "conv2"); !ok {
+		t.Fatal("in-flight card stayed with former Main")
 	}
 }

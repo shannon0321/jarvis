@@ -155,6 +155,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
 		*v = s.effective(ctx, *v) // saved as they are in effect, as the hub saved them
+		if in.Main != "" && v.Main != "" && in.Main != v.Main {
+			v.rememberMain(v.mainRouteMachine(), v.Main, time.Now().UTC())
+		}
 		v.MachineID, v.Launcher = machine, launcher
 		if in.Launcher != "" {
 			v.Launcher = in.Launcher

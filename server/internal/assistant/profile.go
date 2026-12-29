@@ -57,8 +57,7 @@ type Settings struct {
 	// Main is the main conversation (the Persona tab opens it): one long-running conversation, the others are side ones.
 	Main          string `json:"main,omitempty"`
 	MainMachineID string `json:"main_machine_id,omitempty"` // confirmed routing device of Main
-	// Former are the main conversations replaced since (newest first, POST /api/v1/assistant/main/new): their machine
-	// keeps listing them, archived, however long they are quiet.
+	// Former lists replaced Main bindings, newest first, including manual switches.
 	Former []FormerMain `json:"former_main,omitempty"`
 	// MainTasksQuiet: tasks the main conversation opens are told only there, not pushed, on the Persona Link summary or in
 	// task badges (#1731). nil is on (the default); the view always says what is in effect.
