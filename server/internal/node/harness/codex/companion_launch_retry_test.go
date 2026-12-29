@@ -99,7 +99,7 @@ func (l *failingLauncher) serve(ctx context.Context) {
 	}
 }
 
-func companionFrom(t *testing.T, launcher *failingLauncher) *rpc.Peer {
+func startCompanion(t *testing.T, launcher *failingLauncher, prompt string) (*rpc.Peer, string) {
 	t.Helper()
 	r := NewRuntime(Config{Dialect: "codex", Clock: clockFixture{}, TicketIssuer: ticketFixture{}, Spawner: launcher,
 		PersonaExecutable: filepath.Join(string(filepath.Separator), "fixture", "personad"),
@@ -110,7 +110,14 @@ func companionFrom(t *testing.T, launcher *failingLauncher) *rpc.Peer {
 	node.OnRequest = func(context.Context, string, json.RawMessage) (any, error) { return map[string]bool{"ok": true}, nil }
 	go func() { _ = node.Serve(t.Context(), nodeSide) }()
 	go func() { _ = r.Serve(t.Context(), runtimeSide) }()
-	return node
+	go launcher.serve(t.Context())
+	var started struct{ Session proto.Session }
+	if err := node.Call(t.Context(), "session.start", map[string]string{"launcher": "codex", "prompt": prompt}, &started); err != nil {
+		t.Fatalf("session.start: %v", err)
+	}
+	// The start reply precedes turn/completed. Let the fixture finish its write before closing the pipe.
+	synctest.Wait()
+	return node, started.Session.SessionID
 }
 
 // wantLaunchFailed fails the test unless err is a launch that failed, saying that its message went nowhere.
@@ -130,11 +137,7 @@ const codexLaunchPrompt = "Check the example build"
 func TestAFailedCodexLaunchIsMadeAgainAndTheMessageGoesInOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		launcher := &failingLauncher{t: t, ends: 2, apps: make(chan *appFixture, 1)}
-		node := companionFrom(t, launcher)
-		go launcher.serve(t.Context())
-		if err := node.Call(t.Context(), "session.start", map[string]string{"launcher": "codex", "prompt": codexLaunchPrompt}, nil); err != nil {
-			t.Fatalf("session.start: %v", err)
-		}
+		startCompanion(t, launcher, codexLaunchPrompt)
 		if frames, launches := launcher.told(codexLaunchPrompt); frames != 1 || launches != 3 {
 			t.Fatalf("the message went in %d times over %d launches, want once over 3", frames, launches)
 		}
@@ -145,13 +148,7 @@ func TestAFailedCodexLaunchIsMadeAgainAndTheMessageGoesInOnce(t *testing.T) {
 func TestACodexLauncherThatNeverComesUpDeliversNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		launcher := &failingLauncher{t: t, apps: make(chan *appFixture, 1)}
-		node := companionFrom(t, launcher)
-		go launcher.serve(t.Context())
-		var started struct{ Session proto.Session }
-		if err := node.Call(t.Context(), "session.start", map[string]string{"launcher": "codex", "prompt": "Begin"}, &started); err != nil {
-			t.Fatalf("session.start: %v", err)
-		}
-		id := started.Session.SessionID
+		node, id := startCompanion(t, launcher, "Begin")
 		if err := node.Call(t.Context(), "session.close", map[string]string{"session_id": id}, nil); err != nil {
 			t.Fatalf("session.close: %v", err)
 		}
@@ -175,13 +172,7 @@ func TestACodexLauncherThatNeverComesUpDeliversNothing(t *testing.T) {
 func TestCodexStopDuringFailedLaunchRetryDoesNotSendMessage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		launcher := &failingLauncher{t: t, apps: make(chan *appFixture, 2)}
-		node := companionFrom(t, launcher)
-		go launcher.serve(t.Context())
-		var started struct{ Session proto.Session }
-		if err := node.Call(t.Context(), "session.start", map[string]string{"launcher": "codex", "prompt": "Begin"}, &started); err != nil {
-			t.Fatalf("session.start: %v", err)
-		}
-		id := started.Session.SessionID
+		node, id := startCompanion(t, launcher, "Begin")
 		if err := node.Call(t.Context(), "session.close", map[string]string{"session_id": id}, nil); err != nil {
 			t.Fatalf("session.close: %v", err)
 		}
@@ -208,13 +199,7 @@ func TestCodexStopDuringFailedLaunchRetryDoesNotSendMessage(t *testing.T) {
 func TestCodexArchiveDuringFailedLaunchRetryStaysArchived(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		launcher := &failingLauncher{t: t, apps: make(chan *appFixture, 2)}
-		node := companionFrom(t, launcher)
-		go launcher.serve(t.Context())
-		var started struct{ Session proto.Session }
-		if err := node.Call(t.Context(), "session.start", map[string]string{"launcher": "codex", "prompt": "Begin"}, &started); err != nil {
-			t.Fatalf("session.start: %v", err)
-		}
-		id := started.Session.SessionID
+		node, id := startCompanion(t, launcher, "Begin")
 		if err := node.Call(t.Context(), "session.close", map[string]string{"session_id": id}, nil); err != nil {
 			t.Fatalf("session.close: %v", err)
 		}

@@ -35,7 +35,11 @@ it("goes on over another page with its bar and the way back, and its conversatio
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   onTestFinished(() => { act(() => { voiceCalls.end(); root.unmount(); }); host.remove(); reset(); });
-  const show = (node: React.ReactNode) => act(async () => { root.render(<><VoiceAway />{node}</>); await vi.dynamicImportSettled(); });
+  const show = async (node: React.ReactNode) => {
+    await act(async () => root.render(<><VoiceAway />{node}</>));
+    // Only the committed page change starts loading the away bar.
+    await act(async () => { await vi.dynamicImportSettled(); });
+  };
   const away = () => host.querySelector("[data-voice-away]");
 
   await show(<Chat key="main" />);
@@ -44,7 +48,7 @@ it("goes on over another page with its bar and the way back, and its conversatio
   expect([page.voiceState, away()]).toEqual(["live", null]);
 
   await show(<p>An Agent's page</p>);
-  await vi.waitFor(() => expect(away()?.querySelector("[data-testid=voice-bar]")).toBeTruthy());
+  expect(away()?.querySelector("[data-testid=voice-bar]")).toBeTruthy();
   expect(away()!.textContent).toContain(t("voice.away", { name: page.personaName }));
   // the same chat inside another page draws no second bar and takes nothing
   await show(<Chat key="inside" embedded />);
@@ -58,7 +62,7 @@ it("goes on over another page with its bar and the way back, and its conversatio
   expect([page.voiceCall === call, page.voiceState, away()]).toEqual([true, "live", null]);
 
   await show(<p>An Agent's page</p>);
-  await vi.waitFor(() => expect(away()?.querySelector("[data-testid=voice-end]")).toBeTruthy());
+  expect(away()?.querySelector("[data-testid=voice-end]")).toBeTruthy();
   await act(async () => away()!.querySelector<HTMLButtonElement>("[data-testid=voice-end]")!.click());
   expect([away(), voiceCalls.current, stopped.mock.calls.length]).toEqual([null, null, 1]);
 
