@@ -76,6 +76,7 @@ type native struct {
 	used idlereap.Stamp
 	// reaped: the reaper stopped it for idleness (idle.go). Under Runtime.mu.
 	reaped bool
+	held   *turnCursor // prompt the CLI still holds after its turn ended, under Runtime.mu
 
 	mu    sync.Mutex
 	model string
@@ -439,8 +440,7 @@ func (r *Runtime) watchNative(n *native) {
 	after := func() {}
 	if !n.reaped && (current == nil || current == n) {
 		if wake := r.wakes[n.id]; wake != nil && wake.n == n { // cut off in the work the CLI began on its own
-			after = r.endWakeLocked(n.id, true, &turnFailure{Code: turnUnobserved, Kind: proto.TurnErrorTransient,
-				Message: i18n.T(i18n.Default, "rpc-errors.agy_turn_unobserved")})
+			after = r.endWakeLocked(n.id, true, unobservedTurn())
 		}
 		settled = r.settleServerWorkLocked(n.id)
 		cancels = r.cardCancelsLocked(n.id, func(proto.Interaction) bool { return true })

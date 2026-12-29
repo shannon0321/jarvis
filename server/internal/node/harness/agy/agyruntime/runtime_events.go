@@ -30,6 +30,7 @@ type generationState uint8
 
 const (
 	initialGeneration generationState = iota
+	awaitingPlanner                   // a detached result awaits the session's next model step
 	awaitingUsage                     // tool activity or text after an earlier model step's usage
 	usageReported
 )
@@ -59,9 +60,8 @@ type turn struct {
 	generation   generationState
 	calls        map[string]bool // its latest model step's calls that are not over
 	quiet        *time.Timer     // ends the turn once its reply has, while the CLI holds the prompt (releaseTurn), or a woke one (releaseWake)
-	woke         bool
-	silent       *time.Timer // a woke turn's end when it says nothing more (silentWake)
-	took         *turn       // the woke turn whose work this prompt's turn took over; its own again if the CLI refuses
+	silent       *time.Timer     // a woke turn's end when it says nothing more (silentWake)
+	took         *turn           // the woke turn whose work this prompt's turn took over; its own again if the CLI refuses
 
 	observed atomic.Bool
 	refused  atomic.Bool
@@ -93,10 +93,14 @@ func (r *Runtime) prompt(ctx context.Context, id string, n *native, cursor *turn
 			taken = other.answered
 		}
 	}
-	// The CLI takes a message into what it is at: the work it started on its own goes on in this turn.
+	// A pending result still needs a model step. An input alone cannot consume it.
+	n.held = nil
 	if wake := r.wakes[id]; wake != nil && wake.n == n {
-		t.calls, t.generation, t.took = wake.calls, wake.generation, wake
-		r.dropWakeLocked(id)
+		t.took = wake
+		if wake.generation != awaitingPlanner {
+			t.calls, t.generation = wake.calls, wake.generation
+			r.dropWakeLocked(id)
+		}
 	}
 	r.turns[id] = append(r.turns[id], t)
 	r.mu.Unlock()
@@ -421,6 +425,19 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		return
 	}
 	u := note.Update
+	var block acp.ContentBlock
+	planner := false
+	switch u.Kind {
+	case acp.UpdateAgentChunk, acp.UpdateThoughtChunk:
+		var ok bool
+		block, ok = u.Chunk()
+		if !ok || block.Type != "text" {
+			return
+		}
+		planner = true
+	case acp.UpdateToolCall:
+		planner = childConversation(u.ToolCallID) == ""
+	}
 	var snapshot agy.ContextSnapshot
 	if u.Kind == acp.UpdateUsage && r.cfg.ContextHistory != nil {
 		snapshot = r.cfg.ContextHistory(n.conversation)
@@ -443,7 +460,6 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 	before := current
 	changed, live := false, false
 	var unhandled []UnhandledEvent
-	var workReceipt proto.Item
 	if t != nil {
 		// Before its input is in the conversation, what a turn that took over the CLI's own work hears is that work:
 		// no sign that the CLI took the message.
@@ -456,22 +472,19 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			r.mu.Unlock()
 			return
 		}
-	} else if wake, opened := r.wakeLocked(id, n, u); wake != nil {
-		t = wake
-		t.silent.Reset(wakeSilence)
-		if opened {
-			current.WokeByTask, current.TurnErrorCode, current.TurnError, current.TurnErrorKind = true, "", "", ""
-			changed = true
-		}
 	}
-	if t != nil && t.quiet != nil && (u.Kind == acp.UpdateAgentChunk || u.Kind == acp.UpdateThoughtChunk || u.Kind == acp.UpdateToolCall) {
+	var res toolUpdateResult
+	if u.Kind == acp.UpdateToolCall || u.Kind == acp.UpdateToolCallUpdate {
+		res = r.liveLocked(id).tool(u, now)
+	}
+	t = r.wakeLocked(&current, n, t, res.wake, planner)
+	if t != nil && t.quiet != nil && (planner || res.wake && t.cursor == nil) {
 		t.quiet.Stop()
 		t.quiet = nil
 	}
 	switch u.Kind {
 	case acp.UpdateAgentChunk:
-		block, ok := u.Chunk()
-		if !ok || block.Type != "text" || t == nil {
+		if t == nil {
 			break
 		}
 		t.observeGenerationText()
@@ -484,7 +497,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		}
 		if t.holding {
 			t.warning.WriteString(block.Text)
-			if t.woke {
+			if t.cursor == nil {
 				t.quiet = time.AfterFunc(wakeQuiet, func() { r.releaseWake(id, t) }) // no prompt's reply says it failed
 			}
 			break
@@ -512,8 +525,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			changed = true
 		}
 	case acp.UpdateThoughtChunk:
-		block, ok := u.Chunk()
-		if !ok || t == nil {
+		if t == nil {
 			break
 		}
 		t.observeGenerationText()
@@ -530,23 +542,19 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			r.closeSegmentLocked(id, t)
 			t.hadTools = true
 			live = current.SetTurnPhase(t.callPhase(u), "") || live
-			t.generation = awaitingUsage
+			if t.generation != awaitingPlanner {
+				t.generation = awaitingUsage
+			}
 		}
-		work := r.liveLocked(id)
-		res := work.tool(u, now)
-		workReceipt = res.receipt
 		if res.activitySet && (current.Activity != res.activity || current.ActivityAt == nil || !current.ActivityAt.Equal(res.activityAt)) {
 			current.Activity = res.activity
 			at := res.activityAt
 			current.ActivityAt = &at
 			live = true
 		}
-		if res.changed {
-			r.applyWorkLocked(&current, work)
-			changed = true
-		} else if res.liveChanged {
-			r.applyWorkLocked(&current, work)
-			live = true
+		if res.changed || res.liveChanged {
+			r.applyWorkLocked(&current, r.live[id])
+			changed, live = res.changed, true
 		}
 		if child := childConversation(u.ToolCallID); child != "" || u.Name == "invoke_subagent" {
 			if current.ForkHistory != forkInvokedSubagents {
@@ -567,7 +575,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 				live = harness.ObserveContext(row, harness.ContextPositionOf(*row), sample) || live
 			}
 		}
-		if t != nil {
+		if t != nil && t.generation != awaitingPlanner {
 			answered := t.open && !t.holding
 			r.closeSegmentLocked(id, t)
 			t.generation = usageReported
@@ -576,7 +584,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 				t.draining, t.closed = false, true
 				close(t.drained)
 			case t.quiet != nil:
-			case t.woke: // needs no words: the step is over, and what runs on is looked at then
+			case t.cursor == nil: // needs no words: the step is over, and what runs on is looked at then
 				quiet := wakeQuiet
 				if !answered {
 					quiet = wakeThinking
@@ -642,7 +650,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		r.sessions[id] = current
 	}
 	r.mu.Unlock()
-	if workReceipt.WorkReceipt != nil {
+	if workReceipt := res.receipt; workReceipt.WorkReceipt != nil {
 		ref := agy.Ref{Root: r.dataFor(n.conversation), Conversation: n.conversation}
 		if err := ref.RecordWorkReceipt(workReceipt); err != nil {
 			r.cfg.Logf("agy: save native work receipt: %v", err)
@@ -659,13 +667,20 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 // of the CLI's own (wake.go). The prompt's own reply then finds the turn gone.
 func (r *Runtime) releaseTurn(id string, t *turn) {
 	r.mu.Lock()
-	over := t.quiet != nil && !t.closed && r.liveLocked(id).holdsPrompt() && !r.hasPendingInteractionLocked(id)
+	over := t.quiet != nil && !t.closed && (r.wakes[id] != nil || r.liveLocked(id).holdsPrompt()) && !r.hasPendingInteractionLocked(id)
 	t.quiet = nil
-	t.closed = t.closed || over
+	if over {
+		t.closed = true
+		t.n.held = t.cursor
+	}
 	r.mu.Unlock()
 	if over {
 		r.finishTurn(id, t, acp.PromptResponse{StopReason: agyEngine.Lifecycle.FinishSignal}, nil)
 	}
+}
+
+func unobservedTurn() *turnFailure {
+	return &turnFailure{Code: turnUnobserved, Kind: proto.TurnErrorTransient, Message: i18n.T(i18n.Default, "rpc-errors.agy_turn_unobserved")}
 }
 
 // finishTurn applies a prompt's reply: the turn ends, a failure the CLI
@@ -694,11 +709,10 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	cancelled := resp.StopReason == acp.StopCancelled
 	var failure *turnFailure
 	switch {
+	case errors.Is(err, acp.ErrClosed):
+		failure = unobservedTurn()
 	case err != nil:
 		f := classifyTurnFailure(firstDiagnosticLine(err.Error()), sanitizeDiagnosticLines(err.Error()))
-		if errors.Is(err, acp.ErrClosed) {
-			f = turnFailure{Code: turnUnobserved, Kind: proto.TurnErrorTransient, Message: i18n.T(i18n.Default, "rpc-errors.agy_turn_unobserved")}
-		}
 		failure = &f
 	case t.holding && !cancelled && (resp.Usage == nil || (t.hadTools && t.generation == awaitingUsage) || isHeldCLIWarningFailure(t.warning.String())):
 		text := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(t.warning.String()), "⚠"))
@@ -715,17 +729,15 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	}
 	retired := r.retireInputLocked(&current, t.cursor)
 	foregroundDone := before.ActiveTurn != current.ActiveTurn
-	// A queued reply cannot finish the foreground's tools or cards.
+	// An earlier prompt cannot settle a wake that began before its reply arrived.
 	workChanged := false
-	if foregroundDone || len(r.turns[id]) == 0 {
+	settle := r.wakes[id] == nil && (foregroundDone || len(r.turns[id]) == 0)
+	if settle {
 		work := r.liveLocked(id)
 		workChanged = work.settle(now, cancelled || errors.Is(err, acp.ErrClosed))
 		if workChanged {
 			r.applyWorkLocked(&current, work)
 		}
-	}
-	if foregroundDone && current.TurnErrorCode == turnUnobserved {
-		current.TurnErrorCode, current.TurnError, current.TurnErrorKind = "", "", ""
 	}
 	if failure != nil && before.ActiveTurn == t.cursor {
 		current.TurnErrorCode, current.TurnErrorKind, current.TurnError = failure.Code, failure.Kind, failure.Message
@@ -751,7 +763,7 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	if retired {
 		r.traceInput(t, "completed")
 	}
-	if foregroundDone {
+	if foregroundDone && settle {
 		r.closeTurnInteractions(id)
 	}
 	r.publish()
@@ -794,7 +806,8 @@ func (r *Runtime) settleOrphanedTurns() {
 		}
 		s.clearForeground()
 		s.Background, s.BackgroundWorking, s.Subagents = nil, false, nil
-		s.TurnErrorCode, s.TurnError, s.TurnErrorKind = turnUnobserved, i18n.T(i18n.Default, "rpc-errors.agy_turn_unobserved"), proto.TurnErrorTransient
+		failure := unobservedTurn()
+		s.TurnErrorCode, s.TurnError, s.TurnErrorKind = failure.Code, failure.Message, failure.Kind
 		s.UpdatedAt = time.Now().UTC()
 		r.sessions[id] = s
 		ended = append(ended, id)

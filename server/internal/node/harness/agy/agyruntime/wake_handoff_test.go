@@ -1,0 +1,235 @@
+package agyruntime
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
+	"github.com/shannon0321/jarvis/server/internal/proto"
+)
+
+func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
+	for _, order := range []string{"held reply after result", "result before prompt settles", "prompt stays open", "result during reply", "loss during reply", "result after reply"} {
+		t.Run(order, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				// The ACP reader can receive a result while finishTurn is reading context history.
+				var finish chan struct{}
+				completions := 0
+				old := newFixture(t, func(cfg *RuntimeConfig) {
+					cfg.OnTurnCompleted = func(context.Context, string) { completions++ }
+					cfg.ContextHistory = func(string) agy.ContextSnapshot {
+						if finish != nil {
+							<-finish
+						}
+						return agy.ContextSnapshot{}
+					}
+				})
+				defer old.close()
+				id, agent := old.started(t, nil)
+				old.stored(t)
+				first := old.prompted(t, agent, id, "Build", "start", 0)
+				agent.update(t, runs("build", "make"))
+				agent.chunk(t, acp.UpdateAgentChunk, "Waiting for the build.")
+				agent.update(t, usageOf(100))
+				synctest.Wait()
+				reply := func() {
+					agent.reply(t, first.ID, map[string]any{"stopReason": acp.StopEndTurn, "usage": map[string]int{"totalTokens": 100}})
+					synctest.Wait()
+				}
+				switch order {
+				case "held reply after result":
+					time.Sleep(wakeQuiet)
+					old.wantIdle(t, id, "while the build runs")
+				case "result during reply", "loss during reply":
+					finish = make(chan struct{})
+					reply()
+				case "result after reply":
+					reply()
+				}
+				agent.update(t, call(acp.UpdateToolCallUpdate, "build", acp.ToolFailed))
+				synctest.Wait()
+				next := old.beside(t)
+				defer next.close()
+				switch order {
+				case "held reply after result", "result before prompt settles":
+					reply()
+				case "result during reply":
+					close(finish)
+				case "loss during reply":
+					if err := agent.Stop(); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+					close(finish)
+					old.wantIdle(t, id, "loss before prompt settlement")
+					moveAfterWake(t, old, next, id, agent, turnUnobserved)
+					return
+				}
+				idleFor(5 * time.Second)
+				old.r.settleQuietInputs()
+				if _, err := old.r.Release(id); !errors.Is(err, harness.ErrBusy) || stopped(agent) {
+					t.Fatalf("handoff before planner: release=%v, stopped=%v", err, stopped(agent))
+				}
+				old.wantWorking(t, id, "waiting for the planner", proto.TurnPhaseThinking)
+				agent.chunk(t, acp.UpdateAgentChunk, "The build failed.")
+				agent.update(t, usageOf(140))
+				time.Sleep(wakeQuiet)
+				old.wantIdle(t, id, "after the planner")
+				if ends := old.host.of(proto.EventTurnEnded); len(ends) != 1 || completions != 2 {
+					t.Fatalf("want one prompt and one continuation, got %d prompt ends and %d completions", len(ends), completions)
+				}
+				moveAfterWake(t, old, next, id, agent, "")
+			})
+		})
+	}
+}
+
+func moveAfterWake(t *testing.T, old, next *fixture, id string, agent *fakeAgent, code string) {
+	t.Helper()
+	record, err := old.r.Release(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := next.r.Adopt(id, record); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := old.r.Held(); held != 0 || !stopped(agent) {
+		t.Fatalf("old runner held %d, stopped=%v", held, stopped(agent))
+	}
+	if s := next.session(id); s.Conversation != fixtureConversation || s.TurnErrorCode != code || len(s.Background) != 0 || running(s) {
+		t.Fatalf("adopted %q, status %q, error %q, background %v", s.Conversation, s.Status, s.TurnErrorCode, s.Background)
+	}
+	for frame := range agent.frames {
+		if frame.Method == acp.MethodSessionPrompt {
+			t.Fatal("replayed a prompt")
+		}
+	}
+}
+
+func TestBackgroundResultDuringDrain(t *testing.T) {
+	for _, outcome := range []string{"owner", "owner before planner", "cancel", "server loss", "silence", "tool", "another result"} {
+		t.Run(outcome, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				old := newFixture(t, nil)
+				defer old.close()
+				id, agent := old.started(t, nil)
+				old.stored(t)
+				first := old.prompted(t, agent, id, "Run tests", "start", 0)
+				agent.update(t, runs("test", "make test"))
+				if outcome == "another result" {
+					agent.update(t, runs("build", "make"))
+				}
+				agent.chunk(t, acp.UpdateAgentChunk, "Waiting for the tests.")
+				agent.update(t, usageOf(100))
+				time.Sleep(wakeQuiet)
+				old.wantIdle(t, id, "waiting for results")
+				agent.update(t, call(acp.UpdateToolCallUpdate, "test", acp.ToolCompleted))
+				old.wantWorking(t, id, "test result", proto.TurnPhaseThinking)
+				next := old.beside(t)
+				defer next.close()
+				if _, err := old.r.Release(id); !errors.Is(err, harness.ErrBusy) || stopped(agent) {
+					t.Fatalf("released a pending result: %v", err)
+				}
+
+				reply := func() {
+					agent.reply(t, first.ID, map[string]any{"stopReason": acp.StopEndTurn})
+					synctest.Wait()
+				}
+				code := ""
+				switch outcome {
+				case "owner", "owner before planner":
+					second := old.prompted(t, agent, id, "What passed?", "owner", 4)
+					reply()
+					if s := old.session(id); s.ActiveTurn == nil || s.ActiveTurn.ClientMessage != "owner" || s.WokeByTask || !s.ActiveApplied {
+						t.Fatalf("owner input lost: %+v", s.ActiveTurn)
+					}
+					if outcome == "owner" {
+						agent.chunk(t, acp.UpdateAgentChunk, "All tests passed.")
+					}
+					agent.reply(t, second.ID, map[string]any{"stopReason": acp.StopEndTurn})
+					if outcome == "owner before planner" {
+						old.wantWorking(t, id, "owner reply without a model step", proto.TurnPhaseThinking)
+						agent.chunk(t, acp.UpdateAgentChunk, "All tests passed.")
+						agent.update(t, usageOf(140))
+						time.Sleep(wakeQuiet)
+					}
+					synctest.Wait()
+					if ends := old.host.of(proto.EventTurnEnded); len(ends) != 2 {
+						t.Fatalf("turn ends = %s", ends)
+					}
+				case "cancel":
+					if err := old.call(t, "session.interrupt", id, nil).wait(t); err != nil {
+						t.Fatal(err)
+					}
+					agent.expect(t, acp.MethodSessionCancel)
+					reply()
+				case "server loss":
+					if err := agent.Stop(); err != nil {
+						t.Fatal(err)
+					}
+					code = turnUnobserved
+				case "silence":
+					// Neither usage nor a repeated completion proves the result was read.
+					time.Sleep(wakeSilence / 2)
+					agent.update(t, usageOf(100))
+					agent.update(t, call(acp.UpdateToolCallUpdate, "test", acp.ToolCompleted))
+					idleFor(wakeSilence/2 - time.Second)
+					old.wantWorking(t, id, "before the silence bound", proto.TurnPhaseThinking)
+					time.Sleep(time.Second)
+					code = turnUnobserved
+				case "tool":
+					agent.update(t, runs("report", "make report"))
+					reply()
+					old.wantWorking(t, id, "while a planner tool runs", proto.TurnPhaseExecuting)
+					agent.update(t, call(acp.UpdateToolCallUpdate, "report", acp.ToolCompleted))
+					agent.chunk(t, acp.UpdateThoughtChunk, "Done.")
+					agent.update(t, usageOf(140))
+					time.Sleep(wakeThinking)
+				case "another result":
+					agent.chunk(t, acp.UpdateAgentChunk, "Tests passed.")
+					agent.update(t, usageOf(125))
+					agent.update(t, call(acp.UpdateToolCallUpdate, "build", acp.ToolCompleted))
+					reply()
+					idleFor(wakeQuiet)
+					old.wantWorking(t, id, "second result", proto.TurnPhaseThinking)
+					agent.chunk(t, acp.UpdateAgentChunk, "Build passed.")
+					agent.update(t, usageOf(150))
+					time.Sleep(wakeQuiet)
+				}
+				s := old.wantIdle(t, id, outcome)
+				if s.TurnErrorCode != code || code != "" && (s.TurnError == "" || s.TurnErrorKind != proto.TurnErrorTransient) {
+					t.Fatalf("outcome %q: %s %s %q", outcome, s.TurnErrorCode, s.TurnErrorKind, s.TurnError)
+				}
+				moveAfterWake(t, old, next, id, agent, code)
+			})
+		})
+	}
+}
+
+func TestOnlyThePromptHeldForThisWakeCanEndItsReply(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		old := newFixture(t, nil)
+		defer old.close()
+		id, agent, first := released(t, old)
+		second := old.prompted(t, agent, id, "Build", "build", 3)
+		agent.update(t, runs("build", "make"))
+		agent.chunk(t, acp.UpdateAgentChunk, "Building.")
+		agent.update(t, usageOf(200))
+		time.Sleep(wakeQuiet)
+		old.wantIdle(t, id, "while the build runs")
+		agent.update(t, call(acp.UpdateToolCallUpdate, "build", acp.ToolCompleted))
+		agent.chunk(t, acp.UpdateAgentChunk, "Built.")
+		agent.reply(t, first.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		old.wantWorking(t, id, "after the earlier reply", proto.TurnPhaseResponding)
+		agent.reply(t, second.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		old.wantIdle(t, id, "after the matching reply")
+	})
+}

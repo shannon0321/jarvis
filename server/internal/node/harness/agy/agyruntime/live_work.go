@@ -184,6 +184,7 @@ func (w *liveWork) compact() {
 }
 
 type toolUpdateResult struct {
+	wake        bool
 	changed     bool
 	liveChanged bool
 	receipt     proto.Item
@@ -392,7 +393,7 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 	}
 	_ = json.Unmarshal(call.input, &input)
 	finished := call.status == acp.ToolCompleted || call.status == acp.ToolFailed
-	liveChanged := false
+	var res toolUpdateResult
 	switch call.name {
 	case "invoke_subagent":
 		spawn := w.subagentCalls[u.ToolCallID]
@@ -403,9 +404,7 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 		}
 		spawn.name = cmp.Or(input.Role, input.ToolSummary, spawn.name)
 		spawn.agentType = cmp.Or(input.TypeName, spawn.agentType)
-		if w.bindSubagentOutput(spawn, u, finished && call.status == acp.ToolCompleted, now) {
-			liveChanged = true
-		}
+		res.liveChanged = w.bindSubagentOutput(spawn, u, finished && call.status == acp.ToolCompleted, now)
 	case "schedule":
 		// The call runs for as long as its timer does: it ends when the timer fires or is cancelled.
 		switch handle := agy.BackgroundResult(toolText(u)); {
@@ -413,6 +412,7 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 			call.timer = cmp.Or(handle, u.ToolCallID)
 			w.schedule(call.timer, call.input, now, now)
 		case finished && handle == "":
+			res.wake = call.timer != ""
 			w.endTimer(call.timer, proto.TaskStatusCompleted, now)
 		}
 	case "send_message":
@@ -432,6 +432,7 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 		}
 	case "run_command":
 		if finished && call.background {
+			res.wake = true
 			task := w.command(u.ToolCallID, call)
 			task.Status, task.ExitCode = proto.TaskStatusCompleted, commandExit(u.RawOutput)
 			if call.status == acp.ToolFailed || task.ExitCode != nil && *task.ExitCode != 0 {
@@ -440,7 +441,6 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 			w.record(workEvent{item: proto.Item{TS: now, Text: strings.Clone(textfmt.Clip(toolText(u), 4096))}, task: &task})
 		}
 	}
-	res := toolUpdateResult{liveChanged: liveChanged}
 	if !call.background && call.name != "schedule" {
 		doing := agy.ToolActivity(call.name, call.input, call.title, call.kind)
 		if !finished {
@@ -515,13 +515,6 @@ func (w *liveWork) runsInFront(calls map[string]bool) bool {
 		}
 	}
 	return false
-}
-
-// behind reports a call that runs behind the agent, whose end starts work of the CLI's own: a timer, or a command
-// sent to the background.
-func (w *liveWork) behind(id string) bool {
-	call := w.calls[id]
-	return call != nil && (call.name == "schedule" || call.background)
 }
 
 // holdsPrompt reports that all the CLI still runs is behind the agent: timers
