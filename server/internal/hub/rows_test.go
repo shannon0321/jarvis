@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -29,7 +30,7 @@ func rowsApp(h *Hub, rows bool) *client {
 }
 
 // rowsHello is the hello c gets for the stream and number it had, and what the hub queued after it.
-func rowsHello(t *testing.T, h *Hub, c *client, stream string, after int64) (hello struct {
+func rowsHello(t *testing.T, h *Hub, c *client, stream string, after int64, features ...string) (hello struct {
 	Resumed bool             `json:"resumed"`
 	Rows    *proto.HelloRows `json:"rows"`
 	Stream  string           `json:"event_stream"`
@@ -37,7 +38,7 @@ func rowsHello(t *testing.T, h *Hub, c *client, stream string, after int64) (hel
 }, then []string) {
 	t.Helper()
 	h.mu.Lock()
-	h.helloLocked(c, map[string]any{"type": "hello"}, stream, after, stream != "")
+	h.helloLocked(c, map[string]any{"type": "hello", "features": features}, stream, after, stream != "")
 	h.mu.Unlock()
 	if err := json.Unmarshal(<-c.out, &hello); err != nil {
 		t.Fatal(err)
@@ -472,5 +473,195 @@ func TestRowsTodosRecentCapabilityGatesOlderClients(t *testing.T) {
 	}
 	if mixedHello.Rows == nil || !slices.Contains(mixedHello.Rows.Legacy, proto.RowsTodo) {
 		t.Fatalf("mixed roster new client got %+v, want todo in legacy", mixedHello.Rows)
+	}
+}
+
+func rowsRoster(h *Hub, managers ...busPresence) {
+	h.bus.mu.Lock()
+	h.bus.current = make(map[string]*busConn, len(managers))
+	for _, p := range managers {
+		c := &busConn{presence: p}
+		c.ident.ID = p.ID
+		h.bus.current[p.ID] = c
+	}
+	h.bus.mu.Unlock()
+	h.rowsManagers()
+}
+
+func TestRowsTodoCoverageAcrossRosterChanges(t *testing.T) {
+	h := newTestHub(t)
+	const recent = assistantwire.CapabilityTodosRecent
+	manager := busPresence{ID: "m-window", Role: bus.RoleManager, Capabilities: []string{assistantwire.CapabilityRows, recent}}
+	other := busPresence{ID: "m-other", Role: bus.RoleManager, Capabilities: []string{assistantwire.CapabilityRows}}
+	rowsRoster(h, manager)
+	put := func(kind, body string) string {
+		t.Helper()
+		out, err := h.rowRelay().Put(manager.ID, assistantwire.RowsPut{Kind: kind, Full: true, Rows: todoRows(body)})
+		if err != nil || out.Digest == "" {
+			t.Fatalf("put %s: %+v, %v", kind, out, err)
+		}
+		return out.Digest
+	}
+	put(proto.RowsTodo, `{"v":1}`)
+	put(proto.RowsDecision, `{"v":1}`)
+	connect := func() *client {
+		c := rowsApp(h, true)
+		c.todosRecent = true
+		return c
+	}
+	granted := connect()
+	base, _ := rowsHello(t, h, granted, "", 0, recent)
+	changed := put(proto.RowsTodo, `{"v":2}`)
+	decision := put(proto.RowsDecision, `{"v":3}`)
+	if len(granted.out) != 2 || rowsFrame(t, <-granted.out).Digest != changed || rowsFrame(t, <-granted.out).Digest != decision {
+		t.Fatal("missing live updates before disconnect")
+	}
+
+	rowsRoster(h)
+	offline := connect()
+	hello, then := rowsHello(t, h, offline, base.Stream, base.Seq)
+	if !hello.Resumed || !slices.Equal(hello.Rows.Legacy, []string{proto.RowsTodo}) ||
+		len(hello.Rows.Sets) != 1 || hello.Rows.Sets[0].Digest != decision || !hello.Rows.Sets[0].Replay ||
+		len(then) != 1 || rowsFrame(t, []byte(then[0])).Digest != decision {
+		t.Fatalf("cached hello: %+v, replay %q", hello.Rows, then)
+	}
+	rowsRoster(h, manager)
+	back := connect()
+	hello, then = rowsHello(t, h, back, base.Stream, base.Seq, recent)
+	if len(hello.Rows.Legacy) != 0 || len(hello.Rows.Sets) != 2 || len(then) != 2 ||
+		rowsFrame(t, []byte(then[0])).Digest != decision || rowsFrame(t, []byte(then[1])).Digest != changed {
+		t.Fatalf("reconnected hello: %+v, replay %q", hello.Rows, then)
+	}
+
+	rowsRoster(h, manager, other)
+	if len(granted.out) != 1 || len(back.out) != 1 || len(offline.out) != 0 {
+		t.Fatal("only granted sockets should be demoted")
+	}
+	demotion := rowsFrame(t, <-granted.out)
+	if demotion.Legacy == nil || !slices.Equal(*demotion.Legacy, []string{proto.RowsTodo}) || rowsFrame(t, <-back.out).EventSeq != demotion.EventSeq {
+		t.Fatalf("demotion: %+v", demotion)
+	}
+	// The advertised list may have been built before the roster changed.
+	mixed := connect()
+	hello, then = rowsHello(t, h, mixed, base.Stream, base.Seq, recent)
+	if !slices.Equal(hello.Rows.Legacy, []string{proto.RowsTodo}) || len(hello.Rows.Sets) != 1 || len(then) != 1 {
+		t.Fatalf("mixed hello: %+v, replay %q", hello.Rows, then)
+	}
+	// A relay-wide legacy update replaces the list. Keep the socket's full
+	// GET requirement exactly once, including when the relay clears its list.
+	rowsRoster(h, manager, other, busPresence{ID: "m-no-rows", Role: bus.RoleManager})
+	rowsRoster(h, manager, other)
+	for _, c := range []*client{granted, back, offline, mixed} {
+		if len(c.out) != 2 {
+			t.Fatalf("got %d legacy updates, want two", len(c.out))
+		}
+		all, onlyTodo := rowsFrame(t, <-c.out), rowsFrame(t, <-c.out)
+		if all.Legacy == nil || !slices.Equal(*all.Legacy, assistantwire.RowsKinds) ||
+			onlyTodo.Legacy == nil || !slices.Equal(*onlyTodo.Legacy, []string{proto.RowsTodo}) {
+			t.Fatalf("live legacy updates: %+v, %+v", all, onlyTodo)
+		}
+	}
+	rowsRoster(h, manager)
+	h.rowsForget(other.ID)
+	fresh := connect()
+	hello, _ = rowsHello(t, h, fresh, "", 0, recent)
+	updated := put(proto.RowsTodo, `{"v":4}`)
+	if len(hello.Rows.Legacy) != 0 || len(fresh.out) != 1 || rowsFrame(t, <-fresh.out).Digest != updated ||
+		len(granted.out)+len(back.out)+len(offline.out)+len(mixed.out) != 0 {
+		t.Fatal("only a fresh hello can grant windowed rows again")
+	}
+
+	rowsRoster(h)
+	h.rowsForget(manager.ID)
+	// Demoted sockets still hold the set they received before demotion. Only
+	// an explicit off discards it before the socket leaves full GET.
+	if len(fresh.out) != 2 || len(granted.out) != 3 {
+		t.Fatalf("forgotten manager: fresh got %d frames, demoted got %d", len(fresh.out), len(granted.out))
+	}
+	todo, otherSet := rowsFrame(t, <-fresh.out), rowsFrame(t, <-fresh.out)
+	dropped, off, restored := rowsFrame(t, <-granted.out), rowsFrame(t, <-granted.out), rowsFrame(t, <-granted.out)
+	if !todo.Off || todo.Kind != proto.RowsTodo || !otherSet.Off || otherSet.Kind != proto.RowsDecision ||
+		!dropped.Off || dropped.Scope != manager.ID || dropped.EventSeq != todo.EventSeq ||
+		off.EventSeq != otherSet.EventSeq || todo.EventSeq+1 != off.EventSeq || restored.EventSeq != off.EventSeq+1 ||
+		restored.Legacy == nil || *restored.Legacy == nil || len(*restored.Legacy) != 0 {
+		t.Fatalf("forget order: %+v %+v / %+v %+v %+v", todo, otherSet, dropped, off, restored)
+	}
+	hello, then = rowsHello(t, h, connect(), base.Stream, base.Seq)
+	if len(hello.Rows.Sets)+len(hello.Rows.Legacy)+len(then) != 0 {
+		t.Fatalf("forgotten sets returned: %+v, replay %q", hello.Rows, then)
+	}
+}
+
+func TestRowsKeepCachedWindowHiddenUntilTheReplacementReportsItsWholeSet(t *testing.T) {
+	h := newTestHub(t)
+	manager := busPresence{ID: busAssistant, Role: bus.RoleManager, Capabilities: []string{assistantwire.CapabilityRows, assistantwire.CapabilityTodosRecent}}
+	rowsRoster(h, manager)
+	putRows(t, h, assistantwire.RowsPut{Kind: proto.RowsTodo, Full: true, Rows: todoRows(`{"v":1}`)})
+	old := rowsApp(h, true)
+	before, _ := rowsHello(t, h, old, "", 0)
+	putRows(t, h, assistantwire.RowsPut{Kind: proto.RowsTodo, Full: true, Rows: todoRows(`{"v":2}`)})
+	rowsRoster(h)
+	manager.Capabilities = []string{assistantwire.CapabilityRows}
+	rowsRoster(h, manager)
+
+	// A different capability in manager.hello says nothing about the cached rows.
+	back := rowsApp(h, true)
+	hello, then := rowsHello(t, h, back, before.Stream, before.Seq)
+	if len(old.out) != 0 || !slices.Equal(hello.Rows.Legacy, []string{proto.RowsTodo}) || len(hello.Rows.Sets) != 0 || len(then) != 0 {
+		t.Fatalf("before replacement: existing socket got %d frames, resumed rows = %+v, replay = %q", len(old.out), hello.Rows, then)
+	}
+	put := func(raw string) assistantwire.RowsPutResult {
+		t.Helper()
+		out, err := busMethods[assistantwire.MethodRowsPut](h, t.Context(), h.busConnOf(manager.ID), json.RawMessage(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(assistantwire.RowsPutResult)
+	}
+	put(`{"kind":"todo","full":true,"more":true,"rows":[{"id":"t0","row":{"v":2}}]}`)
+	if len(old.out)+len(back.out) != 0 {
+		t.Fatal("a partial upload restored cached rows")
+	}
+	// Even when the full set has the same digest, neither socket has seen it.
+	out := put(`{"kind":"todo","full":true,"part":1}`)
+	for _, c := range []*client{old, back} {
+		checkRestoredTodos(t, c, manager.ID, out.Digest)
+	}
+}
+
+func TestRowsForgetRevealsTheRemainingFullSet(t *testing.T) {
+	h := newTestHub(t)
+	window := busPresence{ID: "m-window", Role: bus.RoleManager, Capabilities: []string{assistantwire.CapabilityRows, assistantwire.CapabilityTodosRecent}}
+	full := busPresence{ID: busAssistant, Role: bus.RoleManager, Capabilities: []string{assistantwire.CapabilityRows}}
+	rowsRoster(h, window, full)
+	if _, err := h.rowRelay().Put(window.ID, assistantwire.RowsPut{Kind: proto.RowsTodo, Full: true}); err != nil {
+		t.Fatal(err)
+	}
+	out := putRows(t, h, assistantwire.RowsPut{Kind: proto.RowsTodo, Full: true, Rows: todoRows(`{"v":1}`)})
+	c := rowsApp(h, true)
+	hello, _ := rowsHello(t, h, c, "", 0)
+	if !slices.Equal(hello.Rows.Legacy, []string{proto.RowsTodo}) || len(hello.Rows.Sets) != 0 {
+		t.Fatalf("mixed hello: %+v", hello.Rows)
+	}
+	rowsRoster(h, full)
+	h.rowsForget(window.ID)
+	if len(c.out) == 0 {
+		t.Fatal("no forget frame")
+	}
+	if off := rowsFrame(t, <-c.out); !off.Off || off.Scope != window.ID || off.Kind != proto.RowsTodo {
+		t.Fatalf("forget: %+v", off)
+	}
+	checkRestoredTodos(t, c, full.ID, out.Digest)
+}
+
+func checkRestoredTodos(t *testing.T, c *client, owner, digest string) {
+	t.Helper()
+	if len(c.out) != 2 {
+		t.Fatalf("got %d frames, want the legacy list and the full set's digest", len(c.out))
+	}
+	mode, ready := rowsFrame(t, <-c.out), rowsFrame(t, <-c.out)
+	if mode.Legacy == nil || *mode.Legacy == nil || len(*mode.Legacy) != 0 || ready.EventSeq != mode.EventSeq+1 ||
+		!ready.Ready || ready.Kind != proto.RowsTodo || ready.Scope != owner || ready.Digest != digest || digest == "" {
+		t.Fatalf("restored rows: %+v %+v", mode, ready)
 	}
 }
