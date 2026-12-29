@@ -73,7 +73,7 @@ type reply struct {
 
 type pendingCall struct {
 	done     chan reply
-	observed func(json.RawMessage) error
+	observed func(json.RawMessage, error) error
 }
 
 // Conn is one client connection to an agent.
@@ -149,15 +149,15 @@ func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
 	return nil
 }
 
-// CallObserved applies a successful result on the reader before it dispatches
+// CallObserved applies a result or RPC error on the reader before it dispatches
 // later notifications. Like Handler.Notification, observed must not block on
 // the connection.
-func (c *Conn) CallObserved(ctx context.Context, method string, params any, observed func(json.RawMessage) error) error {
+func (c *Conn) CallObserved(ctx context.Context, method string, params any, observed func(json.RawMessage, error) error) error {
 	_, err := c.call(ctx, method, params, observed)
 	return err
 }
 
-func (c *Conn) call(ctx context.Context, method string, params any, observed func(json.RawMessage) error) (json.RawMessage, error) {
+func (c *Conn) call(ctx context.Context, method string, params any, observed func(json.RawMessage, error) error) (json.RawMessage, error) {
 	ch := make(chan reply, 1)
 	c.mu.Lock()
 	if c.err != nil {
@@ -287,11 +287,11 @@ func (c *Conn) dispatch(line []byte) {
 			return
 		}
 		r := reply{result: f.Result}
-		switch {
-		case f.Error != nil:
+		if f.Error != nil {
 			r.err = f.Error
-		case call.observed != nil:
-			r.err = call.observed(f.Result)
+		}
+		if call.observed != nil {
+			r.err = call.observed(f.Result, r.err)
 		}
 		call.done <- r
 	default:

@@ -231,7 +231,7 @@ func TestExpiredTimerAndLateToolOutputDoNotPinHandover(t *testing.T) {
 	s := row{sessionRow: sessionRow{SessionID: id, Status: proto.StatusIdle}}
 	work := old.liveLocked(id)
 	work.tool(acp.SessionUpdate{ToolCallID: "timer", Name: "schedule", Status: acp.ToolInProgress,
-		RawInput: json.RawMessage(`{"DurationSeconds":60}`)}, now)
+		RawInput: json.RawMessage(`{"DurationSeconds":60}`)}, now, nil)
 	work.calls["late-output"] = &liveCall{status: acp.ToolCompleted}
 	work.calls["finished-prompt"] = &liveCall{name: "read_file", status: acp.ToolInProgress}
 	work.settle(now, false)
