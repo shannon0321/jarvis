@@ -208,6 +208,11 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 		if out := alice.must(friday, "todo_get", map[string]any{"id": task}); !strings.Contains(out, "[met] the order is known") {
 			t.Fatalf("the Agent's report: %s", out)
 		}
+		// The result can be delivered while the review turn is still going idle.
+		// There is no native answer to that input until Friday replies in its own turn.
+		alice.computer.mu.Lock()
+		alice.computer.awaitingReply = friday
+		alice.computer.mu.Unlock()
 		alice.must(friday, "task_review", map[string]any{"todo_id": task, "accept": map[string]any{"evidence": []any{map[string]any{"criterion": 1, "proof": "read the notes"}}}})
 
 	})

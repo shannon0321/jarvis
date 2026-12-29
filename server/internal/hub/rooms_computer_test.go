@@ -14,25 +14,29 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type computer struct {
-	mu         sync.Mutex
-	name       string
-	received   []message // what was put into conversations, oldest first
-	opened     []string  // conversations and Agents started, for the computer to list
-	listed     int       // of opened, those it has listed
-	chats      int
-	agentModes []string        // permission modes received on session.start, in order
-	sessions   []proto.Session // what the computer lists, its own truth whatever the hub was told back
+	mu            sync.Mutex
+	name          string
+	awaitingReply string    // session whose next room input waits for the scripted native reply
+	received      []message // what was put into conversations, oldest first
+	opened        []string  // conversations and Agents started, for the computer to list
+	listed        int       // of opened, those it has listed
+	chats         int
+	agentModes    []string        // permission modes received on session.start, in order
+	sessions      []proto.Session // what the computer lists, its own truth whatever the hub was told back
 }
 
 type message struct {
 	session, text, reply string
-	taken                bool // a test has read it
+	delivery             string // the room turn whose answer is still to come
+	taken                bool   // a test has read it
 }
 
 // take marks the oldest message a test has not read that pick takes, and answers it.
@@ -75,7 +79,14 @@ func (c *computer) answer(method string, p map[string]any) (any, bool) {
 		}
 		text, _ := p["text"].(string)
 		if text != "" {
-			c.received = append(c.received, message{session: session, text: text, reply: "I checked."})
+			m := message{session: session, text: text, reply: "I checked."}
+			if src := prompts.ItemSource(proto.Item{Kind: proto.KindText, Role: "user", Text: text}); src != nil && src.Kind == proto.SourceRoom {
+				m.delivery = src.TurnID
+				if c.awaitingReply == session {
+					m.reply, c.awaitingReply = "", ""
+				}
+			}
+			c.received = append(c.received, m)
 		}
 		return map[string]any{"session_id": session}, true
 	case "session.modes":
@@ -175,15 +186,15 @@ func (n *installations) readsIn(i *installation, session, words string) (m messa
 		})
 		return ok
 	})
-	i.counted(m.session, words)
+	i.counted(m, words)
 	return m
 }
 
 // counted waits until the manager counts a chat's line or question as brought into its conversation. The computer has
 // the words a moment before, and a turn that started in between would not be theirs.
-func (i *installation) counted(session, words string) {
+func (i *installation) counted(m message, words string) {
 	i.net.t.Helper()
-	room := i.roomOf(session)
+	room := i.roomOf(m.session)
 	if room == "" {
 		return
 	}
@@ -194,13 +205,23 @@ func (i *installation) counted(session, words string) {
 			seq = max(seq, l.Seq)
 		}
 	}
-	rooms, ok := roomstore.Of(i.db)
+	store, ok := roomstore.Of(i.db)
 	if !ok {
 		i.net.t.Fatal("no store of shared chats")
 	}
+	// Heard survives a restart that has already published the pending reply.
+	// A task result has no matching text on the card, so wait for its own delivery ID.
+	ctx := i.net.t.Context()
 	i.net.until(i.name+"'s chat has heard "+words, func() bool {
-		r, there, err := rooms.Room(context.Background(), room)
-		return err == nil && there && r.Heard >= seq
+		r, there, err := store.Room(ctx, room)
+		if err != nil || !there {
+			return false
+		}
+		if seq != 0 || m.delivery == "" {
+			return r.Heard >= seq
+		}
+		line, found, err := store.Line(ctx, r.Pending)
+		return err == nil && found && rooms.DeliveryID(room, line.ID, line.Call) == m.delivery
 	})
 }
 

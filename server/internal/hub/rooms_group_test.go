@@ -475,7 +475,7 @@ func (g *groupScene) woken(i *installation, act func(), words ...string) string 
 			g.n.t.Fatalf("%s's assistant was woken without %q:\n%s", i.name, want, m.text)
 		}
 	}
-	i.counted(session, words[len(words)-1])
+	i.counted(m, words[len(words)-1])
 	if act == nil {
 		act = func() {}
 	}
