@@ -529,3 +529,12 @@ it("keeps a scheduled check visible when an overdue contact takes the wait line"
   expect(q("[data-wait-recheck]")).toBeNull();
   expect(first()[1]).toContain(clock(until));
 });
+
+it("keeps the full model and effort on worker and helper rows with a long model name", async () => {
+  const model = "example-" + "longmodel".repeat(24);
+  const staff = [session("work", { model, effort: "xhigh" }), session("helper", { model, effort: "xhigh" })];
+  await open(task({ agents: [agent("work"), helper("helper", 2)] }), staff);
+  const words = `${model} · ${t("chat-modelpill.effort_xhigh_short")}`;
+  expect(rows()[0].querySelector("[data-agent-runs] > :last-child")!.textContent).toBe(words);
+  expect(text(rows()[1], "agent-step")).toContain(words);
+});

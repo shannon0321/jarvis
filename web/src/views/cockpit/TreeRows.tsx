@@ -4,7 +4,7 @@
 // effort`) or what holds it. A branch is drawn only to what a node owns: a topic's own subtasks and a node's collaborating
 // sub-agents, at work first, then waiting, then over. What waits and what is over folds behind a dot each at the end of its
 // owner's line (FoldDots): no row of the tree is there only to be pressed.
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { agentLook } from "../../lib/agent-look";
 import { agentKey } from "../../lib/agent-role";
@@ -48,8 +48,6 @@ import { closedEnd } from "./TaskRow";
 import { useWaitTitle, waitTarget } from "./WaitChain";
 
 const dots = (words: (string | false | undefined)[]) => words.filter(Boolean).join(" · ");
-/** What gives way where the four runs-on parts have no room: directory first, then computer; model & effort stay whole. */
-const GIVES = ["min-w-[5ch] shrink", "min-w-[3ch] shrink-[1000]", "shrink-0", "shrink-0"];
 
 export function TreeMenu({ onAll }: { onAll: (open: boolean) => void }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -118,16 +116,6 @@ export function TreeRoot({ supervisor, busy, selected, lookup, online, children 
     {children}
     <CloseoutLink supervisor={supervisor} />
   </div>;
-}
-
-/** What it runs on, a part at a time: where there is no room the directory gives way first, then the computer (GIVES). */
-function RunsWords({ four }: { four: readonly string[] }) {
-  return four.flatMap((word, i) => (word ? [{ word, gives: GIVES[i], i }] : [])).map(({ word, gives, i }, nth) => (
-    <Fragment key={i}>
-      {nth > 0 && <span className="ut-trunc-text shrink-0"> · </span>}
-      <span className={cx("ut-trunc-text overflow-hidden text-ellipsis", gives)}>{word}</span>
-    </Fragment>
-  ));
 }
 
 /** Its maker's logo on a node's second line: the session's own, where the hub has one. */
@@ -505,13 +493,12 @@ export function TreeRewokenAgentRow({ mid, sid, name, afterClose, agent }: { mid
         </span>
         <span data-flip-sub="" className="ut-node-meta-line">
           <BrandSlot session={session} />
-          <span className="flex min-w-0 items-center">
-            <span className="ck-words min-w-0">
-              {away ? <span className="ut-trunc-text block truncate">{dots([t("cockpit.computer_offline", { name: machine!.name }), runs])}</span>
-                : runs ? <span className="flex min-w-0 whitespace-pre"><RunsWords four={four.slice(1).some(Boolean) ? ["", ...four.slice(1)] : four} /></span>
-                  : <span className="ut-trunc-text block truncate">{afterClose ? t("cockpit.agent_after_close") : stateName("working")}</span>}
+          <span className="min-w-0">
+            <span className="ck-words">
+              {away ? dots([t("cockpit.computer_offline", { name: machine!.name }), runs])
+                : runs || (afterClose ? t("cockpit.agent_after_close") : stateName("working"))}
             </span>
-            {afterClose && !away && runs && <span data-after-close className="ut-trunc-text shrink-0 whitespace-pre">{` · ${t("cockpit.agent_after_close")}`}</span>}
+            {afterClose && !away && runs && <span data-after-close>{` · ${t("cockpit.agent_after_close")}`}</span>}
           </span>
         </span>
       </button>
@@ -617,7 +604,7 @@ export function SingleWorkerRow({ member, displayName, sole, taskTitle, current,
     </span>
     <span className="flex min-w-0 flex-col gap-0.5 text-meta leading-5 [overflow-wrap:anywhere]">
       {name && <span data-agent-name data-flip-title className={cx("text-reading font-medium", ended && "text-ink-3")}>{(ended || !model) && brand}{name}</span>}
-      {!ended && <span data-agent-runs data-flip-title={!name || undefined} className="flex flex-col text-ink-2">
+      {!ended && <span data-agent-runs data-flip-title={!name || undefined} className="flex min-w-0 flex-col text-ink-2">
         {location && <span>{!name && !model && brand}{location}</span>}
         {model && <span className="flex items-start gap-2 text-ink-3">{brand}<span className="min-w-0">{model}</span></span>}
       </span>}

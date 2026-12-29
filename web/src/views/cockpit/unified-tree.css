@@ -413,7 +413,7 @@
   display: flex;
   min-width: 0;
   min-height: 18px;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   padding-inline-start: 24px;
   font-size: var(--text-label);
@@ -455,8 +455,12 @@
   height: 18px;
 }
 
-.ut-node-meta-line > .ck-words {
+.ut-node-meta-line .ck-words {
   margin: 0;
+}
+
+.ut-node-meta-line > span > .ck-words {
+  display: inline;
 }
 
 .ut-node-action {
@@ -937,7 +941,8 @@ div.ut-node-meta:hover {
 }
 
 .ut-node[data-two-line]:has(> .ut-node-btn[data-rail-task]) .ck-title,
-.ut-node-meta .ck-words {
+.ut-node-meta .ck-words,
+.ut-node-meta-line:not([data-group-parts]) .ck-words {
   white-space: normal;
   overflow-wrap: anywhere;
 }
