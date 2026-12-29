@@ -1,12 +1,40 @@
-# Persona — rules for coding agents
+# Persona — project principles and working rules
 
-This file is the top-level rule set you must follow whenever you develop, change or debug anything in this
-repository. It is complete on its own: read it and you can start working. The files it indexes under `AGENTS/` go
-deeper; open one when the table below says your task needs it.
+## Project principles (all work)
+
+1. **Fix the root cause** with the simplest sound design, even when it takes a larger change.
+   Remove dead paths, duplicate mechanisms, redundant checks and speculative fallbacks.
+2. **Give each fact, state and decision one explicit owner.** Use that source downstream without guessing
+   or keeping a second version.
+3. **Separate principles from procedures, transport from domain logic and control from individual tools.**
+   Extend contracts additively so different versions can work together.
+4. **[Test unknowns in isolation](AGENTS/09-testing.md#empirical-spikes-and-outcome-measurements)** against a
+   measured baseline and a simpler alternative before building (research approval excludes implementation).
+   Report matched before/after numbers and guardrails or `UNMEASURED`, never lowering the bar after failure.
+5. **[Write `Rule + Reject`](AGENTS/12-version-and-policies.md#falsifiable-design-rules)** with code or review
+   evidence and update the owning guide when owner overrides reveal a pattern. Require explicit authorization
+   for disruptive lifecycle changes, releases and irreversible actions.
+6. **Keep work running through upgrades.** Leave no temporary clutter and keep the repository and commit
+   messages free of personal or company ties.
+
+## Rules by work scenario
+
+Apply all six principles, including when supervising work. Follow each row that fits the task.
+For any repository change, use the [workflow](AGENTS/12-version-and-policies.md) and [checks](AGENTS/09-testing.md).
+
+| Work | Start here |
+| --- | --- |
+| Design, research or audit | [Evidence and measurements](AGENTS/09-testing.md#empirical-spikes-and-outcome-measurements) and [design rules](AGENTS/12-version-and-policies.md#falsifiable-design-rules) |
+| Architecture or protocol | [Boundaries](AGENTS/02-server-architecture.md), [contracts](AGENTS/06-wire-contracts-and-extensions.md) and [lifecycle](AGENTS/13-lifecycle.md) |
+| Coding or testing | [Engineering constraints](#engineering--coding-constraints), [guides by change](#index-of-the-detailed-rules) and [testing](AGENTS/09-testing.md) |
+| Release or operations | [Release policy](AGENTS/12-version-and-policies.md), [deployment](AGENTS/10-deployment.md) and [lifecycle](AGENTS/13-lifecycle.md) |
+| Docs or rules | [Documentation ownership](#documentation-ownership), [design rules](AGENTS/12-version-and-policies.md#falsifiable-design-rules) and [checks](AGENTS/09-testing.md#documentation-checks) |
 
 ---
 
-## The project
+## Engineering & coding constraints
+
+### The project
 
 **Persona** is a self-hosted agent product, each installation serving one owner: a hub on a server, a node on each of
 the owner's computers that runs coding agents, an assistant that plans and supervises their work, and a web app as the
@@ -25,13 +53,6 @@ there is no hosted CI, release channel or native client.
 
 Processes: `web app ⇄ hub ⇄ manager (assistant, devices, extmgr) ⇄ node on each computer ⇄ agents`. Hub, manager
 and nodes are replaced at different moments, so parts of different versions always talk to each other.
-
----
-
-## Core constraints (you must follow these)
-
-**Simplicity first.** Prefer deleting or simplifying the mechanism at the root of a problem. Excess defensive
-checks multiply branches and states and make the system harder to maintain.
 
 ### 1. The hub is only a communication center
 
@@ -119,7 +140,7 @@ radii and text sizes are tokens of `src/styles.css`. A send shows Sending, then 
 is never repeated as a new message when its fate is unknown. Paths go through `BASE`; persisted keys through
 `compatibility.ts`.
 
-**Give each fact one owner.** The Manager projects logical positions and ownership. Web adapters decode wire
+The Manager projects logical positions and ownership. Web adapters decode wire
 data, pure models classify it once, and views render those models and issue actions. Keep delivery IDs separate
 from authorship and native turns separate from transcript positions. Make history, live updates, navigation and
 replay agree on the same visible rows. Edit a generated contract in its schema. Test the observable transition
@@ -196,10 +217,6 @@ Details → [AGENTS/06-wire-contracts-and-extensions.md](AGENTS/06-wire-contract
 
 ### 14. Keep the repository independent and check every commit
 
-**Company-specific or personal coupling is forbidden in tracked files and commit messages.** Keep code,
-configuration, tests, fixtures, comments and documentation portable across developers and suitable for a
-general-purpose open-source or independent tool environment.
-
 **Before every `git commit`, review the complete `git diff --cached` and the proposed commit message for
 coupling and private data. Run both `python3 scripts/privacy_check.py` and `scripts/test/check-fast.sh` and
 require both to pass.** Fix any violation and repeat the check before committing. Keep the Git hooks enabled
@@ -263,10 +280,10 @@ Details → [AGENTS/09-testing.md](AGENTS/09-testing.md)
 | 06 | [06-wire-contracts-and-extensions.md](AGENTS/06-wire-contracts-and-extensions.md) | Contract packages, compatibility rules, samples and fixtures, generated code, extensions, runtimes | A change crosses a process boundary or touches `schema/`, `spec/`, `sdk/`, `integrations/` |
 | 07 | [07-frontend-development.md](AGENTS/07-frontend-development.md) | Web app structure, lazy loading, data access, design rules, checking a change | You touch anything under `web/` |
 | 08 | [08-text-and-languages.md](AGENTS/08-text-and-languages.md) | The three kinds of text, adding a string, what the catalog tests require | You write any string a person or a model will read |
-| 09 | [09-testing.md](AGENTS/09-testing.md) | Where tests run, the commands, reading a red run, writing a test, regenerating records | You run, add or report on tests |
+| 09 | [09-testing.md](AGENTS/09-testing.md) | Test commands, experiments, measurements, red runs, writing tests and regenerating records | You run, add or report on tests or experiments |
 | 10 | [10-deployment.md](AGENTS/10-deployment.md) | What runs where, the deploy command, changes that affect a running system | You are asked to deploy, or change start-up, update or restart behaviour |
 | 11 | [11-naming-and-modules.md](AGENTS/11-naming-and-modules.md) | Names of files, packages, identifiers and stored things; module boundaries; comments | You create a file, a package, a key or a name another part reads |
-| 12 | [12-version-and-policies.md](AGENTS/12-version-and-policies.md) | Git workflow, commits, what never enters the repository, the full prohibited and required lists | Before your first commit, and whenever you are unsure whether you may do something |
+| 12 | [12-version-and-policies.md](AGENTS/12-version-and-policies.md) | Git workflow, commits, privacy, design rules, the full prohibited and required lists | Before your first commit, when codifying a rule or when unsure what is allowed |
 | 13 | [13-lifecycle.md](AGENTS/13-lifecycle.md) | State ownership, admission, locks, handover, recovery and receipts | You change lifecycle coordination, delivery, recovery or readiness |
 
 ## Documentation ownership
@@ -341,7 +358,7 @@ the owning file, briefly, in the same commit. If not, write nothing.
 | `06` | Contracts, compatibility, generated code, extension guarantees | Field lists of any message |
 | `07` | Web structure, data access, design rules | The layout of any screen, a component catalogue |
 | `08` | Which text goes where and how to add it | Any string or glossary |
-| `09` | How to run, read and write tests | Any test's assertions, lists of known failures |
+| `09` | How to run, read and write tests and measure outcomes | Any test's assertions, lists of known failures |
 | `10` | How deployment works and what is off limits | Machine names, addresses, credentials |
 | `11` | Naming and module conventions | Lists of existing names |
 | `12` | Workflow, policy, the two complete lists | Technical how-to that belongs to 02 to 11 |

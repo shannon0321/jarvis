@@ -1,7 +1,7 @@
 # Testing
 
 > Where and how tests run, how to write one, and how to read a red run. Read this before you run anything, add a
-> test, or report that something passes. You usually arrive from core constraint 10 of `AGENTS.md`.
+> test, or report that something passes. See project principle 4 and engineering constraint 10 of `AGENTS.md`.
 
 ---
 
@@ -23,6 +23,19 @@ Builds, type checks, tests and headless browsers run in a checkout of your branc
 you have one. On a small computer (8 GiB, say) run one at a time, with `GOMAXPROCS=2`, `go test -p=1` and vitest's
 `--maxWorkers=1`. Server tests need Go 1.27 and the embedded runtime packages. Extension source fixtures and the full suite also need Bun and Node on PATH.
 Tests that need the store create a private temporary SQLite file.
+
+## Empirical spikes and outcome measurements
+
+Evidence tier 1 is a reproducible run of the exact version or inspection of the installed code. Tier 2 is the
+official documentation or source for that version. Use tier 3 (third-party reports and memory) only for leads.
+Test disputed behaviour directly.
+
+Before the first run, fix the hypothesis, baseline, simpler alternative, pass/fail criteria, guardrails and time
+limit. Run the smallest comparison in a temporary directory or worktree. Record failures too. Clean up what you created.
+
+Measure the outcome and each guardrail (what must not regress) before and after the change. Use the same inputs,
+load, environment and statistic. Report both values against the target. Mark missing measurements `UNMEASURED`
+and say why. Never lower a threshold, weaken a test or narrow the dataset to turn a failure into a pass.
 
 ## Changed-scope testing first
 

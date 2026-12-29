@@ -2,7 +2,7 @@
 
 > How work moves through git here, what must never be committed, and the full prohibited and required lists. Read
 > this before your first commit in a session and whenever you are unsure whether you may do something. You usually
-> arrive from core constraints 11 and 14 of `AGENTS.md`.
+> arrive from project principle 5 and engineering constraints 11 and 14 of `AGENTS.md`.
 
 ---
 
@@ -69,6 +69,12 @@ and the self-check are mandatory. Never use `--no-verify`, disable a hook, or we
 `server/internal/hub/webdist/*`, generated WebAssembly under `web/public/pake/`, Python caches. If `git status` shows
 one of those as new, something was built in the wrong place.
 
+## Falsifiable design rules
+
+Write `Rule + Reject`. Say when to choose an approach, name a realistic alternative it rules out and cite the code
+or review that explains why. When an owner override settles a recurring choice, update the guide that owns it.
+Keep one-off exceptions out of general rules.
+
 ## Prohibited (the complete list)
 
 | No. | You must not |
@@ -91,6 +97,7 @@ one of those as new, something was built in the wrong place.
 | F16 | add a compatibility path, a fallback or an option "in case" without a caller that needs it today |
 | F17 | keep code, tests, fixtures, text keys or documents of a feature you removed |
 | F18 | add a document, report or plan file that the task did not ask for |
+| F19 | invent a baseline, count activity as an outcome or weaken tests or targets after a failure |
 
 ## Required (the complete list)
 
@@ -113,6 +120,7 @@ one of those as new, something was built in the wrong place.
 | M15 | update the rule file that owns a pattern when your change alters that pattern (the tables in `AGENTS.md` say which) |
 | M16 | leave no branch, worktree, scratch file or build directory behind when the task is done |
 | M17 | complete the [pre-commit self-check](#pre-commit-self-check) before every commit |
+| M18 | test unknowns before building, measure outcomes and guardrails (`09`) and make [design rules falsifiable](#falsifiable-design-rules) |
 
 ## When a rule and the task collide
 
