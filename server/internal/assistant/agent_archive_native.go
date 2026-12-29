@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/nativearchive"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -225,14 +225,14 @@ func (svc *Service) nativeArchiveRun(machine, key string) {
 	}
 }
 
-func nativeArchiveRecord(a db.NativeSessionArchive) agentNativeArchive {
+func nativeArchiveRecord(a managerstore.NativeSessionArchive) agentNativeArchive {
 	return agentNativeArchive{MachineID: a.MachineID, SessionID: a.SessionID, Archived: a.Archived, State: a.State,
 		Error: a.Error, Via: a.Via, At: a.At, Tries: a.Tries, Blocked: (*nativearchive.Owner)(a.Blocked), Legacy: a.Legacy}
 }
 
-func nativeArchiveRow(a agentNativeArchive) db.NativeSessionArchive {
-	return db.NativeSessionArchive{MachineID: a.MachineID, SessionID: a.SessionID, Archived: a.Archived, State: a.State,
-		Error: a.Error, Via: a.Via, At: a.At, Tries: a.Tries, Blocked: (*db.NativeArchiveOwner)(a.Blocked), Legacy: a.Legacy}
+func nativeArchiveRow(a agentNativeArchive) managerstore.NativeSessionArchive {
+	return managerstore.NativeSessionArchive{MachineID: a.MachineID, SessionID: a.SessionID, Archived: a.Archived, State: a.State,
+		Error: a.Error, Via: a.Via, At: a.At, Tries: a.Tries, Blocked: (*managerstore.NativeArchiveOwner)(a.Blocked), Legacy: a.Legacy}
 }
 
 // nativeArchivesListed follows machine's new session list: Persona's archive changed on its own (new activity

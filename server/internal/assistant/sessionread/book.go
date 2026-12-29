@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -17,10 +17,10 @@ type Views interface {
 
 type Completions interface {
 	RecordSessionCompletion(context.Context, string, string, time.Time) error
-	SessionCompletions(context.Context) (map[[2]string]db.SessionCompletion, error)
+	SessionCompletions(context.Context) (map[[2]string]managerstore.SessionCompletion, error)
 }
 
-var _ Completions = (*db.DB)(nil)
+var _ Completions = (*managerstore.Store)(nil)
 
 type Dependencies struct {
 	Views       func() Views
@@ -74,7 +74,7 @@ func (b *Book) Load(ctx context.Context) bool {
 		}
 		return false
 	}
-	var completed map[[2]string]db.SessionCompletion
+	var completed map[[2]string]managerstore.SessionCompletion
 	if st := b.deps.Completions(); st != nil {
 		completed, err = st.SessionCompletions(ctx)
 		if err != nil {

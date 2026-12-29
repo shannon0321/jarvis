@@ -22,7 +22,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -64,19 +64,19 @@ var sourcePattern = lazyre.New(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // Store persists HTTP-ingested messages atomically with their idempotency key and ledger rows.
 type Store interface {
-	ClaimInboxHTTPIngest(ctx context.Context, ingest db.InboxHTTPIngest, item db.InboxRow) (db.InboxHTTPIngest, bool, error)
+	ClaimInboxHTTPIngest(ctx context.Context, ingest managerstore.InboxHTTPIngest, item managerstore.InboxRow) (managerstore.InboxHTTPIngest, bool, error)
 	UpdateInboxHTTPIngestMain(ctx context.Context, source, externalID, status, machineID, sessionID, errCode, errMsg string, updatedAt time.Time) error
-	SettleInboxDelivery(ctx context.Context, row db.InboxDelivery) error
+	SettleInboxDelivery(ctx context.Context, row managerstore.InboxDelivery) error
 }
 
-var _ Store = (*db.DB)(nil)
+var _ Store = (*managerstore.Store)(nil)
 
 // Book bridges ingested items into the live Inbox book and change feed.
 type Book interface {
 	Ready(ctx context.Context) error
 	// EncodeExternal builds the item's row and what the Inbox's consumers planned for it: when a rule filed it and
 	// the ledger rows written with it.
-	EncodeExternal(spec assistantwire.InboxHTTPItem) (raw []byte, doneAt *time.Time, deliveries []db.InboxDelivery, archivedByGate bool, err error)
+	EncodeExternal(spec assistantwire.InboxHTTPItem) (raw []byte, doneAt *time.Time, deliveries []managerstore.InboxDelivery, archivedByGate bool, err error)
 	PublishExternal(ctx context.Context, raw []byte) error
 	RecordMainForward(ctx context.Context, itemID, machineID, sessionID string)
 }
@@ -237,7 +237,7 @@ type Domain struct {
 	logf  func(string, ...any)
 	mu    sync.Mutex
 	locks map[string]*keyLock
-	mem   map[string]db.InboxHTTPIngest
+	mem   map[string]managerstore.InboxHTTPIngest
 }
 
 // New constructs a Domain with its injected collaborators.
@@ -255,7 +255,7 @@ func New(deps Dependencies) *Domain {
 		now:   now,
 		logf:  logf,
 		locks: map[string]*keyLock{},
-		mem:   map[string]db.InboxHTTPIngest{},
+		mem:   map[string]managerstore.InboxHTTPIngest{},
 	}
 }
 
@@ -337,7 +337,7 @@ func (d *Domain) Ingest(ctx context.Context, req Request) (Result, error) {
 	if n.deliverToMain {
 		initialStatus = MainStatusPending
 	}
-	row := db.InboxHTTPIngest{
+	row := managerstore.InboxHTTPIngest{
 		Source:        n.spec.Source,
 		ExternalID:    n.spec.ExternalID,
 		ItemID:        n.spec.ID,
@@ -347,7 +347,7 @@ func (d *Domain) Ingest(ctx context.Context, req Request) (Result, error) {
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
-	var receipt *db.InboxDelivery
+	var receipt *managerstore.InboxDelivery
 	switch {
 	case n.deliverToMain && archived: // the rule wins over the push's deliver_to_main
 		row.MainStatus, row.MainErrorCode = MainStatusSkipped, CodeGateArchived
@@ -356,7 +356,7 @@ func (d *Domain) Ingest(ctx context.Context, req Request) (Result, error) {
 		receipt, deliveries = &r, append(deliveries, r)
 	}
 
-	stored, created, err := d.claim(ctx, key, row, db.InboxRow{
+	stored, created, err := d.claim(ctx, key, row, managerstore.InboxRow{
 		ID:         n.spec.ID,
 		Data:       itemData,
 		UpdatedAt:  n.spec.Timestamp,
@@ -403,7 +403,7 @@ func (d *Domain) Ingest(ctx context.Context, req Request) (Result, error) {
 	}, nil
 }
 
-func (d *Domain) claim(ctx context.Context, key string, row db.InboxHTTPIngest, item db.InboxRow) (db.InboxHTTPIngest, bool, error) {
+func (d *Domain) claim(ctx context.Context, key string, row managerstore.InboxHTTPIngest, item managerstore.InboxRow) (managerstore.InboxHTTPIngest, bool, error) {
 	if st := d.store(); st != nil {
 		return st.ClaimInboxHTTPIngest(ctx, row, item)
 	}
@@ -423,7 +423,7 @@ func (d *Domain) claim(ctx context.Context, key string, row db.InboxHTTPIngest, 
 				}
 			}
 		}
-		if source >= db.InboxMainHourlyLimit || total >= db.InboxAgentHourlyLimit {
+		if source >= managerstore.InboxMainHourlyLimit || total >= managerstore.InboxAgentHourlyLimit {
 			row.MainStatus, row.MainErrorCode = MainStatusFailed, assistantwire.CodeInboxRateLimited
 		}
 	}
@@ -433,9 +433,9 @@ func (d *Domain) claim(ctx context.Context, key string, row db.InboxHTTPIngest, 
 
 // mainReceipt is the ledger row of the main delivery a push asked for, written with the item: running until the
 // send answers.
-func mainReceipt(n normalized, now time.Time) db.InboxDelivery {
+func mainReceipt(n normalized, now time.Time) managerstore.InboxDelivery {
 	lease := now.Add(mainLease)
-	return db.InboxDelivery{
+	return managerstore.InboxDelivery{
 		RuleID: assistantwire.InboxRuleDeliverToMain, ItemID: n.spec.ID, Version: assistantwire.InboxItemVersion(n.spec.ID, n.spec.Last),
 		Source: assistantwire.InboxPushSource + n.spec.Source, AdapterID: n.spec.AdapterID, BatchKey: n.spec.ID,
 		State: assistantwire.InboxDeliveryRunning, RunID: n.onceID, Attempts: 1,
@@ -444,7 +444,7 @@ func mainReceipt(n normalized, now time.Time) db.InboxDelivery {
 }
 
 // settled is the receipt once the send answered at.
-func settled(r db.InboxDelivery, delivery MainDelivery, unknown bool, at time.Time) db.InboxDelivery {
+func settled(r managerstore.InboxDelivery, delivery MainDelivery, unknown bool, at time.Time) managerstore.InboxDelivery {
 	r.State, r.Error, r.FinishedAt = assistantwire.InboxDeliveryFailed, delivery.Error, &at
 	switch {
 	case delivery.Status == MainStatusDelivered:
@@ -455,7 +455,7 @@ func settled(r db.InboxDelivery, delivery MainDelivery, unknown bool, at time.Ti
 	return r
 }
 
-func (d *Domain) recordMainOutcome(ctx context.Context, key string, n normalized, delivery MainDelivery, receipt db.InboxDelivery) {
+func (d *Domain) recordMainOutcome(ctx context.Context, key string, n normalized, delivery MainDelivery, receipt managerstore.InboxDelivery) {
 	updatedAt := d.now().UTC()
 	if st := d.store(); st != nil {
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -548,7 +548,7 @@ func classifyMainError(err error) string {
 	return CodeMainDeliveryFailed
 }
 
-func deliveryFromRow(row db.InboxHTTPIngest) MainDelivery {
+func deliveryFromRow(row managerstore.InboxHTTPIngest) MainDelivery {
 	status := row.MainStatus
 	if status == "" {
 		if row.DeliverToMain {

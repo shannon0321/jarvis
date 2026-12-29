@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -131,7 +131,7 @@ func TestTodoRelayWaitsPastTheManager(t *testing.T) {
 		t.Fatalf("todoRelayWait %s is not past the manager's %s", todoRelayWait, managerLongest)
 	}
 	h := newTestHub(t)
-	h.store = &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]db.ClientOp{}}}
+	h.store = &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]hubstore.ClientOp{}}}
 	var left time.Duration
 	var bounded bool
 	relay := h.withTodoReceipt(todoRouteOp, func(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +180,7 @@ func TestTodoWriteOutcomeFixtures(t *testing.T) {
 		t.Fatalf("spec/fixtures/todo-writes/outcomes.json: version %d, %d cases, %v", doc.Version, len(doc.Cases), err)
 	}
 	h := newTestHub(t)
-	store := &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]db.ClientOp{}}}
+	store := &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]hubstore.ClientOp{}}}
 	h.store = store
 	apps := newTodoSendApps(t, h)
 	manager, _ := connectInboxManager(t, h)

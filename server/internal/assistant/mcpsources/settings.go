@@ -19,7 +19,7 @@ import (
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/builtinmcp"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -97,7 +97,7 @@ func (d *Domain) Tool(ctx context.Context, call assistantwire.ToolCall, raw json
 			assistantwire.MCPSourceReloadResult
 			Discovered *discovery `json:"discovered_tools,omitempty"`
 		}{MCPSourceReloadResult: out}
-		row, _, err := d.deps.Store().ExtensionBrick(ctx, db.BrickSource, out.ID)
+		row, _, err := d.deps.Store().ExtensionBrick(ctx, managerstore.BrickSource, out.ID)
 		var catalog []declaredTool
 		if err == nil && row.Approved() && !row.Paused && json.Unmarshal([]byte(row.ToolCatalog), &catalog) == nil &&
 			slices.EqualFunc(out.Tools, catalog, func(name string, tool declaredTool) bool { return name == tool.Name }) {
@@ -110,7 +110,7 @@ func (d *Domain) Tool(ctx context.Context, call assistantwire.ToolCall, raw json
 	if st == nil {
 		return settingsResult("", i18n.Err("assistant-mcp_sources.store"))
 	}
-	rows, err := st.ExtensionBricks(ctx, db.BrickSource)
+	rows, err := st.ExtensionBricks(ctx, managerstore.BrickSource)
 	if err != nil {
 		return settingsResult("", err)
 	}
@@ -144,7 +144,7 @@ func settingsResult(out string, err error) proto.ToolResult {
 	return proto.TextResult(out, false)
 }
 
-func (d *Domain) view(rows []db.ExtensionBrick, id string) string {
+func (d *Domain) view(rows []managerstore.ExtensionBrick, id string) string {
 	type state struct {
 		ID              string          `json:"id"`
 		Active          json.RawMessage `json:"active,omitempty"`
@@ -221,7 +221,7 @@ type edit struct {
 	preview       string
 	machine       string
 	old, next     definition
-	change        db.SourceChange
+	change        managerstore.SourceChange
 	rotateSecrets bool
 }
 
@@ -252,7 +252,7 @@ func (d *Domain) SetBuiltinMachine(ctx context.Context, id, machine string, enab
 	if id != builtinmcp.Android || machine == "" {
 		return nil, i18n.Err("assistant-wiring.err_not_found")
 	}
-	row, _, err := st.ExtensionBrick(ctx, db.BrickSource, id)
+	row, _, err := st.ExtensionBrick(ctx, managerstore.BrickSource, id)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +261,7 @@ func (d *Domain) SetBuiltinMachine(ctx context.Context, id, machine string, enab
 		return nil, err
 	}
 	if def.ID != "" && (!def.isAndroid() || !row.Approved()) || row.PendingCardID != "" {
-		return nil, db.ErrBrickChanged
+		return nil, managerstore.ErrBrickChanged
 	}
 	if def.ID == "" {
 		def = definition{ID: id, Transport: builtin, MachineScope: assistantwire.MCPSourceMachine,
@@ -271,7 +271,7 @@ func (d *Domain) SetBuiltinMachine(ctx context.Context, id, machine string, enab
 	if slices.Contains(def.Machines, machine) == enabled {
 		return def.Machines, nil
 	}
-	change := db.SourceChange{ID: id, Revision: row.Revision, Catalog: row.ToolCatalog, OwnerOnboarding: true}
+	change := managerstore.SourceChange{ID: id, Revision: row.Revision, Catalog: row.ToolCatalog, OwnerOnboarding: true}
 	if enabled {
 		target := def
 		target.MachineID = machine
@@ -308,7 +308,7 @@ func (d *Domain) SetBuiltinMachine(ctx context.Context, id, machine string, enab
 		def.Machines = slices.DeleteFunc(def.Machines, func(id string) bool { return id == machine })
 	}
 	change.Body = jsonString(def)
-	if err := st.SaveExtensionSources(ctx, []db.SourceChange{change}, ""); err != nil {
+	if err := st.SaveExtensionSources(ctx, []managerstore.SourceChange{change}, ""); err != nil {
 		return nil, err
 	}
 	d.retire(id, row.Revision)
@@ -316,12 +316,12 @@ func (d *Domain) SetBuiltinMachine(ctx context.Context, id, machine string, enab
 	return def.Machines, nil
 }
 
-func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store, rows []db.ExtensionBrick, a settingsArgs, check *importCheck) (string, error) {
+func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store, rows []managerstore.ExtensionBrick, a settingsArgs, check *importCheck) (string, error) {
 	desired, err := d.targets(a, rows, check)
 	if err != nil {
 		return "", err
 	}
-	current := make(map[string]db.ExtensionBrick, len(rows))
+	current := make(map[string]managerstore.ExtensionBrick, len(rows))
 	for _, b := range rows {
 		current[b.ID] = b
 	}
@@ -349,9 +349,9 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 		}
 		if a.Action == "revert" && b.Revision != target.Revision ||
 			a.Action == "add" && b.Body != "" {
-			return "", db.ErrBrickChanged
+			return "", managerstore.ErrBrickChanged
 		}
-		e := edit{old: old, change: db.SourceChange{ID: target.ID, Revision: b.Revision}}
+		e := edit{old: old, change: managerstore.SourceChange{ID: target.ID, Revision: b.Revision}}
 		stripped := false
 		if target.Source != nil {
 			e.next = *target.Source
@@ -435,7 +435,7 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 	}
 	var roles RoleChanges
 	if len(edits) != 0 {
-		changes := make([]db.SourceChange, 0, len(edits))
+		changes := make([]managerstore.SourceChange, 0, len(edits))
 		for _, e := range edits {
 			changes = append(changes, e.change)
 		}
@@ -499,29 +499,29 @@ func (d *Domain) checkEdit(ctx context.Context, e *edit) error {
 		}
 	}
 	e.change.Body = jsonString(e.next)
-	if len(e.change.Body) > db.MaxBrickBody {
-		return db.ErrBrickTooLarge
+	if len(e.change.Body) > managerstore.MaxBrickBody {
+		return managerstore.ErrBrickTooLarge
 	}
 	return nil
 }
 
-func (d *Domain) effects(ctx context.Context, rows []db.ExtensionBrick, changes []db.SourceChange, candidates []Candidate) (RoleChanges, error) {
+func (d *Domain) effects(ctx context.Context, rows []managerstore.ExtensionBrick, changes []managerstore.SourceChange, candidates []Candidate) (RoleChanges, error) {
 	before, err := toolCatalog(rows)
 	if err != nil {
 		return RoleChanges{}, err
 	}
 	afterRows := slices.Clone(rows)
 	for _, c := range changes {
-		row := db.ExtensionBrick{ID: c.ID, Body: c.Body, ToolCatalog: c.Catalog, Revision: c.Revision + 1,
-			Digest: db.BrickDigest(c.Body), ApprovedDigest: db.BrickDigest(c.Body)}
-		pos := slices.IndexFunc(afterRows, func(b db.ExtensionBrick) bool { return b.ID == c.ID })
+		row := managerstore.ExtensionBrick{ID: c.ID, Body: c.Body, ToolCatalog: c.Catalog, Revision: c.Revision + 1,
+			Digest: managerstore.BrickDigest(c.Body), ApprovedDigest: managerstore.BrickDigest(c.Body)}
+		pos := slices.IndexFunc(afterRows, func(b managerstore.ExtensionBrick) bool { return b.ID == c.ID })
 		if pos >= 0 {
 			afterRows[pos] = row
 		} else {
 			afterRows = append(afterRows, row)
 		}
 	}
-	slices.SortFunc(afterRows, func(a, b db.ExtensionBrick) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(afterRows, func(a, b managerstore.ExtensionBrick) int { return strings.Compare(a.ID, b.ID) })
 	after, err := toolCatalog(afterRows)
 	if err != nil {
 		return RoleChanges{}, err
@@ -537,7 +537,7 @@ func targetFor(id string, rev int64, def definition) target {
 	return t
 }
 
-func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick, check *importCheck) ([]target, error) {
+func (d *Domain) targets(a settingsArgs, rows []managerstore.ExtensionBrick, check *importCheck) ([]target, error) {
 	switch a.Action {
 	case "revert":
 		var token revert
@@ -564,17 +564,17 @@ func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick, check *import
 			return nil, err
 		}
 		defer f.Close()
-		raw, err = io.ReadAll(io.LimitReader(f, maxSources*db.MaxBrickBody+1))
+		raw, err = io.ReadAll(io.LimitReader(f, maxSources*managerstore.MaxBrickBody+1))
 		if err != nil {
 			return nil, err
 		}
 	}
-	if len(raw) > maxSources*db.MaxBrickBody {
+	if len(raw) > maxSources*managerstore.MaxBrickBody {
 		if a.Action == "import" {
-			check.fault("$", db.ErrBrickTooLarge)
+			check.fault("$", managerstore.ErrBrickTooLarge)
 			return nil, check
 		}
-		return nil, db.ErrBrickTooLarge
+		return nil, managerstore.ErrBrickTooLarge
 	}
 	if a.Action == "import" && hasStandardServers(raw) {
 		return check.standardTargets(raw), nil
@@ -607,7 +607,7 @@ func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick, check *import
 		}
 		if a.Action == "import" || a.bundle {
 			if len(targets) > maxSources {
-				check.fault("$.sources", db.ErrBrickLimit)
+				check.fault("$.sources", managerstore.ErrBrickLimit)
 				return nil, check
 			}
 			return targets, nil
@@ -631,7 +631,7 @@ func (d *Domain) targets(a settingsArgs, rows []db.ExtensionBrick, check *import
 
 func checkTargets(targets []target) ([]target, error) {
 	if len(targets) > maxSources {
-		return nil, db.ErrBrickLimit
+		return nil, managerstore.ErrBrickLimit
 	}
 	seen := map[string]bool{}
 	for _, t := range targets {
@@ -682,7 +682,7 @@ func approvalReasons(e edit) []string {
 func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st Store, edits []edit, report proposal, roles RoleChanges) (string, error) {
 	id := "ix_" + d.deps.Random()
 	lang := d.deps.Language(ctx)
-	changes := make([]db.SourceChange, 0, len(edits))
+	changes := make([]managerstore.SourceChange, 0, len(edits))
 	summaries := make([]string, 0, len(edits))
 	var fields []proto.Field
 	for _, e := range edits {
@@ -712,7 +712,7 @@ func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st St
 		Digest           string          `json:"digest,omitempty"`
 		importSummary
 	}{Changes: report.Changes, Roles: report.Roles, PendingDiscovery: report.PendingDiscovery, importSummary: report.importSummary}
-	pinned.Digest = db.BrickDigest(jsonString(pinned))
+	pinned.Digest = managerstore.BrickDigest(jsonString(pinned))
 	ix.ToolInput = json.RawMessage(jsonString(pinned))
 	out, err := d.deps.Prepare(ctx, ix, approvalops.Operation{NativeOnly: true, Replacement: Key,
 		Denied: i18n.T(lang, "assistant-mcp_sources.declined"), Unanswered: i18n.T(lang, "assistant-mcp_sources.declined"),
@@ -838,22 +838,22 @@ func secretFields(id, kind string, names, old []string) (fields []proto.Field, k
 }
 
 func (d *Domain) save(ctx context.Context, call assistantwire.ToolCall, st Store, edits []edit, report proposal, card string, answers map[string]string) (string, error) {
-	rows, err := st.ExtensionBricks(ctx, db.BrickSource)
+	rows, err := st.ExtensionBricks(ctx, managerstore.BrickSource)
 	if err != nil {
 		return "", err
 	}
-	byID := make(map[string]db.ExtensionBrick, len(rows))
+	byID := make(map[string]managerstore.ExtensionBrick, len(rows))
 	for _, b := range rows {
 		byID[b.ID] = b
 	}
 	for _, e := range edits {
 		change := e.change
 		row := byID[change.ID]
-		if row.Revision != change.Revision || card != "" && (row.PendingCardID != card || row.PendingDigest != db.BrickDigest(change.Body) || row.PendingBody != change.Body) {
+		if row.Revision != change.Revision || card != "" && (row.PendingCardID != card || row.PendingDigest != managerstore.BrickDigest(change.Body) || row.PendingBody != change.Body) {
 			return "", approvalops.ErrStale
 		}
 	}
-	changes := make([]db.SourceChange, 0, len(edits))
+	changes := make([]managerstore.SourceChange, 0, len(edits))
 	planning := d.deps.Planning != nil && d.deps.Planning(ctx)
 	for _, e := range edits {
 		change := e.change
@@ -911,7 +911,7 @@ func (d *Domain) save(ctx context.Context, call assistantwire.ToolCall, st Store
 		}
 	}
 	if err := st.SaveExtensionSources(ctx, changes, card); err != nil {
-		if errors.Is(err, db.ErrBrickChanged) {
+		if errors.Is(err, managerstore.ErrBrickChanged) {
 			return "", approvalops.ErrStale
 		}
 		return "", err
@@ -924,7 +924,7 @@ func (d *Domain) save(ctx context.Context, call assistantwire.ToolCall, st Store
 	return jsonString(report), nil
 }
 
-func (d *Domain) discoverTargets(ctx context.Context, def definition, b db.ExtensionBrick) ([]declaredTool, error) {
+func (d *Domain) discoverTargets(ctx context.Context, def definition, b managerstore.ExtensionBrick) ([]declaredTool, error) {
 	deadline, cancel := context.WithTimeout(ctx, time.Duration(def.TimeoutSec)*time.Second)
 	defer cancel()
 	var tools []declaredTool
@@ -948,7 +948,7 @@ func (d *Domain) discoverTargets(ctx context.Context, def definition, b db.Exten
 	return tools, nil
 }
 
-func (d *Domain) export(rows []db.ExtensionBrick, dryRun bool) (string, error) {
+func (d *Domain) export(rows []managerstore.ExtensionBrick, dryRun bool) (string, error) {
 	doc := document{Version: 1, Sources: []definition{}}
 	for _, b := range rows {
 		if b.Approved() {

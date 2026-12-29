@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -17,7 +17,7 @@ import (
 // pendingResume is one due resume decision resolved to its target conversation and ready for delivery.
 type pendingResume struct {
 	detail     proto.ResumedDecision
-	row        db.ExternalDecision
+	row        managerstore.ExternalDecision
 	todo       string
 	recordTodo string
 	target     string
@@ -35,7 +35,7 @@ type pendingResume struct {
 // A to-do that is done or cancelled, or none bound for an external decision, is skipped without reviving anything.
 // A question queued by the main conversation via decision_request always returns to the main conversation and keeps
 // the owner's answer on its linked open to-do.
-func (d *Domain) resumeBatch(ctx context.Context, st Store, rows []db.ExternalDecision) {
+func (d *Domain) resumeBatch(ctx context.Context, st Store, rows []managerstore.ExternalDecision) {
 	const mainAnswers = "main:answer" // the owner's own, apart from automatic outcome notifications
 	var groupKeys []string
 	var answered []proto.ResumedDecision
@@ -80,7 +80,7 @@ func (d *Domain) resumeBatch(ctx context.Context, st Store, rows []db.ExternalDe
 }
 
 // answerTo is r's question and what the owner chose on it, for the chat.
-func answerTo(r db.ExternalDecision, todo string) proto.ResumedDecision {
+func answerTo(r managerstore.ExternalDecision, todo string) proto.ResumedDecision {
 	var card Card
 	_ = json.Unmarshal(r.Card, &card)
 	out := proto.ResumedDecision{ID: r.ID, Question: card.Title, ActionID: r.ActionID, Answer: r.CustomText, Note: r.Note, TodoID: todo}
@@ -91,7 +91,7 @@ func answerTo(r db.ExternalDecision, todo string) proto.ResumedDecision {
 	return out
 }
 
-func (d *Domain) prepareResume(ctx context.Context, st Store, r db.ExternalDecision) (pendingResume, bool) {
+func (d *Domain) prepareResume(ctx context.Context, st Store, r managerstore.ExternalDecision) (pendingResume, bool) {
 	todo, internal := r.TodoID, r.Source == InternalSource
 	if todo == "" && !roomRef(r.Source, r.ExternalRef) {
 		todo = d.matchTodo(ctx, r.ExternalRef)
@@ -261,9 +261,9 @@ func renderResumeGroup(group []pendingResume) (string, string) {
 }
 
 // settle records how r's wake ended, unless the decision moved on meanwhile (reopened, another closing).
-func (d *Domain) settle(ctx context.Context, st Store, r db.ExternalDecision, todo, status, target string) {
+func (d *Domain) settle(ctx context.Context, st Store, r managerstore.ExternalDecision, todo, status, target string) {
 	now := d.now()
-	err := st.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
+	err := st.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
 		cur, ok, err := tx.Decision(r.ID)
 		if err != nil || !ok || cur.ResumeStatus != deliveryPending || cur.ResumeDeliveryID != r.ResumeDeliveryID {
 			return err
@@ -284,7 +284,7 @@ func (d *Domain) settle(ctx context.Context, st Store, r db.ExternalDecision, to
 // settleBatch records a delivered wake for every item in group inside one write transaction.
 func (d *Domain) settleBatch(ctx context.Context, st Store, group []pendingResume) {
 	now := d.now()
-	err := st.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
+	err := st.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
 		for _, it := range group {
 			cur, ok, err := tx.Decision(it.row.ID)
 			if err != nil {

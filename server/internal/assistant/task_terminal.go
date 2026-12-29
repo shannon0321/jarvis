@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -107,7 +107,7 @@ func (s *Service) finishTaskTerminal(ctx context.Context, t Todo, accepted bool)
 // wins before this write keeps the pane open.
 func (s *Service) authorizeTaskTerminal(ctx context.Context, machine string, req devicewire.TaskTerminalCloseRequest) bool {
 	t, ok := s.todoNow(req.TodoID)
-	if !ok || t.DoneAt == nil || !t.DoneAt.Equal(req.AcceptedAt) || t.DoneBy != db.DoneByReview {
+	if !ok || t.DoneAt == nil || !t.DoneAt.Equal(req.AcceptedAt) || t.DoneBy != managerstore.DoneByReview {
 		return false
 	}
 	target := taskTerminalTarget{Machine: machine, TaskTerminal: req.Terminal}
@@ -164,7 +164,7 @@ func (s *Service) taskTerminalOwned(id string, acceptedAt time.Time, target task
 	todoRead := s.todos.Read()
 	defer todoRead.Close()
 	t := todoRead.Item(id)
-	if t == nil || t.DoneAt == nil || !t.DoneAt.Equal(acceptedAt) || t.DoneBy != db.DoneByReview ||
+	if t == nil || t.DoneAt == nil || !t.DoneAt.Equal(acceptedAt) || t.DoneBy != managerstore.DoneByReview ||
 		todoRead.ActiveOwner([2]string{target.Machine, target.SessionID}) != "" {
 		return false
 	}

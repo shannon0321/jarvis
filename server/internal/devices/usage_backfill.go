@@ -3,11 +3,10 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"slices"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Token usage backfill (#9484): once a machine and agent, its node reads the
@@ -15,26 +14,26 @@ import (
 // (usage.backfill.status), stores the hours that have no usage of the agent yet and records how far it got
 // (usage.backfill), a record per agent (#9984).
 
-// usageBackfillStore keeps the backfill (db.UsageBackfill, db.PutUsageBackfill), a record per agent
-// (db.UsageBackfillRecord).
+// usageBackfillStore keeps the backfill (managerstore.UsageBackfill, db.PutUsageBackfill), a record per agent
+// (managerstore.UsageBackfillRecord).
 type usageBackfillStore interface {
-	UsageBackfill(ctx context.Context, machine, agent string) (db.UsageBackfill, error)
+	UsageBackfill(ctx context.Context, machine, agent string) (managerstore.UsageBackfill, error)
 	PutUsageBackfill(ctx context.Context, machine string, agents []string, buckets []proto.UsageBucket, through time.Time, done bool) (int, error)
 }
 
 // The manager's store keeps the usage, its history and the backfill: a change of their methods must not quietly
 // leave one of them out (they are found by type assertion).
 var (
-	_ usageStore         = (*db.DB)(nil)
-	_ usageBatchStore    = (*db.DB)(nil)
-	_ usageHistoryStore  = (*db.DB)(nil)
-	_ usageBackfillStore = (*db.DB)(nil)
+	_ usageStore         = (*managerstore.Store)(nil)
+	_ usageBatchStore    = (*managerstore.Store)(nil)
+	_ usageHistoryStore  = (*managerstore.Store)(nil)
+	_ usageBackfillStore = (*managerstore.Store)(nil)
 )
 
 // usageBackfillStatus answers a node's usage.backfill.status: done, or the hours to read, from where the history
 // begins (or the hour after the last one stored) to the start of the node's live window. A node that names the agents
 // it reads ({"agents": [...]}) gets each one's too (agents): Claude Code's is the machine's first record, which the
-// answer's own fields are (what an older node reads); every other agent has its own (db.UsageBackfillRecord).
+// answer's own fields are (what an older node reads); every other agent has its own (managerstore.UsageBackfillRecord).
 func (d *Devices) usageBackfillStatus(ctx context.Context, machine string, params json.RawMessage, now time.Time) (map[string]any, error) {
 	st, ok := d.opts.Store.(usageBackfillStore)
 	if !ok { // nowhere to keep the history
@@ -71,7 +70,7 @@ func (d *Devices) usageBackfillStatus(ctx context.Context, machine string, param
 
 // usageBackfillRange is what a backfill reads: from the history's first hour (or the one after the last stored) to
 // the hour the node's live window starts in.
-func usageBackfillRange(b db.UsageBackfill, now time.Time) (since, before time.Time) {
+func usageBackfillRange(b managerstore.UsageBackfill, now time.Time) (since, before time.Time) {
 	since = now.Add(-usageHistoryKeep).Truncate(time.Hour).Add(time.Hour)
 	if next := b.Through.Add(time.Hour); !b.Through.IsZero() && next.After(since) {
 		since = next
@@ -97,7 +96,7 @@ func (d *Devices) putUsageBackfill(ctx context.Context, machine string, params j
 	if !ok {
 		return map[string]any{"stored": 0}, nil
 	}
-	since, before := usageBackfillRange(db.UsageBackfill{}, now)
+	since, before := usageBackfillRange(managerstore.UsageBackfill{}, now)
 	keep := p.Buckets[:0]
 	for _, b := range p.Buckets {
 		if t := time.Unix(b.Minute, 0); !t.Before(since) && t.Before(before) && (p.Agents == nil || slices.Contains(p.Agents, b.Agent)) {

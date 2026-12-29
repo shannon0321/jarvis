@@ -8,23 +8,23 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type runtimeUsageStore struct {
 	*usageMemStore
-	saved []db.UsageWrite
+	saved []managerstore.UsageWrite
 }
 
 func (s *runtimeUsageStore) AddUsage(_ context.Context, m string, b []proto.UsageBucket) error {
-	s.saved = append(s.saved, db.UsageWrite{Machine: m, Buckets: b, Add: true})
+	s.saved = append(s.saved, managerstore.UsageWrite{Machine: m, Buckets: b, Add: true})
 	return nil
 }
 
 type runtimeUsageBatchStore struct{ *runtimeUsageStore }
 
-func (s *runtimeUsageBatchStore) PutUsages(_ context.Context, w []db.UsageWrite) ([]error, error) {
+func (s *runtimeUsageBatchStore) PutUsages(_ context.Context, w []managerstore.UsageWrite) ([]error, error) {
 	s.saved = append(s.saved, w...)
 	return nil, nil
 }

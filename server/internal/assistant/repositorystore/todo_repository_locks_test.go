@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 )
 
@@ -28,7 +28,7 @@ func TestTodoRepositoryMutationsSerializeWithEditsAndCatalogUpdates(t *testing.T
 			const id = "repository-lock-order"
 			links := []repository.LinkInput{{Kind: "pull_request", Number: "9", Title: "Keep task context"}}
 			rows := []repository.TaskInput{{RepoID: "web", Links: links}}
-			if err := d.CreateTodoWithRepositories(ctx, db.TodoRow{ID: id, Title: "Original", CreatedAt: time.Now(), UpdatedAt: time.Now()}, repository.CreateBindings{CatalogRevision: &one, Repositories: rows}); err != nil {
+			if err := d.CreateTodoWithRepositories(ctx, managerstore.TodoRow{ID: id, Title: "Original", CreatedAt: time.Now(), UpdatedAt: time.Now()}, repository.CreateBindings{CatalogRevision: &one, Repositories: rows}); err != nil {
 				t.Fatal(err)
 			}
 			// The catalog commits before the association writers enter the single
@@ -54,7 +54,7 @@ func TestTodoRepositoryMutationsSerializeWithEditsAndCatalogUpdates(t *testing.T
 			}()
 			go func() {
 				title := "Edited concurrently"
-				_, err := d.EditTodo(ctx, id, db.TodoEdit{Title: &title}, time.Now())
+				_, err := d.EditTodo(ctx, id, managerstore.TodoEdit{Title: &title}, time.Now())
 				results <- err
 			}()
 			go func() {

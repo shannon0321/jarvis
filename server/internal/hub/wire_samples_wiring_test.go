@@ -11,8 +11,8 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -101,16 +101,16 @@ func (p wiringWirePorts) Computers(context.Context) []wiring.Computer {
 func wiringWireSamples(t *testing.T, add wireAdder, now time.Time) {
 	t.Helper()
 	const source = "server/internal/assistantwire/wiring.go"
-	store, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	store, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(store.Close)
-	if _, err := store.CommitExtensionBrick(t.Context(), db.BrickSource, "demo",
+	if _, err := store.CommitExtensionBrick(t.Context(), managerstore.BrickSource, "demo",
 		`{"transport":"streamable-http","meta":{"title":"Demo tracker"}}`, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.StageExtensionBrick(t.Context(), db.BrickSource, "demo",
+	if _, err := store.StageExtensionBrick(t.Context(), managerstore.BrickSource, "demo",
 		`{"transport":"streamable-http","allowed_hosts":["api.example.com"]}`, "ix_demo", 1); err != nil {
 		t.Fatal(err)
 	}

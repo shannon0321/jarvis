@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
@@ -19,9 +19,9 @@ import (
 func (v *Supervision) Close(by string, at time.Time) {
 	state := ""
 	switch by {
-	case db.DoneByReview:
+	case managerstore.DoneByReview:
 		state = ReviewAccepted
-	case db.DoneByCancelled:
+	case managerstore.DoneByCancelled:
 		state = ReviewCancelled
 	}
 	v.settle(state, at)

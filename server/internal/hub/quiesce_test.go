@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/webpush"
@@ -190,7 +190,7 @@ type deviceSessionWrites struct {
 	finishReason       string
 }
 
-func (s *deviceSessionWrites) InsertDeviceSession(context.Context, db.DeviceSession) (int64, error) {
+func (s *deviceSessionWrites) InsertDeviceSession(context.Context, hubstore.DeviceSession) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.inserted++
@@ -251,7 +251,7 @@ func TestDevelopmentPauseSkipsAndWaitsForDeviceTokenTouch(t *testing.T) {
 	tok := "jd_fixture_token_touch_test"
 	store := &tokenTouchStore{
 		meshStore: newMeshStore(),
-		token:     &db.DeviceToken{ID: "dev_touch", Name: "Phone", Kind: "phone", Role: roleFull},
+		token:     &hubstore.DeviceToken{ID: "dev_touch", Name: "Phone", Kind: "phone", Role: roleFull},
 		hash:      hashToken(tok),
 	}
 	h.store = store
@@ -339,13 +339,13 @@ func TestDevelopmentPauseSkipsAndWaitsForDeviceTokenTouch(t *testing.T) {
 
 type tokenTouchStore struct {
 	*meshStore
-	token   *db.DeviceToken
+	token   *hubstore.DeviceToken
 	hash    string
 	touches atomic.Int32
 	onTouch func()
 }
 
-func (s *tokenTouchStore) DeviceTokenByHash(_ context.Context, hash string) (*db.DeviceToken, error) {
+func (s *tokenTouchStore) DeviceTokenByHash(_ context.Context, hash string) (*hubstore.DeviceToken, error) {
 	if hash == s.hash {
 		cp := *s.token
 		return &cp, nil
@@ -550,23 +550,23 @@ func (s *orderedDeviceSessionWrites) FinishDeviceSession(_ context.Context, id i
 
 type busSeenRecord struct {
 	id    string
-	where *db.BusIdentity
+	where *hubstore.BusIdentity
 }
 
 type busSeenRecordingStore struct {
 	managerStore
 	seenMu  sync.Mutex
 	records []busSeenRecord
-	latest  map[string]*db.BusIdentity
+	latest  map[string]*hubstore.BusIdentity
 }
 
 var _ managerStore = (*busSeenRecordingStore)(nil)
 
-func (s *busSeenRecordingStore) BusIdentities(context.Context) ([]db.BusIdentity, error) {
+func (s *busSeenRecordingStore) BusIdentities(context.Context) ([]hubstore.BusIdentity, error) {
 	return nil, nil
 }
-func (s *busSeenRecordingStore) SeeBusIdentity(_ context.Context, id string, where *db.BusIdentity) error {
-	var cp *db.BusIdentity
+func (s *busSeenRecordingStore) SeeBusIdentity(_ context.Context, id string, where *hubstore.BusIdentity) error {
+	var cp *hubstore.BusIdentity
 	if where != nil {
 		v := *where
 		cp = &v
@@ -574,7 +574,7 @@ func (s *busSeenRecordingStore) SeeBusIdentity(_ context.Context, id string, whe
 	s.seenMu.Lock()
 	defer s.seenMu.Unlock()
 	if s.latest == nil {
-		s.latest = map[string]*db.BusIdentity{}
+		s.latest = map[string]*hubstore.BusIdentity{}
 	}
 	s.records = append(s.records, busSeenRecord{id: id, where: cp})
 	s.latest[id] = cp
@@ -591,9 +591,9 @@ func TestDevelopmentPauseDefersBusSeenUpdates(t *testing.T) {
 	if err := h.quiesce.pause(ctx); err != nil {
 		t.Fatal(err)
 	}
-	h.busSeen(ctx, "mgr-1", &db.BusIdentity{Host: "host-a", Version: "1.0"})
-	h.busSeen(ctx, "mgr-1", &db.BusIdentity{Host: "host-b", Version: "2.0"})
-	h.busSeen(ctx, "mgr-2", &db.BusIdentity{Host: "host-c", Version: "1.0"})
+	h.busSeen(ctx, "mgr-1", &hubstore.BusIdentity{Host: "host-a", Version: "1.0"})
+	h.busSeen(ctx, "mgr-1", &hubstore.BusIdentity{Host: "host-b", Version: "2.0"})
+	h.busSeen(ctx, "mgr-2", &hubstore.BusIdentity{Host: "host-c", Version: "1.0"})
 	h.busSeen(ctx, "mgr-2", nil) // disconnect
 
 	store.seenMu.Lock()
@@ -626,7 +626,7 @@ func TestDevelopmentPauseDefersBusSeenUpdates(t *testing.T) {
 	if err := h.quiesce.pause(ctx); err != nil {
 		t.Fatal(err)
 	}
-	h.busSeen(ctx, "mgr-3", &db.BusIdentity{Host: "stale-host"})
+	h.busSeen(ctx, "mgr-3", &hubstore.BusIdentity{Host: "stale-host"})
 	h.bus.seenMu.Lock()
 	entry := h.bus.seen["mgr-3"]
 	h.bus.seenMu.Unlock()
@@ -660,19 +660,19 @@ func TestDevelopmentPauseDefersBusSeenUpdates(t *testing.T) {
 type busSeenCtxStore struct {
 	managerStore
 	mu       sync.Mutex
-	latest   map[string]*db.BusIdentity
-	onSee    func(ctx context.Context, id string, where *db.BusIdentity) error
+	latest   map[string]*hubstore.BusIdentity
+	onSee    func(ctx context.Context, id string, where *hubstore.BusIdentity) error
 	calls    int
 	lastHost string
 }
 
 var _ managerStore = (*busSeenCtxStore)(nil)
 
-func (s *busSeenCtxStore) BusIdentities(context.Context) ([]db.BusIdentity, error) {
+func (s *busSeenCtxStore) BusIdentities(context.Context) ([]hubstore.BusIdentity, error) {
 	return nil, nil
 }
 
-func (s *busSeenCtxStore) SeeBusIdentity(ctx context.Context, id string, where *db.BusIdentity) error {
+func (s *busSeenCtxStore) SeeBusIdentity(ctx context.Context, id string, where *hubstore.BusIdentity) error {
 	if s.onSee != nil {
 		if err := s.onSee(ctx, id, where); err != nil {
 			return err
@@ -681,7 +681,7 @@ func (s *busSeenCtxStore) SeeBusIdentity(ctx context.Context, id string, where *
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var cp *db.BusIdentity
+	var cp *hubstore.BusIdentity
 	if where != nil {
 		v := *where
 		cp = &v
@@ -690,7 +690,7 @@ func (s *busSeenCtxStore) SeeBusIdentity(ctx context.Context, id string, where *
 	defer s.mu.Unlock()
 	s.calls++
 	if s.latest == nil {
-		s.latest = map[string]*db.BusIdentity{}
+		s.latest = map[string]*hubstore.BusIdentity{}
 	}
 	s.latest[id] = cp
 	if cp != nil {
@@ -718,7 +718,7 @@ func TestBusSeenCoalescedTrailingWriteUsesFreshContext(t *testing.T) {
 			var trailingSawDeadline bool
 
 			store := &busSeenCtxStore{
-				onSee: func(ctx context.Context, _ string, where *db.BusIdentity) error {
+				onSee: func(ctx context.Context, _ string, where *hubstore.BusIdentity) error {
 					if where == nil {
 						firstOnce.Do(func() {
 							close(inFirst)
@@ -760,7 +760,7 @@ func TestBusSeenCoalescedTrailingWriteUsesFreshContext(t *testing.T) {
 
 			secondDone := make(chan struct{})
 			go func() {
-				h.busSeen(context.Background(), "mgr-coal", &db.BusIdentity{Host: "reconnected", Version: "2.0"})
+				h.busSeen(context.Background(), "mgr-coal", &hubstore.BusIdentity{Host: "reconnected", Version: "2.0"})
 				close(secondDone)
 			}()
 			waitFor(t, "second busSeen coalesced behind first write", func() bool {

@@ -19,7 +19,7 @@ import (
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -54,10 +54,10 @@ type SourceSink struct {
 	Onboard  func([]string) bool
 	Planning bool
 	// Stage takes the proposed definitions instead of keeping them beside the ones in force.
-	Stage func(context.Context, []db.SourceChange) error
+	Stage func(context.Context, []managerstore.SourceChange) error
 	// Commit writes the definitions the change makes active, with the rest of the bundle. card is "" when the change
 	// needed none.
-	Commit func(ctx context.Context, changes []db.SourceChange, card string) error
+	Commit func(ctx context.Context, changes []managerstore.SourceChange, card string) error
 	// Card takes the card instead of raising it.
 	Card func(context.Context, proto.Interaction, approvalops.Operation) error
 }
@@ -77,8 +77,8 @@ func SourceSinkFrom(ctx context.Context) (SourceSink, bool) {
 
 // BundleStore makes a bundle's changes whole (db.DB).
 type BundleStore interface {
-	StageExtensionBundle(ctx context.Context, changes []db.BundleChange, card string) error
-	PromoteExtensionBundle(ctx context.Context, changes []db.BundleChange, card, digest string) error
+	StageExtensionBundle(ctx context.Context, changes []managerstore.BundleChange, card string) error
+	PromoteExtensionBundle(ctx context.Context, changes []managerstore.BundleChange, card, digest string) error
 	DiscardExtensionBundle(ctx context.Context, card string) error
 }
 
@@ -270,7 +270,7 @@ type sourcePlan struct {
 	approval         bool
 	onboarding       bool
 	report           json.RawMessage // a dry run's: mcp_sources' preview
-	changes          []db.SourceChange
+	changes          []managerstore.SourceChange
 	card             *proto.Interaction
 	op               approvalops.Operation
 }
@@ -284,10 +284,10 @@ func (p *sourcePlan) add(id string, removed bool) {
 }
 
 // bundled are the sources' changes as the bundle's, staged when they wait on the card.
-func (p sourcePlan) bundled(changes []db.SourceChange) []db.BundleChange {
-	out := make([]db.BundleChange, len(changes))
+func (p sourcePlan) bundled(changes []managerstore.SourceChange) []managerstore.BundleChange {
+	out := make([]managerstore.BundleChange, len(changes))
 	for i, c := range changes {
-		out[i] = db.BundleChange{Kind: db.BrickSource, ID: c.ID, Body: c.Body, Revision: c.Revision, Staged: p.card != nil,
+		out[i] = managerstore.BundleChange{Kind: managerstore.BrickSource, ID: c.ID, Body: c.Body, Revision: c.Revision, Staged: p.card != nil,
 			Catalog: c.Catalog, SealedEnv: c.SealedEnv, SealedHeaders: c.SealedHeaders, OwnerOnboarding: c.OwnerOnboarding}
 	}
 	return out
@@ -325,12 +325,12 @@ func (b *Bundle) planSources(ctx context.Context, call assistantwire.ToolCall, p
 		return p, nil
 	}
 	// Stopping the change at its write keeps it from retiring a connection or waking a conversation.
-	sink.Stage = func(_ context.Context, changes []db.SourceChange) error { p.changes = changes; return nil }
+	sink.Stage = func(_ context.Context, changes []managerstore.SourceChange) error { p.changes = changes; return nil }
 	sink.Card = func(_ context.Context, ix proto.Interaction, op approvalops.Operation) error {
 		p.card, p.op = &ix, op
 		return nil
 	}
-	sink.Commit = func(_ context.Context, changes []db.SourceChange, _ string) error {
+	sink.Commit = func(_ context.Context, changes []managerstore.SourceChange, _ string) error {
 		p.changes = changes
 		return errSourceCaptured
 	}
@@ -403,14 +403,14 @@ func (p bundlePlan) empty() bool {
 }
 
 // changes are the policy's and the hooks' of p, waiting on a card when staged.
-func (p bundlePlan) changes(staged bool) []db.BundleChange {
-	var out []db.BundleChange
+func (p bundlePlan) changes(staged bool) []managerstore.BundleChange {
+	var out []managerstore.BundleChange
 	if p.policyChanges() {
-		out = append(out, db.BundleChange{Kind: db.BrickPolicy, ID: policyID, Body: p.policy.body, Revision: p.policy.brick.Revision,
+		out = append(out, managerstore.BundleChange{Kind: managerstore.BrickPolicy, ID: policyID, Body: p.policy.body, Revision: p.policy.brick.Revision,
 			Staged: staged})
 	}
 	for _, r := range p.hookRules() {
-		c := db.BundleChange{Kind: db.BrickHook, ID: r.id, Revision: r.brick.Revision, Remove: r.rule == nil}
+		c := managerstore.BundleChange{Kind: managerstore.BrickHook, ID: r.id, Revision: r.brick.Revision, Remove: r.rule == nil}
 		if r.rule != nil {
 			c.Body, c.Staged = body(r.rule), staged
 		}
@@ -642,7 +642,7 @@ func (b *Bundle) change(ctx context.Context, call assistantwire.ToolCall, parts 
 		return b.ask(ctx, call, parts, p)
 	}
 	made, err := b.make(ctx, call, parts, p, proto.Resolution{}, "", "")
-	if errors.Is(err, db.ErrBrickChanged) {
+	if errors.Is(err, managerstore.ErrBrickChanged) {
 		return "", errors.New("the settings changed meanwhile: get them and set the bundle again")
 	}
 	if err != nil {
@@ -695,20 +695,22 @@ func (b *Bundle) make(ctx context.Context, call assistantwire.ToolCall, parts bu
 	}
 	var committed bool
 	var failed error
-	changed := func(context.Context, []db.SourceChange) error { return errors.New("the MCP sources changed meanwhile") }
+	changed := func(context.Context, []managerstore.SourceChange) error {
+		return errors.New("the MCP sources changed meanwhile")
+	}
 	sink := SourceSink{Policy: policyBody(p), Stage: changed, Onboard: func(ids []string) bool {
 		return p.sources.onboarding && slices.Equal(ids, p.sources.written)
 	},
 		Card: func(context.Context, proto.Interaction, approvalops.Operation) error {
 			return errors.New("the MCP sources changed meanwhile")
 		},
-		Commit: func(ctx context.Context, changes []db.SourceChange, _ string) error {
+		Commit: func(ctx context.Context, changes []managerstore.SourceChange, _ string) error {
 			all := slices.Concat(rest, p.sources.bundled(changes))
 			// A plan is pinned even when it applies immediately. Replanning may observe a newer source revision.
-			if !slices.EqualFunc(changes, p.sources.changes, func(a, b db.SourceChange) bool {
+			if !slices.EqualFunc(changes, p.sources.changes, func(a, b managerstore.SourceChange) bool {
 				return a.ID == b.ID && a.Body == b.Body && a.Revision == b.Revision
 			}) {
-				failed = db.ErrBrickChanged
+				failed = managerstore.ErrBrickChanged
 			} else {
 				failed = st.PromoteExtensionBundle(ctx, all, card, digest)
 			}
@@ -726,12 +728,12 @@ func (b *Bundle) make(ctx context.Context, call assistantwire.ToolCall, parts bu
 		report = string(raw)
 	}
 	switch {
-	case errors.Is(failed, db.ErrBrickChanged):
-		return bundleReport{}, db.ErrBrickChanged
+	case errors.Is(failed, managerstore.ErrBrickChanged):
+		return bundleReport{}, managerstore.ErrBrickChanged
 	case err != nil:
 		return bundleReport{}, err
 	case !committed:
-		return bundleReport{}, db.ErrBrickChanged // the sources no longer differ: what the bundle was made against is gone
+		return bundleReport{}, managerstore.ErrBrickChanged // the sources no longer differ: what the bundle was made against is gone
 	}
 	var made struct {
 		Revert     json.RawMessage `json:"revert_token"`
@@ -776,7 +778,7 @@ func (b *Bundle) ask(ctx context.Context, call assistantwire.ToolCall, parts bun
 	}
 	// Sources that need no card of their own are not staged: the digest pins them, and they are written with the rest.
 	all := slices.Concat(p.changes(true), p.sources.bundled(p.sources.changes))
-	digest := db.BundleDigest(all)
+	digest := managerstore.BundleDigest(all)
 	b.deps.Policy.hold(card)
 	b.deps.Hooks.hold(card)
 	release := func() {
@@ -791,7 +793,7 @@ func (b *Bundle) ask(ctx context.Context, call assistantwire.ToolCall, parts bun
 	}
 	if err := st.StageExtensionBundle(ctx, all, card); err != nil {
 		discard(context.WithoutCancel(ctx))
-		if errors.Is(err, db.ErrBrickChanged) {
+		if errors.Is(err, managerstore.ErrBrickChanged) {
 			return "", errors.New("the settings changed meanwhile: get them and set the bundle again")
 		}
 		return "", err
@@ -804,7 +806,7 @@ func (b *Bundle) ask(ctx context.Context, call assistantwire.ToolCall, parts bun
 				return "", approvalops.ErrStale
 			}
 			made, err := b.make(ctx, call, parts, p, r, card, digest)
-			if errors.Is(err, db.ErrBrickChanged) {
+			if errors.Is(err, managerstore.ErrBrickChanged) {
 				return "", fmt.Errorf("%w: the settings changed after this card was made", approvalops.ErrStale)
 			}
 			if err != nil {

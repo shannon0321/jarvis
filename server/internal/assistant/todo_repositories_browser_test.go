@@ -12,8 +12,8 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Opt-in fixture uses real manager persistence and handlers; unrelated app routes
@@ -22,7 +22,7 @@ func TestTodoRepositoryBrowserHarness(t *testing.T) {
 	if os.Getenv("TODO_REPOSITORY_QA") != "1" {
 		t.Skip("opt-in isolated browser fixture")
 	}
-	database, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	database, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestTodoRepositoryBrowserHarness(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	todo, err := s.createPlainTodo(t.Context(), "Review example checkout", "Keep the existing workspace and task progress.", db.TodoEdit{})
+	todo, err := s.createPlainTodo(t.Context(), "Review example checkout", "Keep the existing workspace and task progress.", managerstore.TodoEdit{})
 	if err != nil {
 		t.Fatal(err)
 	}

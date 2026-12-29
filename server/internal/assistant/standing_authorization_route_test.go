@@ -10,7 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -99,16 +99,16 @@ func TestStandingTaskAllowsOnlyDeclaredEffects(t *testing.T) {
 	}
 	decide := func(id, source string) {
 		t.Helper()
-		if _, err := database.InsertTodoDecision(ctx, db.TodoDecisionRow{ID: id, TodoID: merge.ID, Question: "Merge now?", Choice: "Yes",
+		if _, err := database.InsertTodoDecision(ctx, managerstore.TodoDecisionRow{ID: id, TodoID: merge.ID, Question: "Merge now?", Choice: "Yes",
 			Source: source, CreatedAt: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	decide("dec_agent", db.DecisionAgent) // the agent's own call, or a standing answer
+	decide("dec_agent", managerstore.DecisionAgent) // the agent's own call, or a standing answer
 	if !env.s.standingTaskAllows(ctx, merge, effectgate.Merge) {
 		t.Fatal("an agent's own decision took the declared effect back")
 	}
-	decide("dec_card", db.DecisionCard)
+	decide("dec_card", managerstore.DecisionCard)
 	if env.s.standingTaskAllows(ctx, merge, effectgate.Merge) {
 		t.Fatal("a standing authorization answered a card of a task the owner made a call on")
 	}
@@ -176,7 +176,7 @@ func TestMainEscalationWithStandingIntent(t *testing.T) {
 			if r := nativeQuestionResult(t, done); r.AnsweredBy != proto.AnsweredByAssistant || r.Answers["Push it to beta?"] != "Yes" {
 				t.Fatalf("the agent's answer: %+v", r)
 			}
-			if len(decisions) != 1 || decisions[0].Source != db.DecisionAgent || decisions[0].SourceMessage != ix.ID {
+			if len(decisions) != 1 || decisions[0].Source != managerstore.DecisionAgent || decisions[0].SourceMessage != ix.ID {
 				t.Fatalf("decisions: %+v", decisions)
 			}
 		})

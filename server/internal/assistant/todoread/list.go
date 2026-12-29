@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -74,7 +74,7 @@ func DecodeList(args json.RawMessage, now time.Time, loc *time.Location) (a List
 	a.Limit = min(a.Limit, MaxLimit)
 
 	kind := strings.ToLower(strings.TrimSpace(a.Kind))
-	if kind != "" && kind != "todo" && kind != db.KindConcern {
+	if kind != "" && kind != "todo" && kind != managerstore.KindConcern {
 		return a, fmt.Errorf("kind must be todo or concern, not %q", a.Kind)
 	}
 	q := strings.ToLower(strings.TrimSpace(a.Query))
@@ -186,7 +186,7 @@ func (a List) MatchesMetadata(project, filter string, done, pinned, concern bool
 	if a.Pinned != nil && *a.Pinned != pinned {
 		return false
 	}
-	if filter != "" && project != filter || a.Kind == db.KindConcern && !concern || a.Kind == "todo" && concern {
+	if filter != "" && project != filter || a.Kind == managerstore.KindConcern && !concern || a.Kind == "todo" && concern {
 		return false
 	}
 	return !slices.Contains(a.Exclude, project)

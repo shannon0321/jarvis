@@ -18,7 +18,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -210,7 +210,7 @@ func TestConcurrentMovesAllStay(t *testing.T) {
 
 // failingOwners is the database, but reading who carries which machine fails while fail is set.
 type failingOwners struct {
-	*db.DB
+	*hubstore.Store
 	fail bool
 }
 
@@ -218,7 +218,7 @@ func (f *failingOwners) Setting(ctx context.Context, key string, out any) (bool,
 	if f.fail && key == machineOwnersKey {
 		return false, errors.New("database away")
 	}
-	return f.DB.Setting(ctx, key, out)
+	return f.Store.Setting(ctx, key, out)
 }
 
 // While the hub could not read who carries which machine, no move: it would overwrite what is kept. Once it can,
@@ -231,7 +231,7 @@ func TestNoMoveUntilTheOwnersAreRead(t *testing.T) {
 	if err := store.PutSetting(context.Background(), machineOwnersKey, map[string]string{"m2": "m-0b0b0b", "gone": "m-0b0b0b", "m1": "m-ffffff"}); err != nil {
 		t.Fatal(err)
 	}
-	f := &failingOwners{DB: store, fail: true}
+	f := &failingOwners{Store: store, fail: true}
 	h.bus.idents = f
 	if _, err := h.moveMachine(context.Background(), "m1", "m-0b0b0b"); !errors.Is(err, errOwnersUnknown) {
 		t.Fatalf("move while unread: %v", err)
@@ -391,15 +391,15 @@ func TestDeviceCallOnlyOnOwnMachines(t *testing.T) {
 
 // rosterUnsure is the database, but looking up manager unsure fails.
 type rosterUnsure struct {
-	*db.DB
+	*hubstore.Store
 	unsure string
 }
 
-func (r *rosterUnsure) BusIdentityByID(ctx context.Context, id string) (*db.BusIdentity, error) {
+func (r *rosterUnsure) BusIdentityByID(ctx context.Context, id string) (*hubstore.BusIdentity, error) {
 	if id == r.unsure {
 		return nil, errors.New("database away")
 	}
-	return r.DB.BusIdentityByID(ctx, id)
+	return r.Store.BusIdentityByID(ctx, id)
 }
 
 // Reading who carries which machine drops an owner only when the roster says it is gone, not when it cannot tell.
@@ -409,7 +409,7 @@ func TestOwnersKeptWhenTheRosterCannotTell(t *testing.T) {
 	if err := store.PutSetting(context.Background(), machineOwnersKey, map[string]string{"m1": "m-0e0e0e", "m2": "m-0f0f0f"}); err != nil {
 		t.Fatal(err)
 	}
-	h.bus.idents = &rosterUnsure{DB: store, unsure: "m-0e0e0e"}
+	h.bus.idents = &rosterUnsure{Store: store, unsure: "m-0e0e0e"}
 	if err := h.loadMachineOwners(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -11,8 +11,9 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -23,7 +24,7 @@ func TestMainPairsANewLeaseThroughHub(t *testing.T)       { pairLeaseThroughHub(
 func pairLeaseThroughHub(t *testing.T, fresh bool) {
 	ctx := context.Background()
 	h := newTestHub(t)
-	st, err := db.Open(ctx, dbtest.Path(t), db.HubSet)
+	st, err := hubstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,11 +44,11 @@ func pairLeaseThroughHub(t *testing.T, fresh bool) {
 	})
 	n.known[session] = true
 	owner, grant := rand.Text(), rand.Text()
-	if err := st.CreateDeviceToken(ctx, db.DeviceToken{ID: "web", Role: "full", Kind: "web", Name: "Web"}, hashToken(owner)); err != nil {
+	if err := st.CreateDeviceToken(ctx, hubstore.DeviceToken{ID: "web", Role: "full", Kind: "web", Name: "Web"}, hashToken(owner)); err != nil {
 		t.Fatal(err)
 	}
 	if !fresh {
-		if err := st.CreateDeviceToken(ctx, db.DeviceToken{ID: "grant", Role: "scoped", Kind: "other", Name: "Docs", Scopes: []string{"a2a.lease:docs"}}, hashToken(grant)); err != nil {
+		if err := st.CreateDeviceToken(ctx, hubstore.DeviceToken{ID: "grant", Role: "scoped", Kind: "other", Name: "Docs", Scopes: []string{"a2a.lease:docs"}}, hashToken(grant)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -173,7 +174,7 @@ func pairLeaseThroughHub(t *testing.T, fresh bool) {
 	if strings.Contains(history, grant) || strings.Contains(history, owner) || strings.Count(string(sends), "resolved with state contact") != 1 || !strings.Contains(string(sends), session) {
 		t.Fatal("expected one sanitized contact notification on Main")
 	}
-	if tasks, err := mgr.PeerTasks(ctx, db.PeerTaskFilter{Limit: 10}); err != nil || len(tasks) != 0 {
+	if tasks, err := mgr.PeerTasks(ctx, managerstore.PeerTaskFilter{Limit: 10}); err != nil || len(tasks) != 0 {
 		t.Fatal("unexpected task")
 	}
 	if _, err := st.RevokeDeviceToken(ctx, grantID); err != nil {

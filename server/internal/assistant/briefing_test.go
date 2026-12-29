@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule/briefing"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -192,7 +192,7 @@ func TestBriefSortsDoneFailedAndSkipped(t *testing.T) {
 	e.verify("todo_verify", "等验收的", time.Hour)
 	at := e.clk.Now().Add(-time.Hour)
 	todoEdit := e.s.todos.Edit()
-	todoEdit.Item("todo_verify").DoneAt, todoEdit.Item("todo_verify").DoneBy = &at, db.DoneByAuto
+	todoEdit.Item("todo_verify").DoneAt, todoEdit.Item("todo_verify").DoneBy = &at, managerstore.DoneByAuto
 	todoEdit.Close()
 	putTestTodo(e.s, &Todo{ID: "todo_open", Title: "还在做的", Origin: "conv1"})
 	sc := snapshotSchedule(e.s, context.Background())

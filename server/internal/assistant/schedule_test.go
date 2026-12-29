@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/pgjson"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -592,10 +592,10 @@ func TestStripScheduleHeader(t *testing.T) {
 	}
 }
 
-func scheduleStore(t *testing.T) *db.DB {
+func scheduleStore(t *testing.T) *managerstore.Store {
 	t.Helper()
 	url := dbtest.Path(t)
-	database, err := db.Open(context.Background(), url, db.ManagerSet)
+	database, err := managerstore.Open(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)
 	}

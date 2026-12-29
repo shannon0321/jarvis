@@ -14,28 +14,27 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 type pairStore struct {
 	tokenStore
-	pairs map[string]db.PairToken
+	pairs map[string]hubstore.PairToken
 }
 
 func newPairStore() *pairStore {
-	return &pairStore{tokenStore: tokenStore{rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}, pairs: map[string]db.PairToken{}}
+	return &pairStore{tokenStore: tokenStore{rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}, pairs: map[string]hubstore.PairToken{}}
 }
 
 func (s *pairStore) CreatePairToken(_ context.Context, hash string, expires time.Time, machine string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pairs[hash] = db.PairToken{Hash: hash, CreatedAt: time.Now(), ExpiresAt: expires, MachineID: machine}
+	s.pairs[hash] = hubstore.PairToken{Hash: hash, CreatedAt: time.Now(), ExpiresAt: expires, MachineID: machine}
 	return nil
 }
 
-func (s *pairStore) PairTokenByHash(_ context.Context, hash string) (*db.PairToken, error) {
+func (s *pairStore) PairTokenByHash(_ context.Context, hash string) (*hubstore.PairToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.pairs[hash]
@@ -45,7 +44,7 @@ func (s *pairStore) PairTokenByHash(_ context.Context, hash string) (*db.PairTok
 	return &p, nil
 }
 
-func (s *pairStore) RedeemPairToken(_ context.Context, hash string, device db.DeviceToken, tokenHash string) (bool, error) {
+func (s *pairStore) RedeemPairToken(_ context.Context, hash string, device hubstore.DeviceToken, tokenHash string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.pairs[hash]
@@ -475,7 +474,7 @@ func TestPairContextExpires(t *testing.T) {
 func TestPairGraceDoesNotExtendExpiry(t *testing.T) {
 	now := time.Now()
 	used := now.Add(-pairGrace)
-	p := &db.PairToken{ExpiresAt: now.Add(time.Hour), UsedAt: &used}
+	p := &hubstore.PairToken{ExpiresAt: now.Add(time.Hour), UsedAt: &used}
 	if !pairExpires(p).Equal(now) {
 		t.Fatal("redemption grace ignored")
 	}
@@ -501,7 +500,7 @@ func TestPairTokenDatabaseFlow(t *testing.T) {
 	dsn := dbtest.Path(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	store, err := db.Open(ctx, dsn, db.HubSet)
+	store, err := hubstore.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

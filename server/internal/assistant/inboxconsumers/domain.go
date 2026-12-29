@@ -11,27 +11,27 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// Store is the delivery ledger (satisfied by *db.DB).
+// Store is the delivery ledger (satisfied by *managerstore.Store).
 type Store interface {
-	InboxDeliveriesOf(ctx context.Context, itemIDs []string) ([]db.InboxDelivery, error)
-	InboxRuleDeliveries(ctx context.Context, ruleID string, limit int) ([]db.InboxDelivery, error)
-	AddInboxDelivery(ctx context.Context, r db.InboxDelivery) (db.InboxDelivery, error)
-	ClaimInboxBatch(ctx context.Context, rules []db.InboxBatchRule, maxRunning int, now, lease time.Time, runID string) ([]db.InboxDelivery, error)
-	SettleInboxBatch(ctx context.Context, rows []db.InboxDelivery, breaker int) error
+	InboxDeliveriesOf(ctx context.Context, itemIDs []string) ([]managerstore.InboxDelivery, error)
+	InboxRuleDeliveries(ctx context.Context, ruleID string, limit int) ([]managerstore.InboxDelivery, error)
+	AddInboxDelivery(ctx context.Context, r managerstore.InboxDelivery) (managerstore.InboxDelivery, error)
+	ClaimInboxBatch(ctx context.Context, rules []managerstore.InboxBatchRule, maxRunning int, now, lease time.Time, runID string) ([]managerstore.InboxDelivery, error)
+	SettleInboxBatch(ctx context.Context, rows []managerstore.InboxDelivery, breaker int) error
 	ExpireInboxDeliveries(ctx context.Context, now time.Time, breaker int) (int64, error)
-	RetryInboxRun(ctx context.Context, runID string, now time.Time) ([]db.InboxDelivery, error)
+	RetryInboxRun(ctx context.Context, runID string, now time.Time) ([]managerstore.InboxDelivery, error)
 	NextInboxDelivery(ctx context.Context) (time.Time, bool, error)
 	InboxPausedRules(ctx context.Context) (int, error)
 	SetInboxRulePaused(ctx context.Context, rule string, paused bool, now time.Time) error
 }
 
-var _ Store = (*db.DB)(nil)
+var _ Store = (*managerstore.Store)(nil)
 
 // Book is what the consumers read of the Inbox.
 type Book interface {

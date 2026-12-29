@@ -19,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -93,12 +94,12 @@ func TestTheBusStopWaitsForWhatAConnectionsEndWrites(t *testing.T) {
 
 // newBusHub serves the Hub on loopback and reserves an independent SQLite file
 // for any Assistant manager the test connects to its bus.
-func newBusHub(t *testing.T) (*Hub, *httptest.Server, *db.DB) {
+func newBusHub(t *testing.T) (*Hub, *httptest.Server, *hubstore.Store) {
 	t.Helper()
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	store, err := db.Open(ctx, filepath.Join(dir, dbpath.Hub), db.HubSet)
+	store, err := hubstore.Open(ctx, filepath.Join(dir, dbpath.Hub))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +305,7 @@ type rotateOnLookup struct {
 	rotate func()
 }
 
-func (s *rotateOnLookup) BusIdentityByHash(ctx context.Context, hash string) (*db.BusIdentity, error) {
+func (s *rotateOnLookup) BusIdentityByHash(ctx context.Context, hash string) (*hubstore.BusIdentity, error) {
 	row, err := s.busStore.BusIdentityByHash(ctx, hash)
 	if err == nil && row != nil {
 		s.rotate()
@@ -375,7 +376,7 @@ func TestBusRejectsTokens(t *testing.T) {
 		}
 	}
 	other := "jb_" + randomHex(24)
-	if err := store.SaveBusIdentity(ctx, db.BusIdentity{ID: "later", Role: "app"}, hashToken(other)); err != nil {
+	if err := store.SaveBusIdentity(ctx, hubstore.BusIdentity{ID: "later", Role: "app"}, hashToken(other)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := bus.Dial(ctx, srv.URL, other, nil); !errors.Is(err, bus.ErrRejected) {

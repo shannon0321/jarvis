@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -173,7 +173,7 @@ func TestAnExtensionResumesOnlyAListedChatOutsideTheHealthSpace(t *testing.T) {
 // Exercise the registered HTTP handlers with in-memory credentials and a fake node that records queue calls.
 func TestRestrictedSessionQueueRoutes(t *testing.T) {
 	h := newTestHub(t)
-	h.store = &tokenStore{rows: map[string]db.DeviceToken{}}
+	h.store = &tokenStore{rows: map[string]hubstore.DeviceToken{}}
 	node := newAssistantNode(t, h)
 	dirs := withAgentDirs(t, h)
 	dirs.rules[node.m.cfg.ID] = []proto.HiddenAgentDir{{Pattern: "/work/hidden", Enabled: true, Action: proto.AgentDirHide}}

@@ -11,7 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings/modelconfig"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -103,7 +103,7 @@ type ModelPurpose struct {
 	// user keeps, switches off or replaces them (model_candidates.go).
 	Candidates *ModelCandidates `json:"candidates,omitempty"`
 	// Usage is what the purpose's calls of the last 7 days added up to (model_usage.go); the list only, none without calls.
-	Usage *db.ModelUsage `json:"usage,omitempty"`
+	Usage *managerstore.ModelUsage `json:"usage,omitempty"`
 	// UsageBreakdown splits Usage by real sub-purpose when multiple active uses roll up into a category.
 	UsageBreakdown []ModelPurposeUsage `json:"usage_breakdown,omitempty"`
 }

@@ -11,13 +11,13 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/references"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestHTTPRoleIsolationAndValidation(t *testing.T) {
 	t.Parallel()
 	store := &fakeStore{
-		todos: []db.TodoRow{{ID: "todo_1312a951a1ad634d", Title: "Allowed todo"}},
+		todos: []managerstore.TodoRow{{ID: "todo_1312a951a1ad634d", Title: "Allowed todo"}},
 	}
 	dom := references.New(references.Dependencies{Store: func() references.Store { return store }})
 	mux := http.NewServeMux()

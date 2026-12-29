@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // recentStoredWorkEvents reads the last hour after background writes settle.
-func recentStoredWorkEvents(t *testing.T, s *Service) []db.WorkEvent {
+func recentStoredWorkEvents(t *testing.T, s *Service) []managerstore.WorkEvent {
 	t.Helper()
 	s.waitWorkEvents()
 	events, err := s.workDB().WorkEvents(t.Context(), time.Now().Add(-time.Hour))
@@ -21,20 +21,20 @@ func recentStoredWorkEvents(t *testing.T, s *Service) []db.WorkEvent {
 }
 
 // storedEvents are the events st took; testEvents those a service without a database kept.
-func storedEvents(st *workMemStore) []db.WorkEvent {
+func storedEvents(st *workMemStore) []managerstore.WorkEvent {
 	st.wmu.Lock()
 	defer st.wmu.Unlock()
-	return append([]db.WorkEvent(nil), st.events...)
+	return append([]managerstore.WorkEvent(nil), st.events...)
 }
 
-func testEvents(s *Service) []db.WorkEvent {
+func testEvents(s *Service) []managerstore.WorkEvent {
 	s.work.mu.Lock()
 	defer s.work.mu.Unlock()
-	return append([]db.WorkEvent(nil), s.work.testEvents...)
+	return append([]managerstore.WorkEvent(nil), s.work.testEvents...)
 }
 
 // eventsOf are the details of events of kind, by to-do.
-func eventsOf(events []db.WorkEvent, kind string) map[string][]map[string]any {
+func eventsOf(events []managerstore.WorkEvent, kind string) map[string][]map[string]any {
 	out := map[string][]map[string]any{}
 	for _, e := range events {
 		if e.Kind == kind {
@@ -60,10 +60,10 @@ func TestReopeningRecordsWhoClosedTheTodo(t *testing.T) {
 		putTodo(s, Todo{ID: id, Title: id, Origin: "conv1", CreatedAt: doneAt.Add(-time.Hour), UpdatedAt: doneAt,
 			DoneAt: &doneAt, DoneBy: doneBy, DoneReason: "做完了", Supervision: v})
 	}
-	task("todo_auto", db.DoneByAuto, hourAgo, nil)
-	task("todo_late", db.DoneByAuto, dayAgo, nil)
-	task("todo_judge", db.DoneByReview, hourAgo, accepted(reviewerJudge))
-	task("todo_accepted", db.DoneByReview, hourAgo, accepted(""))
+	task("todo_auto", managerstore.DoneByAuto, hourAgo, nil)
+	task("todo_late", managerstore.DoneByAuto, dayAgo, nil)
+	task("todo_judge", managerstore.DoneByReview, hourAgo, accepted(reviewerJudge))
+	task("todo_accepted", managerstore.DoneByReview, hourAgo, accepted(""))
 	putTodo(s, Todo{ID: "todo_user", Title: "买牛奶", CreatedAt: hourAgo, UpdatedAt: hourAgo})
 	if w := serve(s, "PATCH", "/api/v1/todos/todo_user", `{"done":true}`); w.Code != 200 {
 		t.Fatalf("done by hand: %d %s", w.Code, w.Body)
@@ -90,10 +90,10 @@ func TestReopeningRecordsWhoClosedTheTodo(t *testing.T) {
 		judge  bool
 		after  time.Duration
 	}{
-		"todo_auto":     {db.DoneByAuto, true, time.Hour},
-		"todo_late":     {db.DoneByAuto, true, wrongDoneWithin + time.Minute},
-		"todo_judge":    {db.DoneByReview, true, time.Hour},
-		"todo_accepted": {db.DoneByReview, false, time.Hour},
+		"todo_auto":     {managerstore.DoneByAuto, true, time.Hour},
+		"todo_late":     {managerstore.DoneByAuto, true, wrongDoneWithin + time.Minute},
+		"todo_judge":    {managerstore.DoneByReview, true, time.Hour},
+		"todo_accepted": {managerstore.DoneByReview, false, time.Hour},
 		"todo_user":     {"", false, 0},
 	} {
 		if len(got[id]) != 1 {

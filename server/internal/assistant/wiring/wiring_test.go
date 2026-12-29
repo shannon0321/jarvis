@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
@@ -42,13 +42,15 @@ type rig struct {
 	changed   int
 }
 
+type managerDB = managerstore.Store
+
 type countingStore struct {
-	*db.DB
+	*managerDB
 	wiringstore.Store
 	writes int
 }
 
-func (s *countingStore) SetExtensionBrickPaused(ctx context.Context, kind, id string, paused bool, by, reason string) (db.ExtensionBrick, error) {
+func (s *countingStore) SetExtensionBrickPaused(ctx context.Context, kind, id string, paused bool, by, reason string) (managerstore.ExtensionBrick, error) {
 	s.writes++
 	return s.Store.SetExtensionBrickPaused(ctx, kind, id, paused, by, reason)
 }
@@ -116,12 +118,12 @@ func (f fakeFleet) Computers(context.Context) []Computer { return slices.Clone(f
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	database, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	database, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	r := &rig{clock: &testClock{time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)}, store: &countingStore{DB: database, Store: wiringstore.Store{Database: database}},
+	r := &rig{clock: &testClock{time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)}, store: &countingStore{managerDB: database, Store: wiringstore.Store{Database: database}},
 		catalog: &fakeCatalog{}, inbox: &fakeInbox{}, cards: map[string]bool{}}
 	r.trace = NewTrace(r.clock)
 	r.d = New(Dependencies{Clock: r.clock, Catalog: r.catalog, Rules: fakeRules{r}, Inbox: r.inbox, Fleet: fakeFleet{r},
@@ -259,10 +261,10 @@ func TestAPendingDefinitionBesideTheActiveOne(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	ctx := t.Context()
-	if _, err := r.store.CommitExtensionBrick(ctx, db.BrickSource, "demo", `{"transport":"stdio","meta":{"title":"Demo MCP"}}`, 0); err != nil {
+	if _, err := r.store.CommitExtensionBrick(ctx, managerstore.BrickSource, "demo", `{"transport":"stdio","meta":{"title":"Demo MCP"}}`, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.StageExtensionBrick(ctx, db.BrickSource, "demo", `{"transport":"streamable-http"}`, "ix_1", 1); err != nil {
+	if _, err := r.store.StageExtensionBrick(ctx, managerstore.BrickSource, "demo", `{"transport":"streamable-http"}`, "ix_1", 1); err != nil {
 		t.Fatal(err)
 	}
 	r.cards["ix_1"] = true
@@ -278,7 +280,7 @@ func TestAPendingDefinitionBesideTheActiveOne(t *testing.T) {
 		return assistantwire.WiringRow{}
 	}
 	got := row()
-	if got.ActivationState != db.BrickAwaitingApproval || got.ActiveRevision != 1 || got.PendingRevision != 2 ||
+	if got.ActivationState != managerstore.BrickAwaitingApproval || got.ActiveRevision != 1 || got.PendingRevision != 2 ||
 		got.Partition != assistantwire.WiringException || got.Title != "Demo MCP" || got.Transport != "stdio" || !got.Pausable {
 		t.Fatalf("waiting: %+v %+v", got, got.WiringSourceFacts)
 	}
@@ -286,29 +288,29 @@ func TestAPendingDefinitionBesideTheActiveOne(t *testing.T) {
 		t.Fatalf("alerts: %+v", out.Alerts)
 	}
 	r.cards["ix_1"] = false
-	if got = row(); got.ActivationState != db.BrickDefinitionChanged || got.ActiveRevision != 1 {
+	if got = row(); got.ActivationState != managerstore.BrickDefinitionChanged || got.ActiveRevision != 1 {
 		t.Fatalf("card gone: %+v", got)
 	}
 
 	id := got.ID
-	if res := r.pause(t, "source", id, true, http.StatusOK); !res.Paused || res.ActivationState != db.BrickDefinitionChanged || r.changed != 1 {
+	if res := r.pause(t, "source", id, true, http.StatusOK); !res.Paused || res.ActivationState != managerstore.BrickDefinitionChanged || r.changed != 1 {
 		t.Fatalf("paused: %+v changed=%d", res, r.changed)
 	}
-	if got = row(); !got.Paused || got.State != db.BrickDefinitionChanged {
+	if got = row(); !got.Paused || got.State != managerstore.BrickDefinitionChanged {
 		t.Fatalf("paused row: %+v", got)
 	}
 	r.pause(t, "source", id, false, http.StatusOK)
-	b, _, err := r.store.ExtensionBrick(ctx, db.BrickSource, "demo")
+	b, _, err := r.store.ExtensionBrick(ctx, managerstore.BrickSource, "demo")
 	if err != nil || b.Paused || b.Revision != 1 || !b.Approved() || b.PendingBody != `{"transport":"streamable-http"}` || r.changed != 2 {
 		t.Fatalf("resumed: %+v %v changed=%d", b, err, r.changed)
 	}
 	// A candidate that was never approved stays out of force after a resume.
-	if _, err := r.store.StageExtensionBrick(ctx, db.BrickSource, "new", `{"transport":"stdio"}`, "ix_2", 0); err != nil {
+	if _, err := r.store.StageExtensionBrick(ctx, managerstore.BrickSource, "new", `{"transport":"stdio"}`, "ix_2", 0); err != nil {
 		t.Fatal(err)
 	}
 	r.pause(t, "source", rowID(sourceRow, "new"), true, http.StatusOK)
 	res := r.pause(t, "source", rowID(sourceRow, "new"), false, http.StatusOK)
-	if b, _, _ := r.store.ExtensionBrick(ctx, db.BrickSource, "new"); res.ActivationState != db.BrickDefinitionChanged || b.Body != "" || b.Approved() {
+	if b, _, _ := r.store.ExtensionBrick(ctx, managerstore.BrickSource, "new"); res.ActivationState != managerstore.BrickDefinitionChanged || b.Body != "" || b.Approved() {
 		t.Fatalf("an unapproved definition: %+v %+v", res, b)
 	}
 }
@@ -737,7 +739,7 @@ func TestAlertsWithoutEvidenceAreUnknown(t *testing.T) {
 		out.Rules.Coverage != "unobserved" || !slices.Equal(out.Floor, []string{"persona_settings"}) {
 		t.Fatalf("%+v %+v %v", out.Alerts, out.Rules, out.Floor)
 	}
-	if _, err := r.store.SetExtensionBrickPaused(t.Context(), db.BrickHook, "demo/x", true, "breaker", "failed"); err != nil {
+	if _, err := r.store.SetExtensionBrickPaused(t.Context(), managerstore.BrickHook, "demo/x", true, "breaker", "failed"); err != nil {
 		t.Fatal(err)
 	}
 	r.rules = []Rule{rule("demo/x", hookwire.PreToolCall, FromExtension, hookwire.HandlerConfig{Type: hookwire.Extension})}
@@ -812,10 +814,10 @@ func TestATrippedGate(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	body := `{"id":"guard","event":"PreToolCall","handler":{"type":"command","command":["/bin/guard"]},"meta":{"title":"Guard pushes"}}`
-	if _, err := r.store.CommitExtensionBrick(ctx, db.BrickHook, "guard", body, 0); err != nil {
+	if _, err := r.store.CommitExtensionBrick(ctx, managerstore.BrickHook, "guard", body, 0); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := r.store.PauseExtensionBrick(ctx, db.BrickHook, "guard", "breaker", "failed five times", 1); err != nil || !ok {
+	if ok, err := r.store.PauseExtensionBrick(ctx, managerstore.BrickHook, "guard", "breaker", "failed five times", 1); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	row := r.read(t, "section=hooks").List.Exceptions[0]

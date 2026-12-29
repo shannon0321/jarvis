@@ -12,18 +12,18 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // tokenStore keeps device tokens in memory, like the device_tokens table.
 type tokenStore struct {
 	memStore
 	mu   sync.Mutex
-	rows map[string]db.DeviceToken // hash -> token
+	rows map[string]hubstore.DeviceToken // hash -> token
 	rev  map[string]bool
 }
 
-func (s *tokenStore) CreateDeviceToken(_ context.Context, t db.DeviceToken, hash string) error {
+func (s *tokenStore) CreateDeviceToken(_ context.Context, t hubstore.DeviceToken, hash string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t.CreatedAt = time.Now()
@@ -31,7 +31,7 @@ func (s *tokenStore) CreateDeviceToken(_ context.Context, t db.DeviceToken, hash
 	return nil
 }
 
-func (s *tokenStore) DeviceTokenByHash(_ context.Context, hash string) (*db.DeviceToken, error) {
+func (s *tokenStore) DeviceTokenByHash(_ context.Context, hash string) (*hubstore.DeviceToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t, ok := s.rows[hash]
@@ -41,10 +41,10 @@ func (s *tokenStore) DeviceTokenByHash(_ context.Context, hash string) (*db.Devi
 	return &t, nil
 }
 
-func (s *tokenStore) DeviceTokens(context.Context) ([]db.DeviceToken, error) {
+func (s *tokenStore) DeviceTokens(context.Context) ([]hubstore.DeviceToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []db.DeviceToken
+	var out []hubstore.DeviceToken
 	for _, t := range s.rows {
 		out = append(out, t)
 	}
@@ -70,7 +70,7 @@ func (s *tokenStore) TouchDeviceToken(context.Context, string) error { return ni
 
 func TestDeviceRevocationReachesEveryManager(t *testing.T) {
 	h := newTestHub(t)
-	h.store = &tokenStore{rows: map[string]db.DeviceToken{
+	h.store = &tokenStore{rows: map[string]hubstore.DeviceToken{
 		"first": {ID: "dev_first"},
 		"other": {ID: "dev_other"},
 	}, rev: map[string]bool{}}
@@ -135,7 +135,7 @@ type pausedTokenStore struct {
 	release chan struct{}
 }
 
-func (s *pausedTokenStore) DeviceTokenByHash(ctx context.Context, hash string) (*db.DeviceToken, error) {
+func (s *pausedTokenStore) DeviceTokenByHash(ctx context.Context, hash string) (*hubstore.DeviceToken, error) {
 	dt, err := s.tokenStore.DeviceTokenByHash(ctx, hash)
 	if dt != nil && err == nil {
 		close(s.read)
@@ -159,7 +159,7 @@ func TestDeviceTokenLookupConcurrentRevocation(t *testing.T) {
 			const token, id = "jd_inflight", "dev_inflight"
 			hash := hashToken(token)
 			s := &pausedTokenStore{
-				tokenStore: &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{
+				tokenStore: &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{
 					hash: {ID: id, Name: "phone", Role: roleFull},
 				}, rev: map[string]bool{}},
 				read: make(chan struct{}), release: make(chan struct{}),
@@ -249,7 +249,7 @@ func call(t *testing.T, h http.Handler, method, path, token, body string) (int, 
 
 func TestDeviceTokens(t *testing.T) {
 	h := newTestHub(t)
-	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 	mux := h.routes()
 	master := h.cfg.Token
 
@@ -300,7 +300,7 @@ func TestRetiredAnswerRoleOpensNothing(t *testing.T) {
 // just gets a new one.
 func TestWebSignInReplacesItsEarlierDevice(t *testing.T) {
 	h := newTestHub(t)
-	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 	mux := h.routes()
 	master := h.cfg.Token
 
@@ -347,7 +347,7 @@ func TestWebSignInReplacesItsEarlierDevice(t *testing.T) {
 func retiredWatch(t *testing.T, h *Hub) map[string]any {
 	t.Helper()
 	tok := "jd_" + randomHex(24)
-	row := db.DeviceToken{ID: "dev_" + randomHex(6), Name: "Watch", Kind: "watch", Role: roleRetiredAnswer}
+	row := hubstore.DeviceToken{ID: "dev_" + randomHex(6), Name: "Watch", Kind: "watch", Role: roleRetiredAnswer}
 	if err := h.store.CreateDeviceToken(context.Background(), row, hashToken(tok)); err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func TestScopedCredentialQueryReturnsOnlyAnActiveExactGrant(t *testing.T) {
 	h := newTestHub(t)
 	now := time.Now()
 	scope := "a2a.lease:docs"
-	st := &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{
+	st := &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{
 		"a": {ID: "a", Role: roleScoped, Scopes: []string{scope}},
 		"b": {ID: "b", Role: roleFull, Scopes: []string{scope}},
 		"c": {ID: "c", Role: roleScoped, Scopes: []string{scope, "a2a.callback"}},
@@ -368,7 +368,7 @@ func TestScopedCredentialQueryReturnsOnlyAnActiveExactGrant(t *testing.T) {
 	h.store = st
 	h.bus.idents = &memIdents{}
 	h.public.id = "local"
-	c := &busConn{ident: db.BusIdentity{Role: bus.RoleManager, ID: "assistant"}}
+	c := &busConn{ident: hubstore.BusIdentity{Role: bus.RoleManager, ID: "assistant"}}
 	query := func(s string) (any, error) {
 		raw, _ := json.Marshal(bus.CredentialQuery{Scope: s})
 		return h.busScopedCredentials(t.Context(), c, raw)
@@ -400,10 +400,10 @@ func TestScopedCredentialQueryReturnsOnlyAnActiveExactGrant(t *testing.T) {
 func TestAManagerEndsTheCredentialOfARoomOnly(t *testing.T) {
 	h := newTestHub(t)
 	const scope = "a2a.room:room_0123456789abcdef01234567"
-	st := &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+	st := &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 	h.store = st
 	h.bus.idents = &memIdents{}
-	for id, row := range map[string]db.DeviceToken{
+	for id, row := range map[string]hubstore.DeviceToken{
 		"link":  {Role: roleScoped, Kind: "other", Scopes: []string{scope}},
 		"again": {Role: roleScoped, Kind: "other", Scopes: []string{scope}},
 		"other": {Role: roleScoped, Kind: "other", Scopes: []string{"a2a.room:room_ffffffffffffffffffffffff"}},
@@ -418,7 +418,7 @@ func TestAManagerEndsTheCredentialOfARoomOnly(t *testing.T) {
 	}
 	end := func(role, scope string) error {
 		raw, _ := json.Marshal(bus.CredentialQuery{Scope: scope})
-		_, err := h.busEndScopedCredential(t.Context(), &busConn{ident: db.BusIdentity{Role: role, ID: "m-1"}}, raw)
+		_, err := h.busEndScopedCredential(t.Context(), &busConn{ident: hubstore.BusIdentity{Role: role, ID: "m-1"}}, raw)
 		return err
 	}
 	for _, refused := range [][2]string{{"", scope}, {bus.RoleManager, "a2a.room"}, {bus.RoleManager, "a2a.lease:docs"},

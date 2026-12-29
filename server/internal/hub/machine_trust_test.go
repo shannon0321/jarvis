@@ -14,14 +14,14 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // trustHub is a hub on the test database with machines (the first is the hub's own when kind local) and their
 // hub.json; the trust rows of these ids are cleared first.
-func trustHub(t *testing.T, machines ...MachineConfig) (*Hub, *db.DB) {
+func trustHub(t *testing.T, machines ...MachineConfig) (*Hub, *hubstore.Store) {
 	t.Helper()
 	database := testDB(t)
 	h := newTestHub(t)
@@ -166,7 +166,7 @@ func TestPendingComputer(t *testing.T) {
 	if err := h.markMachinePending(ctx, "trust-new", "dev-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.CreateDeviceToken(ctx, db.DeviceToken{ID: "trust-new-link", Name: "New", Kind: "link", Role: roleLink,
+	if err := database.CreateDeviceToken(ctx, hubstore.DeviceToken{ID: "trust-new-link", Name: "New", Kind: "link", Role: roleLink,
 		MachineID: "trust-new"}, "hash-trust-new-link"); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestPendingComputerExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.ContainsFunc(list, func(p db.PendingMachine) bool { return p.ID == "trust-old" }) {
+	if slices.ContainsFunc(list, func(p hubstore.PendingMachine) bool { return p.ID == "trust-old" }) {
 		t.Fatal("its row stays")
 	}
 	b, _ := os.ReadFile(filepath.Join(h.cfg.dir, "hub.json"))
@@ -280,15 +280,15 @@ func TestMachineErrorCode(t *testing.T) {
 
 // failingTrust is the test database whose pending computers cannot be read until fail is false.
 type failingTrust struct {
-	*db.DB
+	*hubstore.Store
 	fail bool
 }
 
-func (f *failingTrust) PendingMachines(ctx context.Context) ([]db.PendingMachine, error) {
+func (f *failingTrust) PendingMachines(ctx context.Context) ([]hubstore.PendingMachine, error) {
 	if f.fail {
 		return nil, errors.New("database down")
 	}
-	return f.DB.PendingMachines(ctx)
+	return f.Store.PendingMachines(ctx)
 }
 
 // When the pending computers cannot be read, no computer passes for a confirmed one (the assistant runs on none, it
@@ -300,7 +300,7 @@ func TestPendingComputersUnreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.setPendingLocal("trust-a", time.Now().Add(-pendingFor-time.Minute), true)
-	f := &failingTrust{DB: database, fail: true}
+	f := &failingTrust{Store: database, fail: true}
 	h.store = f
 	h.trust.mu.Lock()
 	h.trust.pending = nil // a hub that just started

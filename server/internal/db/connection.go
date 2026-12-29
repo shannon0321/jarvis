@@ -21,6 +21,10 @@ type Row interface {
 	Scan(...any) error
 }
 
+type queryRower interface {
+	QueryRow(ctx context.Context, query string, args ...any) Row
+}
+
 type CollectableRow = Row
 
 // Rows is a SQLite result stream.
@@ -346,7 +350,7 @@ func (p *pool) writeRows(ctx context.Context, query string, args ...any) (Rows, 
 	return queryRows(ctx, p.writer, query, args)
 }
 
-func isBusy(err error) bool {
+func IsBusy(err error) bool {
 	code := sqliteCode(err) & 0xff
 	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
 }

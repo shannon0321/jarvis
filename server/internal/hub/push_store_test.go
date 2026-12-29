@@ -5,14 +5,14 @@ import (
 	"encoding/json"
 	"sync"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // deviceRows records the device rows the pusher writes (the rest of Store is unused).
 type deviceRows struct {
 	sharedStore
 	mu      sync.Mutex
-	rows    map[string]db.Device
+	rows    map[string]hubstore.Device
 	deletes int
 }
 
@@ -33,7 +33,7 @@ func (s *deviceRows) DeleteDevice(_ context.Context, id string) error {
 	return nil
 }
 
-func (s *deviceRows) row(id string) (db.Device, bool, int) {
+func (s *deviceRows) row(id string) (hubstore.Device, bool, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, ok := s.rows[id]

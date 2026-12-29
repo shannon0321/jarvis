@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -116,7 +116,7 @@ func TestCompactRecoveryRefreshesAccessTasksAndPins(t *testing.T) {
 	}
 	_, _, before := s.recoveryTasks(ctx, p)
 	title := "Corrected title"
-	if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Title: &title}); err != nil {
+	if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Title: &title}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, after := s.recoveryTasks(ctx, p); after == before {
@@ -125,7 +125,7 @@ func TestCompactRecoveryRefreshesAccessTasksAndPins(t *testing.T) {
 	if text := s.Context(ctx, p).Recovery; !strings.Contains(text, title) {
 		t.Fatal(text)
 	}
-	if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Done: new(true)}); err != nil {
+	if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if text := s.Context(ctx, p).Recovery; strings.Contains(text, "todo_get id="+todo.ID) {
@@ -147,14 +147,14 @@ func TestCompactRecoveryKeepsBusinessDecisionsAndDropsTurnRecoveryButtons(t *tes
 	setSettings(t, e.s, func(v *Settings) { v.Main, v.Notes = "main", &notes })
 
 	now := time.Now().UTC()
-	rows := []db.TodoDecisionRow{
-		{ID: "handled", TodoID: closed.ID, Question: "Recover the last turn?", Choice: answerLabel(i18n.En, answerHandled), Source: db.DecisionCard, CreatedAt: now.Add(-48 * time.Hour)},
-		{ID: "skip", TodoID: closed.ID, Question: "Recover the last turn?", Choice: answerSkip, Source: db.DecisionCard, CreatedAt: now.Add(-49 * time.Hour)},
-		{ID: "retry", TodoID: open.ID, Question: "Recover the last turn?", Choice: answerLabel(i18n.En, answerRetry), Source: db.DecisionCard, CreatedAt: now.Add(-48 * time.Hour)},
-		{ID: "schema", TodoID: closed.ID, Question: "Version the schema?", Choice: "Use schema version two.", Source: db.DecisionCard, CreatedAt: now.Add(-36 * time.Hour)},
-		{ID: "format", TodoID: open.ID, Question: "Which format?", Choice: "Use the JSON format.", Source: db.DecisionManual, CreatedAt: now.Add(-time.Hour)},
-		{ID: "aged", TodoID: open.ID, Question: "Old decision?", Choice: "Use the deprecated endpoint.", Source: db.DecisionThread, CreatedAt: now.Add(-8 * 24 * time.Hour)},
-		{ID: "recent", TodoID: closed.ID, Question: "Keep the old route?", Choice: "Keep the old route one more day.", Source: db.DecisionManual, CreatedAt: now.Add(-2 * time.Hour)},
+	rows := []managerstore.TodoDecisionRow{
+		{ID: "handled", TodoID: closed.ID, Question: "Recover the last turn?", Choice: answerLabel(i18n.En, answerHandled), Source: managerstore.DecisionCard, CreatedAt: now.Add(-48 * time.Hour)},
+		{ID: "skip", TodoID: closed.ID, Question: "Recover the last turn?", Choice: answerSkip, Source: managerstore.DecisionCard, CreatedAt: now.Add(-49 * time.Hour)},
+		{ID: "retry", TodoID: open.ID, Question: "Recover the last turn?", Choice: answerLabel(i18n.En, answerRetry), Source: managerstore.DecisionCard, CreatedAt: now.Add(-48 * time.Hour)},
+		{ID: "schema", TodoID: closed.ID, Question: "Version the schema?", Choice: "Use schema version two.", Source: managerstore.DecisionCard, CreatedAt: now.Add(-36 * time.Hour)},
+		{ID: "format", TodoID: open.ID, Question: "Which format?", Choice: "Use the JSON format.", Source: managerstore.DecisionManual, CreatedAt: now.Add(-time.Hour)},
+		{ID: "aged", TodoID: open.ID, Question: "Old decision?", Choice: "Use the deprecated endpoint.", Source: managerstore.DecisionThread, CreatedAt: now.Add(-8 * 24 * time.Hour)},
+		{ID: "recent", TodoID: closed.ID, Question: "Keep the old route?", Choice: "Keep the old route one more day.", Source: managerstore.DecisionManual, CreatedAt: now.Add(-2 * time.Hour)},
 	}
 	for _, row := range rows {
 		row.SourceMessage = row.ID
@@ -320,7 +320,7 @@ func TestMainRecoveryKeepsEightRecentFinishedTasks(t *testing.T) {
 		task := Todo{ID: "todo_" + id, Title: "Completed work " + id, DoneAt: &done,
 			Agents: []TodoAgent{{MachineID: "box", SessionID: id}}}
 		if i == 0 {
-			task.DoneBy, task.CancelledAt = db.DoneByCancelled, &done
+			task.DoneBy, task.CancelledAt = managerstore.DoneByCancelled, &done
 		}
 		putTodo(s, task)
 	}

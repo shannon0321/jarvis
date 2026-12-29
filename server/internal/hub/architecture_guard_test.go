@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -448,27 +447,5 @@ func TestHubCallsNoModel(t *testing.T) {
 			}
 			return true
 		})
-	}
-}
-
-// The hub's Store is exactly testdata/hub_store_methods.txt: new business tables are the manager's (its own store).
-func TestHubStoreStaysSmall(t *testing.T) {
-	typ := reflect.TypeFor[Store]()
-	var have []string
-	for i := range typ.NumMethod() {
-		have = append(have, typ.Method(i).Name)
-	}
-	allowed := readList(t, "hub_store_methods.txt")
-	for _, m := range have {
-		if !slices.Contains(allowed, m) {
-			t.Errorf("hub.Store gained %s, which is not in testdata/hub_store_methods.txt. Business data is the manager's: "+
-				"put the table behind the manager's store (internal/assistant, internal/devices, internal/extmgr). Only state of the "+
-				"hub's own (connections, devices' tokens, pairing, push delivery) goes in the list; %s", m, guardDoc)
-		}
-	}
-	for _, m := range allowed {
-		if !slices.Contains(have, m) {
-			t.Errorf("testdata/hub_store_methods.txt lists %s, which hub.Store no longer has: delete the line", m)
-		}
 	}
 }

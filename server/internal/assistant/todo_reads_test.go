@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // todo_get leaves long notes out unless include_notes=true; once a reader has them, the line that stands for them says
@@ -15,7 +15,7 @@ func TestTodoGetOmitsNotesByDefaultAndRemembersReadsUntilCompaction(t *testing.T
 	s, _, todo := newSupervisedServiceOn(t, store)
 	ctx := t.Context()
 	notes := strings.Repeat("Persisted specification paragraph for the restart check. ", 40) + "NOTES_END"
-	if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Notes: &notes}); err != nil {
+	if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Notes: &notes}); err != nil {
 		t.Fatal(err)
 	}
 	read := func(s *Service, args map[string]any) string {

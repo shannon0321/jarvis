@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -85,7 +85,7 @@ func TestInterruptingAReportingConversationMarksItStopped(t *testing.T) {
 	}
 }
 
-func managedRetryHub(t *testing.T) (*Hub, *db.DB, time.Time) {
+func managedRetryHub(t *testing.T) (*Hub, *managerstore.Store, time.Time) {
 	t.Helper()
 	h, _, _ := newBusHub(t)
 	n := newAssistantNode(t, h)
@@ -96,7 +96,7 @@ func managedRetryHub(t *testing.T) (*Hub, *db.DB, time.Time) {
 	})
 	turnAt, wakeAt := now.Add(-time.Minute), now.Add(time.Minute)
 	store := managerDB(t, h)
-	if err := store.PutSessionWork(context.Background(), db.SessionWork{
+	if err := store.PutSessionWork(context.Background(), managerstore.SessionWork{
 		MachineID: "server", SessionID: "agent-0005", TurnAt: turnAt, WakeAt: &wakeAt,
 		Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: turnAt, At: turnAt, WakeAt: &wakeAt},
 	}); err != nil {
@@ -106,7 +106,7 @@ func managedRetryHub(t *testing.T) (*Hub, *db.DB, time.Time) {
 	return h, store, now
 }
 
-func requireModelRetryRetired(t *testing.T, store *db.DB, since time.Time, action string) {
+func requireModelRetryRetired(t *testing.T, store *managerstore.Store, since time.Time, action string) {
 	t.Helper()
 	// EventUserStopped launches UserStopped outside the bus event worker so a
 	// slow node cannot hold that worker. Settle only drains the worker itself;

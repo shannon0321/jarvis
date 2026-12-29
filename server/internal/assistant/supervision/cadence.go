@@ -6,7 +6,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -29,7 +29,7 @@ func FloorCheckIn(next, now time.Time, expectMinutes int) (at time.Time, note st
 
 // LookDelta reports worker output, latest activity and criterion readings
 // since the supervisor's look. The transcript reader supplies entry counts.
-func LookDelta(look todorecord.CheckLook, sessions []proto.Session, criteria []db.TodoCriterion, now time.Time) *prompts.SuperviseLook {
+func LookDelta(look todorecord.CheckLook, sessions []proto.Session, criteria []managerstore.TodoCriterion, now time.Time) *prompts.SuperviseLook {
 	lookAt := look.At
 	if lookAt.IsZero() {
 		return nil

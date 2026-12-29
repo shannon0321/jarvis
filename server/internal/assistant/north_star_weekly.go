@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
@@ -37,12 +38,12 @@ type northStarRowOut struct {
 	Snapshot any    `json:"snapshot,omitempty"`
 }
 
-func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz string, now time.Time) (weeklyNorthStar, error) {
+func northStarWeeklyCommand(ctx context.Context, manager *managerstore.Store, hub *db.DB, date, tz string, now time.Time) (weeklyNorthStar, error) {
 	store := engine.New(engine.Options{StateDir: filepath.Join(identity.HomeDir(), "knowledge"), Now: func() time.Time { return now }})
 	return northStarWeeklyCommandWithKnowledge(ctx, manager, hub, store, date, tz, now)
 }
 
-func northStarWeeklyCommandWithKnowledge(ctx context.Context, manager, hub *db.DB, store *engine.Engine, date, tz string, now time.Time) (weeklyNorthStar, error) {
+func northStarWeeklyCommandWithKnowledge(ctx context.Context, manager *managerstore.Store, hub *db.DB, store *engine.Engine, date, tz string, now time.Time) (weeklyNorthStar, error) {
 	var stored struct {
 		Timezone string  `json:"timezone"`
 		Notes    *string `json:"notes"`
@@ -151,7 +152,7 @@ func northStarWeeklyCommandWithKnowledge(ctx context.Context, manager, hub *db.D
 	if err != nil {
 		return weeklyNorthStar{}, err
 	}
-	knowledgeReads := make([][]db.KnowledgeRead, len(out.Weeks))
+	knowledgeReads := make([][]managerstore.KnowledgeRead, len(out.Weeks))
 	knowledgeReadsReady := true
 	for i, week := range out.Weeks {
 		rows, ready, err := manager.NorthStarWeeklyKnowledgeReads(ctx, week.since, week.until)
@@ -182,8 +183,8 @@ const weeklyKnowledgeDoctorTimeout = 15 * time.Second
 
 // weeklyKnowledge reports the one-line knowledge KPI summary via doctor stats alongside weekly knowledge_reads and
 // L1 catalog hit metrics.
-func weeklyKnowledge(ctx context.Context, store *engine.Engine, reads [][]db.KnowledgeRead, readsReady bool,
-	rawPlans []db.TaskPlanRow, plansReady bool, agents []db.TodoAgentRow, agentsReady bool, aboutMeBytes int, now time.Time) northStarRowOut {
+func weeklyKnowledge(ctx context.Context, store *engine.Engine, reads [][]managerstore.KnowledgeRead, readsReady bool,
+	rawPlans []managerstore.TaskPlanRow, plansReady bool, agents []managerstore.TodoAgentRow, agentsReady bool, aboutMeBytes int, now time.Time) northStarRowOut {
 	row := northStarRowOut{ID: "knowledge", Cells: make([]any, len(reads))}
 	var pageIDByPath map[string]string
 	if store != nil && store.Mounted() {
@@ -309,7 +310,7 @@ func northStarWeeklyContains(week northStarWeek, at time.Time) bool {
 	return !at.Before(week.since) && at.Before(week.until)
 }
 
-func weeklyWorkersAgentDifference(weeks []northStarWeek, agents []db.TodoAgentRow, ready bool) northStarRowOut {
+func weeklyWorkersAgentDifference(weeks []northStarWeek, agents []managerstore.TodoAgentRow, ready bool) northStarRowOut {
 	row := northStarRowOut{ID: "workers_agent_difference", Cells: make([]any, len(weeks))}
 	type leader struct {
 		agent string
@@ -355,7 +356,7 @@ func weeklyWorkersAgentDifference(weeks []northStarWeek, agents []db.TodoAgentRo
 	return row
 }
 
-func weeklySessionsThatMayBeGone(agents []db.TodoAgentRow, archived int, ready bool, cutoff time.Time) northStarRowOut {
+func weeklySessionsThatMayBeGone(agents []managerstore.TodoAgentRow, archived int, ready bool, cutoff time.Time) northStarRowOut {
 	row := northStarRowOut{ID: "sessions_that_may_be_gone"}
 	if !ready {
 		row.Snapshot = "unknown"
@@ -437,7 +438,7 @@ func weeklyDispatchedTasks(weeks []northStarWeek, tasks []dispatchTask) northSta
 	return row
 }
 
-func weeklyIndependentReview(weeks []northStarWeek, rawReviews []json.RawMessage, agents []db.TodoAgentRow, ready, enabled, configUnknown bool) northStarRowOut {
+func weeklyIndependentReview(weeks []northStarWeek, rawReviews []json.RawMessage, agents []managerstore.TodoAgentRow, ready, enabled, configUnknown bool) northStarRowOut {
 	row := northStarRowOut{ID: "independent_review", Cells: make([]any, len(weeks))}
 	if configUnknown {
 		for i := range row.Cells {
@@ -502,7 +503,7 @@ func weeklyIndependentReview(weeks []northStarWeek, rawReviews []json.RawMessage
 	return row
 }
 
-func weeklyWorkspacesOfClosed(finished [][]string, rawPlans []db.TaskPlanRow, ready bool) northStarRowOut {
+func weeklyWorkspacesOfClosed(finished [][]string, rawPlans []managerstore.TaskPlanRow, ready bool) northStarRowOut {
 	row := northStarRowOut{ID: "workspaces_of_closed_todos", Cells: make([]any, len(finished))}
 	bindings := map[string]PlanTask{}
 	legacyTargets := map[string]PlanTask{}
@@ -559,7 +560,7 @@ func weeklyWorkspacesOfClosed(finished [][]string, rawPlans []db.TaskPlanRow, re
 	return row
 }
 
-func weeklyInterruptionsPerFinished(ctx context.Context, manager *db.DB, weeks []northStarWeek, days [][]NorthStar, finished [][]string, ready bool, now time.Time) northStarRowOut {
+func weeklyInterruptionsPerFinished(ctx context.Context, manager *managerstore.Store, weeks []northStarWeek, days [][]NorthStar, finished [][]string, ready bool, now time.Time) northStarRowOut {
 	row := northStarRowOut{ID: "interruptions_per_finished_todo", Cells: make([]any, len(days))}
 	for i, week := range days {
 		if !ready || weeklyNorthStarWindowUnknown(week, now) {
@@ -581,7 +582,7 @@ func weeklyInterruptionsPerFinished(ctx context.Context, manager *db.DB, weeks [
 		seen := map[string]bool{}
 		for _, event := range events {
 			wasFinished, recorded := event.Detail["was_finished"].(bool)
-			if (recorded && !wasFinished) || event.Detail["done_by"] == db.DoneByCancelled {
+			if (recorded && !wasFinished) || event.Detail["done_by"] == managerstore.DoneByCancelled {
 				continue
 			}
 			seconds, ok := event.Detail["after"].(float64)

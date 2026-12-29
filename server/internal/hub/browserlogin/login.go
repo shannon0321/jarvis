@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -23,10 +23,10 @@ type PasswordStore interface {
 type Store interface {
 	PasswordStore
 	BrowserPasswords(context.Context) (admin, connection bool, err error)
-	IssueAdminDevice(ctx context.Context, verifiedHash string, device db.DeviceToken, tokenHash string) (bool, error)
+	IssueAdminDevice(ctx context.Context, verifiedHash string, device hubstore.DeviceToken, tokenHash string) (bool, error)
 }
 
-var _ Store = (*db.DB)(nil)
+var _ Store = (*hubstore.Store)(nil)
 
 type State struct {
 	PasswordLoginEnabled      bool `json:"password_login_enabled"`
@@ -41,7 +41,7 @@ type Credential struct {
 type Dependencies struct {
 	Now    func() time.Time
 	Check  func(hash, password string) bool
-	Device func(name string) (device db.DeviceToken, token, hash string)
+	Device func(name string) (device hubstore.DeviceToken, token, hash string)
 	Secure func(*http.Request) bool
 }
 

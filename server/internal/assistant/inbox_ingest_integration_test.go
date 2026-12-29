@@ -15,16 +15,16 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/preempt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-func newIngestService(t *testing.T, dsn string) (*Service, *fakeHub, *db.DB) {
+func newIngestService(t *testing.T, dsn string) (*Service, *fakeHub, *managerstore.Store) {
 	t.Helper()
-	store, err := db.Open(context.Background(), dsn, db.ManagerSet)
+	store, err := managerstore.Open(context.Background(), dsn)
 	if err != nil {
 		t.Fatalf("db.Open: %v", err)
 	}

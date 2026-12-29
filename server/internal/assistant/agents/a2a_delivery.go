@@ -24,7 +24,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -33,11 +33,11 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
-func deliveryCausal(ctx context.Context, c db.CausalLineage) context.Context {
+func deliveryCausal(ctx context.Context, c managerstore.CausalLineage) context.Context {
 	if c.Trust == "" {
 		c.DispatchGen, c.Trust = 1, string(hookwire.TrustInternal)
 	}
-	return db.WithCausal(ctx, c)
+	return managerstore.WithCausal(ctx, c)
 }
 
 const (
@@ -358,26 +358,26 @@ func (s *Domain) a2aObserveDelivery(ctx context.Context, st Store, m *message) e
 		return err
 	}
 	switch status.State {
-	case db.HeldDelivered:
+	case managerstore.HeldDelivered:
 		if m.PeerTarget {
 			return s.observePeerReceipt(ctx, st, m)
 		}
 		m.State, m.Why = a2aDelivered, ""
 		return s.save(ctx, st, m, 0)
-	case db.HeldWaiting, db.HeldSending:
+	case managerstore.HeldWaiting, managerstore.HeldSending:
 		if m.Held {
 			return nil
 		}
 		m.State, m.Held, m.Why = a2aQueued, true, "waiting for the target's held input to be delivered"
 		return s.save(ctx, st, m, 8*time.Second)
-	case db.HeldCancelled:
+	case managerstore.HeldCancelled:
 		return s.fail(ctx, st, m, "the owner removed it from the outbox; send it again if still needed")
-	case db.HeldFailed:
+	case managerstore.HeldFailed:
 		if m.PeerTarget {
 			return s.observePeerReceipt(ctx, st, m)
 		}
 		switch status.Failure {
-		case db.HeldUnclear, db.HeldUnconfirmed:
+		case managerstore.HeldUnclear, managerstore.HeldUnconfirmed:
 			return s.fail(ctx, st, m, "the outbox could not confirm delivery; check the target conversation before sending again")
 		default:
 			why := textfmt.Clip(textfmt.OneLine(status.Reason), 300)
@@ -493,7 +493,7 @@ func (s *Domain) a2aBounce(ctx context.Context, st Store, m *message) error {
 	if m.Input.State != "" {
 		key += "-" + m.Input.State
 	}
-	n := &message{A2ARow: db.A2ARow{ID: s.newID(), Owner: noticeOwner, Request: key,
+	n := &message{A2ARow: managerstore.A2ARow{ID: s.newID(), Owner: noticeOwner, Request: key,
 		TargetMachine: m.SourceMachine, TargetSession: m.SourceSession, State: a2aQueued, Causal: m.Causal},
 		messageBody: messageBody{Text: text, Notice: true}}
 	if err := n.encode(); err != nil {

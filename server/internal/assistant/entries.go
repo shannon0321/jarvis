@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -50,7 +50,7 @@ func (s *Service) localEntriesReader(ctx context.Context) bool {
 }
 
 func (s *Service) listEntries(ctx context.Context, p proto.AssistantEntriesParams, personal bool) (proto.AssistantEntriesResult, error) {
-	if err := db.ValidateAssistantEntriesParams(&p); err != nil {
+	if err := managerstore.ValidateAssistantEntriesParams(&p); err != nil {
 		return proto.AssistantEntriesResult{}, conversationsInvalid(assistantwire.MethodAssistantEntriesList, err.Error())
 	}
 	st := s.entriesDB()

@@ -13,7 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/recovery"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -492,7 +492,7 @@ func (r *ledgerWrites) PutSetting(ctx context.Context, key string, v any) error 
 // it (a manager that stopped right after that write would have both or neither), and a manager started again on that
 // write puts it back on the row once it reads the ledger.
 func TestQuietTurnVerdictWrittenSurvivesARestart(t *testing.T) {
-	st := &ledgerWrites{planUpdateStore: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}}
+	st := &ledgerWrites{planUpdateStore: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}}
 	f, d := newFakeHub(), newFleetDevs()
 	d.add("mac", "Mac")
 	ft := fleetTaskTest(t, &fleetTest{t: t, s: New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: d}),

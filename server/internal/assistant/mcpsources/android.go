@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -22,7 +22,7 @@ func (d *Domain) AndroidStatuses(ctx context.Context, devices []assistantwire.De
 	if st == nil {
 		return machines, out, nil
 	}
-	brick, found, err := st.ExtensionBrick(ctx, db.BrickSource, nodeproto.AndroidSource)
+	brick, found, err := st.ExtensionBrick(ctx, managerstore.BrickSource, nodeproto.AndroidSource)
 	if err != nil || !found || brick.Paused || !brick.Approved() {
 		return machines, out, err
 	}

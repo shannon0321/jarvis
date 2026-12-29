@@ -13,7 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/a2acard"
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/egressguard"
 )
 
@@ -193,7 +193,7 @@ func credentialKind(s a2awire.SecurityScheme) (string, bool) {
 	return "", false
 }
 
-func approvedCard(p db.A2APeer) (a2awire.AgentCard, bool) {
+func approvedCard(p managerstore.A2APeer) (a2awire.AgentCard, bool) {
 	var c a2awire.AgentCard
 	if len(p.ApprovedCardJSON) < 3 || json.Unmarshal(p.ApprovedCardJSON, &c) != nil {
 		return a2awire.AgentCard{}, false
@@ -202,7 +202,7 @@ func approvedCard(p db.A2APeer) (a2awire.AgentCard, bool) {
 }
 
 // checkSkill refuses a skill hint the peer's approved card does not list.
-func checkSkill(p db.A2APeer, skill string) error {
+func checkSkill(p managerstore.A2APeer, skill string) error {
 	if skill == "" {
 		return nil
 	}
@@ -291,7 +291,7 @@ func (d *Domain) Discover(ctx context.Context, req DiscoverRequest) (Discovery, 
 }
 
 // adoptCard makes the card the peer's approved one: its interface, name, description and skills.
-func adoptCard(p *db.A2APeer, rc readCard, now time.Time) error {
+func adoptCard(p *managerstore.A2APeer, rc readCard, now time.Time) error {
 	iface, ok := pickInterface(rc.Card, p.EgressPolicy)
 	if !ok {
 		return newError(http.StatusUnprocessableEntity, CodeCardFailed,
@@ -328,7 +328,7 @@ func adoptCard(p *db.A2APeer, rc readCard, now time.Time) error {
 
 // registerStandard reads the card of a standard agent being registered; the owner approved the hash they saw, and
 // a card that changed since is refused.
-func (d *Domain) registerStandard(ctx context.Context, p *db.A2APeer, req PeerRequest) error {
+func (d *Domain) registerStandard(ctx context.Context, p *managerstore.A2APeer, req PeerRequest) error {
 	raw := ""
 	if req.CardURL != nil {
 		raw = *req.CardURL
@@ -355,7 +355,7 @@ func (d *Domain) registerStandard(ctx context.Context, p *db.A2APeer, req PeerRe
 // refreshCard reads a standard peer's card again. The same card changes nothing; a card that differs only in what
 // is not security-critical is taken; any other change, or a signature that no longer verifies, pauses the peer for
 // the owner's review.
-func (d *Domain) refreshCard(ctx context.Context, p db.A2APeer) (db.A2APeer, error) {
+func (d *Domain) refreshCard(ctx context.Context, p managerstore.A2APeer) (managerstore.A2APeer, error) {
 	now := d.now()
 	p.CardCheckedAt = &now
 	rc, err := d.fetchCard(ctx, p.CardURL, p.EgressPolicy, p.JWSMode, p.PinnedThumbprint)

@@ -13,17 +13,17 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
-// Store is what the projection reads (satisfied by *db.DB).
+// Store is what the projection reads (satisfied by *managerstore.Store).
 type Store interface {
-	ListTodos(ctx context.Context) ([]db.TodoRow, error)
-	ListTodoSupervision(ctx context.Context) ([]db.TodoSupervisionRow, error)
-	FeedByRef(ctx context.Context, ref string, kinds []string, limit int) ([]db.FeedRow, error)
+	ListTodos(ctx context.Context) ([]managerstore.TodoRow, error)
+	ListTodoSupervision(ctx context.Context) ([]managerstore.TodoSupervisionRow, error)
+	FeedByRef(ctx context.Context, ref string, kinds []string, limit int) ([]managerstore.FeedRow, error)
 }
 
-var _ Store = (*db.DB)(nil)
+var _ Store = (*managerstore.Store)(nil)
 
 // Clock is the projection's time: it decides whether a criterion's verification has expired.
 type Clock interface{ Now() time.Time }
@@ -99,7 +99,7 @@ func (d *Domain) List(ctx context.Context, limit int) ([]ProjectedTask, error) {
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[string]db.TodoRow, len(todos))
+	byID := make(map[string]managerstore.TodoRow, len(todos))
 	for _, t := range todos {
 		byID[t.ID] = t
 	}

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Two writes of part_of/after at once, each valid against the to-dos as they were, can't both be stored when together
@@ -75,7 +75,7 @@ func noCycle(t *testing.T, s *Service, ids ...string) {
 }
 
 func TestTodoPiecesConcurrentWrites(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		s := e.s
 		send := func(method, path, body string) Todo {
 			var res struct{ Todo Todo }
@@ -162,7 +162,7 @@ func TestTodoPiecesConcurrentWrites(t *testing.T) {
 			var newID string
 			oneEach(t, "assignment/PATCH",
 				func() bool {
-					piece, err := s.createPieceTodo(t.Context(), "conv1", "Photograph the car", "", db.TodoEdit{PartOf: &x.ID})
+					piece, err := s.createPieceTodo(t.Context(), "conv1", "Photograph the car", "", managerstore.TodoEdit{PartOf: &x.ID})
 					if err == nil {
 						newID = piece.ID
 					}
@@ -187,7 +187,7 @@ func TestTodoPiecesConcurrentWrites(t *testing.T) {
 // deleted: the edit answers "not found" instead of writing the to-do again from the copy it read, in memory and in
 // the store, whether the edit names part_of/after (checked again at the write) or not.
 func TestTodoEditOfADeletedTodo(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		s := e.s
 		send := func(method, path, body string) Todo {
 			var res struct{ Todo Todo }

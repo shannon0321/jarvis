@@ -6,6 +6,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func openExisting(t testing.TB, url string) *Store {
@@ -15,7 +16,7 @@ func openExisting(t testing.TB, url string) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	return New(database)
+	return New(managerstore.New(database))
 }
 
 func open(t testing.TB) *Store {

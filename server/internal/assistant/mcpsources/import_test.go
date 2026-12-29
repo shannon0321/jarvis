@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestStandardImportStripsSecretsBeforePreviewAndApproval(t *testing.T) {
@@ -28,7 +28,7 @@ func TestStandardImportStripsSecretsBeforePreviewAndApproval(t *testing.T) {
 		t.Fatalf("import failed to stage: %+v", res)
 	}
 	ix := r.cards[0].ix
-	rows, err := r.db.ExtensionBricks(t.Context(), db.BrickSource)
+	rows, err := r.db.ExtensionBricks(t.Context(), managerstore.BrickSource)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("expected two staged sources, got %d: %v", len(rows), err)
 	}
@@ -77,7 +77,7 @@ func TestImportRefusesInvalidEntriesTogetherWithoutEchoingInput(t *testing.T) {
 	if strings.Contains(jsonString(res), "omitted-") || strings.Contains(jsonString(res), "relative-demo") {
 		t.Fatal("invalid input escaped the validation report")
 	}
-	rows, err := r.db.ExtensionBricks(t.Context(), db.BrickSource)
+	rows, err := r.db.ExtensionBricks(t.Context(), managerstore.BrickSource)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("invalid import wrote %d rows: %v", len(rows), err)
 	}
@@ -97,7 +97,7 @@ func TestBundleSourcePlannerAcceptsBothImportFormats(t *testing.T) {
 			t.Fatal("bundle preview did not require approval for the stripped source")
 		}
 	}
-	rows, err := r.db.ExtensionBricks(t.Context(), db.BrickSource)
+	rows, err := r.db.ExtensionBricks(t.Context(), managerstore.BrickSource)
 	if err != nil || len(rows) != 0 || len(r.cards) != 0 {
 		t.Fatalf("bundle dry run wrote %d rows and raised %d cards: %v", len(rows), len(r.cards), err)
 	}

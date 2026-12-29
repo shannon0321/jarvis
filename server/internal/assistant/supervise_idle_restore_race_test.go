@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The restore takes its durable snapshot before it waits for supervise.mu. Working must be serialized with the whole
 // restore, not only with digest admission, or that older snapshot can be inserted after the idle was retracted.
 func TestWorkerStartSerializesRetractionWithPendingRestore(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, _, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
@@ -49,7 +49,7 @@ func (h *Hub) keepConnectorCred(ctx context.Context, c devicewire.ConnectorCred)
 	if err != nil {
 		return err
 	}
-	return cs.SaveConnectorCredential(ctx, db.ConnectorCredential{MachineID: c.MachineID, FP: c.FP, Token: sealed,
+	return cs.SaveConnectorCredential(ctx, hubstore.ConnectorCredential{MachineID: c.MachineID, FP: c.FP, Token: sealed,
 		Version: clip(oneLine(c.Version), 80)})
 }
 

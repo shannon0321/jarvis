@@ -8,13 +8,13 @@ import (
 	"sync"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // viewStore is what a conversation's live cards are read through; a store without it has none.
 type viewStore interface {
-	AssistantView(context.Context, string, string) (*db.AssistantViewRow, error)
-	AssistantViews(context.Context, string) ([]db.AssistantViewRow, error)
+	AssistantView(context.Context, string, string) (*managerstore.AssistantViewRow, error)
+	AssistantViews(context.Context, string) ([]managerstore.AssistantViewRow, error)
 }
 
 func (s *Service) viewsStore() (viewStore, error) {
@@ -25,7 +25,7 @@ func (s *Service) viewsStore() (viewStore, error) {
 	return st, nil
 }
 
-func storedView(row db.AssistantViewRow) (wire.AssistantView, error) {
+func storedView(row managerstore.AssistantViewRow) (wire.AssistantView, error) {
 	var v wire.View
 	if err := json.Unmarshal(row.View, &v); err != nil {
 		return wire.AssistantView{}, err
@@ -35,8 +35,8 @@ func storedView(row db.AssistantViewRow) (wire.AssistantView, error) {
 
 // viewKeyStore is optional: a store without it reads and decodes every card of the conversation on each feed GET.
 type viewKeyStore interface {
-	AssistantViewKeys(context.Context, string) ([]db.AssistantViewKey, error)
-	AssistantViewsByID(context.Context, string, []string) ([]db.AssistantViewKeyed, error)
+	AssistantViewKeys(context.Context, string) ([]managerstore.AssistantViewKey, error)
+	AssistantViewsByID(context.Context, string, []string) ([]managerstore.AssistantViewKeyed, error)
 }
 
 // viewMemoBytes caps the encoded cards kept for feed snapshots; the least recently read conversations go first.
@@ -66,12 +66,12 @@ type viewMemoCard struct {
 	raw     json.RawMessage
 }
 
-func (c viewMemoCard) matches(k db.AssistantViewKey) bool {
+func (c viewMemoCard) matches(k managerstore.AssistantViewKey) bool {
 	return c.version == k.Version && c.xmin == k.Xmin
 }
 
 // reuse puts the encodings that still match keys into out and returns the ids to read again.
-func (m *viewMemo) reuse(conversation string, keys []db.AssistantViewKey, out map[string]json.RawMessage) []string {
+func (m *viewMemo) reuse(conversation string, keys []managerstore.AssistantViewKey, out map[string]json.RawMessage) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var cards map[string]viewMemoCard
@@ -90,7 +90,7 @@ func (m *viewMemo) reuse(conversation string, keys []db.AssistantViewKey, out ma
 }
 
 // keep records the cards just read, forgets the ones keys no longer list, and evicts conversations over the cap.
-func (m *viewMemo) keep(conversation string, keys []db.AssistantViewKey, read map[string]viewMemoCard) {
+func (m *viewMemo) keep(conversation string, keys []managerstore.AssistantViewKey, read map[string]viewMemoCard) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.index == nil {
@@ -141,7 +141,7 @@ func (m *viewMemo) drop(e *list.Element) {
 	m.bytes -= c.bytes
 }
 
-func allMatch(cards map[string]viewMemoCard, keys []db.AssistantViewKey) bool {
+func allMatch(cards map[string]viewMemoCard, keys []managerstore.AssistantViewKey) bool {
 	for _, k := range keys {
 		if c, ok := cards[k.ID]; !ok || !c.matches(k) {
 			return false
@@ -151,7 +151,7 @@ func allMatch(cards map[string]viewMemoCard, keys []db.AssistantViewKey) bool {
 }
 
 // encodedView is the card as the feed snapshot carries it.
-func encodedView(row db.AssistantViewRow) (json.RawMessage, error) {
+func encodedView(row managerstore.AssistantViewRow) (json.RawMessage, error) {
 	v, err := storedView(row)
 	if err != nil {
 		return nil, err

@@ -8,12 +8,12 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
-func dbTodoDoneEdit(done bool) db.TodoEdit {
-	return db.TodoEdit{Done: &done}
+func dbTodoDoneEdit(done bool) managerstore.TodoEdit {
+	return managerstore.TodoEdit{Done: &done}
 }
 
 func pendingParentCloseout(s *Service, parentID string) (superviseSignal, bool) {
@@ -294,7 +294,7 @@ func closeoutFeed(t *testing.T, s *Service, conversation string) []FeedItem {
 }
 
 func TestParentCloseoutContainerClosesItselfWithRollUp(t *testing.T) {
-	s, f := newTodoReadyService(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}})
+	s, f := newTodoReadyService(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}})
 	f.hello.Locale = "en"
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
@@ -323,7 +323,7 @@ func TestParentCloseoutContainerClosesItselfWithRollUp(t *testing.T) {
 	s.sweepParentCloseout(ctx)
 	s.sweepParentCloseout(ctx)
 	got := todoNow(s, parent.ID)
-	if got.DoneAt == nil || got.DoneBy != db.DoneByAuto {
+	if got.DoneAt == nil || got.DoneBy != managerstore.DoneByAuto {
 		t.Fatalf("container not closed by the hub: %+v", got)
 	}
 	for _, want := range []string{"Backend: accepted", "Docs: accepted", "Rollback plan: cancelled (not needed any more)", "3 accepted, 1 cancelled"} {
@@ -391,7 +391,7 @@ func TestParentCloseoutCascadesAfterTopicDelivery(t *testing.T) {
 	setDelivery("live")
 	s.sweepParentCloseout(ctx)
 	g, r := todoNow(s, group.ID), todoNow(s, root.ID)
-	if g.DoneBy != db.DoneByAuto || r.DoneBy != db.DoneByAuto || g.DoneAt.After(*r.DoneAt) {
+	if g.DoneBy != managerstore.DoneByAuto || r.DoneBy != managerstore.DoneByAuto || g.DoneAt.After(*r.DoneAt) {
 		t.Fatalf("closeout order: group %v (%s), root %v (%s)", g.DoneAt, g.DoneBy, r.DoneAt, r.DoneBy)
 	}
 	if askOf(s, group.ID) != nil || askOf(s, sibling.ID) != nil || askOf(s, root.ID) == nil {
@@ -402,7 +402,7 @@ func TestParentCloseoutCascadesAfterTopicDelivery(t *testing.T) {
 // P0-C1a: a supervisor Agent's row on the request is no work of the request's own (closeoutParentOf): with no ledger and
 // no working Agent besides it, the parent is still a container and closes by the hub's roll-up, with no wake.
 func TestParentCloseoutContainerWithASupervisorAgentRowStillClosesItself(t *testing.T) {
-	s, f := newTodoReadyService(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}})
+	s, f := newTodoReadyService(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}})
 	f.hello.Locale = "en"
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
@@ -427,7 +427,7 @@ func TestParentCloseoutContainerWithASupervisorAgentRowStillClosesItself(t *test
 	s.sweepParentCloseout(ctx)
 	s.sweepParentCloseout(ctx)
 	got := todoNow(s, parent.ID)
-	if got.DoneAt == nil || got.DoneBy != db.DoneByAuto || !strings.Contains(got.DoneReason, "3 accepted") {
+	if got.DoneAt == nil || got.DoneBy != managerstore.DoneByAuto || !strings.Contains(got.DoneReason, "3 accepted") {
 		t.Fatalf("container with a supervisor Agent's row not closed by the hub: %+v", got)
 	}
 	if _, ok := pendingParentCloseout(s, parent.ID); ok {

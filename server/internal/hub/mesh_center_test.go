@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devices"
 )
 
@@ -166,17 +166,17 @@ func TestCredsRevokedTakesOnlyAppCredentials(t *testing.T) {
 	center.waitCenter(t, hubB)
 	ctx := context.Background()
 	hash := func(s string) string { return hashToken(s) }
-	linkDT := db.DeviceToken{ID: "dev_link", Name: "link", Kind: "link", Role: roleLink, MachineID: "mac"}
+	linkDT := hubstore.DeviceToken{ID: "dev_link", Name: "link", Kind: "link", Role: roleLink, MachineID: "mac"}
 	if err := center.store.CreateDeviceToken(ctx, linkDT, hash("link")); err != nil {
 		t.Fatal(err)
 	}
-	send := func(from string, list ...db.ExportedToken) error {
+	send := func(from string, list ...hubstore.ExportedToken) error {
 		raw, _ := json.Marshal(map[string]any{"tokens": list})
 		_, err := center.h.meshLocalCall(ctx, from, "creds.revoked", raw)
 		return err
 	}
-	gone := db.ExportedToken{DeviceToken: db.DeviceToken{ID: "dev_gone", Name: "old", Kind: "phone", Role: roleFull}, Hash: hash("gone")}
-	asLink := db.ExportedToken{DeviceToken: linkDT, Hash: hash("link")}
+	gone := hubstore.ExportedToken{DeviceToken: hubstore.DeviceToken{ID: "dev_gone", Name: "old", Kind: "phone", Role: roleFull}, Hash: hash("gone")}
+	asLink := hubstore.ExportedToken{DeviceToken: linkDT, Hash: hash("link")}
 	asFull := asLink
 	asFull.Role = roleFull // a hub's word for the role does not reach a credential that is not an app's
 	if err := send(hubA, asLink, asFull, gone); err != nil {
@@ -185,7 +185,7 @@ func TestCredsRevokedTakesOnlyAppCredentials(t *testing.T) {
 	if dt, _ := center.store.DeviceTokenByHash(ctx, hash("link")); dt == nil {
 		t.Fatal("a persona-link credential was revoked")
 	}
-	if n, err := center.store.ImportDeviceTokens(ctx, []db.ExportedToken{gone}); err != nil || n != 0 {
+	if n, err := center.store.ImportDeviceTokens(ctx, []hubstore.ExportedToken{gone}); err != nil || n != 0 {
 		t.Fatalf("handing over a revoked credential: %d %v", n, err)
 	}
 	if dt, _ := center.store.DeviceTokenByHash(ctx, hash("gone")); dt != nil {

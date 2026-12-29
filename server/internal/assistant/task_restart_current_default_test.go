@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -23,10 +23,10 @@ import (
 // continuation's failed start is retried through the plan that binds its to-do now (currentPlanAssignment).
 type restartHistoryStore struct{ *profileTaskStore }
 
-func (st restartHistoryStore) TaskPlansMadeSince(context.Context, time.Time) ([]db.TaskPlanRow, error) {
+func (st restartHistoryStore) TaskPlansMadeSince(context.Context, time.Time) ([]managerstore.TaskPlanRow, error) {
 	st.planMu.Lock()
 	defer st.planMu.Unlock()
-	out := make([]db.TaskPlanRow, 0, len(st.plans))
+	out := make([]managerstore.TaskPlanRow, 0, len(st.plans))
 	for _, p := range st.plans {
 		p.Tasks = slices.Clone(p.Tasks)
 		out = append(out, p)
@@ -47,7 +47,7 @@ func restartHub(t *testing.T) (*Service, *fakeHub) {
 	f.zshrc = map[string][]proto.Launcher{"box": {
 		{Name: "first", Source: "zshrc"}, {Name: "second", Source: "zshrc"}, {Name: "other", Source: "zshrc", Agent: "codex"},
 	}}
-	s := newServiceOn(t, f, restartHistoryStore{&profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}})
+	s := newServiceOn(t, f, restartHistoryStore{&profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}})
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "conv1" })
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.first", Model: "model-one", Effort: "high"})
 	return s, f

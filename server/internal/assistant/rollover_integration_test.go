@@ -13,7 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -78,7 +78,7 @@ func TestSessionRolloverEndToEndDeferredCutoverAndZeroLossReplay(t *testing.T) {
 
 	// Create an open todo owned by main-1 with a bound agent.
 	now := time.Now().UTC()
-	if _, err := s.insertTodo(ctx, db.TodoRow{
+	if _, err := s.insertTodo(ctx, managerstore.TodoRow{
 		ID: "todo_j5", Title: "Verify rollover handover", Origin: "main-1", CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		t.Fatalf("insertTodo: %v", err)
@@ -191,7 +191,7 @@ func TestTaskReviewUsesMainAuthorityWhenItsSessionAlsoHasALeaderLink(t *testing.
 	task := onBoxTask(t, s, "review-worker", "conv1", false, "Verify the worker result")
 	result := s.mcpCall(ctx, "server", "conv1", "task_review", mustJSON(acceptEveryCriterion(todoNow(s, task.ID))), true)
 	current := todoNow(s, task.ID)
-	if result.IsError || current.DoneAt == nil || current.DoneBy != db.DoneByReview || current.AwaitingMain() {
+	if result.IsError || current.DoneAt == nil || current.DoneBy != managerstore.DoneByReview || current.AwaitingMain() {
 		t.Fatalf("Main did not close its own task: %s, done=%v, awaiting=%v", resultText(result), current.DoneAt, current.AwaitingMain())
 	}
 	if last := current.Supervision.LastReview(); last == nil || last.Reviewer != "conv1" || last.Verdict != reviewAccepted {
@@ -347,7 +347,7 @@ func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 		return map[string]bool{"ok": true}, nil
 	})
 	now := time.Now().UTC()
-	if _, err := s.insertTodo(ctx, db.TodoRow{ID: "task", Title: "Check staging", Origin: row.SessionID, CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.insertTodo(ctx, managerstore.TodoRow{ID: "task", Title: "Check staging", Origin: row.SessionID, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.putTaskBrief(ctx, briefRecord{Goal: "Check staging"}, "task"); err != nil {
@@ -360,11 +360,11 @@ func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	const choice = "Keep production unchanged."
-	if _, err := store.InsertTodoDecision(ctx, db.TodoDecisionRow{ID: "decision", TodoID: "task", Question: "Rollout?", Choice: choice, Source: db.DecisionManual, CreatedAt: now}); err != nil {
+	if _, err := store.InsertTodoDecision(ctx, managerstore.TodoDecisionRow{ID: "decision", TodoID: "task", Question: "Rollout?", Choice: choice, Source: managerstore.DecisionManual, CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	old := db.ExternalDecision{ID: "odc_example", Source: decisions.InternalSource, DedupeKey: "example", StateHash: "example", State: "completed", Epoch: 1, ResumePolicy: "wake_main", ResumeStatus: "delivered", ResumeDeliveryID: "dcr_odc_example_1", ResumeTarget: "main", ResumedAt: &now, CreatedAt: now, UpdatedAt: now}
-	if err := store.DecisionTransaction(ctx, func(tx *db.DecisionTx) error { return tx.InsertDecision(old) }); err != nil {
+	old := managerstore.ExternalDecision{ID: "odc_example", Source: decisions.InternalSource, DedupeKey: "example", StateHash: "example", State: "completed", Epoch: 1, ResumePolicy: "wake_main", ResumeStatus: "delivered", ResumeDeliveryID: "dcr_odc_example_1", ResumeTarget: "main", ResumedAt: &now, CreatedAt: now, UpdatedAt: now}
+	if err := store.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error { return tx.InsertDecision(old) }); err != nil {
 		t.Fatal(err)
 	}
 	rt.items[2].Text = prompts.RenderDecisionAnswered(prompts.DecisionAnswered{ID: old.ID, Question: "Earlier?", Answer: "Already done"})
@@ -661,7 +661,7 @@ func TestManualMainReplacementWritesTheTaskHandoffAndFirstInput(t *testing.T) {
 				return mainHandoff{Summary: "Pending follow-up"}, nil
 			})
 			now := time.Unix(1000, 0).UTC()
-			if _, err := s.insertTodo(ctx, db.TodoRow{ID: "todo_example", Title: "Follow up", Origin: old, CreatedAt: now, UpdatedAt: now}); err != nil {
+			if _, err := s.insertTodo(ctx, managerstore.TodoRow{ID: "todo_example", Title: "Follow up", Origin: old, CreatedAt: now, UpdatedAt: now}); err != nil {
 				t.Fatal(err)
 			}
 			if w := serve(s, "POST", "/api/v1/assistant/main/"+action, `{"expect":"old-main"}`); w.Code != http.StatusOK {

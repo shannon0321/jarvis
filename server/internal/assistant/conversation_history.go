@@ -10,7 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -22,7 +22,7 @@ const conversationHistoryKey = "assistant.history"
 type historyParams = history.Params
 type historyPage = history.Page
 type conversationHistoryStore interface {
-	ConversationHistory(context.Context, string, string) (*db.ConversationHistory, error)
+	ConversationHistory(context.Context, string, string) (*managerstore.ConversationHistory, error)
 	history.Store
 	ConversationItem(context.Context, string, string, string, string) (*conversationlog.Item, error)
 	PutConversationSummary(context.Context, string, string, string, int64, string) error
@@ -384,7 +384,7 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 				continue
 			}
 			source := machine.ID
-			root, lookupErr := func() (*db.LogicalConversation, error) {
+			root, lookupErr := func() (*managerstore.LogicalConversation, error) {
 				if logical, ok := s.store().(logicalConversationStore); ok {
 					return s.physicalLogicalConversation(ctx, logical, source, c.SessionID)
 				}
@@ -410,7 +410,7 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 					continue
 				}
 			}
-			if err := s.historySync(ctx, st, source, c); err != nil && !errors.Is(err, db.ErrConversationHistoryChanged) && ctx.Err() == nil {
+			if err := s.historySync(ctx, st, source, c); err != nil && !errors.Is(err, managerstore.ErrConversationHistoryChanged) && ctx.Err() == nil {
 				k := historyKey{source, c.SessionID}
 				s.history.mu.Lock()
 				if s.history.retry == nil {
@@ -545,7 +545,7 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 						return verifyErr
 					}
 					if verified.History != fresh.History {
-						return db.ErrConversationHistoryChanged
+						return managerstore.ErrConversationHistoryChanged
 					}
 					if err := st.PutConversationSummary(ctx, machine, c.SessionID, fresh.History, fresh.Revision, clip(handoff.Summary, 12000)); err != nil {
 						return err

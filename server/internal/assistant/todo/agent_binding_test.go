@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
@@ -82,9 +82,9 @@ func TestWorkspaceBindingChecksTheLinkGenerationBeforeWriting(t *testing.T) {
 	}
 }
 
-type seatStore struct{ previous [][]db.TodoAgentRow }
+type seatStore struct{ previous [][]managerstore.TodoAgentRow }
 
-func (s *seatStore) ReplaceTodoAgent(_ context.Context, _ db.TodoAgentRow, previous []db.TodoAgentRow, _ bool) error {
+func (s *seatStore) ReplaceTodoAgent(_ context.Context, _ managerstore.TodoAgentRow, previous []managerstore.TodoAgentRow, _ bool) error {
 	s.previous = append(s.previous, previous)
 	return nil
 }
@@ -106,7 +106,7 @@ func TestSeatReplacementReleasesEachGenerationOnce(t *testing.T) {
 		_, err := book.ReplaceAgent(t.Context(), store, "task", next, []TodoAgent{old}, false)
 		return next, err
 	}
-	if _, err := seat("busy", 25); !errors.Is(err, db.ErrTodoAgentAssigned) || len(store.previous) != 0 {
+	if _, err := seat("busy", 25); !errors.Is(err, managerstore.ErrTodoAgentAssigned) || len(store.previous) != 0 {
 		t.Fatalf("another to-do's Agent: %v, %v", err, store.previous)
 	}
 	next, err := seat("next", 30)

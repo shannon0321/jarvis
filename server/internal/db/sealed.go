@@ -146,10 +146,6 @@ func hubOnlyTables() []string {
 	return out
 }
 
-type queryRower interface {
-	QueryRow(ctx context.Context, sql string, args ...any) Row
-}
-
 func hasAny(ctx context.Context, q queryRower, tables []string) (bool, error) {
 	var n int
 	err := q.QueryRow(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN (SELECT value FROM json_each($1))`, tables).Scan(&n)

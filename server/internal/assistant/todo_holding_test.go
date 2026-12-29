@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // heldPiece closes piece id as accepted work whose delivery stopped short of live (merged, not live yet).
@@ -70,7 +70,7 @@ func TestConcernWithFinishedPiecesWakesToReport(t *testing.T) {
 
 	concern := createRequestAndPiece(t, s, "", "Why did the nightly import slow down?", "", "", nil)
 	todoEdit := s.todos.Edit()
-	todoEdit.Item(concern.ID).Kind = db.KindConcern
+	todoEdit.Item(concern.ID).Kind = managerstore.KindConcern
 	todoEdit.Close()
 	piece := createRequestAndPiece(t, s, "conv1", "Profile the import", "", concern.ID, nil)
 	if _, err := s.editTodo(ctx, piece.ID, dbTodoDoneEdit(true)); err != nil {

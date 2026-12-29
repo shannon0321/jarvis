@@ -5,12 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"net/http"
 	"slices"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Token usage by machine (#4973). The nodes meter their transcripts per minute,
@@ -40,13 +39,13 @@ type usageStore interface {
 	PutUsage(ctx context.Context, machine string, buckets []proto.UsageBucket, replaceFrom time.Time) error
 	RollupUsage(ctx context.Context, before time.Time) (int64, error)
 	PruneUsage(ctx context.Context, before time.Time) (int64, error)
-	UsageSeries(ctx context.Context, machine string, from, to time.Time, step int) ([]db.UsageRow, error)
+	UsageSeries(ctx context.Context, machine string, from, to time.Time, step int) ([]managerstore.UsageRow, error)
 }
 
 // usageBatchStore stores several writes in one transaction, in order (db.PutUsages); a store without it gets one
 // PutUsage a write.
 type usageBatchStore interface {
-	PutUsages(ctx context.Context, writes []db.UsageWrite) (rejected []error, err error)
+	PutUsages(ctx context.Context, writes []managerstore.UsageWrite) (rejected []error, err error)
 }
 
 type additiveUsageStore interface {
@@ -251,9 +250,9 @@ func (d *Devices) saveUsage(ctx context.Context, st usageStore, writes []usageWr
 		}
 		return
 	}
-	batch := make([]db.UsageWrite, len(writes))
+	batch := make([]managerstore.UsageWrite, len(writes))
 	for i, w := range writes {
-		batch[i] = db.UsageWrite{Machine: w.machine, Buckets: w.buckets, ReplaceFrom: w.replaceFrom, FileAgents: w.fileAgents, Add: w.add}
+		batch[i] = managerstore.UsageWrite{Machine: w.machine, Buckets: w.buckets, ReplaceFrom: w.replaceFrom, FileAgents: w.fileAgents, Add: w.add}
 	}
 	wctx, cancel := context.WithTimeout(ctx, usageWriteTimeout)
 	defer cancel()

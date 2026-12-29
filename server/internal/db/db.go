@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"modernc.org/sqlite"
@@ -46,26 +45,14 @@ func init() {
 	})
 }
 
-var nextPlanStoreID atomic.Uint64
-
 type DB struct {
-	pool          *pool
-	sets          Sets
-	path          string
-	closeOnce     sync.Once
-	closeDone     chan struct{}
-	closeErr      error
-	conversations conversationFences
-	planStoreID   uint64
-	planGen       atomic.Uint64
+	pool      *pool
+	sets      Sets
+	path      string
+	closeOnce sync.Once
+	closeDone chan struct{}
+	closeErr  error
 }
-
-// PlanStoreID returns a process-unique identifier for this DB instance so callers can key caches without interface equality.
-func (d *DB) PlanStoreID() uint64 { return d.planStoreID }
-
-// PlanVersion returns a monotonic counter bumped on every task_plans write, so the manager can cache
-// planExecutionHistory and reload only when a plan changes.
-func (d *DB) PlanVersion() uint64 { return d.planGen.Load() }
 
 // Open creates the database file if necessary and applies its pending migrations.
 func Open(ctx context.Context, path string, sets Sets) (*DB, error) {
@@ -84,6 +71,19 @@ func Open(ctx context.Context, path string, sets Sets) (*DB, error) {
 		return nil, err
 	}
 	return d, nil
+}
+
+// Migrations returns the embedded SQLite migration files.
+func Migrations() fs.FS { return migrations }
+
+// OpenRaw opens a database file without running migrations (for migration tests).
+func OpenRaw(ctx context.Context, path string, sets Sets) (*DB, error) {
+	return openFile(ctx, path, sets, "rwc")
+}
+
+// MigrateFrom applies migrations from fsys for this database's sets.
+func (d *DB) MigrateFrom(ctx context.Context, fsys fs.FS) error {
+	return d.migrateFrom(ctx, fsys)
 }
 
 // OpenStandalone opens a database whose caller owns its schema.
@@ -179,7 +179,7 @@ func openFile(ctx context.Context, path string, sets Sets, mode string) (*DB, er
 		}
 		return nil, err
 	}
-	return &DB{pool: p, sets: sets, path: path, closeDone: make(chan struct{}), planStoreID: nextPlanStoreID.Add(1)}, nil
+	return &DB{pool: p, sets: sets, path: path, closeDone: make(chan struct{})}, nil
 }
 
 func newPool(ctx context.Context, path, mode string, write bool, size int) (*sql.DB, error) {
@@ -221,6 +221,12 @@ func newPool(ctx context.Context, path, mode string, write bool, size int) (*sql
 	return pool, nil
 }
 
+// Path returns the SQLite database file path.
+func (d *DB) Path() string { return d.path }
+
+// Sets returns the migration sets this database was opened with.
+func (d *DB) Sets() Sets { return d.sets }
+
 // QueryRow runs a query against a read-only WAL snapshot.
 func (d *DB) QueryRow(ctx context.Context, query string, args ...any) Row {
 	return d.pool.QueryRow(ctx, query, args...)
@@ -235,6 +241,37 @@ func (d *DB) Query(ctx context.Context, query string, args ...any) (Rows, error)
 func (d *DB) Exec(ctx context.Context, query string, args ...any) (Result, error) {
 	return d.pool.Exec(ctx, query, args...)
 }
+
+// WriteRow executes a statement returning a single row on the serialized writer.
+func (d *DB) WriteRow(ctx context.Context, query string, args ...any) Row {
+	return d.pool.writeRow(ctx, query, args...)
+}
+
+// WriteRows executes a statement returning rows on the serialized writer.
+func (d *DB) WriteRows(ctx context.Context, query string, args ...any) (Rows, error) {
+	return d.pool.writeRows(ctx, query, args...)
+}
+
+// Begin starts an immediate write transaction on the serialized writer.
+func (d *DB) Begin(ctx context.Context) (*Tx, error) {
+	return d.pool.Begin(ctx)
+}
+
+// SetMaxOpenReadConns bounds the reader pool size (used in streaming tests).
+func (d *DB) SetMaxOpenReadConns(n int) {
+	d.pool.reader.SetMaxOpenConns(n)
+}
+
+// ReadPoolInUse returns the number of reader connections currently checked out.
+func (d *DB) ReadPoolInUse() int {
+	return d.pool.reader.Stats().InUse
+}
+
+// ReaderStats returns the reader pool statistics.
+func (d *DB) ReaderStats() sql.DBStats { return d.pool.reader.Stats() }
+
+// WriterWaitCount returns the number of waits for the serialized writer connection.
+func (d *DB) WriterWaitCount() int64 { return d.pool.writer.Stats().WaitCount }
 
 // Transaction starts an immediate transaction on the serialized writer.
 func (d *DB) Transaction(ctx context.Context, fn func(*Tx) error) error {

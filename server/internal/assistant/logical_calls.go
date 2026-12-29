@@ -10,7 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -146,7 +146,7 @@ func callPhysicalNode(ctx context.Context, d physicalHistoryDevices, call Device
 
 // A Manager-initiated main rotation has no client coordinating the switch.
 // Its first input enters the durable queue even on a direct-send client.
-func automaticSwitch(op *db.ConversationSwitch) bool {
+func automaticSwitch(op *managerstore.ConversationSwitch) bool {
 	var request struct {
 		Automatic bool `json:"automatic"`
 	}
@@ -179,7 +179,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		return nil, true, &rpc.Error{Code: "fork_unsupported"}
 	}
 	st, ok := s.store().(logicalConversationStore)
-	var c *db.LogicalConversation
+	var c *managerstore.LogicalConversation
 	var err error
 	if ok {
 		c, err = s.physicalLogicalConversation(ctx, st, machine, id)
@@ -200,7 +200,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		})
 	}
 	if c.Deleted {
-		return nil, true, db.ErrConversationDeleted
+		return nil, true, managerstore.ErrConversationDeleted
 	}
 	if c.MachineID != machine || c.SessionID != id {
 		return nil, true, logicalRefusal(ctx, "private_segment")
@@ -216,7 +216,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		var out json.RawMessage
 		for attempt := 0; attempt < 3; attempt++ {
 			out, err = s.logicalHistoryCall(ctx, st, c, method, raw)
-			if !errors.Is(err, db.ErrConversationHistoryChanged) {
+			if !errors.Is(err, managerstore.ErrConversationHistoryChanged) {
 				break
 			}
 			if attempt == 2 {
@@ -227,7 +227,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				break
 			}
 			if c == nil || c.Deleted {
-				return nil, true, db.ErrConversationDeleted
+				return nil, true, managerstore.ErrConversationDeleted
 			}
 		}
 		return out, true, err
@@ -249,7 +249,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		s.logical.mu.Unlock()
 	}
 	var out any
-	err = st.WithConversationEpoch(ctx, machine, id, c.Epoch, func(current *db.LogicalConversation) error {
+	err = st.WithConversationEpoch(ctx, machine, id, c.Epoch, func(current *managerstore.LogicalConversation) error {
 		active, ok = current.Active()
 		if !ok {
 			return logicalRefusal(ctx, "unavailable")
@@ -386,7 +386,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		}
 		return e
 	})
-	if errors.Is(err, db.ErrConversationEpoch) || errors.Is(err, db.ErrConversationSwitchBusy) {
+	if errors.Is(err, managerstore.ErrConversationEpoch) || errors.Is(err, managerstore.ErrConversationSwitchBusy) {
 		return nil, true, logicalRefusal(ctx, "busy")
 	}
 	if err != nil {
@@ -424,7 +424,7 @@ func cloneLogicalParams(p map[string]any, active conversationlog.Segment) map[st
 
 // Called only after the node/hub authenticated the actual physical caller.
 // An alias is never itself evidence that a retired process holds today's role.
-func (s *Service) logicalCaller(ctx context.Context, machine, session string) (string, string, *db.LogicalConversation, error) {
+func (s *Service) logicalCaller(ctx context.Context, machine, session string) (string, string, *managerstore.LogicalConversation, error) {
 	st, ok := s.store().(logicalConversationStore)
 	if !ok {
 		return machine, session, nil, nil
@@ -510,10 +510,10 @@ func activeLogicalItemID(active conversationlog.Segment, ref string) (string, er
 		if active.Ordinal > 1 && active.ID == id {
 			return source, nil
 		}
-		return "", db.ErrConversationEpoch
+		return "", managerstore.ErrConversationEpoch
 	}
 	if active.Ordinal == 1 {
 		return ref, nil
 	}
-	return "", db.ErrConversationEpoch
+	return "", managerstore.ErrConversationEpoch
 }

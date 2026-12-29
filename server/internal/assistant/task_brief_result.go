@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // ---- the result against the brief (#3822) ----
@@ -107,9 +107,9 @@ func (s *Service) briefCriteriaNow(t Todo) []BriefCriterion {
 	if !ok {
 		return nil
 	}
-	var ledger []db.TodoCriterion
+	var ledger []managerstore.TodoCriterion
 	if v := t.Supervision; v != nil {
-		ledger = db.AlignTodoCriteria(v.DoneWhen, v.Criteria)
+		ledger = managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria)
 	}
 	var list []BriefCriterion
 	for _, c := range brief.Criteria {

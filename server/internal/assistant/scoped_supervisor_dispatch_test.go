@@ -13,7 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/assistant/bricks"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -24,7 +24,7 @@ func seatDispatchSupervisor(t *testing.T, s *Service, f *fakeHub, parent string)
 	t.Helper()
 	ctx := t.Context()
 	root := createRequestAndPiece(t, s, "request-origin", "Check the release", "", parent, nil)
-	if _, err := s.editTodo(ctx, root.ID, db.TodoEdit{SupervisorChoice: new(string(taskleader.ByAgent))}); err != nil {
+	if _, err := s.editTodo(ctx, root.ID, managerstore.TodoEdit{SupervisorChoice: new(string(taskleader.ByAgent))}); err != nil {
 		t.Fatal(err)
 	}
 	const session = "supervisor"
@@ -193,7 +193,7 @@ func TestScopedSupervisorDispatchRefusesWithoutWrites(t *testing.T) {
 	root, lead := seatDispatchSupervisor(t, s, f, other.ID)
 	piece := createRequestAndPiece(t, s, root.Origin, "Open piece", "", root.ID, nil)
 	closed := createRequestAndPiece(t, s, root.Origin, "Closed piece", "", root.ID, nil)
-	if _, err := s.editTodo(ctx, closed.ID, db.TodoEdit{Done: new(true)}); err != nil {
+	if _, err := s.editTodo(ctx, closed.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	enableSupervisorDispatch(t, s, settings)
@@ -282,7 +282,7 @@ func TestScopedSupervisorDispatchSeatBoundary(t *testing.T) {
 	agentGroup := createRequestAndPiece(t, s, root.Origin, "Another supervisor's topic", "", root.ID, nil)
 	transferred := createRequestAndPiece(t, s, root.Origin, "Reassigned task", "", root.ID, nil)
 	for id, choice := range map[string]taskleader.Choice{mainGroup.ID: taskleader.ByMain, agentGroup.ID: taskleader.ByAgent} {
-		if _, err := s.editTodo(ctx, id, db.TodoEdit{SupervisorChoice: new(string(choice))}); err != nil {
+		if _, err := s.editTodo(ctx, id, managerstore.TodoEdit{SupervisorChoice: new(string(choice))}); err != nil {
 			t.Fatal(err)
 		}
 	}

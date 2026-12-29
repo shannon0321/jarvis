@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -138,7 +138,7 @@ func parsePeerCode(raw string) (*parsedPeerCode, error) {
 }
 
 // joinPeer pairs this hub with the hub whose code it was given (this hub is A).
-func (h *Hub) joinPeer(ctx context.Context, raw string) (*db.Peer, error) {
+func (h *Hub) joinPeer(ctx context.Context, raw string) (*hubstore.Peer, error) {
 	code, err := parsePeerCode(raw)
 	if err != nil {
 		return nil, err
@@ -162,7 +162,7 @@ func (h *Hub) joinPeer(ctx context.Context, raw string) (*db.Peer, error) {
 		return nil, i18n.Err("hub-peer_pair.fingerprint_changed")
 	}
 	tok := "jd_" + randomHex(24)
-	cred := db.DeviceToken{ID: "dev_" + randomHex(6), Name: peerCredName(code.name, code.hubID), Kind: "peer", Role: rolePeer, MachineID: code.hubID}
+	cred := hubstore.DeviceToken{ID: "dev_" + randomHex(6), Name: peerCredName(code.name, code.hubID), Kind: "peer", Role: rolePeer, MachineID: code.hubID}
 	if err := h.store.CreateDeviceToken(ctx, cred, hashToken(tok)); err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func (h *Hub) joinPeer(ctx context.Context, raw string) (*db.Peer, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := db.Peer{HubID: got.HubID, Name: got.Name, FP: code.fp, Endpoints: rankEndpoints(slices.Concat(got.Endpoints, got.PlainEndpoints, code.endpoints)),
+	p := hubstore.Peer{HubID: got.HubID, Name: got.Name, FP: code.fp, Endpoints: rankEndpoints(slices.Concat(got.Endpoints, got.PlainEndpoints, code.endpoints)),
 		Token: sealed, CredentialID: cred.ID}
 	// Using its code joins this hub, and its group with it, to that hub's group: before the
 	// link comes up, so the records it brings agree.
@@ -235,7 +235,7 @@ func peerCredName(name, hubID string) string {
 
 // savePeer keeps a new pairing (replacing an earlier one with the same hub, whose credential is revoked) and starts
 // dialing it.
-func (h *Hub) savePeer(ctx context.Context, p db.Peer) error {
+func (h *Hub) savePeer(ctx context.Context, p hubstore.Peer) error {
 	ps := h.peerStore()
 	ms := &h.mesh
 	ms.mu.Lock()
@@ -256,11 +256,11 @@ func (h *Hub) savePeer(ctx context.Context, p db.Peer) error {
 }
 
 // peerSaved puts a pairing into the running mesh: the old link (other credentials) goes, the dialer starts.
-func (h *Hub) peerSaved(p db.Peer) {
+func (h *Hub) peerSaved(p hubstore.Peer) {
 	ms := &h.mesh
 	ms.mu.Lock()
 	if ms.peers == nil {
-		ms.peers = map[string]db.Peer{}
+		ms.peers = map[string]hubstore.Peer{}
 	}
 	ms.peers[p.HubID] = p
 	delete(ms.dialErr, p.HubID)
@@ -309,8 +309,8 @@ func (h *Hub) servePeerPair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := "jd_" + randomHex(24)
-	cred := db.DeviceToken{ID: "dev_" + randomHex(6), Name: peerCredName(req.Name, req.HubID), Kind: "peer", Role: rolePeer, MachineID: req.HubID}
-	peer := db.Peer{HubID: req.HubID, Name: clip(oneLine(req.Name), 64), FP: req.FP, Endpoints: rankEndpoints(slices.Concat(req.Endpoints, req.PlainEndpoints)),
+	cred := hubstore.DeviceToken{ID: "dev_" + randomHex(6), Name: peerCredName(req.Name, req.HubID), Kind: "peer", Role: rolePeer, MachineID: req.HubID}
+	peer := hubstore.Peer{HubID: req.HubID, Name: clip(oneLine(req.Name), 64), FP: req.FP, Endpoints: rankEndpoints(slices.Concat(req.Endpoints, req.PlainEndpoints)),
 		Token: sealed, CredentialID: cred.ID}
 	old, had := h.pairedWith(req.HubID)
 	if had && old.FP != req.FP {
@@ -441,7 +441,7 @@ func (h *Hub) peerPairPrincipal(ctx context.Context, tok string) (principal, boo
 }
 
 // pairedWith is the pairing with a hub, if there is one.
-func (h *Hub) pairedWith(hubID string) (db.Peer, bool) {
+func (h *Hub) pairedWith(hubID string) (hubstore.Peer, bool) {
 	ms := &h.mesh
 	ms.mu.Lock()
 	defer ms.mu.Unlock()

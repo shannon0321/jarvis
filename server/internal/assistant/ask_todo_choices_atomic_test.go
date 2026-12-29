@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Reject real database writes, not an adapter method: acceptance must also survive failures inside its transaction.
-func rejectExpiredAnswerWrite(t *testing.T, database *db.DB, table, condition string) func() {
+func rejectExpiredAnswerWrite(t *testing.T, database *managerstore.Store, table, condition string) func() {
 	t.Helper()
 	exec := func(sql string) {
 		t.Helper()
@@ -37,7 +38,7 @@ type expiredAnswerLostCommitReplyStore struct {
 	todoStore
 }
 
-func (s expiredAnswerLostCommitReplyStore) CommitTodoAnswer(ctx context.Context, id string, decisions []db.TodoDecisionRow, settings map[string]any, c db.Close, at time.Time) (*db.TodoRow, []db.TodoDecisionRow, error) {
+func (s expiredAnswerLostCommitReplyStore) CommitTodoAnswer(ctx context.Context, id string, decisions []managerstore.TodoDecisionRow, settings map[string]any, c managerstore.Close, at time.Time) (*managerstore.TodoRow, []managerstore.TodoDecisionRow, error) {
 	row, inserted, err := s.todoStore.CommitTodoAnswer(ctx, id, decisions, settings, c, at)
 	if err == nil {
 		err = errors.New("synthetic lost commit reply")

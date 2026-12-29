@@ -3,13 +3,12 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"maps"
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // The space each of the assistant's conversations is in, as the manager noted it (#10941
@@ -24,7 +23,7 @@ import (
 
 // conversationSpaceStore keeps the conversations' spaces (assistant_conversation_spaces).
 type conversationSpaceStore interface {
-	NoteConversationSpaces(ctx context.Context, rows []db.ConversationSpace) error
+	NoteConversationSpaces(ctx context.Context, rows []managerstore.ConversationSpace) error
 	ConversationSpaces(ctx context.Context, sessions []string) (map[string]string, error)
 }
 
@@ -35,8 +34,8 @@ type conversationDeletionsStore interface {
 
 // The database keeps both: a store that is it but lacked one would tell no quiet conversation.
 var (
-	_ conversationSpaceStore     = (*db.DB)(nil)
-	_ conversationDeletionsStore = (*db.DB)(nil)
+	_ conversationSpaceStore     = (*managerstore.Store)(nil)
+	_ conversationDeletionsStore = (*managerstore.Store)(nil)
 )
 
 // conversationSpaceTimeout bounds noting the spaces of one list or start.
@@ -53,7 +52,7 @@ type convSpaceBook struct {
 	noted map[[2]string]string
 	known map[string]string
 	// pending: what the computers' lists left to write, writing: a writer is on it (writeListedSpaces).
-	pending []db.ConversationSpace
+	pending []managerstore.ConversationSpace
 	writing bool
 }
 
@@ -71,15 +70,15 @@ func (b *convSpaceBook) learnLocked(id, space string) {
 // written in the book. One noted already as it is now, or in a space other than the assistant's own, is not written
 // again. A failed write is tried again with the next list; a space it noted is known all the same, since that only
 // hides. A conversation named in two spaces is noted in the stricter (the store takes the first of them).
-func (s *Service) noteConversationSpaces(ctx context.Context, rows []db.ConversationSpace) {
-	rows = slices.DeleteFunc(slices.Clone(rows), func(r db.ConversationSpace) bool {
+func (s *Service) noteConversationSpaces(ctx context.Context, rows []managerstore.ConversationSpace) {
+	rows = slices.DeleteFunc(slices.Clone(rows), func(r managerstore.ConversationSpace) bool {
 		return r.SessionID == "" || r.MachineID == "" || !s.trackKnown(ctx, r.Space)
 	})
 	rank := func(space string) int { return s.trackPolicy(ctx, space).strictness() }
-	slices.SortStableFunc(rows, func(a, b db.ConversationSpace) int { return rank(b.Space) - rank(a.Space) })
+	slices.SortStableFunc(rows, func(a, b managerstore.ConversationSpace) int { return rank(b.Space) - rank(a.Space) })
 	b := &s.convSpaces
 	b.mu.Lock()
-	var fresh []db.ConversationSpace
+	var fresh []managerstore.ConversationSpace
 	for _, r := range rows {
 		if was, ok := b.noted[[2]string{r.MachineID, r.SessionID}]; ok && (was == r.Space || was != "") {
 			continue
@@ -137,7 +136,7 @@ func (s *Service) conversationSpacesListed(machine string, list []proto.Session)
 	if machine == "" {
 		return
 	}
-	var rows []db.ConversationSpace
+	var rows []managerstore.ConversationSpace
 	var already []string // noted before: one the backfill keeps listed is done with
 	backfill := s.spaceFill.active.Load()
 	if backfill {
@@ -156,7 +155,7 @@ func (s *Service) conversationSpacesListed(machine string, list []proto.Session)
 			}
 			continue // the usual list: nothing new, nothing to copy
 		}
-		rows = append(rows, db.ConversationSpace{MachineID: machine, SessionID: c.SessionID, Space: space})
+		rows = append(rows, managerstore.ConversationSpace{MachineID: machine, SessionID: c.SessionID, Space: space})
 	}
 	if len(rows) == 0 {
 		b.mu.Unlock()

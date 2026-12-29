@@ -84,7 +84,8 @@ func tablesNamedByCode(t *testing.T) map[string]bool {
 			if err != nil {
 				return err
 			}
-			if filepath.Base(filepath.Dir(path)) == "db" {
+			dir := filepath.Base(filepath.Dir(path))
+			if dir == "db" || dir == "hubstore" || dir == "managerstore" {
 				named[text] = true
 			}
 			for _, match := range afterTableKeyword.FindAllStringSubmatch(text, -1) {

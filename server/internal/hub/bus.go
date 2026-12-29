@@ -17,7 +17,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -117,13 +117,13 @@ type busState struct {
 type busSeenEntry struct {
 	mu      sync.Mutex // serializes SeeBusIdentity writes for this identity
 	pending bool
-	where   *db.BusIdentity
+	where   *hubstore.BusIdentity
 	gen     uint64
 }
 
 // busConn is one service connection.
 type busConn struct {
-	ident   db.BusIdentity
+	ident   hubstore.BusIdentity
 	ws      *websocket.Conn
 	peer    *rpc.Peer
 	helloed chan struct{} // closed once a handshake went through
@@ -210,17 +210,17 @@ func (h *Hub) busRoutes(mux *http.ServeMux) {
 // busCaller is the identity a bus request's bearer token names (the header only: a token in a URL ends up in logs).
 // It answers 403 / 401 / 429 itself, as the gate and auth do for the apps: plaintext from the internet is refused,
 // and failures from there count against the source like a device token's.
-func (h *Hub) busCaller(w http.ResponseWriter, r *http.Request) (db.BusIdentity, bool) {
+func (h *Hub) busCaller(w http.ResponseWriter, r *http.Request) (hubstore.BusIdentity, bool) {
 	public := h.sourceOf(r) == sourcePublic
 	if public && r.TLS == nil && !h.cfg.Security.AllowPublicPlaintext {
 		h.securityError(w, r, http.StatusForbidden, "tls_required", 0)
-		return db.BusIdentity{}, false
+		return hubstore.BusIdentity{}, false
 	}
 	if public {
 		if retry := h.devtok.failures.retry(authSourceKey(r), time.Now(), h.cfg.Security); retry > 0 {
 			retryAfter(w, retry)
 			h.securityError(w, r, http.StatusTooManyRequests, "rate_limited", 0)
-			return db.BusIdentity{}, false
+			return hubstore.BusIdentity{}, false
 		}
 	}
 	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -228,7 +228,7 @@ func (h *Hub) busCaller(w http.ResponseWriter, r *http.Request) (db.BusIdentity,
 		// The store failed a moment ago: answered without asking it again, so the dials of an outage cost no query
 		// each (a manager retries at most once a minute; anyone else gets no more than this).
 		writeErrCode(w, http.StatusServiceUnavailable, bus.CodeStoreUnavailable, errors.New("the hub cannot check tokens right now"))
-		return db.BusIdentity{}, false
+		return hubstore.BusIdentity{}, false
 	}
 	// The lookup is the hub's, not the client's: a client hanging up mid-lookup must not cancel it, or its "context
 	// canceled" would pass for a store error and shut the bus for everyone (storeDown). Bounded by its own timeout.
@@ -236,7 +236,7 @@ func (h *Hub) busCaller(w http.ResponseWriter, r *http.Request) (db.BusIdentity,
 	ident, ok, err := h.busIdentity(lookup, tok)
 	cancel()
 	if err != nil && r.Context().Err() != nil {
-		return db.BusIdentity{}, false // the client is gone: nobody to answer, and nothing said about the store
+		return hubstore.BusIdentity{}, false // the client is gone: nobody to answer, and nothing said about the store
 	}
 	if err != nil {
 		// The store did not answer (Postgres restarting): no verdict on the token, so 503, which a service retries.
@@ -249,7 +249,7 @@ func (h *Hub) busCaller(w http.ResponseWriter, r *http.Request) (db.BusIdentity,
 		}
 		h.bus.storeDown.Store(time.Now().Add(storeDownFor).UnixNano())
 		writeErrCode(w, http.StatusServiceUnavailable, bus.CodeStoreUnavailable, errors.New("the hub cannot check tokens right now"))
-		return db.BusIdentity{}, false
+		return hubstore.BusIdentity{}, false
 	}
 	if ok && ident.Role == bus.RoleManager { // the only role so far
 		return ident, true
@@ -263,7 +263,7 @@ func (h *Hub) busCaller(w http.ResponseWriter, r *http.Request) (db.BusIdentity,
 		code = bus.CodeTokenRevoked // a bus token the hub has no identity for: revoked, or replaced by a new one
 	}
 	h.securityError(w, r, http.StatusUnauthorized, code, failures)
-	return db.BusIdentity{}, false
+	return hubstore.BusIdentity{}, false
 }
 
 func (h *Hub) serveBus(w http.ResponseWriter, r *http.Request) {
@@ -479,7 +479,7 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 	}
 	h.logf("bus: [%s] connected: host %q %s/%s, version %q", p.ID, p.Host, p.OS, p.Arch, p.Version)
 	h.rowsManagers()
-	h.busSeen(ctx, c.ident.ID, &db.BusIdentity{Host: p.Host, OS: p.OS, Arch: p.Arch, Deploy: p.Deploy, Version: p.Version})
+	h.busSeen(ctx, c.ident.ID, &hubstore.BusIdentity{Host: p.Host, OS: p.OS, Arch: p.Arch, Deploy: p.Deploy, Version: p.Version})
 	h.busRosterChanged(ctx, c)
 	if c.ident.ID == assistantwire.AssistantID {
 		h.nodeWorkers.Go(h.assistantConnected)
@@ -729,9 +729,9 @@ func (h *Hub) busPause(d time.Duration) bool {
 
 // busSeen keeps in the roster that identity id is connected now (where: its handshake's place) or just dropped, and
 // tells the apps (managers.go).
-func (h *Hub) busSeen(ctx context.Context, id string, where *db.BusIdentity) {
+func (h *Hub) busSeen(ctx context.Context, id string, where *hubstore.BusIdentity) {
 	if h.managerStore() != nil {
-		var cp *db.BusIdentity
+		var cp *hubstore.BusIdentity
 		if where != nil {
 			v := *where
 			cp = &v

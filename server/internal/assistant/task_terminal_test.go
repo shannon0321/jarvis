@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -110,7 +110,7 @@ func TestTaskTerminalReviewOnlyAfterAcceptance(t *testing.T) {
 			f.nodes[devicewire.MethodCloseTaskTerminal] = func(machine string, raw json.RawMessage) (any, error) {
 				closes++
 				cur := todoNow(s, task.ID)
-				if cur.DoneAt == nil || cur.DoneBy != db.DoneByReview {
+				if cur.DoneAt == nil || cur.DoneBy != managerstore.DoneByReview {
 					t.Error("close requested before the task was marked done")
 				}
 				pt, _, err := s.taskTerminalPlan(context.Background(), cur)

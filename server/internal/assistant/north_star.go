@@ -15,7 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -276,8 +276,8 @@ func probeDir(cwd string) bool {
 // northStarStore is what the readout reads.
 type northStarStore interface {
 	Setting(context.Context, string, any) (bool, error)
-	NorthStarCards(context.Context, time.Time, time.Time) ([]db.NorthStarCard, error)
-	WorkEventsBetween(context.Context, time.Time, time.Time, []string) ([]db.WorkEvent, error)
+	NorthStarCards(context.Context, time.Time, time.Time) ([]managerstore.NorthStarCard, error)
+	WorkEventsBetween(context.Context, time.Time, time.Time, []string) ([]managerstore.WorkEvent, error)
 }
 
 // NorthStar is the daily metrics shared by the briefing and command.
@@ -487,7 +487,7 @@ func readNorthStar(ctx context.Context, st northStarStore, q northStarQuery) (No
 	return ns, nil
 }
 
-func interruptions(q northStarQuery, roles convRoles, cards []db.NorthStarCard, events []db.WorkEvent, recorded func(time.Time) bool) Interruptions {
+func interruptions(q northStarQuery, roles convRoles, cards []managerstore.NorthStarCard, events []managerstore.WorkEvent, recorded func(time.Time) bool) Interruptions {
 	in := Interruptions{Categories: map[string]*InterruptCategory{}, Sources: []InterruptSource{},
 		Excluded: InterruptExcluded{NotifyMissed: map[string]int{}}}
 	for _, c := range nsCategories {

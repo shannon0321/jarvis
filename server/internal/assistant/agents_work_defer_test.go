@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -17,7 +17,7 @@ type failingDeferredWorkStore struct {
 	fail bool
 }
 
-func (s *failingDeferredWorkStore) PutSessionWork(ctx context.Context, w db.SessionWork) error {
+func (s *failingDeferredWorkStore) PutSessionWork(ctx context.Context, w managerstore.SessionWork) error {
 	if s.fail {
 		return errors.New("database unavailable")
 	}
@@ -50,7 +50,7 @@ func deferredCardFixture(t *testing.T, store Store, options ...proto.QuestionOpt
 	}
 	id := s.openCard("box", c, w)
 	w.InteractionID = id
-	s.putWork(context.Background(), db.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: c.UpdatedAt, InteractionID: id, Work: w})
+	s.putWork(context.Background(), managerstore.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: c.UpdatedAt, InteractionID: id, Work: w})
 	return s, f, s.workCards()[0]
 }
 
@@ -248,7 +248,7 @@ func newBlockedWorkWriteStore() *blockedWorkWriteStore {
 	}
 }
 
-func (s *blockedWorkWriteStore) PutSessionWork(ctx context.Context, w db.SessionWork) error {
+func (s *blockedWorkWriteStore) PutSessionWork(ctx context.Context, w managerstore.SessionWork) error {
 	if s.blockNext.Swap(false) {
 		close(s.started)
 		<-s.release

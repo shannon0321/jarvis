@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -33,7 +33,7 @@ func retryDecisionFixture(t *testing.T, st *workMemStore) (*Service, *fakeHub) {
 		Questions: []proto.Question{{Question: recoveryFirstError, Options: []proto.QuestionOption{{Label: "Retry once"}, {Label: "Pause task"}}}}}
 	s.loadWork(ctx)
 	work.InteractionID = s.openCard("box", failed, work)
-	s.putWork(ctx, db.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: failed.UpdatedAt,
+	s.putWork(ctx, managerstore.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: failed.UpdatedAt,
 		InteractionID: work.InteractionID, Work: work, Retries: 1})
 	cards := s.workCards()
 	if len(cards) != 1 || cards[0].ToolName != workCardTool || !strings.Contains(cards[0].Questions[0].Question, recoveryFirstError) {
@@ -72,7 +72,7 @@ func TestRetiredRetryEvidence(t *testing.T) {
 		{name: "another user decision is untouched", on: proto.WaitUser, status: proto.StatusDone, later: time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			e := db.SessionWork{TurnAt: at, WakeAt: &wake, Retries: c.retries, InteractionID: "work_old",
+			e := managerstore.SessionWork{TurnAt: at, WakeAt: &wake, Retries: c.retries, InteractionID: "work_old",
 				Work: proto.WorkState{Phase: proto.WorkBlocked, On: c.on, WakeAt: &wake, InteractionID: "work_old"}}
 			row := proto.Session{Status: c.status, UpdatedAt: at.Add(c.later), LastText: c.last, State: proto.StateUnread}
 			got, ok := retiredRetry(row, e)

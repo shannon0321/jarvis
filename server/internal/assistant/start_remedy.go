@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -77,7 +77,7 @@ func keptTabOf(t PlanTask, now time.Time) string {
 func (s *Service) remedyOf(ctx context.Context, id string) (Todo, *TaskPlan, int, error) {
 	todo, ok := s.todoNow(id)
 	if !ok {
-		return Todo{}, nil, 0, db.ErrTodoNotFound
+		return Todo{}, nil, 0, managerstore.ErrTodoNotFound
 	}
 	p, i, err := s.currentPlanAssignment(ctx, todo)
 	if err != nil {

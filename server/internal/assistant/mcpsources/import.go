@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/pasteparse"
 )
@@ -73,7 +73,7 @@ func (c *importCheck) standardTargets(raw json.RawMessage) []target {
 		return nil
 	}
 	if len(doc.Servers) > maxSources {
-		c.fault("$.mcpServers", db.ErrBrickLimit)
+		c.fault("$.mcpServers", managerstore.ErrBrickLimit)
 		return nil
 	}
 	targets := make([]target, 0, len(doc.Servers))
@@ -157,7 +157,7 @@ func (d *Domain) changeDocument(ctx context.Context, call assistantwire.ToolCall
 	if st == nil {
 		return nil, i18n.Err("assistant-mcp_sources.store")
 	}
-	rows, err := st.ExtensionBricks(ctx, db.BrickSource)
+	rows, err := st.ExtensionBricks(ctx, managerstore.BrickSource)
 	if err != nil {
 		return nil, err
 	}

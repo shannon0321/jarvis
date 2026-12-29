@@ -17,7 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/testhome"
@@ -60,7 +60,7 @@ func linkVersion(m *Machine) string {
 func linkToken(t *testing.T, h *Hub, machine string) (token, id string) {
 	t.Helper()
 	token, id = "jd_"+randomHex(24), "dev_"+randomHex(6)
-	dt := db.DeviceToken{ID: id, Name: "link", Kind: "link", Role: roleLink, MachineID: machine}
+	dt := hubstore.DeviceToken{ID: id, Name: "link", Kind: "link", Role: roleLink, MachineID: machine}
 	if err := h.store.CreateDeviceToken(context.Background(), dt, hashToken(token)); err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestLinkRefusesWhatItShouldNot(t *testing.T) {
 	h, _, srv := newLinkHub(t)
 	token, _ := linkToken(t, h, "laptop")
 	phone := "jd_" + randomHex(24)
-	_ = h.store.CreateDeviceToken(context.Background(), db.DeviceToken{ID: "dev_phone", Name: "iPhone", Kind: "phone", Role: roleFull}, hashToken(phone))
+	_ = h.store.CreateDeviceToken(context.Background(), hubstore.DeviceToken{ID: "dev_phone", Name: "iPhone", Kind: "phone", Role: roleFull}, hashToken(phone))
 	boxToken, _ := linkToken(t, h, "box")
 
 	for _, tc := range []struct {

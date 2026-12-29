@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -19,16 +19,16 @@ type workQuestionFlowStore struct {
 	askOutcomes chan string
 }
 
-func (s *workQuestionFlowStore) PutSessionWork(ctx context.Context, w db.SessionWork) error {
+func (s *workQuestionFlowStore) PutSessionWork(ctx context.Context, w managerstore.SessionWork) error {
 	return s.work.PutSessionWork(ctx, w)
 }
-func (s *workQuestionFlowStore) SessionWorks(ctx context.Context, since time.Time) ([]db.SessionWork, error) {
+func (s *workQuestionFlowStore) SessionWorks(ctx context.Context, since time.Time) ([]managerstore.SessionWork, error) {
 	return s.work.SessionWorks(ctx, since)
 }
 func (s *workQuestionFlowStore) PruneSessionWork(ctx context.Context, before time.Time) error {
 	return s.work.PruneSessionWork(ctx, before)
 }
-func (s *workQuestionFlowStore) AddWorkEvent(ctx context.Context, e db.WorkEvent) error {
+func (s *workQuestionFlowStore) AddWorkEvent(ctx context.Context, e managerstore.WorkEvent) error {
 	if err := s.work.AddWorkEvent(ctx, e); err != nil {
 		return err
 	}
@@ -42,7 +42,7 @@ func (s *workQuestionFlowStore) AddWorkEvent(ctx context.Context, e db.WorkEvent
 	}
 	return nil
 }
-func (s *workQuestionFlowStore) WorkEvents(ctx context.Context, since time.Time) ([]db.WorkEvent, error) {
+func (s *workQuestionFlowStore) WorkEvents(ctx context.Context, since time.Time) ([]managerstore.WorkEvent, error) {
 	return s.work.WorkEvents(ctx, since)
 }
 

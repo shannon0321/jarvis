@@ -12,18 +12,18 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/passwordpake"
 )
 
 type passwordMemStore struct {
 	*adminMemStore
-	password *db.ClientPassword
-	tokens   map[string]db.DeviceToken
+	password *hubstore.ClientPassword
+	tokens   map[string]hubstore.DeviceToken
 }
 
-func (s *passwordMemStore) ClientPassword(context.Context) (*db.ClientPassword, error) {
+func (s *passwordMemStore) ClientPassword(context.Context) (*hubstore.ClientPassword, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.password == nil {
@@ -32,7 +32,7 @@ func (s *passwordMemStore) ClientPassword(context.Context) (*db.ClientPassword, 
 	p := *s.password
 	return &p, nil
 }
-func (s *passwordMemStore) SaveClientPassword(_ context.Context, p db.ClientPassword, previous string, revoke bool) (bool, []string, error) {
+func (s *passwordMemStore) SaveClientPassword(_ context.Context, p hubstore.ClientPassword, previous string, revoke bool) (bool, []string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if passwordRevision(s.password) != previous {
@@ -48,7 +48,7 @@ func (s *passwordMemStore) SaveClientPassword(_ context.Context, p db.ClientPass
 	}
 	return true, ids, nil
 }
-func (s *passwordMemStore) IssuePasswordDevice(_ context.Context, revision string, d db.DeviceToken, hash string) (bool, error) {
+func (s *passwordMemStore) IssuePasswordDevice(_ context.Context, revision string, d hubstore.DeviceToken, hash string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.password == nil || !s.password.Enabled || s.password.Revision != revision {
@@ -57,7 +57,7 @@ func (s *passwordMemStore) IssuePasswordDevice(_ context.Context, revision strin
 	s.tokens[hash] = d
 	return true, nil
 }
-func (s *passwordMemStore) DeviceTokenByHash(_ context.Context, hash string) (*db.DeviceToken, error) {
+func (s *passwordMemStore) DeviceTokenByHash(_ context.Context, hash string) (*hubstore.DeviceToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, ok := s.tokens[hash]
@@ -71,11 +71,11 @@ func (s *passwordMemStore) TouchDeviceToken(context.Context, string) error { ret
 func passwordTestHub(t *testing.T) (*Hub, *passwordMemStore, *adminClient, *adminClient) {
 	t.Helper()
 	h, parent, _ := adminTestHub(t)
-	s := &passwordMemStore{adminMemStore: parent, tokens: map[string]db.DeviceToken{}}
+	s := &passwordMemStore{adminMemStore: parent, tokens: map[string]hubstore.DeviceToken{}}
 	h.store = s
 	setAdmin(h, AdminConfig{Access: accessLoopback})
 	cookie := "admin-test-cookie"
-	s.sessions[sha256Hex(cookie)] = db.AdminSession{IDHash: sha256Hex(cookie), CSRF: "csrf-test", ExpiresAt: time.Now().Add(time.Hour)}
+	s.sessions[sha256Hex(cookie)] = hubstore.AdminSession{IDHash: sha256Hex(cookie), CSRF: "csrf-test", ExpiresAt: time.Now().Add(time.Hour)}
 	// The existing admin guard also requires a configured administrator password.
 	s.hash = "configured-admin-password"
 	admin := &adminClient{t: t, h: h.routes(), remote: "127.0.0.1:1234", tls: true, csrf: "csrf-test", cookie: &http.Cookie{Name: compat.AdminCookieNames(true)[1], Value: cookie}}
@@ -206,9 +206,9 @@ func TestPasswordLoginProxyTLS(t *testing.T) {
 
 const browserLoginPath = "/api/v1/auth/password/browser"
 
-func browserHub(t *testing.T) (*Hub, *db.DB, *adminClient) {
+func browserHub(t *testing.T) (*Hub, *hubstore.Store, *adminClient) {
 	t.Helper()
-	store, err := db.Open(t.Context(), dbtest.Path(t), db.HubSet)
+	store, err := hubstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

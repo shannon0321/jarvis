@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -101,7 +101,7 @@ func wantShown(t *testing.T, e *todoEnv, when string, all []Todo, shown ...Todo)
 // extension's list and answer its routes; the health conversation's stays hidden, and so does one from a conversation
 // never noted. On the store the spaces outlive a restart of the manager.
 func TestQuietConversationsTasksStayShown(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		q := newQuietTasks(t, e)
 		all := []Todo{q.chat, q.main, q.led, q.health, q.ghost, q.own}
 		wantShown(t, e, "all listed", all, q.chat, q.main, q.led, q.own)
@@ -152,9 +152,9 @@ func TestQuietConversationsTasksStayShown(t *testing.T) {
 // and so is one listed in the space after it was noted outside it: on the store, a note outside the space is read back
 // rather than taken as it was written (convSpaceBook).
 func TestConversationSpaceHealthNoteWins(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		ctx := context.Background()
-		e.s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: "laptop", SessionID: "x", Space: testSpace}})
+		e.s.noteConversationSpaces(ctx, []managerstore.ConversationSpace{{MachineID: "laptop", SessionID: "x", Space: testSpace}})
 		chat := scopeSession("x", "Sleep", "")
 		chat.Assistant = true
 		e.sessions("server", chat) // listed outside the space on the assistant's computer
@@ -248,7 +248,7 @@ func keeps(t *testing.T, s *Service, ids ...string) map[string]bool {
 // (not while it is off), and its to-do stays hidden (fail closed). On the store the conversations are found by reading
 // the to-dos when the manager starts; in memory, by the verdict that could not tell them.
 func TestNeverNotedConversationsAreListedUntilNoted(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		ctx := context.Background()
 		clock := fakeBackfill(e.s)
 		setSettings(t, e.s, func(v *Settings) { v.Main = "conv1" })

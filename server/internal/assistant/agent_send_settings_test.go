@@ -8,7 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/workerror"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 
@@ -211,7 +211,7 @@ func TestSupervisedModelRecoveryCardKeepsOneAdjudicator(t *testing.T) {
 			id := s.openCard(c.MachineID, c, *w)
 			w.InteractionID = id
 			s.work.mu.Lock()
-			s.work.entries[[2]string{c.MachineID, c.SessionID}] = &db.SessionWork{
+			s.work.entries[[2]string{c.MachineID, c.SessionID}] = &managerstore.SessionWork{
 				MachineID: c.MachineID, SessionID: c.SessionID, TurnAt: now, UpdatedAt: now, InteractionID: id, Work: *w}
 			s.work.mu.Unlock()
 			ix := workCard(c.MachineID, c, *w, id)

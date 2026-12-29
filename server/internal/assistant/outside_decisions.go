@@ -22,7 +22,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
@@ -263,7 +263,7 @@ func (s *Service) raiseOutsideDecision(ctx context.Context, caller *outsideCalle
 		parent, ok := s.todoNow(todoID)
 		switch {
 		case !ok:
-			return nil, false, outsideErr(http.StatusNotFound, "todo_not_found", db.ErrTodoNotFound)
+			return nil, false, outsideErr(http.StatusNotFound, "todo_not_found", managerstore.ErrTodoNotFound)
 		case parent.DoneAt != nil:
 			return nil, false, outsideErr(http.StatusConflict, "todo_closed", errors.New("the to-do is closed"))
 		default:
@@ -277,11 +277,11 @@ func (s *Service) raiseOutsideDecision(ctx context.Context, caller *outsideCalle
 	// This row is the decision's one owner-facing home, not a quiet background
 	// round: it must be in Needs-you lists and badges. NoCard below only keeps
 	// the Lark retry from adding another card; the explicit decide push follows.
-	row := db.TodoRow{ID: askTodoID, Title: d.Reason, Notes: background, CreatedAt: now, UpdatedAt: now,
+	row := managerstore.TodoRow{ID: askTodoID, Title: d.Reason, Notes: background, CreatedAt: now, UpdatedAt: now,
 		Origin: origin, PartOf: todoID}
 	if _, err := s.insertTodo(ctx, row); err != nil {
 		var piece *pieceError
-		if errors.As(err, &piece) || errors.Is(err, db.ErrTodoNotFound) {
+		if errors.As(err, &piece) || errors.Is(err, managerstore.ErrTodoNotFound) {
 			return nil, false, outsideErr(http.StatusBadRequest, "invalid_todo", err)
 		}
 		return nil, false, outsideErr(http.StatusServiceUnavailable, "store_unavailable", err)
@@ -471,8 +471,8 @@ func (s *Service) recordOutsideDecision(ctx context.Context, id string, a *accep
 		return
 	}
 	at := decisionNow()
-	row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: a.Reason,
-		Choice: decisionText(choice), Source: db.DecisionManual, CreatedAt: at}
+	row := managerstore.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: a.Reason,
+		Choice: decisionText(choice), Source: managerstore.DecisionManual, CreatedAt: at}
 	if ok, err := s.insertDecision(ctx, st, row); err != nil {
 		s.logf("outside decision %s: record answer: %v", a.OutsideID, err)
 	} else if ok {
@@ -589,7 +589,7 @@ func (w roomWords) Drop(ctx context.Context, line string) error { return w.s.roo
 func (h decisionsHost) NoteTodo(ctx context.Context, id, line string) error {
 	t, _ := h.s.todoNow(id)
 	notes := strings.TrimSpace(t.Notes + "\n\n" + line)
-	_, err := h.s.editTodo(ctx, id, db.TodoEdit{Notes: &notes})
+	_, err := h.s.editTodo(ctx, id, managerstore.TodoEdit{Notes: &notes})
 	return err
 }
 
@@ -600,8 +600,8 @@ func (h decisionsHost) RecordDecision(ctx context.Context, id string, answer dec
 	if st == nil {
 		return errors.New("the to-dos are not stored")
 	}
-	row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: decisionText(answer.Question), Choice: decisionText(answer.Text),
-		Source: db.DecisionManual, SourceMessage: answer.ID, CreatedAt: decisionNow()}
+	row := managerstore.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: decisionText(answer.Question), Choice: decisionText(answer.Text),
+		Source: managerstore.DecisionManual, SourceMessage: answer.ID, CreatedAt: decisionNow()}
 	ok, err := h.s.insertDecision(ctx, st, row)
 	if err != nil {
 		return err

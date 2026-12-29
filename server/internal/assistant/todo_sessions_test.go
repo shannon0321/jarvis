@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -14,7 +14,7 @@ import (
 // or the agent that spawned them, the herdr marks.
 
 // seedTodos puts todos in the store before the assistant reads it.
-func seedTodos(t *testing.T, database *db.DB, rows ...db.TodoRow) {
+func seedTodos(t *testing.T, database *managerstore.Store, rows ...managerstore.TodoRow) {
 	t.Helper()
 	now := time.Now().UTC()
 	for _, r := range rows {
@@ -31,7 +31,7 @@ func seedTodos(t *testing.T, database *db.DB, rows ...db.TodoRow) {
 // them along (an agent linked by hand stays); unlinked, the agents it brought go.
 func TestTodoSpaceLinkAndUnlink(t *testing.T) {
 	database := todoTestDB(t)
-	seedTodos(t, database, db.TodoRow{ID: "td1", Title: "Todo 1"}, db.TodoRow{ID: "td2", Title: "Todo 2"})
+	seedTodos(t, database, managerstore.TodoRow{ID: "td1", Title: "Todo 1"}, managerstore.TodoRow{ID: "td2", Title: "Todo 2"})
 	e := newTodoEnv(t, database)
 	e.f.setSessions("macbook",
 		proto.Session{SessionID: "s1", Title: "Agent 1", SpaceName: "group/alpha", Status: proto.StatusWorking},
@@ -76,7 +76,7 @@ func TestTodoSpaceLinkAndUnlink(t *testing.T) {
 // back, unless linked by hand again; a done todo takes no more.
 func TestTodoSpaceAutoLinkAndDismissed(t *testing.T) {
 	database := todoTestDB(t)
-	seedTodos(t, database, db.TodoRow{ID: "t_main", Title: "Main Todo"}, db.TodoRow{ID: "t_other", Title: "Other Todo"})
+	seedTodos(t, database, managerstore.TodoRow{ID: "t_main", Title: "Main Todo"}, managerstore.TodoRow{ID: "t_other", Title: "Other Todo"})
 	e := newTodoEnv(t, database)
 	e.f.setSessions("macbook")
 	e.must("PUT", "/api/v1/todos/t_main/spaces/macbook/work", "")
@@ -122,7 +122,7 @@ func TestTodoSpaceAutoLinkAndDismissed(t *testing.T) {
 func TestTodoSpawnDerivation(t *testing.T) {
 	database := todoTestDB(t)
 	now := time.Now().UTC()
-	seedTodos(t, database, db.TodoRow{ID: "td_spawn", Title: "Spawn Task"}, db.TodoRow{ID: "td_done", Title: "Done Task", DoneAt: &now})
+	seedTodos(t, database, managerstore.TodoRow{ID: "td_spawn", Title: "Spawn Task"}, managerstore.TodoRow{ID: "td_done", Title: "Done Task", DoneAt: &now})
 	e := newTodoEnv(t, database)
 	e.f.setSessions("macbook", proto.Session{SessionID: "p1", Title: "Parent Agent", Status: proto.StatusWorking})
 	e.must("PUT", "/api/v1/todos/td_spawn/agents/macbook/p1", "")
@@ -163,7 +163,7 @@ func TestTodoSpawnDerivation(t *testing.T) {
 // another todo's, the old link is void.
 func TestTodoSpaceRename(t *testing.T) {
 	database := todoTestDB(t)
-	seedTodos(t, database, db.TodoRow{ID: "td_ren", Title: "Rename Test"}, db.TodoRow{ID: "t2", Title: "Todo 2"})
+	seedTodos(t, database, managerstore.TodoRow{ID: "td_ren", Title: "Rename Test"}, managerstore.TodoRow{ID: "t2", Title: "Todo 2"})
 	e := newTodoEnv(t, database)
 	e.f.setSessions("macbook", proto.Session{SessionID: "s1", SpaceID: "w_old", SpaceName: "old_name", Status: proto.StatusWorking})
 	e.must("PUT", "/api/v1/todos/td_ren/spaces/macbook/old_name", "")
@@ -190,7 +190,7 @@ func TestTodoSpaceRename(t *testing.T) {
 // Offline agents join nothing; a done todo reopened does not take back an agent that moved on meanwhile.
 func TestTodoOfflineAndReopen(t *testing.T) {
 	database := todoTestDB(t)
-	seedTodos(t, database, db.TodoRow{ID: "td_A", Title: "待办 A"}, db.TodoRow{ID: "td_B", Title: "待办 B"})
+	seedTodos(t, database, managerstore.TodoRow{ID: "td_A", Title: "待办 A"}, managerstore.TodoRow{ID: "td_B", Title: "待办 B"})
 	e := newTodoEnv(t, database)
 	e.f.setSessions("macbook",
 		proto.Session{SessionID: "s_off", SpaceName: "sp", Status: proto.StatusOffline},
@@ -213,7 +213,7 @@ func TestTodoOfflineAndReopen(t *testing.T) {
 // the new one: in the list, the report and the store, after the next list and a reload, and when the done todo is
 // renamed or reopened (#2904).
 func TestTodoAutoLinkReleasesTheDoneTodo(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		a, b := e.create("A"), e.create("B")
 		e.f.setSessions("macbook", proto.Session{SessionID: "s1", Title: "Agent 1", Status: proto.StatusWorking})
 		e.must("PUT", "/api/v1/todos/"+a.ID+"/spaces/macbook/work", "")
@@ -275,7 +275,7 @@ func TestTodoAutoLinkReleasesTheDoneTodo(t *testing.T) {
 // back.
 func TestTodoImmediateUnlinkRaceDoesNotReviveLink(t *testing.T) {
 	database := todoTestDB(t)
-	seedTodos(t, database, db.TodoRow{ID: "t_race", Title: "Race Todo"})
+	seedTodos(t, database, managerstore.TodoRow{ID: "t_race", Title: "Race Todo"})
 	e := newTodoEnv(t, database)
 	e.f.setSessions("macbook")
 	e.must("PUT", "/api/v1/todos/t_race/spaces/macbook/workspace_race", "")
@@ -302,7 +302,7 @@ func TestTodoImmediateUnlinkRaceDoesNotReviveLink(t *testing.T) {
 // Linking a whole workspace keeps an agent linked by hand as it was, and unlinking it keeps that agent.
 func TestTodoSpaceGroupLinkKeepsManualLink(t *testing.T) {
 	database := todoTestDB(t)
-	seedTodos(t, database, db.TodoRow{ID: "td_grp", Title: "Group Todo"})
+	seedTodos(t, database, managerstore.TodoRow{ID: "td_grp", Title: "Group Todo"})
 	e := newTodoEnv(t, database)
 	e.f.setSessions("macbook", proto.Session{SessionID: "s_manual", SpaceName: "proj_x", Status: proto.StatusWorking})
 	e.must("PUT", "/api/v1/todos/td_grp/agents/macbook/s_manual", "")
@@ -359,7 +359,7 @@ func TestTodoTokensSyncToNode(t *testing.T) {
 func TestTodoTokensAfterARestart(t *testing.T) {
 	database := todoTestDB(t)
 	now := time.Now().UTC()
-	seedTodos(t, database, db.TodoRow{ID: "td_restart", Title: "重启恢复测试"})
+	seedTodos(t, database, managerstore.TodoRow{ID: "td_restart", Title: "重启恢复测试"})
 	if _, err := database.LinkTodoAgentWithSource(context.Background(), "td_restart", "macbook", "s1", "Agent 1", "/cwd", "claude", "", "manual", "", now); err != nil {
 		t.Fatal(err)
 	}

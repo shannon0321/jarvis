@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Information categories for tracks and conversations (#13246): a conversation carries its track's default categories
@@ -19,16 +19,16 @@ const infoCategoryStoreTimeout = 5 * time.Second
 type infoCategoryStore interface {
 	AddInfoCategories(ctx context.Context, kind, ref string, cats []string, by, model string) error
 	RemoveInfoCategories(ctx context.Context, kind, ref string, cats []string) error
-	InfoCategories(ctx context.Context, kind string, refs []string) (map[string][]db.InfoCategory, error)
+	InfoCategories(ctx context.Context, kind string, refs []string) (map[string][]managerstore.InfoCategory, error)
 }
 
-var _ infoCategoryStore = (*db.DB)(nil)
+var _ infoCategoryStore = (*managerstore.Store)(nil)
 
 // Who tags a category (assistant_info_categories.by): the user is the only one who takes one away.
 const (
 	infoTaggedByAgent = "agent"
 	infoTaggedByRule  = "rule"
-	infoTaggedByUser  = db.InfoCategoryByUser
+	infoTaggedByUser  = managerstore.InfoCategoryByUser
 )
 
 // normalCategories are cats as the manager keeps them: known ones only, each once, in order. ok is false when one was
@@ -63,7 +63,7 @@ func (s *Service) categoryStateIn(ctx context.Context, sid, space string, known 
 	ok = known && registered
 	if st, durable := s.store().(infoCategoryStore); durable && sid != "" {
 		rctx, cancel := context.WithTimeout(ctx, infoCategoryStoreTimeout)
-		rows, err := st.InfoCategories(rctx, db.InfoCategoryConversation, []string{sid})
+		rows, err := st.InfoCategories(rctx, managerstore.InfoCategoryConversation, []string{sid})
 		cancel()
 		if err != nil {
 			s.logf("info categories: read %s: %v", sid, err)

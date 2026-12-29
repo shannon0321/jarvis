@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -94,7 +94,7 @@ func TestDirectOwnerResumesOnInteractionCloseAndStopsOnUnknown(t *testing.T) {
 	d.heldWake("mac")
 	heldIdle(t, d)
 	heldTicks(t, d, 2)
-	if rows := store.all(); len(rows) != 1 || rows[0].Failure != db.HeldUnclear || len(node.sent()) != 2 {
+	if rows := store.all(); len(rows) != 1 || rows[0].Failure != managerstore.HeldUnclear || len(node.sent()) != 2 {
 		t.Fatalf("after interaction closed: attempts=%v, want one uncertain retry", node.sent())
 	}
 }
@@ -321,7 +321,7 @@ func TestInteractionHeldOpRetriesAfterBusyOnTurnResume(t *testing.T) {
 
 	// The busy refusal must keep the op waiting rather than permanently failing it as refused.
 	rows := store.all()
-	if len(rows) != 1 || rows[0].State != db.HeldWaiting || rows[0].Failure != "" {
+	if len(rows) != 1 || rows[0].State != managerstore.HeldWaiting || rows[0].Failure != "" {
 		t.Fatalf("after busy refusal: rows = %+v, want single HeldWaiting with empty Failure", rows)
 	}
 	if got := attempts.Load(); got != 1 {
@@ -358,7 +358,7 @@ func TestCancelPendingAgentSendsOnlyWithdrawsWaitingAutomation(t *testing.T) {
 		{"other", "one", "agent-send-4", true}, {"box", "one", "agent-send-owner", false}, {"box", "one", "a2a-message", true},
 	} {
 		raw, _ := json.Marshal(heldEnvelope{Interaction: row.guarded})
-		if _, _, err := store.HoldOperation(ctx, db.HeldOperation{Kind: db.HeldKindMessage, MachineID: row.machine, SessionID: row.session, OpID: row.id, Call: raw, HeldAt: time.Now()}); err != nil {
+		if _, _, err := store.HoldOperation(ctx, managerstore.HeldOperation{Kind: managerstore.HeldKindMessage, MachineID: row.machine, SessionID: row.session, OpID: row.id, Call: raw, HeldAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}

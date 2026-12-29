@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	pserve "github.com/shannon0321/jarvis/server/internal/extension/serve"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
@@ -179,7 +179,7 @@ func TestAttachedPackageKeepsItsPackageAndGetsAScopedToken(t *testing.T) {
 	// outright, with the call scope of the extension itself, gets past the auth; nor an extension's principal past
 	// the routes.
 	named := h.extTokens.issue("other", "Other", append(extension.EveryScope(), extension.ScopeAgentsPermissionMode, extension.ScopeCallPrefix+"scoped"))
-	t.Cleanup(func() { h.extTokens.revoke("other", db.ExtensionTokenStopped) })
+	t.Cleanup(func() { h.extTokens.revoke("other", managerstore.ExtensionTokenStopped) })
 	for _, path := range []string{"/api/v1/extensions/scoped/-/attach", "/api/v1/extensions/scoped/-/detach", "/api/v1/extensions/other/-/attach"} {
 		for _, tk := range []string{tok, named} {
 			if code, out := call(t, mux, "POST", path, tk, source); code != 403 || out["code"] != "permission_denied" || out["scope"] != nil {

@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/fleettext"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -189,7 +189,7 @@ func TestTaskStartKeepsTheWholeEnglishRefusal(t *testing.T) {
 // A todo's agent that the terminal could not start (one the app started, answered at once) keeps the same sentence as
 // the session list, not the node's English: in memory and in the store.
 func TestTodoAgentKeepsTheWordedStartError(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		e.f.setSessions("macbook", proto.Session{SessionID: "s1", Launcher: "work", Starting: true, Cwd: "/code", Agent: "claude"})
 		todo := e.create("todo A")
 		e.must("PUT", "/api/v1/todos/"+todo.ID+"/agents/macbook/s1", "")

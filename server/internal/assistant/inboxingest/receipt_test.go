@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The response of a push is what it was before the ledger: the receipt changes no byte of it.
@@ -83,8 +83,8 @@ func TestMainDeliveryReceipt(t *testing.T) {
 func TestAFiledPushDoesNotGoToMain(t *testing.T) {
 	t.Parallel()
 	st, del := newFakeStore(), &fakeDeliverer{target: MainTarget{MachineID: "m1", SessionID: "s1"}}
-	rule := db.InboxDelivery{RuleID: "fold", ItemID: ItemID("ci", "run-4"), Version: "v", State: assistantwire.InboxDeliveryDelivered}
-	mux := newTestMux(t, st, &fakeBook{plan: db.InboxPlan{Archive: true, Deliveries: []db.InboxDelivery{rule}}}, del)
+	rule := managerstore.InboxDelivery{RuleID: "fold", ItemID: ItemID("ci", "run-4"), Version: "v", State: assistantwire.InboxDeliveryDelivered}
+	mux := newTestMux(t, st, &fakeBook{plan: managerstore.InboxPlan{Archive: true, Deliveries: []managerstore.InboxDelivery{rule}}}, del)
 	body := `{"source":"ci","external_id":"run-4","sender":"CI","content":"Noise","deliver_to_main":true}`
 	const want = `"main_delivery":{"requested":true,"status":"skipped","code":"gate_archived"}}`
 	for _, status := range []int{http.StatusCreated, http.StatusOK} {

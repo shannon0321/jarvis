@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func (q Inventory) ParentID(id string) string {
@@ -56,7 +56,7 @@ func (q Inventory) Around(heads map[string]bool) map[string]bool {
 func (q Inventory) OpenGroup(root, title string, pure func(Todo) bool) string {
 	var match string
 	for id, t := range q.Entries() {
-		if t.PartOf == root && t.DoneAt == nil && !t.Cancelled() && t.DoneBy != db.DoneBySuperseded &&
+		if t.PartOf == root && t.DoneAt == nil && !t.Cancelled() && t.DoneBy != managerstore.DoneBySuperseded &&
 			strings.EqualFold(t.Title, title) && (match == "" || id < match) && (q.HasChildren(id) || pure(*t)) {
 			match = id
 		}

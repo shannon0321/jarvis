@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestExpiredQuestionDeadlineStillNeedsOwnerDecision(t *testing.T) {
@@ -32,7 +32,7 @@ func TestExpiredQuestionDeadlineStillNeedsOwnerDecision(t *testing.T) {
 			}
 			waitFor(t, "the owner's complete answer is delivered", func() bool { return len(again.told("c1x1x1")) == 1 })
 			rows, err := database.ListTodoDecisions(context.Background(), todo.ID, true)
-			if err != nil || len(rows) != 1 || rows[0].Source != db.DecisionManual || rows[0].Choice != "Wait" ||
+			if err != nil || len(rows) != 1 || rows[0].Source != managerstore.DecisionManual || rows[0].Choice != "Wait" ||
 				len(again.told("c1x1x1")) != 1 || again.get(todo.ID).DoneAt == nil {
 				t.Fatalf("only the owner's decision may finish this question: rows=%+v err=%v", rows, err)
 			}

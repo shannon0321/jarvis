@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -37,12 +37,12 @@ func (c *testClock) Ticker(time.Duration) (<-chan time.Time, func()) {
 }
 
 type testStore struct {
-	*db.DB
+	*managerstore.Store
 	updates chan struct{}
 }
 
-func (s *testStore) A2AUpdate(ctx context.Context, row db.A2ARow, next *time.Time) (bool, error) {
-	ok, err := s.DB.A2AUpdate(ctx, row, next)
+func (s *testStore) A2AUpdate(ctx context.Context, row managerstore.A2ARow, next *time.Time) (bool, error) {
+	ok, err := s.Store.A2AUpdate(ctx, row, next)
 	if ok {
 		select {
 		case s.updates <- struct{}{}:
@@ -52,8 +52,8 @@ func (s *testStore) A2AUpdate(ctx context.Context, row db.A2ARow, next *time.Tim
 	return ok, err
 }
 
-func (s *testStore) A2ACreate(ctx context.Context, row db.A2ARow) (*db.A2ARow, error) {
-	created, err := s.DB.A2ACreate(ctx, row)
+func (s *testStore) A2ACreate(ctx context.Context, row managerstore.A2ARow) (*managerstore.A2ARow, error) {
+	created, err := s.Store.A2ACreate(ctx, row)
 	if err == nil {
 		select {
 		case s.updates <- struct{}{}:
@@ -110,12 +110,12 @@ type a2aTestHub struct {
 
 func a2aFixture(t *testing.T) (*Domain, *a2aTestHub, *testStore, assistantwire.A2AConfig, Caller, Ref) {
 	t.Helper()
-	database, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	database, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	st := &testStore{DB: database, updates: make(chan struct{}, 1)}
+	st := &testStore{Store: database, updates: make(chan struct{}, 1)}
 	cfg := assistantwire.A2AConfig{}
 	from, to := Ref{"mac", "caller-0001"}, Ref{"box", "runtime.worker-0001"}
 	h := &a2aTestHub{

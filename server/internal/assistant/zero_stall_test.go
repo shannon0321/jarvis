@@ -9,7 +9,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -345,7 +345,7 @@ func TestMainWarningPreservesUndeliveredSupervisorFault(t *testing.T) {
 }
 
 func TestStallWatchWarnsMainWithoutEvictingAnUnlistedSupervisor(t *testing.T) {
-	s, f := newQuietServiceOn(t, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
+	s, f := newQuietServiceOn(t, &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}})
 	ctx := t.Context()
 	startTaskLeader(t, s, f)
 	w := planWorker(t, s, f, nil)
@@ -861,7 +861,7 @@ func TestParentGoalWithOpenPartsIsNotFlaggedTaskStalled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.editTodo(ctx, part.ID, db.TodoEdit{PartOf: &parent.ID}); err != nil {
+	if _, err := s.editTodo(ctx, part.ID, managerstore.TodoEdit{PartOf: &parent.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.superviseTodo(ctx, part.ID, "box/leader01", []string{"Fix merged"}, 15); err != nil {
@@ -886,7 +886,7 @@ func TestParentGoalWithOpenPartsIsNotFlaggedTaskStalled(t *testing.T) {
 	}
 	// Once all child parts close, an unclosed parent goal without a check is watched normally again.
 	doneAt := now.Add(11 * time.Minute)
-	if _, err := s.editTodo(ctx, part.ID, db.TodoEdit{Done: new(true)}); err != nil {
+	if _, err := s.editTodo(ctx, part.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	s.superviseWatch(ctx, doneAt)

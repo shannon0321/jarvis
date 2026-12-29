@@ -2,7 +2,7 @@ package todo
 
 import (
 	"context"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"slices"
 	"time"
@@ -10,9 +10,9 @@ import (
 
 // WorkspaceLinksToKeep returns the links of to-do id through space key (computer machine) whose directory is in an assistant space
 // (identity.InSpace: any space counts, which only keeps more), kept at at: a space's unlink, move or void, which deletes
-// the others, keeps them, in its own write (db.KeptLinks), so what the to-do had stays told (todoVerdicts). The caller holds the write order.
-func (b *Book) WorkspaceLinksToKeep(id, machine, key string, at time.Time) db.KeptLinks {
-	keep := db.KeptLinks{At: at}
+// the others, keeps them, in its own write (managerstore.KeptLinks), so what the to-do had stays told (todoVerdicts). The caller holds the write order.
+func (b *Book) WorkspaceLinksToKeep(id, machine, key string, at time.Time) managerstore.KeptLinks {
+	keep := managerstore.KeptLinks{At: at}
 	todoRead := b.Read()
 	if t := todoRead.Item(id); t != nil {
 		for _, a := range t.Agents {
@@ -28,7 +28,7 @@ func (b *Book) WorkspaceLinksToKeep(id, machine, key string, at time.Time) db.Ke
 // KeepWorkspaceLinks takes to-do id's links keep names through space key off the space in memory once the store kept
 // them: released and dismissed as a run taken off by hand is (the apps' row leaves them out, as it now has no such
 // run). The caller holds the to-dos' lock.
-func (w Edit) KeepWorkspaceLinks(id, machine, key string, keep db.KeptLinks) {
+func (w Edit) KeepWorkspaceLinks(id, machine, key string, keep managerstore.KeptLinks) {
 	t := w.Item(id)
 	if t == nil || len(keep.Sessions) == 0 {
 		return
@@ -54,8 +54,8 @@ func (w Edit) KeepWorkspaceLinks(id, machine, key string, keep db.KeptLinks) {
 
 // WorkspaceStore commits workspace ownership using the current Todo store.
 type WorkspaceStore interface {
-	LinkTodoSpace(ctx context.Context, todoID, machineID, space string, linkedAt time.Time, keep db.KeptLinks) (string, error)
-	UnlinkTodoSpace(ctx context.Context, todoID, machineID, space string, keep db.KeptLinks) error
+	LinkTodoSpace(ctx context.Context, todoID, machineID, space string, linkedAt time.Time, keep managerstore.KeptLinks) (string, error)
+	UnlinkTodoSpace(ctx context.Context, todoID, machineID, space string, keep managerstore.KeptLinks) error
 }
 
 // LinkWorkspace commits the move and publishes the workspace and agent indexes.
@@ -71,7 +71,7 @@ func (b *Book) LinkWorkspace(ctx context.Context, store func() WorkspaceStore, t
 	todoRead := b.Read()
 	holder := todoRead.WorkspaceOwner(spKey)
 	todoRead.Close()
-	var keep db.KeptLinks
+	var keep managerstore.KeptLinks
 	if holder != "" && holder != todoID {
 		keep = b.WorkspaceLinksToKeep(holder, mid, spKey, now)
 	}
@@ -92,10 +92,10 @@ func (b *Book) LinkWorkspace(ctx context.Context, store func() WorkspaceStore, t
 		done := ok && t.DoneAt != nil
 		todoRead.Close()
 		if !ok {
-			return time.Time{}, db.ErrTodoNotFound
+			return time.Time{}, managerstore.ErrTodoNotFound
 		}
 		if done {
-			return time.Time{}, db.ErrTodoCompleted
+			return time.Time{}, managerstore.ErrTodoCompleted
 		}
 	}
 
@@ -168,7 +168,7 @@ func (b *Book) UnlinkWorkspace(ctx context.Context, store func() WorkspaceStore,
 	}
 	todoRead.Close()
 	if !spFound {
-		return db.ErrTodoNotFound
+		return managerstore.ErrTodoNotFound
 	}
 	now := time.Now().UTC()
 	keep := b.WorkspaceLinksToKeep(todoID, mid, spKey, now) // they stay, in the same write

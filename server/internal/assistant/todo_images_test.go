@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -92,7 +92,7 @@ func checkTodoImageViews(t *testing.T, got []todoImageView, want []map[string]an
 }
 
 func TestTodoImagesCreateReadAndReload(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		images := []map[string]any{
 			todoImageInput("d0000000-0000-4000-8000-000000000001", "image/png", pngData(t, 2, 3)),
 			todoImageInput("d0000000-0000-4000-8000-000000000002", "image/jpeg", jpegData(t, 2, 3)),

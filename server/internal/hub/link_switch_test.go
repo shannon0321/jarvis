@@ -18,7 +18,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -33,7 +33,7 @@ func newSwitchOp() string { return "ls_" + randomHex(8) }
 
 // clearSwitchIDs forgets what an earlier test left of these computers: trust rows, credentials, open codes, a switch
 // under way.
-func clearSwitchIDs(t *testing.T, database *db.DB) {
+func clearSwitchIDs(t *testing.T, database *hubstore.Store) {
 	t.Helper()
 	ctx := context.Background()
 	for _, id := range switchTestIDs {
@@ -72,7 +72,7 @@ const switchHubJSON = `{"token":"t","public_url":"https://hub.example.com","mach
 
 // switchHub is a running hub (its manager has the entries) behind an https public_url, so a Persona Link can pair, with
 // the database and switchMachines in hub.json, all confirmed and reported by their manager; its log is kept.
-func switchHub(t *testing.T) (*Hub, *db.DB, *syncLog) {
+func switchHub(t *testing.T) (*Hub, *hubstore.Store, *syncLog) {
 	t.Helper()
 	database := testDB(t)
 	clearSwitchIDs(t, database)
@@ -334,7 +334,7 @@ func TestLinkSwitchBeginRefusals(t *testing.T) {
 	switchOp := newSwitchOp() // the audit outlives a run, and an operation id is used once
 	h, database, _ := switchHub(t)
 	ctx := context.Background()
-	other := &busConn{ident: db.BusIdentity{ID: "m-0d0d0d"}}
+	other := &busConn{ident: hubstore.BusIdentity{ID: "m-0d0d0d"}}
 	begin := func(c *busConn, mid, host string) error {
 		_, err := busBegin(h, c, devicewire.LinkSwitchBegin{MachineID: mid, Operation: switchOp, SSHHost: host})
 		return err
@@ -357,7 +357,7 @@ func TestLinkSwitchBeginRefusals(t *testing.T) {
 	h.cfg.PublicURL = "https://hub.example.com"
 
 	// A credential already, or a code not used yet.
-	if err := database.CreateDeviceToken(ctx, db.DeviceToken{ID: "dev_lswbox", Name: "link", Kind: "link", Role: roleLink, MachineID: "lsw-box"},
+	if err := database.CreateDeviceToken(ctx, hubstore.DeviceToken{ID: "dev_lswbox", Name: "link", Kind: "link", Role: roleLink, MachineID: "lsw-box"},
 		hashToken("jd_lsw-box-old")); err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestLinkSwitchBeginComparesTheEntry(t *testing.T) {
 }
 
 // noCodeStore refuses to keep a pairing code.
-type noCodeStore struct{ *db.DB }
+type noCodeStore struct{ *hubstore.Store }
 
 func (noCodeStore) CreatePairToken(context.Context, string, time.Time, string) error {
 	return errors.New("the database refused")
@@ -547,7 +547,7 @@ func TestLinkSwitchRollbackWithoutItsHash(t *testing.T) {
 func TestLinkSwitchEndRefusals(t *testing.T) {
 	h, _, _ := switchHub(t)
 	op := newSwitchOp()
-	other := &busConn{ident: db.BusIdentity{ID: "m-0d0d0d"}}
+	other := &busConn{ident: hubstore.BusIdentity{ID: "m-0d0d0d"}}
 	refusedWith(t, "another manager's", busEnd(h, other, devicewire.LinkSwitchEnd{MachineID: "lsw-box", Operation: op,
 		Outcome: devicewire.LinkSwitchRolledBack}), devicewire.LinkSwitchCodeNoMachine)
 	refusedWith(t, "an unknown outcome", busEnd(h, nil, devicewire.LinkSwitchEnd{MachineID: "lsw-box", Operation: op, Outcome: "maybe"}),
@@ -638,7 +638,7 @@ func TestLinkSwitchRollbackAfterSuccessIsRefused(t *testing.T) {
 		Outcome: devicewire.LinkSwitchSucceeded}); err != nil {
 		t.Fatal(err)
 	}
-	other := &busConn{ident: db.BusIdentity{ID: "m-0d0d0d"}}
+	other := &busConn{ident: hubstore.BusIdentity{ID: "m-0d0d0d"}}
 	tries := func() {
 		t.Helper()
 		for _, c := range []struct {

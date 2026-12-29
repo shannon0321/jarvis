@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -14,8 +14,8 @@ import (
 // the others by agent).
 type usageBackfillMemStore struct {
 	*memStore
-	record  db.UsageBackfill
-	records map[string]db.UsageBackfill
+	record  managerstore.UsageBackfill
+	records map[string]managerstore.UsageBackfill
 	puts    []usageBackfillPut
 }
 
@@ -26,8 +26,8 @@ type usageBackfillPut struct {
 	done    bool
 }
 
-func (s *usageBackfillMemStore) UsageBackfill(_ context.Context, _, agent string) (db.UsageBackfill, error) {
-	if rec := db.UsageBackfillRecord(agent); rec != "" {
+func (s *usageBackfillMemStore) UsageBackfill(_ context.Context, _, agent string) (managerstore.UsageBackfill, error) {
+	if rec := managerstore.UsageBackfillRecord(agent); rec != "" {
 		return s.records[rec], nil
 	}
 	return s.record, nil
@@ -99,8 +99,8 @@ func TestPutUsageBackfill(t *testing.T) {
 // any other agent's a record of its own, from the history's start or after its last hour stored.
 func TestUsageBackfillStatusByAgent(t *testing.T) {
 	now := time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)
-	st := &usageBackfillMemStore{memStore: newMemStore(), record: db.UsageBackfill{Done: now.Add(-time.Hour)},
-		records: map[string]db.UsageBackfill{"omp": {Through: time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC)}}}
+	st := &usageBackfillMemStore{memStore: newMemStore(), record: managerstore.UsageBackfill{Done: now.Add(-time.Hour)},
+		records: map[string]managerstore.UsageBackfill{"omp": {Through: time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC)}}}
 	d := New(Options{Hub: &fakeHost{}, Store: st})
 	out, err := d.usageBackfillStatus(context.Background(), "a", json.RawMessage(`{"agents":["claude","codex","pi","omp"]}`), now)
 	if err != nil || out["done"] != true {

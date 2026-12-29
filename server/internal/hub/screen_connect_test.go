@@ -18,7 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -113,9 +113,9 @@ func TestTheLiveScreenIsTheRawStream(t *testing.T) {
 	} {
 		t.Run(tc.why, func(t *testing.T) {
 			h := newTestHub(t)
-			h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+			h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 			tok := "jd_" + randomHex(24)
-			_ = h.store.CreateDeviceToken(context.Background(), db.DeviceToken{ID: "dev", Name: "Browser", Kind: "web", Role: roleFull}, hashToken(tok))
+			_ = h.store.CreateDeviceToken(context.Background(), hubstore.DeviceToken{ID: "dev", Name: "Browser", Kind: "web", Role: roleFull}, hashToken(tok))
 			var mu sync.Mutex
 			var asked map[string]any
 			var askedMethod string
@@ -181,9 +181,9 @@ func TestARefusedVideoDialClosesWithItsReasonWhenAsked(t *testing.T) {
 	}{{"busy", http.StatusTooManyRequests}, {"not_signed_in", http.StatusForbidden}, {"video_unavailable", http.StatusServiceUnavailable}} {
 		t.Run(tc.code, func(t *testing.T) {
 			h := newTestHub(t)
-			h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+			h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 			tok := "jd_" + randomHex(24)
-			_ = h.store.CreateDeviceToken(context.Background(), db.DeviceToken{ID: "dev", Name: "Browser", Kind: "web", Role: roleFull}, hashToken(tok))
+			_ = h.store.CreateDeviceToken(context.Background(), hubstore.DeviceToken{ID: "dev", Name: "Browser", Kind: "web", Role: roleFull}, hashToken(tok))
 			screenNode(t, h, echoVNC(t), tc.code, func(string, map[string]any) {})
 			srv := httptest.NewServer(h.routes())
 			t.Cleanup(srv.Close)

@@ -9,11 +9,12 @@ import (
 	"github.com/shannon0321/jarvis/sdk/go/wire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // seedLiveCard stores a live card and its feed item, the rows an earlier build's tool left behind.
-func seedLiveCard(ctx context.Context, database *db.DB, v db.AssistantViewRow, feed db.FeedRow) error {
+func seedLiveCard(ctx context.Context, database *managerstore.Store, v managerstore.AssistantViewRow, feed managerstore.FeedRow) error {
 	if len(feed.Body) == 0 {
 		feed.Body = json.RawMessage(`{}`)
 	}
@@ -28,7 +29,7 @@ func seedLiveCard(ctx context.Context, database *db.DB, v db.AssistantViewRow, f
 	})
 }
 
-func bumpLiveCard(ctx context.Context, database *db.DB, conversation, id string, view json.RawMessage, at time.Time) error {
+func bumpLiveCard(ctx context.Context, database *managerstore.Store, conversation, id string, view json.RawMessage, at time.Time) error {
 	return database.Transaction(ctx, func(tx *db.Tx) error {
 		var version int64
 		return tx.QueryRow(ctx, `UPDATE assistant_views SET view = $3, version = version + 1, updated_at = $4
@@ -40,7 +41,7 @@ func bumpLiveCard(ctx context.Context, database *db.DB, conversation, id string,
 func TestLiveCardsPersistAcrossAssistantRestart(t *testing.T) {
 	url := dbtest.Path(t)
 	ctx := context.Background()
-	database, err := db.Open(ctx, url, db.ManagerSet)
+	database, err := managerstore.Open(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,9 +51,9 @@ func TestLiveCardsPersistAcrossAssistantRestart(t *testing.T) {
 	f.setSessions("server", proto.Session{SessionID: conversation, Assistant: true})
 	at := time.Now().UTC()
 	id := "view_" + randomHex(8)
-	card := db.AssistantViewRow{ID: id, Conversation: conversation, MachineID: "server", Version: 1, CreatedAt: at, UpdatedAt: at,
+	card := managerstore.AssistantViewRow{ID: id, Conversation: conversation, MachineID: "server", Version: 1, CreatedAt: at, UpdatedAt: at,
 		View: json.RawMessage(`{"fallback":"Before","sections":[]}`)}
-	if err := seedLiveCard(ctx, database, card, db.FeedRow{ID: "feed_" + id, Conversation: conversation, Kind: "view", Ref: id, At: at}); err != nil {
+	if err := seedLiveCard(ctx, database, card, managerstore.FeedRow{ID: "feed_" + id, Conversation: conversation, Kind: "view", Ref: id, At: at}); err != nil {
 		t.Fatal(err)
 	}
 	if err := bumpLiveCard(ctx, database, conversation, id, json.RawMessage(`{"fallback":"After","sections":[]}`), at.Add(time.Second)); err != nil {
@@ -81,8 +82,8 @@ func TestViewsSnapshotFollowsAnotherProcess(t *testing.T) {
 	f := newFakeHub().withMachine()
 	conversation := "view-test-" + randomHex(8)
 	f.setSessions("server", proto.Session{SessionID: conversation, Assistant: true})
-	open := func() (*Service, *db.DB) {
-		database, err := db.Open(ctx, url, db.ManagerSet)
+	open := func() (*Service, *managerstore.Store) {
+		database, err := managerstore.Open(ctx, url)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,9 +94,9 @@ func TestViewsSnapshotFollowsAnotherProcess(t *testing.T) {
 	_, green := open()
 	at := time.Now().UTC()
 	id := "view_" + randomHex(8)
-	card := db.AssistantViewRow{ID: id, Conversation: conversation, MachineID: "server", Version: 1, CreatedAt: at, UpdatedAt: at,
+	card := managerstore.AssistantViewRow{ID: id, Conversation: conversation, MachineID: "server", Version: 1, CreatedAt: at, UpdatedAt: at,
 		View: json.RawMessage(`{"fallback":"Before","sections":[]}`)}
-	if err := seedLiveCard(ctx, green, card, db.FeedRow{ID: "feed_" + id, Conversation: conversation, Kind: "view", Ref: id, At: at}); err != nil {
+	if err := seedLiveCard(ctx, green, card, managerstore.FeedRow{ID: "feed_" + id, Conversation: conversation, Kind: "view", Ref: id, At: at}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := func() wire.AssistantView {

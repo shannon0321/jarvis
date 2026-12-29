@@ -17,7 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
 	"github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/egressguard"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
@@ -227,12 +227,12 @@ func (d *Domain) manage(ctx context.Context, machine, session string, raw json.R
 		return nil, errControl
 	}
 	c := ConnectionChange{OperationID: "pair_" + d.random(16), PeerID: v.ID, Generation: gen, ConfigVersion: ver, Action: action, Name: v.Name, TrustZone: v.Trust, Binding: v.Binding, CardURL: v.Card, Endpoint: v.Endpoint, ExpiresAt: d.now().Add(10 * time.Minute),
-		Watch: db.ConnectionWatch{Machine: machine, Session: session, Instance: instance(row)}}
+		Watch: managerstore.ConnectionWatch{Machine: machine, Session: session, Instance: instance(row)}}
 	c.Source = input
 	c.Issuer, c.Manager = matches.Issuer, matches.ManagerID
 	c.Proof = proof.Digest + "/" + proof.Generation
 	if ver > 0 {
-		err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+		err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 			p, found, err := tx.Peer(v.ID)
 			if err != nil || !found || p.ConfigVersion != ver || p.IdentityGeneration != gen {
 				return errStaleConnection
@@ -477,7 +477,7 @@ func (d *Domain) attachGrant(ctx context.Context, operation, id string) error {
 	if err != nil {
 		return err
 	}
-	return st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	return st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		p, found, err := tx.Peer(op.PeerID)
 		if err != nil || !found || p.Enabled || p.IdentityGeneration != op.Generation || p.ConfigVersion != op.ConfigVersion+1 {
 			return errStaleConnection
@@ -500,7 +500,7 @@ func (d *Domain) attachGrant(ctx context.Context, operation, id string) error {
 }
 
 type watchStore interface {
-	DueConnections(context.Context, time.Time) ([]db.ConnectionWatch, error)
+	DueConnections(context.Context, time.Time) ([]managerstore.ConnectionWatch, error)
 	DeliveredConnection(context.Context, string) error
 }
 

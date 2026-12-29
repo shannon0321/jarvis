@@ -15,7 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
@@ -368,7 +368,7 @@ func builtinCode(ctx context.Context, cfg *Config) (string, time.Time, error) {
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	database, err := db.Open(ctx, path, db.HubSet)
+	database, err := hubstore.Open(ctx, path)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -386,7 +386,7 @@ func voidBuiltinCode(ctx context.Context, cfg *Config, code string) error {
 	if err != nil {
 		return err
 	}
-	database, err := db.Open(ctx, path, db.HubSet)
+	database, err := hubstore.Open(ctx, path)
 	if err != nil {
 		return err
 	}

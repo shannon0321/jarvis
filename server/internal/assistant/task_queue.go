@@ -8,7 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -296,10 +296,10 @@ func (s *Service) endQueuedStart(ctx context.Context, p *TaskPlan, i int, pt Pla
 
 // taskQueueStore lists recently updated or durably queued plans whose task blobs may hold admission queue records.
 type taskQueueStore interface {
-	TaskPlansQueued(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error)
+	TaskPlansQueued(ctx context.Context, since time.Time) ([]managerstore.TaskPlanRow, error)
 }
 
-var _ taskQueueStore = (*db.DB)(nil)
+var _ taskQueueStore = (*managerstore.Store)(nil)
 
 // queueCandidatePlans returns recently updated or durably queued started plans, from the database or the in-memory
 // store, without returning unrelated historical plans. Queue writes refresh updated_at; created_at may be older.

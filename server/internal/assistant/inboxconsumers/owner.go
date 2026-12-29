@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // What the owner asks of the consumers: an item sent to the main conversation, and a failed or uncertain run sent
@@ -32,7 +32,7 @@ func (d *Domain) Send(ctx context.Context, itemID string) (assistantwire.InboxDe
 		return assistantwire.InboxDeliverySummary{}, errNoItem
 	}
 	now := d.deps.Clock.Now().UTC()
-	r, err := st.AddInboxDelivery(ctx, db.InboxDelivery{RuleID: assistantwire.InboxRuleOwnerSend, ItemID: ev.ItemID,
+	r, err := st.AddInboxDelivery(ctx, managerstore.InboxDelivery{RuleID: assistantwire.InboxRuleOwnerSend, ItemID: ev.ItemID,
 		Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID, BatchKey: ev.ThreadKey,
 		State:     assistantwire.InboxDeliveryPending,
 		NotBefore: now, CreatedAt: now, UpdatedAt: now})

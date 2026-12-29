@@ -12,7 +12,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -889,7 +889,7 @@ func TestA2AStoreKeepsOneMessagePerKeyAndRevision(t *testing.T) {
 	t.Parallel()
 	_, _, st, _, from, to := a2aFixture(t)
 	ctx := t.Context()
-	row := db.A2ARow{ID: "m-1", Owner: from.Owner, Request: "fp-1", TargetMachine: to.Machine, TargetSession: to.Session,
+	row := managerstore.A2ARow{ID: "m-1", Owner: from.Owner, Request: "fp-1", TargetMachine: to.Machine, TargetSession: to.Session,
 		SourceMachine: from.Ref.Machine, SourceSession: from.Ref.Session, State: a2aQueued, Body: json.RawMessage(`{"text":"x"}`)}
 	first, err := st.A2ACreate(ctx, row)
 	if err != nil || first == nil || first.ID != "m-1" {
@@ -1191,7 +1191,7 @@ func TestA2ADetachedStartFailureReachesTheCaller(t *testing.T) {
 
 func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
 	t.Parallel()
-	for _, state := range []string{db.HeldDelivered, db.HeldFailed, db.HeldCancelled} {
+	for _, state := range []string{managerstore.HeldDelivered, managerstore.HeldFailed, managerstore.HeldCancelled} {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
 			s, h, st, _, from, to := a2aFixture(t)
@@ -1201,7 +1201,7 @@ func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
 					ID string `json:"client_msg_id"`
 				}
 				_ = json.Unmarshal(raw, &p)
-				_, _, err := st.HoldOperation(ctx, db.HeldOperation{Kind: db.HeldKindMessage,
+				_, _, err := st.HoldOperation(ctx, managerstore.HeldOperation{Kind: managerstore.HeldKindMessage,
 					OpID: p.ID, MachineID: to.Machine, SessionID: to.Session, Call: raw})
 				if err != nil {
 					return err
@@ -1221,14 +1221,14 @@ func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
 			if err := s.ProcessMessage(ctx, a); err != nil || len(h.sends()) != 2 {
 				t.Fatalf("pending receipt caused a resend: %v, sends=%d", err, len(h.sends()))
 			}
-			ops, err := st.HeldOperations(ctx, db.HeldKindMessage)
+			ops, err := st.HeldOperations(ctx, managerstore.HeldKindMessage)
 			if err != nil || len(ops) != 2 || ops[0].OpID != first.InputID || ops[1].OpID != second.InputID {
 				t.Fatalf("outbox order: %+v, %v", ops, err)
 			}
 
-			settle := func(op db.HeldOperation, state string) {
+			settle := func(op managerstore.HeldOperation, state string) {
 				t.Helper()
-				if state == db.HeldCancelled {
+				if state == managerstore.HeldCancelled {
 					if ok, err := st.DeleteHeldOperation(ctx, op.Seq); err != nil || !ok {
 						t.Fatalf("discard: %v, %v", ok, err)
 					}
@@ -1238,8 +1238,8 @@ func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
 				if err != nil || !ok {
 					t.Fatalf("claim: %v, %v", ok, err)
 				}
-				if state == db.HeldFailed {
-					ok, err = st.SettleHeldTry(ctx, op.Seq, claimed.Attempts, db.HeldFailed, db.HeldRefused, "The target refused the input")
+				if state == managerstore.HeldFailed {
+					ok, err = st.SettleHeldTry(ctx, op.Seq, claimed.Attempts, managerstore.HeldFailed, managerstore.HeldRefused, "The target refused the input")
 				} else {
 					ok, err = st.DeleteHeldTry(ctx, op.Seq, claimed.Attempts)
 				}
@@ -1248,14 +1248,14 @@ func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
 				}
 			}
 			settle(ops[0], state)
-			settle(ops[1], db.HeldDelivered)
+			settle(ops[1], managerstore.HeldDelivered)
 			for _, id := range []string{a, b, a} {
 				if err := s.ProcessMessage(ctx, id); err != nil {
 					t.Fatal(err)
 				}
 			}
 			got := a2aReload(t, st, a)
-			if state == db.HeldDelivered {
+			if state == managerstore.HeldDelivered {
 				if got.State != a2aDelivered || got.Why != "" || a2aBounceOf(t, st, a) != nil {
 					t.Fatalf("delivery without native echo failed to settle: %+v", got)
 				}
@@ -1265,7 +1265,7 @@ func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
 			if actual := a2aReload(t, st, b); actual.State != a2aDelivered || len(h.sends()) != 2 {
 				t.Fatalf("second input or duplicate delivery: %+v, sends=%d", actual, len(h.sends()))
 			}
-			if state != db.HeldDelivered {
+			if state != managerstore.HeldDelivered {
 				retried := send(text)
 				if retried.Delivery != "waiting" || retried.InputID == first.InputID || len(h.sends()) != 3 {
 					t.Fatalf("explicit retry failed to get a new input: %+v", retried)

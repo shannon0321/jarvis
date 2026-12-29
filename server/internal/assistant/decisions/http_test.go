@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func serve(t *testing.T, f *fixture) *http.ServeMux {
@@ -48,10 +48,10 @@ func TestDecisionListKeepsPendingQuestionsAheadOfTheHistoryCutoff(t *testing.T) 
 	// A full day's newer history must not evict either unanswered question.
 	f.clock.Advance(time.Hour)
 	now := f.clock.Now()
-	if err := f.store.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
+	if err := f.store.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
 		for i := range 201 {
 			id := fmt.Sprintf("past-%03d", i)
-			if err := tx.InsertDecision(db.ExternalDecision{ID: id, Source: "example", DedupeKey: id,
+			if err := tx.InsertDecision(managerstore.ExternalDecision{ID: id, Source: "example", DedupeKey: id,
 				State: StateCompleted, Epoch: 1, ClosedAt: &now, CreatedAt: now, UpdatedAt: now}); err != nil {
 				return err
 			}

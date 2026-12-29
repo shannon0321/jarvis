@@ -21,7 +21,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
@@ -185,8 +185,8 @@ func relayTestHub(t *testing.T) (*Hub, *relayedManager, *fakeExt, *httptest.Serv
 func relayTestHubVia(t *testing.T, serve http.Handler, via func(hubURL string) string) (*Hub, *relayingExt, *httptest.Server) {
 	t.Helper()
 	h := newTestHub(t)
-	h.store = &pairStore{tokenStore: tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}},
-		pairs: map[string]db.PairToken{}}
+	h.store = &pairStore{tokenStore: tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}},
+		pairs: map[string]hubstore.PairToken{}}
 	if h.busStore() == nil {
 		h.bus.idents = &memIdents{}
 	}
@@ -542,7 +542,7 @@ func TestManagerLeavingTheBusEndsItsTokensRelayedCalls(t *testing.T) {
 		goesOn[name] = r
 	}
 
-	h.busEnded(&busConn{ident: db.BusIdentity{ID: "m1", Role: bus.RoleManager}, replaced: true})
+	h.busEnded(&busConn{ident: hubstore.BusIdentity{ID: "m1", Role: bus.RoleManager}, replaced: true})
 	if mine.Context().Err() == nil {
 		t.Fatal("the manager's token's call goes on after it left the bus")
 	}

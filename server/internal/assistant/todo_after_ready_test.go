@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
@@ -48,7 +48,7 @@ func sendsToConversation(f *fakeHub, sessionID string) []string {
 func createRequestAndPiece(t *testing.T, s *Service, origin, title, notes, partOf string, after []string) Todo {
 	t.Helper()
 	ctx := context.Background()
-	var plan db.TodoEdit
+	var plan managerstore.TodoEdit
 	if partOf != "" {
 		plan.PartOf = &partOf
 	}
@@ -186,10 +186,10 @@ func TestADeletedPrerequisiteIsToldToTheDependentsOwnerOnce(t *testing.T) {
 
 	// Taking the deleted one off the list leaves the other: its completion is the ordinary wake.
 	after, done := []string{other.ID}, true
-	if _, err := s.editTodo(ctx, dep.ID, db.TodoEdit{After: &after}); err != nil {
+	if _, err := s.editTodo(ctx, dep.ID, managerstore.TodoEdit{After: &after}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.editTodo(ctx, other.ID, db.TodoEdit{Done: &done}); err != nil {
+	if _, err := s.editTodo(ctx, other.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the ordinary wake", func() bool { return len(sendsToConversation(f, "conv1")) == 2 })
@@ -212,7 +212,7 @@ func TestTodoAfterReadySkipsAlreadyStartedDependent(t *testing.T) {
 		t.Fatalf("linkTodoAgent: %v", err)
 	}
 	done := true
-	if _, err := s.editTodo(ctx, pre.ID, db.TodoEdit{Done: &done}); err != nil {
+	if _, err := s.editTodo(ctx, pre.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 		t.Fatalf("complete pre: %v", err)
 	}
 	requireNoTodoReadyQueued(t, s, "already-started dependent received unexpected wake")
@@ -225,7 +225,7 @@ func TestTodoAfterReadySkipsAlreadyStartedDependent(t *testing.T) {
 	pre2 := createRequestAndPiece(t, s, "conv1", "Prereq 2", "", root.ID, nil)
 	dep2 := createRequestAndPiece(t, s, "conv1", "Started during gather", "", root.ID, []string{pre2.ID})
 	s.superviseTimes.gather = 5 * time.Second
-	if _, err := s.editTodo(ctx, pre2.ID, db.TodoEdit{Done: &done}); err != nil {
+	if _, err := s.editTodo(ctx, pre2.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 		t.Fatalf("complete pre2: %v", err)
 	}
 	if err := s.linkTodoAgent(ctx, dep2.ID, "box", "agent_dep2", "Started meanwhile", "/code/app", "claude"); err != nil {
@@ -247,7 +247,7 @@ func TestTodoAfterReadyRestartAndResweepIdempotency(t *testing.T) {
 
 	// Complete pre -> emits exactly one wake and persists durable marker.
 	done := true
-	if _, err := s1.editTodo(ctx, pre.ID, db.TodoEdit{Done: &done}); err != nil {
+	if _, err := s1.editTodo(ctx, pre.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "first wake", func() bool { return len(sendsToConversation(f1, "conv1")) == 1 })
@@ -360,7 +360,7 @@ func TestTodoAfterReadyFailedStartAndRequireAcceptedGateAndUpdatedAfterSet(t *te
 		ctx := context.Background()
 
 		enforced := true
-		root, err := s.createPieceTodo(ctx, "conv1", "Strict root", "", db.TodoEdit{RequireAcceptedAfter: &enforced})
+		root, err := s.createPieceTodo(ctx, "conv1", "Strict root", "", managerstore.TodoEdit{RequireAcceptedAfter: &enforced})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -404,17 +404,17 @@ func TestTodoAfterReadyFailedStartAndRequireAcceptedGateAndUpdatedAfterSet(t *te
 		dep := createRequestAndPiece(t, s, "conv1", "Dynamic dependent", "", root.ID, []string{p1.ID})
 
 		done := true
-		if _, err := s.editTodo(ctx, p1.ID, db.TodoEdit{Done: &done}); err != nil {
+		if _, err := s.editTodo(ctx, p1.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "first wake for [p1]", func() bool { return len(sendsToConversation(f, "conv1")) == 1 })
 
 		// Edit dep to also wait on p2, then complete p2 -> canonical key changes and emits a fresh wake.
 		both := []string{p1.ID, p2.ID}
-		if _, err := s.editTodo(ctx, dep.ID, db.TodoEdit{After: &both}); err != nil {
+		if _, err := s.editTodo(ctx, dep.ID, managerstore.TodoEdit{After: &both}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.editTodo(ctx, p2.ID, db.TodoEdit{Done: &done}); err != nil {
+		if _, err := s.editTodo(ctx, p2.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "second wake for [p1, p2]", func() bool { return len(sendsToConversation(f, "conv1")) == 2 })
@@ -435,7 +435,7 @@ func TestTodoAfterReadyReopenDependentClearsWakeStateAndAllowsNextWake(t *testin
 		dep := createRequestAndPiece(t, s, "conv1", "Dependent", "Reopen cycle notes", root.ID, []string{pre.ID})
 
 		done, open := true, false
-		if _, err := s.editTodo(ctx, pre.ID, db.TodoEdit{Done: &done}); err != nil {
+		if _, err := s.editTodo(ctx, pre.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "initial todo_ready wake", func() bool { return len(sendsToConversation(f, "conv1")) == 1 })
@@ -451,13 +451,13 @@ func TestTodoAfterReadyReopenDependentClearsWakeStateAndAllowsNextWake(t *testin
 		}
 
 		// Close and reopen dep (and reopen pre) without running any prune sweep in between.
-		if _, err := s.editTodo(ctx, dep.ID, db.TodoEdit{Done: &done}); err != nil {
+		if _, err := s.editTodo(ctx, dep.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.editTodo(ctx, pre.ID, db.TodoEdit{Done: &open}); err != nil {
+		if _, err := s.editTodo(ctx, pre.ID, managerstore.TodoEdit{Done: &open}); err != nil {
 			t.Fatal(err)
 		}
-		reopenedDep, err := s.editTodo(ctx, dep.ID, db.TodoEdit{Done: &open})
+		reopenedDep, err := s.editTodo(ctx, dep.ID, managerstore.TodoEdit{Done: &open})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -500,7 +500,7 @@ func TestTodoAfterReadyReopenDependentClearsWakeStateAndAllowsNextWake(t *testin
 		}
 
 		// Re-completing pre must emit a fresh wake for the reopened dependent.
-		if _, err := s.editTodo(ctx, pre.ID, db.TodoEdit{Done: &done}); err != nil {
+		if _, err := s.editTodo(ctx, pre.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "second todo_ready wake after reopen", func() bool { return len(sendsToConversation(f, "conv1")) == 2 })
@@ -549,16 +549,16 @@ func TestTodoAfterReadyReopenDependentClearsWakeStateAndAllowsNextWake(t *testin
 		dep := createRequestAndPiece(t, s, "conv1", "Dependent", "Sweep notes", root.ID, []string{pre.ID})
 
 		done, open := true, false
-		if _, err := s.editTodo(ctx, pre.ID, db.TodoEdit{Done: &done}); err != nil {
+		if _, err := s.editTodo(ctx, pre.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "initial wake", func() bool { return len(sendsToConversation(f, "conv1")) == 1 })
 		waitForTodoReadyReceipt(t, st, dep)
 
-		if _, err := s.editTodo(ctx, dep.ID, db.TodoEdit{Done: &done}); err != nil {
+		if _, err := s.editTodo(ctx, dep.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.editTodo(ctx, dep.ID, db.TodoEdit{Done: &open}); err != nil {
+		if _, err := s.editTodo(ctx, dep.ID, managerstore.TodoEdit{Done: &open}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -581,13 +581,13 @@ func TestTodoAfterReadyReopenDependentClearsWakeStateAndAllowsNextWake(t *testin
 		dep := createRequestAndPiece(t, s, "conv1", "Dependent", "No-op notes", root.ID, []string{pre.ID})
 
 		done, open := true, false
-		if _, err := s.editTodo(ctx, pre.ID, db.TodoEdit{Done: &done}); err != nil {
+		if _, err := s.editTodo(ctx, pre.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "initial wake", func() bool { return len(sendsToConversation(f, "conv1")) == 1 })
 		waitForTodoReadyReceipt(t, st, dep)
 
-		if _, err := s.editTodo(ctx, dep.ID, db.TodoEdit{Done: &open}); err != nil {
+		if _, err := s.editTodo(ctx, dep.ID, managerstore.TodoEdit{Done: &open}); err != nil {
 			t.Fatal(err)
 		}
 		s.sweepTodoAfterReady(ctx)

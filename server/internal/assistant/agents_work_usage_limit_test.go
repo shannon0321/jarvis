@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -121,8 +121,8 @@ func TestUsageLimitCountIsItsOwn(t *testing.T) {
 		{"wait after a limit", limit, wait, refused, 0, 0},
 		{"wait after a wait", wait, wait, refused, 2, 3},
 	} {
-		e := db.SessionWork{Work: tc.now}
-		carryCounts(&e, db.SessionWork{Work: tc.last, Retries: 2, Wakes: 3}, tc.c)
+		e := managerstore.SessionWork{Work: tc.now}
+		carryCounts(&e, managerstore.SessionWork{Work: tc.last, Retries: 2, Wakes: 3}, tc.c)
 		if e.Retries != tc.retries || e.Wakes != tc.wake {
 			t.Errorf("%s: retries %d wakes %d", tc.name, e.Retries, e.Wakes)
 		}

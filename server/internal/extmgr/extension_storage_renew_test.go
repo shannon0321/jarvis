@@ -46,7 +46,7 @@ func extmgrQueueRenewAcceptanceOnlyJob(t *testing.T, processMethod func(string, 
 
 func TestStorageSourceAdapterQueueRenewLostAckReplayAndRunFence(t *testing.T) {
 	database, path := storageSQLiteFixture(t)
-	backend := &storageFaultStore{DB: database}
+	backend := &storageFaultStore{Store: database}
 	program, adapter, facade := storageAdapterProgram(t)
 	_, old := storageProcessManager(t, backend, program, adapter, facade)
 	callOld := func(method string, params, out any) error {
@@ -111,7 +111,7 @@ func TestStorageSourceAdapterQueueRenewLostAckReplayAndRunFence(t *testing.T) {
 	oldAttempt := in
 	oldAttempt.RequestID = storageProcessID(t, old)
 	other := openStorageSQLite(t, path)
-	_, next := storageProcessManager(t, &storageFaultStore{DB: other}, program, adapter, facade)
+	_, next := storageProcessManager(t, &storageFaultStore{Store: other}, program, adapter, facade)
 	callNext := func(method string, params, out any) error {
 		return storageProcessCall(t, next, method, params, out)
 	}

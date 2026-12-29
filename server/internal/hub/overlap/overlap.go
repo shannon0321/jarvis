@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/hubedge"
 )
 
@@ -59,7 +60,7 @@ func carried(ctx context.Context) ([]string, error) {
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "hub.sqlite")
-	scratch, err := db.Open(ctx, path, db.HubSet)
+	scratch, err := hubstore.Open(ctx, path)
 	if err != nil {
 		return nil, err
 	}

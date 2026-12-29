@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -63,7 +63,7 @@ func TestAgentSendAfterCloseStartsAnIndependentBrief(t *testing.T) {
 // outOfOrderBriefStore holds the first armed durable write while the second one completes, exposing whether changeBrief
 // allows an older writer to overwrite a newer committed state.
 type outOfOrderBriefStore struct {
-	*db.DB
+	*managerstore.Store
 	arm     atomic.Bool
 	calls   atomic.Int32
 	first   chan struct{}
@@ -73,7 +73,7 @@ type outOfOrderBriefStore struct {
 
 func (s *outOfOrderBriefStore) PutTaskBriefState(ctx context.Context, id string, state json.RawMessage, at time.Time) (bool, error) {
 	if !s.arm.Load() {
-		return s.DB.PutTaskBriefState(ctx, id, state, at)
+		return s.Store.PutTaskBriefState(ctx, id, state, at)
 	}
 	if s.calls.Add(1) == 1 {
 		close(s.first)
@@ -81,7 +81,7 @@ func (s *outOfOrderBriefStore) PutTaskBriefState(ctx context.Context, id string,
 	} else {
 		close(s.second)
 	}
-	return s.DB.PutTaskBriefState(ctx, id, state, at)
+	return s.Store.PutTaskBriefState(ctx, id, state, at)
 }
 
 func mustBriefOfTodo(t *testing.T, s *Service, id string) TaskBrief {
@@ -96,7 +96,7 @@ func mustBriefOfTodo(t *testing.T, s *Service, id string) TaskBrief {
 // The durable write is part of a brief state's ordered transition, not something an older concurrent writer may finish
 // after a newer one. The last committed memory and Postgres state must both be the second scope.
 func TestBriefWritesSerializeDurableCommitOrder(t *testing.T) {
-	st := &outOfOrderBriefStore{DB: todoTestDB(t), first: make(chan struct{}), second: make(chan struct{}), release: make(chan struct{})}
+	st := &outOfOrderBriefStore{Store: todoTestDB(t), first: make(chan struct{}), second: make(chan struct{}), release: make(chan struct{})}
 	defer func() {
 		select {
 		case <-st.release:

@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
@@ -208,7 +208,7 @@ func (d *Domain) seal(names []string, refs map[string]string, id, field, old str
 	return d.deps.Seal(jsonString(values))
 }
 
-func sourceFrom(b db.ExtensionBrick) (definition, error) {
+func sourceFrom(b managerstore.ExtensionBrick) (definition, error) {
 	var def definition
 	if b.Body != "" {
 		if err := decode([]byte(b.Body), &def); err != nil {

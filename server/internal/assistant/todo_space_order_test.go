@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -24,9 +24,9 @@ type workspaceStore struct {
 	Store
 	todoStore
 	mu            sync.Mutex
-	rows          []db.TodoRow
-	spaces        map[string]db.TodoSpaceRow
-	agents        []db.TodoAgentRow
+	rows          []managerstore.TodoRow
+	spaces        map[string]managerstore.TodoSpaceRow
+	agents        []managerstore.TodoAgentRow
 	after         func(string, string)
 	autoBefore    func()
 	autoCommitted chan struct{}
@@ -35,39 +35,39 @@ type workspaceStore struct {
 
 func newWorkspaceStore() *workspaceStore {
 	now := time.Now().UTC()
-	return &workspaceStore{Store: &memStore{vals: map[string][]byte{}}, rows: []db.TodoRow{
+	return &workspaceStore{Store: &memStore{vals: map[string][]byte{}}, rows: []managerstore.TodoRow{
 		{ID: "task_a", Title: "Task A", CreatedAt: now, UpdatedAt: now},
-		{ID: "task_b", Title: "Task B", CreatedAt: now, UpdatedAt: now}}, spaces: map[string]db.TodoSpaceRow{}}
+		{ID: "task_b", Title: "Task B", CreatedAt: now, UpdatedAt: now}}, spaces: map[string]managerstore.TodoSpaceRow{}}
 }
-func (st *workspaceStore) ListTodos(context.Context) ([]db.TodoRow, error) {
+func (st *workspaceStore) ListTodos(context.Context) ([]managerstore.TodoRow, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return slices.Clone(st.rows), nil
 }
-func (st *workspaceStore) ListAllTodoSpaces(context.Context) ([]db.TodoSpaceRow, error) {
+func (st *workspaceStore) ListAllTodoSpaces(context.Context) ([]managerstore.TodoSpaceRow, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	var rows []db.TodoSpaceRow
+	var rows []managerstore.TodoSpaceRow
 	for _, row := range st.spaces {
 		rows = append(rows, row)
 	}
 	return rows, nil
 }
-func (st *workspaceStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) {
+func (st *workspaceStore) ListAllTodoAgents(context.Context) ([]managerstore.TodoAgentRow, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return slices.Clone(st.agents), nil
 }
-func (*workspaceStore) ListTodoThreads(context.Context) (map[string]db.TodoThread, error) {
+func (*workspaceStore) ListTodoThreads(context.Context) (map[string]managerstore.TodoThread, error) {
 	return nil, nil
 }
-func (*workspaceStore) ListTodoSources(context.Context) (map[string]db.TodoSource, error) {
+func (*workspaceStore) ListTodoSources(context.Context) (map[string]managerstore.TodoSource, error) {
 	return nil, nil
 }
 func (st *workspaceStore) removeAgents(todo, key string) {
-	st.agents = slices.DeleteFunc(st.agents, func(a db.TodoAgentRow) bool { return a.TodoID == todo && a.Source == "space" && a.Via == key })
+	st.agents = slices.DeleteFunc(st.agents, func(a managerstore.TodoAgentRow) bool { return a.TodoID == todo && a.Source == "space" && a.Via == key })
 }
-func (st *workspaceStore) LinkTodoSpace(_ context.Context, todo, mid, space string, at time.Time, _ db.KeptLinks) (string, error) {
+func (st *workspaceStore) LinkTodoSpace(_ context.Context, todo, mid, space string, at time.Time, _ managerstore.KeptLinks) (string, error) {
 	st.mu.Lock()
 	if st.fail != nil {
 		err := st.fail
@@ -79,7 +79,7 @@ func (st *workspaceStore) LinkTodoSpace(_ context.Context, todo, mid, space stri
 	if old != todo {
 		st.removeAgents(old, key)
 	}
-	st.spaces[key] = db.TodoSpaceRow{TodoID: todo, MachineID: mid, Space: space, LinkedAt: at}
+	st.spaces[key] = managerstore.TodoSpaceRow{TodoID: todo, MachineID: mid, Space: space, LinkedAt: at}
 	hook := st.after
 	st.mu.Unlock()
 	if hook != nil {
@@ -87,7 +87,7 @@ func (st *workspaceStore) LinkTodoSpace(_ context.Context, todo, mid, space stri
 	}
 	return old, nil
 }
-func (st *workspaceStore) UnlinkTodoSpace(_ context.Context, todo, mid, space string, _ db.KeptLinks) error {
+func (st *workspaceStore) UnlinkTodoSpace(_ context.Context, todo, mid, space string, _ managerstore.KeptLinks) error {
 	st.mu.Lock()
 	if st.fail != nil {
 		err := st.fail
@@ -97,7 +97,7 @@ func (st *workspaceStore) UnlinkTodoSpace(_ context.Context, todo, mid, space st
 	key := spaceKey(mid, space)
 	if st.spaces[key].TodoID != todo {
 		st.mu.Unlock()
-		return db.ErrTodoNotFound
+		return managerstore.ErrTodoNotFound
 	}
 	delete(st.spaces, key)
 	st.removeAgents(todo, key)
@@ -117,8 +117,10 @@ func (st *workspaceStore) LinkTodoAgentWithSource(_ context.Context, todo, mid, 
 			a.ReleasedAt = &at
 		}
 	}
-	st.agents = slices.DeleteFunc(st.agents, func(a db.TodoAgentRow) bool { return a.TodoID == todo && a.MachineID == mid && a.SessionID == sid })
-	st.agents = append(st.agents, db.TodoAgentRow{TodoID: todo, MachineID: mid, SessionID: sid, Title: title, Cwd: cwd, Agent: agent, StartError: startError, Source: source, Via: via, LinkedAt: at})
+	st.agents = slices.DeleteFunc(st.agents, func(a managerstore.TodoAgentRow) bool {
+		return a.TodoID == todo && a.MachineID == mid && a.SessionID == sid
+	})
+	st.agents = append(st.agents, managerstore.TodoAgentRow{TodoID: todo, MachineID: mid, SessionID: sid, Title: title, Cwd: cwd, Agent: agent, StartError: startError, Source: source, Via: via, LinkedAt: at})
 	return nil, nil
 }
 func (st *workspaceStore) AutoLinkUnlinkedTodoAgent(ctx context.Context, todo, mid, sid, title, cwd, agent, startError, source, via string, at time.Time) (bool, []string, error) {
@@ -135,7 +137,7 @@ func (st *workspaceStore) AutoLinkUnlinkedTodoAgent(ctx context.Context, todo, m
 			return false, nil, nil
 		}
 	}
-	st.agents = append(st.agents, db.TodoAgentRow{TodoID: todo, MachineID: mid, SessionID: sid, Title: title, Cwd: cwd, Agent: agent, StartError: startError, Source: source, Via: via, LinkedAt: at})
+	st.agents = append(st.agents, managerstore.TodoAgentRow{TodoID: todo, MachineID: mid, SessionID: sid, Title: title, Cwd: cwd, Agent: agent, StartError: startError, Source: source, Via: via, LinkedAt: at})
 	return true, nil, nil
 }
 func (*workspaceStore) UpdateTodoAgentSnapshot(context.Context, string, string, string, string) error {
@@ -394,16 +396,16 @@ func TestTodoWorkspaceFailedWriteRetry(t *testing.T) {
 func (st *workspaceStore) DeleteTodo(_ context.Context, todo string) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.rows = slices.DeleteFunc(st.rows, func(row db.TodoRow) bool { return row.ID == todo })
+	st.rows = slices.DeleteFunc(st.rows, func(row managerstore.TodoRow) bool { return row.ID == todo })
 	for key, row := range st.spaces {
 		if row.TodoID == todo {
 			delete(st.spaces, key)
 		}
 	}
-	st.agents = slices.DeleteFunc(st.agents, func(row db.TodoAgentRow) bool { return row.TodoID == todo })
+	st.agents = slices.DeleteFunc(st.agents, func(row managerstore.TodoAgentRow) bool { return row.TodoID == todo })
 	return nil
 }
-func (st *workspaceStore) RenameTodoSpace(_ context.Context, mid, old, newName string, _ db.KeptLinks) (bool, error) {
+func (st *workspaceStore) RenameTodoSpace(_ context.Context, mid, old, newName string, _ managerstore.KeptLinks) (bool, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	oldKey, newKey := spaceKey(mid, old), spaceKey(mid, newName)
@@ -499,7 +501,7 @@ func TestTodoWorkspacePendingAutomaticWrite(t *testing.T) {
 }
 
 func TestTodoWorkspaceKeepsExplicitMembershipSources(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		target := e.create("Workspace task")
 		e.must("PUT", "/api/v1/todos/"+target.ID+"/agents/machine/manual", "")
 		e.sessions("machine", proto.Session{SessionID: "spawned", SpaceName: "work", SpawnFrom: target.ID + "@machine/manual", Status: proto.StatusWorking})
@@ -535,7 +537,7 @@ type workspaceCommitGate struct {
 	first              atomic.Bool
 }
 
-func (st *workspaceCommitGate) LinkTodoSpace(ctx context.Context, todo, mid, space string, at time.Time, keep db.KeptLinks) (string, error) {
+func (st *workspaceCommitGate) LinkTodoSpace(ctx context.Context, todo, mid, space string, at time.Time, keep managerstore.KeptLinks) (string, error) {
 	old, err := st.todoStore.LinkTodoSpace(ctx, todo, mid, space, at, keep)
 	if err == nil && st.first.CompareAndSwap(false, true) {
 		close(st.committed)
@@ -545,7 +547,7 @@ func (st *workspaceCommitGate) LinkTodoSpace(ctx context.Context, todo, mid, spa
 }
 func TestTodoWorkspacePostgresPublicationOrder(t *testing.T) {
 	database := todoTestDB(t)
-	seedTodos(t, database, db.TodoRow{ID: "task_a", Title: "Task A"}, db.TodoRow{ID: "task_b", Title: "Task B"})
+	seedTodos(t, database, managerstore.TodoRow{ID: "task_a", Title: "Task A"}, managerstore.TodoRow{ID: "task_b", Title: "Task B"})
 	st := &workspaceCommitGate{Store: database, todoStore: database, committed: make(chan struct{}), release: make(chan struct{})}
 	e := newTodoEnv(t, st)
 	e.must("GET", "/api/v1/todos", "")

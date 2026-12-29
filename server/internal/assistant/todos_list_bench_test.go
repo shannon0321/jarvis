@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -96,13 +96,13 @@ func benchTodosManager(b testing.TB, n int, o Options, listed bool) *Service {
 	}
 	s := manyTodosOn(n, o)
 	chats := []proto.Session{{SessionID: "conv1", Title: "Persona", Assistant: true, Status: proto.StatusIdle}}
-	var noted []db.ConversationSpace
+	var noted []managerstore.ConversationSpace
 	todoEdit := s.todos.Edit()
 	for _, t := range todoEdit.Entries() {
 		chat := "chat_" + strings.TrimPrefix(t.ID, "todo_")
 		t.Origin, t.Supervision.Supervisor = chat, chat
 		chats = append(chats, proto.Session{SessionID: chat, Title: "A chat", Assistant: true, Status: proto.StatusIdle})
-		noted = append(noted, db.ConversationSpace{MachineID: "server", SessionID: chat})
+		noted = append(noted, managerstore.ConversationSpace{MachineID: "server", SessionID: chat})
 	}
 	todoEdit.Close()
 	if listed {
@@ -388,7 +388,7 @@ func todoFeedForBench(tb testing.TB, s *Service, id string, n int) {
 			At: base.Add(time.Duration(i) * time.Minute), Kind: kind, Ref: id, Body: raw}
 		if st == nil {
 			s.tasks.feed["conv1"] = append(s.tasks.feed["conv1"], it)
-		} else if err := st.AppendFeed(context.Background(), db.FeedRow{ID: it.ID, Conversation: it.Conversation, At: it.At,
+		} else if err := st.AppendFeed(context.Background(), managerstore.FeedRow{ID: it.ID, Conversation: it.Conversation, At: it.At,
 			Kind: it.Kind, Ref: it.Ref, Body: it.Body}); err != nil {
 			tb.Fatal(err)
 		}

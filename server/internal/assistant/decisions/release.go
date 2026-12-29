@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The words a shared chat's conversation held for the owner (assistant/rooms/roomagent): one card of the owner's queue
@@ -55,7 +55,7 @@ type releasePayload struct {
 }
 
 // releaseOf is the held line r is the card of, nil for any other decision.
-func releaseOf(r db.ExternalDecision) *Release {
+func releaseOf(r managerstore.ExternalDecision) *Release {
 	if r.Source != InternalSource || !strings.HasPrefix(r.DedupeKey, releaseKeyPrefix) {
 		return nil
 	}
@@ -138,7 +138,7 @@ func (d *Domain) checkRelease(ctx context.Context, st Store, in ResolveRequest) 
 }
 
 // releases carries the picks on release cards to their chats, each until the chat has taken it.
-func (d *Domain) releases(ctx context.Context, st Store, rows []db.ExternalDecision) {
+func (d *Domain) releases(ctx context.Context, st Store, rows []managerstore.ExternalDecision) {
 	if d.d.Words == nil {
 		return
 	}
@@ -156,7 +156,7 @@ func (d *Domain) releases(ctx context.Context, st Store, rows []db.ExternalDecis
 			continue
 		}
 		now := d.now()
-		err = st.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
+		err = st.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
 			cur, ok, err := tx.Decision(r.ID)
 			if err != nil || !ok || cur.Epoch != r.Epoch || cur.DispatchStatus != deliveryPending {
 				return err

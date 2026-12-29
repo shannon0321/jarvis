@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type idleDeliveryStore struct {
@@ -17,7 +17,7 @@ type idleDeliveryStore struct {
 }
 
 func (st *idleDeliveryStore) A2ANextCheck(context.Context) (time.Time, error) { return st.next, nil }
-func (st *idleDeliveryStore) A2AClaim(context.Context, int) ([]db.A2ARow, error) {
+func (st *idleDeliveryStore) A2AClaim(context.Context, int) ([]managerstore.A2ARow, error) {
 	st.claims.Add(1)
 	return nil, nil
 }

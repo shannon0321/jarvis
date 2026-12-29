@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -12,7 +12,7 @@ import (
 type confirmationStore interface {
 	MarkConfirmationNotified(context.Context, string, time.Time, time.Time, string) error
 	MarkConfirmationAutoAuthorized(context.Context, string, time.Time, time.Time, string, string) error
-	ConfirmationCounts(context.Context, time.Time, time.Time) ([]db.ConfirmationCount, error)
+	ConfirmationCounts(context.Context, time.Time, time.Time) ([]managerstore.ConfirmationCount, error)
 }
 
 func (s *Service) recordConfirmationNotification(ix proto.Interaction) {
@@ -32,16 +32,16 @@ func (s *Service) recordConfirmationNotification(ix proto.Interaction) {
 }
 
 type briefConfirmations struct {
-	Unknown        bool                   `json:"unknown,omitempty"`
-	Since          time.Time              `json:"since"`
-	UserNotified   int                    `json:"user_notified"`
-	AutoAuthorized int                    `json:"auto_authorized"`
-	Sources        []db.ConfirmationCount `json:"sources"`
+	Unknown        bool                             `json:"unknown,omitempty"`
+	Since          time.Time                        `json:"since"`
+	UserNotified   int                              `json:"user_notified"`
+	AutoAuthorized int                              `json:"auto_authorized"`
+	Sources        []managerstore.ConfirmationCount `json:"sources"`
 }
 
 func (s *Service) briefConfirmationsAt(ctx context.Context, now time.Time, loc *time.Location) briefConfirmations {
 	local := now.In(loc)
-	c := briefConfirmations{Since: dayStart(local), Sources: []db.ConfirmationCount{}}
+	c := briefConfirmations{Since: dayStart(local), Sources: []managerstore.ConfirmationCount{}}
 	st, ok := s.store().(confirmationStore)
 	if !ok {
 		c.Unknown = true

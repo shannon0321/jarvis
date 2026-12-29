@@ -7,19 +7,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type Store interface {
-	LogicalConversations(context.Context) ([]db.LogicalConversation, error)
+	LogicalConversations(context.Context) ([]managerstore.LogicalConversation, error)
 }
 
-type Index = map[[2]string]*db.LogicalConversation
+type Index = map[[2]string]*managerstore.LogicalConversation
 type Cache struct {
 	mu         sync.Mutex
 	generation uint64
 	at         time.Time
-	rows       []db.LogicalConversation
+	rows       []managerstore.LogicalConversation
 	index      Index
 	loading    chan struct{}
 }
@@ -31,7 +31,7 @@ func (c *Cache) Invalidate() {
 	c.mu.Unlock()
 }
 
-func (c *Cache) Read(ctx context.Context, st Store, now func() time.Time) ([]db.LogicalConversation, Index, error) {
+func (c *Cache) Read(ctx context.Context, st Store, now func() time.Time) ([]managerstore.LogicalConversation, Index, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // What the model says is kept within bounds: one line, links that are links, at most five of each.
@@ -23,15 +23,15 @@ func TestTidyOutcome(t *testing.T) {
 
 type phaseOutcomeStore struct {
 	*ctxAwareLinkStore
-	decisions []db.TodoDecisionRow
+	decisions []managerstore.TodoDecisionRow
 }
 
-func (*phaseOutcomeStore) FeedByRef(context.Context, string, []string, int) ([]db.FeedRow, error) {
+func (*phaseOutcomeStore) FeedByRef(context.Context, string, []string, int) ([]managerstore.FeedRow, error) {
 	return nil, nil
 }
 
-func (s *phaseOutcomeStore) ListTodoDecisions(context.Context, string, bool) ([]db.TodoDecisionRow, error) {
-	return append([]db.TodoDecisionRow(nil), s.decisions...), nil
+func (s *phaseOutcomeStore) ListTodoDecisions(context.Context, string, bool) ([]managerstore.TodoDecisionRow, error) {
+	return append([]managerstore.TodoDecisionRow(nil), s.decisions...), nil
 }
 
 func TestTodoOutcomeAfterReopening(t *testing.T) {
@@ -40,11 +40,11 @@ func TestTodoOutcomeAfterReopening(t *testing.T) {
 	s := newServiceOn(t, newFakeHub(), store)
 	first := time.Date(2026, 11, 14, 1, 0, 0, 0, time.UTC)
 	second := first.Add(time.Hour)
-	todo := db.TodoRow{ID: "td_phases", Title: "Publish the report", Notes: "Keep the original brief", CreatedAt: first.Add(-time.Hour)}
-	store.rows = []db.TodoRow{todo}
-	store.decisions = []db.TodoDecisionRow{{
+	todo := managerstore.TodoRow{ID: "td_phases", Title: "Publish the report", Notes: "Keep the original brief", CreatedAt: first.Add(-time.Hour)}
+	store.rows = []managerstore.TodoRow{todo}
+	store.decisions = []managerstore.TodoDecisionRow{{
 		ID: "dec_first", TodoID: todo.ID, Question: "Outcome", Choice: "Ready to begin",
-		Source: db.DecisionOutcome, SourceMachine: "box", SourceSession: "read-only",
+		Source: managerstore.DecisionOutcome, SourceMachine: "box", SourceSession: "read-only",
 		SourceMessage: outcomeKey(todo.ID, first) + "#o", CreatedAt: second.Add(time.Minute),
 	}}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
@@ -87,9 +87,9 @@ func TestTodoOutcomeAfterReopening(t *testing.T) {
 	}
 
 	setDone(&second)
-	store.decisions = append(store.decisions, db.TodoDecisionRow{
+	store.decisions = append(store.decisions, managerstore.TodoDecisionRow{
 		ID: "dec_second", TodoID: todo.ID, Question: "Outcome", Choice: "Report published",
-		Source: db.DecisionOutcome, SourceMachine: "box", SourceSession: "publish",
+		Source: managerstore.DecisionOutcome, SourceMachine: "box", SourceSession: "publish",
 		SourceMessage: outcomeKey(todo.ID, second) + "#o", CreatedAt: second,
 	})
 	out, rows = read()

@@ -22,8 +22,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/secretkey"
@@ -77,7 +77,7 @@ type Side struct {
 	Off bool
 
 	net         *Net
-	db          *db.DB
+	db          *managerstore.Store
 	sealer      *secretkey.Box
 	mux         *http.ServeMux
 	mu          sync.Mutex        // over what follows and Told, Notified, Revoked and Changes
@@ -94,7 +94,7 @@ func (s *Side) locked(fn func()) {
 // Side adds an installation whose owner is name, with an assistant of its own.
 func (n *Net) Side(name, assistant string) *Side {
 	n.t.Helper()
-	d, err := db.Open(context.Background(), dbtest.Path(n.t), db.ManagerSet)
+	d, err := managerstore.Open(context.Background(), dbtest.Path(n.t))
 	if err != nil {
 		n.t.Fatal(err)
 	}

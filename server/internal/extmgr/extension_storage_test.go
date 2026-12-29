@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extmgr/storage"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -40,7 +40,7 @@ type storageMemory struct {
 	next     json.RawMessage
 }
 
-func (s *storageMemory) ExtensionStorage(_ context.Context, scope extension.StorageScope, _ json.RawMessage, update db.StorageUpdate) (any, error) {
+func (s *storageMemory) ExtensionStorage(_ context.Context, scope extension.StorageScope, _ json.RawMessage, update managerstore.StorageUpdate) (any, error) {
 	next, value, changed, err := update(s.data, s.run)
 	if err != nil {
 		return nil, err
@@ -158,10 +158,10 @@ func BenchmarkStorageCallRead(b *testing.B) {
 	}
 }
 
-func (s *storageMemory) RetainedExtensionStorage(context.Context, extension.StorageScope) ([]db.ExtensionStorageRetained, error) {
+func (s *storageMemory) RetainedExtensionStorage(context.Context, extension.StorageScope) ([]managerstore.ExtensionStorageRetained, error) {
 	return nil, storage.ErrUnavailable
 }
 
-func (s *storageMemory) RestoreExtensionStorage(context.Context, extension.StorageScope, string, string, string, json.RawMessage, db.StorageUpdate) error {
+func (s *storageMemory) RestoreExtensionStorage(context.Context, extension.StorageScope, string, string, string, json.RawMessage, managerstore.StorageUpdate) error {
 	return storage.ErrUnavailable
 }

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Concerns (#3561, docs/assistant/todos.md G5): something the owner
@@ -39,7 +39,7 @@ func todoKind(s string) (string, error) {
 	switch k := strings.ToLower(strings.TrimSpace(s)); k {
 	case "", "todo":
 		return "", nil
-	case db.KindConcern:
+	case managerstore.KindConcern:
 		return k, nil
 	}
 	return "", fmt.Errorf("kind must be todo or concern, not %q", s)
@@ -47,17 +47,17 @@ func todoKind(s string) (string, error) {
 
 // createConcern records a concern of the owner's: origin the main conversation, no agent; plan sets its due date,
 // priority and project as for any to-do. It needs the hub's database, or it could never be reported and closed.
-func (s *Service) createConcern(ctx context.Context, title, notes string, plan db.TodoEdit, bindings ...*repository.CreateBindings) (Todo, error) {
+func (s *Service) createConcern(ctx context.Context, title, notes string, plan managerstore.TodoEdit, bindings ...*repository.CreateBindings) (Todo, error) {
 	return s.createConcernWithImages(ctx, title, notes, plan, nil, bindings...)
 }
 
-func (s *Service) createConcernWithImages(ctx context.Context, title, notes string, plan db.TodoEdit, images []db.TodoImage, bindings ...*repository.CreateBindings) (Todo, error) {
+func (s *Service) createConcernWithImages(ctx context.Context, title, notes string, plan managerstore.TodoEdit, images []managerstore.TodoImage, bindings ...*repository.CreateBindings) (Todo, error) {
 	if s.todoDB() == nil {
 		return Todo{}, errConcernNoStore
 	}
 	now := time.Now().UTC()
-	row := db.TodoRow{ID: "todo_" + randomHex(8), Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now,
-		Origin: s.settings(ctx).Main, Kind: db.KindConcern, Images: images}
+	row := managerstore.TodoRow{ID: "todo_" + randomHex(8), Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now,
+		Origin: s.settings(ctx).Main, Kind: managerstore.KindConcern, Images: images}
 	plan.Title, plan.Notes, plan.Done = nil, nil, nil
 	plan.Apply(&row, now)
 	return s.insertTodo(ctx, row, bindings...)
@@ -65,7 +65,7 @@ func (s *Service) createConcernWithImages(ctx context.Context, title, notes stri
 
 // reportConcern writes report, what the owner was told of concern id's outcome, as its reported decision and closes it
 // with it (db.ReportConcern); machine and session are the conversation that told them ("" by hand). closed is false
-// when it was closed already (the report is kept). db.ErrTodoNotFound, db.ErrNotConcern as the store says.
+// when it was closed already (the report is kept). managerstore.ErrTodoNotFound, managerstore.ErrNotConcern as the store says.
 func (s *Service) reportConcern(ctx context.Context, id, report, machine, session string) (Todo, bool, error) {
 	st := s.todoDB()
 	if st == nil {
@@ -73,20 +73,20 @@ func (s *Service) reportConcern(ctx context.Context, id, report, machine, sessio
 	}
 	cur, ok := s.todoNow(id)
 	if !ok {
-		return Todo{}, false, db.ErrTodoNotFound
+		return Todo{}, false, managerstore.ErrTodoNotFound
 	}
 	if !cur.IsConcern() {
-		return Todo{}, false, db.ErrNotConcern
+		return Todo{}, false, managerstore.ErrNotConcern
 	}
 	text := decisionText(report)
 	if text == "" {
 		return Todo{}, false, errEmptyReport
 	}
-	row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: decisionText(cur.Title), Choice: text,
-		Source: db.DecisionReported, SourceMachine: machine, SourceSession: session, CreatedAt: decisionNow()}
+	row := managerstore.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: decisionText(cur.Title), Choice: text,
+		Source: managerstore.DecisionReported, SourceMachine: machine, SourceSession: session, CreatedAt: decisionNow()}
 	unlock := s.lockTodoLedger()
 	cur, _ = s.todoNow(id)
-	c := s.closing(cur, db.Close{By: db.DoneByReported, Reason: clip(oneLine(text), 300)}, row.CreatedAt)
+	c := s.closing(cur, managerstore.Close{By: managerstore.DoneByReported, Reason: clip(oneLine(text), 300)}, row.CreatedAt)
 	stored, closed, err := st.ReportConcern(ctx, row, c)
 	if err != nil {
 		unlock()
@@ -96,7 +96,7 @@ func (s *Service) reportConcern(ctx context.Context, id, report, machine, sessio
 	unlock()
 	out, ok := s.todoNow(id)
 	if !ok {
-		return Todo{}, false, db.ErrTodoNotFound // deleted meanwhile
+		return Todo{}, false, managerstore.ErrTodoNotFound // deleted meanwhile
 	}
 	if closed {
 		follow(ctx)
@@ -131,7 +131,7 @@ func (s *Service) toolConcernReport(ctx context.Context, machine, self string, a
 	}
 	out, closed, err := s.reportConcern(ctx, t.ID, a.Report, machine, self)
 	if err != nil {
-		if errors.Is(err, db.ErrTodoNotFound) {
+		if errors.Is(err, managerstore.ErrTodoNotFound) {
 			return "It was deleted meanwhile: nothing to report on.", nil
 		}
 		return "", fmt.Errorf("the report could not be saved, the concern stays open: %w", err)

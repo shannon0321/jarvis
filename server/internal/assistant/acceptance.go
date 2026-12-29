@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/pgjson"
 )
@@ -337,7 +337,7 @@ func acceptAskEnded(a *acceptAsk, t Todo) bool {
 	if a.Conclusion {
 		return retiredDecision(a)
 	}
-	return t.DoneAt != nil && t.DoneBy != db.DoneByAuto && !(t.DoneBy == db.DoneByReview && t.ReviewState() == reviewAccepted)
+	return t.DoneAt != nil && t.DoneBy != managerstore.DoneByAuto && !(t.DoneBy == managerstore.DoneByReview && t.ReviewState() == reviewAccepted)
 }
 
 func outsideDecisionOpen(a *acceptAsk, t Todo) bool {

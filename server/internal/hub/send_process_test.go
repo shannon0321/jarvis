@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 func TestSendOnceProcessHelper(t *testing.T) {
@@ -16,7 +16,7 @@ func TestSendOnceProcessHelper(t *testing.T) {
 		t.Skip("subprocess helper")
 	}
 	ctx := context.Background()
-	database, err := db.Open(ctx, os.Getenv(dbtest.Env), db.HubSet)
+	database, err := hubstore.Open(ctx, os.Getenv(dbtest.Env))
 	if err != nil {
 		t.Fatal(err)
 	}

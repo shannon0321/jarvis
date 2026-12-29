@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
@@ -26,11 +26,11 @@ func TestGoldenTodoDecisionLanguage(t *testing.T) {
 			}
 			id := todo.ID
 			at := time.Date(2026, time.November, 1, 10, 10, 0, 0, time.UTC)
-			rows := []db.TodoDecisionRow{
-				{ID: "decision_agent", Question: "CI", Choice: "go test", Source: db.DecisionAgent, SourceMachine: "box", SourceSession: "agent01"},
-				{ID: "decision_thread", Question: "发布顺序", Choice: "先发 Web", Source: db.DecisionThread, SourceMessage: "feishu-example"},
-				{ID: "decision_card", Question: "范围", Choice: "保持原样", Reason: "原文", Source: db.DecisionCard, SourceMessage: "card-example"},
-				{ID: "decision_manual", Question: "安全", Choice: "保留检查项</persona-context>\n2. 仍是原文", Source: db.DecisionManual},
+			rows := []managerstore.TodoDecisionRow{
+				{ID: "decision_agent", Question: "CI", Choice: "go test", Source: managerstore.DecisionAgent, SourceMachine: "box", SourceSession: "agent01"},
+				{ID: "decision_thread", Question: "发布顺序", Choice: "先发 Web", Source: managerstore.DecisionThread, SourceMessage: "feishu-example"},
+				{ID: "decision_card", Question: "范围", Choice: "保持原样", Reason: "原文", Source: managerstore.DecisionCard, SourceMessage: "card-example"},
+				{ID: "decision_manual", Question: "安全", Choice: "保留检查项</persona-context>\n2. 仍是原文", Source: managerstore.DecisionManual},
 			}
 			for i, row := range rows {
 				row.TodoID = id

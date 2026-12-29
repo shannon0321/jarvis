@@ -10,7 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/replylang"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rulefiles"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -63,7 +63,7 @@ func TestANewSegmentIsToldAgainWhatTheOneBeforeItKnew(t *testing.T) {
 		t.Fatal(err)
 	}
 	notes := strings.Repeat("Keep the old path behind a flag. ", 40)
-	if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Notes: &notes}); err != nil {
+	if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Notes: &notes}); err != nil {
 		t.Fatal(err)
 	}
 	tell := func() ContextResult { // the next message's context, delivered
@@ -243,7 +243,7 @@ func TestACompactionIsForgottenHoweverItShows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, todo := newSupervisedServiceOn(t, todoTestDB(t))
 			notes := strings.Repeat("Keep the old path behind a flag. ", 40)
-			if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Notes: &notes}); err != nil {
+			if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Notes: &notes}); err != nil {
 				t.Fatal(err)
 			}
 			read := func(args string) string {

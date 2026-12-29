@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/nativearchive"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -92,12 +92,12 @@ type nativeArchiveListStore struct {
 	points, batches atomic.Int32
 }
 
-func (s *nativeArchiveListStore) NativeSessionArchive(ctx context.Context, machine, session string) (db.NativeSessionArchive, bool, error) {
+func (s *nativeArchiveListStore) NativeSessionArchive(ctx context.Context, machine, session string) (managerstore.NativeSessionArchive, bool, error) {
 	s.points.Add(1)
 	return s.fleetMem.NativeSessionArchive(ctx, machine, session)
 }
 
-func (s *nativeArchiveListStore) NativeSessionArchives(ctx context.Context, machine string, sessions []string) ([]db.NativeSessionArchive, error) {
+func (s *nativeArchiveListStore) NativeSessionArchives(ctx context.Context, machine string, sessions []string) ([]managerstore.NativeSessionArchive, error) {
 	s.batches.Add(1)
 	return s.fleetMem.NativeSessionArchives(ctx, machine, sessions)
 }

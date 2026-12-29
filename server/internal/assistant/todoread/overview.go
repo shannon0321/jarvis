@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/repositorywire"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
@@ -24,7 +24,7 @@ type Overview struct {
 	SpecRevision                                     int
 	NotesMode                                        NotesMode `json:"-"`
 	FullEvidence                                     bool      `json:"-"` // done_when evidence whole, not one line of EvidenceRunes
-	Criteria                                         []db.TodoCriterion
+	Criteria                                         []managerstore.TodoCriterion
 }
 
 // EvidenceRunes is how much of one done_when entry's evidence a read shows, as one line, unless it asks for evidence
@@ -212,7 +212,7 @@ func FormatRepositories(set repositorywire.TaskSet) string {
 	return b.String()
 }
 
-func WriteDecision(b *strings.Builder, d db.TodoDecisionRow, earlierOutcome, prior bool, at time.Time, loc *time.Location, layout string) {
+func WriteDecision(b *strings.Builder, d managerstore.TodoDecisionRow, earlierOutcome, prior bool, at time.Time, loc *time.Location, layout string) {
 	question := d.Question
 	if earlierOutcome {
 		question = "Earlier phase outcome"

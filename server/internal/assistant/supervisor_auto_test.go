@@ -16,7 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -45,7 +45,7 @@ func wantSupervisors(t *testing.T, s *Service) {
 // choose records who is to supervise to-do id, and changes nothing else.
 func choose(t *testing.T, s *Service, id string, choice taskleader.Choice) {
 	t.Helper()
-	if _, err := s.editTodo(t.Context(), id, db.TodoEdit{SupervisorChoice: new(string(choice))}); err != nil {
+	if _, err := s.editTodo(t.Context(), id, managerstore.TodoEdit{SupervisorChoice: new(string(choice))}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -377,7 +377,7 @@ func TestSupervisorContractAllHarnesses(t *testing.T) {
 			get, _ := json.Marshal(map[string]string{"id": todo.ID})
 			if tc.legacy {
 				now := time.Now().UTC()
-				child, err := s.insertTodo(t.Context(), db.TodoRow{ID: "todo_review_piece", Title: "Check the deployment",
+				child, err := s.insertTodo(t.Context(), managerstore.TodoRow{ID: "todo_review_piece", Title: "Check the deployment",
 					Origin: "conv1", PartOf: todo.ID, CreatedAt: now, UpdatedAt: now})
 				if err != nil {
 					t.Fatal(err)
@@ -797,7 +797,7 @@ func TestALaterPieceOfAnUnreachableSupervisorComesBackToMainWithTheRest(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.editTodo(ctx, piece.ID, db.TodoEdit{PartOf: &todo.ID}); err != nil {
+	if _, err := s.editTodo(ctx, piece.ID, managerstore.TodoEdit{PartOf: &todo.ID}); err != nil {
 		t.Fatal(err)
 	}
 	s.superviseTodo(ctx, piece.ID, "conv1", []string{"merged"}, 0)

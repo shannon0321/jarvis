@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -29,7 +29,7 @@ import (
 func TestBusForwardsTrustedDeviceActor(t *testing.T) {
 	h := newTestHub(t)
 	const token = "test-device-token"
-	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{
+	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{
 		hashToken(token): {ID: "device-1", Name: "Trusted device", Role: roleFull},
 	}, rev: map[string]bool{}}
 	hubIn, assistantOut := io.Pipe()

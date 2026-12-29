@@ -21,6 +21,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/knowledge"
 )
 
@@ -95,6 +97,11 @@ func dialAssistantWithStores(t *testing.T, h *Hub, url string, schedule bool, st
 	}
 	bh := assistant.NewBusHub(o)
 	mgr, _ := managerDBOf(t, h) // taken now: a call of the assistant's that outlives the test never falls back to h.store
+	if mgr == nil {
+		if hs, ok := h.store.(*hubstore.Store); ok && hs.Sets()&db.ManagerSet != 0 {
+			mgr = managerstore.New(hs.DB)
+		}
+	}
 	options := assistant.Options{Hub: bh, KnowledgeStore: articles, Logf: o.Logf, Devices: o.Devices, Store: func() assistant.Store {
 		switch {
 		case store != nil:
@@ -193,7 +200,7 @@ var managerStores sync.Map // *Hub → *managerHandle
 type managerHandle struct {
 	url  string
 	once sync.Once
-	db   *db.DB
+	db   *managerstore.Store
 	err  error
 }
 
@@ -207,7 +214,7 @@ func useManagerDB(t *testing.T, h *Hub, url string) {
 }
 
 // managerDBOf is the manager-set handle of h's database, opened on first use; false for a hub without one.
-func managerDBOf(t *testing.T, h *Hub) (*db.DB, bool) {
+func managerDBOf(t *testing.T, h *Hub) (*managerstore.Store, bool) {
 	t.Helper()
 	v, ok := managerStores.Load(h)
 	if !ok {
@@ -217,7 +224,7 @@ func managerDBOf(t *testing.T, h *Hub) (*db.DB, bool) {
 	m.once.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if m.db, m.err = db.Open(ctx, m.url, db.ManagerSet); m.err == nil {
+		if m.db, m.err = managerstore.Open(ctx, m.url); m.err == nil {
 			t.Cleanup(m.db.Close) // after the assistant dialed later stops (cleanups run last first)
 		}
 	})
@@ -227,9 +234,14 @@ func managerDBOf(t *testing.T, h *Hub) (*db.DB, bool) {
 	return m.db, true
 }
 
+type assistantSettingsStore interface {
+	Setting(ctx context.Context, key string, out any) (bool, error)
+	PutSetting(ctx context.Context, key string, v any) error
+}
+
 // assistantStoreOf is where h's test assistant keeps its state: the manager-set handle of its database
 // (useManagerDB), else h.store (a test's in-memory store, or a database opened for both sets).
-func assistantStoreOf(t *testing.T, h *Hub) Store {
+func assistantStoreOf(t *testing.T, h *Hub) assistantSettingsStore {
 	t.Helper()
 	if m, ok := managerDBOf(t, h); ok {
 		return m
@@ -240,7 +252,7 @@ func assistantStoreOf(t *testing.T, h *Hub) Store {
 // managerDB is the database the assistant of h (a hub from newBusHub) keeps its state in: the same one, opened for
 // the manager's set (its tables, its settings in settings); h.store is the hub's (hub_settings). A test seeds and
 // reads the assistant's state here.
-func managerDB(t *testing.T, h *Hub) *db.DB {
+func managerDB(t *testing.T, h *Hub) *managerstore.Store {
 	t.Helper()
 	m, ok := managerDBOf(t, h)
 	if !ok {
@@ -281,15 +293,15 @@ func settleAssistant(h *Hub) {
 // memIdents keeps the bus's identities in memory (hub tests without Postgres).
 type memIdents struct {
 	mu     sync.Mutex
-	byID   map[string]db.BusIdentity
+	byID   map[string]hubstore.BusIdentity
 	hashes map[string]string // token hash -> id
 }
 
-func (m *memIdents) SaveBusIdentity(_ context.Context, b db.BusIdentity, hash string) error {
+func (m *memIdents) SaveBusIdentity(_ context.Context, b hubstore.BusIdentity, hash string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.byID == nil {
-		m.byID, m.hashes = map[string]db.BusIdentity{}, map[string]string{}
+		m.byID, m.hashes = map[string]hubstore.BusIdentity{}, map[string]string{}
 	}
 	for h, id := range m.hashes {
 		if id == b.ID {
@@ -301,7 +313,7 @@ func (m *memIdents) SaveBusIdentity(_ context.Context, b db.BusIdentity, hash st
 	return nil
 }
 
-func (m *memIdents) BusIdentityByHash(_ context.Context, hash string) (*db.BusIdentity, error) {
+func (m *memIdents) BusIdentityByHash(_ context.Context, hash string) (*hubstore.BusIdentity, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	id, ok := m.hashes[hash]
@@ -312,10 +324,10 @@ func (m *memIdents) BusIdentityByHash(_ context.Context, hash string) (*db.BusId
 	return &b, nil
 }
 
-func (m *memIdents) BusIdentities(context.Context) ([]db.BusIdentity, error) {
+func (m *memIdents) BusIdentities(context.Context) ([]hubstore.BusIdentity, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []db.BusIdentity
+	var out []hubstore.BusIdentity
 	for _, b := range m.byID {
 		out = append(out, b)
 	}

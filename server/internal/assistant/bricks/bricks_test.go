@@ -14,8 +14,8 @@ import (
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/toolpriority"
@@ -89,7 +89,7 @@ type card struct {
 
 type rig struct {
 	d       *Domain
-	store   *db.DB
+	store   *managerstore.Store
 	cards   []card
 	asked   []proto.Interaction
 	answer  *bool
@@ -101,7 +101,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	store, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	store, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,20 +214,20 @@ func TestNarrowingSavesAtOnceAndReverts(t *testing.T) {
 	if len(saved.Warnings) != 1 || saved.Warnings[0].Why != whyNamed || saved.Warnings[0].Tool != "a2a_create" {
 		t.Fatalf("no warning that the rules name it: %s", out)
 	}
-	if s := r.state(t); s.State != db.BrickActive || string(s.Policy) != narrow {
+	if s := r.state(t); s.State != managerstore.BrickActive || string(s.Policy) != narrow {
 		t.Fatalf("in force: %+v", s)
 	}
 	out, isErr := r.tool(`{"action":"revert","value":"` + saved.RevertToken + `"}`)
 	if isErr || out != approvalops.WaitingText || len(r.cards) != 1 {
 		t.Fatalf("reverting to wider: %s, %d cards", out, len(r.cards))
 	}
-	if s := r.state(t); s.State != db.BrickAwaitingApproval || string(s.Policy) != narrow || s.Pending == nil || string(s.Pending.Policy) != noPolicyDoc {
+	if s := r.state(t); s.State != managerstore.BrickAwaitingApproval || string(s.Policy) != narrow || s.Pending == nil || string(s.Pending.Policy) != noPolicyDoc {
 		t.Fatalf("while the card waits: %+v", s)
 	}
 	if text, err := finish(t, r.cards[0], allow(true)); err != nil || !strings.Contains(text, `"revision":2`) {
 		t.Fatalf("approve: %q %v", text, err)
 	}
-	if s := r.state(t); s.State != db.BrickActive || string(s.Policy) != noPolicyDoc || s.Revision != 2 || r.changed != 2 {
+	if s := r.state(t); s.State != managerstore.BrickActive || string(s.Policy) != noPolicyDoc || s.Revision != 2 || r.changed != 2 {
 		t.Fatalf("after approval: %+v, %d changes", s, r.changed)
 	}
 }
@@ -241,7 +241,7 @@ func TestWideningWaitsOnAPinnedCard(t *testing.T) {
 		t.Fatalf("widening: %s", out)
 	}
 	c := r.cards[0]
-	digest := db.BrickDigest(wide)
+	digest := managerstore.BrickDigest(wide)
 	if c.ix.Kind != proto.IxPermission || c.ix.ToolName != "persona_settings" || !c.op.NativeOnly || c.ix.ID != "ix_1" ||
 		!strings.Contains(c.ix.Summary, "Worker Agents: may now use todo_create.") || !strings.Contains(c.ix.Summary, digest[:12]) ||
 		!strings.Contains(string(c.ix.ToolInput), digest) {
@@ -255,7 +255,7 @@ func TestWideningWaitsOnAPinnedCard(t *testing.T) {
 	if _, err := finish(t, c, allow(false)); err != nil {
 		t.Fatal(err)
 	}
-	if s := r.state(t); s.State != db.BrickActive || string(s.Policy) != narrow || s.Pending != nil {
+	if s := r.state(t); s.State != managerstore.BrickActive || string(s.Policy) != narrow || s.Pending != nil {
 		t.Fatalf("after a denial: %+v", s)
 	}
 	// Only the owner's own allow promotes: an assistant's answer for them is stale.
@@ -327,10 +327,10 @@ func TestDryRunAndWhoMayWrite(t *testing.T) {
 			t.Fatalf("dry run of %s: %s", doc, out)
 		}
 	}
-	if _, found, err := r.store.ExtensionBrick(t.Context(), db.BrickPolicy, policyID); found || err != nil || len(r.cards) != 0 || r.changed != 0 {
+	if _, found, err := r.store.ExtensionBrick(t.Context(), managerstore.BrickPolicy, policyID); found || err != nil || len(r.cards) != 0 || r.changed != 0 {
 		t.Fatalf("a dry run changed something: %v %v", found, err)
 	}
-	huge := `{"version":1,"roles":{"worker":{"deny":["` + strings.Repeat("a", db.MaxBrickBody) + `"]}}}`
+	huge := `{"version":1,"roles":{"worker":{"deny":["` + strings.Repeat("a", managerstore.MaxBrickBody) + `"]}}}`
 	if out, isErr := r.tool(`{"action":"set","dry_run":true,"value":` + huge + `}`); !isErr || !strings.Contains(out, "at most 64 KiB") {
 		t.Fatalf("an oversized dry run: %.200s", out)
 	}

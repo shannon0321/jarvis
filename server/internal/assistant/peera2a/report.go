@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
@@ -36,9 +36,9 @@ func (d *Domain) Callback(ctx context.Context, id string, rep Report, may func(p
 	if d.deps.Hooks != nil {
 		// A2AReceived judges the words outside a transaction, once: a report recorded before, or one the task cannot
 		// take, is not judged.
-		var r db.PeerTask
+		var r managerstore.PeerTask
 		var seen bool
-		if err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+		if err := st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 			var err error
 			r, seen, err = reported(tx, id, rep, may)
 			return err
@@ -52,9 +52,9 @@ func (d *Domain) Callback(ctx context.Context, id string, rep Report, may func(p
 		}
 	}
 	now := d.now()
-	var row db.PeerTask
+	var row managerstore.PeerTask
 	dup := false
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		r, seen, err := reported(tx, id, rep, may)
 		if err != nil {
 			return err
@@ -67,7 +67,7 @@ func (d *Domain) Callback(ctx context.Context, id string, rep Report, may func(p
 			return err
 		}
 		row = r
-		if err := tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, Source: "callback", IdempotencyKey: rep.IdempotencyKey,
+		if err := tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, Source: "callback", IdempotencyKey: rep.IdempotencyKey,
 			State: r.State, Summary: clip(r.Summary, 300), Error: r.Error, At: now}); err != nil {
 			return err
 		}
@@ -84,7 +84,7 @@ func (d *Domain) Callback(ctx context.Context, id string, rep Report, may func(p
 }
 
 // reported is task id, which rep reports on with may's leave, and whether it did before under rep's key.
-func reported(tx *db.PeerA2ATx, id string, rep Report, may func(peer string) bool) (db.PeerTask, bool, error) {
+func reported(tx *managerstore.PeerA2ATx, id string, rep Report, may func(peer string) bool) (managerstore.PeerTask, bool, error) {
 	r, found, err := tx.Task(id)
 	switch {
 	case err != nil:
@@ -116,8 +116,8 @@ func (d *Domain) Cancel(ctx context.Context, id string) (Task, error) {
 		note = d.cancelRemote(ctx, st, r)
 	}
 	now := d.now()
-	var row db.PeerTask
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	var row managerstore.PeerTask
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		r, found, err := tx.Task(id)
 		if err != nil {
 			return err
@@ -132,7 +132,7 @@ func (d *Domain) Cancel(ctx context.Context, id string) (Task, error) {
 			r.CancelRequested = true
 		}
 		r.RoutedEpoch, row = r.Epoch, r // the owner did it: nobody is told
-		if err := tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, Source: "owner", State: r.State, Error: r.Error, At: now}); err != nil {
+		if err := tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, Source: "owner", State: r.State, Error: r.Error, At: now}); err != nil {
 			return err
 		}
 		return tx.UpdateTask(r)
@@ -150,7 +150,7 @@ const routeRetry = time.Minute
 // its live supervisor or worker is woken, a decision gets the line as evidence and its to-do is woken, an Inbox item
 // a completed task handled is marked so quietly, and a conversation gets a short notice. Failed and needs_input news
 // for an Inbox item goes to the conversation that delegated it. A route that fails is tried again by the sweep.
-func (d *Domain) route(ctx context.Context, r db.PeerTask) {
+func (d *Domain) route(ctx context.Context, r managerstore.PeerTask) {
 	if r.RoutedEpoch >= r.Epoch || !routable(r.State) {
 		return
 	}
@@ -178,8 +178,8 @@ func (d *Domain) route(ctx context.Context, r db.PeerTask) {
 		return
 	}
 	now := d.now()
-	var row db.PeerTask
-	if err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	var row managerstore.PeerTask
+	if err := st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		cur, found, err := tx.Task(r.ID)
 		if err != nil || !found || cur.Epoch != r.Epoch {
 			return err
@@ -197,7 +197,7 @@ func (d *Domain) route(ctx context.Context, r db.PeerTask) {
 }
 
 // deliver takes the news of r to its callback ref and says where it went.
-func (d *Domain) deliver(ctx context.Context, r db.PeerTask) (string, error) {
+func (d *Domain) deliver(ctx context.Context, r managerstore.PeerTask) (string, error) {
 	text := prompts.RenderPeerTaskUpdate(prompts.PeerTaskUpdate{ID: r.ID, Peer: r.PeerID, State: r.State, Intent: r.Intent,
 		Summary: r.Summary, Error: r.Error})
 	once := "xa2a-" + r.ID + "-" + strconv.FormatInt(r.Epoch, 10)
@@ -244,7 +244,7 @@ func (d *Domain) deliver(ctx context.Context, r db.PeerTask) (string, error) {
 	return "conversation:" + r.CallbackID, router.SendConversation(ctx, machine, session, text, once)
 }
 
-func (d *Domain) origin(r db.PeerTask) string {
+func (d *Domain) origin(r managerstore.PeerTask) string {
 	if r.SessionID == "" {
 		return "main"
 	}
@@ -252,7 +252,7 @@ func (d *Domain) origin(r db.PeerTask) string {
 }
 
 // noteLine is the line a to-do's notes or a decision's evidence get: the task, its state, and the peer's summary.
-func noteLine(r db.PeerTask) string {
+func noteLine(r managerstore.PeerTask) string {
 	words := r.Summary
 	if words == "" {
 		words = r.Error
@@ -316,7 +316,7 @@ func (d *Domain) List(ctx context.Context, q ListQuery) ([]Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := st.PeerTasks(ctx, db.PeerTaskFilter{States: q.States, PeerID: q.PeerID, Before: q.Before, Limit: q.Limit})
+	rows, err := st.PeerTasks(ctx, managerstore.PeerTaskFilter{States: q.States, PeerID: q.PeerID, Before: q.Before, Limit: q.Limit})
 	if err != nil {
 		return nil, err
 	}

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -147,7 +147,7 @@ func TestAssistantEmptyStartSurvivesNodeRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stored db.NodeSession
+	var stored managerstore.NodeSession
 	if err := json.Unmarshal(wire, &stored); err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestAssistantEmptyRuntimeStartWaitsForFirstMessage(t *testing.T) {
 					t.Fatal(err)
 				}
 				var restored sessions.Record
-				var stored db.NodeSession
+				var stored managerstore.NodeSession
 				if err := json.Unmarshal(wire, &stored); err != nil {
 					t.Fatal(err)
 				}

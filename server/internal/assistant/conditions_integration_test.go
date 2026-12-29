@@ -118,7 +118,7 @@ func TestConditionSessionAddressesWakeOnAnUnreadTurnEnd(t *testing.T) {
 
 func TestA2ACreateOpeningWatchFollowsMainHandoverAndAbnormalEnd(t *testing.T) {
 	ctx := t.Context()
-	store := &a2aLaunchTestStore{DB: todoTestDB(t)}
+	store := &a2aLaunchTestStore{Store: todoTestDB(t)}
 	s, f := newQuietServiceOn(t, store)
 	store.process = s.agents.ProcessMessage
 	pinConditionClock(s)
@@ -158,7 +158,7 @@ func TestA2ACreateOpeningWatchFollowsMainHandoverAndAbnormalEnd(t *testing.T) {
 
 func TestA2ACreateWakesMainOnceWhenItsStandalonePeerFinishes(t *testing.T) {
 	ctx := t.Context()
-	store := &a2aLaunchTestStore{DB: todoTestDB(t)}
+	store := &a2aLaunchTestStore{Store: todoTestDB(t)}
 	s, f := newQuietServiceOn(t, store)
 	store.process = s.agents.ProcessMessage
 	pinConditionClock(s)
@@ -278,7 +278,7 @@ func TestWorkerHelperAnswersToItsAskerNotMain(t *testing.T) {
 	setup := func(t *testing.T) (*Service, *fakeHub, Todo, string) {
 		t.Helper()
 		ctx := t.Context()
-		store := &a2aLaunchTestStore{DB: todoTestDB(t)}
+		store := &a2aLaunchTestStore{Store: todoTestDB(t)}
 		s, f := newQuietServiceOn(t, store)
 		store.process = s.agents.ProcessMessage
 		pinConditionClock(s)

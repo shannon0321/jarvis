@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 )
 
@@ -17,7 +17,7 @@ import (
 // stale or foreign end, a move or a removal at the same time, and a manager that never ends it.
 
 // switchSteps is operation op's steps in computer mid's audit, oldest first.
-func switchSteps(t *testing.T, database *db.DB, mid, op string) []string {
+func switchSteps(t *testing.T, database *hubstore.Store, mid, op string) []string {
 	t.Helper()
 	rows, err := database.LinkSwitchHistory(context.Background(), mid, op)
 	if err != nil {
@@ -41,19 +41,19 @@ func linkInUse(t *testing.T, h *Hub, mid string) bool {
 
 // countingStore counts a begin's checks (MachineLinkInUse).
 type countingStore struct {
-	*db.DB
+	*hubstore.Store
 	checks int
 }
 
 func (s *countingStore) MachineLinkInUse(ctx context.Context, machine string) (bool, error) {
 	s.checks++
-	return s.DB.MachineLinkInUse(ctx, machine)
+	return s.Store.MachineLinkInUse(ctx, machine)
 }
 
 // A begin whose manager stopped waiting while it waited for its turn changes nothing, and asks nothing more.
 func TestLinkSwitchBeginAbandonedByItsManager(t *testing.T) {
 	h, database, _ := switchHub(t)
-	counted := &countingStore{DB: database}
+	counted := &countingStore{Store: database}
 	h.store = counted
 	op := newSwitchOp()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -88,7 +88,7 @@ func TestLinkSwitchEndFromAnotherManager(t *testing.T) {
 	h.devices.mu.Lock()
 	h.devices.assign = map[string]string{"lsw-box": "m-0e0e0e"} // moved meanwhile (a race; a move waits for the switch)
 	h.devices.mu.Unlock()
-	third := &busConn{ident: db.BusIdentity{ID: "m-0d0d0d"}}
+	third := &busConn{ident: hubstore.BusIdentity{ID: "m-0d0d0d"}}
 	for _, c := range []struct {
 		name string
 		conn *busConn

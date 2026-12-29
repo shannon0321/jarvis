@@ -16,15 +16,15 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func TestInlineViewsUseOnlyTrustedAssistantItems(t *testing.T) {
 	connection := dbtest.Path(t)
 	ctx := context.Background()
-	database, err := db.Open(ctx, connection, db.ManagerSet)
+	database, err := managerstore.Open(ctx, connection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func (h inlineFullHub) DeviceCall(ctx context.Context, p assistantwire.DeviceCal
 func TestInlineTurnRegistersWithoutAnAppAndReadsFullText(t *testing.T) {
 	connection := dbtest.Path(t)
 	ctx := context.Background()
-	database, err := db.Open(ctx, connection, db.ManagerSet)
+	database, err := managerstore.Open(ctx, connection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestInlineTurnRegistersWithoutAnAppAndReadsFullText(t *testing.T) {
 type memInlineViewStore struct {
 	*memStore
 	vmu    sync.Mutex
-	blocks map[string]map[string]db.AssistantViewBlockRow
+	blocks map[string]map[string]managerstore.AssistantViewBlockRow
 }
 
 var (
@@ -147,16 +147,16 @@ var (
 func newMemInlineViewStore() *memInlineViewStore {
 	return &memInlineViewStore{
 		memStore: &memStore{},
-		blocks:   map[string]map[string]db.AssistantViewBlockRow{},
+		blocks:   map[string]map[string]managerstore.AssistantViewBlockRow{},
 	}
 }
 
-func (m *memInlineViewStore) RegisterAssistantViewBlock(_ context.Context, row db.AssistantViewBlockRow) (bool, error) {
+func (m *memInlineViewStore) RegisterAssistantViewBlock(_ context.Context, row managerstore.AssistantViewBlockRow) (bool, error) {
 	m.vmu.Lock()
 	defer m.vmu.Unlock()
 	conv := m.blocks[row.Conversation]
 	if conv == nil {
-		conv = map[string]db.AssistantViewBlockRow{}
+		conv = map[string]managerstore.AssistantViewBlockRow{}
 		m.blocks[row.Conversation] = conv
 	}
 	if _, exists := conv[row.Key]; exists {
@@ -343,7 +343,7 @@ func TestInlineTurnRegistersWhenStoppedAssistantRevAdvances(t *testing.T) {
 func TestInlineAgyMainRecoversMissedChoices(t *testing.T) {
 	dsn := dbtest.Path(t)
 	ctx := context.Background()
-	database, err := db.Open(ctx, dsn, db.ManagerSet)
+	database, err := managerstore.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

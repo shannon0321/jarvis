@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -41,22 +41,22 @@ func acceptReview(s *Service, todo string, extra map[string]any) (string, error)
 type memRepoStore struct {
 	*memStore
 	sets         map[string]repository.TaskSet
-	plans        map[string]db.TaskPlanRow
+	plans        map[string]managerstore.TaskPlanRow
 	todoReposErr error
 }
 
 func newMemRepoStore() *memRepoStore {
-	return &memRepoStore{memStore: &memStore{}, sets: map[string]repository.TaskSet{}, plans: map[string]db.TaskPlanRow{}}
+	return &memRepoStore{memStore: &memStore{}, sets: map[string]repository.TaskSet{}, plans: map[string]managerstore.TaskPlanRow{}}
 }
 
-func (m *memRepoStore) CreateTaskPlan(_ context.Context, row db.TaskPlanRow) error {
+func (m *memRepoStore) CreateTaskPlan(_ context.Context, row managerstore.TaskPlanRow) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.plans[row.ID] = row
 	return nil
 }
 
-func (m *memRepoStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, error) {
+func (m *memRepoStore) TaskPlan(_ context.Context, id string) (*managerstore.TaskPlanRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	row, ok := m.plans[id]
@@ -67,10 +67,10 @@ func (m *memRepoStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, 
 	return &cp, nil
 }
 
-func (m *memRepoStore) TaskPlans(_ context.Context, conv string) ([]db.TaskPlanRow, error) {
+func (m *memRepoStore) TaskPlans(_ context.Context, conv string) ([]managerstore.TaskPlanRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []db.TaskPlanRow
+	var out []managerstore.TaskPlanRow
 	for _, row := range m.plans {
 		if conv == "" || row.Conversation == conv {
 			out = append(out, row)
@@ -79,10 +79,10 @@ func (m *memRepoStore) TaskPlans(_ context.Context, conv string) ([]db.TaskPlanR
 	return out, nil
 }
 
-func (m *memRepoStore) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
+func (m *memRepoStore) TaskPlansByID(_ context.Context, ids []string) ([]managerstore.TaskPlanRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []db.TaskPlanRow
+	var out []managerstore.TaskPlanRow
 	for _, id := range ids {
 		if row, ok := m.plans[id]; ok {
 			out = append(out, row)
@@ -103,12 +103,14 @@ func (m *memRepoStore) UpdateTaskPlan(_ context.Context, id, from, to string, bo
 	return true, nil
 }
 
-func (m *memRepoStore) AppendFeed(context.Context, db.FeedRow) error { return nil }
-func (m *memRepoStore) Feed(context.Context, string, time.Time, int) ([]db.FeedRow, error) {
+func (m *memRepoStore) AppendFeed(context.Context, managerstore.FeedRow) error { return nil }
+func (m *memRepoStore) Feed(context.Context, string, time.Time, int) ([]managerstore.FeedRow, error) {
 	return nil, nil
 }
-func (m *memRepoStore) FeedItem(context.Context, string) (*db.FeedRow, error) { return nil, nil }
-func (m *memRepoStore) FeedByRef(context.Context, string, []string, int) ([]db.FeedRow, error) {
+func (m *memRepoStore) FeedItem(context.Context, string) (*managerstore.FeedRow, error) {
+	return nil, nil
+}
+func (m *memRepoStore) FeedByRef(context.Context, string, []string, int) ([]managerstore.FeedRow, error) {
 	return nil, nil
 }
 
@@ -124,7 +126,7 @@ func (m *memRepoStore) TodoRepositories(_ context.Context, id string) (repositor
 	return repository.TaskSet{SchemaVersion: 1, TodoID: id, Repositories: []repository.TaskRepository{}}, nil
 }
 
-func (m *memRepoStore) CreateTodoWithRepositories(context.Context, db.TodoRow, repository.CreateBindings) error {
+func (m *memRepoStore) CreateTodoWithRepositories(context.Context, managerstore.TodoRow, repository.CreateBindings) error {
 	return nil
 }
 

@@ -16,7 +16,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	ownerbus "github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -304,18 +304,18 @@ func TestPhysicalHistorySourceReadsFullInlineViewFromNativeItem(t *testing.T) {
 }
 
 type receiptReads struct {
-	*db.DB
+	*managerstore.Store
 	keys []string
 }
 
 func (st *receiptReads) TranscriptReceipts(ctx context.Context, machine, session string, ids []string) (map[string]proto.TranscriptReceipt, error) {
 	st.keys = append(st.keys, ids...)
-	return st.DB.TranscriptReceipts(ctx, machine, session, ids)
+	return st.Store.TranscriptReceipts(ctx, machine, session, ids)
 }
 
 func TestDeviceHistoryReadsOnlyAuthoredReceiptsAndPreservesOpaqueFields(t *testing.T) {
 	ctx := t.Context()
-	st := &receiptReads{DB: todoTestDB(t)}
+	st := &receiptReads{Store: todoTestDB(t)}
 	physical := &historyDevices{fleetDevs: newFleetDevs()}
 	physical.add("box", "Test computer")
 	b := NewBusHub(BusOptions{Devices: physical})

@@ -14,7 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/acceptance"
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type testHTTPFetch func(context.Context, string) (acceptance.Page, error)
@@ -121,8 +121,8 @@ func TestAnOwnersConfirmationKeepsAHighPriorityTodoOutOfTheHubsAcceptance(t *tes
 	if _, err := declareChecks(s, todo.ID, bothTyped); err != nil {
 		t.Fatal(err)
 	}
-	high := db.PriorityHigh
-	if _, err := s.editTodo(context.Background(), todo.ID, db.TodoEdit{Priority: &high}); err != nil {
+	high := managerstore.PriorityHigh
+	if _, err := s.editTodo(context.Background(), todo.ID, managerstore.TodoEdit{Priority: &high}); err != nil {
 		t.Fatal(err)
 	}
 	reviewWaits(t, s, todo.ID)

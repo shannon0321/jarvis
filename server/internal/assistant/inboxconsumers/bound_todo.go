@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -112,7 +112,7 @@ func (d *Domain) PlanBound(ctx context.Context) {
 		if planned[[2]string{ev.ItemID, ev.Version}] {
 			continue
 		}
-		if _, err := st.AddInboxDelivery(ctx, db.InboxDelivery{RuleID: assistantwire.InboxRuleBoundTodo, ItemID: ev.ItemID,
+		if _, err := st.AddInboxDelivery(ctx, managerstore.InboxDelivery{RuleID: assistantwire.InboxRuleBoundTodo, ItemID: ev.ItemID,
 			Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID, BatchKey: ev.ThreadKey,
 			State:     assistantwire.InboxDeliveryPending,
 			NotBefore: now, CreatedAt: now, UpdatedAt: now}); err != nil {
@@ -145,14 +145,14 @@ func (d *Domain) router(ctx context.Context, links, comments bool, own []string)
 
 // boundSend is one attempt of a row: the item as it is now and the to-do it goes to.
 type boundSend struct {
-	row   db.InboxDelivery
+	row   managerstore.InboxDelivery
 	item  assistantwire.InboxBoundItem
 	match boundMatch
 }
 
 // sendBound sends what the row's item holds now to its to-do, and is the row as that left it. An item deleted, filed or
 // moved on to a new version meanwhile, or one no open to-do is bound to any more, has nothing to send.
-func (d *Domain) sendBound(ctx context.Context, r db.InboxDelivery) db.InboxDelivery {
+func (d *Domain) sendBound(ctx context.Context, r managerstore.InboxDelivery) managerstore.InboxDelivery {
 	items, own, err := d.deps.Book.BoundItems(ctx, r.ItemID)
 	switch {
 	case err != nil:
@@ -174,7 +174,7 @@ func (d *Domain) sendBound(ctx context.Context, r db.InboxDelivery) db.InboxDeli
 	return d.deliverBound(ctx, boundSend{row: r, item: items[0], match: m})
 }
 
-func (d *Domain) skip(r db.InboxDelivery, reason string) db.InboxDelivery {
+func (d *Domain) skip(r managerstore.InboxDelivery, reason string) managerstore.InboxDelivery {
 	r = ended(r, d.deps.Clock.Now(), "", false, nil)
 	r.State, r.Reason = assistantwire.InboxDeliverySkipped, reason
 	return r
@@ -182,7 +182,7 @@ func (d *Domain) skip(r db.InboxDelivery, reason string) db.InboxDelivery {
 
 // deliverBound sends s to the to-do's worker, else to its supervisor. An earlier attempt that may have reached a
 // conversation goes to that one or stays uncertain: anywhere else could be the second copy.
-func (d *Domain) deliverBound(ctx context.Context, s boundSend) db.InboxDelivery {
+func (d *Domain) deliverBound(ctx context.Context, s boundSend) managerstore.InboxDelivery {
 	it, todo := s.item, s.match.todo
 	machine, session, retry := sessionRef(s.row.OutcomeRef)
 	retry = retry && todo.bound(machine, session)
@@ -222,7 +222,7 @@ func (d *Domain) deliverBound(ctx context.Context, s boundSend) db.InboxDelivery
 }
 
 // uncertainRow keeps the conversation that may have the send: the owner's retry goes to it.
-func uncertainRow(r db.InboxDelivery, now time.Time, ref string, err error) db.InboxDelivery {
+func uncertainRow(r managerstore.InboxDelivery, now time.Time, ref string, err error) managerstore.InboxDelivery {
 	r = ended(r, now, "", true, err)
 	r.OutcomeRef = ref
 	return r
@@ -269,7 +269,7 @@ func (d *Domain) worker(ctx context.Context, todo Todo) (proto.Session, string, 
 }
 
 // handOver gives what the to-do's agent could not take to the conversation that supervises it.
-func (d *Domain) handOver(ctx context.Context, s boundSend, msg prompts.BoundInboxMessage, why string) db.InboxDelivery {
+func (d *Domain) handOver(ctx context.Context, s boundSend, msg prompts.BoundInboxMessage, why string) managerstore.InboxDelivery {
 	why = textfmt.Clip(textfmt.OneLine(why), 240)
 	ref, uncertain, err := d.deps.Agents.Deliver(ctx, AgentTarget{Kind: TargetSupervisor, TodoID: s.match.todo.ID},
 		AgentDeliveryRequest{RunID: s.row.RunID, Event: s.item.Event, URL: s.match.url, Text: prompts.RenderBoundInboxFallback(
@@ -285,7 +285,7 @@ func (d *Domain) handOver(ctx context.Context, s boundSend, msg prompts.BoundInb
 }
 
 // delivered records a version that went: on the row, on the item and in the to-do's feed.
-func (d *Domain) delivered(ctx context.Context, s boundSend, status, ref, why string) db.InboxDelivery {
+func (d *Domain) delivered(ctx context.Context, s boundSend, status, ref, why string) managerstore.InboxDelivery {
 	r := ended(s.row, d.deps.Clock.Now(), ref, false, nil)
 	r.Outcome = d.outcome(ctx, status)
 	to := ref

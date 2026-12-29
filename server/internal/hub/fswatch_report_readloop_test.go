@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -421,7 +421,7 @@ func (s *reportStore) snapshot() ([]reportWrite, *extwire.Report) {
 }
 
 func extensionReports(h *Hub, reports ...extwire.Report) <-chan struct{} {
-	c := &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID}}
+	c := &busConn{ident: hubstore.BusIdentity{ID: assistantwire.AssistantID}}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

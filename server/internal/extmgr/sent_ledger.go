@@ -13,7 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/connector"
 	"github.com/shannon0321/jarvis/server/internal/connector/serve"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -28,11 +28,11 @@ import (
 
 // sentStore records writes and prunes expired ledger rows.
 type sentStore interface {
-	RecordSentAsUser(ctx context.Context, s db.SentAsUser) (int64, error)
+	RecordSentAsUser(ctx context.Context, s managerstore.SentAsUser) (int64, error)
 	PruneSentAsUser(ctx context.Context, before time.Time) (int64, error)
 }
 
-var _ sentStore = (*db.DB)(nil)
+var _ sentStore = (*managerstore.Store)(nil)
 
 const (
 	sentLedgerDays  = 90 // how long a row is kept unless manager.json sent_ledger_days says otherwise
@@ -76,9 +76,9 @@ func (h *Manager) recordSent(ctx context.Context, s connector.Sent) {
 
 // sentRow is the ledger's row for s: what the connector's arguments say of where it went and what it said, who asked
 // and how the gate let it through.
-func sentRow(s connector.Sent, trace *sentTrace) db.SentAsUser {
+func sentRow(s connector.Sent, trace *sentTrace) managerstore.SentAsUser {
 	target, brief := sentTarget(s.Action, s.Args)
-	row := db.SentAsUser{At: s.At, Connector: s.Connector, Action: s.Action, Target: mustJSON(target), Text: cleanText(s.Text),
+	row := managerstore.SentAsUser{At: s.At, Connector: s.Connector, Action: s.Action, Target: mustJSON(target), Text: cleanText(s.Text),
 		MessageRef: proto.CleanMessageRef(s.MessageRef)}
 	row.Summary = sentSummary(s, brief)
 	origin := map[string]any{}
@@ -322,7 +322,7 @@ func (ps *extensions) extensionSentRecord(ctx context.Context, id string, raw js
 		summary = strings.TrimSuffix(strings.TrimSpace(p.Contribution+": "+brief), ":")
 	}
 	summary, _, _ = strings.Cut(summary, "\n") // the given line or the made one: a value in the target may have several
-	row := db.SentAsUser{At: time.Now(), Connector: p.Contribution, Action: sentRecordAction, Target: mustJSON(target),
+	row := managerstore.SentAsUser{At: time.Now(), Connector: p.Contribution, Action: sentRecordAction, Target: mustJSON(target),
 		Text: cutRunes(cleanText(*p.Text), connector.SentTextMost), Summary: cutRunes(strings.TrimSpace(summary), sentSummaryMost),
 		Origin: mustJSON(origin), LetThrough: mustJSON(through), MessageRef: proto.CleanMessageRef(p.MessageRef)}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -406,7 +406,7 @@ func (h *Manager) RecordNodeSent(ctx context.Context, machineID string, raw json
 		origin["session_id"] = v
 	}
 	action := method + " " + path
-	row := db.SentAsUser{At: time.Now(), Connector: connector.Lark, Action: action, Target: mustJSON(target),
+	row := managerstore.SentAsUser{At: time.Now(), Connector: connector.Lark, Action: action, Target: mustJSON(target),
 		Text: cutRunes(cleanText(p.Text), connector.SentTextMost), Summary: cutRunes(action, sentSummaryMost),
 		Origin: mustJSON(origin), LetThrough: mustJSON(through)}
 	if createsMessage(method, path) { // the answer's id is the message's only when the route made one

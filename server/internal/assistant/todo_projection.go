@@ -11,7 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
 	"github.com/shannon0321/jarvis/server/internal/assistant/workerror"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -371,7 +371,7 @@ func (s *Service) todoViewDependencies(ctx context.Context, list []listedTodo) t
 	for id, t := range todoRead.Entries() {
 		pending := pendingTodoStart(*t)
 		book[id] = taskRef{title: t.Title, parent: t.PartOf, closed: t.DoneAt != nil,
-			ended: t.Cancelled() || t.DoneBy == db.DoneBySuperseded, pending: pending}
+			ended: t.Cancelled() || t.DoneBy == managerstore.DoneBySuperseded, pending: pending}
 		if !visible[id] && pending && (len(t.After) > 0 || t.PlanID != "" || t.Supervision != nil) {
 			other = append(other, copyTodoLocked(t))
 		}

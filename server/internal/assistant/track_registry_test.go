@@ -4,16 +4,18 @@ import (
 	"context"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // trackRegistryStore is a memStore with a registry (assistant_tracks) of its own.
 type trackRegistryStore struct {
 	*memStore
-	rows []db.Track
+	rows []managerstore.Track
 }
 
-func (st *trackRegistryStore) Tracks(context.Context) ([]db.Track, error) { return st.rows, nil }
+func (st *trackRegistryStore) Tracks(context.Context) ([]managerstore.Track, error) {
+	return st.rows, nil
+}
 
 // The registry and the policy (#13104): the main space turns nothing on, a sensitive track everything, and a slug the
 // registry does not know is as strict as a sensitive track.

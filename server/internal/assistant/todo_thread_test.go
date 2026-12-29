@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // A todo's chat thread (todo_thread.go, #5279): bound, rebound, unbound; one per todo and one todo per thread; the
@@ -21,7 +21,7 @@ func threadOf(t *testing.T, e *todoEnv, id string) *TodoThread {
 }
 
 func TestTodoThreadRequests(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		id := e.create("发版").ID
 		// A read-only device cannot write, whatever it sends; an unknown todo is 404.
 		for _, c := range []struct{ method, path string }{{"PUT", "/api/v1/todos/" + id + "/thread"}, {"DELETE", "/api/v1/todos/" + id + "/thread"}} {

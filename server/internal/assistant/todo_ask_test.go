@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The to-do waiting for the owner carries its open ask (#2056): what the briefing's `accept[]` row says of it, so the apps
@@ -55,7 +55,7 @@ func listedAsk(t *testing.T, s *Service, id string) map[string]any {
 // have none.
 func TestTodoListCarriesAConclusionWithoutRecommendation(t *testing.T) {
 	s, f, todo := conclusionService(t, false)
-	other, err := s.createPlainTodo(t.Context(), "买牛奶", "", db.TodoEdit{})
+	other, err := s.createPlainTodo(t.Context(), "买牛奶", "", managerstore.TodoEdit{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -66,7 +67,7 @@ func TestGoldenNorthStarRunFacts(t *testing.T) {
 
 func TestNorthStarWeeklyKnowledgeRow(t *testing.T) {
 	ctx := t.Context()
-	managerDB, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	managerDB, err := managerstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestNorthStarWeeklyKnowledgeRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasksRaw, _ := json.Marshal([]PlanTask{{TodoID: td.ID, Catalog: []string{"runbook:fast-checks"}}})
-	if err := managerDB.CreateTaskPlan(ctx, db.TaskPlanRow{
+	if err := managerDB.CreateTaskPlan(ctx, managerstore.TaskPlanRow{
 		ID: "plan_cat1", Conversation: "conv1", Tasks: tasksRaw, State: planStarted, CreatedAt: readAt, UpdatedAt: readAt,
 	}); err != nil {
 		t.Fatal(err)

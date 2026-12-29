@@ -11,7 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/inbox"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -107,7 +107,7 @@ func (b *chatReplyBook) pruneLocked(now time.Time) {
 
 // chatSentStore is the part of the assistant's store that reads the sent-as-user ledger (the manager's Postgres).
 type chatSentStore interface {
-	SentAsUsersForArchive(context.Context, string, time.Time, time.Time) ([]db.SentAsUser, error)
+	SentAsUsersForArchive(context.Context, string, time.Time, time.Time) ([]managerstore.SentAsUser, error)
 }
 
 // larkChatFeed is the chat a Lark thread names: "chat:<feed>", "chat:<account>:<feed>" (migratedThread).
@@ -195,7 +195,7 @@ type chatWriter struct {
 
 // chatWriters are the conversations of machine that wrote a message into chat feed as the user, by the ledger's rows,
 // each with its latest such send. A recalled message counts as not sent.
-func chatWriters(rows []db.SentAsUser, machine, feed string) []chatWriter {
+func chatWriters(rows []managerstore.SentAsUser, machine, feed string) []chatWriter {
 	var out []chatWriter
 	for _, r := range rows {
 		if r.RecalledAt != nil || !wroteInto(r, feed) {
@@ -223,7 +223,7 @@ var chatMessageRoutes = []string{"messages", "images", "files", "attachments"}
 // wroteInto says whether ledger row r is a message written into chat feed: a gated POST /conversations/<feed>/<route>
 // of chatMessageRoutes, or a connector's send whose target names the chat (conversation or chat) and no one message.
 // A reaction, an edit or a read receipt is not, and a reply to one message names no chat.
-func wroteInto(r db.SentAsUser, feed string) bool {
+func wroteInto(r managerstore.SentAsUser, feed string) bool {
 	var t map[string]any
 	if json.Unmarshal(r.Target, &t) != nil {
 		return false

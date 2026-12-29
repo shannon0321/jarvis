@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
@@ -22,7 +22,7 @@ type Supervision struct {
 	SupervisorSource  string                            `json:"supervisor_source,omitempty"` // "plan" for a planned leader assignment; "explicit" after a move; "auto" for a supervisor Agent the hub attached
 	AutoSupervisor    bool                              `json:"auto_supervisor,omitempty"`   // the task asked for a supervisor Agent (supervisor: true)
 	DoneWhen          []string                          `json:"done_when"`
-	Criteria          []db.TodoCriterion                `json:"criteria"`
+	Criteria          []managerstore.TodoCriterion      `json:"criteria"`
 	CriterionEvidence []assistantwire.CriterionEvidence `json:"-"`
 	ExpectMinutes     int                               `json:"expect_minutes,omitempty"`
 	State             string                            `json:"state"` // "" going on, or one of review*
@@ -125,7 +125,7 @@ func (v *Supervision) Clone() *Supervision {
 	out.CheckCloseoutSpec()
 	out.DoneWhen = slices.Clone(v.DoneWhen)
 	out.Runs = slices.Clone(v.Runs)
-	out.Criteria, out.Checks = db.AlignTodoCriteria(v.DoneWhen, v.Criteria), todorecord.AlignChecks(v.DoneWhen, v.Checks)
+	out.Criteria, out.Checks = managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria), todorecord.AlignChecks(v.DoneWhen, v.Checks)
 	out.CriterionEvidence = todorecord.AlignEvidence(v.DoneWhen, v.CriterionEvidence)
 	out.Reviews = todorecord.CloneReviews(v.Reviews)
 	if out.DoneWhen == nil {
@@ -168,7 +168,7 @@ func (v *Supervision) LastReview() *todorecord.TaskReview {
 	return &v.Reviews[len(v.Reviews)-1]
 }
 
-func (v *Supervision) Row(todoID string) db.TodoSupervisionRow {
+func (v *Supervision) Row(todoID string) managerstore.TodoSupervisionRow {
 	raw, _ := json.Marshal(v.Reviews)
 	var runs json.RawMessage
 	if len(v.Runs) > 0 {
@@ -176,7 +176,7 @@ func (v *Supervision) Row(todoID string) db.TodoSupervisionRow {
 	}
 	checks, _ := json.Marshal(v.Checks)
 	control, _ := json.Marshal(v.Control)
-	return db.TodoSupervisionRow{TodoID: todoID, Control: control, NextCheckAt: v.NextCheckAt, CheckNote: v.CheckNote, Revision: v.Revision, SpecRev: v.SpecRev, SpecUpdatedAt: v.SpecUpdatedAt, SeenSpecRev: v.SeenSpecRev, Supervisor: v.Supervisor, SupervisorSource: v.SupervisorSource, AutoSupervisor: v.AutoSupervisor, Above: v.Above, OnDone: v.OnDone, DoneWhen: v.DoneWhen, Criteria: v.Criteria, Checks: checks, ExpectMinutes: v.ExpectMinutes,
+	return managerstore.TodoSupervisionRow{TodoID: todoID, Control: control, NextCheckAt: v.NextCheckAt, CheckNote: v.CheckNote, Revision: v.Revision, SpecRev: v.SpecRev, SpecUpdatedAt: v.SpecUpdatedAt, SeenSpecRev: v.SeenSpecRev, Supervisor: v.Supervisor, SupervisorSource: v.SupervisorSource, AutoSupervisor: v.AutoSupervisor, Above: v.Above, OnDone: v.OnDone, DoneWhen: v.DoneWhen, Criteria: v.Criteria, Checks: checks, ExpectMinutes: v.ExpectMinutes,
 		State: v.State, Round: v.Round, Reviews: raw, Runs: runs, PendingSince: v.PendingSince, UpdatedAt: v.UpdatedAt, Escalation: v.Escalation.Record(), CriterionEvidence: v.CriterionEvidence}
 }
 

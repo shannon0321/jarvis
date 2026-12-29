@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestTheA2AToolsDiscloseAnExternalAgentProgressively(t *testing.T) {
@@ -116,7 +116,7 @@ func TestTheA2AToolsDiscloseAnExternalAgentProgressively(t *testing.T) {
 	if _, err := f.d.PeerRead(ctx, "box/s1"); err == nil {
 		t.Fatal("a session address was read as a peer")
 	}
-	var _ db.PeerTask
+	var _ managerstore.PeerTask
 }
 
 func TestAnArtifactCannotCloseItsUntrustedWrapper(t *testing.T) {

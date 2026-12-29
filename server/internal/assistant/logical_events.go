@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -67,10 +67,10 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 				if !s.physicalSameMachine(machine, route.PhysicalMachine) || p.SessionID != "" && p.SessionID != route.PhysicalSession {
 					return false
 				}
-				_ = st.WithConversationEpoch(ctx, route.MachineID, route.SessionID, route.Epoch, func(c *db.LogicalConversation) error {
+				_ = st.WithConversationEpoch(ctx, route.MachineID, route.SessionID, route.Epoch, func(c *managerstore.LogicalConversation) error {
 					a, ok := c.Active()
 					if !ok || !s.physicalSameMachine(a.MachineID, route.PhysicalMachine) || a.SessionID != route.PhysicalSession {
-						return db.ErrConversationEpoch
+						return managerstore.ErrConversationEpoch
 					}
 					s.nodeEvent(route.MachineID, event, raw)
 					return nil
@@ -215,7 +215,7 @@ func (s *Service) logicalEmit(machine, event string, value any) {
 
 // Rebind subscriptions after the committed epoch, including channels' follows.
 // A zero-width bridge preserves the shared integer boundary for an idle target.
-func (s *Service) logicalRebind(ctx context.Context, c *db.LogicalConversation) {
+func (s *Service) logicalRebind(ctx context.Context, c *managerstore.LogicalConversation) {
 	if c == nil {
 		return
 	}

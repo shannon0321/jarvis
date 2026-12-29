@@ -6,14 +6,14 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 // EncodeExternal builds the Inbox row for the HTTP ingestion transaction, with what the consumers planned for it:
 // when a rule filed it (doneAt, archivedByGate) and the ledger rows written in that transaction.
-func (d *Domain) EncodeExternal(spec assistantwire.InboxHTTPItem) (raw []byte, doneAt *time.Time, deliveries []db.InboxDelivery, archivedByGate bool, err error) {
+func (d *Domain) EncodeExternal(spec assistantwire.InboxHTTPItem) (raw []byte, doneAt *time.Time, deliveries []managerstore.InboxDelivery, archivedByGate bool, err error) {
 	it := InboxItem{
 		ID: spec.ID, Source: pushedSource, Kind: "external", Account: "http:" + spec.Source, AccountName: spec.Source,
 		Where: spec.Source, Title: spec.Title, Sender: spec.SenderDisplay, Preview: spec.Preview, Context: spec.Context,

@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 )
 
@@ -62,7 +62,7 @@ func TestReloadReplacesTheCachedConnectionAndPublishesDiscovery(t *testing.T) {
 	}
 	state := r.broker.state(id)
 	oldClient := state.conn.client
-	before, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, id)
+	before, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestReloadReplacesTheCachedConnectionAndPublishesDiscovery(t *testing.T) {
 		!oldClient.Closed() || u.starts.Load() != starts+1 || discoveries.Load() != listed+1 || r.changes.Load() != changed+1 || len(r.cards) != 1 {
 		t.Fatalf("reload did not replace the connection and notify the new catalog: %+v", res)
 	}
-	after, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, id)
+	after, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, id)
 	if err != nil || before.ToolCatalog == after.ToolCatalog {
 		t.Fatalf("reload did not publish a changed catalog: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestReloadReplacesTheCachedConnectionAndPublishesDiscovery(t *testing.T) {
 	if _, err := r.invoke(r.catalog()[0], `{"item":"demo"}`, false); err != nil || u.starts.Load() != starts+1 {
 		t.Fatalf("new tool did not use the reloaded connection: %v", err)
 	}
-	if _, err := r.db.PauseExtensionBrick(t.Context(), db.BrickSource, id, "owner", "", before.Revision); err != nil {
+	if _, err := r.db.PauseExtensionBrick(t.Context(), managerstore.BrickSource, id, "owner", "", before.Revision); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"demo", "missing"} {
@@ -111,7 +111,7 @@ func TestReloadRejectsAChangedScriptPin(t *testing.T) {
 	}
 	d := definition{ID: "demo", Transport: script, Script: info.Path, ScriptSHA256: info.SHA256, TimeoutSec: 30, IdleTimeoutSec: 300}
 	body := jsonString(d)
-	changes := []db.SourceChange{{ID: d.ID, Body: body, Catalog: "[]"}}
+	changes := []managerstore.SourceChange{{ID: d.ID, Body: body, Catalog: "[]"}}
 	if err := r.db.StageExtensionSources(t.Context(), changes, "demo-card"); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestReloadRejectsAChangedScriptPin(t *testing.T) {
 	if !res.IsError || !strings.Contains(res.Content[0].Text, "changed after approval") || r.changes.Load() != 0 || len(r.cards) != 0 {
 		t.Fatalf("reload failed to enforce the script pin: %+v", res)
 	}
-	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, d.ID)
+	row, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, d.ID)
 	if err != nil || row.Body != body || row.ToolCatalog != "[]" || !row.Approved() || row.Paused {
 		t.Fatal("tampered script reload changed the stored definition or catalog")
 	}

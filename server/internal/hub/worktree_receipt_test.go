@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 const worktreeReceiptID = "00000000-0000-4000-8000-000000001399"
@@ -34,7 +34,7 @@ func worktreeReceiptRoutes(h *Hub) http.Handler {
 // The host has created a randomly named checkout, but the HTTP response is lost. Retrying the operation replays
 // its result, even on another hub instance without a node; it must not create a second checkout.
 func TestWorktreeCreateReceiptSurvivesLostResponse(t *testing.T) {
-	store := &clientOpsStore{ops: map[string]db.ClientOp{}}
+	store := &clientOpsStore{ops: map[string]hubstore.ClientOp{}}
 	h := newTestHub(t)
 	h.store = store
 	var creates atomic.Int32
@@ -105,7 +105,7 @@ func (w *lostWorktreeResponse) Write([]byte) (int, error) { w.wrote = true; retu
 // A node may time out after making the checkout. Keep its diagnostic response and never dispatch the same
 // operation again, including after restart recovery has only an unknown state and no saved response.
 func TestWorktreeCreateReceiptKeepsUnknownOutcome(t *testing.T) {
-	store := &clientOpsStore{ops: map[string]db.ClientOp{}}
+	store := &clientOpsStore{ops: map[string]hubstore.ClientOp{}}
 	h := newTestHub(t)
 	h.store = store
 	var creates atomic.Int32

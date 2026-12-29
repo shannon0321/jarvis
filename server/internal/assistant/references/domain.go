@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -32,15 +32,15 @@ const (
 
 // Store reads durable records directly without mutating any table or setting.
 type Store interface {
-	SessionArchives(ctx context.Context, machine string) ([]db.SessionArchive, error)
-	ExternalDecision(ctx context.Context, id string) (db.ExternalDecision, bool, error)
-	TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error)
-	ListTodos(ctx context.Context) ([]db.TodoRow, error)
-	ListAllTodoAgents(ctx context.Context) ([]db.TodoAgentRow, error)
-	ListTodoSupervision(ctx context.Context) ([]db.TodoSupervisionRow, error)
+	SessionArchives(ctx context.Context, machine string) ([]managerstore.SessionArchive, error)
+	ExternalDecision(ctx context.Context, id string) (managerstore.ExternalDecision, bool, error)
+	TaskPlan(ctx context.Context, id string) (*managerstore.TaskPlanRow, error)
+	ListTodos(ctx context.Context) ([]managerstore.TodoRow, error)
+	ListAllTodoAgents(ctx context.Context) ([]managerstore.TodoAgentRow, error)
+	ListTodoSupervision(ctx context.Context) ([]managerstore.TodoSupervisionRow, error)
 }
 
-var _ Store = (*db.DB)(nil)
+var _ Store = (*managerstore.Store)(nil)
 
 // TodoAgentEntry is a historical agent link stored on a to-do.
 type TodoAgentEntry struct {
@@ -273,7 +273,7 @@ func (d *Domain) loadTodos(ctx context.Context, cache *batchCache) ([]TodoEntry,
 		for _, t := range rows {
 			status := "open"
 			if t.DoneAt != nil {
-				if t.DoneBy == db.DoneByCancelled || supState[t.ID] == "cancelled" {
+				if t.DoneBy == managerstore.DoneByCancelled || supState[t.ID] == "cancelled" {
 					status = "cancelled"
 				} else {
 					status = "done"
@@ -530,7 +530,7 @@ func (d *Domain) loadMachineSessions(ctx context.Context, m assistantwire.Device
 	}
 	machineOnline := m.Online || m.Reachable
 	complete := machineOnline
-	var archives []db.SessionArchive
+	var archives []managerstore.SessionArchive
 	if st := d.store(); st != nil {
 		rows, err := st.SessionArchives(ctx, m.ID)
 		if err != nil {
@@ -539,7 +539,7 @@ func (d *Domain) loadMachineSessions(ctx context.Context, m assistantwire.Device
 		}
 		archives = rows
 	}
-	byID := make(map[string]db.SessionArchive, len(archives))
+	byID := make(map[string]managerstore.SessionArchive, len(archives))
 	for _, rec := range archives {
 		byID[rec.Session.SessionID] = rec
 	}
@@ -688,8 +688,8 @@ func sessionTitle(row proto.Session) string {
 	return cmp.Or(strings.TrimSpace(row.Title), strings.TrimSpace(row.AgentLabel), strings.TrimSpace(row.Agent))
 }
 
-func archiveForRow(row proto.Session, records map[string]db.SessionArchive) (db.SessionArchive, bool) {
-	var best db.SessionArchive
+func archiveForRow(row proto.Session, records map[string]managerstore.SessionArchive) (managerstore.SessionArchive, bool) {
+	var best managerstore.SessionArchive
 	var ok bool
 	for _, alias := range row.Aliases() {
 		if r, found := records[alias]; found {
@@ -820,7 +820,7 @@ func (d *Domain) resolvePlan(ctx context.Context, q assistantwire.ReferenceQuery
 	var entry *PlanRecord
 	if st := d.store(); st != nil {
 		row, err := st.TaskPlan(ctx, lower)
-		if errors.Is(err, db.ErrTaskPlanNotFound) {
+		if errors.Is(err, managerstore.ErrTaskPlanNotFound) {
 			res.Complete = true
 			return res
 		}

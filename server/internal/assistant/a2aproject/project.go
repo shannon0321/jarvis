@@ -12,7 +12,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -52,9 +52,9 @@ const (
 // Source is one supervised to-do as the manager stores it: its row, its supervision ledger, and the feed items its
 // agents' reports left (report_to_supervisor; kind "report", ref the to-do's id), in any order.
 type Source struct {
-	Todo    db.TodoRow
-	Ledger  db.TodoSupervisionRow
-	Reports []db.FeedRow
+	Todo    managerstore.TodoRow
+	Ledger  managerstore.TodoSupervisionRow
+	Reports []managerstore.FeedRow
 }
 
 // Project is the A2A task one supervised to-do reads as at now (now decides whether a criterion's independent
@@ -97,10 +97,10 @@ func Project(s Source, now time.Time) a2awire.Task {
 
 // stateOf maps a to-do, its ledger, its newest report, its newest review's time and whether that review sent the work
 // back to the task's state.
-func stateOf(t db.TodoRow, l db.TodoSupervisionRow, last *report, reviewed time.Time, rework bool) a2awire.TaskState {
+func stateOf(t managerstore.TodoRow, l managerstore.TodoSupervisionRow, last *report, reviewed time.Time, rework bool) a2awire.TaskState {
 	if t.DoneAt != nil {
 		switch {
-		case t.DoneBy == db.DoneByCancelled, t.DoneBy == db.DoneByReview && l.State == reviewCancelled:
+		case t.DoneBy == managerstore.DoneByCancelled, t.DoneBy == managerstore.DoneByReview && l.State == reviewCancelled:
 			return a2awire.TaskStateCanceled
 		case rework:
 			return a2awire.TaskStateFailed
@@ -206,9 +206,9 @@ func escalationOf(raw json.RawMessage) *escalation {
 
 // criterionArtifacts are one artifact per criterion of l that has evidence: the evidence its agent or supervisor
 // reported as a text part, and its independent verification, if any, as a data part.
-func criterionArtifacts(l db.TodoSupervisionRow, now time.Time) []a2awire.Artifact {
+func criterionArtifacts(l managerstore.TodoSupervisionRow, now time.Time) []a2awire.Artifact {
 	var out []a2awire.Artifact
-	for i, c := range db.AlignTodoCriteria(l.DoneWhen, l.Criteria) {
+	for i, c := range managerstore.AlignTodoCriteria(l.DoneWhen, l.Criteria) {
 		if i == maxCriteria {
 			break
 		}

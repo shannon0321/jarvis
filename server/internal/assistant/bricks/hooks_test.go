@@ -13,8 +13,8 @@ import (
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -24,7 +24,7 @@ import (
 type hookRig struct {
 	t     *testing.T
 	h     *Hooks
-	store *db.DB
+	store *managerstore.Store
 	cards []card
 	main  bool
 	home  string
@@ -51,7 +51,7 @@ func (r nothingRuns) CallExtension(context.Context, hookwire.HandlerConfig, hook
 
 func newHookRig(t *testing.T) *hookRig {
 	t.Helper()
-	store, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	store, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestATrippedStoredHook(t *testing.T) {
 	}
 	// An owner's pause takes the rule out altogether.
 	paused := r.rules()["no-push"].Revision
-	if ok, err := r.store.PauseExtensionBrick(t.Context(), db.BrickHook, "no-push", "owner", "", paused); !ok || err != nil {
+	if ok, err := r.store.PauseExtensionBrick(t.Context(), managerstore.BrickHook, "no-push", "owner", "", paused); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	r.h.moved()

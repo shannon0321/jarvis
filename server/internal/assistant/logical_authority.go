@@ -10,7 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -22,7 +22,7 @@ type logicalAuthenticated struct {
 	Lease                                              *atomic.Bool
 }
 
-func (s *Service) checkLogicalEpoch(ctx context.Context, c *db.LogicalConversation, machine, session string) error {
+func (s *Service) checkLogicalEpoch(ctx context.Context, c *managerstore.LogicalConversation, machine, session string) error {
 	active, ok := c.Active()
 	if !ok || !s.physicalSameMachine(active.MachineID, machine) || active.SessionID != session {
 		return logicalRefusal(ctx, "retired")
@@ -50,7 +50,7 @@ func (s *Service) Tool(ctx context.Context, call ToolCall) proto.ToolResult {
 	}
 	st := s.store().(logicalConversationStore)
 	var verified logicalAuthenticated
-	err = st.WithConversationEpoch(ctx, machine, session, c.Epoch, func(current *db.LogicalConversation) error {
+	err = st.WithConversationEpoch(ctx, machine, session, c.Epoch, func(current *managerstore.LogicalConversation) error {
 		if err := s.checkLogicalEpoch(ctx, current, call.MachineID, call.SessionID); err != nil {
 			return err
 		}
@@ -68,7 +68,7 @@ type logicalNodeHandler func(context.Context, string, string, json.RawMessage) (
 
 type logicalInteractionStore interface {
 	ReserveConversationInteraction(context.Context, proto.Interaction, string, string, string, string, int64) error
-	ConversationInteraction(context.Context, string) (*db.ConversationInteractionRoute, error)
+	ConversationInteraction(context.Context, string) (*managerstore.ConversationInteractionRoute, error)
 	FinishConversationInteraction(context.Context, string) error
 }
 
@@ -126,7 +126,7 @@ func (s *Service) logicalNodeRequest(ctx context.Context, machine, method string
 	}
 	var verified logicalAuthenticated
 	st := s.store().(logicalConversationStore)
-	err = st.WithConversationEpoch(ctx, rootMachine, rootSession, c.Epoch, func(current *db.LogicalConversation) error {
+	err = st.WithConversationEpoch(ctx, rootMachine, rootSession, c.Epoch, func(current *managerstore.LogicalConversation) error {
 		if err := s.checkLogicalEpoch(ctx, current, machine, session); err != nil {
 			return err
 		}
@@ -162,7 +162,7 @@ func (s *Service) logicalNodeRequest(ctx context.Context, machine, method string
 	verified.Lease = lease
 	out, handled, err := next(context.WithValue(ctx, logicalAuthenticatedKey{}, verified), rootMachine, method, projected)
 	if err == nil && method == "interaction.create" {
-		err = st.WithConversationEpoch(ctx, rootMachine, rootSession, verified.Epoch, func(current *db.LogicalConversation) error {
+		err = st.WithConversationEpoch(ctx, rootMachine, rootSession, verified.Epoch, func(current *managerstore.LogicalConversation) error {
 			return s.checkLogicalEpoch(ctx, current, machine, session)
 		})
 		if err != nil {
@@ -194,7 +194,7 @@ func (s *Service) logicalInteractionAnswer(ctx context.Context, id string, r pro
 		return next()
 	}
 	st := s.store().(logicalConversationStore)
-	err = st.WithConversationEpoch(ctx, route.MachineID, route.SessionID, route.Epoch, func(c *db.LogicalConversation) error {
+	err = st.WithConversationEpoch(ctx, route.MachineID, route.SessionID, route.Epoch, func(c *managerstore.LogicalConversation) error {
 		return s.checkLogicalEpoch(ctx, c, route.PhysicalMachine, route.PhysicalSession)
 	})
 	if err != nil {
@@ -241,7 +241,7 @@ func (s *Service) logicalPublishInteraction(ctx context.Context, ix proto.Intera
 		return false, logicalRefusal(ctx, "unavailable")
 	}
 	fresh := false
-	err = st.WithConversationEpoch(ctx, route.MachineID, route.SessionID, route.Epoch, func(c *db.LogicalConversation) error {
+	err = st.WithConversationEpoch(ctx, route.MachineID, route.SessionID, route.Epoch, func(c *managerstore.LogicalConversation) error {
 		a, ok := c.Active()
 		if !ok || !s.physicalSameMachine(a.MachineID, route.PhysicalMachine) || a.SessionID != route.PhysicalSession || ix.MachineID != route.MachineID || ix.SessionID != route.SessionID {
 			return logicalRefusal(ctx, "retired")

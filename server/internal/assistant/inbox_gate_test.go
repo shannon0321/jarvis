@@ -16,8 +16,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxingest"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -32,24 +32,24 @@ func (c *gateClock) move(d time.Duration)                 { c.at.Add(int64(d)) }
 
 // brittleStore is the database, with writes of items that fail while it is told to.
 type brittleStore struct {
-	*db.DB
+	*managerstore.Store
 	failing atomic.Bool
 }
 
 var errBrittle = errors.New("the disk is full")
 
-func (s *brittleStore) PutInboxItems(ctx context.Context, rows []db.InboxRow) error {
+func (s *brittleStore) PutInboxItems(ctx context.Context, rows []managerstore.InboxRow) error {
 	if s.failing.Load() {
 		return errBrittle
 	}
-	return s.DB.PutInboxItems(ctx, rows)
+	return s.Store.PutInboxItems(ctx, rows)
 }
 
-func (s *brittleStore) ClaimInboxHTTPIngest(ctx context.Context, ingest db.InboxHTTPIngest, item db.InboxRow) (db.InboxHTTPIngest, bool, error) {
+func (s *brittleStore) ClaimInboxHTTPIngest(ctx context.Context, ingest managerstore.InboxHTTPIngest, item managerstore.InboxRow) (managerstore.InboxHTTPIngest, bool, error) {
 	if s.failing.Load() {
-		return db.InboxHTTPIngest{}, false, errBrittle
+		return managerstore.InboxHTTPIngest{}, false, errBrittle
 	}
-	return s.DB.ClaimInboxHTTPIngest(ctx, ingest, item)
+	return s.Store.ClaimInboxHTTPIngest(ctx, ingest, item)
 }
 
 // The whole way of an InboxReceived rule: the main conversation asks for it, the owner's card puts it in force at once,
@@ -58,12 +58,12 @@ func (s *brittleStore) ClaimInboxHTTPIngest(ctx context.Context, ingest db.Inbox
 // it.
 func TestInboxGateFromTheOwnersCardToTheLedger(t *testing.T) {
 	ctx := context.Background()
-	database, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	database, err := managerstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	store := &brittleStore{DB: database}
+	store := &brittleStore{Store: database}
 	f := newFakeHub().withMachine()
 	svc := New(Options{Hub: f, Store: func() Store { return store }, Logf: t.Logf})
 	setSettings(t, svc, func(v *Settings) { v.Main = "main-sess" })
@@ -102,7 +102,7 @@ func TestInboxGateFromTheOwnersCardToTheLedger(t *testing.T) {
 		}
 		return inbox.InboxItem{}
 	}
-	rows := func(id string) []db.InboxDelivery {
+	rows := func(id string) []managerstore.InboxDelivery {
 		t.Helper()
 		got, err := database.InboxDeliveriesOf(ctx, []string{id})
 		if err != nil {

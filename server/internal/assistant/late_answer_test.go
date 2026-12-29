@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -17,7 +17,7 @@ import (
 
 const lateAskQuestion = "Merge the release PR now?"
 
-func askRecord(t *testing.T, database *db.DB, id string) *db.InteractionRecord {
+func askRecord(t *testing.T, database *managerstore.Store, id string) *managerstore.InteractionRecord {
 	t.Helper()
 	rec, err := database.InteractionRecord(context.Background(), id)
 	if err != nil || rec == nil {
@@ -28,7 +28,7 @@ func askRecord(t *testing.T, database *db.DB, id string) *db.InteractionRecord {
 
 func askArgs(deadline string, reversible bool) string { return askWithDefault(deadline, reversible) }
 
-func expireRecorded(e *askTodoEnv, database *db.DB, args string) (proto.Interaction, string) {
+func expireRecorded(e *askTodoEnv, database *managerstore.Store, args string) (proto.Interaction, string) {
 	e.t.Helper()
 	ix, text := e.expireWith(args)
 	askRecord(e.t, database, ix.ID)

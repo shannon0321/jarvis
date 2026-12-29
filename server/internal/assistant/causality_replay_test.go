@@ -14,7 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -33,7 +33,7 @@ func (h *causalReplayHub) Tell(event string, payload any) error {
 	return h.fakeHub.Tell(event, payload)
 }
 
-func replayDomain(st *db.DB) *causality.Domain {
+func replayDomain(st *managerstore.Store) *causality.Domain {
 	return causality.New(causality.Dependencies{Store: func() causality.Store { return st },
 		Clock: func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }})
 }
@@ -93,7 +93,7 @@ func TestCausalReplayAcrossManagerRestart(t *testing.T) {
 	if got, err := restarted.causal.ForToolCall(ctx, "server", "unknown"); err != nil || got.Trust != hookwire.TrustInternal {
 		t.Fatalf("legacy tools = %+v, %v", got, err)
 	}
-	if _, err := st.A2ACreate(ctx, db.A2ARow{ID: "legacy-open", Owner: "demo", Request: "open",
+	if _, err := st.A2ACreate(ctx, managerstore.A2ARow{ID: "legacy-open", Owner: "demo", Request: "open",
 		TargetMachine: "server", TargetSession: "legacy-child", State: "sending", Body: json.RawMessage(`{"start":{}}`),
 	}); err != nil {
 		t.Fatal(err)
@@ -248,15 +248,15 @@ func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, req.ID, result)
 	}))
 	defer upstream.Close()
-	source := db.SourceChange{ID: "demo", Body: fmt.Sprintf(`{"id":"demo","transport":"streamable-http","url":%q,"read_only_tools":["read-item"],"timeout_sec":5,"idle_timeout_sec":300}`, upstream.URL),
+	source := managerstore.SourceChange{ID: "demo", Body: fmt.Sprintf(`{"id":"demo","transport":"streamable-http","url":%q,"read_only_tools":["read-item"],"timeout_sec":5,"idle_timeout_sec":300}`, upstream.URL),
 		Catalog: `[{"name":"demo_read_item","raw":"read-item","input_schema":{"type":"object"}},{"name":"demo_apply_item","raw":"apply-item","input_schema":{"type":"object"}},{"name":"demo_change_item","raw":"change-item","input_schema":{"type":"object"}}]`}
-	if err := st.StageExtensionSources(ctx, []db.SourceChange{source}, "demo-card"); err != nil {
+	if err := st.StageExtensionSources(ctx, []managerstore.SourceChange{source}, "demo-card"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveExtensionSources(ctx, []db.SourceChange{source}, "demo-card"); err != nil {
+	if err := st.SaveExtensionSources(ctx, []managerstore.SourceChange{source}, "demo-card"); err != nil {
 		t.Fatal(err)
 	}
-	policy, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", `{"version":1,"roles":{"main":{"allow":["source:demo"],"allow_exec":["source:demo"]}}}`, 0)
+	policy, err := st.CommitExtensionBrick(ctx, managerstore.BrickPolicy, "roles", `{"version":1,"roles":{"main":{"allow":["source:demo"],"allow_exec":["source:demo"]}}}`, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 		return result
 	}
 	object := json.RawMessage(`{}`)
-	if _, err := st.CommitExtensionBrick(ctx, db.BrickHook, "pass-demo", `{"id":"pass-demo","event":"PreToolCall","match":{"tool_names":["demo_apply_item"]},"handler":{"type":"declarative","action":"pass"}}`, 0); err != nil {
+	if _, err := st.CommitExtensionBrick(ctx, managerstore.BrickHook, "pass-demo", `{"id":"pass-demo","event":"PreToolCall","match":{"tool_names":["demo_apply_item"]},"handler":{"type":"declarative","action":"pass"}}`, 0); err != nil {
 		t.Fatal(err)
 	}
 	cause := hookwire.CausalContext{RootID: "demo", DispatchGen: 1, Trust: hookwire.TrustExternalUntrusted}
@@ -306,7 +306,7 @@ func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 	s.fleet.mu.Lock()
 	s.fleet.clients.Elicitation = true
 	s.fleet.mu.Unlock()
-	if _, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", `{"version":1,"roles":{"main":{"allow":["source:demo"],"ask":["machine_exec"],"deny":["machine_redeploy"]}}}`, policy.Revision); err != nil {
+	if _, err := st.CommitExtensionBrick(ctx, managerstore.BrickPolicy, "roles", `{"version":1,"roles":{"main":{"allow":["source:demo"],"ask":["machine_exec"],"deny":["machine_redeploy"]}}}`, policy.Revision); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"machine_redeploy": "disabled by the owner's tool policy", "demo_typo": "unknown tool demo_typo"} {
@@ -341,7 +341,7 @@ func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 			if card.ToolName != tc.name || !card.Private || card.HookRoute != "ask_owner" || len(card.AlwaysKeys) != 0 || calls.Load() != int32(i+1) {
 				t.Errorf("fence card = %+v; downstream calls = %d", card, calls.Load())
 			}
-			if err := st.UpdateCausalState(callCtx, "server", "conv1", time.Now(), func(cur db.CausalState) db.CausalState {
+			if err := st.UpdateCausalState(callCtx, "server", "conv1", time.Now(), func(cur managerstore.CausalState) managerstore.CausalState {
 				cur.TurnID = "turn"
 				return cur
 			}); err != nil {
@@ -376,7 +376,7 @@ func TestCausalReplayFencesManagerToolCalls(t *testing.T) {
 
 func TestCausalReplayDirectTaskAndA2ASpawnInheritLineage(t *testing.T) {
 	ctx, st := t.Context(), todoTestDB(t)
-	store := &a2aLaunchTestStore{DB: st}
+	store := &a2aLaunchTestStore{Store: st}
 	s, f := newQuietServiceOn(t, store)
 	s.causal = replayDomain(st)
 	store.process = s.agents.ProcessMessage

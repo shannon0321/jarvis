@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -112,7 +112,7 @@ func (s *Service) wakeWaitersOn(machine, sid string) {
 
 // workGuard: the manager may act on e now — the session is still stopped on the same turn, nothing pending or queued,
 // not looked at in herdr, its machine up, and its todo not completed. ownCard: the manager's card for it may be pending.
-func (s *Service) workGuard(v *workView, e db.SessionWork, ownCard bool) (proto.Session, string) {
+func (s *Service) workGuard(v *workView, e managerstore.SessionWork, ownCard bool) (proto.Session, string) {
 	if d, ok := v.device(e.MachineID); !ok || !d.Reachable {
 		return proto.Session{}, "offline"
 	}
@@ -268,7 +268,7 @@ func (s *Service) cardsUp(ctx context.Context) map[string]proto.Interaction {
 // for a later tick while its machine or session is not back as it was — right after a hub restart the nodes reconnect
 // and report their sessions over the next seconds, a node that restarted too before it has read the transcripts —
 // unless the session stays missing from its machine's list (cardSessionGone).
-func (s *Service) cardBack(v *workView, e db.SessionWork, now time.Time) (*proto.Interaction, bool) {
+func (s *Service) cardBack(v *workView, e managerstore.SessionWork, now time.Time) (*proto.Interaction, bool) {
 	if now.After(e.TurnAt.Add(workCardTTL)) || len(e.Work.Questions) == 0 {
 		return nil, false
 	}
@@ -294,7 +294,7 @@ func (s *Service) cardBack(v *workView, e db.SessionWork, now time.Time) (*proto
 
 // wentOn: c went on from e's turn — it works again, or a later turn ended. A session that reads older than the turn
 // (a node that has not read its transcript yet) did not.
-func wentOn(c proto.Session, e db.SessionWork) bool {
+func wentOn(c proto.Session, e managerstore.SessionWork) bool {
 	return c.Status == proto.StatusWorking || c.UpdatedAt.After(e.TurnAt.Add(2*time.Second))
 }
 
@@ -306,7 +306,7 @@ var workCardGoneAfter = 10 * time.Minute
 // it lists) for workCardGoneAfter (#6709). A card nobody can answer there any more (deleted, or listed under another
 // id: a Paseo fork before #6709) does not stay among what needs the user for a day. Listed again, or the machine away
 // (it says nothing then), the wait starts over.
-func (s *Service) cardSessionGone(e db.SessionWork, why string, now time.Time) bool {
+func (s *Service) cardSessionGone(e managerstore.SessionWork, why string, now time.Time) bool {
 	id := e.InteractionID
 	s.work.mu.Lock()
 	defer s.work.mu.Unlock()

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -91,7 +91,7 @@ func requireLeaderTurnToldAfterRestart(t *testing.T, s *Service, g superviseSign
 // A gathered notification survives a restart before the first digest, reaches main, and leaves the durable outbox only
 // after real delivery or queue admission (#5732).
 func TestAGatheredSignalSurvivesRestartBeforeDigest(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
@@ -132,7 +132,7 @@ type relayPutHook struct {
 
 // A late acknowledgment for an older stretch cannot delete the newer one gathered under the same signal id.
 func TestPendingAckKeepsNewerStretch(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, _, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	old := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "old", At: time.Now()}
@@ -147,7 +147,7 @@ func TestPendingAckKeepsNewerStretch(t *testing.T) {
 
 // A task leader's direct worker delivery uses the same durable acknowledgment as a conversation digest.
 func TestTaskLeaderDeliveryAcknowledgesPending(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	g := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "worker-stall", At: time.Now()}
@@ -164,7 +164,7 @@ func TestTaskLeaderDeliveryAcknowledgesPending(t *testing.T) {
 
 // Starting an offline leader's resume is not delivery: the outbox clears only after the blocked real send completes.
 func TestOfflineTaskLeaderAcknowledgesOnlyAfterSend(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true }); err != nil {
@@ -196,7 +196,7 @@ func TestOfflineTaskLeaderAcknowledgesOnlyAfterSend(t *testing.T) {
 // A second digest may deliver new work while an older offline resume is still blocked. It must not acknowledge the
 // older batch's pending signal or turn receipt before that older real send completes.
 func TestOfflineLeaderSecondBatchDoesNotAcknowledgeInflightSignal(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	second := todo
@@ -268,7 +268,7 @@ func TestOfflineLeaderSuccessAcknowledgesFilteredBatch(t *testing.T) {
 		{name: "retry", failResume: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+			st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 			s, f, todo := newSupervisedServiceOn(t, st)
 			s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 			closedAt := time.Now().UTC()
@@ -315,7 +315,7 @@ func TestOfflineLeaderSuccessAcknowledgesFilteredBatch(t *testing.T) {
 
 // A supervisor that was taken away gives its to-do back: the signal it did not get is told the conversation above once.
 func TestAGoneSupervisorsSignalGoesToTheConversationAboveOnce(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: 1}
 	ctx := context.Background()
@@ -347,7 +347,7 @@ func TestAGoneSupervisorsSignalGoesToTheConversationAboveOnce(t *testing.T) {
 // With no conversation above an unreachable leader, the current-process retry must keep both the durable signal and a
 // real delivery attempt; removing it from pending and marking it sent would otherwise suppress delivery until restart.
 func TestUnreachableLeaderWithoutUpperRetriesInCurrentProcess(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: 5 * time.Millisecond}
 	ctx := context.Background()
@@ -436,7 +436,7 @@ func (st *relayWriteFailure) PutSetting(ctx context.Context, key string, value a
 // The initial outbox write is the only durable copy of an unreplayable decision. A direct send must wait for that
 // write; recovery then persists it before a restart and delivery, without asking the watch to reconstruct it (#5732).
 func TestInitialSupervisionOutboxFailureBlocksDeliveryUntilDurable(t *testing.T) {
-	st := &relayWriteFailure{Store: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}}
+	st := &relayWriteFailure{Store: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	presenceTimes(&s.relays, 0, 0)
 	ownerTurnTimes(&s.relays, 0, 0)
@@ -476,7 +476,7 @@ func TestInitialSupervisionOutboxFailureBlocksDeliveryUntilDurable(t *testing.T)
 // A failed queue/outbox write is not durable admission. In particular, the independent turn-told write must not make
 // restart recovery suppress the only remaining evidence of the notification (#5732).
 func TestFailedSupervisionQueueWriteDoesNotMarkTurnTold(t *testing.T) {
-	st := &relayWriteFailure{Store: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}}
+	st := &relayWriteFailure{Store: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
@@ -520,7 +520,7 @@ func TestFailedSupervisionQueueWriteDoesNotMarkTurnTold(t *testing.T) {
 }
 
 func TestFailedQueuedSupervisionReplacementDoesNotMarkTurnTold(t *testing.T) {
-	st := &relayWriteFailure{Store: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}}
+	st := &relayWriteFailure{Store: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
@@ -558,7 +558,7 @@ func TestFailedQueuedSupervisionReplacementDoesNotMarkTurnTold(t *testing.T) {
 
 // Queue admission and outbox acknowledgment are one relay-state write. An older crash state with both is reconciled.
 func TestQueuedSupervisionAndOutboxAreAtomic(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, _, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	g := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "queued-once", At: time.Now()}
@@ -587,7 +587,7 @@ func TestQueuedSupervisionAndOutboxAreAtomic(t *testing.T) {
 
 // A real send succeeded but its ACK was lost. On restart an offline dedup hit retries the real send instead of stranding it.
 func TestOfflineLeaderDedupHitRetriesPending(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	g := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "dedup-after-restart", At: time.Now()}
@@ -615,7 +615,7 @@ func TestOfflineLeaderDedupHitRetriesPending(t *testing.T) {
 func TestLeaderEmptyDeliveryMarksTurnToldAfterRestart(t *testing.T) {
 	for _, mode := range []string{"dedup hit", "moot"} {
 		t.Run(mode, func(t *testing.T) {
-			st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+			st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 			s, f, todo := newSupervisedServiceOn(t, st)
 			s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 			ctx := context.Background()
@@ -667,7 +667,7 @@ func reserveUndelivered(t *testing.T, s *Service, g superviseSignal) {
 
 // A dedup reservation is not delivery evidence: a still-pending needs-user signal must be delivered after restart.
 func TestConversationDedupReservationDoesNotErasePending(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	g := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "reserved-not-delivered", Detail: "要用户决定：选择发布方式", At: time.Now()}
@@ -685,7 +685,7 @@ func TestConversationDedupReservationDoesNotErasePending(t *testing.T) {
 }
 
 func TestLegacyReservedEscalationSurvivesRestartAndReview(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	freezeDigestTimers(t.Context(), s)
 	g := superviseSignal{Todo: todo.ID, Kind: sigWorkerFault, FaultKind: supervision.FaultTaskStalled, SupervisorUp: true, To: "conv1", Key: "reserved-warning", Detail: "Check this assignment", At: time.Now()}
@@ -718,7 +718,7 @@ func TestLegacyReservedEscalationSurvivesRestartAndReview(t *testing.T) {
 // A newer stretch can replace the outbox after an older reservation but before delivery. Its different Key must not
 // make that unproven reservation look like a successful send after a restart.
 func TestNewerPendingAfterUndeliveredReservationIsNotDeduplicated(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	first := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "reserved-old", Detail: "要用户决定：选择发布方式", At: time.Now()}
@@ -741,7 +741,7 @@ func TestNewerPendingAfterUndeliveredReservationIsNotDeduplicated(t *testing.T) 
 // A replacement gathered after the predecessor's real send but before its ACK is an ordinary duplicate. The ACK must
 // remove that predecessor's retry evidence without acknowledging the newer stretch itself.
 func TestDeliveredPredecessorDoesNotAcknowledgeASeparateTurn(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	first := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "sent-old", Detail: "要用户决定：选择发布方式", At: time.Now()}
@@ -764,7 +764,7 @@ func TestDeliveredPredecessorDoesNotAcknowledgeASeparateTurn(t *testing.T) {
 // One member's dedup hit cannot hide it in a mixed batch nor let another member's delivery acknowledge it.
 func TestMixedDedupBatchDeliversEveryPending(t *testing.T) {
 	ctx := t.Context()
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	freezeDigestTimers(ctx, s)
 	old := superviseSignal{Todo: todo.ID, Kind: sigWorkerStopped, Key: "mixed-old", Detail: "旧的用户决定", At: time.Now()}
@@ -786,7 +786,7 @@ func TestMixedDedupBatchDeliversEveryPending(t *testing.T) {
 
 // Task leaders use the same rule for mixed batches, including an older dedup-reserved member.
 func TestTaskLeaderMixedDedupBatchDeliversEveryPending(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.supervise.digestMu.Lock() // a worker fault is due at once, whatever the timings: only the test's own delivery sends it
 	defer s.supervise.digestMu.Unlock()
@@ -815,7 +815,7 @@ func TestTaskLeaderMixedDedupBatchDeliversEveryPending(t *testing.T) {
 // A mixed real send also covers the members suppressed by dedup. Their pre-reservation ledger receipts must land with
 // the delivered member's receipt, including on the leader path's asynchronous recovery.
 func TestLeaderMixedDeliveryMarksDedupHitTurnTold(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()

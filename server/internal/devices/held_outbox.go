@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devices/heldbox"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -125,11 +125,11 @@ func (d *Devices) heldRoute(w http.ResponseWriter, r *http.Request, m *Machine,
 
 // heldStore keeps the held messages (db.DB); a store without it holds none: a send fails as before.
 type heldStore interface {
-	HoldOperation(ctx context.Context, op db.HeldOperation) (db.HeldOperation, bool, error)
-	HeldOperationOf(ctx context.Context, kind, machine, session, opID string) (db.HeldOperation, bool, error)
-	HeldOperations(ctx context.Context, kind string) ([]db.HeldOperation, error)
+	HoldOperation(ctx context.Context, op managerstore.HeldOperation) (managerstore.HeldOperation, bool, error)
+	HeldOperationOf(ctx context.Context, kind, machine, session, opID string) (managerstore.HeldOperation, bool, error)
+	HeldOperations(ctx context.Context, kind string) ([]managerstore.HeldOperation, error)
 	RecoverHeldOperations(ctx context.Context, kind string) (int64, error)
-	ClaimHeldOperation(ctx context.Context, seq int64, at time.Time) (db.HeldOperation, bool, error)
+	ClaimHeldOperation(ctx context.Context, seq int64, at time.Time) (managerstore.HeldOperation, bool, error)
 	SettleHeldOperation(ctx context.Context, seq int64, from, state, failure, reason string) (bool, error)
 	SettleHeldTry(ctx context.Context, seq int64, attempts int, state, failure, reason string) (bool, error)
 	DeleteHeldTry(ctx context.Context, seq int64, attempts int) (bool, error)
@@ -143,7 +143,7 @@ type heldStore interface {
 
 type heldStorage struct{ heldStore }
 
-func heldOperation(op db.HeldOperation) heldbox.Operation {
+func heldOperation(op managerstore.HeldOperation) heldbox.Operation {
 	return heldbox.Operation{
 		Seq: op.Seq, OpID: op.OpID, MachineID: op.MachineID, SessionID: op.SessionID, Call: op.Call,
 		Lang: op.Lang, State: op.State, Failure: op.Failure, Error: op.Error, SentAt: op.SentAt, HeldAt: op.HeldAt,
@@ -153,20 +153,20 @@ func heldOperation(op db.HeldOperation) heldbox.Operation {
 }
 
 func (s heldStorage) Put(ctx context.Context, op heldbox.Operation) (heldbox.Operation, bool, error) {
-	saved, fresh, err := s.HoldOperation(ctx, db.HeldOperation{
-		Kind: db.HeldKindMessage, OpID: op.OpID, MachineID: op.MachineID, SessionID: op.SessionID,
+	saved, fresh, err := s.HoldOperation(ctx, managerstore.HeldOperation{
+		Kind: managerstore.HeldKindMessage, OpID: op.OpID, MachineID: op.MachineID, SessionID: op.SessionID,
 		Call: op.Call, Lang: op.Lang, SentAt: op.SentAt, HeldAt: op.HeldAt,
 	})
 	return heldOperation(saved), fresh, err
 }
 
 func (s heldStorage) Lookup(ctx context.Context, machine, session, id string) (heldbox.Operation, bool, error) {
-	op, found, err := s.HeldOperationOf(ctx, db.HeldKindMessage, machine, session, id)
+	op, found, err := s.HeldOperationOf(ctx, managerstore.HeldKindMessage, machine, session, id)
 	return heldOperation(op), found, err
 }
 
 func (s heldStorage) List(ctx context.Context) ([]heldbox.Operation, error) {
-	ops, err := s.HeldOperations(ctx, db.HeldKindMessage)
+	ops, err := s.HeldOperations(ctx, managerstore.HeldKindMessage)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ func (s heldStorage) List(ctx context.Context) ([]heldbox.Operation, error) {
 }
 
 func (s heldStorage) Recover(ctx context.Context) (int64, error) {
-	return s.RecoverHeldOperations(ctx, db.HeldKindMessage)
+	return s.RecoverHeldOperations(ctx, managerstore.HeldKindMessage)
 }
 
 func (s heldStorage) Claim(ctx context.Context, seq int64, at time.Time) (heldbox.Operation, bool, error) {
@@ -187,7 +187,7 @@ func (s heldStorage) Claim(ctx context.Context, seq int64, at time.Time) (heldbo
 }
 
 func (s heldStorage) DeleteUnsure(ctx context.Context, machine, session, id string) (bool, error) {
-	return s.DeleteUnsureHeld(ctx, db.HeldKindMessage, machine, session, id)
+	return s.DeleteUnsureHeld(ctx, managerstore.HeldKindMessage, machine, session, id)
 }
 
 func (d *Devices) heldStore() heldStore {

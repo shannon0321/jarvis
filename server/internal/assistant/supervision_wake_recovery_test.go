@@ -13,8 +13,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -784,7 +784,7 @@ func TestSupersededEpochCannotConsumeRearmedDeadline(t *testing.T) {
 }
 
 func TestParkedReviewPersistsAppliedDeliveryAndIgnoresNativeReplay(t *testing.T) {
-	database, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	database, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

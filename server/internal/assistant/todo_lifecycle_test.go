@@ -10,7 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"slices"
 )
@@ -27,7 +27,7 @@ func mainWaitsOn(t *testing.T, s *Service, id string) {
 // A personal to-do Main only waited on completes with todo_update: there is no work to accept.
 func TestAPersonalTodoThatWasWaitedOnCompletes(t *testing.T) {
 	s, _ := newQuietServiceOn(t, todoTestDB(t))
-	own, err := s.createPlainTodo(t.Context(), "Renew the passport", "", db.TodoEdit{})
+	own, err := s.createPlainTodo(t.Context(), "Renew the passport", "", managerstore.TodoEdit{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestAPersonalTodoThatWasWaitedOnCompletes(t *testing.T) {
 // An acceptance or a close of a concern says what does close it, and writes nothing.
 func TestAReviewDoesNotCloseAConcern(t *testing.T) {
 	s, _ := newQuietServiceOn(t, todoTestDB(t))
-	concern, err := s.createConcern(t.Context(), "Why did the build slow down?", "", db.TodoEdit{})
+	concern, err := s.createConcern(t.Context(), "Why did the build slow down?", "", managerstore.TodoEdit{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestEveryCloseEndsWhereTheTodoStood(t *testing.T) {
 	}{
 		"by the owner": {"", func(t *testing.T, s *Service, id string) error {
 			done := true
-			_, err := s.editTodo(t.Context(), id, db.TodoEdit{Done: &done})
+			_, err := s.editTodo(t.Context(), id, managerstore.TodoEdit{Done: &done})
 			return err
 		}},
 		"by the hub": {"", func(t *testing.T, s *Service, id string) error {
@@ -228,8 +228,8 @@ func TestEveryCloseEndsWhereTheTodoStood(t *testing.T) {
 			s.fleet.mu.Lock()
 			s.ixMapLocked()[card.ID] = &pending{ix: card, done: make(chan proto.Resolution, 1)}
 			s.fleet.mu.Unlock()
-			if err := database.DecisionTransaction(t.Context(), func(tx *db.DecisionTx) error {
-				return tx.InsertDecision(db.ExternalDecision{ID: "dec_1", Source: "ci", DedupeKey: "k", State: "pending", Epoch: 1, TodoID: todo.ID,
+			if err := database.DecisionTransaction(t.Context(), func(tx *managerstore.DecisionTx) error {
+				return tx.InsertDecision(managerstore.ExternalDecision{ID: "dec_1", Source: "ci", DedupeKey: "k", State: "pending", Epoch: 1, TodoID: todo.ID,
 					Card: json.RawMessage(`{"title":"Retry?"}`), CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()})
 			}); err != nil {
 				t.Fatal(err)
@@ -268,7 +268,7 @@ func TestDependentsFollowASupersededTodo(t *testing.T) {
 	s, _, old := plannedTask(t, database)
 	create := func(title string, after ...string) Todo {
 		t.Helper()
-		made, err := s.createPlainTodo(ctx, title, "", db.TodoEdit{After: &after})
+		made, err := s.createPlainTodo(ctx, title, "", managerstore.TodoEdit{After: &after})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -280,7 +280,7 @@ func TestDependentsFollowASupersededTodo(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := create("Clean up", dependent.ID, old.ID)
-	follow, err := s.writeClose(ctx, old.ID, db.Close{By: db.DoneBySuperseded, Successor: successor.ID}, nil)
+	follow, err := s.writeClose(ctx, old.ID, managerstore.Close{By: managerstore.DoneBySuperseded, Successor: successor.ID}, nil)
 	if err != nil || follow == nil {
 		t.Fatalf("supersede: %v", err)
 	}

@@ -17,8 +17,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -49,7 +49,7 @@ func seedFeedPlans(tb testing.TB, s *Service, n int) (string, []string) {
 func BenchmarkFeedPlans(b *testing.B) {
 	url := dbtest.Path(b)
 	ctx := context.Background()
-	database, err := db.Open(ctx, url, db.ManagerSet)
+	database, err := managerstore.Open(ctx, url)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -67,33 +67,33 @@ func BenchmarkFeedPlans(b *testing.B) {
 
 // countingPlans counts the plan reads that reach the database; with failBatch set, the batch read fails.
 type countingPlans struct {
-	*db.DB
+	*managerstore.Store
 	one, batch, history atomic.Int64
 	failBatch           atomic.Bool
 }
 
-func (c *countingPlans) TaskPlansMadeSince(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error) {
+func (c *countingPlans) TaskPlansMadeSince(ctx context.Context, since time.Time) ([]managerstore.TaskPlanRow, error) {
 	c.history.Add(1)
-	return c.DB.TaskPlansMadeSince(ctx, since)
+	return c.Store.TaskPlansMadeSince(ctx, since)
 }
 
-func (c *countingPlans) TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) {
+func (c *countingPlans) TaskPlan(ctx context.Context, id string) (*managerstore.TaskPlanRow, error) {
 	c.one.Add(1)
-	return c.DB.TaskPlan(ctx, id)
+	return c.Store.TaskPlan(ctx, id)
 }
 
-func (c *countingPlans) TaskPlansByID(ctx context.Context, ids []string) ([]db.TaskPlanRow, error) {
+func (c *countingPlans) TaskPlansByID(ctx context.Context, ids []string) ([]managerstore.TaskPlanRow, error) {
 	c.batch.Add(1)
 	if c.failBatch.Load() {
 		return nil, errors.New("connection reset")
 	}
-	return c.DB.TaskPlansByID(ctx, ids)
+	return c.Store.TaskPlansByID(ctx, ids)
 }
 
 // A feed's plans come from one read however many plan cards it has (one read per card was a round trip each), and
 // they are the plans loadPlan reads; a card whose plan is gone has none, and when the read fails the cards still come.
 func TestFeedReadsPlansInOneQuery(t *testing.T) {
-	st := &countingPlans{DB: todoTestDB(t)}
+	st := &countingPlans{Store: todoTestDB(t)}
 	s := newServiceOn(t, newFakeHub(), st)
 	ctx := context.Background()
 	conversation, ids := seedFeedPlans(t, s, 20)
@@ -145,7 +145,7 @@ func TestFeedReadsPlansInOneQuery(t *testing.T) {
 }
 
 func TestPlanExecutionHistoryCachesUntilPlanChanges(t *testing.T) {
-	st := &countingPlans{DB: todoTestDB(t)}
+	st := &countingPlans{Store: todoTestDB(t)}
 	s := newServiceOn(t, newFakeHub(), st)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)

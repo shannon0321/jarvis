@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 )
@@ -31,7 +31,7 @@ func TestRoutesWithoutAScopeRefuseEveryRestrictedCredential(t *testing.T) {
 		return map[string]any{}, nil
 	})
 	tokens := map[string]string{"an extension its manager vouches for": ext}
-	for _, dt := range []db.DeviceToken{
+	for _, dt := range []hubstore.DeviceToken{
 		{ID: "dev_scoped", Name: "Scoped", Kind: "other", Role: roleScoped, Scopes: []string{extwire.ScopeAgentsRead}},
 		{ID: "dev_link", Name: "Link", Kind: "link", Role: roleLink, MachineID: "m1"},
 	} {

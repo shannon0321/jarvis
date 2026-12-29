@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -46,7 +46,7 @@ func legacyLink(t testing.TB, s *Service, id, todoID, continues, reason string) 
 	t.Helper()
 	l := taskBriefLink{Brief: id, Continues: continues, Reason: reason, At: time.Now().UTC()}
 	if st := s.taskBriefDB(); st != nil {
-		if _, err := st.LinkTaskBriefTodo(context.Background(), db.TaskBriefTodoRow{TodoID: todoID, BriefID: id, Continues: continues,
+		if _, err := st.LinkTaskBriefTodo(context.Background(), managerstore.TaskBriefTodoRow{TodoID: todoID, BriefID: id, Continues: continues,
 			Reason: reason, LinkedAt: l.At}); err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,7 @@ func legacyBrief(t testing.TB, s *Service, id, todoID, raw string) {
 		t.Fatal("the service keeps no briefs")
 	}
 	at := time.Now().UTC()
-	if _, err := st.CreateTaskBrief(ctx, db.TaskBriefRow{ID: id, Brief: json.RawMessage(raw), CreatedAt: at, UpdatedAt: at}); err != nil {
+	if _, err := st.CreateTaskBrief(ctx, managerstore.TaskBriefRow{ID: id, Brief: json.RawMessage(raw), CreatedAt: at, UpdatedAt: at}); err != nil {
 		t.Fatal(err)
 	}
 	legacyLink(t, s, id, todoID, "", "")

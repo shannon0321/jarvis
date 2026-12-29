@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 const versionCard = `{"fallback":"Choose","sections":[{"items":[` +
@@ -26,7 +26,7 @@ type cardFixture struct {
 	t            *testing.T
 	s            *Service
 	f            *fakeHub
-	database     *db.DB
+	database     *managerstore.Store
 	conversation string
 	id           string
 }
@@ -34,7 +34,7 @@ type cardFixture struct {
 func newCardFixture(t *testing.T) *cardFixture {
 	dsn := dbtest.Path(t)
 	ctx := context.Background()
-	database, err := db.Open(ctx, dsn, db.ManagerSet)
+	database, err := managerstore.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +42,8 @@ func newCardFixture(t *testing.T) *cardFixture {
 	f := newFakeHub().withMachine()
 	c := &cardFixture{t: t, s: newServiceOn(t, f, database), f: f, database: database, conversation: "versions-" + randomHex(8), id: "view_" + randomHex(8)}
 	at := time.Now().UTC()
-	v := db.AssistantViewRow{ID: c.id, Conversation: c.conversation, MachineID: "server", Version: 1, CreatedAt: at, UpdatedAt: at, View: json.RawMessage(versionCard)}
-	if err := seedLiveCard(ctx, database, v, db.FeedRow{ID: "feed_" + c.id, Conversation: c.conversation, Kind: "view", Ref: c.id, At: at}); err != nil {
+	v := managerstore.AssistantViewRow{ID: c.id, Conversation: c.conversation, MachineID: "server", Version: 1, CreatedAt: at, UpdatedAt: at, View: json.RawMessage(versionCard)}
+	if err := seedLiveCard(ctx, database, v, managerstore.FeedRow{ID: "feed_" + c.id, Conversation: c.conversation, Kind: "view", Ref: c.id, At: at}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.settle)
@@ -205,7 +205,7 @@ func TestTranscriptCardVersionIsOne(t *testing.T) {
 	c := newCardFixture(t)
 	item := "item-" + randomHex(4)
 	key := wire.AssistantBlockKey(item, 0)
-	b := db.AssistantViewBlockRow{Conversation: c.conversation, Key: key, MachineID: "server", ItemID: item, Index: 0, View: json.RawMessage(versionCard), CreatedAt: time.Now().UTC()}
+	b := managerstore.AssistantViewBlockRow{Conversation: c.conversation, Key: key, MachineID: "server", ItemID: item, Index: 0, View: json.RawMessage(versionCard), CreatedAt: time.Now().UTC()}
 	if _, err := c.database.RegisterAssistantViewBlock(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}

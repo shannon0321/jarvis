@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -133,7 +133,7 @@ func TestReceiptRecheckClaimErrorReplacesOlderTimer(t *testing.T) {
 
 func newReceiptWaitFixture(t *testing.T, at time.Time) (*Service, *fakeHub, Store, delayedWait) {
 	t.Helper()
-	st := withDelayedWaitCAS(planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}})
+	st := withDelayedWaitCAS(planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}})
 	return newReceiptWaitFixtureOn(t, st, at)
 }
 

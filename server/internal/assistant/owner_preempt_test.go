@@ -11,7 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/preempt"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -236,7 +236,7 @@ func TestOwnerPreemptsQueuedBackgroundRound(t *testing.T) {
 func TestViewActionPreemptsBackgroundRound(t *testing.T) {
 	ctx := context.Background()
 	s, f, main := preemptService(t)
-	action := db.AssistantViewActionRow{Conversation: main, MachineID: "server", MessageID: "m1", Text: "Yes."}
+	action := managerstore.AssistantViewActionRow{Conversation: main, MachineID: "server", MessageID: "m1", Text: "Yes."}
 	if err := s.deliverRelay(ctx, "server", main, relayMsg{Tool: superviseTool, Text: "A supervision prompt."}); err != nil {
 		t.Fatal(err)
 	}

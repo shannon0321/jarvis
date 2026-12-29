@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -66,11 +66,11 @@ func TestTodoOutcomeDecisionsFromAnExtension(t *testing.T) {
 	path := "/api/v1/todos/" + id + "/decisions"
 
 	post := func(ext, body string) (int, struct {
-		Decision db.TodoDecisionRow
+		Decision managerstore.TodoDecisionRow
 		Inserted bool
 	}) {
 		var out struct {
-			Decision db.TodoDecisionRow
+			Decision managerstore.TodoDecisionRow
 			Inserted bool
 		}
 		w := e.doExt(ext, "POST", path, body)
@@ -79,7 +79,7 @@ func TestTodoOutcomeDecisionsFromAnExtension(t *testing.T) {
 	}
 	evidence := `{"question":"验收通过了吗？","choice":"通过","reason":"npm test 退出码 0","ref":"task_1/1"}`
 	code, first := post("ats", evidence)
-	if code != http.StatusOK || !first.Inserted || first.Decision.Source != db.DecisionOutcome ||
+	if code != http.StatusOK || !first.Inserted || first.Decision.Source != managerstore.DecisionOutcome ||
 		first.Decision.SourceMachine != "extension:ats" || first.Decision.SourceMessage != "ext:ats:task_1/1" {
 		t.Fatalf("outcome from an extension: %d %+v", code, first)
 	}
@@ -104,9 +104,9 @@ func TestTodoOutcomeDecisionsFromAnExtension(t *testing.T) {
 	if code, _ := post("", evidence); code != http.StatusBadRequest {
 		t.Errorf("an extension token without its extension: %d, want 400", code)
 	}
-	var dev struct{ Decision db.TodoDecisionRow }
+	var dev struct{ Decision managerstore.TodoDecisionRow }
 	_ = json.Unmarshal(e.must("POST", path, `{"question":"结论","choice":"先发 iOS","source":"outcome"}`).Body.Bytes(), &dev)
-	if dev.Decision.Source != db.DecisionOutcome || dev.Decision.SourceMachine != "" {
+	if dev.Decision.Source != managerstore.DecisionOutcome || dev.Decision.SourceMachine != "" {
 		t.Fatalf("an outcome from a device = %+v", dev.Decision)
 	}
 	if w := e.do("POST", path, `{"question":"q","choice":"c","ref":"x"}`); w.Code != http.StatusBadRequest {

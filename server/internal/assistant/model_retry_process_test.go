@@ -12,6 +12,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The transport fake uses real database receipts; hub/send_process_test.go tests
@@ -24,6 +25,29 @@ type retryProcessHub struct {
 	outcome  string
 }
 
+func (h *retryProcessHub) claimSend(ctx context.Context, id, machine, session string) (string, error) {
+	tag, err := h.database.Exec(ctx, `INSERT INTO sent_messages (client_msg_id, machine_id, session_id, state)
+		VALUES ($1, $2, $3, 'sending') ON CONFLICT DO NOTHING`, id, machine, session)
+	if err != nil || tag.RowsAffected() == 1 {
+		return "", err
+	}
+	var state string
+	err = h.database.QueryRow(ctx, `SELECT state FROM sent_messages WHERE client_msg_id = $1`, id).Scan(&state)
+	if errors.Is(err, db.ErrNoRows) {
+		return h.claimSend(ctx, id, machine, session)
+	}
+	return state, err
+}
+
+func (h *retryProcessHub) settleSend(ctx context.Context, id, state string) error {
+	if state == "" {
+		_, err := h.database.Exec(ctx, `DELETE FROM sent_messages WHERE client_msg_id = $1`, id)
+		return err
+	}
+	_, err := h.database.Exec(ctx, `UPDATE sent_messages SET state = $2 WHERE client_msg_id = $1`, id, state)
+	return err
+}
+
 func (h *retryProcessHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method != DeviceSessionSendOnce {
 		return h.fakeHub.DeviceCall(ctx, p)
@@ -33,7 +57,7 @@ func (h *retryProcessHub) DeviceCall(ctx context.Context, p DeviceCall) (json.Ra
 		return nil, err
 	}
 	id, _ := a["client_msg_id"].(string)
-	state, err := h.database.ClaimSend(ctx, id, "box", "s1")
+	state, err := h.claimSend(ctx, id, "box", "s1")
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +83,7 @@ func (h *retryProcessHub) DeviceCall(ctx context.Context, p DeviceCall) (json.Ra
 	if h.outcome == "unknown" {
 		state = "unknown"
 	}
-	if err := h.database.SettleSend(ctx, id, state); err != nil {
+	if err := h.settleSend(ctx, id, state); err != nil {
 		return nil, err
 	}
 	if h.crash {
@@ -81,7 +105,7 @@ func TestModelRetryProcessHelper(t *testing.T) {
 	defer database.Close()
 	f := newFakeHub()
 	hub := &retryProcessHub{fakeHub: f, database: database, effects: os.Getenv("PERSONA_RETRY_EFFECTS"), crash: phase == "seed-crash", outcome: os.Getenv("PERSONA_RETRY_OUTCOME")}
-	s := newServiceOn(t, f, database)
+	s := newServiceOn(t, f, managerstore.New(database))
 	s.hub = hub
 	s.work.switches = &TriageSwitches{}
 	c := apiErrorTurn("s1", "503 Service Unavailable")

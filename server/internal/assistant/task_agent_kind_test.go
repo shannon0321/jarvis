@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -165,7 +165,7 @@ func TestPlannedTaskAgentKindOnTaskFinishedDuringStart(t *testing.T) {
 // Leaders and workers can run different launchers and models. Each row records its own start answer, not the leader's
 // kind, and recording it leaves the worker's requested launcher and model alone.
 func TestTaskLeaderAndWorkerAgentKindsComeFromTheirOwnStarts(t *testing.T) {
-	s, f := newQuietServiceOn(t, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
+	s, f := newQuietServiceOn(t, &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}})
 	f.launcherList = []proto.Launcher{{Name: "codex-leader", Agent: "codex"}, {Name: "gemini-worker", Agent: "gemini"}}
 	saveTiers(t, s, map[string]ModelTier{"standard": {Launcher: "gemini-worker", Model: "worker-model"}})
 	f.startReply = func(params map[string]any, sess *proto.Session) {

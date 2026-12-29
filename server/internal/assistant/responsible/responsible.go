@@ -9,13 +9,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // TodoResponsible is an external responsible party on a to-do (#12712): either a long-running
 // external session ("session") or a person ("person"). Name is a stable label; MachineID and SessionID are optional
 // hints. The hub records and displays it without starting or messaging the external session.
-type TodoResponsible = db.TodoResponsible
+type TodoResponsible = managerstore.TodoResponsible
 
 const (
 	NameMax = 200
@@ -26,8 +26,8 @@ const (
 // must be non-empty after trimming, and optional machine_id / session_id hints are trimmed and length-bounded.
 func Clean(r TodoResponsible) (TodoResponsible, error) {
 	r.Kind = strings.ToLower(strings.TrimSpace(r.Kind))
-	if r.Kind != db.ResponsibleSession && r.Kind != db.ResponsiblePerson {
-		return TodoResponsible{}, fmt.Errorf("responsible.kind must be %q or %q", db.ResponsibleSession, db.ResponsiblePerson)
+	if r.Kind != managerstore.ResponsibleSession && r.Kind != managerstore.ResponsiblePerson {
+		return TodoResponsible{}, fmt.Errorf("responsible.kind must be %q or %q", managerstore.ResponsibleSession, managerstore.ResponsiblePerson)
 	}
 	r.Name = strings.TrimSpace(r.Name)
 	if r.Name == "" {

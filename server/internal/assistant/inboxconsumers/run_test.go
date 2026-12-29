@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type testClock struct {
@@ -106,7 +107,7 @@ func (a *agents) requests() []AgentDeliveryRequest {
 
 type rig struct {
 	*Domain
-	db     *db.DB
+	db     *managerstore.Store
 	clock  *testClock
 	agents *agents
 	book   *items
@@ -114,7 +115,7 @@ type rig struct {
 
 func newRig(t *testing.T, ids ...string) rig {
 	t.Helper()
-	store, err := db.Open(context.Background(), dbtest.Path(t), db.ManagerSet)
+	store, err := managerstore.Open(context.Background(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func (r rig) run() {
 	r.Wait()
 }
 
-func (r rig) rows(t *testing.T, id string) []db.InboxDelivery {
+func (r rig) rows(t *testing.T, id string) []managerstore.InboxDelivery {
 	t.Helper()
 	rows, err := r.db.InboxDeliveriesOf(context.Background(), []string{id})
 	if err != nil {
@@ -142,7 +143,7 @@ func (r rig) rows(t *testing.T, id string) []db.InboxDelivery {
 	return rows
 }
 
-func (r rig) row(t *testing.T, id string) db.InboxDelivery {
+func (r rig) row(t *testing.T, id string) managerstore.InboxDelivery {
 	t.Helper()
 	rows := r.rows(t, id)
 	if len(rows) != 1 {
@@ -279,8 +280,8 @@ func TestRunnerNeverSendsAnUncertainRunAgain(t *testing.T) {
 func TestRunnerEndsALeaseThatRanOut(t *testing.T) {
 	r := newRig(t, "a")
 	r.send(t, "a")
-	policy := db.InboxBatchRule{ID: assistantwire.InboxRuleOwnerSend, Concurrent: 1, MaxBatch: 1}
-	if rows, err := r.db.ClaimInboxBatch(context.Background(), []db.InboxBatchRule{policy}, 1,
+	policy := managerstore.InboxBatchRule{ID: assistantwire.InboxRuleOwnerSend, Concurrent: 1, MaxBatch: 1}
+	if rows, err := r.db.ClaimInboxBatch(context.Background(), []managerstore.InboxBatchRule{policy}, 1,
 		r.clock.Now(), r.clock.Now().Add(lease), "inbox-run-lost"); len(rows) != 1 || err != nil {
 		t.Fatal(rows, err)
 	}
@@ -389,7 +390,7 @@ func TestDeliveriesAndSummaryOfTheListing(t *testing.T) {
 	ctx := context.Background()
 	old := row(assistantwire.InboxRuleDeliverToMain, "a", assistantwire.InboxDeliveryFailed, "")
 	old.Version = "v0"
-	for _, x := range []db.InboxDelivery{old, row(assistantwire.InboxRuleDeliverToMain, "a", assistantwire.InboxDeliveryFailed, "")} {
+	for _, x := range []managerstore.InboxDelivery{old, row(assistantwire.InboxRuleDeliverToMain, "a", assistantwire.InboxDeliveryFailed, "")} {
 		if _, err := r.db.AddInboxDelivery(ctx, x); err != nil {
 			t.Fatal(err)
 		}

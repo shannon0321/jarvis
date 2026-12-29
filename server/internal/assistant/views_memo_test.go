@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // keyedViewsStore adds the key reads; its xmin stands in for Postgres's by changing whenever a card's contents do.
@@ -19,38 +19,38 @@ type keyedViewsStore struct {
 	read int // cards read by id
 }
 
-func fakeXmin(v db.AssistantViewRow) uint32 { return crc32.ChecksumIEEE(v.View) }
+func fakeXmin(v managerstore.AssistantViewRow) uint32 { return crc32.ChecksumIEEE(v.View) }
 
-func (f *keyedViewsStore) AssistantViewKeys(_ context.Context, c string) ([]db.AssistantViewKey, error) {
+func (f *keyedViewsStore) AssistantViewKeys(_ context.Context, c string) ([]managerstore.AssistantViewKey, error) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
-	out := []db.AssistantViewKey{}
+	out := []managerstore.AssistantViewKey{}
 	for _, v := range f.views {
 		if v.Conversation == c {
-			out = append(out, db.AssistantViewKey{ID: v.ID, Version: v.Version, Xmin: fakeXmin(v)})
+			out = append(out, managerstore.AssistantViewKey{ID: v.ID, Version: v.Version, Xmin: fakeXmin(v)})
 		}
 	}
 	return out, nil
 }
 
-func (f *keyedViewsStore) AssistantViewsByID(_ context.Context, c string, ids []string) ([]db.AssistantViewKeyed, error) {
+func (f *keyedViewsStore) AssistantViewsByID(_ context.Context, c string, ids []string) ([]managerstore.AssistantViewKeyed, error) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
-	out := []db.AssistantViewKeyed{}
+	out := []managerstore.AssistantViewKeyed{}
 	for _, id := range ids {
 		if v, ok := f.views[id]; ok && v.Conversation == c {
 			f.read++
-			out = append(out, db.AssistantViewKeyed{AssistantViewRow: v, Xmin: fakeXmin(v)})
+			out = append(out, managerstore.AssistantViewKeyed{AssistantViewRow: v, Xmin: fakeXmin(v)})
 		}
 	}
 	return out, nil
 }
 
-func (f *keyedViewsStore) put(v db.AssistantViewRow) {
+func (f *keyedViewsStore) put(v managerstore.AssistantViewRow) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 	if f.views == nil {
-		f.views = map[string]db.AssistantViewRow{}
+		f.views = map[string]managerstore.AssistantViewRow{}
 	}
 	f.views[v.ID] = v
 }
@@ -69,24 +69,24 @@ func snapshotJSON(t *testing.T, views any) []byte {
 // memo, and a card that does not decode fails the request without being cached.
 func TestViewsSnapshotSameBytes(t *testing.T) {
 	at := time.Date(2026, 11, 1, 8, 0, 0, 123456000, time.UTC)
-	card := func(id, view string) db.AssistantViewRow {
-		return db.AssistantViewRow{ID: id, Conversation: "conversation-a", MachineID: "server", View: json.RawMessage(view), Version: 3, CreatedAt: at, UpdatedAt: at.Add(time.Minute)}
+	card := func(id, view string) managerstore.AssistantViewRow {
+		return managerstore.AssistantViewRow{ID: id, Conversation: "conversation-a", MachineID: "server", View: json.RawMessage(view), Version: 3, CreatedAt: at, UpdatedAt: at.Add(time.Minute)}
 	}
 	other := card("view_other", `{"fallback":"Elsewhere","sections":[]}`)
 	other.Conversation = "conversation-b"
 	for _, tc := range []struct {
 		name  string
-		cards []db.AssistantViewRow
+		cards []managerstore.AssistantViewRow
 		bad   bool
 	}{
 		{name: "empty"},
-		{name: "several", cards: []db.AssistantViewRow{
+		{name: "several", cards: []managerstore.AssistantViewRow{
 			card("view_b", `{"title":"Café ✓","fallback":"Build 2/3","sections":[{"items":[{"type":"progress","label":"Build","ratio":0.66}]}]}`),
 			card("view_a", `{"fallback":"Pick one","sections":[{"items":[{"type":"row","title":"A","action":{"id":"a","reply":"Choose A"}}]}],"unknown":1}`),
 			other,
 		}},
-		{name: "escaping", cards: []db.AssistantViewRow{card("view_html", `{"fallback":"a < b && c > d","sections":[{"items":[{"type":"html","html":"<p>&amp;</p> "}]}]}`)}},
-		{name: "undecodable", cards: []db.AssistantViewRow{card("view_bad", `{"fallback":1,"sections":[]}`)}, bad: true},
+		{name: "escaping", cards: []managerstore.AssistantViewRow{card("view_html", `{"fallback":"a < b && c > d","sections":[{"items":[{"type":"html","html":"<p>&amp;</p> "}]}]}`)}},
+		{name: "undecodable", cards: []managerstore.AssistantViewRow{card("view_bad", `{"fallback":1,"sections":[]}`)}, bad: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := map[string]wire.AssistantView{}
@@ -102,7 +102,7 @@ func TestViewsSnapshotSameBytes(t *testing.T) {
 			}
 			full, keyed := &fakeViewsStore{}, &keyedViewsStore{}
 			for _, row := range tc.cards {
-				_ = full.CreateAssistantView(context.Background(), row, db.FeedRow{})
+				_ = full.CreateAssistantView(context.Background(), row, managerstore.FeedRow{})
 				keyed.put(row)
 			}
 			f := newFakeHub().withMachine()
@@ -132,7 +132,7 @@ func TestViewsMemoRereadsChanges(t *testing.T) {
 	st := &keyedViewsStore{}
 	at := time.Now().UTC()
 	for _, id := range []string{"view_a", "view_b", "view_c"} {
-		st.put(db.AssistantViewRow{ID: id, Conversation: "conversation-a", MachineID: "server", View: json.RawMessage(`{"fallback":"` + id + `","sections":[]}`), Version: 1, CreatedAt: at, UpdatedAt: at})
+		st.put(managerstore.AssistantViewRow{ID: id, Conversation: "conversation-a", MachineID: "server", View: json.RawMessage(`{"fallback":"` + id + `","sections":[]}`), Version: 1, CreatedAt: at, UpdatedAt: at})
 	}
 	s := newServiceOn(t, newFakeHub().withMachine(), st)
 	ctx := context.Background()
@@ -163,7 +163,7 @@ func TestViewsMemoEvicts(t *testing.T) {
 	st := &keyedViewsStore{}
 	at := time.Now().UTC()
 	for i := 0; i < 3; i++ {
-		st.put(db.AssistantViewRow{ID: fmt.Sprintf("view_%d", i), Conversation: fmt.Sprintf("conversation-%d", i), MachineID: "server", View: json.RawMessage(`{"fallback":"Example","sections":[]}`), Version: 1, CreatedAt: at, UpdatedAt: at})
+		st.put(managerstore.AssistantViewRow{ID: fmt.Sprintf("view_%d", i), Conversation: fmt.Sprintf("conversation-%d", i), MachineID: "server", View: json.RawMessage(`{"fallback":"Example","sections":[]}`), Version: 1, CreatedAt: at, UpdatedAt: at})
 	}
 	s := newServiceOn(t, newFakeHub().withMachine(), st)
 	ctx := context.Background()
@@ -197,7 +197,7 @@ func TestViewsMemoHitAllocations(t *testing.T) {
 	at := time.Now().UTC()
 	for i := 0; i < 200; i++ {
 		view := fmt.Sprintf(`{"fallback":"Card %d","sections":[{"items":[{"type":"text","text":"Line"},{"type":"progress","label":"Build","ratio":0.5}]}]}`, i)
-		st.put(db.AssistantViewRow{ID: fmt.Sprintf("view_%03d", i), Conversation: "conversation-a", MachineID: "server", View: json.RawMessage(view), Version: 1, CreatedAt: at, UpdatedAt: at})
+		st.put(managerstore.AssistantViewRow{ID: fmt.Sprintf("view_%03d", i), Conversation: "conversation-a", MachineID: "server", View: json.RawMessage(view), Version: 1, CreatedAt: at, UpdatedAt: at})
 	}
 	s := newServiceOn(t, newFakeHub().withMachine(), st)
 	ctx := context.Background()

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -99,7 +99,7 @@ func TestTodoRowsToAnExtension(t *testing.T) {
 	const clinic, notes, asked = "Book the sleep clinic for the insomnia", "Bring the sleep diary and the new dose",
 		"I can't sleep since the new dose, please book the clinic"
 	health := testSpaceDir("/home/owner")
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		ctx := context.Background()
 		// Universal-main supervision requires the fixture's supervisor to be the actual main conversation (#5732).
 		setSettings(t, e.s, func(v *Settings) { v.Main = "conv1" })
@@ -147,7 +147,7 @@ func TestTodoRowsToAnExtension(t *testing.T) {
 		if _, err := e.s.reportToSupervisor(ctx, "server", "h5", raw, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		e.s.putWork(ctx, db.SessionWork{MachineID: "server", SessionID: "h6", TurnAt: time.Now().UTC(),
+		e.s.putWork(ctx, managerstore.SessionWork{MachineID: "server", SessionID: "h6", TurnAt: time.Now().UTC(),
 			Work: proto.WorkState{Line: did, Closeout: &proto.Closeout{Status: "not_done", Did: []string{did}}}})
 		if _, _, err := e.s.updateSupervision(ctx, deciding, func(v *Supervision) bool {
 			v.State, v.Reviews = reviewRework, []TaskReview{{At: time.Now().UTC(), Verdict: reviewRework, Note: did}}
@@ -358,7 +358,7 @@ func TestTodoListToAnExtensionReadsEachComputerOnce(t *testing.T) {
 // space answer as a device's.
 func TestTodoWritesOfAnExtensionToAHiddenTodo(t *testing.T) {
 	health := testSpaceDir("/home/owner")
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		e.sessions("server", scopeListed()...)
 		hidden := e.create("Log the week").ID
 		e.must("PUT", "/api/v1/todos/"+hidden+"/agents/server/h1", "")

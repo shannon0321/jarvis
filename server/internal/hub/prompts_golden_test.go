@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
@@ -142,7 +143,7 @@ func TestAssistantContextViewErrorsAreTheConnectionsMachine(t *testing.T) {
 	connectAssistant(t, h)
 	helloChanged(t, h)
 	conv := "view-errors-hub-" + randomHex(4)
-	if err := store.RecordAssistantViewErrors(ctx, conv, "server", "item-a", []string{"fallback: include a plain text summary of the card"}, time.Now().UTC()); err != nil {
+	if err := managerstore.New(store.DB).RecordAssistantViewErrors(ctx, conv, "server", "item-a", []string{"fallback: include a plain text summary of the card"}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	ask := func(machine string, params map[string]any) assistantwire.ContextResult {

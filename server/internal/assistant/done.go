@@ -15,7 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerline"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
@@ -507,7 +507,7 @@ func (s *Service) doneCheckRoute() {
 			return
 		}
 		if !ok {
-			apierr.Write(w, http.StatusNotFound, db.ErrTodoNotFound)
+			apierr.Write(w, http.StatusNotFound, managerstore.ErrTodoNotFound)
 			return
 		}
 		var in struct {

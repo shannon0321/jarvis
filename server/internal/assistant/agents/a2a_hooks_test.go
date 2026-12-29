@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
 
@@ -46,7 +46,7 @@ func (l *hookLog) free(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	id := fmt.Sprintf("probe-%d", l.rows.Add(1))
-	if _, err := l.st.A2ACreate(ctx, db.A2ARow{ID: id, Owner: "probe", Request: id, State: a2aObserved, Body: []byte(`{}`)}); err != nil {
+	if _, err := l.st.A2ACreate(ctx, managerstore.A2ARow{ID: id, Owner: "probe", Request: id, State: a2aObserved, Body: []byte(`{}`)}); err != nil {
 		l.t.Errorf("a hook could not write to the store: %v", err)
 	}
 	if !l.hub.admit.TryLock() {
@@ -88,10 +88,10 @@ func (l *hookLog) calls() (sent, landed []hooked) {
 }
 
 // sendAs is from's a2a_send of text to session to, in the work of cause.
-func sendAs(t *testing.T, s *Domain, cause db.CausalLineage, from, to Ref, text string) (string, bool) {
+func sendAs(t *testing.T, s *Domain, cause managerstore.CausalLineage, from, to Ref, text string) (string, bool) {
 	t.Helper()
 	raw, _ := json.Marshal(map[string]any{"session_id": to.Session, "text": text})
-	res := s.Tool(db.WithCausal(t.Context(), cause), from, "a2a_send", raw)
+	res := s.Tool(managerstore.WithCausal(t.Context(), cause), from, "a2a_send", raw)
 	return resultText(res), res.IsError
 }
 
@@ -103,7 +103,7 @@ func deliveryState(t *testing.T, s *Domain, st Store, id string) string {
 	return a2aReload(t, st, id).State
 }
 
-var ownerWork = db.CausalLineage{RootID: "own:1", Trust: string(hookwire.TrustOwner)}
+var ownerWork = managerstore.CausalLineage{RootID: "own:1", Trust: string(hookwire.TrustOwner)}
 
 // A send meets its rules once, when it is made: not when the same text is sent again, nor on any of the delivery
 // worker's tries. Its arrival is told once, after it, as work rules may make no more of.
@@ -172,9 +172,9 @@ func TestARefusedOrRewrittenSend(t *testing.T) {
 		t.Fatalf("a refused send was stored: %+v, %v", m, err)
 	}
 	log.rule = func(hooked) (string, error) { return "token [redacted]", nil }
-	var turn db.CausalLineage
+	var turn managerstore.CausalLineage
 	h.sendOutcome = func(ctx context.Context, _ json.RawMessage, _ any) error {
-		turn = db.CausalFrom(ctx)
+		turn = managerstore.CausalFrom(ctx)
 		return nil
 	}
 	if got, failed := sendAs(t, s, ownerWork, from.Ref, to, "token 123"); failed {
@@ -187,7 +187,7 @@ func TestARefusedOrRewrittenSend(t *testing.T) {
 	if text, _ := sends[0]["text"].(string); !strings.Contains(text, "token [redacted]") || strings.Contains(text, "token 123") {
 		t.Fatalf("delivered %q", text)
 	}
-	if turn != (db.CausalLineage{RootID: "own:1", Trust: string(hookwire.TrustInternal)}) {
+	if turn != (managerstore.CausalLineage{RootID: "own:1", Trust: string(hookwire.TrustInternal)}) {
 		t.Fatalf("the recipient's turn runs in %+v", turn)
 	}
 	if got, failed := sendAs(t, s, ownerWork, from.Ref, to, "token 123"); failed || !strings.Contains(got, "it was not sent again") {
@@ -251,7 +251,7 @@ func TestAnExchangesTrustFollowsIt(t *testing.T) {
 	t.Parallel()
 	s, h, st, _, from, to := a2aFixture(t)
 	log := newHookLog(t, s, h, st)
-	for i, cause := range []db.CausalLineage{
+	for i, cause := range []managerstore.CausalLineage{
 		{RootID: "xa2a-report", Trust: string(hookwire.TrustExternalUntrusted)},
 		{RootID: "rule", DispatchGen: 1, Trust: string(hookwire.TrustInternal)},
 		{},

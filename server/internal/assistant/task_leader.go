@@ -31,7 +31,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -171,7 +171,7 @@ func (s *Service) linkPlanAgent(ctx context.Context, t PlanTask, mid, sid string
 	}
 	source, via := t.linkSource()
 	s.roles.Reserve(s.canonical(mid), sid, t.AssignedRole) // at once: the launcher may have picked its own session id
-	ctx = db.WithAssignedRole(ctx, t.AssignedRole)
+	ctx = managerstore.WithAssignedRole(ctx, t.AssignedRole)
 	var err error
 	switch {
 	case len(t.seatPrevious) == 0:
@@ -1055,7 +1055,7 @@ func (s *Service) checkLeaderPlanScope(ctx context.Context, root Todo, lead Todo
 	check.Tree = s.leaderSubtree(ctx, root, lead)
 	check.Open = func(id string) bool {
 		t, _ := s.todoNow(id)
-		return s.leaderOpen(t) && t.DoneBy != db.DoneBySuperseded
+		return s.leaderOpen(t) && t.DoneBy != managerstore.DoneBySuperseded
 	}
 	caller := leaderRef(lead.MachineID, lead.SessionID)
 	check.Reusable = func(id string) bool {
@@ -1090,7 +1090,7 @@ func (s *Service) supervisorMayWrite(t Todo, root, caller string) bool {
 
 func (s *Service) supervisorMayContinue(t Todo, root, caller string) bool {
 	supervisor := supervisorOf(t)
-	return t.ID != root && (s.leaderOpen(t) || hubClosedTask(&t)) && t.DoneBy != db.DoneBySuperseded &&
+	return t.ID != root && (s.leaderOpen(t) || hubClosedTask(&t)) && t.DoneBy != managerstore.DoneBySuperseded &&
 		s.seatOf(t) == root && (supervisor == "" || supervisor == caller)
 }
 

@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -43,7 +43,7 @@ func TestAStartedReplacementSupersedesTheOldTodo(t *testing.T) {
 	if _, err := s.toolTaskPlan(ctx, "conv1", replacementArgs(old.ID)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the supersede", func() bool { return todoNow(s, old.ID).DoneBy == db.DoneBySuperseded })
+	waitFor(t, "the supersede", func() bool { return todoNow(s, old.ID).DoneBy == managerstore.DoneBySuperseded })
 	waitFor(t, "the old request is withdrawn", func() bool { _, ok := s.pendingIx(ix.ID); return !ok })
 	if !s.closedWorkerInteraction(ix) {
 		t.Fatal("replayed card of the closed assignment is still actionable")
@@ -71,7 +71,7 @@ func TestAStartedReplacementSupersedesTheOldTodo(t *testing.T) {
 	if err := restarted.loadTaskBriefs(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if again := todoNow(restarted, old.ID); again.DoneBy != db.DoneBySuperseded || again.Agents[0].ReleasedAt == nil || restarted.successorOf(old.ID) != next {
+	if again := todoNow(restarted, old.ID); again.DoneBy != managerstore.DoneBySuperseded || again.Agents[0].ReleasedAt == nil || restarted.successorOf(old.ID) != next {
 		t.Fatalf("after a restart: %+v, successor %q", again, restarted.successorOf(old.ID))
 	}
 }
@@ -108,8 +108,8 @@ func TestSupersedeRefusesWhatIsNotTheCallersToReplace(t *testing.T) {
 	for _, td := range []Todo{
 		{ID: "todo_mine", Title: "Mine", Origin: "conv1", CreatedAt: now, UpdatedAt: now},
 		{ID: "todo_theirs", Title: "Theirs", Origin: "conv2", CreatedAt: now, UpdatedAt: now},
-		{ID: "todo_done", Title: "Done", Origin: "conv1", CreatedAt: now, UpdatedAt: now, DoneAt: &now, DoneBy: db.DoneByAuto},
-		{ID: "todo_concern", Title: "Why?", Origin: "conv1", CreatedAt: now, UpdatedAt: now, Kind: db.KindConcern},
+		{ID: "todo_done", Title: "Done", Origin: "conv1", CreatedAt: now, UpdatedAt: now, DoneAt: &now, DoneBy: managerstore.DoneByAuto},
+		{ID: "todo_concern", Title: "Why?", Origin: "conv1", CreatedAt: now, UpdatedAt: now, Kind: managerstore.KindConcern},
 	} {
 		putTodo(s, td)
 	}

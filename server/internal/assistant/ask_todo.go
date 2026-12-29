@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -422,7 +423,7 @@ func (s *Service) relayToAsker(ctx context.Context, a askTodo, from, text string
 // askTodoDecided: decision row was just written by hand on its to-do (the apps' form). When the to-do came from a
 // question, is open and was not answered yet, the call is claimed now; it goes to the conversation that asked, and the
 // to-do closes, in the background (the send may wait on the node: the request that wrote the decision does not).
-func (s *Service) askTodoDecided(ctx context.Context, row db.TodoDecisionRow) {
+func (s *Service) askTodoDecided(ctx context.Context, row managerstore.TodoDecisionRow) {
 	t, ok := s.todoNow(row.TodoID)
 	if !ok || t.DoneAt != nil {
 		return
@@ -472,7 +473,7 @@ func (s *Service) askTodoClosed(ctx context.Context, id, title string) {
 
 // closeAskTodo closes to-do id once its question's answer went to the conversation, as the owner's PATCH done would.
 func (s *Service) closeAskTodo(ctx context.Context, id string) {
-	if _, err := s.closeTodo(ctx, id, db.Close{}, nil); err != nil && !errors.Is(err, db.ErrTodoNotFound) {
+	if _, err := s.closeTodo(ctx, id, managerstore.Close{}, nil); err != nil && !errors.Is(err, managerstore.ErrTodoNotFound) {
 		s.logf("question to-do %s: close: %v", id, err)
 	}
 }

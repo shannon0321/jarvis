@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
 )
@@ -20,7 +20,7 @@ func (d *Domain) Reload(ctx context.Context, id string) (assistantwire.MCPSource
 	if st == nil {
 		return out, i18n.Err("assistant-mcp_sources.store")
 	}
-	b, _, err := st.ExtensionBrick(ctx, db.BrickSource, id)
+	b, _, err := st.ExtensionBrick(ctx, managerstore.BrickSource, id)
 	if err != nil {
 		return out, err
 	}
@@ -65,7 +65,7 @@ func (d *Domain) Reload(ctx context.Context, id string) (assistantwire.MCPSource
 	}
 	s.mu.Lock()
 	if err == nil && s.retired >= b.Revision {
-		err = db.ErrBrickChanged
+		err = managerstore.ErrBrickChanged
 	}
 	if err == nil {
 		s.conn, s.failures, s.retryAt = c, nil, time.Time{}
@@ -90,19 +90,19 @@ func (d *Domain) Reload(ctx context.Context, id string) (assistantwire.MCPSource
 	return out, nil
 }
 
-func publishReload(ctx context.Context, st Store, b db.ExtensionBrick, tools []declaredTool) error {
+func publishReload(ctx context.Context, st Store, b managerstore.ExtensionBrick, tools []declaredTool) error {
 	body := jsonString(tools)
 	changed, err := st.PublishExtensionSourceCatalog(ctx, b.ID, b.Revision, body)
 	if err != nil || changed {
 		return err
 	}
 	// False also means an intervening pause or edit prevented publication.
-	current, _, err := st.ExtensionBrick(ctx, db.BrickSource, b.ID)
+	current, _, err := st.ExtensionBrick(ctx, managerstore.BrickSource, b.ID)
 	if err != nil {
 		return err
 	}
 	if !current.Approved() || current.Paused || current.Revision != b.Revision || current.ToolCatalog != body {
-		return db.ErrBrickChanged
+		return managerstore.ErrBrickChanged
 	}
 	return nil
 }

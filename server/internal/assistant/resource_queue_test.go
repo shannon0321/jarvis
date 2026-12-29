@@ -5,14 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	rq "github.com/shannon0321/jarvis/server/internal/resourcequeue"
 )
 
 func TestResourceQueueKeepsOrderingAndFencesAfterReopen(t *testing.T) {
 	ctx, path := t.Context(), dbtest.Path(t)
-	database, err := db.Open(ctx, path, db.ManagerSet)
+	database, err := managerstore.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestResourceQueueKeepsOrderingAndFencesAfterReopen(t *testing.T) {
 	waiting.Slot = 2
 	queue.Running, queue.Waiting = append(queue.Running, waiting), nil
 	putMirror()
-	reopened, err := db.Open(ctx, path, db.ManagerSet)
+	reopened, err := managerstore.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}

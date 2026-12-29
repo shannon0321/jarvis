@@ -10,42 +10,42 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/logicalindex"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type logicalConversationStore interface {
-	LogicalConversation(context.Context, string, string) (*db.LogicalConversation, error)
-	LogicalConversations(context.Context) ([]db.LogicalConversation, error)
+	LogicalConversation(context.Context, string, string) (*managerstore.LogicalConversation, error)
+	LogicalConversations(context.Context) ([]managerstore.LogicalConversation, error)
 	AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error
-	WithConversationEpoch(context.Context, string, string, int64, func(*db.LogicalConversation) error) error
-	BeginConversationSwitch(context.Context, string, string, db.ConversationSwitch) error
+	WithConversationEpoch(context.Context, string, string, int64, func(*managerstore.LogicalConversation) error) error
+	BeginConversationSwitch(context.Context, string, string, managerstore.ConversationSwitch) error
 	PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, int) error
 	ActivateConversationSegment(context.Context, string, string, string, int64) error
 	ResolveConversationSwitch(context.Context, string, string, string, string, string) error
-	ConversationSwitch(context.Context, string, string, string) (*db.ConversationSwitch, error)
+	ConversationSwitch(context.Context, string, string, string) (*managerstore.ConversationSwitch, error)
 	ObserveConversationSource(context.Context, string, string, string) error
 	ObserveConversationRevision(context.Context, string, string, int64) error
 	ConversationSegmentClosed(context.Context, string) error
 	EnqueueConversationInput(context.Context, string, string, string, int64, json.RawMessage) error
 	ConversationInputReceipt(context.Context, string, string, string, json.RawMessage) (string, error)
-	ClaimConversationInput(context.Context, string, string, int64) (*db.ConversationInput, error)
+	ClaimConversationInput(context.Context, string, string, int64) (*managerstore.ConversationInput, error)
 	ResolveConversationInput(context.Context, string, string, string, string) error
 }
 
 type logicalSwitchStore interface {
 	ResolveConversationDelivery(context.Context, string, string, string, int64, string, string) error
 	RequeueConversationInput(context.Context, string, string, string, int64, string) error
-	RecordConversationPreparedCandidate(context.Context, db.ConversationPreparedCandidate) error
-	ConversationPreparedCandidates(context.Context) ([]db.ConversationPreparedCandidate, error)
+	RecordConversationPreparedCandidate(context.Context, managerstore.ConversationPreparedCandidate) error
+	ConversationPreparedCandidates(context.Context) ([]managerstore.ConversationPreparedCandidate, error)
 	ConversationPreparedCandidateDone(context.Context, string, string) error
 	logicalConversationStore
 	PutConversationHandoff(context.Context, string, string, string, json.RawMessage) error
 	ConversationPreparation(context.Context, string, string, string) (json.RawMessage, bool, error)
 	ClaimConversationPreparation(context.Context, string, string, string) (bool, error)
-	ConversationUnresolvedInput(context.Context, string, string) (*db.ConversationInput, error)
+	ConversationUnresolvedInput(context.Context, string, string) (*managerstore.ConversationInput, error)
 	ConversationInputPending(context.Context, string, string) (bool, error)
 	ConversationClosures(context.Context) ([][2]string, error)
 	ConversationClosureDone(context.Context, string, string) error
@@ -66,7 +66,7 @@ type logicalDeviceState struct {
 
 // Reads may use a short-lived projection index. Authority and execution never do:
 // logicalCall and logicalCaller always consult the store and its epoch locks.
-func (s *Service) logicalIndex() ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation, error) {
+func (s *Service) logicalIndex() ([]managerstore.LogicalConversation, map[[2]string]*managerstore.LogicalConversation, error) {
 	st, ok := s.store().(logicalConversationStore)
 	if !ok {
 		return nil, nil, nil
@@ -297,7 +297,7 @@ func (d *logicalDevices) Follow(ctx context.Context, machine, session string, on
 		return d.Devices.Follow(ctx, machine, session, on)
 	}
 	if c.Deleted {
-		return db.ErrConversationDeleted
+		return managerstore.ErrConversationDeleted
 	}
 	if c.MachineID != machine || c.SessionID != session {
 		return logicalRefusal(ctx, "private_segment")

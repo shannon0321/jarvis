@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 )
 
@@ -138,17 +138,17 @@ func validTrackDir(dir string) bool {
 
 // trackStore reads the registry (assistant_tracks).
 type trackStore interface {
-	Tracks(ctx context.Context) ([]db.Track, error)
+	Tracks(ctx context.Context) ([]managerstore.Track, error)
 }
 
 // trackKindStore reads the user's kinds (assistant_track_kinds).
 type trackKindStore interface {
-	TrackKinds(ctx context.Context) ([]db.TrackKind, error)
+	TrackKinds(ctx context.Context) ([]managerstore.TrackKind, error)
 }
 
 var (
-	_ trackStore     = (*db.DB)(nil)
-	_ trackKindStore = (*db.DB)(nil)
+	_ trackStore     = (*managerstore.Store)(nil)
+	_ trackKindStore = (*managerstore.Store)(nil)
 )
 
 // trackRegistryTTL bounds how long the manager keeps what it read of the registry.

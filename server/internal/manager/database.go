@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func initializeDatabase(ctx context.Context, dir string, c *assistant.ManagerConfig) (string, error) {
@@ -12,7 +12,7 @@ func initializeDatabase(ctx context.Context, dir string, c *assistant.ManagerCon
 	if err != nil {
 		return "", ConfigError{err}
 	}
-	store, err := db.Open(ctx, path, db.ManagerSet)
+	store, err := managerstore.Open(ctx, path)
 	if err != nil {
 		return "", err
 	}

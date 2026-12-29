@@ -3,17 +3,17 @@ package todo
 import (
 	"context"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
 // InventoryStore reads the durable rows owned by the Todo inventory.
 type InventoryStore interface {
-	ListTodos(context.Context) ([]db.TodoRow, error)
-	ListAllTodoSpaces(context.Context) ([]db.TodoSpaceRow, error)
-	ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error)
-	ListTodoThreads(context.Context) (map[string]db.TodoThread, error)
-	ListTodoSources(context.Context) (map[string]db.TodoSource, error)
+	ListTodos(context.Context) ([]managerstore.TodoRow, error)
+	ListAllTodoSpaces(context.Context) ([]managerstore.TodoSpaceRow, error)
+	ListAllTodoAgents(context.Context) ([]managerstore.TodoAgentRow, error)
+	ListTodoThreads(context.Context) (map[string]managerstore.TodoThread, error)
+	ListTodoSources(context.Context) (map[string]managerstore.TodoSource, error)
 }
 
 // Restoration holds a generation until all assistant-owned projections have

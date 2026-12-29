@@ -29,8 +29,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomstest"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/egressguard"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -59,7 +60,7 @@ type installation struct {
 	node      *assistantNode
 	computer  *computer
 	manager   *testAssistant
-	db        *db.DB                   // the manager's
+	db        *managerstore.Store      // the manager's
 	private   map[string]string        // what must never cross from here: what it is → the words
 	offline   atomic.Bool              // the TLS port refuses connections
 	id        string                   // the assistant on the hub the owner's requests name, "" for the default
@@ -124,7 +125,7 @@ func (n *installations) add(name, assistantName string) *installation {
 		links: map[*installation]string{}, hubLog: &lockedBuffer{}}
 	h := newTestHub(t)
 	h.logger.SetOutput(i.hubLog)
-	st, err := db.Open(ctx, dbtest.Path(t), db.HubSet)
+	st, err := hubstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func (n *installations) add(name, assistantName string) *installation {
 	i.computer.sessions = []proto.Session{{SessionID: session, Assistant: true, SourceInstanceID: "instance", Cwd: convDir, Status: proto.StatusIdle, UpdatedAt: time.Now()}}
 	editSessions(node.m, func([]proto.Session) []proto.Session { return slices.Clone(i.computer.sessions) })
 	node.known[session] = true
-	if err := st.CreateDeviceToken(ctx, db.DeviceToken{ID: "web-" + lower, Role: roleFull, Kind: "web", Name: "Web"}, hashToken(i.owner)); err != nil {
+	if err := st.CreateDeviceToken(ctx, hubstore.DeviceToken{ID: "web-" + lower, Role: roleFull, Kind: "web", Name: "Web"}, hashToken(i.owner)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -478,7 +479,7 @@ func (n *installations) connectAs(host, member *installation, room string) (cred
 func (i *installation) another(id, assistantName string) *installation {
 	t := i.net.t
 	t.Helper()
-	store, err := db.Open(context.Background(), dbtest.Path(t), db.ManagerSet)
+	store, err := managerstore.Open(context.Background(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

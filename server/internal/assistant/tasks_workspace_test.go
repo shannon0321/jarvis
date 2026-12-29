@@ -13,7 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire/plandecode"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -219,7 +219,7 @@ func TestLateWorkspaceStartFailureLeavesClosedTodoAlone(t *testing.T) {
 					if _, err := s.toolTaskReview(ctx, p.Conversation, args); err != nil {
 						t.Fatal(err)
 					}
-				} else if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Done: new(true)}); err != nil {
+				} else if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 					t.Fatal(err)
 				}
 				closed := todoNow(s, todo.ID)

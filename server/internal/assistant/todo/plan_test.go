@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestPlanInputPreservesOmittedFieldsAndClearsNull(t *testing.T) {
@@ -14,11 +14,11 @@ func TestPlanInputPreservesOmittedFieldsAndClearsNull(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"due_at":null,"priority":" High "}`), &input); err != nil {
 		t.Fatal(err)
 	}
-	var edit db.TodoEdit
+	var edit managerstore.TodoEdit
 	if err := input.Apply(&edit); err != nil {
 		t.Fatal(err)
 	}
-	if !edit.SetDue || edit.DueAt != nil || edit.DueDate != nil || edit.SetRemind || edit.Priority == nil || *edit.Priority != db.PriorityHigh {
+	if !edit.SetDue || edit.DueAt != nil || edit.DueDate != nil || edit.SetRemind || edit.Priority == nil || *edit.Priority != managerstore.PriorityHigh {
 		t.Fatalf("edit = %+v", edit)
 	}
 }
@@ -29,7 +29,7 @@ func TestPlanInputUsesCalendarDatesAndUTCReminders(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"due_date":"2026-01-02","remind_at":"2026-01-02T15:00:00-05:00"}`), &input); err != nil {
 		t.Fatal(err)
 	}
-	var edit db.TodoEdit
+	var edit managerstore.TodoEdit
 	if err := input.Apply(&edit); err != nil {
 		t.Fatal(err)
 	}

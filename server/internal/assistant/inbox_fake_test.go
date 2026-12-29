@@ -21,7 +21,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/ai"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The inbox's tests (the manager's inbox*.go) run on fakeInbox: the hub's side of the inbox, its sources. Its
@@ -295,21 +295,21 @@ type inboxMemStore struct {
 	ids  map[string]int
 	fail error // InboxItems fails
 	down error // PutInboxItem fails (writeFails)
-	feed []db.FeedRow
+	feed []managerstore.FeedRow
 }
 
 // The inbox's store keeps the assistant feed too (a hand-off's write-back card, inbox_handoff_card.go).
-func (s *inboxMemStore) AppendFeed(_ context.Context, r db.FeedRow) error {
+func (s *inboxMemStore) AppendFeed(_ context.Context, r managerstore.FeedRow) error {
 	s.imu.Lock()
 	defer s.imu.Unlock()
 	s.feed = append(s.feed, r)
 	return nil
 }
 
-func (s *inboxMemStore) Feed(_ context.Context, conversation string, since time.Time, limit int) ([]db.FeedRow, error) {
+func (s *inboxMemStore) Feed(_ context.Context, conversation string, since time.Time, limit int) ([]managerstore.FeedRow, error) {
 	s.imu.Lock()
 	defer s.imu.Unlock()
-	var out []db.FeedRow
+	var out []managerstore.FeedRow
 	for _, r := range s.feed {
 		if r.Conversation == conversation && r.At.After(since) && (limit <= 0 || len(out) < limit) {
 			out = append(out, r)
@@ -402,7 +402,7 @@ func (s *inboxMemStore) DoneInboxItemsByID(_ context.Context, ids []string) ([][
 }
 
 // DoneInboxItems pages the done rows as the database does (newest done first by done_at and id), through the order
-func (s *inboxMemStore) DoneInboxItems(_ context.Context, _ db.InboxDoneQuery) ([]db.InboxRow, error) {
+func (s *inboxMemStore) DoneInboxItems(_ context.Context, _ managerstore.InboxDoneQuery) ([]managerstore.InboxRow, error) {
 	s.imu.Lock()
 	defer s.imu.Unlock()
 	if s.fail != nil {
@@ -411,7 +411,7 @@ func (s *inboxMemStore) DoneInboxItems(_ context.Context, _ db.InboxDoneQuery) (
 	return nil, nil
 }
 
-func (s *inboxMemStore) DoneInboxDays(_ context.Context, _ string, _ bool) ([]db.InboxDay, error) {
+func (s *inboxMemStore) DoneInboxDays(_ context.Context, _ string, _ bool) ([]managerstore.InboxDay, error) {
 	s.imu.Lock()
 	defer s.imu.Unlock()
 	if s.fail != nil {

@@ -4,17 +4,17 @@ import (
 	"context"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
 
 type Store interface {
-	CausalState(context.Context, string, string) (db.CausalState, error)
-	UpdateCausalState(context.Context, string, string, time.Time, func(db.CausalState) db.CausalState) error
-	A2AOpeningCausal(context.Context, string, string, string) (*db.CausalLineage, error)
+	CausalState(context.Context, string, string) (managerstore.CausalState, error)
+	UpdateCausalState(context.Context, string, string, time.Time, func(managerstore.CausalState) managerstore.CausalState) error
+	A2AOpeningCausal(context.Context, string, string, string) (*managerstore.CausalLineage, error)
 }
 
-var _ Store = (*db.DB)(nil)
+var _ Store = (*managerstore.Store)(nil)
 
 type Dependencies struct {
 	Store func() Store
@@ -25,20 +25,20 @@ type Domain struct{ deps Dependencies }
 
 func New(deps Dependencies) *Domain { return &Domain{deps: deps} }
 
-func FromLineage(c db.CausalLineage) hookwire.CausalContext {
+func FromLineage(c managerstore.CausalLineage) hookwire.CausalContext {
 	return hookwire.CausalContext{RootID: c.RootID, DispatchGen: c.DispatchGen, Trust: hookwire.Trust(c.Trust)}
 }
 
-func toLineage(c hookwire.CausalContext) db.CausalLineage {
-	return db.CausalLineage{RootID: c.RootID, DispatchGen: c.DispatchGen, Trust: string(c.Trust)}
+func toLineage(c hookwire.CausalContext) managerstore.CausalLineage {
+	return managerstore.CausalLineage{RootID: c.RootID, DispatchGen: c.DispatchGen, Trust: string(c.Trust)}
 }
 
 func FromContext(ctx context.Context) hookwire.CausalContext {
-	return FromLineage(db.CausalFrom(ctx))
+	return FromLineage(managerstore.CausalFrom(ctx))
 }
 
 func WithContext(ctx context.Context, c hookwire.CausalContext) context.Context {
-	return db.WithCausal(ctx, toLineage(c))
+	return managerstore.WithCausal(ctx, toLineage(c))
 }
 
 func (d *Domain) ForToolCall(ctx context.Context, machine, session string) (hookwire.CausalContext, error) {
@@ -89,7 +89,7 @@ func unknown() hookwire.CausalContext {
 }
 
 func (d *Domain) Admit(ctx context.Context, machine, session, input string, cause hookwire.CausalContext) error {
-	return d.update(ctx, machine, session, func(cur db.CausalState) db.CausalState {
+	return d.update(ctx, machine, session, func(cur managerstore.CausalState) managerstore.CausalState {
 		if cur.Active {
 			cur.CausalLineage = toLineage(Join(FromLineage(cur.CausalLineage), cause))
 			return keepOpening(cur)
@@ -97,16 +97,16 @@ func (d *Domain) Admit(ctx context.Context, machine, session, input string, caus
 		if cur.SourceEvent == input && cur.Trust != "" {
 			return cur // retry of the input that already opened this turn
 		}
-		return db.CausalState{CausalLineage: toLineage(cause), TurnID: cur.TurnID, SourceEvent: input, Active: true,
-			Opening: &db.CausalOpening{InputID: input, Previous: cur.CausalLineage, PreviousEvent: cur.SourceEvent}}
+		return managerstore.CausalState{CausalLineage: toLineage(cause), TurnID: cur.TurnID, SourceEvent: input, Active: true,
+			Opening: &managerstore.CausalOpening{InputID: input, Previous: cur.CausalLineage, PreviousEvent: cur.SourceEvent}}
 	})
 }
 
 // keepOpening retains the predecessor turn ID and releases rollback authority
 // once execution may have started or another admission has joined.
-func keepOpening(cur db.CausalState) db.CausalState {
+func keepOpening(cur managerstore.CausalState) managerstore.CausalState {
 	if cur.Opening != nil && cur.Opening.InputID != "" {
-		cur.Opening = &db.CausalOpening{}
+		cur.Opening = &managerstore.CausalOpening{}
 	}
 	return cur
 }
@@ -116,21 +116,21 @@ func (d *Domain) SettleInput(ctx context.Context, machine, session, input string
 	if input == "" {
 		return nil
 	}
-	return d.update(ctx, machine, session, func(cur db.CausalState) db.CausalState {
+	return d.update(ctx, machine, session, func(cur managerstore.CausalState) managerstore.CausalState {
 		if cur.Opening == nil || cur.Opening.InputID != input {
 			return cur
 		}
 		if mayHaveDelivered {
 			return keepOpening(cur)
 		}
-		return db.CausalState{CausalLineage: cur.Opening.Previous, TurnID: cur.TurnID, SourceEvent: cur.Opening.PreviousEvent}
+		return managerstore.CausalState{CausalLineage: cur.Opening.Previous, TurnID: cur.TurnID, SourceEvent: cur.Opening.PreviousEvent}
 	})
 }
 
 // Start binds an admitted input to the runtime's boundary. A start without a
 // known input may be a reconnect or a continuation of the last turn.
 func (d *Domain) Start(ctx context.Context, machine, session, turn string) error {
-	return d.update(ctx, machine, session, func(cur db.CausalState) db.CausalState {
+	return d.update(ctx, machine, session, func(cur managerstore.CausalState) managerstore.CausalState {
 		if cur.Trust == "" {
 			cur.CausalLineage = toLineage(unknown())
 		}
@@ -154,7 +154,7 @@ func (d *Domain) Start(ctx context.Context, machine, session, turn string) error
 // End closes only its own native turn, or the current turn on a legacy idle
 // edge. It keeps the lineage for late tools and continuations.
 func (d *Domain) End(ctx context.Context, machine, session, turn string) error {
-	return d.update(ctx, machine, session, func(cur db.CausalState) db.CausalState {
+	return d.update(ctx, machine, session, func(cur managerstore.CausalState) managerstore.CausalState {
 		if !cur.Active {
 			return cur
 		}
@@ -171,7 +171,7 @@ func (d *Domain) End(ctx context.Context, machine, session, turn string) error {
 	})
 }
 
-func (d *Domain) update(ctx context.Context, machine, session string, next func(db.CausalState) db.CausalState) error {
+func (d *Domain) update(ctx context.Context, machine, session string, next func(managerstore.CausalState) managerstore.CausalState) error {
 	if st := d.deps.Store(); st != nil && machine != "" && session != "" {
 		return st.UpdateCausalState(ctx, machine, session, d.deps.Clock(), next)
 	}

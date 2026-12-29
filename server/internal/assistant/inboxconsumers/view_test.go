@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type fixedClock struct{ at time.Time }
@@ -43,14 +43,14 @@ func (b *fakeBook) Sent(context.Context, string, assistantwire.InboxTodoForward)
 // fakeLedger serves the flow's reads; the runner's tests use a database.
 type fakeLedger struct {
 	Store
-	rows   []db.InboxDelivery
+	rows   []managerstore.InboxDelivery
 	paused int
 }
 
 func (s fakeLedger) InboxPausedRules(context.Context) (int, error) { return s.paused, nil }
 
-func (s fakeLedger) InboxDeliveriesOf(_ context.Context, ids []string) ([]db.InboxDelivery, error) {
-	var out []db.InboxDelivery
+func (s fakeLedger) InboxDeliveriesOf(_ context.Context, ids []string) ([]managerstore.InboxDelivery, error) {
+	var out []managerstore.InboxDelivery
 	for _, r := range s.rows {
 		if slices.Contains(ids, r.ItemID) {
 			out = append(out, r)
@@ -59,8 +59,8 @@ func (s fakeLedger) InboxDeliveriesOf(_ context.Context, ids []string) ([]db.Inb
 	return out, nil
 }
 
-func (s fakeLedger) InboxRuleDeliveries(_ context.Context, rule string, limit int) ([]db.InboxDelivery, error) {
-	var out []db.InboxDelivery
+func (s fakeLedger) InboxRuleDeliveries(_ context.Context, rule string, limit int) ([]managerstore.InboxDelivery, error) {
+	var out []managerstore.InboxDelivery
 	for _, r := range s.rows {
 		if r.RuleID == rule && len(out) < limit {
 			out = append(out, r)
@@ -71,15 +71,15 @@ func (s fakeLedger) InboxRuleDeliveries(_ context.Context, rule string, limit in
 
 var now = time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC)
 
-func row(rule, item, state, reason string) db.InboxDelivery {
-	return db.InboxDelivery{RuleID: rule, ItemID: item, Version: "v1", State: state, Reason: reason, NotBefore: now, CreatedAt: now}
+func row(rule, item, state, reason string) managerstore.InboxDelivery {
+	return managerstore.InboxDelivery{RuleID: rule, ItemID: item, Version: "v1", State: state, Reason: reason, NotBefore: now, CreatedAt: now}
 }
 
 // Every arrival is in exactly one bucket, by precedence across all the rules that took it: received is their sum.
 func TestFlowCountsEachItemOnce(t *testing.T) {
 	book := &fakeBook{arrivals: map[string]string{}}
 	ledger := fakeLedger{paused: 2}
-	add := func(item string, rows ...db.InboxDelivery) {
+	add := func(item string, rows ...managerstore.InboxDelivery) {
 		book.arrivals[item] = "v1"
 		ledger.rows = append(ledger.rows, rows...)
 	}
@@ -118,7 +118,7 @@ func TestFlowCountsEachItemOnce(t *testing.T) {
 
 func TestFlowRoutesAreTheOwners(t *testing.T) {
 	book := &fakeBook{arrivals: map[string]string{}}
-	ledger := fakeLedger{rows: []db.InboxDelivery{{RuleID: assistantwire.InboxRuleDeliverToMain, ItemID: "http:1", Version: "v1",
+	ledger := fakeLedger{rows: []managerstore.InboxDelivery{{RuleID: assistantwire.InboxRuleDeliverToMain, ItemID: "http:1", Version: "v1",
 		State: "delivered", OutcomeRef: "session:m/s", RunID: "once", NotBefore: now, CreatedAt: now}}}
 	d := New(Dependencies{Store: func() Store { return ledger }, Book: book, Clock: fixedClock{now}})
 	mux := http.NewServeMux()

@@ -15,7 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -116,14 +116,14 @@ func (b *taskBriefBook) init() {
 
 // taskBriefStore is what the briefs keep in the database; a store without it keeps them in memory only.
 type taskBriefStore interface {
-	ListTaskBriefs(ctx context.Context) ([]db.TaskBriefRow, []db.TaskBriefTodoRow, error)
-	CreateTaskBrief(ctx context.Context, r db.TaskBriefRow) (bool, error)
+	ListTaskBriefs(ctx context.Context) ([]managerstore.TaskBriefRow, []managerstore.TaskBriefTodoRow, error)
+	CreateTaskBrief(ctx context.Context, r managerstore.TaskBriefRow) (bool, error)
 	PutTaskBriefState(ctx context.Context, id string, state json.RawMessage, at time.Time) (bool, error)
-	LinkTaskBriefTodo(ctx context.Context, l db.TaskBriefTodoRow) (bool, error)
+	LinkTaskBriefTodo(ctx context.Context, l managerstore.TaskBriefTodoRow) (bool, error)
 	UnlinkTaskBriefTodo(ctx context.Context, todoID string) error
 }
 
-var _ taskBriefStore = (*db.DB)(nil)
+var _ taskBriefStore = (*managerstore.Store)(nil)
 
 func (s *Service) taskBriefDB() taskBriefStore {
 	if s.todoDB() == nil {
@@ -368,7 +368,7 @@ func (s *Service) putTaskBrief(ctx context.Context, rec briefRecord, todoID stri
 		if err != nil {
 			return TaskBrief{}, err
 		}
-		if _, err := st.CreateTaskBrief(ctx, db.TaskBriefRow{ID: rec.ID, Brief: raw, CreatedAt: rec.CreatedAt, UpdatedAt: rec.CreatedAt}); err != nil {
+		if _, err := st.CreateTaskBrief(ctx, managerstore.TaskBriefRow{ID: rec.ID, Brief: raw, CreatedAt: rec.CreatedAt, UpdatedAt: rec.CreatedAt}); err != nil {
 			return TaskBrief{}, err
 		}
 	}
@@ -404,7 +404,7 @@ func (s *Service) linkTaskBrief(ctx context.Context, id, todoID string) error {
 		return nil
 	}
 	if st := s.taskBriefDB(); st != nil {
-		if _, err := st.LinkTaskBriefTodo(ctx, db.TaskBriefTodoRow{TodoID: todoID, BriefID: id, LinkedAt: l.At}); err != nil {
+		if _, err := st.LinkTaskBriefTodo(ctx, managerstore.TaskBriefTodoRow{TodoID: todoID, BriefID: id, LinkedAt: l.At}); err != nil {
 			return err
 		}
 	}
@@ -658,7 +658,7 @@ func (s *Service) supersede(ctx context.Context, conversation string, task PlanT
 		return fmt.Errorf("superseding needs the store")
 	}
 	old := task.Supersedes
-	follow, err := s.writeClose(ctx, old, db.Close{By: db.DoneBySuperseded, Successor: successor}, nil)
+	follow, err := s.writeClose(ctx, old, managerstore.Close{By: managerstore.DoneBySuperseded, Successor: successor}, nil)
 	if err != nil {
 		return err
 	}

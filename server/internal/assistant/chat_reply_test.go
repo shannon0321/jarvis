@@ -14,7 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -23,19 +23,19 @@ import (
 type replyLedger struct {
 	*memStore
 	mu   sync.Mutex
-	rows []db.SentAsUser
+	rows []managerstore.SentAsUser
 }
 
-func (l *replyLedger) SentAsUsersForArchive(_ context.Context, connector string, since, until time.Time) ([]db.SentAsUser, error) {
+func (l *replyLedger) SentAsUsersForArchive(_ context.Context, connector string, since, until time.Time) ([]managerstore.SentAsUser, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	var out []db.SentAsUser
+	var out []managerstore.SentAsUser
 	for _, r := range l.rows {
 		if r.Connector == connector && !r.At.Before(since) && r.At.Before(until) {
 			out = append(out, r)
 		}
 	}
-	slices.SortStableFunc(out, func(a, b db.SentAsUser) int { return a.At.Compare(b.At) })
+	slices.SortStableFunc(out, func(a, b managerstore.SentAsUser) int { return a.At.Compare(b.At) })
 	return out, nil
 }
 
@@ -85,15 +85,15 @@ func replyJSON(t *testing.T, v any) json.RawMessage {
 
 // wrote records a message conversation session of machine wrote into chat feed as the user at at, through the node's
 // gate (extmgr RecordNodeSent).
-func (h *chatReplyHarness) wrote(t *testing.T, machine, session, feed string, at time.Time) *db.SentAsUser {
+func (h *chatReplyHarness) wrote(t *testing.T, machine, session, feed string, at time.Time) *managerstore.SentAsUser {
 	t.Helper()
 	path := "/conversations/" + feed + "/messages"
-	return h.add(db.SentAsUser{At: at, Connector: connector.Lark, Action: "POST " + path,
+	return h.add(managerstore.SentAsUser{At: at, Connector: connector.Lark, Action: "POST " + path,
 		Target: replyJSON(t, map[string]string{"method": "POST", "path": path, "command": "ol", "conversation": feed}),
 		Origin: replyJSON(t, map[string]string{"machine_id": machine, "session_id": session})})
 }
 
-func (h *chatReplyHarness) add(r db.SentAsUser) *db.SentAsUser {
+func (h *chatReplyHarness) add(r managerstore.SentAsUser) *managerstore.SentAsUser {
 	h.st.mu.Lock()
 	defer h.st.mu.Unlock()
 	r.ID = int64(len(h.st.rows) + 1)
@@ -196,7 +196,7 @@ func TestChatReplyOnlyWhereAndWhenItWrote(t *testing.T) {
 			}},
 		{name: "a connector's send that names the chat", told: true,
 			setup: func(t *testing.T, h *chatReplyHarness) {
-				h.add(db.SentAsUser{At: now.Add(-time.Hour), Connector: connector.Lark, Action: "send",
+				h.add(managerstore.SentAsUser{At: now.Add(-time.Hour), Connector: connector.Lark, Action: "send",
 					Target: replyJSON(t, map[string]string{"chat": replyChat}),
 					Origin: replyJSON(t, map[string]string{"machine_id": "server", "session_id": "conv-a"})})
 			}},
@@ -224,7 +224,7 @@ func TestChatReplyOnlyWhereAndWhenItWrote(t *testing.T) {
 		{name: "a reaction, not a message",
 			setup: func(t *testing.T, h *chatReplyHarness) {
 				path := "/conversations/" + replyChat + "/messages/m0/reactions"
-				h.add(db.SentAsUser{At: now.Add(-time.Hour), Connector: connector.Lark, Action: "POST " + path,
+				h.add(managerstore.SentAsUser{At: now.Add(-time.Hour), Connector: connector.Lark, Action: "POST " + path,
 					Target: replyJSON(t, map[string]string{"method": "POST", "path": path, "conversation": replyChat, "message": "m0"}),
 					Origin: replyJSON(t, map[string]string{"machine_id": "server", "session_id": "conv-a"})})
 			}},

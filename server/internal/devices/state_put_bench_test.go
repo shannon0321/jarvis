@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devices/nodestate"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 func statePutPayload(id string) json.RawMessage {
-	raw, _ := json.Marshal(map[string]any{"session_id": id, "state": db.NodeSession{}})
+	raw, _ := json.Marshal(map[string]any{"session_id": id, "state": managerstore.NodeSession{}})
 	return raw
 }
 
@@ -94,15 +94,15 @@ func TestSaturatedStatePutWaitsAndDrainsInOrder(t *testing.T) {
 
 type isolatedStateErrorStore struct{ *memStore }
 
-func (isolatedStateErrorStore) PutNodeSession(_ context.Context, machine, _ string, _ db.NodeSession) error {
+func (isolatedStateErrorStore) PutNodeSession(_ context.Context, machine, _ string, _ managerstore.NodeSession) error {
 	if machine == "example-failing-machine" {
 		return errors.New("synthetic permanent write failure")
 	}
 	return nil
 }
 
-func (isolatedStateErrorStore) NodeSessions(context.Context, string) (map[string]db.NodeSession, error) {
-	return map[string]db.NodeSession{}, nil
+func (isolatedStateErrorStore) NodeSessions(context.Context, string) (map[string]managerstore.NodeSession, error) {
+	return map[string]managerstore.NodeSession{}, nil
 }
 
 func TestFailingStatePutDoesNotDelayOtherMachines(t *testing.T) {
@@ -136,7 +136,7 @@ type blockingStateStore struct {
 	writes  []string
 }
 
-func (s *blockingStateStore) PutNodeSession(ctx context.Context, _, id string, _ db.NodeSession) error {
+func (s *blockingStateStore) PutNodeSession(ctx context.Context, _, id string, _ managerstore.NodeSession) error {
 	s.once.Do(func() { close(s.entered) })
 	select {
 	case <-ctx.Done():
@@ -149,8 +149,8 @@ func (s *blockingStateStore) PutNodeSession(ctx context.Context, _, id string, _
 	return nil
 }
 
-func (s *blockingStateStore) NodeSessions(context.Context, string) (map[string]db.NodeSession, error) {
-	return map[string]db.NodeSession{}, nil
+func (s *blockingStateStore) NodeSessions(context.Context, string) (map[string]managerstore.NodeSession, error) {
+	return map[string]managerstore.NodeSession{}, nil
 }
 
 // Run explicitly with -benchtime=1x. Put one second of store latency behind

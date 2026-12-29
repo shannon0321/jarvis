@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
@@ -85,8 +85,8 @@ var lifecycleEvents = []struct {
 	{"replace supervisor", func(m *lifecycleModel) { m.release(SourceLeader); m.link(SourceLeader) }},
 	{"release", func(m *lifecycleModel) { m.release("manual"); m.release(SourceLeader) }},
 	{"done by the owner", func(m *lifecycleModel) { m.close("") }},
-	{"accepted", func(m *lifecycleModel) { m.close(db.DoneByReview) }},
-	{"cancelled", func(m *lifecycleModel) { m.close(db.DoneByCancelled) }},
+	{"accepted", func(m *lifecycleModel) { m.close(managerstore.DoneByReview) }},
+	{"cancelled", func(m *lifecycleModel) { m.close(managerstore.DoneByCancelled) }},
 	{"reopen", func(m *lifecycleModel) {
 		if at := m.now; m.todo.DoneAt != nil {
 			m.todo.DoneAt, m.todo.DoneBy, m.todo.ReopenedAt = nil, "", &at
@@ -108,7 +108,7 @@ func (m *lifecycleModel) check(last string) error {
 	v := t.Supervision
 	phase := v.ControlPhaseFor(t)
 	if t.DoneAt != nil {
-		want := map[string]string{db.DoneByReview: ReviewAccepted, db.DoneByCancelled: ReviewCancelled}[t.DoneBy]
+		want := map[string]string{managerstore.DoneByReview: ReviewAccepted, managerstore.DoneByCancelled: ReviewCancelled}[t.DoneBy]
 		if v.State != want || v.Parked != nil || v.NextCheckAt != nil || v.Escalation != nil || len(v.Control.Execution) != 0 || phase != todorecord.Done {
 			return fmt.Errorf("a closed to-do keeps a position: state %q, phase %s", v.State, phase)
 		}

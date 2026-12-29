@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/tokenuse"
 )
@@ -52,7 +52,7 @@ type metricsStore interface {
 // metricsBatchStore stores several machines' samples in one transaction (db.InsertMetrics): one commit, so one WAL
 // flush, a tick instead of one a machine. A store without it gets one InsertMetric a sample.
 type metricsBatchStore interface {
-	InsertMetrics(ctx context.Context, samples []db.MachineSample) (rejected []error, err error)
+	InsertMetrics(ctx context.Context, samples []managerstore.MachineSample) (rejected []error, err error)
 }
 
 type metricsBook struct {
@@ -185,7 +185,7 @@ func (d *Devices) onMetrics(machine string, params json.RawMessage) {
 	if d.metricsStore() == nil {
 		return
 	}
-	s := db.MachineSample{Machine: machine, Sample: p.Sample}
+	s := managerstore.MachineSample{Machine: machine, Sample: p.Sample}
 	s.Sample.Cores = nil // the latest sample's only, not stored
 	select {
 	case d.metricWrites <- s: // written by writeMetrics, not on the node's read loop
@@ -202,7 +202,7 @@ func (d *Devices) onMetrics(machine string, params json.RawMessage) {
 func (d *Devices) writeMetrics(ctx context.Context, st metricsStore) {
 	seen := map[string]time.Time{} // when each machine's last sample came
 	for {
-		var first db.MachineSample
+		var first managerstore.MachineSample
 		select {
 		case <-ctx.Done():
 			d.saveMetricsAtStop(st, nil)
@@ -219,7 +219,7 @@ func (d *Devices) writeMetrics(ctx context.Context, st metricsStore) {
 			}
 		}
 		unknown := len(waiting) == 0
-		batch := []db.MachineSample{first}
+		batch := []managerstore.MachineSample{first}
 		seen[first.Machine] = now
 		delete(waiting, first.Machine)
 		gather := time.NewTimer(d.metricsWait)
@@ -256,7 +256,7 @@ func pastStop(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // saveMetricsAtStop stores batch and whatever else is queued, within storeStopWrite (the manager is stopping).
-func (d *Devices) saveMetricsAtStop(st metricsStore, batch []db.MachineSample) {
+func (d *Devices) saveMetricsAtStop(st metricsStore, batch []managerstore.MachineSample) {
 	for drained := false; !drained; {
 		select {
 		case s := <-d.metricWrites:
@@ -272,7 +272,7 @@ func (d *Devices) saveMetricsAtStop(st metricsStore, batch []db.MachineSample) {
 
 // saveMetrics stores samples, in one transaction when the store can; a sample Postgres rejects is logged and costs
 // only itself.
-func (d *Devices) saveMetrics(ctx context.Context, st metricsStore, samples []db.MachineSample) {
+func (d *Devices) saveMetrics(ctx context.Context, st metricsStore, samples []managerstore.MachineSample) {
 	if len(samples) == 0 {
 		return
 	}
@@ -334,7 +334,7 @@ var metricsRanges = map[string]struct {
 	span time.Duration
 	step int
 }{
-	"1h":  {time.Hour, db.RawMetricStep},
+	"1h":  {time.Hour, managerstore.RawMetricStep},
 	"6h":  {6 * time.Hour, 60},
 	"24h": {24 * time.Hour, 240},
 }

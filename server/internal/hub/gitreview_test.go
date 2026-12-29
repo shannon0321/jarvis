@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -19,7 +19,7 @@ import (
 // back as 409 with its code; a node from before it is 409 node_outdated; a watch's token is refused.
 func TestGitReviewRoute(t *testing.T) {
 	h := newTestHub(t)
-	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 	hubSide, nodeSide := net.Pipe()
 	hubPeer, nodePeer := rpc.New("h", hubSide), rpc.New("n", nodeSide)
 	t.Cleanup(func() { hubSide.Close(); nodeSide.Close() })

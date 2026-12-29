@@ -9,16 +9,16 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-func viewErrorsDB(t *testing.T) *db.DB {
+func viewErrorsDB(t *testing.T) *managerstore.Store {
 	t.Helper()
 	connection := dbtest.Path(t)
-	database, err := db.Open(context.Background(), connection, db.ManagerSet)
+	database, err := managerstore.Open(context.Background(), connection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestSupervisorCompactRecoveryReturnsStandingsOnlyForActiveSupervisors(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.editTodo(ctx, part.ID, db.TodoEdit{PartOf: &parent.ID}); err != nil {
+	if _, err := s.editTodo(ctx, part.ID, managerstore.TodoEdit{PartOf: &parent.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.superviseTodo(ctx, part.ID, "box/lead-1", []string{"tests green"}, 15); err != nil {
@@ -380,16 +380,16 @@ func TestSupervisorCompactRecoveryCarriesTheOwnersDecisions(t *testing.T) {
 	now := time.Now().UTC()
 	decide := func(id, todo, choice, source string, age time.Duration) {
 		t.Helper()
-		row := db.TodoDecisionRow{ID: id, TodoID: todo, Question: "Which way?", Choice: choice, Source: source, SourceMessage: id, CreatedAt: now.Add(-age)}
+		row := managerstore.TodoDecisionRow{ID: id, TodoID: todo, Question: "Which way?", Choice: choice, Source: source, SourceMessage: id, CreatedAt: now.Add(-age)}
 		if ok, err := database.InsertTodoDecision(ctx, row); err != nil || !ok {
 			t.Fatalf("decide %s: %v %v", id, ok, err)
 		}
 	}
-	decide("new", part.ID, "Keep this seat open after every round.", db.DecisionManual, time.Hour)
-	decide("old", part.ID, "Use the second route.", db.DecisionThread, 30*24*time.Hour)
-	decide("button", part.ID, answerSkip, db.DecisionCard, 2*time.Hour)
-	decide("elsewhere", other.ID, "A choice on another to-do.", db.DecisionManual, time.Minute)
-	decide("goal", seat.ID, "Ship the whole goal behind a flag.", db.DecisionManual, 3*time.Hour)
+	decide("new", part.ID, "Keep this seat open after every round.", managerstore.DecisionManual, time.Hour)
+	decide("old", part.ID, "Use the second route.", managerstore.DecisionThread, 30*24*time.Hour)
+	decide("button", part.ID, answerSkip, managerstore.DecisionCard, 2*time.Hour)
+	decide("elsewhere", other.ID, "A choice on another to-do.", managerstore.DecisionManual, time.Minute)
+	decide("goal", seat.ID, "Ship the whole goal behind a flag.", managerstore.DecisionManual, 3*time.Hour)
 
 	recovered := func(id string) string {
 		t.Helper()
@@ -420,7 +420,7 @@ func TestSupervisorCompactRecoveryCarriesTheOwnersDecisions(t *testing.T) {
 	}
 
 	for i := range 40 {
-		decide(fmt.Sprintf("many-%02d", i), part.ID, fmt.Sprintf("Decision %02d %s", i, strings.Repeat("x", 300)), db.DecisionManual, time.Duration(40-i)*time.Second)
+		decide(fmt.Sprintf("many-%02d", i), part.ID, fmt.Sprintf("Decision %02d %s", i, strings.Repeat("x", 300)), managerstore.DecisionManual, time.Duration(40-i)*time.Second)
 	}
 	_, block, ok := strings.Cut(recovered("rec-2"), "\n<persona-context")
 	if !ok || len("<persona-context"+block) > continuity.WorkerBytes || !strings.Contains(block, "Decision 39") || strings.Contains(block, "Decision 00 ") {

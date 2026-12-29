@@ -18,7 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/channel"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -354,7 +354,7 @@ type receiptStore struct {
 	s *Service
 }
 
-func (r receiptStore) SettleInboxDelivery(ctx context.Context, row db.InboxDelivery) error {
+func (r receiptStore) SettleInboxDelivery(ctx context.Context, row managerstore.InboxDelivery) error {
 	return r.s.traceDelivery(row, r.Store.SettleInboxDelivery(ctx, row))
 }
 
@@ -363,7 +363,7 @@ type deliveryStore struct {
 	s *Service
 }
 
-func (d deliveryStore) SettleInboxBatch(ctx context.Context, rows []db.InboxDelivery, breaker int) error {
+func (d deliveryStore) SettleInboxBatch(ctx context.Context, rows []managerstore.InboxDelivery, breaker int) error {
 	if err := d.Store.SettleInboxBatch(ctx, rows, breaker); err != nil {
 		return err
 	}
@@ -376,7 +376,7 @@ func (d deliveryStore) SettleInboxBatch(ctx context.Context, rows []db.InboxDeli
 }
 
 // traceDelivery records a delivery that was settled; one that waits to go again has no outcome yet.
-func (s *Service) traceDelivery(row db.InboxDelivery, err error) error {
+func (s *Service) traceDelivery(row managerstore.InboxDelivery, err error) error {
 	if err == nil && row.State != assistantwire.InboxDeliveryPending {
 		s.wiringTrace.Publish(assistantwire.WiringTraceRow{Domain: assistantwire.WiringDomainInbox, Event: "InboxDelivery",
 			Plane: string(hookwire.Manager), Stage: "deliver", RuleID: row.RuleID, ReceiptID: row.RunID, Outcome: row.State})

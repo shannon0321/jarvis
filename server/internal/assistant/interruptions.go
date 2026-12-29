@@ -10,7 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/interruptbatch"
 	"github.com/shannon0321/jarvis/server/internal/assistant/recovery"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Interrupted receipts after the fact: a receipt for a turn the
@@ -253,7 +253,7 @@ func (s *Service) receiptResolution(it FeedItem, loaded, wentOn bool) string {
 		return resolutionCancelled
 	}
 	if t.DoneAt != nil {
-		if t.DoneBy == db.DoneByReview || t.Supervision != nil && t.ReviewState() == reviewAccepted {
+		if t.DoneBy == managerstore.DoneByReview || t.Supervision != nil && t.ReviewState() == reviewAccepted {
 			return resolutionAccepted
 		}
 		return resolutionDone

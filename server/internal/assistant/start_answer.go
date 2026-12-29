@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -112,7 +112,7 @@ func (s *Service) postTaskStartAnswer(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		apierr.WriteJSON(w, map[string]any{"todo": t})
-	case errors.Is(err, db.ErrTodoNotFound):
+	case errors.Is(err, managerstore.ErrTodoNotFound):
 		apierr.Write(w, http.StatusNotFound, err)
 	case errors.As(err, &refused):
 		apierr.WriteCode(w, refused.status, refused.code, refused.error)

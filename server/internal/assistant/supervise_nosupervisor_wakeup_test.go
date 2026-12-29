@@ -11,8 +11,8 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -28,7 +28,7 @@ func TestDirectReviewCompletionBypassesCooldownAndWaitsForMain(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			store, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+			store, err := managerstore.Open(ctx, dbtest.Path(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -155,7 +155,7 @@ func TestNoSupervisorWorkerWakeupSurvivesBlockedMainAndBusyResume(t *testing.T) 
 	for _, agent := range []string{"agy", "codex", "claude"} {
 		t.Run(agent, func(t *testing.T) {
 			ctx := t.Context()
-			store, err := db.Open(ctx, filepath.Join(t.TempDir(), "manager.sqlite"), db.ManagerSet)
+			store, err := managerstore.Open(ctx, filepath.Join(t.TempDir(), "manager.sqlite"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -250,7 +250,7 @@ func TestNoSupervisorWorkerWakeupSurvivesBlockedMainAndBusyResume(t *testing.T) 
 
 func TestSupervisionDirectSendInteractionPendingQueuesAndDrains(t *testing.T) {
 	ctx := t.Context()
-	store, err := db.Open(ctx, filepath.Join(t.TempDir(), "manager.sqlite"), db.ManagerSet)
+	store, err := managerstore.Open(ctx, filepath.Join(t.TempDir(), "manager.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestSupervisionDirectSendInteractionPendingQueuesAndDrains(t *testing.T) {
 
 func TestAskedWithoutWaitingCardDoesNotBlockSupervisionWakeup(t *testing.T) {
 	ctx := t.Context()
-	store, err := db.Open(ctx, filepath.Join(t.TempDir(), "manager.sqlite"), db.ManagerSet)
+	store, err := managerstore.Open(ctx, filepath.Join(t.TempDir(), "manager.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestAskedWithoutWaitingCardDoesNotBlockSupervisionWakeup(t *testing.T) {
 
 func TestInteractionFinishedWakesQueuedSupervisionOnIdleMain(t *testing.T) {
 	ctx := t.Context()
-	store, err := db.Open(ctx, filepath.Join(t.TempDir(), "manager.sqlite"), db.ManagerSet)
+	store, err := managerstore.Open(ctx, filepath.Join(t.TempDir(), "manager.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

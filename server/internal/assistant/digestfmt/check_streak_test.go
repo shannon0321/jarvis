@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
@@ -17,7 +17,7 @@ func TestRepeatedCheckDueCollapsesUntilSomethingChanges(t *testing.T) {
 	var m RuleMemory
 	due := func(note, state string) prompts.SuperviseEntry {
 		return prompts.SuperviseEntry{ID: "task", Title: "Ship it", Kind: "check_due", Detail: note,
-			Facts: Facts(1, []db.TodoCriterion{{Criterion: "build", State: state}}, nil)}
+			Facts: Facts(1, []managerstore.TodoCriterion{{Criterion: "build", State: state}}, nil)}
 	}
 	deliver := func(confirm bool, entries ...prompts.SuperviseEntry) []prompts.SuperviseEntry {
 		t.Helper()
@@ -86,7 +86,7 @@ func TestACollapsedCheckDueIsOneLineOnlyForMain(t *testing.T) {
 	var m RuleMemory
 	entry := func() []prompts.SuperviseEntry {
 		return []prompts.SuperviseEntry{{ID: "task", Title: "Ship it", Kind: "check_due", Detail: "NOTE_TEXT rerun the probe",
-			Facts: Facts(1, []db.TodoCriterion{{Criterion: "build", State: "pending"}}, nil)}}
+			Facts: Facts(1, []managerstore.TodoCriterion{{Criterion: "build", State: "pending"}}, nil)}}
 	}
 	for range 3 {
 		m.Confirm(m.Prepare("main", entry()))

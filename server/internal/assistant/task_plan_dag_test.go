@@ -12,7 +12,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -166,7 +166,7 @@ func TestTaskPlanKeepsALongTitleAndCriterion(t *testing.T) {
 }
 
 func TestTaskPlanPersistsDependenciesBetweenBatchSlots(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		root := requestTestSetup(t, env)
 		prereq := requestTestPiece(t, env.s, root, "Existing")
 		tasks := []map[string]any{batchTask("Summary"), batchTask("Build")}
@@ -186,7 +186,7 @@ func TestTaskPlanPersistsDependenciesBetweenBatchSlots(t *testing.T) {
 }
 
 func TestTaskPlanTopLevelParentAndDependencyView(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		s := env.s
 		other := requestTestSetup(t, env)
 		before := requestTestPiece(t, s, other, "Prepare artifacts")
@@ -266,7 +266,7 @@ func TestTaskPlanTopLevelParentAndDependencyView(t *testing.T) {
 		waits["after"] = []string{before.ID, parent.ID}
 		pieceTool(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{waits}})
 		requestTestIdle(t, s)
-		if _, err := s.editTodo(t.Context(), before.ID, db.TodoEdit{Done: new(true)}); err != nil {
+		if _, err := s.editTodo(t.Context(), before.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 			t.Fatal(err)
 		}
 		requestTestIdle(t, s)
@@ -284,7 +284,7 @@ func TestTaskPlanTopLevelParentAndDependencyView(t *testing.T) {
 }
 
 func TestTaskPlanGroupsSequentialBatchesWithoutReplacingTheFirstTask(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, st *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, st *managerstore.Store) {
 		requestTestSetup(t, env)
 		const parentTitle = "Example release"
 		start := func(title string) Todo {

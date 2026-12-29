@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -41,7 +41,7 @@ func (h *Hub) deviceRoutes(api *http.ServeMux) {
 			writeErr(w, http.StatusBadRequest, bad)
 			return
 		}
-		if errors.Is(err, db.ErrPushRegistrationConflict) {
+		if errors.Is(err, hubstore.ErrPushRegistrationConflict) {
 			// The device this id names was retired (its credential revoked).
 			writeErrCode(w, http.StatusConflict, pushRegistrationRequired, i18n.Err("push.registration_required"))
 			return

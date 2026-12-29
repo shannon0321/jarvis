@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devices/inputdelivery"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -74,7 +74,7 @@ func (d *Devices) CancelPendingAgentSends(ctx context.Context, machine, session 
 	count, err := d.heldQueue().CancelPending(ctx, machine, session,
 		func(id string) bool { return strings.HasPrefix(id, "agent-send-") },
 		func(ctx context.Context, seq int64) (bool, error) {
-			return store.DeleteHeldOperation(ctx, seq, db.HeldWaiting)
+			return store.DeleteHeldOperation(ctx, seq, managerstore.HeldWaiting)
 		})
 	return count, heldError(err)
 }

@@ -10,7 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -22,8 +22,8 @@ import (
 
 // OutboxStore keeps the outbox (db.DB); nil: nothing is kept while the hub is away (tests, a manager without one).
 type OutboxStore interface {
-	OutboxAdd(ctx context.Context, it db.OutboxItem, keep int, staleBefore time.Time) error
-	OutboxItems(ctx context.Context, limit int) ([]db.OutboxItem, error)
+	OutboxAdd(ctx context.Context, it managerstore.OutboxItem, keep int, staleBefore time.Time) error
+	OutboxItems(ctx context.Context, limit int) ([]managerstore.OutboxItem, error)
 	OutboxCount(ctx context.Context) (int, error)
 	OutboxDone(ctx context.Context, ids []string) error
 }
@@ -134,7 +134,7 @@ func (b *BusHub) keep(ctx context.Context, id, kind string, body []byte) bool {
 	now := time.Now()
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outboxWrite)
 	defer cancel()
-	if err := o.store.OutboxAdd(wctx, db.OutboxItem{ID: id, Kind: kind, Body: body, CreatedAt: now}, keep, now.Add(-broadcastKeep)); err != nil {
+	if err := o.store.OutboxAdd(wctx, managerstore.OutboxItem{ID: id, Kind: kind, Body: body, CreatedAt: now}, keep, now.Add(-broadcastKeep)); err != nil {
 		b.opts.Logf("outbox: keep %s: %v", id, err)
 		return false
 	}

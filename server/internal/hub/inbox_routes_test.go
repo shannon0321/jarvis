@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // The hub's part of the inbox, which is the manager's (the assistant's items, the extensions' sources): it relays the
@@ -117,10 +117,10 @@ type receiptStore struct {
 	ops *clientOpsStore
 }
 
-func (s *receiptStore) BeginClientOp(ctx context.Context, op db.ClientOp) (*db.ClientOp, bool, error) {
+func (s *receiptStore) BeginClientOp(ctx context.Context, op hubstore.ClientOp) (*hubstore.ClientOp, bool, error) {
 	return s.ops.BeginClientOp(ctx, op)
 }
-func (s *receiptStore) ClientOp(ctx context.Context, id string) (*db.ClientOp, error) {
+func (s *receiptStore) ClientOp(ctx context.Context, id string) (*hubstore.ClientOp, error) {
 	return s.ops.ClientOp(ctx, id)
 }
 func (s *receiptStore) FinishClientOp(ctx context.Context, id, state string, result json.RawMessage) error {

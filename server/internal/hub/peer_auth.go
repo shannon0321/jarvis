@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // Calls between hubs of a group: a call for a hub the caller has no link to goes hop by hop along
@@ -83,7 +83,7 @@ func (h *Hub) meshLocalCall(ctx context.Context, from, method string, params jso
 			return nil, errors.New("that hub is not a member of this hub's group")
 		}
 		var p struct {
-			Tokens []db.ExportedToken `json:"tokens"`
+			Tokens []hubstore.ExportedToken `json:"tokens"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
@@ -92,7 +92,7 @@ func (h *Hub) meshLocalCall(ctx context.Context, from, method string, params jso
 		if cs == nil {
 			return nil, errors.New("no database")
 		}
-		var keep []db.ExportedToken
+		var keep []hubstore.ExportedToken
 		for _, t := range p.Tokens {
 			if len(t.Hash) == 64 && t.Role == roleFull && t.ID != "" {
 				t.MachineID = ""
@@ -110,7 +110,7 @@ func (h *Hub) meshLocalCall(ctx context.Context, from, method string, params jso
 	}
 	if method == "creds.revoked" {
 		var p struct {
-			Tokens []db.ExportedToken `json:"tokens"`
+			Tokens []hubstore.ExportedToken `json:"tokens"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
@@ -119,7 +119,7 @@ func (h *Hub) meshLocalCall(ctx context.Context, from, method string, params jso
 		if cs == nil {
 			return nil, errors.New("no database")
 		}
-		var keep []db.ExportedToken
+		var keep []hubstore.ExportedToken
 		for _, t := range p.Tokens {
 			if len(t.Hash) == 64 && t.Role == roleFull && t.ID != "" {
 				keep = append(keep, t)

@@ -12,7 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
@@ -71,7 +71,7 @@ func (s *Service) applyAcceptanceEvidence(t Todo, v *Supervision, a reviewReques
 	}
 	current, ok := s.todoNow(t.ID)
 	if !ok {
-		return db.ErrTodoNotFound
+		return managerstore.ErrTodoNotFound
 	}
 	if len(a.Verification) != 0 && v.Supervisor != t.Supervision.Supervisor {
 		return errors.New("the supervisor changed while reviewing evidence; read todo_get and review again")

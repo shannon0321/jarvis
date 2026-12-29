@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -26,7 +26,7 @@ import (
 
 // A separate store capability keeps older/test stores explicit: snapshots never fall back to memory.
 type workspaceSnapshotStore interface {
-	ListWorkspaceSnapshots(context.Context) ([]db.WorkspaceSnapshotRow, error)
+	ListWorkspaceSnapshots(context.Context) ([]managerstore.WorkspaceSnapshotRow, error)
 	SaveWorkspaceSnapshot(context.Context, string, json.RawMessage) error
 }
 
@@ -172,7 +172,7 @@ func (s *Service) getWorkspaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Keep the newest raw snapshot per effective machine. Decode and qualify it only when discovery needs a fallback.
-	byMachine := map[string]db.WorkspaceSnapshotRow{}
+	byMachine := map[string]managerstore.WorkspaceSnapshotRow{}
 	for _, row := range cached {
 		machine := s.effectiveMachine(row.MachineID)
 		if previous, ok := byMachine[machine]; ok {

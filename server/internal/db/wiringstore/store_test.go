@@ -11,14 +11,15 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
 
 // open is a manager database and the wiring's store over it.
-func open(t *testing.T) (*db.DB, Store, context.Context) {
+func open(t *testing.T) (*managerstore.Store, Store, context.Context) {
 	t.Helper()
-	d, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	d, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,8 +31,8 @@ func open(t *testing.T) (*db.DB, Store, context.Context) {
 	return d, s, t.Context()
 }
 
-func delivery(rule, item, state string, at time.Time) db.InboxDelivery {
-	return db.InboxDelivery{RuleID: rule, ItemID: item, Version: "v1", Source: "example", BatchKey: "conn:example:t",
+func delivery(rule, item, state string, at time.Time) managerstore.InboxDelivery {
+	return managerstore.InboxDelivery{RuleID: rule, ItemID: item, Version: "v1", Source: "example", BatchKey: "conn:example:t",
 		Trust: "external_untrusted", State: state, NotBefore: at, CreatedAt: at, UpdatedAt: at}
 }
 
@@ -39,28 +40,28 @@ func delivery(rule, item, state string, at time.Time) db.InboxDelivery {
 // unapproved definition into force. A hook with no definition here gets a row that holds only the pause.
 func TestPausingABrick(t *testing.T) {
 	d, s, ctx := open(t)
-	if _, err := s.SetExtensionBrickPaused(ctx, db.BrickSource, "demo", true, "owner", ""); !errors.Is(err, ErrNoBrick) {
+	if _, err := s.SetExtensionBrickPaused(ctx, managerstore.BrickSource, "demo", true, "owner", ""); !errors.Is(err, ErrNoBrick) {
 		t.Fatalf("a source that does not exist was paused: %v", err)
 	}
 	// A rule of an extension, and the brake for all of them: rows of their own, gone once let go.
 	for _, id := range []string{"demo/confirm", AllHooks} {
-		b, err := s.SetExtensionBrickPaused(ctx, db.BrickHook, id, true, "owner", "")
-		if err != nil || !b.Paused || b.PausedBy != "owner" || b.Body != "" || b.State(false) != db.BrickInactive {
+		b, err := s.SetExtensionBrickPaused(ctx, managerstore.BrickHook, id, true, "owner", "")
+		if err != nil || !b.Paused || b.PausedBy != "owner" || b.Body != "" || b.State(false) != managerstore.BrickInactive {
 			t.Fatalf("pause %s: %+v %v", id, b, err)
 		}
 	}
-	if all, err := d.ExtensionBricks(ctx, db.BrickHook); err != nil || len(all) != 2 || all[0].ID != AllHooks {
+	if all, err := d.ExtensionBricks(ctx, managerstore.BrickHook); err != nil || len(all) != 2 || all[0].ID != AllHooks {
 		t.Fatalf("listed: %+v %v", all, err)
 	}
 	if held, err := s.PausedHooks(ctx); err != nil || !slices.Equal(held, []string{AllHooks, "demo/confirm"}) {
 		t.Fatalf("held: %v %v", held, err)
 	}
 	for range 2 { // letting go twice is one time
-		if b, err := s.SetExtensionBrickPaused(ctx, db.BrickHook, "demo/confirm", false, "owner", ""); err != nil || b.Paused {
+		if b, err := s.SetExtensionBrickPaused(ctx, managerstore.BrickHook, "demo/confirm", false, "owner", ""); err != nil || b.Paused {
 			t.Fatalf("resume: %+v %v", b, err)
 		}
 	}
-	if _, found, err := d.ExtensionBrick(ctx, db.BrickHook, "demo/confirm"); err != nil || found {
+	if _, found, err := d.ExtensionBrick(ctx, managerstore.BrickHook, "demo/confirm"); err != nil || found {
 		t.Fatalf("an overlay outlived its pause: %v %v", found, err)
 	}
 
@@ -68,18 +69,18 @@ func TestPausingABrick(t *testing.T) {
 	// stays a candidate.
 	const approved = `{"id":"confirm"}`
 	const pending = `{"id":"confirm","event":"PreToolCall"}`
-	if _, err := d.CommitExtensionBrick(ctx, db.BrickHook, "confirm", approved, 0); err != nil {
+	if _, err := d.CommitExtensionBrick(ctx, managerstore.BrickHook, "confirm", approved, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.StageExtensionBrick(ctx, db.BrickHook, "confirm", pending, "ix_1", 1); err != nil {
+	if _, err := d.StageExtensionBrick(ctx, managerstore.BrickHook, "confirm", pending, "ix_1", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetExtensionBrickPaused(ctx, db.BrickHook, "confirm", true, "breaker", "failed five times"); err != nil {
+	if _, err := s.SetExtensionBrickPaused(ctx, managerstore.BrickHook, "confirm", true, "breaker", "failed five times"); err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.SetExtensionBrickPaused(ctx, db.BrickHook, "confirm", false, "owner", "")
+	b, err := s.SetExtensionBrickPaused(ctx, managerstore.BrickHook, "confirm", false, "owner", "")
 	if err != nil || b.Paused || b.PausedBy != "" || b.PausedReason != "" || b.Body != approved || !b.Approved() ||
-		b.PendingBody != pending || b.Revision != 1 || b.State(false) != db.BrickDefinitionChanged {
+		b.PendingBody != pending || b.Revision != 1 || b.State(false) != managerstore.BrickDefinitionChanged {
 		t.Fatalf("resumed: %+v %v", b, err)
 	}
 }
@@ -87,19 +88,19 @@ func TestPausingABrick(t *testing.T) {
 // The brake for every hook has room even when the hook definitions fill their limit; another pause does not.
 func TestTheBrakeAlwaysFits(t *testing.T) {
 	d, s, ctx := open(t)
-	for i := range db.BrickLimit(db.BrickHook) {
+	for i := range managerstore.BrickLimit(managerstore.BrickHook) {
 		id := "r" + strings.Repeat("x", i%3) + string(rune('a'+i%26)) + string(rune('a'+i/26%26))
-		if _, err := s.SetExtensionBrickPaused(ctx, db.BrickHook, id, true, "owner", ""); err != nil {
+		if _, err := s.SetExtensionBrickPaused(ctx, managerstore.BrickHook, id, true, "owner", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if n, err := d.ExtensionBricks(ctx, db.BrickHook); err != nil || len(n) != db.BrickLimit(db.BrickHook) {
+	if n, err := d.ExtensionBricks(ctx, managerstore.BrickHook); err != nil || len(n) != managerstore.BrickLimit(managerstore.BrickHook) {
 		t.Fatalf("%d %v", len(n), err)
 	}
-	if _, err := s.SetExtensionBrickPaused(ctx, db.BrickHook, "one-more", true, "owner", ""); !errors.Is(err, db.ErrBrickLimit) {
+	if _, err := s.SetExtensionBrickPaused(ctx, managerstore.BrickHook, "one-more", true, "owner", ""); !errors.Is(err, managerstore.ErrBrickLimit) {
 		t.Fatalf("past the limit: %v", err)
 	}
-	if b, err := s.SetExtensionBrickPaused(ctx, db.BrickHook, AllHooks, true, "owner", ""); err != nil || !b.Paused {
+	if b, err := s.SetExtensionBrickPaused(ctx, managerstore.BrickHook, AllHooks, true, "owner", ""); err != nil || !b.Paused {
 		t.Fatalf("the brake: %+v %v", b, err)
 	}
 }
@@ -107,7 +108,7 @@ func TestTheBrakeAlwaysFits(t *testing.T) {
 func TestInboxFacts(t *testing.T) {
 	d, s, ctx := open(t)
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-	rows := []db.InboxDelivery{
+	rows := []managerstore.InboxDelivery{
 		delivery("filter", "a", "skipped", now.Add(-time.Hour)),
 		delivery("filter", "b", "skipped", now.Add(-2*time.Hour)),
 		delivery("digest", "c", "pending", now.Add(-time.Hour)),
@@ -117,9 +118,9 @@ func TestInboxFacts(t *testing.T) {
 	}
 	rows[0].Reason, rows[1].Reason = "gate_archived", "gate_archived"
 	rows[2].NotBefore = now.Add(5 * time.Minute)
-	items := make([]db.InboxRow, len(rows))
+	items := make([]managerstore.InboxRow, len(rows))
 	for i, r := range rows {
-		items[i] = db.InboxRow{ID: r.ItemID, Data: []byte(`{}`), UpdatedAt: now, Deliveries: []db.InboxDelivery{r}}
+		items[i] = managerstore.InboxRow{ID: r.ItemID, Data: []byte(`{}`), UpdatedAt: now, Deliveries: []managerstore.InboxDelivery{r}}
 	}
 	if err := d.PutInboxItems(ctx, items); err != nil {
 		t.Fatal(err)

@@ -20,7 +20,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/compat"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devices/inputdelivery"
 	"github.com/shannon0321/jarvis/server/internal/devices/nodestate"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
@@ -1108,8 +1108,8 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 }
 
 type queuedNodeState struct {
-	SessionID string         `json:"session_id"`
-	State     db.NodeSession `json:"state"`
+	SessionID string                   `json:"session_id"`
+	State     managerstore.NodeSession `json:"state"`
 }
 
 func (m *Machine) newNodeStateWriter() *nodestate.Writer[queuedNodeState] {
@@ -1212,7 +1212,7 @@ func (m *Machine) onRequest(ctx context.Context, method string, params json.RawM
 		if err := m.waitNodeState(ctx, true); err != nil {
 			return nil, err
 		}
-		out := map[string]db.NodeSession{}
+		out := map[string]managerstore.NodeSession{}
 		if s, ok := m.d.opts.Store.(nodeStateStore); ok {
 			var err error
 			if out, err = s.NodeSessions(ctx, m.cfg.ID); err != nil {

@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -68,7 +68,7 @@ func writeOutcomeCases(t *testing.T) []writeOutcomeCase {
 // routed item, or the decision the words answer (InsertTodoDecision answers so for a to-do deleted meanwhile); and
 // whose deletion ledger can mark a session deleted once deletedAfter says so (the node took a send to it meanwhile).
 type writeFailStore struct {
-	*db.DB
+	*managerstore.Store
 	failRouted, failDecision atomic.Bool
 	deletedAfter             atomic.Pointer[func(session string) bool]
 }
@@ -78,28 +78,28 @@ func (s *writeFailStore) ConversationDeletion(ctx context.Context, machine, sess
 		raw, err := json.Marshal(deletedConversation{Machine: machine, ID: session, At: time.Now().UTC()})
 		return raw, true, err
 	}
-	return s.DB.ConversationDeletion(ctx, machine, session)
+	return s.Store.ConversationDeletion(ctx, machine, session)
 }
 
-func (s *writeFailStore) AppendFeed(ctx context.Context, r db.FeedRow) error {
+func (s *writeFailStore) AppendFeed(ctx context.Context, r managerstore.FeedRow) error {
 	if s.failRouted.Load() && r.Kind == feedRouted {
 		return errors.New("the feed could not be written")
 	}
-	return s.DB.AppendFeed(ctx, r)
+	return s.Store.AppendFeed(ctx, r)
 }
 
-func (s *writeFailStore) InsertTodoDecision(ctx context.Context, r db.TodoDecisionRow) (bool, error) {
+func (s *writeFailStore) InsertTodoDecision(ctx context.Context, r managerstore.TodoDecisionRow) (bool, error) {
 	if s.failDecision.Load() {
-		return false, db.ErrTodoNotFound
+		return false, managerstore.ErrTodoNotFound
 	}
-	return s.DB.InsertTodoDecision(ctx, r)
+	return s.Store.InsertTodoDecision(ctx, r)
 }
 
 // writeScene sets up what (AGENTS/fixtures/todo-writes.md "Scenes") for a write on route, and posts it with
 // answer: the manager's reply.
 func writeScene(t *testing.T, route, what string, answer json.RawMessage) *httptest.ResponseRecorder {
 	t.Helper()
-	st := &writeFailStore{DB: todoTestDB(t)}
+	st := &writeFailStore{Store: todoTestDB(t)}
 	s, f, todo := newRoutedTaskServiceOn(t, st)
 	path, body := "/api/v1/assistant/conversations/conv1/route", `{"todo_id":"`+todo.ID+`","text":"Book the earlier train"}`
 	a := todo.Agents[0]
@@ -218,7 +218,7 @@ func TestWriteDeliveredReadsEachKind(t *testing.T) {
 		want string
 	}{
 		{wordsSent{errors.New("the feed could not be written")}, "yes"},
-		{wordsSent{db.ErrTodoNotFound}, "yes"},
+		{wordsSent{managerstore.ErrTodoNotFound}, "yes"},
 		{wordsSent{context.DeadlineExceeded}, "yes"},
 		// The node answered OK, then Service.call's own check or its decoding failed: the words are with the Agent.
 		{afterNodeWrite(DeviceSessionSend, errors.New("the conversation was deleted meanwhile")), "yes"},
@@ -241,7 +241,7 @@ func TestWriteDeliveredReadsEachKind(t *testing.T) {
 		{i18n.Err("assistant-tasks.route_starting"), "none"},
 		// A message that waited for a new Agent's start in doubt, and typed nothing itself (#11274).
 		{i18n.Err("assistant-tasks.route_waited_unconfirmed"), "none"},
-		{db.ErrTodoCompleted, "none"},
+		{managerstore.ErrTodoCompleted, "none"},
 		{errAcceptStore, "none"},
 		{fmt.Errorf("%w: %w", errAcceptStore, context.DeadlineExceeded), "none"}, // a save that timed out sent nothing
 	} {

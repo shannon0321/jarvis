@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The backfill of the spaces of conversations never noted (conversation_space_backfill.go, #10941) as the owner meets
@@ -31,7 +31,7 @@ type heldFeedStore struct {
 	done     sync.Once
 }
 
-func newHeldFeedStore(database *db.DB) *heldFeedStore {
+func newHeldFeedStore(database *managerstore.Store) *heldFeedStore {
 	return &heldFeedStore{Store: repositorystore.New(database), entered: make(chan struct{}), release: make(chan struct{}),
 		answered: make(chan struct{})}
 }
@@ -144,7 +144,7 @@ func keptOn(t *testing.T, s *Service, machine, id string) bool {
 }
 
 // givenUp says whether the setting keeps conversation id as given up (false in memory).
-func givenUp(t *testing.T, database *db.DB, id string) bool {
+func givenUp(t *testing.T, database *managerstore.Store, id string) bool {
 	t.Helper()
 	if database == nil {
 		return false
@@ -164,7 +164,7 @@ func givenUp(t *testing.T, database *db.DB, id string) bool {
 // on), is kept on it again once every computer is on, and is noted when the laptop lists it; one the laptop does not
 // list is given up only once every computer was on for the whole wait.
 func TestSpaceBackfillWaitsForAComputerThatIsOff(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		ctx := context.Background()
 		start := func(e *todoEnv) *backfillTimers {
 			clock := fakeBackfill(e.s)
@@ -269,7 +269,7 @@ type noteFailingStore struct {
 	fail atomic.Bool
 }
 
-func (s *noteFailingStore) NoteConversationSpaces(ctx context.Context, rows []db.ConversationSpace) error {
+func (s *noteFailingStore) NoteConversationSpaces(ctx context.Context, rows []managerstore.ConversationSpace) error {
 	if s.fail.Load() {
 		return errors.New("the database refuses writes")
 	}

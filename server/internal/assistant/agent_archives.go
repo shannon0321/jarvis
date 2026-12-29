@@ -15,7 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/sessionlist"
@@ -24,10 +24,10 @@ import (
 const agentArchiveTimeout = 3 * time.Second
 
 type agentArchive struct {
-	Session         db.ArchiveSummary `json:"session"`
-	Archived        bool              `json:"archived"`
-	ExplicitRestore bool              `json:"explicit_restore,omitempty"`
-	ChangedAt       time.Time         `json:"changed_at"`
+	Session         managerstore.ArchiveSummary `json:"session"`
+	Archived        bool                        `json:"archived"`
+	ExplicitRestore bool                        `json:"explicit_restore,omitempty"`
+	ChangedAt       time.Time                   `json:"changed_at"`
 	// ClosedAt: "Archive and close" closed its agent then (agent_archive_close.go). Whatever the agent wrote while it
 	// was being closed is not new activity: only activity after this moment restores the session.
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -182,13 +182,13 @@ func (svc *Service) readAgentArchive(ctx context.Context, machine, session strin
 	return archiveRecord(row), ok, err
 }
 
-func archiveRecord(row db.SessionArchive) agentArchive {
+func archiveRecord(row managerstore.SessionArchive) agentArchive {
 	return agentArchive{Session: row.Session, Archived: row.Archived, ExplicitRestore: row.ExplicitRestore,
 		ChangedAt: row.ChangedAt, ClosedAt: row.ClosedAt, ForcedWaitStatus: row.ForcedWaitStatus}
 }
 
-func archiveSummary(s proto.Session) db.ArchiveSummary {
-	return db.SummarizeArchive(agentguard.ArchiveSnapshot(s))
+func archiveSummary(s proto.Session) managerstore.ArchiveSummary {
+	return managerstore.SummarizeArchive(agentguard.ArchiveSnapshot(s))
 }
 
 func (svc *Service) saveAgentArchivesLocked(ctx context.Context, machine string, changed map[string]agentArchive, wish *agentNativeArchive) error {
@@ -198,14 +198,14 @@ func (svc *Service) saveAgentArchivesLocked(ctx context.Context, machine string,
 	}
 	b := &svc.agentArchives
 	n := b.writes.Add(1)
-	rows := make([]db.SessionArchive, 0, len(changed))
+	rows := make([]managerstore.SessionArchive, 0, len(changed))
 	for key, rec := range changed {
 		rec.wrote = n
 		changed[key] = rec
-		rows = append(rows, db.SessionArchive{Session: rec.Session, Archived: rec.Archived, ExplicitRestore: rec.ExplicitRestore,
+		rows = append(rows, managerstore.SessionArchive{Session: rec.Session, Archived: rec.Archived, ExplicitRestore: rec.ExplicitRestore,
 			ChangedAt: rec.ChangedAt, ClosedAt: rec.ClosedAt, ForcedWaitStatus: rec.ForcedWaitStatus})
 	}
-	var native *db.NativeSessionArchive
+	var native *managerstore.NativeSessionArchive
 	if wish != nil {
 		svc.agentNative.saveMu.Lock()
 		defer svc.agentNative.saveMu.Unlock()
@@ -556,16 +556,16 @@ type archivedPart struct {
 }
 
 type sessionArchiveStore interface {
-	SessionArchive(context.Context, string, string) (db.SessionArchive, bool, error)
-	SessionArchives(context.Context, string) ([]db.SessionArchive, error)
-	PutSessionArchives(context.Context, []db.SessionArchive, *db.NativeSessionArchive) error
-	NativeSessionArchive(context.Context, string, string) (db.NativeSessionArchive, bool, error)
-	NativeSessionArchives(context.Context, string, []string) ([]db.NativeSessionArchive, error)
-	NativeSessionArchiveWork(context.Context, string) ([]db.NativeArchiveWork, error)
-	PutNativeSessionArchive(context.Context, db.NativeSessionArchive) error
+	SessionArchive(context.Context, string, string) (managerstore.SessionArchive, bool, error)
+	SessionArchives(context.Context, string) ([]managerstore.SessionArchive, error)
+	PutSessionArchives(context.Context, []managerstore.SessionArchive, *managerstore.NativeSessionArchive) error
+	NativeSessionArchive(context.Context, string, string) (managerstore.NativeSessionArchive, bool, error)
+	NativeSessionArchives(context.Context, string, []string) ([]managerstore.NativeSessionArchive, error)
+	NativeSessionArchiveWork(context.Context, string) ([]managerstore.NativeArchiveWork, error)
+	PutNativeSessionArchive(context.Context, managerstore.NativeSessionArchive) error
 }
 
-var _ sessionArchiveStore = (*db.DB)(nil)
+var _ sessionArchiveStore = (*managerstore.Store)(nil)
 
 func (svc *Service) archiveStore() sessionArchiveStore {
 	if svc.store == nil {

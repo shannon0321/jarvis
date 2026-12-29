@@ -20,7 +20,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/a2aengine"
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 const (
@@ -156,7 +156,7 @@ func (d *Domain) Delegate(ctx context.Context, o Origin, req DelegateRequest) (D
 		// A2ASend judges the words outside a transaction, once: a task made before is answered as it is, and one that
 		// cannot be made is refused unjudged.
 		var made bool
-		if err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+		if err := st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 			_, peer, found, err := delegable(tx, req, hash)
 			if made = found; err != nil || found {
 				return err
@@ -172,10 +172,10 @@ func (d *Domain) Delegate(ctx context.Context, o Origin, req DelegateRequest) (D
 		}
 	}
 	now := d.now() // after the rules: a card can wait long
-	var row db.PeerTask
-	var peerRow db.A2APeer
+	var row managerstore.PeerTask
+	var peerRow managerstore.A2APeer
 	var dup bool
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		existing, peer, found, err := delegable(tx, req, hash)
 		if err != nil {
 			return err
@@ -191,7 +191,7 @@ func (d *Domain) Delegate(ctx context.Context, o Origin, req DelegateRequest) (D
 			contextID = id // a pulled task's context is Persona's own
 		}
 		msg := a2aengine.UserMessage("msg_"+d.random(8), contextID, "", req.Instruction, req.Input, req.SkillHint)
-		row = db.PeerTask{IdentityGeneration: peer.IdentityGeneration, ID: id, IdempotencyKey: req.IdempotencyKey, Epoch: 1,
+		row = managerstore.PeerTask{IdentityGeneration: peer.IdentityGeneration, ID: id, IdempotencyKey: req.IdempotencyKey, Epoch: 1,
 			PeerID: peer.ID, Intent: req.Intent, Instruction: req.Instruction, Input: req.Input,
 			Constraints: mustJSON(Constraints{AutonomousSend: true}), RequestSHA256: hash, CallbackKind: ref.Kind,
 			CallbackID: ref.ID, OriginKind: o.Kind, MachineID: o.MachineID, SessionID: o.SessionID, State: StatePending,
@@ -207,7 +207,7 @@ func (d *Domain) Delegate(ctx context.Context, o Origin, req DelegateRequest) (D
 			if err := tx.InsertTask(row); err != nil {
 				return err
 			}
-			return tx.AddEvent(db.PeerTaskEvent{TaskID: row.ID, Source: "persona", State: row.State, Error: row.Error, At: now})
+			return tx.AddEvent(managerstore.PeerTaskEvent{TaskID: row.ID, Source: "persona", State: row.State, Error: row.Error, At: now})
 		}
 		if err := d.withinBudget(tx, peer, now); err != nil {
 			return err
@@ -215,7 +215,7 @@ func (d *Domain) Delegate(ctx context.Context, o Origin, req DelegateRequest) (D
 		if err := tx.InsertTask(row); err != nil {
 			return err
 		}
-		return tx.AddEvent(db.PeerTaskEvent{TaskID: row.ID, Source: "persona", State: row.State, At: now})
+		return tx.AddEvent(managerstore.PeerTaskEvent{TaskID: row.ID, Source: "persona", State: row.State, At: now})
 	})
 	if err != nil {
 		return Delegation{}, err
@@ -249,7 +249,7 @@ func (d *Domain) Delegate(ctx context.Context, o Origin, req DelegateRequest) (D
 }
 
 // delegable is the task made before under req's idempotency key (found), else the peer a new one may go to.
-func delegable(tx *db.PeerA2ATx, req DelegateRequest, hash string) (existing db.PeerTask, peer db.A2APeer, found bool, err error) {
+func delegable(tx *managerstore.PeerA2ATx, req DelegateRequest, hash string) (existing managerstore.PeerTask, peer managerstore.A2APeer, found bool, err error) {
 	if existing, found, err = tx.TaskByIdempotencyKey(req.IdempotencyKey); err != nil {
 		return
 	}
@@ -283,7 +283,7 @@ func delegable(tx *db.PeerA2ATx, req DelegateRequest, hash string) (existing db.
 }
 
 // withinBudget refuses a task over the peer's sliding windows: its hourly budget, and a few a minute.
-func (d *Domain) withinBudget(tx *db.PeerA2ATx, p db.A2APeer, now time.Time) error {
+func (d *Domain) withinBudget(tx *managerstore.PeerA2ATx, p managerstore.A2APeer, now time.Time) error {
 	hourly := cmp.Or(p.MaxPerHour, defaultPerHour)
 	for _, w := range []struct {
 		span  time.Duration
@@ -304,19 +304,19 @@ func (d *Domain) withinBudget(tx *db.PeerA2ATx, p db.A2APeer, now time.Time) err
 
 // claim takes a pending task's next post: it counts the attempt and holds the task from the sweep while the post is
 // under way. ok is false when the task is not due or someone else posts it.
-func (d *Domain) claim(ctx context.Context, st Store, id string) (db.PeerTask, db.A2APeer, bool, error) {
+func (d *Domain) claim(ctx context.Context, st Store, id string) (managerstore.PeerTask, managerstore.A2APeer, bool, error) {
 	d.mu.Lock()
 	if d.posting[id] {
 		d.mu.Unlock()
-		return db.PeerTask{}, db.A2APeer{}, false, nil
+		return managerstore.PeerTask{}, managerstore.A2APeer{}, false, nil
 	}
 	d.posting[id] = true
 	d.mu.Unlock()
 	now := d.now()
-	var row db.PeerTask
-	var peer db.A2APeer
+	var row managerstore.PeerTask
+	var peer managerstore.A2APeer
 	ok := false
-	err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	err := st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		r, found, err := tx.Task(id)
 		if err != nil || !found || r.State != StatePending || r.NextAttemptAt == nil || r.NextAttemptAt.After(now) {
 			return err
@@ -330,7 +330,7 @@ func (d *Domain) claim(ctx context.Context, st Store, id string) (db.PeerTask, d
 		if !found || !p.Enabled || p.IdentityGeneration != r.IdentityGeneration {
 			r.State, r.NextAttemptAt, r.FinishedAt, r.Epoch = StateFailed, nil, &now, r.Epoch+1
 			r.Error = "the peer is no longer registered or the owner disabled it"
-			if err := tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, Source: "persona", State: r.State, Error: r.Error, At: now}); err != nil {
+			if err := tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, Source: "persona", State: r.State, Error: r.Error, At: now}); err != nil {
 				return err
 			}
 		} else {
@@ -389,7 +389,7 @@ func (d *Domain) post(ctx context.Context, id string) {
 }
 
 // pushTask is persona-push-v1's post: the original envelope to the peer's endpoint, and what it answered.
-func (d *Domain) pushTask(ctx context.Context, r db.PeerTask, peer db.A2APeer) a2aengine.Outcome {
+func (d *Domain) pushTask(ctx context.Context, r managerstore.PeerTask, peer managerstore.A2APeer) a2aengine.Outcome {
 	st, err := d.store()
 	if err != nil {
 		return a2aengine.Outcome{State: "failed", Detail: err.Error()}
@@ -407,7 +407,7 @@ func (d *Domain) pushTask(ctx context.Context, r db.PeerTask, peer db.A2APeer) a
 	return a2aengine.Outcome{State: "posted", TaskID: r.ID, Detail: strconv.Itoa(status)}
 }
 
-func (d *Domain) send(ctx context.Context, peer db.A2APeer, env Envelope) (int, []byte, time.Duration, error) {
+func (d *Domain) send(ctx context.Context, peer managerstore.A2APeer, env Envelope) (int, []byte, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, postTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, peer.EndpointURL, bytes.NewReader(mustJSON(env)))
@@ -476,8 +476,8 @@ func (d *Domain) answer(ctx context.Context, st Store, id string, attempt int64,
 		rep.State, rep.Error = StateFailed, "the peer could not be reached after "+strconv.FormatInt(attempt, 10)+" attempts: "+rep.Error
 	}
 	now := d.now()
-	var row db.PeerTask
-	err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	var row managerstore.PeerTask
+	err := st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		r, found, err := tx.Task(id)
 		if err != nil || !found {
 			return err
@@ -489,7 +489,7 @@ func (d *Domain) answer(ctx context.Context, st Store, id string, attempt int64,
 			next := now.Add(cmp.Or(after, backoff(attempt)))
 			r.NextAttemptAt, r.Error, r.UpdatedAt = &next, clip(rep.Error, maxErrorRunes), now
 			row = r
-			if err := tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, Source: "dispatch", State: r.State, Error: r.Error, HTTPStatus: status, At: now}); err != nil {
+			if err := tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, Source: "dispatch", State: r.State, Error: r.Error, HTTPStatus: status, At: now}); err != nil {
 				return err
 			}
 			return tx.UpdateTask(r)
@@ -498,7 +498,7 @@ func (d *Domain) answer(ctx context.Context, st Store, id string, attempt int64,
 			return err
 		}
 		row = r
-		if err := tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, Source: "dispatch", State: r.State, Summary: clip(r.Summary, 300),
+		if err := tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, Source: "dispatch", State: r.State, Summary: clip(r.Summary, 300),
 			Error: r.Error, HTTPStatus: status, At: now}); err != nil {
 			return err
 		}
@@ -531,7 +531,7 @@ func peerError(body []byte) string {
 }
 
 // setState moves a task to the state a report gives, with what it says.
-func setState(r *db.PeerTask, rep Report, now time.Time) error {
+func setState(r *managerstore.PeerTask, rep Report, now time.Time) error {
 	if !CanTransition(r.State, rep.State) {
 		return newError(http.StatusConflict, CodeWrongState, "a task in state "+r.State+" cannot become "+rep.State)
 	}

@@ -17,7 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/preview"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -152,7 +152,7 @@ func TestRevokingEndsMachineRelays(t *testing.T) {
 	for _, tc := range revocableRelayPaths {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHub(t)
-			h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+			h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 			hubMux, nodeMux, opened := revocationNode(t, h)
 			ended := make(chan struct{}, 8)
 			routes := h.routes()
@@ -245,11 +245,11 @@ func TestMachineRelayRevokedAfterAuthentication(t *testing.T) {
 	for _, tc := range revocableRelayPaths {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHub(t)
-			h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+			h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 			hubMux, nodeMux, _ := revocationNode(t, h)
 			token := "jd_" + randomHex(24)
 			const id = "dev_racing"
-			if err := h.store.CreateDeviceToken(context.Background(), db.DeviceToken{ID: id, Role: roleFull}, hashToken(token)); err != nil {
+			if err := h.store.CreateDeviceToken(context.Background(), hubstore.DeviceToken{ID: id, Role: roleFull}, hashToken(token)); err != nil {
 				t.Fatal(err)
 			}
 			api := http.NewServeMux()

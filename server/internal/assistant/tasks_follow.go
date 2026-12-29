@@ -17,7 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -126,7 +126,7 @@ func (s *Service) taskWorking(ctx context.Context, mid, sid string) {
 			s.logf("task %s: reopen: %v", closed.ID, err)
 			return
 		}
-		if closed.DoneBy == db.DoneByReview {
+		if closed.DoneBy == managerstore.DoneByReview {
 			s.sendsOpened(ctx, closed, mid, sid) // the send it was opened for is done with
 		}
 		if t, ok = s.taskOf(ctx, mid, sid); !ok {
@@ -199,7 +199,7 @@ const (
 // and reopening a to-do (todo_update state open) does too. That covers an acceptance by the judge's own spot check (supervise_sample.go), which is a
 // review too.
 func (s *Service) closedTurnReopens(t Todo, mid, sid string) closedTurn {
-	if t.DoneBy != db.DoneByReview {
+	if t.DoneBy != managerstore.DoneByReview {
 		return closedTurnOpens
 	}
 	if t.DoneAt == nil {
@@ -895,10 +895,10 @@ func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID stri
 	if guard != nil {
 		cur, ok := s.todoNow(todoID)
 		if !ok {
-			return FeedItem{}, db.ErrTodoNotFound
+			return FeedItem{}, managerstore.ErrTodoNotFound
 		}
 		if !guard(cur) {
-			return FeedItem{}, db.ErrTodoCompleted
+			return FeedItem{}, managerstore.ErrTodoCompleted
 		}
 	}
 	// The owner's words to the task reopen it (#6726, #7539): this task only, should its agent have gone to another one

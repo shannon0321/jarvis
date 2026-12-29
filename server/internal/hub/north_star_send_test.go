@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -17,7 +17,7 @@ import (
 func TestAssistantMessageOutcomeReachesTheNorthStar(t *testing.T) {
 	connection := dbtest.Path(t)
 	ctx := context.Background()
-	database, err := db.Open(ctx, connection, db.ManagerSet)
+	database, err := managerstore.Open(ctx, connection)
 	if err != nil {
 		t.Fatal(err)
 	}

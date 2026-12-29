@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
@@ -87,7 +87,7 @@ func TestADueCheckSaysWhatMovedSinceTheLastLook(t *testing.T) {
 		t.Fatalf("deferral = %+v, want the look kept", d)
 	}
 	moved := look.Add(5 * time.Minute)
-	criteria := []db.TodoCriterion{{Criterion: "Build passes", State: "met", At: &moved}, {Criterion: "Docs updated", State: "pending"}}
+	criteria := []managerstore.TodoCriterion{{Criterion: "Build passes", State: "met", At: &moved}, {Criterion: "Docs updated", State: "pending"}}
 	got := LookDelta((todorecord.Control{Liveness: d.NextState}).LastCheckLook(), []proto.Session{worker}, criteria, now)
 	if got == nil || got.Since != "25m" || got.Tokens != 800 || got.Active != "2m" || !slices.Equal(got.Moved, []int{1}) {
 		t.Fatalf("delta = %+v", got)

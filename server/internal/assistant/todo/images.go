@@ -2,11 +2,11 @@ package todo
 
 import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/media"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // ImageMetadata converts stored rows to their API metadata and retains bytes only for the storeless service.
-func ImageMetadata(todoID string, rows []db.TodoImage) ([]TodoImage, map[string][]byte) {
+func ImageMetadata(todoID string, rows []managerstore.TodoImage) ([]TodoImage, map[string][]byte) {
 	if len(rows) == 0 {
 		return nil, nil
 	}

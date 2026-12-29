@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
@@ -13,7 +13,7 @@ func TestDeliveryFactsNeedConfirmationAndResetWithSpecOrReader(t *testing.T) {
 	t.Parallel()
 	var m RuleMemory
 	build := func(to string, rev int, state string) (*Delivery, string) {
-		facts := Facts(rev, []db.TodoCriterion{{Criterion: "build", By: "agent:box/a", State: state}, {Criterion: "probe", State: "pending"}}, []assistantwire.CriterionEvidenceView{{CriterionEvidence: assistantwire.CriterionEvidence{CriterionID: "probe", SubjectFingerprint: "build-one", VerifierID: "review", Policy: "fresh_required", Result: "pass"}, Expired: true}})
+		facts := Facts(rev, []managerstore.TodoCriterion{{Criterion: "build", By: "agent:box/a", State: state}, {Criterion: "probe", State: "pending"}}, []assistantwire.CriterionEvidenceView{{CriterionEvidence: assistantwire.CriterionEvidence{CriterionID: "probe", SubjectFingerprint: "build-one", VerifierID: "review", Policy: "fresh_required", Result: "pass"}, Expired: true}})
 		es := []prompts.SuperviseEntry{{ID: "task", Kind: "worker_stopped", Facts: facts, SpecFromTodo: true}}
 		ack := m.Prepare(to, es)
 		return ack, prompts.RenderWorkerSupervise(es)
@@ -57,7 +57,7 @@ func TestDeliveredRulesAreSharedAcrossTasksButFactsAreNot(t *testing.T) {
 		var mem RuleMemory
 		render := func(id string, rev int, change bool, rule, line bool) *Delivery {
 			t.Helper()
-			e := prompts.SuperviseEntry{ID: id, Kind: "worker_stopped", SpecFromTodo: true, Facts: Facts(rev, []db.TodoCriterion{{Criterion: "build", State: "met"}}, nil)}
+			e := prompts.SuperviseEntry{ID: id, Kind: "worker_stopped", SpecFromTodo: true, Facts: Facts(rev, []managerstore.TodoCriterion{{Criterion: "build", State: "met"}}, nil)}
 			if change {
 				e.SpecChange = &prompts.SpecChange{TodoID: id, Seen: rev - 1, Current: rev}
 			}
@@ -92,7 +92,7 @@ func TestReviewFactsOmitEmptyBlocksAndMissingLabels(t *testing.T) {
 	if empty != nil {
 		t.Error("no criteria should yield no facts")
 	}
-	verified := Facts(1, []db.TodoCriterion{{Criterion: "build", State: "met"}}, []assistantwire.CriterionEvidenceView{{CriterionEvidence: assistantwire.CriterionEvidence{CriterionID: "build", VerifierID: "review", Result: "pass", Policy: "cacheable"}, Reusable: true}})
+	verified := Facts(1, []managerstore.TodoCriterion{{Criterion: "build", State: "met"}}, []assistantwire.CriterionEvidenceView{{CriterionEvidence: assistantwire.CriterionEvidence{CriterionID: "build", VerifierID: "review", Result: "pass", Policy: "cacheable"}, Reusable: true}})
 	for _, facts := range []*prompts.ReviewFacts{empty, verified} {
 		text := prompts.RenderWorkerSupervise([]prompts.SuperviseEntry{{ID: "task", Kind: "worker_stopped", SpecFromTodo: true, Facts: facts}})
 		if strings.Contains(text, "Needs verification:") || strings.Contains(text, "spec_rev=") != (facts == verified) {

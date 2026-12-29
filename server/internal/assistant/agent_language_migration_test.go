@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -60,7 +60,7 @@ func TestGoldenAgentLanguageAnswers(t *testing.T) {
 				}
 				id := s.openCard("box", c, w)
 				w.InteractionID = id
-				s.putWork(context.Background(), db.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: c.UpdatedAt, InteractionID: id, Work: w})
+				s.putWork(context.Background(), managerstore.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: c.UpdatedAt, InteractionID: id, Work: w})
 				cards := s.workCards()
 				if len(cards) != 1 {
 					t.Fatalf("cards: %+v", cards)

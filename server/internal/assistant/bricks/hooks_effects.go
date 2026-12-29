@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -34,7 +34,7 @@ const (
 // pendingRule is one change of a stored rule, with what it is weighed against.
 type pendingRule struct {
 	hookChange
-	brick db.ExtensionBrick
+	brick managerstore.ExtensionBrick
 	prior *hookwire.RuleConfig
 	why   []string
 	same  bool // saves what is in force again
@@ -197,7 +197,7 @@ func (h *Hooks) card(ctx context.Context, call assistantwire.ToolCall, id, diges
 			limits := rule.Limits.Effective()
 			lines = append(lines, t("inbox_limits", i18n.Args{"hourly": limits.MaxRunsPerHour, "concurrent": limits.MaxConcurrent}))
 			if rule.Handler.Type == hookwire.Agent {
-				lines = append(lines, t("inbox_wake_limit", i18n.Args{"hourly": db.InboxAgentHourlyLimit}))
+				lines = append(lines, t("inbox_wake_limit", i18n.Args{"hourly": managerstore.InboxAgentHourlyLimit}))
 			}
 		}
 		onComputers = onComputers || rule.Handler.Type == hookwire.Command && rule.Event.Plane() == hookwire.Node

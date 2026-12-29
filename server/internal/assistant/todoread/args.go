@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The to-do tools' argument readers: an optional text, a time the model wrote, and a reminder. They moved here from
@@ -32,7 +32,7 @@ func ReadTime(v string, now time.Time, loc *time.Location, parse ParseWhen) (tim
 
 // SetRemind sets reminder v ("" clears it) into e; a moment past by more than a minute is refused (a wrong year or
 // time zone, most likely), as is a day without a time. layout writes a refused moment.
-func SetRemind(e *db.TodoEdit, v string, now time.Time, loc *time.Location, layout string, parse ParseWhen) error {
+func SetRemind(e *managerstore.TodoEdit, v string, now time.Time, loc *time.Location, layout string, parse ParseWhen) error {
 	if strings.TrimSpace(v) == "" {
 		e.RemindAt = nil
 		return nil

@@ -12,7 +12,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/selfsettings"
 )
@@ -73,7 +73,7 @@ func TestPreparedSettingBusReturnsStructuredStaleAndConsumesHandle(t *testing.T)
 	}
 	allow := true
 	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: "ix_hub_stale", Resolution: proto.Resolution{Allow: &allow}})
-	raw, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params)
+	raw, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: hubstore.BusIdentity{ID: "manager-a"}}, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestPreparedSettingBusReturnsStructuredStaleAndConsumesHandle(t *testing.T)
 	if applies.Load() != 1 {
 		t.Fatalf("stale apply count = %d", applies.Load())
 	}
-	again, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params)
+	again, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: hubstore.BusIdentity{ID: "manager-a"}}, params)
 	if err != nil {
 		t.Fatalf("duplicate apply did not get a structured definite-not-applied result: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestPreparedSettingBusDoesNotExecuteForAnotherManager(t *testing.T) {
 	}
 	allow := true
 	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: "ix_hub_wrong_caller", Resolution: proto.Resolution{Allow: &allow}})
-	if _, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-b"}}, params); err == nil {
+	if _, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: hubstore.BusIdentity{ID: "manager-b"}}, params); err == nil {
 		t.Fatal("the bus accepted another manager's apply")
 	}
 	h.prepared.mu.Lock()
@@ -155,7 +155,7 @@ func TestPreparedSettingBusRequiresFreshOwnerAllow(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: "ix_hub_owner", Resolution: resolution})
-			if _, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params); err == nil {
+			if _, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: hubstore.BusIdentity{ID: "manager-a"}}, params); err == nil {
 				t.Fatal("a non-owner answer consumed the prepared setting")
 			}
 			if applies.Load() != 0 {
@@ -164,7 +164,7 @@ func TestPreparedSettingBusRequiresFreshOwnerAllow(t *testing.T) {
 		})
 	}
 	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: "ix_hub_owner", Resolution: proto.Resolution{Allow: &allow}})
-	raw, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params)
+	raw, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: hubstore.BusIdentity{ID: "manager-a"}}, params)
 	if err != nil || raw.(assistantwire.FleetApprovalApplyResult).Text != "applied" || applies.Load() != 1 {
 		t.Fatalf("fresh owner Allow = %#v, %v, applies=%d", raw, err, applies.Load())
 	}
@@ -199,7 +199,7 @@ func TestPreparedSettingHandleOutlivesPauseBudgetButNotItsGrace(t *testing.T) {
 		}
 		allow := true
 		params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: ix.ID, Resolution: proto.Resolution{Allow: &allow}})
-		raw, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params)
+		raw, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: hubstore.BusIdentity{ID: "manager-a"}}, params)
 		if err != nil || !raw.(assistantwire.FleetApprovalApplyResult).Stale || applies.Load() != 0 {
 			t.Fatalf("expired handle apply = %#v, %v, applies=%d; want definite not applied", raw, err, applies.Load())
 		}
@@ -250,7 +250,7 @@ func TestPreparedSettingWaitingCardOutlivesWaitingAndPauseBudgets(t *testing.T) 
 		}
 		allow := true
 		params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: ix.ID, Resolution: proto.Resolution{Allow: &allow}})
-		raw, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID}}, params)
+		raw, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: hubstore.BusIdentity{ID: assistantwire.AssistantID}}, params)
 		if err != nil || !raw.(assistantwire.FleetApprovalApplyResult).Stale || applies.Load() != 0 {
 			t.Fatalf("expired waiting handle apply = %#v, %v, applies=%d; want definite not applied", raw, err, applies.Load())
 		}
@@ -273,7 +273,7 @@ func TestPreparedSettingRestartLosesExecutableHandle(t *testing.T) {
 	restartedHub := &Hub{}
 	allow := true
 	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: ix.ID, Resolution: proto.Resolution{Allow: &allow}})
-	raw, err := restartedHub.busPreparedSettingApply(context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params)
+	raw, err := restartedHub.busPreparedSettingApply(context.Background(), &busConn{ident: hubstore.BusIdentity{ID: "manager-a"}}, params)
 	if err != nil || !raw.(assistantwire.FleetApprovalApplyResult).Stale || applies.Load() != 0 {
 		t.Fatalf("restart-lost handle apply = %#v, %v, applies=%d; want definite not applied", raw, err, applies.Load())
 	}
@@ -376,7 +376,7 @@ func TestHubSelfSettingRechecksCurrentProposalAfterClarification(t *testing.T) {
 				}
 				allow := true
 				params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: ix.ID, Resolution: proto.Resolution{Allow: &allow}})
-				raw, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID}}, params)
+				raw, err := h.busPreparedSettingApply(context.Background(), &busConn{ident: hubstore.BusIdentity{ID: assistantwire.AssistantID}}, params)
 				if err != nil {
 					t.Fatal(err)
 				}

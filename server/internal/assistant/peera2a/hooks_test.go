@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
 
@@ -49,7 +49,7 @@ func (b *ruleBook) judge(ctx context.Context, list *[]judged, call judged, rule 
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	id := fmt.Sprintf("probe-%d", b.probes.Add(1))
-	if _, err := b.f.st.A2ACreate(ctx, db.A2ARow{ID: id, Owner: "probe", Request: id, State: "observed", Body: []byte(`{}`)}); err != nil {
+	if _, err := b.f.st.A2ACreate(ctx, managerstore.A2ARow{ID: id, Owner: "probe", Request: id, State: "observed", Body: []byte(`{}`)}); err != nil {
 		b.t.Errorf("a hook could not write to the store: %v", err)
 	}
 	b.mu.Lock()

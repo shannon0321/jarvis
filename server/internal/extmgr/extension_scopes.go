@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -81,12 +81,12 @@ type extTokens struct {
 
 // extTokenRecord is the database's record of the tokens (extension_tokens).
 type extTokenRecord interface {
-	IssueExtensionToken(ctx context.Context, t db.ExtensionToken) error
+	IssueExtensionToken(ctx context.Context, t managerstore.ExtensionToken) error
 	RevokeExtensionToken(ctx context.Context, manager, hash, reason string) error
 	RevokeExtensionTokens(ctx context.Context, manager, reason string) (int64, error)
 }
 
-var _ extTokenRecord = (*db.DB)(nil)
+var _ extTokenRecord = (*managerstore.Store)(nil)
 
 // extTokenRecordWithin bounds one write to the record.
 const extTokenRecordWithin = 5 * time.Second
@@ -152,11 +152,11 @@ func (h *Manager) noticeDropped(hash string) {
 func tokenStopReason(p *extension.Extension) string {
 	switch {
 	case p == nil:
-		return db.ExtensionTokenUninstalled
+		return managerstore.ExtensionTokenUninstalled
 	case !p.Record.Enabled:
-		return db.ExtensionTokenDisabled
+		return managerstore.ExtensionTokenDisabled
 	}
-	return db.ExtensionTokenStopped
+	return managerstore.ExtensionTokenStopped
 }
 
 // revokeLastRun revokes in the record what the manager's last run left live (it stopped without revoking, or never
@@ -165,7 +165,7 @@ func (t *extTokens) revokeLastRun(ctx context.Context) {
 	t.mu.Lock()
 	logf := t.logf
 	t.later(ctx, "the last run's tokens", func(ctx context.Context, r extTokenRecord, owner string) error {
-		n, err := r.RevokeExtensionTokens(ctx, owner, db.ExtensionTokenManagerRestart)
+		n, err := r.RevokeExtensionTokens(ctx, owner, managerstore.ExtensionTokenManagerRestart)
 		if n > 0 && logf != nil {
 			logf("extension tokens: revoked %d left live by the last run", n)
 		}
@@ -233,7 +233,7 @@ func (t *extTokens) issueToken(e extToken) string {
 	t.byHash[hash] = e
 	t.byExt[id] = hash
 	t.later(context.Background(), id+"'s new token", func(ctx context.Context, r extTokenRecord, owner string) error {
-		return r.IssueExtensionToken(ctx, db.ExtensionToken{Hash: hash, Manager: owner, Extension: id, Name: e.name,
+		return r.IssueExtensionToken(ctx, managerstore.ExtensionToken{Hash: hash, Manager: owner, Extension: id, Name: e.name,
 			Scopes: e.scopes, All: e.all})
 	})
 	dropped := t.dropped
@@ -245,7 +245,7 @@ func (t *extTokens) issueToken(e extToken) string {
 	return tok
 }
 
-// revoke drops id's token; why (db.ExtensionToken…) goes to the record.
+// revoke drops id's token; why (managerstore.ExtensionToken…) goes to the record.
 func (t *extTokens) revoke(id, why string) {
 	t.mu.Lock()
 	hash, ok := t.byExt[id]

@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
 	"github.com/shannon0321/jarvis/server/internal/assistant/workerror"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -26,7 +26,7 @@ func stoppedTransientLine(l i18n.Lang, c proto.Session, errText string) string {
 
 // actOn decides what the manager does about e's work state and records it on e (wake_at, a card). It sends nothing:
 // the tick does, after checking again.
-func (s *Service) actOn(ctx context.Context, v *workView, machine string, c proto.Session, e *db.SessionWork) {
+func (s *Service) actOn(ctx context.Context, v *workView, machine string, c proto.Session, e *managerstore.SessionWork) {
 	cfg, sw := s.triageCfg(ctx), s.triageSwitches(ctx)
 	w := &e.Work
 	if proto.UnrecoverableTurnErrorCode(c.TurnError) != "" || c.TurnErrorKind == proto.TurnErrorUnrecoverable {
@@ -211,7 +211,7 @@ func (s *Service) workAnswer(ctx context.Context, id string, r proto.Resolution)
 	turn := ix.ExpiresAt.Add(-workCardTTL)
 	after := time.Since(turn).Seconds()
 	// done takes the card off its turn's work as the work is now (the agent may have gone on meanwhile), with change.
-	done := func(change func(e *db.SessionWork)) {
+	done := func(change func(e *managerstore.SessionWork)) {
 		s.work.mu.Lock()
 		delete(s.work.cards, ix.ID) // a tick may have put it back while the answer was on its way to the agent
 		s.work.mu.Unlock()
@@ -247,7 +247,7 @@ func (s *Service) workAnswer(ctx context.Context, id string, r proto.Resolution)
 		s.work.mu.Unlock()
 	}
 	var text string
-	var sent func(e *db.SessionWork)
+	var sent func(e *managerstore.SessionWork)
 	switch {
 	case len(items) == 0:
 		done(nil)
@@ -259,7 +259,7 @@ func (s *Service) workAnswer(ctx context.Context, id string, r proto.Resolution)
 		return true, nil
 	case len(only) == 1 && only[answerWait]:
 		l := s.lang(ctx)
-		done(func(e *db.SessionWork) {
+		done(func(e *managerstore.SessionWork) {
 			at := time.Now().Add(wakeAfter(e.Work.Every, 0)).UTC()
 			e.Wakes, e.WakeAt = 0, &at
 			e.Work.On, e.Work.WakeAt, e.Work.Attempts, e.Work.Questions = proto.WaitExternal, &at, 0, nil
@@ -268,7 +268,7 @@ func (s *Service) workAnswer(ctx context.Context, id string, r proto.Resolution)
 		return true, nil
 	case len(only) == 1 && (only[answerRetry] || only[answerHandled] || only[answerAuthed]):
 		retryOnce := workerror.IsRetryOnceAnswer(answerTexts(items))
-		text, sent = continueText, func(e *db.SessionWork) {
+		text, sent = continueText, func(e *managerstore.SessionWork) {
 			if retryOnce {
 				if e.Work.ResetsAt == nil {
 					e.Work.On = proto.WaitTransient

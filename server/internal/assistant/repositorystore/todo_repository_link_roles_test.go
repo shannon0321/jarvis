@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 )
 
@@ -20,7 +20,7 @@ func TestSetTodoRepositoryLinksExplicitDeliveryRoleReplacesReference(t *testing.
 	if err := d.PutSetting(ctx, repository.CatalogKey, catalog); err != nil {
 		t.Fatal(err)
 	}
-	row := db.TodoRow{ID: "role-edit", Title: "Work", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	row := managerstore.TodoRow{ID: "role-edit", Title: "Work", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	if err := d.CreateTodo(ctx, row); err != nil {
 		t.Fatal(err)
 	}

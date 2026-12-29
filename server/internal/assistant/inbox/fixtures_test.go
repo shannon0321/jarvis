@@ -20,7 +20,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/ai"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -128,7 +128,7 @@ type inboxMemStore struct {
 	ids  map[string]int
 	fail error // InboxItems fails
 	down error // PutInboxItem fails (writeFails)
-	feed []db.FeedRow
+	feed []managerstore.FeedRow
 }
 
 // The inbox's store keeps the assistant feed too (a hand-off's write-back card, inbox_handoff_card.go).
@@ -216,7 +216,7 @@ func (s *inboxMemStore) DoneInboxItemsByID(_ context.Context, ids []string) ([][
 }
 
 // DoneInboxItems pages the done rows as the database does (newest done first by done_at and id), through the order
-func (s *inboxMemStore) DoneInboxItems(_ context.Context, _ db.InboxDoneQuery) ([]db.InboxRow, error) {
+func (s *inboxMemStore) DoneInboxItems(_ context.Context, _ managerstore.InboxDoneQuery) ([]managerstore.InboxRow, error) {
 	s.imu.Lock()
 	defer s.imu.Unlock()
 	if s.fail != nil {
@@ -225,7 +225,7 @@ func (s *inboxMemStore) DoneInboxItems(_ context.Context, _ db.InboxDoneQuery) (
 	return nil, nil
 }
 
-func (s *inboxMemStore) DoneInboxDays(_ context.Context, _ string, _ bool) ([]db.InboxDay, error) {
+func (s *inboxMemStore) DoneInboxDays(_ context.Context, _ string, _ bool) ([]managerstore.InboxDay, error) {
 	s.imu.Lock()
 	defer s.imu.Unlock()
 	if s.fail != nil {
@@ -354,13 +354,13 @@ func (s *inboxPutFailStore) PutInboxItem(ctx context.Context, id string, data []
 }
 
 // PutInboxItems refuses many rows at once and writes a lone one through this double's per-row write.
-func (s *inboxPutFailStore) PutInboxItems(ctx context.Context, rows []db.InboxRow) error {
+func (s *inboxPutFailStore) PutInboxItems(ctx context.Context, rows []managerstore.InboxRow) error {
 	return writeLone(ctx, rows, s.batchFail, s.PutInboxItem)
 }
 
 // writeLone is PutInboxItems of a double that watches single writes: more than one row is refused (refuse), one row goes
 // through put.
-func writeLone(ctx context.Context, rows []db.InboxRow, refuse error, put func(context.Context, string, []byte, time.Time, *time.Time) error) error {
+func writeLone(ctx context.Context, rows []managerstore.InboxRow, refuse error, put func(context.Context, string, []byte, time.Time, *time.Time) error) error {
 	if len(rows) != 1 {
 		return refuse
 	}

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -28,7 +28,7 @@ func TestLegacyModelWakesDoNotReplayAfterRestart(t *testing.T) {
 			st := &workMemStore{}
 			tc.turn.UpdatedAt = now.Add(-time.Hour)
 			f.setSessions("box", tc.turn)
-			if err := st.PutSessionWork(ctx, db.SessionWork{MachineID: "box", SessionID: "s1",
+			if err := st.PutSessionWork(ctx, managerstore.SessionWork{MachineID: "box", SessionID: "s1",
 				TurnAt: tc.turn.UpdatedAt, UpdatedAt: now, WakeAt: &due, Work: tc.work}); err != nil {
 				t.Fatal(err)
 			}

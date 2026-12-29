@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // infoCategoryMemStore is a registry store that keeps information categories as assistant_info_categories does: a
@@ -15,7 +15,7 @@ import (
 type infoCategoryMemStore struct {
 	*trackRegistryStore
 	mu      sync.Mutex
-	rows    map[string]map[string]db.InfoCategory // ref → category → row
+	rows    map[string]map[string]managerstore.InfoCategory // ref → category → row
 	readErr error
 }
 
@@ -23,17 +23,17 @@ func (st *infoCategoryMemStore) AddInfoCategories(_ context.Context, kind, ref s
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.rows == nil {
-		st.rows = map[string]map[string]db.InfoCategory{}
+		st.rows = map[string]map[string]managerstore.InfoCategory{}
 	}
 	if st.rows[kind+"/"+ref] == nil {
-		st.rows[kind+"/"+ref] = map[string]db.InfoCategory{}
+		st.rows[kind+"/"+ref] = map[string]managerstore.InfoCategory{}
 	}
 	for _, c := range cats {
 		was, ok := st.rows[kind+"/"+ref][c]
-		if ok && !(was.RemovedByUser && by == db.InfoCategoryByUser) {
+		if ok && !(was.RemovedByUser && by == managerstore.InfoCategoryByUser) {
 			continue
 		}
-		st.rows[kind+"/"+ref][c] = db.InfoCategory{Ref: ref, Category: c, By: by, Model: model}
+		st.rows[kind+"/"+ref][c] = managerstore.InfoCategory{Ref: ref, Category: c, By: by, Model: model}
 	}
 	return nil
 }
@@ -42,24 +42,24 @@ func (st *infoCategoryMemStore) RemoveInfoCategories(_ context.Context, kind, re
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.rows == nil {
-		st.rows = map[string]map[string]db.InfoCategory{}
+		st.rows = map[string]map[string]managerstore.InfoCategory{}
 	}
 	if st.rows[kind+"/"+ref] == nil {
-		st.rows[kind+"/"+ref] = map[string]db.InfoCategory{}
+		st.rows[kind+"/"+ref] = map[string]managerstore.InfoCategory{}
 	}
 	for _, c := range cats {
-		st.rows[kind+"/"+ref][c] = db.InfoCategory{Ref: ref, Category: c, By: db.InfoCategoryByUser, RemovedByUser: true}
+		st.rows[kind+"/"+ref][c] = managerstore.InfoCategory{Ref: ref, Category: c, By: managerstore.InfoCategoryByUser, RemovedByUser: true}
 	}
 	return nil
 }
 
-func (st *infoCategoryMemStore) InfoCategories(_ context.Context, kind string, refs []string) (map[string][]db.InfoCategory, error) {
+func (st *infoCategoryMemStore) InfoCategories(_ context.Context, kind string, refs []string) (map[string][]managerstore.InfoCategory, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.readErr != nil {
 		return nil, st.readErr
 	}
-	out := map[string][]db.InfoCategory{}
+	out := map[string][]managerstore.InfoCategory{}
 	for _, ref := range refs {
 		for _, c := range st.rows[kind+"/"+ref] {
 			out[ref] = append(out[ref], c)
@@ -73,13 +73,13 @@ func (st *infoCategoryMemStore) InfoCategories(_ context.Context, kind string, r
 // says the categories are not all known.
 func TestConversationCategories(t *testing.T) {
 	ctx := context.Background()
-	st := &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []db.Track{
+	st := &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []managerstore.Track{
 		{Slug: "qa-finance", Kind: trackKindSpace, Template: trackTemplateSpace, DefaultCategories: []string{categoryFinance}},
 		{Slug: "qa-plain", Kind: trackKindSpace, Template: trackTemplateSpace},
 		testSpaceRow,
 	}}}
 	s := newServiceOn(t, newFakeHub(), st)
-	s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: "qa-machine", SessionID: "qa-main", Space: ""},
+	s.noteConversationSpaces(ctx, []managerstore.ConversationSpace{{MachineID: "qa-machine", SessionID: "qa-main", Space: ""},
 		{MachineID: "qa-machine", SessionID: "qa-plain-1", Space: "qa-plain"},
 		{MachineID: "qa-machine", SessionID: "qa-finance-1", Space: "qa-finance"},
 		{MachineID: "qa-machine", SessionID: "qa-health-1", Space: testSpace}})
@@ -113,8 +113,8 @@ func TestConversationCategories(t *testing.T) {
 	}
 	// The user takes finance away from the plain conversation and health from the health one: the first stays away
 	// whatever an agent tags again; the second is the track's floor and stays.
-	must(st.RemoveInfoCategories(ctx, db.InfoCategoryConversation, "qa-plain-1", []string{categoryFinance}))
-	must(st.RemoveInfoCategories(ctx, db.InfoCategoryConversation, "qa-health-1", []string{categoryHealth}))
+	must(st.RemoveInfoCategories(ctx, managerstore.InfoCategoryConversation, "qa-plain-1", []string{categoryFinance}))
+	must(st.RemoveInfoCategories(ctx, managerstore.InfoCategoryConversation, "qa-health-1", []string{categoryHealth}))
 	must(s.tagConversation(ctx, "qa-plain-1", []string{categoryFinance}, infoTaggedByAgent, ""))
 	if got := cats("qa-plain-1"); len(got) != 0 {
 		t.Errorf("a category the user took away came back: %v", got)
@@ -151,5 +151,5 @@ func (s *Service) tagConversation(ctx context.Context, sid string, cats []string
 	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), infoCategoryStoreTimeout)
 	defer cancel()
-	return st.AddInfoCategories(wctx, db.InfoCategoryConversation, sid, cats, by, model)
+	return st.AddInfoCategories(wctx, managerstore.InfoCategoryConversation, sid, cats, by, model)
 }

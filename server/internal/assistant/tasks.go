@@ -23,7 +23,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -39,7 +39,7 @@ type PlanReroute = tasks.Reroute
 // PlanTask is one task of a plan, as the assistant proposed it and the user may have edited it.
 type PlanTask struct {
 	seatClaim    *tasks.Start
-	seatLaunch   db.TaskSeatLaunch
+	seatLaunch   managerstore.TaskSeatLaunch
 	seatClosedAt *time.Time
 	seatPrevious []TodoAgent
 	seatReused   bool
@@ -410,7 +410,7 @@ func (s *Service) savePlan(ctx context.Context, p *TaskPlan) error {
 		return nil
 	}
 	raw, _ := json.Marshal(p.Tasks)
-	err := s.taskWorkflow.SavePlan(ctx, db.TaskPlanRow{ID: p.ID, Conversation: p.Conversation, Tasks: raw, State: p.State,
+	err := s.taskWorkflow.SavePlan(ctx, managerstore.TaskPlanRow{ID: p.ID, Conversation: p.Conversation, Tasks: raw, State: p.State,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt})
 	if err == nil {
 		s.invalidatePlanHistory()
@@ -466,7 +466,7 @@ func (s *Service) conversationPlans(ctx context.Context, conversation string) ([
 	return plans, nil
 }
 
-func planFromRow(row db.TaskPlanRow) *TaskPlan {
+func planFromRow(row managerstore.TaskPlanRow) *TaskPlan {
 	return tasks.PlanFromRow[PlanTask](row)
 }
 
@@ -497,7 +497,7 @@ func (s *Service) movePlan(ctx context.Context, p *TaskPlan, from string) (bool,
 		return s.tasks.plans.Move(p, from), nil
 	}
 	raw, _ := json.Marshal(p.Tasks)
-	ok, err := s.taskWorkflow.MovePlan(ctx, db.TaskPlanRow{ID: p.ID, State: p.State, Tasks: raw, UpdatedAt: p.UpdatedAt}, from)
+	ok, err := s.taskWorkflow.MovePlan(ctx, managerstore.TaskPlanRow{ID: p.ID, State: p.State, Tasks: raw, UpdatedAt: p.UpdatedAt}, from)
 	if ok && err == nil {
 		s.invalidatePlanHistory()
 	}
@@ -591,7 +591,7 @@ func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conv
 		if cfg := s.settings(ctx); kind != "today" && conversation == cfg.Main {
 			it.AfterSeq = s.feedTailSeq(ctx, cfg.mainRouteMachine(), conversation)
 		}
-		row := db.FeedRow{ID: it.ID, Conversation: conversation, At: it.At, Kind: kind, Ref: ref, Body: it.Body, AfterSeq: it.AfterSeq}
+		row := managerstore.FeedRow{ID: it.ID, Conversation: conversation, At: it.At, Kind: kind, Ref: ref, Body: it.Body, AfterSeq: it.AfterSeq}
 		if err := st.AppendFeed(ctx, row); err != nil {
 			if have, lookErr := st.FeedItem(ctx, id); once && lookErr == nil && have != nil {
 				return FeedItem{}, false, nil // written meanwhile by another look at the same turn
@@ -756,7 +756,7 @@ func (s *Service) taskRoutes() {
 		switch {
 		case err == nil:
 			apierr.WriteJSON(w, map[string]any{"todo": t})
-		case errors.Is(err, db.ErrTodoNotFound):
+		case errors.Is(err, managerstore.ErrTodoNotFound):
 			apierr.Write(w, http.StatusNotFound, err)
 		case errors.Is(err, errTaskNotRetryable), errors.Is(err, errTaskNotInPlan), errors.Is(err, errMachineOffline), errors.As(err, &refused):
 			apierr.Write(w, http.StatusConflict, err)

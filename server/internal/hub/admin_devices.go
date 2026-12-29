@@ -7,7 +7,7 @@ import (
 
 	"rsc.io/qr"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -18,7 +18,7 @@ func (h *Hub) adminDeviceRoutes(mux *http.ServeMux) {
 		if h.memberRefuses(w) {
 			return
 		}
-		list := []db.DeviceToken{}
+		list := []hubstore.DeviceToken{}
 		if h.store != nil {
 			var err error
 			if list, err = h.store.DeviceTokens(r.Context()); err != nil {

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -33,10 +33,10 @@ func trackConfigService(t *testing.T, f *fakeHub, slug string, cfg assistantwire
 	st := &trackKindMemStore{
 		trackRegistryStore: &trackRegistryStore{
 			memStore: &memStore{},
-			rows: []db.Track{{Slug: slug, Kind: "qa-kind", Title: "QA track", Template: trackTemplateSpace,
+			rows: []managerstore.Track{{Slug: slug, Kind: "qa-kind", Title: "QA track", Template: trackTemplateSpace,
 				DefaultCategories: cfg.DefaultCategories, Revision: 1}},
 		},
-		kinds: []db.TrackKind{{Slug: "qa-kind", Title: "QA kind", Config: raw, Revision: 1}},
+		kinds: []managerstore.TrackKind{{Slug: "qa-kind", Title: "QA kind", Config: raw, Revision: 1}},
 	}
 	s := newServiceOn(t, f, st)
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })

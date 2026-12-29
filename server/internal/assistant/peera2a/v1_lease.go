@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The reverse pull-lease binding: an agent behind a firewall opens no port. With a scoped credential holding
@@ -38,7 +38,7 @@ func leaseTTL(seconds int) (time.Duration, error) {
 var errLeaseMismatch = newError(http.StatusConflict, CodeLeaseMismatch, "lease_id does not hold this task (it lapsed and was pulled again, or was never this task's)")
 
 // leaseTask is a pulled task as A2A: its id and context, submitted, with the messages Persona sent.
-func leaseTask(r db.PeerTask) a2awire.Task {
+func leaseTask(r managerstore.PeerTask) a2awire.Task {
 	return a2awire.Task{ID: r.ID, ContextID: cmpOr(r.ContextID, r.ID),
 		Status:  a2awire.TaskStatusSnapshot{State: a2awire.TaskStateSubmitted, Timestamp: r.UpdatedAt.UTC().Format(time.RFC3339)},
 		History: messages(r)}
@@ -63,10 +63,10 @@ func (d *Domain) Pull(ctx context.Context, peerID string, req a2awire.LeasePullR
 	}
 	var now time.Time
 	out := a2awire.LeasePullResponse{Leases: []a2awire.LeaseGrant{}}
-	var peer db.A2APeer
+	var peer managerstore.A2APeer
 	var observed bool
-	var pulled []db.PeerTask
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	var pulled []managerstore.PeerTask
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		p, found, err := tx.Peer(peerID)
 		if err != nil {
 			return err
@@ -104,7 +104,7 @@ func (d *Domain) Pull(ctx context.Context, peerID string, req a2awire.LeasePullR
 		for _, r := range tasks {
 			r.LeaseID, r.LeaseExpiresAt, r.Attempt = "lse_"+d.random(12), &until, r.Attempt+1
 			r.State, r.A2AState, r.UpdatedAt, r.NextAttemptAt = StateAccepted, string(a2awire.TaskStateSubmitted), now, nil
-			if err := tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, Source: sourceLeaseReport, State: r.State,
+			if err := tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, Source: sourceLeaseReport, State: r.State,
 				Summary: "pulled under " + r.LeaseID, At: now}); err != nil {
 				return err
 			}
@@ -135,7 +135,7 @@ func (d *Domain) Pull(ctx context.Context, peerID string, req a2awire.LeasePullR
 }
 
 // leasedTask finds a task an agent of peer may act on under leaseID.
-func leasedTask(ctx context.Context, tx *db.PeerA2ATx, id string, peer func(string) bool, leaseID string, now time.Time, renew bool) (db.PeerTask, error) {
+func leasedTask(ctx context.Context, tx *managerstore.PeerA2ATx, id string, peer func(string) bool, leaseID string, now time.Time, renew bool) (managerstore.PeerTask, error) {
 	r, found, err := tx.Task(id)
 	if err != nil {
 		return r, err
@@ -175,7 +175,7 @@ func (d *Domain) Renew(ctx context.Context, id string, peer func(string) bool, r
 		return a2awire.LeaseRenewResponse{}, err
 	}
 	var out a2awire.LeaseRenewResponse
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		now := d.now()
 		r, err := leasedTask(ctx, tx, id, peer, req.LeaseID, now, true)
 		if err != nil {
@@ -210,9 +210,9 @@ func (d *Domain) Report(ctx context.Context, id string, peer func(string) bool, 
 	if err != nil {
 		return a2awire.LeaseReportResponse{}, err
 	}
-	var row db.PeerTask
+	var row managerstore.PeerTask
 	out := a2awire.LeaseReportResponse{TaskID: id}
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		now := d.now()
 		r, err := leasedTask(ctx, tx, id, peer, req.LeaseID, now, false)
 		if err != nil {
@@ -254,8 +254,8 @@ func (d *Domain) lapseLeases(ctx context.Context, st Store) {
 	}
 	for _, l := range lapsed {
 		now := d.now()
-		var row db.PeerTask
-		err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+		var row managerstore.PeerTask
+		err := st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 			r, found, err := tx.Task(l.ID)
 			if err != nil || !found || r.State != StateAccepted || r.LeaseExpiresAt == nil || r.LeaseExpiresAt.After(now) {
 				return err
@@ -269,7 +269,7 @@ func (d *Domain) lapseLeases(ctx context.Context, st Store) {
 				r.State, r.UpdatedAt, r.A2AState = StatePending, now, string(a2awire.TaskStateSubmitted)
 			}
 			row = r
-			if err := tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, Source: "persona", State: r.State,
+			if err := tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, Source: "persona", State: r.State,
 				Error: "lease " + r.LeaseID + " ran out", At: now}); err != nil {
 				return err
 			}

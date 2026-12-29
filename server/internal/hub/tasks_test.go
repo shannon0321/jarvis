@@ -16,6 +16,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
@@ -489,7 +490,7 @@ func TestTaskRetryWithTheStore(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if row, err := database.GetTodo(context.Background(), todo.ID); err != nil || row.DoneAt != nil || row.StartError != "" {
+	if row, err := managerstore.New(database.DB).GetTodo(context.Background(), todo.ID); err != nil || row.DoneAt != nil || row.StartError != "" {
 		t.Fatalf("stored todo = %+v %v", row, err)
 	}
 	if p := loadPlan(h, todo.PlanID); p.Tasks[0].Error != "" {

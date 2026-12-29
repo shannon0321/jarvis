@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/signalrule"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -132,7 +132,7 @@ func doneAndReviewed(t *testing.T) (*Service, *fakeHub, Todo) {
 func TestAcceptedPlanTaskStaysClosedOnALateDoneTurn(t *testing.T) {
 	s, f, todo := doneAndReviewed(t)
 	accepted := reviewAndWait(t, s, todo.ID, reviewAccepted)
-	if accepted.DoneBy != db.DoneByReview || accepted.PlanID == "" {
+	if accepted.DoneBy != managerstore.DoneByReview || accepted.PlanID == "" {
 		t.Fatalf("not a plan task accepted by its review: %+v", accepted)
 	}
 	before, judged, receipted := supervisionOf(s, f, todo.ID), judgeCalls(f), receiptCount(t, s)
@@ -250,7 +250,7 @@ func TestAcceptedPlanTaskReopensWhenItsConversationSendsMore(t *testing.T) {
 			}
 			done := time.Now()
 			putTodo(s, Todo{ID: "todo_a", Title: "Write the plan", Origin: "conv1", PlanID: "plan_1", CreatedAt: done.Add(-time.Hour),
-				DoneAt: &done, DoneBy: db.DoneByReview, Supervision: &Supervision{Supervisor: "conv1", State: reviewAccepted},
+				DoneAt: &done, DoneBy: managerstore.DoneByReview, Supervision: &Supervision{Supervisor: "conv1", State: reviewAccepted},
 				Agents: []TodoAgent{{MachineID: "box", SessionID: sid}}})
 			todoEdit := s.todos.Edit()
 			todoEdit.DeactivateAgent([2]string{"box", sid}) // closed: as setTodoRow does
@@ -419,7 +419,7 @@ func TestJudgeClosedTaskStillReopensOnTheNextTurn(t *testing.T) {
 		t.Fatalf("auto done: %v %v", ok, err)
 	}
 	closed := todoNow(s, todo.ID)
-	if closed.DoneAt == nil || closed.DoneBy != db.DoneByAuto {
+	if closed.DoneAt == nil || closed.DoneBy != managerstore.DoneByAuto {
 		t.Fatalf("not closed by the judge: %+v", closed)
 	}
 	waitFor(t, "the clock to pass the judge's close", func() bool { return time.Now().After(*closed.DoneAt) })

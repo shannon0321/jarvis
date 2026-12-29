@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestAnOpenDecisionTellsEachCallerWhatToDo(t *testing.T) {
@@ -43,7 +43,7 @@ func TestTheHubRecordsItsResultsOncePerReviewRound(t *testing.T) {
 		t.Fatal("still due after this round's result")
 	}
 	later := since.Add(time.Hour)
-	if !Due(list, checks, rows, &later, "hub") || !Due(list, checks, []db.TodoCriterion{{Criterion: "page is up", State: Met, At: &later, By: "supervisor:x"}}, &since, "hub") {
+	if !Due(list, checks, rows, &later, "hub") || !Due(list, checks, []managerstore.TodoCriterion{{Criterion: "page is up", State: Met, At: &later, By: "supervisor:x"}}, &since, "hub") {
 		t.Fatal("a new round, or another reviewer's reading, leaves the hub's checks due")
 	}
 }

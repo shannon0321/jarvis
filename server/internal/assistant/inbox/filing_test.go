@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func filingItem(h *inboxHub, id string) *InboxItem {
@@ -147,7 +147,7 @@ func (s *filingProbeStore) PutInboxItem(ctx context.Context, id string, data []b
 	return s.inboxPutFailStore.PutInboxItem(ctx, id, data, updated, done)
 }
 
-func (s *filingProbeStore) PutInboxItems(ctx context.Context, rows []db.InboxRow) error {
+func (s *filingProbeStore) PutInboxItems(ctx context.Context, rows []managerstore.InboxRow) error {
 	return writeLone(ctx, rows, s.batchFail, s.PutInboxItem)
 }
 

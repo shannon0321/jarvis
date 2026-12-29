@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -29,12 +29,12 @@ func TestP13SigAcceptedPointerUnder300BytesPreservesFieldsAndSQLiteProofs(t *tes
 	}
 	now := time.Now().UTC()
 	proofs := make([]string, len(doneWhen))
-	criteria := make([]db.TodoCriterion, len(doneWhen))
+	criteria := make([]managerstore.TodoCriterion, len(doneWhen))
 	structured := make([]assistantwire.CriterionEvidence, len(doneWhen))
 	reviewChecks := make([]ReviewCheck, len(doneWhen))
 	for i, text := range doneWhen {
 		proofs[i] = fmt.Sprintf("FULL_PROOF_%d %s", i+1, strings.Repeat("verified-output-chunk ", 18))
-		criteria[i] = db.TodoCriterion{Criterion: text, State: "met", Evidence: proofs[i], At: &now, By: "supervisor:box/lead9"}
+		criteria[i] = managerstore.TodoCriterion{Criterion: text, State: "met", Evidence: proofs[i], At: &now, By: "supervisor:box/lead9"}
 		structured[i] = assistantwire.CriterionEvidence{
 			CriterionID: text, SubjectFingerprint: fmt.Sprintf("commit:abc%d", i), VerifierID: "box/lead9",
 			Policy: "cacheable", Result: "pass", VerifiedAt: now, TTL: 3600, Proof: proofs[i],
@@ -58,7 +58,7 @@ func TestP13SigAcceptedPointerUnder300BytesPreservesFieldsAndSQLiteProofs(t *tes
 	todoEdit.Item(todo.ID).PRStatus = &TodoPRStatus{URL: prURL, State: "merged"}
 	todoEdit.Close()
 	done := true
-	if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Done: &done}); err != nil {
+	if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -140,7 +140,7 @@ func TestP13SigAcceptedPointerUnder300BytesPreservesFieldsAndSQLiteProofs(t *tes
 	// 4. Red line: unresolved signals (worker_stopped, worker_input, worker_fault) are never pointerized.
 	openTodo := onBoxTask(t, s, "s2", "conv1", false, "Check API contract", "Verify rollback")
 	if _, _, err := s.updateSupervision(ctx, openTodo.ID, func(v *Supervision) bool {
-		v.Criteria = []db.TodoCriterion{{Criterion: v.DoneWhen[0], State: "met", Evidence: "UNRESOLVED_PROOF_ALPHA", At: &now, By: "agent:box/s2"}}
+		v.Criteria = []managerstore.TodoCriterion{{Criterion: v.DoneWhen[0], State: "met", Evidence: "UNRESOLVED_PROOF_ALPHA", At: &now, By: "agent:box/s2"}}
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -243,7 +243,7 @@ func TestP13SupervisorCompletionRequiresMainAndPreservesOrchestrationWakes(t *te
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.editTodo(ctx, dep.ID, db.TodoEdit{After: &[]string{todo.ID}}); err != nil {
+		if _, err := s.editTodo(ctx, dep.ID, managerstore.TodoEdit{After: &[]string{todo.ID}}); err != nil {
 			t.Fatal(err)
 		}
 		leadAccepts(t, s, lead, todo.ID)
@@ -282,7 +282,7 @@ func TestP13SupervisorCompletionRequiresMainAndPreservesOrchestrationWakes(t *te
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.editTodo(ctx, child.ID, db.TodoEdit{PartOf: &parent.ID}); err != nil {
+		if _, err := s.editTodo(ctx, child.ID, managerstore.TodoEdit{PartOf: &parent.ID}); err != nil {
 			t.Fatal(err)
 		}
 		leadAccepts(t, s, lead, child.ID)

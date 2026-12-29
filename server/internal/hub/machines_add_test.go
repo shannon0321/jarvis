@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // addHub is a running hub (its manager has the entries) with TLS (a Persona Link can pair), one confirmed link
 // computer onb-own, and a signed-in phone's token.
-func addHub(t *testing.T) (*Hub, *db.DB, string) {
+func addHub(t *testing.T) (*Hub, *hubstore.Store, string) {
 	t.Helper()
 	h, database := trustHub(t, MachineConfig{ID: "onb-own", Name: "Own", Kind: kindLink})
 	h.devices.entries, h.devices.started = slices.Clone(h.cfg.Machines), true
@@ -401,7 +401,7 @@ func TestAdminDeleteOfAPendingComputer(t *testing.T) {
 		t.Fatal("still pending or still there")
 	}
 	list, err := database.PendingMachines(ctx)
-	if err != nil || slices.ContainsFunc(list, func(p db.PendingMachine) bool { return p.ID == "onb-c" }) {
+	if err != nil || slices.ContainsFunc(list, func(p hubstore.PendingMachine) bool { return p.ID == "onb-c" }) {
 		t.Fatalf("its pending row stays: %v %v", list, err)
 	}
 	if _, ok := h.authenticate(ctx, token); ok {
@@ -495,8 +495,8 @@ type rosterIdents struct {
 	installing string
 }
 
-func (s *rosterIdents) PendingManagerInstalls(context.Context) ([]db.ManagerInstallCode, error) {
-	return []db.ManagerInstallCode{{ManagerID: s.installing, Name: "Waiting", ExpiresAt: time.Now().Add(time.Hour)}}, nil
+func (s *rosterIdents) PendingManagerInstalls(context.Context) ([]hubstore.ManagerInstallCode, error) {
+	return []hubstore.ManagerInstallCode{{ManagerID: s.installing, Name: "Waiting", ExpiresAt: time.Now().Add(time.Hour)}}, nil
 }
 
 // owners is which manager carries which of hub.json's machines, as the hub wrote it (machineOwnersKey).
@@ -652,7 +652,7 @@ func TestAComputerAddedToAManagerThatIsRemoved(t *testing.T) {
 		t.Fatalf("it still takes a pending place: %d pending", h.pendingCount())
 	}
 	rows, err := h.trustStore().PendingMachines(ctx)
-	if err != nil || slices.ContainsFunc(rows, func(p db.PendingMachine) bool { return p.ID == "onb-keep" }) {
+	if err != nil || slices.ContainsFunc(rows, func(p hubstore.PendingMachine) bool { return p.ID == "onb-keep" }) {
 		t.Fatalf("its pending row stays: %v %v", rows, err)
 	}
 	for what, token := range map[string]string{"its Persona Link credential": keptLink, "its pairing code": kept.Token} {

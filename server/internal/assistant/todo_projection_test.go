@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -131,13 +131,13 @@ func TestProjectionReadsTheManagersWords(t *testing.T) {
 	parked.Supervision.Parked = &Parked{Reason: "The venue answers by mail", Until: now.Add(time.Hour), WaitingOn: parkSomeoneElse}
 	pending.Supervision = ledger(reviewPending)
 	cancelled, reported, concern, deployed := base("cancelled"), base("reported"), base("concern"), base("deployed")
-	cancelled.DoneAt, cancelled.DoneBy = ago(1), db.DoneByCancelled
+	cancelled.DoneAt, cancelled.DoneBy = ago(1), managerstore.DoneByCancelled
 	cancelled.Supervision = ledger(reviewCancelled, TaskReview{At: *ago(1), Verdict: reviewCancelled, Note: "Not needed"})
-	reported.DoneAt, reported.DoneBy, reported.Kind = ago(1), db.DoneByReported, db.KindConcern
-	concern.Kind, concern.Delivery = db.KindConcern, &TodoDelivery{State: deliveryLive, At: *ago(2)}
+	reported.DoneAt, reported.DoneBy, reported.Kind = ago(1), managerstore.DoneByReported, managerstore.KindConcern
+	concern.Kind, concern.Delivery = managerstore.KindConcern, &TodoDelivery{State: deliveryLive, At: *ago(2)}
 	deployed.Delivery = &TodoDelivery{State: deliveryLive, At: *ago(2)}
 	auto := base("auto")
-	auto.DoneAt, auto.DoneBy = ago(1), db.DoneByAuto
+	auto.DoneAt, auto.DoneBy = ago(1), managerstore.DoneByAuto
 	asked := func(id, outcome string) listedTodo {
 		a := &todoAsk{Outcome: outcome, Verdict: "Needs your decision", AskedAt: *ago(2), Question: "Which one?"}
 		return listedTodo{Todo: base(id), Ask: a}
@@ -174,7 +174,7 @@ func TestProjectionReadsTheManagersWords(t *testing.T) {
 
 	// Priorities: high, normal, low, in that order within To do.
 	high, normal, low := base("high"), base("normal"), base("low")
-	high.Priority, low.Priority = db.PriorityHigh, db.PriorityLow
+	high.Priority, low.Priority = managerstore.PriorityHigh, managerstore.PriorityLow
 	var facts []projection.Facts
 	for _, td := range []Todo{low, normal, high} {
 		facts = append(facts, projectionFacts(listedTodo{Todo: formatTodo(td)}, nil, nil))

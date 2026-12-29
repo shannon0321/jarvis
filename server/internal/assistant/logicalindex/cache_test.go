@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
-type load func(context.Context) ([]db.LogicalConversation, error)
+type load func(context.Context) ([]managerstore.LogicalConversation, error)
 
-func (l load) LogicalConversations(ctx context.Context) ([]db.LogicalConversation, error) {
+func (l load) LogicalConversations(ctx context.Context) ([]managerstore.LogicalConversation, error) {
 	return l(ctx)
 }
 
@@ -22,13 +22,13 @@ func TestInvalidationDuringReadCannotPublishTheOldGeneration(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var reads atomic.Int32
 	now := func() time.Time { return time.Unix(100, 0) }
-	st := load(func(context.Context) ([]db.LogicalConversation, error) {
+	st := load(func(context.Context) ([]managerstore.LogicalConversation, error) {
 		n := reads.Add(1)
 		if n == 1 {
 			close(entered)
 			<-release
 		}
-		return []db.LogicalConversation{{MachineID: "a", SessionID: "s", Epoch: int64(n)}}, nil
+		return []managerstore.LogicalConversation{{MachineID: "a", SessionID: "s", Epoch: int64(n)}}, nil
 	})
 	read := func() int64 {
 		_, index, err := c.Read(t.Context(), st, now)
@@ -54,9 +54,9 @@ func TestIndexSnapshotResolvesDirectKeysFirstAndExpires(t *testing.T) {
 	var c Cache
 	now := time.Unix(200, 0)
 	calls := 0
-	st := load(func(context.Context) ([]db.LogicalConversation, error) {
+	st := load(func(context.Context) ([]managerstore.LogicalConversation, error) {
 		calls++
-		return []db.LogicalConversation{{MachineID: "a", SessionID: "s"}, {MachineID: "b", SessionID: "s", Segments: []conversationlog.Segment{{MachineID: "a", SessionID: "s"}, {MachineID: "c", SessionID: "s"}}}}, nil
+		return []managerstore.LogicalConversation{{MachineID: "a", SessionID: "s"}, {MachineID: "b", SessionID: "s", Segments: []conversationlog.Segment{{MachineID: "a", SessionID: "s"}, {MachineID: "c", SessionID: "s"}}}}, nil
 	})
 	for range 2 {
 		rows, index, err := c.Read(t.Context(), st, func() time.Time { return now })

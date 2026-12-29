@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extension/host"
 	"github.com/shannon0321/jarvis/server/internal/extmgr/storage"
@@ -16,9 +16,9 @@ import (
 )
 
 type businessStorage interface {
-	ExtensionStorage(context.Context, extension.StorageScope, json.RawMessage, db.StorageUpdate) (any, error)
-	RetainedExtensionStorage(context.Context, extension.StorageScope) ([]db.ExtensionStorageRetained, error)
-	RestoreExtensionStorage(context.Context, extension.StorageScope, string, string, string, json.RawMessage, db.StorageUpdate) error
+	ExtensionStorage(context.Context, extension.StorageScope, json.RawMessage, managerstore.StorageUpdate) (any, error)
+	RetainedExtensionStorage(context.Context, extension.StorageScope) ([]managerstore.ExtensionStorageRetained, error)
+	RestoreExtensionStorage(context.Context, extension.StorageScope, string, string, string, json.RawMessage, managerstore.StorageUpdate) error
 }
 
 func (ps *extensions) storageScope(p *extension.Extension, run string) (storage.Scope, error) {
@@ -105,7 +105,7 @@ func (ps *extensions) storageCall(ctx context.Context, p *extension.Extension, m
 // back as they are: the backend writes nothing for it, and encoding a document
 // of up to storage.DocumentMost would run inside the open transaction, with its
 // locks held.
-func storageCallUpdate(scope storage.Scope, method string, params json.RawMessage) db.StorageUpdate {
+func storageCallUpdate(scope storage.Scope, method string, params json.RawMessage) managerstore.StorageUpdate {
 	return func(raw json.RawMessage, previousRun string) (json.RawMessage, any, bool, error) {
 		state, err := loadBusinessStorage(raw)
 		if err != nil {

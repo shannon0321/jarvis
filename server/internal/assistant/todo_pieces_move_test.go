@@ -4,11 +4,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestTodoPiecesMoveKeepsCrossParentDependencies(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		s := e.s
 		makeTask := func(title string) Todo {
 			pieceTool(t, s, "conv1", "todo_create", map[string]any{"title": title})

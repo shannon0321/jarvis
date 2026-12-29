@@ -12,7 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
@@ -93,7 +93,7 @@ func (s *Service) recoveryState(ctx context.Context, todos []Todo, isWorker bool
 				r.DoneWhen = v.DoneWhen
 			}
 			r.OwnerWait = t.Holds.Owner || len(v.Control.Pauses()) > 0
-			for _, c := range db.AlignTodoCriteria(v.DoneWhen, v.Criteria) {
+			for _, c := range managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria) {
 				r.CriterionStates = append(r.CriterionStates, c.State)
 			}
 		}

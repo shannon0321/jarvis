@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -16,21 +16,21 @@ type archiveFailStore struct {
 	failRead, failWrite bool
 }
 
-func (s *archiveFailStore) SessionArchives(ctx context.Context, machine string) ([]db.SessionArchive, error) {
+func (s *archiveFailStore) SessionArchives(ctx context.Context, machine string) ([]managerstore.SessionArchive, error) {
 	if s.failRead {
 		return nil, errors.New("archive read failed")
 	}
 	return s.fleetMem.SessionArchives(ctx, machine)
 }
 
-func (s *archiveFailStore) SessionArchive(ctx context.Context, machine, session string) (db.SessionArchive, bool, error) {
+func (s *archiveFailStore) SessionArchive(ctx context.Context, machine, session string) (managerstore.SessionArchive, bool, error) {
 	if s.failRead {
-		return db.SessionArchive{}, false, errors.New("archive read failed")
+		return managerstore.SessionArchive{}, false, errors.New("archive read failed")
 	}
 	return s.fleetMem.SessionArchive(ctx, machine, session)
 }
 
-func (s *archiveFailStore) PutSessionArchives(ctx context.Context, rows []db.SessionArchive, wish *db.NativeSessionArchive) error {
+func (s *archiveFailStore) PutSessionArchives(ctx context.Context, rows []managerstore.SessionArchive, wish *managerstore.NativeSessionArchive) error {
 	if s.failWrite {
 		return errors.New("archive write failed")
 	}
@@ -92,14 +92,14 @@ func (s *archiveDeadlineStore) check(ctx context.Context) error {
 	}
 	return context.DeadlineExceeded
 }
-func (s *archiveDeadlineStore) SessionArchives(ctx context.Context, machine string) ([]db.SessionArchive, error) {
+func (s *archiveDeadlineStore) SessionArchives(ctx context.Context, machine string) ([]managerstore.SessionArchive, error) {
 	if s.read {
 		return nil, s.check(ctx)
 	}
 	return s.fleetMem.SessionArchives(ctx, machine)
 }
 
-func (s *archiveDeadlineStore) PutSessionArchives(ctx context.Context, rows []db.SessionArchive, wish *db.NativeSessionArchive) error {
+func (s *archiveDeadlineStore) PutSessionArchives(ctx context.Context, rows []managerstore.SessionArchive, wish *managerstore.NativeSessionArchive) error {
 	if !s.read {
 		return s.check(ctx)
 	}

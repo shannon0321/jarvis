@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // The hub mesh: hubs paired with each other keep a link each (peer_link.go) and flood records of
@@ -35,16 +35,16 @@ type meshState struct {
 	started      time.Time
 	epoch        int64
 	rev          int64
-	links        map[string]*peerLink   // hub id -> its live link
-	records      map[string]*hubRecord  // hub id -> its newest record, this hub's own included
-	seenAt       map[string]time.Time   // hub id -> when its record last arrived or it was reachable
-	peers        map[string]db.Peer     // the paired hubs (peers table)
-	dialers      map[string]*peerDialer // hub id -> the loop dialing it
-	built        []byte                 // the last record this hub published, without its rev
-	publish      bool                   // a publish is scheduled
-	saveAt       time.Time              // records last persisted
-	dirty        bool                   // records changed since
-	saveDeferred bool                   // persist deferred by snapshot pause
+	links        map[string]*peerLink     // hub id -> its live link
+	records      map[string]*hubRecord    // hub id -> its newest record, this hub's own included
+	seenAt       map[string]time.Time     // hub id -> when its record last arrived or it was reachable
+	peers        map[string]hubstore.Peer // the paired hubs (peers table)
+	dialers      map[string]*peerDialer   // hub id -> the loop dialing it
+	built        []byte                   // the last record this hub published, without its rev
+	publish      bool                     // a publish is scheduled
+	saveAt       time.Time                // records last persisted
+	dirty        bool                     // records changed since
+	saveDeferred bool                     // persist deferred by snapshot pause
 
 	group meshGroup // the center and its term (mesh_group.go)
 	// handedTo: the center (and term) this hub last handed its device credentials to (mesh_group.go).
@@ -77,7 +77,7 @@ func (h *Hub) initMesh(ctx context.Context) {
 	ms.mu.Lock()
 	ms.running, ms.ctx, ms.started, ms.epoch = true, ctx, time.Now(), time.Now().UnixNano()
 	ms.links, ms.records, ms.seenAt = map[string]*peerLink{}, map[string]*hubRecord{}, map[string]time.Time{}
-	ms.peers, ms.dialers = map[string]db.Peer{}, map[string]*peerDialer{}
+	ms.peers, ms.dialers = map[string]hubstore.Peer{}, map[string]*peerDialer{}
 	ms.changed, ms.kick = make(chan struct{}), make(chan struct{}, 1)
 	ms.mu.Unlock()
 	go h.viewLoop(ctx)
@@ -458,7 +458,7 @@ func (h *Hub) meshHubs() []meshHub {
 	}
 	ms := &h.mesh
 	ms.mu.Lock()
-	peers := map[string]db.Peer{}
+	peers := map[string]hubstore.Peer{}
 	for id, p := range ms.peers {
 		peers[id] = p
 	}

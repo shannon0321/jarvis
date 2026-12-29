@@ -4,13 +4,13 @@ import (
 	"regexp"
 	"sync/atomic"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // pausedLedgerMove is the store of a test that holds the first ledger write that names a supervisor Agent: the moment
 // of attachSupervisor between linkPlanAgent (the Agent's row exists) and giveToSupervisor (the ledger names it).
 type pausedLedgerMove struct {
-	*db.DB
+	*managerstore.Store
 	s       *Service
 	armed   atomic.Bool
 	entered chan struct{}

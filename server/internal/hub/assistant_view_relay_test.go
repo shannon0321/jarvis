@@ -11,6 +11,8 @@ import (
 	"github.com/shannon0321/jarvis/sdk/go/wire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestAssistantInlineCardActionSurvivesHTTPBusRelay(t *testing.T) {
@@ -22,8 +24,9 @@ func TestAssistantInlineCardActionSurvivesHTTPBusRelay(t *testing.T) {
 	}
 	t.Cleanup(database.Close)
 	h := newTestHub(t)
-	h.store = database
-	connectAssistant(t, h)
+	h.store = hubstore.New(database)
+	mgr := managerstore.New(database)
+	connectAssistant(t, h, mgr)
 	mux := h.routes()
 	for _, item := range []string{"item", "trusted#0", "escaped%value?"} {
 		t.Run(item, func(t *testing.T) {
@@ -31,12 +34,12 @@ func TestAssistantInlineCardActionSurvivesHTTPBusRelay(t *testing.T) {
 			key := wire.AssistantBlockKey(item, 1)
 			at := time.Now().UTC()
 			view := json.RawMessage(`{"fallback":"Choose","sections":[{"items":[{"type":"button","title":"Yes","action":{"id":"yes","reply":"Selected"}}]}]}`)
-			block := db.AssistantViewBlockRow{Conversation: conversation, Key: key, MachineID: "example-machine", ItemID: item, Index: 1, View: view, CreatedAt: at}
-			if _, err := database.RegisterAssistantViewBlock(ctx, block); err != nil {
+			block := managerstore.AssistantViewBlockRow{Conversation: conversation, Key: key, MachineID: "example-machine", ItemID: item, Index: 1, View: view, CreatedAt: at}
+			if _, err := mgr.RegisterAssistantViewBlock(ctx, block); err != nil {
 				t.Fatal(err)
 			}
-			action := db.AssistantViewActionRow{Conversation: conversation, Key: key, MachineID: block.MachineID, Action: "yes", ClientMsgID: "client", MessageID: "relay-message-" + conversation, Text: "Selected", At: at}
-			if _, first, err := database.BeginAssistantViewAction(ctx, action, 1); err != nil || !first {
+			action := managerstore.AssistantViewActionRow{Conversation: conversation, Key: key, MachineID: block.MachineID, Action: "yes", ClientMsgID: "client", MessageID: "relay-message-" + conversation, Text: "Selected", At: at}
+			if _, first, err := mgr.BeginAssistantViewAction(ctx, action, 1); err != nil || !first {
 				t.Fatalf("reserve: %v %v", first, err)
 			}
 			path := "/api/v1/assistant/conversations/" + conversation + "/views/" + url.PathEscape(key) + "/actions"

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -138,7 +138,7 @@ func TestLogicalAbsorptionFailsClosedOnConflictingRootsAndDeletion(t *testing.T)
 	if err := st.AdoptConversation(ctx, "connected", "target-chat", "conflicting-root", "codex", "h3"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := s.logicalCaller(ctx, "connected", "target-chat"); !errors.Is(err, db.ErrConversationEpoch) {
+	if _, _, _, err := s.logicalCaller(ctx, "connected", "target-chat"); !errors.Is(err, managerstore.ErrConversationEpoch) {
 		t.Fatalf("conflicting roots granted authority: %v", err)
 	}
 	s.logicalChanged()
@@ -160,7 +160,7 @@ func TestLogicalAbsorptionFailsClosedOnConflictingRootsAndDeletion(t *testing.T)
 	}
 }
 
-func absorbedPair(t *testing.T) (*Service, *fakeHub, *db.DB, *logicalAbsorbedDevices) {
+func absorbedPair(t *testing.T) (*Service, *fakeHub, *managerstore.Store, *logicalAbsorbedDevices) {
 	t.Helper()
 	s, f, st, _ := logicalPair(t, "codex")
 	activatePair(t, st)

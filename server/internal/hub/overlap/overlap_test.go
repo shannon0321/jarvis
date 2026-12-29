@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // A database the build itself migrated is unchanged by it; one recorded by a newer build, one recorded with another
@@ -23,7 +23,7 @@ func TestCheckTellsWhetherTheBuildChangesTheSchema(t *testing.T) {
 	fresh := func(t *testing.T) string {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), "hub.sqlite")
-		d, err := db.Open(ctx, path, db.HubSet)
+		d, err := hubstore.Open(ctx, path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,7 +32,7 @@ func TestCheckTellsWhetherTheBuildChangesTheSchema(t *testing.T) {
 	}
 	edit := func(t *testing.T, path, statement string) {
 		t.Helper()
-		d, err := db.Attach(ctx, path, db.HubSet)
+		d, err := hubstore.Attach(ctx, path)
 		if err != nil {
 			t.Fatal(err)
 		}

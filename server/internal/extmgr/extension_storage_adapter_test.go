@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extension/denohost"
 	"github.com/shannon0321/jarvis/server/internal/extension/host"
@@ -26,16 +26,16 @@ import (
 // adapter under an injected Node transport. They are not Deno sandbox acceptance
 // or a database-server restart; installed Deno acceptance runs separately.
 type storageFaultStore struct {
-	*db.DB
+	*managerstore.Store
 	loseAck atomic.Bool
 	refuse  atomic.Bool
 }
 
-func (s *storageFaultStore) ExtensionStorage(ctx context.Context, scope extension.StorageScope, initial json.RawMessage, update db.StorageUpdate) (any, error) {
+func (s *storageFaultStore) ExtensionStorage(ctx context.Context, scope extension.StorageScope, initial json.RawMessage, update managerstore.StorageUpdate) (any, error) {
 	if s.refuse.Load() {
 		return nil, errors.New("fixture database unavailable")
 	}
-	value, err := s.DB.ExtensionStorage(ctx, scope, initial, update)
+	value, err := s.Store.ExtensionStorage(ctx, scope, initial, update)
 	if err == nil && s.loseAck.Swap(false) {
 		return nil, &extension.CommitUnknownError{Err: errors.New("fixture acknowledgment lost after real commit")}
 	}
@@ -67,9 +67,9 @@ func storageAdapterProgram(t *testing.T) (string, string, string) {
 	return program, adapter, facade
 }
 
-func openStorageSQLite(t *testing.T, path string) *db.DB {
+func openStorageSQLite(t *testing.T, path string) *managerstore.Store {
 	t.Helper()
-	database, err := db.Open(t.Context(), path, db.ManagerSet)
+	database, err := managerstore.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func openStorageSQLite(t *testing.T, path string) *db.DB {
 	return database
 }
 
-func storageSQLiteFixture(t *testing.T) (*db.DB, string) {
+func storageSQLiteFixture(t *testing.T) (*managerstore.Store, string) {
 	t.Helper()
 	path := dbtest.Path(t)
 	return openStorageSQLite(t, path), path
@@ -145,7 +145,7 @@ func storageExpectCode(t *testing.T, err error, code string) {
 
 func TestStorageSourceAdapterRealSQLiteLostAckAndSaveFailure(t *testing.T) {
 	database, _ := storageSQLiteFixture(t)
-	backend := &storageFaultStore{DB: database}
+	backend := &storageFaultStore{Store: database}
 	program, adapter, facade := storageAdapterProgram(t)
 	_, process := storageProcessManager(t, backend, program, adapter, facade)
 	absent := ""
@@ -185,7 +185,7 @@ func TestStorageSourceAdapterRealSQLiteLostAckAndSaveFailure(t *testing.T) {
 
 func TestStorageSourceAdapterRecreatedManagerFencesOldWorkerAndRecoversPending(t *testing.T) {
 	database, path := storageSQLiteFixture(t)
-	backend := &storageFaultStore{DB: database}
+	backend := &storageFaultStore{Store: database}
 	program, adapter, facade := storageAdapterProgram(t)
 	h, old := storageProcessManager(t, backend, program, adapter, facade)
 	var result wire.StorageTransactionResult
@@ -203,7 +203,7 @@ func TestStorageSourceAdapterRecreatedManagerFencesOldWorkerAndRecoversPending(t
 		t.Fatal("claim failed", claimed, err)
 	}
 	other := openStorageSQLite(t, path)
-	_, next := storageProcessManager(t, &storageFaultStore{DB: other}, program, adapter, facade)
+	_, next := storageProcessManager(t, &storageFaultStore{Store: other}, program, adapter, facade)
 	var entry wire.StorageEntry
 	if err := storageProcessCall(t, next, "storage.get", wire.StorageKeyParams{Key: "state/progress"}, &entry); err != nil || entry.Data != request.Operations[0].Data {
 		t.Fatal("recreated manager/pool lost committed progress", entry, err)

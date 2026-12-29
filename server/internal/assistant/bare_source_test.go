@@ -15,7 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -30,8 +30,8 @@ const bareConversation = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 type bareSource struct {
 	s            *Service
 	f            *fakeHub
-	d            *db.DB
-	c            *db.LogicalConversation
+	d            *managerstore.Store
+	c            *managerstore.LogicalConversation
 	earlier      *historyRuntime // the stretch before, lines 1 to 6
 	store, other string
 	steps        int
@@ -294,7 +294,7 @@ func TestNoHandoverStartsOnABareSource(t *testing.T) {
 	for _, method := range []string{"assistant.segment.restore", "assistant.segment.retire"} {
 		b.f.answerNode(method, func(string, json.RawMessage) (any, error) { return map[string]bool{"ok": true}, nil })
 	}
-	pick := func(id string) (*db.LogicalConversation, error) {
+	pick := func(id string) (*managerstore.LogicalConversation, error) {
 		_, picked := b.s.beginLogicalSwitch(ctx, b.c.MachineID, b.c.SessionID, logicalSwitchRequest{OperationID: id, ExpectedEpoch: b.c.Epoch, MachineID: b.c.MachineID, Launcher: "claude"})
 		c, err := b.d.LogicalConversation(ctx, b.c.MachineID, b.c.SessionID)
 		if err == nil && picked == nil {
@@ -335,7 +335,7 @@ func TestABareSourceIsKnownWhileTheStoredEndIsNot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := b.d.PutConversationPage(ctx, db.ConversationPage{MachineID: b.c.MachineID, SessionID: active.SessionID, History: h.History, ExpectedHistory: h.History, Revision: h.Revision + 1, ThroughSeq: 2}); err != nil {
+	if err := b.d.PutConversationPage(ctx, managerstore.ConversationPage{MachineID: b.c.MachineID, SessionID: active.SessionID, History: h.History, ExpectedHistory: h.History, Revision: h.Revision + 1, ThroughSeq: 2}); err != nil {
 		t.Fatal(err)
 	}
 	if h, err = b.d.ConversationHistory(ctx, b.c.MachineID, active.SessionID); err != nil || h.TailSeq != nil || h.End() != 4 {

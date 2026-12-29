@@ -23,6 +23,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
 
@@ -451,7 +452,7 @@ func (r *rosterSettings) Setting(ctx context.Context, key string, out any) (bool
 func TestRosterKeptAMoment(t *testing.T) {
 	h, srv, store := newBusHub(t)
 	busToken(t, h, "m-0b0b0b", "B")
-	reads := &rosterSettings{rosterReads: &rosterReads{DB: store}}
+	reads := &rosterSettings{rosterReads: &rosterReads{Store: store}}
 	h.bus.idents = reads
 	managers := func() (int, []string) {
 		t.Helper()
@@ -545,7 +546,7 @@ func TestManagerInstallScriptCarriesChecksums(t *testing.T) {
 
 // revokeDuringJoin holds a staged join in a write transaction while another
 // request revokes the manager. The revoke must remove the staged identity and code.
-func revokeDuringJoin(t *testing.T, h *Hub, store *db.DB, id, code string) {
+func revokeDuringJoin(t *testing.T, h *Hub, store *hubstore.Store, id, code string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

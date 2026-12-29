@@ -15,7 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/a2acard"
 	"github.com/shannon0321/jarvis/server/internal/a2aengine"
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
 
@@ -44,7 +44,7 @@ func (d *Domain) judgeSend(ctx context.Context, o Origin, req DelegateRequest) (
 
 // admit puts what a registered Agent says about task r to the A2AReceived rules and returns what to keep of words.
 // Whatever a peer says is untrusted, and work a rule may make no more of (dispatch generation 1).
-func (d *Domain) admit(ctx context.Context, r db.PeerTask, words string, other []string) (string, error) {
+func (d *Domain) admit(ctx context.Context, r managerstore.PeerTask, words string, other []string) (string, error) {
 	cause := hookwire.CausalContext{RootID: "xa2a-" + r.ID, DispatchGen: 1, Trust: hookwire.TrustExternalUntrusted}
 	words, err := d.deps.Hooks.Admit(ctx, r.MachineID, r.SessionID, cause, hookwire.A2APayload{PeerKind: hookwire.PeerExternal,
 		PeerID: r.PeerID, Intent: r.Intent, Text: words,
@@ -58,7 +58,7 @@ func (d *Domain) admit(ctx context.Context, r db.PeerTask, words string, other [
 
 // admitCallback puts the words of rep, a report on task r, to the A2AReceived rules and writes in it what they keep.
 // The words are its summary, or its error when it has no summary; the rest it says goes beside them.
-func (d *Domain) admitCallback(ctx context.Context, r db.PeerTask, rep *Report) error {
+func (d *Domain) admitCallback(ctx context.Context, r managerstore.PeerTask, rep *Report) error {
 	words, other := &rep.Summary, []string{rep.Error}
 	if strings.TrimSpace(rep.Summary) == "" && strings.TrimSpace(rep.Error) != "" {
 		words, other = &rep.Error, nil
@@ -86,8 +86,8 @@ func (d *Domain) admitLease(ctx context.Context, id string, peer func(string) bo
 	if err != nil {
 		return err
 	}
-	var r db.PeerTask
-	if err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	var r managerstore.PeerTask
+	if err := st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		var err error
 		r, err = leasedTask(ctx, tx, id, peer, req.LeaseID, d.now(), false)
 		return err

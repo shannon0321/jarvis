@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Book is the Inbox core's side: the items as stored (JSON of the Inbox's item), one item, and filing one.
@@ -29,10 +29,10 @@ type Book interface {
 	SetInboxItemDone(ctx context.Context, id string, done bool) error
 }
 
-// Store keeps the triage records (satisfied by *db.DB).
+// Store keeps the triage records (satisfied by *managerstore.Store).
 type Store interface {
-	InboxTriages(ctx context.Context, ids []string) (map[string]db.InboxTriage, error)
-	PutInboxTriage(ctx context.Context, t db.InboxTriage) error
+	InboxTriages(ctx context.Context, ids []string) (map[string]managerstore.InboxTriage, error)
+	PutInboxTriage(ctx context.Context, t managerstore.InboxTriage) error
 }
 
 // Flow is what handled the items (assistant/inboxconsumers).

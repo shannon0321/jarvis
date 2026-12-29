@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 type countedTokenStore struct {
@@ -23,14 +23,14 @@ type countedTokenStore struct {
 	lookups atomic.Int32
 }
 
-func (s *countedTokenStore) DeviceTokenByHash(ctx context.Context, hash string) (*db.DeviceToken, error) {
+func (s *countedTokenStore) DeviceTokenByHash(ctx context.Context, hash string) (*hubstore.DeviceToken, error) {
 	s.lookups.Add(1)
 	return s.tokenStore.DeviceTokenByHash(ctx, hash)
 }
 
 func TestAuthRateLimitBeforeDatabase(t *testing.T) {
 	h := newTestHub(t)
-	s := &countedTokenStore{tokenStore: &tokenStore{rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}}
+	s := &countedTokenStore{tokenStore: &tokenStore{rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}}
 	h.store = s
 	h.cfg.Security = SecurityConfig{AuthFailures: 2, AuthBlockSeconds: 120}
 	mux := h.routes()
@@ -54,7 +54,7 @@ func TestAuthRateLimitBeforeDatabase(t *testing.T) {
 	if s.lookups.Load() != before+1 {
 		t.Fatal("different /64 was blocked")
 	}
-	if err := s.CreateDeviceToken(context.Background(), db.DeviceToken{ID: "dev_test", Role: roleFull}, hashToken("jd_valid")); err != nil {
+	if err := s.CreateDeviceToken(context.Background(), hubstore.DeviceToken{ID: "dev_test", Role: roleFull}, hashToken("jd_valid")); err != nil {
 		t.Fatal(err)
 	}
 	w = securityRequest(mux, "GET", "/api/v1/machines", "jd_valid", "", "198.51.100.1:1", true)
@@ -123,7 +123,7 @@ func TestAuthLimiterWindowExpiryAndCapacity(t *testing.T) {
 func TestNegativeTokenCacheBound(t *testing.T) {
 	h := newTestHub(t)
 	h.cfg.Security.AuthCacheEntries = 8
-	h.store = &tokenStore{rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+	h.store = &tokenStore{rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 	for i := 0; i < 40; i++ {
 		if _, ok := h.authenticate(context.Background(), fmt.Sprintf("jd_bad_%d", i)); ok {
 			t.Fatal("invalid token accepted")

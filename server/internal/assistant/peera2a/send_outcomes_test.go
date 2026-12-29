@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
@@ -118,7 +118,7 @@ func TestASendAwaitingTheOwnersApprovalReadsAsFailed(t *testing.T) {
 	a.set("securityRequirements", []any{})
 	f := v1Fixture(t, a)
 	f.standardPeer(t, "desk", a, nil)
-	if err := f.st.PeerA2ATransaction(context.Background(), func(tx *db.PeerA2ATx) error {
+	if err := f.st.PeerA2ATransaction(context.Background(), func(tx *managerstore.PeerA2ATx) error {
 		p, _, err := tx.Peer("desk")
 		if err != nil {
 			return err
@@ -170,7 +170,7 @@ func TestASendToAPullingAgentWaits(t *testing.T) {
 	}
 	now, saved, task := sendAndRead(t, f, `{"session_id":"peer:lab","text":"Run the benchmark"}`)
 	reads(t, now, saved, "waiting", "Lab box")
-	if err := f.st.PeerA2ATransaction(context.Background(), func(tx *db.PeerA2ATx) error {
+	if err := f.st.PeerA2ATransaction(context.Background(), func(tx *managerstore.PeerA2ATx) error {
 		r, _, err := tx.Task(task)
 		if err != nil {
 			return err

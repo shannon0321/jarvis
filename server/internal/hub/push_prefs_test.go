@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // heldPrefs is deviceRows whose first prefs write waits for release (a slow database row), closing entered as it starts.
@@ -33,10 +33,10 @@ func (s *heldPrefs) SetDevicePrefs(ctx context.Context, id, credential string, p
 // rosterOf is a roster of the given identities with no default manager picked (the rest of managerStore is unused).
 type rosterOf struct {
 	managerStore
-	ids []db.BusIdentity
+	ids []hubstore.BusIdentity
 }
 
-func (r rosterOf) BusIdentities(context.Context) ([]db.BusIdentity, error) { return r.ids, nil }
+func (r rosterOf) BusIdentities(context.Context) ([]hubstore.BusIdentity, error) { return r.ids, nil }
 
 func (rosterOf) Setting(context.Context, string, any) (bool, error) { return false, nil }
 
@@ -52,8 +52,8 @@ func TestPrefsConcurrentPartialPutsBothApply(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHub(t)
-			h.bus.idents = rosterOf{ids: []db.BusIdentity{{ID: "m-0b0b0b", Role: bus.RoleManager}}}
-			store := &heldPrefs{deviceRows: &deviceRows{rows: map[string]db.Device{}},
+			h.bus.idents = rosterOf{ids: []hubstore.BusIdentity{{ID: "m-0b0b0b", Role: bus.RoleManager}}}
+			store := &heldPrefs{deviceRows: &deviceRows{rows: map[string]hubstore.Device{}},
 				entered: make(chan struct{}), release: make(chan struct{})}
 			h.push.store = store
 			release := sync.OnceFunc(func() { close(store.release) })

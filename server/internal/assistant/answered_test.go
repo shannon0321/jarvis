@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -274,13 +274,13 @@ func TestWhatTheOwnerAnswersIsKeptInMainWhoeverItGoesTo(t *testing.T) {
 	if again, _ := answeredIn(t, s, root.Origin); len(again) != 1 {
 		t.Fatalf("records after delivery: %d", len(again))
 	}
-	if rows, err := s.todoFeed(ctx, root.ID, false); err != nil || slices.ContainsFunc(rows, func(r db.FeedRow) bool { return r.Kind == feedAnswered }) {
+	if rows, err := s.todoFeed(ctx, root.ID, false); err != nil || slices.ContainsFunc(rows, func(r managerstore.FeedRow) bool { return r.Kind == feedAnswered }) {
 		t.Fatalf("the to-do's feed has the answer twice: %+v %v", rows, err)
 	}
 }
 
 // todoFeed reads the to-do's audit items for the answer and inbox forward tests.
-func (s *Service) todoFeed(ctx context.Context, id string, ext bool) ([]db.FeedRow, error) {
+func (s *Service) todoFeed(ctx context.Context, id string, ext bool) ([]managerstore.FeedRow, error) {
 	kinds := todoScopeFeedKinds
 	if ext {
 		kinds = slices.DeleteFunc(slices.Clone(kinds), func(kind string) bool { return kind == feedAnswered })

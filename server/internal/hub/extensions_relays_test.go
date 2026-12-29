@@ -19,7 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // relayStreams is a fake manager's extension that says which relay stream each request came on (X-Test-Relay):
@@ -276,7 +276,7 @@ func TestRelayStreamsEndWithTheManagersConnection(t *testing.T) {
 func TestRelayPoolFollowsTheManagersConnection(t *testing.T) {
 	h := newTestHub(t)
 	const id = "m1"
-	c1, c2 := &busConn{ident: db.BusIdentity{ID: id}}, &busConn{ident: db.BusIdentity{ID: id}}
+	c1, c2 := &busConn{ident: hubstore.BusIdentity{ID: id}}, &busConn{ident: hubstore.BusIdentity{ID: id}}
 	setCurrent := func(c *busConn) {
 		h.bus.mu.Lock()
 		defer h.bus.mu.Unlock()

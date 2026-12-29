@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
@@ -24,7 +24,7 @@ func (s *Domain) started(ctx context.Context, ref Ref, task string, since time.T
 		return nil, nil
 	}
 	owner := SessionCaller(ref).Owner
-	var rows []db.A2ARow
+	var rows []managerstore.A2ARow
 	if task != "" {
 		rows, err = st.A2ATaskStarts(ctx, owner, task, since)
 	} else {
@@ -48,7 +48,7 @@ func (s *Domain) started(ctx context.Context, ref Ref, task string, since time.T
 
 // TaskSpawnOrigins loads authenticated A2A correspondence for available, unassigned sessions before task writes.
 func (s *Domain) TaskSpawnOrigins(ctx context.Context, machine string, list []proto.Session,
-	worker func(Ref, time.Time) (todo string, assigned bool)) []db.A2ALaunchOrigin {
+	worker func(Ref, time.Time) (todo string, assigned bool)) []managerstore.A2ALaunchOrigin {
 	var targets []string
 	for _, session := range list {
 		if _, assigned := worker(Ref{machine, session.SessionID}, time.Time{}); !assigned && session.SpawnFrom == "" &&
@@ -90,12 +90,12 @@ func peerName(label, words string) string {
 }
 
 // AnnotateTaskSpawns attaches the existing spawn marker after task membership is fenced by the caller.
-func AnnotateTaskSpawns(machine string, list []proto.Session, rows []db.A2ALaunchOrigin,
+func AnnotateTaskSpawns(machine string, list []proto.Session, rows []managerstore.A2ALaunchOrigin,
 	worker func(Ref, time.Time) (string, bool)) []proto.Session {
 	if len(rows) == 0 {
 		return list
 	}
-	origins := make(map[Ref]db.A2ALaunchOrigin, len(rows))
+	origins := make(map[Ref]managerstore.A2ALaunchOrigin, len(rows))
 	for _, row := range rows {
 		origins[Ref{row.Machine, row.Session}] = row
 	}

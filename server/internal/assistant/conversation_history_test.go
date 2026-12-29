@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -78,7 +78,7 @@ func (rt *historyRuntime) page(_ string, raw json.RawMessage) (any, error) {
 		"has_more": hasMore, "more_after": more}, nil
 }
 
-func historyFixture(t *testing.T, logs ...func(string, ...any)) (*Service, *fakeHub, *db.DB, *historyRuntime) {
+func historyFixture(t *testing.T, logs ...func(string, ...any)) (*Service, *fakeHub, *managerstore.Store, *historyRuntime) {
 	t.Helper()
 	database := todoTestDB(t)
 	logf := testLogf(t)

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -151,7 +151,7 @@ type failTodoLoadStore struct {
 	block <-chan struct{}
 }
 
-func (st *failTodoLoadStore) ListTodos(ctx context.Context) ([]db.TodoRow, error) {
+func (st *failTodoLoadStore) ListTodos(ctx context.Context) ([]managerstore.TodoRow, error) {
 	if st.block != nil {
 		select {
 		case <-ctx.Done():
@@ -167,7 +167,7 @@ func (st *failTodoLoadStore) ListTodos(ctx context.Context) ([]db.TodoRow, error
 // after a missing exact id fail closed.
 func TestAdoptFailsClosedWhenTheTodoBookCannotLoad(t *testing.T) {
 	st := &failTodoLoadStore{profileTaskStore: &profileTaskStore{
-		memStore: &memStore{vals: map[string][]byte{}}, plans: map[string]db.TaskPlanRow{},
+		memStore: &memStore{vals: map[string][]byte{}}, plans: map[string]managerstore.TaskPlanRow{},
 	}}
 	f := newFakeHub()
 	f.sessions["box"] = nil
@@ -191,7 +191,7 @@ func TestAdoptFailsClosedWhenTheTodoBookCannotLoad(t *testing.T) {
 func TestTaskStartFinalAdoptionBoundsTheTodoLoad(t *testing.T) {
 	release := make(chan struct{})
 	st := &failTodoLoadStore{profileTaskStore: &profileTaskStore{
-		memStore: &memStore{vals: map[string][]byte{}}, plans: map[string]db.TaskPlanRow{},
+		memStore: &memStore{vals: map[string][]byte{}}, plans: map[string]managerstore.TaskPlanRow{},
 	}}
 	f := newFakeHub()
 	f.sessions["box"] = nil

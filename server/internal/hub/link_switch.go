@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -169,8 +169,8 @@ func (s *linkSwitches) hold(mids []string, now time.Time) (func(), error) {
 // linkSwitchAudit reads the switches' rows of the computers' audit (db.DB; machine_trust.go writes them). A store
 // without it keeps no audit: this hub's memory is all there is then.
 type linkSwitchAudit interface {
-	LinkSwitchLatest(ctx context.Context, machine string) (*db.LinkSwitchRow, error)
-	LinkSwitchHistory(ctx context.Context, machine, operation string) ([]db.LinkSwitchRow, error)
+	LinkSwitchLatest(ctx context.Context, machine string) (*hubstore.LinkSwitchRow, error)
+	LinkSwitchHistory(ctx context.Context, machine, operation string) ([]hubstore.LinkSwitchRow, error)
 }
 
 func (h *Hub) switchAudit() linkSwitchAudit {

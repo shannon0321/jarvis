@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 const deviceSessionRetention = 14 * 24 * time.Hour
@@ -100,7 +100,7 @@ func (h *Hub) deviceSessionConnected(r *http.Request, c *client) *deviceSessionC
 	defer h.quiesce.end()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	id, err := h.store.InsertDeviceSession(ctx, db.DeviceSession{DeviceID: p.ID,
+	id, err := h.store.InsertDeviceSession(ctx, hubstore.DeviceSession{DeviceID: p.ID,
 		ConnectedAt: time.Now(), Source: source, HeartbeatInterval: defaultHeartbeat().Interval})
 	if err != nil {
 		h.logf("insert device session: %v", err)

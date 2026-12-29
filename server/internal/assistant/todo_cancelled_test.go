@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -18,7 +18,7 @@ func TestClosedTaskSettlesOnlyItsStoppedLegacyGoal(t *testing.T) {
 	done := start.Add(time.Minute)
 	criteria := []string{"Run the\nregression tests"}
 	goal := &proto.GoalInfo{Objective: strings.Join(strings.Fields(prompts.RenderTaskGoal(criteria)), " "), Status: proto.GoalActive, UpdatedAt: start}
-	for _, spec := range []struct{ id, verdict string }{{"accepted", db.DoneByReview}, {"cancelled", db.DoneByCancelled}, {"working", db.DoneByReview}, {"unrelated", db.DoneByReview}, {"new-goal", db.DoneByReview}, {"claude", db.DoneByReview}} {
+	for _, spec := range []struct{ id, verdict string }{{"accepted", managerstore.DoneByReview}, {"cancelled", managerstore.DoneByCancelled}, {"working", managerstore.DoneByReview}, {"unrelated", managerstore.DoneByReview}, {"new-goal", managerstore.DoneByReview}, {"claude", managerstore.DoneByReview}} {
 		putTodo(s, Todo{ID: spec.id, CreatedAt: start, DoneAt: &done, DoneBy: spec.verdict,
 			Agents: []TodoAgent{{MachineID: "box", SessionID: spec.id}}, Supervision: &Supervision{DoneWhen: criteria}})
 	}
@@ -51,11 +51,11 @@ func TestCancelledTodoCarriesItsTimeAndReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored := todoNow(s, todo.ID)
-	if stored.DoneBy != db.DoneByCancelled || stored.DoneAt == nil {
+	if stored.DoneBy != managerstore.DoneByCancelled || stored.DoneAt == nil {
 		t.Fatalf("stored cancellation = %+v", stored)
 	}
 	got := listedTodos(t, s)[todo.ID]
-	if got["done_by"] != db.DoneByReview || got["cancelled_reason"] != "用户改期，不再本轮做" {
+	if got["done_by"] != managerstore.DoneByReview || got["cancelled_reason"] != "用户改期，不再本轮做" {
 		t.Fatalf("listed cancellation = %+v", got)
 	}
 	if got["cancelled_at"] == nil || got["cancelled_at"] != got["done_at"] {
@@ -68,11 +68,11 @@ func TestCancelledTodoCarriesItsTimeAndReason(t *testing.T) {
 func TestLegacyCancelledTodoCarriesItsTimeAndReason(t *testing.T) {
 	s, _, _ := newSupervisedService(t)
 	done := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
-	putTodo(s, Todo{ID: "legacy_cancelled", Title: "旧方案停止", Origin: "conv1", DoneAt: &done, DoneBy: db.DoneByReview,
+	putTodo(s, Todo{ID: "legacy_cancelled", Title: "旧方案停止", Origin: "conv1", DoneAt: &done, DoneBy: managerstore.DoneByReview,
 		Supervision: &Supervision{Supervisor: "conv1", State: reviewCancelled,
 			Reviews: []TaskReview{{Verdict: reviewCancelled, Note: "由新方案接手"}}}})
 	got := listedTodos(t, s)["legacy_cancelled"]
-	if got["done_by"] != db.DoneByReview || got["cancelled_reason"] != "由新方案接手" {
+	if got["done_by"] != managerstore.DoneByReview || got["cancelled_reason"] != "由新方案接手" {
 		t.Fatalf("legacy listed cancellation = %+v", got)
 	}
 	if got["cancelled_at"] == nil || got["cancelled_at"] != got["done_at"] {
@@ -90,11 +90,11 @@ func TestCancelledReopenedAndCompletedIsNotCancelled(t *testing.T) {
 	}{
 		{name: "user", doneBy: "", finish: func(t *testing.T, s *Service, id string) {
 			done := true
-			if _, err := s.editTodo(context.Background(), id, db.TodoEdit{Done: &done}); err != nil {
+			if _, err := s.editTodo(context.Background(), id, managerstore.TodoEdit{Done: &done}); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{name: "automatic", doneBy: db.DoneByAuto, finish: func(t *testing.T, s *Service, id string) {
+		{name: "automatic", doneBy: managerstore.DoneByAuto, finish: func(t *testing.T, s *Service, id string) {
 			if ok, err := s.autoDoneTodo(context.Background(), id, "finished after reopening", time.Now()); err != nil || !ok {
 				t.Fatalf("automatic completion: ok %v, err %v", ok, err)
 			}
@@ -107,7 +107,7 @@ func TestCancelledReopenedAndCompletedIsNotCancelled(t *testing.T) {
 				t.Fatal(err)
 			}
 			reopen := false
-			if _, err := s.editTodo(context.Background(), todo.ID, db.TodoEdit{Done: &reopen}); err != nil {
+			if _, err := s.editTodo(context.Background(), todo.ID, managerstore.TodoEdit{Done: &reopen}); err != nil {
 				t.Fatal(err)
 			}
 			if cur := todoNow(s, todo.ID); cur.DoneAt != nil || cur.DoneBy != "" || cur.Supervision.State != "" || cur.Supervision.LastReview().Verdict != reviewCancelled {

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // A cancelled task must never read as "done" in the assistant's snapshot, whichever marker records the cancellation
@@ -19,10 +19,10 @@ func TestTaskStateDistinguishesCancelledFromDone(t *testing.T) {
 		name string
 		todo Todo
 	}{
-		{"cancelled completion marker", Todo{ID: "t_marker", DoneAt: &done, DoneBy: db.DoneByCancelled, Origin: "conv1"}},
+		{"cancelled completion marker", Todo{ID: "t_marker", DoneAt: &done, DoneBy: managerstore.DoneByCancelled, Origin: "conv1"}},
 		{"cancelled_at timestamp", Todo{ID: "t_stamp", DoneAt: &done, CancelledAt: &done, Origin: "conv1"}},
 		// DoneBy is a review, so only the supervision verdict makes this one cancelled: exercises that operand alone.
-		{"supervision cancel verdict", Todo{ID: "t_ledger", DoneAt: &done, DoneBy: db.DoneByReview,
+		{"supervision cancel verdict", Todo{ID: "t_ledger", DoneAt: &done, DoneBy: managerstore.DoneByReview,
 			Supervision: &Supervision{State: reviewCancelled}, Origin: "conv1"}},
 	}
 	for _, c := range cancelledCases {
@@ -42,8 +42,8 @@ func TestTaskStateDistinguishesCancelledFromDone(t *testing.T) {
 		name string
 		todo Todo
 	}{
-		{"hub auto-completed", Todo{ID: "t_auto", DoneAt: &done, DoneBy: db.DoneByAuto, Origin: "conv1"}},
-		{"closed by a review acceptance", Todo{ID: "t_review", DoneAt: &done, DoneBy: db.DoneByReview,
+		{"hub auto-completed", Todo{ID: "t_auto", DoneAt: &done, DoneBy: managerstore.DoneByAuto, Origin: "conv1"}},
+		{"closed by a review acceptance", Todo{ID: "t_review", DoneAt: &done, DoneBy: managerstore.DoneByReview,
 			Supervision: &Supervision{State: reviewAccepted}, Origin: "conv1"}},
 		{"finished by the user by hand", Todo{ID: "t_user", DoneAt: &done, Origin: "conv1"}},
 	}
@@ -76,7 +76,7 @@ func TestReopenedAndRefinishedTaskReadsAsDone(t *testing.T) {
 	}
 
 	// A task cancelled again after the reopen gets a fresh marker, which wins and reads as cancelled once more.
-	recancelled := Todo{ID: "t_recancel", DoneAt: &done, DoneBy: db.DoneByCancelled,
+	recancelled := Todo{ID: "t_recancel", DoneAt: &done, DoneBy: managerstore.DoneByCancelled,
 		Supervision: &Supervision{State: reviewCancelled}, Origin: "conv1"}
 	if got := taskState(recancelled, nil); got != "cancelled" {
 		t.Fatalf("a re-cancelled task reads as %q, want cancelled", got)

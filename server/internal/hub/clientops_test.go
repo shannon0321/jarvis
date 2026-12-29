@@ -11,17 +11,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 type clientOpsStore struct {
 	sharedStore
 	mu   sync.Mutex
-	ops  map[string]db.ClientOp
+	ops  map[string]hubstore.ClientOp
 	read chan struct{}
 }
 
-func (s *clientOpsStore) BeginClientOp(_ context.Context, op db.ClientOp) (*db.ClientOp, bool, error) {
+func (s *clientOpsStore) BeginClientOp(_ context.Context, op hubstore.ClientOp) (*hubstore.ClientOp, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if old, ok := s.ops[op.ID]; ok {
@@ -32,7 +32,7 @@ func (s *clientOpsStore) BeginClientOp(_ context.Context, op db.ClientOp) (*db.C
 	return &op, true, nil
 }
 
-func (s *clientOpsStore) ClientOp(_ context.Context, id string) (*db.ClientOp, error) {
+func (s *clientOpsStore) ClientOp(_ context.Context, id string) (*hubstore.ClientOp, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.read != nil {
@@ -67,7 +67,7 @@ func (s *clientOpsStore) ForgetClientOp(_ context.Context, id string) error {
 func TestClientOps(t *testing.T) {
 	const id = "00000000-0000-4000-8000-000000000001"
 	const body = "{ \"ok\": true }\n"
-	store := &clientOpsStore{ops: map[string]db.ClientOp{}, read: make(chan struct{}, 1)}
+	store := &clientOpsStore{ops: map[string]hubstore.ClientOp{}, read: make(chan struct{}, 1)}
 	h := &Hub{store: store}
 	var calls atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
@@ -198,7 +198,7 @@ func TestClientOpsCleanupRetention(t *testing.T) {
 
 func TestClientOpsMessageAssistantOfflineRetry(t *testing.T) {
 	const id = "00000000-0000-4000-8000-000000000099"
-	store := &clientOpsStore{ops: map[string]db.ClientOp{}}
+	store := &clientOpsStore{ops: map[string]hubstore.ClientOp{}}
 	h := &Hub{store: store}
 	var calls atomic.Int32
 	handler := h.withClientOp("message", func(w http.ResponseWriter, r *http.Request) {
@@ -247,7 +247,7 @@ func TestClientOpsMessageDeferredRefusalReleasesReceipt(t *testing.T) {
 	for _, code := range []string{"effort_change_pending", "ultracode_pending"} {
 		t.Run(code, func(t *testing.T) {
 			const id = "00000000-0000-4000-8000-00000000009a"
-			store := &clientOpsStore{ops: map[string]db.ClientOp{}}
+			store := &clientOpsStore{ops: map[string]hubstore.ClientOp{}}
 			h := &Hub{store: store}
 			var calls atomic.Int32
 			handler := h.withClientOp("message", func(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +297,7 @@ func TestClientOpsMessageDeferredRefusalReleasesReceipt(t *testing.T) {
 
 func TestClientOpsMessageDigestIgnoresDispatchGuards(t *testing.T) {
 	const id = "00000000-0000-4000-8000-00000000009b"
-	store := &clientOpsStore{ops: map[string]db.ClientOp{}}
+	store := &clientOpsStore{ops: map[string]hubstore.ClientOp{}}
 	h := &Hub{store: store}
 	var calls atomic.Int32
 	var seen map[string]any

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
 )
@@ -41,21 +41,21 @@ func arrived() assistantwire.InboxEvent {
 // A filing and a tier are a row of the ledger, written as settled with the item; a note alone and a pass write none.
 func TestReceivedPlansWhatTheRulesDecide(t *testing.T) {
 	at := time.Date(2026, 12, 25, 9, 30, 0, 0, time.UTC)
-	row := func(reason string) []db.InboxDelivery {
-		return []db.InboxDelivery{{RuleID: "fold", ItemID: "example:1", Version: "v1", Source: "github", AdapterID: "gw",
+	row := func(reason string) []managerstore.InboxDelivery {
+		return []managerstore.InboxDelivery{{RuleID: "fold", ItemID: "example:1", Version: "v1", Source: "github", AdapterID: "gw",
 			BatchKey: "conn:github:demo#1", State: assistantwire.InboxDeliveryDelivered,
 			Reason: reason, Outcome: "Fold bumps", NotBefore: at, FinishedAt: &at, CreatedAt: at, UpdatedAt: at}}
 	}
 	for _, tc := range []struct {
 		name, payload, rule string
-		want                db.InboxPlan
+		want                managerstore.InboxPlan
 	}{
 		{"an archive", `{"archive":true,"tier":"fyi","note":"bumps\nof deps"}`, "fold",
-			db.InboxPlan{Archive: true, Tier: "fyi", Note: "bumps of deps", GateRuleID: "fold", Deliveries: row(assistantwire.InboxReasonGateArchived)}},
-		{"a tier", `{"tier":"noise"}`, "fold", db.InboxPlan{Tier: "noise", GateRuleID: "fold", Deliveries: row(assistantwire.InboxReasonGateRetiered)}},
-		{"a note", `{"note":"seen"}`, "fold", db.InboxPlan{Note: "seen", GateRuleID: "fold"}},
-		{"a pass", "", "", db.InboxPlan{}},
-		{"no patch", "", "fold", db.InboxPlan{}},
+			managerstore.InboxPlan{Archive: true, Tier: "fyi", Note: "bumps of deps", GateRuleID: "fold", Deliveries: row(assistantwire.InboxReasonGateArchived)}},
+		{"a tier", `{"tier":"noise"}`, "fold", managerstore.InboxPlan{Tier: "noise", GateRuleID: "fold", Deliveries: row(assistantwire.InboxReasonGateRetiered)}},
+		{"a note", `{"note":"seen"}`, "fold", managerstore.InboxPlan{Note: "seen", GateRuleID: "fold"}},
+		{"a pass", "", "", managerstore.InboxPlan{}},
+		{"no patch", "", "fold", managerstore.InboxPlan{}},
 	} {
 		rules := &decidingRules{payload: tc.payload, reason: "Fold bumps", rule: tc.rule}
 		d := New(Dependencies{Rules: rules, Clock: &testClock{at: at}})
@@ -66,7 +66,7 @@ func TestReceivedPlansWhatTheRulesDecide(t *testing.T) {
 			t.Errorf("%s: asked %+v", tc.name, rules.seen)
 		}
 	}
-	if got := New(Dependencies{Clock: &testClock{at: at}}).Received(arrived()); !reflect.DeepEqual(got, db.InboxPlan{}) {
+	if got := New(Dependencies{Clock: &testClock{at: at}}).Received(arrived()); !reflect.DeepEqual(got, managerstore.InboxPlan{}) {
 		t.Errorf("without hooks: %+v", got)
 	}
 }

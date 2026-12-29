@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The chat thread a todo is bound to (#5279): at most one thread per todo and one todo
@@ -20,7 +20,7 @@ import (
 // for the Feishu bot's chats); for Feishu ChatID is the chat's id (oc_…) and ThreadID the thread_id of its events
 // (omt_…), not the root message's message_id. sameThread compares two bindings, and todos in memory carry theirs
 // (Todo.Thread), so a lookup by thread needs no store.
-type TodoThread = db.TodoThread
+type TodoThread = managerstore.TodoThread
 
 const (
 	threadFieldMax = 256 // channel, chat_id and thread_id, in characters
@@ -51,7 +51,7 @@ func sameThread(a, b TodoThread) bool {
 // bindThread binds todo id to th (already clean) in place of the thread it had, and tells the apps unless it had
 // exactly that one (nothing is written then: an agent calling again does not stir the apps up). guard, when given,
 // sees the todo as it is under the lock that orders the writes and can refuse (its error is returned as it is).
-// db.ErrTodoNotFound for an unknown todo, db.ErrThreadTaken when another todo holds the thread.
+// managerstore.ErrTodoNotFound for an unknown todo, managerstore.ErrThreadTaken when another todo holds the thread.
 func (s *Service) bindThread(ctx context.Context, id string, th TodoThread, guard func(Todo) error) (Todo, error) {
 	out, changed, err := s.writeThread(ctx, id, &th, guard)
 	if err != nil {
@@ -85,14 +85,14 @@ func (s *Service) writeThread(ctx context.Context, id string, th *TodoThread, gu
 	cur, ok := todoRead.Find(id)
 	if !ok {
 		todoRead.Close()
-		return Todo{}, false, db.ErrTodoNotFound
+		return Todo{}, false, managerstore.ErrTodoNotFound
 	}
 	snapshot := copyTodoLocked(cur)
 	if th != nil {
 		for oid, o := range todoRead.Entries() {
 			if oid != id && o.Thread != nil && sameThread(*o.Thread, *th) {
 				todoRead.Close()
-				return Todo{}, false, db.ErrThreadTaken
+				return Todo{}, false, managerstore.ErrThreadTaken
 			}
 		}
 	}
@@ -124,7 +124,7 @@ func (s *Service) writeThread(ctx context.Context, id string, th *TodoThread, gu
 	defer todoEdit.Close()
 	t, ok := todoEdit.Find(id)
 	if !ok {
-		return Todo{}, false, db.ErrTodoNotFound // deleted meanwhile (DELETE does not wait for this lock)
+		return Todo{}, false, managerstore.ErrTodoNotFound // deleted meanwhile (DELETE does not wait for this lock)
 	}
 	if changed {
 		t.Thread = th
@@ -201,9 +201,9 @@ func (s *Service) threadTodo(w http.ResponseWriter, r *http.Request) (string, bo
 
 func threadErr(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, db.ErrTodoNotFound):
+	case errors.Is(err, managerstore.ErrTodoNotFound):
 		apierr.Write(w, http.StatusNotFound, err)
-	case errors.Is(err, db.ErrThreadTaken):
+	case errors.Is(err, managerstore.ErrThreadTaken):
 		apierr.Write(w, http.StatusConflict, err)
 	default:
 		apierr.Write(w, http.StatusInternalServerError, err)

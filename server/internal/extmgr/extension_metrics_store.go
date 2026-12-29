@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension/host"
 )
 
@@ -17,11 +17,11 @@ import (
 // extensionMetricsStore keeps the closed buckets (the database).
 type extensionMetricsStore interface {
 	PutExtensionMetrics(ctx context.Context, extension string, start time.Time, data json.RawMessage) error
-	ExtensionMetrics(ctx context.Context, extension string, since time.Time) ([]db.ExtensionMetricsRow, error)
+	ExtensionMetrics(ctx context.Context, extension string, since time.Time) ([]managerstore.ExtensionMetricsRow, error)
 	DeleteExtensionMetricsBefore(ctx context.Context, before time.Time) error
 }
 
-var _ extensionMetricsStore = (*db.DB)(nil)
+var _ extensionMetricsStore = (*managerstore.Store)(nil)
 
 // extensionMetrics are every extension's.
 type extensionMetrics struct {

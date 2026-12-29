@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -14,7 +14,7 @@ import (
 func TestReceiptIsScopedAndSurvivesDecisionChanges(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	store, err := managerstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

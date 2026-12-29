@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
 	"github.com/shannon0321/jarvis/server/internal/hub/itemframes"
 	"github.com/shannon0321/jarvis/server/internal/hub/liveframes"
@@ -198,33 +198,33 @@ type Hub struct {
 
 // Store is the hub's persistence (internal/db on Postgres).
 type Store interface {
-	InsertDeviceSession(ctx context.Context, s db.DeviceSession) (int64, error)
+	InsertDeviceSession(ctx context.Context, s hubstore.DeviceSession) (int64, error)
 	UpdateDeviceSessionHeartbeat(ctx context.Context, id int64, interval int) error
 	FinishDeviceSession(ctx context.Context, id int64, at time.Time, reason string, interval int) error
 	StopDeviceSessions(ctx context.Context, at time.Time) error
 	PruneDeviceSessions(ctx context.Context, before time.Time) error
-	DeviceSessions(ctx context.Context, deviceID string, since, until time.Time) (db.DeviceSessionHistory, error)
-	BeginClientOp(ctx context.Context, op db.ClientOp) (*db.ClientOp, bool, error)
-	ClientOp(ctx context.Context, id string) (*db.ClientOp, error)
+	DeviceSessions(ctx context.Context, deviceID string, since, until time.Time) (hubstore.DeviceSessionHistory, error)
+	BeginClientOp(ctx context.Context, op hubstore.ClientOp) (*hubstore.ClientOp, bool, error)
+	ClientOp(ctx context.Context, id string) (*hubstore.ClientOp, error)
 	FinishClientOp(ctx context.Context, id, state string, result json.RawMessage) error
 	RecoverClientOps(ctx context.Context) error
 	CleanupClientOps(ctx context.Context, before time.Time) error
 	ClaimSend(ctx context.Context, id, machine, session string) (string, error)
 	SettleSend(ctx context.Context, id, state string) error
-	Devices(ctx context.Context) ([]db.Device, error)
+	Devices(ctx context.Context) ([]hubstore.Device, error)
 	DeleteDevice(ctx context.Context, id string) error
 	SetDevicePrefs(ctx context.Context, id, credential string, prefs json.RawMessage) error
 	Setting(ctx context.Context, key string, out any) (bool, error)
 	PutSetting(ctx context.Context, key string, v any) error
 	TakeSetting(ctx context.Context, key string, out any) (bool, error)
-	CreateDeviceToken(ctx context.Context, t db.DeviceToken, hash string) error
-	DeviceTokenByHash(ctx context.Context, hash string) (*db.DeviceToken, error)
-	DeviceTokens(ctx context.Context) ([]db.DeviceToken, error)
+	CreateDeviceToken(ctx context.Context, t hubstore.DeviceToken, hash string) error
+	DeviceTokenByHash(ctx context.Context, hash string) (*hubstore.DeviceToken, error)
+	DeviceTokens(ctx context.Context) ([]hubstore.DeviceToken, error)
 	RevokeDeviceToken(ctx context.Context, id string) (bool, error)
 	TouchDeviceToken(ctx context.Context, id string) error
 	CreatePairToken(ctx context.Context, hash string, expiresAt time.Time, machine string) error
-	PairTokenByHash(ctx context.Context, hash string) (*db.PairToken, error)
-	RedeemPairToken(ctx context.Context, pairHash string, device db.DeviceToken, tokenHash string) (bool, error)
+	PairTokenByHash(ctx context.Context, hash string) (*hubstore.PairToken, error)
+	RedeemPairToken(ctx context.Context, pairHash string, device hubstore.DeviceToken, tokenHash string) (bool, error)
 	// A switch of an ssh computer to Persona Link (link_switch.go): whether it has a link already, and undoing exactly
 	// the code a switch made and the credential it became.
 	MachineLinkInUse(ctx context.Context, machine string) (bool, error)
@@ -284,7 +284,7 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 		return err
 	}
 	defer releaseWriter()
-	database, err := db.Open(ctx, path, db.HubSet)
+	database, err := hubstore.Open(ctx, path)
 	if err != nil {
 		return err
 	}

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -35,7 +35,7 @@ func roleContractGeneralCall(t *testing.T, s *Service, self string, task map[str
 
 func roleContractStoredService(t *testing.T) (*Service, *fakeHub, *profileTaskStore) {
 	t.Helper()
-	st := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
+	st := &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}
 	s, f := newQuietServiceOn(t, st)
 	return s, f, st
 }
@@ -127,7 +127,7 @@ func TestTaskPlanRoleContractLegacyStoredPlanStartAndRetry(t *testing.T) {
 	s, f, st := roleContractStoredService(t)
 	now := time.Now().UTC()
 	legacyJSON := json.RawMessage(`[{"title":"Legacy worker","prompt":"Start and retry the old stored task","machine":"box","cwd":"/code/app","readonly":false,"permission":"bypassPermissions","done_when":["old plan starts and retries"]}]`)
-	if err := st.CreateTaskPlan(ctx, db.TaskPlanRow{
+	if err := st.CreateTaskPlan(ctx, managerstore.TaskPlanRow{
 		ID: "plan_legacy_without_role", Conversation: "conv1", Tasks: legacyJSON, State: planOpen, CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		t.Fatal(err)

@@ -10,7 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -345,7 +345,7 @@ func TestASupervisorsMachineExecReachesOnlyItsWorkersComputers(t *testing.T) {
 func TestAChoiceACutOffManagerSavedIsCompletedAfterARestart(t *testing.T) {
 	store := todoTestDB(t)
 	s, f, root, parts := seatRequest(t, store, "page", "tests")
-	if _, err := s.editTodo(t.Context(), root.ID, db.TodoEdit{SupervisorChoice: new(string(taskleader.ByAgent))}); err != nil {
+	if _, err := s.editTodo(t.Context(), root.ID, managerstore.TodoEdit{SupervisorChoice: new(string(taskleader.ByAgent))}); err != nil {
 		t.Fatal(err)
 	}
 	next, g := newQuietServiceOn(t, store)

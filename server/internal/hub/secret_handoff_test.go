@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -94,7 +94,7 @@ func handoffBusHub(t *testing.T) (*Hub, *handoffManager) {
 func handoffBusHubWithCapabilities(t *testing.T, capabilities []string) (*Hub, *handoffManager, *rawBus) {
 	t.Helper()
 	h := newTestHub(t)
-	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 	if h.busStore() == nil {
 		h.bus.idents = &memIdents{}
 	}

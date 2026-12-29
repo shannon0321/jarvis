@@ -4,12 +4,12 @@ import (
 	"context"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // TodoSource is where a todo came from: the channel, chat and message of the request, and whether the report back was
 // stopped or made.
-type TodoSource = db.TodoSource
+type TodoSource = managerstore.TodoSource
 
 // dropSourcePlan cancels the report planned for todo id, if it was not told yet.
 func (s *Service) dropSourcePlan(id string) {

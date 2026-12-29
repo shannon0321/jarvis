@@ -3,7 +3,7 @@ package tasks
 
 import (
 	"context"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"sync"
 	"time"
 
@@ -25,7 +25,7 @@ type Dependencies struct {
 
 type Domain struct {
 	seatStore    func() SeatStore
-	seatLaunches map[string]db.TaskSeatLaunch
+	seatLaunches map[string]managerstore.TaskSeatLaunch
 	delivery     Delivery
 	files        taskFileBook
 	herdr        HerdrWorkspaces
@@ -44,7 +44,7 @@ type Domain struct {
 
 func New(deps Dependencies) *Domain {
 	return &Domain{
-		seatStore: deps.SeatStore, seatLaunches: make(map[string]db.TaskSeatLaunch),
+		seatStore: deps.SeatStore, seatLaunches: make(map[string]managerstore.TaskSeatLaunch),
 		delivery: deps.Delivery, files: taskFileBook{files: make(map[string][]File)},
 		herdr: deps.Herdr, spaces: herdrWorkspaceBook{tried: make(map[string]time.Time)},
 		machines: deps.Machines, placement: deps.Placement, workspaces: deps.Workspaces,

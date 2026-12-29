@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -34,7 +34,7 @@ func TestStoppedAgentWorkCardDismissClearsNeedsYou(t *testing.T) {
 		t.Fatalf("work-card actions were not explicit: %+v", ix.Questions[0].Options)
 	}
 	w.InteractionID = ix.ID
-	entry := db.SessionWork{MachineID: "mac", SessionID: row.SessionID, TurnAt: turn, InteractionID: ix.ID, Work: w}
+	entry := managerstore.SessionWork{MachineID: "mac", SessionID: row.SessionID, TurnAt: turn, InteractionID: ix.ID, Work: w}
 	s.work.mu.Lock()
 	s.work.init()
 	s.work.entries[[2]string{"mac", row.SessionID}] = &entry

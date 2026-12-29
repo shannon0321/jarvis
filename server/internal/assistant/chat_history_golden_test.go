@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -44,7 +44,7 @@ func TestChatHistoryGolden(t *testing.T) {
 		}
 	}
 	check(d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "accepted", ""))
-	op := db.ConversationSwitch{OperationID: "next", ExpectedEpoch: second.Epoch, SourceSegment: "two", Request: json.RawMessage("{}")}
+	op := managerstore.ConversationSwitch{OperationID: "next", ExpectedEpoch: second.Epoch, SourceSegment: "two", Request: json.RawMessage("{}")}
 	check(d.BeginConversationSwitch(ctx, "server", "side-chat", op))
 	end := g.Rounds*2 + 5
 	check(d.PrepareConversationSegment(ctx, "server", "side-chat", "next", conversationlog.Segment{ID: "three", MachineID: "server", SessionID: "third-chat", Engine: "agy", SourceHistory: "h3"}, end))

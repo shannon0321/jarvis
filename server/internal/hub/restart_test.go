@@ -20,8 +20,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/update"
@@ -152,7 +152,7 @@ func TestHelloResumes(t *testing.T) {
 
 func TestEventLogHandOver(t *testing.T) {
 	url := dbtest.Path(t)
-	database, err := db.Open(context.Background(), url, db.HubSet)
+	database, err := hubstore.Open(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestEventLogHandOver(t *testing.T) {
 func TestRestartIsPlanned(t *testing.T) {
 	dbDir := t.TempDir()
 	url := filepath.Join(dbDir, dbpath.Hub)
-	database, err := db.Open(context.Background(), url, db.HubSet)
+	database, err := hubstore.Open(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestRestartIsPlanned(t *testing.T) {
 	}))
 	defer fakeLark.Close()
 	device, token := "restart-"+randomHex(8), "jd_"+randomHex(24)
-	if err := database.CreateDeviceToken(context.Background(), db.DeviceToken{ID: device, Name: "test device", Kind: "phone", Role: roleFull}, hashToken(token)); err != nil {
+	if err := database.CreateDeviceToken(context.Background(), hubstore.DeviceToken{ID: device, Name: "test device", Kind: "phone", Role: roleFull}, hashToken(token)); err != nil {
 		t.Fatal(err)
 	}
 	home := t.TempDir()

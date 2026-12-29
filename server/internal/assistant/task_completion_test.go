@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -330,7 +330,7 @@ func TestAutoDoneSkipRecognizesCancellation(t *testing.T) {
 	}
 
 	// Cancelled by DoneBy
-	cancelled := Todo{Origin: "conv1", DoneBy: db.DoneByCancelled}
+	cancelled := Todo{Origin: "conv1", DoneBy: managerstore.DoneByCancelled}
 	if got := autoDoneSkip(cancelled, now, true); got != "cancelled" {
 		t.Fatalf("cancelled task by DoneBy: got %q, want cancelled", got)
 	}
@@ -342,7 +342,7 @@ func TestAutoDoneSkipRecognizesCancellation(t *testing.T) {
 	}
 
 	// Normal done task
-	done := Todo{Origin: "conv1", DoneAt: &now, DoneBy: db.DoneByAuto}
+	done := Todo{Origin: "conv1", DoneAt: &now, DoneBy: managerstore.DoneByAuto}
 	if got := autoDoneSkip(done, now, true); got != "done" {
 		t.Fatalf("done task: got %q, want done", got)
 	}
@@ -358,9 +358,9 @@ func TestCancelledTaskSettledAgentDoesNotIssueDoneReceipt(t *testing.T) {
 	// Cancel the task
 	finishTodoWrite := s.todos.BeginWrite()
 	now := time.Now().UTC()
-	row := db.TodoRow{
+	row := managerstore.TodoRow{
 		ID: todo.ID, Title: todo.Title, Notes: todo.Notes, CreatedAt: todo.CreatedAt, Origin: todo.Origin,
-		PlanID: todo.PlanID, DoneAt: &now, DoneBy: db.DoneByCancelled, DoneReason: "User cancelled", UpdatedAt: now,
+		PlanID: todo.PlanID, DoneAt: &now, DoneBy: managerstore.DoneByCancelled, DoneReason: "User cancelled", UpdatedAt: now,
 	}
 	s.setTodoRow(todo.ID, row)
 	finishTodoWrite()
@@ -381,7 +381,7 @@ func TestCancelledTaskSettledAgentDoesNotIssueDoneReceipt(t *testing.T) {
 	if got := feedKinds(s, "conv1"); got != beforeFeed || len(f.notices()) != beforeNotices {
 		t.Fatalf("cancelled task produced a receipt or notice: feed %q, notices %v", got, f.notices())
 	}
-	if current := todoNow(s, todo.ID); current.DoneBy != db.DoneByCancelled {
+	if current := todoNow(s, todo.ID); current.DoneBy != managerstore.DoneByCancelled {
 		t.Fatalf("task completion overwrote cancellation status: DoneBy=%s", current.DoneBy)
 	}
 }

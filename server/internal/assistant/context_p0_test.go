@@ -11,7 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/readsize"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/related"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -22,7 +22,7 @@ func TestP01TodoGetFoldsRepeatedNotesPreservesSpecGuardAndDeduplicatesProofs(t *
 	ctx := t.Context()
 
 	longNotes := strings.Repeat("Detailed architectural background and constraints for this task. ", 60)
-	if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Notes: &longNotes}); err != nil { // not conv1's own edit
+	if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Notes: &longNotes}); err != nil { // not conv1's own edit
 		t.Fatalf("update notes: %v", err)
 	}
 	// Attach 1 direct peer and 15 transitive peers behind it.
@@ -30,7 +30,7 @@ func TestP01TodoGetFoldsRepeatedNotesPreservesSpecGuardAndDeduplicatesProofs(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{RelatedTo: &[]string{direct.ID}}); err != nil {
+	if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{RelatedTo: &[]string{direct.ID}}); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 15 {
@@ -38,7 +38,7 @@ func TestP01TodoGetFoldsRepeatedNotesPreservesSpecGuardAndDeduplicatesProofs(t *
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.editTodo(ctx, trans.ID, db.TodoEdit{RelatedTo: &[]string{direct.ID}}); err != nil {
+		if _, err := s.editTodo(ctx, trans.ID, managerstore.TodoEdit{RelatedTo: &[]string{direct.ID}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -49,8 +49,8 @@ func TestP01TodoGetFoldsRepeatedNotesPreservesSpecGuardAndDeduplicatesProofs(t *
 	cur := todoNow(s, todo.ID)
 	critID := cur.Supervision.DoneWhen[0]
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.Criteria = db.AlignTodoCriteria(v.DoneWhen, v.Criteria)
-		v.Criteria[0] = db.TodoCriterion{Criterion: critID, State: "met", Evidence: proof1, At: &now, By: "supervisor:server/conv1"}
+		v.Criteria = managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria)
+		v.Criteria[0] = managerstore.TodoCriterion{Criterion: critID, State: "met", Evidence: proof1, At: &now, By: "supervisor:server/conv1"}
 		v.CriterionEvidence = []assistantwire.CriterionEvidence{{
 			CriterionID: critID, SubjectFingerprint: "commit:abc123", VerifierID: "server/conv1",
 			Policy: "cacheable", Result: "pass", VerifiedAt: now.Add(-time.Second), TTL: 3600, Proof: proof1,
@@ -150,7 +150,7 @@ func TestP01TodoGetFoldsRepeatedNotesPreservesSpecGuardAndDeduplicatesProofs(t *
 		t.Fatalf("todo_get right after the supervisor's own spec update resent its notes or lost done_when: %v\n%s", err, afterSpecText)
 	}
 	othersNotes := strings.Repeat("The owner narrowed the scope: only the rollback path. ", 3) + "OWNER_END"
-	if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Notes: &othersNotes}); err != nil { // no spec editor: the owner
+	if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Notes: &othersNotes}); err != nil { // no spec editor: the owner
 		t.Fatal(err)
 	}
 	if text, err := s.toolTodoGet(ctx, "server", "conv1", mustJSON(map[string]any{"id": todo.ID, "include_notes": false})); err != nil || !strings.Contains(text, othersNotes) {
@@ -172,7 +172,7 @@ func TestP02SupervisionFoldsAcceptedProofsPreservesUnresolvedSignalsAndDeduplica
 	longProof1 := strings.Repeat("LONG_PROOF_ONE ", 35)
 	longProof2 := strings.Repeat("LONG_PROOF_TWO ", 35)
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.Criteria = []db.TodoCriterion{
+		v.Criteria = []managerstore.TodoCriterion{
 			{Criterion: v.DoneWhen[0], State: "met", Evidence: longProof1, At: &now, By: "supervisor:box/lead1"},
 			{Criterion: v.DoneWhen[1], State: "met", Evidence: longProof2, At: &now, By: "supervisor:box/lead1"},
 		}
@@ -227,7 +227,7 @@ func TestP02SupervisionFoldsAcceptedProofsPreservesUnresolvedSignalsAndDeduplica
 		t.Fatal(err)
 	}
 	done := true
-	if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Done: &done}); err != nil {
+	if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 		t.Fatal(err)
 	}
 	accEntry, ok := s.acceptedDigestEntry(ctx, superviseSignal{Todo: todo.ID, Kind: sigAccepted}, "https://example.com")
@@ -533,7 +533,7 @@ func TestP05TaskReviewIdempotencyReportSchemaAndCompactRecoverySlim(t *testing.T
 	aboutNotes := "STANDING_ABOUT_NOTE_ALREADY_IN_AGENTS_MD"
 	setSettings(t, s2, func(v *Settings) { v.Main = "conv1"; v.Notes = &aboutNotes })
 	hugeTodoNotes := strings.Repeat("活跃任务背景说明文字", 120) // 1200 runes
-	if _, err := s2.editTodo(ctx, todo2.ID, db.TodoEdit{Notes: &hugeTodoNotes}); err != nil {
+	if _, err := s2.editTodo(ctx, todo2.ID, managerstore.TodoEdit{Notes: &hugeTodoNotes}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runJSON(t, s2, "conv1", "todo_create", map[string]any{"title": "Renew the certificate", "notes": strings.Repeat("到期前需本人登录办理", 40)}); err != nil {

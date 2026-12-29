@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -278,7 +278,7 @@ func TestReportingTaskCompletionKeepsLegacyAutoClose(t *testing.T) {
 	}
 	s.applyTaskDone(context.Background(), todo, time.Now(), true, taskDoneCheck{Verdict: verdictDone, Reason: "finished"}, nil)
 	got := todoNow(s, todo.ID)
-	if got.DoneAt == nil || got.DoneBy != db.DoneByAuto || got.Supervision != nil {
+	if got.DoneAt == nil || got.DoneBy != managerstore.DoneByAuto || got.Supervision != nil {
 		t.Fatalf("reporting completion did not keep its ordinary auto-close: %+v", got)
 	}
 }

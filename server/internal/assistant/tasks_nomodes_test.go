@@ -5,7 +5,7 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -17,7 +17,7 @@ func TestRelayLeaderAndWorkerKeepTheirEffortAndPermission(t *testing.T) {
 		f.launcherList = []proto.Launcher{
 			{Name: "claude", Agent: "claude"}, {Name: "codex-relay", Agent: "codex"}, {Name: "codex", Agent: "codex"},
 		}
-		s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
+		s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}})
 		ctx := context.Background()
 		id := saveStoredPlan(t, s, "conv1", PlanTask{Title: "Coordinate the fix", Prompt: "Review the worker's changes.", Machine: "box", Cwd: "/code/app",
 			Role: roleLeader, Launcher: "codex-relay", Model: "relay-example", Effort: "xhigh", Permission: "bypassPermissions", DoneWhen: []string{"Workers have reported their checks."}})

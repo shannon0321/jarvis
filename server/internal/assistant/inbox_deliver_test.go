@@ -13,15 +13,15 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxingest"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxview"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // mainWithConversation is an assistant with a database and a main conversation on the computer "server".
-func mainWithConversation(t *testing.T) (*Service, *fakeHub, *db.DB) {
+func mainWithConversation(t *testing.T) (*Service, *fakeHub, *managerstore.Store) {
 	t.Helper()
 	svc, f, store := newIngestService(t, dbtest.Path(t))
 	setSettings(t, svc, func(v *Settings) { v.Main = "main-sess" })
@@ -58,7 +58,7 @@ func pushItem(t *testing.T, svc *Service, externalID string, more string) inboxi
 }
 
 // ledger sends what is due and returns the item's rows.
-func ledger(t *testing.T, svc *Service, store *db.DB, id string) []db.InboxDelivery {
+func ledger(t *testing.T, svc *Service, store *managerstore.Store, id string) []managerstore.InboxDelivery {
 	t.Helper()
 	svc.consumers.Step(context.Background())
 	svc.consumers.Wait()
@@ -216,10 +216,10 @@ func TestForgottenSourceLosesItsDeliveries(t *testing.T) {
 func TestInboxViewReadsWhatTheListLeavesOut(t *testing.T) {
 	svc, _, store := mainWithConversation(t)
 	at := time.Now().UTC().Format(time.RFC3339)
-	row := func(id, data string) db.InboxRow {
-		return db.InboxRow{ID: id, Data: []byte(strings.ReplaceAll(data, "AT", at)), UpdatedAt: time.Now()}
+	row := func(id, data string) managerstore.InboxRow {
+		return managerstore.InboxRow{ID: id, Data: []byte(strings.ReplaceAll(data, "AT", at)), UpdatedAt: time.Now()}
 	}
-	if err := store.PutInboxItems(context.Background(), []db.InboxRow{
+	if err := store.PutInboxItems(context.Background(), []managerstore.InboxRow{
 		row("github:1", `{"id":"github:1","source":"github","title":"Release","sender":"Alex Demo","preview":"LGTM",
 			"context":"Alex Demo: please look\nSam Demo: LGTM","last":"m2","started_at":"AT","updated_at":"AT"}`),
 		row("http:2", `{"id":"http:2","source":"http","account_name":"chat-demo","title":"Hi","sender":"Casey Demo",

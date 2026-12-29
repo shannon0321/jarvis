@@ -15,8 +15,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -49,7 +49,7 @@ func (l *linkedRepos) PutSetting(ctx context.Context, key string, v any) error {
 
 func boundService(t *testing.T) (*Service, *fakeHub, *linkedRepos, *inbox.InboxItem) {
 	t.Helper()
-	ledger, err := db.Open(context.Background(), dbtest.Path(t), db.ManagerSet)
+	ledger, err := managerstore.Open(context.Background(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func prTask(t *testing.T, s *Service, f *fakeHub, url string) Todo {
 	return todoNow(s, todo.ID)
 }
 
-func boundRow(t *testing.T, st *linkedRepos, id string) db.InboxDelivery {
+func boundRow(t *testing.T, st *linkedRepos, id string) managerstore.InboxDelivery {
 	t.Helper()
 	rows, err := st.InboxDeliveriesOf(context.Background(), []string{id})
 	if err != nil || len(rows) != 1 || rows[0].RuleID != assistantwire.InboxRuleBoundTodo {
@@ -265,8 +265,8 @@ func TestBoundTodoResumesAStoppedAgent(t *testing.T) {
 	resumingNode(f)
 	// The agent's opening turn was the owner's and is over. Its start named no input, so the session id names it: the
 	// resume must not read as a retry of it, which would keep the owner's trust for the Inbox's words.
-	if err := st.UpdateCausalState(context.Background(), "box", "sec00001", time.Now(), func(db.CausalState) db.CausalState {
-		return db.CausalState{CausalLineage: db.CausalLineage{RootID: "own:sec00001", Trust: string(hookwire.TrustOwner)},
+	if err := st.UpdateCausalState(context.Background(), "box", "sec00001", time.Now(), func(managerstore.CausalState) managerstore.CausalState {
+		return managerstore.CausalState{CausalLineage: managerstore.CausalLineage{RootID: "own:sec00001", Trust: string(hookwire.TrustOwner)},
 			SourceEvent: "sec00001"}
 	}); err != nil {
 		t.Fatal(err)

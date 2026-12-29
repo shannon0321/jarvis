@@ -11,17 +11,17 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // trackKindMemStore is a trackRegistryStore that also keeps the user's kinds.
 type trackKindMemStore struct {
 	*trackRegistryStore
 	kmu   sync.Mutex
-	kinds []db.TrackKind
+	kinds []managerstore.TrackKind
 }
 
-func (st *trackKindMemStore) TrackKinds(context.Context) ([]db.TrackKind, error) {
+func (st *trackKindMemStore) TrackKinds(context.Context) ([]managerstore.TrackKind, error) {
 	st.kmu.Lock()
 	defer st.kmu.Unlock()
 	return slices.Clone(st.kinds), nil

@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 )
 
@@ -22,13 +22,13 @@ var busManagerID = lazyre.New(`^[a-z][a-z0-9-]{0,31}$`)
 // busStore keeps the identities (internal/db/bus.go on Postgres). Optional like peerStore: a hub whose store lacks
 // it accepts no bus connections.
 type busStore interface {
-	SaveBusIdentity(ctx context.Context, b db.BusIdentity, tokenHash string) error
-	BusIdentityByHash(ctx context.Context, hash string) (*db.BusIdentity, error)
-	BusIdentities(ctx context.Context) ([]db.BusIdentity, error)
+	SaveBusIdentity(ctx context.Context, b hubstore.BusIdentity, tokenHash string) error
+	BusIdentityByHash(ctx context.Context, hash string) (*hubstore.BusIdentity, error)
+	BusIdentities(ctx context.Context) ([]hubstore.BusIdentity, error)
 	DeleteBusIdentity(ctx context.Context, id string) (bool, error)
 }
 
-var _ busStore = (*db.DB)(nil)
+var _ busStore = (*hubstore.Store)(nil)
 
 func (h *Hub) busStore() busStore {
 	if h.bus.idents != nil {
@@ -57,7 +57,7 @@ func (h *Hub) createBusToken(ctx context.Context, id, name string) (string, erro
 			name = b.Name
 		}
 	}
-	ident := db.BusIdentity{ID: id, Role: bus.RoleManager, Name: name}
+	ident := hubstore.BusIdentity{ID: id, Role: bus.RoleManager, Name: name}
 	if err := s.SaveBusIdentity(ctx, ident, hashToken(tok)); err != nil {
 		return "", err
 	}
@@ -85,20 +85,20 @@ func (h *Hub) revokeBusToken(ctx context.Context, id string) (bool, error) {
 // busIdentity is the identity bus token tok names, if any. Looked up afresh every time: a service dials rarely, and
 // a revoked token stops at once. err is the store failing (no database, or it did not answer): then nobody can say
 // whether the token is good, and the caller must not answer as if it were not.
-func (h *Hub) busIdentity(ctx context.Context, tok string) (db.BusIdentity, bool, error) {
+func (h *Hub) busIdentity(ctx context.Context, tok string) (hubstore.BusIdentity, bool, error) {
 	if !strings.HasPrefix(tok, busTokenPrefix) {
-		return db.BusIdentity{}, false, nil
+		return hubstore.BusIdentity{}, false, nil
 	}
 	s := h.busStore()
 	if s == nil {
-		return db.BusIdentity{}, false, errors.New("no database")
+		return hubstore.BusIdentity{}, false, errors.New("no database")
 	}
 	b, err := s.BusIdentityByHash(ctx, hashToken(tok))
 	if err != nil {
-		return db.BusIdentity{}, false, err
+		return hubstore.BusIdentity{}, false, err
 	}
 	if b == nil {
-		return db.BusIdentity{}, false, nil
+		return hubstore.BusIdentity{}, false, nil
 	}
 	return *b, true, nil
 }

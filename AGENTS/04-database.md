@@ -35,15 +35,15 @@ and ask the owner first: the rows are theirs. The test also names the tables the
 
 ## Store implementation
 
-- Store methods live in `server/internal/db` and use hand-written SQL through the Go SQLite driver.
+- Store methods live in `server/internal/db/hubstore` (Hub tables) and `server/internal/db/managerstore` (Manager tables), built on the shared SQLite core in `server/internal/db`, using hand-written SQL through the Go SQLite driver.
 - Route reads through the read pool. Route writes and compound read/write operations through the single
-  writer and `d.Transaction(ctx, func(tx *Tx) error { ... })`. The writer acquires an immediate transaction
+  writer and `d.Transaction(ctx, func(tx *db.Tx) error { ... })`. The writer acquires an immediate transaction
   before reading mutable state. Read connections take WAL snapshots for the duration of their queries.
 - Bind structured data as JSON text and binary payloads as BLOBs. For JSON collections, use JSON functions
   and expression indexes on queried fields. Prefer `STRICT` tables and keep explicit JSON checks.
 - Bind timestamps as Go `time.Time` values. The adapter stores them as UTC text with nine fractional digits.
   Use `persona_now()` for timestamps generated in SQL.
-- A caller declares the narrow store interface it needs and asserts that `*db.DB` implements it.
+- A caller declares the narrow store interface it needs and asserts that `*hubstore.Store` or `*managerstore.Store` implements it.
 
 ## Settings and secrets
 

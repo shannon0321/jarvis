@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 const maxTrackedReads = 4096
@@ -26,10 +26,10 @@ const (
 	NotesOmitted                  // one line: their size and how to read them (the default)
 )
 
-// ReadStore keeps read marks across manager restarts (*db.DB).
+// ReadStore keeps read marks across manager restarts (*managerstore.Store).
 type ReadStore interface {
-	TodoRead(ctx context.Context, session, todoID string) (db.TodoRead, bool, error)
-	PutTodoRead(ctx context.Context, session, todoID string, r db.TodoRead) error
+	TodoRead(ctx context.Context, session, todoID string) (managerstore.TodoRead, bool, error)
+	PutTodoRead(ctx context.Context, session, todoID string, r managerstore.TodoRead) error
 	CompactTodoReads(ctx context.Context, session string) error
 }
 
@@ -120,7 +120,7 @@ func (r *ReadTracker) Record(ctx context.Context, store ReadStore, session, todo
 	m := readMark{specRev: specRev, notesHash: notesHash(notes)}
 	r.put(readKey{session: session, todoID: todoID}, m)
 	if store != nil {
-		_ = store.PutTodoRead(ctx, storeSession(session), todoID, db.TodoRead{SpecRev: m.specRev, NotesHash: m.notesHash, ReadAt: at.UTC()})
+		_ = store.PutTodoRead(ctx, storeSession(session), todoID, managerstore.TodoRead{SpecRev: m.specRev, NotesHash: m.notesHash, ReadAt: at.UTC()})
 	}
 }
 
@@ -159,7 +159,7 @@ func (r *ReadTracker) Compacted(ctx context.Context, store ReadStore, session st
 }
 
 // InlineCriterionProofs maps each criterion text to its trimmed inline evidence from done_when.
-func InlineCriterionProofs(criteria []db.TodoCriterion) map[string]string {
+func InlineCriterionProofs(criteria []managerstore.TodoCriterion) map[string]string {
 	if len(criteria) == 0 {
 		return nil
 	}

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -19,20 +19,20 @@ import (
 type modeChangesStore struct {
 	*memStore
 	mu   sync.Mutex
-	rows []db.SessionModeChange
+	rows []managerstore.SessionModeChange
 }
 
-func (s *modeChangesStore) AddSessionModeChange(_ context.Context, c db.SessionModeChange) error {
+func (s *modeChangesStore) AddSessionModeChange(_ context.Context, c managerstore.SessionModeChange) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.rows = append(s.rows, c)
 	return nil
 }
 
-func (s *modeChangesStore) SessionModeChanges(_ context.Context, machine, session string, limit int) ([]db.SessionModeChange, error) {
+func (s *modeChangesStore) SessionModeChanges(_ context.Context, machine, session string, limit int) ([]managerstore.SessionModeChange, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []db.SessionModeChange
+	var out []managerstore.SessionModeChange
 	for _, c := range s.rows {
 		if c.MachineID == machine && c.SessionID == session {
 			out = append(out, c)
@@ -44,10 +44,10 @@ func (s *modeChangesStore) SessionModeChanges(_ context.Context, machine, sessio
 	return out, nil
 }
 
-func (s *modeChangesStore) recorded() []db.SessionModeChange {
+func (s *modeChangesStore) recorded() []managerstore.SessionModeChange {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]db.SessionModeChange(nil), s.rows...)
+	return append([]managerstore.SessionModeChange(nil), s.rows...)
 }
 
 // modesMachine is machine "mac" with its session s1 in acceptEdits, whose node answers session.modes with answer.
@@ -102,8 +102,8 @@ func TestModeChangesAreRecorded(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("rows = %+v", rows)
 	}
-	want := db.SessionModeChange{MachineID: "mac", SessionID: "s1", Kind: db.ModeChangeSet, From: "acceptEdits", To: "bypassPermissions",
-		Applied: db.ModeAppliedRestart, ActorKind: "device", DeviceID: "d1", DeviceName: "Phone"}
+	want := managerstore.SessionModeChange{MachineID: "mac", SessionID: "s1", Kind: managerstore.ModeChangeSet, From: "acceptEdits", To: "bypassPermissions",
+		Applied: managerstore.ModeAppliedRestart, ActorKind: "device", DeviceID: "d1", DeviceName: "Phone"}
 	if rows[0] != want {
 		t.Errorf("row = %+v, want %+v", rows[0], want)
 	}
@@ -158,7 +158,7 @@ func TestPickOfTheModeItRunsInIsNotAChange(t *testing.T) {
 	b, _ := json.Marshal(proto.ModeRestartEvent{SessionID: "s1", Mode: "bypassPermissions", Outcome: proto.ModeRestartDropped,
 		Reason: proto.ModeRestartReasonCancelled})
 	m.onEvent(proto.EventModeRestart, b)
-	if got := st.recorded(); len(got) != 1 || got[0].Kind != db.ModeChangeRestartDropped || got[0].Reason != proto.ModeRestartReasonCancelled {
+	if got := st.recorded(); len(got) != 1 || got[0].Kind != managerstore.ModeChangeRestartDropped || got[0].Reason != proto.ModeRestartReasonCancelled {
 		t.Errorf("rows = %+v", got)
 	}
 }
@@ -178,7 +178,7 @@ func TestModeRestartOutcomeIsRecordedAndKept(t *testing.T) {
 	m.onEvent(proto.EventModeRestart, b)
 	m.onEvent(proto.EventModeRestart, json.RawMessage(`{"session_id":"s1","outcome":"made up"}`))
 	rows := st.recorded()
-	if len(rows) != 1 || rows[0].Kind != db.ModeChangeRestartDropped || rows[0].To != "bypassPermissions" || rows[0].Reason == "" {
+	if len(rows) != 1 || rows[0].Kind != managerstore.ModeChangeRestartDropped || rows[0].To != "bypassPermissions" || rows[0].Reason == "" {
 		t.Fatalf("rows = %+v", rows)
 	}
 	host.mu.Lock()

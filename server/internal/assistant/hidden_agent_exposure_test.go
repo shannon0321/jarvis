@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -56,7 +56,7 @@ func TestHiddenDirectoryStopsAmbientTriageAndReminders(t *testing.T) {
 	if !v.isMuted("box", c.SessionID) {
 		t.Fatal("hidden session may create tool-loop card")
 	}
-	if _, why := s.workGuard(v, db.SessionWork{MachineID: "box", SessionID: c.SessionID, TurnAt: c.UpdatedAt}, false); why != "hidden by directory" {
+	if _, why := s.workGuard(v, managerstore.SessionWork{MachineID: "box", SessionID: c.SessionID, TurnAt: c.UpdatedAt}, false); why != "hidden by directory" {
 		t.Fatalf("work guard = %q", why)
 	}
 	c.State, c.AwaitsReply, c.UpdatedAt = proto.StateIdle, true, time.Now().Add(-time.Hour)
@@ -110,9 +110,9 @@ func TestHiddenDirectoryArchiveRowsRemainHidden(t *testing.T) {
 	}
 }
 
-type visibilityTodoReadFailure struct{ *db.DB }
+type visibilityTodoReadFailure struct{ *managerstore.Store }
 
-func (*visibilityTodoReadFailure) ListTodos(context.Context) ([]db.TodoRow, error) {
+func (*visibilityTodoReadFailure) ListTodos(context.Context) ([]managerstore.TodoRow, error) {
 	return nil, errors.New("task inventory unavailable")
 }
 

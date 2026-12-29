@@ -8,12 +8,12 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/related"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func TestExplicitTodoRelationsAreSymmetricAndDurable(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		s := e.s
 		setSettings(t, s, func(settings *Settings) { settings.Main = "conv1" })
 		create := func(title string, peers ...string) Todo {
@@ -161,20 +161,20 @@ func TestTodoGetCursorAndRelatedHistory(t *testing.T) {
 	ctx := t.Context()
 	root := env.create("Current work")
 	direct := env.create("Direct work")
-	if _, err := s.editTodo(ctx, root.ID, db.TodoEdit{RelatedTo: &[]string{direct.ID}}); err != nil {
+	if _, err := s.editTodo(ctx, root.ID, managerstore.TodoEdit{RelatedTo: &[]string{direct.ID}}); err != nil {
 		t.Fatal(err)
 	}
 	var historical []string
 	for range 52 {
 		item := env.create("Earlier work")
 		done := true
-		if _, err := s.editTodo(ctx, item.ID, db.TodoEdit{Done: &done, RelatedTo: &[]string{direct.ID}}); err != nil {
+		if _, err := s.editTodo(ctx, item.ID, managerstore.TodoEdit{Done: &done, RelatedTo: &[]string{direct.ID}}); err != nil {
 			t.Fatal(err)
 		}
 		historical = append(historical, item.ID)
 	}
 	active := env.create("Live follow-up")
-	if _, err := s.editTodo(ctx, active.ID, db.TodoEdit{RelatedTo: &[]string{direct.ID}}); err != nil {
+	if _, err := s.editTodo(ctx, active.ID, managerstore.TodoEdit{RelatedTo: &[]string{direct.ID}}); err != nil {
 		t.Fatal(err)
 	}
 	read := func(version string, history bool) struct {
@@ -206,7 +206,7 @@ func TestTodoGetCursorAndRelatedHistory(t *testing.T) {
 		t.Fatalf("explicit history = %+v", got)
 	}
 	title := "Revised direct work"
-	if _, err := s.editTodo(ctx, direct.ID, db.TodoEdit{Title: &title}); err != nil {
+	if _, err := s.editTodo(ctx, direct.ID, managerstore.TodoEdit{Title: &title}); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(initial.StateVersion, false); got.Unchanged || len(got.Related) != 1 || got.Related[0].Title != title {

@@ -12,7 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // todoTool runs one of the todo tools from conversation conv1.
@@ -48,7 +48,7 @@ func idIn(t *testing.T, res string) string {
 // first, and filtered; changed ("" clears); completed and reopened without a card; read in full. A due date or priority
 // an older caller still sends is ignored like any other unknown argument: it neither fails nor sets anything.
 func TestTodoTools(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		loc := e.s.location(context.Background())
 		remind := time.Now().In(loc).Add(2 * time.Hour).Format("2006-01-02 15:04")
 		res, err := e.tool("todo_create", map[string]any{"title": "Submit the homework", "notes": "course page link",
@@ -145,7 +145,7 @@ func TestTodoTools(t *testing.T) {
 
 // A task whose agent never started stays visible to the assistant, with why, instead of reading as finished work (#6014).
 func TestTodoToolsFailedStart(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		ctx := context.Background()
 		task, err := e.s.createTodo(ctx, "Fix the build", "", "conv1", "plan_failed")
 		if err != nil {
@@ -176,7 +176,7 @@ func TestTodoToolsFailedStart(t *testing.T) {
 
 // Deleting, completing and reopening non-supervised to-dos run directly without a tool approval card.
 func TestTodoToolsConfirm(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		res, err := e.tool("todo_create", map[string]any{"title": "Pay the rent"})
 		if err != nil {
 			t.Fatal(err)
@@ -217,7 +217,7 @@ func TestTodoToolsConfirm(t *testing.T) {
 // The apps set the plan through POST / PATCH: due_date or due_at (not both), remind_at, priority; null clears, a field
 // left out is kept; unreadable values are refused.
 func TestTodoPlanAPI(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		send := func(method, path, body string) Todo {
 			var res struct{ Todo Todo }
 			_ = json.Unmarshal(e.must(method, path, body).Body.Bytes(), &res)
@@ -226,11 +226,11 @@ func TestTodoPlanAPI(t *testing.T) {
 		got := send("POST", "/api/v1/todos", `{"title":"Renew the passport","due_date":"2026-12-01","remind_at":"2026-11-30T09:00:00+08:00","priority":"low"}`)
 		id := got.ID
 		if got.DueDate != "2026-12-01" || got.RemindAt == nil || !got.RemindAt.Equal(time.Date(2026, 11, 30, 1, 0, 0, 0, time.UTC)) ||
-			got.Priority != db.PriorityLow {
+			got.Priority != managerstore.PriorityLow {
 			t.Fatalf("created: %+v", got)
 		}
 		got = send("PATCH", "/api/v1/todos/"+id, `{"due_at":"2026-12-01T18:00:00Z","notes":"bring photos"}`)
-		if got.DueDate != "" || got.DueAt == nil || got.RemindAt == nil || got.Priority != db.PriorityLow || got.Notes != "bring photos" {
+		if got.DueDate != "" || got.DueAt == nil || got.RemindAt == nil || got.Priority != managerstore.PriorityLow || got.Notes != "bring photos" {
 			t.Fatalf("due moment: %+v", got)
 		}
 		got = send("PATCH", "/api/v1/todos/"+id, `{"due_at":null,"remind_at":null,"priority":""}`)
@@ -252,7 +252,7 @@ func TestTodoPlanAPI(t *testing.T) {
 // A reminder that is due is pushed once, with the to-do's title and due date, and marked pushed; a new time re-arms
 // it; a done to-do's is not pushed; a future one is the next to wake for.
 func TestTodoReminders(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		ctx := context.Background()
 		past := time.Now().Add(-time.Second).UTC().Format(time.RFC3339)
 		created := func(body string) string {
@@ -297,7 +297,7 @@ func TestSortToolTodos(t *testing.T) {
 	at := func(h int) time.Time { return time.Date(2026, 11, 10, h, 0, 0, 0, time.UTC) }
 	due := at(1)
 	list := []Todo{
-		{ID: "old_high", CreatedAt: at(8), Priority: db.PriorityHigh, DueAt: &due},
+		{ID: "old_high", CreatedAt: at(8), Priority: managerstore.PriorityHigh, DueAt: &due},
 		{ID: "done_new", CreatedAt: at(12), DoneAt: &due},
 		{ID: "new", CreatedAt: at(11)},
 		{ID: "mid_day", CreatedAt: at(9), DueDate: "2026-11-10"},
@@ -360,7 +360,7 @@ func TestTodoListFiltersBeforeFormattingButCountsOnlyVisibleAgents(t *testing.T)
 		{ID: "todo_a", Title: "First", Notes: "Alpha", PinnedAt: &at, CreatedAt: at, Agents: []TodoAgent{{DismissedAt: &at}}},
 		{ID: "todo_b", Title: "Second", Notes: "Alpha", CreatedAt: at.Add(time.Second), Agents: []TodoAgent{{MachineID: "server", SessionID: "worker"}}},
 		{ID: "todo_c", Title: "Closed", DoneAt: &at, CreatedAt: at},
-		{ID: "todo_d", Title: "Other", Kind: db.KindConcern, CreatedAt: at},
+		{ID: "todo_d", Title: "Other", Kind: managerstore.KindConcern, CreatedAt: at},
 	}
 	for i := range rows {
 		putTestTodo(s, &rows[i])
@@ -391,7 +391,7 @@ func TestTodoListFiltersBeforeFormattingButCountsOnlyVisibleAgents(t *testing.T)
 }
 
 func TestTodoReminderPatchReturnsRevisionForImmediateConditionalCompletion(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		decode := func(body []byte) Todo {
 			t.Helper()
 			var response struct {
@@ -443,7 +443,7 @@ func TestTodoGetParentListsCompactOpenSubtasksAndTracksNewAdditions(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.editTodo(ctx, closedChild.ID, db.TodoEdit{PartOf: &root.ID}); err != nil {
+	if _, err := s.editTodo(ctx, closedChild.ID, managerstore.TodoEdit{PartOf: &root.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.editTodo(ctx, closedChild.ID, dbTodoDoneEdit(true)); err != nil {

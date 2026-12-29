@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -255,7 +255,7 @@ func TestOwnershipRacesAndLeftovers(t *testing.T) {
 		t.Fatalf("B on its own machine: %v %v", who, err)
 	}
 
-	ca, cb := &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID}}, &busConn{ident: db.BusIdentity{ID: "m-0b0b0b"}}
+	ca, cb := &busConn{ident: hubstore.BusIdentity{ID: assistantwire.AssistantID}}, &busConn{ident: hubstore.BusIdentity{ID: "m-0b0b0b"}}
 	ctx, done := h.requestScope(context.Background(), requestKey(ca, "r1"))
 	defer done()
 	h.requestEnded(requestKey(cb, "r1"), true)

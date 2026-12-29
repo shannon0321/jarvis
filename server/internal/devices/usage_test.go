@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -128,10 +128,10 @@ func (s *usageMemStore) AddUsage(_ context.Context, machine string, buckets []pr
 }
 func (s *usageMemStore) RollupUsage(context.Context, time.Time) (int64, error) { return 0, nil }
 func (s *usageMemStore) PruneUsage(context.Context, time.Time) (int64, error)  { return 0, nil }
-func (s *usageMemStore) UsageSeries(_ context.Context, machine string, from, to time.Time, step int) ([]db.UsageRow, error) {
+func (s *usageMemStore) UsageSeries(_ context.Context, machine string, from, to time.Time, step int) ([]managerstore.UsageRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []db.UsageRow
+	var out []managerstore.UsageRow
 	for _, w := range s.writes {
 		for _, b := range w.buckets {
 			if w.machine == machine && b.Minute >= from.Unix() && b.Minute < to.Unix() {

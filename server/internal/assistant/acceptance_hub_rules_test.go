@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/acceptance"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func staleTodo(t *testing.T, change func(*Service, string)) (*Service, Todo) {
@@ -39,7 +39,7 @@ func hubRuns(t *testing.T, s *Service, id string) Todo {
 
 func TestTheHubDoesNotAcceptOnStateThatChangedDuringItsRun(t *testing.T) {
 	ctx := context.Background()
-	high := db.PriorityHigh
+	high := managerstore.PriorityHigh
 	for _, tc := range []struct {
 		name   string
 		change func(s *Service, id string)
@@ -77,7 +77,7 @@ func TestTheHubDoesNotAcceptOnStateThatChangedDuringItsRun(t *testing.T) {
 			})
 		}, func(t *testing.T, got Todo) {}},
 		{"the priority was raised", func(s *Service, id string) {
-			_, _ = s.editTodo(ctx, id, db.TodoEdit{Priority: &high})
+			_, _ = s.editTodo(ctx, id, managerstore.TodoEdit{Priority: &high})
 		}, func(t *testing.T, got Todo) {}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -230,10 +230,10 @@ func TestMainIsToldWhenTheHubVerifiesASupervisedPiece(t *testing.T) {
 // feedRecorder keeps the feed entries written to it.
 type feedRecorder struct {
 	*memRepoStore
-	rows []db.FeedRow
+	rows []managerstore.FeedRow
 }
 
-func (r *feedRecorder) AppendFeed(_ context.Context, row db.FeedRow) error {
+func (r *feedRecorder) AppendFeed(_ context.Context, row managerstore.FeedRow) error {
 	r.rows = append(r.rows, row)
 	return nil
 }

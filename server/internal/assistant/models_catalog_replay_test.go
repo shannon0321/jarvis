@@ -126,7 +126,7 @@ func TestSelectionEntryPointsReplay(t *testing.T) {
 		{name: "invalid", model: "invalid model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &a2aLaunchTestStore{DB: todoTestDB(t)}
+			store := &a2aLaunchTestStore{Store: todoTestDB(t)}
 			s, f := newQuietServiceOn(t, store)
 			store.process = s.agents.ProcessMessage
 			f.startReply = func(args map[string]any, row *proto.Session) {

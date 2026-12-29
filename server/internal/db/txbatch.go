@@ -6,23 +6,23 @@ import (
 	"slices"
 )
 
-type statement struct {
+type Statement struct {
 	sql   string
 	args  []any
 	after func(Result) error
 }
 
-type batch struct{ statements []*statement }
+type Batch struct{ statements []*Statement }
 
-func (b *batch) Queue(q string, args ...any) *statement {
-	s := &statement{sql: q, args: args}
+func (b *Batch) Queue(q string, args ...any) *Statement {
+	s := &Statement{sql: q, args: args}
 	b.statements = append(b.statements, s)
 	return s
 }
 
-func (s *statement) Exec(after func(Result) error) { s.after = after }
+func (s *Statement) Exec(after func(Result) error) { s.after = after }
 
-func (b *batch) run(ctx context.Context, tx *Tx) error {
+func (b *Batch) Run(ctx context.Context, tx *Tx) error {
 	for _, s := range b.statements {
 		r, err := tx.Exec(ctx, s.sql, s.args...)
 		if err == nil && s.after != nil {
@@ -35,18 +35,18 @@ func (b *batch) run(ctx context.Context, tx *Tx) error {
 	return nil
 }
 
-// writeAll amortizes one commit over all writes. A constraint failure is
+// WriteAll amortizes one commit over all writes. A constraint failure is
 // isolated to its sample by replaying the transaction with per-sample savepoints.
-func (d *DB) writeAll(ctx context.Context, n int, queue func(*batch, int)) (rejected []error, err error) {
+func (d *DB) WriteAll(ctx context.Context, n int, queue func(*Batch, int)) (rejected []error, err error) {
 	if n == 0 {
 		return nil, nil
 	}
 	err = d.Transaction(ctx, func(tx *Tx) error {
-		b := &batch{}
+		b := &Batch{}
 		for i := range n {
 			queue(b, i)
 		}
-		return b.run(ctx, tx)
+		return b.Run(ctx, tx)
 	})
 	if err == nil || n == 1 || ctx.Err() != nil {
 		return nil, err
@@ -57,9 +57,9 @@ func (d *DB) writeAll(ctx context.Context, n int, queue func(*batch, int)) (reje
 			if _, err := tx.Exec(ctx, "SAVEPOINT sample"); err != nil {
 				return err
 			}
-			b := &batch{}
+			b := &Batch{}
 			queue(b, i)
-			rejected[i] = b.run(ctx, tx)
+			rejected[i] = b.Run(ctx, tx)
 			if rejected[i] != nil {
 				if _, err := tx.Exec(ctx, "ROLLBACK TO sample"); err != nil {
 					return errors.Join(rejected[i], err)

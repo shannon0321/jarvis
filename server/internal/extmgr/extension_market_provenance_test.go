@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 )
 
@@ -78,7 +78,7 @@ func TestInstalledMarketKeySnapshot(t *testing.T) {
 
 func TestInstalledMarketKeySQLiteRestart(t *testing.T) {
 	address := dbtest.Path(t)
-	database, err := db.Open(t.Context(), address, db.ManagerSet)
+	database, err := managerstore.Open(t.Context(), address)
 	if err != nil {
 		t.Fatal(err)
 	}

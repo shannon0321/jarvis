@@ -15,7 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
@@ -45,19 +45,19 @@ var installCodeShape = lazyre.New(`^mi_[0-9a-f]{32}$`)
 // managerStore is what the roster needs of the store beyond busStore (internal/db/bus.go on Postgres).
 type managerStore interface {
 	busStore
-	BusIdentityByID(ctx context.Context, id string) (*db.BusIdentity, error)
-	SeeBusIdentity(ctx context.Context, id string, where *db.BusIdentity) error
+	BusIdentityByID(ctx context.Context, id string) (*hubstore.BusIdentity, error)
+	SeeBusIdentity(ctx context.Context, id string, where *hubstore.BusIdentity) error
 	RenameBusIdentity(ctx context.Context, id, name string) (bool, error)
-	AddManagerInstallCode(ctx context.Context, hash string, c db.ManagerInstallCode) error
-	RedeemManagerInstallCode(ctx context.Context, codeHash, tokenHash string) (*db.ManagerInstallCode, string, error)
+	AddManagerInstallCode(ctx context.Context, hash string, c hubstore.ManagerInstallCode) error
+	RedeemManagerInstallCode(ctx context.Context, codeHash, tokenHash string) (*hubstore.ManagerInstallCode, string, error)
 	ExpireManagerInstallCode(ctx context.Context, hash string) (bool, error)
-	ManagerInstallCodeByHash(ctx context.Context, hash string) (*db.ManagerInstallCode, error)
-	PendingManagerInstalls(ctx context.Context) ([]db.ManagerInstallCode, error)
+	ManagerInstallCodeByHash(ctx context.Context, hash string) (*hubstore.ManagerInstallCode, error)
+	PendingManagerInstalls(ctx context.Context) ([]hubstore.ManagerInstallCode, error)
 	Setting(ctx context.Context, key string, out any) (bool, error)
 	PutSetting(ctx context.Context, key string, v any) error
 }
 
-var _ managerStore = (*db.DB)(nil)
+var _ managerStore = (*hubstore.Store)(nil)
 
 func (h *Hub) managerStore() managerStore {
 	s, _ := h.busStore().(managerStore)
@@ -88,7 +88,7 @@ type managerInfo struct {
 	Since    *time.Time `json:"since,omitempty"`     // connected since (online only)
 	LastSeen *time.Time `json:"last_seen,omitempty"` // last connected (offline: "last synced")
 	// Installing: made with POST /api/v1/managers, its code not traded yet; until when the code is good (a time past:
-	// it expired, and POST …/code gives a new one). Dropped db.ManagerInstallKept after it expired.
+	// it expired, and POST …/code gives a new one). Dropped hubstore.ManagerInstallKept after it expired.
 	Installing *time.Time `json:"installing,omitempty"`
 	// NeedsUpdate: it is online with a build from before manager.json (no config.own in its hello): the hello no
 	// longer carries the manager's defaults, so it runs on its built-in ones until it is updated.
@@ -304,7 +304,7 @@ func (h *Hub) newInstallCode(ctx context.Context, id, name string) (string, time
 	}
 	code := installCodePrefix + randomHex(16)
 	until := time.Now().Add(installCodeTTL).UTC().Truncate(time.Second)
-	if err := s.AddManagerInstallCode(ctx, hashToken(code), db.ManagerInstallCode{ManagerID: id, Name: name, ExpiresAt: until}); err != nil {
+	if err := s.AddManagerInstallCode(ctx, hashToken(code), hubstore.ManagerInstallCode{ManagerID: id, Name: name, ExpiresAt: until}); err != nil {
 		return "", time.Time{}, err
 	}
 	return code, until, nil
@@ -433,7 +433,7 @@ func (h *Hub) newManagerID(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if b == nil && !slices.ContainsFunc(pending, func(c db.ManagerInstallCode) bool { return c.ManagerID == id }) {
+		if b == nil && !slices.ContainsFunc(pending, func(c hubstore.ManagerInstallCode) bool { return c.ManagerID == id }) {
 			return id, nil // nor one made and still waiting for its install
 		}
 	}

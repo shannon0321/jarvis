@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -385,7 +385,7 @@ func (h *Hub) tokenRoutes(api *http.ServeMux) {
 			}
 		}
 		tok := "jd_" + randomHex(24)
-		dt := db.DeviceToken{ID: "dev_" + randomHex(6), Name: name, Kind: kind, Role: role, MachineID: machine, Scopes: scopes}
+		dt := hubstore.DeviceToken{ID: "dev_" + randomHex(6), Name: name, Kind: kind, Role: role, MachineID: machine, Scopes: scopes}
 		var err error
 		if p.PairHash != "" {
 			var ok bool
@@ -431,7 +431,7 @@ func (h *Hub) tokenRoutes(api *http.ServeMux) {
 		writeJSON(w, resp)
 	})
 	api.HandleFunc("GET /api/v1/auth/tokens", func(w http.ResponseWriter, r *http.Request) {
-		list := []db.DeviceToken{}
+		list := []hubstore.DeviceToken{}
 		if h.store != nil {
 			var err error
 			if list, err = h.store.DeviceTokens(r.Context()); err != nil {
@@ -467,7 +467,7 @@ func (h *Hub) revokeWebToken(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	i := slices.IndexFunc(list, func(t db.DeviceToken) bool { return t.ID == id })
+	i := slices.IndexFunc(list, func(t hubstore.DeviceToken) bool { return t.ID == id })
 	if i < 0 || list[i].Kind != "web" || list[i].RevokedAt != nil {
 		return false, nil
 	}

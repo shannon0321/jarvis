@@ -13,7 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/link"
@@ -330,7 +330,7 @@ type fleetMem struct {
 	fmu         sync.Mutex
 	status      map[string]string
 	res         map[string]*proto.Resolution
-	recs        []db.InteractionRecord
+	recs        []managerstore.InteractionRecord
 	always      map[string]map[string]bool // session → keys
 	seen        map[[2]string]time.Time
 	completions map[[2]string]time.Time
@@ -355,7 +355,7 @@ func (m *fleetMem) InsertInteraction(ctx context.Context, ix proto.Interaction) 
 	defer m.fmu.Unlock()
 	if _, ok := m.status[ix.ID]; !ok {
 		m.status[ix.ID] = "pending"
-		m.recs = append(m.recs, db.InteractionRecord{Interaction: ix, Status: "pending"})
+		m.recs = append(m.recs, managerstore.InteractionRecord{Interaction: ix, Status: "pending"})
 	}
 	return nil
 }
@@ -408,10 +408,10 @@ func (m *fleetMem) QuestionOutcome(_ context.Context, id, machine, session strin
 	return "", nil, nil
 }
 
-func (m *fleetMem) Interactions(_ context.Context, machine, session string, _ int) ([]db.InteractionRecord, error) {
+func (m *fleetMem) Interactions(_ context.Context, machine, session string, _ int) ([]managerstore.InteractionRecord, error) {
 	m.fmu.Lock()
 	defer m.fmu.Unlock()
-	out := []db.InteractionRecord{}
+	out := []managerstore.InteractionRecord{}
 	for _, r := range m.recs {
 		if (machine == "" || r.Interaction.MachineID == machine) && (session == "" || r.Interaction.SessionID == session) {
 			out = append(out, r)
@@ -421,13 +421,13 @@ func (m *fleetMem) Interactions(_ context.Context, machine, session string, _ in
 }
 
 // InteractionsPage is db.InteractionsPage over the kept records, by their interaction's CreatedAt.
-func (m *fleetMem) InteractionsPage(_ context.Context, q db.InteractionQuery) (db.InteractionPage, error) {
+func (m *fleetMem) InteractionsPage(_ context.Context, q managerstore.InteractionQuery) (managerstore.InteractionPage, error) {
 	m.fmu.Lock()
 	defer m.fmu.Unlock()
 	if q.Limit <= 0 || q.Limit > 500 {
 		q.Limit = 100
 	}
-	var all []db.InteractionRecord
+	var all []managerstore.InteractionRecord
 	for _, r := range m.recs {
 		ix := r.Interaction
 		if q.Machine != "" && ix.MachineID != q.Machine || q.Session != "" && ix.SessionID != q.Session || q.Kind != "" && ix.Kind != q.Kind ||
@@ -446,7 +446,7 @@ func (m *fleetMem) InteractionsPage(_ context.Context, q db.InteractionQuery) (d
 		}
 		return a.CreatedAt.After(b.CreatedAt)
 	})
-	page := db.InteractionPage{Records: all[:min(len(all), q.Limit)]}
+	page := managerstore.InteractionPage{Records: all[:min(len(all), q.Limit)]}
 	if len(all) >= q.Limit {
 		last := all[q.Limit-1].Interaction
 		page.NextBefore, page.NextBeforeID = &last.CreatedAt, last.ID
@@ -503,12 +503,12 @@ func (m *fleetMem) RecordSessionCompletion(_ context.Context, machine, session s
 	return nil
 }
 
-func (m *fleetMem) SessionCompletions(context.Context) (map[[2]string]db.SessionCompletion, error) {
+func (m *fleetMem) SessionCompletions(context.Context) (map[[2]string]managerstore.SessionCompletion, error) {
 	m.fmu.Lock()
 	defer m.fmu.Unlock()
-	out := make(map[[2]string]db.SessionCompletion, len(m.completions))
+	out := make(map[[2]string]managerstore.SessionCompletion, len(m.completions))
 	for key, at := range m.completions {
-		out[key] = db.SessionCompletion{CompletedAt: at, SeenAt: m.seen[key]}
+		out[key] = managerstore.SessionCompletion{CompletedAt: at, SeenAt: m.seen[key]}
 	}
 	return out, nil
 }

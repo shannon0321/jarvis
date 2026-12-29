@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -16,7 +16,7 @@ type archiveGenerationCloseFailureStore struct {
 	archiveWrites int
 }
 
-func (s *archiveGenerationCloseFailureStore) PutSessionArchives(ctx context.Context, rows []db.SessionArchive, wish *db.NativeSessionArchive) error {
+func (s *archiveGenerationCloseFailureStore) PutSessionArchives(ctx context.Context, rows []managerstore.SessionArchive, wish *managerstore.NativeSessionArchive) error {
 	s.archiveWrites++
 	if s.archiveWrites == 2 {
 		return errors.New("close metadata write failed")

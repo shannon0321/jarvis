@@ -10,14 +10,14 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func TestReferencesResolveEndToEndThroughAssistantService(t *testing.T) {
 	ctx := context.Background()
-	store, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	store, err := managerstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -25,7 +25,7 @@ func TestReferencesResolveEndToEndThroughAssistantService(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	closedAt := now.Add(-time.Hour)
-	if err := store.CreateTodo(ctx, db.TodoRow{
+	if err := store.CreateTodo(ctx, managerstore.TodoRow{
 		ID:        "todo_1312a951a1ad634d",
 		Title:     "Closed architecture survey",
 		PlanID:    "plan_010203040506",
@@ -35,7 +35,7 @@ func TestReferencesResolveEndToEndThroughAssistantService(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed todo: %v", err)
 	}
-	if err := store.CreateTaskPlan(ctx, db.TaskPlanRow{
+	if err := store.CreateTaskPlan(ctx, managerstore.TaskPlanRow{
 		ID:           "plan_010203040506",
 		Conversation: "conv-main",
 		State:        "started",
@@ -45,8 +45,8 @@ func TestReferencesResolveEndToEndThroughAssistantService(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed plan: %v", err)
 	}
-	if err := store.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
-		return tx.InsertDecision(db.ExternalDecision{
+	if err := store.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
+		return tx.InsertDecision(managerstore.ExternalDecision{
 			ID:        "odc_fedcba987654",
 			Source:    "ci.radar",
 			DedupeKey: "ref/1",
@@ -62,8 +62,8 @@ func TestReferencesResolveEndToEndThroughAssistantService(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed decision: %v", err)
 	}
-	if err := store.PutSessionArchives(ctx, []db.SessionArchive{{
-		Session: db.ArchiveSummary{
+	if err := store.PutSessionArchives(ctx, []managerstore.SessionArchive{{
+		Session: managerstore.ArchiveSummary{
 			MachineID: "box-1",
 			SessionID: "agy-aa11bb22-1111-2222-3333-444444444444",
 			Title:     "Archived agent",

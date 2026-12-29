@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -189,7 +190,7 @@ func runNow(t *testing.T, h *Hub, id string) (proto.Session, error) {
 }
 
 // testDB is the test SQLite with the assistant's schedule emptied (skipped without one).
-func testDB(t *testing.T) *db.DB {
+func testDB(t *testing.T) *hubstore.Store {
 	t.Helper()
 	url := dbtest.Path(t)
 	database, err := db.Open(context.Background(), url, db.AllSets)
@@ -202,7 +203,7 @@ func testDB(t *testing.T) *db.DB {
 			t.Fatal(err)
 		}
 	}
-	return database
+	return hubstore.New(database)
 }
 
 // The hub answers the assistant's schedule calls with its own functions: the machines; a push like an agent's, a live

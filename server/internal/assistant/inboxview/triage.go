@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // An item's state is read from the Inbox core and its triage record together: an item the core has not filed is
@@ -55,7 +55,7 @@ func (d *Domain) now() time.Time {
 
 // triage fills each item's state and triage record.
 func (d *Domain) triage(ctx context.Context, items []Item) error {
-	records := map[string]db.InboxTriage{}
+	records := map[string]managerstore.InboxTriage{}
 	if st := d.store(); st != nil && len(items) > 0 {
 		ids := make([]string, len(items))
 		for i, it := range items {
@@ -128,7 +128,7 @@ func (d *Domain) Mark(ctx context.Context, id string, m Mark, by string) (Detail
 	}
 	if st := d.store(); st != nil {
 		now := d.now()
-		rec := db.InboxTriage{ItemID: id, State: m.State, TriageNote: v.TriageNote, HandledBy: v.HandledBy,
+		rec := managerstore.InboxTriage{ItemID: id, State: m.State, TriageNote: v.TriageNote, HandledBy: v.HandledBy,
 			HandledAt: v.HandledAt, LinkedA2ATaskID: v.LinkedA2ATaskID, LinkedTodoID: v.LinkedTodoID, UpdatedAt: now}
 		if rec.LinkedTodoID == v.TodoID {
 			rec.LinkedTodoID = "" // the core's own link is read from the item

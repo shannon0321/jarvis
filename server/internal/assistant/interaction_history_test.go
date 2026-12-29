@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -60,7 +60,7 @@ func getHistory(t *testing.T, ft *fleetTest, query url.Values, role string) (int
 func keepCard(ft *fleetTest, ix proto.Interaction, status string, res *proto.Resolution) {
 	ft.st.fmu.Lock()
 	defer ft.st.fmu.Unlock()
-	ft.st.recs = append(ft.st.recs, db.InteractionRecord{Interaction: ix, Status: status, Resolution: res})
+	ft.st.recs = append(ft.st.recs, managerstore.InteractionRecord{Interaction: ix, Status: status, Resolution: res})
 }
 
 func historyCard(id, session, cwd string, at time.Time) proto.Interaction {

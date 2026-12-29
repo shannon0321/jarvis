@@ -13,19 +13,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // auditReadStore is keepStore with an audit to read back, newest first.
 type auditReadStore struct {
 	*keepStore
-	rows  []db.ExtensionAudit // oldest first, as written
-	limit int                 // the last limit asked for
+	rows  []managerstore.ExtensionAudit // oldest first, as written
+	limit int                           // the last limit asked for
 }
 
-func (s *auditReadStore) ExtensionAudits(_ context.Context, plugin string, limit int) ([]db.ExtensionAudit, error) {
+func (s *auditReadStore) ExtensionAudits(_ context.Context, plugin string, limit int) ([]managerstore.ExtensionAudit, error) {
 	s.limit = limit
-	var out []db.ExtensionAudit
+	var out []managerstore.ExtensionAudit
 	for i := len(s.rows) - 1; i >= 0 && len(out) < limit; i-- {
 		if plugin == "" || s.rows[i].Plugin == plugin {
 			out = append(out, s.rows[i])
@@ -36,7 +36,7 @@ func (s *auditReadStore) ExtensionAudits(_ context.Context, plugin string, limit
 
 func newAuditReadStore() *auditReadStore {
 	at := time.Date(2026, 11, 6, 8, 0, 0, 0, time.UTC)
-	return &auditReadStore{keepStore: newKeepStore(), rows: []db.ExtensionAudit{
+	return &auditReadStore{keepStore: newKeepStore(), rows: []managerstore.ExtensionAudit{
 		{Plugin: "example", Action: "install", Actor: "personad extension", Detail: json.RawMessage(`{"version":"1.0.0"}`), At: at},
 		{Plugin: "feishu", Action: "bot_paired", Actor: "feishu:ou_example", Detail: json.RawMessage(`{"open_id":"ou_example"}`), At: at.Add(time.Minute)},
 		{Plugin: "example", Action: "connector_logout", Actor: "device:dev_phone", Detail: json.RawMessage(`{}`), At: at.Add(2 * time.Minute)},
@@ -50,11 +50,11 @@ func TestAuditRoute(t *testing.T) {
 	st := newAuditReadStore()
 	h.store = st
 	mux := h.routes()
-	read := func(path string) (int, []db.ExtensionAudit) {
+	read := func(path string) (int, []managerstore.ExtensionAudit) {
 		t.Helper()
 		code, out := call(t, mux, "GET", path, h.cfg.Token, "")
 		raw, _ := json.Marshal(out["audit"])
-		var rows []db.ExtensionAudit
+		var rows []managerstore.ExtensionAudit
 		_ = json.Unmarshal(raw, &rows)
 		return code, rows
 	}

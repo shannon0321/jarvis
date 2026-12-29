@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/dialogwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -210,19 +210,19 @@ func TestAcceptKeepsTaskOpenWhileItsSupervisorNeedsADecision(t *testing.T) {
 }
 
 type reviewFeedBoundaryStore struct {
-	*db.DB
+	*managerstore.Store
 	onReview func()
 }
 
-func (s *reviewFeedBoundaryStore) AppendFeed(ctx context.Context, row db.FeedRow) error {
+func (s *reviewFeedBoundaryStore) AppendFeed(ctx context.Context, row managerstore.FeedRow) error {
 	if row.Kind == feedReview && s.onReview != nil {
 		s.onReview()
 	}
-	return s.DB.AppendFeed(ctx, row)
+	return s.Store.AppendFeed(ctx, row)
 }
 
 func TestQuestionAdmissionCannotOvertakeAnAcceptedReview(t *testing.T) {
-	store := &reviewFeedBoundaryStore{DB: todoTestDB(t)}
+	store := &reviewFeedBoundaryStore{Store: todoTestDB(t)}
 	s, _, root, worker := escalatingLeaderOn(t, store)
 	if res := leaderCall(s, "task_review", withTodo(worker.ID, acceptArgs(worker))); res.IsError {
 		t.Fatalf("accept the design worker: %s", resultText(res))

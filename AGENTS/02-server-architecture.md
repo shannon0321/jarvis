@@ -20,8 +20,8 @@ cmd/<program>  →  a root (hub | assistant | devices | extmgr | node)  →  its
 
 | Part | Packages | May import | Must not import |
 | --- | --- | --- | --- |
-| Hub | `hub`, `hubedge`, `hubcli` | contract and platform packages | any manager, `node`, connectors, `ai` |
-| Manager domains | `assistant`, `devices`, `extmgr` | contract and platform packages, their own domains | `hub`, sibling managers, `manager` |
+| Hub | `hub`, `hubedge`, `hubcli`, `db/hubstore` | contract and platform packages | any manager, `db/managerstore`, `node`, connectors, `ai` |
+| Manager domains | `assistant`, `devices`, `extmgr`, `db/managerstore` | contract and platform packages, their own domains | `hub`, `db/hubstore`, sibling managers, `manager` |
 | Manager process | `manager` | manager domains, contract and platform packages | `hub` |
 | Node | `node`, `nodecmd`, `link` | contract and platform packages, its own domains | hub, managers, `db`, any database driver |
 | Domain package | `assistant/agents`, `node/ports`, ... | platform and contract packages | its root, a sibling domain |
@@ -161,7 +161,7 @@ are shrink-only, and a stale entry fails too.
 | Direct writes of variable-length collections from Assistant to settings stay on the frozen list | `archguard` `TestSettingsCollectionWritesStayFrozen` |
 | Hot transcript, stream, state-writer and history projection packages keep exact direct source imports across build tags and exact transitive project dependencies | `archguard` `TestHotPathDependencies` |
 | Contract packages are pure; every `*wire` package is listed | `archguard` `TestContractsArePure`, `testdata/contracts.txt` |
-| The hub answers only its own routes, imports no manager, calls no model, keeps a small store | `hub/architecture_guard_test.go` |
+| The hub answers only its own routes, imports no manager or manager store, calls no model | `hub/architecture_guard_test.go`; `archguard` `TestPartsStayApart` |
 | Resident replacement uses the coordinator, and lifecycle critical sections operate on local state | `archguard` `TestResidentHandoverHasOneEntryPoint` and `TestLifecycleStateTransactionsAreLocal` |
 | Every listener comes from `osproc.Listen` or `osproc.FileListener`, never `net.Listen` | `archguard/listen_test.go` |
 | `osproc.ReapInherited` runs before anything that can start a child process | `archguard/reap_test.go` |

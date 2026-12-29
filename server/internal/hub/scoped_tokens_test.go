@@ -12,7 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -242,7 +242,7 @@ func TestAStoredCredentialWithARetiredScopeKeepsItsOtherGrants(t *testing.T) {
 	h.store = testDB(t)
 	mux := h.routes()
 	id, token := "dev_"+randomHex(6), "jd_"+randomHex(24)
-	stored := db.DeviceToken{ID: id, Name: "External", Kind: "other", Role: roleScoped, Scopes: []string{"agents.a2a", "agents.read"}}
+	stored := hubstore.DeviceToken{ID: id, Name: "External", Kind: "other", Role: roleScoped, Scopes: []string{"agents.a2a", "agents.read"}}
 	if err := h.store.CreateDeviceToken(context.Background(), stored, hashToken(token)); err != nil {
 		t.Fatal(err)
 	}

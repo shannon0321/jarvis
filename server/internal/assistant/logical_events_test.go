@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -101,7 +101,7 @@ func TestLogicalLiveInputPositionUsesTheActiveSegmentAcrossTwoRebinds(t *testing
 	if err := store.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "accepted", ""); err != nil {
 		t.Fatal(err)
 	}
-	op := db.ConversationSwitch{OperationID: "next", ExpectedEpoch: second.Epoch, SourceSegment: "two", Request: json.RawMessage(`{}`)}
+	op := managerstore.ConversationSwitch{OperationID: "next", ExpectedEpoch: second.Epoch, SourceSegment: "two", Request: json.RawMessage(`{}`)}
 	if err := store.BeginConversationSwitch(ctx, "server", "side-chat", op); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestFeedAnchorFollowsThePublishedTailAcrossRollover(t *testing.T) {
 	if err := s.call(ctx, "server", DeviceSessionItems, map[string]any{"session_id": "side-chat", "after_seq": 1000, "lazy_images": true}, &public); err != nil || intValue(public.ToSeq) != 1003 {
 		t.Fatalf("public history position: %+v (%v)", public, err)
 	}
-	if err := store.PutConversationPage(ctx, db.ConversationPage{MachineID: "server", SessionID: "target-chat", History: "h2", ThroughSeq: 3, Tail: true}); err != nil {
+	if err := store.PutConversationPage(ctx, managerstore.ConversationPage{MachineID: "server", SessionID: "target-chat", History: "h2", ThroughSeq: 3, Tail: true}); err != nil {
 		t.Fatal(err)
 	}
 	unavailable = true
@@ -189,7 +189,7 @@ func TestFeedAnchorOmitsATailReadAcrossActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
-		op := db.ConversationSwitch{OperationID: "switch", ExpectedEpoch: 1, SourceSegment: "one", Request: json.RawMessage(`{}`)}
+		op := managerstore.ConversationSwitch{OperationID: "switch", ExpectedEpoch: 1, SourceSegment: "one", Request: json.RawMessage(`{}`)}
 		if err := store.BeginConversationSwitch(ctx, machine, session, op); err != nil {
 			return nil, err
 		}

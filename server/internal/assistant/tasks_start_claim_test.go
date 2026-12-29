@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -140,7 +140,7 @@ func TestTodoIDPlanAfterAnotherReopenedTheFailedStart(t *testing.T) {
 	todo, _ := failOnWork(t, s, f, errDiskFull)
 	plan := storedTodoIDPlan(t, s, todo.ID)
 	open := false
-	if _, err := database.EditTodo(context.Background(), todo.ID, db.TodoEdit{Done: &open, Retry: true}, time.Now()); err != nil {
+	if _, err := database.EditTodo(context.Background(), todo.ID, managerstore.TodoEdit{Done: &open, Retry: true}, time.Now()); err != nil {
 		t.Fatalf("the other assistant's reopen: %v", err)
 	}
 	p := dispatchPlanBounded(t, s, plan)

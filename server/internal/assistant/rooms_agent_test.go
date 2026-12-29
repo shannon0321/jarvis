@@ -24,7 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomstest"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
@@ -51,7 +51,7 @@ type roomFixture struct {
 	s  *Service
 	f  *fakeHub
 	st roomstore.Store
-	db *db.DB
+	db *managerstore.Store
 	n  int
 }
 
@@ -63,7 +63,7 @@ func newRoomFixture(t *testing.T) *roomFixture {
 	return r
 }
 
-func newRoomFixtureOn(t *testing.T, database *db.DB) *roomFixture {
+func newRoomFixtureOn(t *testing.T, database *managerstore.Store) *roomFixture {
 	t.Helper()
 	s, f := newQuietServiceOn(t, database)
 	t.Cleanup(s.roomRuns.Wait)
@@ -655,7 +655,7 @@ func TestTheToDoPushRefreshesTheCards(t *testing.T) {
 	var pending []func()
 	r.s.tpush.after = func(_ time.Duration, fn func()) { pending = append(pending, fn) }
 	now := time.Now().UTC()
-	if _, err := r.s.insertTodo(t.Context(), db.TodoRow{ID: "todo_0000000000000001", Title: "t", RoomID: testRoom, PublicTitle: "Waiting for a slot",
+	if _, err := r.s.insertTodo(t.Context(), managerstore.TodoRow{ID: "todo_0000000000000001", Title: "t", RoomID: testRoom, PublicTitle: "Waiting for a slot",
 		CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
@@ -1038,7 +1038,7 @@ func TestAGuardedTaskStartsInTheDefaultMode(t *testing.T) {
 					launcher.PermissionModes = proto.PermissionModeSetOf(c.modes...)
 				}
 				f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}, launcher}
-				s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
+				s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}})
 				id := saveStoredPlan(t, s, "conv1", PlanTask{Title: "Look", Prompt: "check it", Machine: "box", Cwd: "/code/app",
 					Launcher: c.name, Permission: proto.ModeBypass, Guarded: true, DoneWhen: []string{"checked"}})
 				_, err := dispatchStoredPlan(t.Context(), s, id)

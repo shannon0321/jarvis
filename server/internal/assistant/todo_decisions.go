@@ -14,7 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentnaming"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -89,12 +89,12 @@ func (s *Service) todoDecisionRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		if strings.TrimSpace(in.Source) == db.DecisionReported {
+		if strings.TrimSpace(in.Source) == managerstore.DecisionReported {
 			s.reportConcernRoute(w, r, id, in.Choice)
 			return
 		}
-		row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: decisionText(in.Question),
-			Choice: decisionText(in.Choice), Reason: decisionText(in.Reason), Source: db.DecisionManual,
+		row := managerstore.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: decisionText(in.Question),
+			Choice: decisionText(in.Choice), Reason: decisionText(in.Reason), Source: managerstore.DecisionManual,
 			SupersedesID: strings.TrimSpace(in.SupersedesID), CreatedAt: decisionNow()}
 		if err := decisionOrigin(r, &row, strings.TrimSpace(in.Source), strings.TrimSpace(in.Ref)); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -111,8 +111,8 @@ func (s *Service) todoDecisionRoutes() {
 		}
 		if inserted {
 			s.decisionsChanged(r.Context(), id, row.CreatedAt)
-			if row.Source == db.DecisionManual { // written by hand: no Agent has it yet
-				s.tellAgentsDecisions(r.Context(), id, []db.TodoDecisionRow{row}, "", "")
+			if row.Source == managerstore.DecisionManual { // written by hand: no Agent has it yet
+				s.tellAgentsDecisions(r.Context(), id, []managerstore.TodoDecisionRow{row}, "", "")
 			}
 		}
 		apierr.WriteJSON(w, map[string]any{"decision": row, "inserted": inserted})
@@ -159,9 +159,9 @@ func (s *Service) reportConcernRoute(w http.ResponseWriter, r *http.Request, id,
 	}
 	t, closed, err := s.reportConcern(r.Context(), id, choice, "", "")
 	switch {
-	case errors.Is(err, db.ErrTodoNotFound):
+	case errors.Is(err, managerstore.ErrTodoNotFound):
 		apierr.Write(w, http.StatusNotFound, err)
-	case errors.Is(err, db.ErrNotConcern):
+	case errors.Is(err, managerstore.ErrNotConcern):
 		apierr.Write(w, http.StatusBadRequest, errors.New("source reported is for a concern only"))
 	case errors.Is(err, errEmptyReport):
 		apierr.Write(w, http.StatusBadRequest, err)
@@ -174,18 +174,18 @@ func (s *Service) reportConcernRoute(w http.ResponseWriter, r *http.Request, id,
 
 // TodoDecisionView adds an actor to the decision API without rewriting the recorded source.
 type TodoDecisionView struct {
-	db.TodoDecisionRow
+	managerstore.TodoDecisionRow
 	Actor            string     `json:"actor,omitempty"`
 	PhaseCompletedAt *time.Time `json:"phase_completed_at,omitempty"`
 }
 
-func (s *Service) decisionActor(cfg Settings, todo Todo, row db.TodoDecisionRow) string {
+func (s *Service) decisionActor(cfg Settings, todo Todo, row managerstore.TodoDecisionRow) string {
 	switch row.Source {
-	case db.DecisionManual, db.DecisionCard, db.DecisionThread:
+	case managerstore.DecisionManual, managerstore.DecisionCard, managerstore.DecisionThread:
 		return "owner"
-	case db.DecisionSupervisor:
+	case managerstore.DecisionSupervisor:
 		return "supervisor"
-	case db.DecisionAgent:
+	case managerstore.DecisionAgent:
 		if s.legacySupervisorDecision(cfg, todo, row) {
 			return "supervisor"
 		}
@@ -195,7 +195,7 @@ func (s *Service) decisionActor(cfg Settings, todo Todo, row db.TodoDecisionRow)
 	}
 }
 
-func (s *Service) legacySupervisorDecision(cfg Settings, todo Todo, row db.TodoDecisionRow) bool {
+func (s *Service) legacySupervisorDecision(cfg Settings, todo Todo, row managerstore.TodoDecisionRow) bool {
 	if row.SourceSession == "" {
 		return false
 	}
@@ -251,9 +251,9 @@ func (s *Service) decisionTodo(w http.ResponseWriter, r *http.Request) (todoStor
 
 func decisionErr(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, db.ErrTodoNotFound), errors.Is(err, db.ErrDecisionNotFound):
+	case errors.Is(err, managerstore.ErrTodoNotFound), errors.Is(err, managerstore.ErrDecisionNotFound):
 		apierr.Write(w, http.StatusNotFound, err)
-	case errors.Is(err, db.ErrDecisionSupersede):
+	case errors.Is(err, managerstore.ErrDecisionSupersede):
 		apierr.Write(w, http.StatusBadRequest, err)
 	default:
 		apierr.Write(w, http.StatusInternalServerError, err)
@@ -266,7 +266,7 @@ const decisionRefMax = 200
 // decisionOrigin sets row's source and provenance from who asks: a device's source is manual (the default) or outcome;
 // an extension's is outcome only, its machine "extension:<id>", and with a ref its message "ext:<id>:<ref>" (the key
 // that keeps a replay from writing twice). An extension may not supersede.
-func decisionOrigin(r *http.Request, row *db.TodoDecisionRow, source, ref string) error {
+func decisionOrigin(r *http.Request, row *managerstore.TodoDecisionRow, source, ref string) error {
 	ext := ""
 	if r.Header.Get(RoleHeader) == roleExtension {
 		ext = r.Header.Get(ExtensionHeader)
@@ -275,9 +275,9 @@ func decisionOrigin(r *http.Request, row *db.TodoDecisionRow, source, ref string
 		}
 	}
 	switch {
-	case source == "" && ext != "", source == db.DecisionOutcome:
-		row.Source = db.DecisionOutcome
-	case source == "" || source == db.DecisionManual:
+	case source == "" && ext != "", source == managerstore.DecisionOutcome:
+		row.Source = managerstore.DecisionOutcome
+	case source == "" || source == managerstore.DecisionManual:
 		if ext != "" {
 			return errors.New("an extension writes outcomes only")
 		}
@@ -336,7 +336,7 @@ func (s *Service) cardDecisions(ctx context.Context, ix proto.Interaction, r pro
 		return
 	}
 	at := decisionNow()
-	var wrote []db.TodoDecisionRow
+	var wrote []managerstore.TodoDecisionRow
 	last := at
 	for i, a := range proto.QuestionAnswers(ix, r) {
 		q, c := decisionText(a.Question), decisionText(a.Answer)
@@ -345,8 +345,8 @@ func (s *Service) cardDecisions(ctx context.Context, ix proto.Interaction, r pro
 		}
 		// A microsecond apart, so they list in the card's order (the list orders by time, then by the random id).
 		at := at.Add(time.Duration(i) * time.Microsecond)
-		row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todoID,
-			Question: q, Choice: c, Source: db.DecisionCard, SourceMachine: ix.MachineID, SourceSession: ix.SessionID,
+		row := managerstore.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todoID,
+			Question: q, Choice: c, Source: managerstore.DecisionCard, SourceMachine: ix.MachineID, SourceSession: ix.SessionID,
 			SourceMessage: ix.ID, CreatedAt: at}
 		ok, err := s.insertDecision(ctx, st, row)
 		if err != nil {
@@ -379,9 +379,9 @@ func (s *Service) recordAgentDecisions(ctx context.Context, machine, session str
 	if !ok {
 		return nil, nil
 	}
-	var wrote []db.TodoDecisionRow
+	var wrote []managerstore.TodoDecisionRow
 	for i, text := range list {
-		row := db.TodoDecisionRow{TodoID: t.ID, Choice: decisionText(text), Source: db.DecisionAgent, SourceMachine: machine,
+		row := managerstore.TodoDecisionRow{TodoID: t.ID, Choice: decisionText(text), Source: managerstore.DecisionAgent, SourceMachine: machine,
 			SourceSession: session, CreatedAt: now.UTC().Truncate(time.Microsecond).Add(time.Duration(i) * time.Microsecond)}
 		if row.Choice == "" {
 			continue
@@ -415,7 +415,7 @@ func (s *Service) recordAgentDecisions(ctx context.Context, machine, session str
 // tellAgentsDecisions hands decisions just added to to-do todoID to the Agents working on it, as one message each:
 // every Agent but the one (exceptMachine/exceptSession) that already has them, because it made them or was asked
 // them. An Agent that has stopped is not woken: a successor's first message carries the decisions in force.
-func (s *Service) tellAgentsDecisions(ctx context.Context, todoID string, rows []db.TodoDecisionRow, exceptMachine, exceptSession string) {
+func (s *Service) tellAgentsDecisions(ctx context.Context, todoID string, rows []managerstore.TodoDecisionRow, exceptMachine, exceptSession string) {
 	if len(rows) == 0 {
 		return
 	}
@@ -462,7 +462,7 @@ func (s *Service) renderTodoDecisionsContext(ctx context.Context, todoID string,
 	if st == nil || todoID == "" {
 		return ""
 	}
-	var list []db.TodoDecisionRow
+	var list []managerstore.TodoDecisionRow
 	for _, id := range ids {
 		rows, err := st.ListTodoDecisions(ctx, id, false)
 		if err != nil {
@@ -479,8 +479,8 @@ func (s *Service) renderTodoDecisionsContext(ctx context.Context, todoID string,
 
 // renderDecisionRows renders list (decisions of the to-dos ids, todoID the one the text is for) oldest first; added
 // says they are decisions just made, not the ones in force so far.
-func (s *Service) renderDecisionRows(ctx context.Context, todoID string, ids []string, list []db.TodoDecisionRow, added bool) string {
-	slices.SortFunc(list, func(a, b db.TodoDecisionRow) int {
+func (s *Service) renderDecisionRows(ctx context.Context, todoID string, ids []string, list []managerstore.TodoDecisionRow, added bool) string {
+	slices.SortFunc(list, func(a, b managerstore.TodoDecisionRow) int {
 		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
 			return c
 		}
@@ -501,18 +501,18 @@ func (s *Service) renderDecisionRows(ctx context.Context, todoID string, ids []s
 	for i, r := range list {
 		var source, asker, ancestor string
 		switch r.Source {
-		case db.DecisionOutcome: // todo_outcome.go: pulled out of a reply, the user did not make it
+		case managerstore.DecisionOutcome: // todo_outcome.go: pulled out of a reply, the user did not make it
 			source = prompts.TodoDecisionOutcome
 			if todo, ok := todos[r.TodoID]; ok {
 				if _, earlier := earlierPhase(todo, r); earlier {
 					source = prompts.TodoDecisionEarlierOutcome
 				}
 			}
-		case db.DecisionAgent, db.DecisionSupervisor: // an Agent made this call
+		case managerstore.DecisionAgent, managerstore.DecisionSupervisor: // an Agent made this call
 			source = prompts.TodoDecisionAgent
-		case db.DecisionThread:
+		case managerstore.DecisionThread:
 			source = prompts.TodoDecisionThread
-		case db.DecisionCard:
+		case managerstore.DecisionCard:
 			source = prompts.TodoDecisionCard
 			asker = contextText(oneLine(strings.TrimSpace(agents[[2]string{r.SourceMachine, r.SourceSession}])))
 		}
@@ -554,7 +554,7 @@ func (s *Service) activeTodoOf(machine, session string) string {
 	return todoRead.ActiveOwner([2]string{machine, session})
 }
 
-func (s *Service) insertDecision(ctx context.Context, st todoStore, row db.TodoDecisionRow) (bool, error) {
+func (s *Service) insertDecision(ctx context.Context, st todoStore, row managerstore.TodoDecisionRow) (bool, error) {
 	ok, err := st.InsertTodoDecision(ctx, row)
 	if err == nil && ok {
 		s.decisionInserted(ctx, row)
@@ -562,9 +562,9 @@ func (s *Service) insertDecision(ctx context.Context, st todoStore, row db.TodoD
 	return ok, err
 }
 
-func (s *Service) decisionInserted(ctx context.Context, row db.TodoDecisionRow) {
+func (s *Service) decisionInserted(ctx context.Context, row managerstore.TodoDecisionRow) {
 	s.todoDecisionEvent(row)
-	if row.Source == db.DecisionManual {
+	if row.Source == managerstore.DecisionManual {
 		s.askTodoDecided(context.WithoutCancel(ctx), row)
 	}
 	s.parkDecided(context.WithoutCancel(ctx), row)

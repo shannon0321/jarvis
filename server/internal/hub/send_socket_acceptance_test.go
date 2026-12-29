@@ -21,7 +21,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/shannon0321/jarvis/server/internal/assistant"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -68,28 +68,28 @@ func (w socketSendLog) Write(raw []byte) (int, error) {
 // Delegate every guard to real SQLite, measuring SQL separately from HTTP and
 // JSON decoding. This is not a fake Store or an admission bypass.
 type socketSendStore struct {
-	*db.DB
+	*hubstore.Store
 	times *socketSendTimes
 }
 
-func (s socketSendStore) BeginClientOp(ctx context.Context, op db.ClientOp) (*db.ClientOp, bool, error) {
+func (s socketSendStore) BeginClientOp(ctx context.Context, op hubstore.ClientOp) (*hubstore.ClientOp, bool, error) {
 	trace := proto.SendTraceID(op.ID)
 	s.times.mark(trace, "sql.admission_start", time.Now())
-	out, claimed, err := s.DB.BeginClientOp(ctx, op)
+	out, claimed, err := s.Store.BeginClientOp(ctx, op)
 	s.times.mark(trace, "sql.admission_done", time.Now())
 	return out, claimed, err
 }
 func (s socketSendStore) ClaimSend(ctx context.Context, id, machine, session string) (string, error) {
 	trace := proto.SendTraceID(id)
 	s.times.mark(trace, "sql.send_claim_start", time.Now())
-	out, err := s.DB.ClaimSend(ctx, id, machine, session)
+	out, err := s.Store.ClaimSend(ctx, id, machine, session)
 	s.times.mark(trace, "sql.send_claim_done", time.Now())
 	return out, err
 }
 func (s socketSendStore) SettleSend(ctx context.Context, id, state string) error {
 	trace := proto.SendTraceID(id)
 	s.times.mark(trace, "sql.send_settle_start", time.Now())
-	err := s.DB.SettleSend(ctx, id, state)
+	err := s.Store.SettleSend(ctx, id, state)
 	s.times.mark(trace, "sql.send_settle_done", time.Now())
 	return err
 }
@@ -108,7 +108,7 @@ func TestSendReceiptOverHTTPAndWebSocket(t *testing.T) {
 	original.Close() // replace only the HTTP listener wrapper, retaining the same real routes
 	times := &socketSendTimes{byTrace: map[string]map[string]time.Time{}, byKind: map[string]map[string]time.Time{}}
 	h.logger = log.New(socketSendLog{times: times, source: "hub"}, "", 0)
-	h.store = socketSendStore{DB: store, times: times}
+	h.store = socketSendStore{Store: store, times: times}
 	routes := h.routes()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/messages") {

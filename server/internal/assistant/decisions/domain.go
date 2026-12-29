@@ -25,18 +25,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// Store is what the decisions keep (satisfied by *db.DB).
+// Store is what the decisions keep (satisfied by *managerstore.Store).
 type Store interface {
-	DecisionTransaction(ctx context.Context, fn func(*db.DecisionTx) error) error
-	ExternalDecision(ctx context.Context, id string) (db.ExternalDecision, bool, error)
-	ExternalDecisionByKey(ctx context.Context, source, dedupeKey string) (db.ExternalDecision, bool, error)
-	ExternalDecisions(ctx context.Context, states []string, closedSince time.Time, closedLimit int) ([]db.ExternalDecision, error)
-	DueExternalDecisions(ctx context.Context, limit int) ([]db.ExternalDecision, error)
+	DecisionTransaction(ctx context.Context, fn func(*managerstore.DecisionTx) error) error
+	ExternalDecision(ctx context.Context, id string) (managerstore.ExternalDecision, bool, error)
+	ExternalDecisionByKey(ctx context.Context, source, dedupeKey string) (managerstore.ExternalDecision, bool, error)
+	ExternalDecisions(ctx context.Context, states []string, closedSince time.Time, closedLimit int) ([]managerstore.ExternalDecision, error)
+	DueExternalDecisions(ctx context.Context, limit int) ([]managerstore.ExternalDecision, error)
 	ExternalDecisionTodos(ctx context.Context, externalRef string) ([]string, error)
 }
 
@@ -192,14 +192,14 @@ func picked(state string, resolved *time.Time, action string) bool {
 }
 
 // effective is the state the owner sees: a snooze that ran out is pending again.
-func effective(r db.ExternalDecision, now time.Time) string {
+func effective(r managerstore.ExternalDecision, now time.Time) string {
 	if r.State == StateSnoozed && r.SnoozeUntil != nil && !now.Before(*r.SnoozeUntil) {
 		return StatePending
 	}
 	return r.State
 }
 
-func view(r db.ExternalDecision, now time.Time, payload bool) Decision {
+func view(r managerstore.ExternalDecision, now time.Time, payload bool) Decision {
 	out := Decision{ID: r.ID, Source: r.Source, DedupeKey: r.DedupeKey, StateHash: r.StateHash, State: effective(r, now),
 		TodoID: r.TodoID, ExternalRef: r.ExternalRef, ResumePolicy: r.ResumePolicy, InboxItemID: r.InboxItemID,
 		ActionID: r.ActionID, CustomText: r.CustomText, Note: r.Note, SnoozeUntil: r.SnoozeUntil, ResolvedAt: r.ResolvedAt,
@@ -232,13 +232,13 @@ func (d *Domain) changed(ctx context.Context) {
 }
 
 // resumeID names the one wake a decision's closing may send: one per epoch (a reopened decision closes again anew).
-func resumeID(r db.ExternalDecision) string {
+func resumeID(r managerstore.ExternalDecision) string {
 	return "dcr_" + r.ID + "_" + strconv.FormatInt(r.Epoch, 10)
 }
 
 // queueResume arms the to-do's wake when r is bound (or may be) and its policy wakes anything; a question Persona
 // queued bound to no to-do wakes the main conversation that asked it.
-func queueResume(r *db.ExternalDecision) {
+func queueResume(r *managerstore.ExternalDecision) {
 	if r.ResumePolicy == ResumeNone || r.TodoID == "" && r.ExternalRef == "" && r.Source != InternalSource {
 		r.ResumeStatus = ""
 		return
@@ -268,15 +268,15 @@ func (d *Domain) Upsert(ctx context.Context, source, key string, in UpsertReques
 		in.TodoID = d.matchTodo(ctx, in.ExternalRef)
 	}
 	card, _ := json.Marshal(in.Card)
-	var row db.ExternalDecision
+	var row managerstore.ExternalDecision
 	res := UpsertResult{}
-	err = st.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
+	err = st.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
 		cur, ok, err := tx.DecisionByKey(source, key)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			row = db.ExternalDecision{ID: "odc_" + randomHex(12), Source: source, DedupeKey: key, StateHash: in.StateHash,
+			row = managerstore.ExternalDecision{ID: "odc_" + randomHex(12), Source: source, DedupeKey: key, StateHash: in.StateHash,
 				State: StatePending, Epoch: 1, Card: card, Payload: in.Payload, TodoID: in.TodoID, ExternalRef: in.ExternalRef,
 				ResumePolicy: in.ResumePolicy, InboxItemID: in.InboxItemID, ReopenOnChange: in.ReopenOnChange,
 				Evidence: json.RawMessage("[]"), CreatedAt: now, UpdatedAt: now}
@@ -312,7 +312,7 @@ func (d *Domain) Upsert(ctx context.Context, source, key string, in UpsertReques
 
 // reopened is a closed decision back to pending for a new round: its earlier pick, outcome and wake are cleared,
 // and its epoch moves on so its next closing may wake the to-do again.
-func reopened(r db.ExternalDecision) db.ExternalDecision {
+func reopened(r managerstore.ExternalDecision) managerstore.ExternalDecision {
 	r.State, r.Epoch = StatePending, r.Epoch+1
 	r.ActionID, r.CustomText, r.Note, r.SnoozeUntil, r.ResolvedAt, r.DispatchStatus, r.DispatchedAt = "", "", "", nil, nil, "", nil
 	r.OutcomeSummary, r.Evidence, r.ClosedAt, r.WithdrawResolution = "", json.RawMessage("[]"), nil, ""
@@ -338,9 +338,9 @@ func (d *Domain) Withdraw(ctx context.Context, source, key string, in WithdrawRe
 		return UpsertResult{}, err
 	}
 	now := d.now()
-	var row db.ExternalDecision
+	var row managerstore.ExternalDecision
 	res := UpsertResult{}
-	err = st.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
+	err = st.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
 		cur, ok, err := tx.DecisionByKey(source, key)
 		if err != nil {
 			return err
@@ -410,7 +410,7 @@ func (d *Domain) List(ctx context.Context) ([]Decision, error) {
 // supportsCustom says whether a decision accepts a free-form owner custom decision: Persona's own queued questions
 // (decision_request / ask_escalate) and external cards whose resolution relays to the main conversation. A release
 // card sends the words it shows or none.
-func supportsCustom(cur db.ExternalDecision, card Card) bool {
+func supportsCustom(cur managerstore.ExternalDecision, card Card) bool {
 	if cur.Source == InternalSource {
 		return releaseOf(cur) == nil
 	}
@@ -418,32 +418,32 @@ func supportsCustom(cur db.ExternalDecision, card Card) bool {
 }
 
 // pick applies the owner's pick to r inside a transaction.
-func pick(tx *db.DecisionTx, in ResolveRequest, now time.Time) (db.ExternalDecision, error) {
+func pick(tx *managerstore.DecisionTx, in ResolveRequest, now time.Time) (managerstore.ExternalDecision, error) {
 	cur, ok, err := tx.Decision(in.ID)
 	if err != nil {
-		return db.ExternalDecision{}, err
+		return managerstore.ExternalDecision{}, err
 	}
 	if !ok {
-		return db.ExternalDecision{}, errNotFound
+		return managerstore.ExternalDecision{}, errNotFound
 	}
 	if effective(cur, now) != StatePending {
 		e := newError(http.StatusConflict, CodeNotPending, "the decision is "+cur.State+", not waiting for you")
 		v := view(cur, now, false)
 		e.Decision = &v
-		return db.ExternalDecision{}, e
+		return managerstore.ExternalDecision{}, e
 	}
 	if in.ExpectedStateHash != cur.StateHash {
 		e := newError(http.StatusConflict, CodeStateChanged, "the decision changed since it was shown; look at it again")
 		v := view(cur, now, false)
 		e.Decision = &v
-		return db.ExternalDecision{}, e
+		return managerstore.ExternalDecision{}, e
 	}
 	var card Card
 	_ = json.Unmarshal(cur.Card, &card)
 	r := cur
 	if in.ActionID == ActionCustom {
 		if !supportsCustom(cur, card) {
-			return db.ExternalDecision{}, invalid("this decision does not accept custom instructions")
+			return managerstore.ExternalDecision{}, invalid("this decision does not accept custom instructions")
 		}
 		r.ActionID, r.CustomText, r.Note, r.ResolvedAt, r.UpdatedAt, r.SnoozeUntil = ActionCustom, in.CustomText, in.Note, &now, now, nil
 		if cur.Source == InternalSource {
@@ -456,7 +456,7 @@ func pick(tx *db.DecisionTx, in ResolveRequest, now time.Time) (db.ExternalDecis
 	}
 	i := slices.IndexFunc(card.Actions, func(a Action) bool { return a.ID == in.ActionID })
 	if i < 0 {
-		return db.ExternalDecision{}, invalid("action_id is none of the card's actions")
+		return managerstore.ExternalDecision{}, invalid("action_id is none of the card's actions")
 	}
 	a := card.Actions[i]
 	r.ActionID, r.CustomText, r.Note, r.ResolvedAt, r.UpdatedAt, r.SnoozeUntil = a.ID, "", in.Note, &now, now, nil
@@ -551,8 +551,8 @@ func (d *Domain) Batch(ctx context.Context, in BatchRequest) (BatchResult, error
 			out.Results = append(out.Results, res)
 			continue
 		}
-		var row db.ExternalDecision
-		err := st.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
+		var row managerstore.ExternalDecision
+		err := st.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
 			var err error
 			row, err = pick(tx, item, now)
 			return err
@@ -596,8 +596,8 @@ func (d *Domain) Complete(ctx context.Context, in CompleteRequest) (Decision, er
 	}
 	evidence, _ := json.Marshal(in.Evidence)
 	now := d.now()
-	var row db.ExternalDecision
-	err = st.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
+	var row managerstore.ExternalDecision
+	err = st.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
 		cur, ok, err := tx.Decision(in.ID)
 		if err != nil {
 			return err
@@ -688,7 +688,7 @@ func (d *Domain) Deliver(ctx context.Context) {
 		d.d.Logf("decisions: read what is due: %v", err)
 		return
 	}
-	var dispatch, resumes, releases []db.ExternalDecision
+	var dispatch, resumes, releases []managerstore.ExternalDecision
 	for _, r := range due {
 		if r.DispatchStatus == deliveryPending && r.State == StateExecuting {
 			dispatch = append(dispatch, r)
@@ -712,7 +712,7 @@ func (d *Domain) Deliver(ctx context.Context) {
 }
 
 // dispatch puts one pointer per decision into the main conversation, all in one message.
-func (d *Domain) dispatch(ctx context.Context, st Store, rows []db.ExternalDecision) {
+func (d *Domain) dispatch(ctx context.Context, st Store, rows []managerstore.ExternalDecision) {
 	items, details := make([]prompts.DecisionPointer, 0, len(rows)), make([]proto.ResumedDecision, 0, len(rows))
 	h := sha256.New()
 	for _, r := range rows {
@@ -727,7 +727,7 @@ func (d *Domain) dispatch(ctx context.Context, st Store, rows []db.ExternalDecis
 		return
 	}
 	now := d.now()
-	err := st.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
+	err := st.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
 		for _, r := range rows {
 			cur, ok, err := tx.Decision(r.ID)
 			if err != nil {

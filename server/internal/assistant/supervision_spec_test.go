@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -202,7 +202,7 @@ func TestTodoUpdatePublishesOneSpecRevision(t *testing.T) {
 					t.Fatalf("a no-op changed the spec timestamp: %v", v.SpecUpdatedAt)
 				}
 			}
-			if stored, ok := store.(*db.DB); ok {
+			if stored, ok := store.(*managerstore.Store); ok {
 				row, err := stored.GetTodo(t.Context(), todo.ID)
 				if err != nil || row.Title != "Adjusted goal" || row.Notes != "New background" {
 					t.Fatalf("stored metadata: %+v, %v", row, err)
@@ -218,13 +218,13 @@ func TestTodoUpdatePublishesOneSpecRevision(t *testing.T) {
 }
 
 type combinedScopeStore struct {
-	*db.DB
+	*managerstore.Store
 	entered chan struct{}
 	resume  chan struct{}
 	reject  bool
 }
 
-func (st *combinedScopeStore) PutTodoScope(ctx context.Context, row db.TodoSupervisionRow, edit db.TodoScopeEdit) error {
+func (st *combinedScopeStore) PutTodoScope(ctx context.Context, row managerstore.TodoSupervisionRow, edit managerstore.TodoScopeEdit) error {
 	if st.entered != nil {
 		close(st.entered)
 		<-st.resume
@@ -232,13 +232,13 @@ func (st *combinedScopeStore) PutTodoScope(ctx context.Context, row db.TodoSuper
 			edit.BriefID = "missing-brief" // fail after the metadata and ledger statements
 		}
 	}
-	return st.DB.PutTodoScope(ctx, row, edit)
+	return st.Store.PutTodoScope(ctx, row, edit)
 }
 
 func TestCombinedSpecWritePublishesTogetherAndRollsBack(t *testing.T) {
 	for _, reject := range []bool{false, true} {
 		t.Run(fmt.Sprintf("rollback=%v", reject), func(t *testing.T) {
-			store := &combinedScopeStore{DB: todoTestDB(t), entered: make(chan struct{}), resume: make(chan struct{}), reject: reject}
+			store := &combinedScopeStore{Store: todoTestDB(t), entered: make(chan struct{}), resume: make(chan struct{}), reject: reject}
 			s, _, todo := newSupervisedServiceOn(t, store)
 			before := todoNow(s, todo.ID)
 			beforeBrief, _ := s.briefOfTodo(todo.ID)
@@ -267,11 +267,11 @@ func TestCombinedSpecWritePublishesTogetherAndRollsBack(t *testing.T) {
 				t.Fatalf("combined write: %v", err)
 			}
 			if reject {
-				row, err := store.DB.GetTodo(ctx, todo.ID)
+				row, err := store.Store.GetTodo(ctx, todo.ID)
 				if err != nil || row.Title != before.Title || row.Notes != before.Notes {
 					t.Fatalf("the metadata write did not roll back: %+v, %v", row, err)
 				}
-				rows, err := store.DB.ListTodoSupervision(ctx)
+				rows, err := store.Store.ListTodoSupervision(ctx)
 				if err != nil || len(rows) != 1 || rows[0].SpecRev != before.Supervision.SpecRev ||
 					!slices.Equal(rows[0].DoneWhen, before.Supervision.DoneWhen) {
 					t.Fatalf("the supervision write did not roll back: %+v, %v", rows, err)

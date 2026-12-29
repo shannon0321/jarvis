@@ -4,25 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/db"
 )
 
 // auditReader reads the audit back (plugin_audit, db.ExtensionAudits).
 type auditReader interface {
-	ExtensionAudits(ctx context.Context, plugin string, limit int) ([]db.ExtensionAudit, error)
+	ExtensionAudits(ctx context.Context, plugin string, limit int) ([]managerstore.ExtensionAudit, error)
 }
 
 // The hub's database keeps the audit and reads it back.
 var (
-	_ auditStore  = (*db.DB)(nil)
-	_ auditReader = (*db.DB)(nil)
+	_ auditStore  = (*managerstore.Store)(nil)
+	_ auditReader = (*managerstore.Store)(nil)
 )
 
 // How many audit rows one read gives: by default, and at most.
@@ -60,7 +59,7 @@ func (h *Manager) auditRoutes(api *http.ServeMux) {
 			return
 		}
 		if rows == nil {
-			rows = []db.ExtensionAudit{}
+			rows = []managerstore.ExtensionAudit{}
 		}
 		writeJSON(w, map[string]any{"audit": rows})
 	})
@@ -82,7 +81,7 @@ func auditCommand(ctx context.Context, c *extensionClient, args []string, out io
 		}
 	}
 	var v struct {
-		Audit []db.ExtensionAudit `json:"audit"`
+		Audit []managerstore.ExtensionAudit `json:"audit"`
 	}
 	path := "/api/v1/extensions/-/audit"
 	if len(q) > 0 {

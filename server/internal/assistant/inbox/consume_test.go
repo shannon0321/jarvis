@@ -11,23 +11,23 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // planningConsumers keeps each event, files as plan says, and owes one delivery per event.
 type planningConsumers struct {
 	mu     sync.Mutex
 	events []assistantwire.InboxEvent
-	plan   db.InboxPlan
+	plan   managerstore.InboxPlan
 }
 
-func (c *planningConsumers) Received(ev assistantwire.InboxEvent) db.InboxPlan {
+func (c *planningConsumers) Received(ev assistantwire.InboxEvent) managerstore.InboxPlan {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.events = append(c.events, ev)
 	p := c.plan
-	p.Deliveries = []db.InboxDelivery{{RuleID: "rule", ItemID: ev.ItemID, Version: ev.Version, Source: ev.Source,
+	p.Deliveries = []managerstore.InboxDelivery{{RuleID: "rule", ItemID: ev.ItemID, Version: ev.Version, Source: ev.Source,
 		BatchKey: ev.ThreadKey, Trust: ev.Trust, State: assistantwire.InboxDeliveryPending, NotBefore: ev.ArrivedAt,
 		CreatedAt: ev.ArrivedAt, UpdatedAt: ev.ArrivedAt}}
 	return p
@@ -43,10 +43,10 @@ func (c *planningConsumers) seen() []assistantwire.InboxEvent {
 type ledgerStore struct {
 	*inboxBatchMemStore
 	fail    bool
-	written []db.InboxDelivery
+	written []managerstore.InboxDelivery
 }
 
-func (s *ledgerStore) PutInboxItems(ctx context.Context, rows []db.InboxRow) error {
+func (s *ledgerStore) PutInboxItems(ctx context.Context, rows []managerstore.InboxRow) error {
 	if s.fail {
 		return errMuteStoreDown
 	}
@@ -92,7 +92,7 @@ func onlyItem(t *testing.T, d *Domain) *InboxItem {
 // the round, a read elsewhere, filing, reopening, triage, Persona's own post and a recorded forward plan nothing.
 func TestArrivalsArePlannedOnce(t *testing.T) {
 	ctx := context.Background()
-	database, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	database, err := managerstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestAFailedWriteKeepsTheArrival(t *testing.T) {
 	it := onlyItem(t, d)
 	first := inboxVersion(it)
 
-	consumers.plan = db.InboxPlan{Archive: true, Note: "Dependency bumps"}
+	consumers.plan = managerstore.InboxPlan{Archive: true, Note: "Dependency bumps"}
 	st.fail = true
 	conn.things = []connector.InboxThing{thing("b", now)}
 	_ = in.collect(ctx, assistantwire.RoundPoll)
@@ -259,7 +259,7 @@ func TestPushedItemsAreAttested(t *testing.T) {
 		t.Fatalf("plain push: %+v", ev)
 	}
 
-	consumers.plan = db.InboxPlan{Archive: true, Tier: TierNoise}
+	consumers.plan = managerstore.InboxPlan{Archive: true, Tier: TierNoise}
 	spec.Source, spec.AdapterID, spec.ClaimedTrust = "team-bot", "team-bot", assistantwire.TrustOwnerVerified
 	spec.Conversation = &assistantwire.ChannelConversation{ID: "general", ThreadID: "t1"}
 	raw, doneAt, rows, archived, err := d.EncodeExternal(spec)
@@ -282,7 +282,7 @@ func TestPushedItemsAreAttested(t *testing.T) {
 // its metadata, and a done item the memory no longer holds is read from the database.
 func TestEventReadsAnItemBackAsItCameIn(t *testing.T) {
 	ctx := context.Background()
-	database, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	database, err := managerstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

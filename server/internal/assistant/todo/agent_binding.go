@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 )
 
@@ -26,7 +26,7 @@ type AgentLinkStore interface {
 }
 
 type AgentSeatStore interface {
-	ReplaceTodoAgent(context.Context, db.TodoAgentRow, []db.TodoAgentRow, bool) error
+	ReplaceTodoAgent(context.Context, managerstore.TodoAgentRow, []managerstore.TodoAgentRow, bool) error
 }
 
 // ReplaceAgent publishes one membership handoff under the same write order as BindAgent. next may have joined the to-do
@@ -38,22 +38,22 @@ func (b *Book) ReplaceAgent(ctx context.Context, store AgentSeatStore, id string
 	if t == nil || t.DoneAt != nil && !allowDone {
 		q.Close()
 		if t == nil {
-			return false, db.ErrTodoNotFound
+			return false, managerstore.ErrTodoNotFound
 		}
-		return false, db.ErrTodoCompleted
+		return false, managerstore.ErrTodoCompleted
 	}
 	if owner := q.ActiveOwner([2]string{next.MachineID, next.SessionID}); owner != "" && owner != id {
 		if on := q.Item(owner); on != nil && on.DoneAt == nil { // finished work holds nobody
 			q.Close()
-			return false, db.ErrTodoAgentAssigned
+			return false, managerstore.ErrTodoAgentAssigned
 		}
 	}
-	rows := make([]db.TodoAgentRow, 0, len(previous))
+	rows := make([]managerstore.TodoAgentRow, 0, len(previous))
 	leaving := make([]TodoAgent, 0, len(previous))
 	for _, current := range t.Agents {
 		if current.Active() && slices.ContainsFunc(previous, current.sameLink) {
 			leaving = append(leaving, current)
-			rows = append(rows, db.TodoAgentRow{MachineID: current.MachineID, SessionID: current.SessionID, LinkedAt: current.LinkedAt})
+			rows = append(rows, managerstore.TodoAgentRow{MachineID: current.MachineID, SessionID: current.SessionID, LinkedAt: current.LinkedAt})
 		}
 	}
 	if len(leaving) == 1 {
@@ -61,7 +61,7 @@ func (b *Book) ReplaceAgent(ctx context.Context, store AgentSeatStore, id string
 	}
 	q.Close()
 	if store != nil {
-		row := db.TodoAgentRow{TodoID: id, MachineID: next.MachineID, SessionID: next.SessionID,
+		row := managerstore.TodoAgentRow{TodoID: id, MachineID: next.MachineID, SessionID: next.SessionID,
 			Title: next.Title, Cwd: next.Cwd, Agent: next.Agent, Source: next.Source, Via: next.Via, LinkedAt: next.LinkedAt}
 		if err := store.ReplaceTodoAgent(ctx, row, rows, allowDone); err != nil {
 			return false, err
@@ -107,10 +107,10 @@ func (b *Book) BindAgent(ctx context.Context, store AgentLinkStore, id string, a
 	}
 	if store == nil {
 		if !target.Exists {
-			return false, false, db.ErrTodoNotFound
+			return false, false, managerstore.ErrTodoNotFound
 		}
 		if target.Done && policy != LinkFinishedAgent {
-			return false, false, db.ErrTodoCompleted
+			return false, false, managerstore.ErrTodoCompleted
 		}
 	} else if policy == AttachAgent {
 		changed, err := store.AttachUnassignedTodoAgent(ctx, id, agent.MachineID, agent.SessionID, agent.Title, agent.Cwd, agent.Agent, agent.LinkedAt)
@@ -171,7 +171,7 @@ func (b *Book) publishAgentLink(todoID string, agent TodoAgent, onlyUnassigned b
 					if id == todoID {
 						return false, false, nil
 					}
-					return false, false, db.ErrTodoAgentAssigned
+					return false, false, managerstore.ErrTodoAgentAssigned
 				}
 			}
 		}

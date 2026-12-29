@@ -15,7 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/a2acard"
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/egressguard"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 )
@@ -80,7 +80,7 @@ func checkCapabilities(list []string) ([]string, error) {
 }
 
 // apply puts the fields req gives onto p, checked.
-func (d *Domain) apply(p *db.A2APeer, req PeerRequest) error {
+func (d *Domain) apply(p *managerstore.A2APeer, req PeerRequest) error {
 	if req.Name != nil {
 		name := strings.Join(strings.Fields(*req.Name), " ")
 		if utf8.RuneCountInString(name) > maxNameRunes {
@@ -183,42 +183,42 @@ func (d *Domain) CreatePeer(ctx context.Context, req PeerRequest) (Peer, error) 
 	if err != nil {
 		return Peer{}, err
 	}
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error { return insertConnection(tx, p, db.A2AIdentity{}) })
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error { return insertConnection(tx, p, managerstore.A2AIdentity{}) })
 	if err != nil {
 		return Peer{}, err
 	}
 	return d.peerView(ctx, st, p), nil
 }
 
-func (d *Domain) prepareRegistration(ctx context.Context, req PeerRequest) (db.A2APeer, error) {
+func (d *Domain) prepareRegistration(ctx context.Context, req PeerRequest) (managerstore.A2APeer, error) {
 	now := d.now()
 	binding := cmpOr(req.Binding, string(a2awire.BindingPersonaPush))
 	if !a2awire.Binding(binding).Valid() {
-		return db.A2APeer{}, badRequest("binding must be persona-push-v1, standard-a2a-v1 or reverse-pull-lease")
+		return managerstore.A2APeer{}, badRequest("binding must be persona-push-v1, standard-a2a-v1 or reverse-pull-lease")
 	}
-	p := db.A2APeer{ConfigVersion: 1, IdentityGeneration: 1, ID: req.ID, Capabilities: json.RawMessage("[]"), Enabled: true, CreatedAt: now, UpdatedAt: now,
+	p := managerstore.A2APeer{ConfigVersion: 1, IdentityGeneration: 1, ID: req.ID, Capabilities: json.RawMessage("[]"), Enabled: true, CreatedAt: now, UpdatedAt: now,
 		Binding: binding, TrustZone: string(a2awire.TrustExternal), EgressPolicy: string(egressguard.PublicOnly),
 		JWSMode: string(a2acard.JWSVerifyIfPresent)}
 	if err := applyPolicies(&p, req); err != nil {
-		return db.A2APeer{}, err
+		return managerstore.A2APeer{}, err
 	}
 	if standard(binding) {
 		if req.AuthToken != nil {
-			return db.A2APeer{}, badRequest("a standard A2A peer takes credentials by security scheme, not auth_token")
+			return managerstore.A2APeer{}, badRequest("a standard A2A peer takes credentials by security scheme, not auth_token")
 		}
 		if err := d.registerStandard(ctx, &p, req); err != nil {
-			return db.A2APeer{}, err
+			return managerstore.A2APeer{}, err
 		}
 		req.EndpointURL, req.CardURL = nil, nil
 	}
 	if err := d.apply(&p, req); err != nil {
-		return db.A2APeer{}, err
+		return managerstore.A2APeer{}, err
 	}
 	return p, nil
 }
 
 // applyPolicies puts the trust zone, egress policy and card signature policy a request gives onto p.
-func applyPolicies(p *db.A2APeer, req PeerRequest) error {
+func applyPolicies(p *managerstore.A2APeer, req PeerRequest) error {
 	if req.TrustZone != nil {
 		if !a2awire.TrustZone(*req.TrustZone).Valid() {
 			return badRequest("trust_zone must be paired or external")
@@ -295,7 +295,7 @@ func (d *Domain) DeletePeer(ctx context.Context, id string) error {
 	if !found {
 		return errPeerUnknown
 	}
-	return st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	return st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		if err := unmanaged(tx, p); err != nil {
 			return err
 		}
@@ -356,7 +356,7 @@ func (d *Domain) Probe(ctx context.Context, id string) (Peer, error) {
 	return toPeer(p), nil
 }
 
-func (d *Domain) readCard(ctx context.Context, p db.A2APeer) (Card, error) {
+func (d *Domain) readCard(ctx context.Context, p managerstore.A2APeer) (Card, error) {
 	ctx, cancel := context.WithTimeout(ctx, postTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.CardURL, nil)
@@ -419,7 +419,7 @@ func cardCapabilities(raw json.RawMessage) []string {
 }
 
 // authorize puts the peer's token on req as a bearer credential, when the peer has one.
-func (d *Domain) authorize(req *http.Request, p db.A2APeer) error {
+func (d *Domain) authorize(req *http.Request, p managerstore.A2APeer) error {
 	if p.AuthTokenSealed == "" {
 		return nil
 	}

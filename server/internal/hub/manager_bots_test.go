@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 )
 
@@ -53,7 +53,7 @@ func TestManagerBotReportsRefreshRoster(t *testing.T) {
 	addTestClient(h, asked)
 	h.onClientMessage(context.Background(), asked, []byte(`{"type":"client_hello","features":["managers"]}`))
 	<-asked.out
-	c := &busConn{ident: db.BusIdentity{ID: "m-work"}}
+	c := &busConn{ident: hubstore.BusIdentity{ID: "m-work"}}
 	report := func(body string) bool {
 		t.Helper()
 		busEvents[extwire.EventReport](h, c, json.RawMessage(body))

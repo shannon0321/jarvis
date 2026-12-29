@@ -19,20 +19,20 @@ import (
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
 type viewActionStore interface {
 	viewStore
-	AssistantCard(context.Context, string, string) (*db.AssistantViewRow, error)
-	BeginAssistantViewAction(context.Context, db.AssistantViewActionRow, int64) (*db.AssistantViewActionRow, bool, error)
-	AssistantViewAction(context.Context, string, string) (*db.AssistantViewActionRow, error)
-	AssistantViewActions(context.Context, string) ([]db.AssistantViewActionRow, error)
-	ClaimAssistantViewDelivery(context.Context, string, string, time.Time) (*db.AssistantViewActionRow, error)
+	AssistantCard(context.Context, string, string) (*managerstore.AssistantViewRow, error)
+	BeginAssistantViewAction(context.Context, managerstore.AssistantViewActionRow, int64) (*managerstore.AssistantViewActionRow, bool, error)
+	AssistantViewAction(context.Context, string, string) (*managerstore.AssistantViewActionRow, error)
+	AssistantViewActions(context.Context, string) ([]managerstore.AssistantViewActionRow, error)
+	ClaimAssistantViewDelivery(context.Context, string, string, time.Time) (*managerstore.AssistantViewActionRow, error)
 	SettleAssistantViewDelivery(context.Context, string, string, time.Time, string, string) error
-	PendingAssistantViewActions(context.Context, int) ([]db.AssistantViewActionRow, error)
+	PendingAssistantViewActions(context.Context, int) ([]managerstore.AssistantViewActionRow, error)
 }
 
 // viewActionInput and htmlActionInput are generated from schema/extension/view.schema.json (the apps share them).
@@ -43,7 +43,7 @@ type (
 
 const viewActionKindHTML = "html"
 
-func wireViewAction(a db.AssistantViewActionRow) wire.ViewAction {
+func wireViewAction(a managerstore.AssistantViewActionRow) wire.ViewAction {
 	values := map[string]string{}
 	_ = json.Unmarshal(a.Values, &values)
 	return wire.ViewAction{Key: a.Key, Action: a.Action, Page: a.Page, Values: values, ClientMsgID: a.ClientMsgID, Status: a.Status, At: a.At, Error: clip(a.Error, 2000), UpdatedAt: a.UpdatedAt, Revision: a.Revision,
@@ -85,9 +85,9 @@ func (s *Service) viewActionGate(w http.ResponseWriter, r *http.Request) (viewAc
 
 // storedCard reads the card from this conversation; expected > 0 must be its version, or the client gets the
 // current one to show and confirm again (never resubmitted for the user).
-func storedCard(w http.ResponseWriter, r *http.Request, st viewActionStore, conversation, key string, expected int64) (*db.AssistantViewRow, *wire.View, bool) {
+func storedCard(w http.ResponseWriter, r *http.Request, st viewActionStore, conversation, key string, expected int64) (*managerstore.AssistantViewRow, *wire.View, bool) {
 	row, err := st.AssistantCard(r.Context(), conversation, key)
-	if errors.Is(err, db.ErrAssistantViewNotFound) {
+	if errors.Is(err, managerstore.ErrAssistantViewNotFound) {
 		apierr.Write(w, http.StatusNotFound, err)
 		return nil, nil, false
 	}
@@ -108,7 +108,7 @@ func storedCard(w http.ResponseWriter, r *http.Request, st viewActionStore, conv
 }
 
 // writeViewChanged: version is the stored one; view the card's envelope as feed.views carries it, when it parses.
-func writeViewChanged(w http.ResponseWriter, row db.AssistantViewRow, v *wire.View) {
+func writeViewChanged(w http.ResponseWriter, row managerstore.AssistantViewRow, v *wire.View) {
 	body := apierr.Body(http.StatusConflict, "view_changed", errors.New("card changed; review it and confirm again"))
 	body["version"] = row.Version
 	if v != nil {
@@ -165,16 +165,16 @@ func (s *Service) postViewAction(w http.ResponseWriter, r *http.Request) {
 	if version == 0 {
 		version = row.Version // only an action without confirm: bound to the version the hub validated it against
 	}
-	a := db.AssistantViewActionRow{Conversation: conversation, Key: key, Action: in.Action, Page: in.Page, Values: values, ClientMsgID: in.ClientMsgID,
+	a := managerstore.AssistantViewActionRow{Conversation: conversation, Key: key, Action: in.Action, Page: in.Page, Values: values, ClientMsgID: in.ClientMsgID,
 		MessageID: "view-reply-" + randomHex(16), MachineID: row.MachineID, Text: text, At: time.Now().UTC()}
-	s.commitViewAction(w, r, st, a, version, func(stored db.AssistantViewActionRow) { writeViewAction(w, stored, in) })
+	s.commitViewAction(w, r, st, a, version, func(stored managerstore.AssistantViewActionRow) { writeViewAction(w, stored, in) })
 }
 
 // commitViewAction stores the card's one selection with its outbox message, then delivers it.
-func (s *Service) commitViewAction(w http.ResponseWriter, r *http.Request, st viewActionStore, a db.AssistantViewActionRow, version int64, answer func(db.AssistantViewActionRow)) {
+func (s *Service) commitViewAction(w http.ResponseWriter, r *http.Request, st viewActionStore, a managerstore.AssistantViewActionRow, version int64, answer func(managerstore.AssistantViewActionRow)) {
 	a.Text = prompts.ViewActionText(a.MessageID, a.Text)
 	stored, first, err := st.BeginAssistantViewAction(r.Context(), a, version)
-	if errors.Is(err, db.ErrAssistantViewVersion) {
+	if errors.Is(err, managerstore.ErrAssistantViewVersion) {
 		viewChangedNow(w, r, st, a.Conversation, a.Key)
 		return
 	}
@@ -189,7 +189,7 @@ func (s *Service) commitViewAction(w http.ResponseWriter, r *http.Request, st vi
 	answer(*stored)
 }
 
-func writeViewAction(w http.ResponseWriter, a db.AssistantViewActionRow, in viewActionInput) {
+func writeViewAction(w http.ResponseWriter, a managerstore.AssistantViewActionRow, in viewActionInput) {
 	values, _ := json.Marshal(in.Values)
 	if in.Values == nil {
 		values = []byte(`{}`)
@@ -213,7 +213,7 @@ func sameVersion(stored, expected int64) bool {
 	return stored == 0 || expected == 0 || stored == expected
 }
 
-func writeAlreadyAnswered(w http.ResponseWriter, a db.AssistantViewActionRow) {
+func writeAlreadyAnswered(w http.ResponseWriter, a managerstore.AssistantViewActionRow) {
 	body := apierr.Body(http.StatusConflict, "already_answered", errors.New("card already answered"))
 	body["action"] = wireViewAction(a)
 	apierr.WriteBody(w, http.StatusConflict, body)
@@ -264,9 +264,9 @@ func (s *Service) postHTMLViewAction(w http.ResponseWriter, r *http.Request) {
 	}
 	// The same trailing tag as a declared reply (clients hide exactly this form); action is the html component's key.
 	text := in.Text + "\n<persona-action view=\"" + html.EscapeString(key) + "\" action=\"" + html.EscapeString(in.ComponentKey) + "\">{\"html\":true,\"values\":{}}</persona-action>"
-	a := db.AssistantViewActionRow{Conversation: conversation, Key: key, Action: in.ComponentKey, Page: in.Page, ClientMsgID: in.ClientMsgID,
+	a := managerstore.AssistantViewActionRow{Conversation: conversation, Key: key, Action: in.ComponentKey, Page: in.Page, ClientMsgID: in.ClientMsgID,
 		MessageID: "view-reply-" + randomHex(16), MachineID: row.MachineID, Text: text, At: time.Now().UTC(), Kind: viewActionKindHTML, Reply: in.Text}
-	s.commitViewAction(w, r, st, a, in.ExpectedVersion, func(stored db.AssistantViewActionRow) { writeHTMLAction(w, stored, in) })
+	s.commitViewAction(w, r, st, a, in.ExpectedVersion, func(stored managerstore.AssistantViewActionRow) { writeHTMLAction(w, stored, in) })
 }
 
 func checkHTMLActionInput(in htmlActionInput) error {
@@ -314,7 +314,7 @@ func findHTMLComponent(root *wire.View, page, key string) error {
 	return errors.New("component_key: no html component with this key on that page")
 }
 
-func writeHTMLAction(w http.ResponseWriter, a db.AssistantViewActionRow, in htmlActionInput) {
+func writeHTMLAction(w http.ResponseWriter, a managerstore.AssistantViewActionRow, in htmlActionInput) {
 	if a.Kind != viewActionKindHTML || a.ClientMsgID != in.ClientMsgID || a.Action != in.ComponentKey || a.Page != in.Page || a.Reply != in.Text || !sameVersion(a.Version, in.ExpectedVersion) {
 		writeAlreadyAnswered(w, a)
 		return
@@ -432,7 +432,7 @@ func sortedValueNames(values map[string]string) []string {
 	return out
 }
 
-func (s *Service) viewActionChanged(ctx context.Context, a db.AssistantViewActionRow) {
+func (s *Service) viewActionChanged(ctx context.Context, a managerstore.AssistantViewActionRow) {
 	event := map[string]any{"type": "assistant_view_action", "conversation": a.Conversation, "action": wireViewAction(a)}
 	s.event(ctx, event)
 }
@@ -477,7 +477,7 @@ func (s *Service) deliverViewAction(parent context.Context, conversation, key st
 
 // viewActionParams are the session.send_once parameters of a view action's message: the owner's own, as one they
 // typed is (what it runs on, UserSpoke, and a round they did not start preempted: owner_preempt.go).
-func (s *Service) viewActionParams(ctx context.Context, a db.AssistantViewActionRow) (map[string]any, error) {
+func (s *Service) viewActionParams(ctx context.Context, a managerstore.AssistantViewActionRow) (map[string]any, error) {
 	params := map[string]any{"session_id": a.Conversation, "client_msg_id": a.MessageID, "text": a.Text, "resume_only": true}
 	if err := s.sendModel(ctx, a.MachineID, a.Conversation, params, s.lang(ctx)); err != nil {
 		return nil, err

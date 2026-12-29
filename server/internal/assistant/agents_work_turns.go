@@ -6,7 +6,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
 	"github.com/shannon0321/jarvis/server/internal/assistant/workerror"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelretry"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -29,7 +29,7 @@ func (s *Service) retireTodoWork(keys ...[2]string) {
 		}
 		e, ok := s.work.entries[k]
 		if !ok {
-			e = &db.SessionWork{MachineID: k[0], SessionID: k[1]}
+			e = &managerstore.SessionWork{MachineID: k[0], SessionID: k[1]}
 			s.work.entries[k] = e
 		}
 		if e.InteractionID != "" {
@@ -247,7 +247,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	}
 	s.work.triaging[k] = true
 	generation := s.work.generation[k]
-	var last db.SessionWork
+	var last managerstore.SessionWork
 	if had {
 		last = *prev
 	}
@@ -282,7 +282,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	}
 	s.endApproval(k)
 	w.TurnAt, w.At, w.By = c.UpdatedAt, time.Now().UTC(), by
-	e := db.SessionWork{MachineID: machine, SessionID: c.SessionID, TurnAt: c.UpdatedAt, Work: *w}
+	e := managerstore.SessionWork{MachineID: machine, SessionID: c.SessionID, TurnAt: c.UpdatedAt, Work: *w}
 	carryCounts(&e, last, c)
 	if now, ok := s.session(ctx, machine, c.SessionID); ok {
 		if !sameTurn(now, e.TurnAt) {
@@ -340,7 +340,7 @@ func clearUnsupportedUserWait(w *proto.WorkState) {
 // (none: a zero last). A usage limit's count is its own: it carries from the turn before only when that one stopped
 // on a usage limit too (its card after the continues included), with no later reset (a later one is the next window),
 // and this one did no work before the limit refused it again; a turn that did work starts it again. An ordinary wait never takes a usage limit's count, nor the other way.
-func carryCounts(e *db.SessionWork, last db.SessionWork, c proto.Session) {
+func carryCounts(e *managerstore.SessionWork, last managerstore.SessionWork, c proto.Session) {
 	w := &e.Work
 	switch limit := w.ResetsAt != nil; {
 	case last.Work.Phase != proto.WorkBlocked || w.Phase != proto.WorkBlocked:

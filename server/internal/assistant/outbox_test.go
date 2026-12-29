@@ -15,7 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -23,13 +23,13 @@ import (
 type memOutbox struct {
 	mu    sync.Mutex
 	seq   int64
-	items []db.OutboxItem
+	items []managerstore.OutboxItem
 }
 
-func (m *memOutbox) OutboxAdd(_ context.Context, it db.OutboxItem, keep int, staleBefore time.Time) error {
+func (m *memOutbox) OutboxAdd(_ context.Context, it managerstore.OutboxItem, keep int, staleBefore time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if slices.ContainsFunc(m.items, func(x db.OutboxItem) bool { return x.ID == it.ID }) {
+	if slices.ContainsFunc(m.items, func(x managerstore.OutboxItem) bool { return x.ID == it.ID }) {
 		return nil
 	}
 	m.seq++
@@ -38,7 +38,9 @@ func (m *memOutbox) OutboxAdd(_ context.Context, it db.OutboxItem, keep int, sta
 		it.CreatedAt = time.Now()
 	}
 	m.items = append(m.items, it)
-	m.items = slices.DeleteFunc(m.items, func(x db.OutboxItem) bool { return x.Kind == outboxBroadcast && x.CreatedAt.Before(staleBefore) })
+	m.items = slices.DeleteFunc(m.items, func(x managerstore.OutboxItem) bool {
+		return x.Kind == outboxBroadcast && x.CreatedAt.Before(staleBefore)
+	})
 	n := 0
 	for i := len(m.items) - 1; i >= 0; i-- {
 		if m.items[i].Kind == it.Kind {
@@ -52,7 +54,7 @@ func (m *memOutbox) OutboxAdd(_ context.Context, it db.OutboxItem, keep int, sta
 
 func (m *memOutbox) OutboxCount(context.Context) (int, error) { return m.len(), nil }
 
-func (m *memOutbox) OutboxItems(_ context.Context, limit int) ([]db.OutboxItem, error) {
+func (m *memOutbox) OutboxItems(_ context.Context, limit int) ([]managerstore.OutboxItem, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.items[:min(limit, len(m.items))]), nil
@@ -61,7 +63,7 @@ func (m *memOutbox) OutboxItems(_ context.Context, limit int) ([]db.OutboxItem, 
 func (m *memOutbox) OutboxDone(_ context.Context, ids []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.items = slices.DeleteFunc(m.items, func(x db.OutboxItem) bool { return slices.Contains(ids, x.ID) })
+	m.items = slices.DeleteFunc(m.items, func(x managerstore.OutboxItem) bool { return slices.Contains(ids, x.ID) })
 	return nil
 }
 
@@ -289,13 +291,13 @@ func TestTheOutboxDropsStaleItemsAndRetries(t *testing.T) {
 	h.failN.Store(1)
 	out := &memOutbox{}
 	old, _ := json.Marshal(map[string]string{"type": "todos"})
-	_ = out.OutboxAdd(context.Background(), db.OutboxItem{ID: "bc_old", Kind: outboxBroadcast, Body: old,
+	_ = out.OutboxAdd(context.Background(), managerstore.OutboxItem{ID: "bc_old", Kind: outboxBroadcast, Body: old,
 		CreatedAt: time.Now().Add(-2 * broadcastKeep)}, broadcastsKept, time.Time{})
 	n, _ := json.Marshal(push("ntf_old").Notification)
-	_ = out.OutboxAdd(context.Background(), db.OutboxItem{ID: "ntf_old", Kind: outboxPush, Body: n,
+	_ = out.OutboxAdd(context.Background(), managerstore.OutboxItem{ID: "ntf_old", Kind: outboxPush, Body: n,
 		CreatedAt: time.Now().Add(-2 * pushKeep)}, pushesKept, time.Time{})
 	nf, _ := json.Marshal(push("ntf_1").Notification)
-	_ = out.OutboxAdd(context.Background(), db.OutboxItem{ID: "ntf_1", Kind: outboxPush, Body: nf}, pushesKept, time.Time{})
+	_ = out.OutboxAdd(context.Background(), managerstore.OutboxItem{ID: "ntf_1", Kind: outboxPush, Body: nf}, pushesKept, time.Time{})
 	startOutboxManager(t, h, out) // a manager started again with what an earlier run kept
 	h.up.Store(true)
 	h.waitFor(t, []string{"push ntf_1", "push ntf_1"}) // sent again after the lost answer (the real hub delivers it once)

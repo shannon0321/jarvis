@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
@@ -47,16 +47,16 @@ func RecoveryRules(now time.Time, policy *launchpolicy.Rules, homes map[string]s
 
 // RecoveryDecisionEntries sorts and filters todo decisions for a recovery, dropping superseded rows and built-in
 // turn-recovery card buttons. folded counts the older decisions of closed to-dos it leaves out (StaleDecision).
-func RecoveryDecisionEntries(decisions []db.TodoDecisionRow, scope map[string]*time.Time, now time.Time, turnButton func(string) bool) (out []prompts.RecoveryEntry, folded int) {
-	slices.SortFunc(decisions, func(a, b db.TodoDecisionRow) int {
+func RecoveryDecisionEntries(decisions []managerstore.TodoDecisionRow, scope map[string]*time.Time, now time.Time, turnButton func(string) bool) (out []prompts.RecoveryEntry, folded int) {
+	slices.SortFunc(decisions, func(a, b managerstore.TodoDecisionRow) int {
 		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
 			return c
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
 	for _, r := range decisions {
-		if r.SupersededBy != "" || r.Source != db.DecisionManual && r.Source != db.DecisionThread && r.Source != db.DecisionCard ||
-			r.Source == db.DecisionCard && turnButton != nil && turnButton(r.Choice) {
+		if r.SupersededBy != "" || r.Source != managerstore.DecisionManual && r.Source != managerstore.DecisionThread && r.Source != managerstore.DecisionCard ||
+			r.Source == managerstore.DecisionCard && turnButton != nil && turnButton(r.Choice) {
 			continue
 		}
 		if StaleDecision(scope[r.TodoID], r.CreatedAt, now) {

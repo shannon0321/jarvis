@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -945,7 +945,7 @@ func (s *Service) linkStartedAgentTask(ctx context.Context, task Todo, m Device,
 		s.retractStartUnknown(ctx, task.ID)
 		return false, nil
 	}
-	if !errors.Is(err, db.ErrTodoCompleted) {
+	if !errors.Is(err, managerstore.ErrTodoCompleted) {
 		return false, err
 	}
 	if err := s.linkTodoAgentOfDoneTask(ctx, task.ID, m.ID, sid, task.Title, cwd, agent); err != nil {

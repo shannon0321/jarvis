@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/repositorywire"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
@@ -21,7 +21,7 @@ type SubtaskReading struct {
 }
 
 type DecisionReading struct {
-	Row                   db.TodoDecisionRow
+	Row                   managerstore.TodoDecisionRow
 	EarlierOutcome, Prior bool
 	At                    time.Time
 }

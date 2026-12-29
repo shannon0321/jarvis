@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 type publicSettingsStore struct {
@@ -75,7 +75,7 @@ func TestPublicHubIDDatabase(t *testing.T) {
 	dsn := dbtest.Path(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	database, err := db.Open(ctx, dsn, db.HubSet)
+	database, err := hubstore.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

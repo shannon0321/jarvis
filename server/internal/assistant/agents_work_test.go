@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -53,7 +53,7 @@ func apiErrorTurn(id, errText string) proto.Session {
 	return c
 }
 
-func entryOf(t *testing.T, s *Service, sid string) db.SessionWork {
+func entryOf(t *testing.T, s *Service, sid string) managerstore.SessionWork {
 	t.Helper()
 	e, ok := s.workEntry([2]string{"box", sid})
 	if !ok {
@@ -220,7 +220,7 @@ func seedWorkCard(t *testing.T, s *Service, c proto.Session, line string, qs []p
 	w := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: line, TurnAt: c.UpdatedAt, Questions: qs}
 	id := s.openCard("box", c, w)
 	w.InteractionID = id
-	s.putWork(context.Background(), db.SessionWork{MachineID: "box", SessionID: c.SessionID, TurnAt: c.UpdatedAt, InteractionID: id, Work: w})
+	s.putWork(context.Background(), managerstore.SessionWork{MachineID: "box", SessionID: c.SessionID, TurnAt: c.UpdatedAt, InteractionID: id, Work: w})
 	return id
 }
 
@@ -228,7 +228,7 @@ func seedWorkWake(t *testing.T, s *Service, c proto.Session, line, wait, then st
 	t.Helper()
 	at := time.Now().Add(after).UTC()
 	w := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Line: line, Wait: wait, Then: then, Every: 5, TurnAt: c.UpdatedAt, WakeAt: &at}
-	s.putWork(context.Background(), db.SessionWork{MachineID: "box", SessionID: c.SessionID, TurnAt: c.UpdatedAt, WakeAt: &at, Work: w})
+	s.putWork(context.Background(), managerstore.SessionWork{MachineID: "box", SessionID: c.SessionID, TurnAt: c.UpdatedAt, WakeAt: &at, Work: w})
 }
 
 // Whatever the user did meanwhile wins: the manager sends nothing once the session moved on.
@@ -398,27 +398,27 @@ func TestGoldenAgentTriage(t *testing.T) {
 type workMemStore struct {
 	memStore
 	wmu    sync.Mutex
-	rows   map[[2]string]db.SessionWork
-	events []db.WorkEvent
+	rows   map[[2]string]managerstore.SessionWork
+	events []managerstore.WorkEvent
 	// eventLag makes each event insert take this long, as a database round trip does (the service writes them
 	// in the background, #4179).
 	eventLag time.Duration
 }
 
-func (m *workMemStore) PutSessionWork(_ context.Context, w db.SessionWork) error {
+func (m *workMemStore) PutSessionWork(_ context.Context, w managerstore.SessionWork) error {
 	m.wmu.Lock()
 	defer m.wmu.Unlock()
 	if m.rows == nil {
-		m.rows = map[[2]string]db.SessionWork{}
+		m.rows = map[[2]string]managerstore.SessionWork{}
 	}
 	m.rows[[2]string{w.MachineID, w.SessionID}] = w
 	return nil
 }
 
-func (m *workMemStore) SessionWorks(_ context.Context, since time.Time) ([]db.SessionWork, error) {
+func (m *workMemStore) SessionWorks(_ context.Context, since time.Time) ([]managerstore.SessionWork, error) {
 	m.wmu.Lock()
 	defer m.wmu.Unlock()
-	var out []db.SessionWork
+	var out []managerstore.SessionWork
 	for _, w := range m.rows {
 		if w.TurnAt.After(since) || w.WakeAt != nil && w.Work.On == proto.WaitTransient || w.Work.RetiredAt != nil && w.UpdatedAt.After(since) {
 			out = append(out, w)
@@ -429,7 +429,7 @@ func (m *workMemStore) SessionWorks(_ context.Context, since time.Time) ([]db.Se
 
 func (m *workMemStore) PruneSessionWork(context.Context, time.Time) error { return nil }
 
-func (m *workMemStore) AddWorkEvent(_ context.Context, e db.WorkEvent) error {
+func (m *workMemStore) AddWorkEvent(_ context.Context, e managerstore.WorkEvent) error {
 	time.Sleep(m.eventLag)
 	m.wmu.Lock()
 	defer m.wmu.Unlock()
@@ -437,10 +437,10 @@ func (m *workMemStore) AddWorkEvent(_ context.Context, e db.WorkEvent) error {
 	return nil
 }
 
-func (m *workMemStore) WorkEvents(context.Context, time.Time) ([]db.WorkEvent, error) {
+func (m *workMemStore) WorkEvents(context.Context, time.Time) ([]managerstore.WorkEvent, error) {
 	m.wmu.Lock()
 	defer m.wmu.Unlock()
-	return append([]db.WorkEvent(nil), m.events...), nil
+	return append([]managerstore.WorkEvent(nil), m.events...), nil
 }
 
 // The manager restarts: what it found and the cards it had out come back from the database (a card whose machine is

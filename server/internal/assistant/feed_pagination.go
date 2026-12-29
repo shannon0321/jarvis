@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 var errFeedCursor = errors.New("invalid feed cursor")
@@ -46,15 +46,15 @@ func parseFeedCursor(raw, conversation string) (feedCursor, error) {
 // feedPageStore is optional so legacy Store implementations retain their original
 // Feed behavior. Explicit pagination needs a store with this bounded query.
 type feedPageStore interface {
-	FeedPage(context.Context, string, time.Time, time.Time, time.Time, string, int) ([]db.FeedRow, error)
+	FeedPage(context.Context, string, time.Time, time.Time, time.Time, string, int) ([]managerstore.FeedRow, error)
 }
 
 type feedPageFilteredStore interface {
-	FeedPageFiltered(context.Context, string, db.FeedPageOptions) ([]db.FeedRow, error)
+	FeedPageFiltered(context.Context, string, managerstore.FeedPageOptions) ([]managerstore.FeedRow, error)
 }
 
 type feedRoutedAgentStore interface {
-	FeedRoutedAgent(context.Context, string, string, int) ([]db.FeedRow, error)
+	FeedRoutedAgent(context.Context, string, string, int) ([]managerstore.FeedRow, error)
 }
 
 type feedPageQuery struct {
@@ -69,7 +69,7 @@ func inFeedWindow(it FeedItem, c feedCursor) bool {
 	return !it.At.After(c.Until) && it.At.After(c.Since)
 }
 
-func feedRowItem(row db.FeedRow) FeedItem {
+func feedRowItem(row managerstore.FeedRow) FeedItem {
 	return FeedItem{ID: row.ID, Conversation: row.Conversation, At: row.At, Kind: row.Kind, Ref: row.Ref, Body: row.Body, AfterSeq: row.AfterSeq}
 }
 
@@ -100,10 +100,10 @@ func (s *Service) pagedFeedWith(ctx context.Context, conversation string, q feed
 	}
 	var items []FeedItem
 	if st := s.store(); st != nil {
-		var rows []db.FeedRow
+		var rows []managerstore.FeedRow
 		var err error
 		if fs, ok := st.(feedPageFilteredStore); ok {
-			rows, err = fs.FeedPageFiltered(ctx, conversation, db.FeedPageOptions{
+			rows, err = fs.FeedPageFiltered(ctx, conversation, managerstore.FeedPageOptions{
 				Since:    c.Since,
 				Until:    c.Until,
 				CursorAt: c.AfterAt,

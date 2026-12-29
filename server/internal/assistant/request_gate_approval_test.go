@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestRequestGateKeepsApprovedEdgesAndChecksNewEdges(t *testing.T) {
@@ -26,7 +26,7 @@ func TestRequestGateOwnerReplyRound(t *testing.T) {
 	closed := time.Now().UTC()
 	asked, answered := closed.Add(-time.Minute), closed.Add(time.Minute)
 	var s Service
-	dep := &Todo{ID: "dep", PartOf: "root", DoneAt: &closed, DoneBy: db.DoneByReview,
+	dep := &Todo{ID: "dep", PartOf: "root", DoneAt: &closed, DoneBy: managerstore.DoneByReview,
 		Supervision: &Supervision{State: reviewAccepted, Reviews: []TaskReview{{Verdict: reviewAccepted, UserCheck: true}}}}
 	seedTestTodoItems(&s, map[string]*Todo{"root": {ID: "root", RequireAcceptedAfter: true}, "piece": {ID: "piece", PartOf: "root", After: []string{"dep"}}, "dep": dep})
 	s.accept.loaded = true

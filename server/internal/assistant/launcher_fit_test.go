@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -35,7 +35,7 @@ func launcherFitHub(t *testing.T) (*Service, *fakeHub) {
 		"l4":  {{Name: "other", Source: "zshrc"}},
 		"box": {{Name: "gateway", Source: "zshrc"}},
 	}
-	s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}) // plans and settings
+	s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}) // plans and settings
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.gateway", Model: "gw-model", Effort: "high"})
 	return s, f
 }

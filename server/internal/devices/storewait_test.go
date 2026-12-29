@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // stalledStore is a store that does not answer, like Postgres in a lock wait or with its pool used up: every call
@@ -26,12 +26,12 @@ func (stalledStore) PutSetting(ctx context.Context, _ string, _ any) error {
 	return ctx.Err()
 }
 
-func (stalledStore) PutNodeSession(ctx context.Context, _, _ string, _ db.NodeSession) error {
+func (stalledStore) PutNodeSession(ctx context.Context, _, _ string, _ managerstore.NodeSession) error {
 	<-ctx.Done()
 	return ctx.Err()
 }
 
-func (stalledStore) NodeSessions(ctx context.Context, _ string) (map[string]db.NodeSession, error) {
+func (stalledStore) NodeSessions(ctx context.Context, _ string) (map[string]managerstore.NodeSession, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }

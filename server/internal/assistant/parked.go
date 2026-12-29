@@ -12,7 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -68,7 +68,7 @@ func (s *Service) wakePredecessorPark(ctx context.Context, t Todo, now time.Time
 }
 
 func decisionEndsPark(source string) bool {
-	return source == db.DecisionManual || source == db.DecisionCard || source == db.DecisionThread
+	return source == managerstore.DecisionManual || source == managerstore.DecisionCard || source == managerstore.DecisionThread
 }
 
 // parkWaitsForDecision: a task parked waiting on on waits for an answer (the owner's call, or someone else's), which
@@ -80,7 +80,7 @@ func parkWaitsForDecision(on string) bool {
 // decidedPark is the latest park of v that a recorded decision ended (parkDecided), whatever was reviewed since: a
 // review that followed it, parking it again included, does not mean its supervisor heard of the decision, so the
 // decision is told until a supervision message carried it (DecidedTold). nil when no park of v was ended so.
-func (s *Service) parkDecided(ctx context.Context, row db.TodoDecisionRow) {
+func (s *Service) parkDecided(ctx context.Context, row managerstore.TodoDecisionRow) {
 	if decisionEndsPark(row.Source) { // the owner decided: what its supervisor asked above is answered
 		s.endEscalation(ctx, row.TodoID, row.CreatedAt)
 	}
@@ -90,7 +90,7 @@ func (s *Service) parkDecided(ctx context.Context, row db.TodoDecisionRow) {
 }
 
 // endParkOnDecision is parkDecided's work: an error only when the ledger could not be written.
-func (s *Service) endParkOnDecision(ctx context.Context, row db.TodoDecisionRow) error {
+func (s *Service) endParkOnDecision(ctx context.Context, row managerstore.TodoDecisionRow) error {
 	if !decisionEndsPark(row.Source) {
 		return nil
 	}

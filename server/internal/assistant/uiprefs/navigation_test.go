@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func navigationService(t *testing.T, st Store) (*harness, *harness) {
@@ -41,7 +41,7 @@ func TestNavigationOnDatabase(t *testing.T) {
 	dsn := dbtest.Path(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	store, err := db.Open(ctx, dsn, db.ManagerSet)
+	store, err := managerstore.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

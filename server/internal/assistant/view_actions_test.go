@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -48,7 +48,7 @@ func TestViewReplyValidatedByServer(t *testing.T) {
 }
 
 func TestViewReplyIdempotentResponse(t *testing.T) {
-	a := db.AssistantViewActionRow{Key: "key", Action: "yes", ClientMsgID: "client", Values: json.RawMessage(`{"a":"b"}`), Status: "sent", At: time.Now()}
+	a := managerstore.AssistantViewActionRow{Key: "key", Action: "yes", ClientMsgID: "client", Values: json.RawMessage(`{"a":"b"}`), Status: "sent", At: time.Now()}
 	for _, tc := range []struct {
 		in     viewActionInput
 		status int
@@ -70,7 +70,7 @@ func TestViewReplyIdempotentResponse(t *testing.T) {
 func TestViewActionRouteUsesStoredReplyAndPreservesOutbox(t *testing.T) {
 	url := dbtest.Path(t)
 	ctx := context.Background()
-	database, err := db.Open(ctx, url, db.ManagerSet)
+	database, err := managerstore.Open(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +80,8 @@ func TestViewActionRouteUsesStoredReplyAndPreservesOutbox(t *testing.T) {
 	s := newServiceOn(t, f, database)
 	at := time.Now().UTC()
 	id := "view_" + randomHex(8)
-	v := db.AssistantViewRow{ID: id, Conversation: conversation, MachineID: "server", Version: 1, CreatedAt: at, UpdatedAt: at, View: json.RawMessage(`{"fallback":"Choose","sections":[{"items":[{"type":"button","title":"Yes","action":{"id":"yes","reply":"Trusted reply"}}]}]}`)}
-	feed := db.FeedRow{ID: "feed_" + id, Conversation: conversation, Kind: "view", Ref: id, At: at}
+	v := managerstore.AssistantViewRow{ID: id, Conversation: conversation, MachineID: "server", Version: 1, CreatedAt: at, UpdatedAt: at, View: json.RawMessage(`{"fallback":"Choose","sections":[{"items":[{"type":"button","title":"Yes","action":{"id":"yes","reply":"Trusted reply"}}]}]}`)}
+	feed := managerstore.FeedRow{ID: "feed_" + id, Conversation: conversation, Kind: "view", Ref: id, At: at}
 	if err := seedLiveCard(ctx, database, v, feed); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestViewActionRouteUsesStoredReplyAndPreservesOutbox(t *testing.T) {
 	}
 }
 
-func viewActionDeliveryBody(t *testing.T, a db.AssistantViewActionRow, summary string) string {
+func viewActionDeliveryBody(t *testing.T, a managerstore.AssistantViewActionRow, summary string) string {
 	t.Helper()
 	text, authored := prompts.BeforePersonaAuthorship(a.Text)
 	meta, body, parsed := prompts.ParsePersonaEnvelope(text)

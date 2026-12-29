@@ -3,7 +3,7 @@ package hub
 import (
 	"context"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -21,7 +21,7 @@ func (e *setupEnv) database(ctx context.Context, cfg *setupConfig) error {
 }
 
 func initHubDB(ctx context.Context, path string) error {
-	store, err := db.Open(ctx, path, db.HubSet)
+	store, err := hubstore.Open(ctx, path)
 	if err != nil {
 		return err
 	}

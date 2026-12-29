@@ -10,7 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -31,7 +31,7 @@ type supervisorOutbox struct {
 
 func newSupervisorOutbox(t *testing.T) *supervisorOutbox {
 	t.Helper()
-	s, f := newQuietServiceOn(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}})
+	s, f := newQuietServiceOn(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}})
 	startTaskLeader(t, s, f)
 	o := &supervisorOutbox{t: t, s: s, f: f, worker: planWorker(t, s, f, nil), now: time.Now(), answer: func(int) error { return nil }}
 	freezeDigestTimers(t.Context(), s)
@@ -108,7 +108,7 @@ func TestARetriedSupervisorMessageKeepsItsIDAndTellsCurrentFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	title := "改登录页和注册页"
-	if _, err := o.s.editTodo(t.Context(), o.worker.ID, db.TodoEdit{Title: &title}); err != nil {
+	if _, err := o.s.editTodo(t.Context(), o.worker.ID, managerstore.TodoEdit{Title: &title}); err != nil {
 		t.Fatal(err)
 	}
 	if o.deliver(o.s) || len(o.sends) != 1 {
@@ -151,7 +151,7 @@ func TestALostReplyIsNotASecondMessage(t *testing.T) {
 	// What the retry rendered was never sent. Its rules and evidence do not count as told: a supervisor that compacted
 	// between the two tries would read "unchanged" of evidence it never saw.
 	v := todoNow(o.s, o.worker.ID).Supervision
-	next := []prompts.SuperviseEntry{{ID: o.worker.ID, Kind: o.report.Kind, Facts: digestfmt.Facts(v.Revision, db.AlignTodoCriteria(v.DoneWhen, v.Criteria), nil)}}
+	next := []prompts.SuperviseEntry{{ID: o.worker.ID, Kind: o.report.Kind, Facts: digestfmt.Facts(v.Revision, managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria), nil)}}
 	o.s.supervise.seenRules.Prepare("box/s1", next)
 	if lines := next[0].Facts.Lines; len(lines) == 0 || lines[0].Unchanged {
 		t.Errorf("evidence that was not sent counts as told: %+v", lines)

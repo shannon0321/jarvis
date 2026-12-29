@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 )
 
@@ -26,7 +26,7 @@ func init() {
 	onAssistantEvent(assistantwire.EventTodoDecision, func(h *Manager, raw json.RawMessage) {
 		var p assistantwire.TodoDecisionEvent
 		if json.Unmarshal(raw, &p) != nil || p.ID == "" || p.Decision.ID == "" ||
-			!slices.Contains([]string{db.DecisionManual, db.DecisionCard, db.DecisionOutcome, db.DecisionAgent, db.DecisionThread}, p.Decision.Source) {
+			!slices.Contains([]string{managerstore.DecisionManual, managerstore.DecisionCard, managerstore.DecisionOutcome, managerstore.DecisionAgent, managerstore.DecisionThread}, p.Decision.Source) {
 			return
 		}
 		if h.extensions.todoWanted(assistantwire.EventTodoDecision) {

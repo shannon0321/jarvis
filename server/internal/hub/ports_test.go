@@ -19,7 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -292,10 +292,10 @@ func TestForwardedPortRefusals(t *testing.T) {
 func TestTheLiveScreenTakesTheAppsDeviceToken(t *testing.T) {
 	ctx := context.Background()
 	h := newTestHub(t)
-	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 	phone, watch := "jd_"+randomHex(24), "jd_"+randomHex(24)
-	_ = h.store.CreateDeviceToken(ctx, db.DeviceToken{ID: "dev_phone", Name: "iPhone", Kind: "phone", Role: roleFull}, hashToken(phone))
-	_ = h.store.CreateDeviceToken(ctx, db.DeviceToken{ID: "dev_watch", Name: "Watch", Kind: "watch", Role: roleRetiredAnswer}, hashToken(watch))
+	_ = h.store.CreateDeviceToken(ctx, hubstore.DeviceToken{ID: "dev_phone", Name: "iPhone", Kind: "phone", Role: roleFull}, hashToken(phone))
+	_ = h.store.CreateDeviceToken(ctx, hubstore.DeviceToken{ID: "dev_watch", Name: "Watch", Kind: "watch", Role: roleRetiredAnswer}, hashToken(watch))
 
 	// Screen Sharing speaks first: its protocol version.
 	vnc, err := net.Listen("tcp", "127.0.0.1:0")

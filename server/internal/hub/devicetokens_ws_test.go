@@ -10,7 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 type blockedDeviceSessionStore struct {
@@ -19,7 +19,7 @@ type blockedDeviceSessionStore struct {
 	release chan struct{}
 }
 
-func (s *blockedDeviceSessionStore) InsertDeviceSession(ctx context.Context, _ db.DeviceSession) (int64, error) {
+func (s *blockedDeviceSessionStore) InsertDeviceSession(ctx context.Context, _ hubstore.DeviceSession) (int64, error) {
 	close(s.entered)
 	select {
 	case <-s.release:
@@ -38,7 +38,7 @@ func TestDeviceRevokedDuringWebSocketRegistration(t *testing.T) {
 		entered:   make(chan struct{}),
 		release:   make(chan struct{}),
 	}
-	store.tokens[hashToken(token)] = db.DeviceToken{ID: deviceID, Role: roleFull}
+	store.tokens[hashToken(token)] = hubstore.DeviceToken{ID: deviceID, Role: roleFull}
 	h.store = store
 
 	handlerDone := make(chan struct{})

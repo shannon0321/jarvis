@@ -13,7 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -54,7 +54,7 @@ func holdSignals(t *testing.T, s *Service) {
 }
 
 // seatedTask is a supervised task of conv1 on st whose Agent sits idle in /code/app on box.
-func seatedTask(t *testing.T, st *db.DB) (*Service, *seatNode, Todo, proto.Session) {
+func seatedTask(t *testing.T, st *managerstore.Store) (*Service, *seatNode, Todo, proto.Session) {
 	t.Helper()
 	s, f, task := newSupervisedServiceOn(t, st)
 	holdSignals(t, s)
@@ -85,7 +85,7 @@ func shortSeatWindow(t *testing.T, budget time.Duration) {
 
 // requireSeat checks, in the store and in memory, that next has task id's seat, that old was released with it, and that no
 // launch is open. It answers when old was released.
-func requireSeat(t *testing.T, s *Service, st *db.DB, id, old, next string) time.Time {
+func requireSeat(t *testing.T, s *Service, st *managerstore.Store, id, old, next string) time.Time {
 	t.Helper()
 	rows, err := st.ListAllTodoAgents(t.Context())
 	if err != nil {
@@ -330,9 +330,9 @@ func TestTodoIDPlanReusesTheAgentOfAnUnchangedWorktree(t *testing.T) {
 func TestPlanSeatSettlesALostStartAnswer(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		settle func(t *testing.T, s *Service, node *seatNode, st *db.DB, late func() proto.Session) *Service
+		settle func(t *testing.T, s *Service, node *seatNode, st *managerstore.Store, late func() proto.Session) *Service
 	}{
-		{"its computer lists it later", func(t *testing.T, s *Service, node *seatNode, _ *db.DB, late func() proto.Session) *Service {
+		{"its computer lists it later", func(t *testing.T, s *Service, node *seatNode, _ *managerstore.Store, late func() proto.Session) *Service {
 			late()
 			node.mu.Lock()
 			list := slices.Clone(node.sessions["box"])
@@ -340,7 +340,7 @@ func TestPlanSeatSettlesALostStartAnswer(t *testing.T) {
 			s.SessionsChanged(t.Context(), DeviceSessions{MachineID: "box", Sessions: list})
 			return s
 		}},
-		{"the Manager restarted meanwhile", func(t *testing.T, _ *Service, node *seatNode, st *db.DB, late func() proto.Session) *Service {
+		{"the Manager restarted meanwhile", func(t *testing.T, _ *Service, node *seatNode, st *managerstore.Store, late func() proto.Session) *Service {
 			restarted := newServiceOn(t, node.fakeHub, st)
 			holdSignals(t, restarted)
 			if err := restarted.recoverTaskStarts(t.Context(), time.Now()); err != nil {
@@ -350,7 +350,7 @@ func TestPlanSeatSettlesALostStartAnswer(t *testing.T) {
 			restarted.settleSeatLaunches(t.Context())
 			return restarted
 		}},
-		{"the same plan runs again", func(t *testing.T, s *Service, _ *seatNode, _ *db.DB, late func() proto.Session) *Service {
+		{"the same plan runs again", func(t *testing.T, s *Service, _ *seatNode, _ *managerstore.Store, late func() proto.Session) *Service {
 			late()
 			plan, i, err := s.currentPlanAssignment(t.Context(), onlyTodo(s))
 			if err != nil {
@@ -399,7 +399,7 @@ func TestPlanSeatSettlesALostStartAnswer(t *testing.T) {
 }
 
 // requireUnconfirmed checks that a plan's launch on task id is told as unconfirmed and stays reserved, with old in the seat.
-func requireUnconfirmed(t *testing.T, s *Service, st *db.DB, id, old string) db.TaskSeatLaunch {
+func requireUnconfirmed(t *testing.T, s *Service, st *managerstore.Store, id, old string) managerstore.TaskSeatLaunch {
 	t.Helper()
 	launch, err := st.TaskSeatLaunch(t.Context(), id)
 	if err != nil || launch.Agent.SessionID == "" || launch.PlanID == "" {
@@ -579,7 +579,7 @@ func TestWorkspaceScanLeavesAReservedSeatToItsLaunch(t *testing.T) {
 			}
 			waitFor(t, "the owner's session on the task through its workspace", func() bool {
 				rows, err := st.ListAllTodoAgents(ctx)
-				return err == nil && slices.ContainsFunc(rows, func(row db.TodoAgentRow) bool {
+				return err == nil && slices.ContainsFunc(rows, func(row managerstore.TodoAgentRow) bool {
 					return row.TodoID == task.ID && row.SessionID == "owner-opened" && row.Source == "space" && row.ReleasedAt == nil
 				})
 			})

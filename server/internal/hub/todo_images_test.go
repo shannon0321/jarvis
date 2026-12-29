@@ -17,7 +17,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -160,7 +160,7 @@ func TestTodoImagesFeatureWhileEveryManagerNamesIt(t *testing.T) {
 // manager write, while another title/body under that operation is a conflict. Clients without the header are unchanged.
 func TestTodoImageCreateOperationReceipt(t *testing.T) {
 	h := newTestHub(t)
-	h.store = &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]db.ClientOp{}}}
+	h.store = &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]hubstore.ClientOp{}}}
 	manager, _ := connectInboxManager(t, h)
 	var calls atomic.Int32
 	manager.mu.Lock()
@@ -210,7 +210,7 @@ func TestTodoImageCreateOperationReceipt(t *testing.T) {
 // claimed, no 202 is invented and a repeated request reaches the manager again (#11084 review).
 func TestTodoCreateWithoutImagesKeepsLegacyRelay(t *testing.T) {
 	h := newTestHub(t)
-	ops := &clientOpsStore{ops: map[string]db.ClientOp{}}
+	ops := &clientOpsStore{ops: map[string]hubstore.ClientOp{}}
 	h.store = &receiptStore{memStore: newMemStore(), ops: ops}
 	manager, _ := connectInboxManager(t, h)
 	var calls atomic.Int32
@@ -254,7 +254,7 @@ func TestTodoImageCreateOperationRetryOutcomes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHub(t)
-			h.store = &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]db.ClientOp{}}}
+			h.store = &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]hubstore.ClientOp{}}}
 			manager, _ := connectInboxManager(t, h)
 			var calls atomic.Int32
 			manager.mu.Lock()

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
 )
@@ -38,7 +38,7 @@ func TestInboxObserveWindowBreakerAndOwnerRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	rawRule, _ := json.Marshal(rule)
-	if _, err := r.db.CommitExtensionBrick(ctx, db.BrickHook, rule.ID, string(rawRule), 0); err != nil {
+	if _, err := r.db.CommitExtensionBrick(ctx, managerstore.BrickHook, rule.ID, string(rawRule), 0); err != nil {
 		t.Fatal(err)
 	}
 	command := &observeCommand{}
@@ -158,27 +158,27 @@ func TestInboxObserveClaimQuotas(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	clock := r.clock.Now()
-	var policies []db.InboxBatchRule
+	var policies []managerstore.InboxBatchRule
 	for range 3 {
 		id := fmt.Sprintf("observe-%d", len(policies))
 		rule := hookwire.RuleConfig{ID: id, Event: hookwire.InboxReceived, Mode: hookwire.ModeObserve,
 			Handler: hookwire.HandlerConfig{Type: hookwire.Agent, Target: &hookwire.AgentTargetConfig{Kind: "main"}}}
 		rawRule, _ := json.Marshal(rule)
-		if _, err := r.db.CommitExtensionBrick(ctx, db.BrickHook, id, string(rawRule), 0); err != nil {
+		if _, err := r.db.CommitExtensionBrick(ctx, managerstore.BrickHook, id, string(rawRule), 0); err != nil {
 			t.Fatal(err)
 		}
 		digest := ruleDigest(rule)
-		policies = append(policies, db.InboxBatchRule{ID: id, Digest: digest, Concurrent: 1, MaxBatch: 1, Hourly: 30, Agent: true})
+		policies = append(policies, managerstore.InboxBatchRule{ID: id, Digest: digest, Concurrent: 1, MaxBatch: 1, Hourly: 30, Agent: true})
 		for i := range 31 {
 			item := fmt.Sprintf("item-%d", i)
-			if _, err := r.db.AddInboxDelivery(ctx, db.InboxDelivery{RuleID: id, RuleDigest: digest, ItemID: item, Version: "v1",
+			if _, err := r.db.AddInboxDelivery(ctx, managerstore.InboxDelivery{RuleID: id, RuleDigest: digest, ItemID: item, Version: "v1",
 				BatchKey: item, NotBefore: clock, CreatedAt: clock, UpdatedAt: clock, State: "pending"}); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	at := clock
-	claim := func(run string) []db.InboxDelivery {
+	claim := func(run string) []managerstore.InboxDelivery {
 		t.Helper()
 		batch, err := r.db.ClaimInboxBatch(ctx, policies, 1, at, at.Add(lease), run)
 		if err != nil {

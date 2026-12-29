@@ -13,18 +13,18 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type fakeTriage struct {
 	mu   sync.Mutex
-	rows map[string]db.InboxTriage
+	rows map[string]managerstore.InboxTriage
 }
 
-func (f *fakeTriage) InboxTriages(_ context.Context, ids []string) (map[string]db.InboxTriage, error) {
+func (f *fakeTriage) InboxTriages(_ context.Context, ids []string) (map[string]managerstore.InboxTriage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := map[string]db.InboxTriage{}
+	out := map[string]managerstore.InboxTriage{}
 	for _, id := range ids {
 		if r, ok := f.rows[id]; ok {
 			out[id] = r
@@ -33,7 +33,7 @@ func (f *fakeTriage) InboxTriages(_ context.Context, ids []string) (map[string]d
 	return out, nil
 }
 
-func (f *fakeTriage) PutInboxTriage(_ context.Context, t db.InboxTriage) error {
+func (f *fakeTriage) PutInboxTriage(_ context.Context, t managerstore.InboxTriage) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rows[t.ItemID] = t
@@ -106,7 +106,7 @@ func newView(t *testing.T) (*Domain, *fakeBook, *http.ServeMux) {
 			return it
 		}(),
 	}}
-	triage := &fakeTriage{rows: map[string]db.InboxTriage{}}
+	triage := &fakeTriage{rows: map[string]managerstore.InboxTriage{}}
 	d := New(Dependencies{Book: book, Store: func() Store { return triage },
 		Now: func() time.Time { return at.Add(time.Hour) }})
 	mux := http.NewServeMux()

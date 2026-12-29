@@ -12,28 +12,28 @@ import (
 	"unicode"
 
 	"github.com/shannon0321/jarvis/server/internal/a2aengine"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/egressguard"
 )
 
-// Store is what the peers read and write (satisfied by *db.DB).
+// Store is what the peers read and write (satisfied by *managerstore.Store).
 type Store interface {
-	A2APeers(ctx context.Context) ([]db.A2APeer, error)
-	A2APeer(ctx context.Context, id string) (db.A2APeer, bool, error)
-	PeerA2ATransaction(ctx context.Context, fn func(*db.PeerA2ATx) error) error
-	PeerTask(ctx context.Context, id string) (db.PeerTask, bool, error)
-	PeerTasks(ctx context.Context, f db.PeerTaskFilter) ([]db.PeerTask, error)
-	PeerTasksDue(ctx context.Context, now time.Time, limit int) ([]db.PeerTask, error)
-	PeerTasksUnrouted(ctx context.Context, limit int) ([]db.PeerTask, error)
-	PeerTaskEvents(ctx context.Context, taskID string) ([]db.PeerTaskEvent, error)
+	A2APeers(ctx context.Context) ([]managerstore.A2APeer, error)
+	A2APeer(ctx context.Context, id string) (managerstore.A2APeer, bool, error)
+	PeerA2ATransaction(ctx context.Context, fn func(*managerstore.PeerA2ATx) error) error
+	PeerTask(ctx context.Context, id string) (managerstore.PeerTask, bool, error)
+	PeerTasks(ctx context.Context, f managerstore.PeerTaskFilter) ([]managerstore.PeerTask, error)
+	PeerTasksDue(ctx context.Context, now time.Time, limit int) ([]managerstore.PeerTask, error)
+	PeerTasksUnrouted(ctx context.Context, limit int) ([]managerstore.PeerTask, error)
+	PeerTaskEvents(ctx context.Context, taskID string) ([]managerstore.PeerTaskEvent, error)
 	// A2A v1.0 (db a2a_v1.go).
-	A2ACredentials(ctx context.Context, peerID string) ([]db.A2ACredential, error)
-	PeerTaskArtifacts(ctx context.Context, taskID string) ([]db.PeerArtifact, error)
+	A2ACredentials(ctx context.Context, peerID string) ([]managerstore.A2ACredential, error)
+	PeerTaskArtifacts(ctx context.Context, taskID string) ([]managerstore.PeerArtifact, error)
 	PeerArtifactCounts(ctx context.Context, ids []string) (map[string]int, error)
-	PeerTasksLeaseLapsed(ctx context.Context, now time.Time, limit int) ([]db.PeerTask, error)
-	PeerTasksToPoll(ctx context.Context, now time.Time, limit int) ([]db.PeerTask, error)
+	PeerTasksLeaseLapsed(ctx context.Context, now time.Time, limit int) ([]managerstore.PeerTask, error)
+	PeerTasksToPoll(ctx context.Context, now time.Time, limit int) ([]managerstore.PeerTask, error)
 	ActiveLeases(ctx context.Context, peerID string, now time.Time) (int, error)
-	AddA2AAudit(ctx context.Context, a db.A2AAudit) error
+	AddA2AAudit(ctx context.Context, a managerstore.A2AAudit) error
 	PruneA2AAudit(ctx context.Context, before time.Time) (int64, error)
 }
 
@@ -185,7 +185,7 @@ func mustJSON(v any) json.RawMessage {
 	return raw
 }
 
-func toPeer(p db.A2APeer) Peer {
+func toPeer(p managerstore.A2APeer) Peer {
 	out := Peer{Managed: decodeV1(p).Managed, ID: p.ID, Name: p.Name, Description: p.Description, EndpointURL: p.EndpointURL, CardURL: p.CardURL,
 		Capabilities: []string{}, HasAuthToken: p.AuthTokenSealed != "", Enabled: p.Enabled, MaxPerHour: p.MaxPerHour,
 		CardCheckedAt: p.CardCheckedAt, CardError: p.CardError, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
@@ -198,7 +198,7 @@ func toPeer(p db.A2APeer) Peer {
 	return out
 }
 
-func toTask(r db.PeerTask) Task {
+func toTask(r managerstore.PeerTask) Task {
 	t := Task{ID: r.ID, IdempotencyKey: r.IdempotencyKey, Epoch: r.Epoch, PeerID: r.PeerID, Intent: r.Intent,
 		Instruction: r.Instruction, Input: r.Input, CallbackRef: CallbackRef{Kind: r.CallbackKind, ID: r.CallbackID},
 		OriginKind: r.OriginKind, MachineID: r.MachineID, SessionID: r.SessionID, State: r.State,
@@ -216,7 +216,7 @@ func toTask(r db.PeerTask) Task {
 	return t
 }
 
-func (d *Domain) changed(ctx context.Context, r db.PeerTask) {
+func (d *Domain) changed(ctx context.Context, r managerstore.PeerTask) {
 	if d.deps.Changed != nil {
 		d.deps.Changed(ctx, toTask(r))
 	}

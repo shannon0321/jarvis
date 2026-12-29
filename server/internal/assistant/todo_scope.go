@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/events"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -36,7 +36,7 @@ type feedConversationStore interface {
 }
 
 // The database tells it: a store that is it but lacked it would hide every to-do from an extension.
-var _ feedConversationStore = (*db.DB)(nil)
+var _ feedConversationStore = (*managerstore.Store)(nil)
 
 var errNoFeedConversations = errors.New("this store cannot tell the conversations of a to-do's history")
 
@@ -340,21 +340,21 @@ func (s *Service) todoFeedConversations(ctx context.Context, ids []string) (map[
 
 // feedByRef are the feed's items of kinds about ref in every conversation (the origin's, a supervisor's, "" for a
 // hand-written to-do's relays), the newest limit of them, newest first: from the store (FeedByRef), else from memory.
-func (s *Service) feedByRef(ctx context.Context, ref string, kinds []string, limit int) ([]db.FeedRow, error) {
+func (s *Service) feedByRef(ctx context.Context, ref string, kinds []string, limit int) ([]managerstore.FeedRow, error) {
 	if st := s.store(); st != nil {
 		return st.FeedByRef(ctx, ref, kinds, limit)
 	}
-	var rows []db.FeedRow
+	var rows []managerstore.FeedRow
 	s.tasks.mu.Lock()
 	for _, list := range s.tasks.feed {
 		for _, it := range list {
 			if it.Ref == ref && slices.Contains(kinds, it.Kind) {
-				rows = append(rows, db.FeedRow{ID: it.ID, Conversation: it.Conversation, At: it.At, Kind: it.Kind, Ref: it.Ref, Body: it.Body})
+				rows = append(rows, managerstore.FeedRow{ID: it.ID, Conversation: it.Conversation, At: it.At, Kind: it.Kind, Ref: it.Ref, Body: it.Body})
 			}
 		}
 	}
 	s.tasks.mu.Unlock()
-	slices.SortFunc(rows, func(a, b db.FeedRow) int { return cmp.Or(b.At.Compare(a.At), strings.Compare(b.ID, a.ID)) })
+	slices.SortFunc(rows, func(a, b managerstore.FeedRow) int { return cmp.Or(b.At.Compare(a.At), strings.Compare(b.ID, a.ID)) })
 	return rows[:min(len(rows), limit)], nil
 }
 

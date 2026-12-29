@@ -14,7 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -27,19 +27,19 @@ type keptIdents struct {
 	kept         map[string]json.RawMessage
 }
 
-func (s *keptIdents) SaveBusIdentity(ctx context.Context, b db.BusIdentity, hash string) error {
+func (s *keptIdents) SaveBusIdentity(ctx context.Context, b hubstore.BusIdentity, hash string) error {
 	return s.ids.SaveBusIdentity(ctx, b, hash)
 }
-func (s *keptIdents) BusIdentityByHash(ctx context.Context, hash string) (*db.BusIdentity, error) {
+func (s *keptIdents) BusIdentityByHash(ctx context.Context, hash string) (*hubstore.BusIdentity, error) {
 	return s.ids.BusIdentityByHash(ctx, hash)
 }
-func (s *keptIdents) BusIdentities(ctx context.Context) ([]db.BusIdentity, error) {
+func (s *keptIdents) BusIdentities(ctx context.Context) ([]hubstore.BusIdentity, error) {
 	return s.ids.BusIdentities(ctx)
 }
 func (s *keptIdents) DeleteBusIdentity(ctx context.Context, id string) (bool, error) {
 	return s.ids.DeleteBusIdentity(ctx, id)
 }
-func (s *keptIdents) BusIdentityByID(_ context.Context, id string) (*db.BusIdentity, error) {
+func (s *keptIdents) BusIdentityByID(_ context.Context, id string) (*hubstore.BusIdentity, error) {
 	s.ids.mu.Lock()
 	defer s.ids.mu.Unlock()
 	if b, ok := s.ids.byID[id]; ok {
@@ -47,11 +47,11 @@ func (s *keptIdents) BusIdentityByID(_ context.Context, id string) (*db.BusIdent
 	}
 	return nil, nil
 }
-func (s *keptIdents) SeeBusIdentity(context.Context, string, *db.BusIdentity) error { return nil }
+func (s *keptIdents) SeeBusIdentity(context.Context, string, *hubstore.BusIdentity) error { return nil }
 func (s *keptIdents) RenameBusIdentity(context.Context, string, string) (bool, error) {
 	return false, nil
 }
-func (s *keptIdents) PendingManagerInstalls(context.Context) ([]db.ManagerInstallCode, error) {
+func (s *keptIdents) PendingManagerInstalls(context.Context) ([]hubstore.ManagerInstallCode, error) {
 	return nil, nil
 }
 func (s *keptIdents) Setting(_ context.Context, key string, out any) (bool, error) {

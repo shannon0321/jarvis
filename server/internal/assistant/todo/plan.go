@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // DueDateLayout is the format of a calendar day in a Todo's due_date.
@@ -23,7 +23,7 @@ type PlanInput struct {
 }
 
 // Apply puts the plan into e; an error says which field could not be read.
-func (p PlanInput) Apply(e *db.TodoEdit) error {
+func (p PlanInput) Apply(e *managerstore.TodoEdit) error {
 	if p.DueAt != nil || p.DueDate != nil {
 		at, err := optionalField(p.DueAt, "due_at", func(s string) (time.Time, error) { return time.Parse(time.RFC3339, s) })
 		if err != nil {
@@ -87,10 +87,10 @@ func todoPriority(p string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(p)) {
 	case "", "normal":
 		return "", nil
-	case db.PriorityHigh:
-		return db.PriorityHigh, nil
-	case db.PriorityLow:
-		return db.PriorityLow, nil
+	case managerstore.PriorityHigh:
+		return managerstore.PriorityHigh, nil
+	case managerstore.PriorityLow:
+		return managerstore.PriorityLow, nil
 	}
 	return "", fmt.Errorf("priority must be high, normal or low, not %q", p)
 }

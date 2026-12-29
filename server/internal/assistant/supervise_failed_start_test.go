@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -85,7 +85,7 @@ func TestTaskReviewClosesAFailedStart(t *testing.T) {
 		for _, tc := range []struct {
 			verdict string
 			doneBy  string
-		}{{verdict: reviewCancelled, doneBy: db.DoneByCancelled}, {verdict: reviewAccepted, doneBy: db.DoneByReview}} {
+		}{{verdict: reviewCancelled, doneBy: managerstore.DoneByCancelled}, {verdict: reviewAccepted, doneBy: managerstore.DoneByReview}} {
 			name := tc.verdict + "/memory"
 			if withStore {
 				name = tc.verdict + "/postgres"
@@ -132,7 +132,7 @@ func TestTaskReviewClosesAFailedStart(t *testing.T) {
 				if got.StartError != "" || got.DoneBy != tc.doneBy || got.DoneAt == nil {
 					t.Fatalf("reviewed failed start = %+v, want start_error empty and done_by %q", got, tc.doneBy)
 				}
-				if database, ok := st.(*db.DB); ok {
+				if database, ok := st.(*managerstore.Store); ok {
 					stored, err := database.GetTodo(context.Background(), todo.ID)
 					if err != nil || stored.StartError != got.StartError || stored.DoneBy != got.DoneBy || stored.DoneAt == nil || !stored.DoneAt.Equal(*got.DoneAt) {
 						t.Fatalf("stored = %+v, memory = %+v, err=%v", stored, got, err)
@@ -214,7 +214,7 @@ func TestCancelledFailedStartWithParkedContinuation(t *testing.T) {
 
 			firstNow, secondNow := todoNow(s, first.ID), todoNow(s, second.ID)
 			firstView := projectedView(listedTodo{Todo: firstNow}, time.Now())
-			if firstNow.StartError != "" || firstNow.DoneBy != db.DoneByCancelled || firstView.Section == assistantwire.TodoListSectionNeedsYou || firstView.Reason == assistantwire.TodoReasonFailedStart {
+			if firstNow.StartError != "" || firstNow.DoneBy != managerstore.DoneByCancelled || firstView.Section == assistantwire.TodoListSectionNeedsYou || firstView.Reason == assistantwire.TodoReasonFailedStart {
 				t.Fatalf("cancelled predecessor still has a failed-start reminder: todo=%+v view=%+v", firstNow, firstView)
 			}
 			if secondNow.DoneAt != nil || secondNow.ReviewState() != reviewParked || askOf(s, second.ID) != nil {
@@ -247,7 +247,7 @@ func TestReviewedFailedStartAndLateAgentWork(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := todoNow(s, todo.ID)
-		if got.StartError != "" || got.DoneBy != db.DoneByReview || got.DoneAt == nil {
+		if got.StartError != "" || got.DoneBy != managerstore.DoneByReview || got.DoneAt == nil {
 			t.Fatalf("accepted failed start = %+v", got)
 		}
 		agentTurn(s, f, proto.StatusDone, "a receipt from the old turn", 0)
@@ -256,7 +256,7 @@ func TestReviewedFailedStartAndLateAgentWork(t *testing.T) {
 		}
 
 		agentTurn(s, f, proto.StatusWorking, "", 0)
-		if got = todoNow(s, todo.ID); got.DoneAt == nil || got.ReopenedAt != nil || got.DoneBy != db.DoneByReview {
+		if got = todoNow(s, todo.ID); got.DoneAt == nil || got.ReopenedAt != nil || got.DoneBy != managerstore.DoneByReview {
 			t.Fatalf("the late Agent's own turn reopened the accepted task: %+v", got)
 		}
 		agentTurn(s, f, proto.StatusDone, "the late turn is over", 0)
@@ -278,7 +278,7 @@ func TestReviewedFailedStartAndLateAgentWork(t *testing.T) {
 		if _, err := acceptTodoErr(s, todo.ID); err != nil {
 			t.Fatal(err)
 		}
-		if got = todoNow(s, todo.ID); got.DoneAt == nil || got.DoneBy != db.DoneByReview || got.StartError != "" {
+		if got = todoNow(s, todo.ID); got.DoneAt == nil || got.DoneBy != managerstore.DoneByReview || got.StartError != "" {
 			t.Fatalf("the second acceptance did not close the task: %+v", got)
 		}
 	})
@@ -292,11 +292,11 @@ func TestReviewedFailedStartAndLateAgentWork(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := todoNow(s, todo.ID)
-		if got.StartError != "" || got.DoneBy != db.DoneByCancelled || got.DoneAt == nil {
+		if got.StartError != "" || got.DoneBy != managerstore.DoneByCancelled || got.DoneAt == nil {
 			t.Fatalf("cancelled failed start = %+v", got)
 		}
 		agentTurn(s, f, proto.StatusWorking, "", 0)
-		if got = todoNow(s, todo.ID); got.DoneAt == nil || got.DoneBy != db.DoneByCancelled || got.ReopenedAt != nil {
+		if got = todoNow(s, todo.ID); got.DoneAt == nil || got.DoneBy != managerstore.DoneByCancelled || got.ReopenedAt != nil {
 			t.Fatalf("a late turn reopened the cancelled task: %+v", got)
 		}
 	})
@@ -347,7 +347,7 @@ func TestOnlyMainCanCancelAnAssignedFailedWorkerStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := todoNow(s, worker)
-	if got.StartError != "" || got.DoneBy != db.DoneByCancelled || got.DoneAt == nil {
+	if got.StartError != "" || got.DoneBy != managerstore.DoneByCancelled || got.DoneAt == nil {
 		t.Fatalf("cancelled worker = %+v", got)
 	}
 	v := projectedView(listedTodo{Todo: got}, time.Now())

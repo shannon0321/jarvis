@@ -9,15 +9,16 @@ import (
 	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 )
 
 // Store adds repository persistence to the manager's ordinary database store.
 // Embedding preserves every unrelated assistant store capability on the same connection pool.
-type Store struct{ *db.DB }
+type Store struct{ *managerstore.Store }
 
 // New wraps the assistant manager's database without opening another pool.
-func New(database *db.DB) *Store { return &Store{DB: database} }
+func New(database *managerstore.Store) *Store { return &Store{Store: database} }
 
 func decodeTodoRepositories(id string, revision int64, raw []byte) (repository.TaskSet, error) {
 	out := repository.TaskSet{SchemaVersion: 1, TodoID: id, Revision: revision, Repositories: []repository.TaskRepository{}}
@@ -45,7 +46,7 @@ func readTodoRepositories(ctx context.Context, q rowReader, id string) (reposito
 	var raw []byte
 	err := q.QueryRow(ctx, `SELECT COALESCE(r.revision,0), r.repositories FROM todos t LEFT JOIN todo_repository_sets r ON r.todo_id=t.id WHERE t.id=$1`, id).Scan(&revision, &raw)
 	if errors.Is(err, db.ErrNoRows) {
-		return repository.TaskSet{}, db.ErrTodoNotFound
+		return repository.TaskSet{}, managerstore.ErrTodoNotFound
 	}
 	if err != nil {
 		return repository.TaskSet{}, err
@@ -119,12 +120,12 @@ func writeTodoRepositoriesTx(ctx context.Context, tx *db.Tx, set repository.Task
 	return err
 }
 
-func (d *Store) CreateTodoWithRepositories(ctx context.Context, t db.TodoRow, in repository.CreateBindings) error {
+func (d *Store) CreateTodoWithRepositories(ctx context.Context, t managerstore.TodoRow, in repository.CreateBindings) error {
 	if !repository.ValidRevision(in.CatalogRevision) || in.Repositories == nil {
 		return repository.Problem("invalid")
 	}
 	return d.Transaction(ctx, func(tx *db.Tx) error {
-		if err := db.CreateTodoTx(ctx, tx, t); err != nil {
+		if err := managerstore.CreateTodoTx(ctx, tx, t); err != nil {
 			return err
 		}
 		catalog, err := ReadRepositoryCatalogTx(ctx, tx)

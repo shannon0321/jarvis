@@ -18,7 +18,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -54,18 +54,18 @@ const (
 )
 
 type Store interface {
-	A2ACreate(context.Context, db.A2ARow) (*db.A2ARow, error)
-	A2ARequest(context.Context, string, string) (*db.A2ARow, error)
-	A2AGet(context.Context, string) (*db.A2ARow, error)
-	HeldDeliveryStatus(context.Context, string) (db.HeldDelivery, error)
-	A2AUpdate(context.Context, db.A2ARow, *time.Time) (bool, error)
+	A2ACreate(context.Context, managerstore.A2ARow) (*managerstore.A2ARow, error)
+	A2ARequest(context.Context, string, string) (*managerstore.A2ARow, error)
+	A2AGet(context.Context, string) (*managerstore.A2ARow, error)
+	HeldDeliveryStatus(context.Context, string) (managerstore.HeldDelivery, error)
+	A2AUpdate(context.Context, managerstore.A2ARow, *time.Time) (bool, error)
 	A2ANextCheck(context.Context) (time.Time, error)
-	A2AClaim(context.Context, int) ([]db.A2ARow, error)
-	CausalState(context.Context, string, string) (db.CausalState, error)
-	A2AStarts(context.Context, string, time.Time) ([]db.A2ARow, error)
-	A2ATaskStarts(context.Context, string, string, time.Time) ([]db.A2ARow, error)
-	A2ASpawn(context.Context, string, string) (db.A2ASpawn, error)
-	A2ALaunchOrigins(context.Context, string, []string) ([]db.A2ALaunchOrigin, error)
+	A2AClaim(context.Context, int) ([]managerstore.A2ARow, error)
+	CausalState(context.Context, string, string) (managerstore.CausalState, error)
+	A2AStarts(context.Context, string, time.Time) ([]managerstore.A2ARow, error)
+	A2ATaskStarts(context.Context, string, string, time.Time) ([]managerstore.A2ARow, error)
+	A2ASpawn(context.Context, string, string) (managerstore.A2ASpawn, error)
+	A2ALaunchOrigins(context.Context, string, []string) ([]managerstore.A2ALaunchOrigin, error)
 	A2AEarlier(context.Context, string, string, string, time.Time) (bool, error)
 }
 
@@ -90,7 +90,7 @@ const noticeOwner = "persona"
 
 // message is one A2A message as stored: its row and its body.
 type message struct {
-	db.A2ARow
+	managerstore.A2ARow
 	messageBody
 }
 
@@ -125,7 +125,7 @@ func (m *message) retainsFailureReceipt() bool {
 		m.Start != nil && m.Start.Refusal != nil && m.Start.Refusal.Code != contextpolicy.StaleBinding
 }
 
-func decodeMessage(row *db.A2ARow, err error) (*message, error) {
+func decodeMessage(row *managerstore.A2ARow, err error) (*message, error) {
 	if row == nil || err != nil {
 		return nil, err
 	}
@@ -202,7 +202,7 @@ func (s *Domain) a2aFind(ctx context.Context, st Store, c Caller, to Ref, text s
 // a2aStore stores text from c to to (with start: the first message of the Agent start starts) under request key.
 // A message stored under key meanwhile is returned instead.
 func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text string, start *Start, key string) (*message, error) {
-	m := &message{A2ARow: db.A2ARow{ID: s.newID(), Owner: c.Owner, Request: key, TargetMachine: to.Machine,
+	m := &message{A2ARow: managerstore.A2ARow{ID: s.newID(), Owner: c.Owner, Request: key, TargetMachine: to.Machine,
 		TargetSession: to.Session, SourceMachine: c.Ref.Machine, SourceSession: c.Ref.Session, State: a2aQueued},
 		messageBody: messageBody{Text: text, SourceTitle: c.title, Start: start}}
 	if start != nil {
@@ -230,13 +230,13 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 }
 
 // a2aLineage is the work a message from c belongs to: the call's, else its session's, never the owner's own trust.
-func (s *Domain) a2aLineage(ctx context.Context, st Store, c Caller) (db.CausalLineage, error) {
-	cause := db.CausalFrom(ctx)
+func (s *Domain) a2aLineage(ctx context.Context, st Store, c Caller) (managerstore.CausalLineage, error) {
+	cause := managerstore.CausalFrom(ctx)
 	if cause.Trust == "" && c.Ref.Session != "" {
 		// Older entry points can reach the delivery domain without a tool snapshot.
 		state, err := st.CausalState(ctx, c.Ref.Machine, c.Ref.Session)
 		if err != nil {
-			return db.CausalLineage{}, err
+			return managerstore.CausalLineage{}, err
 		}
 		cause = state.CausalLineage
 		if cause.Trust == "" {
@@ -250,7 +250,7 @@ func (s *Domain) a2aLineage(ctx context.Context, st Store, c Caller) (db.CausalL
 }
 
 // causalContext is lineage as a hook reads it.
-func causalContext(c db.CausalLineage) hookwire.CausalContext {
+func causalContext(c managerstore.CausalLineage) hookwire.CausalContext {
 	return hookwire.CausalContext{RootID: c.RootID, DispatchGen: c.DispatchGen, Trust: hookwire.Trust(cmp.Or(c.Trust, string(hookwire.TrustInternal)))}
 }
 

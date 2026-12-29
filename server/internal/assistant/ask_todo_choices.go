@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -178,19 +178,19 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 		return err
 	}
 	now := decisionNow()
-	var decisions []db.TodoDecisionRow
+	var decisions []managerstore.TodoDecisionRow
 	for i, c := range choices {
 		// The database dedupes on nonempty source_message, not the primary key. Include the choice so an identical
 		// retry is idempotent, including retries of records written by older versions.
 		key := sha256.Sum256([]byte(a.TodoID + "\x00" + c.Question + "\x00" + c.Choice))
 		source := hex.EncodeToString(key[:16])
-		decisions = append(decisions, db.TodoDecisionRow{ID: "dec_ask_" + source, TodoID: a.TodoID,
+		decisions = append(decisions, managerstore.TodoDecisionRow{ID: "dec_ask_" + source, TodoID: a.TodoID,
 			SourceMessage: "inline-answer:" + source, Question: decisionText(c.Question), Choice: c.Choice,
-			Source: db.DecisionManual, CreatedAt: now.Add(time.Duration(i) * time.Microsecond)})
+			Source: managerstore.DecisionManual, CreatedAt: now.Add(time.Duration(i) * time.Microsecond)})
 	}
 	msg := relayMsg{From: a.TodoID, FromTitle: "待办「" + title + "」", Tool: askAnswerTool, // i18n-ignore: existing relay label
 		Text: renderAskAnswer(a, s.location(ctx), choices, false, false), At: now, QueuedAt: now}
-	var inserted []db.TodoDecisionRow
+	var inserted []managerstore.TodoDecisionRow
 	var follow func(context.Context)
 	err = func() error {
 		// No published state or delivery may observe a part of the transaction. Match the to-do writer's
@@ -215,7 +215,7 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 		msg.Depth = len(relay.Queue[to]) + 1
 		relay.Queue[to] = append(slices.Clone(relay.Queue[to]), msg)
 		t, _ := s.todoNow(a.TodoID)
-		c := s.closing(t, db.Close{}, now)
+		c := s.closing(t, managerstore.Close{}, now)
 		row, added, err := st.CommitTodoAnswer(ctx, a.TodoID, decisions,
 			map[string]any{askTodosKey: records, relayKey: relay}, c, now)
 		if err != nil {

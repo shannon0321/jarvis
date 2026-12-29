@@ -29,8 +29,8 @@ var (
 	hubKeyPrefixes = []string{"codex_inventory/"}
 )
 
-// isHubKey: key is one of the hub's from before hub_settings.
-func isHubKey(key string) bool {
+// IsHubKey reports whether key is one of the hub's settings keys from before hub_settings.
+func IsHubKey(key string) bool {
 	if slices.Contains(hubKeys, key) {
 		return true
 	}
@@ -42,8 +42,8 @@ func isHubKey(key string) bool {
 	return false
 }
 
-// settingsTable is the table Setting and the rest use: hub_settings for the hub's database, settings otherwise.
-func (d *DB) settingsTable() string {
+// SettingsTable is the table Setting and the rest use: hub_settings for the hub's database, settings otherwise.
+func (d *DB) SettingsTable() string {
 	if d.sets == HubSet {
 		return "hub_settings"
 	}
@@ -53,7 +53,7 @@ func (d *DB) settingsTable() string {
 // Setting decodes the value stored under key into out; it reports false when the key is unset.
 func (d *DB) Setting(ctx context.Context, key string, out any) (bool, error) {
 	var raw []byte
-	err := d.pool.QueryRow(ctx, `SELECT value FROM `+d.settingsTable()+` WHERE key = $1`, key).Scan(&raw)
+	err := d.pool.QueryRow(ctx, `SELECT value FROM `+d.SettingsTable()+` WHERE key = $1`, key).Scan(&raw)
 	if errors.Is(err, ErrNoRows) {
 		return false, nil
 	}
@@ -67,7 +67,7 @@ func (d *DB) Setting(ctx context.Context, key string, out any) (bool, error) {
 // instead of a catalog, so dormant and unknown records are not skipped.
 func (d *DB) SettingsPrefix(ctx context.Context, prefix string) (map[string]json.RawMessage, error) {
 	const limit = 100000
-	rows, err := d.pool.Query(ctx, `SELECT key, value FROM `+d.settingsTable()+` WHERE substr(key,1,length($1))=$1 LIMIT $2`, prefix, limit+1)
+	rows, err := d.pool.Query(ctx, `SELECT key, value FROM `+d.SettingsTable()+` WHERE substr(key,1,length($1))=$1 LIMIT $2`, prefix, limit+1)
 	if err != nil {
 		return nil, err
 	}
@@ -90,9 +90,9 @@ func (d *DB) SettingsPrefix(ctx context.Context, prefix string) (map[string]json
 	return values, nil
 }
 
-// marshalSetting encodes the value of setting key; jsonb refuses a NUL character anywhere in a document, and the error
+// MarshalSetting encodes the value of setting key; jsonb refuses a NUL character anywhere in a document, and the error
 // names the key instead of the database's "unsupported Unicode escape sequence" (see pgjson).
-func marshalSetting(key string, v any) (json.RawMessage, error) {
+func MarshalSetting(key string, v any) (json.RawMessage, error) {
 	raw, err := pgjson.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("setting %q: %w", key, err)
@@ -101,11 +101,11 @@ func marshalSetting(key string, v any) (json.RawMessage, error) {
 }
 
 func (d *DB) PutSetting(ctx context.Context, key string, v any) error {
-	raw, err := marshalSetting(key, v)
+	raw, err := MarshalSetting(key, v)
 	if err != nil {
 		return err
 	}
-	_, err = d.pool.Exec(ctx, `INSERT INTO `+d.settingsTable()+` (key, value, updated_at)
+	_, err = d.pool.Exec(ctx, `INSERT INTO `+d.SettingsTable()+` (key, value, updated_at)
 		VALUES ($1, $2, persona_now()) ON CONFLICT (key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`, key, raw)
 	return err
 }
@@ -114,23 +114,23 @@ func (d *DB) PutSetting(ctx context.Context, key string, v any) error {
 // categories it sets, the launchers and what it replaced together). Only keys of this
 // database's own: a hub key, kept for an older hub too, goes through PutSetting.
 func (d *DB) PutSettings(ctx context.Context, values map[string]any) error {
-	keys, raws, err := encodeSettings(values)
+	keys, raws, err := EncodeSettings(values)
 	if err != nil {
 		return err
 	}
 	return d.Transaction(ctx, func(tx *Tx) error {
-		return putSettings(ctx, tx, d.settingsTable(), keys, raws)
+		return PutSettingsTx(ctx, tx, d.SettingsTable(), keys, raws)
 	})
 }
 
-func encodeSettings(values map[string]any) ([]string, []json.RawMessage, error) {
+func EncodeSettings(values map[string]any) ([]string, []json.RawMessage, error) {
 	keys := slices.Sorted(maps.Keys(values)) // one lock order
 	raws := make([]json.RawMessage, len(keys))
 	for i, key := range keys {
-		if isHubKey(key) {
+		if IsHubKey(key) {
 			return nil, nil, fmt.Errorf("put settings: %s is a hub key", key)
 		}
-		raw, err := marshalSetting(key, values[key])
+		raw, err := MarshalSetting(key, values[key])
 		if err != nil {
 			return nil, nil, err
 		}
@@ -139,7 +139,7 @@ func encodeSettings(values map[string]any) ([]string, []json.RawMessage, error) 
 	return keys, raws, nil
 }
 
-func putSettings(ctx context.Context, q execer, table string, keys []string, raws []json.RawMessage) error {
+func PutSettingsTx(ctx context.Context, q Execer, table string, keys []string, raws []json.RawMessage) error {
 	for i, key := range keys {
 		if _, err := q.Exec(ctx, `INSERT INTO `+table+` (key, value, updated_at) VALUES ($1, $2, persona_now())
 			ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = persona_now()`, key, raws[i]); err != nil {
@@ -149,8 +149,8 @@ func putSettings(ctx context.Context, q execer, table string, keys []string, raw
 	return nil
 }
 
-// execer is a pool or a transaction.
-type execer interface {
+// Execer is a pool or a transaction.
+type Execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (Result, error)
 }
 
@@ -158,7 +158,7 @@ type execer interface {
 // stopping hub hands to the next one) is never read twice.
 func (d *DB) TakeSetting(ctx context.Context, key string, out any) (bool, error) {
 	var raw []byte
-	err := d.pool.writeRow(ctx, `DELETE FROM `+d.settingsTable()+` WHERE key = $1 RETURNING value`, key).Scan(&raw)
+	err := d.pool.writeRow(ctx, `DELETE FROM `+d.SettingsTable()+` WHERE key = $1 RETURNING value`, key).Scan(&raw)
 	if errors.Is(err, ErrNoRows) {
 		return false, nil
 	}
@@ -171,11 +171,11 @@ func (d *DB) TakeSetting(ctx context.Context, key string, out any) (bool, error)
 // CompareSetting atomically replaces a versioned setting without losing another writer's update.
 // A cleared binding keeps its revision, so restoring defaults does not reset concurrency history.
 func (d *DB) CompareSetting(ctx context.Context, key string, revision int64, value any) (bool, error) {
-	raw, err := marshalSetting(key, value)
+	raw, err := MarshalSetting(key, value)
 	if err != nil {
 		return false, err
 	}
-	table := d.settingsTable()
+	table := d.SettingsTable()
 	tag, err := d.pool.Exec(ctx, `INSERT INTO `+table+` AS s (key, value, updated_at)
 		SELECT $1, $2, persona_now() WHERE $3 = 0
 		ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = persona_now()
@@ -185,17 +185,4 @@ func (d *DB) CompareSetting(ctx context.Context, key string, revision int64, val
 			WHERE key = $1 AND COALESCE((value->>'revision'), 0) = $3`, key, raw, revision)
 	}
 	return tag.RowsAffected() == 1, err
-}
-
-func (d *DB) LoadConditions(ctx context.Context) (json.RawMessage, error) {
-	var state string
-	if err := d.QueryRow(ctx, "SELECT coalesce((SELECT state FROM assistant_conditions WHERE singleton = 1), '{}')").Scan(&state); err != nil {
-		return nil, err
-	}
-	return json.RawMessage(state), nil
-}
-
-func (d *DB) SaveConditions(ctx context.Context, state json.RawMessage) error {
-	_, err := d.Exec(ctx, "INSERT INTO assistant_conditions (singleton, state) VALUES (1, ?) ON CONFLICT (singleton) DO UPDATE SET state = excluded.state", string(state))
-	return err
 }

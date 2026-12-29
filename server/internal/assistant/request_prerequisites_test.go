@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -20,7 +20,7 @@ import (
 func requestTestPiece(t *testing.T, service *Service, root Todo, title string, after ...string) Todo {
 	t.Helper()
 	// Tests that reuse a piece start with the persisted shape accepted by older versions.
-	piece, err := service.createPieceTodo(t.Context(), "conv1", title, "", db.TodoEdit{PartOf: &root.ID, After: &after})
+	piece, err := service.createPieceTodo(t.Context(), "conv1", title, "", managerstore.TodoEdit{PartOf: &root.ID, After: &after})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func requestTestBlockers(t *testing.T, service *Service, planID string, slot int
 }
 
 func TestRequestPrerequisitesDispatch(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, database *managerstore.Store) {
 		ctx := context.Background()
 		root := requestTestSetup(t, env)
 		env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
@@ -136,7 +136,7 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 }
 
 func TestRequestGateCoversNewTopicAndNestedPrerequisites(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		s, ctx := env.s, t.Context()
 		root := requestTestSetup(t, env)
 		env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
@@ -340,15 +340,15 @@ func TestRequestPrerequisitesTakeoverWaitsOutTheNodesOwnStart(t *testing.T) {
 	}
 }
 
-type requestPlanReadStore struct{ *db.DB }
+type requestPlanReadStore struct{ *managerstore.Store }
 
 type requestPlanReadHook struct{}
 
-func (s requestPlanReadStore) TaskPlansMadeSince(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error) {
+func (s requestPlanReadStore) TaskPlansMadeSince(ctx context.Context, since time.Time) ([]managerstore.TaskPlanRow, error) {
 	if hook, ok := ctx.Value(requestPlanReadHook{}).(func()); ok {
 		hook()
 	}
-	return s.DB.TaskPlansMadeSince(ctx, since)
+	return s.Store.TaskPlansMadeSince(ctx, since)
 }
 
 func TestRequestPrerequisitesTakeoverSeesAgentLinkedDuringPlanRead(t *testing.T) {
@@ -415,7 +415,7 @@ func TestRequestPrerequisitesStalePlanLinksRefused(t *testing.T) {
 }
 
 func TestPlanAfterDispatchesOnlyWhenAllDependenciesComplete(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		ctx := t.Context()
 		root := requestTestSetup(t, env)
 		first := requestTestPiece(t, env.s, root, "Build")
@@ -471,7 +471,7 @@ func TestRetainedApprovalEdgesInGraphAndViews(t *testing.T) {
 				t.Fatalf("the approved edge was copied into the stored after: %v", kept.After)
 			}
 			for _, target := range []string{after.ID, parent.ID} {
-				_, err := s.editTodo(ctx, before.ID, db.TodoEdit{After: &[]string{target}})
+				_, err := s.editTodo(ctx, before.ID, managerstore.TodoEdit{After: &[]string{target}})
 				if proto.WorkRefusalCode(err) != proto.WorkErrorDependencyCycle {
 					t.Fatalf("reverse edge %s → %s: got %v, want dependency cycle", before.ID, target, err)
 				}
@@ -508,7 +508,7 @@ func TestCompletedParentAfterSubtaskReplacementKeepsReviewGate(t *testing.T) {
 	if err := s.failTodo(ctx, failed.ID, "synthetic start failure"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.editTodo(ctx, root.ID, db.TodoEdit{Done: new(true)}); err != nil {
+	if _, err := s.editTodo(ctx, root.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.unaccepted(ctx, []string{root.ID}, false); !slices.Equal(got, []string{root.ID}) {
@@ -518,7 +518,7 @@ func TestCompletedParentAfterSubtaskReplacementKeepsReviewGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	replacement := requestTestPiece(t, s, root, "Build the package")
-	if _, err := s.editTodo(ctx, replacement.ID, db.TodoEdit{Done: new(true)}); err != nil {
+	if _, err := s.editTodo(ctx, replacement.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	*offset = 2 * time.Minute
@@ -550,7 +550,7 @@ func TestEnablingReviewCannotRestoreAnEdgeThatClosesACycle(t *testing.T) {
 	pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": after.ID, "after": []string{hold.ID}})
 	pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": before.ID, "after": []string{after.ID}})
 	requestTestIdle(t, s)
-	if _, err := s.editTodo(ctx, parent.ID, db.TodoEdit{RequireAcceptedAfter: new(true)}); proto.WorkRefusalCode(err) != proto.WorkErrorDependencyCycle {
+	if _, err := s.editTodo(ctx, parent.ID, managerstore.TodoEdit{RequireAcceptedAfter: new(true)}); proto.WorkRefusalCode(err) != proto.WorkErrorDependencyCycle {
 		t.Fatalf("enabling review reintroduced a cycle: %v", err)
 	}
 	if got := todoNow(s, parent.ID); got.RequireAcceptedAfter {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -20,11 +20,11 @@ import (
 
 // extensionTrustStore keeps the trusts and grants (assistant_extension_trust, assistant_extension_grants).
 type extensionTrustStore interface {
-	ExtensionTrusts(ctx context.Context) (map[string]db.ExtensionTrust, error)
+	ExtensionTrusts(ctx context.Context) (map[string]managerstore.ExtensionTrust, error)
 	ForgetExtensionTrust(ctx context.Context, extension string) error
 }
 
-var _ extensionTrustStore = (*db.DB)(nil)
+var _ extensionTrustStore = (*managerstore.Store)(nil)
 
 // extensionReaderKey carries the grant of the extension that reads, in a request's or an RPC's context
 // (withExtensionReader), read once for the whole request.

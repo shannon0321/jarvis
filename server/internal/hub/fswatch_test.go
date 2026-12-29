@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // fsClient is a connected browser of the test hub.
@@ -167,7 +167,7 @@ func TestFSWatchGenerationAdvancesAcrossHubs(t *testing.T) {
 
 func TestFSWatchEpochPersistsAcrossRestart(t *testing.T) {
 	ctx := t.Context()
-	store, err := db.Open(ctx, dbtest.Path(t), db.HubSet)
+	store, err := hubstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

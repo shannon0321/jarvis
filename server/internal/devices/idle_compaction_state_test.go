@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestIdleCompactionStateSurvivesManagerRestart(t *testing.T) {
 	dsn := dbtest.Path(t)
 	ctx := t.Context()
-	store, err := db.Open(ctx, dsn, db.ManagerSet)
+	store, err := managerstore.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestIdleCompactionStateSurvivesManagerRestart(t *testing.T) {
 		// Cross the real manager decoder, SQL write and a fresh manager/DB
 		// connection. A node-only JSON round trip cannot catch a dropped field.
 		store.Close()
-		reopened, err := db.Open(ctx, dsn, db.ManagerSet)
+		reopened, err := managerstore.Open(ctx, dsn)
 		if err != nil {
 			t.Fatal(err)
 		}

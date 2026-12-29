@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -324,15 +324,15 @@ func TestWhichClosedTaskReopens(t *testing.T) {
 		return Todo{ID: "todo_a", Title: "a", Origin: "conv1", CreatedAt: done, DoneAt: &done, DoneBy: doneBy, Agents: []TodoAgent{a}}
 	}
 	s1 := TodoAgent{MachineID: "box", SessionID: "s1"}
-	failed := task(db.DoneByAuto, s1)
+	failed := task(managerstore.DoneByAuto, s1)
 	failed.DoneAt, failed.DoneBy, failed.StartFailedAt, failed.StartError = nil, "", &done, "no such launcher"
-	accepted := task(db.DoneByReview, s1)
+	accepted := task(managerstore.DoneByReview, s1)
 	accepted.Supervision = &Supervision{State: reviewAccepted}
-	legacyCancelled := task(db.DoneByReview, s1)
+	legacyCancelled := task(managerstore.DoneByReview, s1)
 	legacyCancelled.Supervision = &Supervision{State: reviewCancelled}
-	handedOn := task(db.DoneByReview, s1) // its supervision moved to conv2
+	handedOn := task(managerstore.DoneByReview, s1) // its supervision moved to conv2
 	handedOn.Supervision = &Supervision{Supervisor: "conv2", State: reviewAccepted}
-	planned := task(db.DoneByReview, s1) // its plan started the agent
+	planned := task(managerstore.DoneByReview, s1) // its plan started the agent
 	planned.PlanID, planned.Supervision = "plan_1", &Supervision{State: reviewAccepted}
 	for _, c := range []struct {
 		name  string
@@ -342,25 +342,25 @@ func TestWhichClosedTaskReopens(t *testing.T) {
 		// reopens: the turn opens it again
 		reopens bool
 	}{
-		{"judged done", []Todo{task(db.DoneByAuto, s1)}, "", false, true},
+		{"judged done", []Todo{task(managerstore.DoneByAuto, s1)}, "", false, true},
 		{"accepted, its plan started the agent", []Todo{planned}, "", false, false},
 		{"accepted, its plan started the agent, its conversation sent more", []Todo{planned}, "conv1", false, true},
 		{"accepted, its plan started the agent, sent before the acceptance", []Todo{planned}, "conv1", true, false},
-		{"reviewed, other work", []Todo{task(db.DoneByReview, s1)}, "", false, false},
+		{"reviewed, other work", []Todo{task(managerstore.DoneByReview, s1)}, "", false, false},
 		{"accepted, other work", []Todo{accepted}, "", false, false},
 		{"accepted, its conversation sent more", []Todo{accepted}, "conv1", false, true},
-		{"reviewed, its conversation sent more", []Todo{task(db.DoneByReview, s1)}, "conv1", false, true},
+		{"reviewed, its conversation sent more", []Todo{task(managerstore.DoneByReview, s1)}, "conv1", false, true},
 		{"accepted, its supervisor sent more", []Todo{handedOn}, "conv2", false, true},
 		{"accepted, another conversation sent", []Todo{accepted}, "conv9", false, false},
 		{"accepted, sent before the acceptance", []Todo{accepted}, "conv1", true, false},
-		{"cancelled", []Todo{task(db.DoneByCancelled, s1)}, "", false, false},
+		{"cancelled", []Todo{task(managerstore.DoneByCancelled, s1)}, "", false, false},
 		{"legacy cancelled", []Todo{legacyCancelled}, "", false, false},
 		{"closed by the user", []Todo{task("", s1)}, "", false, false},
 		{"start failed", []Todo{failed}, "", false, false},
-		{"released", []Todo{task(db.DoneByAuto, TodoAgent{MachineID: "box", SessionID: "s1", ReleasedAt: &released})}, "", false, false},
-		{"dismissed", []Todo{task(db.DoneByAuto, TodoAgent{MachineID: "box", SessionID: "s1", DismissedAt: &released})}, "", false, false},
-		{"works for an open todo", []Todo{task(db.DoneByAuto, s1), {ID: "todo_h", Title: "自己记的事", CreatedAt: done, Agents: []TodoAgent{s1}}}, "", false, false},
-		{"another agent", []Todo{task(db.DoneByAuto, TodoAgent{MachineID: "box", SessionID: "s2"})}, "", false, false},
+		{"released", []Todo{task(managerstore.DoneByAuto, TodoAgent{MachineID: "box", SessionID: "s1", ReleasedAt: &released})}, "", false, false},
+		{"dismissed", []Todo{task(managerstore.DoneByAuto, TodoAgent{MachineID: "box", SessionID: "s1", DismissedAt: &released})}, "", false, false},
+		{"works for an open todo", []Todo{task(managerstore.DoneByAuto, s1), {ID: "todo_h", Title: "自己记的事", CreatedAt: done, Agents: []TodoAgent{s1}}}, "", false, false},
+		{"another agent", []Todo{task(managerstore.DoneByAuto, TodoAgent{MachineID: "box", SessionID: "s2"})}, "", false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -421,7 +421,7 @@ func TestAcceptedTaskReopensOnlyForItsOwnWork(t *testing.T) {
 	accept := func() {
 		done := time.Now()
 		putTodo(s, Todo{ID: "todo_a", Title: "写方案", Origin: "conv1", CreatedAt: done.Add(-time.Hour), DoneAt: &done,
-			DoneBy: db.DoneByReview, Supervision: &Supervision{Supervisor: "conv1", State: reviewAccepted},
+			DoneBy: managerstore.DoneByReview, Supervision: &Supervision{Supervisor: "conv1", State: reviewAccepted},
 			Agents: []TodoAgent{{MachineID: "box", SessionID: sid}}})
 		todoEdit := s.todos.Edit()
 		todoEdit.DeactivateAgent([2]string{"box", sid}) // closed again: as setTodoRow does
@@ -576,13 +576,13 @@ func assertPlanReceipt(t *testing.T, result proto.ToolResult, planID string, cou
 	}
 }
 
-type refusePlanTodoStore struct{ *db.DB }
+type refusePlanTodoStore struct{ *managerstore.Store }
 
-func (st refusePlanTodoStore) CreateTodo(ctx context.Context, row db.TodoRow) error {
+func (st refusePlanTodoStore) CreateTodo(ctx context.Context, row managerstore.TodoRow) error {
 	if row.Notes == "Fail this write" {
 		return errors.New("fixture refused the to-do write")
 	}
-	return st.DB.CreateTodo(ctx, row)
+	return st.Store.CreateTodo(ctx, row)
 }
 
 func TestTaskPlanReceiptNamesOnlyCommittedTodos(t *testing.T) {
@@ -614,7 +614,7 @@ func TestTaskFinishedWhileItsAgentStarts(t *testing.T) {
 	}
 	// "Done", tapped while the start is on its way: PATCH /api/v1/todos/{id} {"done":true}.
 	done := time.Now().UTC()
-	if _, ok := s.applyTodoRow(ctx, todo.ID, db.TodoRow{ID: todo.ID, Title: todo.Title, Notes: todo.Notes,
+	if _, ok := s.applyTodoRow(ctx, todo.ID, managerstore.TodoRow{ID: todo.ID, Title: todo.Title, Notes: todo.Notes,
 		CreatedAt: todo.CreatedAt, UpdatedAt: done, DoneAt: &done}); !ok {
 		t.Fatal("applyTodoRow")
 	}
@@ -677,7 +677,7 @@ type gatedPlanStore struct {
 }
 
 func newGatedPlanStore() *gatedPlanStore {
-	return &gatedPlanStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	return &gatedPlanStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 }
 
 // hold makes the next n reads of a started plan wait for each other (gatedPlanStore).
@@ -694,7 +694,7 @@ func (st *gatedPlanStore) done() (bool, bool) {
 	return st.released >= st.n, st.timedOut
 }
 
-func (st *gatedPlanStore) TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) {
+func (st *gatedPlanStore) TaskPlan(ctx context.Context, id string) (*managerstore.TaskPlanRow, error) {
 	row, err := st.profileTaskStore.TaskPlan(ctx, id)
 	if err != nil || row.State != planStarted {
 		return row, err
@@ -1002,7 +1002,7 @@ func TestAStoredPlanWithDeletedFieldsStillDecodes(t *testing.T) {
 		"inbox_handoff":"op","host":"agy","expect_minutes":25,"checks":[{"criterion":1,"kind":"http","arg":"https://example.com/health"}],"done_when":["merged"],
 		"permission":"acceptEdits","launcher":"claude","workspace":"new","todo_id":"todo_b","role":"worker","out_of_bounds":["x"]}]`
 	for _, state := range []string{planOpen, planStarted, planDismissed} {
-		p := planFromRow(db.TaskPlanRow{ID: "plan_old", Tasks: json.RawMessage(raw), State: state})
+		p := planFromRow(managerstore.TaskPlanRow{ID: "plan_old", Tasks: json.RawMessage(raw), State: state})
 		if len(p.Tasks) != 1 || p.State != state {
 			t.Fatalf("the plan (%s) lost its task: %+v", state, p)
 		}
@@ -1025,11 +1025,11 @@ func startsOf(f *fakeHub) []map[string]any {
 func TestTaskPlanGroupingFailureLeavesNoUnstartedSubtask(t *testing.T) {
 	for _, name := range []string{"create", "reopen", "reuse"} {
 		t.Run(name, func(t *testing.T) {
-			st := subtaskFailureStore{DB: todoTestDB(t), create: name == "create", reopen: name != "create"}
+			st := subtaskFailureStore{Store: todoTestDB(t), create: name == "create", reopen: name != "create"}
 			env := newTodoEnv(t, st)
 			s, ctx := env.s, t.Context()
 			parent := requestTestSetup(t, env)
-			if _, err := s.editTodo(ctx, parent.ID, db.TodoEdit{Done: new(true)}); err != nil {
+			if _, err := s.editTodo(ctx, parent.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 				t.Fatal(err)
 			}
 			var reused Todo
@@ -1073,20 +1073,20 @@ var errSubtaskWrite = errors.New("fixture refused subtask write")
 
 // subtaskFailureStore refuses to create a subtask, or to reopen a to-do.
 type subtaskFailureStore struct {
-	*db.DB
+	*managerstore.Store
 	reopen, create bool
 }
 
-func (st subtaskFailureStore) EditTodo(ctx context.Context, id string, edit db.TodoEdit, at time.Time) (*db.TodoRow, error) {
+func (st subtaskFailureStore) EditTodo(ctx context.Context, id string, edit managerstore.TodoEdit, at time.Time) (*managerstore.TodoRow, error) {
 	if st.reopen && edit.Done != nil && !*edit.Done {
 		return nil, errSubtaskWrite
 	}
-	return st.DB.EditTodo(ctx, id, edit, at)
+	return st.Store.EditTodo(ctx, id, edit, at)
 }
 
-func (st subtaskFailureStore) CreateTodo(ctx context.Context, row db.TodoRow) error {
+func (st subtaskFailureStore) CreateTodo(ctx context.Context, row managerstore.TodoRow) error {
 	if st.create && row.PartOf != "" {
 		return errSubtaskWrite
 	}
-	return st.DB.CreateTodo(ctx, row)
+	return st.Store.CreateTodo(ctx, row)
 }

@@ -10,14 +10,14 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func TestSupervisorStartupRehomesRetiredAndMissingConversations(t *testing.T) {
 	ctx := t.Context()
-	st, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	st, err := managerstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestSideConversationTaskIsSupervisedByMain(t *testing.T) {
 // A legacy side's queued review was already acknowledged from the durable outbox. Rehoming its task must replay that
 // exact signal for main, not leave an unusable review prompt behind in the old conversation (#5732).
 func TestLegacySideQueuedReviewRehomesToMain(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: time.Millisecond}
 	ctx := context.Background()
@@ -175,7 +175,7 @@ func TestLegacySideQueuedReviewRehomesToMain(t *testing.T) {
 // A newer durable stretch can share its id with an older signal still queued for the legacy side. Restart loading must
 // restore that outbox before replaying the queue, or the stale replay overwrites the only copy of the newer review.
 func TestRehomeRestoreKeepsNewerDurableReview(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
@@ -215,7 +215,7 @@ func TestRehomeRestoreKeepsNewerDurableReview(t *testing.T) {
 
 // The other task in a mixed digest is regathered too. Its older queued stretch must not replace a newer durable one.
 func TestDropMixedDigestKeepsNewerDurableSignal(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, _, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	other := Todo{ID: "other-task", Supervision: &Supervision{Supervisor: "side1", State: reviewPending}}
@@ -247,7 +247,7 @@ func TestDropMixedDigestKeepsNewerDurableSignal(t *testing.T) {
 
 // A crash after the supervisor write but before queue reconciliation must still be recoverable on the next load.
 func TestRehomeAfterSupervisorWriteRecoversQueuedReview(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
@@ -317,7 +317,7 @@ func relayHasSignal(state relayState, g superviseSignal) bool {
 
 // Queue removal/detach and the replay outbox entry must be one durable write: a stop between them loses the only copy.
 func TestRehomeQueueAndReplayShareOneDurableWrite(t *testing.T) {
-	st := &relayWriteWatch{Store: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}}
+	st := &relayWriteWatch{Store: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}}
 	s, _, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
@@ -430,7 +430,7 @@ func setSuperviseTimingsForTest(s *Service, timings superviseTimings) {
 // A restart drops supervise.queued while the persisted relay queue survives. Even when the old side has already started
 // draining its head, rehoming must replay that head's structured review for main rather than waiting for another restart.
 func TestLegacySideDrainingReviewRehomesAfterRestart(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
@@ -504,7 +504,7 @@ func TestLegacySideDrainingReviewRehomesAfterRestart(t *testing.T) {
 // A pre-structured queue head has no Signals after restart. Its text's todo id is the compatible fallback even while
 // that head is draining, so the rehomed task still reaches main instead of being stranded in the old conversation.
 func TestLegacySideDrainingTextNoticeRehomesAfterRestart(t *testing.T) {
-	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}}
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()

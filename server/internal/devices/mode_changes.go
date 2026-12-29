@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -27,8 +27,8 @@ const modeChangesShown = 200
 
 // modeChangeStore keeps the permission mode changes of sessions (db.DB); a store without it keeps none.
 type modeChangeStore interface {
-	AddSessionModeChange(ctx context.Context, c db.SessionModeChange) error
-	SessionModeChanges(ctx context.Context, machine, session string, limit int) ([]db.SessionModeChange, error)
+	AddSessionModeChange(ctx context.Context, c managerstore.SessionModeChange) error
+	SessionModeChanges(ctx context.Context, machine, session string, limit int) ([]managerstore.SessionModeChange, error)
 }
 
 // modeSetFrom is the permission mode a session.modes call with an actor asks for, the session it names and the mode
@@ -64,13 +64,13 @@ func (m *Machine) recordModeSet(actor *devicewire.Actor, sid, from, to string, o
 	}
 	_ = json.Unmarshal(out, &answer)
 	applied := ""
-	if answer.Applied == db.ModeAppliedNow || answer.Applied == db.ModeAppliedRestart {
+	if answer.Applied == managerstore.ModeAppliedNow || answer.Applied == managerstore.ModeAppliedRestart {
 		applied = answer.Applied
 	}
-	if from != "" && from == to && applied != db.ModeAppliedRestart {
+	if from != "" && from == to && applied != managerstore.ModeAppliedRestart {
 		return
 	}
-	c := db.SessionModeChange{MachineID: m.cfg.ID, SessionID: sid, Kind: db.ModeChangeSet, From: from, To: to, Applied: applied,
+	c := managerstore.SessionModeChange{MachineID: m.cfg.ID, SessionID: sid, Kind: managerstore.ModeChangeSet, From: from, To: to, Applied: applied,
 		ActorKind: actor.Kind, DeviceID: actor.DeviceID, DeviceName: actor.DeviceName}
 	if actor.Kind == "extension" {
 		c.DeviceName = actor.Extension
@@ -95,17 +95,17 @@ func (m *Machine) onModeRestart(params json.RawMessage) {
 	kind := ""
 	switch e.Outcome {
 	case proto.ModeRestartDone:
-		kind = db.ModeChangeRestartDone
+		kind = managerstore.ModeChangeRestartDone
 	case proto.ModeRestartFailed:
-		kind = db.ModeChangeRestartFailed
+		kind = managerstore.ModeChangeRestartFailed
 	case proto.ModeRestartDropped:
-		kind = db.ModeChangeRestartDropped
+		kind = managerstore.ModeChangeRestartDropped
 	default:
 		return
 	}
 	ctx, cancel := m.storeCtx()
 	defer cancel()
-	if err := st.AddSessionModeChange(ctx, db.SessionModeChange{MachineID: m.cfg.ID, SessionID: e.SessionID, Kind: kind,
+	if err := st.AddSessionModeChange(ctx, managerstore.SessionModeChange{MachineID: m.cfg.ID, SessionID: e.SessionID, Kind: kind,
 		To: e.Mode, Reason: clip(e.Reason, 300)}); err != nil {
 		m.d.logf("machine %s: session %s: restart outcome not recorded: %v", m.cfg.ID, e.SessionID, err)
 	}
@@ -119,7 +119,7 @@ func (d *Devices) getModeChanges(w http.ResponseWriter, r *http.Request, m *Mach
 		writeErr(w, http.StatusForbidden, errModeChangesRole)
 		return
 	}
-	changes := []db.SessionModeChange{}
+	changes := []managerstore.SessionModeChange{}
 	if st, ok := d.opts.Store.(modeChangeStore); ok {
 		list, err := st.SessionModeChanges(r.Context(), m.cfg.ID, r.PathValue("sid"), modeChangesShown)
 		if err != nil {

@@ -24,7 +24,8 @@ import re
 # took 97 s and one of internal/hub 95 s. So internal/transcript has three partitions, internal/db eight and
 # internal/hub five.
 PACKAGES = {"./internal/node": 6, "./internal/assistant": 8, "./internal/hub": 5, "./internal/devices": 3,
-            "./internal/extmgr": 3, "./internal/voice": 6, "./internal/db": 8, "./internal/transcript": 3}
+            "./internal/extmgr": 3, "./internal/voice": 6, "./internal/db": 8, "./internal/db/managerstore": 8,
+            "./internal/transcript": 3}
 # The packages go test starts first: those above, and unsplit ones whose CPU-bound tests take about ten times longer
 # under -race (one test took 22 to 31 s).
 LONGEST = (*PACKAGES, "./internal/connector/github", "./internal/extension", "./internal/remoteimage")

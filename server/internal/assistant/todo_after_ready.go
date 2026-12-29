@@ -10,7 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
@@ -63,7 +63,7 @@ func (s *Service) todoDeliveryPRs(ctx context.Context, t Todo) ([]string, error)
 		set, err := s.savedTodoRepositories(ctx, t.ID)
 		if err != nil {
 			var problem repository.Problem
-			if !errors.Is(err, db.ErrTodoNotFound) && (!errors.As(err, &problem) || problem != "not_found") {
+			if !errors.Is(err, managerstore.ErrTodoNotFound) && (!errors.As(err, &problem) || problem != "not_found") {
 				s.logf("todo_ready: read repositories for prerequisite %s: %v", t.ID, err)
 				return nil, err
 			}
@@ -145,7 +145,7 @@ func (s *Service) afterOf(ctx context.Context, candidate Todo) (out afterState) 
 		switch {
 		case !ok:
 			out.ended = append(out.ended, prompts.SupervisePrerequisite{ID: id, Title: id, State: "deleted"})
-		case dep.Cancelled() || dep.DoneBy == db.DoneBySuperseded:
+		case dep.Cancelled() || dep.DoneBy == managerstore.DoneBySuperseded:
 			out.ended = append(out.ended, prompts.SupervisePrerequisite{ID: id, Title: dep.Title, State: "cancelled"})
 		case !slices.Contains(blockers, id):
 			out.satisfied = append(out.satisfied, prompts.SupervisePrerequisite{ID: id, Title: dep.Title})

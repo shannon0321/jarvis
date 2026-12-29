@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -132,9 +132,9 @@ type Computer struct {
 
 // Store keeps the definitions and their pauses (wiringstore.Store).
 type Store interface {
-	ExtensionBricks(ctx context.Context, kind string) ([]db.ExtensionBrick, error)
-	ExtensionBrick(ctx context.Context, kind, id string) (db.ExtensionBrick, bool, error)
-	SetExtensionBrickPaused(ctx context.Context, kind, id string, paused bool, by, reason string) (db.ExtensionBrick, error)
+	ExtensionBricks(ctx context.Context, kind string) ([]managerstore.ExtensionBrick, error)
+	ExtensionBrick(ctx context.Context, kind, id string) (managerstore.ExtensionBrick, bool, error)
+	SetExtensionBrickPaused(ctx context.Context, kind, id string, paused bool, by, reason string) (managerstore.ExtensionBrick, error)
 }
 
 // Dependencies are what the domain needs of the manager.

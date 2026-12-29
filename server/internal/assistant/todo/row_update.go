@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // RowChange is what publishing a row changed; Before is the to-do as it stood.
@@ -27,7 +27,7 @@ type Reopening struct {
 
 // ApplyRow publishes a committed row and updates membership in the same generation. A row that closes or reopens the
 // to-do ends or restarts its ledger with it, as the store wrote it.
-func (w Edit) ApplyRow(id string, row db.TodoRow) (RowChange, bool) {
+func (w Edit) ApplyRow(id string, row managerstore.TodoRow) (RowChange, bool) {
 	t, exists := w.Find(id)
 	if !exists {
 		return RowChange{}, false
@@ -76,7 +76,7 @@ func (w Edit) ApplyRow(id string, row db.TodoRow) (RowChange, bool) {
 	return change, true
 }
 
-func reopeningOf(t *Todo, row db.TodoRow) *Reopening {
+func reopeningOf(t *Todo, row managerstore.TodoRow) *Reopening {
 	at := row.UpdatedAt
 	if row.ReopenedAt != nil {
 		at = *row.ReopenedAt
@@ -91,9 +91,9 @@ func reopeningOf(t *Todo, row db.TodoRow) *Reopening {
 // supervised task whose check passed before #5732, which the judge accepted for its supervisor (its review by "judge").
 func closedByJudge(t *Todo) bool {
 	switch {
-	case t.DoneBy == db.DoneByAuto:
+	case t.DoneBy == managerstore.DoneByAuto:
 		return true
-	case t.DoneBy == db.DoneByReview && t.Supervision != nil:
+	case t.DoneBy == managerstore.DoneByReview && t.Supervision != nil:
 		for _, r := range slices.Backward(t.Supervision.Reviews) {
 			if r.Verdict == ReviewAccepted {
 				return r.By == "judge"
@@ -104,7 +104,7 @@ func closedByJudge(t *Todo) bool {
 }
 
 // InsertRow publishes a new durable Todo and both endpoints of its related links.
-func (w Edit) InsertRow(row db.TodoRow) Todo {
+func (w Edit) InsertRow(row managerstore.TodoRow) Todo {
 	id := row.ID
 	images, imageData := ImageMetadata(id, row.Images)
 	tObj := &Todo{ID: id, Title: row.Title, Notes: row.Notes, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Origin: row.Origin,

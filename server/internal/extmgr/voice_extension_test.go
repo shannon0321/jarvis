@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/voice"
@@ -30,7 +30,7 @@ func onVoiceStores(t *testing.T, ids []string, f func(t *testing.T, store voiceT
 	t.Run("memory", func(t *testing.T) { f(t, newExtensionStore()) })
 	t.Run("sqlite", func(t *testing.T) {
 		url := dbtest.Path(t)
-		database, err := db.Open(context.Background(), url, db.ManagerSet)
+		database, err := managerstore.Open(context.Background(), url)
 		if err != nil {
 			t.Fatal(err)
 		}

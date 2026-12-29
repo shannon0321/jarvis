@@ -20,7 +20,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -593,7 +593,7 @@ func (s *Service) chooseSupervisor(ctx context.Context, id string, choice taskle
 		}
 	}
 	if t.SupervisorChoice != string(choice) {
-		if _, err := s.editTodo(ctx, id, db.TodoEdit{SupervisorChoice: new(string(choice))}); err != nil {
+		if _, err := s.editTodo(ctx, id, managerstore.TodoEdit{SupervisorChoice: new(string(choice))}); err != nil {
 			return err
 		}
 	}
@@ -1019,7 +1019,7 @@ func (s *Service) supervisorGone(ctx context.Context, ref string, removed bool) 
 		if lead, seated := todoSupervisorAgent(seat); !removed {
 			gate.Fail(root) // before the ledgers move: no signal starts a new supervisor in between
 		} else if !seated || leaderRef(lead.MachineID, lead.SessionID) == ref {
-			if _, err := s.editTodo(ctx, root, db.TodoEdit{SupervisorChoice: new(string(taskleader.ByMain))}); err != nil {
+			if _, err := s.editTodo(ctx, root, managerstore.TodoEdit{SupervisorChoice: new(string(taskleader.ByMain))}); err != nil {
 				s.logf("task %s: its supervisor Agent was taken away: %v", root, err)
 			}
 		}

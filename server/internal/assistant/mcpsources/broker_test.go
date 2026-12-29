@@ -21,8 +21,8 @@ import (
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -37,7 +37,7 @@ type approval struct {
 type brokerRig struct {
 	t       *testing.T
 	broker  *Domain
-	db      *db.DB
+	db      *managerstore.Store
 	cards   []approval
 	asks    atomic.Int32
 	changes atomic.Int32
@@ -53,7 +53,7 @@ func (f runnerFunc) Start(ctx context.Context, l Launch) (io.ReadWriteCloser, er
 
 func newBroker(t *testing.T) *brokerRig {
 	t.Helper()
-	st, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	st, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestSourceDocumentSetKeepsUnchangedSecretGrants(t *testing.T) {
 	if _, err := r.allow(nil); err != nil {
 		t.Fatal(err)
 	}
-	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, demo.ID)
+	row, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, demo.ID)
 	if err != nil || row.Revision != 1 || row.SealedHeaders == "" || u.starts.Load() != 3 {
 		t.Fatalf("unchanged source was replaced: revision=%d starts=%d err=%v", row.Revision, u.starts.Load(), err)
 	}
@@ -281,7 +281,7 @@ func TestSourceApprovalShowsDestinationAndRequiresFreshSecrets(t *testing.T) {
 	if _, err := r.allow(nil); err == nil || newSite.starts.Load() != 0 || received.Load() != nil {
 		t.Fatalf("replacement received credentials without a fresh value: starts=%d err=%v", newSite.starts.Load(), err)
 	}
-	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+	row, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, def.ID)
 	if err != nil || row.Revision != 1 || !row.Approved() || !strings.Contains(row.Body, old.URL) {
 		t.Fatalf("failed replacement interrupted the active source: revision=%d err=%v", row.Revision, err)
 	}
@@ -363,7 +363,7 @@ func TestStdioSourceApprovalShowsChangesAndRequiresFreshSecretsForNewDestination
 			if err := def.check(r.broker.deps.Connector); err != nil {
 				t.Fatal(err)
 			}
-			row, err := r.db.CommitExtensionBrick(t.Context(), db.BrickSource, def.ID, jsonString(def), 0)
+			row, err := r.db.CommitExtensionBrick(t.Context(), managerstore.BrickSource, def.ID, jsonString(def), 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -399,7 +399,7 @@ func TestStdioSourceApprovalShowsChangesAndRequiresFreshSecretsForNewDestination
 			if _, err := r.allow(nil); err == nil || launched {
 				t.Fatalf("stdio replacement received stored credentials: launched=%t err=%v", launched, err)
 			}
-			still, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+			still, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, def.ID)
 			if err != nil || still.Revision != row.Revision || still.Body != row.Body {
 				t.Fatalf("stdio active revision changed after refusing the edit: %v", err)
 			}
@@ -477,7 +477,7 @@ func TestSourcesStageMaskAndSealSecretsAndRedactResults(t *testing.T) {
 	if err != nil || strings.Contains(receipt, "op://") {
 		t.Fatalf("approve: %s %v", receipt, err)
 	}
-	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, "demo")
+	row, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, "demo")
 	if err != nil || row.SealedHeaders == "" || strings.Contains(row.SealedHeaders, "op://") || strings.Contains(row.Body, secret) {
 		t.Fatalf("stored metadata: approved=%v sealed=%v err=%v", row.Approved(), row.SealedHeaders != "", err)
 	}
@@ -581,7 +581,7 @@ func TestSourceDisconnectIsNeverReplayedAndBreakerKeepsCatalog(t *testing.T) {
 			t.Fatal("failed handshake reported success")
 		}
 	}
-	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, "demo")
+	row, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, "demo")
 	if err != nil || !row.Paused || row.PausedBy != "breaker" || broken.calls.Load() != 1 {
 		t.Fatalf("breaker: paused=%v by=%s calls=%d err=%v", row.Paused, row.PausedBy, broken.calls.Load(), err)
 	}
@@ -621,12 +621,12 @@ func TestSourceBreakerPauseResumesOnUnchangedSet(t *testing.T) {
 				r.stamp.Add(int64(time.Second << i))
 			}
 			u.unavailable.Store(false)
-			row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+			row, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, def.ID)
 			if err != nil || !row.Paused || row.PausedBy != "breaker" {
 				t.Fatalf("breaker: paused=%t by=%q err=%v", row.Paused, row.PausedBy, err)
 			}
 			res := r.settings("set", def, nil)
-			row, _, err = r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+			row, _, err = r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, def.ID)
 			if err != nil || res.IsError || len(r.cards) != 1 || row.Paused || row.PausedBy != "" {
 				t.Fatalf("unchanged set: result=%+v cards=%d paused=%t by=%q err=%v", res, len(r.cards), row.Paused, row.PausedBy, err)
 			}
@@ -685,7 +685,7 @@ func TestSourceSettingsRefusesUnknownArguments(t *testing.T) {
 	r.add(def, map[string]string{"demo.header.Authorization": "demo-secret"})
 	// A misspelled dry_run must not turn a preview into the removal of a source and its sealed secrets.
 	res := r.settings("remove", nil, map[string]any{"id": "demo", "dryrun": true})
-	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+	row, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, def.ID)
 	if err != nil || !res.IsError || !row.Approved() || row.SealedHeaders == "" {
 		t.Fatalf("unknown argument: result=%+v approved=%t sealed=%t err=%v", res, row.Approved(), row.SealedHeaders != "", err)
 	}

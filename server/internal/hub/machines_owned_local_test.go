@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 )
 
@@ -23,7 +23,7 @@ type localOwnersStore struct {
 }
 
 // Pending installs have a code but no bus identity until the code is redeemed.
-func (s *localOwnersStore) BusIdentityByID(ctx context.Context, id string) (*db.BusIdentity, error) {
+func (s *localOwnersStore) BusIdentityByID(ctx context.Context, id string) (*hubstore.BusIdentity, error) {
 	if id == s.pending {
 		return nil, nil
 	}

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -18,10 +18,10 @@ import (
 type profileTaskStore struct {
 	*memStore
 	planMu sync.Mutex
-	plans  map[string]db.TaskPlanRow
+	plans  map[string]managerstore.TaskPlanRow
 }
 
-func (st *profileTaskStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) error {
+func (st *profileTaskStore) CreateTaskPlan(_ context.Context, p managerstore.TaskPlanRow) error {
 	st.planMu.Lock()
 	defer st.planMu.Unlock()
 	p.Tasks = slices.Clone(p.Tasks)
@@ -29,12 +29,12 @@ func (st *profileTaskStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) 
 	return nil
 }
 
-func (st *profileTaskStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, error) {
+func (st *profileTaskStore) TaskPlan(_ context.Context, id string) (*managerstore.TaskPlanRow, error) {
 	st.planMu.Lock()
 	defer st.planMu.Unlock()
 	p, ok := st.plans[id]
 	if !ok {
-		return nil, db.ErrTaskPlanNotFound
+		return nil, managerstore.ErrTaskPlanNotFound
 	}
 	p.Tasks = slices.Clone(p.Tasks)
 	return &p, nil
@@ -52,7 +52,7 @@ func (st *profileTaskStore) UpdateTaskPlan(_ context.Context, id, from, to strin
 	return true, nil
 }
 
-func (*profileTaskStore) AppendFeed(context.Context, db.FeedRow) error { return nil }
+func (*profileTaskStore) AppendFeed(context.Context, managerstore.FeedRow) error { return nil }
 
 func profileMCPCall(t *testing.T, s *Service, session, name string, args any, assistant, guest bool) proto.ToolResult {
 	t.Helper()
@@ -90,7 +90,7 @@ func newProfileTaskService(t *testing.T) (*Service, *fakeHub, *profileTaskStore)
 	f.sessions["box"] = nil
 	f.ownModels = true
 	f.settings = &Settings{MachineID: "server", Timezone: "UTC"}
-	st := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
+	st := &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}
 	s := newServiceOn(t, f, st)
 	d := profileToolsDevices(s)
 	d.add("box", "Box")

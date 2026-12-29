@@ -3,7 +3,7 @@ package assistant
 import (
 	"context"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type logicalPickStore interface {
@@ -22,7 +22,7 @@ func (s *Service) logicalExecutionMachine(ctx context.Context, machine, session 
 	}
 	return machine
 }
-func (s *Service) logicalPickConversation(ctx context.Context, machine, session string) (*db.LogicalConversation, error) {
+func (s *Service) logicalPickConversation(ctx context.Context, machine, session string) (*managerstore.LogicalConversation, error) {
 	st, ok := s.store().(logicalConversationStore)
 	if !ok {
 		return nil, nil
@@ -63,7 +63,7 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 			next = &modelPick{MachineID: c.MachineID, Launcher: a.Launcher}
 		}
 		if next.MachineID != c.MachineID {
-			return true, db.ErrConversationEpoch
+			return true, managerstore.ErrConversationEpoch
 		}
 		target, err := s.logicalTarget(ctx, a.MachineID, next.Launcher)
 		if err != nil {

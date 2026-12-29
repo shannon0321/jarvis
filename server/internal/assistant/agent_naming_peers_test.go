@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -22,7 +22,7 @@ type namedFleet struct {
 	s      *Service
 	f      *fakeHub
 	d      *fleetDevs
-	db     *db.DB
+	db     *managerstore.Store
 	todo   Todo
 	worker proto.Session // the Agent of todo that starts peers
 }
@@ -30,7 +30,7 @@ type namedFleet struct {
 func newNamedFleet(t *testing.T) *namedFleet {
 	t.Helper()
 	database := todoTestDB(t)
-	store := &a2aLaunchTestStore{DB: database}
+	store := &a2aLaunchTestStore{Store: database}
 	f := newFakeHub()
 	s := newServiceOn(t, f, store)
 	store.process = s.agents.ProcessMessage

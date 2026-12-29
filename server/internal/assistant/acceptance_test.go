@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -119,7 +119,7 @@ func TestAcceptanceAskEndedElsewhere(t *testing.T) {
 				if askOf(s, id) == nil {
 					t.Fatal("active ask was dropped")
 				}
-			} else if td := onlyTodo(s); td.DoneAt == nil || td.DoneBy == db.DoneByAuto ||
+			} else if td := onlyTodo(s); td.DoneAt == nil || td.DoneBy == managerstore.DoneByAuto ||
 				askOf(s, id) != nil || s.accepted(ctx, id, "") {
 				t.Fatalf("ended task was not cleaned: task=%+v ask=%v", td, askOf(s, id) != nil)
 			}

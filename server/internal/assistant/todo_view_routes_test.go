@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -35,7 +35,7 @@ func TestTodoViewBusHelloCapabilities(t *testing.T) {
 }
 
 func TestTodoStartProjectionFollowsPrerequisiteAdmission(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		s := env.s
 		root := requestTestSetup(t, env)
 		api := requestTestPiece(t, s, root, "Build API")

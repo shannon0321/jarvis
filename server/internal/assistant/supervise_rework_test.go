@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
@@ -461,7 +461,7 @@ func TestOwnerReworkQuestionSurvivesMainHandover(t *testing.T) {
 }
 
 func TestReworkReadsLegacyReviewsWithoutReclassifyingOrRewritingKinds(t *testing.T) {
-	row := db.TodoSupervisionRow{Round: 3, Reviews: json.RawMessage(`[
+	row := managerstore.TodoSupervisionRow{Round: 3, Reviews: json.RawMessage(`[
 		{"verdict":"rework","round":1,"note":"First gap","rework_kind":"repeated_error","stalled_rework_rounds":1},
 		{"verdict":"rework","round":2,"note":"Second gap","rework_kind":"external_input","stalled_rework_rounds":1},
 		{"verdict":"rework","round":3,"note":"Latest gap","rework_kind":"substantive_new"}
@@ -549,7 +549,7 @@ func TestAcceptedReworkKeepsTaskClosedUntilArchiveRestore(t *testing.T) {
 	row.Capabilities = &proto.SessionCapabilities{Read: true, Send: true}
 	ft.sessions("mac", row)
 	ft.f.setSessions("mac", row)
-	task := Todo{ID: "todo_accepted", Title: "Update the build", Origin: "conv1", DoneAt: &done, DoneBy: db.DoneByReview,
+	task := Todo{ID: "todo_accepted", Title: "Update the build", Origin: "conv1", DoneAt: &done, DoneBy: managerstore.DoneByReview,
 		Supervision: &Supervision{State: reviewAccepted, Supervisor: "conv1", DoneWhen: []string{"Review the build"}},
 		Agents:      []TodoAgent{{MachineID: "mac", SessionID: row.SessionID}}}
 	putTodo(ft.s, task)

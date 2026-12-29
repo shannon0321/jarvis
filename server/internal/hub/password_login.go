@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/bytemare/opaque"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/hub/browserlogin"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/passwordpake"
@@ -18,14 +18,14 @@ const passwordFlowLifetime = 5 * time.Minute // Protocol lifetime, not a latency
 const passwordFlowLimit = 128                // Bound unauthenticated state, not measured concurrency.
 
 type passwordStore interface {
-	ClientPassword(context.Context) (*db.ClientPassword, error)
-	SaveClientPassword(context.Context, db.ClientPassword, string, bool) (bool, []string, error)
-	IssuePasswordDevice(context.Context, string, db.DeviceToken, string) (bool, error)
+	ClientPassword(context.Context) (*hubstore.ClientPassword, error)
+	SaveClientPassword(context.Context, hubstore.ClientPassword, string, bool) (bool, []string, error)
+	IssuePasswordDevice(context.Context, string, hubstore.DeviceToken, string) (bool, error)
 }
 
 type passwordFlow struct {
 	until           time.Time
-	registration    *db.ClientPassword
+	registration    *hubstore.ClientPassword
 	admin, previous string
 	mac             []byte
 	revision, name  string
@@ -239,9 +239,9 @@ func (h *Hub) passwordLoginRoutes(mux *http.ServeMux) {
 	}))
 }
 
-func newBrowserDevice(name string) (db.DeviceToken, string, string) {
+func newBrowserDevice(name string) (hubstore.DeviceToken, string, string) {
 	token := "jd_" + randomHex(24)
-	return db.DeviceToken{ID: "dev_" + randomHex(6), Name: name, Kind: "web", Role: roleFull}, token, hashToken(token)
+	return hubstore.DeviceToken{ID: "dev_" + randomHex(6), Name: name, Kind: "web", Role: roleFull}, token, hashToken(token)
 }
 
 func (h *Hub) issuePasswordDevice(w http.ResponseWriter, r *http.Request, f passwordFlow) {
@@ -311,7 +311,7 @@ func (h *Hub) adminPasswordLoginRoutes(mux *http.ServeMux) {
 			return
 		}
 		id, ok := h.passwordLogin.put(passwordFlow{admin: session.IDHash, previous: in.Revision,
-			registration: &db.ClientPassword{Enabled: true, Revision: randomToken(), ServerKeys: keys, CredentialID: credential}})
+			registration: &hubstore.ClientPassword{Enabled: true, Revision: randomToken(), ServerKeys: keys, CredentialID: credential}})
 		if !ok {
 			writeErrCode(w, 503, "busy", i18n.Err("hub-password_login.settings_busy"))
 			return
@@ -374,14 +374,14 @@ func (h *Hub) adminPasswordLoginRoutes(mux *http.ServeMux) {
 	})
 }
 
-func passwordRevision(p *db.ClientPassword) string {
+func passwordRevision(p *hubstore.ClientPassword) string {
 	if p == nil {
 		return ""
 	}
 	return p.Revision
 }
 
-func (h *Hub) savePasswordLogin(w http.ResponseWriter, r *http.Request, p db.ClientPassword, previous string, revoke bool) {
+func (h *Hub) savePasswordLogin(w http.ResponseWriter, r *http.Request, p hubstore.ClientPassword, previous string, revoke bool) {
 	s, ok := h.passwordDB(w)
 	if !ok {
 		return

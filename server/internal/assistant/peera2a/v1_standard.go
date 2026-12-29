@@ -14,7 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/a2aclient"
 	"github.com/shannon0321/jarvis/server/internal/a2aengine"
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // A task to a standard agent: SendMessage to its approved interface (SendStreamingMessage when the card says it
@@ -95,7 +95,7 @@ func (r *result) done() bool {
 }
 
 // exchange sends msg to a standard peer and reads its answer.
-func (d *Domain) exchange(ctx context.Context, p db.A2APeer, msg a2awire.Message) (result, error) {
+func (d *Domain) exchange(ctx context.Context, p managerstore.A2APeer, msg a2awire.Message) (result, error) {
 	c, err := d.clientFor(ctx, p)
 	if err != nil {
 		return result{}, err
@@ -128,7 +128,7 @@ func (d *Domain) exchange(ctx context.Context, p db.A2APeer, msg a2awire.Message
 }
 
 // sendStandard is a claimed task's post to a standard peer.
-func (d *Domain) sendStandard(ctx context.Context, r db.PeerTask, p db.A2APeer, msg a2awire.Message) a2aengine.Outcome {
+func (d *Domain) sendStandard(ctx context.Context, r managerstore.PeerTask, p managerstore.A2APeer, msg a2awire.Message) a2aengine.Outcome {
 	st, err := d.store()
 	if err != nil {
 		return a2aengine.Outcome{State: "failed", Detail: err.Error()}
@@ -155,9 +155,9 @@ func retryableErr(err error) bool {
 // artifacts, or the error (tried again later while it may pass). It answers the task's state.
 func (d *Domain) recordStandard(ctx context.Context, st Store, id string, attempt int64, source string, res result, callErr error) string {
 	now := d.now()
-	var row db.PeerTask
+	var row managerstore.PeerTask
 	touched := false
-	err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	err := st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		r, found, err := tx.Task(id)
 		if err != nil || !found || Final(r.State) {
 			row = r
@@ -202,7 +202,7 @@ func (d *Domain) recordStandard(ctx context.Context, st Store, id string, attemp
 }
 
 // standardFailed records a failed call: a post tried again with backoff, a poll later, or the task failed.
-func (d *Domain) standardFailed(tx *db.PeerA2ATx, r, row *db.PeerTask, attempt int64, source string, callErr error, now time.Time) error {
+func (d *Domain) standardFailed(tx *managerstore.PeerA2ATx, r, row *managerstore.PeerTask, attempt int64, source string, callErr error, now time.Time) error {
 	msg := clip(a2acard.CleanText(callErr.Error()), maxErrorRunes)
 	var rpc *a2aclient.RPCError
 	status := 0
@@ -223,7 +223,7 @@ func (d *Domain) standardFailed(tx *db.PeerA2ATx, r, row *db.PeerTask, attempt i
 		}
 	}
 	*row = *r
-	if err := tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, Source: source, State: r.State, Error: r.Error,
+	if err := tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, Source: source, State: r.State, Error: r.Error,
 		HTTPStatus: status, At: now}); err != nil {
 		return err
 	}
@@ -231,7 +231,7 @@ func (d *Domain) standardFailed(tx *db.PeerA2ATx, r, row *db.PeerTask, attempt i
 }
 
 // applyA2A moves a task to what an A2A status says, keeps the agent's words and its artifacts.
-func (d *Domain) applyA2A(tx *db.PeerA2ATx, r *db.PeerTask, status a2awire.TaskStatusSnapshot, artifacts []a2awire.Artifact,
+func (d *Domain) applyA2A(tx *managerstore.PeerA2ATx, r *managerstore.PeerTask, status a2awire.TaskStatusSnapshot, artifacts []a2awire.Artifact,
 	appendParts bool, source string, now time.Time) error {
 	if !status.State.Known() || status.State == a2awire.TaskStateUnspecified {
 		status.State = a2awire.TaskStateWorking
@@ -262,12 +262,12 @@ func (d *Domain) applyA2A(tx *db.PeerA2ATx, r *db.PeerTask, status a2awire.TaskS
 	if err := setState(r, rep, now); err != nil {
 		return err
 	}
-	return tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, Source: source, State: r.State, Summary: clip(r.Summary, 300),
+	return tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, Source: source, State: r.State, Summary: clip(r.Summary, 300),
 		Error: r.Error, At: now})
 }
 
 // keepArtifact stores an artifact, its text cleaned, within the bounds of a task.
-func (d *Domain) keepArtifact(tx *db.PeerA2ATx, taskID string, a a2awire.Artifact, appendParts bool, now time.Time) error {
+func (d *Domain) keepArtifact(tx *managerstore.PeerA2ATx, taskID string, a a2awire.Artifact, appendParts bool, now time.Time) error {
 	if a.ArtifactID == "" || len(a.ArtifactID) > 128 || hasControl(a.ArtifactID) || strings.Contains(a.ArtifactID, "#") {
 		return badRequest("an artifact needs an artifactId of at most 128 characters")
 	}
@@ -292,7 +292,7 @@ func (d *Domain) keepArtifact(tx *db.PeerA2ATx, taskID string, a a2awire.Artifac
 	if total+len(raw) > maxTaskArtifacts {
 		return newError(http.StatusRequestEntityTooLarge, CodeInvalid, "a task's artifacts hold at most 4 MiB")
 	}
-	return tx.PutArtifact(db.PeerArtifact{TaskID: taskID, ArtifactID: a.ArtifactID,
+	return tx.PutArtifact(managerstore.PeerArtifact{TaskID: taskID, ArtifactID: a.ArtifactID,
 		Name: clip(a2acard.CleanText(a.Name), 200), Description: clip(a2acard.CleanText(a.Description), 1000),
 		Parts: raw, Bytes: len(raw), UpdatedAt: now})
 }
@@ -321,7 +321,7 @@ func artifactText(artifacts []a2awire.Artifact) string {
 }
 
 // poll reads a working standard task with GetTask.
-func (d *Domain) poll(ctx context.Context, st Store, r db.PeerTask) {
+func (d *Domain) poll(ctx context.Context, st Store, r managerstore.PeerTask) {
 	d.mu.Lock()
 	if d.posting[r.ID] {
 		d.mu.Unlock()
@@ -361,7 +361,7 @@ func (d *Domain) poll(ctx context.Context, st Store, r db.PeerTask) {
 
 // bumpPoll counts a poll, so the next one waits longer.
 func (d *Domain) bumpPoll(ctx context.Context, st Store, id string) {
-	_ = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	_ = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		r, found, err := tx.Task(id)
 		if err != nil || !found || r.State != StateAccepted {
 			return err
@@ -427,10 +427,10 @@ func (d *Domain) Reply(ctx context.Context, id, text string, input json.RawMessa
 }
 
 // deliverReply keeps the reply among the task's messages and hands it on.
-func (d *Domain) deliverReply(ctx context.Context, st Store, id string, p db.A2APeer, msg a2awire.Message) (a2aengine.Outcome, error) {
+func (d *Domain) deliverReply(ctx context.Context, st Store, id string, p managerstore.A2APeer, msg a2awire.Message) (a2aengine.Outcome, error) {
 	now := d.now()
-	var row db.PeerTask
-	err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	var row managerstore.PeerTask
+	err := st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		r, found, err := tx.Task(id)
 		if err != nil || !found {
 			return err
@@ -450,7 +450,7 @@ func (d *Domain) deliverReply(ctx context.Context, st Store, id string, p db.A2A
 			r.State, r.LeaseExpiresAt, r.A2AState = StatePending, nil, string(a2awire.TaskStateSubmitted)
 		}
 		row = r
-		if err := tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, Source: "persona", State: r.State,
+		if err := tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, Source: "persona", State: r.State,
 			Summary: clip(a2aengine.PartsText(msg.Parts), 300), At: now}); err != nil {
 			return err
 		}
@@ -471,7 +471,7 @@ func (d *Domain) deliverReply(ctx context.Context, st Store, id string, p db.A2A
 }
 
 // cancelRemote asks a standard agent to stop a task (CancelTask); a task it cannot cancel any more is noted.
-func (d *Domain) cancelRemote(ctx context.Context, st Store, r db.PeerTask) string {
+func (d *Domain) cancelRemote(ctx context.Context, st Store, r managerstore.PeerTask) string {
 	if !standard(r.Binding) || r.ExternalTaskID == "" || Final(r.State) {
 		return ""
 	}

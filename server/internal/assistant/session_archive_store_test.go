@@ -3,23 +3,23 @@ package assistant
 import (
 	"context"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 const agentArchivesKey = "sessions.archived"
 const agentNativeArchivesKey = "sessions.archived.native"
 
-func (m *memStore) SessionArchive(ctx context.Context, machine, session string) (db.SessionArchive, bool, error) {
-	rows := map[string]db.SessionArchive{}
+func (m *memStore) SessionArchive(ctx context.Context, machine, session string) (managerstore.SessionArchive, bool, error) {
+	rows := map[string]managerstore.SessionArchive{}
 	_, err := m.Setting(ctx, agentArchivesKey, &rows)
 	row, ok := rows[runtimeListID(machine, session)]
 	return row, ok, err
 }
 
-func (m *memStore) SessionArchives(ctx context.Context, machine string) ([]db.SessionArchive, error) {
-	rows := map[string]db.SessionArchive{}
+func (m *memStore) SessionArchives(ctx context.Context, machine string) ([]managerstore.SessionArchive, error) {
+	rows := map[string]managerstore.SessionArchive{}
 	_, err := m.Setting(ctx, agentArchivesKey, &rows)
-	var result []db.SessionArchive
+	var result []managerstore.SessionArchive
 	for _, row := range rows {
 		if row.Session.MachineID == machine {
 			result = append(result, row)
@@ -28,10 +28,10 @@ func (m *memStore) SessionArchives(ctx context.Context, machine string) ([]db.Se
 	return result, err
 }
 
-func (m *memStore) PutSessionArchives(ctx context.Context, entries []db.SessionArchive, wish *db.NativeSessionArchive) error {
+func (m *memStore) PutSessionArchives(ctx context.Context, entries []managerstore.SessionArchive, wish *managerstore.NativeSessionArchive) error {
 	m.archivesMu.Lock()
 	defer m.archivesMu.Unlock()
-	rows := map[string]db.SessionArchive{}
+	rows := map[string]managerstore.SessionArchive{}
 	if _, err := m.Setting(ctx, agentArchivesKey, &rows); err != nil {
 		return err
 	}
@@ -41,7 +41,7 @@ func (m *memStore) PutSessionArchives(ctx context.Context, entries []db.SessionA
 	if wish == nil {
 		return m.PutSetting(ctx, agentArchivesKey, rows)
 	}
-	native := map[string]db.NativeSessionArchive{}
+	native := map[string]managerstore.NativeSessionArchive{}
 	if _, err := m.Setting(ctx, agentNativeArchivesKey, &native); err != nil {
 		return err
 	}
@@ -54,20 +54,20 @@ func (m *memStore) PutSessionArchives(ctx context.Context, entries []db.SessionA
 	return nil
 }
 
-func (m *memStore) NativeSessionArchive(ctx context.Context, machine, session string) (db.NativeSessionArchive, bool, error) {
+func (m *memStore) NativeSessionArchive(ctx context.Context, machine, session string) (managerstore.NativeSessionArchive, bool, error) {
 	rows, err := m.NativeSessionArchives(ctx, machine, []string{session})
 	if len(rows) == 0 {
-		return db.NativeSessionArchive{}, false, err
+		return managerstore.NativeSessionArchive{}, false, err
 	}
 	return rows[0], true, err
 }
 
-func (m *memStore) NativeSessionArchives(ctx context.Context, machine string, sessions []string) ([]db.NativeSessionArchive, error) {
+func (m *memStore) NativeSessionArchives(ctx context.Context, machine string, sessions []string) ([]managerstore.NativeSessionArchive, error) {
 	m.archivesMu.Lock()
 	defer m.archivesMu.Unlock()
-	rows := map[string]db.NativeSessionArchive{}
+	rows := map[string]managerstore.NativeSessionArchive{}
 	_, err := m.Setting(ctx, agentNativeArchivesKey, &rows)
-	var out []db.NativeSessionArchive
+	var out []managerstore.NativeSessionArchive
 	for _, session := range sessions {
 		key := runtimeListID(machine, session)
 		if row, ok := rows[key]; ok {
@@ -78,18 +78,18 @@ func (m *memStore) NativeSessionArchives(ctx context.Context, machine string, se
 	return out, err
 }
 
-func (m *memStore) NativeSessionArchiveWork(ctx context.Context, machine string) ([]db.NativeArchiveWork, error) {
+func (m *memStore) NativeSessionArchiveWork(ctx context.Context, machine string) ([]managerstore.NativeArchiveWork, error) {
 	m.archivesMu.Lock()
 	defer m.archivesMu.Unlock()
-	rows := map[string]db.NativeSessionArchive{}
+	rows := map[string]managerstore.NativeSessionArchive{}
 	if _, err := m.Setting(ctx, agentNativeArchivesKey, &rows); err != nil {
 		return nil, err
 	}
-	visible := map[string]db.SessionArchive{}
+	visible := map[string]managerstore.SessionArchive{}
 	if _, err := m.Setting(ctx, agentArchivesKey, &visible); err != nil {
 		return nil, err
 	}
-	var work []db.NativeArchiveWork
+	var work []managerstore.NativeArchiveWork
 	for key, row := range rows {
 		if row.MachineID != machine {
 			continue
@@ -100,16 +100,16 @@ func (m *memStore) NativeSessionArchiveWork(ctx context.Context, machine string)
 		}
 		if desired != row.Archived || row.State == nativeArchivePending || row.Blocked != nil {
 			row.Legacy = m.archiveLegacy[key]
-			work = append(work, db.NativeArchiveWork{NativeSessionArchive: row, DesiredArchived: desired})
+			work = append(work, managerstore.NativeArchiveWork{NativeSessionArchive: row, DesiredArchived: desired})
 		}
 	}
 	return work, nil
 }
 
-func (m *memStore) PutNativeSessionArchive(ctx context.Context, row db.NativeSessionArchive) error {
+func (m *memStore) PutNativeSessionArchive(ctx context.Context, row managerstore.NativeSessionArchive) error {
 	m.archivesMu.Lock()
 	defer m.archivesMu.Unlock()
-	rows := map[string]db.NativeSessionArchive{}
+	rows := map[string]managerstore.NativeSessionArchive{}
 	if _, err := m.Setting(ctx, agentNativeArchivesKey, &rows); err != nil {
 		return err
 	}

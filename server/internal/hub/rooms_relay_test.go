@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -19,7 +19,7 @@ const relayedRoomSync = "/api/v1/a2a/rooms/room_0123456789abcdef01234567/sync"
 // A colleague's call waits at the manager until there is news. When the colleague leaves, the manager's wait ends too.
 func TestTheManagerStopsWaitingWithTheColleague(t *testing.T) {
 	h, srv, store := newBusHub(t)
-	if err := store.CreateDeviceToken(t.Context(), db.DeviceToken{ID: "dev_link", Role: roleScoped, Kind: "other", Name: "Link",
+	if err := store.CreateDeviceToken(t.Context(), hubstore.DeviceToken{ID: "dev_link", Role: roleScoped, Kind: "other", Name: "Link",
 		Scopes: []string{"a2a.room:room_0123456789abcdef01234567"}}, hashToken("jd_link")); err != nil {
 		t.Fatal(err)
 	}

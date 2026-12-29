@@ -18,7 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
@@ -58,16 +58,16 @@ type ReviewCheck = criteria.Check
 
 // supervisionStore is what the ledgers keep in the database; a store without it keeps them in memory only.
 type supervisionStore interface {
-	ListTodoSupervision(ctx context.Context) ([]db.TodoSupervisionRow, error)
-	PutTodoSupervision(ctx context.Context, r db.TodoSupervisionRow) error
+	ListTodoSupervision(ctx context.Context) ([]managerstore.TodoSupervisionRow, error)
+	PutTodoSupervision(ctx context.Context, r managerstore.TodoSupervisionRow) error
 	LinkTodoReviewer(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, via string, at time.Time) error
 }
 
-var _ supervisionStore = (*db.DB)(nil)
+var _ supervisionStore = (*managerstore.Store)(nil)
 
 func (s *Service) supervisionDB() supervisionStore { return storeOf[supervisionStore](s)() }
 
-func supervisionFromRow(r db.TodoSupervisionRow) *Supervision {
+func supervisionFromRow(r managerstore.TodoSupervisionRow) *Supervision {
 	v := &Supervision{NextCheckAt: r.NextCheckAt, CheckNote: r.CheckNote, Supervisor: r.Supervisor, SupervisorSource: r.SupervisorSource, AutoSupervisor: r.AutoSupervisor, Above: r.Above, OnDone: r.OnDone, DoneWhen: r.DoneWhen, Criteria: r.Criteria, ExpectMinutes: r.ExpectMinutes, State: r.State, Round: r.Round,
 		PendingSince: r.PendingSince, UpdatedAt: r.UpdatedAt, CriterionEvidence: r.CriterionEvidence}
 	_ = json.Unmarshal(r.Control, &v.Control)
@@ -244,22 +244,22 @@ func (s *Service) updateSupervisionGuardedLockedAt(ctx context.Context, id strin
 // ledgerWrite is what a ledger change commits with it: a scope edit, or the close its verdict gives, with what comes of
 // that close (writeClose) for the caller to run, or the reopening it gives.
 type ledgerWrite struct {
-	scope  *db.TodoScopeEdit
+	scope  *managerstore.TodoScopeEdit
 	reopen bool
-	close  *db.Close
+	close  *managerstore.Close
 	follow *func(context.Context)
 }
 
 // closeByReview is updateSupervisionGuarded for a final verdict: it and the close it gives are one write. follow is nil
 // when nothing closed.
-func (s *Service) closeByReview(ctx context.Context, id string, c db.Close, guard func(Todo) bool, change func(*Supervision) bool) (v Supervision, follow func(context.Context), err error) {
+func (s *Service) closeByReview(ctx context.Context, id string, c managerstore.Close, guard func(Todo) bool, change func(*Supervision) bool) (v Supervision, follow func(context.Context), err error) {
 	unlock := s.lockTodoLedger()
 	defer unlock()
 	v, _, err = s.writeSupervisionChange(ctx, id, time.Now().UTC(), guard, change, ledgerWrite{close: &c, follow: &follow})
 	return v, follow, err
 }
 
-func (s *Service) persistSupervision(ctx context.Context, row db.TodoSupervisionRow) error {
+func (s *Service) persistSupervision(ctx context.Context, row managerstore.TodoSupervisionRow) error {
 	if st := s.supervisionDB(); st != nil && s.todoDB() != nil {
 		return st.PutTodoSupervision(ctx, row)
 	}
@@ -270,7 +270,7 @@ func (s *Service) writeSupervisionChange(ctx context.Context, id string, now tim
 	edit := w.scope
 	t, ok := s.todoNow(id)
 	if !ok {
-		return Supervision{}, false, db.ErrTodoNotFound
+		return Supervision{}, false, managerstore.ErrTodoNotFound
 	}
 	v := t.Supervision.Clone()
 	if v == nil {
@@ -293,7 +293,7 @@ func (s *Service) writeSupervisionChange(ctx context.Context, id string, now tim
 		v.Revision++
 	}
 	if edit != nil && (!slices.Equal(t.Supervision.DoneWhen, v.DoneWhen) ||
-		(db.TodoEdit{Title: edit.Title, Notes: edit.Notes}).ChangesSpec(t.Title, t.Notes)) {
+		(managerstore.TodoEdit{Title: edit.Title, Notes: edit.Notes}).ChangesSpec(t.Title, t.Notes)) {
 		v.SpecRev++
 		at := now.UTC()
 		v.SpecUpdatedAt = &at
@@ -302,7 +302,7 @@ func (s *Service) writeSupervisionChange(ctx context.Context, id string, now tim
 	if v.Supervisor != supervisor {
 		v.SeenSpecRev = v.SpecRev
 	}
-	v.Criteria, v.Checks = db.AlignTodoCriteria(v.DoneWhen, v.Criteria), acceptance.Align(v.DoneWhen, v.Checks)
+	v.Criteria, v.Checks = managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria), acceptance.Align(v.DoneWhen, v.Checks)
 	v.CriterionEvidence = criteria.AlignEvidence(v.DoneWhen, v.CriterionEvidence)
 	v.CheckCloseoutSpec()
 	if before == supervision.MainCloseout && v.State == before && (!slices.Equal(v.DoneWhen, t.Supervision.DoneWhen) || !slices.Equal(v.CriterionEvidence, t.Supervision.CriterionEvidence)) {
@@ -331,7 +331,7 @@ func (s *Service) writeSupervisionChange(ctx context.Context, id string, now tim
 	if phase != nextPhase || !maps.Equal(control.Execution, v.Control.Execution) || deadline != v.NextCheckAt || edit != nil {
 		v.Control.Advance(v.Epoch(next), now)
 	}
-	var closed, reopened *db.TodoRow
+	var closed, reopened *managerstore.TodoRow
 	var err error
 	switch st := s.todoDB(); {
 	case w.close != nil:
@@ -339,7 +339,7 @@ func (s *Service) writeSupervisionChange(ctx context.Context, id string, now tim
 	case w.reopen:
 		done := false
 		ledger := v.Row(id)
-		reopen := db.TodoEdit{Done: &done, Reopened: &ledger, ExpectedUpdatedAt: &t.UpdatedAt}
+		reopen := managerstore.TodoEdit{Done: &done, Reopened: &ledger, ExpectedUpdatedAt: &t.UpdatedAt}
 		if st != nil {
 			reopened, err = st.EditTodo(ctx, id, reopen, now)
 		} else {

@@ -16,7 +16,7 @@ import (
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/builtinmcp"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension/mcprun"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
@@ -31,10 +31,10 @@ const (
 )
 
 type Store interface {
-	ExtensionBricks(context.Context, string) ([]db.ExtensionBrick, error)
-	ExtensionBrick(context.Context, string, string) (db.ExtensionBrick, bool, error)
-	StageExtensionSources(context.Context, []db.SourceChange, string) error
-	SaveExtensionSources(context.Context, []db.SourceChange, string) error
+	ExtensionBricks(context.Context, string) ([]managerstore.ExtensionBrick, error)
+	ExtensionBrick(context.Context, string, string) (managerstore.ExtensionBrick, bool, error)
+	StageExtensionSources(context.Context, []managerstore.SourceChange, string) error
+	SaveExtensionSources(context.Context, []managerstore.SourceChange, string) error
 	DiscardExtensionSources(context.Context, string) error
 	PublishExtensionSourceCatalog(context.Context, string, int64, string) (bool, error)
 	PauseExtensionBrick(context.Context, string, string, string, string, int64) (bool, error)
@@ -112,14 +112,14 @@ func (d *Domain) Catalog(ctx context.Context) ([]Tool, error) {
 	if st == nil {
 		return nil, nil
 	}
-	rows, err := st.ExtensionBricks(ctx, db.BrickSource)
+	rows, err := st.ExtensionBricks(ctx, managerstore.BrickSource)
 	if err != nil {
 		return nil, err
 	}
 	return toolCatalog(rows)
 }
 
-func toolCatalog(rows []db.ExtensionBrick) ([]Tool, error) {
+func toolCatalog(rows []managerstore.ExtensionBrick) ([]Tool, error) {
 	var out []Tool
 	for _, b := range rows {
 		if !b.Approved() || b.ToolCatalog == "" {
@@ -166,7 +166,7 @@ type sourceClient interface {
 	Close() error
 }
 
-func (d *Domain) connect(ctx context.Context, def definition, b db.ExtensionBrick) (*connection, error) {
+func (d *Domain) connect(ctx context.Context, def definition, b managerstore.ExtensionBrick) (*connection, error) {
 	if def.MachineID == "" && (def.isAndroid() || len(def.Machines) > 0) {
 		return nil, i18n.Err("assistant-mcp_sources.node_unavailable")
 	}
@@ -314,7 +314,7 @@ func (d *Domain) ReloadConfigured(ctx context.Context, id, machine string) (assi
 	if st == nil {
 		return out, i18n.Err("assistant-mcp_sources.store")
 	}
-	b, _, err := st.ExtensionBrick(ctx, db.BrickSource, id)
+	b, _, err := st.ExtensionBrick(ctx, managerstore.BrickSource, id)
 	if err != nil {
 		return out, err
 	}
@@ -370,7 +370,7 @@ func (d *Domain) ReloadConfigured(ctx context.Context, id, machine string) (assi
 	}
 	s.mu.Lock()
 	if err == nil && s.retired >= b.Revision {
-		err = db.ErrBrickChanged
+		err = managerstore.ErrBrickChanged
 	}
 	if err == nil {
 		s.conn, s.failures, s.retryAt = conn, nil, time.Time{}
@@ -526,7 +526,7 @@ func (d *Domain) Invoke(ctx context.Context, t Tool, call Call, ask bool) (proto
 	return proto.ToolResult{}, i18n.Err("assistant-mcp_sources.upstream_error")
 }
 
-func (d *Domain) refreshCatalog(ctx context.Context, st Store, b db.ExtensionBrick, c *connection, t Tool) {
+func (d *Domain) refreshCatalog(ctx context.Context, st Store, b managerstore.ExtensionBrick, c *connection, t Tool) {
 	c.refresh.Lock()
 	defer c.refresh.Unlock()
 	if !contains(*c.catalog.Load(), t) {
@@ -553,8 +553,8 @@ func (d *Domain) refreshCatalog(ctx context.Context, st Store, b db.ExtensionBri
 	}
 }
 
-func current(ctx context.Context, st Store, t Tool) (db.ExtensionBrick, error) {
-	b, _, err := st.ExtensionBrick(ctx, db.BrickSource, t.Source)
+func current(ctx context.Context, st Store, t Tool) (managerstore.ExtensionBrick, error) {
+	b, _, err := st.ExtensionBrick(ctx, managerstore.BrickSource, t.Source)
 	if err != nil {
 		return b, err
 	}
@@ -578,7 +578,7 @@ func contains(listed []declaredTool, t Tool) bool {
 	})
 }
 
-func (d *Domain) acquire(ctx context.Context, st Store, s *source, b db.ExtensionBrick, def definition) (*connection, error) {
+func (d *Domain) acquire(ctx context.Context, st Store, s *source, b managerstore.ExtensionBrick, def definition) (*connection, error) {
 	s.mu.Lock()
 	if s.pausing || d.deps.Now().Before(s.retryAt) {
 		s.mu.Unlock()
@@ -611,7 +611,7 @@ func (d *Domain) acquire(ctx context.Context, st Store, s *source, b db.Extensio
 	}
 }
 
-func (d *Domain) openSource(ctx context.Context, st Store, s *source, a *attempt, b db.ExtensionBrick, def definition) {
+func (d *Domain) openSource(ctx context.Context, st Store, s *source, a *attempt, b managerstore.ExtensionBrick, def definition) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(def.TimeoutSec)*time.Second)
 	defer cancel()
 	c, err := d.connect(ctx, def, b)
@@ -658,10 +658,10 @@ func (s *source) failed(now time.Time) bool {
 	return s.pausing
 }
 
-func (d *Domain) pause(ctx context.Context, st Store, s *source, b db.ExtensionBrick) {
+func (d *Domain) pause(ctx context.Context, st Store, s *source, b managerstore.ExtensionBrick) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	_, err := st.PauseExtensionBrick(ctx, db.BrickSource, b.ID, "breaker", i18n.T(i18n.En, "assistant-mcp_sources.breaker"), b.Revision)
+	_, err := st.PauseExtensionBrick(ctx, managerstore.BrickSource, b.ID, "breaker", i18n.T(i18n.En, "assistant-mcp_sources.breaker"), b.Revision)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.revision == b.Revision {

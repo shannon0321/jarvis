@@ -18,7 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -427,7 +427,7 @@ func pairHubs(t *testing.T, a, b *testHub) {
 func (mh *testHub) deviceToken(t *testing.T, role string) (tok, id string) {
 	t.Helper()
 	tok, id = "jd_"+randomHex(24), "dev_"+randomHex(6)
-	if err := mh.store.CreateDeviceToken(context.Background(), db.DeviceToken{ID: id, Name: "phone", Kind: "phone", Role: role}, hashToken(tok)); err != nil {
+	if err := mh.store.CreateDeviceToken(context.Background(), hubstore.DeviceToken{ID: id, Name: "phone", Kind: "phone", Role: role}, hashToken(tok)); err != nil {
 		t.Fatal(err)
 	}
 	return tok, id

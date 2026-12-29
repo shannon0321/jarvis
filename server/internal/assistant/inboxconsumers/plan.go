@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
@@ -16,10 +16,10 @@ const maxNoteRunes = 200
 // Received plans what handles a new item version: the InboxReceived rules file it, set its tier or note why, and a
 // filing or a tier is a row of the ledger, written in the item's own transaction. It runs on the ingest paths, at times
 // under the Inbox's lock: no I/O, no locks, only the compiled rules in memory.
-func (d *Domain) Received(ev assistantwire.InboxEvent) db.InboxPlan {
+func (d *Domain) Received(ev assistantwire.InboxEvent) managerstore.InboxPlan {
 	payload, err := json.Marshal(ev)
 	if err != nil {
-		return db.InboxPlan{}
+		return managerstore.InboxPlan{}
 	}
 	in := hookwire.Invocation{Plane: hookwire.Manager, Event: hookwire.InboxReceived, Payload: payload}
 	now := d.deps.Clock.Now().UTC()
@@ -34,7 +34,7 @@ func (d *Domain) Received(ev assistantwire.InboxEvent) db.InboxPlan {
 				next, err := d.deps.NextCron(c.Cron, now)
 				if err != nil {
 					// An approved schedule can lack an occurrence in the parser's search horizon.
-					plan.Deliveries = append(plan.Deliveries, db.InboxDelivery{RuleID: rule.ID, ItemID: ev.ItemID,
+					plan.Deliveries = append(plan.Deliveries, managerstore.InboxDelivery{RuleID: rule.ID, ItemID: ev.ItemID,
 						Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID,
 						State: assistantwire.InboxDeliverySkipped, Reason: "schedule", NotBefore: now,
 						CreatedAt: now, UpdatedAt: now, FinishedAt: &now})
@@ -45,7 +45,7 @@ func (d *Domain) Received(ev assistantwire.InboxEvent) db.InboxPlan {
 				at = now.Add(time.Duration(c.WindowMS) * time.Millisecond)
 			}
 		}
-		plan.Deliveries = append(plan.Deliveries, db.InboxDelivery{RuleID: rule.ID, ItemID: ev.ItemID,
+		plan.Deliveries = append(plan.Deliveries, managerstore.InboxDelivery{RuleID: rule.ID, ItemID: ev.ItemID,
 			Version: ev.Version, Source: ev.Source, AdapterID: ev.AdapterID, BatchKey: batchKey(rule, ev),
 			RuleDigest: ruleDigest(rule), State: assistantwire.InboxDeliveryPending,
 			NotBefore: at, CreatedAt: now, UpdatedAt: now})
@@ -53,13 +53,13 @@ func (d *Domain) Received(ev assistantwire.InboxEvent) db.InboxPlan {
 	return plan
 }
 
-func (d *Domain) gate(in hookwire.Invocation, ev assistantwire.InboxEvent, now time.Time) db.InboxPlan {
+func (d *Domain) gate(in hookwire.Invocation, ev assistantwire.InboxEvent, now time.Time) managerstore.InboxPlan {
 	decision, rule := d.deps.Rules.Gate(in)
 	var filing hookwire.InboxFiling
 	if rule == "" || json.Unmarshal(decision.TransformPayload, &filing) != nil {
-		return db.InboxPlan{}
+		return managerstore.InboxPlan{}
 	}
-	plan := db.InboxPlan{Archive: filing.Archive, Tier: filing.Tier, Note: textfmt.Clip(textfmt.OneLine(filing.Note), maxNoteRunes),
+	plan := managerstore.InboxPlan{Archive: filing.Archive, Tier: filing.Tier, Note: textfmt.Clip(textfmt.OneLine(filing.Note), maxNoteRunes),
 		GateRuleID: rule}
 	reason := assistantwire.InboxReasonGateArchived
 	switch {
@@ -69,7 +69,7 @@ func (d *Domain) gate(in hookwire.Invocation, ev assistantwire.InboxEvent, now t
 	default:
 		return plan // a note alone: the item says why, the ledger keeps nothing
 	}
-	plan.Deliveries = []db.InboxDelivery{{RuleID: rule, ItemID: ev.ItemID, Version: ev.Version, Source: ev.Source,
+	plan.Deliveries = []managerstore.InboxDelivery{{RuleID: rule, ItemID: ev.ItemID, Version: ev.Version, Source: ev.Source,
 		AdapterID: ev.AdapterID, BatchKey: ev.ThreadKey,
 		State: assistantwire.InboxDeliveryDelivered, Reason: reason,
 		Outcome:   textfmt.Clip(textfmt.OneLine(decision.Reason), maxNoteRunes),
@@ -80,7 +80,7 @@ func (d *Domain) gate(in hookwire.Invocation, ev assistantwire.InboxEvent, now t
 func ruleDigest(rule hookwire.RuleConfig) string {
 	rule.Meta = nil
 	raw, _ := json.Marshal(rule)
-	return db.BrickDigest(string(raw))
+	return managerstore.BrickDigest(string(raw))
 }
 
 func batchKey(r hookwire.RuleConfig, ev assistantwire.InboxEvent) string {

@@ -14,16 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"os"
-	"slices"
-	"strconv"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devices/inputdelivery"
 	"github.com/shannon0321/jarvis/server/internal/devices/rollout"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
@@ -33,6 +24,14 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
+	"net"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // Host is the manager's connection to the hub (a bus.Client): Call and Notify answer bus.ErrOffline while it is
@@ -52,8 +51,8 @@ type Store interface {
 // nodeStateStore keeps what a node puts aside of its sessions (state.put / state.load, db.DB); a store without it
 // keeps nothing.
 type nodeStateStore interface {
-	PutNodeSession(ctx context.Context, machine, id string, s db.NodeSession) error
-	NodeSessions(ctx context.Context, machine string) (map[string]db.NodeSession, error)
+	PutNodeSession(ctx context.Context, machine, id string, s managerstore.NodeSession) error
+	NodeSessions(ctx context.Context, machine string) (map[string]managerstore.NodeSession, error)
 }
 
 // Options are what Devices needs from the manager it runs in.
@@ -200,7 +199,7 @@ type Devices struct {
 	usageWait   time.Duration
 	// metricWrites: the samples to store (metrics.go's writeMetrics); metricsWait: how long it waits for a tick's other
 	// samples (metricsGather as New found it).
-	metricWrites chan db.MachineSample
+	metricWrites chan managerstore.MachineSample
 	metricsWait  time.Duration
 
 	usageWin usageWindowsHub // subscription rate-limit windows across machines (usagewindows.go, #2432)
@@ -219,7 +218,7 @@ func New(o Options) *Devices {
 	}
 	d := &Devices{opts: o, logf: o.Logf, gotCh: make(chan struct{}), ready: make(chan struct{}), byID: map[string]*Machine{}, ownWait: ownListWait,
 		reportDue: make(chan struct{}, 1), usageWrites: make(chan usageWrite, 1024), usageWait: usageGather,
-		metricWrites: make(chan db.MachineSample, metricsQueue), metricsWait: metricsGather, reqPrefix: strconv.FormatInt(time.Now().UnixNano(), 36)}
+		metricWrites: make(chan managerstore.MachineSample, metricsQueue), metricsWait: metricsGather, reqPrefix: strconv.FormatInt(time.Now().UnixNano(), 36)}
 	// The account-pool gateways' usage windows (usagegateways.go, #2595): manager.json's usage section as it is now.
 	var usage UsageConfig
 	if o.ConfigFile != "" {

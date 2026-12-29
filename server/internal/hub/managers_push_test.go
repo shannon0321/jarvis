@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // The prefs API keeps the muted managers per device, trimmed, without repeats and only the roster's (a removed
@@ -80,25 +80,25 @@ func TestPrefsMutedManagersAPI(t *testing.T) {
 
 // rosterReads is the database, counting the roster reads; away: they fail, as a database that does not answer.
 type rosterReads struct {
-	*db.DB
+	*hubstore.Store
 	away           atomic.Bool
 	lists, lookups atomic.Int32
 }
 
-func (r *rosterReads) BusIdentities(ctx context.Context) ([]db.BusIdentity, error) {
+func (r *rosterReads) BusIdentities(ctx context.Context) ([]hubstore.BusIdentity, error) {
 	r.lists.Add(1)
 	if r.away.Load() {
 		return nil, errors.New("database away")
 	}
-	return r.DB.BusIdentities(ctx)
+	return r.Store.BusIdentities(ctx)
 }
 
-func (r *rosterReads) BusIdentityByID(ctx context.Context, id string) (*db.BusIdentity, error) {
+func (r *rosterReads) BusIdentityByID(ctx context.Context, id string) (*hubstore.BusIdentity, error) {
 	r.lookups.Add(1)
 	if r.away.Load() {
 		return nil, errors.New("database away")
 	}
-	return r.DB.BusIdentityByID(ctx, id)
+	return r.Store.BusIdentityByID(ctx, id)
 }
 
 // The muted ids are checked against one read of the roster, not one lookup each; when the roster cannot answer, every
@@ -106,7 +106,7 @@ func (r *rosterReads) BusIdentityByID(ctx context.Context, id string) (*db.BusId
 func TestPrefsMutedManagersWhenTheRosterCannotAnswer(t *testing.T) {
 	h, srv, store := newBusHub(t)
 	busToken(t, h, "m-0b0b0b", "B")
-	reads := &rosterReads{DB: store}
+	reads := &rosterReads{Store: store}
 	h.bus.idents = reads
 	put := func(body string) []any {
 		t.Helper()

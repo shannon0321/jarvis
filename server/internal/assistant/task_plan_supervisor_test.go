@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -44,7 +44,7 @@ func planWithTool(t *testing.T, s *Service, f *fakeHub, task map[string]any) Tod
 func TestTaskPlanSupervisorFalseRoutesDirectlyToMainAndReviews(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "manager.sqlite")
-	store, err := db.Open(ctx, dbPath, db.ManagerSet)
+	store, err := managerstore.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestTaskPlanSupervisorFalseRoutesDirectlyToMainAndReviews(t *testing.T) {
 	}
 
 	// Verify persistence before closing, then accept from Main.
-	restarted, err := db.Open(ctx, dbPath, db.ManagerSet)
+	restarted, err := managerstore.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestTaskPlanSupervisorFalseRoutesDirectlyToMainAndReviews(t *testing.T) {
 		t.Fatalf("task_review accept: %v", err)
 	}
 	closed := todoNow(s, todo.ID)
-	if closed.DoneAt == nil || closed.DoneBy != db.DoneByReview {
+	if closed.DoneAt == nil || closed.DoneBy != managerstore.DoneByReview {
 		t.Fatalf("expected accepted closed todo, got %+v", closed)
 	}
 }
@@ -209,7 +209,7 @@ func TestTaskPlanWithoutASupervisorIsReviewedByMain(t *testing.T) {
 func TestTaskPlanSupervisorTrueLaunchesASupervisorAgent(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "manager.sqlite")
-	store, err := db.Open(ctx, dbPath, db.ManagerSet)
+	store, err := managerstore.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestTaskPlanSupervisorTrueLaunchesASupervisorAgent(t *testing.T) {
 		t.Fatalf("main conversation was notified although supervisor:true attached: %q", got)
 	}
 
-	restarted, err := db.Open(ctx, dbPath, db.ManagerSet)
+	restarted, err := managerstore.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

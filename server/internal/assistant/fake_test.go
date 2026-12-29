@@ -23,7 +23,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/pgjson"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -1011,14 +1011,16 @@ func (f *fakeHub) eventTypes() string {
 const testSpace = "qa-private"
 
 // testSpaceRow is testSpace's registry row.
-var testSpaceRow = db.Track{Slug: testSpace, Kind: trackKindSpace, Title: "QA private", Template: trackTemplateSpace,
+var testSpaceRow = managerstore.Track{Slug: testSpace, Kind: trackKindSpace, Title: "QA private", Template: trackTemplateSpace,
 	DefaultCategories: []string{categoryHealth}, Revision: 1}
 
 // testSpaceDir is testSpace's directory in the state directory of home.
 func testSpaceDir(home string) string { return filepath.Join(home, ".persona", "tracks", testSpace) }
 
 // Tracks is the registry (assistant_tracks): testSpace, as a store that keeps tracks has it.
-func (st *memStore) Tracks(context.Context) ([]db.Track, error) { return []db.Track{testSpaceRow}, nil }
+func (st *memStore) Tracks(context.Context) ([]managerstore.Track, error) {
+	return []managerstore.Track{testSpaceRow}, nil
+}
 
 type memStore struct {
 	noPlans
@@ -1061,31 +1063,31 @@ func (m *memStore) failKey(key string, err error) {
 // noPlans is a store without the task_plans and assistant_feed tables.
 type noPlans struct{}
 
-func (noPlans) CreateTaskPlan(context.Context, db.TaskPlanRow) error {
+func (noPlans) CreateTaskPlan(context.Context, managerstore.TaskPlanRow) error {
 	return errors.New("no task_plans here")
 }
-func (noPlans) TaskPlan(context.Context, string) (*db.TaskPlanRow, error) {
+func (noPlans) TaskPlan(context.Context, string) (*managerstore.TaskPlanRow, error) {
 	return nil, errors.New("no task_plans here")
 }
-func (noPlans) TaskPlans(context.Context, string) ([]db.TaskPlanRow, error) {
+func (noPlans) TaskPlans(context.Context, string) ([]managerstore.TaskPlanRow, error) {
 	return nil, nil
 }
-func (noPlans) TaskPlansByID(context.Context, []string) ([]db.TaskPlanRow, error) {
+func (noPlans) TaskPlansByID(context.Context, []string) ([]managerstore.TaskPlanRow, error) {
 	return nil, errors.New("no task_plans here")
 }
 func (noPlans) UpdateTaskPlan(context.Context, string, string, string, json.RawMessage, time.Time) (bool, error) {
 	return false, errors.New("no task_plans here")
 }
-func (noPlans) AppendFeed(context.Context, db.FeedRow) error {
+func (noPlans) AppendFeed(context.Context, managerstore.FeedRow) error {
 	return errors.New("no assistant_feed here")
 }
-func (noPlans) Feed(context.Context, string, time.Time, int) ([]db.FeedRow, error) {
+func (noPlans) Feed(context.Context, string, time.Time, int) ([]managerstore.FeedRow, error) {
 	return nil, errors.New("no assistant_feed here")
 }
-func (noPlans) FeedItem(context.Context, string) (*db.FeedRow, error) {
+func (noPlans) FeedItem(context.Context, string) (*managerstore.FeedRow, error) {
 	return nil, errors.New("no assistant_feed here")
 }
-func (noPlans) FeedByRef(context.Context, string, []string, int) ([]db.FeedRow, error) {
+func (noPlans) FeedByRef(context.Context, string, []string, int) ([]managerstore.FeedRow, error) {
 	return nil, errors.New("no assistant_feed here")
 }
 
@@ -1222,7 +1224,7 @@ func storelessService(t testing.TB, f *fakeHub) *Service {
 // newServiceOn is an assistant on f with st as its database.
 func newServiceOn(t testing.TB, f *fakeHub, st Store) *Service {
 	t.Helper()
-	if database, ok := st.(*db.DB); ok {
+	if database, ok := st.(*managerstore.Store); ok {
 		st = repositorystore.New(database)
 	}
 	return withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))

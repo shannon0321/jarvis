@@ -12,18 +12,18 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // tokenRecordOn opens the manager token store in a private SQLite file.
-func tokenRecordOn(t *testing.T) (*db.DB, string) {
+func tokenRecordOn(t *testing.T) (*managerstore.Store, string) {
 	t.Helper()
 	url := dbtest.Path(t)
-	database, err := db.Open(context.Background(), url, db.ManagerSet)
+	database, err := managerstore.Open(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,13 +32,13 @@ func tokenRecordOn(t *testing.T) (*db.DB, string) {
 }
 
 // tokenRows are manager's records, by hash.
-func tokenRows(t *testing.T, database *db.DB, manager string) map[string]db.ExtensionToken {
+func tokenRows(t *testing.T, database *managerstore.Store, manager string) map[string]managerstore.ExtensionToken {
 	t.Helper()
 	rows, err := database.ExtensionTokens(context.Background(), manager)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]db.ExtensionToken{}
+	out := map[string]managerstore.ExtensionToken{}
 	for _, r := range rows {
 		out[r.Hash] = r
 	}
@@ -46,7 +46,7 @@ func tokenRows(t *testing.T, database *db.DB, manager string) map[string]db.Exte
 }
 
 // liveTokens are the hashes of manager's records not revoked.
-func liveTokens(rows map[string]db.ExtensionToken) []string {
+func liveTokens(rows map[string]managerstore.ExtensionToken) []string {
 	var out []string
 	for hash, r := range rows {
 		if r.RevokedAt == nil {
@@ -57,7 +57,7 @@ func liveTokens(rows map[string]db.ExtensionToken) []string {
 }
 
 // noPlaintext fails when a record holds tok, or the random part of it, anywhere.
-func noPlaintext(t *testing.T, r db.ExtensionToken, tok string) {
+func noPlaintext(t *testing.T, r managerstore.ExtensionToken, tok string) {
 	t.Helper()
 	fields := append([]string{r.Hash, r.Manager, r.Extension, r.Name, r.Reason}, r.Scopes...)
 	for _, f := range fields {
@@ -98,15 +98,15 @@ func TestExtensionTokenRecord(t *testing.T) {
 	}
 
 	tok2 := h.extTokens.issue("example-x", "Example X", []string{extension.ScopeAgentsRead}) // its next start, granted less
-	h.extTokens.revoke("example-y", db.ExtensionTokenDisabled)
+	h.extTokens.revoke("example-y", managerstore.ExtensionTokenDisabled)
 	rows = tokenRows(t, database, owner)
-	if r := rows[hashToken(tok)]; r.RevokedAt == nil || r.Reason != db.ExtensionTokenReplaced {
+	if r := rows[hashToken(tok)]; r.RevokedAt == nil || r.Reason != managerstore.ExtensionTokenReplaced {
 		t.Fatalf("the replaced token: %+v", r)
 	}
 	if r := rows[hashToken(tok2)]; r.RevokedAt != nil || !slices.Equal(r.Scopes, []string{extension.ScopeAgentsRead}) {
 		t.Fatalf("its new token: %+v", r)
 	}
-	if r := rows[hashToken(all)]; r.RevokedAt == nil || r.Reason != db.ExtensionTokenDisabled {
+	if r := rows[hashToken(all)]; r.RevokedAt == nil || r.Reason != managerstore.ExtensionTokenDisabled {
 		t.Fatalf("the revoked token: %+v", r)
 	}
 
@@ -136,8 +136,8 @@ func TestExtensionTokenRecord(t *testing.T) {
 	if live := liveTokens(rows); len(live) != 0 {
 		t.Fatalf("live after the restart: %v", live)
 	}
-	if rows[hashToken(tok2)].Reason != db.ExtensionTokenManagerRestart || rows[hashToken(all)].Reason != db.ExtensionTokenDisabled ||
-		rows[hashToken(tok)].Reason != db.ExtensionTokenReplaced {
+	if rows[hashToken(tok2)].Reason != managerstore.ExtensionTokenManagerRestart || rows[hashToken(all)].Reason != managerstore.ExtensionTokenDisabled ||
+		rows[hashToken(tok)].Reason != managerstore.ExtensionTokenReplaced {
 		t.Fatalf("why each stopped: %+v", rows)
 	}
 }
@@ -159,7 +159,7 @@ func (f *fakeTokenRecord) note(what, of, why string) error {
 	return nil
 }
 
-func (f *fakeTokenRecord) IssueExtensionToken(_ context.Context, t db.ExtensionToken) error {
+func (f *fakeTokenRecord) IssueExtensionToken(_ context.Context, t managerstore.ExtensionToken) error {
 	return f.note("issue", t.Extension+" "+t.Hash, "")
 }
 
@@ -190,7 +190,7 @@ func TestExtensionTokenRecordFailing(t *testing.T) {
 	if a := sessionsRead(h, tok); !a.OK || a.Extension != "example-x" {
 		t.Fatalf("a token issued while the record fails: %+v", a)
 	}
-	h.extTokens.revoke("example-x", db.ExtensionTokenDisabled)
+	h.extTokens.revoke("example-x", managerstore.ExtensionTokenDisabled)
 	if a := sessionsRead(h, tok); a.Extension != "" {
 		t.Fatalf("a token revoked while the record fails: %+v", a)
 	}
@@ -221,7 +221,7 @@ func TestExtensionTokenRecordOrder(t *testing.T) {
 			id := fmt.Sprintf("example-%d", g%4) // two goroutines on each extension
 			for i := range 25 {
 				if i%3 == 2 {
-					h.extTokens.revoke(id, db.ExtensionTokenStopped)
+					h.extTokens.revoke(id, managerstore.ExtensionTokenStopped)
 				} else {
 					h.extTokens.issue(id, "Example", []string{extension.ScopeAgentsRead})
 				}
@@ -297,9 +297,9 @@ func TestDroppedTokensAreToldToTheHub(t *testing.T) {
 	first := h.extTokens.issue("example", "Example", []string{extension.ScopeAgentsRead})
 	second := h.extTokens.issue("example", "Example", []string{extension.ScopeAgentsRead})
 	want(first, "replaced")
-	h.extTokens.revoke("example", db.ExtensionTokenStopped)
+	h.extTokens.revoke("example", managerstore.ExtensionTokenStopped)
 	want(second, "revoked")
-	h.extTokens.revoke("example", db.ExtensionTokenStopped)
+	h.extTokens.revoke("example", managerstore.ExtensionTokenStopped)
 	select {
 	case got := <-told:
 		t.Fatalf("told of %q with no token left to drop", got)
@@ -410,7 +410,7 @@ func TestDroppedTokenNoticeHoldsUpNoRevoke(t *testing.T) {
 	tok := h.extTokens.issue("example", "Example", []string{extension.ScopeAgentsRead})
 	done := make(chan struct{})
 	go func() {
-		h.extTokens.revoke("example", db.ExtensionTokenStopped)
+		h.extTokens.revoke("example", managerstore.ExtensionTokenStopped)
 		close(done)
 	}()
 	select {
@@ -425,7 +425,7 @@ func TestDroppedTokenNoticeHoldsUpNoRevoke(t *testing.T) {
 	}
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	if n := len(rec.calls); n == 0 || rec.calls[n-1] != [3]string{"revoke", hashToken(tok), db.ExtensionTokenStopped} {
+	if n := len(rec.calls); n == 0 || rec.calls[n-1] != [3]string{"revoke", hashToken(tok), managerstore.ExtensionTokenStopped} {
 		t.Fatalf("record writes %v", rec.calls)
 	}
 }

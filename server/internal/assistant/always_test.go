@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -24,15 +24,15 @@ func grantHash(key string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func (m *grantTestStore) AlwaysGrants(_ context.Context, session string) ([]db.AlwaysGrant, error) {
+func (m *grantTestStore) AlwaysGrants(_ context.Context, session string) ([]managerstore.AlwaysGrant, error) {
 	if m.fail {
 		return nil, errors.New("database unavailable")
 	}
 	m.fmu.Lock()
 	defer m.fmu.Unlock()
-	out := []db.AlwaysGrant{}
+	out := []managerstore.AlwaysGrant{}
 	for k := range m.always[session] {
-		out = append(out, db.AlwaysGrant{KeyHash: grantHash(k), ToolName: "Bash"})
+		out = append(out, managerstore.AlwaysGrant{KeyHash: grantHash(k), ToolName: "Bash"})
 	}
 	return out, nil
 }
@@ -93,7 +93,7 @@ func TestAlwaysGrantRoutes(t *testing.T) {
 			path := "/api/v1/assistant/conversations/conv/always"
 			w := serve(ft.s, "GET", path, "")
 			var list struct {
-				Grants []db.AlwaysGrant `json:"grants"`
+				Grants []managerstore.AlwaysGrant `json:"grants"`
 			}
 			if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || len(list.Grants) != 2 {
 				t.Fatalf("list: %d %s", w.Code, w.Body)

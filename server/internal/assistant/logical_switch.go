@@ -15,7 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -205,7 +205,7 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 	}
 	if old != nil {
 		if string(old.Request) != string(request) {
-			return nil, db.ErrConversationEpoch
+			return nil, managerstore.ErrConversationEpoch
 		}
 		return map[string]any{"operation_id": old.OperationID, "phase": old.Phase}, nil
 	}
@@ -269,8 +269,8 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 	if p.snapshot != nil {
 		p.snapshot.FromSegment, p.snapshot.ToSegment = a.ID, p.OperationID
 	}
-	if err = st.BeginConversationSwitch(ctx, machine, id, db.ConversationSwitch{Snapshot: p.snapshot, OperationID: p.OperationID, ExpectedEpoch: p.ExpectedEpoch, SourceSegment: a.ID, Request: request, InitialHandoff: p.handoff}); err != nil {
-		if errors.Is(err, db.ErrConversationSwitchBusy) {
+	if err = st.BeginConversationSwitch(ctx, machine, id, managerstore.ConversationSwitch{Snapshot: p.snapshot, OperationID: p.OperationID, ExpectedEpoch: p.ExpectedEpoch, SourceSegment: a.ID, Request: request, InitialHandoff: p.handoff}); err != nil {
+		if errors.Is(err, managerstore.ErrConversationSwitchBusy) {
 			return nil, logicalRefusal(ctx, "busy")
 		}
 		return nil, err
@@ -352,11 +352,11 @@ func (s *Service) logicalSweep(ctx context.Context) {
 		if busy {
 			continue
 		}
-		go func(c db.LogicalConversation) {
+		go func(c managerstore.LogicalConversation) {
 			defer func() { s.logical.mu.Lock(); delete(s.logical.running, key); s.logical.mu.Unlock() }()
 			run, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			defer cancel()
-			if err := s.advanceLogicalConversation(run, st, &c); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, db.ErrConversationEpoch) {
+			if err := s.advanceLogicalConversation(run, st, &c); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, managerstore.ErrConversationEpoch) {
 				s.logf("assistant: segment operation awaits reconciliation: %v", err)
 			}
 		}(c)
@@ -375,7 +375,7 @@ func (s *Service) logicalSweep(ctx context.Context) {
 	}
 }
 
-func (s *Service) rejectPreparation(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, reason string, cause error) error {
+func (s *Service) rejectPreparation(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation, reason string, cause error) error {
 	// Before claiming a start, loss of the connection or Manager leaves
 	// preparation resumable, with the original durable handoff.
 	if ctx.Err() != nil || errors.Is(cause, apierr.ErrOffline) {
@@ -392,7 +392,7 @@ func (s *Service) rejectPreparation(ctx context.Context, st logicalSwitchStore, 
 	return cause
 }
 
-func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) error {
+func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation) error {
 	for _, seg := range c.Segments {
 		if seg.ClosePending {
 			closeCtx, cancel := context.WithTimeout(ctx, logicalSegmentCloseTimeout)
@@ -467,9 +467,9 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 			params["cwd"] = cwd
 		}
 		var raw json.RawMessage
-		err = st.WithConversationEpoch(ctx, c.MachineID, c.SessionID, c.Epoch, func(current *db.LogicalConversation) error {
+		err = st.WithConversationEpoch(ctx, c.MachineID, c.SessionID, c.Epoch, func(current *managerstore.LogicalConversation) error {
 			if current.Switch == nil || current.Switch.OperationID != op.OperationID {
-				return db.ErrConversationEpoch
+				return managerstore.ErrConversationEpoch
 			}
 			// A manager may have persisted the positive start receipt and crashed
 			// before mapping it. That durable receipt also survives loss of the
@@ -493,7 +493,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 				Prepared  bool   `json:"prepared"`
 			}
 			if json.Unmarshal(raw, &receipt) == nil && receipt.Prepared && receipt.SessionID != "" {
-				return st.RecordConversationPreparedCandidate(ctx, db.ConversationPreparedCandidate{MachineID: p.MachineID, SessionID: receipt.SessionID, LogicalMachine: c.MachineID, LogicalSession: c.SessionID, OperationID: op.OperationID})
+				return st.RecordConversationPreparedCandidate(ctx, managerstore.ConversationPreparedCandidate{MachineID: p.MachineID, SessionID: receipt.SessionID, LogicalMachine: c.MachineID, LogicalSession: c.SessionID, OperationID: op.OperationID})
 			}
 			return nil
 		})
@@ -575,7 +575,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 	return s.drainLogicalInput(ctx, st, c)
 }
 
-func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) (retErr error) {
+func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation) (retErr error) {
 	a, ok := c.Active()
 	if !ok {
 		return nil
@@ -674,10 +674,10 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		queued.Params["text"] = h.RenderSegment(string(s.lang(ctx)), text)
 	}
 	var sendErr error
-	err = st.WithConversationEpoch(ctx, c.MachineID, c.SessionID, c.Epoch, func(current *db.LogicalConversation) error {
+	err = st.WithConversationEpoch(ctx, c.MachineID, c.SessionID, c.Epoch, func(current *managerstore.LogicalConversation) error {
 		active, ok := current.Active()
 		if !ok || active.ID != a.ID {
-			return db.ErrConversationEpoch
+			return managerstore.ErrConversationEpoch
 		}
 		if current.Epoch > 1 {
 			if _, err := s.logicalPhysical(ctx, a.MachineID, "assistant.segment.restore", map[string]any{"session_id": a.SessionID}); err != nil {
@@ -720,7 +720,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	return sendErr
 }
 
-func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) (mainHandoff, error) {
+func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation) (mainHandoff, error) {
 	raw, err := s.logicalHistoryCall(ctx, st, c, DeviceAssistantHandoff, json.RawMessage(`{}`))
 	if err != nil {
 		return mainHandoff{}, err
@@ -784,7 +784,7 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 }
 
 // Node receipts are scoped by logical identity as well as the public operation ID.
-func logicalNodeOperation(c *db.LogicalConversation, operation string) string {
+func logicalNodeOperation(c *managerstore.LogicalConversation, operation string) string {
 	data, _ := json.Marshal([3]string{c.MachineID, c.SessionID, operation})
 	digest := sha256.Sum256(data)
 	return "segment-" + hex.EncodeToString(digest[:])

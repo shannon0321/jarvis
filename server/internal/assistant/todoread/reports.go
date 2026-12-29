@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -33,7 +33,7 @@ type Report struct {
 
 // ReadReports are the report feed items rows (newest first) as a read shows them. Never nil: a read that asked for
 // them says when there are none.
-func ReadReports(rows []db.FeedRow) []Report {
+func ReadReports(rows []managerstore.FeedRow) []Report {
 	out := make([]Report, 0, len(rows))
 	for _, row := range rows {
 		var r Report
@@ -75,7 +75,7 @@ func indented(text string) string {
 }
 
 type ReportStore interface {
-	FeedBefore(context.Context, string, string, time.Time, string, int) ([]db.FeedRow, error)
+	FeedBefore(context.Context, string, string, time.Time, string, int) ([]managerstore.FeedRow, error)
 }
 type position struct {
 	At        time.Time
@@ -84,8 +84,8 @@ type position struct {
 }
 
 // ReportsPage uses the feed's (time, id) order. Arrivals cannot shift a continuation.
-func ReportsPage(ctx context.Context, store any, first func(int) ([]db.FeedRow, error), ref, kind, cursor string, scope readview.Scope) ([]Report, string, error) {
-	var rows []db.FeedRow
+func ReportsPage(ctx context.Context, store any, first func(int) ([]managerstore.FeedRow, error), ref, kind, cursor string, scope readview.Scope) ([]Report, string, error) {
+	var rows []managerstore.FeedRow
 	var err error
 	if cursor == "" {
 		rows, err = first(MaxReports + 1)

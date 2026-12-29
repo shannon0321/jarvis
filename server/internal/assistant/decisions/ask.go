@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
@@ -206,12 +206,12 @@ func (d *Domain) OpenFor(ctx context.Context, todo string) (bool, error) {
 
 // OpenQuestionFor reports whether the owner still holds a forwarded task question.
 func (d *Domain) OpenQuestionFor(ctx context.Context, todo string) (bool, error) {
-	return d.openFor(ctx, todo, func(r db.ExternalDecision) bool {
+	return d.openFor(ctx, todo, func(r managerstore.ExternalDecision) bool {
 		return r.Source == InternalSource && strings.HasPrefix(r.DedupeKey, todorecord.TaskQuestionPrefix)
 	})
 }
 
-func (d *Domain) openFor(ctx context.Context, todo string, filter func(db.ExternalDecision) bool) (bool, error) {
+func (d *Domain) openFor(ctx context.Context, todo string, filter func(managerstore.ExternalDecision) bool) (bool, error) {
 	if d == nil {
 		return false, nil
 	}
@@ -220,7 +220,7 @@ func (d *Domain) openFor(ctx context.Context, todo string, filter func(db.Extern
 		return false, nil
 	}
 	rows, err := st.ExternalDecisions(ctx, []string{StatePending, StateSnoozed, StateExecuting}, time.Time{}, 0)
-	return slices.ContainsFunc(rows, func(r db.ExternalDecision) bool {
+	return slices.ContainsFunc(rows, func(r managerstore.ExternalDecision) bool {
 		return r.TodoID == todo && (filter == nil || filter(r))
 	}), err
 }
@@ -228,7 +228,7 @@ func (d *Domain) openFor(ctx context.Context, todo string, filter func(db.Extern
 // AskedSince reports whether Persona put a question about to-do todo to the owner after since, on a new card or on an
 // open one it changed, which was still unanswered at at.
 func (d *Domain) AskedSince(ctx context.Context, todo string, since, at time.Time) bool {
-	return slices.ContainsFunc(d.askedAt(ctx, at), func(r db.ExternalDecision) bool {
+	return slices.ContainsFunc(d.askedAt(ctx, at), func(r managerstore.ExternalDecision) bool {
 		return r.TodoID == todo && (r.CreatedAt.After(since) || r.ClosedAt == nil && r.UpdatedAt.After(since))
 	})
 }
@@ -244,7 +244,7 @@ func (d *Domain) AskedAt(ctx context.Context, at time.Time) map[string]bool {
 
 // askedAt are Persona's own questions that the owner had at at or has now. An outside program's card is none: its answer
 // need not move the to-do it names.
-func (d *Domain) askedAt(ctx context.Context, at time.Time) []db.ExternalDecision {
+func (d *Domain) askedAt(ctx context.Context, at time.Time) []managerstore.ExternalDecision {
 	if d == nil {
 		return nil
 	}
@@ -256,7 +256,7 @@ func (d *Domain) askedAt(ctx context.Context, at time.Time) []db.ExternalDecisio
 	if err != nil {
 		d.d.Logf("decisions: read the questions: %v", err)
 	}
-	return slices.DeleteFunc(rows, func(r db.ExternalDecision) bool { return r.Source != InternalSource })
+	return slices.DeleteFunc(rows, func(r managerstore.ExternalDecision) bool { return r.Source != InternalSource })
 }
 
 // clipRunes is s on one line, at most n runes ("…" marks a cut).

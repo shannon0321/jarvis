@@ -31,8 +31,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hub/browserlogin"
 	"github.com/shannon0321/jarvis/server/internal/hub/itemframes"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -581,7 +581,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 					Todo: assistant.Todo{ID: "todo_audit", Title: "Audit the report", CreatedAt: now.Add(-time.Hour), UpdatedAt: now, DoneAt: &now, DoneBy: "review",
 						Agents: []assistant.TodoAgent{{MachineID: "example-host", SessionID: "example-worker", LinkedAt: now.Add(-time.Hour), ReleasedAt: &now}},
 						Supervision: &assistant.Supervision{Supervisor: c.by.ConversationID, State: "accepted", DoneWhen: []string{criterion},
-							Criteria: []db.TodoCriterion{{Criterion: criterion, State: "met", At: &now, By: "supervisor:" + c.by.ConversationID, Evidence: "The total matches the report."}}}},
+							Criteria: []managerstore.TodoCriterion{{Criterion: criterion, State: "met", At: &now, By: "supervisor:" + c.by.ConversationID, Evidence: "The total matches the report."}}}},
 					View: assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseDone, Section: assistantwire.TodoListSectionDone, Reason: assistantwire.TodoReasonCompleted, SupervisingConversation: &c.by},
 				},
 				"supervision": assistantwire.TodoSupervisionLog{Verdict: &verdict, Log: []assistantwire.TodoVerdict{verdict},
@@ -628,10 +628,10 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		"server/internal/assistant/todos.go: Todo")
 	add("todos", "todo_decision_actors", "A historical agent row retains its source while the view names its supervisor actor.", "todo_decisions",
 		httpJSON(map[string]any{"decisions": []assistant.TodoDecisionView{
-			{TodoDecisionRow: db.TodoDecisionRow{ID: "example-decision", TodoID: "example-todo", Choice: "Wait",
-				Source: db.DecisionAgent, SourceSession: "example-supervisor", CreatedAt: now}, Actor: "supervisor"},
-			{TodoDecisionRow: db.TodoDecisionRow{ID: "example-answer", TodoID: "example-todo", Choice: "Proceed",
-				Source: db.DecisionSupervisor, SourceSession: "example-supervisor", CreatedAt: now}, Actor: "supervisor"},
+			{TodoDecisionRow: managerstore.TodoDecisionRow{ID: "example-decision", TodoID: "example-todo", Choice: "Wait",
+				Source: managerstore.DecisionAgent, SourceSession: "example-supervisor", CreatedAt: now}, Actor: "supervisor"},
+			{TodoDecisionRow: managerstore.TodoDecisionRow{ID: "example-answer", TodoID: "example-todo", Choice: "Proceed",
+				Source: managerstore.DecisionSupervisor, SourceSession: "example-supervisor", CreatedAt: now}, Actor: "supervisor"},
 		}}), map[string]any{"/decisions/0/source": "agent", "/decisions/0/actor": "supervisor", "/decisions/1/source": "supervisor"},
 		"server/internal/assistant/todo_decisions.go: TodoDecisionView")
 
@@ -1279,7 +1279,7 @@ func wireSessionSummaryOwnership(add wireAdder, httpJSON func(any) json.RawMessa
 
 func wireExternalDecisionRefs(t *testing.T, add wireAdder, now time.Time) {
 	t.Helper()
-	store, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	store, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1290,7 +1290,7 @@ func wireExternalDecisionRefs(t *testing.T, add wireAdder, now time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := db.ExternalDecision{
+	row := managerstore.ExternalDecision{
 		ID: "example-decision", Source: "example-source", DedupeKey: "example-change", StateHash: "example-revision",
 		State: decisions.StatePending, Epoch: 1, Card: card, ResumePolicy: decisions.ResumeAuto,
 		TodoID: "example-todo", ExternalRef: "https://example.com/changes/1", InboxItemID: "example-inbox",
@@ -1300,7 +1300,7 @@ func wireExternalDecisionRefs(t *testing.T, add wireAdder, now time.Time) {
 	unlinked.ID, unlinked.DedupeKey, unlinked.TodoID, unlinked.ExternalRef, unlinked.InboxItemID =
 		"example-unlinked", "example-independent", "", "", ""
 	unlinked.UpdatedAt = now.Add(-time.Second)
-	err = store.DecisionTransaction(t.Context(), func(tx *db.DecisionTx) error {
+	err = store.DecisionTransaction(t.Context(), func(tx *managerstore.DecisionTx) error {
 		if err := tx.InsertDecision(row); err != nil {
 			return err
 		}
@@ -1937,7 +1937,7 @@ func groupWireSamples(add func(file, name, description, decoder string, input js
 // it.
 func addReleaseCardSample(t *testing.T, add func(file, name, description, decoder string, input json.RawMessage, fields map[string]any, sources ...string), now time.Time) {
 	t.Helper()
-	store, err := db.Open(t.Context(), dbtest.Path(t), db.ManagerSet)
+	store, err := managerstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1949,11 +1949,11 @@ func addReleaseCardSample(t *testing.T, add func(file, name, description, decode
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := db.ExternalDecision{ID: "example-release", Source: decisions.InternalSource, DedupeKey: "room/" + room + "/" + line,
+	row := managerstore.ExternalDecision{ID: "example-release", Source: decisions.InternalSource, DedupeKey: "room/" + room + "/" + line,
 		StateHash: "example-revision", State: decisions.StatePending, Epoch: 1, Card: card, ResumePolicy: decisions.ResumeNone,
 		ExternalRef: room, Payload: json.RawMessage(`{"release":{"room":"` + room + `","line":"` + line + `","text":"Let's keep 22:00."}}`),
 		CreatedAt: now, UpdatedAt: now}
-	if err := store.DecisionTransaction(t.Context(), func(tx *db.DecisionTx) error { return tx.InsertDecision(row) }); err != nil {
+	if err := store.DecisionTransaction(t.Context(), func(tx *managerstore.DecisionTx) error { return tx.InsertDecision(row) }); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()

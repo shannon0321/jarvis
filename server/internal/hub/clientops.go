@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
@@ -73,7 +73,7 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 			timing = &sendTiming{hub: h, id: proto.SendTraceID(id), start: started}
 			timing.mark("admission_started", true)
 		}
-		op, claimed, err := h.store.BeginClientOp(r.Context(), db.ClientOp{
+		op, claimed, err := h.store.BeginClientOp(r.Context(), hubstore.ClientOp{
 			ID: id, DeviceID: principalOf(r.Context()).ID, Kind: kind, Target: target, Digest: digest,
 		})
 		timing.mark("admission_done", err == nil && op != nil)
@@ -234,7 +234,7 @@ func writeClientOpResult(w http.ResponseWriter, result clientOpResult) {
 	_, _ = w.Write(localized)
 }
 
-func (h *Hub) waitClientOp(w http.ResponseWriter, r *http.Request, op *db.ClientOp) {
+func (h *Hub) waitClientOp(w http.ResponseWriter, r *http.Request, op *hubstore.ClientOp) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)

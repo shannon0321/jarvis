@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
@@ -30,7 +30,7 @@ var phaseEvents = map[string][]string{
 
 // storeRules are the definitions kept in the store (extension_bricks, kind hook): the approved ones are in force; one
 // waiting on a card or changed since it was approved is listed, and runs nowhere.
-func storeRules(bricks []db.ExtensionBrick) []Rule {
+func storeRules(bricks []managerstore.ExtensionBrick) []Rule {
 	var out []Rule
 	for _, b := range bricks {
 		body := cmp.Or(b.Body, b.PendingBody)
@@ -239,7 +239,7 @@ func (d *Domain) hookDetail(r Rule) *assistantwire.WiringHookDetail {
 }
 
 // trippedWhy is why the breaker holds r, "" when it does not; the owner's own pause stands over it.
-func trippedWhy(r Rule, b db.ExtensionBrick, found bool) string {
+func trippedWhy(r Rule, b managerstore.ExtensionBrick, found bool) string {
 	switch {
 	case found && b.Paused && b.PausedBy != pausedByBreaker:
 		return ""
@@ -287,7 +287,7 @@ func (d *Domain) DryRun(ctx context.Context, req assistantwire.WiringDryRunReque
 	s := snapshot{}
 	if st := d.deps.Store(); st != nil {
 		var err error
-		if s.hooks, err = st.ExtensionBricks(ctx, db.BrickHook); err != nil {
+		if s.hooks, err = st.ExtensionBricks(ctx, managerstore.BrickHook); err != nil {
 			return assistantwire.WiringDryRun{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
 	}

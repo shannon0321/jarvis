@@ -18,7 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -44,7 +44,7 @@ func giveTask(t *testing.T, s *Service, self, sid, text string, task map[string]
 // didTask puts a finished to-do of conv1 that Agent sid of box did into the book, done ago before now.
 func didTask(s *Service, id, title, notes, sid string, ago time.Duration) Todo {
 	at := time.Now().UTC().Add(-ago)
-	todo := Todo{ID: id, Title: title, Notes: notes, Origin: "conv1", CreatedAt: at.Add(-time.Hour), UpdatedAt: at, DoneAt: &at, DoneBy: db.DoneByReview,
+	todo := Todo{ID: id, Title: title, Notes: notes, Origin: "conv1", CreatedAt: at.Add(-time.Hour), UpdatedAt: at, DoneAt: &at, DoneBy: managerstore.DoneByReview,
 		Agents: []TodoAgent{{MachineID: "box", SessionID: sid, Title: title, Agent: "claude", Source: "manual", LinkedAt: at.Add(-time.Hour)}}}
 	putTodo(s, todo)
 	return todo
@@ -320,7 +320,7 @@ func onlyPlanOf(t *testing.T, s *Service, title string) PlanTask {
 // Tasks for an Agent at work wait behind its open one, first planned first served, and go by themselves: once a to-do
 // closes for whatever reason, and after a restart. A closed one is never sent.
 func TestTasksForABusyAgentWaitTheirTurn(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
 		f.known["conv1"] = true
@@ -430,7 +430,7 @@ func TestATaskWaitsWhileItsAgentsComputerIsAway(t *testing.T) {
 // A task that cannot go yet for another reason keeps nobody from its Agent. Otherwise its prerequisite, given to the same
 // Agent, would wait behind it for ever.
 func TestATaskThatWaitsForAnotherKeepsNobodyFromItsAgent(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
 		f.setSessions("box", boxAgent("work0001"))
@@ -481,7 +481,7 @@ func TestATaskForANamedAgentSaysThatItsPrerequisiteFailed(t *testing.T) {
 // A manager that ended between claiming a task's start and giving it to its Agent sent nothing: the task starts over, and
 // what waits behind it for the same Agent is not held for good.
 func TestAStartAnEndedManagerClaimedStartsOver(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
 		f.setSessions("box", boxAgent("work0001"))
@@ -527,7 +527,7 @@ func TestAStartAnEndedManagerClaimedStartsOver(t *testing.T) {
 
 // An Agent that may have got its task and that the owner then took off the to-do is not put back, and the tasks behind go on.
 func TestAnAgentTheOwnerTookOffIsNotPutBack(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
 		f.setSessions("box", boxAgent("work0001"))
@@ -635,7 +635,7 @@ func TestANamedAgentTakesOverAToDoAtRest(t *testing.T) {
 // A takeover that waits for a busy Agent keeps its place in line. When the Agent it takes over from goes back to work
 // meanwhile, it waits until that one rests again, and never leaves two of them on the to-do.
 func TestATakeoverWaitsForBothAgents(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
 		rests, next := boxAgent("rest0001"), boxAgent("next0001")
@@ -1005,7 +1005,7 @@ func TestARetryGoesBackToTheNamedAgent(t *testing.T) {
 // Whoever waits for an Agent does not hold up the task it is on: its irreversible step looks at its own prerequisites, and
 // its list entry says nothing of the line behind it. A list tells the line as the queue last found it.
 func TestTheLineForAnAgentDoesNotBlockItsOwnTask(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
 		f.setSessions("box", boxAgent("work0001"))
@@ -1044,7 +1044,7 @@ func TestTheLineForAnAgentDoesNotBlockItsOwnTask(t *testing.T) {
 // Two Agents cannot take over each other's open to-dos, nor can one wait for work that waits for it: nothing is planned that
 // would wait for good.
 func TestTasksThatWouldWaitForEachOtherAreRefused(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
 		f.setSessions("box", boxAgent("work0001"), boxAgent("work0002"), boxAgent("work0003"))
@@ -1080,7 +1080,7 @@ func TestTasksThatWouldWaitForEachOtherAreRefused(t *testing.T) {
 
 // A start that is tried again waits like the first one while its Agent is on something else.
 func TestARetryWaitsForABusyAgent(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
 		f.setSessions("box", boxAgent("work0001"))
@@ -1112,7 +1112,7 @@ func TestARetryWaitsForABusyAgent(t *testing.T) {
 func TestReplacedWorkStopsBeforeItsAgentGoesOn(t *testing.T) {
 	ft, row := closeTestService(t, func(s *proto.Session) { s.Status, s.State = proto.StatusWorking, proto.StateWorking })
 	done := time.Now()
-	putTodo(ft.s, Todo{ID: "todo_old", DoneAt: &done, DoneBy: db.DoneBySuperseded, Agents: []TodoAgent{{MachineID: "mac", SessionID: row.SessionID, ReleasedAt: &done}}})
+	putTodo(ft.s, Todo{ID: "todo_old", DoneAt: &done, DoneBy: managerstore.DoneBySuperseded, Agents: []TodoAgent{{MachineID: "mac", SessionID: row.SessionID, ReleasedAt: &done}}})
 	next := PlanTask{TodoID: "todo_next", Supersedes: "todo_old", Agent: &agents.Ref{Machine: "mac", Session: "another1"}}
 	ft.s.endReplacedWork(t.Context(), next)
 	if calls := nodeCalls(ft.f, "session.interrupt"); len(calls) != 0 {
@@ -1173,7 +1173,7 @@ func TestTheOwnersOwnWordToAnAgentComesFirst(t *testing.T) {
 
 // Two tasks of one plan for one Agent go one after the other, in the plan's order.
 func TestOnePlanGivesAnAgentItsTasksInOrder(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
 		f.setSessions("box", boxAgent("work0001"))
@@ -1266,7 +1266,7 @@ func TestFollowUpsAnOlderManagerQueuedArePlanned(t *testing.T) {
 // attaches it: a plan of one task easily leaves part_of out. Nothing is refused or moved, and no parent of another
 // repository, folder or conversation is named, nor one whose subtasks are all closed.
 func TestTaskPlanNamesThePossibleParentOfAStandaloneTask(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s := env.s
 		env.f.answerNode("worktree.status", func(_ string, raw json.RawMessage) (any, error) {
@@ -1343,7 +1343,7 @@ func TestTaskPlanNamesThePossibleParentOfAStandaloneTask(t *testing.T) {
 		}
 
 		for _, done := range []string{"Rework the store", "Rework the screen", "Audit the adapters", "Rework the queue", "Rework the tools"} {
-			if _, err := s.editTodo(t.Context(), mustTodo(t, s, done).ID, db.TodoEdit{Done: new(true)}); err != nil {
+			if _, err := s.editTodo(t.Context(), mustTodo(t, s, done).ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1355,14 +1355,14 @@ func TestTaskPlanNamesThePossibleParentOfAStandaloneTask(t *testing.T) {
 
 func closeTodoNow(t *testing.T, s *Service, id string) {
 	t.Helper()
-	if _, err := s.editTodo(t.Context(), id, db.TodoEdit{Done: new(true)}); err != nil {
+	if _, err := s.editTodo(t.Context(), id, managerstore.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // Taking over a to-do clears the earlier plan's queue binding, and authorProblem ignores retired queued tasks without panicking.
 func TestRetiredQueuedPlanClearsQueueAndNeverPanicsAuthorCheck(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
 		f.setSessions("box", boxAgent("work0001"), boxAgent("next0001"))

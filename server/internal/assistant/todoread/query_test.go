@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 var (
@@ -34,7 +34,7 @@ func TestDecodeListKeepsTheOldArgumentsAndDefaults(t *testing.T) {
 		t.Fatalf("defaults: %+v", a)
 	}
 	if a := decode(t, `{"limit":999,"status":"DONE","kind":"Concern","query":"  Alpha "}`); a.Limit != MaxLimit || a.Status != "done" ||
-		a.Kind != db.KindConcern || a.Query != "alpha" {
+		a.Kind != managerstore.KindConcern || a.Query != "alpha" {
 		t.Fatalf("old arguments: %+v", a)
 	}
 }
@@ -286,7 +286,7 @@ func TestSetRemindReadsAndRefusesAsBefore(t *testing.T) {
 		}
 		return time.Time{}, errors.New("can't read time")
 	}
-	var e db.TodoEdit
+	var e managerstore.TodoEdit
 	if err := SetRemind(&e, "2h", listNow, shanghai, "2006-01-02 15:04", parse); err != nil || !e.SetRemind || !e.RemindAt.Equal(listNow.Add(2*time.Hour)) {
 		t.Fatalf("2h: %v %+v", err, e)
 	}

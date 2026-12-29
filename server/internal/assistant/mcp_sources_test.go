@@ -17,7 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/mcpserver"
@@ -111,7 +111,7 @@ func TestMCPOnboardingSecurityReplay(t *testing.T) {
 		resultText(out) != "http_401_auth_required" || strings.Contains(resultText(out), secret) {
 		t.Fatalf("probe leaked the peer error or lost its status: %s", resultText(out))
 	}
-	if _, found, err := st.ExtensionBrick(ctx, db.BrickSource, "demo"); err != nil || found {
+	if _, found, err := st.ExtensionBrick(ctx, managerstore.BrickSource, "demo"); err != nil || found {
 		t.Fatalf("probe wrote source state: found=%t err=%v", found, err)
 	}
 	_, changed := s.mcpChanges.snapshot()
@@ -147,7 +147,7 @@ func TestMCPOnboardingSecurityReplay(t *testing.T) {
 	if out.IsError || len(cards) != 0 {
 		t.Fatalf("revert: %s (cards %d)", resultText(out), len(cards))
 	}
-	if row, _, err := st.ExtensionBrick(ctx, db.BrickSource, "demo"); err != nil || row.Approved() {
+	if row, _, err := st.ExtensionBrick(ctx, managerstore.BrickSource, "demo"); err != nil || row.Approved() {
 		t.Fatalf("undo left an approved source: %+v (%v)", row, err)
 	}
 	for _, test := range []struct{ name, key, value string }{
@@ -187,7 +187,7 @@ func TestMCPOnboardingSecurityReplay(t *testing.T) {
 	} {
 		t.Run("replace_"+test.id, func(t *testing.T) {
 			body := fmt.Sprintf(`{"id":%q,"approval":"ask",%s}`, test.id, test.config)
-			change := []db.SourceChange{{ID: test.id, Body: body}}
+			change := []managerstore.SourceChange{{ID: test.id, Body: body}}
 			if err := st.StageExtensionSources(ctx, change, "prior"); err != nil {
 				t.Fatal(err)
 			}
@@ -197,7 +197,7 @@ func TestMCPOnboardingSecurityReplay(t *testing.T) {
 			value := strings.Replace(source, `"id":"demo"`, fmt.Sprintf(`"id":%q`, test.id), 1)
 			before := len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover))
 			cards, out := answerCards(t, s, false, settings("set", "mcp_sources", value))
-			row, _, err := st.ExtensionBrick(ctx, db.BrickSource, test.id)
+			row, _, err := st.ExtensionBrick(ctx, managerstore.BrickSource, test.id)
 			if len(cards) != 1 || len(cards[0].Fields) != 0 || err != nil || row.Body != body ||
 				len(devices.callsTo("example-node", nodeproto.MCPSourceDiscover)) != before {
 				t.Fatalf("replacement must wait for approval: cards=%d %s (%v)", len(cards), resultText(out), err)
@@ -244,7 +244,7 @@ func TestMCPOnboardingSecurityReplay(t *testing.T) {
 	cards, out = answerCards(t, s, false, settings("set", "lego_bundle", bundle))
 	oneUntrustedCard(t, cards, "Studio")
 	toldWhy(t, out, "persona_settings", "the owner declined it")
-	if row, _, err := st.ExtensionBrick(ctx, db.BrickSource, "demo"); err != nil || row.Approved() {
+	if row, _, err := st.ExtensionBrick(ctx, managerstore.BrickSource, "demo"); err != nil || row.Approved() {
 		t.Fatalf("the declined tainted write approved a source: %t (%v)", row.Approved(), err)
 	}
 	cards, out = answerCards(t, s, false, probe)
@@ -453,7 +453,7 @@ func TestLegoBundleIsOneCardMadeWholeOrNotAtAll(t *testing.T) {
 	rows := func() string {
 		t.Helper()
 		var out []string
-		for _, kind := range []string{db.BrickSource, db.BrickPolicy, db.BrickHook} {
+		for _, kind := range []string{managerstore.BrickSource, managerstore.BrickPolicy, managerstore.BrickHook} {
 			list, err := database.ExtensionBricks(ctx, kind)
 			if err != nil {
 				t.Fatal(err)
@@ -536,7 +536,7 @@ func TestLegoBundleIsOneCardMadeWholeOrNotAtAll(t *testing.T) {
 	if got := rows(); got != "source/demo live=true waiting=false, policy/roles live=true waiting=false, hook/record-reviews live=true waiting=false" {
 		t.Fatalf("made: %s", got)
 	}
-	source, _, err := database.ExtensionBrick(ctx, db.BrickSource, "demo")
+	source, _, err := database.ExtensionBrick(ctx, managerstore.BrickSource, "demo")
 	if err != nil || !strings.Contains(source.ToolCatalog, "demo_get_item") || source.SealedHeaders == "" ||
 		strings.Contains(source.SealedHeaders, "demo-token") || sent.Load() != "Bearer demo-token" {
 		t.Fatalf("source: %+v %v, sent %v", source, err, sent.Load())
@@ -576,7 +576,7 @@ func TestLegoBundleIsOneCardMadeWholeOrNotAtAll(t *testing.T) {
 	if res := <-done; res.IsError || !strings.Contains(res.Content[0].Text, "The owner allowed it.") {
 		t.Fatalf("revert: %+v", res)
 	}
-	source, _, err = database.ExtensionBrick(ctx, db.BrickSource, "demo")
+	source, _, err = database.ExtensionBrick(ctx, managerstore.BrickSource, "demo")
 	if policy, _, perr := s.ownerPolicy(ctx); err != nil || perr != nil || !source.Approved() || source.Body == "" || policy.Derived("reviewer") == nil {
 		t.Fatalf("reverted: %+v %v %v", source, err, perr)
 	}
@@ -597,14 +597,14 @@ func TestLegoBundleIsOneCardMadeWholeOrNotAtAll(t *testing.T) {
 	if rules, _ := s.hookRules.Rules(); len(rules) != 1 || ix.ToolName != "persona_settings" || len(ix.Fields) != 0 {
 		t.Fatalf("before the answer: %d rules, card %s %+v", len(rules), ix.ToolName, ix.Fields)
 	}
-	if source, _, _ := database.ExtensionBrick(ctx, db.BrickSource, "demo"); source.Body == "" {
+	if source, _, _ := database.ExtensionBrick(ctx, managerstore.BrickSource, "demo"); source.Body == "" {
 		t.Fatal("the source went before the owner answered")
 	}
 	answer(ix, true)
 	if res := <-done; res.IsError || !strings.Contains(res.Content[0].Text, `"removed":["demo"]`) {
 		t.Fatalf("mixed: %+v", res)
 	}
-	source, _, err = database.ExtensionBrick(ctx, db.BrickSource, "demo")
+	source, _, err = database.ExtensionBrick(ctx, managerstore.BrickSource, "demo")
 	rules, _ = s.hookRules.Rules()
 	if policy, _, perr := s.ownerPolicy(ctx); err != nil || perr != nil || source.Body != "" || len(rules) != 2 ||
 		policy.For(sessioncap.KindWorker) == nil || policy.Derived("reviewer") != nil || rows() == before {

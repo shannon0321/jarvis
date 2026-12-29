@@ -17,7 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxingest"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -66,9 +66,9 @@ func TestInboxObserveOwnersCardAndNightStorm(t *testing.T) {
 	if r := putRule(strings.Replace(document, "0 9,18 * * *", "bogus", 1)); !r.IsError {
 		t.Fatal("an invalid cron was accepted")
 	}
-	bricks := func() []db.ExtensionBrick {
+	bricks := func() []managerstore.ExtensionBrick {
 		t.Helper()
-		all, err := store.ExtensionBricks(ctx, db.BrickHook)
+		all, err := store.ExtensionBricks(ctx, managerstore.BrickHook)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +87,7 @@ func TestInboxObserveOwnersCardAndNightStorm(t *testing.T) {
 		if err := json.Unmarshal(cards[0].ToolInput, &input); err != nil {
 			t.Fatal(err)
 		}
-		if want := db.BrickDigest("night-digest " + staged[0].PendingDigest); input.Digest != want {
+		if want := managerstore.BrickDigest("night-digest " + staged[0].PendingDigest); input.Digest != want {
 			t.Fatalf("card digest %q, want %q", input.Digest, want)
 		}
 		lang := svc.lang(ctx)
@@ -134,7 +134,7 @@ func TestInboxObserveOwnersCardAndNightStorm(t *testing.T) {
 		ids = append(ids, item.ItemID)
 		clock.move(time.Millisecond)
 	}
-	row := func(i int) db.InboxDelivery {
+	row := func(i int) managerstore.InboxDelivery {
 		t.Helper()
 		got, err := store.InboxDeliveriesOf(ctx, []string{ids[i]})
 		if err != nil || len(got) != 1 {
@@ -164,8 +164,8 @@ func TestInboxObserveOwnersCardAndNightStorm(t *testing.T) {
 		t.Fatalf("a rule planned deliveries while held: %+v", got)
 	}
 	clock.move(time.Second)
-	stale := db.InboxBatchRule{ID: "night-digest", Digest: row(0).RuleDigest, MaxBatch: 30, Concurrent: 2, Hourly: 30, Cron: true, Agent: true}
-	if claimed, err := store.ClaimInboxBatch(ctx, []db.InboxBatchRule{stale}, 4, due, due.Add(time.Minute), "held"); err != nil || len(claimed) != 0 {
+	stale := managerstore.InboxBatchRule{ID: "night-digest", Digest: row(0).RuleDigest, MaxBatch: 30, Concurrent: 2, Hourly: 30, Cron: true, Agent: true}
+	if claimed, err := store.ClaimInboxBatch(ctx, []managerstore.InboxBatchRule{stale}, 4, due, due.Add(time.Minute), "held"); err != nil || len(claimed) != 0 {
 		t.Fatalf("the store let a stale claim through the brake: %d, %v", len(claimed), err)
 	}
 	svc.consumers.Step(ctx)

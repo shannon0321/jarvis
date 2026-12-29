@@ -12,7 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/a2acard"
 	"github.com/shannon0321/jarvis/server/internal/a2aengine"
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
@@ -86,7 +86,7 @@ func clipBytes(s string, n int) string {
 	return strings.TrimSpace(s[:cut]) + "…"
 }
 
-func peerStatus(p db.A2APeer) string {
+func peerStatus(p managerstore.A2APeer) string {
 	switch {
 	case standard(p.Binding) && p.ReviewState != ReviewApproved:
 		return "paused_review"
@@ -288,7 +288,7 @@ func (d *Domain) PeerRead(ctx context.Context, id string) (any, error) {
 }
 
 // readPeer is L1: Persona's facts about the peer, its recent tasks, and its card summarized.
-func (d *Domain) readPeer(ctx context.Context, p db.A2APeer) (string, error) {
+func (d *Domain) readPeer(ctx context.Context, p managerstore.A2APeer) (string, error) {
 	v := toPeer(p)
 	tasks, err := d.List(ctx, ListQuery{PeerID: p.ID, Limit: l1RecentTasks})
 	if err != nil {
@@ -332,7 +332,7 @@ func (d *Domain) readPeer(ctx context.Context, p db.A2APeer) (string, error) {
 }
 
 // readSkill is L2: one skill of the approved card in full.
-func readSkill(p db.A2APeer, sid string) (string, error) {
+func readSkill(p managerstore.A2APeer, sid string) (string, error) {
 	card, ok := approvedCard(p)
 	if !ok {
 		return "", badRequest("peer " + p.ID + " has no approved card with skills")
@@ -433,7 +433,7 @@ func mustText(v any) string {
 }
 
 // artifactView is an artifact as the API shows it, each text part clipped to n runes.
-func artifactView(a db.PeerArtifact, n int) ArtifactView {
+func artifactView(a managerstore.PeerArtifact, n int) ArtifactView {
 	var parts []a2awire.Part
 	_ = json.Unmarshal(a.Parts, &parts)
 	out := ArtifactView{ArtifactID: a.ArtifactID, Name: a.Name, Description: a.Description, Parts: []PartView{},

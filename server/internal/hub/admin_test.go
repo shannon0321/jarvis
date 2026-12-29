@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -36,14 +36,14 @@ type adminMemStore struct {
 	sharedStore
 	mu       sync.Mutex
 	hash     string
-	sessions map[string]db.AdminSession
+	sessions map[string]hubstore.AdminSession
 	pairs    map[string]string // pairing token hash -> machine
-	devices  []db.DeviceToken
+	devices  []hubstore.DeviceToken
 	revoked  []string // the machines whose credentials were revoked, in order
 }
 
 func newAdminMemStore() *adminMemStore {
-	return &adminMemStore{sessions: map[string]db.AdminSession{}, pairs: map[string]string{}}
+	return &adminMemStore{sessions: map[string]hubstore.AdminSession{}, pairs: map[string]string{}}
 }
 
 func (s *adminMemStore) RevokeMachineCredentials(_ context.Context, machine string) ([]string, error) {
@@ -81,14 +81,14 @@ func (s *adminMemStore) SetAdminPasswordSignOut(_ context.Context, hash, keep st
 	return nil
 }
 
-func (s *adminMemStore) CreateAdminSession(_ context.Context, a db.AdminSession) error {
+func (s *adminMemStore) CreateAdminSession(_ context.Context, a hubstore.AdminSession) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sessions[a.IDHash] = a
 	return nil
 }
 
-func (s *adminMemStore) AdminSessionByHash(_ context.Context, hash string) (*db.AdminSession, error) {
+func (s *adminMemStore) AdminSessionByHash(_ context.Context, hash string) (*hubstore.AdminSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, ok := s.sessions[hash]
@@ -112,10 +112,10 @@ func (s *adminMemStore) CreatePairToken(_ context.Context, hash string, _ time.T
 	return nil
 }
 
-func (s *adminMemStore) DeviceTokens(context.Context) ([]db.DeviceToken, error) {
+func (s *adminMemStore) DeviceTokens(context.Context) ([]hubstore.DeviceToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]db.DeviceToken{}, s.devices...), nil
+	return append([]hubstore.DeviceToken{}, s.devices...), nil
 }
 
 func (s *adminMemStore) RevokeDeviceToken(_ context.Context, id string) (bool, error) {
@@ -131,7 +131,7 @@ func (s *adminMemStore) RevokeDeviceToken(_ context.Context, id string) (bool, e
 	return false, nil
 }
 
-func (s *adminMemStore) DeviceTokenByHash(context.Context, string) (*db.DeviceToken, error) {
+func (s *adminMemStore) DeviceTokenByHash(context.Context, string) (*hubstore.DeviceToken, error) {
 	return nil, nil
 }
 
@@ -741,7 +741,7 @@ func TestAdminMachinesWriteHubJSON(t *testing.T) {
 
 func TestAdminHubNameAndDevices(t *testing.T) {
 	h, store, mux := adminTestHub(t)
-	store.devices = []db.DeviceToken{{ID: "dev_1", Name: "iPhone", Kind: "phone", Role: "full"}}
+	store.devices = []hubstore.DeviceToken{{ID: "dev_1", Name: "iPhone", Kind: "phone", Role: "full"}}
 	c := signedIn(t, mux, ip4(192, 168, 1, 20)+":1")
 	if _, out, _ := c.do("PUT", "/api/v1/admin/hub", `{"name":"书房"}`); out["name"] != "书房" || h.hubName() != "书房" {
 		t.Fatalf("name %v %q", out, h.hubName())

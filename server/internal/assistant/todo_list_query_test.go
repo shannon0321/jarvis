@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -200,7 +200,7 @@ func TestAskEscalateQueuesAnOpenQuestionThatNoCardCarries(t *testing.T) {
 		return false
 	})
 	kept, err := s.todoDB().ListTodoDecisions(ctx, root.ID, false)
-	if err != nil || len(kept) != 1 || kept[0].Source != db.DecisionManual || kept[0].SourceMessage != d.ID ||
+	if err != nil || len(kept) != 1 || kept[0].Source != managerstore.DecisionManual || kept[0].SourceMessage != d.ID ||
 		kept[0].Choice != "Wait for the audit (the audit ends Tuesday)" || kept[0].Question != "The release date is the owner's call" {
 		t.Fatalf("kept: %+v %v", kept, err)
 	}

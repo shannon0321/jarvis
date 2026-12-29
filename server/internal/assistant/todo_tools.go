@@ -21,7 +21,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/related"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -285,7 +285,7 @@ func (s *Service) toolTodoGetResult(ctx context.Context, machine, self string, a
 	}
 	opts.ReportHead = scope.Sign("latest", latest)
 	if cursor.IncludeReports || cursor.ReportCursor != "" {
-		view.Reports, opts.NextReport, err = todoread.ReportsPage(ctx, s.store(), func(n int) ([]db.FeedRow, error) { return s.feedByRef(ctx, t.ID, []string{feedReport}, n) }, t.ID, feedReport, cursor.ReportCursor, scope)
+		view.Reports, opts.NextReport, err = todoread.ReportsPage(ctx, s.store(), func(n int) ([]managerstore.FeedRow, error) { return s.feedByRef(ctx, t.ID, []string{feedReport}, n) }, t.ID, feedReport, cursor.ReportCursor, scope)
 		if err != nil {
 			return proto.TextResult("", false), err
 		}
@@ -563,11 +563,11 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 	if err != nil {
 		return "", err
 	}
-	if kind == db.KindConcern && !s.isMain(ctx, self) {
+	if kind == managerstore.KindConcern && !s.isMain(ctx, self) {
 		return "", errConcernMain
 	}
 	now, loc := time.Now(), s.location(ctx)
-	var plan db.TodoEdit
+	var plan managerstore.TodoEdit
 	if plan.RelatedTo, err = s.toolRelated(ctx, self, "", fields["related_to"]); err != nil {
 		return "", err
 	}
@@ -580,7 +580,7 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 	if t, ok := s.openTodoLike(title, kind, plan); ok {
 		return "Already there, not created again: " + s.todoLine(t, loc), nil
 	}
-	if kind == db.KindConcern {
+	if kind == managerstore.KindConcern {
 		t, err := s.createConcern(ctx, title, strings.TrimSpace(a.Notes), plan)
 		if err != nil {
 			return "", fmt.Errorf("the concern could not be saved, nothing changed: %w", err)
@@ -645,7 +645,7 @@ func (s *Service) editToolTodo(ctx context.Context, machine, self string, t Todo
 		}
 	}()
 	ctx = supervision.WithSpecEditor(ctx, supervision.SpecReader(supervisorOf(t), leaderRef(s.canonical(machine), self), self)) // no news to itself
-	var e db.TodoEdit
+	var e managerstore.TodoEdit
 	for _, f := range []struct {
 		name string
 		raw  json.RawMessage
@@ -886,7 +886,7 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self string, comple
 	if ok, err := s.confirmOutbound(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
 		return todoNotAllowed(err)
 	}
-	out, err := s.editTodoGuarded(ctx, t.ID, db.TodoEdit{Done: &complete}, guard)
+	out, err := s.editTodoGuarded(ctx, t.ID, managerstore.TodoEdit{Done: &complete}, guard)
 	if err != nil {
 		return "", fmt.Errorf("the change could not be saved, nothing changed: %w", err)
 	}
@@ -912,7 +912,7 @@ func (s *Service) toolTodoDelete(ctx context.Context, machine, self string, args
 		return todoNotAllowed(err)
 	}
 	if err := s.deleteTodo(ctx, t.ID); err != nil {
-		if errors.Is(err, db.ErrTodoNotFound) {
+		if errors.Is(err, managerstore.ErrTodoNotFound) {
 			return "It was already gone.", nil
 		}
 		return "", fmt.Errorf("the to-do could not be deleted, nothing changed: %w", err)
@@ -949,7 +949,7 @@ func (s *Service) toolTodoArg(args json.RawMessage) (Todo, error) {
 
 // openTodoLike is an open todo with this title, kind and plan's project: a create retried (or a list of to-dos handed
 // in twice) is not made twice.
-func (s *Service) openTodoLike(title, kind string, plan db.TodoEdit) (Todo, bool) {
+func (s *Service) openTodoLike(title, kind string, plan managerstore.TodoEdit) (Todo, bool) {
 	project := ""
 	if plan.Project != nil {
 		project = *plan.Project
@@ -960,7 +960,7 @@ func (s *Service) openTodoLike(title, kind string, plan db.TodoEdit) (Todo, bool
 		if t.DoneAt != nil || t.Kind != kind || strings.TrimSpace(t.Title) != title || t.Project != project {
 			continue
 		}
-		if kind != db.KindConcern && (t.PartOf != "" || todoHasWork(*t)) {
+		if kind != managerstore.KindConcern && (t.PartOf != "" || todoHasWork(*t)) {
 			continue
 		}
 		return formatTodo(copyTodoLocked(t)), true

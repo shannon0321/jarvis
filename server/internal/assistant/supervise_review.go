@@ -23,7 +23,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -200,7 +200,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	}
 	reopen := hubClosedTask(&t) && a.Verdict == reviewRework
 	if t.DoneAt != nil && !reopen && (a.Verdict == reviewRework || a.Verdict == reviewParked || cannot) {
-		if cannot && t.DoneBy == db.DoneByCancelled && t.DoneReason == clip(oneLine(a.Reason), 80) {
+		if cannot && t.DoneBy == managerstore.DoneByCancelled && t.DoneReason == clip(oneLine(a.Reason), 80) {
 			return fmt.Sprintf("Task %s (%q) was already closed as unable to complete. %s", t.ID, t.Title, t.DoneReason) + terminalCleanupWords(devicewire.TaskTerminalSkipped), nil
 		}
 		return "", fmt.Errorf("task %s is done already (%s): hand out a new task for what is left", t.ID, cmp.Or(t.DoneReason, "closed"))
@@ -215,7 +215,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		}
 	}
 
-	if t.DoneAt != nil && t.DoneBy == db.DoneByReview && a.Verdict == reviewAccepted {
+	if t.DoneAt != nil && t.DoneBy == managerstore.DoneByReview && a.Verdict == reviewAccepted {
 		plan, _, _ := s.taskTerminalPlan(ctx, t)
 		if plan.CloseTabOnAccept || plan.TerminalCleanup != "" {
 			s.sendsAccepted(ctx, t.ID, time.Now())
@@ -326,13 +326,13 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		guard = func(current Todo) bool {
 			if verdict == reviewRework {
 				if (reopen && (current.DoneAt == nil || !current.DoneAt.Equal(*t.DoneAt))) || (!reopen && current.DoneAt != nil) {
-					stale = db.ErrTodoChanged
+					stale = managerstore.ErrTodoChanged
 					return false
 				}
 				if reopen {
 					for _, agent := range current.Agents {
 						if agent.Active() && s.activeTodoOf(agent.MachineID, agent.SessionID) != "" {
-							stale = db.ErrTodoAgentAssigned
+							stale = managerstore.ErrTodoAgentAssigned
 							return false
 						}
 					}
@@ -722,11 +722,11 @@ type reviewFeedBody struct {
 }
 
 // reviewClose is the close a final verdict gives.
-func reviewClose(accepted bool, reason string) db.Close {
+func reviewClose(accepted bool, reason string) managerstore.Close {
 	if accepted {
-		return db.Close{By: db.DoneByReview, Reason: reason}
+		return managerstore.Close{By: managerstore.DoneByReview, Reason: reason}
 	}
-	return db.Close{By: db.DoneByCancelled, Reason: reason}
+	return managerstore.Close{By: managerstore.DoneByCancelled, Reason: reason}
 }
 
 // pickTaskAgent is the agent of a task that most needs what is sent to it: one waiting for the user, then working,
@@ -866,10 +866,10 @@ func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, 
 		// The user may complete or reopen the task during session lookup or before an offline send starts.
 		cur, ok := s.todoNow(t.ID)
 		if !ok {
-			return db.ErrTodoNotFound
+			return managerstore.ErrTodoNotFound
 		}
 		if cur.DoneAt != nil || cur.ReopenedAt != nil && (t.ReopenedAt == nil || !cur.ReopenedAt.Equal(*t.ReopenedAt)) {
-			return db.ErrTodoCompleted
+			return managerstore.ErrTodoCompleted
 		}
 		var sent agentSendReply
 		if err := s.call(ctx, c.MachineID, DeviceSessionSend, params, &sent); err != nil {

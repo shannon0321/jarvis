@@ -17,7 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
@@ -470,7 +470,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			params["creation_id"], params["incarnation"] = expectID, expectID
 		}
 		if err := s.taskWorkflow.BeginSeatLaunch(ctx, launch); err != nil {
-			if errors.Is(err, db.ErrBindingChanged) {
+			if errors.Is(err, managerstore.ErrBindingChanged) {
 				err = unconfirmedTaskSeat(err)
 			}
 			return "", "", err

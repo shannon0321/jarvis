@@ -8,14 +8,14 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // execNode is a node answering machine.exec with answer or err; it notes how many audit rows there were when asked.
 type execNode struct {
-	database *db.DB
+	database *hubstore.Store
 	answer   proto.MachineExecResult
 	err      error
 	mu       sync.Mutex

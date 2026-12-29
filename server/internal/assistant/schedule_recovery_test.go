@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -79,7 +79,7 @@ func TestTerminalTransientFailureDoesNotReplayScheduledRun(t *testing.T) {
 			TurnError: "API Error: 503 no eligible upstream", TurnErrorKind: proto.TurnErrorTransient, UpdatedAt: time.Now()}
 		f.setSessions("server", working)
 		turnAt := time.Now().UTC()
-		s.putWork(context.Background(), db.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: turnAt,
+		s.putWork(context.Background(), managerstore.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: turnAt,
 			Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: turnAt, At: turnAt}})
 		run := schedule.ScheduleRun{RefID: task.ID, Status: schedule.RunOK, Phase: schedule.PhaseRunning, MachineID: "server", SessionID: "s1"}
 		run.ID = s.sched.RecordRun(run)

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -36,7 +36,7 @@ func (h *viewSendHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMes
 func TestViewOutboxDeliveryAndSafeRetry(t *testing.T) {
 	url := dbtest.Path(t)
 	ctx := context.Background()
-	database, err := db.Open(ctx, url, db.ManagerSet)
+	database, err := managerstore.Open(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,12 +60,12 @@ func TestViewOutboxDeliveryAndSafeRetry(t *testing.T) {
 			f.setSessions("server", proto.Session{SessionID: conversation, Assistant: true})
 			hub := &viewSendHub{fakeHub: f, sendError: tc.firstError}
 			s := withSettings(t, f, New(Options{Hub: hub, Store: func() Store { return database }, Logf: testLogf(t)}))
-			v := db.AssistantViewRow{ID: id, Conversation: conversation, MachineID: "server", Version: 1, View: json.RawMessage(`{"fallback":"Example","sections":[]}`), CreatedAt: at, UpdatedAt: at}
-			feed := db.FeedRow{ID: "feed_" + id, Conversation: conversation, Kind: "view", Ref: id, At: at}
+			v := managerstore.AssistantViewRow{ID: id, Conversation: conversation, MachineID: "server", Version: 1, View: json.RawMessage(`{"fallback":"Example","sections":[]}`), CreatedAt: at, UpdatedAt: at}
+			feed := managerstore.FeedRow{ID: "feed_" + id, Conversation: conversation, Kind: "view", Ref: id, At: at}
 			if err := seedLiveCard(ctx, database, v, feed); err != nil {
 				t.Fatal(err)
 			}
-			a := db.AssistantViewActionRow{Conversation: conversation, Key: id, Action: "yes", ClientMsgID: "client", MessageID: "message-" + randomHex(8), MachineID: "server", Text: "Trusted reply", At: at}
+			a := managerstore.AssistantViewActionRow{Conversation: conversation, Key: id, Action: "yes", ClientMsgID: "client", MessageID: "message-" + randomHex(8), MachineID: "server", Text: "Trusted reply", At: at}
 			if _, _, err := database.BeginAssistantViewAction(ctx, a, 1); err != nil {
 				t.Fatal(err)
 			}

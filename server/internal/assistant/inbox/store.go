@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -27,7 +27,7 @@ type Store interface {
 // inboxBatchStore is an inboxStore that writes many items in one round trip (the database's PutInboxItems), each
 // with its ledger rows in the same transaction.
 type batchStore interface {
-	PutInboxItems(ctx context.Context, rows []db.InboxRow) error
+	PutInboxItems(ctx context.Context, rows []managerstore.InboxRow) error
 }
 
 // deliveryPurger is an inboxStore that keeps the delivery ledger of the items (the database's).
@@ -38,10 +38,10 @@ type deliveryPurger interface {
 var _ interface {
 	batchStore
 	deliveryPurger
-} = (*db.DB)(nil)
+} = (*managerstore.Store)(nil)
 
 type conversationInboxStore interface {
-	PutConversationInboxItems(ctx context.Context, machine, session string, rows []db.InboxRow) error
+	PutConversationInboxItems(ctx context.Context, machine, session string, rows []managerstore.InboxRow) error
 }
 
 // ErrUnavailable: what the inbox keeps could not be read (CodeInboxUnavailable).
@@ -203,7 +203,7 @@ func (d *Domain) saveInboxPrepared(ctx context.Context, changed []*InboxItem, pr
 	var told []assistantwire.InboxChangedItem
 	b.saving.Lock()
 	b.mu.Lock()
-	rows := make([]db.InboxRow, 0, len(changed))
+	rows := make([]managerstore.InboxRow, 0, len(changed))
 	planned := map[*InboxItem]*inboxArrival{} // the arrivals whose deliveries these rows write
 	now := d.deps.Clock.Now()
 	for i, it := range changed {
@@ -223,7 +223,7 @@ func (d *Domain) saveInboxPrepared(ctx context.Context, changed []*InboxItem, pr
 			row.arrived(now) // the staged post, never the previously committed row
 		}
 		raw, _ := json.Marshal(row)
-		r := db.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt}
+		r := managerstore.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt}
 		if a := row.pendingReceive; a.carries(row) {
 			r.Deliveries, planned[it] = a.deliveries, a
 		}
@@ -264,7 +264,7 @@ func (d *Domain) saveInboxPrepared(ctx context.Context, changed []*InboxItem, pr
 // that fails, or the store can't, each row is written on its own so one that fails does not keep the others out. A
 // batch store writes a lone row as a batch of one, so its ledger rows share its transaction. It returns the ids that
 // were not written anywhere.
-func (d *Domain) putInboxRows(ctx context.Context, st Store, rows []db.InboxRow) map[string]bool {
+func (d *Domain) putInboxRows(ctx context.Context, st Store, rows []managerstore.InboxRow) map[string]bool {
 	if source, post := ctx.Value(inboxPostConversation{}).([2]string); post {
 		if guarded, ok := st.(conversationInboxStore); ok {
 			if err := guarded.PutConversationInboxItems(ctx, source[0], source[1], rows); err != nil {
@@ -291,7 +291,7 @@ func (d *Domain) putInboxRows(ctx context.Context, st Store, rows []db.InboxRow)
 		var err error
 		switch {
 		case batched:
-			err = bs.PutInboxItems(ctx, []db.InboxRow{r})
+			err = bs.PutInboxItems(ctx, []managerstore.InboxRow{r})
 		case len(r.Deliveries) == 0:
 			err = st.PutInboxItem(ctx, r.ID, r.Data, r.UpdatedAt, r.DoneAt)
 		default:

@@ -33,7 +33,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -52,47 +52,47 @@ type TodoSpace = todo.TodoSpace
 type TodoAgent = todo.TodoAgent
 
 // TodoResponsible is the external responsible party of a to-do (package responsible).
-type TodoResponsible = db.TodoResponsible
+type TodoResponsible = managerstore.TodoResponsible
 
 type Todo = todo.Todo
 
 // todoStore is what the todos keep in the database (internal/db). A Store without it (the unit tests' memStore) keeps
 // them in memory only, as with no store at all.
 type todoStore interface {
-	ListTodos(ctx context.Context) ([]db.TodoRow, error)
-	ListAllTodoSpaces(ctx context.Context) ([]db.TodoSpaceRow, error)
-	ListAllTodoAgents(ctx context.Context) ([]db.TodoAgentRow, error)
-	CreateTodo(ctx context.Context, t db.TodoRow) error
-	CloseTodo(ctx context.Context, id string, c db.Close, at time.Time) (*db.TodoRow, bool, error)
-	EditTodo(ctx context.Context, id string, e db.TodoEdit, updatedAt time.Time) (*db.TodoRow, error)
-	PutTodoScope(ctx context.Context, row db.TodoSupervisionRow, edit db.TodoScopeEdit) error
-	SeeTodo(ctx context.Context, id string, at *time.Time) (*db.TodoRow, error)
+	ListTodos(ctx context.Context) ([]managerstore.TodoRow, error)
+	ListAllTodoSpaces(ctx context.Context) ([]managerstore.TodoSpaceRow, error)
+	ListAllTodoAgents(ctx context.Context) ([]managerstore.TodoAgentRow, error)
+	CreateTodo(ctx context.Context, t managerstore.TodoRow) error
+	CloseTodo(ctx context.Context, id string, c managerstore.Close, at time.Time) (*managerstore.TodoRow, bool, error)
+	EditTodo(ctx context.Context, id string, e managerstore.TodoEdit, updatedAt time.Time) (*managerstore.TodoRow, error)
+	PutTodoScope(ctx context.Context, row managerstore.TodoSupervisionRow, edit managerstore.TodoScopeEdit) error
+	SeeTodo(ctx context.Context, id string, at *time.Time) (*managerstore.TodoRow, error)
 	ClaimTodoReminder(ctx context.Context, id string, remindAt, now time.Time) (bool, error)
-	RetitleTodo(ctx context.Context, id, from, to string, at time.Time) (*db.TodoRow, bool, error)
-	FailTodo(ctx context.Context, id, startError string, at time.Time) (*db.TodoRow, error)
+	RetitleTodo(ctx context.Context, id, from, to string, at time.Time) (*managerstore.TodoRow, bool, error)
+	FailTodo(ctx context.Context, id, startError string, at time.Time) (*managerstore.TodoRow, error)
 	DeleteTodo(ctx context.Context, id string) error
-	LinkTodoSpace(ctx context.Context, todoID, machineID, space string, linkedAt time.Time, keep db.KeptLinks) (string, error)
-	UnlinkTodoSpace(ctx context.Context, todoID, machineID, space string, keep db.KeptLinks) error
-	RenameTodoSpace(ctx context.Context, machineID, oldSpace, newSpace string, keep db.KeptLinks) (bool, error)
+	LinkTodoSpace(ctx context.Context, todoID, machineID, space string, linkedAt time.Time, keep managerstore.KeptLinks) (string, error)
+	UnlinkTodoSpace(ctx context.Context, todoID, machineID, space string, keep managerstore.KeptLinks) error
+	RenameTodoSpace(ctx context.Context, machineID, oldSpace, newSpace string, keep managerstore.KeptLinks) (bool, error)
 	AttachUnassignedTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent string, linkedAt time.Time) (bool, error)
 	LinkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) ([]string, error)
 	LinkTodoAgentOfDoneTask(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) ([]string, error)
 	AutoLinkUnlinkedTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) (bool, []string, error)
 	UnlinkTodoAgent(ctx context.Context, todoID, machineID, sessionID string) error
 	UpdateTodoAgentSnapshot(ctx context.Context, machineID, sessionID, title, startError string) error
-	ListTodoDecisions(ctx context.Context, todoID string, all bool) ([]db.TodoDecisionRow, error)
-	InsertTodoDecision(ctx context.Context, r db.TodoDecisionRow) (bool, error)
+	ListTodoDecisions(ctx context.Context, todoID string, all bool) ([]managerstore.TodoDecisionRow, error)
+	InsertTodoDecision(ctx context.Context, r managerstore.TodoDecisionRow) (bool, error)
 	TodoDecisionExists(ctx context.Context, todoID, id string) (bool, error)
 	TodoOutcomeRecorded(ctx context.Context, todoID, key string) (bool, error)
-	CommitTodoOutcome(ctx context.Context, todoID, key string, rows []db.TodoDecisionRow) ([]db.TodoDecisionRow, error)
-	CommitTodoAnswer(ctx context.Context, id string, decisions []db.TodoDecisionRow, settings map[string]any, c db.Close, at time.Time) (*db.TodoRow, []db.TodoDecisionRow, error)
-	SetTodoDecisionSupersedes(ctx context.Context, todoID, id, supersedesID string, at time.Time) (*db.TodoDecisionRow, error)
-	ReportConcern(ctx context.Context, r db.TodoDecisionRow, c db.Close) (*db.TodoRow, bool, error)
-	ListTodoThreads(ctx context.Context) (map[string]db.TodoThread, error)
-	SetTodoThread(ctx context.Context, todoID string, th db.TodoThread, at time.Time) error
+	CommitTodoOutcome(ctx context.Context, todoID, key string, rows []managerstore.TodoDecisionRow) ([]managerstore.TodoDecisionRow, error)
+	CommitTodoAnswer(ctx context.Context, id string, decisions []managerstore.TodoDecisionRow, settings map[string]any, c managerstore.Close, at time.Time) (*managerstore.TodoRow, []managerstore.TodoDecisionRow, error)
+	SetTodoDecisionSupersedes(ctx context.Context, todoID, id, supersedesID string, at time.Time) (*managerstore.TodoDecisionRow, error)
+	ReportConcern(ctx context.Context, r managerstore.TodoDecisionRow, c managerstore.Close) (*managerstore.TodoRow, bool, error)
+	ListTodoThreads(ctx context.Context) (map[string]managerstore.TodoThread, error)
+	SetTodoThread(ctx context.Context, todoID string, th managerstore.TodoThread, at time.Time) error
 	ClearTodoThread(ctx context.Context, todoID string, at time.Time) (bool, error)
-	ListTodoSources(ctx context.Context) (map[string]db.TodoSource, error)
-	SetTodoSource(ctx context.Context, todoID string, src db.TodoSource) error
+	ListTodoSources(ctx context.Context) (map[string]managerstore.TodoSource, error)
+	SetTodoSource(ctx context.Context, todoID string, src managerstore.TodoSource) error
 	StopTodoSourceReport(ctx context.Context, todoID string, at time.Time) (bool, error)
 	PlanTodoSourceReport(ctx context.Context, todoID, text string, due time.Time, fullReply bool, doneAt *time.Time) (bool, error)
 	ClaimTodoSourceReport(ctx context.Context, todoID string, now time.Time, maxAttempts int) (int, string, bool, bool, error)
@@ -101,7 +101,7 @@ type todoStore interface {
 }
 
 // The database keeps them: a Store that is it but lacked one of these would keep them in memory only.
-var _ todoStore = (*db.DB)(nil)
+var _ todoStore = (*managerstore.Store)(nil)
 
 // todoDB is the store the todos are in; nil: they live in memory only.
 func (s *Service) todoDB() todoStore { return storeOf[todoStore](s)() }
@@ -305,7 +305,7 @@ func (s *Service) quietTask(ctx context.Context, origin string) bool {
 }
 
 // removeTodo deletes todo id from the store and from memory (its agents' and spaces' links with it) and tells the
-// apps; db.ErrTodoNotFound when it is not there. The DELETE route and the code that must take back a todo it just
+// apps; managerstore.ErrTodoNotFound when it is not there. The DELETE route and the code that must take back a todo it just
 // made (a topic that turned out to be taken, feishu_thread_open.go) both go through it.
 func (s *Service) removeTodo(ctx context.Context, id string) error {
 	return s.removeTodoGuarded(ctx, id, nil)
@@ -315,7 +315,7 @@ func (s *Service) removeTodoGuarded(ctx context.Context, id string, allow func()
 	finishTodoWrite := s.todos.BeginWrite()
 	if allow != nil && !allow() {
 		finishTodoWrite()
-		return db.ErrTodoChanged
+		return managerstore.ErrTodoChanged
 	}
 	if st := s.todoDB(); st != nil {
 		if err := st.DeleteTodo(ctx, id); err != nil {
@@ -348,9 +348,9 @@ func (s *Service) createTodo(ctx context.Context, title, notes, origin, planID s
 	return s.newTodo(ctx, title, notes, origin, planID, s.quietTask(ctx, origin))
 }
 
-func (s *Service) taskTodoRow(ctx context.Context, id, title, notes, origin, planID, project string) db.TodoRow {
+func (s *Service) taskTodoRow(ctx context.Context, id, title, notes, origin, planID, project string) managerstore.TodoRow {
 	now := time.Now().UTC()
-	return db.TodoRow{ID: id, Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now,
+	return managerstore.TodoRow{ID: id, Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now,
 		Origin: origin, PlanID: planID, Quiet: s.quietTask(ctx, origin), Project: project}
 }
 
@@ -362,12 +362,12 @@ func (s *Service) newTodo(ctx context.Context, title, notes, origin, planID stri
 // newTodoAs is newTodo with the id given (a question's to-do has its card's, ask_todo.go).
 func (s *Service) newTodoAs(ctx context.Context, id, title, notes, origin, planID string, quiet bool) (Todo, error) {
 	now := time.Now().UTC()
-	return s.insertTodo(ctx, db.TodoRow{ID: id, Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now, Origin: origin, PlanID: planID,
+	return s.insertTodo(ctx, managerstore.TodoRow{ID: id, Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now, Origin: origin, PlanID: planID,
 		Quiet: quiet})
 }
 
 // insertTodo stores todo row, puts it in memory and tells the apps.
-func (s *Service) insertTodo(ctx context.Context, row db.TodoRow, bindings ...*repository.CreateBindings) (Todo, error) {
+func (s *Service) insertTodo(ctx context.Context, row managerstore.TodoRow, bindings ...*repository.CreateBindings) (Todo, error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return Todo{}, err
 	}
@@ -387,13 +387,13 @@ func (s *Service) insertTodo(ctx context.Context, row db.TodoRow, bindings ...*r
 
 // insertPiece is putNewTodo for a piece of a request: its links checked again and the row stored with the Todo write order
 // held, as editTodo writes them (todo_pieces.go).
-func (s *Service) insertPiece(ctx context.Context, row db.TodoRow, bindings ...*repository.CreateBindings) (Todo, error) {
+func (s *Service) insertPiece(ctx context.Context, row managerstore.TodoRow, bindings ...*repository.CreateBindings) (Todo, error) {
 	if f := s.pieceWriteHook; f != nil {
 		f(row.ID)
 	}
 	finishTodoWrite := s.todos.BeginWrite()
 	defer finishTodoWrite()
-	e, err := s.recheckPieces(ctx, "", db.TodoEdit{PartOf: &row.PartOf, After: &row.After})
+	e, err := s.recheckPieces(ctx, "", managerstore.TodoEdit{PartOf: &row.PartOf, After: &row.After})
 	if err != nil {
 		return Todo{}, err
 	}
@@ -405,7 +405,7 @@ func (s *Service) insertPiece(ctx context.Context, row db.TodoRow, bindings ...*
 }
 
 // putNewTodo is insertTodo's store write and memory, without telling anyone.
-func (s *Service) putNewTodo(ctx context.Context, row db.TodoRow, bindings ...*repository.CreateBindings) (Todo, error) {
+func (s *Service) putNewTodo(ctx context.Context, row managerstore.TodoRow, bindings ...*repository.CreateBindings) (Todo, error) {
 	if len(bindings) > 0 && bindings[0] != nil {
 		st, ok := s.store().(todoRepositoryStore)
 		if !ok {
@@ -480,7 +480,7 @@ func formatTodo(t Todo) Todo {
 				}
 			}
 		}
-		out.DoneBy = db.DoneByReview
+		out.DoneBy = managerstore.DoneByReview
 	}
 	if out.Spaces == nil {
 		out.Spaces = []TodoSpace{}
@@ -587,7 +587,7 @@ func (s *Service) todoView(ctx context.Context, id string) (json.RawMessage, err
 		return nil, err
 	}
 	if !ok {
-		return nil, db.ErrTodoNotFound
+		return nil, managerstore.ErrTodoNotFound
 	}
 	return json.Marshal(s.withBrief(formatTodo(t)))
 }
@@ -667,7 +667,7 @@ func (s *Service) closedTaskOf(ctx context.Context, mid, sid string) (Todo, bool
 // may open it again (closedTaskOf, routeToTaskAs). Older cancellations used done_by=review; the ledger keeps their
 // verdict. Cancelled tasks and ones the user closed stay theirs to reopen.
 func hubClosedTask(t *Todo) bool {
-	return t.Origin != "" && t.DoneAt != nil && (t.DoneBy == db.DoneByAuto || t.DoneBy == db.DoneByReview) &&
+	return t.Origin != "" && t.DoneAt != nil && (t.DoneBy == managerstore.DoneByAuto || t.DoneBy == managerstore.DoneByReview) &&
 		t.ReviewState() != reviewCancelled
 }
 
@@ -976,9 +976,9 @@ func (r roomTodos) Track(ctx context.Context, t roomagent.Tracked) (string, erro
 		above = t.Caller
 	}
 	now := time.Now().UTC()
-	row := db.TodoRow{ID: "todo_" + randomHex(8), Title: t.Title, CreatedAt: now, UpdatedAt: now, Origin: owner, RoomID: t.Room,
+	row := managerstore.TodoRow{ID: "todo_" + randomHex(8), Title: t.Title, CreatedAt: now, UpdatedAt: now, Origin: owner, RoomID: t.Room,
 		Notes:       i18n.T(s.lang(ctx), "assistant-roomagent.asked_note", i18n.Args{"text": i18n.Verbatim(t.Asked)}),
-		Responsible: &db.TodoResponsible{Kind: db.ResponsibleSession, Name: cmp.Or(t.Assistant, t.Room)}}
+		Responsible: &managerstore.TodoResponsible{Kind: managerstore.ResponsibleSession, Name: cmp.Or(t.Assistant, t.Room)}}
 	todo, err := s.insertTodo(ctx, row)
 	if err != nil {
 		return "", err
@@ -1127,7 +1127,7 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		var plan db.TodoEdit
+		var plan managerstore.TodoEdit
 		if setResp, respVal, err := responsible.ParsePatch(in.Responsible); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
@@ -1139,7 +1139,7 @@ func (s *Service) todoRoutes() {
 				apierr.Write(w, http.StatusForbidden, errors.New("only the owner can change request prerequisite enforcement"))
 				return
 			}
-			if kind == db.KindConcern && *in.RequireAcceptedAfter {
+			if kind == managerstore.KindConcern && *in.RequireAcceptedAfter {
 				apierr.Write(w, http.StatusBadRequest, errRequestGateRoot)
 				return
 			}
@@ -1162,7 +1162,7 @@ func (s *Service) todoRoutes() {
 			return
 		}
 		var resTodo Todo
-		if kind == db.KindConcern {
+		if kind == managerstore.KindConcern {
 			resTodo, err = s.createConcernWithImages(r.Context(), title, strings.TrimSpace(in.Notes), plan, images, bindings)
 		} else {
 			resTodo, err = s.createPlainTodoWithImages(r.Context(), title, in.Notes, plan, images, bindings)
@@ -1236,7 +1236,7 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("http-status.forbidden"))
 			return
 		}
-		e := db.TodoEdit{Title: in.Title, Notes: in.Notes, Done: in.Done, Pinned: in.Pinned, ExpectedUpdatedAt: in.ExpectedUpdatedAt}
+		e := managerstore.TodoEdit{Title: in.Title, Notes: in.Notes, Done: in.Done, Pinned: in.Pinned, ExpectedUpdatedAt: in.ExpectedUpdatedAt}
 		if in.RequireAcceptedAfter != nil && !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("only the owner can change request prerequisite enforcement"))
 			return
@@ -1268,7 +1268,7 @@ func (s *Service) todoRoutes() {
 		if err == nil && pieces.set() && cur.IsConcern() {
 			err = errors.New("a concern is no piece of a request")
 		}
-		var links db.TodoEdit
+		var links managerstore.TodoEdit
 		if err == nil {
 			links, err = s.checkPieces(r.Context(), id, pieces)
 		}
@@ -1279,13 +1279,13 @@ func (s *Service) todoRoutes() {
 		e.PartOf, e.After = links.PartOf, links.After
 		resTodo, err := s.editTodo(r.Context(), id, e)
 		if err != nil {
-			if errors.Is(err, db.ErrTodoNotFound) {
+			if errors.Is(err, managerstore.ErrTodoNotFound) {
 				apierr.Write(w, http.StatusNotFound, err)
-			} else if errors.Is(err, db.ErrTodoChanged) {
+			} else if errors.Is(err, managerstore.ErrTodoChanged) {
 				apierr.WriteCode(w, http.StatusConflict, "todo_action_changed", i18n.Err("assistant-reports.already_handled"))
 			} else if errors.Is(err, errOutsideDecisionPending) {
 				apierr.WriteCode(w, http.StatusConflict, "outside_decision_pending", err)
-			} else if errors.Is(err, db.ErrConcernUnreported) {
+			} else if errors.Is(err, managerstore.ErrConcernUnreported) {
 				apierr.Write(w, http.StatusConflict, err) // report its outcome instead: POST …/decisions {source: "reported"}
 			} else if pe := (*pieceError)(nil); errors.As(err, &pe) {
 				apierr.Write(w, http.StatusBadRequest, err) // another write changed the request since it was checked
@@ -1320,7 +1320,7 @@ func (s *Service) todoRoutes() {
 			return
 		}
 		if err := s.deleteTodo(r.Context(), id); err != nil {
-			if errors.Is(err, db.ErrTodoNotFound) {
+			if errors.Is(err, managerstore.ErrTodoNotFound) {
 				apierr.Write(w, http.StatusNotFound, err)
 			} else if errors.Is(err, errOutsideDecisionPending) {
 				apierr.WriteCode(w, http.StatusConflict, "outside_decision_pending", err)
@@ -1515,11 +1515,11 @@ func (s *Service) todoRoutes() {
 // todoErr answers a todo write that failed: no such todo 404, a done one 409, anything else 500.
 func todoErr(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, db.ErrTodoNotFound):
+	case errors.Is(err, managerstore.ErrTodoNotFound):
 		apierr.Write(w, http.StatusNotFound, err)
-	case errors.Is(err, db.ErrTodoCompleted):
+	case errors.Is(err, managerstore.ErrTodoCompleted):
 		apierr.Write(w, http.StatusConflict, err)
-	case errors.Is(err, db.ErrTodoAgentAssigned):
+	case errors.Is(err, managerstore.ErrTodoAgentAssigned):
 		apierr.WriteCode(w, http.StatusConflict, "todo_agent_link_conflict", i18n.Err("assistant-todos.agent_link_conflict"))
 	default:
 		apierr.Write(w, http.StatusInternalServerError, err)
@@ -1555,12 +1555,12 @@ func (s *Service) linkTodoSpace(ctx context.Context, todoID, mid, space string) 
 }
 
 // setTodoRow applies a row whose admission was decided by the caller or store.
-func (s *Service) setTodoRow(id string, row db.TodoRow) (Todo, [][2]string, bool) {
+func (s *Service) setTodoRow(id string, row managerstore.TodoRow) (Todo, [][2]string, bool) {
 	out, change, ok := s.publishTodoRow(id, row, nil)
 	return out, change.Released, ok
 }
 
-func (s *Service) publishTodoRow(id string, row db.TodoRow, ledger *Supervision) (Todo, todo.RowChange, bool) {
+func (s *Service) publishTodoRow(id string, row managerstore.TodoRow, ledger *Supervision) (Todo, todo.RowChange, bool) {
 	edit := s.todos.Edit()
 	change, ok := edit.ApplyRow(id, row)
 	if !ok {
@@ -1630,7 +1630,7 @@ func (s *Service) TodoSpaceRenamed(ctx context.Context, r TodoSpaceRenamed) {
 	todoRead.Close()
 	// The holder's links in an assistant space stay when the rename voids the space, in the same write (the store
 	// decides whether it does).
-	var keep db.KeptLinks
+	var keep managerstore.KeptLinks
 	if holder != "" {
 		keep = s.todos.WorkspaceLinksToKeep(holder, r.MachineID, oldKey, time.Now().UTC())
 	}
@@ -1841,7 +1841,7 @@ func (s *Service) lockTodoLedger() (unlock func()) {
 
 // closing completes c with what closing t at at writes beside its row: its ledger, ended by the verdict; the dependents
 // of a superseded to-do; and the open decisions whose answers would be dropped. lockTodoLedger is held.
-func (s *Service) closing(t Todo, c db.Close, at time.Time) db.Close {
+func (s *Service) closing(t Todo, c managerstore.Close, at time.Time) managerstore.Close {
 	if v := t.Supervision.Clone(); v != nil {
 		v.Close(c.By, at)
 		row := v.Row(t.ID)
@@ -1883,7 +1883,7 @@ func (s *Service) followers(old, successor string) map[string][]string {
 // writeClose closes to-do id by c in one write (db.CloseTodo), and memory follows it. still, given, is asked with the
 // writers held: false closes nothing. follow, nil when nothing closed, runs what comes of the close (closed); a caller
 // that still has to record something about it calls it after that.
-func (s *Service) writeClose(ctx context.Context, id string, c db.Close, still func(Todo) bool) (follow func(context.Context), err error) {
+func (s *Service) writeClose(ctx context.Context, id string, c managerstore.Close, still func(Todo) bool) (follow func(context.Context), err error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return nil, err
 	}
@@ -1891,7 +1891,7 @@ func (s *Service) writeClose(ctx context.Context, id string, c db.Close, still f
 	defer unlock()
 	t, ok := s.todoNow(id)
 	if !ok {
-		return nil, db.ErrTodoNotFound
+		return nil, managerstore.ErrTodoNotFound
 	}
 	if still != nil && !still(t) {
 		return nil, nil
@@ -1904,8 +1904,8 @@ func (s *Service) writeClose(ctx context.Context, id string, c db.Close, still f
 }
 
 // commitClose commits close c of t, whose ledger v it ends with it, and returns the closed row; nil when it did not close
-// (db.Close.Apply). lockTodoLedger is held.
-func (s *Service) commitClose(ctx context.Context, t Todo, v *Supervision, c *db.Close, at time.Time) (*db.TodoRow, error) {
+// (managerstore.Close.Apply). lockTodoLedger is held.
+func (s *Service) commitClose(ctx context.Context, t Todo, v *Supervision, c *managerstore.Close, at time.Time) (*managerstore.TodoRow, error) {
 	t.Supervision = v
 	*c = s.closing(t, *c, at)
 	st := s.todoDB()
@@ -1924,7 +1924,7 @@ func (s *Service) commitClose(ctx context.Context, t Todo, v *Supervision, c *db
 }
 
 // closeTodo is writeClose with what comes of the close, and whether it closed the to-do.
-func (s *Service) closeTodo(ctx context.Context, id string, c db.Close, still func(Todo) bool) (bool, error) {
+func (s *Service) closeTodo(ctx context.Context, id string, c managerstore.Close, still func(Todo) bool) (bool, error) {
 	follow, err := s.writeClose(ctx, id, c, still)
 	if err != nil || follow == nil {
 		return false, err
@@ -1935,7 +1935,7 @@ func (s *Service) closeTodo(ctx context.Context, id string, c db.Close, still fu
 
 // publishClose has memory follow the committed close c of to-do id (lockTodoLedger held), and returns what comes of it,
 // to run once the writers are let go.
-func (s *Service) publishClose(id string, row db.TodoRow, c db.Close) func(context.Context) {
+func (s *Service) publishClose(id string, row managerstore.TodoRow, c managerstore.Close) func(context.Context) {
 	todoEdit := s.todos.Edit()
 	for dependent, after := range c.After {
 		if t := todoEdit.Item(dependent); t != nil {
@@ -1968,11 +1968,11 @@ func (s *Service) publishClose(id string, row db.TodoRow, c db.Close) func(conte
 // or superseded one stops its Agents, whose cards end with them; any other only ends the cards they still show, so an
 // approval left open counts as not given. Its dependents, its parent, its workspace, its supervisor Agent and whoever
 // asked for it go on from here.
-func (s *Service) closed(ctx context.Context, before Todo, row db.TodoRow) {
+func (s *Service) closed(ctx context.Context, before Todo, row managerstore.TodoRow) {
 	if before.DoneAt != nil {
 		return
 	}
-	satisfied := row.DoneBy != db.DoneByCancelled && row.DoneBy != db.DoneBySuperseded
+	satisfied := row.DoneBy != managerstore.DoneByCancelled && row.DoneBy != managerstore.DoneBySuperseded
 	if satisfied {
 		for _, a := range before.Agents {
 			if a.Active() && a.SessionID != "" && !isTodoSupervisorRow(before, a) {
@@ -1989,9 +1989,9 @@ func (s *Service) closed(ctx context.Context, before Todo, row db.TodoRow) {
 	s.evaluateTodoAfterDependents(ctx, before.ID)
 	s.kickAdmissionQueue() // its Agent may be free for the next task planned for it
 	s.evaluateParentCloseoutForChild(ctx, before.ID)
-	if t, ok := s.todoNow(before.ID); ok && (row.DoneBy == db.DoneByReview || row.DoneBy == db.DoneByCancelled) {
+	if t, ok := s.todoNow(before.ID); ok && (row.DoneBy == managerstore.DoneByReview || row.DoneBy == managerstore.DoneByCancelled) {
 		// A side conversation's task the main conversation supervised: the planning conversation hears it ended (#4669).
-		go s.taskEndedNotice(context.WithoutCancel(ctx), t, row.DoneBy == db.DoneByReview, row.DoneReason)
+		go s.taskEndedNotice(context.WithoutCancel(ctx), t, row.DoneBy == managerstore.DoneByReview, row.DoneReason)
 	}
 }
 
@@ -1999,10 +1999,10 @@ func (s *Service) closed(ctx context.Context, before Todo, row db.TodoRow) {
 // owner got there first (done it, reopened it), it is gone, or it is a concern. A still check, given, runs with the
 // writers held and closes nothing when it says no.
 func (s *Service) autoDoneTodo(ctx context.Context, id, reason string, work time.Time, still ...func() bool) (bool, error) {
-	done, err := s.closeTodo(ctx, id, db.Close{By: db.DoneByAuto, Reason: reason, WorkSince: &work}, func(Todo) bool {
+	done, err := s.closeTodo(ctx, id, managerstore.Close{By: managerstore.DoneByAuto, Reason: reason, WorkSince: &work}, func(Todo) bool {
 		return len(still) == 0 || still[0]()
 	})
-	if errors.Is(err, db.ErrTodoNotFound) {
+	if errors.Is(err, managerstore.ErrTodoNotFound) {
 		return false, nil
 	}
 	return done, err
@@ -2018,7 +2018,7 @@ func (s *Service) reopenTodo(ctx context.Context, id string) error {
 		return nil
 	}
 	open := false
-	_, err := s.editTodo(ctx, id, db.TodoEdit{Done: &open})
+	_, err := s.editTodo(ctx, id, managerstore.TodoEdit{Done: &open})
 	return err
 }
 
@@ -2030,13 +2030,13 @@ func (s *Service) reopenFailedTodo(ctx context.Context, id string) (Todo, bool, 
 		return Todo{}, false, err
 	}
 	open := false
-	out, err := s.editTodoGuarded(ctx, id, db.TodoEdit{Done: &open, Retry: true}, func(t Todo) error {
+	out, err := s.editTodoGuarded(ctx, id, managerstore.TodoEdit{Done: &open, Retry: true}, func(t Todo) error {
 		if !t.FailedStart() {
-			return db.ErrTodoChanged
+			return managerstore.ErrTodoChanged
 		}
 		return nil
 	})
-	if errors.Is(err, db.ErrTodoChanged) {
+	if errors.Is(err, managerstore.ErrTodoChanged) {
 		cur, _ := s.todoNow(id)
 		return formatTodo(cur), false, nil
 	}

@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devices/rollout"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -258,15 +258,15 @@ type nodeStates struct {
 	puts int
 }
 
-func (s *nodeStates) PutNodeSession(context.Context, string, string, db.NodeSession) error {
+func (s *nodeStates) PutNodeSession(context.Context, string, string, managerstore.NodeSession) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.puts++
 	return nil
 }
 
-func (s *nodeStates) NodeSessions(context.Context, string) (map[string]db.NodeSession, error) {
-	return map[string]db.NodeSession{"s1": {}}, nil
+func (s *nodeStates) NodeSessions(context.Context, string) (map[string]managerstore.NodeSession, error) {
+	return map[string]managerstore.NodeSession{"s1": {}}, nil
 }
 
 // A node's requests: what is the manager's it answers (its sessions' state, the assistant's own), the rest goes to

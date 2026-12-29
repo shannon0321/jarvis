@@ -16,7 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -66,7 +66,7 @@ type forkProjectionDevices struct {
 
 func (d forkProjectionDevices) Session(string, string) (proto.Session, bool) { return d.row, true }
 
-func activatePair(t *testing.T, d *db.DB) *db.LogicalConversation {
+func activatePair(t *testing.T, d *managerstore.Store) *managerstore.LogicalConversation {
 	t.Helper()
 	ctx := t.Context()
 	if err := d.ActivateConversationSegment(ctx, "server", "side-chat", "operation", 1); err != nil {
@@ -101,8 +101,8 @@ func TestLogicalSummaryWaitsOnPausedFakeModel(t *testing.T) {
 }
 
 func TestLogicalOperationReceiptIsScopedToConversation(t *testing.T) {
-	first := &db.LogicalConversation{MachineID: "m", SessionID: "first"}
-	second := &db.LogicalConversation{MachineID: "m", SessionID: "second"}
+	first := &managerstore.LogicalConversation{MachineID: "m", SessionID: "first"}
+	second := &managerstore.LogicalConversation{MachineID: "m", SessionID: "second"}
 	if logicalNodeOperation(first, "same-id") == logicalNodeOperation(second, "same-id") {
 		t.Fatal("two conversations shared a physical start receipt")
 	}
@@ -246,12 +246,12 @@ func TestPersonaRelaysKeepTheirDirectClientReceipts(t *testing.T) {
 	}
 }
 
-func logicalPair(t *testing.T, engine string, source ...string) (*Service, *fakeHub, *db.DB, *db.LogicalConversation) {
+func logicalPair(t *testing.T, engine string, source ...string) (*Service, *fakeHub, *managerstore.Store, *managerstore.LogicalConversation) {
 	t.Helper()
 	return logicalPairAt(t, 6, engine, source...)
 }
 
-func logicalPairAt(t *testing.T, end int, engine string, source ...string) (*Service, *fakeHub, *db.DB, *db.LogicalConversation) {
+func logicalPairAt(t *testing.T, end int, engine string, source ...string) (*Service, *fakeHub, *managerstore.Store, *managerstore.LogicalConversation) {
 	t.Helper()
 	s, f, d, _ := historyFixture(t, func(string, ...any) {})
 	src := "claude"
@@ -267,7 +267,7 @@ func logicalPairAt(t *testing.T, end int, engine string, source ...string) (*Ser
 		t.Fatal(err)
 	}
 	p, _ := json.Marshal(logicalSwitchRequest{OperationID: "operation", ExpectedEpoch: 1, MachineID: "server", Launcher: engine, Model: "target-model", Effort: "medium"})
-	if err := d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{OperationID: "operation", ExpectedEpoch: 1, SourceSegment: "one", Request: p}); err != nil {
+	if err := d.BeginConversationSwitch(ctx, "server", "side-chat", managerstore.ConversationSwitch{OperationID: "operation", ExpectedEpoch: 1, SourceSegment: "one", Request: p}); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "operation", json.RawMessage(`{"summary":"fake source summary","recent":[{"role":"user","text":"same conversation"}]}`)); err != nil {
@@ -283,12 +283,12 @@ func logicalPairAt(t *testing.T, end int, engine string, source ...string) (*Ser
 	return s, f, d, c
 }
 
-func idleRolloverHistory(t *testing.T) (*Service, *fakeHub, *db.DB, *db.LogicalConversation, *historyRuntime) {
+func idleRolloverHistory(t *testing.T) (*Service, *fakeHub, *managerstore.Store, *managerstore.LogicalConversation, *historyRuntime) {
 	t.Helper()
 	s, f, d, old := historyFixture(t, func(string, ...any) {})
 	ctx := t.Context()
 	const machine, session, operation = "server", "main-chat", "rov_example"
-	op := db.ConversationSwitch{OperationID: operation, ExpectedEpoch: 1, SourceSegment: "root", Request: json.RawMessage(`{"automatic":true}`)}
+	op := managerstore.ConversationSwitch{OperationID: operation, ExpectedEpoch: 1, SourceSegment: "root", Request: json.RawMessage(`{"automatic":true}`)}
 	target := conversationlog.Segment{ID: operation, MachineID: machine, SessionID: "rolled-chat", Engine: "agy"}
 	check := func(err error) {
 		t.Helper()

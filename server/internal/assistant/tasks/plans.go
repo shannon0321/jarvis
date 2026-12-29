@@ -9,52 +9,52 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 )
 
 type PlanStore interface {
-	CreateTaskPlan(context.Context, db.TaskPlanRow) error
-	TaskPlan(context.Context, string) (*db.TaskPlanRow, error)
-	TaskPlans(context.Context, string) ([]db.TaskPlanRow, error)
+	CreateTaskPlan(context.Context, managerstore.TaskPlanRow) error
+	TaskPlan(context.Context, string) (*managerstore.TaskPlanRow, error)
+	TaskPlans(context.Context, string) ([]managerstore.TaskPlanRow, error)
 	UpdateTaskPlan(context.Context, string, string, string, json.RawMessage, time.Time) (bool, error)
 }
 
 type PlanTaskEditor interface {
-	EditStartedPlanTask(context.Context, string, int, func(json.RawMessage) (json.RawMessage, error)) (*db.TaskPlanRow, error)
+	EditStartedPlanTask(context.Context, string, int, func(json.RawMessage) (json.RawMessage, error)) (*managerstore.TaskPlanRow, error)
 }
 
 var ErrPlanNotFound = errors.New("plan not found")
 
-func (d *Domain) SavePlan(ctx context.Context, row db.TaskPlanRow) error {
+func (d *Domain) SavePlan(ctx context.Context, row managerstore.TaskPlanRow) error {
 	return d.plans().CreateTaskPlan(ctx, row)
 }
 
-func (d *Domain) LoadPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) {
+func (d *Domain) LoadPlan(ctx context.Context, id string) (*managerstore.TaskPlanRow, error) {
 	row, err := d.plans().TaskPlan(ctx, id)
-	if errors.Is(err, db.ErrTaskPlanNotFound) || (err == nil && row == nil) {
+	if errors.Is(err, managerstore.ErrTaskPlanNotFound) || (err == nil && row == nil) {
 		return nil, ErrPlanNotFound
 	}
 	return row, err
 }
 
-func (d *Domain) ConversationPlans(ctx context.Context, conversation string) ([]db.TaskPlanRow, error) {
+func (d *Domain) ConversationPlans(ctx context.Context, conversation string) ([]managerstore.TaskPlanRow, error) {
 	return d.plans().TaskPlans(ctx, conversation)
 }
 
 // MovePlan changes the plan only when its persisted state matches from.
-func (d *Domain) MovePlan(ctx context.Context, row db.TaskPlanRow, from string) (bool, error) {
+func (d *Domain) MovePlan(ctx context.Context, row managerstore.TaskPlanRow, from string) (bool, error) {
 	return d.plans().UpdateTaskPlan(ctx, row.ID, from, row.State, row.Tasks, row.UpdatedAt)
 }
 
 // EditPlanTask preserves the store's atomic per-task edit when the store supports it.
-func (d *Domain) EditPlanTask(ctx context.Context, id string, index int, edit func(json.RawMessage) (json.RawMessage, error)) (*db.TaskPlanRow, bool, error) {
+func (d *Domain) EditPlanTask(ctx context.Context, id string, index int, edit func(json.RawMessage) (json.RawMessage, error)) (*managerstore.TaskPlanRow, bool, error) {
 	editor, ok := d.plans().(PlanTaskEditor)
 	if !ok {
 		return nil, false, nil
 	}
 	row, err := editor.EditStartedPlanTask(ctx, id, index, edit)
-	if errors.Is(err, db.ErrTaskPlanNotFound) {
+	if errors.Is(err, managerstore.ErrTaskPlanNotFound) {
 		err = ErrPlanNotFound
 	}
 	return row, true, err

@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/responsible"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestTodoResponsibleAPIAndPersistence(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		// Create with a session responsible party (kind lowercased, fields trimmed).
 		w := e.must("POST", "/api/v1/todos", `{"title":"Monitor rollout","responsible":{"kind":" Session ","name":" deploy-watch ","machine_id":" host-1 ","session_id":" sess-9 "}}`)
 		var created struct{ Todo Todo }
@@ -20,7 +20,7 @@ func TestTodoResponsibleAPIAndPersistence(t *testing.T) {
 			t.Fatalf("decode create: %v (%s)", err, w.Body)
 		}
 		wantSession := TodoResponsible{
-			Kind:      db.ResponsibleSession,
+			Kind:      managerstore.ResponsibleSession,
 			Name:      "deploy-watch",
 			MachineID: "host-1",
 			SessionID: "sess-9",
@@ -86,7 +86,7 @@ func TestTodoResponsibleAPIAndPersistence(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &updated); err != nil {
 			t.Fatalf("decode patch person: %v", err)
 		}
-		wantPerson := TodoResponsible{Kind: db.ResponsiblePerson, Name: "Jordan"}
+		wantPerson := TodoResponsible{Kind: managerstore.ResponsiblePerson, Name: "Jordan"}
 		if updated.Todo.Responsible == nil || *updated.Todo.Responsible != wantPerson {
 			t.Fatalf("updated responsible = %+v, want %+v", updated.Todo.Responsible, wantPerson)
 		}

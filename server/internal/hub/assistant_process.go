@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/procs"
@@ -187,7 +187,7 @@ func AssistantToken(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	database, err := db.Open(ctx, path, db.HubSet)
+	database, err := hubstore.Open(ctx, path)
 	if err != nil {
 		return err
 	}

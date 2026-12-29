@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -12,7 +12,7 @@ func TestA2ALaunchLineagePreservesTheImmediateParentAcrossMachines(t *testing.T)
 	t.Parallel()
 	root := Ref{"first", "worker"}
 	started := time.Unix(100, 0)
-	rows := []db.A2ALaunchOrigin{
+	rows := []managerstore.A2ALaunchOrigin{
 		{Machine: "second", Session: "peer", ParentMachine: root.Machine, ParentSession: root.Session, Created: started},
 		{Machine: "third", Session: "nested", ParentMachine: "second", ParentSession: "peer", Created: started.Add(time.Second)},
 	}

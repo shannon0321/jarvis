@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type fakeClock struct {
@@ -155,7 +155,7 @@ func (p *peerServer) seen() []recorded {
 
 type fixture struct {
 	d      *Domain
-	st     *db.DB
+	st     *managerstore.Store
 	clock  *fakeClock
 	router *fakeRouter
 	inbox  *fakeInbox
@@ -164,7 +164,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	st, err := db.Open(context.Background(), dbtest.Path(t), db.ManagerSet)
+	st, err := managerstore.Open(context.Background(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

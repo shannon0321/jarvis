@@ -15,7 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpscript"
@@ -442,7 +442,7 @@ func TestAToolPolicyThatCannotBeAppliedLeavesOnlyTheFloor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			database := todoTestDB(t)
-			if _, err := database.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", broken[0], 0); err != nil {
+			if _, err := database.CommitExtensionBrick(ctx, managerstore.BrickPolicy, "roles", broken[0], 0); err != nil {
 				t.Fatal(err)
 			}
 			for _, change := range broken[1:] {
@@ -500,7 +500,7 @@ func TestAToolPolicyThatCannotBeAppliedLeavesOnlyTheFloor(t *testing.T) {
 // is never given beyond what its giver holds; once removed, its Agents keep their floor alone.
 func TestDerivedRolesBoundEveryAgentTheyAreGivenTo(t *testing.T) {
 	database := todoTestDB(t)
-	store := &a2aLaunchTestStore{DB: database}
+	store := &a2aLaunchTestStore{Store: database}
 	s, f := newQuietServiceOn(t, store)
 	store.process = s.agents.ProcessMessage
 	ctx := t.Context()

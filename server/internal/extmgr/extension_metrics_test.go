@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 	"github.com/shannon0321/jarvis/server/internal/extension/host"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
@@ -218,13 +218,13 @@ func (s *metricsMemStore) PutExtensionMetrics(_ context.Context, id string, star
 	return nil
 }
 
-func (s *metricsMemStore) ExtensionMetrics(_ context.Context, id string, since time.Time) ([]db.ExtensionMetricsRow, error) {
+func (s *metricsMemStore) ExtensionMetrics(_ context.Context, id string, since time.Time) ([]managerstore.ExtensionMetricsRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []db.ExtensionMetricsRow
+	var out []managerstore.ExtensionMetricsRow
 	for start, data := range s.rows[id] {
 		if !start.Before(since) {
-			out = append(out, db.ExtensionMetricsRow{Extension: id, Start: start, Data: data})
+			out = append(out, managerstore.ExtensionMetricsRow{Extension: id, Start: start, Data: data})
 		}
 	}
 	return out, nil

@@ -10,7 +10,7 @@ import (
 	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/toolpriority"
 )
@@ -87,9 +87,9 @@ func (q Query) paging(filters ...string) pageQuery {
 // snapshot is what one read gathers, once.
 type snapshot struct {
 	kinds     map[string]KindCatalog
-	policy    *db.ExtensionBrick
-	sources   []db.ExtensionBrick
-	hooks     []db.ExtensionBrick
+	policy    *managerstore.ExtensionBrick
+	sources   []managerstore.ExtensionBrick
+	hooks     []managerstore.ExtensionBrick
 	rules     []Rule
 	computers []Computer
 	facts     *wiringstore.InboxFacts
@@ -105,17 +105,17 @@ func (d *Domain) collect(ctx context.Context) (snapshot, error) {
 		s.kinds[kind] = c
 	}
 	if st := d.deps.Store(); st != nil {
-		b, found, err := st.ExtensionBrick(ctx, db.BrickPolicy, "roles")
+		b, found, err := st.ExtensionBrick(ctx, managerstore.BrickPolicy, "roles")
 		if err != nil {
 			return s, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
 		if found {
 			s.policy = &b
 		}
-		if s.sources, err = st.ExtensionBricks(ctx, db.BrickSource); err != nil {
+		if s.sources, err = st.ExtensionBricks(ctx, managerstore.BrickSource); err != nil {
 			return s, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
-		if s.hooks, err = st.ExtensionBricks(ctx, db.BrickHook); err != nil {
+		if s.hooks, err = st.ExtensionBricks(ctx, managerstore.BrickHook); err != nil {
 			return s, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
 	}
@@ -135,7 +135,7 @@ func (d *Domain) collect(ctx context.Context) (snapshot, error) {
 
 // declaredRules are every rule the manager can read, with the store's, by where they are declared, each place's in its
 // own order: the order the hooks read them in.
-func (d *Domain) declaredRules(ctx context.Context, bricks []db.ExtensionBrick) []Rule {
+func (d *Domain) declaredRules(ctx context.Context, bricks []managerstore.ExtensionBrick) []Rule {
 	rules, err := d.deps.Rules.Rules(ctx)
 	if err != nil {
 		d.deps.Logf("wiring: hook rules: %v", err)
@@ -161,10 +161,10 @@ func (s snapshot) allHooksPaused() bool {
 	return ok && b.Paused
 }
 
-func (s snapshot) hookBrick(id string) (db.ExtensionBrick, bool) {
-	i := slices.IndexFunc(s.hooks, func(b db.ExtensionBrick) bool { return b.ID == id })
+func (s snapshot) hookBrick(id string) (managerstore.ExtensionBrick, bool) {
+	i := slices.IndexFunc(s.hooks, func(b managerstore.ExtensionBrick) bool { return b.ID == id })
 	if i < 0 {
-		return db.ExtensionBrick{}, false
+		return managerstore.ExtensionBrick{}, false
 	}
 	return s.hooks[i], true
 }
@@ -231,7 +231,7 @@ func (d *Domain) header(s snapshot, selected KindCatalog) assistantwire.Wiring {
 	return out
 }
 
-func (d *Domain) activation(b db.ExtensionBrick) *assistantwire.WiringActivation {
+func (d *Domain) activation(b managerstore.ExtensionBrick) *assistantwire.WiringActivation {
 	a := &assistantwire.WiringActivation{ActivationState: b.State(d.deps.CardLive(b.Kind, b.PendingCardID)), Paused: b.Paused}
 	if b.Approved() {
 		a.ActiveRevision = b.Revision
@@ -275,9 +275,9 @@ func (d *Domain) alerts(out *assistantwire.Wiring, s snapshot) {
 		tripped := len(trippedLinks)
 		for _, b := range slices.Concat(s.sources, s.hooks, policyBricks(s.policy)) {
 			switch b.State(d.deps.CardLive(b.Kind, b.PendingCardID)) {
-			case db.BrickAwaitingApproval:
+			case managerstore.BrickAwaitingApproval:
 				awaiting++
-			case db.BrickDefinitionChanged:
+			case managerstore.BrickDefinitionChanged:
 				changed++
 			}
 		}
@@ -325,11 +325,11 @@ func (d *Domain) alerts(out *assistantwire.Wiring, s snapshot) {
 	}
 }
 
-func policyBricks(b *db.ExtensionBrick) []db.ExtensionBrick {
+func policyBricks(b *managerstore.ExtensionBrick) []managerstore.ExtensionBrick {
 	if b == nil {
 		return nil
 	}
-	return []db.ExtensionBrick{*b}
+	return []managerstore.ExtensionBrick{*b}
 }
 
 // revisions name what is configured (the definitions, their pauses aside) and what is declared, so that neither moves

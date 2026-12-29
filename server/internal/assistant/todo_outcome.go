@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/mdtext"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -49,8 +49,8 @@ func outcomeKey(todoID string, doneAt time.Time) string {
 }
 
 // completionOfDecision recognizes only the rows written by outcomeDecisions, not manual or extension outcome notes.
-func completionOfDecision(d db.TodoDecisionRow) (time.Time, bool) {
-	if d.Source != db.DecisionOutcome {
+func completionOfDecision(d managerstore.TodoDecisionRow) (time.Time, bool) {
+	if d.Source != managerstore.DecisionOutcome {
 		return time.Time{}, false
 	}
 	key, ok := strings.CutPrefix(d.SourceMessage, "outcome:"+d.TodoID+":")
@@ -65,12 +65,12 @@ func completionOfDecision(d db.TodoDecisionRow) (time.Time, bool) {
 	return at, err == nil
 }
 
-func earlierPhase(t Todo, d db.TodoDecisionRow) (time.Time, bool) {
+func earlierPhase(t Todo, d managerstore.TodoDecisionRow) (time.Time, bool) {
 	at, ok := completionOfDecision(d)
 	return at, ok && (t.DoneAt == nil || !at.Truncate(time.Microsecond).Equal(t.DoneAt.Truncate(time.Microsecond)))
 }
 
-func earlierOutcomeSummary(t Todo, d db.TodoDecisionRow) (time.Time, bool) {
+func earlierOutcomeSummary(t Todo, d managerstore.TodoDecisionRow) (time.Time, bool) {
 	at, earlier := earlierPhase(t, d)
 	return at, earlier && strings.HasSuffix(d.SourceMessage, "#o")
 }
@@ -129,7 +129,7 @@ func (s *Service) recordTaskOutcome(t Todo, doneAt time.Time) {
 		ctx, cancel := context.WithTimeout(context.Background(), outcomeWriteTimeout)
 		err := s.outcomeDecisions(ctx, t, key, agents[0], out)
 		cancel()
-		if err == nil || errors.Is(err, db.ErrTodoNotFound) {
+		if err == nil || errors.Is(err, managerstore.ErrTodoNotFound) {
 			recorded = true
 			return
 		}
@@ -246,10 +246,10 @@ func (s *Service) outcomeDecisions(ctx context.Context, t Todo, key string, by o
 		rows = append(rows, row{q: i18n.T(l, "assistant-tasks.outcome_pitfall"), c: p, id: "p" + string(rune('1'+i))})
 	}
 	at := decisionNow()
-	batch := make([]db.TodoDecisionRow, 0, len(rows))
+	batch := make([]managerstore.TodoDecisionRow, 0, len(rows))
 	for i, r := range rows {
-		batch = append(batch, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: t.ID, Question: decisionText(r.q),
-			Choice: decisionText(r.c), Reason: decisionText(r.r), Source: db.DecisionOutcome, SourceMachine: by.MachineID,
+		batch = append(batch, managerstore.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: t.ID, Question: decisionText(r.q),
+			Choice: decisionText(r.c), Reason: decisionText(r.r), Source: managerstore.DecisionOutcome, SourceMachine: by.MachineID,
 			SourceSession: by.SessionID, SourceMessage: key + "#" + r.id, CreatedAt: at.Add(time.Duration(i) * time.Microsecond)})
 	}
 	inserted, err := st.CommitTodoOutcome(ctx, t.ID, key, batch)

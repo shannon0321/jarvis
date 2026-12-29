@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/a2aclient"
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/egressguard"
 )
 
@@ -25,7 +25,7 @@ import (
 const maxSecretLen = 8192
 
 // credentialSummary is a credential as the API shows it.
-func credentialSummary(c db.A2ACredential, endpoint string) CredentialSummary {
+func credentialSummary(c managerstore.A2ACredential, endpoint string) CredentialSummary {
 	var cfg credentialConfig
 	_ = json.Unmarshal(c.Config, &cfg)
 	out := CredentialSummary{SchemeID: c.SchemeID, Kind: c.Kind, HasCredential: c.SecretSealed != "",
@@ -83,7 +83,7 @@ func (d *Domain) PutCredential(ctx context.Context, id, schemeID string, req Cre
 		return CredentialSummary{}, badRequest("the peer has no interface address")
 	}
 	now := d.now()
-	c := db.A2ACredential{PeerID: p.ID, SchemeID: schemeID, Kind: kind, InterfaceOrigin: egressguard.Origin(iface),
+	c := managerstore.A2ACredential{PeerID: p.ID, SchemeID: schemeID, Kind: kind, InterfaceOrigin: egressguard.Origin(iface),
 		CreatedAt: now, UpdatedAt: now}
 	var cfg credentialConfig
 	secret := ""
@@ -130,7 +130,7 @@ func (d *Domain) PutCredential(ctx context.Context, id, schemeID string, req Cre
 		return CredentialSummary{}, newError(http.StatusServiceUnavailable, CodeUnavailable, "the credential could not be sealed")
 	}
 	c.Fingerprint, c.Config = a2aclient.Fingerprint(secret), mustJSON(cfg)
-	if err := replaceConnection(ctx, st, &p, func(tx *db.PeerA2ATx) error { return tx.PutA2ACredential(c) }); err != nil {
+	if err := replaceConnection(ctx, st, &p, func(tx *managerstore.PeerA2ATx) error { return tx.PutA2ACredential(c) }); err != nil {
 		return CredentialSummary{}, err
 	}
 	return credentialSummary(c, p.EndpointURL), nil
@@ -152,7 +152,7 @@ func (d *Domain) DeleteCredential(ctx context.Context, id, schemeID string) erro
 	if decodeV1(p).Managed {
 		return errStaleConnection
 	}
-	return replaceConnection(ctx, st, &p, func(tx *db.PeerA2ATx) error {
+	return replaceConnection(ctx, st, &p, func(tx *managerstore.PeerA2ATx) error {
 		removed, err := tx.DeleteA2ACredential(id, schemeID)
 		if err != nil {
 			return err
@@ -166,7 +166,7 @@ func (d *Domain) DeleteCredential(ctx context.Context, id, schemeID string) erro
 
 // credentialFor resolves the credential a request to a standard peer carries: for the first security requirement
 // of the card (or any scheme when it names none) whose one scheme has a stored credential. nil when it has none.
-func (d *Domain) credentialFor(ctx context.Context, st Store, p db.A2APeer, card a2awire.AgentCard) (*a2aclient.Credential, error) {
+func (d *Domain) credentialFor(ctx context.Context, st Store, p managerstore.A2APeer, card a2awire.AgentCard) (*a2aclient.Credential, error) {
 	if len(card.SecuritySchemes) == 0 {
 		return nil, nil
 	}
@@ -174,7 +174,7 @@ func (d *Domain) credentialFor(ctx context.Context, st Store, p db.A2APeer, card
 	if err != nil || len(stored) == 0 {
 		return nil, err
 	}
-	byScheme := map[string]db.A2ACredential{}
+	byScheme := map[string]managerstore.A2ACredential{}
 	for _, c := range stored {
 		byScheme[c.SchemeID] = c
 	}
@@ -201,7 +201,7 @@ func (d *Domain) credentialFor(ctx context.Context, st Store, p db.A2APeer, card
 	return nil, nil
 }
 
-func (d *Domain) openCredential(p db.A2APeer, c db.A2ACredential) (*a2aclient.Credential, error) {
+func (d *Domain) openCredential(p managerstore.A2APeer, c managerstore.A2ACredential) (*a2aclient.Credential, error) {
 	s := d.sealer()
 	if s == nil {
 		return nil, newError(http.StatusServiceUnavailable, CodeUnavailable, "the secret key that opens credentials is unavailable")
@@ -228,7 +228,7 @@ func (d *Domain) openCredential(p db.A2APeer, c db.A2ACredential) (*a2aclient.Cr
 // tokenCache keeps an OAuth credential's access token sealed in its row.
 type tokenCache struct {
 	d      *Domain
-	peer   db.A2APeer
+	peer   managerstore.A2APeer
 	scheme string
 }
 
@@ -274,7 +274,7 @@ func (t tokenCache) Store(ctx context.Context, tok a2aclient.Token) error {
 	if err != nil {
 		return err
 	}
-	return st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	return st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		if err := current(tx, t.peer); err != nil {
 			return err
 		}
@@ -283,7 +283,7 @@ func (t tokenCache) Store(ctx context.Context, tok a2aclient.Token) error {
 }
 
 // standardClient is the A2A client of a standard peer's approved interface, with its credential.
-func (d *Domain) standardClient(p db.A2APeer, cred *a2aclient.Credential) (*a2aclient.Client, error) {
+func (d *Domain) standardClient(p managerstore.A2APeer, cred *a2aclient.Credential) (*a2aclient.Client, error) {
 	v := decodeV1(p)
 	if _, err := egressguard.CheckURL(p.EndpointURL, d.egress(p.EgressPolicy, egressguard.Options{})); err != nil {
 		return nil, newError(http.StatusBadGateway, CodeEgressRefused, "the agent's interface is refused: "+err.Error())
@@ -295,7 +295,7 @@ func (d *Domain) standardClient(p db.A2APeer, cred *a2aclient.Credential) (*a2ac
 }
 
 // clientFor is the client of a standard peer with its resolved credential.
-func (d *Domain) clientFor(ctx context.Context, p db.A2APeer) (*a2aclient.Client, error) {
+func (d *Domain) clientFor(ctx context.Context, p managerstore.A2APeer) (*a2aclient.Client, error) {
 	st, err := d.store()
 	if err != nil {
 		return nil, err

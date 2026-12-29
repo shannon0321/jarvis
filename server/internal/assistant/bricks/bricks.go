@@ -21,7 +21,7 @@ import (
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -86,10 +86,10 @@ type Policy interface {
 
 // Store keeps the bricks (db.DB).
 type Store interface {
-	ExtensionBrick(ctx context.Context, kind, id string) (db.ExtensionBrick, bool, error)
-	CommitExtensionBrick(ctx context.Context, kind, id, body string, revision int64) (db.ExtensionBrick, error)
-	StageExtensionBrick(ctx context.Context, kind, id, body, cardID string, revision int64) (db.ExtensionBrick, error)
-	PromoteExtensionBrick(ctx context.Context, kind, id, cardID, digest string, revision int64) (db.ExtensionBrick, error)
+	ExtensionBrick(ctx context.Context, kind, id string) (managerstore.ExtensionBrick, bool, error)
+	CommitExtensionBrick(ctx context.Context, kind, id, body string, revision int64) (managerstore.ExtensionBrick, error)
+	StageExtensionBrick(ctx context.Context, kind, id, body, cardID string, revision int64) (managerstore.ExtensionBrick, error)
+	PromoteExtensionBrick(ctx context.Context, kind, id, cardID, digest string, revision int64) (managerstore.ExtensionBrick, error)
 	DiscardExtensionBrick(ctx context.Context, kind, id, cardID string) error
 }
 
@@ -197,12 +197,12 @@ func (d *Domain) store() (Store, error) {
 	return nil, errors.New("no database on this manager")
 }
 
-func (d *Domain) brick(ctx context.Context) (Store, db.ExtensionBrick, bool, error) {
+func (d *Domain) brick(ctx context.Context) (Store, managerstore.ExtensionBrick, bool, error) {
 	st, err := d.store()
 	if err != nil {
-		return nil, db.ExtensionBrick{}, false, err
+		return nil, managerstore.ExtensionBrick{}, false, err
 	}
-	b, found, err := st.ExtensionBrick(ctx, db.BrickPolicy, policyID)
+	b, found, err := st.ExtensionBrick(ctx, managerstore.BrickPolicy, policyID)
 	return st, b, found, err
 }
 
@@ -283,7 +283,7 @@ func (d *Domain) get(ctx context.Context) (string, error) {
 
 // base is the document a change is weighed against: the approved one, in force or paused (a resume brings it back),
 // else what is in force.
-func (d *Domain) base(ctx context.Context, b db.ExtensionBrick) string {
+func (d *Domain) base(ctx context.Context, b managerstore.ExtensionBrick) string {
 	if b.Approved() {
 		if kept, err := d.deps.Policy.Check(json.RawMessage(b.Body)); err == nil {
 			return kept
@@ -298,7 +298,7 @@ func (d *Domain) base(ctx context.Context, b db.ExtensionBrick) string {
 // policyPlan is a change of the policy, weighed and not yet made.
 type policyPlan struct {
 	body, before string
-	brick        db.ExtensionBrick
+	brick        managerstore.ExtensionBrick
 	// unchanged: the document is what is in force, and the stored row is that.
 	unchanged bool
 	effects   effects
@@ -310,8 +310,8 @@ func (d *Domain) plan(ctx context.Context, raw json.RawMessage) (Store, policyPl
 	if err != nil {
 		return nil, policyPlan{}, err
 	}
-	if len(body) > db.MaxBrickBody {
-		return nil, policyPlan{}, db.ErrBrickTooLarge // a dry run says so too
+	if len(body) > managerstore.MaxBrickBody {
+		return nil, policyPlan{}, managerstore.ErrBrickTooLarge // a dry run says so too
 	}
 	st, brick, _, err := d.brick(ctx)
 	if err != nil {
@@ -338,7 +338,7 @@ func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw js
 			return receipt(report{Unchanged: true, DryRun: dryRun}), nil
 		}
 		// Setting what is in force withdraws the change that waits.
-		if err := st.DiscardExtensionBrick(ctx, db.BrickPolicy, policyID, ""); err != nil {
+		if err := st.DiscardExtensionBrick(ctx, managerstore.BrickPolicy, policyID, ""); err != nil {
 			return "", err
 		}
 		return receipt(report{Unchanged: true, Withdrawn: brick.PendingDigest}), nil
@@ -348,8 +348,8 @@ func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw js
 		return receipt(report{DryRun: true, RequiresApproval: &widens, effects: effects}), nil
 	}
 	if len(effects.Reasons) == 0 && !approvalops.OwnerRequired(ctx) {
-		saved, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, policyID, body, brick.Revision)
-		if errors.Is(err, db.ErrBrickChanged) {
+		saved, err := st.CommitExtensionBrick(ctx, managerstore.BrickPolicy, policyID, body, brick.Revision)
+		if errors.Is(err, managerstore.ErrBrickChanged) {
 			return "", errors.New("the policy changed meanwhile: get it and set it again")
 		}
 		if err != nil {
@@ -361,30 +361,30 @@ func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw js
 	return d.ask(ctx, call, st, brick, before, body, effects)
 }
 
-func (d *Domain) saved(b db.ExtensionBrick, before string, effects effects) report {
+func (d *Domain) saved(b managerstore.ExtensionBrick, before string, effects effects) report {
 	return report{Saved: true, Revision: b.Revision, Digest: b.Digest, Applies: "at once; running conversations list their tools again",
 		RevertToken: revertToken(before), effects: effects}
 }
 
 // ask keeps body beside the policy in force and raises its card: the change takes effect only when the owner allows
 // that very document over the policy it was compared with.
-func (d *Domain) ask(ctx context.Context, call assistantwire.ToolCall, st Store, brick db.ExtensionBrick, before, body string, effects effects) (string, error) {
-	digest := db.BrickDigest(body)
+func (d *Domain) ask(ctx context.Context, call assistantwire.ToolCall, st Store, brick managerstore.ExtensionBrick, before, body string, effects effects) (string, error) {
+	digest := managerstore.BrickDigest(body)
 	if brick.PendingDigest == digest && d.held(brick.PendingCardID) {
 		return "This very change already waits on the owner's card.", nil
 	}
 	card := "ix_" + d.deps.Random()
 	d.hold(card)
-	if _, err := st.StageExtensionBrick(ctx, db.BrickPolicy, policyID, body, card, brick.Revision); err != nil {
+	if _, err := st.StageExtensionBrick(ctx, managerstore.BrickPolicy, policyID, body, card, brick.Revision); err != nil {
 		d.release(card)
-		if errors.Is(err, db.ErrBrickChanged) {
+		if errors.Is(err, managerstore.ErrBrickChanged) {
 			return "", errors.New("the policy changed meanwhile: get it and set it again")
 		}
 		return "", err
 	}
 	discard := func(ctx context.Context) {
 		d.release(card)
-		if err := st.DiscardExtensionBrick(ctx, db.BrickPolicy, policyID, card); err != nil {
+		if err := st.DiscardExtensionBrick(ctx, managerstore.BrickPolicy, policyID, card); err != nil {
 			d.deps.Logf("tool_policy: drop the change of card %s: %v", card, err)
 		}
 	}
@@ -395,8 +395,8 @@ func (d *Domain) ask(ctx context.Context, call assistantwire.ToolCall, st Store,
 			if !r.UserAllowed() {
 				return "", approvalops.ErrStale
 			}
-			saved, err := st.PromoteExtensionBrick(ctx, db.BrickPolicy, policyID, card, digest, brick.Revision)
-			if errors.Is(err, db.ErrBrickChanged) {
+			saved, err := st.PromoteExtensionBrick(ctx, managerstore.BrickPolicy, policyID, card, digest, brick.Revision)
+			if errors.Is(err, managerstore.ErrBrickChanged) {
 				return "", fmt.Errorf("%w: the policy changed after this card was made", approvalops.ErrStale)
 			}
 			if err != nil {
@@ -471,9 +471,9 @@ func (d *Domain) read() (json.RawMessage, error) {
 		return nil, fmt.Errorf("import: %w", err)
 	}
 	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, db.MaxBrickBody+1))
-	if err == nil && len(raw) > db.MaxBrickBody {
-		err = db.ErrBrickTooLarge
+	raw, err := io.ReadAll(io.LimitReader(f, managerstore.MaxBrickBody+1))
+	if err == nil && len(raw) > managerstore.MaxBrickBody {
+		err = managerstore.ErrBrickTooLarge
 	}
 	if err != nil {
 		return nil, fmt.Errorf("import: %w", err)
@@ -543,7 +543,7 @@ func unpacked(data []byte, most int64) ([]byte, error) {
 	}
 	out, err := io.ReadAll(io.LimitReader(z, most+1))
 	if err == nil && int64(len(out)) > most {
-		err = db.ErrBrickTooLarge
+		err = managerstore.ErrBrickTooLarge
 	}
 	return out, err
 }
@@ -558,7 +558,7 @@ func revertBody(value json.RawMessage) (json.RawMessage, error) {
 	if err != nil {
 		return nil, bad
 	}
-	body, err := unpacked(compressed, db.MaxBrickBody)
+	body, err := unpacked(compressed, managerstore.MaxBrickBody)
 	if err != nil {
 		return nil, bad
 	}

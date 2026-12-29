@@ -10,20 +10,20 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
 	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type standingResolution struct {
 	grant         StandingAuthorization
-	decision      db.TodoDecisionRow
+	decision      managerstore.TodoDecisionRow
 	taskUpdatedAt time.Time
 }
 
 type standingInteractionStore interface {
-	FinishStandingInteraction(context.Context, string, string, proto.Interaction, proto.Resolution, db.TodoDecisionRow, time.Time) error
-	GetTodo(context.Context, string) (*db.TodoRow, error)
+	FinishStandingInteraction(context.Context, string, string, proto.Interaction, proto.Resolution, managerstore.TodoDecisionRow, time.Time) error
+	GetTodo(context.Context, string) (*managerstore.TodoRow, error)
 }
 
 // approveStandingInteraction answers question card ix for the owner when one of their standing authorizations covers
@@ -115,8 +115,8 @@ func (s *Service) approveStandingInteraction(ix proto.Interaction, intent askrou
 		}
 		r := proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, Reason: answer + "\n" + reason, Answers: map[string]string{question: choice}}
 		at := decisionNow()
-		resolution := &standingResolution{grant: grant, taskUpdatedAt: taskRow.UpdatedAt, decision: db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: task.ID,
-			Question: decisionText(question), Choice: decisionText(answer), Reason: decisionText(reason), Source: db.DecisionAgent,
+		resolution := &standingResolution{grant: grant, taskUpdatedAt: taskRow.UpdatedAt, decision: managerstore.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: task.ID,
+			Question: decisionText(question), Choice: decisionText(answer), Reason: decisionText(reason), Source: managerstore.DecisionAgent,
 			SourceMachine: ix.MachineID, SourceSession: ix.SessionID, SourceMessage: ix.ID, CreatedAt: at}}
 		err := s.resolveWithStanding(ix.ID, r, false, resolution)
 		s.standingMu.Unlock()
@@ -208,7 +208,7 @@ func (s *Service) standingTaskAllows(ctx context.Context, task Todo, action stri
 	}
 	for _, decision := range decisions {
 		switch decision.Source {
-		case db.DecisionAgent, db.DecisionOutcome, db.DecisionReported: // an agent's own call, a standing answer, what it came to
+		case managerstore.DecisionAgent, managerstore.DecisionOutcome, managerstore.DecisionReported: // an agent's own call, a standing answer, what it came to
 		default:
 			return false
 		}

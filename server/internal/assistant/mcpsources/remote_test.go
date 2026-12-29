@@ -22,7 +22,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/node/mcpbroker"
@@ -71,7 +71,7 @@ func TestScriptSourcePinsApprovalAndRefusesModifiedBytes(t *testing.T) {
 	if _, err := r.allow(nil); err != nil {
 		t.Fatal(err)
 	}
-	row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+	row, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, def.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestRemoteMCPSourceReplaysManagerPolicyAndNodeReap(t *testing.T) {
 		if launches.Load() != 1 || reaped.Load() != 1 {
 			t.Fatal("temporary discovery was not reaped")
 		}
-		row, _, err := r.db.ExtensionBrick(t.Context(), db.BrickSource, def.ID)
+		row, _, err := r.db.ExtensionBrick(t.Context(), managerstore.BrickSource, def.ID)
 		if err != nil || strings.Contains(row.Body, secret) || !strings.Contains(row.Body, `"machine_id":"remote"`) {
 			t.Fatalf("remote route or secret persisted incorrectly: %v", err)
 		}

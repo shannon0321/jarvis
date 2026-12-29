@@ -17,7 +17,7 @@ func TestPlanSupervisionFailureDoesNotStart(t *testing.T) {
 		{"task leader worker", "todo_leader"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := failingSupervisionStore{DB: todoTestDB(t)}
+			st := failingSupervisionStore{Store: todoTestDB(t)}
 			s, f := newQuietServiceOn(t, st)
 			ctx := context.Background()
 			p := &TaskPlan{ID: "plan_" + randomHex(8), State: planOpen, Conversation: "conv1", Tasks: []PlanTask{{

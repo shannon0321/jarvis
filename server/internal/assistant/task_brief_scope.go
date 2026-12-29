@@ -13,7 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/acceptance"
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
@@ -162,7 +162,7 @@ func (s *Service) applyScope(ctx context.Context, t Todo, c scopeChange) (TaskBr
 	var persist func(TaskBrief, json.RawMessage) error
 	if c.Title != nil || c.Notes != nil {
 		persist = func(scope TaskBrief, raw json.RawMessage) error {
-			return s.writeCombinedScope(ctx, t, db.TodoScopeEdit{
+			return s.writeCombinedScope(ctx, t, managerstore.TodoScopeEdit{
 				Title: c.Title, Notes: c.Notes, BriefID: scope.ID, BriefState: raw,
 			}, apply(t.ID, scope, false))
 		}
@@ -196,7 +196,7 @@ func (s *Service) applyScope(ctx context.Context, t Todo, c scopeChange) (TaskBr
 
 // writeCombinedScope publishes the metadata and criteria with one spec revision. Review admission and metadata-only
 // writes take the same locks, so a reader sees either the old specification or the whole edit.
-func (s *Service) writeCombinedScope(ctx context.Context, t Todo, edit db.TodoScopeEdit, apply func(*Supervision) bool) error {
+func (s *Service) writeCombinedScope(ctx context.Context, t Todo, edit managerstore.TodoScopeEdit, apply func(*Supervision) bool) error {
 	finishTodoWrite := s.todos.BeginWrite()
 	defer finishTodoWrite()
 	s.supervise.writeMu.Lock()
@@ -205,7 +205,7 @@ func (s *Service) writeCombinedScope(ctx context.Context, t Todo, edit db.TodoSc
 		return t.Supervision != nil && current.DoneAt == nil && current.Supervision != nil && current.Supervision.Supervisor == t.Supervision.Supervisor
 	}, apply, ledgerWrite{scope: &edit})
 	if err == nil && !written {
-		return db.ErrTodoChanged
+		return managerstore.ErrTodoChanged
 	}
 	return err
 }

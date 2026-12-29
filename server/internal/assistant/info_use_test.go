@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // infoUseService is a service with the registry tracks qa-plain (no default categories) and qa-finance (finance), a
@@ -12,14 +12,14 @@ import (
 func infoUseService(t *testing.T) (*Service, *fakeHub, *infoCategoryMemStore) {
 	t.Helper()
 	ctx := context.Background()
-	st := &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []db.Track{
+	st := &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []managerstore.Track{
 		{Slug: "qa-finance", Kind: trackKindSpace, Template: trackTemplateSpace, DefaultCategories: []string{categoryFinance}},
 		{Slug: "qa-plain", Kind: trackKindSpace, Template: trackTemplateSpace},
 		testSpaceRow,
 	}}}
 	f := newFakeHub()
 	s := newServiceOn(t, f, st)
-	s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: "qa-machine", SessionID: "qa-main", Space: ""},
+	s.noteConversationSpaces(ctx, []managerstore.ConversationSpace{{MachineID: "qa-machine", SessionID: "qa-main", Space: ""},
 		{MachineID: "qa-machine", SessionID: "qa-plain-1", Space: "qa-plain"},
 		{MachineID: "qa-machine", SessionID: "qa-finance-1", Space: "qa-finance"},
 		{MachineID: "qa-machine", SessionID: "qa-health-1", Space: testSpace}})

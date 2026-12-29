@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/logicalindex"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Physical equivalence comes from authenticated device configuration, never
@@ -34,8 +34,8 @@ func (s *Service) physicalAliases(machine string) []string {
 
 // Read every physical alias authoritatively. Even an exact match must not hide
 // a conflicting root after devices were absorbed. Ambiguity fails closed.
-func (s *Service) physicalLogicalConversation(ctx context.Context, st logicalConversationStore, machine, session string) (*db.LogicalConversation, error) {
-	var found *db.LogicalConversation
+func (s *Service) physicalLogicalConversation(ctx context.Context, st logicalConversationStore, machine, session string) (*managerstore.LogicalConversation, error) {
+	var found *managerstore.LogicalConversation
 	for _, alias := range s.physicalAliases(machine) {
 		c, err := st.LogicalConversation(ctx, alias, session)
 		if err != nil {
@@ -45,16 +45,16 @@ func (s *Service) physicalLogicalConversation(ctx context.Context, st logicalCon
 			continue
 		}
 		if c.Deleted {
-			return nil, db.ErrConversationDeleted
+			return nil, managerstore.ErrConversationDeleted
 		}
 		if found != nil && (found.MachineID != c.MachineID || found.SessionID != c.SessionID) {
-			return nil, db.ErrConversationEpoch
+			return nil, managerstore.ErrConversationEpoch
 		}
 		found = c
 	}
 	return found, nil
 }
 
-func (s *Service) physicalLogicalIndex(index map[[2]string]*db.LogicalConversation, machine, session string) (*db.LogicalConversation, error) {
+func (s *Service) physicalLogicalIndex(index map[[2]string]*managerstore.LogicalConversation, machine, session string) (*managerstore.LogicalConversation, error) {
 	return logicalindex.Root(index, s.physicalAliases(machine), session)
 }

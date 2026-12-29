@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -18,7 +18,7 @@ import (
 // watch's token reaches none of them; a refusal comes back with its code and the files it lists.
 func TestGitWriteRoutes(t *testing.T) {
 	h := newTestHub(t)
-	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}
+	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}
 	hubSide, nodeSide := net.Pipe()
 	hubPeer, nodePeer := rpc.New("h", hubSide), rpc.New("n", nodeSide)
 	t.Cleanup(func() { hubSide.Close(); nodeSide.Close() })

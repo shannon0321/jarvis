@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -98,7 +98,7 @@ func toldWhy(t *testing.T, res proto.ToolResult, tool, reason string) {
 // taintedMain is the main conversation in a turn that untrusted input reached.
 type taintedMain struct {
 	s     *Service
-	store *db.DB
+	store *managerstore.Store
 }
 
 func newTaintedMain(t *testing.T, hello ...func(*fakeHub)) *taintedMain {
@@ -155,7 +155,7 @@ const (
 
 // approvedSource keeps sourceDemo as an approved MCP source.
 func approvedSource(t *testing.T, m *taintedMain) {
-	change := []db.SourceChange{{ID: "demo", Body: sourceDemo, Catalog: `[]`}}
+	change := []managerstore.SourceChange{{ID: "demo", Body: sourceDemo, Catalog: `[]`}}
 	if err := m.store.StageExtensionSources(t.Context(), change, "demo-card"); err != nil {
 		t.Fatal(err)
 	}
@@ -169,10 +169,10 @@ func approvedSource(t *testing.T, m *taintedMain) {
 // without one.
 func TestTaintedSettingsWriteAsksOnce(t *testing.T) {
 	const hooks = `{"action":"set","key":"hooks","value":{"version":1,"hooks":[`
-	policy := func(t *testing.T, m *taintedMain) string { return m.bricks(t, db.BrickPolicy) }
-	hookRows := func(t *testing.T, m *taintedMain) string { return m.bricks(t, db.BrickHook) }
+	policy := func(t *testing.T, m *taintedMain) string { return m.bricks(t, managerstore.BrickPolicy) }
+	hookRows := func(t *testing.T, m *taintedMain) string { return m.bricks(t, managerstore.BrickHook) }
 	allRows := func(t *testing.T, m *taintedMain) string {
-		return policy(t, m) + hookRows(t, m) + m.bricks(t, db.BrickSource)
+		return policy(t, m) + hookRows(t, m) + m.bricks(t, managerstore.BrickSource)
 	}
 	const bundle = `{"action":"set","key":"lego_bundle","value":{`
 	const denyA2A = `"tool_policy":{"version":1,"roles":{"worker":{"deny":["a2a_create"]}}}`
@@ -193,13 +193,13 @@ func TestTaintedSettingsWriteAsksOnce(t *testing.T) {
 		{name: "removing a hook that only watches", state: hookRows, shows: []string{"Remove watch"},
 			args: `{"action":"remove","key":"hooks","id":"watch"}`,
 			setup: func(t *testing.T, m *taintedMain) {
-				if _, err := m.store.CommitExtensionBrick(t.Context(), db.BrickHook, "watch", watchHookDemo, 0); err != nil {
+				if _, err := m.store.CommitExtensionBrick(t.Context(), managerstore.BrickHook, "watch", watchHookDemo, 0); err != nil {
 					t.Fatal(err)
 				}
 			}},
 		{name: "removing an MCP source", shows: []string{"demo"},
 			args:  `{"action":"remove","key":"mcp_sources","id":"demo"}`,
-			state: func(t *testing.T, m *taintedMain) string { return m.bricks(t, db.BrickSource) },
+			state: func(t *testing.T, m *taintedMain) string { return m.bricks(t, managerstore.BrickSource) },
 			setup: approvedSource},
 		{name: "lego bundle that only narrows", state: allRows, shows: []string{"may no longer use a2a_create", "Add no-push"},
 			args: bundle + denyA2A + `,"hooks":` + denyHookDemo + `}}`},
@@ -330,7 +330,7 @@ func TestTaintFenceRefusalsSayWhy(t *testing.T) {
 			}
 			toldWhy(t, res, "persona_settings", "no owner app can be shown the card now")
 		}
-		if m.s.notes(t.Context()) != "" || m.bricks(t, db.BrickPolicy) != "" {
+		if m.s.notes(t.Context()) != "" || m.bricks(t, managerstore.BrickPolicy) != "" {
 			t.Error("saved with nobody to ask")
 		}
 	})
@@ -374,7 +374,7 @@ func TestTaintedSettingsCardStaysTheOwners(t *testing.T) {
 			t.Errorf("%s answered the card", name)
 		}
 	}
-	if len(m.s.pendingInteractions()) != 1 || m.bricks(t, db.BrickPolicy) != "" {
+	if len(m.s.pendingInteractions()) != 1 || m.bricks(t, managerstore.BrickPolicy) != "" {
 		t.Fatal("the card did not stay the owner's to answer")
 	}
 	deny := false
@@ -391,14 +391,14 @@ func TestSettingsCardsOnATrustedTurn(t *testing.T) {
 	m := newTaintedMain(t)
 	cards, res := answerCards(t, m.s, true, m.settings(strings.Replace(narrow, `"action":"set"`, `"action":"set","dry_run":true`, 1)))
 	oneUntrustedCard(t, cards, "set tool_policy")
-	if res.IsError || m.bricks(t, db.BrickPolicy) != "" {
+	if res.IsError || m.bricks(t, managerstore.BrickPolicy) != "" {
 		t.Fatalf("dry run: %s", resultText(res))
 	}
 
 	m = newTaintedMain(t)
 	m.s.causal = replayDomain(todoTestDB(t)) // no untrusted input
 	cards, res = answerCards(t, m.s, true, m.settings(narrow))
-	if res.IsError || len(cards) != 0 || m.bricks(t, db.BrickPolicy) == "" {
+	if res.IsError || len(cards) != 0 || m.bricks(t, managerstore.BrickPolicy) == "" {
 		t.Fatalf("narrowing: %d cards, %s", len(cards), resultText(res))
 	}
 	cards, res = answerCards(t, m.s, true, m.settings(strings.Replace(narrow, `"deny":["a2a_create"]`, `"allow":["todo_create"]`, 1)))
@@ -431,7 +431,7 @@ func TestTaintedRevertAsksOnce(t *testing.T) {
 		{bundle, "Remove no-push"},
 	} {
 		state := func() string {
-			return m.bricks(t, db.BrickPolicy) + m.bricks(t, db.BrickHook) + m.s.settings(t.Context()).idleCloseAfter().String()
+			return m.bricks(t, managerstore.BrickPolicy) + m.bricks(t, managerstore.BrickHook) + m.s.settings(t.Context()).idleCloseAfter().String()
 		}
 		before := state()
 		cards, res := answerCards(t, m.s, false, m.settings(`{"action":"revert","value":"`+tc.token+`"}`))
@@ -454,28 +454,28 @@ func TestTaintedSetOfWhatIsInForceKeepsTheWaitingChange(t *testing.T) {
 		widening, inForce string
 		setup             func(t *testing.T, m *taintedMain)
 	}{
-		{name: "tool policy", kind: db.BrickPolicy, id: "roles",
+		{name: "tool policy", kind: managerstore.BrickPolicy, id: "roles",
 			widening: `{"action":"set","key":"tool_policy","value":{"version":1,"roles":{"worker":{"allow":["todo_create"]}}}}`,
 			inForce:  `{"action":"set","key":"tool_policy","value":{"version":1,"roles":{}}}`},
-		{name: "hooks", kind: db.BrickHook, id: "watch",
+		{name: "hooks", kind: managerstore.BrickHook, id: "watch",
 			widening: `{"action":"set","key":"hooks","value":{"version":1,"hooks":[` +
 				`{"id":"watch","event":"TurnEnd","handler":{"type":"command","command":["/usr/local/bin/audit"]}}]}}`,
 			inForce: `{"action":"set","key":"hooks","value":{"version":1,"hooks":[` + watchHookDemo + `]}}`,
 			setup: func(t *testing.T, m *taintedMain) {
-				if _, err := m.store.CommitExtensionBrick(t.Context(), db.BrickHook, "watch", watchHookDemo, 0); err != nil {
+				if _, err := m.store.CommitExtensionBrick(t.Context(), managerstore.BrickHook, "watch", watchHookDemo, 0); err != nil {
 					t.Fatal(err)
 				}
 			}},
-		{name: "lego bundle", kind: db.BrickHook, id: "watch",
+		{name: "lego bundle", kind: managerstore.BrickHook, id: "watch",
 			widening: `{"action":"set","key":"hooks","value":{"version":1,"hooks":[` +
 				`{"id":"watch","event":"TurnEnd","handler":{"type":"command","command":["/usr/local/bin/audit"]}}]}}`,
 			inForce: `{"action":"set","key":"lego_bundle","value":{"hooks":` + watchHookDemo + `}}`,
 			setup: func(t *testing.T, m *taintedMain) {
-				if _, err := m.store.CommitExtensionBrick(t.Context(), db.BrickHook, "watch", watchHookDemo, 0); err != nil {
+				if _, err := m.store.CommitExtensionBrick(t.Context(), managerstore.BrickHook, "watch", watchHookDemo, 0); err != nil {
 					t.Fatal(err)
 				}
 			}},
-		{name: "mcp source", kind: db.BrickSource, id: "demo",
+		{name: "mcp source", kind: managerstore.BrickSource, id: "demo",
 			widening: `{"action":"set","key":"mcp_sources","value":` + strings.Replace(sourceDemo, "/mcp", "/other", 1) + `}`,
 			inForce:  `{"action":"set","key":"mcp_sources","value":` + sourceDemo + `}`,
 			setup:    approvedSource},

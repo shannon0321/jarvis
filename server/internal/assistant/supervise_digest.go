@@ -14,7 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/quietturn"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/deeplink"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -589,7 +589,7 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 	e := prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: g.Kind, Detail: g.Detail, Link: deeplink.Todo(t.ID),
 		Quiet: t.Quiet, Session: g.Session, Machine: g.Machine, OmitRule: selfDescribing}
 	if t.Supervision != nil {
-		e.Facts = digestfmt.Facts(v.SpecRev, db.AlignTodoCriteria(v.DoneWhen, v.Criteria), criteria.ReadEvidence(v.CriterionEvidence, time.Now(), s.independentVerifier(t)))
+		e.Facts = digestfmt.Facts(v.SpecRev, managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria), criteria.ReadEvidence(v.CriterionEvidence, time.Now(), s.independentVerifier(t)))
 	}
 	switch g.Kind {
 	case sigWorkerStopped:
@@ -900,7 +900,7 @@ func (s *Service) handedOverEntry(ctx context.Context, g superviseSignal) (promp
 }
 
 func criterionReadings(v *Supervision) []prompts.SuperviseCriterion {
-	return digestfmt.Readings(db.AlignTodoCriteria(v.DoneWhen, v.Criteria))
+	return digestfmt.Readings(managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria))
 }
 
 // ---- the main conversation's pushes ----

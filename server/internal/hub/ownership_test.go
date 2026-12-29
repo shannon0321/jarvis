@@ -16,7 +16,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -133,11 +133,11 @@ type ownersStore struct {
 }
 
 // BusIdentityByID: every "m-…" id is a manager of the roster (a move checks its target is: ownership.go).
-func (s *ownersStore) BusIdentityByID(_ context.Context, id string) (*db.BusIdentity, error) {
+func (s *ownersStore) BusIdentityByID(_ context.Context, id string) (*hubstore.BusIdentity, error) {
 	if !strings.HasPrefix(id, "m-") {
 		return nil, nil
 	}
-	return &db.BusIdentity{ID: id, Name: id, Role: bus.RoleManager}, nil
+	return &hubstore.BusIdentity{ID: id, Name: id, Role: bus.RoleManager}, nil
 }
 
 func (s *ownersStore) Setting(_ context.Context, key string, out any) (bool, error) {
@@ -277,7 +277,7 @@ func TestMergedExtensionsKeepOfflineManagers(t *testing.T) {
 	if err := store.PutSetting(context.Background(), managerDefaultKey, assistantwire.AssistantID); err != nil {
 		t.Fatal(err)
 	}
-	reads := &rosterReads{DB: store}
+	reads := &rosterReads{Store: store}
 	h.bus.idents = reads
 	const a, b, c, missing = assistantwire.AssistantID, "m-0b0b0b", "m-0c0c0c", "m-0d0d0d"
 	connectFakeManager(t, h, srv, a)

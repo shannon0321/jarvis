@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -22,7 +22,7 @@ func todoWakeSetup(t *testing.T, s *Service) (todoID, cardID string) {
 	}
 	due := time.Now().Add(-time.Minute)
 	cardID = "work_s1"
-	s.putWork(ctx, db.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: turnEnd, WakeAt: &due, InteractionID: cardID,
+	s.putWork(ctx, managerstore.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: turnEnd, WakeAt: &due, InteractionID: cardID,
 		Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, WakeAt: &due, InteractionID: cardID}})
 	s.work.mu.Lock()
 	s.work.cards[cardID] = proto.Interaction{ID: cardID, MachineID: "box", SessionID: "s1"}
@@ -61,7 +61,7 @@ func TestTodoDoneRetiresTheWakeAndCard(t *testing.T) {
 	f.setSessions("box", stopped("s1", "我两分钟后再查一下"))
 	id, cardID := todoWakeSetup(t, s)
 	done := time.Now()
-	if _, ok := s.applyTodoRow(context.Background(), id, db.TodoRow{ID: id, Title: "发 1.3 版", DoneAt: &done, UpdatedAt: done}); !ok {
+	if _, ok := s.applyTodoRow(context.Background(), id, managerstore.TodoRow{ID: id, Title: "发 1.3 版", DoneAt: &done, UpdatedAt: done}); !ok {
 		t.Fatal("applyTodoRow did not apply")
 	}
 	assertRetired(t, s, cardID)
@@ -83,7 +83,7 @@ func TestTodoDoneAfterAnOfflinePostponementDoesNotWake(t *testing.T) {
 		t.Fatalf("postponement: %+v sent %v", e, f.sentToAgents())
 	}
 	done := now
-	s.applyTodoRow(context.Background(), id, db.TodoRow{ID: id, Title: "发 1.3 版", DoneAt: &done, UpdatedAt: done})
+	s.applyTodoRow(context.Background(), id, managerstore.TodoRow{ID: id, Title: "发 1.3 版", DoneAt: &done, UpdatedAt: done})
 	assertRetired(t, s, cardID)
 	f.devices = []Device{{ID: "box", Name: "box", Online: true, Reachable: true}}
 	s.workTick(context.Background(), now.Add(time.Hour)) // the machine is back: still nothing
@@ -112,13 +112,13 @@ func TestReopenDoesNotRetireANewWake(t *testing.T) {
 	s, _ := workService(t)
 	id, cardID := todoWakeSetup(t, s)
 	done := time.Now()
-	s.applyTodoRow(context.Background(), id, db.TodoRow{ID: id, Title: "发 1.3 版", DoneAt: &done, UpdatedAt: done})
+	s.applyTodoRow(context.Background(), id, managerstore.TodoRow{ID: id, Title: "发 1.3 版", DoneAt: &done, UpdatedAt: done})
 	assertRetired(t, s, cardID)
 	next := time.Now().Add(time.Minute)
-	s.putWork(context.Background(), db.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: turnEnd.Add(time.Minute),
+	s.putWork(context.Background(), managerstore.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: turnEnd.Add(time.Minute),
 		WakeAt: &next, Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, WakeAt: &next}})
 	reopened := time.Now()
-	s.applyTodoRow(context.Background(), id, db.TodoRow{ID: id, Title: "发 1.3 版", ReopenedAt: &reopened, UpdatedAt: reopened})
+	s.applyTodoRow(context.Background(), id, managerstore.TodoRow{ID: id, Title: "发 1.3 版", ReopenedAt: &reopened, UpdatedAt: reopened})
 	if e := entryOf(t, s, "s1"); e.WakeAt == nil {
 		t.Fatalf("the new wake was retired on reopen: %+v", e)
 	}

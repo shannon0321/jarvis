@@ -10,27 +10,27 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // usageStore keeps the counted calls in memory, added up by purpose as db.DB does.
 type usageStore struct {
 	*downStore
 	mu    sync.Mutex
-	calls []db.ModelCall
+	calls []managerstore.ModelCall
 }
 
-func (u *usageStore) AddModelCall(_ context.Context, _ time.Time, c db.ModelCall) error {
+func (u *usageStore) AddModelCall(_ context.Context, _ time.Time, c managerstore.ModelCall) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.calls = append(u.calls, c)
 	return nil
 }
 
-func (u *usageStore) ModelUsageByPurpose(context.Context, time.Time, int) (map[string]db.ModelUsage, error) {
+func (u *usageStore) ModelUsageByPurpose(context.Context, time.Time, int) (map[string]managerstore.ModelUsage, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	out := map[string]db.ModelUsage{}
+	out := map[string]managerstore.ModelUsage{}
 	for _, c := range u.calls {
 		v := out[c.Purpose]
 		v.Calls++
@@ -70,11 +70,11 @@ func TestModelUsageCountedAndListedByPurpose(t *testing.T) {
 	// Historical rows for retired purposes must not inflate active background processing totals.
 	st.mu.Lock()
 	st.calls = append(st.calls,
-		db.ModelCall{Purpose: "agent.triage", Route: "api", Provider: "legacy.ai", Model: "old", InputTokens: 9999},
-		db.ModelCall{Purpose: "inbox.triage", Route: "api", Provider: "legacy.ai", Model: "old", InputTokens: 8888},
-		db.ModelCall{Purpose: "inbox.draft", Route: "api", Provider: "legacy.kb", Model: "old", InputTokens: 5555},
-		db.ModelCall{Purpose: "info.tag", Route: "api", Provider: "legacy.ai", Model: "old", InputTokens: 7777},
-		db.ModelCall{Purpose: "translate", Route: "api", Provider: "legacy.kb", Model: "old", InputTokens: 6666},
+		managerstore.ModelCall{Purpose: "agent.triage", Route: "api", Provider: "legacy.ai", Model: "old", InputTokens: 9999},
+		managerstore.ModelCall{Purpose: "inbox.triage", Route: "api", Provider: "legacy.ai", Model: "old", InputTokens: 8888},
+		managerstore.ModelCall{Purpose: "inbox.draft", Route: "api", Provider: "legacy.kb", Model: "old", InputTokens: 5555},
+		managerstore.ModelCall{Purpose: "info.tag", Route: "api", Provider: "legacy.ai", Model: "old", InputTokens: 7777},
+		managerstore.ModelCall{Purpose: "translate", Route: "api", Provider: "legacy.kb", Model: "old", InputTokens: 6666},
 	)
 	st.mu.Unlock()
 	// a call its caller stopped is neither answered nor failed
@@ -83,7 +83,7 @@ func TestModelUsageCountedAndListedByPurpose(t *testing.T) {
 	if _, err := s.purposeModel("kb").Complete(stopped, "", "x", 16); err == nil {
 		t.Fatal("a stopped call answered")
 	}
-	if len(st.calls) != 8 || st.calls[0] != (db.ModelCall{Purpose: "kb", Route: "api", Provider: "legacy.kb",
+	if len(st.calls) != 8 || st.calls[0] != (managerstore.ModelCall{Purpose: "kb", Route: "api", Provider: "legacy.kb",
 		Model: "relay-model", InputTokens: 14, OutputTokens: 7, CacheReadInputTokens: 95, CacheCreationInputTokens: 83}) ||
 		st.calls[1].Purpose != "conversation.handoff" {
 		t.Fatalf("counted: %+v", st.calls)
@@ -97,7 +97,7 @@ func TestModelUsageCountedAndListedByPurpose(t *testing.T) {
 	for _, p := range body.Purposes {
 		switch {
 		case p.ID == "kb":
-			wantTotal := db.ModelUsage{Calls: 3, InputTokens: 42, OutputTokens: 21, CacheReadInputTokens: 285, CacheCreationInputTokens: 249}
+			wantTotal := managerstore.ModelUsage{Calls: 3, InputTokens: 42, OutputTokens: 21, CacheReadInputTokens: 285, CacheCreationInputTokens: 249}
 			if p.Usage == nil || *p.Usage != wantTotal {
 				t.Fatalf("kb usage = %+v, want %+v", p.Usage, wantTotal)
 			}

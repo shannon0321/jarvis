@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -145,22 +145,22 @@ func WaitForReworkApproval(id string) error {
 
 // Due says typed checks are to run for a review of doneWhen pending since since: some are declared, and by has recorded
 // no result on rows, the ledger, since that review began.
-func Due(doneWhen []string, checks []Check, rows []db.TodoCriterion, since *time.Time, by string) bool {
-	return len(Align(doneWhen, checks)) > 0 && !slices.ContainsFunc(rows, func(c db.TodoCriterion) bool {
+func Due(doneWhen []string, checks []Check, rows []managerstore.TodoCriterion, since *time.Time, by string) bool {
+	return len(Align(doneWhen, checks)) > 0 && !slices.ContainsFunc(rows, func(c managerstore.TodoCriterion) bool {
 		return c.By == by && c.At != nil && since != nil && !c.At.Before(*since)
 	})
 }
 
 // Record is rows, the ledger of doneWhen, with each verdict as by's reading at the time its checks ran: met, or not met
 // with the reason as evidence (a check that could not be made is never met).
-func Record(doneWhen []string, rows []db.TodoCriterion, verdicts []Criterion, by string) []db.TodoCriterion {
-	rows = db.AlignTodoCriteria(doneWhen, rows)
+func Record(doneWhen []string, rows []managerstore.TodoCriterion, verdicts []Criterion, by string) []managerstore.TodoCriterion {
+	rows = managerstore.AlignTodoCriteria(doneWhen, rows)
 	for _, c := range verdicts {
 		at, state := c.At, NotMet
 		if c.State == Met {
 			state = Met
 		}
-		rows[slices.Index(doneWhen, c.Criterion)] = db.TodoCriterion{Criterion: c.Criterion, State: state, Evidence: c.Evidence, At: &at, By: by}
+		rows[slices.Index(doneWhen, c.Criterion)] = managerstore.TodoCriterion{Criterion: c.Criterion, State: state, Evidence: c.Evidence, At: &at, By: by}
 	}
 	return rows
 }

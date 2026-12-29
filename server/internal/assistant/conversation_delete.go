@@ -8,14 +8,14 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/sessionlist"
 )
 
-const deletedConversationsKey = db.ConversationDeletionsKey
+const deletedConversationsKey = managerstore.ConversationDeletionsKey
 
 type durableConversationDeletions interface {
 	PutConversationDeletion(context.Context, string, string, json.RawMessage) error

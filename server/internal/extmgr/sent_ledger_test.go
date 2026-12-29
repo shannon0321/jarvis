@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -17,13 +17,13 @@ import (
 type sentLedgerStore struct {
 	*keepStore
 	mu     sync.Mutex
-	rows   []db.SentAsUser // oldest first, as written
-	pruned []time.Time     // the cuts PruneSentAsUser was given
+	rows   []managerstore.SentAsUser // oldest first, as written
+	pruned []time.Time               // the cuts PruneSentAsUser was given
 }
 
 func newSentLedgerStore() *sentLedgerStore { return &sentLedgerStore{keepStore: newKeepStore()} }
 
-func (s *sentLedgerStore) RecordSentAsUser(_ context.Context, r db.SentAsUser) (int64, error) {
+func (s *sentLedgerStore) RecordSentAsUser(_ context.Context, r managerstore.SentAsUser) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r.ID = int64(len(s.rows) + 1)
@@ -38,10 +38,10 @@ func (s *sentLedgerStore) PruneSentAsUser(_ context.Context, before time.Time) (
 	return 0, nil
 }
 
-func (s *sentLedgerStore) all() []db.SentAsUser {
+func (s *sentLedgerStore) all() []managerstore.SentAsUser {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]db.SentAsUser(nil), s.rows...)
+	return append([]managerstore.SentAsUser(nil), s.rows...)
 }
 
 func objectOf(t *testing.T, raw json.RawMessage) map[string]any {
@@ -173,7 +173,7 @@ func TestSentLedgerKeepsTheMessageRef(t *testing.T) {
 	if err := h.addConnector(c); err != nil {
 		t.Fatal(err)
 	}
-	send := func(ref string) db.SentAsUser {
+	send := func(ref string) managerstore.SentAsUser {
 		t.Helper()
 		c.ref = ref
 		before := len(st.all())

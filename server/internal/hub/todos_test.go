@@ -17,6 +17,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -25,7 +27,7 @@ import (
 // part: decorating the session lists from the assistant's report, relaying the routes, and handing an agent work
 // for a todo through the hub's own routes.
 
-func setupTestDB(t *testing.T) *db.DB {
+func setupTestDB(t *testing.T) *hubstore.Store {
 	t.Helper()
 	url := dbtest.Path(t)
 	database, err := db.Open(context.Background(), url, db.AllSets)
@@ -33,7 +35,7 @@ func setupTestDB(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	return database
+	return hubstore.New(database)
 }
 
 // todoRequest is httptest.NewRequest from the hub's own machine: from httptest's default address (192.0.2.1, public)
@@ -210,7 +212,7 @@ func TestTodoHandoffReadOnlyForbidden(t *testing.T) {
 	h.store = database
 	connectAssistant(t, h)
 	tok := "jd_watch_token_" + randomHex(8)
-	dt := db.DeviceToken{ID: "dev_watch_" + randomHex(4), Name: "Apple Watch", Kind: "watch", Role: "answer"}
+	dt := hubstore.DeviceToken{ID: "dev_watch_" + randomHex(4), Name: "Apple Watch", Kind: "watch", Role: "answer"}
 	if err := database.CreateDeviceToken(context.Background(), dt, hashToken(tok)); err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +414,7 @@ func TestHandoffCarriesDecisions(t *testing.T) {
 	mu.Unlock()
 
 	_, b := call("POST", "/api/v1/todos/"+todoID+"/decisions", map[string]any{"question": "先发哪个平台？", "choice": "iOS"})
-	var old struct{ Decision db.TodoDecisionRow }
+	var old struct{ Decision managerstore.TodoDecisionRow }
 	_ = json.Unmarshal(b, &old)
 	call("POST", "/api/v1/todos/"+todoID+"/decisions", map[string]any{"question": "先发哪个平台？", "choice": "安卓", "reason": "iOS 审核卡住了",
 		"supersedes_id": old.Decision.ID})

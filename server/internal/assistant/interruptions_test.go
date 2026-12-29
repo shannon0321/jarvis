@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/interruptbatch"
 	"github.com/shannon0321/jarvis/server/internal/assistant/recovery"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // cutTask makes a task from conv1 and writes the interrupted receipt its agent's cut-off turn gets on machine.
@@ -91,7 +91,7 @@ func TestInterruptedReceiptCancelled(t *testing.T) {
 		t.Fatalf("a fresh interruption: %+v", rb)
 	}
 	now := time.Now().UTC()
-	changeTodo(s, todo.ID, func(x *Todo) { x.CancelledAt, x.DoneAt, x.DoneBy = &now, &now, db.DoneByCancelled })
+	changeTodo(s, todo.ID, func(x *Todo) { x.CancelledAt, x.DoneAt, x.DoneBy = &now, &now, managerstore.DoneByCancelled })
 	if rb := receiptsOf(t, s)[todo.ID]; rb.Resolution != resolutionCancelled {
 		t.Fatalf("cancelled: %+v", rb)
 	}
@@ -117,7 +117,7 @@ func TestInterruptedReceiptRerouted(t *testing.T) {
 	receiptAt := interruptedAt(t, s, old)
 	createdAt := receiptAt.Add(time.Nanosecond)
 	now := time.Now().UTC()
-	changeTodo(s, old.ID, func(x *Todo) { x.CancelledAt, x.DoneAt, x.DoneBy = &now, &now, db.DoneByCancelled })
+	changeTodo(s, old.ID, func(x *Todo) { x.CancelledAt, x.DoneAt, x.DoneBy = &now, &now, managerstore.DoneByCancelled })
 	replacement, err := s.createTodo(ctx, "升级依赖", "", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +181,8 @@ func TestInterruptedReceiptResumedAcceptedDone(t *testing.T) {
 	accepted := cutTask(t, s, "改配色", "mlx", gatewayDown)
 	done := cutTask(t, s, "改图标", "mlx", gatewayDown)
 	now := time.Now().UTC()
-	changeTodo(s, accepted.ID, func(x *Todo) { x.DoneAt, x.DoneBy = &now, db.DoneByReview })
-	changeTodo(s, done.ID, func(x *Todo) { x.DoneAt, x.DoneBy = &now, db.DoneByAuto })
+	changeTodo(s, accepted.ID, func(x *Todo) { x.DoneAt, x.DoneBy = &now, managerstore.DoneByReview })
+	changeTodo(s, done.ID, func(x *Todo) { x.DoneAt, x.DoneBy = &now, managerstore.DoneByAuto })
 	got := receiptsOf(t, s)
 	if got[accepted.ID].Resolution != resolutionAccepted || got[done.ID].Resolution != resolutionDone {
 		t.Fatalf("accepted %+v, done %+v", got[accepted.ID], got[done.ID])
@@ -199,8 +199,8 @@ func TestInterruptedReceiptsBatch(t *testing.T) {
 	c := cutTask(t, s, "任务三", "mlx", "API Error: Connection lost mid-response.")
 	other := cutTask(t, s, "任务四", "mlx", "API Error: 429 Too Many Requests")
 	now := time.Now().UTC()
-	changeTodo(s, a.ID, func(x *Todo) { x.CancelledAt, x.DoneAt, x.DoneBy = &now, &now, db.DoneByCancelled })
-	changeTodo(s, b.ID, func(x *Todo) { x.DoneAt, x.DoneBy = &now, db.DoneByReview })
+	changeTodo(s, a.ID, func(x *Todo) { x.CancelledAt, x.DoneAt, x.DoneBy = &now, &now, managerstore.DoneByCancelled })
+	changeTodo(s, b.ID, func(x *Todo) { x.DoneAt, x.DoneBy = &now, managerstore.DoneByReview })
 
 	got := receiptsOf(t, s)
 	head := got[a.ID]

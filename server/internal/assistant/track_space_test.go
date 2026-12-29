@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 )
 
@@ -29,7 +29,7 @@ func spaceTrackService(t *testing.T) (*Service, *fakeHub) {
 	f := spaceHub()
 	f.devices[0].Online = true
 	gone := time.Unix(1_800_000_000, 0)
-	st := &trackKindMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []db.Track{
+	st := &trackKindMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []managerstore.Track{
 		{Slug: "qa-plain", Kind: trackKindSpace, Title: "QA plain", Template: trackTemplateSpace, Revision: 1},
 		{Slug: "qa-elsewhere", Kind: trackKindSpace, Title: "QA elsewhere", Template: trackTemplateSpace, DirName: "kept/elsewhere", Revision: 1},
 		{Slug: "qa-gone", Kind: trackKindSpace, Title: "QA gone", Template: trackTemplateSpace, ArchivedAt: &gone, Revision: 1},

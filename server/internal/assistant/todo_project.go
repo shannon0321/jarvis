@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // A todo's project (#2581): a label the owner or the assistant files it under, usually
@@ -16,7 +16,7 @@ func (s *Service) todoProject(ctx context.Context, name string) (string, error) 
 }
 
 // setTodoProject puts project (nil: unchanged; "" clears it) into e as the slug it names.
-func (s *Service) setTodoProject(ctx context.Context, project *string, e *db.TodoEdit) error {
+func (s *Service) setTodoProject(ctx context.Context, project *string, e *managerstore.TodoEdit) error {
 	if project == nil {
 		return nil
 	}

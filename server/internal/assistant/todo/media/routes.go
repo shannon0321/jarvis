@@ -6,12 +6,12 @@ import (
 	"net/http"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
 func RegisterRoutes(handle func(string, http.HandlerFunc), canRead func(*http.Request) bool,
-	load func(context.Context) error, content func(context.Context, string, string) (db.TodoImage, error)) {
+	load func(context.Context) error, content func(context.Context, string, string) (managerstore.TodoImage, error)) {
 	handle("GET /api/v1/todos/{id}/images/{image}", func(w http.ResponseWriter, r *http.Request) {
 		// Answer devices may draw the same to-do as full ones. An extension gets no media scope (route_scopes.txt).
 		if !canRead(r) {
@@ -23,7 +23,7 @@ func RegisterRoutes(handle func(string, http.HandlerFunc), canRead func(*http.Re
 			return
 		}
 		img, err := content(r.Context(), r.PathValue("id"), r.PathValue("image"))
-		if errors.Is(err, db.ErrTodoImageNotFound) {
+		if errors.Is(err, managerstore.ErrTodoImageNotFound) {
 			apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-todos.not_found"))
 			return
 		}

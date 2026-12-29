@@ -20,11 +20,11 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // managersHub creates a Hub with a private, empty managers roster.
-func managersHub(t *testing.T) (*Hub, *httptest.Server, *db.DB) {
+func managersHub(t *testing.T) (*Hub, *httptest.Server, *hubstore.Store) {
 	t.Helper()
 	return newBusHub(t)
 }
@@ -373,7 +373,7 @@ func TestManagersInstallCodeSurvivesAFailedSave(t *testing.T) {
 
 // A manager made and not installed stays in the roster after its code expires, as installing with the expired time
 // (the apps say Code expired): the expired code no longer joins, …/code gives it a new one that does, and a pending one can
-// be called off. Expired more than db.ManagerInstallKept ago, it leaves the roster and is cleaned up.
+// be called off. Expired more than hubstore.ManagerInstallKept ago, it leaves the roster and is cleaned up.
 func TestManagersExpiredInstallIsRenewed(t *testing.T) {
 	h, srv, store := managersHub(t)
 	ctx := t.Context()
@@ -444,10 +444,10 @@ func TestManagersExpiredInstallIsRenewed(t *testing.T) {
 	// A third, expired longer than it is kept: not in the roster, no new code, and its rows go with the next code made.
 	var old madeReply
 	managersDo(t, h, srv, "POST", "/api/v1/managers", map[string]any{"name": "旧的"}, &old)
-	expire(old.Manager.ID, db.ManagerInstallKept+time.Hour)
+	expire(old.Manager.ID, hubstore.ManagerInstallKept+time.Hour)
 	managersDo(t, h, srv, "GET", "/api/v1/managers", nil, &list)
 	if _, ok := list.find(old.Manager.ID); ok {
-		t.Fatalf("kept past %s: %+v", db.ManagerInstallKept, list)
+		t.Fatalf("kept past %s: %+v", hubstore.ManagerInstallKept, list)
 	}
 	if code := managersDo(t, h, srv, "POST", "/api/v1/managers/"+old.Manager.ID+"/code", nil, nil); code != 404 {
 		t.Fatalf("a new code for one dropped: %d", code)

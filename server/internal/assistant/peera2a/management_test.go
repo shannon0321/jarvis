@@ -11,7 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/a2aclient"
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func leasePlan(f *fixture) ConnectionChange {
@@ -31,7 +31,7 @@ func applyChange(t *testing.T, f *fixture, c ConnectionChange, want string) {
 	}
 }
 
-func readConnection(t *testing.T, f *fixture, id string) db.A2APeer {
+func readConnection(t *testing.T, f *fixture, id string) managerstore.A2APeer {
 	t.Helper()
 	row, ok, err := f.st.A2APeer(t.Context(), id)
 	if err != nil || !ok {
@@ -384,7 +384,7 @@ func TestConcurrentOperationConsumesOneDecision(t *testing.T) {
 	if _, err := f.d.PrepareConnection(ctx, c); err != nil {
 		t.Fatal(err)
 	}
-	results := make(chan db.A2AOperation, 2)
+	results := make(chan managerstore.A2AOperation, 2)
 	start := make(chan struct{})
 	for _, allow := range []bool{true, false} {
 		go func() {

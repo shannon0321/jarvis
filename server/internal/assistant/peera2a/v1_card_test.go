@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/a2acard"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestDiscoveryReadsASignedCardWithNoCredential(t *testing.T) {
@@ -211,7 +211,7 @@ func TestCardsOfStandardPeersAreStoredRawAndHashed(t *testing.T) {
 	if sum != row.CardSHA256 || row.ApprovedSHA256 != sum || string(row.ApprovedCardJSON) != string(row.CardJSON) {
 		t.Fatalf("stored card: %s %s", row.CardSHA256, row.ApprovedSHA256)
 	}
-	var _ db.A2APeer = row
+	var _ managerstore.A2APeer = row
 }
 
 func TestLoopbackHTTPStandardA2ADiscoveryAndRegistration(t *testing.T) {

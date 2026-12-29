@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // Device is a browser or app that keeps notification settings on the hub.
-type Device = db.Device
+type Device = hubstore.Device
 
 // Pusher decides what is notified, to whom and how loudly: each device's settings, quiet hours, the low-distraction
 // grading and the held-push list, and the browsers' Web Push. The alerts themselves go over the clients' WebSockets

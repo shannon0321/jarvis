@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // flowWindow is how far back the flow counts arrivals.
@@ -24,7 +24,7 @@ const (
 	attention
 )
 
-func bucketOf(r db.InboxDelivery) bucket {
+func bucketOf(r managerstore.InboxDelivery) bucket {
 	switch {
 	case r.State == assistantwire.InboxDeliveryFailed || r.State == assistantwire.InboxDeliveryUncertain:
 		return attention
@@ -70,7 +70,7 @@ func (d *Domain) Flow(ctx context.Context) (assistantwire.InboxFlowSnapshot, err
 }
 
 // current are the ledger rows of the version each item of versions holds.
-func (d *Domain) current(ctx context.Context, versions map[string]string) ([]db.InboxDelivery, error) {
+func (d *Domain) current(ctx context.Context, versions map[string]string) ([]managerstore.InboxDelivery, error) {
 	st := d.deps.Store()
 	if st == nil || len(versions) == 0 {
 		return nil, nil
@@ -79,7 +79,7 @@ func (d *Domain) current(ctx context.Context, versions map[string]string) ([]db.
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(rows, func(r db.InboxDelivery) bool { return r.Version != versions[r.ItemID] }), nil
+	return slices.DeleteFunc(rows, func(r managerstore.InboxDelivery) bool { return r.Version != versions[r.ItemID] }), nil
 }
 
 // Deliveries are what handled the version each item holds (versions: item id to version), newest change first.
@@ -88,7 +88,7 @@ func (d *Domain) Deliveries(ctx context.Context, versions map[string]string) (ma
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(rows, func(a, b db.InboxDelivery) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
+	slices.SortFunc(rows, func(a, b managerstore.InboxDelivery) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
 	out := map[string][]assistantwire.InboxDeliverySummary{}
 	for _, r := range rows {
 		out[r.ItemID] = append(out[r.ItemID], summary(r))
@@ -127,7 +127,7 @@ func (d *Domain) Runs(ctx context.Context, ruleID string, limit int) (assistantw
 	return assistantwire.InboxFlowRuns{Runs: summaries(rows)}, nil
 }
 
-func summaries(rows []db.InboxDelivery) []assistantwire.InboxDeliverySummary {
+func summaries(rows []managerstore.InboxDelivery) []assistantwire.InboxDeliverySummary {
 	out := make([]assistantwire.InboxDeliverySummary, len(rows))
 	for i, r := range rows {
 		out[i] = summary(r)
@@ -135,7 +135,7 @@ func summaries(rows []db.InboxDelivery) []assistantwire.InboxDeliverySummary {
 	return out
 }
 
-func summary(r db.InboxDelivery) assistantwire.InboxDeliverySummary {
+func summary(r managerstore.InboxDelivery) assistantwire.InboxDeliverySummary {
 	return assistantwire.InboxDeliverySummary{RuleID: r.RuleID, ItemID: r.ItemID, Version: r.Version, RunID: r.RunID,
 		State: r.State, Reason: r.Reason, Outcome: r.Outcome, Ref: r.OutcomeRef, Error: r.Error, NotBefore: r.NotBefore,
 		CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt, OmittedCount: r.OmittedCount}

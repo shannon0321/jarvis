@@ -13,7 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -122,8 +122,8 @@ type ownerCache struct {
 	until time.Time
 	gen   uint64 // bumped by ownersChanged: a read that began before it does not keep what it read
 
-	idents      []db.BusIdentity // nil: none kept
-	identsFrom  busStore         // the store they were read from
+	idents      []hubstore.BusIdentity // nil: none kept
+	identsFrom  busStore               // the store they were read from
 	identsUntil time.Time
 }
 
@@ -161,7 +161,7 @@ func (h *Hub) defaultOwnerOrErr(ctx context.Context) (string, error) {
 // busIdentities is s's BusIdentities, kept as long as the default (ownersChanged drops them: the roster changed, a
 // connection came or went, or the hub made or revoked a token). A read that fails is not kept. The list is shared:
 // callers do not change it. A connection's token is not looked up here but afresh every time (busIdentity).
-func (h *Hub) busIdentities(ctx context.Context, s busStore) ([]db.BusIdentity, error) {
+func (h *Hub) busIdentities(ctx context.Context, s busStore) ([]hubstore.BusIdentity, error) {
 	c := &h.owners
 	c.mu.Lock()
 	if c.idents != nil && c.identsFrom == s && time.Now().Before(c.identsUntil) {
@@ -176,7 +176,7 @@ func (h *Hub) busIdentities(ctx context.Context, s busStore) ([]db.BusIdentity, 
 		return nil, err
 	}
 	if list == nil {
-		list = []db.BusIdentity{}
+		list = []hubstore.BusIdentity{}
 	}
 	c.mu.Lock()
 	if c.gen == gen {

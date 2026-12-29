@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type inlineViewStore interface {
-	RegisterAssistantViewBlock(context.Context, db.AssistantViewBlockRow) (bool, error)
+	RegisterAssistantViewBlock(context.Context, managerstore.AssistantViewBlockRow) (bool, error)
 	AssistantViewBlockKeys(context.Context, string) ([]string, error)
 	RecordAssistantViewErrors(context.Context, string, string, string, []string, time.Time) error
 }
@@ -70,7 +70,7 @@ func (s *Service) registerInlineViewsWith(parent context.Context, p SessionItems
 			if err != nil {
 				continue
 			}
-			row := db.AssistantViewBlockRow{Conversation: p.SessionID, Key: wire.AssistantBlockKey(it.ID, b.Index), MachineID: p.MachineID, ItemID: it.ID, Index: b.Index, View: raw, CreatedAt: at}
+			row := managerstore.AssistantViewBlockRow{Conversation: p.SessionID, Key: wire.AssistantBlockKey(it.ID, b.Index), MachineID: p.MachineID, ItemID: it.ID, Index: b.Index, View: raw, CreatedAt: at}
 			created, err := st.RegisterAssistantViewBlock(ctx, row)
 			if err != nil {
 				complete = false

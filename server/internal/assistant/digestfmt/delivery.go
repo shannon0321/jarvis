@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
@@ -42,7 +42,7 @@ type Delivery struct {
 	ended   map[string]bool // tasks with another signal, which ends their check_due streak
 }
 
-func Facts(rev int, criteria []db.TodoCriterion, ledger []assistantwire.CriterionEvidenceView) *prompts.ReviewFacts {
+func Facts(rev int, criteria []managerstore.TodoCriterion, ledger []assistantwire.CriterionEvidenceView) *prompts.ReviewFacts {
 	if len(criteria) == 0 {
 		return nil
 	}
@@ -170,7 +170,7 @@ func (m *RuleMemory) Confirm(d *Delivery) {
 	}
 }
 
-func Readings(criteria []db.TodoCriterion) []prompts.SuperviseCriterion {
+func Readings(criteria []managerstore.TodoCriterion) []prompts.SuperviseCriterion {
 	var out []prompts.SuperviseCriterion
 	for _, c := range criteria {
 		out = append(out, prompts.SuperviseCriterion{Text: c.Criterion, State: c.State, Evidence: c.Evidence, By: c.By})

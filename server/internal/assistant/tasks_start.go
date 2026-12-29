@@ -25,7 +25,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -183,14 +183,14 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 				continue
 			}
 			if t.Project != "" && todo.Project != t.Project {
-				if moved, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Project: &t.Project}); err != nil {
+				if moved, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Project: &t.Project}); err != nil {
 					s.logf("task %s: project: %v", todo.ID, err)
 				} else {
 					todo = moved
 				}
 			}
 			if t.RoomID != "" && (todo.RoomID != t.RoomID || todo.PublicTitle != t.PublicTitle) {
-				moved, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Room: &db.TodoRoom{ID: t.RoomID, PublicTitle: t.PublicTitle}})
+				moved, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Room: &managerstore.TodoRoom{ID: t.RoomID, PublicTitle: t.PublicTitle}})
 				if err != nil {
 					t.Error = err.Error()
 					s.releaseTakenTodo(t.ReuseTodo, t.seatClaim)
@@ -225,13 +225,13 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 				if t.ReuseTodo == "" {
 					err = s.discardUnstartedSubtask(ctx, todo.ID, err)
 				} else if before.PartOf != todo.PartOf || !slices.Equal(before.After, todo.After) {
-					edit := db.TodoEdit{PartOf: &before.PartOf}
+					edit := managerstore.TodoEdit{PartOf: &before.PartOf}
 					if !slices.Equal(before.After, todo.After) {
 						edit.After = &before.After
 					}
 					_, rollback := s.editTodoGuarded(context.WithoutCancel(ctx), todo.ID, edit, func(current Todo) error {
 						if current.PartOf != todo.PartOf || !slices.Equal(current.After, todo.After) {
-							return db.ErrTodoChanged
+							return managerstore.ErrTodoChanged
 						}
 						return nil
 					})
@@ -600,9 +600,9 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 			}
 		case cur.DoneAt != nil:
 			open := false
-			if _, err := s.editTodoGuarded(ctx, id, db.TodoEdit{Done: &open}, func(current Todo) error {
+			if _, err := s.editTodoGuarded(ctx, id, managerstore.TodoEdit{Done: &open}, func(current Todo) error {
 				if current.DoneAt == nil || !current.DoneAt.Equal(*cur.DoneAt) {
-					return db.ErrTodoChanged
+					return managerstore.ErrTodoChanged
 				}
 				return nil
 			}); err != nil {
@@ -631,7 +631,7 @@ type todoAgentReleaser interface {
 	ReleaseTodoAgent(ctx context.Context, todoID, machineID, sessionID string, at time.Time) error
 }
 
-var _ todoAgentReleaser = (*db.DB)(nil)
+var _ todoAgentReleaser = (*managerstore.Store)(nil)
 
 // releaseStoppedAgents lets go of the stopped agents still linked to todo id (reusableTodo), so the agent taking it
 // over is the one the to-do and its follow-up see. They stay in its history.
@@ -827,7 +827,7 @@ func (s *Service) finishPlanStart(ctx context.Context, conversation string, t Pl
 			}
 		}
 		linkCancel()
-		if errors.Is(err, db.ErrTodoCompleted) {
+		if errors.Is(err, managerstore.ErrTodoCompleted) {
 			// The user tapped "Done" while the agent was starting (a busy machine takes minutes, #1396). The task stays
 			// done and its agent stays in it: nothing reads failed, and the close loop still finds the agent to retire.
 			retryCtx, retryCancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
@@ -1016,7 +1016,7 @@ func (s *Service) startPlanWorker(planID, conversation string, index int, t Plan
 	defer lcancel()
 	if err == nil {
 		s.roles.Reserve(s.canonical(mid), sid, d.AssignedRole)
-		if err = s.linkTodoAgentWithSource(db.WithAssignedRole(lctx, d.AssignedRole), d.TodoID, mid, sid, w.Title, d.Cwd, d.startedAgent, "", "manual", ""); err != nil {
+		if err = s.linkTodoAgentWithSource(managerstore.WithAssignedRole(lctx, d.AssignedRole), d.TodoID, mid, sid, w.Title, d.Cwd, d.startedAgent, "", "manual", ""); err != nil {
 			go s.stopCancelledAgent(context.WithoutCancel(ctx), d.TodoID, mid, sid) // started, but the to-do closed meanwhile
 		} else {
 			if err := s.setAssignment(lctx, d.TodoID, mid, sid, memberAssignment(w, time.Now().UTC())); err != nil {
@@ -1055,7 +1055,7 @@ func (e offlineError) Is(target error) bool { return target == errMachineOffline
 var errTaskPlanHistory = errors.New("task plan execution history is unavailable")
 
 type planExecutionHistoryStore interface {
-	TaskPlansMadeSince(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error)
+	TaskPlansMadeSince(ctx context.Context, since time.Time) ([]managerstore.TaskPlanRow, error)
 }
 
 type planVersionStore interface {
@@ -1293,7 +1293,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 		return nil, false, err
 	}
 	if !ok {
-		return nil, false, db.ErrTodoNotFound
+		return nil, false, managerstore.ErrTodoNotFound
 	}
 	st, action := s.taskWorkflow.BeginRetry(tasks.RetryRequest{
 		Todo: todoID, Origin: cur.Origin, DoneAt: cur.DoneAt, StartFailedAt: cur.StartFailedAt,
@@ -1425,7 +1425,7 @@ func (s *Service) continueTask(ctx context.Context, cur Todo) (json.RawMessage, 
 			},
 			send: func(context.Context, proto.Session) error { return nil },
 		})
-		if err != nil && !errors.Is(err, db.ErrTodoCompleted) {
+		if err != nil && !errors.Is(err, managerstore.ErrTodoCompleted) {
 			return nil, err
 		}
 		return s.todoView(ctx, cur.ID)
@@ -1537,10 +1537,10 @@ func (s *Service) sessionDriver(machine string) supervision.DeviceDriver {
 func (s *Service) prepareTaskSession(ctx context.Context, t *PlanTask, machine string, params map[string]any, idPrefix string, legacyCatalog bool) error {
 	root, ok := s.todoNow(t.TodoID)
 	if !ok || root.DoneAt != nil && !sameSeatClosure(root, t.seatClosedAt) {
-		return db.ErrTodoNotFound
+		return managerstore.ErrTodoNotFound
 	}
 	if root.DoneAt != nil {
-		ctx = db.WithTaskSeatClosure(ctx, *root.DoneAt)
+		ctx = managerstore.WithTaskSeatClosure(ctx, *root.DoneAt)
 	}
 	id := idPrefix + newStartSessionID()
 	binding := supervision.PrepareBinding(id, root.ID, machine, t.Role, params, time.Now().UTC())
@@ -1601,7 +1601,7 @@ func (s *Service) deliverTaskFirstInput(ctx context.Context, todo, machine, sess
 func (s *Service) proveSupervisorReady(ctx context.Context, b *assistantwire.SessionBinding) error {
 	root, _, ok := s.leaderTask(ctx, b.Machine, b.NativeID)
 	if !ok || root.ID != b.TodoID || root.Supervision != nil && root.Supervision.Revision != b.Epoch {
-		return db.ErrBindingChanged
+		return managerstore.ErrBindingChanged
 	}
 	request := assistantwire.PrepareToolsRequest{SessionID: b.NativeID, LaunchID: b.LaunchID, Cwd: b.Cwd, Epoch: b.Epoch, Role: b.Role, SpecRevision: b.Spec.Revision, PrivateToolCache: true}
 	driver := s.sessionDriver(b.Machine)

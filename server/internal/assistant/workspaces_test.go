@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/pgjson"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -22,16 +22,16 @@ import (
 type memoryBoardStore struct {
 	Store
 	mu        sync.Mutex
-	snapshots map[string]db.WorkspaceSnapshotRow
+	snapshots map[string]managerstore.WorkspaceSnapshotRow
 }
 
 func newMemoryBoardStore() *memoryBoardStore {
-	return &memoryBoardStore{snapshots: map[string]db.WorkspaceSnapshotRow{}}
+	return &memoryBoardStore{snapshots: map[string]managerstore.WorkspaceSnapshotRow{}}
 }
-func (s *memoryBoardStore) ListWorkspaceSnapshots(context.Context) ([]db.WorkspaceSnapshotRow, error) {
+func (s *memoryBoardStore) ListWorkspaceSnapshots(context.Context) ([]managerstore.WorkspaceSnapshotRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []db.WorkspaceSnapshotRow{}
+	out := []managerstore.WorkspaceSnapshotRow{}
 	for _, v := range s.snapshots {
 		v.Data = append([]byte(nil), v.Data...)
 		out = append(out, v)
@@ -41,7 +41,7 @@ func (s *memoryBoardStore) ListWorkspaceSnapshots(context.Context) ([]db.Workspa
 func (s *memoryBoardStore) SaveWorkspaceSnapshot(_ context.Context, mid string, data json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.snapshots[mid] = db.WorkspaceSnapshotRow{MachineID: mid, Data: append([]byte(nil), data...), UpdatedAt: time.Now()}
+	s.snapshots[mid] = managerstore.WorkspaceSnapshotRow{MachineID: mid, Data: append([]byte(nil), data...), UpdatedAt: time.Now()}
 	return nil
 }
 
@@ -372,8 +372,8 @@ func TestWorkspacesFailedSourcesKeepQualifiedAliasSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The latest alias catalog wins even when an older canonical snapshot was listed first.
-	store.snapshots["canonical"] = db.WorkspaceSnapshotRow{MachineID: "canonical", Data: json.RawMessage(`[]`), UpdatedAt: time.Unix(1, 0)}
-	store.snapshots["alias"] = db.WorkspaceSnapshotRow{MachineID: "alias", Data: raw, UpdatedAt: time.Unix(2, 0)}
+	store.snapshots["canonical"] = managerstore.WorkspaceSnapshotRow{MachineID: "canonical", Data: json.RawMessage(`[]`), UpdatedAt: time.Unix(1, 0)}
+	store.snapshots["alias"] = managerstore.WorkspaceSnapshotRow{MachineID: "alias", Data: raw, UpdatedAt: time.Unix(2, 0)}
 	d := newBoardDevs()
 	d.absorbed["alias"] = "canonical"
 	current := proto.Workspace{ID: "current", Source: "orca", SourceID: "current", Title: "Current", Cwd: "/work/current", Available: true}

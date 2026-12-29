@@ -17,7 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
@@ -76,9 +76,9 @@ func (s *Service) newWiring() *wiring.Domain {
 // tool policy and the stored hooks hold theirs, an MCP source's is the card while it waits.
 func (s *Service) wiringCardLive(kind, card string) bool {
 	switch kind {
-	case db.BrickPolicy:
+	case managerstore.BrickPolicy:
 		return s.toolPolicy.CardLive(card)
-	case db.BrickHook:
+	case managerstore.BrickHook:
 		return s.hookRules.CardLive(card)
 	}
 	_, ok := s.pendingIx(card)

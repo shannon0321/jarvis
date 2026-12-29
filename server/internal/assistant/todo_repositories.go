@@ -12,14 +12,14 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/repolinks"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
 type todoRepositoryStore interface {
 	repolinks.Store
 	SetTodoRepositoryLinks(context.Context, string, string, repository.LinksInput) (repository.TaskSet, error)
-	CreateTodoWithRepositories(context.Context, db.TodoRow, repository.CreateBindings) error
+	CreateTodoWithRepositories(context.Context, managerstore.TodoRow, repository.CreateBindings) error
 }
 
 var _ todoRepositoryStore = (*repositorystore.Store)(nil)
@@ -42,7 +42,7 @@ func taskRepositoriesError(w http.ResponseWriter, err error) {
 	status, code := http.StatusServiceUnavailable, "store_unavailable"
 	var problem repository.Problem
 	var provider *repository.ProviderError
-	if errors.Is(err, db.ErrTodoNotFound) {
+	if errors.Is(err, managerstore.ErrTodoNotFound) {
 		status, code = 404, "not_found"
 	} else if errors.As(err, &provider) {
 		code = providerCode(provider)
@@ -96,7 +96,7 @@ func (s *Service) legacyTodoRepositoryAddresses(ctx context.Context, id string) 
 	}
 	todo, ok := s.todoNow(id)
 	if !ok {
-		return nil, db.ErrTodoNotFound
+		return nil, managerstore.ErrTodoNotFound
 	}
 	return append(slices.Clone(todo.PRs), todo.PRURL), nil
 }

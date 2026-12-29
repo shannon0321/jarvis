@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -47,7 +47,7 @@ func TestTaskCardsKeepPlanningSlotThroughProgressAndAcceptance(t *testing.T) {
 		t.Fatalf("working: %+v, %v", cards, err)
 	}
 	done := at.Add(3 * time.Minute)
-	todo.DoneAt, todo.DoneBy, todo.Supervision.State = &done, db.DoneByReview, reviewAccepted
+	todo.DoneAt, todo.DoneBy, todo.Supervision.State = &done, managerstore.DoneByReview, reviewAccepted
 	putTodo(s, todo)
 	items = append(items, FeedItem{ID: "accepted", Kind: feedReceipt, Ref: todo.ID, At: done})
 	cards, err = s.taskCards(t.Context(), items, map[string]*TaskPlan{plan.ID: plan})
@@ -89,8 +89,8 @@ func TestTaskCardsDoNotCallCancellationAcceptanceOrDeleteOnEmptyPage(t *testing.
 		name, state string
 		todo        Todo
 	}{
-		{"cancelled", "cancelled", Todo{DoneAt: &at, DoneBy: db.DoneByCancelled, Supervision: &Supervision{State: reviewAccepted}}},
-		{"auto done", "done", Todo{DoneAt: &at, DoneBy: db.DoneByAuto}},
+		{"cancelled", "cancelled", Todo{DoneAt: &at, DoneBy: managerstore.DoneByCancelled, Supervision: &Supervision{State: reviewAccepted}}},
+		{"auto done", "done", Todo{DoneAt: &at, DoneBy: managerstore.DoneByAuto}},
 		{"reopened", "not_started", Todo{Supervision: &Supervision{State: reviewAccepted}}},
 		{"start failed", "failed", Todo{StartFailedAt: &at, StartError: "Launcher unavailable"}},
 	} {

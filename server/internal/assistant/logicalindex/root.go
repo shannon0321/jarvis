@@ -2,25 +2,25 @@ package logicalindex
 
 import (
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Rows reads the cached logical conversations and their index (Cache.Read).
-type Rows func() ([]db.LogicalConversation, Index, error)
+type Rows func() ([]managerstore.LogicalConversation, Index, error)
 
 // Root is the logical conversation that session belongs to under any of a
 // computer's physical identities (aliases); nil when none. Even an exact match
 // must not hide a conflicting root after devices were absorbed: ambiguity
 // fails closed.
-func Root(index Index, aliases []string, session string) (*db.LogicalConversation, error) {
-	var found *db.LogicalConversation
+func Root(index Index, aliases []string, session string) (*managerstore.LogicalConversation, error) {
+	var found *managerstore.LogicalConversation
 	for _, alias := range aliases {
 		c := index[[2]string{alias, session}]
 		if c == nil {
 			continue
 		}
 		if found != nil && (found.MachineID != c.MachineID || found.SessionID != c.SessionID) {
-			return nil, db.ErrConversationEpoch
+			return nil, managerstore.ErrConversationEpoch
 		}
 		found = c
 	}

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
@@ -239,7 +239,7 @@ func TestClosingTaskKeepsSupervisorSessionAndQuestion(t *testing.T) {
 	ft.s.ixMapLocked()[card.ID] = &pending{ix: card}
 	ft.s.fleet.mu.Unlock()
 	ft.s.record(card)
-	ft.s.closed(ctx, todo, db.TodoRow{ID: todo.ID, DoneAt: &now})
+	ft.s.closed(ctx, todo, managerstore.TodoRow{ID: todo.ID, DoneAt: &now})
 	todo.DoneAt = &now
 	edit := ft.s.todos.Edit()
 	edit.Put(todo.ID, &todo)

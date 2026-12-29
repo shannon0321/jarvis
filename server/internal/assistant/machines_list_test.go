@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/node/androidmcp"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
@@ -355,11 +355,11 @@ func TestMachinesListSaysWhatEachComputerCanDo(t *testing.T) {
 type androidReplayStore struct {
 	memStore
 	mcpsources.Store
-	brick db.ExtensionBrick
+	brick managerstore.ExtensionBrick
 }
 
-func (s *androidReplayStore) ExtensionBrick(_ context.Context, kind, id string) (db.ExtensionBrick, bool, error) {
-	return s.brick, kind == db.BrickSource && id == nodeproto.AndroidSource, nil
+func (s *androidReplayStore) ExtensionBrick(_ context.Context, kind, id string) (managerstore.ExtensionBrick, bool, error) {
+	return s.brick, kind == managerstore.BrickSource && id == nodeproto.AndroidSource, nil
 }
 
 type androidReplayDevices struct{ *fleetDevs }
@@ -415,8 +415,8 @@ func TestMachinesListReplaysOnlyEnabledUnreadyAndroidFacts(t *testing.T) {
 		}
 	}
 	body := `{"id":"android","transport":"builtin","machines":["ready","locked","older"]}`
-	digest := db.BrickDigest(body)
-	st := &androidReplayStore{brick: db.ExtensionBrick{Body: body, Digest: digest, ApprovedDigest: digest}}
+	digest := managerstore.BrickDigest(body)
+	st := &androidReplayStore{brick: managerstore.ExtensionBrick{Body: body, Digest: digest, ApprovedDigest: digest}}
 	s := newServiceOn(t, f, st)
 	s.devs = devs
 	text, err := s.toolMachinesList(t.Context(), nil)

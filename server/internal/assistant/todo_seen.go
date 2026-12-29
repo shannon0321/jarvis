@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Seen to-dos (#5707): the owner looked at a to-do in Just finished, by Got it
@@ -15,11 +15,11 @@ import (
 // the to-do's seen_at, kept here so every device agrees. Marking it is not activity: updated_at stays, and a to-do
 // that moves after it comes back to Just finished.
 
-// seeTodo marks todo id seen now, or with seen false takes the mark off (Undo); db.ErrTodoNotFound when it is not there.
+// seeTodo marks todo id seen now, or with seen false takes the mark off (Undo); managerstore.ErrTodoNotFound when it is not there.
 func (s *Service) seeTodo(ctx context.Context, id string, seen bool) (Todo, error) {
 	cur, ok := s.todoNow(id)
 	if !ok {
-		return Todo{}, db.ErrTodoNotFound
+		return Todo{}, managerstore.ErrTodoNotFound
 	}
 	var at *time.Time
 	if seen {
@@ -27,7 +27,7 @@ func (s *Service) seeTodo(ctx context.Context, id string, seen bool) (Todo, erro
 		at = &now
 	}
 	finishTodoWrite := s.todos.BeginWrite()
-	var row *db.TodoRow
+	var row *managerstore.TodoRow
 	if st := s.todoDB(); st != nil {
 		var err error
 		if row, err = st.SeeTodo(ctx, id, at); err != nil {
@@ -42,7 +42,7 @@ func (s *Service) seeTodo(ctx context.Context, id string, seen bool) (Todo, erro
 	out, _, applied := s.setTodoRow(id, *row)
 	finishTodoWrite()
 	if !applied {
-		return Todo{}, db.ErrTodoNotFound // deleted meanwhile
+		return Todo{}, managerstore.ErrTodoNotFound // deleted meanwhile
 	}
 	s.todosChanged(ctx) // the other devices read the list again: it moves there too
 	return out, nil
@@ -61,7 +61,7 @@ func (s *Service) todoSeenRoutes() {
 				return
 			}
 			t, err := s.seeTodo(r.Context(), r.PathValue("id"), seen)
-			if errors.Is(err, db.ErrTodoNotFound) {
+			if errors.Is(err, managerstore.ErrTodoNotFound) {
 				apierr.Write(w, http.StatusNotFound, errors.New("todo not found"))
 				return
 			}

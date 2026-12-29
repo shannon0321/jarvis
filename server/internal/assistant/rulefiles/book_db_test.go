@@ -7,15 +7,15 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The store validates JSON input, including NUL characters inside strings.
 func TestRestartKeepsHeldNotesAndLanguageThroughTheRealStore(t *testing.T) {
 	url := dbtest.Path(t)
 	ctx := context.Background()
-	database, err := db.Open(ctx, url, db.ManagerSet)
+	database, err := managerstore.Open(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestRestartKeepsHeldNotesAndLanguageThroughTheRealStore(t *testing.T) {
 // conversation is told of a change, or not, as it would have been.
 func TestStoredTextsBecomeDigests(t *testing.T) {
 	path, ctx := dbtest.Path(t), t.Context()
-	database, err := db.Open(ctx, path, db.ManagerSet)
+	database, err := managerstore.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestStoredTextsBecomeDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 	database.Close()
-	if database, err = db.Open(ctx, path, db.ManagerSet); err != nil {
+	if database, err = managerstore.Open(ctx, path); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)

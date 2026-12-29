@@ -8,7 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentnaming"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // sharedStore is what a test hands both the hub and the assistant it runs in-process: the hub's store and the
@@ -48,11 +48,11 @@ func (s *settingsStore) PutSetting(_ context.Context, key string, v any) error {
 	return nil
 }
 
-func (s *settingsStore) ListTodos(context.Context) ([]db.TodoRow, error) { return nil, nil }
-func (s *settingsStore) ListAllTodoSpaces(context.Context) ([]db.TodoSpaceRow, error) {
+func (s *settingsStore) ListTodos(context.Context) ([]managerstore.TodoRow, error) { return nil, nil }
+func (s *settingsStore) ListAllTodoSpaces(context.Context) ([]managerstore.TodoSpaceRow, error) {
 	return nil, nil
 }
-func (s *settingsStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) {
+func (s *settingsStore) ListAllTodoAgents(context.Context) ([]managerstore.TodoAgentRow, error) {
 	return nil, nil
 }
 

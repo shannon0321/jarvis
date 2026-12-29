@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -120,7 +120,7 @@ type unreadableDigestTasks struct {
 	todoStore
 }
 
-func (unreadableDigestTasks) ListTodos(context.Context) ([]db.TodoRow, error) {
+func (unreadableDigestTasks) ListTodos(context.Context) ([]managerstore.TodoRow, error) {
 	return nil, errors.New("synthetic unavailable tasks")
 }
 

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -158,7 +158,7 @@ func TestCardlessAskEndsLikeACardedOne(t *testing.T) {
 		if ok, err := s.autoDoneTodo(ctx, id, "做完了", time.Now().Add(-time.Minute)); err != nil || !ok {
 			t.Fatalf("auto done: %v %v", ok, err)
 		}
-		if td := onlyTodo(s); td.DoneAt == nil || td.DoneBy != db.DoneByAuto {
+		if td := onlyTodo(s); td.DoneAt == nil || td.DoneBy != managerstore.DoneByAuto {
 			t.Fatalf("todo: %+v", td)
 		}
 		if rows := s.awaitingAcceptance(ctx); len(rows) != 1 {

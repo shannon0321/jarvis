@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func TestAttachUnassignedTodoAgents(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		first := e.create("Release")
 		second := e.create("Review")
 		active := proto.Session{SessionID: "run-a", Title: "First agent", Agent: "codex"}

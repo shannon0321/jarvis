@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // startRequest posts a new conversation's start (its first message), with op as X-Persona-Op-Id when set.
@@ -51,7 +51,7 @@ func receiptStates(s *receiptStore) map[string]string {
 // that went away before the answer still has its start finished and recorded.
 func TestAssistantStartReceipt(t *testing.T) {
 	h := newTestHub(t)
-	store := &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]db.ClientOp{}}}
+	store := &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]hubstore.ClientOp{}}}
 	h.store = store
 	manager, _ := connectInboxManager(t, h)
 	var starts atomic.Int32
@@ -118,7 +118,7 @@ func TestAssistantStartReceipt(t *testing.T) {
 // Offline nothing reached the assistant: no receipt, and the same op id starts it once the assistant is back.
 func TestAssistantStartOfflineKeepsNoReceipt(t *testing.T) {
 	h := newTestHub(t)
-	store := &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]db.ClientOp{}}}
+	store := &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]hubstore.ClientOp{}}}
 	h.store = store
 	mux := h.routes()
 	const op = "00000000-0000-4000-8000-000000001350"
@@ -150,7 +150,7 @@ func TestAssistantStartOfflineKeepsNoReceipt(t *testing.T) {
 // stays unknown; the same op id never starts it again.
 func TestAssistantStartCutOffStaysUnknown(t *testing.T) {
 	h := newTestHub(t)
-	store := &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]db.ClientOp{}}}
+	store := &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]hubstore.ClientOp{}}}
 	h.store = store
 	manager, link := connectInboxManager(t, h)
 	got := make(chan struct{}, 1)

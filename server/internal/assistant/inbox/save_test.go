@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // inboxBatchMemStore is an inboxMemStore that also writes many items at once, as the database does (PutInboxItems).
@@ -18,7 +18,7 @@ type inboxBatchMemStore struct {
 	batchFail error // a batch of more than one row fails, storing none
 }
 
-func (s *inboxBatchMemStore) PutInboxItems(ctx context.Context, rows []db.InboxRow) error {
+func (s *inboxBatchMemStore) PutInboxItems(ctx context.Context, rows []managerstore.InboxRow) error {
 	s.imu.Lock()
 	ids := make([]string, 0, len(rows))
 	for _, r := range rows {
@@ -101,7 +101,7 @@ func TestSaveInboxFallsBackOneByOne(t *testing.T) {
 func BenchmarkSaveInbox(b *testing.B) {
 	url := dbtest.Path(b)
 	ctx := context.Background()
-	database, err := db.Open(ctx, url, db.ManagerSet)
+	database, err := managerstore.Open(ctx, url)
 	if err != nil {
 		b.Fatal(err)
 	}

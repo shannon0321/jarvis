@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 )
 
@@ -31,7 +31,7 @@ func WithLeaseCredential(ctx context.Context, c LeaseCredential) context.Context
 	return context.WithValue(ctx, leaseCredentialKey{}, c)
 }
 
-func checkLeaseIdentity(ctx context.Context, tx *db.PeerA2ATx, p db.A2APeer) (bool, error) {
+func checkLeaseIdentity(ctx context.Context, tx *managerstore.PeerA2ATx, p managerstore.A2APeer) (bool, error) {
 	a, err := tx.Identity(p.ID, p.IdentityGeneration)
 	if err != nil {
 		return false, err
@@ -49,7 +49,7 @@ func checkLeaseIdentity(ctx context.Context, tx *db.PeerA2ATx, p db.A2APeer) (bo
 	return a.VerifiedAt == nil, nil
 }
 
-func taskPeer(tx *db.PeerA2ATx, r db.PeerTask) (db.A2APeer, error) {
+func taskPeer(tx *managerstore.PeerA2ATx, r managerstore.PeerTask) (managerstore.A2APeer, error) {
 	p, found, err := tx.Peer(r.PeerID)
 	if err != nil {
 		return p, err
@@ -62,7 +62,7 @@ func taskPeer(tx *db.PeerA2ATx, r db.PeerTask) (db.A2APeer, error) {
 
 // Check the same generation just before an outbound call. Revocation also closes the task in the writer,
 // so a late network result cannot reopen it.
-func activeConnection(ctx context.Context, st Store, expected db.A2APeer) error {
+func activeConnection(ctx context.Context, st Store, expected managerstore.A2APeer) error {
 	p, found, err := st.A2APeer(ctx, expected.ID)
 	if err != nil {
 		return err

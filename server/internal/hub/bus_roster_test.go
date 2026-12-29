@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -69,7 +69,7 @@ func rosterConn(h *Hub, id string, w interface{ Write([]byte) (int, error) }) *b
 	if h.bus.current == nil {
 		h.bus.current = map[string]*busConn{}
 	}
-	c := &busConn{ident: db.BusIdentity{ID: id, Role: bus.RoleManager}, peer: rpc.New("h", w)}
+	c := &busConn{ident: hubstore.BusIdentity{ID: id, Role: bus.RoleManager}, peer: rpc.New("h", w)}
 	h.bus.current[id] = c
 	return c
 }
@@ -125,7 +125,7 @@ func TestRosterChangesReachASlowManagerInOrder(t *testing.T) {
 	ctx := context.Background()
 	const changes = 6
 	change := func(i int) {
-		if err := idents.SaveBusIdentity(ctx, db.BusIdentity{ID: fmt.Sprintf("m-%d", i), Role: bus.RoleManager}, fmt.Sprint(i)); err != nil {
+		if err := idents.SaveBusIdentity(ctx, hubstore.BusIdentity{ID: fmt.Sprintf("m-%d", i), Role: bus.RoleManager}, fmt.Sprint(i)); err != nil {
 			t.Error(err)
 		}
 		h.busRosterChanged(ctx, nil)

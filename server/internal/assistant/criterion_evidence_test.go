@@ -13,7 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestTodoReviewReusesIndependentEvidenceAfterReload(t *testing.T) {
@@ -167,7 +167,7 @@ func TestTodoGetFoldsClosedEvidenceOnlyInMain(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			task := Todo{ID: "todo_evidence_" + state, Title: "Sample Task", Notes: "Verification scope", DoneAt: &now,
 				Supervision: &Supervision{Supervisor: "box/lead", DoneWhen: []string{criterion},
-					Criteria: []db.TodoCriterion{{Criterion: criterion, State: "met"}},
+					Criteria: []managerstore.TodoCriterion{{Criterion: criterion, State: "met"}},
 					CriterionEvidence: []assistantwire.CriterionEvidence{{CriterionID: criterion, SubjectFingerprint: "sha:0123",
 						VerifierID: "box/lead", Policy: "cacheable", Result: "pass", VerifiedAt: now.Add(-time.Second), TTL: 3600,
 						Proof: "Independent test confirms rollback."}}}}

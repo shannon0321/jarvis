@@ -20,8 +20,8 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"github.com/shannon0321/jarvis/server/internal/agentsend"
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -37,7 +37,7 @@ func TestTerminalAgentSendWithPersistedHubReceipt(t *testing.T) {
 	const message = "Synthetic task message"
 	const ownToken = "fixture-own-token"
 	const otherToken = "fixture-other-token"
-	store, err := db.Open(t.Context(), dbtest.Path(t), db.HubSet)
+	store, err := hubstore.Open(t.Context(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestTerminalAgentSendWithPersistedHubReceipt(t *testing.T) {
 }
 
 func TestTerminalAgentSendRejectsOtherActorsOrTargetsBeforeClaim(t *testing.T) {
-	store := &clientOpsStore{ops: map[string]db.ClientOp{}}
+	store := &clientOpsStore{ops: map[string]hubstore.ClientOp{}}
 	h := &Hub{store: store, byID: map[string]*Machine{}}
 	node := newMachine(h, MachineConfig{ID: "computer"})
 	node.sessions = []proto.Session{
@@ -243,7 +243,7 @@ func (f terminalSendLog) Write(p []byte) (int, error) {
 func TestTerminalAgentSendRejectsTargetChangedAfterAdmission(t *testing.T) {
 	for _, scenario := range []string{"becomes Persona", "row removed"} {
 		t.Run(scenario, func(t *testing.T) {
-			store := &clientOpsStore{ops: map[string]db.ClientOp{}}
+			store := &clientOpsStore{ops: map[string]hubstore.ClientOp{}}
 			h := &Hub{store: store, byID: map[string]*Machine{}}
 			m := newMachine(h, MachineConfig{ID: "computer"})
 			m.sessions = []proto.Session{{MachineID: "computer", SessionID: "agent", Agent: "claude"}}

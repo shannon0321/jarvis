@@ -7,13 +7,13 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
-func visibleSegments(c *db.LogicalConversation) []conversationlog.Segment {
+func visibleSegments(c *managerstore.LogicalConversation) []conversationlog.Segment {
 	out := make([]conversationlog.Segment, 0, len(c.Segments))
 	for _, seg := range c.Segments {
 		if seg.State == "active" || seg.State == "retired" {
@@ -43,7 +43,7 @@ func (s *Service) physicalHistoryCall(ctx context.Context, machine, method strin
 	return history.Deliver(data, out)
 }
 
-func (s *Service) logicalHistoryCall(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, method string, raw json.RawMessage) (json.RawMessage, error) {
+func (s *Service) logicalHistoryCall(ctx context.Context, st logicalConversationStore, c *managerstore.LogicalConversation, method string, raw json.RawMessage) (json.RawMessage, error) {
 	var p historyParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
@@ -105,7 +105,7 @@ func (s *Service) logicalHistoryCall(ctx context.Context, st logicalConversation
 	return json.Marshal(page)
 }
 
-func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation, method string, p historyParams) (json.RawMessage, error) {
+func (s *Service) logicalFullItem(ctx context.Context, c *managerstore.LogicalConversation, method string, p historyParams) (json.RawMessage, error) {
 	segs := visibleSegments(c)
 	if len(segs) == 0 {
 		return nil, logicalRefusal(ctx, "unavailable")
@@ -171,7 +171,7 @@ func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation
 
 // Physical line intervals, not normalized-item counts, compose the public cursor.
 // A second read of the root detects activation or source rewrites during a page.
-func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, p historyParams) (historyPage, error) {
+func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversationStore, c *managerstore.LogicalConversation, p historyParams) (historyPage, error) {
 	page, err := p.LogicalPage(c.MachineID, c.SessionID, c.History, visibleSegments(c), func(seg conversationlog.Segment, params map[string]any) (historyPage, error) {
 		var source historyPage
 		if err := s.physicalHistoryCall(ctx, seg.MachineID, DeviceSessionItems, params, &source); err != nil {
@@ -206,20 +206,20 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 	return page, s.checkLogicalRead(ctx, st, c)
 }
 
-func (s *Service) checkLogicalRead(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation) error {
+func (s *Service) checkLogicalRead(ctx context.Context, st logicalConversationStore, c *managerstore.LogicalConversation) error {
 	latest, err := st.LogicalConversation(ctx, c.MachineID, c.SessionID)
 	if err != nil {
 		return err
 	}
 	if latest == nil || latest.Deleted {
-		return db.ErrConversationDeleted
+		return managerstore.ErrConversationDeleted
 	}
 	before, _ := c.Active()
 	after, _ := latest.Active()
 	if latest.Epoch != c.Epoch || latest.History != c.History ||
 		(before.FrozenEnd == nil) != (after.FrozenEnd == nil) || intValue(before.FrozenEnd) != intValue(after.FrozenEnd) {
 		s.logicalChanged()
-		return db.ErrConversationHistoryChanged
+		return managerstore.ErrConversationHistoryChanged
 	}
 	return nil
 }
@@ -242,7 +242,7 @@ func (s *Service) feedTailSeq(ctx context.Context, machine, session string) *int
 	return s.transcriptHistory.TailSeq(ctx, history, conversationlog.Segment{MachineID: machine, SessionID: session})
 }
 
-func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, p historyParams) (json.RawMessage, error) {
+func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationStore, c *managerstore.LogicalConversation, p historyParams) (json.RawMessage, error) {
 	out, err := history.LogicalInputs(ctx, c.History, visibleSegments(c), s.physicalHistoryCall, st.ObserveConversationSource)
 	if err != nil {
 		return nil, err

@@ -10,7 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -37,27 +37,27 @@ func (e *pieceError) Unwrap() error { return e.error }
 // checkPieces checks edit p of to-do id (id "" for a to-do not made yet, which nothing can name yet) against the to-dos
 // as they are, and returns the change to write: trimmed, without repeats, nil fields left as they are. The error, a
 // *pieceError, says what is wrong in words a model and a person can act on.
-func (s *Service) checkPieces(ctx context.Context, id string, p pieceEdit) (db.TodoEdit, error) {
+func (s *Service) checkPieces(ctx context.Context, id string, p pieceEdit) (managerstore.TodoEdit, error) {
 	if p.empty() {
-		return db.TodoEdit{}, nil
+		return managerstore.TodoEdit{}, nil
 	}
 	book, effectiveAfter, err := s.pieceGraph(ctx)
 	if err != nil {
-		return db.TodoEdit{}, err
+		return managerstore.TodoEdit{}, err
 	}
 	return checkPieceIn(book, id, p, effectiveAfter)
 }
 
 func todoLinks(t *Todo) pieces.Links { return pieces.Links{PartOf: t.PartOf, After: t.After} }
 
-func checkPieceIn(book map[string]*Todo, id string, p pieceEdit, effectiveAfter func(string, pieces.Links) []string) (db.TodoEdit, error) {
+func checkPieceIn(book map[string]*Todo, id string, p pieceEdit, effectiveAfter func(string, pieces.Links) []string) (managerstore.TodoEdit, error) {
 	links, err := pieces.Check(book, todoLinks, id, pieces.Edit(p), effectiveAfter)
 	if errors.Is(err, pieces.ErrNotFound) {
-		err = db.ErrTodoNotFound
+		err = managerstore.ErrTodoNotFound
 	} else if err != nil {
 		err = &pieceError{err}
 	}
-	return db.TodoEdit{PartOf: links.PartOf, After: links.After}, err
+	return managerstore.TodoEdit{PartOf: links.PartOf, After: links.After}, err
 }
 
 // pieceGraph snapshots the stored links and resolves the plans that can keep
@@ -153,14 +153,14 @@ func (t PlanTask) pieceEdit() pieceEdit {
 // recheckPieces is checkPieces again for edit e of to-do id (id "" for a new to-do) as it is written, with
 // the Todo write order held: every earlier link write is in the book by now, and no other can land before this one. It
 // returns the links to write, which may differ from e's.
-func (s *Service) recheckPieces(ctx context.Context, id string, e db.TodoEdit) (db.TodoEdit, error) {
+func (s *Service) recheckPieces(ctx context.Context, id string, e managerstore.TodoEdit) (managerstore.TodoEdit, error) {
 	p := pieceEdit{PartOf: e.PartOf, After: e.After}
 	if e.RequireAcceptedAfter == nil && p.empty() {
-		return db.TodoEdit{}, nil
+		return managerstore.TodoEdit{}, nil
 	}
 	book, effectiveAfter, err := s.pieceGraph(ctx)
 	if err != nil {
-		return db.TodoEdit{}, err
+		return managerstore.TodoEdit{}, err
 	}
 	links, err := checkPieceIn(book, id, p, effectiveAfter)
 	if err != nil {
@@ -310,7 +310,7 @@ func (s *Service) resolveTaskGroup(ctx context.Context, self, rootID, group stri
 	if root.PartOf != "" {
 		return taskParent{}, fmt.Errorf("group requires an open root part_of; use %s", s.rootOf(root))
 	}
-	if !s.leaderOpen(root) || root.DoneBy == db.DoneBySuperseded || root.IsConcern() || isAskTodo(rootID) || isOutsideDecisionTodo(rootID) {
+	if !s.leaderOpen(root) || root.DoneBy == managerstore.DoneBySuperseded || root.IsConcern() || isAskTodo(rootID) || isOutsideDecisionTodo(rootID) {
 		return taskParent{}, fmt.Errorf("group requires an open root part_of; %q is unavailable", rootID)
 	}
 	lead, _ := todoSupervisorAgent(root)
@@ -366,7 +366,7 @@ func (s *Service) resolveTaskParent(ctx context.Context, self, ref string, group
 			return taskParent{}, fmt.Errorf("part_of: the parent of %s is missing", ref)
 		}
 	}
-	if t.Cancelled() || t.DoneBy == db.DoneBySuperseded {
+	if t.Cancelled() || t.DoneBy == managerstore.DoneBySuperseded {
 		return taskParent{}, proto.RefuseWork(proto.WorkErrorTodoClosed, fmt.Errorf("part_of: %s was closed without completion; use a new parent title", t.ID))
 	}
 	if !s.canPlanUnder(ctx, self, t) {
@@ -401,7 +401,7 @@ func (s *Service) deferredParentChild(ctx context.Context, self, title string) (
 		}
 		t := read.Item(task.TodoID)
 		if t == nil || t.Origin != self || t.PartOf != "" || t.Cancelled() ||
-			t.DoneBy == db.DoneBySuperseded || t.RequireAcceptedAfter || t.IsConcern() || read.HasChildren(t.ID) {
+			t.DoneBy == managerstore.DoneBySuperseded || t.RequireAcceptedAfter || t.IsConcern() || read.HasChildren(t.ID) {
 			continue
 		}
 		if chosen == nil || p.CreatedAt.Before(chosen.CreatedAt) || p.CreatedAt.Equal(chosen.CreatedAt) && p.ID < chosen.ID {
@@ -499,10 +499,10 @@ func (s *Service) createTaskParent(ctx context.Context, self, project string, pa
 		return err
 	}
 	if parent.first != "" {
-		_, err := s.editTodoGuarded(ctx, parent.first, db.TodoEdit{PartOf: &parent.id}, func(t Todo) error {
-			if t.PartOf != "" || t.Cancelled() || t.DoneBy == db.DoneBySuperseded ||
+		_, err := s.editTodoGuarded(ctx, parent.first, managerstore.TodoEdit{PartOf: &parent.id}, func(t Todo) error {
+			if t.PartOf != "" || t.Cancelled() || t.DoneBy == managerstore.DoneBySuperseded ||
 				parent.requestedTitle != "" && t.Origin != self {
-				return db.ErrTodoChanged
+				return managerstore.ErrTodoChanged
 			}
 			return nil
 		})
@@ -517,25 +517,25 @@ func (s *Service) discardEmptyTaskParent(ctx context.Context, parent taskParent)
 	}
 	ctx = context.WithoutCancel(ctx)
 	if parent.first != "" {
-		_, err := s.editTodoGuarded(ctx, parent.first, db.TodoEdit{PartOf: new("")}, func(t Todo) error {
+		_, err := s.editTodoGuarded(ctx, parent.first, managerstore.TodoEdit{PartOf: new("")}, func(t Todo) error {
 			if t.PartOf != parent.id {
-				return db.ErrTodoChanged
+				return managerstore.ErrTodoChanged
 			}
 			todoRead := s.todos.Read()
 			defer todoRead.Close()
 			for id, child := range todoRead.Entries() {
 				if child.PartOf == parent.id && id != parent.first {
-					return db.ErrTodoChanged
+					return managerstore.ErrTodoChanged
 				}
 			}
 			return nil
 		})
-		if err != nil && !errors.Is(err, db.ErrTodoChanged) {
+		if err != nil && !errors.Is(err, managerstore.ErrTodoChanged) {
 			s.logf("task %s: restore standalone task: %v", parent.first, err)
 		}
 	}
 	err := s.removeTodoGuarded(ctx, parent.id, func() bool { return !s.todoHasChildren(parent.id) })
-	if err != nil && !errors.Is(err, db.ErrTodoChanged) && !errors.Is(err, db.ErrTodoNotFound) {
+	if err != nil && !errors.Is(err, managerstore.ErrTodoChanged) && !errors.Is(err, managerstore.ErrTodoNotFound) {
 		s.logf("task %s: remove empty parent: %v", parent.id, err)
 	}
 }
@@ -553,21 +553,21 @@ func (s *Service) reopenTaskContainer(ctx context.Context, id string) error {
 	for {
 		parent, ok := s.todoNow(id)
 		if !ok {
-			return db.ErrTodoNotFound
+			return managerstore.ErrTodoNotFound
 		}
-		if parent.Cancelled() || parent.DoneBy == db.DoneBySuperseded {
+		if parent.Cancelled() || parent.DoneBy == managerstore.DoneBySuperseded {
 			return proto.RefuseWork(proto.WorkErrorTodoClosed, fmt.Errorf("part_of: %s was closed without completion", id))
 		}
 		if parent.DoneAt == nil {
 			return nil
 		}
-		_, err := s.editTodoGuarded(ctx, id, db.TodoEdit{Done: new(false)}, func(current Todo) error {
-			if current.DoneAt == nil || !current.DoneAt.Equal(*parent.DoneAt) || current.Cancelled() || current.DoneBy == db.DoneBySuperseded {
-				return db.ErrTodoChanged
+		_, err := s.editTodoGuarded(ctx, id, managerstore.TodoEdit{Done: new(false)}, func(current Todo) error {
+			if current.DoneAt == nil || !current.DoneAt.Equal(*parent.DoneAt) || current.Cancelled() || current.DoneBy == managerstore.DoneBySuperseded {
+				return managerstore.ErrTodoChanged
 			}
 			return nil
 		})
-		if !errors.Is(err, db.ErrTodoChanged) {
+		if !errors.Is(err, managerstore.ErrTodoChanged) {
 			return err
 		}
 	}
@@ -575,7 +575,7 @@ func (s *Service) reopenTaskContainer(ctx context.Context, id string) error {
 
 func (s *Service) discardUnstartedSubtask(ctx context.Context, id string, cause error) error {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.removeTodo(ctx, id); err != nil && !errors.Is(err, db.ErrTodoNotFound) {
+	if err := s.removeTodo(ctx, id); err != nil && !errors.Is(err, managerstore.ErrTodoNotFound) {
 		cause = errors.Join(cause, fmt.Errorf("remove unstarted task %s: %w", id, err))
 		s.dropAdoption(ctx, id, cause)
 	}

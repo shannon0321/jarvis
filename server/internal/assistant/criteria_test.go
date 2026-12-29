@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -34,7 +34,7 @@ func reworkVerb(gap string) map[string]any {
 }
 
 func TestCriteriaLegacyAndReordering(t *testing.T) {
-	v := supervisionFromRow(db.TodoSupervisionRow{DoneWhen: []string{"build", "test"}, Reviews: json.RawMessage("[]")})
+	v := supervisionFromRow(managerstore.TodoSupervisionRow{DoneWhen: []string{"build", "test"}, Reviews: json.RawMessage("[]")})
 	if len(v.Criteria) != 2 || v.Criteria[0].State != "pending" || v.Criteria[0].At != nil || v.Criteria[0].By != "" {
 		t.Fatalf("legacy criteria: %+v", v.Criteria)
 	}
@@ -249,7 +249,7 @@ func TestAcceptedReviewRequiresCompleteCurrentCriteria(t *testing.T) {
 				t.Fatalf("outcome cannot: %s, %v", res, err)
 			}
 			closed := todoNow(s, cannot.ID)
-			if closed.DoneAt == nil || closed.DoneBy != db.DoneByCancelled || closed.DoneReason != reason ||
+			if closed.DoneAt == nil || closed.DoneBy != managerstore.DoneByCancelled || closed.DoneReason != reason ||
 				closed.ReviewState() != reviewCancelled {
 				t.Fatalf("close cannot was recorded as a different result: %+v", closed)
 			}

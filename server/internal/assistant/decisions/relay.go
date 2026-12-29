@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The decisions' delivery, offered to the domains whose news goes back to where it was asked for (assistant/peera2a):
@@ -51,7 +51,7 @@ func (d *Domain) DecisionEvidence(ctx context.Context, id, note string) (string,
 		return "", err
 	}
 	var todo string
-	err = st.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
+	err = st.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
 		cur, ok, err := tx.Decision(id)
 		if err != nil {
 			return err

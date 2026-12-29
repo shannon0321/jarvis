@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/workerror"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -139,17 +139,17 @@ func workT(l i18n.Lang, name string, args ...i18n.Args) string {
 // workStore is the database's session_work and session_work_events (db/session_work.go): only the manager reads and
 // writes them.
 type workStore interface {
-	PutSessionWork(ctx context.Context, w db.SessionWork) error
-	SessionWorks(ctx context.Context, since time.Time) ([]db.SessionWork, error)
+	PutSessionWork(ctx context.Context, w managerstore.SessionWork) error
+	SessionWorks(ctx context.Context, since time.Time) ([]managerstore.SessionWork, error)
 	PruneSessionWork(ctx context.Context, before time.Time) error
-	AddWorkEvent(ctx context.Context, e db.WorkEvent) error
-	WorkEvents(ctx context.Context, since time.Time) ([]db.WorkEvent, error)
+	AddWorkEvent(ctx context.Context, e managerstore.WorkEvent) error
+	WorkEvents(ctx context.Context, since time.Time) ([]managerstore.WorkEvent, error)
 }
 
 // workBook is the manager's copy of session_work, plus what only matters while it runs.
 type workBook struct {
 	mu         sync.Mutex
-	entries    map[[2]string]*db.SessionWork
+	entries    map[[2]string]*managerstore.SessionWork
 	cards      map[string]proto.Interaction // the cards out, by id (the snapshot's interactions)
 	loaded     bool
 	triaging   map[[2]string]bool
@@ -180,14 +180,14 @@ type workBook struct {
 	sampleAt, pruneAt, backfillAt time.Time
 	publishing                    atomic.Bool // a snapshot is on its way (publishSoon)
 	// testEvents collects the events when there is no store (tests).
-	testEvents []db.WorkEvent
+	testEvents []managerstore.WorkEvent
 	// eventWrites are the event inserts still on their way to the store (the tests wait on them).
 	eventWrites sync.WaitGroup
 }
 
 func (b *workBook) init() {
 	if b.entries == nil {
-		b.entries = map[[2]string]*db.SessionWork{}
+		b.entries = map[[2]string]*managerstore.SessionWork{}
 		b.cards = map[string]proto.Interaction{}
 		b.triaging = map[[2]string]bool{}
 		b.generation = map[[2]string]uint64{}
@@ -287,7 +287,7 @@ func (s *Service) putTriageSwitches(ctx context.Context, sw TriageSwitches) erro
 	s.work.mu.Lock()
 	s.work.init()
 	s.work.switches = &sw
-	var stale []db.SessionWork
+	var stale []managerstore.SessionWork
 	for _, e := range s.work.entries {
 		off := !sw.wakes(e.Work)
 		if e.InteractionID != "" && (!sw.Enabled || !sw.Decide) {
@@ -318,7 +318,7 @@ func sameTurn(c proto.Session, turnAt time.Time) bool {
 // retiredRetry retires a transient retry when a later stopped row no longer carries its model failure. The node has
 // already required closing evidence before dropping an old error-only preview; an offline or running row is not recovery.
 // With no newer words the work stays unsure rather than becoming an invented textual conclusion.
-func retiredRetry(c proto.Session, e db.SessionWork) (db.SessionWork, bool) {
+func retiredRetry(c proto.Session, e managerstore.SessionWork) (managerstore.SessionWork, bool) {
 	retry := e.Work.On == proto.WaitTransient || e.Work.On == proto.WaitUser && e.Retries > 0
 	failure, _ := latestTurnError(c)
 	if !retry || c.Status != proto.StatusDone || !c.UpdatedAt.After(e.TurnAt) || failure != "" {
@@ -343,7 +343,7 @@ func (s *Service) loadWork(ctx context.Context) bool {
 	if loaded {
 		return true
 	}
-	var rows []db.SessionWork
+	var rows []managerstore.SessionWork
 	if st := s.workDB(); st != nil {
 		lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		var err error
@@ -356,7 +356,7 @@ func (s *Service) loadWork(ctx context.Context) bool {
 	}
 	v := s.newWorkView(ctx)
 	now := time.Now()
-	var forgot []db.SessionWork
+	var forgot []managerstore.SessionWork
 	var forgotIDs []string
 	cards := map[string]proto.Interaction{}
 	var up map[string]proto.Interaction
@@ -424,7 +424,7 @@ func (s *Service) loadWork(ctx context.Context) bool {
 	return true
 }
 
-func (s *Service) saveWork(e db.SessionWork) {
+func (s *Service) saveWork(e managerstore.SessionWork) {
 	unlock := s.lockWorkWrite([2]string{e.MachineID, e.SessionID})
 	defer unlock()
 	// A caller may have captured e before a newer answer was committed. Write
@@ -461,7 +461,7 @@ func (s *Service) startWorkEventWrite(write func()) {
 }
 
 func (s *Service) workEvent(machine, session, kind string, detail map[string]any) {
-	e := db.WorkEvent{At: time.Now().UTC(), MachineID: machine, SessionID: session, Kind: kind, Detail: detail}
+	e := managerstore.WorkEvent{At: time.Now().UTC(), MachineID: machine, SessionID: session, Kind: kind, Detail: detail}
 	st := s.workDB()
 	if st == nil {
 		s.rememberWorkEvent(e)
@@ -473,7 +473,7 @@ func (s *Service) workEvent(machine, session, kind string, detail map[string]any
 // workEventNow writes on the caller's stack: a synchronous hub report is already bounded by its caller, while an
 // asynchronous operation must first be accepted by startWorkEventWrite and keep its final write in that counted unit.
 func (s *Service) workEventNow(machine, session, kind string, detail map[string]any) {
-	e := db.WorkEvent{At: time.Now().UTC(), MachineID: machine, SessionID: session, Kind: kind, Detail: detail}
+	e := managerstore.WorkEvent{At: time.Now().UTC(), MachineID: machine, SessionID: session, Kind: kind, Detail: detail}
 	st := s.workDB()
 	if st == nil {
 		s.rememberWorkEvent(e)
@@ -482,13 +482,13 @@ func (s *Service) workEventNow(machine, session, kind string, detail map[string]
 	s.writeWorkEvent(st, e)
 }
 
-func (s *Service) rememberWorkEvent(e db.WorkEvent) {
+func (s *Service) rememberWorkEvent(e managerstore.WorkEvent) {
 	s.work.mu.Lock()
 	s.work.testEvents = append(s.work.testEvents, e)
 	s.work.mu.Unlock()
 }
 
-func (s *Service) writeWorkEvent(st workStore, e db.WorkEvent) {
+func (s *Service) writeWorkEvent(st workStore, e managerstore.WorkEvent) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := st.AddWorkEvent(ctx, e); err != nil {
@@ -497,19 +497,19 @@ func (s *Service) writeWorkEvent(st workStore, e db.WorkEvent) {
 }
 
 // workEntry is a copy of a session's stored work state.
-func (s *Service) workEntry(k [2]string) (db.SessionWork, bool) {
+func (s *Service) workEntry(k [2]string) (managerstore.SessionWork, bool) {
 	s.work.mu.Lock()
 	defer s.work.mu.Unlock()
 	s.work.init()
 	e, ok := s.work.entries[k]
 	if !ok {
-		return db.SessionWork{}, false
+		return managerstore.SessionWork{}, false
 	}
 	return *e, true
 }
 
 // putWork stores e (memory and database) and reports it (the snapshot: the hub pushes the lists that changed).
-func (s *Service) putWork(_ context.Context, e db.SessionWork) {
+func (s *Service) putWork(_ context.Context, e managerstore.SessionWork) {
 	e.UpdatedAt = time.Now().UTC()
 	s.work.mu.Lock()
 	s.work.init()
@@ -533,7 +533,7 @@ func (s *Service) putWork(_ context.Context, e db.SessionWork) {
 // replaces it (a turn whose start the manager did not hear of, triaged afterwards): one card per session, the latest
 // turn's (#6709). A retired retry needs only a strictly later row: retiredRetry has already checked its failure is gone.
 // Returns the card's id ("" when none goes) and whether it was out. Callers hold s.work.mu.
-func (s *Service) supersededCardLocked(current *db.SessionWork, e db.SessionWork) (string, bool) {
+func (s *Service) supersededCardLocked(current *managerstore.SessionWork, e managerstore.SessionWork) (string, bool) {
 	if current == nil || current.InteractionID == "" || current.InteractionID == e.InteractionID {
 		return "", false
 	}
@@ -549,7 +549,7 @@ func (s *Service) supersededCardLocked(current *db.SessionWork, e db.SessionWork
 
 // cardSuperseded records the card supersededCardLocked took down for e's later turn. One that was out ends as the
 // snapshot leaves it out; one read back and not out yet ends in the history here.
-func (s *Service) cardSuperseded(e db.SessionWork, id string, out bool) {
+func (s *Service) cardSuperseded(e managerstore.SessionWork, id string, out bool) {
 	if id == "" {
 		return
 	}
@@ -562,7 +562,7 @@ func (s *Service) cardSuperseded(e db.SessionWork, id string, out bool) {
 
 // putTriageWork commits a scheduled external wait only if no session activity
 // arrived while triage was reading its transcript.
-func (s *Service) putTriageWork(e db.SessionWork, generation uint64) bool {
+func (s *Service) putTriageWork(e managerstore.SessionWork, generation uint64) bool {
 	key := [2]string{e.MachineID, e.SessionID}
 	s.work.mu.Lock()
 	s.work.init()

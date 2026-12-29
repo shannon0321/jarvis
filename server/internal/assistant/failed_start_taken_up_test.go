@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // asksForAStart reports whether the apps show to-do id as a failed start that waits for the owner.
@@ -42,7 +42,7 @@ func TestAnAgentSentToAFailedStartTakesItUp(t *testing.T) {
 				}
 			}
 			check("after the send")
-			if database, ok := st.(*db.DB); ok {
+			if database, ok := st.(*managerstore.Store); ok {
 				if row, err := database.GetTodo(context.Background(), todo.ID); err != nil || row.StartError != "" || row.StartFailedAt != nil || row.ReopenedAt == nil {
 					t.Fatalf("stored = %+v, %v", row, err)
 				}
@@ -135,7 +135,7 @@ func TestAStartThatFailsAfterAnAgentTookTheTodoIsNoFailedStart(t *testing.T) {
 
 // An Agent that is only in the to-do's workspace was not put on it: the start that failed still waits for the owner.
 func TestAWorkspacesAgentLeavesAFailedStart(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		todo := e.create("Release")
 		if err := e.s.failTodo(t.Context(), todo.ID, "synthetic start failure"); err != nil {
 			t.Fatal(err)

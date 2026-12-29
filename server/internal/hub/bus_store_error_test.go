@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // flakyIdents is memIdents whose lookups fail while down is set (Postgres restarting).
@@ -21,7 +21,7 @@ type flakyIdents struct {
 	down atomic.Bool
 }
 
-func (f *flakyIdents) BusIdentityByHash(ctx context.Context, hash string) (*db.BusIdentity, error) {
+func (f *flakyIdents) BusIdentityByHash(ctx context.Context, hash string) (*hubstore.BusIdentity, error) {
 	if f.down.Load() {
 		return nil, errors.New("connection refused")
 	}
@@ -71,7 +71,7 @@ type countingIdents struct {
 	lookups atomic.Int32
 }
 
-func (c *countingIdents) BusIdentityByHash(ctx context.Context, hash string) (*db.BusIdentity, error) {
+func (c *countingIdents) BusIdentityByHash(ctx context.Context, hash string) (*hubstore.BusIdentity, error) {
 	c.lookups.Add(1)
 	return c.flakyIdents.BusIdentityByHash(ctx, hash)
 }

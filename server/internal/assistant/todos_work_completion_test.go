@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -40,7 +40,7 @@ func TestCompletedTodoStopsLaterTriage(t *testing.T) {
 					working := tc.session
 					working.Status = proto.StatusWorking
 					f.setSessions("box", working)
-					if _, ok := s.applyTodoRow(ctx, todo.ID, db.TodoRow{ID: todo.ID, Title: todo.Title, DoneAt: &done, UpdatedAt: done}); !ok {
+					if _, ok := s.applyTodoRow(ctx, todo.ID, managerstore.TodoRow{ID: todo.ID, Title: todo.Title, DoneAt: &done, UpdatedAt: done}); !ok {
 						t.Fatal("could not complete the todo")
 					}
 				} else {
@@ -90,7 +90,7 @@ func TestCompletedTodoStopsPendingWake(t *testing.T) {
 			if tc.on == proto.WaitAgent {
 				w.Agent = &proto.WorkAgent{MachineID: "box", SessionID: "abcdef123456"}
 			}
-			s.putWork(ctx, db.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: c.UpdatedAt, WakeAt: &at, Work: w})
+			s.putWork(ctx, managerstore.SessionWork{MachineID: "box", SessionID: "s1", TurnAt: c.UpdatedAt, WakeAt: &at, Work: w})
 			before := entryOf(t, s, "s1")
 			if before.WakeAt == nil {
 				t.Fatalf("open session did not schedule a wake: %+v", before)
@@ -157,7 +157,7 @@ func TestCompletedTodoOnlyStopsStillLinkedAgents(t *testing.T) {
 // waits for its conversation to send more, even when its plan started the agent (#6726, #7539).
 func TestCompletedTodoManualTurnPreservesReopeningRules(t *testing.T) {
 	ctx := context.Background()
-	for _, doneBy := range []string{"", db.DoneByAuto, db.DoneByReview, db.DoneByCancelled} {
+	for _, doneBy := range []string{"", managerstore.DoneByAuto, managerstore.DoneByReview, managerstore.DoneByCancelled} {
 		name := doneBy
 		if name == "" {
 			name = "user"
@@ -174,7 +174,7 @@ func TestCompletedTodoManualTurnPreservesReopeningRules(t *testing.T) {
 			}
 			s.taskWorking(ctx, "box", "s1")
 			s.workStarted(ctx, "box", "s1", time.Now())
-			wantReopen := doneBy == db.DoneByAuto
+			wantReopen := doneBy == managerstore.DoneByAuto
 			if reopened := todoNow(s, "todo_done").DoneAt == nil; reopened != wantReopen {
 				t.Fatalf("reopened = %v for done_by %q", reopened, doneBy)
 			}
@@ -233,7 +233,7 @@ func TestCompletedTodoDropsLiveAndRestoredCards(t *testing.T) {
 func TestCompletedTodoReadFailureRetriesWake(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeHub()
-	st := &failingStore{DB: todoTestDB(t)}
+	st := &failingStore{Store: todoTestDB(t)}
 	st.failLoad.Store(true)
 	s := newServiceOn(t, f, st)
 	s.work.switches = &TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, Decide: true}
@@ -241,7 +241,7 @@ func TestCompletedTodoReadFailureRetriesWake(t *testing.T) {
 	f.setSessions("box", c)
 	now := time.Now()
 	key := [2]string{"box", "ci"}
-	s.putWork(ctx, db.SessionWork{MachineID: "box", SessionID: "ci", TurnAt: c.UpdatedAt, WakeAt: &now,
+	s.putWork(ctx, managerstore.SessionWork{MachineID: "box", SessionID: "ci", TurnAt: c.UpdatedAt, WakeAt: &now,
 		Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Wait: "CI completes", Then: "Run tests", WakeAt: &now}})
 	s.workWake(ctx, s.newWorkView(ctx), key, now)
 	if e := entryOf(t, s, "ci"); e.WakeAt == nil || !e.WakeAt.After(now) {

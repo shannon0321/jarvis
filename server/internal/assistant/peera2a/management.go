@@ -11,7 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 const CodeConnectionChanged = "a2a_connection_changed"
@@ -19,7 +19,7 @@ const CodeConnectionChanged = "a2a_connection_changed"
 var errAlreadyRegistered = newError(http.StatusConflict, CodePeerExists, "this peer is already registered")
 var errStaleConnection = newError(http.StatusConflict, CodeConnectionChanged, "review the current connection before trying again")
 
-func current(tx *db.PeerA2ATx, expected db.A2APeer) error {
+func current(tx *managerstore.PeerA2ATx, expected managerstore.A2APeer) error {
 	p, found, err := tx.Peer(expected.ID)
 	if err != nil {
 		return err
@@ -32,7 +32,7 @@ func current(tx *db.PeerA2ATx, expected db.A2APeer) error {
 
 // insertConnection is shared by owner HTTP registration and prepared operations.
 // An address with a retired identity requires a new, independently authenticated grant.
-func insertConnection(tx *db.PeerA2ATx, p db.A2APeer, identity db.A2AIdentity) error {
+func insertConnection(tx *managerstore.PeerA2ATx, p managerstore.A2APeer, identity managerstore.A2AIdentity) error {
 	if _, found, err := tx.Peer(p.ID); err != nil {
 		return err
 	} else if found {
@@ -56,8 +56,8 @@ func insertConnection(tx *db.PeerA2ATx, p db.A2APeer, identity db.A2AIdentity) e
 }
 
 // Configuration and scheme changes use the same optimistic boundary. All network work is done before entry.
-func replaceConnection(ctx context.Context, st Store, p *db.A2APeer, edit func(*db.PeerA2ATx) error) error {
-	err := st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+func replaceConnection(ctx context.Context, st Store, p *managerstore.A2APeer, edit func(*managerstore.PeerA2ATx) error) error {
+	err := st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		if leased(p.Binding) {
 			if err := unmanaged(tx, *p); err != nil {
 				return err
@@ -81,7 +81,7 @@ func replaceConnection(ctx context.Context, st Store, p *db.A2APeer, edit func(*
 	return err
 }
 
-func unmanaged(tx *db.PeerA2ATx, p db.A2APeer) error {
+func unmanaged(tx *managerstore.PeerA2ATx, p managerstore.A2APeer) error {
 	a, err := tx.Identity(p.ID, p.IdentityGeneration)
 	if err != nil {
 		return err
@@ -93,7 +93,7 @@ func unmanaged(tx *db.PeerA2ATx, p db.A2APeer) error {
 }
 
 // retireConnection is a local revocation barrier. Remote revocation is a separate issuer receipt.
-func retireConnection(tx *db.PeerA2ATx, p db.A2APeer, now time.Time) error {
+func retireConnection(tx *managerstore.PeerA2ATx, p managerstore.A2APeer, now time.Time) error {
 	removed, err := tx.DeletePeer(p)
 	if err != nil {
 		return err
@@ -120,7 +120,7 @@ func retireConnection(tx *db.PeerA2ATx, p db.A2APeer, now time.Time) error {
 		if err := tx.UpdateTask(r); err != nil {
 			return err
 		}
-		if err := tx.AddEvent(db.PeerTaskEvent{TaskID: r.ID, State: r.State, Source: "owner", Error: r.Error, At: now}); err != nil {
+		if err := tx.AddEvent(managerstore.PeerTaskEvent{TaskID: r.ID, State: r.State, Source: "owner", Error: r.Error, At: now}); err != nil {
 			return err
 		}
 	}
@@ -132,7 +132,7 @@ func retireConnection(tx *db.PeerA2ATx, p db.A2APeer, now time.Time) error {
 type ConnectionChange struct {
 	Candidates                       []bus.CredentialMatch
 	Signature                        string
-	Watch                            db.ConnectionWatch
+	Watch                            managerstore.ConnectionWatch
 	Binding, Endpoint, CardURL, Hash string
 	Previous, PreviousTrust          string
 	Source, Proof, Issuer, Manager   string
@@ -191,7 +191,7 @@ func (d *Domain) ConnectionVersion(ctx context.Context, id string) (generation, 
 	if err != nil {
 		return 0, 0, err
 	}
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		p, exists, err := tx.Peer(id)
 		if err != nil {
 			return err
@@ -207,16 +207,16 @@ func (d *Domain) ConnectionVersion(ctx context.Context, id string) (generation, 
 }
 
 // PrepareConnection records no executable parameters. The coordinator must retain the exact reviewed change.
-func (d *Domain) PrepareConnection(ctx context.Context, c ConnectionChange) (db.A2AOperation, error) {
+func (d *Domain) PrepareConnection(ctx context.Context, c ConnectionChange) (managerstore.A2AOperation, error) {
 	if err := c.validate(); err != nil {
-		return db.A2AOperation{}, err
+		return managerstore.A2AOperation{}, err
 	}
 	st, err := d.store()
 	if err != nil {
-		return db.A2AOperation{}, err
+		return managerstore.A2AOperation{}, err
 	}
-	var receipt db.A2AOperation
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	var receipt managerstore.A2AOperation
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		op, found, err := tx.Operation(c.OperationID)
 		if err != nil {
 			return err
@@ -232,17 +232,17 @@ func (d *Domain) PrepareConnection(ctx context.Context, c ConnectionChange) (db.
 		if !now.Before(c.ExpiresAt) {
 			return errStaleConnection
 		}
-		receipt = db.A2AOperation{ID: c.OperationID, Digest: c.digest(), PeerID: c.PeerID, State: "pending",
+		receipt = managerstore.A2AOperation{ID: c.OperationID, Digest: c.digest(), PeerID: c.PeerID, State: "pending",
 			Generation: c.Generation, ConfigVersion: c.ConfigVersion, ExpiresAt: c.ExpiresAt, UpdatedAt: now}
 		return tx.PrepareOperation(receipt)
 	})
 	if err != nil {
-		return db.A2AOperation{}, err
+		return managerstore.A2AOperation{}, err
 	}
 	return receipt, nil
 }
 
-func expireOperation(tx *db.PeerA2ATx, op *db.A2AOperation, now time.Time) error {
+func expireOperation(tx *managerstore.PeerA2ATx, op *managerstore.A2AOperation, now time.Time) error {
 	if op.State == "pending" && !now.Before(op.ExpiresAt) {
 		op.UpdatedAt, op.State = now, "expired"
 		return tx.ResolveOperation(*op)
@@ -251,13 +251,13 @@ func expireOperation(tx *db.PeerA2ATx, op *db.A2AOperation, now time.Time) error
 }
 
 // ConnectionOperation reconciles a lost result without replaying the operation.
-func (d *Domain) ConnectionOperation(ctx context.Context, id string) (db.A2AOperation, error) {
+func (d *Domain) ConnectionOperation(ctx context.Context, id string) (managerstore.A2AOperation, error) {
 	st, err := d.store()
 	if err != nil {
-		return db.A2AOperation{}, err
+		return managerstore.A2AOperation{}, err
 	}
-	var receipt db.A2AOperation
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	var receipt managerstore.A2AOperation
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		op, found, err := tx.Operation(id)
 		if err != nil {
 			return err
@@ -269,7 +269,7 @@ func (d *Domain) ConnectionOperation(ctx context.Context, id string) (db.A2AOper
 		return expireOperation(tx, &receipt, d.now())
 	})
 	if err != nil {
-		return db.A2AOperation{}, err
+		return managerstore.A2AOperation{}, err
 	}
 	return receipt, nil
 }
@@ -280,13 +280,13 @@ func operationConflict() error {
 
 // ResolveConnection is an internal continuation for the approval coordinator only. No HTTP or MCP method
 // may pass an allow flag here. The receipt and effect share the same immediate transaction.
-func (d *Domain) ResolveConnection(ctx context.Context, c ConnectionChange, allowed bool) (db.A2AOperation, error) {
+func (d *Domain) ResolveConnection(ctx context.Context, c ConnectionChange, allowed bool) (managerstore.A2AOperation, error) {
 	st, err := d.store()
 	if err != nil {
-		return db.A2AOperation{}, err
+		return managerstore.A2AOperation{}, err
 	}
-	var receipt db.A2AOperation
-	var prepared db.A2APeer
+	var receipt managerstore.A2AOperation
+	var prepared managerstore.A2APeer
 	if err := c.validate(); err != nil {
 		return receipt, err
 	}
@@ -313,10 +313,10 @@ func (d *Domain) ResolveConnection(ctx context.Context, c ConnectionChange, allo
 		}
 
 		if err != nil {
-			return db.A2AOperation{}, err
+			return managerstore.A2AOperation{}, err
 		}
 	}
-	err = st.PeerA2ATransaction(ctx, func(tx *db.PeerA2ATx) error {
+	err = st.PeerA2ATransaction(ctx, func(tx *managerstore.PeerA2ATx) error {
 		op, found, err := tx.Operation(c.OperationID)
 		if err != nil {
 			return err
@@ -369,12 +369,12 @@ func (d *Domain) ResolveConnection(ctx context.Context, c ConnectionChange, allo
 		return tx.ResolveOperation(receipt)
 	})
 	if err != nil {
-		return db.A2AOperation{}, err
+		return managerstore.A2AOperation{}, err
 	}
 	return receipt, nil
 }
 
-func applyReviewed(tx *db.PeerA2ATx, c ConnectionChange, p db.A2APeer, now time.Time) (string, error) {
+func applyReviewed(tx *managerstore.PeerA2ATx, c ConnectionChange, p managerstore.A2APeer, now time.Time) (string, error) {
 	if c.Action == "discover" {
 		return "", nil
 	}
@@ -440,10 +440,10 @@ func applyReviewed(tx *db.PeerA2ATx, c ConnectionChange, p db.A2APeer, now time.
 	if c.Action == "rotate" {
 		p.IdentityGeneration++
 	}
-	a := db.A2AIdentity{Issuer: c.Grant.Issuer, ManagerID: c.Grant.ManagerID, CredentialID: c.Grant.ID}
+	a := managerstore.A2AIdentity{Issuer: c.Grant.Issuer, ManagerID: c.Grant.ManagerID, CredentialID: c.Grant.ID}
 	result := ""
 	if !leased(p.Binding) {
-		a = db.A2AIdentity{Issuer: c.Issuer, ManagerID: c.Manager, CredentialID: "direct:" + c.OperationID}
+		a = managerstore.A2AIdentity{Issuer: c.Issuer, ManagerID: c.Manager, CredentialID: "direct:" + c.OperationID}
 		result = "interface_unverified"
 		if standard(p.Binding) {
 			result = "card_verified"

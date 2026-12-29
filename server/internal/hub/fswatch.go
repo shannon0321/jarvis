@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 var fsWatchEpochCounter atomic.Uint64
@@ -93,7 +93,7 @@ func (h *Hub) initFSWatchEpoch() {
 	if h.store == nil {
 		return
 	}
-	store, ok := h.store.(*db.DB)
+	store, ok := h.store.(*hubstore.Store)
 	if !ok {
 		return
 	}
@@ -115,7 +115,7 @@ func (h *Hub) initFSWatchEpoch() {
 }
 
 func (h *Hub) resumeFSWatchEpoch() {
-	store, ok := h.store.(*db.DB)
+	store, ok := h.store.(*hubstore.Store)
 	if !ok {
 		return
 	}

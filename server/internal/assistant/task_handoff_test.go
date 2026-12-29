@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -46,7 +46,7 @@ func taskHandoffTestFixture(t *testing.T, agent string) (*Service, *fakeHub, *ta
 	h := &taskHandoffTestHub{fakeHub: f, info: map[string]proto.NodeInfo{
 		"box": {OS: "linux", Executable: "/opt/task tools/persona-node"},
 	}}
-	s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
+	s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}})
 	s.hub = h
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.test-runner"})
 	return s, f, h
@@ -297,7 +297,7 @@ func TestTaskHandoffExecutableSources(t *testing.T) {
 
 func TestTaskHandoffUsesFinalDetourFamilyAndMachine(t *testing.T) {
 	s, f := launcherHealthHubOn(t, func(t *testing.T, f *fakeHub) *Service {
-		return newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
+		return newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}})
 	})
 	f.zshrc = map[string][]proto.Launcher{
 		"l4":     {{Name: "work", Agent: "claude"}},
@@ -340,7 +340,7 @@ func TestTaskHandoffDefaultFallbackUsesFittedAlias(t *testing.T) {
 
 func TestTaskHandoffDetourExcludesFinalWorkMachine(t *testing.T) {
 	s, f := launcherHealthHubOn(t, func(t *testing.T, f *fakeHub) *Service {
-		return newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
+		return newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}})
 	})
 	f.zshrc = map[string][]proto.Launcher{
 		"l4":     {{Name: "work", Agent: "claude"}},

@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -41,11 +41,11 @@ type Input struct {
 
 // Parse applies the meeting-photo input rules before a to-do is created. The status distinguishes malformed
 // images (400) from decoded-size and count limits (413); DecodeConfig bounds pixels before the complete Decode.
-func Parse(in []Input, newID func() string) ([]db.TodoImage, int, error) {
+func Parse(in []Input, newID func() string) ([]managerstore.TodoImage, int, error) {
 	if len(in) > maxPerTodo {
 		return nil, http.StatusRequestEntityTooLarge, i18n.Err("assistant-meeting.too_many_images", i18n.Args{"max": maxPerTodo})
 	}
-	out := make([]db.TodoImage, 0, len(in))
+	out := make([]managerstore.TodoImage, 0, len(in))
 	seen := map[string]bool{}
 	for _, row := range in {
 		id := row.ID
@@ -81,7 +81,7 @@ func Parse(in []Input, newID func() string) ([]db.TodoImage, int, error) {
 		if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
 			return nil, http.StatusBadRequest, i18n.Err("assistant-meeting.bad_photo_data")
 		}
-		out = append(out, db.TodoImage{ID: id, Mime: row.Mime, Width: cfg.Width, Height: cfg.Height,
+		out = append(out, managerstore.TodoImage{ID: id, Mime: row.Mime, Width: cfg.Width, Height: cfg.Height,
 			Name: row.Name, Size: len(data), Data: data})
 	}
 	return out, 0, nil
@@ -92,7 +92,7 @@ func Path(todoID, imageID string) string {
 	return "/api/v1/todos/" + url.PathEscape(todoID) + "/images/" + url.PathEscape(imageID)
 }
 
-func ProtocolImages(rows []db.TodoImage) []proto.Image {
+func ProtocolImages(rows []managerstore.TodoImage) []proto.Image {
 	if len(rows) == 0 {
 		return nil
 	}

@@ -6,7 +6,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/builtinmcp"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // overflowNames is how many of the owner-pinned up-front tool names a cap keeps behind persona_call the role summary shows.
@@ -89,7 +89,7 @@ func (d *Domain) sourceRows(s snapshot, kind string) []assistantwire.WiringRow {
 	}
 	sources[builtinmcp.Android] = androidSource()
 	type configuredSource struct {
-		brick     db.ExtensionBrick
+		brick     managerstore.ExtensionBrick
 		placement assistantwire.MCPSourceMachines
 	}
 	bricks := map[string]configuredSource{}
@@ -138,17 +138,17 @@ func (d *Domain) sourceRows(s snapshot, kind string) []assistantwire.WiringRow {
 }
 
 // applyBrick puts a configured definition's activation and pause on its row.
-func (d *Domain) applyBrick(row *assistantwire.WiringRow, b db.ExtensionBrick) {
+func (d *Domain) applyBrick(row *assistantwire.WiringRow, b managerstore.ExtensionBrick) {
 	a := d.activation(b)
 	row.ActivationState, row.ActiveRevision, row.PendingRevision = a.ActivationState, a.ActiveRevision, a.PendingRevision
 	row.Paused = b.Paused
 	switch {
 	case b.Paused && b.PausedBy == pausedByBreaker:
 		row.State, row.ExceptionReason, row.Partition = "tripped", assistantwire.WiringAlertTripped, assistantwire.WiringException
-	case a.ActivationState == db.BrickAwaitingApproval:
-		row.State, row.ExceptionReason, row.Partition = db.BrickAwaitingApproval, assistantwire.WiringAlertAwaiting, assistantwire.WiringException
-	case a.ActivationState == db.BrickDefinitionChanged:
-		row.State, row.ExceptionReason, row.Partition = db.BrickDefinitionChanged, assistantwire.WiringAlertChanged, assistantwire.WiringException
+	case a.ActivationState == managerstore.BrickAwaitingApproval:
+		row.State, row.ExceptionReason, row.Partition = managerstore.BrickAwaitingApproval, assistantwire.WiringAlertAwaiting, assistantwire.WiringException
+	case a.ActivationState == managerstore.BrickDefinitionChanged:
+		row.State, row.ExceptionReason, row.Partition = managerstore.BrickDefinitionChanged, assistantwire.WiringAlertChanged, assistantwire.WiringException
 	case b.Paused:
 		row.State = "paused"
 	}
@@ -160,7 +160,7 @@ func androidSource() Source {
 }
 
 // brickSource is what a source definition says of itself; nothing runs it here yet, so its health is unobserved.
-func brickSource(b db.ExtensionBrick) (Source, assistantwire.MCPSourceMachines) {
+func brickSource(b managerstore.ExtensionBrick) (Source, assistantwire.MCPSourceMachines) {
 	body := b.Body
 	if body == "" {
 		body = b.PendingBody

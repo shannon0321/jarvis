@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 )
@@ -288,7 +288,7 @@ func (h *Hub) newPairCode(ctx context.Context, machine string) (*pairCode, error
 	return &p, nil
 }
 
-func pairExpires(p *db.PairToken) time.Time {
+func pairExpires(p *hubstore.PairToken) time.Time {
 	until := p.ExpiresAt
 	if p.UsedAt != nil && p.UsedAt.Add(pairGrace).Before(until) {
 		until = p.UsedAt.Add(pairGrace)
@@ -361,7 +361,7 @@ func (h *Hub) serveComputerCode(w http.ResponseWriter, r *http.Request, who prin
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	reply := pairCodeReply{pairCode: p, Trust: db.TrustConfirmed, Added: added, Manager: h.entryOwner(id),
+	reply := pairCodeReply{pairCode: p, Trust: hubstore.TrustConfirmed, Added: added, Manager: h.entryOwner(id),
 		Command: "persona-link pair '" + p.PairURL + "'", Install: h.computerInstall(p.PairURL)}
 	if h.machinePending(id) {
 		reply.Trust = trustPending

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -307,7 +307,7 @@ func TestTaskSeatRespectsPrerequisitesOfFinishedCard(t *testing.T) {
 	if ok, err := s.autoDoneTodo(ctx, dependency.ID, "built", time.Now()); !ok || err != nil {
 		t.Fatalf("finish prerequisite: %v, %v", ok, err)
 	}
-	if _, err := s.editTodo(ctx, task.ID, db.TodoEdit{After: &[]string{dependency.ID}}); err != nil {
+	if _, err := s.editTodo(ctx, task.ID, managerstore.TodoEdit{After: &[]string{dependency.ID}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := reviewErr(s, task.ID, acceptEveryCriterion(task)); err != nil {

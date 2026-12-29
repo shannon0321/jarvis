@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -38,7 +38,7 @@ func TestFixedTaskPreviewKeepsTheRequestedMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored := planFromRow(db.TaskPlanRow{ID: p.ID, Tasks: raw, State: p.State})
+	restored := planFromRow(managerstore.TaskPlanRow{ID: p.ID, Tasks: raw, State: p.State})
 	if restored.Tasks[0].MachinePolicy != machineFixed || restored.Tasks[0].Machine != "l4" {
 		t.Fatalf("stored routing changed: %+v", restored)
 	}

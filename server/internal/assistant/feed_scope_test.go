@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -65,7 +65,7 @@ func TestConversationFeedToAnExtension(t *testing.T) {
 		"Bring the old passport", "The morning run was skipped"
 	const formAnswer = "The renewal form"
 	health := testSpaceDir("/home/owner")
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		ctx := context.Background()
 		e.sessions("server", scopeListed()...)
 		task := func(title, sid string) string {
@@ -166,7 +166,7 @@ func TestConversationFeedToAnExtension(t *testing.T) {
 // assistant's conversation or as one in the space; the main conversation's feed is still shown.
 func TestFeedOfAHealthChatUnderASessionStartedUnderItsID(t *testing.T) {
 	const notice = "Switched to the sleep-clinic model for the follow-up"
-	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *managerstore.Store) {
 		ctx := context.Background()
 		setSettings(t, e.s, func(v *Settings) { v.Main = "conv1" })
 		main, h0 := scopeSession("conv1", "Persona", ""), scopeSession("h0", "Sleep", testSpaceDir("/home/owner"))

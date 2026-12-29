@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -48,7 +48,7 @@ func startReceiptNode(t *testing.T, h *Hub, start func(context.Context, json.Raw
 
 func TestSessionStartReceipt(t *testing.T) {
 	url := dbtest.Path(t)
-	store, err := db.Open(context.Background(), url, db.HubSet)
+	store, err := hubstore.Open(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestSessionStartReceipt(t *testing.T) {
 			r.Header.Set("Authorization", "Bearer "+restarted.cfg.Token)
 			w := httptest.NewRecorder()
 			restarted.routes().ServeHTTP(w, r)
-			var receipt db.ClientOp
+			var receipt hubstore.ClientOp
 			if json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt.Kind != "start" || receipt.State != wantState {
 				t.Fatalf("receipt = %d %s", w.Code, w.Body)
 			}

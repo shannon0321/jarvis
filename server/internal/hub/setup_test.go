@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
@@ -527,7 +527,7 @@ func TestSetupAddsTheLocalMachineLater(t *testing.T) {
 func TestSetupReadsTheKeptMachines(t *testing.T) {
 	dir := t.TempDir()
 	ctx := t.Context()
-	database, err := db.Open(ctx, filepath.Join(dir, dbpath.Hub), db.HubSet)
+	database, err := hubstore.Open(ctx, filepath.Join(dir, dbpath.Hub))
 	if err != nil {
 		t.Fatal(err)
 	}

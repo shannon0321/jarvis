@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
@@ -182,9 +182,9 @@ type TodoPRStatus struct {
 	CheckedAt          time.Time  `json:"checked_at"`
 }
 
-type TodoThread = db.TodoThread
-type TodoSource = db.TodoSource
-type TodoResponsible = db.TodoResponsible
+type TodoThread = managerstore.TodoThread
+type TodoSource = managerstore.TodoSource
+type TodoResponsible = managerstore.TodoResponsible
 type TaskBrief = todorecord.TaskBrief
 type LineageStep = todorecord.LineageStep
 
@@ -207,10 +207,10 @@ func (t Todo) Cancelled() bool {
 	if t.CancelledAt != nil {
 		return true
 	}
-	if t.DoneBy == db.DoneByCancelled {
+	if t.DoneBy == managerstore.DoneByCancelled {
 		return true
 	}
-	if t.DoneBy == db.DoneByReview && t.ReviewState() == ReviewCancelled {
+	if t.DoneBy == managerstore.DoneByReview && t.ReviewState() == ReviewCancelled {
 		return true // legacy cancellation: the compatible review marker plus its supervision verdict (#5732)
 	}
 	return false
@@ -244,11 +244,11 @@ func (t Todo) NeedsAcceptance() bool {
 }
 
 // isConcern: t is a concern.
-func (t Todo) IsConcern() bool { return t.Kind == db.KindConcern }
+func (t Todo) IsConcern() bool { return t.Kind == managerstore.KindConcern }
 
 // setPlan takes the plan of row (a stored todo, or one made in memory), the project it is in (todo_project.go), when
 // the owner last saw it (todo_seen.go) and their restore and Someday.
-func (t *Todo) SetPlan(row db.TodoRow) {
+func (t *Todo) SetPlan(row managerstore.TodoRow) {
 	t.DueAt, t.DueDate = row.DueAt, ""
 	if row.DueDate != nil {
 		t.DueDate = row.DueDate.UTC().Format(DueDateLayout)
@@ -267,7 +267,7 @@ func (t *Todo) SetPlan(row db.TodoRow) {
 
 // keepPlan writes t's plan, project and the owner's marks (seen, restored, Someday) into row: a row made in memory for a
 // change that is not to them keeps them.
-func (t *Todo) KeepPlan(row *db.TodoRow) {
+func (t *Todo) KeepPlan(row *managerstore.TodoRow) {
 	row.DueAt, row.DueDate = t.DueAt, nil
 	if d, err := time.Parse(DueDateLayout, t.DueDate); err == nil {
 		row.DueDate = &d

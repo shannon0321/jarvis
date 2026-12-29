@@ -8,7 +8,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/reminders"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -18,8 +18,8 @@ import (
 // reminder once, when it is due: claimed in the store first, so neither a restart nor a second manager pushes it again.
 
 // todoRowOf is todo t as a row (what memory has of it; the store-less PATCH changes it).
-func todoRowOf(t Todo) db.TodoRow {
-	row := db.TodoRow{ID: t.ID, Title: t.Title, Notes: t.Notes, DoneAt: t.DoneAt, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+func todoRowOf(t Todo) managerstore.TodoRow {
+	row := managerstore.TodoRow{ID: t.ID, Title: t.Title, Notes: t.Notes, DoneAt: t.DoneAt, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		Origin: t.Origin, PlanID: t.PlanID, StartError: t.StartError, StartFailedAt: t.StartFailedAt, DoneBy: t.DoneBy, DoneReason: t.DoneReason,
 		ReopenedAt: t.ReopenedAt, Quiet: t.Quiet}
 	t.KeepPlan(&row)
@@ -28,39 +28,39 @@ func todoRowOf(t Todo) db.TodoRow {
 
 // createPlainTodo makes a todo of the user's (no conversation, no plan of tasks) with plan's due date, reminder and
 // priority, and tells the apps.
-func (s *Service) createPlainTodo(ctx context.Context, title, notes string, plan db.TodoEdit, bindings ...*repository.CreateBindings) (Todo, error) {
+func (s *Service) createPlainTodo(ctx context.Context, title, notes string, plan managerstore.TodoEdit, bindings ...*repository.CreateBindings) (Todo, error) {
 	return s.createPlainTodoWithImages(ctx, title, notes, plan, nil, bindings...)
 }
 
-func (s *Service) createPlainTodoWithImages(ctx context.Context, title, notes string, plan db.TodoEdit, images []db.TodoImage, bindings ...*repository.CreateBindings) (Todo, error) {
+func (s *Service) createPlainTodoWithImages(ctx context.Context, title, notes string, plan managerstore.TodoEdit, images []managerstore.TodoImage, bindings ...*repository.CreateBindings) (Todo, error) {
 	return s.createTodoFromWithImages(ctx, title, notes, "", plan, images, bindings...)
 }
 
-func (s *Service) createTodoFromWithImages(ctx context.Context, title, notes, inboxItem string, plan db.TodoEdit, images []db.TodoImage, bindings ...*repository.CreateBindings) (Todo, error) {
+func (s *Service) createTodoFromWithImages(ctx context.Context, title, notes, inboxItem string, plan managerstore.TodoEdit, images []managerstore.TodoImage, bindings ...*repository.CreateBindings) (Todo, error) {
 	now := time.Now().UTC()
-	row := db.TodoRow{ID: "todo_" + randomHex(8), Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now, InboxItem: inboxItem, Images: images}
+	row := managerstore.TodoRow{ID: "todo_" + randomHex(8), Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now, InboxItem: inboxItem, Images: images}
 	plan.Title, plan.Notes, plan.Done = nil, nil, nil
 	plan.Apply(&row, now)
 	return s.insertTodo(ctx, row, bindings...)
 }
 
 // editTodo makes edit e to todo id as the user's PATCH does: stored, put into memory, the apps and the hub told; a
-// todo it closes has its outcome recorded and a question's to-do answered as dropped. db.ErrTodoNotFound when it is not
+// todo it closes has its outcome recorded and a question's to-do answered as dropped. managerstore.ErrTodoNotFound when it is not
 // there.
-func (s *Service) editTodo(ctx context.Context, id string, e db.TodoEdit) (Todo, error) {
+func (s *Service) editTodo(ctx context.Context, id string, e managerstore.TodoEdit) (Todo, error) {
 	return s.editTodoGuarded(ctx, id, e, nil)
 }
 
-func (s *Service) editTodoGuarded(ctx context.Context, id string, e db.TodoEdit, guard func(Todo) error) (Todo, error) {
+func (s *Service) editTodoGuarded(ctx context.Context, id string, e managerstore.TodoEdit, guard func(Todo) error) (Todo, error) {
 	cur, ok := s.todoNow(id)
 	if !ok {
-		return Todo{}, db.ErrTodoNotFound
+		return Todo{}, managerstore.ErrTodoNotFound
 	}
 	if e.Done != nil && *e.Done && cur.DoneAt == nil && s.outsideBackingPending(id) {
 		return Todo{}, errOutsideDecisionPending
 	}
 	if cur.IsConcern() && cur.DoneAt == nil && e.Done != nil && *e.Done {
-		return Todo{}, db.ErrConcernUnreported // only its report closes it (concerns.go); the store checks it again
+		return Todo{}, managerstore.ErrConcernUnreported // only its report closes it (concerns.go); the store checks it again
 	}
 	links := e.PartOf != nil || e.After != nil || e.RequireAcceptedAfter != nil
 	if f := s.pieceWriteHook; links && f != nil {
@@ -74,7 +74,7 @@ func (s *Service) editTodoGuarded(ctx context.Context, id string, e db.TodoEdit,
 	current, found := s.todoNow(id) // as the writes before this one left it
 	if !found {
 		unlock()
-		return Todo{}, db.ErrTodoNotFound // deleted since: never made again from the copy read before the lock
+		return Todo{}, managerstore.ErrTodoNotFound // deleted since: never made again from the copy read before the lock
 	}
 	if guard != nil {
 		if err := guard(current); err != nil {
@@ -95,7 +95,7 @@ func (s *Service) editTodoGuarded(ctx context.Context, id string, e db.TodoEdit,
 	if e.ExpectedUpdatedAt != nil {
 		if !plainTodoCompletion(current) || !current.UpdatedAt.Truncate(time.Microsecond).Equal(e.ExpectedUpdatedAt.Truncate(time.Microsecond)) {
 			unlock()
-			return Todo{}, db.ErrTodoChanged
+			return Todo{}, managerstore.ErrTodoChanged
 		}
 	}
 
@@ -110,14 +110,14 @@ func (s *Service) editTodoGuarded(ctx context.Context, id string, e db.TodoEdit,
 	now := time.Now().UTC()
 	switch v := current.Supervision; {
 	case e.Done != nil && *e.Done && current.DoneAt == nil:
-		c := s.closing(current, db.Close{}, now)
+		c := s.closing(current, managerstore.Close{}, now)
 		e.Close = &c
 	case reopening && (current.DoneAt != nil || current.FailedStart()) && v != nil:
 		v.Reopen(now)
 		ledger := v.Row(id)
 		e.Reopened = &ledger
 	}
-	var row *db.TodoRow
+	var row *managerstore.TodoRow
 	if st := s.todoDB(); st != nil {
 		var err error
 		if row, err = st.EditTodo(ctx, id, e, now); err != nil {
@@ -127,7 +127,7 @@ func (s *Service) editTodoGuarded(ctx context.Context, id string, e db.TodoEdit,
 	} else {
 		r := todoRowOf(current)
 		if current.Supervision != nil && e.ChangesSpec(current.Title, current.Notes) {
-			r.SpecUpdate = &db.TodoSpecUpdate{Revision: current.Supervision.SpecRev + 1, At: now}
+			r.SpecUpdate = &managerstore.TodoSpecUpdate{Revision: current.Supervision.SpecRev + 1, At: now}
 		}
 		e.Apply(&r, now)
 		row = &r
@@ -165,11 +165,11 @@ func (s *Service) editTodoGuarded(ctx context.Context, id string, e db.TodoEdit,
 	return out, nil
 }
 
-// deleteTodo deletes todo id as the user's DELETE does; db.ErrTodoNotFound when it is not there.
+// deleteTodo deletes todo id as the user's DELETE does; managerstore.ErrTodoNotFound when it is not there.
 func (s *Service) deleteTodo(ctx context.Context, id string) error {
 	cur, ok := s.todoNow(id)
 	if !ok {
-		return db.ErrTodoNotFound
+		return managerstore.ErrTodoNotFound
 	}
 	if s.outsideBackingPending(id) {
 		return errOutsideDecisionPending

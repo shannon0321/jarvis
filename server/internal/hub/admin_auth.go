@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -28,8 +28,8 @@ type adminStore interface {
 	AdminPasswordHash(ctx context.Context) (string, error)
 	SetAdminPassword(ctx context.Context, hash string, ifUnset bool) (bool, error)
 	SetAdminPasswordSignOut(ctx context.Context, hash, keep string) error
-	CreateAdminSession(ctx context.Context, s db.AdminSession) error
-	AdminSessionByHash(ctx context.Context, hash string) (*db.AdminSession, error)
+	CreateAdminSession(ctx context.Context, s hubstore.AdminSession) error
+	AdminSessionByHash(ctx context.Context, hash string) (*hubstore.AdminSession, error)
 	DeleteAdminSession(ctx context.Context, hash string) error
 }
 
@@ -132,7 +132,7 @@ func randomToken() string {
 }
 
 // adminSession is the signed-in session of this request; without one it answers 401 login_required.
-func (h *Hub) adminSession(w http.ResponseWriter, r *http.Request) (*db.AdminSession, bool) {
+func (h *Hub) adminSession(w http.ResponseWriter, r *http.Request) (*hubstore.AdminSession, bool) {
 	s, err := h.currentAdminSession(r)
 	if err != nil {
 		h.storeFailed(w, "admin", err)
@@ -145,7 +145,7 @@ func (h *Hub) adminSession(w http.ResponseWriter, r *http.Request) (*db.AdminSes
 	return s, true
 }
 
-func (h *Hub) currentAdminSession(r *http.Request) (*db.AdminSession, error) {
+func (h *Hub) currentAdminSession(r *http.Request) (*hubstore.AdminSession, error) {
 	c, err := compatibleAdminCookie(r)
 	if err != nil || c.Value == "" || len(c.Value) > 128 {
 		return nil, nil
@@ -157,10 +157,10 @@ func (h *Hub) currentAdminSession(r *http.Request) (*db.AdminSession, error) {
 	return store.AdminSessionByHash(r.Context(), sha256Hex(c.Value))
 }
 
-func (h *Hub) startAdminSession(w http.ResponseWriter, r *http.Request, store adminStore) (*db.AdminSession, error) {
+func (h *Hub) startAdminSession(w http.ResponseWriter, r *http.Request, store adminStore) (*hubstore.AdminSession, error) {
 	value := randomToken()
 	hours := h.adminSessionHours()
-	s := db.AdminSession{
+	s := hubstore.AdminSession{
 		IDHash: sha256Hex(value), CSRF: randomToken(), ExpiresAt: h.adminNow().Add(time.Duration(hours) * time.Hour),
 		Source: maskedSource(r), UserAgent: truncateRunes(r.UserAgent(), 200),
 	}
@@ -260,7 +260,7 @@ type adminStateView struct {
 	SessionExpiresAt  *time.Time `json:"session_expires_at,omitempty"`
 }
 
-func (h *Hub) adminStateView(r *http.Request, store adminStore, s *db.AdminSession) (adminStateView, error) {
+func (h *Hub) adminStateView(r *http.Request, store adminStore, s *hubstore.AdminSession) (adminStateView, error) {
 	hash, err := store.AdminPasswordHash(r.Context())
 	if err != nil {
 		return adminStateView{}, err

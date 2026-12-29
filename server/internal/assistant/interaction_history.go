@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -24,11 +24,11 @@ import (
 // out of its resolution.
 
 type interactionRecorder interface {
-	InteractionRecord(context.Context, string) (*db.InteractionRecord, error)
+	InteractionRecord(context.Context, string) (*managerstore.InteractionRecord, error)
 }
 
 type historyRecord struct {
-	db.InteractionRecord
+	managerstore.InteractionRecord
 }
 
 func (s *Service) serveInteractionHistory(w http.ResponseWriter, r *http.Request) {
@@ -44,9 +44,9 @@ func (s *Service) serveInteractionHistory(w http.ResponseWriter, r *http.Request
 	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	out := map[string]any{}
-	var recs []db.InteractionRecord
+	var recs []managerstore.InteractionRecord
 	if q.Has("since") || q.Has("before") || q.Has("kind") {
-		query := db.InteractionQuery{Machine: mid, Session: q.Get("session_id"), Kind: q.Get("kind"), BeforeID: q.Get("before_id"), Limit: limit}
+		query := managerstore.InteractionQuery{Machine: mid, Session: q.Get("session_id"), Kind: q.Get("kind"), BeforeID: q.Get("before_id"), Limit: limit}
 		var err error
 		if query.Since, err = historyTime(q.Get("since")); err != nil {
 			apierr.Write(w, http.StatusBadRequest, errors.New("since must be an RFC 3339 time"))
@@ -111,7 +111,7 @@ func historyTime(v string) (time.Time, error) {
 // extensionHiddenCards says which of recs an extension's token is not shown (none for anyone else): a private card, a
 // card of a space hidden from extensions by its directory or its conversation's space, and a card without a directory
 // whose conversation cannot be found (its machine's list unreadable, or the conversation not in it).
-func (s *Service) extensionHiddenCards(ctx context.Context, ext bool, recs []db.InteractionRecord) []bool {
+func (s *Service) extensionHiddenCards(ctx context.Context, ext bool, recs []managerstore.InteractionRecord) []bool {
 	hidden := make([]bool, len(recs))
 	if !ext {
 		return hidden

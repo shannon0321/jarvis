@@ -7,21 +7,21 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Consumers decides what handles an item's new version (assistant/inboxconsumers): a declarative filing and the
 // ledger rows of its deliveries, which the Inbox writes with the item. Received runs on the ingest paths, at times
 // under the Inbox's lock: it does no I/O and takes no lock.
 type Consumers interface {
-	Received(assistantwire.InboxEvent) db.InboxPlan
+	Received(assistantwire.InboxEvent) managerstore.InboxPlan
 }
 
 // inboxArrival is what an item took in (noteReceived) and no write has stored the consumers' plan of yet.
 type inboxArrival struct {
 	version    string // inboxVersion of the arrival
 	planned    bool
-	deliveries []db.InboxDelivery
+	deliveries []managerstore.InboxDelivery
 }
 
 // carries says whether row, the item as a write stores it, holds the arrival the consumers planned.
@@ -57,7 +57,7 @@ func (d *Domain) planArrivals(items []*InboxItem, touch func(*InboxItem)) {
 
 // applyPlan re-tiers, notes and files an item as a declarative rule decided, under b.mu (or before the item is in
 // the book). A tier counts as the item's triage of this version.
-func (b *inboxBook) applyPlan(it *InboxItem, p db.InboxPlan, now time.Time) {
+func (b *inboxBook) applyPlan(it *InboxItem, p managerstore.InboxPlan, now time.Time) {
 	if p.Tier != "" {
 		it.Tier, it.Reason, it.TriagedAt, it.TriagedBy, it.TriageRev = p.Tier, cmp.Or(p.Note, b.byRules()), it.Last, "rules", inboxTriageRev
 		it.Urgent = it.Urgent && p.Tier == TierAction

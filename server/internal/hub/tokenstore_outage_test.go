@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // downTokenStore is the token store whose database stops answering while down is set.
@@ -19,14 +19,14 @@ type downTokenStore struct {
 
 var errTokenStoreDown = errors.New("connection refused")
 
-func (s *downTokenStore) DeviceTokenByHash(ctx context.Context, hash string) (*db.DeviceToken, error) {
+func (s *downTokenStore) DeviceTokenByHash(ctx context.Context, hash string) (*hubstore.DeviceToken, error) {
 	if s.down.Load() {
 		return nil, errTokenStoreDown
 	}
 	return s.tokenStore.DeviceTokenByHash(ctx, hash)
 }
 
-func (s *downTokenStore) PairTokenByHash(context.Context, string) (*db.PairToken, error) {
+func (s *downTokenStore) PairTokenByHash(context.Context, string) (*hubstore.PairToken, error) {
 	if s.down.Load() {
 		return nil, errTokenStoreDown
 	}
@@ -37,10 +37,10 @@ func (s *downTokenStore) PairTokenByHash(context.Context, string) (*db.PairToken
 // address, and the same token works once the database answers again. A token the database does not know is still 401.
 func TestTokenStoreOutageIsNotRevocation(t *testing.T) {
 	h := newTestHub(t)
-	s := &downTokenStore{tokenStore: &tokenStore{rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}}
+	s := &downTokenStore{tokenStore: &tokenStore{rows: map[string]hubstore.DeviceToken{}, rev: map[string]bool{}}}
 	h.store = s
 	h.cfg.Security = SecurityConfig{AuthFailures: 1, AuthBlockSeconds: 120} // one counted failure blocks the source
-	if err := s.CreateDeviceToken(context.Background(), db.DeviceToken{ID: "dev_phone", Role: roleFull}, hashToken("jd_phone")); err != nil {
+	if err := s.CreateDeviceToken(context.Background(), hubstore.DeviceToken{ID: "dev_phone", Role: roleFull}, hashToken("jd_phone")); err != nil {
 		t.Fatal(err)
 	}
 	mux := h.routes()

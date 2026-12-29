@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"io"
 	"log"
 	"net"
@@ -13,9 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
 // installInputs are what newInstallConfig needs to know about this machine.
@@ -195,7 +194,7 @@ func keptMachines(ctx context.Context, cfg *Config) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	database, err := db.AttachReadOnly(ctx, path, db.HubSet)
+	database, err := hubstore.AttachReadOnly(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", machinesKeptKey, err)
 	}

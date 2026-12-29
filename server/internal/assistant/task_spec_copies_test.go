@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/todoread"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -45,7 +45,7 @@ func newSpecCopiesFixture(t *testing.T) specCopiesFixture {
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
 		v.Criteria, v.CriterionEvidence = nil, nil
 		for i, c := range v.DoneWhen {
-			v.Criteria = append(v.Criteria, db.TodoCriterion{Criterion: c, State: "met", Evidence: x.proofs[i], At: &now, By: "agent:box/free0001"})
+			v.Criteria = append(v.Criteria, managerstore.TodoCriterion{Criterion: c, State: "met", Evidence: x.proofs[i], At: &now, By: "agent:box/free0001"})
 			v.CriterionEvidence = append(v.CriterionEvidence, assistantwire.CriterionEvidence{CriterionID: c, SubjectFingerprint: fmt.Sprintf("commit:%040d", i),
 				VerifierID: "box/verifier", Policy: "cacheable", Result: "pass", VerifiedAt: now.Add(-time.Minute), TTL: 3600, Proof: x.proofs[i]})
 		}

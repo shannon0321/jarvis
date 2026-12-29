@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -17,8 +17,8 @@ const modelUsageDays = 7
 
 // modelUsageStore keeps the purposes' model calls added up by day (db.DB); without it they are only logged.
 type modelUsageStore interface {
-	AddModelCall(ctx context.Context, at time.Time, c db.ModelCall) error
-	ModelUsageByPurpose(ctx context.Context, now time.Time, days int) (map[string]db.ModelUsage, error)
+	AddModelCall(ctx context.Context, at time.Time, c managerstore.ModelCall) error
+	ModelUsageByPurpose(ctx context.Context, now time.Time, days int) (map[string]managerstore.ModelUsage, error)
 }
 
 func (s *Service) modelUsageStore() modelUsageStore {
@@ -60,7 +60,7 @@ func (s *Service) countedClient(purpose, operation, provider string, c ai.Config
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if werr := st.AddModelCall(ctx, time.Now(), db.ModelCall{Purpose: purpose, Route: route, Provider: provider, Model: model,
+		if werr := st.AddModelCall(ctx, time.Now(), managerstore.ModelCall{Purpose: purpose, Route: route, Provider: provider, Model: model,
 			Failed: err != nil, InputTokens: int64(u.InputTokens), OutputTokens: int64(u.OutputTokens),
 			CacheReadInputTokens: int64(u.CacheReadInputTokens), CacheCreationInputTokens: int64(u.CacheCreationInputTokens)}); werr != nil {
 			s.logf("model_usage: count: %v", werr)
@@ -125,7 +125,7 @@ func (s *Service) addModelUsage(ctx context.Context, purposes []ModelPurpose) {
 		}
 		sum := purposes[i].Usage
 		if sum == nil {
-			sum = &db.ModelUsage{}
+			sum = &managerstore.ModelUsage{}
 			purposes[i].Usage = sum
 		}
 		sum.Calls += u.Calls

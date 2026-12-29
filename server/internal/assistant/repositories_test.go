@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type ruleStore struct{ *memStore }
@@ -26,7 +26,7 @@ func (m ruleStore) CompareSetting(ctx context.Context, key string, revision int6
 
 func repositoryService(t *testing.T, store Store) (*Service, *int) {
 	t.Helper()
-	if database, ok := store.(*db.DB); ok {
+	if database, ok := store.(*managerstore.Store); ok {
 		store = repositorystore.New(database)
 	}
 	s := New(Options{Hub: newFakeHub(), Store: func() Store { return store }})

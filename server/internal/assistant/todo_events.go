@@ -7,7 +7,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/events"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // todoEventPublisher is optional for in-process embedders. Production uses the
@@ -98,7 +98,7 @@ func (s *Service) todoGone(t *Todo) {
 
 func (s *Service) todoChangedSoon() { s.tevents.Schedule() }
 
-func (s *Service) todoDecisionEvent(row db.TodoDecisionRow) {
+func (s *Service) todoDecisionEvent(row managerstore.TodoDecisionRow) {
 	s.tevents.Decision(row.TodoID, assistantwire.TodoEventDecision{
 		ID: row.ID, Question: row.Question, Choice: row.Choice, Reason: row.Reason,
 		Source: row.Source, SupersedesID: row.SupersedesID,

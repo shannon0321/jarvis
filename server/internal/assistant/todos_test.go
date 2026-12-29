@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -20,10 +20,10 @@ import (
 // them, the machines' session lists as sessions.changed, what the hub shows as the snapshot's report.
 
 // todoTestDB opens a private SQLite database with the default track.
-func todoTestDB(t testing.TB) *db.DB {
+func todoTestDB(t testing.TB) *managerstore.Store {
 	t.Helper()
 	url := dbtest.Path(t)
-	database, err := db.Open(context.Background(), url, db.ManagerSet)
+	database, err := managerstore.Open(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ type todoEnv struct {
 }
 
 func TestPinnedTasksAreOwnerControlledAndVisibleToTheMainConversation(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		first := e.create("Core rollout")
 		e.create("Secondary work")
 		path := "/api/v1/todos/" + first.ID
@@ -72,7 +72,7 @@ func newTodoEnv(t *testing.T, st Store) *todoEnv {
 }
 
 // todoStores runs body in memory and, when there is a test database, on it.
-func todoStores(t *testing.T, body func(t *testing.T, e *todoEnv, database *db.DB)) {
+func todoStores(t *testing.T, body func(t *testing.T, e *todoEnv, database *managerstore.Store)) {
 	t.Run("memory", func(t *testing.T) { body(t, newTodoEnv(t, nil), nil) })
 	t.Run("store", func(t *testing.T) {
 		database := todoTestDB(t)
@@ -175,7 +175,7 @@ func agentOf(t Todo, sid string) *TodoAgent {
 }
 
 func TestTodosCRUDAndPatch(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		if w := e.do("POST", "/api/v1/todos", `{"title":""}`); w.Code != http.StatusBadRequest {
 			t.Fatalf("empty title: %d", w.Code)
 		}
@@ -221,7 +221,7 @@ func TestTodosCRUDAndPatch(t *testing.T) {
 // An agent works for one todo at a time: linked to another, it moved (the first lists it as having worked for it);
 // a done todo is on no session, back when reopened; removed by hand, it is off.
 func TestTodoAgentLinkTransferAndUnlink(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		e.f.setSessions("macbook", proto.Session{MachineID: "macbook", SessionID: "s1", Title: "测试 Agent", Cwd: "/code/weather", Agent: "claude"})
 		t1, t2 := e.create("待办 1"), e.create("待办 2")
 		e.must("PUT", "/api/v1/todos/"+t1.ID+"/agents/macbook/s1", "")
@@ -270,20 +270,20 @@ func TestTodoAgentLinkTransferAndUnlink(t *testing.T) {
 
 // countingStore counts the agents' title writes.
 type countingStore struct {
-	*db.DB
+	*managerstore.Store
 	snapshotCalls atomic.Int64
 }
 
 func (c *countingStore) UpdateTodoAgentSnapshot(ctx context.Context, machineID, sessionID, title, startError string) error {
 	c.snapshotCalls.Add(1)
-	return c.DB.UpdateTodoAgentSnapshot(ctx, machineID, sessionID, title, startError)
+	return c.Store.UpdateTodoAgentSnapshot(ctx, machineID, sessionID, title, startError)
 }
 
 // The links keep the agents' titles and start errors as their sessions say: written once however many lists come
 // while it is on its way.
 func TestTodoSnapshotAsyncUpdateAndDedupe(t *testing.T) {
 	database := todoTestDB(t)
-	cStore := &countingStore{DB: database}
+	cStore := &countingStore{Store: database}
 	e := newTodoEnv(t, cStore)
 	e.f.setSessions("macbook", proto.Session{SessionID: "s1", Title: "初始标题", Cwd: "/code", Agent: "claude"})
 	todo := e.create("待办 A")
@@ -355,7 +355,7 @@ func TestTodoHandoffAndLink(t *testing.T) {
 	if res, _ := e.s.TodoHandoff(ctx, TodoHandoff{TodoID: todo.ID}); res.DoneAt == nil || res.Status != 409 {
 		t.Fatalf("done todo: %+v", res)
 	}
-	if _, err := e.s.TodoLink(ctx, TodoLinkParams{TodoID: todo.ID, MachineID: "box", SessionID: "s8"}); !errors.Is(err, db.ErrTodoCompleted) {
+	if _, err := e.s.TodoLink(ctx, TodoLinkParams{TodoID: todo.ID, MachineID: "box", SessionID: "s8"}); !errors.Is(err, managerstore.ErrTodoCompleted) {
 		t.Fatalf("link to a done todo: %v", err)
 	}
 }
@@ -397,22 +397,22 @@ func TestAutoDoneKeepsTheUsersChange(t *testing.T) {
 	if ok, err := e.s.autoDoneTodo(context.Background(), todo.ID, "做完了", time.Now()); !ok || err != nil {
 		t.Fatalf("a judgment of later work: %v %v", ok, err)
 	}
-	if got := e.get(todo.ID); got.DoneAt == nil || got.DoneBy != db.DoneByAuto || got.DoneReason != "做完了" {
+	if got := e.get(todo.ID); got.DoneAt == nil || got.DoneBy != managerstore.DoneByAuto || got.DoneReason != "做完了" {
 		t.Fatalf("todo = %+v", got)
 	}
 }
 
 // failingStore fails reading the todos while failLoad is set.
 type failingStore struct {
-	*db.DB
+	*managerstore.Store
 	failLoad atomic.Bool
 }
 
-func (f *failingStore) ListTodos(ctx context.Context) ([]db.TodoRow, error) {
+func (f *failingStore) ListTodos(ctx context.Context) ([]managerstore.TodoRow, error) {
 	if f.failLoad.Load() {
 		return nil, errors.New("simulated db failure")
 	}
-	return f.DB.ListTodos(ctx)
+	return f.Store.ListTodos(ctx)
 }
 
 // The todos not read yet (the store failing) are no empty list: the routes answer 503 and the report is left out
@@ -420,10 +420,10 @@ func (f *failingStore) ListTodos(ctx context.Context) ([]db.TodoRow, error) {
 func TestTodosCacheReliability(t *testing.T) {
 	database := todoTestDB(t)
 	now := time.Now().UTC()
-	if err := database.CreateTodo(context.Background(), db.TodoRow{ID: "t_exist", Title: "已存在的待办", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if err := database.CreateTodo(context.Background(), managerstore.TodoRow{ID: "t_exist", Title: "已存在的待办", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	fStore := &failingStore{DB: database}
+	fStore := &failingStore{Store: database}
 	fStore.failLoad.Store(true)
 	e := newTodoEnv(t, fStore)
 	if w := e.do("GET", "/api/v1/todos", ""); w.Code != http.StatusServiceUnavailable {
@@ -445,9 +445,11 @@ func TestTodosCacheReliability(t *testing.T) {
 
 // ---- decisions ----
 
-func listDecisions(t *testing.T, e *todoEnv, todoID, query string) []db.TodoDecisionRow {
+func listDecisions(t *testing.T, e *todoEnv, todoID, query string) []managerstore.TodoDecisionRow {
 	t.Helper()
-	var out struct{ Decisions []db.TodoDecisionRow }
+	var out struct {
+		Decisions []managerstore.TodoDecisionRow
+	}
 	if err := json.Unmarshal(e.must("GET", "/api/v1/todos/"+todoID+"/decisions"+query, "").Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
@@ -467,17 +469,17 @@ func TestTodoDecisionsAddAndSupersede(t *testing.T) {
 		t.Fatalf("a todo without decisions lists [] (not null): %#v", got)
 	}
 
-	var first struct{ Decision db.TodoDecisionRow }
+	var first struct{ Decision managerstore.TodoDecisionRow }
 	_ = json.Unmarshal(e.must("POST", "/api/v1/todos/"+todoID+"/decisions", `{"question":"先发哪个平台？","choice":"iOS","reason":"测试员多"}`).Body.Bytes(), &first)
 	// The todo moves with it, so apps that reload decisions on updated_at see it.
 	if got := e.get(todoID); !got.UpdatedAt.Equal(first.Decision.CreatedAt) {
 		t.Fatalf("todo updated_at = %v, want the decision's %v", got.UpdatedAt, first.Decision.CreatedAt)
 	}
-	if first.Decision.ID == "" || first.Decision.Source != db.DecisionManual || first.Decision.Reason != "测试员多" {
+	if first.Decision.ID == "" || first.Decision.Source != managerstore.DecisionManual || first.Decision.Reason != "测试员多" {
 		t.Fatalf("added = %+v", first.Decision)
 	}
 
-	var second struct{ Decision db.TodoDecisionRow }
+	var second struct{ Decision managerstore.TodoDecisionRow }
 	_ = json.Unmarshal(e.must("POST", "/api/v1/todos/"+todoID+"/decisions",
 		`{"question":"先发哪个平台？","choice":"安卓","reason":"iOS 审核卡住了","supersedes_id":"`+first.Decision.ID+`"}`).Body.Bytes(), &second)
 	if live := listDecisions(t, e, todoID, ""); len(live) != 1 || live[0].ID != second.Decision.ID || live[0].SupersedesID != first.Decision.ID {
@@ -536,7 +538,7 @@ func TestCardAnswerRecordsDecision(t *testing.T) {
 	}
 	for i, want := range [][2]string{{"用哪个迁移号？", "0311"}, {"要不要做安卓？", "另拆 issue"}} {
 		d := got[i]
-		if d.Question != want[0] || d.Choice != want[1] || d.Source != db.DecisionCard || d.SourceMachine != "box" ||
+		if d.Question != want[0] || d.Choice != want[1] || d.Source != managerstore.DecisionCard || d.SourceMachine != "box" ||
 			d.SourceSession != "s1" || d.SourceMessage != "ix_q" {
 			t.Fatalf("decision %d = %+v", i, d)
 		}
@@ -585,7 +587,7 @@ func TestReportToSupervisorRecordsDecisions(t *testing.T) {
 	}
 	rows := listDecisions(t, e, todoID, "")
 	if len(rows) != 2 || rows[0].Choice != "迁移号用 0311" || rows[1].Choice != "先发 iOS" ||
-		rows[0].Source != db.DecisionAgent || rows[0].SourceMachine != "box" || rows[0].SourceSession != "s1" {
+		rows[0].Source != managerstore.DecisionAgent || rows[0].SourceMachine != "box" || rows[0].SourceSession != "s1" {
 		t.Fatalf("recorded: %+v", rows)
 	}
 	if got := listDecisions(t, e, other, ""); len(got) != 0 {
@@ -638,12 +640,12 @@ func TestReportDecisionsNeedTheStore(t *testing.T) {
 // pausingAutoDoneStore closes the todo in the database, then tells the test and waits for it before answering, the
 // way a slow round trip leaves room for other writers between the store's write and memory's.
 type pausingAutoDoneStore struct {
-	*db.DB
+	*managerstore.Store
 	stored, release chan struct{}
 }
 
-func (p *pausingAutoDoneStore) CloseTodo(ctx context.Context, id string, c db.Close, at time.Time) (*db.TodoRow, bool, error) {
-	r, ok, err := p.DB.CloseTodo(ctx, id, c, at)
+func (p *pausingAutoDoneStore) CloseTodo(ctx context.Context, id string, c managerstore.Close, at time.Time) (*managerstore.TodoRow, bool, error) {
+	r, ok, err := p.Store.CloseTodo(ctx, id, c, at)
 	p.stored <- struct{}{}
 	<-p.release
 	return r, ok, err
@@ -653,7 +655,7 @@ func (p *pausingAutoDoneStore) CloseTodo(ctx context.Context, id string, c db.Cl
 // synced, a link) bumped the todo's updated time while the store was writing.
 func TestAutoDoneFollowsTheStoreAfterAnUnrelatedBump(t *testing.T) {
 	database := todoTestDB(t)
-	st := &pausingAutoDoneStore{DB: database, stored: make(chan struct{}), release: make(chan struct{})}
+	st := &pausingAutoDoneStore{Store: database, stored: make(chan struct{}), release: make(chan struct{})}
 	e := newTodoEnv(t, st)
 	todo := e.create("修")
 	type result struct {
@@ -673,11 +675,11 @@ func TestAutoDoneFollowsTheStoreAfterAnUnrelatedBump(t *testing.T) {
 	if r := <-done; !r.ok || r.err != nil {
 		t.Fatalf("autoDoneTodo = %v %v, want closed", r.ok, r.err)
 	}
-	if got := e.get(todo.ID); got.DoneAt == nil || got.DoneBy != db.DoneByAuto || got.DoneReason != "做完了" {
+	if got := e.get(todo.ID); got.DoneAt == nil || got.DoneBy != managerstore.DoneByAuto || got.DoneReason != "做完了" {
 		t.Fatalf("memory = %+v, want done by auto", got)
 	}
 	rows, err := database.ListTodos(context.Background())
-	if err != nil || len(rows) != 1 || rows[0].DoneAt == nil || rows[0].DoneBy != db.DoneByAuto {
+	if err != nil || len(rows) != 1 || rows[0].DoneAt == nil || rows[0].DoneBy != managerstore.DoneByAuto {
 		t.Fatalf("store = %+v %v", rows, err)
 	}
 }
@@ -710,7 +712,7 @@ func TestDelayedDoneCreationStoreKeepsManualChoice(t *testing.T) {
 	s, _ := newQuietServiceOn(t, database)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	for _, row := range []db.TodoRow{
+	for _, row := range []managerstore.TodoRow{
 		{ID: "t_done", Title: "done", CreatedAt: now, UpdatedAt: now, DoneAt: &now},
 		{ID: "t_hand", Title: "hand", CreatedAt: now, UpdatedAt: now},
 	} {
@@ -759,7 +761,7 @@ func (s *Service) createTaskTodo(ctx context.Context, title, notes, origin, plan
 // applyTodoRow puts a todo's row as it now is in the store into memory and lets everything that follows from done
 // happen as for the user's PATCH: its agents' links count again or no longer do (sessions lose or regain the todo,
 // the nodes' persona_todo tokens follow), and the apps refetch.
-func (s *Service) applyTodoRow(ctx context.Context, id string, row db.TodoRow) (Todo, bool) {
+func (s *Service) applyTodoRow(ctx context.Context, id string, row managerstore.TodoRow) (Todo, bool) {
 	out, doneKeys, ok := s.setTodoRow(id, row)
 	if ok {
 		s.todoRowSet(ctx, doneKeys)

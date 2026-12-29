@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type alwaysGrantStore interface {
-	AlwaysGrants(context.Context, string) ([]db.AlwaysGrant, error)
+	AlwaysGrants(context.Context, string) ([]managerstore.AlwaysGrant, error)
 	RevokeAlways(context.Context, string, string) error
 }
 
@@ -41,7 +41,7 @@ func (s *Service) alwaysRoutes() {
 				return
 			}
 			if grants == nil {
-				grants = []db.AlwaysGrant{}
+				grants = []managerstore.AlwaysGrant{}
 			}
 			apierr.WriteJSON(w, map[string]any{"grants": grants})
 			return

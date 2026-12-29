@@ -17,7 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -86,12 +86,12 @@ func TestAndroidWiringStatusReplaysOnlyEnabledReachablePersonalComputers(t *test
 		checkCalls(probed...)
 	}
 	read("", nil)
-	pending, err := st.StageExtensionBrick(ctx, db.BrickSource, source, body, "example-approval", 0)
+	pending, err := st.StageExtensionBrick(ctx, managerstore.BrickSource, source, body, "example-approval", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	read("?machine_id=phone-a", nil)
-	if _, err := st.CommitExtensionBrick(ctx, db.BrickSource, source, body, pending.Revision); err != nil {
+	if _, err := st.CommitExtensionBrick(ctx, managerstore.BrickSource, source, body, pending.Revision); err != nil {
 		t.Fatal(err)
 	}
 	var wiring assistantwire.Wiring
@@ -102,7 +102,7 @@ func TestAndroidWiringStatusReplaysOnlyEnabledReachablePersonalComputers(t *test
 	for _, id := range []string{"disabled", "away", "office", "older"} {
 		read("?machine_id="+id, wantMachines)
 	}
-	if _, err := s.wiringStore().SetExtensionBrickPaused(ctx, db.BrickSource, source, true, "owner", ""); err != nil {
+	if _, err := s.wiringStore().SetExtensionBrickPaused(ctx, managerstore.BrickSource, source, true, "owner", ""); err != nil {
 		t.Fatal(err)
 	}
 	read("", nil)
@@ -165,11 +165,11 @@ func TestAndroidMachineScopeSecurityReplay(t *testing.T) {
 		"phone_reader":{"extends":"worker","allow":["source:android@phone-unready"]},
 		"phone_exec":{"extends":"worker","allow":["source:android@phone-unready"],"allow_exec":["source:android"]}
 	}}`
-	policyBrick, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", policy, 0)
+	policyBrick, err := st.CommitExtensionBrick(ctx, managerstore.BrickPolicy, "roles", policy, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hook, err := st.CommitExtensionBrick(ctx, db.BrickHook, "phone-deny", `{"id":"phone-deny","event":"PreToolCall","match":{"tool_names":["android_mobile_launch_app"]},"handler":{"type":"declarative","action":"deny","reason":"phone writes blocked"}}`, 0)
+	hook, err := st.CommitExtensionBrick(ctx, managerstore.BrickHook, "phone-deny", `{"id":"phone-deny","event":"PreToolCall","match":{"tool_names":["android_mobile_launch_app"]},"handler":{"type":"declarative","action":"deny","reason":"phone writes blocked"}}`, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,10 +274,10 @@ func TestAndroidMachineScopeSecurityReplay(t *testing.T) {
 	if got := call("server", "borrower", write); !got.IsError || !strings.Contains(resultText(got), "phone writes blocked") {
 		t.Fatalf("Android write bypassed the owner's hook: %+v", got)
 	}
-	if stored, _, err := st.ExtensionBrick(ctx, db.BrickHook, hook.ID); err != nil || stored != hook {
+	if stored, _, err := st.ExtensionBrick(ctx, managerstore.BrickHook, hook.ID); err != nil || stored != hook {
 		t.Fatalf("machine toggles changed the owner's hook: %+v %v", stored, err)
 	}
-	if err := st.ApplyExtensionBricks(ctx, db.BrickHook, []db.BrickChange{{ID: hook.ID, Revision: hook.Revision, Remove: true}}); err != nil {
+	if err := st.ApplyExtensionBricks(ctx, managerstore.BrickHook, []managerstore.BrickChange{{ID: hook.ID, Revision: hook.Revision, Remove: true}}); err != nil {
 		t.Fatal(err)
 	}
 	s.hookRules.Moved()
@@ -344,17 +344,17 @@ func TestAndroidMachineScopeSecurityReplay(t *testing.T) {
 	if i < 0 || rows[i].Enabled || rows[i].Pausable {
 		t.Fatalf("disabled Android row after the last machine was turned off = %+v", rows)
 	}
-	if stored, _, err := st.ExtensionBrick(ctx, db.BrickPolicy, "roles"); err != nil || stored != policyBrick {
+	if stored, _, err := st.ExtensionBrick(ctx, managerstore.BrickPolicy, "roles"); err != nil || stored != policyBrick {
 		t.Fatalf("machine toggles changed the owner's tool policy: %+v %v", stored, err)
 	}
 
 	// Roles may reach a legacy single-node source from other computers. An explicit scope limits that same grant.
-	if _, err := st.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", `{"version":1,"roles":{"main":{"allow":["source:legacy","source:scoped"]},"worker":{"allow":["source:legacy","source:scoped"]}}}`, policyBrick.Revision); err != nil {
+	if _, err := st.CommitExtensionBrick(ctx, managerstore.BrickPolicy, "roles", `{"version":1,"roles":{"main":{"allow":["source:legacy","source:scoped"]},"worker":{"allow":["source:legacy","source:scoped"]}}}`, policyBrick.Revision); err != nil {
 		t.Fatal(err)
 	}
 	const legacy = `{"id":"legacy","transport":"stdio","command":["/demo"],"machine_id":"phone-a"}`
 	const scoped = `{"id":"scoped","transport":"stdio","command":["/demo"],"machine_id":"phone-a","machine_scope":"source_machine"}`
-	changes := []db.SourceChange{
+	changes := []managerstore.SourceChange{
 		{ID: "legacy", Body: legacy, Catalog: `[{"name":"legacy_list","raw":"list","input_schema":{"type":"object"}}]`},
 		{ID: "scoped", Body: scoped, Catalog: `[{"name":"scoped_list","raw":"list","input_schema":{"type":"object"}}]`},
 	}
@@ -470,7 +470,7 @@ func TestA2ASendCannotBypassSupervisionIntoMain(t *testing.T) {
 // peers that may start their own; one task shares four active slots by default.
 func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 	database := todoTestDB(t)
-	store := &a2aLaunchTestStore{DB: database}
+	store := &a2aLaunchTestStore{Store: database}
 	s, f := newQuietServiceOn(t, store)
 	store.process = s.agents.ProcessMessage
 	ctx := t.Context()
@@ -658,13 +658,13 @@ func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 
 // Drive one delivery pass on insert so the test can inspect the real persisted launch without waiting for the poller.
 type a2aLaunchTestStore struct {
-	*db.DB
+	*managerstore.Store
 	process  func(context.Context, string) error
 	launches sync.Map // message ID to launch completion channel
 }
 
-func (s *a2aLaunchTestStore) A2ACreate(ctx context.Context, row db.A2ARow) (*db.A2ARow, error) {
-	created, err := s.DB.A2ACreate(ctx, row)
+func (s *a2aLaunchTestStore) A2ACreate(ctx context.Context, row managerstore.A2ARow) (*managerstore.A2ARow, error) {
+	created, err := s.Store.A2ACreate(ctx, row)
 	if err != nil {
 		return nil, err
 	}
@@ -693,8 +693,8 @@ func (s *a2aLaunchTestStore) A2ACreate(ctx context.Context, row db.A2ARow) (*db.
 	return s.A2AGet(ctx, created.ID)
 }
 
-func (s *a2aLaunchTestStore) A2AUpdate(ctx context.Context, row db.A2ARow, next *time.Time) (bool, error) {
-	updated, err := s.DB.A2AUpdate(ctx, row, next)
+func (s *a2aLaunchTestStore) A2AUpdate(ctx context.Context, row managerstore.A2ARow, next *time.Time) (bool, error) {
+	updated, err := s.Store.A2AUpdate(ctx, row, next)
 	if updated && err == nil && next == nil {
 		if done, ok := s.launches.LoadAndDelete(row.ID); ok {
 			close(done.(chan struct{}))

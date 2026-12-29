@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // A read that did not ask for reports writes nothing; one that asked says when there are none; each report shows its
@@ -26,7 +26,7 @@ func TestWriteReportsShowsKindTimeAndTextUpToReportRunes(t *testing.T) {
 	at := time.Date(2026, 12, 9, 12, 30, 0, 0, time.UTC)
 	long := strings.Repeat("进展", ReportRunes) + "CUT_OFF"
 	body := func(v map[string]any) json.RawMessage { b, _ := json.Marshal(v); return b }
-	rows := []db.FeedRow{
+	rows := []managerstore.FeedRow{
 		{At: at, Kind: "report", Body: body(map[string]any{"kind": "done", "text": "first line\nsecond line", "evidence": []string{"go test ok"}})},
 		{At: at.Add(-time.Hour), Kind: "report", Body: body(map[string]any{"kind": "question", "text": long, "later": true})},
 		{At: at, Kind: "report", Body: json.RawMessage(`not json`)},

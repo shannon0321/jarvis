@@ -17,7 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -480,8 +480,8 @@ func (s *Service) supervisorDecisions(ctx context.Context, todo string, reply su
 		if c == "" {
 			continue
 		}
-		ok, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo,
-			Question: decisionText(q.Question), Choice: c, Reason: decisionText(reply.reason), Source: db.DecisionSupervisor,
+		ok, err := s.insertDecision(ctx, st, managerstore.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo,
+			Question: decisionText(q.Question), Choice: c, Reason: decisionText(reply.reason), Source: managerstore.DecisionSupervisor,
 			SourceSession: reply.By, SourceMessage: reply.source, CreatedAt: at.Add(time.Duration(i) * time.Microsecond)})
 		if err != nil {
 			s.logf("decisions: todo %s, answer %s: %v", todo, reply.source, err)
@@ -518,8 +518,8 @@ func (s *Service) escalatedResolved(ctx context.Context, ix proto.Interaction, r
 		return
 	}
 	at := decisionNow()
-	wrote, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo, Question: q, Choice: c,
-		Source: db.DecisionCard, SourceMachine: ix.MachineID, SourceSession: ix.SessionID, SourceMessage: ix.ID, CreatedAt: at})
+	wrote, err := s.insertDecision(ctx, st, managerstore.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo, Question: q, Choice: c,
+		Source: managerstore.DecisionCard, SourceMachine: ix.MachineID, SourceSession: ix.SessionID, SourceMessage: ix.ID, CreatedAt: at})
 	if err != nil {
 		s.logf("decisions: todo %s, card %s: %v", todo, ix.ID, err)
 		return

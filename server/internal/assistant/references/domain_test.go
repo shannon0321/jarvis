@@ -9,8 +9,8 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/references"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -19,20 +19,20 @@ type fakeClock struct{ now time.Time }
 func (c fakeClock) Now() time.Time { return c.now }
 
 type fakeStore struct {
-	archives    []db.SessionArchive
+	archives    []managerstore.SessionArchive
 	archivesErr error
-	decisions   map[string]db.ExternalDecision
+	decisions   map[string]managerstore.ExternalDecision
 	decisionErr error
-	plans       map[string]*db.TaskPlanRow
+	plans       map[string]*managerstore.TaskPlanRow
 	planErr     error
-	todos       []db.TodoRow
+	todos       []managerstore.TodoRow
 	todosErr    error
-	todoAgents  []db.TodoAgentRow
-	supervision []db.TodoSupervisionRow
+	todoAgents  []managerstore.TodoAgentRow
+	supervision []managerstore.TodoSupervisionRow
 }
 
-func (f *fakeStore) SessionArchives(_ context.Context, machine string) ([]db.SessionArchive, error) {
-	var rows []db.SessionArchive
+func (f *fakeStore) SessionArchives(_ context.Context, machine string) ([]managerstore.SessionArchive, error) {
+	var rows []managerstore.SessionArchive
 	for _, row := range f.archives {
 		if row.Session.MachineID == machine {
 			rows = append(rows, row)
@@ -41,38 +41,38 @@ func (f *fakeStore) SessionArchives(_ context.Context, machine string) ([]db.Ses
 	return rows, f.archivesErr
 }
 
-func (f *fakeStore) ExternalDecision(_ context.Context, id string) (db.ExternalDecision, bool, error) {
+func (f *fakeStore) ExternalDecision(_ context.Context, id string) (managerstore.ExternalDecision, bool, error) {
 	if f.decisionErr != nil {
-		return db.ExternalDecision{}, false, f.decisionErr
+		return managerstore.ExternalDecision{}, false, f.decisionErr
 	}
 	row, ok := f.decisions[id]
 	return row, ok, nil
 }
 
-func (f *fakeStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, error) {
+func (f *fakeStore) TaskPlan(_ context.Context, id string) (*managerstore.TaskPlanRow, error) {
 	if f.planErr != nil {
 		return nil, f.planErr
 	}
 	row, ok := f.plans[id]
 	if !ok {
-		return nil, db.ErrTaskPlanNotFound
+		return nil, managerstore.ErrTaskPlanNotFound
 	}
 	return row, nil
 }
 
-func (f *fakeStore) ListTodos(context.Context) ([]db.TodoRow, error) {
+func (f *fakeStore) ListTodos(context.Context) ([]managerstore.TodoRow, error) {
 	if f.todosErr != nil {
 		return nil, f.todosErr
 	}
-	return append([]db.TodoRow(nil), f.todos...), nil
+	return append([]managerstore.TodoRow(nil), f.todos...), nil
 }
 
-func (f *fakeStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) {
-	return append([]db.TodoAgentRow(nil), f.todoAgents...), nil
+func (f *fakeStore) ListAllTodoAgents(context.Context) ([]managerstore.TodoAgentRow, error) {
+	return append([]managerstore.TodoAgentRow(nil), f.todoAgents...), nil
 }
 
-func (f *fakeStore) ListTodoSupervision(context.Context) ([]db.TodoSupervisionRow, error) {
-	return append([]db.TodoSupervisionRow(nil), f.supervision...), nil
+func (f *fakeStore) ListTodoSupervision(context.Context) ([]managerstore.TodoSupervisionRow, error) {
+	return append([]managerstore.TodoSupervisionRow(nil), f.supervision...), nil
 }
 
 type fakeSource struct {
@@ -108,7 +108,7 @@ func TestResolveTodosExactPrefixClosedAndAmbiguous(t *testing.T) {
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	closedAt := now.Add(-2 * time.Hour)
 	store := &fakeStore{
-		todos: []db.TodoRow{
+		todos: []managerstore.TodoRow{
 			{ID: "todo_1312a951a1ad634d", Title: "Architecture study", DoneAt: &closedAt, UpdatedAt: closedAt},
 			{ID: "todo_abcdef0111111111", Title: "First prefix hit", UpdatedAt: now.Add(-time.Hour)},
 			{ID: "todo_abcdef0122222222", Title: "Second prefix hit", UpdatedAt: now},
@@ -161,8 +161,8 @@ func TestResolveAgentsCrossMachinePrefixWrongMachineAndArchived(t *testing.T) {
 	aliased.SetAliases([]string{"pane-alias-99998888"})
 
 	store := &fakeStore{
-		archives: []db.SessionArchive{{
-			Session: db.ArchiveSummary{
+		archives: []managerstore.SessionArchive{{
+			Session: managerstore.ArchiveSummary{
 				MachineID: "box-b",
 				SessionID: "codex-deadbeef-1111-2222-3333-444444444444",
 				Title:     "Archived codex worker",
@@ -282,8 +282,8 @@ func TestResolveIncompleteCoverageNeverPretendsSingleHitIsGloballyUnique(t *test
 	t.Parallel()
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	store := &fakeStore{
-		archives: []db.SessionArchive{{
-			Session: db.ArchiveSummary{
+		archives: []managerstore.SessionArchive{{
+			Session: managerstore.ArchiveSummary{
 				MachineID: "box-offline",
 				SessionID: "agy-11223344-aaaa-bbbb-cccc-ddddeeeeffff",
 				Title:     "Archived on offline machine",
@@ -383,7 +383,7 @@ func TestResolveArchiveFailureMarksIncompleteAndExcludesDeletedSessions(t *testi
 func TestResolveDecisionsAndPlansAgainstSQLiteWithoutMutatingArchives(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	store, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	store, err := managerstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -391,8 +391,8 @@ func TestResolveDecisionsAndPlansAgainstSQLiteWithoutMutatingArchives(t *testing
 
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	pastSnooze := now.Add(-5 * time.Minute)
-	if err := store.DecisionTransaction(ctx, func(tx *db.DecisionTx) error {
-		if err := tx.InsertDecision(db.ExternalDecision{
+	if err := store.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
+		if err := tx.InsertDecision(managerstore.ExternalDecision{
 			ID:        "odc_a1b2c3d4e5f6",
 			Source:    "ci.radar",
 			DedupeKey: "deploy/1",
@@ -407,7 +407,7 @@ func TestResolveDecisionsAndPlansAgainstSQLiteWithoutMutatingArchives(t *testing
 		}); err != nil {
 			return err
 		}
-		return tx.InsertDecision(db.ExternalDecision{
+		return tx.InsertDecision(managerstore.ExternalDecision{
 			ID:          "odc_112233445566",
 			Source:      "ci.radar",
 			DedupeKey:   "deploy/2",
@@ -423,7 +423,7 @@ func TestResolveDecisionsAndPlansAgainstSQLiteWithoutMutatingArchives(t *testing
 	}); err != nil {
 		t.Fatalf("seed decisions: %v", err)
 	}
-	if err := store.CreateTodo(ctx, db.TodoRow{
+	if err := store.CreateTodo(ctx, managerstore.TodoRow{
 		ID:        "todo_1111222233334444",
 		Title:     "Ship canary",
 		PlanID:    "plan_aabbccddeeff",
@@ -432,7 +432,7 @@ func TestResolveDecisionsAndPlansAgainstSQLiteWithoutMutatingArchives(t *testing
 	}); err != nil {
 		t.Fatalf("seed todo: %v", err)
 	}
-	if err := store.CreateTaskPlan(ctx, db.TaskPlanRow{
+	if err := store.CreateTaskPlan(ctx, managerstore.TaskPlanRow{
 		ID:           "plan_aabbccddeeff",
 		Conversation: "conv-main",
 		State:        "started",
@@ -442,8 +442,8 @@ func TestResolveDecisionsAndPlansAgainstSQLiteWithoutMutatingArchives(t *testing
 	}); err != nil {
 		t.Fatalf("seed plan: %v", err)
 	}
-	if err := store.PutSessionArchives(ctx, []db.SessionArchive{{
-		Session: db.ArchiveSummary{
+	if err := store.PutSessionArchives(ctx, []managerstore.SessionArchive{{
+		Session: managerstore.ArchiveSummary{
 			MachineID: "box-a",
 			SessionID: "agy-99887766-1111-2222-3333-444444444444",
 			Title:     "Kept archived",

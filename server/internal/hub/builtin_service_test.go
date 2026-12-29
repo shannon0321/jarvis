@@ -16,7 +16,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
 )
 
@@ -192,14 +192,14 @@ func TestBuiltinManagerJoin(t *testing.T) {
 // failingRedeem is a store whose trade fails the way pgx does, naming the database.
 type failingRedeem struct{ managerStore }
 
-func (failingRedeem) RedeemManagerInstallCode(context.Context, string, string) (*db.ManagerInstallCode, string, error) {
+func (failingRedeem) RedeemManagerInstallCode(context.Context, string, string) (*hubstore.ManagerInstallCode, string, error) {
 	return nil, "", errors.New("failed to connect to `user=persona database=persona`: the database is away")
 }
 
 // failingLookup is a store whose code lookup fails.
 type failingLookup struct{ managerStore }
 
-func (failingLookup) ManagerInstallCodeByHash(context.Context, string) (*db.ManagerInstallCode, error) {
+func (failingLookup) ManagerInstallCodeByHash(context.Context, string) (*hubstore.ManagerInstallCode, error) {
 	return nil, errors.New("the database is away")
 }
 

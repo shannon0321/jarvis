@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -141,16 +141,16 @@ func (h *fakeHost) setTodo(id string, r TodoRoute) {
 
 // countingStore counts the write transactions, so a test can show that a refresh wrote nothing.
 type countingStore struct {
-	*db.DB
+	*managerstore.Store
 	mu  sync.Mutex
 	txs int
 }
 
-func (s *countingStore) DecisionTransaction(ctx context.Context, fn func(*db.DecisionTx) error) error {
+func (s *countingStore) DecisionTransaction(ctx context.Context, fn func(*managerstore.DecisionTx) error) error {
 	s.mu.Lock()
 	s.txs++
 	s.mu.Unlock()
-	return s.DB.DecisionTransaction(ctx, fn)
+	return s.Store.DecisionTransaction(ctx, fn)
 }
 
 func (s *countingStore) writes() int {
@@ -171,13 +171,13 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.Background()
-	st, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	st, err := managerstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
 	f := &fixture{host: &fakeHost{todos: map[string]TodoRoute{}, refs: map[string][]string{}},
-		clock: &fakeClock{now: time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)}, store: &countingStore{DB: st}}
+		clock: &fakeClock{now: time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)}, store: &countingStore{Store: st}}
 	f.d = New(Dependencies{Store: func() Store { return f.store }, Host: f.host, Clock: f.clock,
 		Changed: func(context.Context) { f.mu.Lock(); f.changes++; f.mu.Unlock() }})
 	return f

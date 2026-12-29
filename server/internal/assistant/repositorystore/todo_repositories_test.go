@@ -10,6 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	repository "github.com/shannon0321/jarvis/server/internal/repositorywire"
 )
 
@@ -24,14 +25,14 @@ func TestTodoRepositoriesAtomicRestartAndLegacyEdits(t *testing.T) {
 	if err := d.PutSetting(ctx, repository.CatalogKey, catalog); err != nil {
 		t.Fatal(err)
 	}
-	row := db.TodoRow{ID: "linked", Title: "Work", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	row := managerstore.TodoRow{ID: "linked", Title: "Work", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	in := repository.CreateBindings{CatalogRevision: &one, Repositories: []repository.TaskInput{{RepoID: "web", Links: []repository.LinkInput{{Kind: "pull_request", Number: "7"}, {Kind: "pull_request", Number: "8"}}}}}
 	bad := in
 	bad.CatalogRevision = &zero
 	if err := d.CreateTodoWithRepositories(ctx, row, bad); err == nil {
 		t.Fatal("stale catalog accepted")
 	}
-	if _, err := d.GetTodo(ctx, row.ID); !errors.Is(err, db.ErrTodoNotFound) {
+	if _, err := d.GetTodo(ctx, row.ID); !errors.Is(err, managerstore.ErrTodoNotFound) {
 		t.Fatal("partial Todo saved", err)
 	}
 	if err := d.CreateTodoWithRepositories(ctx, row, in); err != nil {
@@ -42,7 +43,7 @@ func TestTodoRepositoriesAtomicRestartAndLegacyEdits(t *testing.T) {
 		t.Fatal(saved, err)
 	}
 	title := "Renamed"
-	if _, err := d.EditTodo(ctx, row.ID, db.TodoEdit{Title: &title}, time.Now()); err != nil {
+	if _, err := d.EditTodo(ctx, row.ID, managerstore.TodoEdit{Title: &title}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	restarted := openExisting(t, path)
@@ -82,7 +83,7 @@ func TestTodoRepositoriesConcurrentRevisionsAndSnapshotRollback(t *testing.T) {
 	d := open(t)
 	ctx := context.Background()
 	zero := int64(0)
-	row := db.TodoRow{ID: "empty", Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	row := managerstore.TodoRow{ID: "empty", Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err := d.CreateTodo(ctx, row); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestTodoRepositoriesConcurrentRevisionsAndSnapshotRollback(t *testing.T) {
 func TestTodoRepositoryImportsAndRemovalStayUnified(t *testing.T) {
 	d := open(t)
 	ctx := t.Context()
-	row := db.TodoRow{ID: "reported", Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	row := managerstore.TodoRow{ID: "reported", Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err := d.CreateTodo(ctx, row); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestTodoRepositoryImportsAndRemovalStayUnified(t *testing.T) {
 func TestTodoRepositoryTitleUpdatesAreAtomicAndRevisionChecked(t *testing.T) {
 	d := open(t)
 	ctx := t.Context()
-	row := db.TodoRow{ID: "titled", Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	row := managerstore.TodoRow{ID: "titled", Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err := d.CreateTodo(ctx, row); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +223,7 @@ func TestTodoRepositoryImportCanonicalReceiptAfterRestart(t *testing.T) {
 	path := dbtest.Path(t)
 	d := openExisting(t, path)
 	ctx := t.Context()
-	row := db.TodoRow{ID: "canonical-receipt", Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	row := managerstore.TodoRow{ID: "canonical-receipt", Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err := d.CreateTodo(ctx, row); err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +249,7 @@ func TestTodoRepositoryImportCanonicalReceiptAfterRestart(t *testing.T) {
 func TestTodoRepositoryConcurrentReportsAndInteractiveEdit(t *testing.T) {
 	d := open(t)
 	ctx := t.Context()
-	row := db.TodoRow{ID: "concurrent-reports", Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	row := managerstore.TodoRow{ID: "concurrent-reports", Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err := d.CreateTodo(ctx, row); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +307,7 @@ func TestARowAReportMadeIsMarkedWhateverItsID(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, source := range []string{"report", "legacy", "explicit"} {
-		row := db.TodoRow{ID: "marked-" + source, Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+		row := managerstore.TodoRow{ID: "marked-" + source, Title: "Work", CreatedAt: time.Now(), UpdatedAt: time.Now()}
 		if err := d.CreateTodo(ctx, row); err != nil {
 			t.Fatal(err)
 		}

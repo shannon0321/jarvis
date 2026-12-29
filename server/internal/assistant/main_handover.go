@@ -15,7 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -119,7 +119,7 @@ func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
 // setTodoOrigin gives to-do id to conversation origin: the stored row, then memory, which setTodoRow leaves alone for
 // every other writer.
 func (s *Service) setTodoOrigin(ctx context.Context, id, origin string) error {
-	if _, err := s.editTodo(ctx, id, db.TodoEdit{Origin: &origin}); err != nil {
+	if _, err := s.editTodo(ctx, id, managerstore.TodoEdit{Origin: &origin}); err != nil {
 		return err
 	}
 	todoEdit := s.todos.Edit()

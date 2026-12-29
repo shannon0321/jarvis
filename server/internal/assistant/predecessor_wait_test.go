@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Main's wait on the to-do that fixes what a supervisor Agent reported blocked rests the open question instead of
@@ -42,7 +42,7 @@ func TestMainsWaitOnAPredecessorRestsTheOpenQuestionAndItsCloseWakesTheTask(t *t
 		t.Fatalf("an open predecessor woke the task: %+v", r)
 	}
 	done := true
-	if _, err := s.editTodo(ctx, fix.ID, db.TodoEdit{Done: &done}); err != nil {
+	if _, err := s.editTodo(ctx, fix.ID, managerstore.TodoEdit{Done: &done}); err != nil {
 		t.Fatal(err)
 	}
 	now = time.Now()

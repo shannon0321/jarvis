@@ -12,7 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -102,7 +102,7 @@ func TestLogicalSegmentWebSocketSubscriptionLiveAndReconnect(t *testing.T) {
 	if err := database.AdoptConversation(ctx, "root", "chat", "first", "claude", "source-history"); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.BeginConversationSwitch(ctx, "root", "chat", db.ConversationSwitch{OperationID: "forced-same-engine", ExpectedEpoch: 1, SourceSegment: "first", Request: json.RawMessage(`{}`)}); err != nil {
+	if err := database.BeginConversationSwitch(ctx, "root", "chat", managerstore.ConversationSwitch{OperationID: "forced-same-engine", ExpectedEpoch: 1, SourceSegment: "first", Request: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.PrepareConversationSegment(ctx, "root", "chat", "forced-same-engine", conversationlog.Segment{ID: "second", MachineID: "target", SessionID: "physical-target", Engine: "claude", SourceHistory: "target-history"}, 1); err != nil {

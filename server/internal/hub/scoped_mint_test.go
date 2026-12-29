@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 )
 
@@ -22,7 +22,7 @@ func TestPasswordSignedInBrowserMintsAndRevokesScopedDevice(t *testing.T) {
 	if _, err := store.SetAdminPassword(t.Context(), "configured-test-password", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CreateAdminSession(t.Context(), db.AdminSession{
+	if err := store.CreateAdminSession(t.Context(), hubstore.AdminSession{
 		IDHash: sha256Hex(admin.cookie.Value), CSRF: admin.csrf, ExpiresAt: time.Now().Add(time.Hour),
 	}); err != nil {
 		t.Fatal(err)

@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -24,7 +24,7 @@ func a2aTestExecutable() string {
 func TestGoldenA2AMessage(t *testing.T) {
 	t.Parallel()
 	s, _, _, _, _, _ := a2aFixture(t)
-	m := &message{A2ARow: db.A2ARow{ID: "msg-0001", SourceMachine: "mac", SourceSession: "caller-0001"},
+	m := &message{A2ARow: managerstore.A2ARow{ID: "msg-0001", SourceMachine: "mac", SourceSession: "caller-0001"},
 		messageBody: messageBody{Text: "Run the integration checks and send me the failing cases."}}
 	source := s.a2aSource(t.Context(), m)
 	golden(t, "a2a_message.peer", a2aText(m, source, a2aEntry{}))
@@ -44,7 +44,7 @@ func TestA2ALegacyQueuedMessageUsesThePublicSenderAndRejectsAnIDAsTitle(t *testi
 	h.setSession(from.Ref.Machine, from.Ref.Session, func(row *proto.Session) {
 		row.SourceThreadID, row.Title, row.Cwd = native, native, "/code/review"
 	})
-	m := &message{A2ARow: db.A2ARow{SourceMachine: from.Ref.Machine, SourceSession: native}}
+	m := &message{A2ARow: managerstore.A2ARow{SourceMachine: from.Ref.Machine, SourceSession: native}}
 	got := s.a2aSource(t.Context(), m)
 	if got.ConversationID != from.Ref.Session || got.Title != "review" {
 		t.Fatalf("legacy source: %+v", got)
@@ -80,7 +80,7 @@ func TestA2ARecipientIsToldHowItCanAnswer(t *testing.T) {
 		if entry.terminal != c.program || (entry.executable != "") != c.program || (asked.Load() != before) != c.program {
 			t.Errorf("%s: entry %+v, node asked %v", c.name, entry, asked.Load() != before)
 		}
-		m := &message{A2ARow: db.A2ARow{ID: "msg-1", SourceMachine: "mac", SourceSession: "caller-0001"}, messageBody: messageBody{Text: "Hi."}}
+		m := &message{A2ARow: managerstore.A2ARow{ID: "msg-1", SourceMachine: "mac", SourceSession: "caller-0001"}, messageBody: messageBody{Text: "Hi."}}
 		text := a2aText(m, s.a2aSource(t.Context(), m), entry)
 		if strings.Contains(text, a2aTestProgram) != c.program || strings.Contains(text, `persona_call {"name":"a2a_send","arguments":{"session_id":"caller-0001","text":"…"}}`) == c.program {
 			t.Errorf("%s:\n%s", c.name, text)

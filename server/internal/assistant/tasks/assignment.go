@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -30,7 +30,7 @@ type Plan[T AssignedTask] struct {
 }
 
 // PlanFromRow decodes the stored task list, including plans written before the current Manager version.
-func PlanFromRow[T AssignedTask](row db.TaskPlanRow) *Plan[T] {
+func PlanFromRow[T AssignedTask](row managerstore.TaskPlanRow) *Plan[T] {
 	p := &Plan[T]{ID: row.ID, Conversation: row.Conversation, State: row.State, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
 	_ = json.Unmarshal(row.Tasks, &p.Tasks)
 	return p

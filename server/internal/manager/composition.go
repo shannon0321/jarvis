@@ -29,7 +29,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
 	"github.com/shannon0321/jarvis/server/internal/devices"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
@@ -273,7 +273,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		return fmt.Errorf("database: %w", err)
 	}
 	defer releaseWriter()
-	database, err := db.Open(ctx, o.DatabasePath, db.ManagerSet)
+	database, err := managerstore.Open(ctx, o.DatabasePath)
 	if err != nil {
 		return fmt.Errorf("database: %w", err)
 	}
@@ -282,14 +282,14 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	// before the database closes.
 	keyDone := make(chan struct{})
 	if o.RotateSecretKey {
-		pending, err := keyrotate.Rotate(ctx, database, home, o.SecretKey, logf)
+		pending, err := keyrotate.Rotate(ctx, database.DB, home, o.SecretKey, logf)
 		if err != nil {
 			return err
 		}
 		if pending {
 			go func() {
 				defer close(keyDone)
-				keyrotate.KeepDropping(ctx, database, home, o.SecretKey, logf)
+				keyrotate.KeepDropping(ctx, database.DB, home, o.SecretKey, logf)
 			}()
 		} else {
 			close(keyDone)

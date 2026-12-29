@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -199,8 +199,8 @@ func TestACardMessageReopensOnlyItsOwnTask(t *testing.T) {
 			return
 		}
 		done := time.Now()
-		s.applyTodoRow(ctx, "todo_b", db.TodoRow{ID: "todo_b", Title: "Tidy the release notes", Origin: "conv1", CreatedAt: now,
-			UpdatedAt: done, DoneAt: &done, DoneBy: db.DoneByReview})
+		s.applyTodoRow(ctx, "todo_b", managerstore.TodoRow{ID: "todo_b", Title: "Tidy the release notes", Origin: "conv1", CreatedAt: now,
+			UpdatedAt: done, DoneAt: &done, DoneBy: managerstore.DoneByReview})
 		other = todoNow(s, "todo_b")
 	}}
 	f.mu.Unlock()
@@ -209,7 +209,7 @@ func TestACardMessageReopensOnlyItsOwnTask(t *testing.T) {
 	if _, err := s.routeToTask(listHooked(ctx), "conv1", accepted.ID, "Please cover the landscape case too"); err != nil {
 		t.Fatalf("the card message: %v", err)
 	}
-	if other.ID == "" || other.DoneAt == nil || other.DoneBy != db.DoneByReview || !slices.ContainsFunc(other.Agents, func(a TodoAgent) bool {
+	if other.ID == "" || other.DoneAt == nil || other.DoneBy != managerstore.DoneByReview || !slices.ContainsFunc(other.Agents, func(a TodoAgent) bool {
 		return a.SessionID == longAgent && a.ReleasedAt == nil
 	}) {
 		t.Fatalf("the other task did not take the agent and close: %+v", other)

@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -294,13 +294,13 @@ func TestSettingsMemoKeepsNoFailure(t *testing.T) {
 
 // dbSettingReads counts the settings rows read from SQLite (one SELECT each).
 type dbSettingReads struct {
-	*db.DB
+	*managerstore.Store
 	reads atomic.Int64
 }
 
 func (st *dbSettingReads) Setting(ctx context.Context, key string, out any) (bool, error) {
 	st.reads.Add(1)
-	return st.DB.Setting(ctx, key, out)
+	return st.Store.Setting(ctx, key, out)
 }
 
 // BenchmarkModelConfigRoute serves Settings › Model configuration from SQLite with six keyed API providers stored;
@@ -308,12 +308,12 @@ func (st *dbSettingReads) Setting(ctx context.Context, key string, out any) (boo
 func BenchmarkModelConfigRoute(b *testing.B) {
 	url := dbtest.Path(b)
 	ctx := context.Background()
-	database, err := db.Open(ctx, url, db.ManagerSet)
+	database, err := managerstore.Open(ctx, url)
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.Cleanup(database.Close)
-	st := &dbSettingReads{DB: database}
+	st := &dbSettingReads{Store: database}
 	f := newFakeHub().withMachine()
 	f.ownModels = true
 	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: func(string, ...any) {}})

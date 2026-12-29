@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type fixedClock struct{ now time.Time }
@@ -49,48 +49,48 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 
 // seed writes supervised to-dos into a real manager store: a (open, asked a question), b (accepted, the newest), c
 // (open, a criterion met), and a to-do nobody supervises, which changed last of all.
-func seed(t *testing.T) *db.DB {
+func seed(t *testing.T) *managerstore.Store {
 	t.Helper()
 	ctx := context.Background()
-	st, err := db.Open(ctx, dbtest.Path(t), db.ManagerSet)
+	st, err := managerstore.Open(ctx, dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
 	todo := func(id, title string, updated int, done *time.Time, doneBy string) {
 		t.Helper()
-		if err := st.CreateTodo(ctx, db.TodoRow{ID: id, Title: title, CreatedAt: at(0), UpdatedAt: at(updated), Origin: "main",
+		if err := st.CreateTodo(ctx, managerstore.TodoRow{ID: id, Title: title, CreatedAt: at(0), UpdatedAt: at(updated), Origin: "main",
 			DoneAt: done, DoneBy: doneBy}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ledger := func(r db.TodoSupervisionRow) {
+	ledger := func(r managerstore.TodoSupervisionRow) {
 		t.Helper()
 		if err := st.PutTodoSupervision(ctx, r); err != nil {
 			t.Fatal(err)
 		}
 	}
-	feed := func(r db.FeedRow) {
+	feed := func(r managerstore.FeedRow) {
 		t.Helper()
 		if err := st.AppendFeed(ctx, r); err != nil {
 			t.Fatal(err)
 		}
 	}
 	todo("todo_a", "Fix the login\u202e bug", 1, nil, "")
-	ledger(db.TodoSupervisionRow{TodoID: "todo_a", Supervisor: "main", DoneWhen: []string{"Login works"}, UpdatedAt: at(2)})
+	ledger(managerstore.TodoSupervisionRow{TodoID: "todo_a", Supervisor: "main", DoneWhen: []string{"Login works"}, UpdatedAt: at(2)})
 	feed(reportRow("todo_a", "feed_a1", 3, "progress", "Found the cause"))
 	feed(reportRow("todo_a", "feed_a2", 4, "question", "May I change the session TTL?"))
-	feed(db.FeedRow{ID: "feed_other", Conversation: "main", At: at(5), Kind: "receipt", Ref: "todo_a", Body: json.RawMessage(`{"title":"x"}`)})
+	feed(managerstore.FeedRow{ID: "feed_other", Conversation: "main", At: at(5), Kind: "receipt", Ref: "todo_a", Body: json.RawMessage(`{"title":"x"}`)})
 
-	todo("todo_b", "Upgrade Go", 10, ptr(at(10)), db.DoneByReview)
-	ledger(db.TodoSupervisionRow{TodoID: "todo_b", Supervisor: "main", DoneWhen: []string{"Builds"}, State: "accepted", UpdatedAt: at(10),
-		Criteria: []db.TodoCriterion{{Criterion: "Builds", State: "met", Evidence: "go build ./... ok"}},
+	todo("todo_b", "Upgrade Go", 10, ptr(at(10)), managerstore.DoneByReview)
+	ledger(managerstore.TodoSupervisionRow{TodoID: "todo_b", Supervisor: "main", DoneWhen: []string{"Builds"}, State: "accepted", UpdatedAt: at(10),
+		Criteria: []managerstore.TodoCriterion{{Criterion: "Builds", State: "met", Evidence: "go build ./... ok"}},
 		Reviews:  reviewsJSON(t, map[string]any{"at": at(10), "verdict": "accepted", "note": "Looks good"})})
 	feed(reportRow("todo_b", "feed_b1", 9, "done", "Upgraded", "go.mod: go 1.27.1"))
 
 	todo("todo_c", "Write docs", 5, nil, "")
-	ledger(db.TodoSupervisionRow{TodoID: "todo_c", Supervisor: "main", DoneWhen: []string{"README", "Guide"}, UpdatedAt: at(5),
-		Criteria: []db.TodoCriterion{{Criterion: "README", State: "met", Evidence: "README.md has a usage section"}}})
+	ledger(managerstore.TodoSupervisionRow{TodoID: "todo_c", Supervisor: "main", DoneWhen: []string{"README", "Guide"}, UpdatedAt: at(5),
+		Criteria: []managerstore.TodoCriterion{{Criterion: "README", State: "met", Evidence: "README.md has a usage section"}}})
 
 	todo("todo_plain", "Buy milk", 100, nil, "")
 	return st
@@ -177,8 +177,8 @@ func TestTheLimitIsAWholeNumberFromOneTo200(t *testing.T) {
 	st := &fakeStore{}
 	for i := range 250 {
 		id := fmt.Sprintf("todo_%03d", i)
-		st.todos = append(st.todos, db.TodoRow{ID: id, UpdatedAt: at(i)})
-		st.ledgers = append(st.ledgers, db.TodoSupervisionRow{TodoID: id})
+		st.todos = append(st.todos, managerstore.TodoRow{ID: id, UpdatedAt: at(i)})
+		st.ledgers = append(st.ledgers, managerstore.TodoSupervisionRow{TodoID: id})
 	}
 	m := mux(New(Dependencies{Store: func() Store { return st }}))
 	for _, q := range []string{"limit=0", "limit=201", "limit=-1", "limit=abc", "limit=1.5", "limit=0050", "limit=%2B5", "limit=1&limit=2", "limit=99999999999999999999"} {
@@ -213,7 +213,7 @@ func TestTheRouteSaysWhenItCannotRead(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var logged []string
-	broken := &fakeStore{todos: []db.TodoRow{{ID: "todo_1"}}, ledgers: []db.TodoSupervisionRow{{TodoID: "todo_1"}}, feedErr: errors.New("disk I/O error")}
+	broken := &fakeStore{todos: []managerstore.TodoRow{{ID: "todo_1"}}, ledgers: []managerstore.TodoSupervisionRow{{TodoID: "todo_1"}}, feedErr: errors.New("disk I/O error")}
 	d := New(Dependencies{Store: func() Store { return broken }, Logf: func(f string, a ...any) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -241,19 +241,19 @@ func TestTheRouteIsTheWireOne(t *testing.T) {
 // fakeStore keeps to-dos and ledgers in memory and records the feed reads.
 type fakeStore struct {
 	mu      sync.Mutex
-	todos   []db.TodoRow
-	ledgers []db.TodoSupervisionRow
+	todos   []managerstore.TodoRow
+	ledgers []managerstore.TodoSupervisionRow
 	reads   [][]string
 	feedErr error
 }
 
-func (f *fakeStore) ListTodos(context.Context) ([]db.TodoRow, error) { return f.todos, nil }
+func (f *fakeStore) ListTodos(context.Context) ([]managerstore.TodoRow, error) { return f.todos, nil }
 
-func (f *fakeStore) ListTodoSupervision(context.Context) ([]db.TodoSupervisionRow, error) {
+func (f *fakeStore) ListTodoSupervision(context.Context) ([]managerstore.TodoSupervisionRow, error) {
 	return f.ledgers, nil
 }
 
-func (f *fakeStore) FeedByRef(_ context.Context, _ string, kinds []string, limit int) ([]db.FeedRow, error) {
+func (f *fakeStore) FeedByRef(_ context.Context, _ string, kinds []string, limit int) ([]managerstore.FeedRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if limit != maxHistory {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
@@ -181,7 +181,7 @@ func (s *Service) completionCard(ctx context.Context, t Todo) bool {
 
 // rolledUp: request container t was closed by the hub's roll-up of its pieces, with no review of its own.
 func rolledUp(t Todo) bool {
-	return t.DoneBy == db.DoneByAuto && (t.Supervision == nil || len(t.Supervision.Reviews) == 0)
+	return t.DoneBy == managerstore.DoneByAuto && (t.Supervision == nil || len(t.Supervision.Reviews) == 0)
 }
 
 // rolledReason is the one line of why a roll-up's card gives: the roll-up's last line, its tally.
@@ -228,7 +228,7 @@ func (s *Service) completionFacts(ctx context.Context, t Todo) uplink.Facts {
 		f.Agent = short(lead.SessionID)
 	}
 	if v := t.Supervision; v != nil {
-		for _, c := range db.AlignTodoCriteria(v.DoneWhen, v.Criteria) {
+		for _, c := range managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria) {
 			if ref, ok := strings.CutPrefix(c.By, "supervisor:"); ok && !s.isLeaderRef(ref) {
 				c.By = uplink.ByMain // a conversation's own record is not the supervisor Agent's
 			}

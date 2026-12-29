@@ -37,7 +37,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/builtinmcp"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -160,14 +160,14 @@ func (s *Service) bundleSinks(deps mcpsources.Dependencies) mcpsources.Dependenc
 // sinkSources is the MCP sources' store as a lego_bundle sees it: a change made under its sink goes to the sink.
 type sinkSources struct{ mcpsources.Store }
 
-func (st sinkSources) StageExtensionSources(ctx context.Context, changes []db.SourceChange, card string) error {
+func (st sinkSources) StageExtensionSources(ctx context.Context, changes []managerstore.SourceChange, card string) error {
 	if sink, ok := bricks.SourceSinkFrom(ctx); ok && sink.Stage != nil {
 		return sink.Stage(ctx, changes)
 	}
 	return st.Store.StageExtensionSources(ctx, changes, card)
 }
 
-func (st sinkSources) SaveExtensionSources(ctx context.Context, changes []db.SourceChange, card string) error {
+func (st sinkSources) SaveExtensionSources(ctx context.Context, changes []managerstore.SourceChange, card string) error {
 	if sink, ok := bricks.SourceSinkFrom(ctx); ok && sink.Commit != nil {
 		return sink.Commit(ctx, changes, card)
 	}
@@ -190,7 +190,7 @@ func (p bundleSourcePort) Active(ctx context.Context) ([]string, error) {
 	if !ok {
 		return nil, nil
 	}
-	rows, err := st.ExtensionBricks(ctx, db.BrickSource)
+	rows, err := st.ExtensionBricks(ctx, managerstore.BrickSource)
 	if err != nil {
 		return nil, err
 	}
@@ -1076,7 +1076,7 @@ type knowledgeMemory struct{ s *Service }
 
 type knowledgeMemoryStore interface {
 	PutKnowledgeRead(ctx context.Context, machine, session, page string, at time.Time) error
-	KnowledgeReadsWithToldSince(ctx context.Context, since time.Time) ([]db.KnowledgeReadWithTold, error)
+	KnowledgeReadsWithToldSince(ctx context.Context, since time.Time) ([]managerstore.KnowledgeReadWithTold, error)
 	KnowledgeReadsBySession(ctx context.Context, machine, session string) ([]string, error)
 	KnowledgeTold(ctx context.Context, session string) ([]byte, error)
 	PutKnowledgeTold(ctx context.Context, session string, told []byte, at time.Time) error

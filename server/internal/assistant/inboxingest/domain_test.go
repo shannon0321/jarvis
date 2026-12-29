@@ -16,33 +16,33 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
 type fakeStore struct {
 	mu       sync.Mutex
-	rows     map[string]db.InboxHTTPIngest
-	items    map[string]db.InboxRow
+	rows     map[string]managerstore.InboxHTTPIngest
+	items    map[string]managerstore.InboxRow
 	claimErr error
 	claims   int
 	updates  int
-	settled  []db.InboxDelivery
+	settled  []managerstore.InboxDelivery
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{
-		rows:  map[string]db.InboxHTTPIngest{},
-		items: map[string]db.InboxRow{},
+		rows:  map[string]managerstore.InboxHTTPIngest{},
+		items: map[string]managerstore.InboxRow{},
 	}
 }
 
-func (s *fakeStore) ClaimInboxHTTPIngest(_ context.Context, ingest db.InboxHTTPIngest, item db.InboxRow) (db.InboxHTTPIngest, bool, error) {
+func (s *fakeStore) ClaimInboxHTTPIngest(_ context.Context, ingest managerstore.InboxHTTPIngest, item managerstore.InboxRow) (managerstore.InboxHTTPIngest, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.claims++
 	if s.claimErr != nil {
-		return db.InboxHTTPIngest{}, false, s.claimErr
+		return managerstore.InboxHTTPIngest{}, false, s.claimErr
 	}
 	k := ingest.Source + "\x00" + ingest.ExternalID
 	if existing, ok := s.rows[k]; ok {
@@ -70,7 +70,7 @@ func (s *fakeStore) UpdateInboxHTTPIngestMain(_ context.Context, source, externa
 	return nil
 }
 
-func (s *fakeStore) SettleInboxDelivery(_ context.Context, row db.InboxDelivery) error {
+func (s *fakeStore) SettleInboxDelivery(_ context.Context, row managerstore.InboxDelivery) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settled = append(s.settled, row)
@@ -78,7 +78,7 @@ func (s *fakeStore) SettleInboxDelivery(_ context.Context, row db.InboxDelivery)
 }
 
 type fakeBook struct {
-	plan      db.InboxPlan // what the consumers plan for every push
+	plan      managerstore.InboxPlan // what the consumers plan for every push
 	mu        sync.Mutex
 	readyErr  error
 	specs     []assistantwire.InboxHTTPItem
@@ -88,7 +88,7 @@ type fakeBook struct {
 
 func (b *fakeBook) Ready(context.Context) error { return b.readyErr }
 
-func (b *fakeBook) EncodeExternal(spec assistantwire.InboxHTTPItem) ([]byte, *time.Time, []db.InboxDelivery, bool, error) {
+func (b *fakeBook) EncodeExternal(spec assistantwire.InboxHTTPItem) ([]byte, *time.Time, []managerstore.InboxDelivery, bool, error) {
 	b.mu.Lock()
 	b.specs = append(b.specs, spec)
 	b.mu.Unlock()

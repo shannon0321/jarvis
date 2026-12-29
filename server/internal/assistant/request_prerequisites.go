@@ -14,7 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -164,7 +164,7 @@ func (s *Service) standIns(id string, ids []string) []string {
 func (s *Service) resolvePrerequisite(dep string) string {
 	for range 16 { // bound malformed chains from old ledgers
 		t, ok := s.todoNow(dep)
-		if !ok || t.DoneBy != db.DoneBySuperseded {
+		if !ok || t.DoneBy != managerstore.DoneBySuperseded {
 			break
 		}
 		next := s.successorOf(dep)
@@ -195,12 +195,12 @@ func (s *Service) unaccepted(ctx context.Context, after []string, reviewed bool)
 	var blockers []string
 	var ownerChecks []ownerCheck
 	accepted := func(dep *Todo, blocker string) bool {
-		if dep == nil || dep.DoneAt == nil || dep.Cancelled() || dep.DoneBy == db.DoneBySuperseded || dep.StartError != "" {
+		if dep == nil || dep.DoneAt == nil || dep.Cancelled() || dep.DoneBy == managerstore.DoneBySuperseded || dep.StartError != "" {
 			return false
 		}
 		if reviewed {
 			if dep.ReviewState() != reviewAccepted || dep.Supervision.LastReview() == nil ||
-				dep.Supervision.LastReview().Verdict != reviewAccepted || dep.DoneBy != db.DoneByReview {
+				dep.Supervision.LastReview().Verdict != reviewAccepted || dep.DoneBy != managerstore.DoneByReview {
 				return false
 			}
 			if dep.Supervision.LastReview().UserCheck {
@@ -211,7 +211,7 @@ func (s *Service) unaccepted(ctx context.Context, after []string, reviewed bool)
 	}
 	var ready func(dep *Todo, id string, depth int) bool
 	ready = func(dep *Todo, id string, depth int) bool {
-		if dep == nil || dep.DoneAt == nil || dep.Cancelled() || dep.DoneBy == db.DoneBySuperseded || dep.StartError != "" {
+		if dep == nil || dep.DoneAt == nil || dep.Cancelled() || dep.DoneBy == managerstore.DoneBySuperseded || dep.StartError != "" {
 			return false
 		}
 		subtasks := children[dep.ID]
@@ -268,7 +268,7 @@ func (s *Service) prerequisiteQueue(ctx context.Context, task PlanTask, blockers
 		if task.RequestGate == "" {
 			key = "assistant-tasks.prerequisites_waiting"
 			for _, id := range blockers {
-				if dep, ok := s.todoNow(id); !ok || dep.Cancelled() || dep.DoneBy == db.DoneBySuperseded || dep.StartError != "" {
+				if dep, ok := s.todoNow(id); !ok || dep.Cancelled() || dep.DoneBy == managerstore.DoneBySuperseded || dep.StartError != "" {
 					key = "assistant-tasks.prerequisites_blocked"
 					break
 				}
@@ -377,7 +377,7 @@ func (*requestBlocked) Error() string { return "request prerequisites are not ac
 func (s *Service) checkRequestStart(ctx context.Context, task PlanTask) error {
 	todo, ok := s.todoNow(task.TodoID)
 	if task.seatClosedAt != nil && (!ok || todo.DoneAt != nil && !sameSeatClosure(todo, task.seatClosedAt)) {
-		return db.ErrTodoCompleted
+		return managerstore.ErrTodoCompleted
 	}
 	if !task.waitsToStart() && len(todo.After) == 0 {
 		return nil

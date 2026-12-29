@@ -9,26 +9,26 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 type memoryReads struct {
 	mu    sync.Mutex
-	marks map[[2]string]db.TodoRead
+	marks map[[2]string]managerstore.TodoRead
 }
 
-func (m *memoryReads) TodoRead(_ context.Context, session, todoID string) (db.TodoRead, bool, error) {
+func (m *memoryReads) TodoRead(_ context.Context, session, todoID string) (managerstore.TodoRead, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.marks[[2]string{session, todoID}]
 	return r, ok, nil
 }
 
-func (m *memoryReads) PutTodoRead(_ context.Context, session, todoID string, r db.TodoRead) error {
+func (m *memoryReads) PutTodoRead(_ context.Context, session, todoID string, r managerstore.TodoRead) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.marks == nil {
-		m.marks = map[[2]string]db.TodoRead{}
+		m.marks = map[[2]string]managerstore.TodoRead{}
 	}
 	m.marks[[2]string{session, todoID}] = r
 	return nil
@@ -131,8 +131,8 @@ func TestOwnTodoUpdateRefreshesTheWritersReadMark(t *testing.T) {
 func TestDecisionsWithoutQuestionsShowJustTheChoice(t *testing.T) {
 	t.Parallel()
 	snap := Snapshot{Decisions: []DecisionReading{
-		{Row: db.TodoDecisionRow{Choice: "Keep both formats"}},
-		{Row: db.TodoDecisionRow{Question: "Which first?", Choice: "CSV"}},
+		{Row: managerstore.TodoDecisionRow{Choice: "Keep both formats"}},
+		{Row: managerstore.TodoDecisionRow{Question: "Which first?", Choice: "CSV"}},
 	}}
 	if got := snap.Render(time.UTC); !strings.Contains(got, "decisions in force:\n- Keep both formats\n- Which first? → CSV\n") {
 		t.Fatal(got)
@@ -144,13 +144,13 @@ func TestOverviewCapsEvidenceAndDecisionsUnlessAsked(t *testing.T) {
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	proof := "HEAD " + strings.Repeat("log line ", 200) + " RESULT_TAIL"
 	snap := Snapshot{Layout: "2006-01-02 15:04", Overview: Overview{Line: "todo_1", CreatedAt: now, UpdatedAt: now, Managed: true,
-		Criteria: []db.TodoCriterion{{Criterion: "tests pass", State: "met", Evidence: proof}}}}
+		Criteria: []managerstore.TodoCriterion{{Criterion: "tests pass", State: "met", Evidence: proof}}}}
 	for i := range 9 {
 		q := fmt.Sprintf("question %d", i)
 		if i >= 7 {
 			q = "question 6" // a newer answer on the same question
 		}
-		snap.Decisions = append(snap.Decisions, DecisionReading{Row: db.TodoDecisionRow{Question: q, Choice: fmt.Sprintf("choice %d", i)}})
+		snap.Decisions = append(snap.Decisions, DecisionReading{Row: managerstore.TodoDecisionRow{Question: q, Choice: fmt.Sprintf("choice %d", i)}})
 	}
 	out := snap.Render(time.UTC)
 	if strings.Contains(out, proof) || !strings.Contains(out, "RESULT_TAIL") || !strings.Contains(out, "HEAD log line") {
@@ -197,7 +197,7 @@ func TestWriteOverviewOmitsNotesToOneLine(t *testing.T) {
 func TestOverviewSummarizesCJKEvidenceInOneLine(t *testing.T) {
 	t.Parallel()
 	proof := "命令 go test ./...\n" + strings.Repeat("输出一行正常\n", 100) + "结论：通过"
-	o := Overview{Line: "todo_1", Managed: true, Criteria: []db.TodoCriterion{{Criterion: "测试通过", State: "met", Evidence: proof}}}
+	o := Overview{Line: "todo_1", Managed: true, Criteria: []managerstore.TodoCriterion{{Criterion: "测试通过", State: "met", Evidence: proof}}}
 	var b strings.Builder
 	WriteOverview(&b, o, time.UTC, "2006")
 	_, line, _ := strings.Cut(b.String(), "1. [met] 测试通过\n   ")
@@ -225,7 +225,7 @@ func TestWriteOverviewFoldsNotesToCompactPlaceholder(t *testing.T) {
 		Notes:        longNotes,
 		Managed:      true,
 		SpecRevision: 3,
-		Criteria:     []db.TodoCriterion{{Criterion: "tests pass", State: "met", Evidence: "go test ok"}},
+		Criteria:     []managerstore.TodoCriterion{{Criterion: "tests pass", State: "met", Evidence: "go test ok"}},
 	}
 
 	var full, folded strings.Builder

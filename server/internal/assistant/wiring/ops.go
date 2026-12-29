@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/builtinmcp"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 )
 
@@ -173,13 +173,13 @@ func (d *Domain) Pause(ctx context.Context, req assistantwire.WiringPauseRequest
 		if req.ID != "" {
 			return out, fmt.Errorf("%w: all_hooks takes no id", ErrInvalid)
 		}
-		kind, id = db.BrickHook, wiringstore.AllHooks
+		kind, id = managerstore.BrickHook, wiringstore.AllHooks
 	case assistantwire.WiringPauseHook:
 		prefix, own, ok := rowOf(req.ID)
 		if !ok || prefix != hookRow {
 			return out, ErrNotFound
 		}
-		kind, id = db.BrickHook, strings.Split(own, "\x00")[0]
+		kind, id = managerstore.BrickHook, strings.Split(own, "\x00")[0]
 		if err := d.pausableHook(ctx, st, id, paused); err != nil {
 			return out, err
 		}
@@ -188,7 +188,7 @@ func (d *Domain) Pause(ctx context.Context, req assistantwire.WiringPauseRequest
 		if !ok || prefix != sourceRow {
 			return out, ErrNotFound
 		}
-		kind, id = db.BrickSource, own
+		kind, id = managerstore.BrickSource, own
 		if _, found, err := st.ExtensionBrick(ctx, kind, id); err != nil {
 			return out, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		} else if !found {
@@ -201,12 +201,12 @@ func (d *Domain) Pause(ctx context.Context, req assistantwire.WiringPauseRequest
 	if err != nil {
 		return out, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	if kind == db.BrickHook && d.deps.HooksChanged != nil {
+	if kind == managerstore.BrickHook && d.deps.HooksChanged != nil {
 		d.deps.HooksChanged()
 	}
 	all := paused && req.Target == assistantwire.WiringPauseAllHooks
 	if req.Target != assistantwire.WiringPauseAllHooks {
-		brake, found, err := st.ExtensionBrick(ctx, db.BrickHook, wiringstore.AllHooks)
+		brake, found, err := st.ExtensionBrick(ctx, managerstore.BrickHook, wiringstore.AllHooks)
 		if err != nil {
 			return out, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
@@ -264,7 +264,7 @@ func (d *Domain) setSourceMachine(ctx context.Context, req assistantwire.WiringP
 // pausableHook: a rule can be held when the manager or an extension declares it, or it is kept in the store; letting a
 // pause go also reaches one whose rule has gone since.
 func (d *Domain) pausableHook(ctx context.Context, st Store, id string, paused bool) error {
-	bricks, err := st.ExtensionBricks(ctx, db.BrickHook)
+	bricks, err := st.ExtensionBricks(ctx, managerstore.BrickHook)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
@@ -281,7 +281,7 @@ func (d *Domain) pausableHook(ctx context.Context, st Store, id string, paused b
 	if found {
 		return nil
 	}
-	if !paused && slices.ContainsFunc(bricks, func(b db.ExtensionBrick) bool { return b.ID == id && b.Paused }) {
+	if !paused && slices.ContainsFunc(bricks, func(b managerstore.ExtensionBrick) bool { return b.ID == id && b.Paused }) {
 		return nil
 	}
 	return ErrNotFound

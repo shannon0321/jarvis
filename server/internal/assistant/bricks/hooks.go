@@ -20,7 +20,7 @@ import (
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -42,10 +42,10 @@ const (
 
 // HookStore keeps the rules, one brick each (db.DB).
 type HookStore interface {
-	ExtensionBricks(ctx context.Context, kind string) ([]db.ExtensionBrick, error)
-	StageExtensionBrick(ctx context.Context, kind, id, body, cardID string, revision int64) (db.ExtensionBrick, error)
+	ExtensionBricks(ctx context.Context, kind string) ([]managerstore.ExtensionBrick, error)
+	StageExtensionBrick(ctx context.Context, kind, id, body, cardID string, revision int64) (managerstore.ExtensionBrick, error)
 	DiscardExtensionBrick(ctx context.Context, kind, id, cardID string) error
-	ApplyExtensionBricks(ctx context.Context, kind string, changes []db.BrickChange) error
+	ApplyExtensionBricks(ctx context.Context, kind string, changes []managerstore.BrickChange) error
 	PauseExtensionBrick(ctx context.Context, kind, id, by, reason string, revision int64) (bool, error)
 }
 
@@ -111,7 +111,7 @@ func (h *Hooks) Rules() ([]eval.Stored, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeWait)
 	defer cancel()
-	rows, err := st.ExtensionBricks(ctx, db.BrickHook)
+	rows, err := st.ExtensionBricks(ctx, managerstore.BrickHook)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +147,7 @@ func (h *Hooks) Trip(id string, revision int64, why string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeWait)
 	defer cancel()
-	changed, err := st.PauseExtensionBrick(ctx, db.BrickHook, id, "breaker", why, revision)
+	changed, err := st.PauseExtensionBrick(ctx, managerstore.BrickHook, id, "breaker", why, revision)
 	if err != nil {
 		h.deps.Logf("hooks: keep %s paused: %v", id, err)
 		return false
@@ -419,16 +419,16 @@ func noSecrets(rule hookwire.RuleConfig) error {
 }
 
 // stored is the rules' bricks by id.
-func (h *Hooks) stored(ctx context.Context) (HookStore, map[string]db.ExtensionBrick, error) {
+func (h *Hooks) stored(ctx context.Context) (HookStore, map[string]managerstore.ExtensionBrick, error) {
 	st := h.deps.Store()
 	if st == nil {
 		return nil, nil, errors.New("no database on this manager")
 	}
-	rows, err := st.ExtensionBricks(ctx, db.BrickHook)
+	rows, err := st.ExtensionBricks(ctx, managerstore.BrickHook)
 	if err != nil {
 		return nil, nil, err
 	}
-	out := make(map[string]db.ExtensionBrick, len(rows))
+	out := make(map[string]managerstore.ExtensionBrick, len(rows))
 	for _, b := range rows {
 		out[b.ID] = b
 	}
@@ -436,7 +436,7 @@ func (h *Hooks) stored(ctx context.Context) (HookStore, map[string]db.ExtensionB
 }
 
 // approved is the rule a brick holds in force or paused, nil when it has none approved.
-func approved(b db.ExtensionBrick) *hookwire.RuleConfig {
+func approved(b managerstore.ExtensionBrick) *hookwire.RuleConfig {
 	if !b.Approved() {
 		return nil
 	}
@@ -455,7 +455,7 @@ func body(rule *hookwire.RuleConfig) string {
 // hookPlan is a change of stored rules, weighed and not yet made: what only narrows and what needs the owner.
 type hookPlan struct {
 	st                   HookStore
-	bricks               map[string]db.ExtensionBrick
+	bricks               map[string]managerstore.ExtensionBrick
 	narrowing, expanding []pendingRule
 	report               hookReport
 }
@@ -573,22 +573,22 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 
 // write makes changes at once, all or none; card is the one those that waited on it must still match.
 func (h *Hooks) write(ctx context.Context, st HookStore, changes []pendingRule, card string) error {
-	out := make([]db.BrickChange, len(changes))
+	out := make([]managerstore.BrickChange, len(changes))
 	for i, p := range changes {
-		out[i] = db.BrickChange{ID: p.id, Revision: p.brick.Revision, Remove: p.rule == nil}
+		out[i] = managerstore.BrickChange{ID: p.id, Revision: p.brick.Revision, Remove: p.rule == nil}
 		if p.rule != nil {
 			out[i].Body, out[i].Card = body(p.rule), card
 		}
 	}
-	err := st.ApplyExtensionBricks(ctx, db.BrickHook, out)
-	if errors.Is(err, db.ErrBrickChanged) {
+	err := st.ApplyExtensionBricks(ctx, managerstore.BrickHook, out)
+	if errors.Is(err, managerstore.ErrBrickChanged) {
 		return fmt.Errorf("%w: get it and set it again", err)
 	}
 	return err
 }
 
 // after are the rules as they would be once changes applied, for a dry run's matching.
-func (h *Hooks) after(bricks map[string]db.ExtensionBrick, changes []hookChange) []eval.Stored {
+func (h *Hooks) after(bricks map[string]managerstore.ExtensionBrick, changes []hookChange) []eval.Stored {
 	rules := map[string]eval.Stored{}
 	for id, b := range bricks {
 		if rule := approved(b); rule != nil && (!b.Paused || b.PausedBy == "breaker") {
@@ -624,16 +624,16 @@ func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookSto
 		if p.rule == nil {
 			pins = append(pins, "remove "+p.id+" at "+p.brick.Digest)
 		} else {
-			pins = append(pins, p.id+" "+db.BrickDigest(body(p.rule)))
+			pins = append(pins, p.id+" "+managerstore.BrickDigest(body(p.rule)))
 		}
 	}
-	digest := db.BrickDigest(strings.Join(pins, "\n"))
+	digest := managerstore.BrickDigest(strings.Join(pins, "\n"))
 	h.hold(card)
 	discard := func(ctx context.Context) {
 		h.release(card)
 		for _, p := range expanding {
 			if p.rule != nil {
-				if err := st.DiscardExtensionBrick(ctx, db.BrickHook, p.id, card); err != nil {
+				if err := st.DiscardExtensionBrick(ctx, managerstore.BrickHook, p.id, card); err != nil {
 					h.deps.Logf("hooks: drop the change of card %s: %v", card, err)
 				}
 			}
@@ -643,9 +643,9 @@ func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookSto
 		if p.rule == nil {
 			continue
 		}
-		if _, err := st.StageExtensionBrick(ctx, db.BrickHook, p.id, body(p.rule), card, p.brick.Revision); err != nil {
+		if _, err := st.StageExtensionBrick(ctx, managerstore.BrickHook, p.id, body(p.rule), card, p.brick.Revision); err != nil {
 			discard(context.WithoutCancel(ctx))
-			if errors.Is(err, db.ErrBrickChanged) {
+			if errors.Is(err, managerstore.ErrBrickChanged) {
 				return "", fmt.Errorf("%s changed meanwhile: get it and set it again", p.id)
 			}
 			return "", err
@@ -659,7 +659,7 @@ func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookSto
 				return "", approvalops.ErrStale
 			}
 			err := h.write(ctx, st, expanding, card)
-			if errors.Is(err, db.ErrBrickChanged) {
+			if errors.Is(err, managerstore.ErrBrickChanged) {
 				return "", fmt.Errorf("%w: %w", approvalops.ErrStale, err)
 			}
 			if err != nil {
@@ -728,7 +728,7 @@ type hookRow struct {
 	Pending  json.RawMessage      `json:"pending,omitempty"`
 }
 
-func (h *Hooks) row(b db.ExtensionBrick) hookRow {
+func (h *Hooks) row(b managerstore.ExtensionBrick) hookRow {
 	row := hookRow{ID: b.ID, State: b.State(h.held(b.PendingCardID)), Revision: b.Revision}
 	if b.Paused {
 		row.Paused, row.Reason = b.PausedBy, b.PausedReason
@@ -747,7 +747,7 @@ func (h *Hooks) row(b db.ExtensionBrick) hookRow {
 }
 
 // unkept are Persona's own rules that are not stored, each off.
-func unkept(bricks map[string]db.ExtensionBrick) []hookwire.RuleConfig {
+func unkept(bricks map[string]managerstore.ExtensionBrick) []hookwire.RuleConfig {
 	return slices.DeleteFunc(eval.Templates(), func(r hookwire.RuleConfig) bool {
 		_, kept := bricks[r.ID]
 		return kept
@@ -756,7 +756,7 @@ func unkept(bricks map[string]db.ExtensionBrick) []hookwire.RuleConfig {
 
 // offRow is a rule of Persona's own that nobody turned on.
 func offRow(rule hookwire.RuleConfig) hookRow {
-	return hookRow{ID: rule.ID, Event: rule.Event, State: db.BrickInactive, Handler: rule.Handler.Type, Off: true}
+	return hookRow{ID: rule.ID, Event: rule.Event, State: managerstore.BrickInactive, Handler: rule.Handler.Type, Off: true}
 }
 
 func (h *Hooks) list(ctx context.Context) (string, error) {
@@ -779,7 +779,7 @@ func (h *Hooks) get(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	full := func(b db.ExtensionBrick) hookRow {
+	full := func(b managerstore.ExtensionBrick) hookRow {
 		row := h.row(b)
 		if b.Body != "" {
 			row.Rule = json.RawMessage(b.Body)

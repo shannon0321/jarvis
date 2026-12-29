@@ -9,7 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/a2aengine"
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The engine's bindings for external peers. A post of a claimed task carries the claim in its context, so the binding
@@ -18,11 +18,11 @@ import (
 type claimKey struct{}
 
 type claimed struct {
-	row  db.PeerTask
-	peer db.A2APeer
+	row  managerstore.PeerTask
+	peer managerstore.A2APeer
 }
 
-func withClaim(ctx context.Context, r db.PeerTask, p db.A2APeer) context.Context {
+func withClaim(ctx context.Context, r managerstore.PeerTask, p managerstore.A2APeer) context.Context {
 	return context.WithValue(ctx, claimKey{}, claimed{r, p})
 }
 
@@ -76,7 +76,7 @@ func (a auditor) Audit(ctx context.Context, r a2aengine.AuditRecord) error {
 	if err != nil {
 		return err
 	}
-	return st.AddA2AAudit(ctx, db.A2AAudit{At: r.At, EnvelopeID: r.EnvelopeID, Binding: r.Binding,
+	return st.AddA2AAudit(ctx, managerstore.A2AAudit{At: r.At, EnvelopeID: r.EnvelopeID, Binding: r.Binding,
 		TrustZone: r.TrustZone, From: r.From, To: r.To, MessageID: r.MessageID, TaskID: r.TaskID, Parts: r.Parts,
 		Bytes: r.Bytes, Verdict: r.Verdict, Outcome: r.Outcome, Error: r.Error})
 }
@@ -100,35 +100,35 @@ func auditOf(env a2aengine.Envelope, outcome string) a2aengine.AuditRecord {
 		Parts: len(env.Message.Parts), Bytes: a2aengine.Size(env.Message), Outcome: outcome}
 }
 
-func bindingOf(p db.A2APeer) string {
+func bindingOf(p managerstore.A2APeer) string {
 	if p.Binding == "" {
 		return string(a2awire.BindingPersonaPush)
 	}
 	return p.Binding
 }
 
-func zoneOf(p db.A2APeer) a2awire.TrustZone {
+func zoneOf(p managerstore.A2APeer) a2awire.TrustZone {
 	if z := a2awire.TrustZone(p.TrustZone); z.Valid() {
 		return z
 	}
 	return a2awire.TrustExternal
 }
 
-func decodeV1(p db.A2APeer) peerV1 {
+func decodeV1(p managerstore.A2APeer) peerV1 {
 	var v peerV1
 	_ = json.Unmarshal(p.V1, &v)
 	return v
 }
 
 // messages are the A2A messages Persona sent for a task, oldest first.
-func messages(r db.PeerTask) []a2awire.Message {
+func messages(r managerstore.PeerTask) []a2awire.Message {
 	var out []a2awire.Message
 	_ = json.Unmarshal(r.Messages, &out)
 	return out
 }
 
 // envelope is the engine's envelope of a task's latest message to its peer.
-func (d *Domain) envelope(r db.PeerTask, p db.A2APeer) a2aengine.Envelope {
+func (d *Domain) envelope(r managerstore.PeerTask, p managerstore.A2APeer) a2aengine.Envelope {
 	msgs := messages(r)
 	msg := a2aengine.UserMessage("", r.ContextID, r.ID, r.Instruction, r.Input, r.SkillHint)
 	if len(msgs) > 0 {
@@ -144,7 +144,7 @@ func (d *Domain) envelope(r db.PeerTask, p db.A2APeer) a2aengine.Envelope {
 
 // viewV1 fills a peer's A2A v1.0 view from its row: everything but its credentials and its lease queue, which
 // peerView reads.
-func viewV1(out *Peer, p db.A2APeer) {
+func viewV1(out *Peer, p managerstore.A2APeer) {
 	if !standard(out.Binding) {
 		return
 	}
@@ -161,7 +161,7 @@ func viewV1(out *Peer, p db.A2APeer) {
 }
 
 // peerView is a peer as the API shows it, with its credentials' summaries and its lease queue.
-func (d *Domain) peerView(ctx context.Context, st Store, p db.A2APeer) Peer {
+func (d *Domain) peerView(ctx context.Context, st Store, p managerstore.A2APeer) Peer {
 	out := toPeer(p)
 	switch {
 	case standard(out.Binding):
@@ -177,7 +177,7 @@ func (d *Domain) peerView(ctx context.Context, st Store, p db.A2APeer) Peer {
 		if err != nil {
 			d.logf("a2a: count the leases of %s: %v", p.ID, err)
 		}
-		waiting, _ := st.PeerTasks(ctx, db.PeerTaskFilter{PeerID: p.ID, States: []string{StatePending}, Limit: 500})
+		waiting, _ := st.PeerTasks(ctx, managerstore.PeerTaskFilter{PeerID: p.ID, States: []string{StatePending}, Limit: 500})
 		out.Lease = &LeaseSummary{Scope: "a2a.lease:" + p.ID, ActiveLeases: n, Waiting: len(waiting),
 			LastPullAt: decodeV1(p).LastPullAt}
 	}

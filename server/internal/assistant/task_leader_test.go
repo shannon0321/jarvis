@@ -13,7 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -150,7 +150,7 @@ func leaderToolNames(tools []proto.Tool) []string {
 // A worker whose own supervision ledger cannot be stored never starts. The leader is linked directly so its setup
 // does not depend on the deliberately failing worker ledger.
 func TestTaskLeaderWorkerStopsWhenSupervisionCannotBeStored(t *testing.T) {
-	st := failingSupervisionStore{DB: todoTestDB(t)}
+	st := failingSupervisionStore{Store: todoTestDB(t)}
 	s, f := newQuietServiceOn(t, st)
 	ctx := context.Background()
 	leader, err := s.createTaskTodo(ctx, "leader", "", "conv1", "", "")
@@ -1103,7 +1103,7 @@ func TestPlanTaskStartNeedsNoPermission(t *testing.T) {
 // stored ledger: a manager restarted afterwards does not deliver the same review to the leader again (#9607).
 func TestLeaderRetryDeliveredIsNotRedeliveredAfterRestart(t *testing.T) {
 	ctx := context.Background()
-	database := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
+	database := &profileTaskStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}
 	s, f := newQuietServiceOn(t, database)
 	f.judge = `{"verdict":"done","reason":"PR 已合并"}`
 	startTaskLeader(t, s, f)

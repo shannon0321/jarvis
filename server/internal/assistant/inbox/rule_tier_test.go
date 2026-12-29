@@ -7,16 +7,16 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connector"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // sortingConsumers decide as plan says, and owe no delivery.
 type sortingConsumers struct {
-	plan db.InboxPlan
+	plan managerstore.InboxPlan
 	seen int
 }
 
-func (c *sortingConsumers) Received(assistantwire.InboxEvent) db.InboxPlan {
+func (c *sortingConsumers) Received(assistantwire.InboxEvent) managerstore.InboxPlan {
 	c.seen++
 	return c.plan
 }
@@ -41,7 +41,7 @@ func sorted(t *testing.T, h *inboxHub, c *sortingConsumers, step, tier, reason s
 func TestARuleSortedVersionOutlastsAReReport(t *testing.T) {
 	ctx := context.Background()
 	h := muteHub(t)
-	c := &sortingConsumers{plan: db.InboxPlan{Tier: TierNoise, Note: "Dependency bumps"}}
+	c := &sortingConsumers{plan: managerstore.InboxPlan{Tier: TierNoise, Note: "Dependency bumps"}}
 	h.deps.Consumers = c
 	now := time.Now()
 	conn := &inboxConnector{things: []connector.InboxThing{thing("a", now.Add(-time.Hour))}}
@@ -62,7 +62,7 @@ func TestARuleSortedVersionOutlastsAReReport(t *testing.T) {
 	h.collectInbox(ctx, roundPoll)
 	sorted(t, h, c, "re-tiered by the connector", TierNoise, "Dependency bumps", 1)
 
-	c.plan = db.InboxPlan{} // the rules no longer take it
+	c.plan = managerstore.InboxPlan{} // the rules no longer take it
 	conn.things = []connector.InboxThing{thing("b", now)}
 	h.collectInbox(ctx, roundPoll)
 	sorted(t, h, c, "a new version", TierAction, "", 2)
@@ -70,14 +70,14 @@ func TestARuleSortedVersionOutlastsAReReport(t *testing.T) {
 	h.collectInbox(ctx, roundPoll)
 	sorted(t, h, c, "a version no rule sorted, re-tiered", TierFYI, "Team", 2)
 
-	c.plan = db.InboxPlan{Note: "Watch this one"}
+	c.plan = managerstore.InboxPlan{Note: "Watch this one"}
 	conn.things = []connector.InboxThing{thing("c", now.Add(time.Second))}
 	h.collectInbox(ctx, roundPoll)
 	sorted(t, h, c, "a version a rule only noted", TierAction, "Watch this one", 3)
 	h.collectInbox(ctx, roundPoll)
 	sorted(t, h, c, "the note stays", TierAction, "Watch this one", 3)
 
-	c.plan = db.InboxPlan{Tier: TierNoise}
+	c.plan = managerstore.InboxPlan{Tier: TierNoise}
 	conn.things = []connector.InboxThing{thing("d", now.Add(2*time.Second))}
 	h.collectInbox(ctx, roundPoll)
 	sorted(t, h, c, "a rule takes the new version", TierNoise, h.byRules(), 4)
@@ -89,7 +89,7 @@ func TestARuleSortedChatOutlastsAReReport(t *testing.T) {
 	h := muteHub(t)
 	p := &extensionLark{}
 	h.addConnector(p, false)
-	c := &sortingConsumers{plan: db.InboxPlan{Tier: TierNoise, Note: "Alerts"}}
+	c := &sortingConsumers{plan: managerstore.InboxPlan{Tier: TierNoise, Note: "Alerts"}}
 	h.deps.Consumers = c
 	now := time.Now()
 	move := func(last string, at time.Time) []connector.InboxThing {
@@ -104,7 +104,7 @@ func TestARuleSortedChatOutlastsAReReport(t *testing.T) {
 	h.collectInbox(ctx, roundPoll)
 	sorted(t, h, c, "re-tiered by the source", TierNoise, "Alerts", 1)
 
-	c.plan = db.InboxPlan{}
+	c.plan = managerstore.InboxPlan{}
 	p.things = move("6", now.Add(time.Minute))
 	h.collectInbox(ctx, roundPoll)
 	sorted(t, h, c, "a new message", TierAction, "Needs you", 2)

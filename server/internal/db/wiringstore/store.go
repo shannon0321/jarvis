@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // Database is what the store needs of db.DB, or of a store that embeds it.
@@ -16,8 +17,8 @@ type Database interface {
 	Transaction(context.Context, func(*db.Tx) error) error
 	ReadTransaction(context.Context, func(*db.Tx) error) error
 	Query(ctx context.Context, query string, args ...any) (db.Rows, error)
-	ExtensionBrick(ctx context.Context, kind, id string) (db.ExtensionBrick, bool, error)
-	ExtensionBricks(ctx context.Context, kind string) ([]db.ExtensionBrick, error)
+	ExtensionBrick(ctx context.Context, kind, id string) (managerstore.ExtensionBrick, bool, error)
+	ExtensionBricks(ctx context.Context, kind string) ([]managerstore.ExtensionBrick, error)
 }
 
 // Store is the wiring's view of a manager's database.
@@ -37,7 +38,7 @@ const AllHooks = "*"
 
 // PausedHooks are the ids of the hooks held back, AllHooks among them; a hook event reads only these.
 func (s Store) PausedHooks(ctx context.Context) ([]string, error) {
-	rows, err := s.Query(ctx, `SELECT id FROM extension_bricks WHERE kind = $1 AND paused ORDER BY id`, db.BrickHook)
+	rows, err := s.Query(ctx, `SELECT id FROM extension_bricks WHERE kind = $1 AND paused ORDER BY id`, managerstore.BrickHook)
 	if err != nil {
 		return nil, err
 	}
@@ -51,10 +52,10 @@ func (s Store) PausedHooks(ctx context.Context) ([]string, error) {
 // what the owner approved stay as they are, so resuming never brings an unapproved one into force. A hook that has no
 // definition here (an extension's rule, or AllHooks) gets a row that holds only the pause, gone again when it is let
 // go; anything else must exist (ErrNoBrick).
-func (s Store) SetExtensionBrickPaused(ctx context.Context, kind, id string, paused bool, by, reason string) (db.ExtensionBrick, error) {
-	limit := db.BrickLimit(kind)
+func (s Store) SetExtensionBrickPaused(ctx context.Context, kind, id string, paused bool, by, reason string) (managerstore.ExtensionBrick, error) {
+	limit := managerstore.BrickLimit(kind)
 	if limit == 0 || id == "" {
-		return db.ExtensionBrick{}, fmt.Errorf("no such definition %s/%s", kind, id)
+		return managerstore.ExtensionBrick{}, fmt.Errorf("no such definition %s/%s", kind, id)
 	}
 	if !paused {
 		by, reason = "", ""
@@ -66,7 +67,7 @@ func (s Store) SetExtensionBrickPaused(ctx context.Context, kind, id string, pau
 			kind, id).Scan(&revision, &body, &pending)
 		switch {
 		case errors.Is(err, db.ErrNoRows):
-			if kind != db.BrickHook {
+			if kind != managerstore.BrickHook {
 				return ErrNoBrick
 			}
 			if !paused {
@@ -77,7 +78,7 @@ func (s Store) SetExtensionBrickPaused(ctx context.Context, kind, id string, pau
 				return err
 			}
 			if n >= limit && id != AllHooks { // the emergency brake always has room
-				return fmt.Errorf("%w (%d %s definitions)", db.ErrBrickLimit, limit, kind)
+				return fmt.Errorf("%w (%d %s definitions)", managerstore.ErrBrickLimit, limit, kind)
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO extension_bricks (kind, id, updated_at) VALUES ($1, $2, persona_now())`,
 				kind, id); err != nil {
@@ -94,11 +95,11 @@ func (s Store) SetExtensionBrickPaused(ctx context.Context, kind, id string, pau
 		return err
 	})
 	if err != nil {
-		return db.ExtensionBrick{}, err
+		return managerstore.ExtensionBrick{}, err
 	}
 	b, found, err := s.ExtensionBrick(ctx, kind, id)
 	if err == nil && !found {
-		b = db.ExtensionBrick{Kind: kind, ID: id}
+		b = managerstore.ExtensionBrick{Kind: kind, ID: id}
 	}
 	return b, err
 }

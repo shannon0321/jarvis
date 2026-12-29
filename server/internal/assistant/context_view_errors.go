@@ -7,7 +7,7 @@ import (
 	"unicode"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
@@ -19,7 +19,7 @@ import (
 // Everything is scoped to the conversation on the machine the hub says asked, never to what the node passed.
 
 type viewErrorStore interface {
-	PeekAssistantViewErrors(context.Context, string, string, int) ([]db.AssistantViewErrorRow, error)
+	PeekAssistantViewErrors(context.Context, string, string, int) ([]managerstore.AssistantViewErrorRow, error)
 	AckAssistantViewErrors(context.Context, string, string, []string, []string) (int64, error)
 }
 

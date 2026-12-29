@@ -125,8 +125,8 @@ func TestContractsArePure(t *testing.T) {
 
 // The parts and the packages they are made of (their roots; everything those import counts too).
 var (
-	hubPart     = []string{"internal/hub", "internal/hubedge"}
-	managerPart = []string{"internal/assistant", "internal/devices", "internal/extmgr", "internal/manager"}
+	hubPart     = []string{"internal/hub", "internal/hubedge", "internal/db/hubstore"}
+	managerPart = []string{"internal/assistant", "internal/devices", "internal/extmgr", "internal/manager", "internal/db/managerstore"}
 	nodePart    = []string{"internal/node"}
 )
 

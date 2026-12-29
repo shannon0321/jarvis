@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
@@ -112,7 +112,7 @@ func TestClipMiddle(t *testing.T) {
 // A legacy task joins main supervision before its judgment is marked complete. If that ledger write fails, leaving the
 // turn unjudged lets the same completed work retry and reach review after the store recovers instead of stranding it.
 func TestLegacyDoneRetriesSupervisionAttachAfterStoreRecovery(t *testing.T) {
-	st := &ledgerDown{DB: todoTestDB(t)}
+	st := &ledgerDown{Store: todoTestDB(t)}
 	st.down.Store(true)
 	s, _ := newQuietServiceOn(t, st)
 	ctx := context.Background()
@@ -186,13 +186,13 @@ func TestSameRequest(t *testing.T) {
 }
 
 type ledgerDown struct {
-	*db.DB
+	*managerstore.Store
 	down atomic.Bool
 }
 
-func (d *ledgerDown) PutTodoSupervision(ctx context.Context, r db.TodoSupervisionRow) error {
+func (d *ledgerDown) PutTodoSupervision(ctx context.Context, r managerstore.TodoSupervisionRow) error {
 	if d.down.Load() {
 		return errors.New("the database did not answer")
 	}
-	return d.DB.PutTodoSupervision(ctx, r)
+	return d.Store.PutTodoSupervision(ctx, r)
 }

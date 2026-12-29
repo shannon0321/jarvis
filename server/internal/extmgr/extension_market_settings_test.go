@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extension"
 )
 
@@ -92,7 +92,7 @@ func TestExtensionMarketSettingsNoCatalogAndRetry(t *testing.T) {
 func TestExtensionMarketSettingsSQLiteRestartAndManagerIsolation(t *testing.T) {
 	address := dbtest.Path(t)
 	ctx := context.Background()
-	store, err := db.Open(ctx, address, db.ManagerSet)
+	store, err := managerstore.Open(ctx, address)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestExtensionMarketSettingsSQLiteRestartAndManagerIsolation(t *testing.T) {
 func TestStoredMarketKeySQLiteEnvelopeRestart(t *testing.T) {
 	address := dbtest.Path(t)
 	ctx := context.Background()
-	database, err := db.Open(ctx, address, db.ManagerSet)
+	database, err := managerstore.Open(ctx, address)
 	if err != nil {
 		t.Fatal(err)
 	}

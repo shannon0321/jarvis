@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // gradingStore is the in-memory settings store plus the device-table methods newPusher and setPrefs touch.
@@ -21,7 +21,7 @@ func newGradingStore() *gradingStore {
 	return &gradingStore{settingsStore: settingsStore{vals: map[string][]byte{}}}
 }
 
-func (s *gradingStore) Devices(context.Context) ([]db.Device, error) { return nil, nil }
+func (s *gradingStore) Devices(context.Context) ([]hubstore.Device, error) { return nil, nil }
 func (s *gradingStore) SetDevicePrefs(context.Context, string, string, json.RawMessage) error {
 	return nil
 }

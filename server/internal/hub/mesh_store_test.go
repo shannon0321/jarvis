@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"sync"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // meshStore is an in-memory Store with the peers table (peerStore), for hubs in the mesh tests: everything a hub
@@ -16,30 +16,30 @@ import (
 type meshStore struct {
 	mu         sync.Mutex
 	settings   map[string][]byte
-	tokens     map[string]db.DeviceToken // hash -> token
+	tokens     map[string]hubstore.DeviceToken // hash -> token
 	revoked    map[string]bool
 	applyFails int // ApplyRevokedTokens fails this many times more
-	devices    map[string]db.Device
-	ixs        map[string]*db.InteractionRecord
+	devices    map[string]hubstore.Device
+	ixs        map[string]*managerstore.InteractionRecord
 	seen       map[[2]string]time.Time
-	nodeSess   map[string]map[string]db.NodeSession
-	peers      map[string]db.Peer
+	nodeSess   map[string]map[string]managerstore.NodeSession
+	peers      map[string]hubstore.Peer
 	codes      map[string]time.Time // hash -> expiry
 	usedCodes  map[string]bool
 	group      *meshGroup
-	connectors map[string]db.ConnectorCredential
+	connectors map[string]hubstore.ConnectorCredential
 }
 
 func newMeshStore() *meshStore {
-	return &meshStore{settings: map[string][]byte{}, tokens: map[string]db.DeviceToken{}, revoked: map[string]bool{},
-		devices: map[string]db.Device{}, ixs: map[string]*db.InteractionRecord{}, seen: map[[2]string]time.Time{},
-		nodeSess: map[string]map[string]db.NodeSession{}, peers: map[string]db.Peer{}, codes: map[string]time.Time{}, usedCodes: map[string]bool{}}
+	return &meshStore{settings: map[string][]byte{}, tokens: map[string]hubstore.DeviceToken{}, revoked: map[string]bool{},
+		devices: map[string]hubstore.Device{}, ixs: map[string]*managerstore.InteractionRecord{}, seen: map[[2]string]time.Time{},
+		nodeSess: map[string]map[string]managerstore.NodeSession{}, peers: map[string]hubstore.Peer{}, codes: map[string]time.Time{}, usedCodes: map[string]bool{}}
 }
 
 var _ Store = (*meshStore)(nil)
 var _ peerStore = (*meshStore)(nil)
 
-func (s *meshStore) InsertDeviceSession(context.Context, db.DeviceSession) (int64, error) {
+func (s *meshStore) InsertDeviceSession(context.Context, hubstore.DeviceSession) (int64, error) {
 	return 0, nil
 }
 func (s *meshStore) UpdateDeviceSessionHeartbeat(context.Context, int64, int) error { return nil }
@@ -48,13 +48,13 @@ func (s *meshStore) FinishDeviceSession(context.Context, int64, time.Time, strin
 }
 func (s *meshStore) StopDeviceSessions(context.Context, time.Time) error  { return nil }
 func (s *meshStore) PruneDeviceSessions(context.Context, time.Time) error { return nil }
-func (s *meshStore) DeviceSessions(context.Context, string, time.Time, time.Time) (db.DeviceSessionHistory, error) {
-	return db.DeviceSessionHistory{}, nil
+func (s *meshStore) DeviceSessions(context.Context, string, time.Time, time.Time) (hubstore.DeviceSessionHistory, error) {
+	return hubstore.DeviceSessionHistory{}, nil
 }
-func (s *meshStore) BeginClientOp(_ context.Context, op db.ClientOp) (*db.ClientOp, bool, error) {
+func (s *meshStore) BeginClientOp(_ context.Context, op hubstore.ClientOp) (*hubstore.ClientOp, bool, error) {
 	return &op, true, nil
 }
-func (s *meshStore) ClientOp(context.Context, string) (*db.ClientOp, error) { return nil, nil }
+func (s *meshStore) ClientOp(context.Context, string) (*hubstore.ClientOp, error) { return nil, nil }
 func (s *meshStore) FinishClientOp(context.Context, string, string, json.RawMessage) error {
 	return nil
 }
@@ -65,10 +65,10 @@ func (s *meshStore) ClaimSend(context.Context, string, string, string) (string, 
 }
 func (s *meshStore) SettleSend(context.Context, string, string) error { return nil }
 
-func (s *meshStore) Devices(context.Context) ([]db.Device, error) {
+func (s *meshStore) Devices(context.Context) ([]hubstore.Device, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []db.Device
+	var out []hubstore.Device
 	for _, d := range s.devices {
 		out = append(out, d)
 	}
@@ -98,7 +98,7 @@ func (s *meshStore) InsertInteraction(_ context.Context, ix proto.Interaction) e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ixs[ix.ID] == nil {
-		s.ixs[ix.ID] = &db.InteractionRecord{Interaction: ix, Status: "pending"}
+		s.ixs[ix.ID] = &managerstore.InteractionRecord{Interaction: ix, Status: "pending"}
 	}
 	return nil
 }
@@ -121,10 +121,10 @@ func (s *meshStore) InteractionOutcome(_ context.Context, id string) (string, *p
 	return "", nil, nil
 }
 
-func (s *meshStore) Interactions(_ context.Context, machine, session string, _ int) ([]db.InteractionRecord, error) {
+func (s *meshStore) Interactions(_ context.Context, machine, session string, _ int) ([]managerstore.InteractionRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []db.InteractionRecord{}
+	out := []managerstore.InteractionRecord{}
 	for _, r := range s.ixs {
 		if (machine == "" || r.Interaction.MachineID == machine) && (session == "" || r.Interaction.SessionID == session) {
 			out = append(out, *r)
@@ -138,20 +138,20 @@ func (s *meshStore) AlwaysAllowed(context.Context, string, []string) (bool, erro
 	return false, nil
 }
 
-func (s *meshStore) PutNodeSession(_ context.Context, machine, id string, ns db.NodeSession) error {
+func (s *meshStore) PutNodeSession(_ context.Context, machine, id string, ns managerstore.NodeSession) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.nodeSess[machine] == nil {
-		s.nodeSess[machine] = map[string]db.NodeSession{}
+		s.nodeSess[machine] = map[string]managerstore.NodeSession{}
 	}
 	s.nodeSess[machine][id] = ns
 	return nil
 }
 
-func (s *meshStore) NodeSessions(_ context.Context, machine string) (map[string]db.NodeSession, error) {
+func (s *meshStore) NodeSessions(_ context.Context, machine string) (map[string]managerstore.NodeSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := map[string]db.NodeSession{}
+	out := map[string]managerstore.NodeSession{}
 	for k, v := range s.nodeSess[machine] {
 		out[k] = v
 	}
@@ -207,7 +207,7 @@ func (s *meshStore) PutSetting(_ context.Context, key string, v any) error {
 	return nil
 }
 
-func (s *meshStore) CreateDeviceToken(_ context.Context, t db.DeviceToken, hash string) error {
+func (s *meshStore) CreateDeviceToken(_ context.Context, t hubstore.DeviceToken, hash string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t.CreatedAt = time.Now()
@@ -215,7 +215,7 @@ func (s *meshStore) CreateDeviceToken(_ context.Context, t db.DeviceToken, hash 
 	return nil
 }
 
-func (s *meshStore) DeviceTokenByHash(_ context.Context, hash string) (*db.DeviceToken, error) {
+func (s *meshStore) DeviceTokenByHash(_ context.Context, hash string) (*hubstore.DeviceToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t, ok := s.tokens[hash]
@@ -225,10 +225,10 @@ func (s *meshStore) DeviceTokenByHash(_ context.Context, hash string) (*db.Devic
 	return &t, nil
 }
 
-func (s *meshStore) DeviceTokens(context.Context) ([]db.DeviceToken, error) {
+func (s *meshStore) DeviceTokens(context.Context) ([]hubstore.DeviceToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []db.DeviceToken
+	var out []hubstore.DeviceToken
 	for _, t := range s.tokens {
 		out = append(out, t)
 	}
@@ -263,8 +263,10 @@ func (s *meshStore) RevokeMachineCredentials(_ context.Context, machine string) 
 func (s *meshStore) TouchDeviceToken(context.Context, string) error { return nil }
 
 func (s *meshStore) CreatePairToken(context.Context, string, time.Time, string) error { return nil }
-func (s *meshStore) PairTokenByHash(context.Context, string) (*db.PairToken, error)   { return nil, nil }
-func (s *meshStore) RedeemPairToken(context.Context, string, db.DeviceToken, string) (bool, error) {
+func (s *meshStore) PairTokenByHash(context.Context, string) (*hubstore.PairToken, error) {
+	return nil, nil
+}
+func (s *meshStore) RedeemPairToken(context.Context, string, hubstore.DeviceToken, string) (bool, error) {
 	return false, nil
 }
 
@@ -288,17 +290,17 @@ func (s *meshStore) PutInboxItem(context.Context, string, []byte, time.Time, *ti
 }
 func (s *meshStore) InboxItems(context.Context, time.Time, func([]byte) error) error { return nil }
 
-func (s *meshStore) Peers(context.Context) ([]db.Peer, error) {
+func (s *meshStore) Peers(context.Context) ([]hubstore.Peer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []db.Peer
+	var out []hubstore.Peer
 	for _, p := range s.peers {
 		out = append(out, p)
 	}
 	return out, nil
 }
 
-func (s *meshStore) SavePeer(_ context.Context, p db.Peer) error {
+func (s *meshStore) SavePeer(_ context.Context, p hubstore.Peer) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.peers[p.HubID] = p
@@ -337,7 +339,7 @@ func (s *meshStore) PeerCodeValid(_ context.Context, hash string) (bool, error) 
 	return ok && !s.usedCodes[hash] && time.Now().Before(exp), nil
 }
 
-func (s *meshStore) RedeemPeerCode(_ context.Context, codeHash string, p db.Peer, cred db.DeviceToken, credHash string) (bool, error) {
+func (s *meshStore) RedeemPeerCode(_ context.Context, codeHash string, p hubstore.Peer, cred hubstore.DeviceToken, credHash string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	exp, ok := s.codes[codeHash]
@@ -385,31 +387,31 @@ func (s *meshStore) SaveMeshGroup(_ context.Context, _, center string, term int6
 	return nil
 }
 
-func (s *meshStore) AppTokens(context.Context) ([]db.ExportedToken, error) {
+func (s *meshStore) AppTokens(context.Context) ([]hubstore.ExportedToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []db.ExportedToken
+	var out []hubstore.ExportedToken
 	for hash, t := range s.tokens {
 		if !s.revoked[t.ID] && (t.Role == roleFull || t.Role == roleRetiredAnswer) {
-			out = append(out, db.ExportedToken{DeviceToken: t, Hash: hash})
+			out = append(out, hubstore.ExportedToken{DeviceToken: t, Hash: hash})
 		}
 	}
 	return out, nil
 }
 
-func (s *meshStore) RevokedAppTokens(context.Context) ([]db.ExportedToken, error) {
+func (s *meshStore) RevokedAppTokens(context.Context) ([]hubstore.ExportedToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []db.ExportedToken
+	var out []hubstore.ExportedToken
 	for hash, t := range s.tokens {
 		if s.revoked[t.ID] && (t.Role == roleFull || t.Role == roleRetiredAnswer) {
-			out = append(out, db.ExportedToken{DeviceToken: t, Hash: hash})
+			out = append(out, hubstore.ExportedToken{DeviceToken: t, Hash: hash})
 		}
 	}
 	return out, nil
 }
 
-func (s *meshStore) ApplyRevokedTokens(_ context.Context, list []db.ExportedToken) ([]string, error) {
+func (s *meshStore) ApplyRevokedTokens(_ context.Context, list []hubstore.ExportedToken) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.applyFails > 0 {
@@ -431,7 +433,7 @@ func (s *meshStore) ApplyRevokedTokens(_ context.Context, list []db.ExportedToke
 	return ids, nil
 }
 
-func (s *meshStore) ImportDeviceTokens(_ context.Context, list []db.ExportedToken) (int, error) {
+func (s *meshStore) ImportDeviceTokens(_ context.Context, list []hubstore.ExportedToken) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
@@ -453,7 +455,7 @@ func (s *meshStore) ImportDeviceTokens(_ context.Context, list []db.ExportedToke
 	return n, nil
 }
 
-func (s *meshStore) ConnectorCredential(_ context.Context, machine string) (*db.ConnectorCredential, error) {
+func (s *meshStore) ConnectorCredential(_ context.Context, machine string) (*hubstore.ConnectorCredential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c, ok := s.connectors[machine]; ok {
@@ -462,11 +464,11 @@ func (s *meshStore) ConnectorCredential(_ context.Context, machine string) (*db.
 	return nil, nil
 }
 
-func (s *meshStore) SaveConnectorCredential(_ context.Context, c db.ConnectorCredential) error {
+func (s *meshStore) SaveConnectorCredential(_ context.Context, c hubstore.ConnectorCredential) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.connectors == nil {
-		s.connectors = map[string]db.ConnectorCredential{}
+		s.connectors = map[string]hubstore.ConnectorCredential{}
 	}
 	s.connectors[c.MachineID] = c
 	return nil
@@ -484,43 +486,49 @@ func (s *meshStore) DeleteConnectorCredential(_ context.Context, machine string)
 func (s *meshStore) ConnectorSecret(context.Context, string) (string, bool, error) {
 	return "", false, nil
 }
-func (s *meshStore) PutConnectorSecret(context.Context, string, string) error     { return nil }
-func (s *meshStore) DeleteConnectorSecret(context.Context, string) error          { return nil }
-func (s *meshStore) ListTodos(context.Context) ([]db.TodoRow, error)              { return nil, nil }
-func (s *meshStore) ListAllTodoSpaces(context.Context) ([]db.TodoSpaceRow, error) { return nil, nil }
-func (s *meshStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) { return nil, nil }
-func (s *meshStore) GetTodo(context.Context, string) (*db.TodoRow, error)         { return nil, nil }
-func (s *meshStore) CreateTodo(context.Context, db.TodoRow) error                 { return nil }
-func (s *meshStore) FailTodo(context.Context, string, string, time.Time) (*db.TodoRow, error) {
-	return nil, db.ErrTodoNotFound
-}
-func (s *meshStore) DeleteTodo(context.Context, string) error             { return nil }
-func (s *meshStore) CreateTaskPlan(context.Context, db.TaskPlanRow) error { return nil }
-func (s *meshStore) TaskPlan(context.Context, string) (*db.TaskPlanRow, error) {
-	return nil, db.ErrTaskPlanNotFound
-}
-func (s *meshStore) TaskPlansByID(context.Context, []string) ([]db.TaskPlanRow, error) {
+func (s *meshStore) PutConnectorSecret(context.Context, string, string) error  { return nil }
+func (s *meshStore) DeleteConnectorSecret(context.Context, string) error       { return nil }
+func (s *meshStore) ListTodos(context.Context) ([]managerstore.TodoRow, error) { return nil, nil }
+func (s *meshStore) ListAllTodoSpaces(context.Context) ([]managerstore.TodoSpaceRow, error) {
 	return nil, nil
 }
-func (s *meshStore) TaskPlans(context.Context, string) ([]db.TaskPlanRow, error) { return nil, nil }
+func (s *meshStore) ListAllTodoAgents(context.Context) ([]managerstore.TodoAgentRow, error) {
+	return nil, nil
+}
+func (s *meshStore) GetTodo(context.Context, string) (*managerstore.TodoRow, error) { return nil, nil }
+func (s *meshStore) CreateTodo(context.Context, managerstore.TodoRow) error         { return nil }
+func (s *meshStore) FailTodo(context.Context, string, string, time.Time) (*managerstore.TodoRow, error) {
+	return nil, managerstore.ErrTodoNotFound
+}
+func (s *meshStore) DeleteTodo(context.Context, string) error                       { return nil }
+func (s *meshStore) CreateTaskPlan(context.Context, managerstore.TaskPlanRow) error { return nil }
+func (s *meshStore) TaskPlan(context.Context, string) (*managerstore.TaskPlanRow, error) {
+	return nil, managerstore.ErrTaskPlanNotFound
+}
+func (s *meshStore) TaskPlansByID(context.Context, []string) ([]managerstore.TaskPlanRow, error) {
+	return nil, nil
+}
+func (s *meshStore) TaskPlans(context.Context, string) ([]managerstore.TaskPlanRow, error) {
+	return nil, nil
+}
 func (s *meshStore) UpdateTaskPlan(context.Context, string, string, string, json.RawMessage, time.Time) (bool, error) {
 	return false, nil
 }
-func (s *meshStore) AppendFeed(context.Context, db.FeedRow) error { return nil }
-func (s *meshStore) Feed(context.Context, string, time.Time, int) ([]db.FeedRow, error) {
+func (s *meshStore) AppendFeed(context.Context, managerstore.FeedRow) error { return nil }
+func (s *meshStore) Feed(context.Context, string, time.Time, int) ([]managerstore.FeedRow, error) {
 	return nil, nil
 }
-func (s *meshStore) FeedItem(context.Context, string) (*db.FeedRow, error) { return nil, nil }
-func (s *meshStore) FeedByRef(context.Context, string, []string, int) ([]db.FeedRow, error) {
+func (s *meshStore) FeedItem(context.Context, string) (*managerstore.FeedRow, error) { return nil, nil }
+func (s *meshStore) FeedByRef(context.Context, string, []string, int) ([]managerstore.FeedRow, error) {
 	return nil, nil
 }
-func (s *meshStore) LinkTodoSpace(context.Context, string, string, string, time.Time, db.KeptLinks) (string, error) {
+func (s *meshStore) LinkTodoSpace(context.Context, string, string, string, time.Time, managerstore.KeptLinks) (string, error) {
 	return "", nil
 }
-func (s *meshStore) UnlinkTodoSpace(context.Context, string, string, string, db.KeptLinks) error {
+func (s *meshStore) UnlinkTodoSpace(context.Context, string, string, string, managerstore.KeptLinks) error {
 	return nil
 }
-func (s *meshStore) RenameTodoSpace(context.Context, string, string, string, db.KeptLinks) (bool, error) {
+func (s *meshStore) RenameTodoSpace(context.Context, string, string, string, managerstore.KeptLinks) (bool, error) {
 	return false, nil
 }
 func (s *meshStore) LinkTodoAgent(context.Context, string, string, string, string, string, string, string, time.Time) ([]string, error) {
@@ -540,12 +548,12 @@ func (s *meshStore) UpdateTodoAgentSnapshot(context.Context, string, string, str
 	return nil
 }
 
-func (s *meshStore) ListTodoDecisions(context.Context, string, bool) ([]db.TodoDecisionRow, error) {
+func (s *meshStore) ListTodoDecisions(context.Context, string, bool) ([]managerstore.TodoDecisionRow, error) {
 	return nil, nil
 }
-func (s *meshStore) InsertTodoDecision(context.Context, db.TodoDecisionRow) (bool, error) {
-	return false, db.ErrTodoNotFound
+func (s *meshStore) InsertTodoDecision(context.Context, managerstore.TodoDecisionRow) (bool, error) {
+	return false, managerstore.ErrTodoNotFound
 }
-func (s *meshStore) SetTodoDecisionSupersedes(context.Context, string, string, string, time.Time) (*db.TodoDecisionRow, error) {
-	return nil, db.ErrDecisionNotFound
+func (s *meshStore) SetTodoDecisionSupersedes(context.Context, string, string, string, time.Time) (*managerstore.TodoDecisionRow, error) {
+	return nil, managerstore.ErrDecisionNotFound
 }

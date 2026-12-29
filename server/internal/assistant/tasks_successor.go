@@ -17,7 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -86,10 +86,10 @@ func (s *Service) seat(ctx context.Context, t Todo, req taskSeatRequest) (result
 	}
 	current, ok := s.todoNow(t.ID)
 	if !ok {
-		return seated{}, db.ErrTodoNotFound
+		return seated{}, managerstore.ErrTodoNotFound
 	}
 	if current.Origin != t.Origin || req.guard != nil && !req.guard(current) {
-		return seated{}, db.ErrTodoCompleted
+		return seated{}, managerstore.ErrTodoCompleted
 	}
 	if req.mode == seatReplace {
 		resolved, launch, recoverErr := s.reconcileTaskSeat(ctx, current)
@@ -111,7 +111,7 @@ func (s *Service) seat(ctx context.Context, t Todo, req taskSeatRequest) (result
 		if member != "" {
 			current = onlyMember(current, member)
 			if len(current.Agents) == 0 || !current.Agents[0].Active() {
-				return seated{}, db.ErrTodoChanged
+				return seated{}, managerstore.ErrTodoChanged
 			}
 		} else {
 			current, err = s.forMember(ctx, current)
@@ -133,7 +133,7 @@ func (s *Service) seat(ctx context.Context, t Todo, req taskSeatRequest) (result
 		if req.hint.SessionID != "" {
 			current, _ := s.todoNow(t.ID)
 			if !taskSeatLinked(current, c) {
-				return seated{}, db.ErrTodoChanged
+				return seated{}, managerstore.ErrTodoChanged
 			}
 		}
 		if exitText(req.text) && seatStopped(c) {
@@ -273,7 +273,7 @@ func (s *Service) seatOccupant(ctx context.Context, t Todo, req taskSeatRequest)
 		}
 		c.MachineID = cmp.Or(c.MachineID, a.MachineID)
 		if owner := s.activeTodoOf(c.MachineID, c.SessionID); owner != "" && owner != t.ID {
-			return proto.Session{}, nil, db.ErrTodoAgentAssigned
+			return proto.Session{}, nil, managerstore.ErrTodoAgentAssigned
 		}
 		if seatStopped(c) {
 			stopped = append(stopped, c)
@@ -555,7 +555,7 @@ var taskStartWait = func() time.Duration { return taskStartTimeout + time.Minute
 func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, forOwner bool) (string, string, error) {
 	t, ok := s.todoNow(plan.TodoID)
 	if !ok && plan.TodoID != "" { // removed since it was planned: its Agent would work for nobody
-		return "", "", db.ErrTodoNotFound
+		return "", "", managerstore.ErrTodoNotFound
 	}
 	if !plan.fillsSeat() {
 		result, err := s.launchTaskSeat(ctx, t, proto.Session{}, nil, plan, retry)
@@ -658,19 +658,19 @@ func (s *Service) prepareTaskReopen(ctx context.Context, t Todo) (func(), error)
 	return release, err
 }
 
-func (s *Service) seatLaunchRecord(ctx context.Context, task PlanTask, machine, session, agent string) db.TaskSeatLaunch {
+func (s *Service) seatLaunchRecord(ctx context.Context, task PlanTask, machine, session, agent string) managerstore.TaskSeatLaunch {
 	source, via := task.linkSource()
-	launch := db.TaskSeatLaunch{
-		Agent: db.TodoAgentRow{TodoID: task.TodoID, MachineID: machine, SessionID: session, Agent: agent,
+	launch := managerstore.TaskSeatLaunch{
+		Agent: managerstore.TodoAgentRow{TodoID: task.TodoID, MachineID: machine, SessionID: session, Agent: agent,
 			Title: task.Title, Cwd: task.Cwd, Source: source, Via: via},
-		PlanID: task.planID, PlanIndex: task.planIndex, Causal: db.CausalFrom(ctx),
+		PlanID: task.planID, PlanIndex: task.planIndex, Causal: managerstore.CausalFrom(ctx),
 		Role: task.AssignedRole, ClosedAt: task.seatClosedAt, CanSettleAt: time.Now().Add(nodeStartBudget),
 	}
 	if b := task.preparedSession; b != nil {
 		launch.LaunchID = b.LaunchID
 	}
 	for _, old := range task.seatPrevious {
-		launch.Previous = append(launch.Previous, db.TodoAgentRow{MachineID: old.MachineID, SessionID: old.SessionID, LinkedAt: old.LinkedAt})
+		launch.Previous = append(launch.Previous, managerstore.TodoAgentRow{MachineID: old.MachineID, SessionID: old.SessionID, LinkedAt: old.LinkedAt})
 	}
 	return launch
 }
@@ -682,7 +682,7 @@ func (e seatNotStarted) Unwrap() error { return e.error }
 
 // launchedSeat asks the computer of a reserved launch what became of it: the Agent that came up, or seatNotStarted once
 // none did. Any other error leaves the launch open.
-func (s *Service) launchedSeat(ctx context.Context, launch db.TaskSeatLaunch) (proto.Session, error) {
+func (s *Service) launchedSeat(ctx context.Context, launch managerstore.TaskSeatLaunch) (proto.Session, error) {
 	ctx, cancel := context.WithTimeout(ctx, agentStartListTimeout)
 	defer cancel()
 	next := launch.Agent
@@ -746,7 +746,7 @@ func (s *Service) awaitLaunchedSeat(ctx context.Context, t *PlanTask, m Device, 
 
 // reconcileTaskSeat checks a reserved identity before any caller considers a second launch: the Agent it brought up takes
 // the seat, and one that never came up lets the seat go.
-func (s *Service) reconcileTaskSeat(ctx context.Context, t Todo) (proto.Session, db.TaskSeatLaunch, error) {
+func (s *Service) reconcileTaskSeat(ctx context.Context, t Todo) (proto.Session, managerstore.TaskSeatLaunch, error) {
 	launch, err := s.taskWorkflow.SeatLaunch(ctx, t.ID)
 	if err != nil || launch.Agent.SessionID == "" {
 		return proto.Session{}, launch, err
@@ -765,7 +765,7 @@ func (s *Service) reconcileTaskSeat(ctx context.Context, t Todo) (proto.Session,
 }
 
 // fillLaunchedSeat ends a reserved launch whose Agent was found after its answer was lost, as the answer would have.
-func (s *Service) fillLaunchedSeat(ctx context.Context, t Todo, launch db.TaskSeatLaunch, agent proto.Session) error {
+func (s *Service) fillLaunchedSeat(ctx context.Context, t Todo, launch managerstore.TaskSeatLaunch, agent proto.Session) error {
 	conversation, task, err := s.launchedTask(ctx, t, launch, agent)
 	if err != nil {
 		return err
@@ -789,7 +789,7 @@ type seatPreparedStore interface {
 }
 
 // launchedTask is what a reserved launch was for, as its start had it, and the conversation it belongs to.
-func (s *Service) launchedTask(ctx context.Context, t Todo, launch db.TaskSeatLaunch, agent proto.Session) (string, PlanTask, error) {
+func (s *Service) launchedTask(ctx context.Context, t Todo, launch managerstore.TaskSeatLaunch, agent proto.Session) (string, PlanTask, error) {
 	var task PlanTask
 	conversation, next := t.Origin, launch.Agent
 	if launch.PlanID != "" {
@@ -929,7 +929,7 @@ func (s *Service) settleTaskSeat(ctx context.Context, id string) {
 
 // tellSeatNotStarted lets the seat of a launch that brought up no Agent go, and shows it: a plan's task as a failed start,
 // a message's on the task's card.
-func (s *Service) tellSeatNotStarted(ctx context.Context, t Todo, launch db.TaskSeatLaunch, cause error) {
+func (s *Service) tellSeatNotStarted(ctx context.Context, t Todo, launch managerstore.TaskSeatLaunch, cause error) {
 	conversation, task, err := s.launchedTask(ctx, t, launch, proto.Session{})
 	if err == nil {
 		err = s.taskWorkflow.EndSeatLaunch(ctx, launch)
@@ -940,7 +940,7 @@ func (s *Service) tellSeatNotStarted(ctx context.Context, t Todo, launch db.Task
 	}
 	s.logf("task %s: its launch on %s brought up no agent: %v", t.ID, launch.Agent.MachineID, cause)
 	if launch.PlanID != "" {
-		task.seatLaunch = db.TaskSeatLaunch{}
+		task.seatLaunch = managerstore.TaskSeatLaunch{}
 		_, _ = s.finishPlanStart(ctx, conversation, task, "", "", cause, launch.CanSettleAt.Add(-nodeStartBudget), false)
 		return
 	}
@@ -987,7 +987,7 @@ func taskSeatLinked(t Todo, c proto.Session) bool {
 
 // No transcript alone proves nothing. The node reports unknown_session only after
 // it has loaded its records and excluded live and starting sessions.
-func (s *Service) nodeNeverStartedSeat(ctx context.Context, next db.TodoAgentRow) bool {
+func (s *Service) nodeNeverStartedSeat(ctx context.Context, next managerstore.TodoAgentRow) bool {
 	params := map[string]any{"session_id": next.SessionID, "limit": 1}
 	err := s.call(ctx, next.MachineID, assistantwire.DeviceSessionItems, params, nil)
 	refusal, ok := errors.AsType[*rpc.Error](err)

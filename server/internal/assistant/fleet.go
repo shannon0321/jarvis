@@ -12,7 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/follow"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnpush"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/modelretry"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -147,7 +147,7 @@ type fleetStore interface {
 	InsertInteraction(ctx context.Context, ix proto.Interaction) error
 	FinishInteraction(ctx context.Context, id, status string, res *proto.Resolution) error
 	InteractionOutcome(ctx context.Context, id string) (status string, res *proto.Resolution, err error)
-	Interactions(ctx context.Context, machine, session string, limit int) ([]db.InteractionRecord, error)
+	Interactions(ctx context.Context, machine, session string, limit int) ([]managerstore.InteractionRecord, error)
 	AllowAlways(ctx context.Context, session, tool string, keys []string) error
 	AlwaysAllowed(ctx context.Context, session string, keys []string) (bool, error)
 	MarkSeen(ctx context.Context, machine, session string, at time.Time) error
@@ -189,7 +189,7 @@ func (g guardedStore) InteractionOutcome(ctx context.Context, id string) (status
 	return g.st.InteractionOutcome(ctx, id)
 }
 
-func (g guardedStore) Interactions(ctx context.Context, machine, session string, limit int) (out []db.InteractionRecord, err error) {
+func (g guardedStore) Interactions(ctx context.Context, machine, session string, limit int) (out []managerstore.InteractionRecord, err error) {
 	defer guard(&err)
 	return g.st.Interactions(ctx, machine, session, limit)
 }
@@ -210,10 +210,10 @@ func (g guardedStore) LateAnswer(ctx context.Context, id string, answers map[str
 
 // interactionPager is a store that pages the history by time (db.DB); one without it answers errNoTable.
 type interactionPager interface {
-	InteractionsPage(ctx context.Context, q db.InteractionQuery) (db.InteractionPage, error)
+	InteractionsPage(ctx context.Context, q managerstore.InteractionQuery) (managerstore.InteractionPage, error)
 }
 
-func (g guardedStore) InteractionsPage(ctx context.Context, q db.InteractionQuery) (out db.InteractionPage, err error) {
+func (g guardedStore) InteractionsPage(ctx context.Context, q managerstore.InteractionQuery) (out managerstore.InteractionPage, err error) {
 	defer guard(&err)
 	p, ok := g.st.(interactionPager)
 	if !ok {

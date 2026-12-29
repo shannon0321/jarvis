@@ -4,18 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
+	"github.com/shannon0321/jarvis/server/internal/errreport"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/link"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/errreport"
-	"github.com/shannon0321/jarvis/server/internal/i18n"
-	"github.com/shannon0321/jarvis/server/internal/link"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // A computer the user has not said is theirs yet (docs/assistant/onboarding.md 4.2 "Your computer ↔ hub", 5.3). Persona-managed keys go
@@ -38,11 +37,11 @@ const trustSweepEvery = 10 * time.Minute
 // trustRetryEvery is how often the pending computers are read again while the store has not answered.
 const trustRetryEvery = 5 * time.Second
 
-const trustPending = db.TrustPending
+const trustPending = hubstore.TrustPending
 
 // machineTrustStore is the store's side of it (db.DB has it; a store without it has no pending computers).
 type machineTrustStore interface {
-	PendingMachines(ctx context.Context) ([]db.PendingMachine, error)
+	PendingMachines(ctx context.Context) ([]hubstore.PendingMachine, error)
 	SetMachinePending(ctx context.Context, id, actor string) error
 	ConfirmMachine(ctx context.Context, id string) (bool, error)
 	ForgetMachineTrust(ctx context.Context, id string) error

@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
@@ -71,7 +71,7 @@ func (d *Domain) Step(ctx context.Context) time.Duration {
 		d.deps.Logf("inbox: end the leases of deliveries: %v", err)
 	}
 	rules := map[string]hookwire.RuleConfig{}
-	var policies []db.InboxBatchRule
+	var policies []managerstore.InboxBatchRule
 	own := ownRules
 	if todos := d.deps.Todos; todos != nil {
 		if links, comments := todos.Switches(ctx); links || comments {
@@ -79,12 +79,12 @@ func (d *Domain) Step(ctx context.Context) time.Duration {
 		}
 	}
 	for _, id := range own {
-		policies = append(policies, db.InboxBatchRule{ID: id, Concurrent: maxRunningPerRule, MaxBatch: 1})
+		policies = append(policies, managerstore.InboxBatchRule{ID: id, Concurrent: maxRunningPerRule, MaxBatch: 1})
 	}
 	for _, rule := range d.deps.Rules.InboxObserveRules() {
 		rules[rule.ID] = rule
 		limits := rule.Limits.Effective()
-		p := db.InboxBatchRule{ID: rule.ID, Digest: ruleDigest(rule), Hourly: limits.MaxRunsPerHour,
+		p := managerstore.InboxBatchRule{ID: rule.ID, Digest: ruleDigest(rule), Hourly: limits.MaxRunsPerHour,
 			Concurrent: limits.MaxConcurrent, MaxBatch: rule.Coalesce.BatchSize(), Agent: rule.Handler.Type == hookwire.Agent}
 		if c := rule.Coalesce; c != nil {
 			p.Window, p.Cron = c.WindowMS > 0, c.Cron != ""
@@ -117,7 +117,7 @@ func (d *Domain) Step(ctx context.Context) time.Duration {
 }
 
 // send makes one attempt of the claimed batch and records how it ended.
-func (d *Domain) send(ctx context.Context, rows []db.InboxDelivery, rule hookwire.RuleConfig) {
+func (d *Domain) send(ctx context.Context, rows []managerstore.InboxDelivery, rule hookwire.RuleConfig) {
 	st := d.deps.Store()
 	sending, cancel := context.WithTimeout(ctx, sendWait)
 	defer cancel()
@@ -145,8 +145,8 @@ func (d *Domain) changed(ctx context.Context) {
 	}
 }
 
-func (d *Domain) attemptBatch(ctx context.Context, rows []db.InboxDelivery, rule hookwire.RuleConfig) {
-	slices.SortFunc(rows, func(a, b db.InboxDelivery) int {
+func (d *Domain) attemptBatch(ctx context.Context, rows []managerstore.InboxDelivery, rule hookwire.RuleConfig) {
+	slices.SortFunc(rows, func(a, b managerstore.InboxDelivery) int {
 		if n := b.CreatedAt.Compare(a.CreatedAt); n != 0 {
 			return n
 		}
@@ -250,7 +250,7 @@ func boundBatch(batch *assistantwire.InboxInvocationPayload) json.RawMessage {
 
 // attempt sends what the row's item holds now to the main conversation, once under the row's run_id, and is the row as
 // that left it. An item deleted meanwhile has nothing to send.
-func (d *Domain) attempt(ctx context.Context, r db.InboxDelivery) db.InboxDelivery {
+func (d *Domain) attempt(ctx context.Context, r managerstore.InboxDelivery) managerstore.InboxDelivery {
 	ev, ok, err := d.deps.Book.Event(ctx, r.ItemID)
 	switch {
 	case err != nil:
@@ -268,7 +268,7 @@ func (d *Domain) attempt(ctx context.Context, r db.InboxDelivery) db.InboxDelive
 // ended is r once its attempt ended: delivered; uncertain when it may have arrived, never sent again by itself; failed
 // when refused or out of attempts; else pending again after a wait. A refusal's words are the owner's (Outcome); any
 // other error is detail.
-func ended(r db.InboxDelivery, now time.Time, ref string, uncertain bool, err error) db.InboxDelivery {
+func ended(r managerstore.InboxDelivery, now time.Time, ref string, uncertain bool, err error) managerstore.InboxDelivery {
 	now = now.UTC()
 	r.UpdatedAt, r.FinishedAt, r.Error, r.Outcome, r.OutcomeRef, r.LeaseUntil = now, &now, "", "", "", nil
 	if err != nil {

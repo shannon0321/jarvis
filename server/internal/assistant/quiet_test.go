@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -90,11 +90,11 @@ func agentTurn(s *Service, f *fakeHub, status, text string, pending int) {
 }
 
 type failingSupervisionStore struct {
-	*db.DB
+	*managerstore.Store
 	onWrite func()
 }
 
-func (f failingSupervisionStore) PutTodoSupervision(context.Context, db.TodoSupervisionRow) error {
+func (f failingSupervisionStore) PutTodoSupervision(context.Context, managerstore.TodoSupervisionRow) error {
 	if f.onWrite != nil {
 		f.onWrite()
 	}
@@ -105,7 +105,7 @@ func (f failingSupervisionStore) PutTodoSupervision(context.Context, db.TodoSupe
 // Postgres; suppressing session.start alone would otherwise leave an open, unexplained card.
 func TestTaskPlanSupervisionFailureSurvivesCallerCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	st := failingSupervisionStore{DB: todoTestDB(t), onWrite: cancel}
+	st := failingSupervisionStore{Store: todoTestDB(t), onWrite: cancel}
 	s, f := newQuietServiceOn(t, st)
 	raw, _ := json.Marshal(briefTask(nil))
 	res, err := s.runTool(ctx, "server", "conv1", "task_plan", raw)
@@ -437,7 +437,7 @@ func TestReportingConversationTaskReviewStaysWithMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := todoNow(s, todo.ID)
-	if now.DoneAt == nil || now.DoneBy != db.DoneByCancelled || now.Supervision == nil || now.Supervision.Supervisor != "conv1" {
+	if now.DoneAt == nil || now.DoneBy != managerstore.DoneByCancelled || now.Supervision == nil || now.Supervision.Supervisor != "conv1" {
 		t.Fatalf("after cancelled: %+v, supervision %+v", now, now.Supervision)
 	}
 }

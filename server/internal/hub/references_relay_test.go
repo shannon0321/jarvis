@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -22,7 +22,7 @@ func TestBusRelaysReferencesResolveByManagerAndBlocksExtensionTokens(t *testing.
 	const extToken = "test-extension-token"
 	h.store = &tokenStore{
 		memStore: *newMemStore(),
-		rows: map[string]db.DeviceToken{
+		rows: map[string]hubstore.DeviceToken{
 			hashToken(fullToken): {ID: "device-1", Name: "Owner device", Role: roleFull},
 			hashToken(extToken):  {ID: "ext-1", Name: "Extension", Role: roleExtension, Scopes: []string{"todos.read", "assistant.ask"}},
 		},

@@ -10,7 +10,7 @@ import (
 
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -30,7 +30,7 @@ func (p *removedSource) Run(ctx context.Context, _ assistantwire.ToolCall, _ str
 	if p.gone {
 		return json.RawMessage(`{"changes":[]}`), nil
 	}
-	if err := sink.Commit(ctx, []db.SourceChange{{ID: "demo", Revision: 1}}, ""); err != nil {
+	if err := sink.Commit(ctx, []managerstore.SourceChange{{ID: "demo", Revision: 1}}, ""); err != nil {
 		return nil, err
 	}
 	return json.RawMessage(`{"revert_token":{"key":"mcp_sources","restore":[]}}`), nil
@@ -60,13 +60,13 @@ func newBundleRig(t *testing.T) bundleRig {
 		Language: func(context.Context) i18n.Lang { return i18n.En }, Now: time.Now,
 		Random: func() string { n++; return strings.Repeat("b", n) }, Logf: t.Logf})
 	// The source the port removes.
-	if err := r.store.SaveExtensionSources(t.Context(), []db.SourceChange{{ID: "demo", Body: `{"id":"demo"}`}}, "card"); err == nil {
+	if err := r.store.SaveExtensionSources(t.Context(), []managerstore.SourceChange{{ID: "demo", Body: `{"id":"demo"}`}}, "card"); err == nil {
 		t.Fatal("a new source needs its card")
 	}
-	if err := r.store.StageExtensionSources(t.Context(), []db.SourceChange{{ID: "demo", Body: `{"id":"demo"}`}}, "card"); err != nil {
+	if err := r.store.StageExtensionSources(t.Context(), []managerstore.SourceChange{{ID: "demo", Body: `{"id":"demo"}`}}, "card"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.store.SaveExtensionSources(t.Context(), []db.SourceChange{{ID: "demo", Body: `{"id":"demo"}`}}, "card"); err != nil {
+	if err := r.store.SaveExtensionSources(t.Context(), []managerstore.SourceChange{{ID: "demo", Body: `{"id":"demo"}`}}, "card"); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -121,7 +121,7 @@ func TestBundleIsStaleWhenItsSourcesChangedMeanwhile(t *testing.T) {
 	if s := r.state(t); s.Revision != 0 || s.Pending != nil {
 		t.Fatalf("the policy: %+v", s)
 	}
-	b, _, err := r.store.ExtensionBrick(t.Context(), db.BrickSource, "demo")
+	b, _, err := r.store.ExtensionBrick(t.Context(), managerstore.BrickSource, "demo")
 	if err != nil || b.Body == "" || b.PendingCardID != "" {
 		t.Fatalf("the source: %+v %v", b, err)
 	}

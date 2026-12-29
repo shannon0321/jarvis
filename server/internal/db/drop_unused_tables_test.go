@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-	"time"
 )
 
 // Each set's migration takes away the tables and triggers it names, with their indexes, and changes nothing else: not
@@ -30,10 +29,10 @@ func TestDroppingTheUnusedTablesLeavesTheRestAlone(t *testing.T) {
 			INSERT INTO owner_subjects (issuer, subject, label) VALUES ('issuer', 'subject', 'Me');
 			INSERT INTO owner_bindings (credential_id, issuer, subject) VALUES ('phone', 'issuer', 'subject')`,
 			func(ctx context.Context, d *DB) error {
-				if err := d.CreateDeviceToken(ctx, DeviceToken{ID: "phone", Name: "Phone"}, "hash"); err != nil {
+				if _, err := d.Exec(ctx, `INSERT INTO device_tokens (id, name, kind, role, token_hash) VALUES ('phone', 'Phone', 'device', 'full', 'hash')`); err != nil {
 					return err
 				}
-				if _, err := d.RevokeDeviceToken(ctx, "phone"); err != nil {
+				if _, err := d.Exec(ctx, `UPDATE device_tokens SET revoked_at = persona_now() WHERE id = 'phone'`); err != nil {
 					return err
 				}
 				_, err := d.Exec(ctx, `DELETE FROM bus_identities WHERE id = 'm-1'`)
@@ -51,11 +50,11 @@ func TestDroppingTheUnusedTablesLeavesTheRestAlone(t *testing.T) {
 			INSERT INTO workspace_board_activity (revision, change_count, card_count, kinds, card_ids, changes, encoded_bytes)
 				VALUES (1, 0, 0, '[]', '[]', '[]', 0)`,
 			func(ctx context.Context, d *DB) error {
-				s := NodeSession{CreationID: "creation", Incarnation: "incarnation", StartedAt: time.Now()}
-				if err := d.PutNodeSession(ctx, "box", "s", s); err != nil {
+				if _, err := d.Exec(ctx, `INSERT INTO node_sessions (machine_id, session_id, creation_id, incarnation, started_at) VALUES ('box', 's', 'creation', 'incarnation', `+at+`)`); err != nil {
 					return err
 				}
-				return d.PutNodeSession(ctx, "box", "s", s)
+				_, err := d.Exec(ctx, `UPDATE node_sessions SET incarnation = 'incarnation' WHERE machine_id = 'box' AND session_id = 's'`)
+				return err
 			}},
 	} {
 		t.Run(c.part, func(t *testing.T) {

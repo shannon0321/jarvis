@@ -7,9 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -44,14 +46,13 @@ func NorthStarCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	manager, err := db.AttachReadOnly(ctx, mine, db.ManagerSet)
+	manager, err := managerstore.AttachReadOnly(ctx, mine)
 	if err != nil {
 		return err
 	}
 	defer manager.Close()
-	var hub *db.DB
 	hubPath := dbpath.Path(home, cfg.DatabaseDir, dbpath.Hub)
-	hub, err = db.AttachReadOnly(ctx, hubPath, db.HubSet)
+	hub, err := db.AttachReadOnly(ctx, hubPath, db.HubSet)
 	if err != nil {
 		return err
 	}
@@ -90,7 +91,7 @@ func NorthStarCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 	return enc.Encode(ns)
 }
 
-func northStarCommand(ctx context.Context, manager, hub *db.DB, date, split, tz string, now time.Time) (NorthStar, error) {
+func northStarCommand(ctx context.Context, manager *managerstore.Store, hub *db.DB, date, split, tz string, now time.Time) (NorthStar, error) {
 	var stored struct {
 		Timezone string `json:"timezone"`
 	}
@@ -112,12 +113,12 @@ func northStarCommand(ctx context.Context, manager, hub *db.DB, date, split, tz 
 	return northStarCommandWindow(ctx, manager, hub, since, until, at, loc)
 }
 
-func northStarCommandWindow(ctx context.Context, manager, hub *db.DB, since, until, at time.Time, loc *time.Location) (NorthStar, error) {
+func northStarCommandWindow(ctx context.Context, manager *managerstore.Store, hub *db.DB, since, until, at time.Time, loc *time.Location) (NorthStar, error) {
 	roles, err := rolesNow(ctx, manager)
 	if err != nil {
 		return NorthStar{}, err
 	}
-	sent, err := hub.ClientMessages(ctx, since, until)
+	sent, err := readHubClientMessages(ctx, hub, since, until)
 	if err != nil {
 		return NorthStar{}, err
 	}
@@ -141,4 +142,52 @@ func northStarCommandWindow(ctx context.Context, manager, hub *db.DB, since, unt
 		extra = append(extra, a)
 	}
 	return readNorthStar(ctx, manager, northStarQuery{Since: since, Until: until, Split: at, Loc: loc, Extra: extra})
+}
+
+type hubClientMessage struct {
+	MachineID, SessionID string
+	State                string
+	Code, Detail         string
+	At                   time.Time
+}
+
+func readHubClientMessages(ctx context.Context, hub *db.DB, since, until time.Time) ([]hubClientMessage, error) {
+	rows, err := hub.Query(ctx, `SELECT target->>'path', state, result, created_at FROM client_ops
+		WHERE kind = 'message' AND created_at >= $1 AND created_at <= $2 ORDER BY created_at`, since, until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []hubClientMessage{}
+	for rows.Next() {
+		var path string
+		var result []byte
+		var m hubClientMessage
+		if err := rows.Scan(&path, &m.State, &result, &m.At); err != nil {
+			return nil, err
+		}
+		parts := strings.Split(strings.Trim(path, "/"), "/")
+		if len(parts) != 6 || parts[3] == "" || parts[4] == "" || parts[5] != "messages" {
+			continue
+		}
+		m.MachineID, m.SessionID = parts[3], parts[4]
+		var r struct {
+			Body []byte `json:"body"`
+		}
+		if json.Unmarshal(result, &r) == nil && len(r.Body) > 0 {
+			var e struct {
+				Code   string `json:"code"`
+				Detail string `json:"detail"`
+				Error  string `json:"error"`
+			}
+			if json.Unmarshal(r.Body, &e) == nil {
+				m.Code, m.Detail = e.Code, e.Detail
+				if m.Detail == "" {
+					m.Detail = e.Error
+				}
+			}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

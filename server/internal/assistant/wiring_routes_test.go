@@ -18,7 +18,7 @@ import (
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxingest"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -219,7 +219,7 @@ func TestWiringPauseHoldsTheHooks(t *testing.T) {
 	if !ok {
 		t.Fatal("no store")
 	}
-	if _, err := st.SetExtensionBrickPaused(ctx, db.BrickHook, "demo/confirm", true, "owner", ""); err != nil {
+	if _, err := st.SetExtensionBrickPaused(ctx, managerstore.BrickHook, "demo/confirm", true, "owner", ""); err != nil {
 		t.Fatal(err)
 	}
 	s.hookRules.Moved()
@@ -434,7 +434,7 @@ func TestWiringShowsAPendingDefinition(t *testing.T) {
 		go func() { done <- settings(tc.set) }()
 		waitFor(t, "a card", func() bool { return len(s.pendingInteractions()) == 1 })
 		out, row := read(tc.section, tc.row)
-		if row == nil || row.ActivationState != db.BrickAwaitingApproval || *out.Alerts.AwaitingApproval != 1 || *out.Alerts.DefinitionChanged != 0 {
+		if row == nil || row.ActivationState != managerstore.BrickAwaitingApproval || *out.Alerts.AwaitingApproval != 1 || *out.Alerts.DefinitionChanged != 0 {
 			t.Fatalf("%s waiting: %+v %+v", tc.row, row, out.Alerts)
 		}
 		allow := false

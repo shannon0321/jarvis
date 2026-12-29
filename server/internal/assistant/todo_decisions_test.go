@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -106,23 +106,23 @@ func TestContinuationDecisionsPersistAndReachFirstPrompts(t *testing.T) {
 	}
 
 	base := time.Date(2026, 11, 14, 8, 0, 0, 0, time.UTC)
-	insert := func(row db.TodoDecisionRow) {
+	insert := func(row managerstore.TodoDecisionRow) {
 		t.Helper()
 		if inserted, err := database.InsertTodoDecision(ctx, row); err != nil || !inserted {
 			t.Fatalf("insert %s: inserted=%v err=%v", row.ID, inserted, err)
 		}
 	}
-	insert(db.TodoDecisionRow{ID: "dec_a_old", TodoID: a, Question: "发布平台？", Choice: "仅 iOS", Reason: "旧理由", Source: db.DecisionManual, CreatedAt: base})
-	insert(db.TodoDecisionRow{ID: "dec_a_live", TodoID: a, Question: "发布平台？", Choice: "安卓", Reason: "先覆盖现有用户", Source: db.DecisionManual,
+	insert(managerstore.TodoDecisionRow{ID: "dec_a_old", TodoID: a, Question: "发布平台？", Choice: "仅 iOS", Reason: "旧理由", Source: managerstore.DecisionManual, CreatedAt: base})
+	insert(managerstore.TodoDecisionRow{ID: "dec_a_live", TodoID: a, Question: "发布平台？", Choice: "安卓", Reason: "先覆盖现有用户", Source: managerstore.DecisionManual,
 		SupersedesID: "dec_a_old", CreatedAt: base.Add(time.Minute)})
-	insert(db.TodoDecisionRow{ID: "dec_b_card", TodoID: b, Question: "发布平台？", Choice: "全平台", Reason: "避免再次返工", Source: db.DecisionCard,
+	insert(managerstore.TodoDecisionRow{ID: "dec_b_card", TodoID: b, Question: "发布平台？", Choice: "全平台", Reason: "避免再次返工", Source: managerstore.DecisionCard,
 		SourceMachine: "box", SourceSession: "agent-b", SourceMessage: "ix-b", CreatedAt: base.Add(2 * time.Minute)})
-	insert(db.TodoDecisionRow{ID: "dec_c_agent", TodoID: c, Question: "验收方式？", Choice: "真实设备", Reason: "模拟器不够", Source: db.DecisionAgent,
+	insert(managerstore.TodoDecisionRow{ID: "dec_c_agent", TodoID: c, Question: "验收方式？", Choice: "真实设备", Reason: "模拟器不够", Source: managerstore.DecisionAgent,
 		SourceMachine: "box", SourceSession: "agent-c", SourceMessage: "note-c", CreatedAt: base.Add(3 * time.Minute)})
-	for i, row := range []db.TodoDecisionRow{
-		{ID: "dec_branch", TodoID: branch, Question: "分支问题", Choice: "分支答案", Source: db.DecisionManual},
-		{ID: "dec_leader", TodoID: leader, Question: "leader 问题", Choice: "leader 答案", Source: db.DecisionManual},
-		{ID: "dec_independent", TodoID: independent, Question: "独立问题", Choice: "独立答案", Source: db.DecisionManual},
+	for i, row := range []managerstore.TodoDecisionRow{
+		{ID: "dec_branch", TodoID: branch, Question: "分支问题", Choice: "分支答案", Source: managerstore.DecisionManual},
+		{ID: "dec_leader", TodoID: leader, Question: "leader 问题", Choice: "leader 答案", Source: managerstore.DecisionManual},
+		{ID: "dec_independent", TodoID: independent, Question: "独立问题", Choice: "独立答案", Source: managerstore.DecisionManual},
 	} {
 		row.CreatedAt = base.Add(time.Duration(i+4) * time.Minute)
 		insert(row)
@@ -221,13 +221,13 @@ func TestTodoDecisionViewDerivesHistoricalActorsWithoutRewritingRows(t *testing.
 		t.Fatal(err)
 	}
 	at := decisionNow()
-	for i, row := range []db.TodoDecisionRow{
-		{ID: "manual", Source: db.DecisionManual},
-		{ID: "card", Source: db.DecisionCard, SourceSession: "worker"},
-		{ID: "thread", Source: db.DecisionThread},
-		{ID: "legacy", Source: db.DecisionAgent, SourceSession: "box/former-lead"},
-		{ID: "implementation", Source: db.DecisionAgent, SourceSession: "worker"},
-		{ID: "other-machine", Source: db.DecisionAgent, SourceMachine: "other", SourceSession: "former-lead"},
+	for i, row := range []managerstore.TodoDecisionRow{
+		{ID: "manual", Source: managerstore.DecisionManual},
+		{ID: "card", Source: managerstore.DecisionCard, SourceSession: "worker"},
+		{ID: "thread", Source: managerstore.DecisionThread},
+		{ID: "legacy", Source: managerstore.DecisionAgent, SourceSession: "box/former-lead"},
+		{ID: "implementation", Source: managerstore.DecisionAgent, SourceSession: "worker"},
+		{ID: "other-machine", Source: managerstore.DecisionAgent, SourceMachine: "other", SourceSession: "former-lead"},
 	} {
 		row.TodoID, row.Question, row.Choice, row.CreatedAt = worker.ID, "Which version?", "First", at.Add(time.Duration(i)*time.Second)
 		if inserted, err := database.InsertTodoDecision(ctx, row); !inserted || err != nil {
@@ -246,11 +246,11 @@ func TestTodoDecisionViewDerivesHistoricalActorsWithoutRewritingRows(t *testing.
 		t.Fatalf("decisions: %+v", view.Decisions)
 	}
 	for _, d := range view.Decisions {
-		if d.Source == db.DecisionSupervisor {
+		if d.Source == managerstore.DecisionSupervisor {
 			if d.SourceSession != "box/current-lead" || d.Actor != "supervisor" || d.Reason != "Run it first" {
 				t.Fatalf("new supervisor answer: %+v", d)
 			}
-		} else if d.Actor != want[d.ID] || d.ID == "legacy" && d.Source != db.DecisionAgent {
+		} else if d.Actor != want[d.ID] || d.ID == "legacy" && d.Source != managerstore.DecisionAgent {
 			t.Fatalf("actor or historical source: %+v", d)
 		}
 	}

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -23,7 +23,7 @@ func TestCompletedTodoOwnershipDoesNotBecomeActiveWork(t *testing.T) {
 		}})
 	putTodo(e.s, Todo{ID: "open", Title: "Current task",
 		Agents: []TodoAgent{{MachineID: "box", SessionID: "reused"}}})
-	putTodo(e.s, Todo{ID: "cancelled", Title: "Cancelled task", DoneAt: &now, DoneBy: db.DoneByCancelled,
+	putTodo(e.s, Todo{ID: "cancelled", Title: "Cancelled task", DoneAt: &now, DoneBy: managerstore.DoneByCancelled,
 		Agents: []TodoAgent{{MachineID: "box", SessionID: "cancelled-history"}}})
 	report := e.s.todoReport(context.Background())
 	if len(report.Links) != 1 || report.Links[0].TodoID != "open" {

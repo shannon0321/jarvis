@@ -17,8 +17,8 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/connectorwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/taskurl"
@@ -201,21 +201,21 @@ type faultStore struct {
 	failRead, failAdd, failSettle atomic.Bool
 }
 
-func (s *faultStore) InboxDeliveriesOf(ctx context.Context, ids []string) ([]db.InboxDelivery, error) {
+func (s *faultStore) InboxDeliveriesOf(ctx context.Context, ids []string) ([]managerstore.InboxDelivery, error) {
 	if s.failRead.Load() {
 		return nil, errors.New("ledger read failed")
 	}
 	return s.Store.InboxDeliveriesOf(ctx, ids)
 }
 
-func (s *faultStore) AddInboxDelivery(ctx context.Context, r db.InboxDelivery) (db.InboxDelivery, error) {
+func (s *faultStore) AddInboxDelivery(ctx context.Context, r managerstore.InboxDelivery) (managerstore.InboxDelivery, error) {
 	if s.failAdd.Load() {
-		return db.InboxDelivery{}, errors.New("ledger write failed")
+		return managerstore.InboxDelivery{}, errors.New("ledger write failed")
 	}
 	return s.Store.AddInboxDelivery(ctx, r)
 }
 
-func (s *faultStore) SettleInboxBatch(ctx context.Context, rows []db.InboxDelivery, breaker int) error {
+func (s *faultStore) SettleInboxBatch(ctx context.Context, rows []managerstore.InboxDelivery, breaker int) error {
 	if s.failSettle.Load() {
 		return errors.New("ledger write failed")
 	}
@@ -224,7 +224,7 @@ func (s *faultStore) SettleInboxBatch(ctx context.Context, rows []db.InboxDelive
 
 type boundRig struct {
 	*Domain
-	db     *db.DB
+	db     *managerstore.Store
 	store  *faultStore
 	clock  *testClock
 	book   *items
@@ -234,7 +234,7 @@ type boundRig struct {
 
 func newBoundRig(t *testing.T) *boundRig {
 	t.Helper()
-	ledger, err := db.Open(context.Background(), dbtest.Path(t), db.ManagerSet)
+	ledger, err := managerstore.Open(context.Background(), dbtest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,13 +267,13 @@ func (r *boundRig) run() {
 	}
 }
 
-func (r *boundRig) row(t *testing.T, id string) db.InboxDelivery {
+func (r *boundRig) row(t *testing.T, id string) managerstore.InboxDelivery {
 	t.Helper()
 	rows, err := r.db.InboxDeliveriesOf(context.Background(), []string{id})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows = slices.DeleteFunc(rows, func(row db.InboxDelivery) bool { return row.RuleID != assistantwire.InboxRuleBoundTodo })
+	rows = slices.DeleteFunc(rows, func(row managerstore.InboxDelivery) bool { return row.RuleID != assistantwire.InboxRuleBoundTodo })
 	if len(rows) != 1 {
 		t.Fatalf("%s: want one bound_todo row, got %+v", id, rows)
 	}

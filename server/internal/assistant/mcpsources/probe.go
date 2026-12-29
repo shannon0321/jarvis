@@ -10,7 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -63,7 +63,7 @@ func (d *Domain) probe(ctx context.Context, call assistantwire.ToolCall, a setti
 		return settingsResult("", invalidField("$", "invalid"))
 	}
 	var def definition
-	var row db.ExtensionBrick
+	var row managerstore.ExtensionBrick
 	if a.ID != "" {
 		if !sourceID.MatchString(a.ID) {
 			return settingsResult("", invalidField("$.id", "source_id"))
@@ -74,7 +74,7 @@ func (d *Domain) probe(ctx context.Context, call assistantwire.ToolCall, a setti
 		}
 		var found bool
 		var err error
-		row, found, err = st.ExtensionBrick(ctx, db.BrickSource, a.ID)
+		row, found, err = st.ExtensionBrick(ctx, managerstore.BrickSource, a.ID)
 		if err != nil {
 			return proto.TextResult("protocol", true)
 		}

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
@@ -78,7 +78,7 @@ func checkArmedFromStart(t *testing.T, s *Service, id string, before, after time
 }
 
 func TestQueuedAfterTaskDoesNotWakeItsSupervisorWhilePrerequisitesRun(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		ctx := t.Context()
 		_, dependent, _ := queuedAfterTask(t, env)
 		for round := range 3 { // every time it falls due again while the prerequisite still runs
@@ -113,7 +113,7 @@ func TestQueuedAfterTaskDoesNotWakeItsSupervisorWhilePrerequisitesRun(t *testing
 }
 
 func TestQueuedAfterTaskChecksFromItsStartOncePrerequisitesFinish(t *testing.T) {
-	todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		ctx := t.Context()
 		prereq, dependent, _ := queuedAfterTask(t, env)
 		dueNow(t, env.s, dependent.ID, time.Now()) // it waited past the plan's first check
@@ -162,7 +162,7 @@ func TestQueuedAfterTaskWakesItsSupervisorWhenAPrerequisiteCannotFinish(t *testi
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			todoStores(t, func(t *testing.T, env *todoEnv, _ *db.DB) {
+			todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 				ctx := t.Context()
 				prereq, dependent, _ := queuedAfterTask(t, env)
 				now := time.Now()
@@ -199,7 +199,7 @@ func specNoticeTo(s *Service, to, id string) bool {
 func TestSupervisorsOwnSpecEditIsNoNewsToIt(t *testing.T) {
 	for _, mode := range []string{"memory", "store"} {
 		t.Run(mode, func(t *testing.T) {
-			var database *db.DB
+			var database *managerstore.Store
 			var store Store
 			if mode == "store" {
 				database = todoTestDB(t)
@@ -241,7 +241,7 @@ func TestSupervisorsOwnSpecEditIsNoNewsToIt(t *testing.T) {
 
 			// Someone else (the owner in the app) changes the notes: news, and still news after conv1 edits on top.
 			other := "Also the iPhone layout."
-			if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Notes: &other}); err != nil {
+			if _, err := s.editTodo(ctx, todo.ID, managerstore.TodoEdit{Notes: &other}); err != nil {
 				t.Fatal(err)
 			}
 			if got := s.renderQueuedDigest(ctx, "conv1", checkDueEntries(todo.ID)); !strings.Contains(got, "Specification updated (rev 0 → 3)") {

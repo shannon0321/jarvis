@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/tooldocs"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 func TestToolInfoCoversEagerLazyRolesPermissionsAndLocalOverrides(t *testing.T) {
@@ -83,7 +83,7 @@ func TestToolInfoCoversEagerLazyRolesPermissionsAndLocalOverrides(t *testing.T) 
 
 	// 6. Owner tool_policy deny produces disabled-by-policy error without leaking docs.
 	policyDoc := `{"version":1,"roles":{"main":{"deny":["agent_archive"]}}}`
-	if _, err := database.CommitExtensionBrick(ctx, db.BrickPolicy, "roles", policyDoc, 0); err != nil {
+	if _, err := database.CommitExtensionBrick(ctx, managerstore.BrickPolicy, "roles", policyDoc, 0); err != nil {
 		t.Fatal(err)
 	}
 	out, isErr = call("server", "conv1", true, `{"name":"agent_archive"}`)

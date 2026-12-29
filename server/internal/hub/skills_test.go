@@ -6,7 +6,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 )
 
 // profileManagerStore keeps only the roster and settings needed to select a profile.
@@ -24,11 +24,11 @@ func (s *profileManagerStore) PutSetting(ctx context.Context, key string, value 
 	return s.settings.PutSetting(ctx, key, value)
 }
 
-func (s *profileManagerStore) BusIdentityByID(_ context.Context, id string) (*db.BusIdentity, error) {
+func (s *profileManagerStore) BusIdentityByID(_ context.Context, id string) (*hubstore.BusIdentity, error) {
 	if !s.ids[id] {
 		return nil, nil
 	}
-	return &db.BusIdentity{ID: id, Role: bus.RoleManager}, nil
+	return &hubstore.BusIdentity{ID: id, Role: bus.RoleManager}, nil
 }
 
 func newProfileTestHub(t *testing.T, ids ...string) (*Hub, *profileManagerStore) {

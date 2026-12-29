@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -19,38 +19,38 @@ type ctxAwareLinkStore struct {
 	*profileTaskStore
 	todoStore
 	mu          sync.Mutex
-	rows        []db.TodoRow
+	rows        []managerstore.TodoRow
 	linked      int
 	failSession string
 }
 
 func newCtxAwareLinkStore() *ctxAwareLinkStore {
 	return &ctxAwareLinkStore{profileTaskStore: &profileTaskStore{
-		memStore: &memStore{vals: map[string][]byte{}}, plans: map[string]db.TaskPlanRow{},
+		memStore: &memStore{vals: map[string][]byte{}}, plans: map[string]managerstore.TaskPlanRow{},
 	}}
 }
 
-func (st *ctxAwareLinkStore) ListTodos(context.Context) ([]db.TodoRow, error) {
+func (st *ctxAwareLinkStore) ListTodos(context.Context) ([]managerstore.TodoRow, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return append([]db.TodoRow(nil), st.rows...), nil
+	return append([]managerstore.TodoRow(nil), st.rows...), nil
 }
-func (st *ctxAwareLinkStore) ListAllTodoSpaces(context.Context) ([]db.TodoSpaceRow, error) {
+func (st *ctxAwareLinkStore) ListAllTodoSpaces(context.Context) ([]managerstore.TodoSpaceRow, error) {
 	return nil, nil
 }
-func (st *ctxAwareLinkStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) {
+func (st *ctxAwareLinkStore) ListAllTodoAgents(context.Context) ([]managerstore.TodoAgentRow, error) {
 	return nil, nil
 }
-func (st *ctxAwareLinkStore) ListTodoThreads(context.Context) (map[string]db.TodoThread, error) {
-	return map[string]db.TodoThread{}, nil
+func (st *ctxAwareLinkStore) ListTodoThreads(context.Context) (map[string]managerstore.TodoThread, error) {
+	return map[string]managerstore.TodoThread{}, nil
 }
-func (st *ctxAwareLinkStore) ListTodoSources(context.Context) (map[string]db.TodoSource, error) {
-	return map[string]db.TodoSource{}, nil
+func (st *ctxAwareLinkStore) ListTodoSources(context.Context) (map[string]managerstore.TodoSource, error) {
+	return map[string]managerstore.TodoSource{}, nil
 }
-func (st *ctxAwareLinkStore) ListTodoDecisions(context.Context, string, bool) ([]db.TodoDecisionRow, error) {
+func (st *ctxAwareLinkStore) ListTodoDecisions(context.Context, string, bool) ([]managerstore.TodoDecisionRow, error) {
 	return nil, nil
 }
-func (st *ctxAwareLinkStore) CreateTodo(_ context.Context, t db.TodoRow) error {
+func (st *ctxAwareLinkStore) CreateTodo(_ context.Context, t managerstore.TodoRow) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.rows = append(st.rows, t)

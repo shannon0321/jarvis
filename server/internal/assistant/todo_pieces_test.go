@@ -10,7 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
 // The manager validates and persists part_of and after for planned tasks and edits to existing to-dos.
@@ -33,7 +33,7 @@ func pieceRefused(t *testing.T, s *Service, self, name string, args map[string]a
 }
 
 func TestTodoPiecesTools(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		s := e.s
 		pieceTool(t, s, "conv1", "todo_create", map[string]any{"title": "Search page"})
 		root := mustTodo(t, s, "Search page")
@@ -121,7 +121,7 @@ func TestTodoUpdateAcceptsStandalonePrerequisite(t *testing.T) {
 }
 
 func TestTodoPiecesAPI(t *testing.T) {
-	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *managerstore.Store) {
 		send := func(method, path, body string) Todo {
 			var res struct{ Todo Todo }
 			_ = json.Unmarshal(e.must(method, path, body).Body.Bytes(), &res)
@@ -274,9 +274,9 @@ func TestTodoToolsFoldNestedActionUnderItsTopic(t *testing.T) {
 }
 
 // createPieceTodo inserts a request piece with its links, before an Agent is linked.
-func (s *Service) createPieceTodo(ctx context.Context, conversation, title, notes string, plan db.TodoEdit) (Todo, error) {
+func (s *Service) createPieceTodo(ctx context.Context, conversation, title, notes string, plan managerstore.TodoEdit) (Todo, error) {
 	now := time.Now().UTC()
-	row := db.TodoRow{ID: "todo_" + randomHex(8), Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now,
+	row := managerstore.TodoRow{ID: "todo_" + randomHex(8), Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now,
 		Origin: conversation, Quiet: s.quietTask(ctx, conversation)}
 	plan.Title, plan.Notes, plan.Done = nil, nil, nil
 	plan.Apply(&row, now)

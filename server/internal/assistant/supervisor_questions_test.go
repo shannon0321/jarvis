@@ -8,7 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/dialogwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -116,19 +116,19 @@ func TestQuietSupervisorShowsItsNativeQuestionAlongsideOtherCards(t *testing.T) 
 }
 
 type supervisorStandingStore struct {
-	*db.DB
+	*managerstore.Store
 	todoReads int
 }
 
-func (s *supervisorStandingStore) GetTodo(ctx context.Context, id string) (*db.TodoRow, error) {
+func (s *supervisorStandingStore) GetTodo(ctx context.Context, id string) (*managerstore.TodoRow, error) {
 	s.todoReads++
-	return s.DB.GetTodo(ctx, id)
+	return s.Store.GetTodo(ctx, id)
 }
 
 func TestSupervisorQuestionsBypassStandingAuthorizationAndDelegation(t *testing.T) {
 	for _, source := range []string{"manual", sourceLeader} {
 		t.Run(source, func(t *testing.T) {
-			st := &supervisorStandingStore{DB: todoTestDB(t)}
+			st := &supervisorStandingStore{Store: todoTestDB(t)}
 			ft := newFleetTestOn(t, st)
 			supervisorQuestionTodo(t, ft, source, false)
 			ix := testNativeQuestion(t, "mac", supervisorQuestionAgent, "", askUserArgs)

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -18,13 +18,13 @@ import (
 type trustMemStore struct {
 	*infoCategoryMemStore
 	tmu    sync.Mutex
-	trusts map[string]db.ExtensionTrust
+	trusts map[string]managerstore.ExtensionTrust
 }
 
-func (st *trustMemStore) ExtensionTrusts(context.Context) (map[string]db.ExtensionTrust, error) {
+func (st *trustMemStore) ExtensionTrusts(context.Context) (map[string]managerstore.ExtensionTrust, error) {
 	st.tmu.Lock()
 	defer st.tmu.Unlock()
-	out := map[string]db.ExtensionTrust{}
+	out := map[string]managerstore.ExtensionTrust{}
 	for k, v := range st.trusts {
 		v.Categories = slices.Clone(v.Categories)
 		out[k] = v
@@ -36,9 +36,9 @@ func (st *trustMemStore) SetExtensionTrust(_ context.Context, ext, trust string,
 	st.tmu.Lock()
 	defer st.tmu.Unlock()
 	if st.trusts == nil {
-		st.trusts = map[string]db.ExtensionTrust{}
+		st.trusts = map[string]managerstore.ExtensionTrust{}
 	}
-	st.trusts[ext] = db.ExtensionTrust{Extension: ext, Trust: trust, Categories: slices.Clone(cats)}
+	st.trusts[ext] = managerstore.ExtensionTrust{Extension: ext, Trust: trust, Categories: slices.Clone(cats)}
 	return nil
 }
 
@@ -58,7 +58,7 @@ func trustService(t *testing.T) (*Service, *trustMemStore) {
 		{MachineID: "server", SessionID: "main-0000-0000", Cwd: "/home/me/.persona/assistant", Assistant: true, Title: "Persona", UpdatedAt: convDay.Add(5 * time.Hour)},
 		{MachineID: "server", SessionID: "slee-0000-0000", Cwd: "/home/me/.persona/tracks/qa-private", Assistant: true, Space: testSpace, UpdatedAt: convDay.Add(4 * time.Hour)},
 	}
-	st := &trustMemStore{infoCategoryMemStore: &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []db.Track{testSpaceRow}}}}
+	st := &trustMemStore{infoCategoryMemStore: &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []managerstore.Track{testSpaceRow}}}}
 	s := newServiceOn(t, f, st)
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
 	return s, st

@@ -10,7 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -163,7 +163,7 @@ func (s *Service) noteAgentSend(ctx context.Context, self, mid, sid, task, text 
 		}
 	}
 	t, ok := s.closedTaskOf(ctx, mid, sid)
-	if !ok || task != "" && t.ID != task || t.DoneBy != db.DoneByReview || t.DoneAt == nil || !s.sendReopens(ctx, self, t) {
+	if !ok || task != "" && t.ID != task || t.DoneBy != managerstore.DoneByReview || t.DoneAt == nil || !s.sendReopens(ctx, self, t) {
 		return n, nil
 	}
 	if err := s.loadSendsOut(ctx); err != nil { // what a manager before this one kept is written with it
