@@ -32,7 +32,7 @@ function useReconnect(cause: ConnLink["cause"]): [trying: boolean, reconnect: ()
 }
 
 function connNoticeTone(phase: ConnPhase): "info" | "attention" | "danger" {
-  return phase === "unreachable" ? "danger" : phase === "online" ? "info" : "attention";
+  return phase === "unreachable" || phase === "paused" ? "danger" : phase === "online" ? "info" : "attention";
 }
 
 export function ConnectionPill() {
@@ -70,7 +70,7 @@ export function ConnectionPill() {
           className="flex min-w-0 items-center gap-2 rounded-full px-3 py-1.5 transition-[opacity,transform] duration-150 hover:opacity-90 active:scale-[0.97]"
         >
           <Dot phase={phase} />
-          <span className="truncate">{title}</span>
+          <span aria-live="polite" className="truncate">{title}</span>
         </button>
         {phase !== "online" && (
           <>

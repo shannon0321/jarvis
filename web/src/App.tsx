@@ -32,7 +32,7 @@ import { isMain, pageOn, pageUnder, type Screen, turnBetween } from "./lib/phone
 import type { Session } from "./lib/types";
 import { useTabLookup } from "./lib/tab-lookup";
 import { mediaMatches, NARROW, PHONE, useKeyboardFrame, useMedia } from "./lib/viewport";
-import { connect, disconnect, reset, type State, useHubUnreachable, useStore } from "./lib/store";
+import { connect, disconnect, reconnectNow, reset, type State, useHubUnreachable, useStore } from "./lib/store";
 import { watchRoster } from "./lib/managers";
 import { useWelcome } from "./lib/owner";
 import { t } from "./i18n";
@@ -537,6 +537,13 @@ function Shell() {
     case "persona": main = <PersonaAssistant at={route.at} />;
   }
 
+  // Keep recovery on the page that takes input. A phone's full-screen column makes the chat inert.
+  const columnPage = phone && rail.floating;
+  const connection = (
+    <Collapse open={conn !== "online" && (loaded || (offline && (!!draft || columnPage)))} lazy unclipped className="shrink-0">
+      <div className="flex justify-center px-4 pt-2 pb-1"><ConnectionPill /></div>
+    </Collapse>
+  );
   return (
     // #root is 100dvh (index.html); with a soft keyboard up (iOS) the shell is only the part above it (lib/viewport.ts)
     <PageBar.Provider value={phone ? bar : null}>
@@ -544,11 +551,8 @@ function Shell() {
     <div ref={shell} data-app-shell className="relative h-full overflow-hidden bg-page">
       <div data-stage data-cut={conn !== "online" || undefined} className="relative flex h-full bg-page">
         <SidebarColumn route={route} narrow={narrow} under={phone ? ground.name : undefined} drawer={drawer} setDrawer={setDrawer} onNewAgent={openNewAgent} shell={shell} page={page} beside={rail.standing ? railColumn.min : panel ? PANEL_MIN : 0} />
-        <main ref={page} inert={narrow && drawer || phone && rail.floating || undefined} className={cx("relative flex flex-1 flex-col", rail.standing ? "min-w-110" : "min-w-0")}>
-          {/* dropped after loading: a strip over the page that pushes it down while it shows, never a layer over its header */}
-          <Collapse open={conn !== "online" && loaded && !offline} lazy unclipped className="shrink-0">
-            <div className="flex justify-center px-4 pt-2 pb-1"><ConnectionPill /></div>
-          </Collapse>
+        <main ref={page} inert={narrow && drawer || columnPage || undefined} className={cx("relative flex flex-1 flex-col", columnPage && "invisible", rail.standing ? "min-w-110" : "min-w-0")}>
+          {!columnPage && connection}
           <VoiceAway />
           <div className={cx("relative min-h-0 flex-1", phone && !endsInBox(route) && CLEAR_OF_EDGE)}>
             <PageBar.Provider value={ground}>
@@ -559,7 +563,7 @@ function Shell() {
         {agent && column.task === undefined && <TurnToItsTask agent={agent} />}
         <SidePanel panel={narrow ? undefined : panel}>{(hidden) => <ColumnPage column={column} agent={agent} chat={chat} hidden={hidden} />}</SidePanel>
         {rail.standing && <StandingRail column={column} agent={agent} chat={chat} />}
-        {rail.floating && <FloatingRail column={column} agent={agent} chat={chat} bar={phone ? bar : null} />}
+        {rail.floating && <FloatingRail column={column} agent={agent} chat={chat} bar={phone ? bar : null} connection={columnPage && connection} />}
         <RightColumn page={`${at} ${narrow || maximized}`} column={narrow || maximized ? "" : panel ? "panel" : rail.standing ? "rail" : ""} />
       </div>
       {terminal && <TerminalWait terminal={terminal} onClose={() => setTerminal(null)} />}
@@ -597,17 +601,18 @@ function Shell() {
 }
 
 // The hub was never reached (offline, or it is down): an empty state that says so and tries again on a tap, instead of
-// every page loading forever. The socket keeps retrying on its own as well; once in, the page comes back by itself.
+// every page loading forever. Once connected, the page comes back by itself.
 function Offline({ trying }: { trying: boolean }) {
+  const paused = useStore((s) => s.link.paused);
   return (
     <div className="flex h-full flex-col">
       <EmptyHead />
       <div className="flex min-h-0 flex-1 flex-col pb-[10vh]" role="status">
         <Empty
           icon="hub"
-          title={t("app.offline_title")}
+          title={t(paused ? "lib-connection.paused" : "app.offline_title")}
           detail={t("app.offline_detail")}
-          action={<Button tone="secondary" icon="retry" busy={trying} onClick={connect}>{trying ? t("app.connecting") : t("app.retry")}</Button>}
+          action={<Button tone="secondary" icon="retry" busy={trying} onClick={reconnectNow}>{trying ? t("app.connecting") : t("app.retry")}</Button>}
         />
       </div>
     </div>

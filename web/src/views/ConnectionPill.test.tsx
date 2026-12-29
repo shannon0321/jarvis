@@ -52,6 +52,15 @@ describe("ConnectionPill", () => {
     expect(details()).toBeNull();
   });
 
+  it("shows a stopped retry loop even after a timeout, with an action and no countdown", () => {
+    fake.link = { ...NO_LINK, paused: true, cause: "timeout" } satisfies ConnLink;
+    act(() => root.render(<ConnectionPill />));
+    expect(pill().textContent).toBe("已暂停自动重连");
+    act(() => pill().click());
+    expect(details()?.textContent).not.toMatch(/秒后重试|正在自动重试/);
+    expect(reconnectButton()?.textContent).toBe("立即重连");
+  });
+
   it("Escape and a pointerdown outside close the details; one inside does not", () => {
     act(() => root.render(<ConnectionPill />));
     act(() => pill().click());

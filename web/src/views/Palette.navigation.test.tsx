@@ -673,7 +673,7 @@ describe("runtime search", () => {
     vi.stubGlobal("fetch", vi.fn((input: string, init: RequestInit = {}) => {
       const url = new URL(input, "http://example.invalid");
       requests.push({ url, signal: init.signal, headers: new Headers(init.headers) });
-      return url.searchParams.has("search") ? reply(url, init) : Promise.resolve(json({}));
+      return url.searchParams.has("search") || (url.pathname.endsWith("/todos") && url.searchParams.has("q")) ? reply(url, init) : Promise.resolve(json({}));
     }));
     history.replaceState(null, "", "/");
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -962,58 +962,51 @@ describe("runtime search", () => {
   });
 
   describe("on-demand older task search (todos_recent_v1)", () => {
-    it("queries GET /todos?q= under todos_recent_v1 and renders older finished tasks", async () => {
+    const archived = {
+      id: "todo_old_1", title: "Historical billing migration",
+      created_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-02T00:00:00Z", done_at: "2026-11-02T00:00:00Z",
+      view: { phase: "done", section: "done", reason: "done", rank: 0, since: "2026-11-02T00:00:00Z" },
+    };
+    const clipped = { ...archived, id: "todo_old_clipped", title: "Archive cleanup", notes: "a".repeat(180) };
+    const taskReads = () => requests.filter(({ url }) => url.pathname.endsWith("/todos") && url.searchParams.has("q"));
+    const tasks = () => [...document.querySelectorAll<HTMLElement>("[data-palette-task]")];
+
+    it("merges server matches by hit ID and keeps the current mission row even when its notes were clipped", async () => {
       const { MissionProvider } = await import("./cockpit/mission-context");
-      vi.useFakeTimers();
-      const calls: string[] = [];
-      const prevFetch = globalThis.fetch;
-      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-        calls.push(url);
-        if (url.includes("/todos?q=")) {
-          return Response.json({
-            todos: [{
-              id: "todo_old_1",
-              title: "Historical billing migration",
-              created_at: "2026-11-01T00:00:00Z",
-              updated_at: "2026-11-02T00:00:00Z",
-              done_at: "2026-11-02T00:00:00Z",
-              view: { phase: "done", section: "done", reason: "done", rank: 0, since: "2026-11-02T00:00:00Z" },
-            }, {
-              id: "todo_old_clipped",
-              title: "Archive cleanup",
-              notes: "Clipped before match word on lightTodo",
-              created_at: "2026-10-01T00:00:00Z",
-              updated_at: "2026-10-02T00:00:00Z",
-              done_at: "2026-10-02T00:00:00Z",
-              view: { phase: "done", section: "done", reason: "done", rank: 0, since: "2026-10-02T00:00:00Z" },
-            }],
-          });
-        }
-        return Response.json({});
-      }));
-      Object.assign(getState(), { features: ["todos_recent_v1"], todos: [], todosLoaded: true, loaded: true });
-      const host = document.createElement("div");
-      document.body.appendChild(host);
-      const root = createRoot(host);
+      reply = async () => json({ todos: [archived, { ...clipped, title: "Old title" }] });
+      Object.assign(getState(), { features: ["todos_recent_v1"], todos: [clipped], todosLoaded: true });
       setPaletteQuery("billing");
-      try {
-        await act(async () => {
-          root.render(<MissionProvider><Palette open onClose={() => {}} onNewAgent={() => {}} /></MissionProvider>);
-        });
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(250);
-        });
-        expect(calls.some((u) => u.includes("/todos?q=billing&limit=20"))).toBe(true);
-        expect(document.body.querySelector('[data-palette-task="todo_old_1"]')?.textContent).toContain("Historical billing migration");
-        // Server-verified match whose matched text was clipped past 180 chars by lightTodo is still shown.
-        expect(document.body.querySelector('[data-palette-task="todo_old_clipped"]')?.textContent).toContain("Archive cleanup");
-      } finally {
-        await act(async () => { root.unmount(); });
-        host.remove();
-        vi.useRealTimers();
-        vi.stubGlobal("fetch", prevFetch);
-        Object.assign(getState(), { features: [], todos: [] });
-      }
+      await act(async () => root.render(<MissionProvider><Palette open onClose={() => {}} onNewAgent={() => {}} /></MissionProvider>));
+      await settled();
+      expect(taskReads().map(({ url }) => url.search)).toEqual(["?q=billing&limit=20"]);
+      expect(tasks().map((row) => row.dataset.paletteTask)).toEqual([archived.id, clipped.id]);
+      expect(tasks()[0].textContent).toContain(archived.title);
+      expect(tasks()[1].textContent).toContain(clipped.title);
+      act(() => setPaletteQuery("cleanup"));
+      await settled();
+      expect(tasks().filter((row) => row.dataset.paletteTask === clipped.id)).toHaveLength(1);
+    });
+
+    it("distinguishes a failed search from no matches and retries the same query", async () => {
+      Object.assign(getState(), { features: ["todos_recent_v1"] });
+      reply = async () => json({}, 500);
+      await search("billing");
+      const empty = t("palette.no_results", { query: "billing" });
+      const alert = document.querySelector('[role="alert"]')!;
+      expect(alert.textContent).toContain(t("palette.tasks_failed"));
+      expect(document.body.textContent).not.toContain(empty);
+      expect(document.body.textContent).not.toContain(t("palette.new_agent"));
+      reply = async () => json({ todos: [archived] });
+      act(() => alert.querySelector("button")!.click());
+      expect(document.activeElement).toBe(field());
+      expect(document.body.textContent).not.toContain(empty);
+      await settled();
+      expect(taskReads().map(({ url }) => url.searchParams.get("q"))).toEqual(["billing", "billing"]);
+      expect(tasks()[0].textContent).toContain(archived.title);
+      expect(document.body.textContent).not.toContain(t("palette.tasks_failed"));
+      reply = async () => json({ todos: [] });
+      await search("absent");
+      expect(document.body.textContent).toContain(t("palette.no_results", { query: "absent" }));
     });
   });
 });

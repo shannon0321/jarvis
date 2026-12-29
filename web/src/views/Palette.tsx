@@ -23,7 +23,7 @@ import { SESSIONS_LIST_FEATURE } from "../lib/session-list";
 import { AGENT_ARCHIVES_FEATURE } from "../lib/agent-archives";
 import { openTask } from "../lib/handoff";
 import { isGroup, partnerOf, readersOf, roomName, useRooms } from "../lib/rooms";
-import { scoped, useScope } from "../lib/current-assistant";
+import { useScoped } from "../lib/current-assistant";
 import { rowAlone, type MissionRow } from "../lib/mission";
 import { TODOS_RECENT_FEATURE } from "../lib/rows/wire";
 import { useTodoLookup } from "../lib/todo-owner-needs";
@@ -39,6 +39,7 @@ import { buildTerminalTree, type PanesResponse } from "../lib/terminals";
 import type { Session } from "../lib/types";
 import { AgentMark, SessionMark } from "../ui/AgentMark";
 import { CARD_OUT, cx, EASE, EXIT_MS, IconButton, Kbd, toast, useExit } from "../ui/atoms";
+import { ListError } from "../ui/ListError";
 import { StatusMark } from "../ui/StatusMark";
 import { Icon, NavIcon } from "../ui/icons";
 import { useEscapeClose, useModalFocus } from "../ui/overlay";
@@ -122,6 +123,34 @@ function sections(items: Section[], listId: string): ReactNode[] {
 /** Tasks listed with nothing typed (the open ones), and for a search, which looks through every task there is. */
 const TASKS_AT_REST = 7;
 const TASKS_FOUND = 20;
+const NO_TASKS: Todo[] = [];
+
+/** A missing answer is pending. Only a successful search can say there are no matches. */
+function useTaskSearch(owner: string, query: string) {
+  const request = useMemo(() => ({ owner, query }), [owner, query]);
+  const [answer, setAnswer] = useState<{ request: typeof request; hits: Todo[] | null }>();
+  const current = answer?.request === request ? answer : undefined;
+  useEffect(() => {
+    if (!request.query || current) return;
+    const controller = new AbortController();
+    const finish = (hits: Todo[] | null) => {
+      if (!controller.signal.aborted) setAnswer({ request, hits });
+    };
+    const timer = window.setTimeout(() => {
+      void searchTodos(request.query, TASKS_FOUND, controller.signal).then(finish, () => finish(null));
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [request, current]);
+  return {
+    hits: useScoped(current?.hits ?? NO_TASKS),
+    failed: current?.hits === null,
+    loading: !!query && !current,
+    retry: () => setAnswer(undefined),
+  };
+}
 
 /** An Agent's match by its title (starting with what was typed 100, containing it 80), then every word in its folder,
  *  computer or last line (40), until lib/agent-search.ts has loaded. */
@@ -178,42 +207,10 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   const bounded = useStore((s) => s.features.includes(SESSIONS_LIST_FEATURE));
   const runtimeSearchOn = useStore((s) => s.features.includes("sessions_search"));
   const todosRecentOn = useStore((s) => s.features.includes(TODOS_RECENT_FEATURE));
-  const assistantScope = useScope();
   const todoLookup = useTodoLookup();
   const runtimeSearch = useRuntimeSearch({ open: open && !managing, jump: mode === "jump", query: text, capable: runtimeSearchOn, bounded, module: agentSearch, loadError: saved.failed ? t("palette.saved_searches_failed") : "", owner: saved.owner });
-  // On-demand hub search for tasks finished more than 3 days ago (omitted from pushed rows under todos_recent_v1).
-  const [remoteTodos, setRemoteTodos] = useState<{ key: string; todos: Todo[]; loading: boolean }>({ key: "", todos: [], loading: false });
-  const trimmedTodoQuery = text.trim();
-  const todoSearchWant = open && !managing && mode === "jump" && !operators && todosRecentOn && Boolean(trimmedTodoQuery);
-  const todoSearchKey = todoSearchWant ? JSON.stringify([owner, trimmedTodoQuery]) : "";
-  useEffect(() => {
-    if (!todoSearchKey) {
-      setRemoteTodos((prev) => (prev.key ? { key: "", todos: [], loading: false } : prev));
-      return;
-    }
-    const [, trimmed] = JSON.parse(todoSearchKey) as [string, string];
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      setRemoteTodos((prev) => (prev.key === todoSearchKey ? { ...prev, loading: true } : { key: todoSearchKey, todos: [], loading: true }));
-      void searchTodos(trimmed, TASKS_FOUND, controller.signal).then(
-        (todos) => {
-          if (!controller.signal.aborted) setRemoteTodos({ key: todoSearchKey, todos, loading: false });
-        },
-        () => {
-          if (!controller.signal.aborted) setRemoteTodos({ key: todoSearchKey, todos: [], loading: false });
-        },
-      );
-    }, 200);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [todoSearchKey]);
-  const remoteTodoHits = useMemo(
-    () => (todoSearchKey && remoteTodos.key === todoSearchKey ? scoped(remoteTodos.todos, assistantScope) : []),
-    [todoSearchKey, remoteTodos, assistantScope],
-  );
-  const remoteTodosLoading = Boolean(todoSearchKey) && (remoteTodos.key !== todoSearchKey || remoteTodos.loading);
+  const taskSearch = useTaskSearch(owner, open && !managing && mode === "jump" && !operators && todosRecentOn ? text.trim() : "");
+  const remoteTodoHits = taskSearch.hits;
   const mission = useMission();
   const lookOf = useLookOf();
   const panesOn = useStore((s) => s.features.includes("terminal_panes")), archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
@@ -336,18 +333,18 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     const tasks = operators ? [] : taskQuery
       ? (() => {
         const now = Date.now();
-        const hits: (ReturnType<typeof taskRow>)[] = [];
+        const hits = new Map<string, ReturnType<typeof taskRow>>();
         for (const row of mission.tasks.values()) {
           const s = scoreTask(row);
-          if (s) hits.push(taskRow(row, s));
+          if (s) hits.set(row.id, taskRow(row, s));
         }
         // Server search matches against untruncated notes; never drop remote hits if lightTodo clipped notes to 180 chars.
         for (const todo of remoteTodoHits) {
-          if (mission.tasks.has(todo.id)) continue;
-          const row = rowAlone(todo, todoLookup, now);
-          hits.push(taskRow(row, scoreTask(row) || 40));
+          if (hits.has(todo.id)) continue;
+          const row = mission.tasks.get(todo.id) ?? rowAlone(todo, todoLookup, now);
+          hits.set(todo.id, taskRow(row, scoreTask(row) || 40));
         }
-        return hits
+        return [...hits.values()]
           .sort((a, b) => b.score - a.score || Number(a.row.place?.zone === "done") - Number(b.row.place?.zone === "done") || compareTodosByClosure(a.row.todo!, b.row.todo!)).slice(0, TASKS_FOUND);
       })()
       : [...new Set([...mission.needs.map(({ todo }) => todo && mission.tasks.get(todo.id)), ...mission.active, ...mission.waiting])].flatMap((row) => row?.todo ? [taskRow(row)] : []).slice(0, TASKS_AT_REST);
@@ -632,9 +629,13 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
               <p className="mt-0.5 text-[12px] text-ink-3">{t("palette.no_commands_hint")}</p>
             </div>
           )}
+          {taskSearch.failed && <ListError text={t("palette.tasks_failed")} onRetry={() => {
+            taskSearch.retry();
+            input.current?.focus({ preventScroll: true });
+          }} />}
           {!command && runtimeSearch.Notice && <runtimeSearch.Notice search={runtimeSearch} onReturnFocus={() => input.current?.focus({ preventScroll: true })} />}
           {!command && <FilesNotice status={files.status} text={text} count={files.rows.length} />}
-          {shown.length === 0 && !command && files.status !== "loading" && !runtimeSearch.loading && !remoteTodosLoading && !runtimeSearch.error && !runtimeSearch.moreError && saved.module &&
+          {shown.length === 0 && !command && files.status !== "loading" && !runtimeSearch.loading && !taskSearch.loading && !taskSearch.failed && !runtimeSearch.error && !runtimeSearch.moreError && saved.module &&
             <saved.module.EmptySearch query={q} onNewAgent={() => { onClose(); onNewAgent(); }} />}
         </div>
         {!command && saved.module && <saved.module.SavedSearchFooter query={text} state={saved.state} onSave={() => manage(true)} />}

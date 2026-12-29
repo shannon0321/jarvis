@@ -137,7 +137,8 @@ export function managerError(e: unknown): string {
 
 // ── the roster the other pages go by (step 4: the switcher, grouping, push switches) ──
 
-let roster: ManagerList | null = null;
+// Undefined until the hub answers. Only an unsupported route confirms that there is no roster.
+let roster: ManagerList | null | undefined;
 let rosterLoad: Promise<void> | null = null;
 // a read asked for while one was out (a `managers` push, a change made here): once more after it, shared by every ask
 // meanwhile, as the hub may have answered the read out before the change it tells about
@@ -182,6 +183,7 @@ export function loadRoster(): Promise<void> {
 function rosterFailed(e: unknown) {
   // a hub without a roster has one assistant: a pick kept from a newer hub at this address names nobody
   if (unsupported(e)) {
+    setRoster(null);
     chooseManager(null);
     noteShownIdentity(null);
   }
@@ -200,7 +202,7 @@ function rosterFailed(e: unknown) {
 
 /** The roster as last read, or null until (and unless) the hub has one; for code outside React (useRoster in a view). */
 export function currentRoster(): ManagerList | null {
-  return roster;
+  return roster ?? null;
 }
 
 /** Forgets the roster and any read waiting to be tried again (tests). */
@@ -211,7 +213,7 @@ export function resetRoster() {
   rosterLoad = null;
   rosterAgain = null;
   rosterReset++;
-  roster = null;
+  roster = undefined;
   clearConfirmedDefault();
 }
 
@@ -262,6 +264,11 @@ function subscribeRoster(l: () => void) {
 
 /** The roster, or null until (and unless) the hub has one. */
 export function useRoster(): ManagerList | null {
+  return useSyncExternalStore(subscribeRoster, currentRoster, currentRoster);
+}
+
+/** First setup needs to distinguish an older hub (null) from a pending or failed read (undefined). */
+export function useRosterAnswer() {
   return useSyncExternalStore(subscribeRoster, () => roster, () => roster);
 }
 

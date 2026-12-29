@@ -11,6 +11,8 @@ const hub = vi.hoisted(() => ({
   owner: undefined as Record<string, unknown> | undefined,
   name: "Friday",
   unnamed: false,
+  rosterError: undefined as Error | undefined,
+  rosterPending: undefined as Promise<void> | undefined,
 }));
 vi.mock("../../lib/api", async (original) => ({
   ...(await original<typeof import("../../lib/api")>()),
@@ -22,7 +24,11 @@ vi.mock("../../lib/api", async (original) => ({
       Object.assign(hub.owner!, init!.json, { chosen: true });
       return { ...hub.owner };
     }
-    if (path === "/managers") return { default: "assistant", managers: [{ id: "assistant", name: hub.name, online: true, default: true, ...(hub.unnamed && { unnamed: true }) }] };
+    if (path === "/managers") {
+      await hub.rosterPending;
+      if (hub.rosterError) throw hub.rosterError;
+      return { default: "assistant", managers: [{ id: "assistant", name: hub.name, online: true, default: true, ...(hub.unnamed && { unnamed: true }) }] };
+    }
     if (path === "/managers/assistant") {
       hub.name = String(init!.json!.name);
       hub.unnamed = false;
@@ -33,6 +39,7 @@ vi.mock("../../lib/api", async (original) => ({
   },
 }));
 
+import { ApiError } from "../../lib/api";
 import { t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { resetManagerChoice } from "../../lib/manager-choice";
@@ -74,6 +81,12 @@ async function type(which: "you" | "assistant", text: string) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+async function startFromMain() {
+  const back = new Promise((done) => addEventListener("popstate", done, { once: true }));
+  await act(async () => start().click());
+  await act(async () => { await back; });
+  await flush();
+}
 const writes = () => hub.calls.filter((c) => c.method !== "GET").map((c) => [c.method, c.path, c.json]);
 
 /** The page closed and opened again: nothing read is kept but what the browser stored. */
@@ -89,7 +102,7 @@ beforeEach(() => {
   reset();
   resetRoster();
   resetManagerChoice();
-  Object.assign(hub, { calls: [], owner: { name: "Alice", hue: "orange", chosen: false }, name: "Friday", unnamed: false });
+  Object.assign(hub, { calls: [], rosterError: undefined, rosterPending: undefined, owner: { name: "Alice", hue: "orange", chosen: false }, name: "Friday", unnamed: false });
   host = document.createElement("div");
   document.body.append(host);
 });
@@ -99,14 +112,52 @@ afterEach(() => {
 });
 
 describe("the welcome page", () => {
-  it("opens in place of Main chat once in a browser, when no name was ever chosen", async () => {
+  it("waits for the roster, keeps the draft and remembers Welcome only after a successful start", async () => {
+    hub.unnamed = true;
+    let release!: () => void;
+    hub.rosterPending = new Promise((resolve) => { release = resolve; });
     await load("/");
     expect(at()).toBe("/");
+    await act(async () => { await refreshAssistant(); });
+    await act(async () => loadPages());
+    await flush();
+    expect(at()).toBe("/welcome");
+    expect(field("assistant").disabled).toBe(true);
+    expect(start().disabled).toBe(true);
+    await type("you", "Alex");
+    await act(async () => start().click());
+    expect(writes()).toEqual([]);
+    await act(async () => { release(); await loadRoster(); });
+    expect(field("you").value).toBe("Alex");
+    expect(field("assistant").disabled).toBe(false);
+    await reopen("/");
     await answered();
     expect(at()).toBe("/welcome");
+    expect(start().disabled).toBe(true);
+    await type("assistant", "Friday");
+    await startFromMain();
+    hub.owner!.chosen = false;
     await reopen("/");
     await answered();
     expect(at()).toBe("/");
+  });
+
+  it("allows owner-only setup only after an unsupported roster, never a transient or coded error", async () => {
+    hub.rosterError = new ApiError(503, "busy", {});
+    await load("/");
+    await answered();
+    await type("you", "Alex");
+    expect(start().disabled).toBe(true);
+    hub.rosterError = new ApiError(404, "missing", { code: "no_manager" });
+    await answered();
+    expect(start().disabled).toBe(true);
+    hub.rosterError = new ApiError(404, "missing", {});
+    await answered();
+    expect(field("you").value).toBe("Alex");
+    expect(field("assistant").disabled).toBe(true);
+    expect(start().disabled).toBe(false);
+    await startFromMain();
+    expect(writes()).toEqual([["PUT", "/assistant/owner", { name: "Alex" }]]);
   });
 
   it("opens for an assistant that has no name of its own, though the owner's is chosen", async () => {
@@ -186,10 +237,7 @@ describe("the welcome page", () => {
     await type("assistant", "Friday");
     expect(start().textContent).toBe(t("names.start_with", { assistant: "Friday" }));
     expect(start().disabled).toBe(false);
-    const back = new Promise((done) => addEventListener("popstate", done, { once: true }));
-    await act(async () => start().click());
-    await act(async () => { await back; });
-    await flush();
+    await startFromMain();
     expect(writes()).toEqual([["PUT", "/assistant/owner", { name: "Alice" }], ["PATCH", "/managers/assistant", { name: "Friday" }]]);
     expect(at()).toBe("/");
   });

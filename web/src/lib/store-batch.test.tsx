@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyMachine, connect, endInteraction, getState, refresh, reset, savePins, useStore } from "./store";
+import { MAX_ATTEMPTS } from "./reconnect";
 import { SessionDelta } from "./sessions-delta";
 import { NO_PINS } from "./pins";
 
@@ -88,6 +89,24 @@ afterEach(() => {
   reset();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("restarts a paused connection once on network recovery, never on a repeated online event", () => {
+  vi.useFakeTimers();
+  connect();
+  vi.advanceTimersByTime(600_000);
+  expect(FakeSocket.all).toHaveLength(MAX_ATTEMPTS);
+  expect(getState().link.paused).toBe(true);
+  const online = () => window.dispatchEvent(new Event("online"));
+  online();
+  expect(FakeSocket.all).toHaveLength(MAX_ATTEMPTS);
+  window.dispatchEvent(new Event("offline"));
+  online();
+  online();
+  expect(FakeSocket.all).toHaveLength(MAX_ATTEMPTS + 1);
+  expect(getState().link).toMatchObject({ paused: false, networkUp: true });
+  FakeSocket.all.at(-1)!.push({ type: "hello", resumed: true });
+  expect(getState().conn).toBe("online");
 });
 
 describe("hub pushes render once per frame", () => {

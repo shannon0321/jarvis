@@ -8,6 +8,8 @@ export const GRACE_MS = 8_000;
 export const RESTART_GRACE_MS = 30_000;
 /** How long the quick retries after a restart go on before the ordinary backoff takes over. */
 export const RESTART_FAST_MS = 30_000;
+/** Ordinary connection attempts per outage. A planned restart has its own time-bounded quick phase. */
+export const MAX_ATTEMPTS = 10;
 
 export interface Drop {
   /** When the socket went (ms). */

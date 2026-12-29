@@ -2,8 +2,8 @@
 // was changed is sent, and a save that fails in one part says which and keeps what was typed. Settings › Names and the welcome page share it.
 import { useRef, useState } from "react";
 import { ApiError, errorText } from "../../lib/api";
-import { loadRoster, managerError, managerOf, renameManager, useRoster } from "../../lib/managers";
-import { hueOf, ownerManager, photoOf, saveOwner, useOwner } from "../../lib/owner";
+import { loadRoster, managerError, managerOf, renameManager, useRosterAnswer } from "../../lib/managers";
+import { finishWelcome, hueOf, ownerManager, photoOf, saveOwner, useOwner } from "../../lib/owner";
 import { BUILTIN_PERSONA, isFacePersona } from "../../lib/persona";
 import { useStore } from "../../lib/store";
 import type { FaceId } from "../../ui/assistant-faces";
@@ -27,9 +27,9 @@ const refusalOf = (e: unknown, word: string): Refusal | undefined => {
 export function useNames() {
   const answered = useStore((s) => Boolean(s.assistant));
   const owner = useOwner();
-  const roster = useRoster();
+  const roster = useRosterAnswer();
   const manager = useStore((s) => ownerManager(s.assistant));
-  const record = managerOf(roster, manager);
+  const record = managerOf(roster ?? null, manager);
   const look = usePersona();
   // only the hub's own assistant wears the look: another one has its monogram
   const isDefault = !record || record.id === roster?.default;
@@ -156,7 +156,9 @@ export function useNames() {
     setRefused(no);
     setBusy(false);
     saving.current = false;
-    return !failed.length && !no.name && !no.team && !no.assistant;
+    const saved = !failed.length && !no.name && !no.team && !no.assistant;
+    if (first && saved) finishWelcome();
+    return saved;
   }
 
   const dirty = Object.values(changed).some(Boolean);
@@ -182,7 +184,7 @@ export function useNames() {
     dirty,
     canSave: dirty && !busy && !reading && !(changed.name && (problems.name || refused.name)) && !(changed.team && (problems.team || refused.team)) && !(changed.assistant && (problems.assistant || refused.assistant)),
     /** Both names work: what the welcome page needs before it starts. */
-    complete: !reading && !problems.name && !problems.assistant && !refused.name && !refused.assistant,
+    complete: (roster === null || !!record) && !reading && !problems.name && !problems.assistant && !refused.name && !refused.assistant,
     kept,
     preview: { ...kept, photo: value.photo, assistantPhoto: value.assistantPhoto, face: travels ?? BUILTIN_PERSONA, standIn: !value.assistantPhoto && !travels },
     edit,

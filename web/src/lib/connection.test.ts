@@ -17,7 +17,7 @@ describe("connPhase: what the pill says once the socket dropped", () => {
     expect(phaseTitle("restarting")).toBe("正在更新…");
     expect(phaseTitle("connecting")).toBe("连接中…");
     expect(phaseTitle("unreachable")).toBe("连接断开，正在重连…");
-    expect(phaseExplanation("unreachable")).toContain("会一直自动重试");
+    expect(phaseExplanation("unreachable")).toContain("正在自动重试");
   });
 });
 

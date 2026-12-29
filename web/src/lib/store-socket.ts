@@ -7,7 +7,7 @@ import { helloDeviceId } from "./device-id";
 import { probeEdge } from "./edge-auth";
 import { setOfflineProbe } from "./feedback";
 import { ItemFragmentReader, ITEM_UPSERTS_FEATURE, VISIBLE_EXCHANGES_FEATURE } from "./item-upserts";
-import { afterEvent, afterHello, graceUntil, NO_CURSOR, RESTART_FAST_MS, retryDelay, shownConn, wsQuery, type Drop, type EventCursor } from "./reconnect";
+import { afterEvent, afterHello, graceUntil, MAX_ATTEMPTS, NO_CURSOR, RESTART_FAST_MS, retryDelay, shownConn, wsQuery, type Drop, type EventCursor } from "./reconnect";
 import { ROWS_FEATURE, SESSION_WATCHING_FEATURE, TODOS_RECENT_FEATURE } from "./rows/wire";
 import { SESSIONS_LIST_CHANGES_FEATURE, SESSIONS_LIST_FEATURE } from "./session-list";
 import { SESSIONS_DELTA_FEATURE } from "./sessions-delta";
@@ -69,28 +69,27 @@ export function isOpen() {
 let ws: WebSocket | null = null;
 let authenticatedSocket: WebSocket | null = null;
 let socketOwner: string | undefined;
-let retry = 0;
+// Count actual opens, including attempts replaced on resume. Only the delay restarts on visibility changes.
+let attempts = 0;
+let backoff = 0;
 let retryTimer: number | undefined;
 let sidebarTimer: ReturnType<typeof setTimeout> | undefined;
 let lastMessage = 0;
 let lastPing = 0;
 let stopped = true;
-// A reconnect after a drop is invisible for a while (lib/reconnect.ts): the drop that began while online, the
-// attempts since, the ones in the quick phase after a restart, and the timer that shows the drop once the grace ends.
+// A reconnect after a drop is invisible until the grace ends (lib/reconnect.ts).
 let drop: Drop | null = null;
-let fastTries = 0;
 let graceTimer: number | undefined;
 // The hub said hub_restarting on this socket: its close is a restart whatever the close code.
 let restartNotice = false;
 let cursor: EventCursor = NO_CURSOR;
 // The attempt now (or last) out: when it started and whether it hit the handshake deadline; the attempts failed since
 // the last hello and the hellos so far (a probe's answer that comes after the page got back belongs to no outage); the
-// step the ordinary backoff counts from (a resume starts it over); the deadline's timer and a resume probe's.
+// deadline's timer and a resume probe's.
 let attemptAt = 0;
 let timedOut = false;
 let failures = 0;
 let hellos = 0;
-let stepFrom = 0;
 let handshakeTimer: number | undefined;
 let resumeTimer: number | undefined;
 
@@ -127,9 +126,17 @@ export function sayHello() {
 }
 
 export function connect() {
-  setCompatibilityFeatures([]);
   const owner = credentialOwner();
   const newOwner = owner !== socketOwner;
+  if (newOwner) {
+    resetReconnect();
+    socketOwner = owner;
+    cursor = NO_CURSOR;
+    clearTimeout(sidebarTimer);
+  }
+  if (attempts >= MAX_ATTEMPTS) return;
+  setCompatibilityFeatures([]);
+  if (state.link.paused) set({ link: { ...state.link, paused: false } });
   const cold = (stopped || newOwner) && !state.loaded;
   stopped = false;
   clearTimeout(retryTimer);
@@ -140,11 +147,6 @@ export function connect() {
   ws = null;
   previous?.close();
   socketChanged(false);
-  if (newOwner) {
-    socketOwner = owner;
-    cursor = NO_CURSOR;
-    clearTimeout(sidebarTimer);
-  }
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const token = getToken();
   if (cold && token) {
@@ -160,6 +162,7 @@ export function connect() {
   ws = sock;
   const current = () => ws === sock && owner === credentialOwner();
   attemptAt = Date.now();
+  if (!drop?.restart || attemptAt - drop.at >= RESTART_FAST_MS) attempts++;
   timedOut = false;
   // it has this long to open, and as long again to say hello
   const deadline = () => {
@@ -229,9 +232,8 @@ export function connect() {
         clearTimeout(sidebarTimer);
         clearTimeout(handshakeTimer);
         // only now is it a good connection: a proxy can take the socket and say nothing, or drop it at once
-        retry = fastTries = stepFrom = failures = 0;
+        resetReconnect();
         hellos++;
-        back();
         set({ conn: "online", link: { ...state.link, nextTry: 0, restarting: false, networkUp: true, cause: "unknown" } });
       }
       consumer.receive(msg);
@@ -271,32 +273,35 @@ function closed(sock: WebSocket, code: number) {
     graceTimer = window.setTimeout(showDrop, Math.max(0, graceUntil(next) - now));
   }
   const since = drop ? now - drop.at : Infinity;
-  const fast = Boolean(drop?.restart) && since < RESTART_FAST_MS;
-  // the ordinary backoff counts its own attempts: after a restart's quick phase it starts again from the fast one
-  const wait = retryDelay(fast ? fastTries : retry - fastTries - stepFrom, Boolean(drop?.restart), since, Math.random());
-  if (fast) fastTries++;
-  retry++;
-  const conn = shownConn(drop, retry - 1, now);
+  const paused = attempts >= MAX_ATTEMPTS;
+  const fast = drop?.restart && since < RESTART_FAST_MS;
+  const wait = paused ? 0 : retryDelay(fast ? failures : backoff++, Boolean(drop?.restart), since, Math.random());
+  const conn = paused ? "offline" : shownConn(drop, drop ? failures : failures - 1, now);
   // what the pill's details say (the facts change on every attempt; only the pill and its details read them)
   // a timed-out attempt says so at once; otherwise the cause stays until the probe tells another
-  const link: ConnLink = { ...state.link, lastOnline: drop?.at ?? state.link.lastOnline, nextTry: now + wait, restarting: Boolean(drop?.restart) && now - (drop?.at ?? now) < RESTARTING_MS, cause: timedOut ? "timeout" : state.link.cause };
-  set(conn !== state.conn ? { conn, link } : { link }); // inside the grace: the page still looks online
-  retryTimer = window.setTimeout(connect, wait);
+  const link: ConnLink = {
+    ...state.link, lastOnline: drop?.at ?? state.link.lastOnline, paused, nextTry: paused ? 0 : now + wait,
+    restarting: !paused && !!drop?.restart && since < RESTARTING_MS,
+    cause: timedOut ? "timeout" : state.link.cause,
+  };
+  set({ conn, link });
+  if (!paused) retryTimer = window.setTimeout(connect, wait);
 }
 
 // The hub answered while it refused the socket: a browser can't read why a WebSocket handshake failed, so one ordinary
 // read asks. A credential it no longer takes (removed in Settings › Devices, or the hub forgot it) answers 401, which
 // api() hands to the sign-in page with "signed out" (App.tsx handleUnauthorized) instead of retrying as if the hub were
-// out of reach. The read's own failures change nothing: the socket keeps retrying.
+// out of reach. The read's own failures leave the retry schedule alone.
 const probeCredential = () => api("/machines", { timeout: 15_000 }).catch(() => {});
 
 // The grace is over and the socket is still not back: show it as before.
 function showDrop() {
   if (!drop || stopped || state.conn !== "online") return;
-  set({ conn: shownConn(drop, Math.max(0, retry - 1), Date.now()) });
+  set({ conn: shownConn(drop, failures, Date.now()) });
 }
 
-function back() {
+function resetReconnect() {
+  attempts = backoff = failures = 0;
   drop = null;
   clearTimeout(graceTimer);
 }
@@ -304,7 +309,7 @@ function back() {
 /** "Reconnect now" (the pill and its details): try now instead of waiting, and back off from the first step again. */
 export function reconnectNow() {
   if (stopped) return;
-  stepFrom = retry - fastTries;
+  attempts = backoff = 0;
   connect();
 }
 
@@ -320,8 +325,7 @@ export function disconnect() {
   clearTimeout(handshakeTimer);
   clearTimeout(resumeTimer);
   resumeTimer = undefined;
-  retry = fastTries = stepFrom = failures = 0;
-  back();
+  resetReconnect();
   const previous = ws;
   ws = null;
   previous?.close();
@@ -364,6 +368,7 @@ const FRESH_ATTEMPT_MS = 3_000;
 export function resumeSocket() {
   if (stopped) return;
   if (socketOwner !== credentialOwner()) return connect();
+  if (state.link.paused) return;
   const now = Date.now();
   const sock = ws;
   if (sock?.readyState === WebSocket.OPEN) {
@@ -379,7 +384,7 @@ export function resumeSocket() {
     }, RESUME_PROBE_MS);
     return;
   }
-  stepFrom = retry - fastTries;
+  backoff = 0;
   if (now - attemptAt >= FRESH_ATTEMPT_MS) return connect();
   // an attempt fresh enough: let it finish, or let one that just failed retry after the first step's wait
   if (!sock) {
@@ -399,8 +404,10 @@ if (typeof document !== "undefined") {
 }
 if (typeof window !== "undefined") {
   window.addEventListener("online", () => {
+    const recovered = !state.link.networkUp;
     set({ link: { ...state.link, networkUp: true } });
-    resumeSocket();
+    if (recovered && state.link.paused) reconnectNow();
+    else resumeSocket();
   });
   window.addEventListener("offline", () => set({ link: { ...state.link, networkUp: false } }));
 }

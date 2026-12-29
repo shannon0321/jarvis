@@ -41,6 +41,10 @@ onHubEvent("assistant_owner", (msg) => {
 
 const WELCOMED = "persona.welcome";
 
+export function finishWelcome() {
+  keepChoice(WELCOMED, "1");
+}
+
 /** Opens the welcome page instead of Main chat, once in this browser, when a fresh answer says that no name was ever chosen or that the
  *  assistant has none of its own. Decided once for each load: never over a link that was opened, never pulling back whoever went elsewhere. */
 export function useWelcome(route: Route) {
@@ -62,7 +66,6 @@ export function useWelcome(route: Route) {
     if (owner?.chosen && !record) return;
     decided.current = true;
     if (!owner || (owner.chosen && !record?.unnamed) || storedValue(WELCOMED)) return;
-    keepChoice(WELCOMED, "1");
     navigate({ name: "welcome" });
   }, [atMain, answer, record]);
 }

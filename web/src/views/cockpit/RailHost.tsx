@@ -163,7 +163,7 @@ export function StandingRail({ column, agent, chat }: RailProps) {
 
 /** Over the page for now: at its right edge, or on a phone all of the screen (`bar`: its), where the page under it takes no input.
  *  It takes the keyboard with it and gives it back. Esc is the way the history goes. */
-export function FloatingRail({ column, agent, chat, bar }: RailProps & { bar: Bar | null }) {
+export function FloatingRail({ column, agent, chat, bar, connection }: RailProps & { bar: Bar | null; connection?: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [opener] = useState(() => document.activeElement);
   const { panel } = column, phone = bar !== null;
@@ -191,6 +191,7 @@ export function FloatingRail({ column, agent, chat, bar }: RailProps & { bar: Ba
       aria-label={panel ? panelLabel(panel) : beside ? beside.view === "tasks" ? t("rooms-tasks.tasks_in_chat") : chatName || t("rooms-tasks.chat") : inspecting ? t("cockpit.inspector_title") : t("cockpit.rail")} tabIndex={-1}
       className={phone ? cx("z-30 bg-canvas!", PHONE_PAGE, (panel || !column.task || inspecting) && beside?.view !== "peek" && CLEAR_OF_EDGE)
         : cx("absolute top-14 right-3 bottom-3 z-20 flex max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[18px] bg-canvas shadow-sheet outline-none", panel ? "w-130" : "w-93")}>
+      {connection}
       <ColumnPage column={column} agent={agent} chat={chat} bar={bar} />
     </div>
   );

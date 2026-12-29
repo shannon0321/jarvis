@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import compatibilitySamples from "../../../spec/fixtures/wire/compatibility.json";
 import itemEventSamples from "../../../spec/fixtures/wire/item_events.json";
 import { appSocketReady, applyMachine, checkSocket, connect, disconnect, getState, HANDSHAKE_MS, listenSession, onAppSocket, onHello, onPrivateUIStream, onHubEvent, reconnectNow, refresh, reset, resumeSocket, send } from "./store";
+import { MAX_ATTEMPTS } from "./reconnect";
 import { offlineNow } from "./feedback";
 import { DECISIONS_CHANGED } from "./decisions";
 import { liveEntry, resetLive } from "./live";
@@ -857,6 +858,27 @@ describe("back in front or back on the network (resumeSocket)", () => {
     expect(FakeSocket.all.length).toBe(sockets + 1);
   });
 
+  it("bounds an outage across foreground events and resumes the same stream on explicit retry", () => {
+    online().drop();
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      resumeSocket();
+      failNext();
+    }
+    expect(getState()).toMatchObject({ conn: "offline", link: { paused: true, nextTry: 0 } });
+    expect(FakeSocket.all).toHaveLength(1 + MAX_ATTEMPTS);
+    resumeSocket();
+    connect();
+    vi.advanceTimersByTime(600_000);
+    expect(FakeSocket.all).toHaveLength(1 + MAX_ATTEMPTS);
+    reconnectNow();
+    expect(FakeSocket.all).toHaveLength(2 + MAX_ATTEMPTS);
+    expect(getState().link.paused).toBe(false);
+    expect(new URL(last().url).searchParams.get("event_seq")).toBe("5");
+    last().open();
+    last().push({ type: "hello", event_stream: "s1", event_seq: 5, resumed: true });
+    expect(appSocketReady()).toBe(true);
+  });
+
   it("manual reconnect bypasses the long wait and resets the next retry to step one", () => {
     const s = online();
     s.drop();
@@ -920,12 +942,15 @@ describe("a socket that opens without a hello", () => {
   it("and drops at once backs off instead of trying twice a second for ever", () => {
     connect();
     const until = Date.now() + 120_000;
-    while (Date.now() < until) {
+    while (Date.now() < until && !getState().link.paused) {
       last().open();
       last().drop();
-      vi.advanceTimersByTime(getState().link.nextTry - Date.now());
+      vi.advanceTimersByTime(Math.max(0, getState().link.nextTry - Date.now()));
     }
     expect(FakeSocket.all.length).toBeLessThan(20);
+    expect(FakeSocket.all).toHaveLength(MAX_ATTEMPTS);
+    expect(getState().link).toMatchObject({ paused: true, nextTry: 0 });
+    reconnectNow();
     last().open();
     last().push({ type: "hello", server_version: "v1", event_stream: "s1", event_seq: 5 });
     last().drop();

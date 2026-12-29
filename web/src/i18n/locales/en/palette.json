@@ -8,6 +8,7 @@
   "terminal": "Terminal",
   "no_commands": "No matching commands",
   "no_commands_hint": "Delete “>” to search sessions and terminals",
+  "tasks_failed": "Couldn’t search tasks.",
   "no_results": "Nothing found for “{query}”",
   "no_results_hint": "Try another word",
   "select": "Select",

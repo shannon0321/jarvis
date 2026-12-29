@@ -59,7 +59,7 @@ export function useMainPose(): PersonaState {
   const needs = useMissionPart((mission) => mission.needs.length > 0);
   return useStore((s) => {
     const phase = connPhase(s.conn, s.link);
-    if (away || phase === "unreachable" || phase === "no_network") return "offline";
+    if (away || phase === "unreachable" || phase === "paused" || phase === "no_network") return "offline";
     return needs ? "needs_you" : atWork(mainOf(s.assistant));
   });
 }

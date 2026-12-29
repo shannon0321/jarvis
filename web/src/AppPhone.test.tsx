@@ -29,7 +29,7 @@ import { setRail } from "./lib/cockpit";
 import { showSidebar } from "./lib/handoff";
 import { getPanel, openPanel } from "./lib/panel";
 import { navigate } from "./lib/router";
-import { getSession, refresh, reset } from "./lib/store";
+import { getSession, getState, refresh, reset } from "./lib/store";
 import type { Todo } from "./lib/todos";
 import { todoView } from "./test-support/todo-view";
 import { Dialog, Menu } from "./ui/atoms";
@@ -100,6 +100,24 @@ const down = async () => {
 };
 
 describe("one page at a time", () => {
+  it("keeps one reconnect action on the visible page when tasks cover the chat and after Back", async () => {
+    const state = getState();
+    Object.assign(state, { conn: "offline", link: { ...state.link, paused: true } });
+    await open("/");
+    const action = () => {
+      const buttons = document.querySelectorAll("[data-connection-reconnect]");
+      expect(buttons).toHaveLength(1);
+      expect(page().contains(buttons[0])).toBe(true);
+      expect(buttons[0].closest("[inert]")).toBeNull();
+    };
+    action();
+    await press(page().querySelector("[data-rail-toggle]"));
+    expect(page().matches("[data-rail=page]")).toBe(true);
+    action();
+    await landed(() => back()!.click());
+    action();
+  });
+
   it.each([["/", false], ["/s/mac/s1", false], ["/settings", true], ["/machines", true], ["/machines/mac", true]])("%s ends above the home indicator, by itself where its foot is a message box", async (path, clear) => {
     await open(path);
     expect(document.querySelector("main > :last-child")!.className.includes("safe-area-inset-bottom")).toBe(clear);

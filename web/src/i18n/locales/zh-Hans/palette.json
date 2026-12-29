@@ -8,6 +8,7 @@
   "terminal": "终端",
   "no_commands": "没有匹配的命令",
   "no_commands_hint": "删掉「>」可以搜索会话和终端",
+  "tasks_failed": "任务搜索失败。",
   "no_results": "没有找到「{query}」",
   "no_results_hint": "换个词试试",
   "select": "选择",
