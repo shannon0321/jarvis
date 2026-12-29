@@ -22,7 +22,7 @@ const wakeThinking = 10 * time.Second
 // wakeLocked keeps a detached result on its server across the prompt boundary.
 // A prompt can still be settling when the result arrives. The first model step
 // consumes it, in that prompt, a new owner's prompt, or the wake itself.
-func (r *Runtime) wakeLocked(s *row, n *native, prompt *turn, result, planner bool) *turn {
+func (r *Runtime) wakeLocked(s *row, n *native, prompt *turn, result *liveCall, planner bool) *turn {
 	id := s.SessionID
 	if r.natives[id] != n || r.stopped[id] {
 		return prompt
@@ -33,7 +33,7 @@ func (r *Runtime) wakeLocked(s *row, n *native, prompt *turn, result, planner bo
 		return prompt
 	}
 	if w == nil {
-		if !result && (!planner || s.ActiveTurn != nil) {
+		if result == nil && (!planner || s.ActiveTurn != nil) {
 			return prompt
 		}
 		w = newTurn(n, nil)
@@ -42,13 +42,18 @@ func (r *Runtime) wakeLocked(s *row, n *native, prompt *turn, result, planner bo
 		if s.ActiveTurn == nil {
 			s.WokeByTask, s.TurnErrorCode, s.TurnError, s.TurnErrorKind = true, "", "", ""
 		}
-	} else if result || planner || w.generation != awaitingPlanner {
+	} else if result != nil || planner || w.generation != awaitingPlanner {
 		w.silent.Reset(wakeSilence)
 	}
-	if result {
+	if result != nil {
 		w.generation = awaitingPlanner
+		// Results can coalesce. A call from an earlier input cannot
+		// replace the active prompt's claim on this wake.
+		if result.owner == s.ActiveTurn {
+			w.source = result.owner
+		}
 	} else if planner && w.generation == awaitingPlanner {
-		w.generation = awaitingUsage
+		w.generation, w.source = awaitingUsage, nil
 	}
 	if prompt != nil {
 		return prompt
@@ -90,21 +95,24 @@ func (r *Runtime) silentWake(id string, t *turn) {
 		r.mu.Unlock()
 		return
 	}
-	if r.liveLocked(id).runsInFront(t.calls) || r.hasPendingInteractionLocked(id) {
+	// Only the input that launched the detached work shares its timeout.
+	var held *turn
+	if p := r.activePromptLocked(id, t.n); p != nil && p.cursor == t.source {
+		held = p
+	}
+	work := r.liveLocked(id)
+	if work.runsInFront(t.calls) || r.hasPendingInteractionLocked(id) ||
+		held != nil && (work.runsInFront(held.calls) || len(work.children) != 0) {
 		t.silent.Reset(wakeSilence)
 		r.mu.Unlock()
 		return
 	}
 	var failure *turnFailure
-	var held *turn
 	if t.generation == awaitingPlanner {
 		failure = unobservedTurn()
-		// The result can arrive mid-reply. If neither usage nor a reply
-		// followed, the same silence bound ends that unfinished segment.
-		if p := r.activePromptLocked(id, t.n); p != nil && p.open && r.holdsPromptLocked(id) {
-			p.closed = true
-			held = p
-		}
+	}
+	if held != nil {
+		held.closed = true
 	}
 	after := r.endWakeLocked(id, false, failure)
 	r.mu.Unlock()

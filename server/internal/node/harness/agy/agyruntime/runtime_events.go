@@ -62,6 +62,7 @@ type turn struct {
 	calls        map[string]bool // its latest model step's calls that are not over
 	quiet        *time.Timer     // ends the turn once its reply has, while the CLI holds the prompt (releaseTurn), or a woke one (releaseWake)
 	silent       *time.Timer     // a woke turn's end when it says nothing more (silentWake)
+	source       *turnCursor     // prompt whose detached result this wake owns
 
 	observed atomic.Bool
 	refused  atomic.Bool
@@ -476,11 +477,15 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 	}
 	var res toolUpdateResult
 	if u.Kind == acp.UpdateToolCall || u.Kind == acp.UpdateToolCallUpdate {
-		res = r.liveLocked(id).tool(u, now)
+		var owner *turnCursor
+		if t != nil && (t.input >= 0 || r.wakes[id] == nil) {
+			owner = t.cursor
+		}
+		res = r.liveLocked(id).tool(u, now, owner)
 	}
 	// Until the native input appears, updates of an existing wake belong
 	// to that wake. They cannot prove the CLI accepted the new prompt.
-	if t != nil && t.input < 0 && (r.wakes[id] != nil || res.wake) {
+	if t != nil && t.input < 0 && (r.wakes[id] != nil || res.wake != nil) {
 		t = nil
 	}
 	if t != nil {
@@ -491,7 +496,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 	prior := cmp.Or(t, r.wakes[id])
 	continuing := u.Kind == acp.UpdateAgentChunk && prior != nil && prior.open
 	t = r.wakeLocked(&current, n, t, res.wake, planner && !continuing)
-	if t != nil && t.quiet != nil && (planner || res.wake && t.cursor == nil) {
+	if t != nil && t.quiet != nil && (planner || res.wake != nil && t.cursor == nil) {
 		t.quiet.Stop()
 		t.quiet = nil
 	}

@@ -78,6 +78,7 @@ type liveCall struct {
 	status     string
 	startedAt  time.Time
 	background bool
+	owner      *turnCursor // input that launched this call, nil for autonomous work
 	receipt    turnmodel.MCPReceipt
 	outputSeen bool
 	timer      string // the timer this schedule call armed
@@ -184,7 +185,7 @@ func (w *liveWork) compact() {
 }
 
 type toolUpdateResult struct {
-	wake        bool
+	wake        *liveCall
 	changed     bool
 	liveChanged bool
 	receipt     proto.Item
@@ -347,7 +348,7 @@ func (w *liveWork) bindSubagentOutput(spawn *subagentSpawn, u acp.SessionUpdate,
 }
 
 // tool applies a tool call update and reports whether the session's work changed.
-func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
+func (w *liveWork) tool(u acp.SessionUpdate, now time.Time, owner *turnCursor) toolUpdateResult {
 	before := w.seq
 	// A subagent's calls show that it runs; its commands and tools are its own.
 	if child := childConversation(u.ToolCallID); child != "" {
@@ -356,7 +357,7 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 	}
 	call := w.calls[u.ToolCallID]
 	if call == nil {
-		call = &liveCall{startedAt: now}
+		call = &liveCall{startedAt: now, owner: owner}
 		w.calls[u.ToolCallID] = call
 		// A command that runs while the agent moves on was sent to the background.
 		w.background(now, u.ToolCallID)
@@ -411,8 +412,8 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 		case call.timer == "" && len(call.input) != 0 && (handle != "" || call.status == acp.ToolInProgress):
 			call.timer = cmp.Or(handle, u.ToolCallID)
 			w.schedule(call.timer, call.input, now, now)
-		case finished && handle == "":
-			res.wake = call.timer != ""
+		case finished && handle == "" && call.timer != "":
+			res.wake = call
 			w.endTimer(call.timer, proto.TaskStatusCompleted, now)
 		}
 	case "send_message":
@@ -432,7 +433,7 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 		}
 	case "run_command":
 		if finished && call.background {
-			res.wake = true
+			res.wake = call
 			task := w.command(u.ToolCallID, call)
 			task.Status, task.ExitCode = proto.TaskStatusCompleted, commandExit(u.RawOutput)
 			if call.status == acp.ToolFailed || task.ExitCode != nil && *task.ExitCode != 0 {

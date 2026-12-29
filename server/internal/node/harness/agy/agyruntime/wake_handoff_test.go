@@ -307,3 +307,119 @@ func TestBackgroundResultCannotAcknowledgeUnappliedInput(t *testing.T) {
 		old.wantIdle(t, id, "completed after refusal")
 	})
 }
+
+func TestResultWithOnlyToolCallsHasBoundedHandoff(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		old := newFixture(t, nil)
+		defer old.close()
+		id, agent := old.started(t, nil)
+		old.stored(t)
+		old.prompted(t, agent, id, "Build", "start", 0)
+		agent.update(t, runs("slow", "make slow"))
+		agent.update(t, runs("fast", "make fast"))
+		agent.update(t, call(acp.UpdateToolCallUpdate, "fast", acp.ToolCompleted))
+		agent.update(t, usageOf(99))
+		synctest.Wait()
+		if s := old.session(id); len(s.Background) != 1 || s.Background[0].ID != "slow" {
+			t.Fatalf("background = %+v", s.Background)
+		}
+		agent.update(t, call(acp.UpdateToolCallUpdate, "slow", acp.ToolCompleted))
+		synctest.Wait()
+		next := old.beside(t)
+		defer next.close()
+		idleFor(wakeSilence - time.Second)
+		if _, err := old.r.Release(id); !errors.Is(err, harness.ErrBusy) || stopped(agent) {
+			t.Fatalf("released before the result was consumed: %v", err)
+		}
+		idleFor(time.Second)
+		if s := old.listed(t, id); s.Status != proto.StatusIdle || s.TurnErrorCode != turnUnobserved ||
+			s.TurnErrorKind != proto.TurnErrorTransient || s.TurnError == "" {
+			t.Errorf("at silence bound: status=%s fault=%q", s.Status, s.TurnErrorCode)
+		}
+		if old.session(id).hasInput() || len(old.host.of(proto.EventTurnEnded)) != 1 {
+			t.Error("the stalled prompt did not end exactly once")
+		}
+		idleFor(wakeSilence + time.Second)
+		old.r.settleQuietInputs()
+		moveAfterWake(t, old, next, id, agent, turnUnobserved)
+	})
+}
+
+func TestResultSilencePreservesNewerInput(t *testing.T) {
+	for _, order := range []string{"input before result", "input after result", "input queued behind stalled prompt"} {
+		t.Run(order, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				old := newFixture(t, nil)
+				defer old.close()
+				id, agent := old.started(t, nil)
+				old.stored(t)
+				first := old.prompted(t, agent, id, "Build", "start", 0)
+				agent.update(t, runs("slow", "make slow"))
+				if order == "input queued behind stalled prompt" {
+					agent.update(t, runs("fast", "make fast"))
+					agent.update(t, call(acp.UpdateToolCallUpdate, "fast", acp.ToolCompleted))
+				} else {
+					agent.chunk(t, acp.UpdateAgentChunk, "Building.")
+				}
+				agent.update(t, usageOf(99))
+				idleFor(wakeQuiet)
+				finish := func() {
+					agent.update(t, call(acp.UpdateToolCallUpdate, "slow", acp.ToolCompleted))
+					synctest.Wait()
+				}
+				if order != "input before result" {
+					finish()
+				}
+				second := old.prompted(t, agent, id, "Check progress", "owner", 4)
+				if order != "input queued behind stalled prompt" {
+					agent.reply(t, first.ID, map[string]any{"stopReason": acp.StopEndTurn})
+				}
+				if order == "input before result" {
+					finish()
+				}
+				next := old.beside(t)
+				defer next.close()
+				idleFor(wakeSilence + time.Second)
+				if s := old.session(id); s.ActiveTurn == nil || s.ActiveTurn.ClientMessage != "owner" || !s.ActiveApplied {
+					t.Fatalf("lost the owner's prompt: %+v", s.ActiveTurn)
+				}
+				if _, err := old.r.Release(id); !errors.Is(err, harness.ErrBusy) || stopped(agent) {
+					t.Fatalf("released the owner's prompt: %v", err)
+				}
+				agent.chunk(t, acp.UpdateAgentChunk, "Checked.")
+				agent.reply(t, second.ID, map[string]any{"stopReason": acp.StopEndTurn})
+				old.wantIdle(t, id, "after owner reply")
+				moveAfterWake(t, old, next, id, agent, "")
+			})
+		})
+	}
+}
+
+func TestResultSilenceWaitsForForegroundTool(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		old := newFixture(t, nil)
+		defer old.close()
+		id, agent := old.started(t, nil)
+		old.stored(t)
+		old.prompted(t, agent, id, "Build", "start", 0)
+		agent.update(t, runs("background", "make build"))
+		agent.update(t, runs("foreground", "make check"))
+		agent.update(t, call(acp.UpdateToolCallUpdate, "background", acp.ToolCompleted))
+		synctest.Wait()
+		next := old.beside(t)
+		defer next.close()
+		idleFor(wakeSilence)
+		if s := old.session(id); s.ActiveTurn == nil || s.TurnErrorCode != "" || s.Facets.TurnPhase != proto.TurnPhaseExecuting {
+			t.Errorf("while command runs: active=%v fault=%q phase=%s", s.hasInput(), s.TurnErrorCode, s.Facets.TurnPhase)
+		}
+		agent.update(t, call(acp.UpdateToolCallUpdate, "foreground", acp.ToolCompleted))
+		// Output arriving separately does not put a finished call back in flight.
+		agent.update(t, call(acp.UpdateToolCallUpdate, "background", "", map[string]any{"rawOutput": map[string]int{"exit_code": 0}}))
+		idleFor(wakeSilence)
+		old.wantIdle(t, id, "after the foreground tool and silence")
+		moveAfterWake(t, old, next, id, agent, turnUnobserved)
+	})
+}
