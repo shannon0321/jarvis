@@ -1,5 +1,5 @@
 // One Single Unified Tree for BOTH parent goals (`UnifiedGoalTree`) and single tasks (`UnifiedSingleTree`):
-// - Unique Root: dedicated Supervisor Agent when assigned, else Main Conversation (`主对话`) acting as supervisor.
+// - A shared subtask starts at its workers. A goal or an independently supervised task starts at its supervisor.
 // - Strict 3-tier gravity ordering applied recursively to tasks AND collaborating sub-agents:
 //   Top (Running, pinned on flat --rail-tint ground) -> Lower (Waiting) -> Most Bottom (Completed, green check).
 // - Every row is a task or an Agent. What waits and what is over folds behind a dot each at the end of its owner's line
@@ -10,24 +10,21 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { agentKey } from "../../lib/agent-role";
-import { runsOn } from "../../lib/agent-runs";
 import { useTeamNames } from "../../lib/agent-title";
 import { batonOf, partsOf } from "../../lib/baton";
 import { exitsPlay, prefersReducedMotion } from "../../lib/busy-motion";
 import { setWhole, useCockpit } from "../../lib/cockpit";
 import { useScopedTodos } from "../../lib/current-assistant";
-import type { GoalCheck } from "../../lib/goal-check";
-import { openTask } from "../../lib/handoff";
-import { mainHasIt, waitsForOwner, type MissionNeed, type MissionRow } from "../../lib/mission";
+import { assignedChecker } from "../../lib/goal-check";
+import type { TaskSupervisor } from "../todos/TaskSupervisor";
+import { mainHasIt, waitsForOwner, type MissionRow } from "../../lib/mission";
 import { useModelLists } from "../../lib/session-models";
 import { useStore } from "../../lib/store";
-import type { AgentPart, calledIn, TaskTeam as Team } from "../../lib/task-tree";
+import type { TaskTeam as Team } from "../../lib/task-tree";
 import { ownerAgent } from "../../lib/todo-members";
-import type { TodoPlace } from "../../lib/todo-place";
 import { handedIn } from "../../lib/todo-supervisor";
-import type { TodoSupervisionLog } from "../../lib/todo-view-wire";
 import { closedUndone, todoClosedAt, type SessionLookup, type Todo } from "../../lib/todos";
-import { dotsRoom, memberAgentsList, subtaskMembers, type ClassifiedMember, type SubtaskMembers } from "../../lib/unified-tree";
+import { dotsRoom, memberAgentsList, subtaskMembers, teamMembers, workerBranches, type ClassifiedMember, type SubtaskMembers } from "../../lib/unified-tree";
 import { waitChainOf, type WaitUpstream } from "../../lib/wait-chain";
 import { waitLine } from "../../lib/waits";
 import { cx } from "../../ui/atoms";
@@ -37,7 +34,7 @@ import { useLookOf, useMission } from "./mission-context";
 import type { AgentRef } from "./rail-context";
 import { isOn } from "./rail-rows";
 import { Mark } from "./Row";
-import { CollabBranchUnits, FoldDots, SingleWorkerRow, TreeGroupRow, TreePartRow, TreeRewokenAgentRow, TreeRoot, treeRootRenderKey } from "./TreeRows";
+import { CollabBranchUnits, FoldDots, SingleWorkerRow, TreeGroupRow, TreePartRow, TreeRewokenAgentRow, TreeRoot, TreeMenu } from "./TreeRows";
 import { useFinishedHold, type OpenTier } from "./use-finished-hold";
 import "./unified-tree.css";
 
@@ -73,12 +70,7 @@ export interface UnifiedGoalTreeProps {
   row: MissionRow;
   rows: ReadonlyMap<string, MissionRow>;
   team: Team;
-  named: ReturnType<typeof calledIn>;
-  goal?: GoalCheck;
-  asks: readonly MissionNeed[];
-  log?: TodoSupervisionLog;
-  reading: boolean;
-  place: TodoPlace;
+  supervisor: TaskSupervisor;
   now: number;
   lookup: SessionLookup;
   agent?: AgentRef;
@@ -121,7 +113,7 @@ const heldIn = (ownerId: string, helpers: readonly ClassifiedMember[]) => helper
  * root's dots, the Waiting ones (+ recursive collabs) and then the Completed ones (green ✓) at the very bottom. A subtask
  * with subtasks of its own, a topic, is one node that opens them where it stands, in the same order.
  */
-export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log, reading, place, now, lookup, agent, header, headerKey, footer }: UnifiedGoalTreeProps) {
+export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup, agent, header, headerKey, footer }: UnifiedGoalTreeProps) {
   const lookOf = useLookOf();
   const { online, needs } = useMission();
   const { whole } = useCockpit();
@@ -406,12 +398,8 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   const spacer = (list: readonly MissionRow[], shown: readonly MissionRow[]) =>
     shown.length < list.length && <div aria-hidden style={{ height: `${(list.length - shown.length) * DONE_ROW_ESTIMATE_PX}px` }} />;
 
-  // Root identity: Supervisor Agent if assigned, else Main Conversation.
-  const lead = team.checks?.agent ?? goal?.lead;
-  const checksPart: AgentPart | undefined = team.checks ?? (lead ? { agent: lead, does: "", at: "waits", checks: true } : undefined);
-  const leadComputer = checksPart ? machines.find((m) => m.id === checksPart.agent.machine_id)?.name ?? "" : "";
-  const leadRuns = checksPart ? runsOn(checksPart.agent, lookup(checksPart.agent.machine_id, checksPart.agent.session_id), leadComputer) : undefined;
-  const rootCurrent = Boolean(checksPart && agent?.mid === checksPart.agent.machine_id && agent.sid === checksPart.agent.session_id);
+  const assistant = useStore((s) => s.assistant);
+  const topicCheckers = new Map(topics.map(({ id, todo }) => [id, assignedChecker(todo!, assistant)]));
 
   // Every fold of the tree, for the root's menu: the root's, any healthy-running folds, each topic's, and each subtask's that holds helpers.
   const folds = [
@@ -421,7 +409,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     ...topics.flatMap((topic) => topicRuns.get(topic.id)!.hasFold ? [topicRuns.get(topic.id)!.foldKey] : []),
     ...[...effectiveMembers].flatMap(([partId, m]) => folded(m).length ? [`x:${partId}`] : []),
   ];
-  const setAll = folds.length ? (open: boolean) => () => { for (const key of folds) setFold(key, open); } : undefined;
+  const setAll = (open: boolean) => { for (const key of folds) setFold(key, open); };
 
   const collabSig = (p: MissionRow) => {
     const m = effectiveMembers.get(p.id);
@@ -431,9 +419,6 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
     return r || hidden.length ? `[${r};${f}]` : "";
   };
 
-  // Key on what the root AND open subtask rows actually render so any height change (e.g. handed-in, verdict, lost wait
-  // reason) triggers a smooth Glide transaction instead of a raw jump (G4).
-  const rootSig = treeRootRenderKey({ todo, checks: checksPart, goal, asks, log, reading });
   const partHeightSig = (p: MissionRow, tier: "run" | "wait") => {
     const lk = lookOf(p);
     const baton = batonOf(p, lk.state, todos);
@@ -457,7 +442,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
   const rootRunSig = `${rootRun.head.map((p) => rowSig(p, "run")).join(",")}${rootRun.hasFold ? (rootRun.open ? `+O:${rootRun.extra.map((p) => rowSig(p, "run")).join(",")}` : `+h:${rootRun.hidden.length}`) : ""}`;
   const order = [
     headerKey ?? "",
-    rootSig,
+    supervisor.name, supervisor.meta,
     rootRunSig,
     shownAgents.map((a) => `${a.id}:${a.afterClose ? "c" : ""}:${a.away ? "a" : ""}`).join(","),
     rootOpen ? `W:${waiting.map((p) => rowSig(p, "wait")).join(",")};D:${over.slice(0, DONE_FIRST_BATCH).map((p) => p.group ? rowSig(p, "wait") : p.id).join(",")}` : `s:${rootHidden.length}`,
@@ -491,7 +476,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
           {/* the stem stands only where a row hangs from it; its mark stays the trunk's anchor while any is folded */}
           {collabs && (collabs.runningHelpers.length > 0 || open && hidden.length > 0) && <span aria-hidden className="ut-child-stem" />}
           <TreePartRow
-            part={part} tier={tier} now={now} agent={agent} lookup={lookup}
+            part={part} parent={topicCheckers.get(part.todo!.part_of ?? "") ?? supervisor} tier={tier} now={now} agent={agent} lookup={lookup}
             freshDone={tier !== "done" && held.has(part.id)} hasChildBranch={Boolean(collabs)} waits={waitChains.get(part.id)}
           />
           <FoldDots foldKey={fold} marks={marks} open={open} onToggle={() => setFold(fold, !open)} />
@@ -625,14 +610,10 @@ export function UnifiedGoalTree({ todo, row, rows, team, named, goal, asks, log,
           <div data-ground="run" data-ground-box="" aria-hidden className="ut-ground" />
           <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-holds={rootHidden.length && !rootOpen ? rootHidden.flatMap(hiddenIn).join(" ") : undefined} data-has-dots={dotsRoom(rootMarks)} className="ut-u">
             {(running.length + shownAgents.length > 0 || rootSheet) && <span aria-hidden className="ut-root-stem" />}
-            <TreeRoot
-              todo={todo} checks={checksPart} goal={goal} asks={asks} log={log} reading={reading} place={place} now={now}
-              named={named} busy={running.length > 0 || team.rows.some(({ at }) => at === "works")} current={rootCurrent}
-              runs={leadRuns} lookup={lookup} online={online}
-              fold={{ foldKey: rootFold, marks: rootMarks, open: rootOpen, onToggle: () => setFold(rootFold, !rootOpen) }}
-              onExpandAll={setAll?.(true)}
-              onCollapseAll={setAll?.(false)}
-            />
+            <TreeRoot supervisor={supervisor} busy={running.length > 0 || team.rows.some(({ at }) => at === "works")} selected={agent} lookup={lookup} online={online}>
+              <FoldDots foldKey={rootFold} marks={rootMarks} open={rootOpen} onToggle={() => setFold(rootFold, !rootOpen)} />
+              {folds.length > 0 && <TreeMenu onAll={setAll} />}
+            </TreeRoot>
           </div>
 
           {running.length + shownAgents.length > 0 && (
@@ -688,41 +669,27 @@ export interface UnifiedSingleTreeProps {
   todo: Todo;
   task: MissionRow;
   team: Team;
-  named: ReturnType<typeof calledIn>;
+  supervisor: TaskSupervisor;
   checked: boolean;
-  asks: readonly MissionNeed[];
-  log?: TodoSupervisionLog;
-  reading: boolean;
-  place: TodoPlace;
   now: number;
   online: boolean;
   lookup: SessionLookup;
   agent?: AgentRef;
-  root?: Todo;
-  header?: ReactNode;
+  header: (controls?: ReactNode, branch?: boolean, holds?: string) => ReactNode;
   headerKey?: string;
   footer?: ReactNode;
   /** What the page's band says the task waits for, which its worker's line does not repeat. */
   waits?: readonly WaitUpstream[];
 }
 
-/**
- * Unified single tree for a standalone or subtask page (`!group`):
- * Uses the exact same grammar as `UnifiedGoalTree` — unique Root (Supervisor Agent or Main Conversation) connected to
- * primary worker(s) and recursive 3-tier collaborating sub-agents (Running on top -> Waiting, then Completed, behind the
- * dots of who brought them in).
- */
-export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log, reading, place, now, online, lookup, agent, root, header, headerKey, footer, waits }: UnifiedSingleTreeProps) {
+/** A worker page keeps its own supervisor root unless the parent already shows that session. */
+export function UnifiedSingleTree({ todo, task, team, supervisor, checked, now, online, lookup, agent, header, headerKey, footer, waits }: UnifiedSingleTreeProps) {
   const { whole } = useCockpit();
-  const todos = useScopedTodos();
   const machines = useStore((s) => s.machines);
   useModelLists();
 
   const treeRef = useRef<HTMLElement>(null);
-  const members = useMemo(
-    () => subtaskMembers(todo, todos, task, { asking: asks.length > 0, live: task.running || Boolean(task.goesOn), lookup, online }, machines),
-    [todo, todos, task, asks.length, lookup, online, machines],
-  );
+  const members = teamMembers(team, task, { lookup, online }, machines);
 
   // 700 ms DrawnTick hold for collaborating sub-agents transitioning Running/Waiting -> Completed (Scene 11!).
   const { openTiers, doneSet } = useMemo(() => {
@@ -770,164 +737,97 @@ export function UnifiedSingleTree({ todo, task, team, named, checked, asks, log,
   const heldKeys = useMemo(() => new Set(held.keys()), [held]);
 
   // Pure personal reminders with zero agents and zero supervision still participate in `<Glide tree>` for heading motion.
-  const hasTree = checked || effective.workers.length > 0 || effective.runningHelpers.length > 0 || effective.waitingHelpers.length > 0 || effective.doneHelpers.length > 0 || effective.endedWorkers.length > 0;
+  const hasTree = checked || allList.length > 0;
   if (!hasTree) {
     return (
       <Glide tree order={headerKey ?? ""} className="ut-tree">
-        {header}
+        {header()}
         {footer && <div data-flip="task-body" className="ut-u mx-2">{footer}</div>}
       </Glide>
     );
   }
 
-  const soleWorker = effective.workers.length === 1 ? effective.workers[0] : undefined;
-  const hasCollabs = effective.runningHelpers.length > 0 || effective.waitingHelpers.length > 0 || effective.doneHelpers.length > 0;
-
-  const checksPart = team.checks;
-  const leadComputer = checksPart ? machines.find((m) => m.id === checksPart.agent.machine_id)?.name ?? "" : "";
-  const leadRuns = checksPart ? runsOn(checksPart.agent, lookup(checksPart.agent.machine_id, checksPart.agent.session_id), leadComputer) : undefined;
-  const rootCurrent = Boolean(checksPart && agent?.mid === checksPart.agent.machine_id && agent.sid === checksPart.agent.session_id);
-
-  // The helpers that wait or are through fold behind the dots of who brought them in: the sole worker, else the root,
-  // which holds the closed workers too. Its dots open by themselves where no one under it is at work or there to be seen,
-  // and either fold where it holds the Agent in the middle of the page. A press stands.
+  const { workers, endedWorkers: ended } = effective;
   const focus = agent && `${agent.mid}/${agent.sid}`;
-  const holdsFocus = (held: readonly ClassifiedMember[]) => held.some((h) => h.key === focus);
-  const helpers = folded(effective), ended = effective.endedWorkers;
-  const workerHidden = soleWorker ? helpers : [], rootHidden = soleWorker ? ended : [...helpers, ...ended];
-  const workerFold = soleWorker ? `x:worker:${soleWorker.key}` : "", rootFold = `x:root:${todo.id}`;
-  const workerOpen = foldOpen(whole, workerFold, holdsFocus(workerHidden));
-  const rootOpen = foldOpen(whole, rootFold, effective.workers.length + effective.runningHelpers.length === 0 || holdsFocus(rootHidden));
-  const rootSheet = rootOpen && rootHidden.length > 0;
-  const workerMarks = workerHidden.map((h) => h.mark), rootMarks = rootHidden.map((h) => h.mark);
-  const folds = [...workerHidden.length ? [workerFold] : [], ...rootHidden.length ? [rootFold] : []];
-  const setAll = folds.length ? (open: boolean) => () => { for (const key of folds) setFold(key, open); } : undefined;
+  const holdsFocus = (rows: ClassifiedMember[]) => rows.some((m) => m.key === focus);
+  const { shared } = supervisor;
+  const up = shared ? "task-heading" : "root";
 
-  const rootSig = treeRootRenderKey({ todo, checks: checksPart, asks, log, reading });
-  const order = [
-    headerKey ?? "",
-    rootSig,
-    effective.workers.map((w) => `${w.key}:${w.mark}:${w.row.failed ? "f" : ""}:${soleWorker && handedIn(todo) ? "h" : ""}`).join(","),
-    effective.runningHelpers.map((h) => h.key).join(","),
-    workerOpen ? `O:${workerHidden.map((h) => h.key).join(",")}` : `s:${workerHidden.length}`,
-    rootOpen ? `O:${rootHidden.map((h) => h.key).join(",")}` : `s:${rootHidden.length}`,
-    dotsRoom(rootMarks),
-  ].join("|");
-
-  // what stands on the root's trunk after its workers
-  const afterWorkers = !soleWorker && effective.runningHelpers.length > 0 || rootSheet || Boolean(root);
-  const collabParentUp = soleWorker ? `worker:${soleWorker.key}` : "root";
+  const { workers: groups, loose } = workerBranches(team, effective);
+  const branches = groups.map(({ worker, members }) => {
+    const hidden = folded(members), key = `x:worker:${worker.key}`;
+    return { worker, members, hidden, key, open: foldOpen(whole, key, holdsFocus(hidden)) };
+  });
+  const hidden = folded(loose), rootHidden = [...hidden, ...ended];
+  const rootFold = `x:root:${todo.id}`;
+  const rootOpen = foldOpen(whole, rootFold, !workers.length && !loose.runningHelpers.length || holdsFocus(rootHidden));
+  const after = loose.runningHelpers.length > 0 || rootOpen && rootHidden.length > 0;
+  const direct = shared && workers.length === 1 && !after;
+  const folds = branches.filter((b) => b.hidden.length).map((b) => b.key);
+  if (rootHidden.length) folds.push(rootFold);
+  const controls = <>
+    <FoldDots foldKey={rootFold} marks={rootHidden.map((h) => h.mark)} open={rootOpen} onToggle={() => setFold(rootFold, !rootOpen)} />
+    {folds.length > 0 && <TreeMenu onAll={(open) => { for (const key of folds) setFold(key, open); }} />}
+  </>;
+  const holds = !rootOpen && rootHidden.length ? [...heldIn(todo.id, hidden), ...ended.map((w) => `worker:${w.key}`)].join(" ") : undefined;
+  const order = [headerKey, shared, supervisor.name, supervisor.meta, rootOpen, ...names,
+    ...branches.flatMap((b) => [b.key, b.open, b.worker.mark, b.hidden.length]),
+    ...allList.map(({ agent }) => agentKey(agent)), ...effective.runningHelpers.map((h) => h.key)].join("|");
+  const workerRow = (w: ClassifiedMember, hasCollabs: boolean) => (
+    <SingleWorkerRow member={w} displayName={nameOf(w)} depth={direct ? 0 : 1}
+      sole={!w.row.ended && workers.length === 1} taskTitle={todo.title}
+      current={agent?.mid === w.row.agent.machine_id && agent.sid === w.row.agent.session_id}
+      online={online} now={now} hasCollabs={hasCollabs}
+      since={handedIn(todo) ? todo.supervision?.pending_since ?? todo.supervision?.progress?.at : undefined}
+      told={Boolean(waits?.length) && w.ownWait?.kind === "agent"} />
+  );
   const endedRows = ended.length > 0 && (
     <div data-task-ended>
       {ended.map((w, i) => (
-        <div key={w.key} data-flip={`worker:${w.key}`} data-up="root" data-d="1" data-zone="run" data-last={!root && i === ended.length - 1 ? "" : undefined} data-elbow-y="10.5" className="ut-u">
-          <SingleWorkerRow
-            member={w}
-            displayName={nameOf(w)}
-            showName
-            taskTitle={todo.title}
-            current={Boolean(agent?.mid === w.row.agent.machine_id && agent.sid === w.row.agent.session_id)}
-            online={online}
-            now={now}
-            hasCollabs={false}
-          />
+        <div key={w.key} data-flip={`worker:${w.key}`} data-up={up} data-d="1" data-zone="run" data-last={i === ended.length - 1 ? "" : undefined} className="ut-u">
+          {workerRow(w, false)}
         </div>
       ))}
     </div>
   );
 
+  const peers = shared && !direct && (workers.length > 0 || after);
   return (
     <section ref={treeRef} data-task-team aria-label={t("cockpit.team")}>
       <Glide tree order={order} className="ut-tree">
-        {header}
-        <div className="ut-run-wrap mx-2">
+        {shared ? header(folds.length ? controls : null, peers, holds) : header()}
+        <div className="ut-run-wrap mx-2" data-peers={peers || undefined}>
           <div data-ground="run" data-ground-box="" aria-hidden className="ut-ground" />
-          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-holds={rootHidden.length && !rootOpen ? [...soleWorker ? [] : heldIn(todo.id, helpers), ...ended.map((w) => `worker:${w.key}`)].join(" ") : undefined} data-has-dots={dotsRoom(rootMarks)} className="ut-u">
-            {(effective.workers.length > 0 || afterWorkers) && <span aria-hidden className="ut-root-stem" />}
-            <TreeRoot
-              todo={todo} checks={checksPart} asks={asks} log={log} reading={reading} place={place} now={now}
-              named={named} busy={team.rows.some(({ at }) => at === "works")} current={rootCurrent}
-              runs={leadRuns} lookup={lookup} online={online}
-              fold={{ foldKey: rootFold, marks: rootMarks, open: rootOpen, onToggle: () => setFold(rootFold, !rootOpen) }}
-              onExpandAll={setAll?.(true)}
-              onCollapseAll={setAll?.(false)}
-            />
-          </div>
-
+          {!shared && <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-holds={holds} className="ut-u">
+            {(workers.length > 0 || after) && <span aria-hidden className="ut-root-stem" />}
+            <TreeRoot supervisor={supervisor} busy={team.rows.some(({ at }) => at === "works")} selected={agent} lookup={lookup} online={online}>
+              {controls}
+            </TreeRoot>
+          </div>}
           <div data-task-people>
-            {effective.workers.map((w, i) => {
-              const sole = w === soleWorker, attachCollabs = sole && hasCollabs;
-              return (
-                <div
-                  key={w.key}
-                  data-flip={`worker:${w.key}`}
-                  data-up="root"
-                  data-d="1"
-                  data-zone="run"
-                  data-last={!afterWorkers && i === effective.workers.length - 1 ? "" : undefined}
-                  data-elbow-y="10.5"
-                  data-holds={sole && workerHidden.length && !workerOpen ? heldIn(todo.id, workerHidden).join(" ") : undefined}
-                  data-has-dots={sole ? dotsRoom(workerMarks) : undefined}
-                  className="ut-u"
-                >
-                  {attachCollabs && (effective.runningHelpers.length > 0 || workerOpen && workerHidden.length > 0) && <span aria-hidden className="ut-child-stem" />}
-                  <SingleWorkerRow
-                    member={w}
-                    displayName={nameOf(w)}
-                    showName={!(soleWorker && w.four.some(Boolean))}
-                    taskTitle={todo.title}
-                    current={Boolean(agent?.mid === w.row.agent.machine_id && agent.sid === w.row.agent.session_id)}
-                    online={online}
-                    now={now}
-                    since={soleWorker && handedIn(todo) ? todo.supervision?.pending_since ?? todo.supervision?.progress?.at : undefined}
-                    hasCollabs={attachCollabs}
-                    told={Boolean(waits?.length) && w.ownWait?.kind === "agent"}
-                  />
-                  {sole && <FoldDots foldKey={workerFold} marks={workerMarks} open={workerOpen} onToggle={() => setFold(workerFold, !workerOpen)} />}
+            {branches.map(({ worker, members, key, open, hidden }, i) => {
+              const last = !after && i === workers.length - 1;
+              const visible = members.runningHelpers.length > 0 || open && hidden.length > 0;
+              const marks = hidden.map((h) => h.mark);
+              const flip = `worker:${worker.key}`;
+              return <Fragment key={worker.key}>
+                <div data-flip={flip} data-up={direct ? undefined : up} data-d={direct ? 0 : 1} data-zone="run"
+                  data-last={!direct && last ? "" : undefined} data-holds={hidden.length && !open ? heldIn(todo.id, hidden).join(" ") : undefined}
+                  data-has-dots={dotsRoom(marks)} className="ut-u ut-worker">
+                  {visible && <span aria-hidden className="ut-child-stem" />}
+                  {workerRow(worker, visible || hidden.length > 0)}
+                  <FoldDots foldKey={key} marks={marks} open={open} onToggle={() => setFold(key, !open)} />
                 </div>
-              );
+                {visible && <CollabBranchUnits ownerId={todo.id} foldKey={key} taskTitle={todo.title} members={members}
+                  parentUp={flip} depth={direct ? 1 : 2} zone="run" ancestorRails={last ? [] : ["var(--ut-x0)"]}
+                  open={open} agent={agent} online={online} now={now} heldDone={heldKeys} />}
+              </Fragment>;
             })}
-
-            {(hasCollabs || !soleWorker && ended.length > 0) && (
-              <CollabBranchUnits
-                ownerId={todo.id}
-                foldKey={soleWorker ? workerFold : rootFold}
-                taskTitle={todo.title}
-                members={effective}
-                parentUp={collabParentUp}
-                depth={soleWorker ? 2 : 1}
-                zone="run"
-                ancestorRails={soleWorker && (rootSheet || root) ? ["var(--ut-x0)"] : []}
-                followed={!soleWorker && Boolean(root)}
-                open={soleWorker ? workerOpen : rootOpen}
-                after={!soleWorker && endedRows}
-                agent={agent}
-                online={online}
-                now={now}
-                heldDone={heldKeys}
-              />
-            )}
+            {after && <CollabBranchUnits ownerId={todo.id} foldKey={rootFold} taskTitle={todo.title} members={loose}
+              parentUp={up} depth={1} zone="run" ancestorRails={[]} open={rootOpen} after={endedRows}
+              agent={agent} online={online} now={now} heldDone={heldKeys} />}
           </div>
-
-          {soleWorker && rootSheet && (
-            <div data-sheet={rootFold} data-zone="run" className="ut-sheet">{endedRows}</div>
-          )}
-
-          {root && (
-            <div data-flip={`sup-root:${root.id}`} data-up="root" data-d="1" data-zone="run" data-last="" data-elbow-y="10.5" className="ut-u">
-              <button
-                type="button"
-                data-open-todo={root.id}
-                data-rail-stop
-                onClick={() => openTask(root.id, root.title)}
-                className="ut-branch-head text-accent-ink!"
-              >
-                <span className="min-w-0 truncate text-label">{t("todos.supervised_by", { title: root.title })}</span>
-              </button>
-            </div>
-          )}
         </div>
-
         {footer && <div data-flip="task-body" className="ut-u mx-2">{footer}</div>}
       </Glide>
     </section>

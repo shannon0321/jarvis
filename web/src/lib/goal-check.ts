@@ -1,16 +1,12 @@
-// Who checks a goal's subtasks, for its page's first line and the end of its row. Its own file: the list is on the first screen.
+// The checker of a goal and the open subtasks assigned to that checker.
 import { agentKey } from "./agent-role";
-import { latestReview, type TaskReview } from "./supervision";
-import { timeMs } from "./times";
 import { ancestorsOf, descendantsOf } from "./todo-parts";
 import { parseSupervisorRef, supervisingConversation, supervisorOf } from "./todo-supervisor";
+import type { TodoRunRef } from "./todo-view-wire";
 import { isCancelled, type Todo, type TodoAgent } from "./todos";
 import type { AssistantInfo, TodoConversationRef } from "./types";
 
-/** Who checks an open goal's parts now, its supervisor Agent (`lead`) or else Main, how many of the open ones, and the latest verdict
- *  any of them has had. A topic among the parts is read by its own, and one without a supervisor Agent of its own has the goal's
- *  where that one checks them. Nothing for a goal that is over, or whose parts nobody checks and none was concluded of. */
-export interface GoalCheck { lead?: TodoAgent; conversation?: TodoConversationRef; count: number; latest?: { todoId: string; title: string; review: TaskReview } }
+export interface GoalCheck { lead?: TodoAgent; conversation?: TodoConversationRef; count: number }
 
 export function goalCheck(todo: Todo, todos: readonly Todo[], assistant: AssistantInfo | null = null): GoalCheck | undefined {
   if (todo.done_at) return undefined;
@@ -19,15 +15,27 @@ export function goalCheck(todo: Todo, todos: readonly Todo[], assistant: Assista
   const lead = supervisorOf(todo) ?? ancestorsOf(todo, todos).filter((goal) => !goal.done_at).map(supervisorOf)
     .find((agent) => agent && under.some((part) => part.supervision?.supervisor === agentKey(agent)));
   const ref = lead && agentKey(lead);
-  let count = 0, latest: GoalCheck["latest"];
-  const conversations = new Map<string, TodoConversationRef | undefined>();
-  for (const part of under) {
-    const by = part.supervision?.supervisor, review = latestReview(part.supervision);
-    if (!part.done_at && by && !topics.has(part.id) && (ref ? by === ref : !parseSupervisorRef(by))) {
-      count++;
-      if (!ref && !conversations.has(by)) conversations.set(by, supervisingConversation(part, assistant));
-    }
-    if (review && timeMs(review.at) > timeMs(latest?.review.at)) latest = { todoId: part.id, title: part.title, review };
-  }
-  return count || latest ? { lead, count, latest, conversation: conversations.size === 1 ? conversations.values().next().value : undefined } : undefined;
+  const open = under.filter((part) => !part.done_at && !topics.has(part.id) && part.supervision?.supervisor);
+  if (lead) return { lead, count: open.filter((part) => part.supervision?.supervisor === ref).length };
+
+  const chats = open.filter((part) => !parseSupervisorRef(part.supervision?.supervisor));
+  const first = chats[0];
+  const conversation = supervisingConversation(todo, assistant) ?? (first && chats.every((part) =>
+    part.supervision!.supervisor === first.supervision!.supervisor) ? supervisingConversation(first, assistant) : undefined);
+  const count = conversation ? chats.filter((part) => part.supervision!.supervisor === conversation.conversation_id).length : chats.length;
+  return count ? { lead, conversation, count } : undefined;
+}
+
+export interface Checker { agent?: TodoRunRef & Pick<TodoAgent, "agent" | "cwd">; conversation?: TodoConversationRef }
+
+/** Current assignment only. An acceptance can belong to a different session after a handoff. */
+export function assignedChecker(todo: Todo, assistant: AssistantInfo | null, goal?: GoalCheck): Checker {
+  const agent = goal?.lead ?? supervisorOf(todo);
+  const conversation = supervisingConversation(todo, assistant) ?? goal?.conversation;
+  return { agent: agent ?? (!conversation ? parseSupervisorRef(todo.supervision?.supervisor) : undefined), conversation };
+}
+
+export function sameChecker(a: Checker, b: Checker): boolean {
+  if (a.agent || b.agent) return !!a.agent && !!b.agent && agentKey(a.agent) === agentKey(b.agent);
+  return !!a.conversation?.conversation_id && a.conversation.conversation_id === b.conversation?.conversation_id;
 }

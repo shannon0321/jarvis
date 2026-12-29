@@ -83,7 +83,7 @@ describe("a task without parts", () => {
   it("is its name, what its Agent runs on, what it must meet, a record behind a line, and one box; nothing an Agent said or its live step", async () => {
     await open([{ ...building, notes: "Mind the old clients" }], [session("work", "working", { activity: "npm run build" }), session("lead", "idle")]);
     expect([...host.querySelectorAll("h2")].map((el) => el.textContent)).toEqual(["Task t"]);
-    expect([checks()!.textContent, people().map((el) => el.textContent)]).toEqual([t("todos.verdict_by_agent"), ["MacBook · w"]]);
+    expect([checks()!.textContent, people().map((el) => el.textContent)]).toEqual(["Title of lead" + t("cockpit.role_supervisor"), ["Title of workMacBook · w"]]);
     expect(host.innerHTML).not.toContain("said this");
     // what it must meet stands open, what was written down is a click away
     expect(fold("todo-section-criteria")!.textContent).toBe(t("todos.detail_criteria") + t("todos.criteria_checked", { count: "0/1" }));
@@ -96,7 +96,7 @@ describe("a task without parts", () => {
     expect(q("[data-task-parts], [role=tablist], header [aria-label]")).toBeNull();
   });
 
-  it("never says the title of the one that does the work, which its tip has, and tells several apart by theirs", async () => {
+  it("omits a repeated task title and tells several workers apart", async () => {
     await open([building], [session("work", "working", { title: "Task  t", activity: "npm run build" }), session("lead", "idle")]);
     expect([people()[0].textContent, people()[0].title]).toEqual(["MacBook · w", "Task t\n/w"]);
     await open([task("t", { agents: [link("bare"), link("gone", { title: "Collector retries" })] })], [session("bare", "working", { title: "", cwd: "/code/collector" })]);
@@ -117,7 +117,7 @@ describe("a task without parts", () => {
     const busy = [session("work", "working", { activity: "Running the tests" }), session("helper", "working", { activity: "Reading" })];
     await open([pair], busy);
     const before = people().map((el) => el.textContent);
-    expect(before).toEqual(["MacBook · w", "Title of helperw"]);
+    expect(before).toEqual(["Title of workMacBook · w", "Title of helperw"]);
     for (const sid of ["helper", "work"]) {
       await click(q(`[data-agent-row="mac/${sid}"]`));
       expect([location.pathname, column().task]).toEqual([`/s/mac/${sid}`, null]);
@@ -152,13 +152,13 @@ describe("a task without parts", () => {
     expect([mark(heading()), ends()]).toEqual(["needs", undefined]);
     expect(q("[data-verdict-line]")!.textContent).toBe(t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: "Question one?" }));
     expect(q("[data-verdict-meta]")!.textContent).toBe([t("todos.verdict_asked", { time: clock(at) }), t("todos.verdict_questions", { count: 2 })].join(" · "));
-    await click(checks());
+    await click(q("[data-ask]"));
     expect(getCockpit()).toMatchObject({ openNeed: expect.stringContaining("one"), summoned: true, trayFolded: false });
     // without a named supervisor, the root still shows the question once
     await open([task("t", { agents: [link("work")] })], needs, [question("three", "work")]);
     expect([mark(heading()), ends(), checks()!.dataset.supervisor]).toEqual(["needs", undefined, ""]);
     expect(q("[data-verdict-line]")!.textContent).toBe(t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: "Question three?" }));
-    await click(checks());
+    await click(q("[data-ask]"));
     expect(getCockpit().openNeed).toContain("three");
     expect(q("[data-need], [data-card-frame]")).toBeNull();
   });
@@ -497,21 +497,19 @@ describe("a goal", () => {
     expect(q("[data-task-evidence]")!.textContent).toContain("Release desk");
   });
 
-  it("says under its title who checks its parts now, how many, and the latest concluded of one of them", async () => {
+  it("says under its title who checks its open parts and the exception on the affected branch", async () => {
     const supervisorIsTheAgent = { ...goal, agents: [lead] } as Todo;
     const page = task("page", { part_of: "p", title: "Page", agents: [link("work")], supervision: { supervisor: "mac/lead", state: "ready_for_main_closeout", round: 0, done_when: ["x"], reviews: [{ at: ago(3), verdict: "ready_for_main_closeout" }] } });
     const kept = task("kept", { part_of: "p", supervision: { supervisor: "main", state: "", round: 0, done_when: ["y"] } });
-    const line = () => [checks()!.querySelector<HTMLElement>("[data-verdict], [data-mark]")!.dataset.verdict, checks()!.querySelector("[data-verdict-line]")?.textContent ?? "", checks()!.querySelector("[data-verdict-meta]")!.textContent];
     await open([supervisorIsTheAgent, page, busy, kept], sessions);
     expect(checks()!.dataset.supervisor).toBe("mac/lead");
-    expect(line()).toEqual(["verified", t("todos.verdict_line", { word: t("todos.verdict_checked"), says: "Page" }),
-      [t("todos.verdict_by_agent"), t("todos.verdict_parts", { count: 2 }), clock(page.supervision!.reviews![0].at)].join(" · ")]);
-    // without a supervisor Agent Main checks what is not an Agent's
+    expect(q("[data-verdict-meta]")!.textContent).toBe(t("todos.verdict_parts", { count: 2 }));
+    expect(q(".ut-exception")!.textContent).toBe(t("todos.branch_supervisor", { name: "Persona" }));
+    expect(checks()!.textContent).not.toContain(page.title);
     await open([goal, page, kept], sessions);
-    expect([checks()!.dataset.supervisor, line()[2]]).toEqual(["main", [t("todos.verdict_by_main"), t("todos.verdict_parts", { count: 1 }), clock(page.supervision!.reviews![0].at)].join(" · ")]);
-    // without a recorded assignment, the root names Persona without choosing a conversation
+    expect([checks()!.dataset.supervisor, q("[data-verdict-meta]")!.textContent]).toEqual(["main", t("todos.verdict_parts", { count: 1 })]);
     await open([goal, next], sessions);
-    expect([checks()!.dataset.supervisor, line()[2]]).toEqual(["", t("todos.verdict_by_persona")]);
+    expect(checks()!.dataset.supervisor).toBe("mac/lead");
   });
 });
 

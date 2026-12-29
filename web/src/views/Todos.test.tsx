@@ -184,7 +184,6 @@ vi.hoisted(() => {
 });
 const { getState: getStateRefresh, putTodo: putTodoRefresh } = await import("../lib/store");
 const { setToken, getToken } = await import("../lib/api");
-const { t: tRefresh } = await import("../i18n");
 const requestStubs = vi.hoisted(() => ({}) as Record<string, unknown>);
 vi.hoisted(() => {
   requestStubs.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -1001,8 +1000,8 @@ describe("members", () => {
 
     it("says each one's part as the criteria name it, how that stands and its computer, and nothing its Agents were told of it", async () => {
       await open("many");
-      expect(people().map((el) => ["name", "step"].map((part) => el.querySelector(`[data-agent-${part}]`)?.textContent))).toEqual([
-        ["Server work", "Server side · Desk computer · server"], ["Web work", "Web side · Build box · web · 已交付"]]);
+      expect(people().map((el) => ["name", "runs", "step"].map((part) => el.querySelector(`[data-agent-${part}]`)?.textContent))).toEqual([
+        ["Server work", "Desk computer · server", "Server side"], ["Web work", "Build box · web", "Web side · 已交付"]]);
       await unfoldDetails();
       const page = document.querySelector("[data-task-scroll]")!.textContent;
       expect(page).not.toContain("预计 40 分钟");
@@ -1045,7 +1044,7 @@ describe("members", () => {
       expect([...document.querySelectorAll<HTMLElement>("[data-supervisor]")].map((el) => el.dataset.supervisor)).toEqual(["main"]);
       expect(q("[data-testid=review-criterion-number]")).toBeNull();
       expect(q("[data-testid=review-check-kind]")).toBeNull();
-      expect([...document.querySelectorAll<HTMLElement>("[data-agent-row]")].map((el) => [el.textContent, el.title])).toEqual([["Desk computer", "Solo agent"]]);
+      expect([...document.querySelectorAll<HTMLElement>("[data-agent-row]")].map((el) => [el.textContent, el.title])).toEqual([["Solo agentDesk computer", "Solo agent"]]);
       expect(q("[data-testid=review-recorder]")?.textContent).toBe("Persona 核实");
       expect(q("[data-testid=review-accepted-by]")).toBeNull();
     });
@@ -1361,13 +1360,12 @@ describe("refresh", () => {
       supervision: { verdict: { at, kind: "verified", final: true, by: { kind: "persona" }, says }, log: [{ at, kind: "verified", final: true, by: { kind: "persona" }, says }] },
     });
     const said = () => [host.querySelector("[data-verdict-line]")?.textContent, ...[...host.querySelectorAll("[data-log-line]")].map((line) => line.querySelector("strong")!.nextSibling!.nextSibling!.textContent)];
-    const line = (says: string) => tRefresh("todos.verdict_line", { word: tRefresh("todos.verdict_accepted"), says });
     const listed: Todo = { ...row("a"), done_at: at, supervision: { supervisor: "main", state: "accepted" } };
     await act(async () => putTodoRefresh(listed));
     await render("a");
     await reply("/todos/a", receipt("Verified the draft"));
     await unfoldDetails();
-    expect(said()).toEqual([line("Verified the draft"), "Verified the draft"]);
+    expect(said()).toEqual([undefined, "Verified the draft"]);
 
     await act(async () => putTodoRefresh({ ...listed, title: "Revalidating the receipt" }));
     const retired = reads.shift()!;
@@ -1381,7 +1379,7 @@ describe("refresh", () => {
     await reply("/todos/a", receipt("Verified the publication"));
     await act(async () => retired.resolve(receipt("Late draft receipt")));
     await unfoldDetails();
-    expect(said()).toEqual([line("Verified the publication"), "Verified the publication"]);
+    expect(said()).toEqual([undefined, "Verified the publication"]);
   });
 });
 
@@ -1726,10 +1724,10 @@ describe("supervisor", () => {
       seed({ assistant: { machine_id: "m1", main: "main", conversations: [] },
         todos: [{ ...release, agents: [], supervision: { supervisor: "main" }, supervisor_pending: true }] });
       await open("root");
-      expect([line().dataset.supervisor, line().textContent]).toEqual(["main", "Persona 督办"]);
+      expect([line().dataset.supervisor, line().textContent]).toEqual(["main", "Persona督办"]);
       seed({ todos: [release] });
       await open("root");
-      expect([line().dataset.supervisor, line().textContent]).toEqual(["m1/s-lead", "督办 Agent"]);
+      expect([line().dataset.supervisor, line().textContent]).toEqual(["m1/s-lead", "Supervise the release督办"]);
       await act(async () => line().click());
       expect(location.pathname).toBe("/s/m1/s-lead");
     });
@@ -1747,7 +1745,7 @@ describe("supervisor", () => {
       await open("w-tests");
       expect(line().dataset.supervisor).toBe("m1/s-lead");
       const worker = document.querySelector<HTMLElement>("[data-task-people] [data-agent-row]")!;
-      expect([worker.textContent, worker.title]).toEqual(["Build box", "Tests worker"]);
+      expect([worker.textContent, worker.title]).toEqual(["Tests workerBuild box", "Tests worker"]);
       await act(async () => worker.click());
       expect(location.pathname).toBe("/s/m2/s-tests");
       expect(api.mock.calls.some(([, init]) => (init as { method?: string } | undefined)?.method === "POST")).toBe(false);
@@ -1767,7 +1765,8 @@ describe("supervisor", () => {
       await unfoldDetails();
       await act(async () => (document.querySelector('[data-testid=todo-subtasks] [data-related-todo="w-tests"]') as HTMLElement).click());
       expect(document.querySelector("[data-task-heading] h2")?.textContent).toBe("Fix the flaky tests");
-      const back = document.querySelector<HTMLElement>("[data-task-team] [data-open-todo=root]")!;
+      await unfoldDetails();
+      const back = document.querySelector<HTMLElement>("[data-testid=todo-record] [data-open-todo=root]")!;
       expect(back.textContent).toBe("由 Ship the release notes 督办");
       await act(async () => back.click());
       expect(document.querySelector("[data-task-heading] h2")?.textContent).toBe(release.title);
@@ -1779,7 +1778,7 @@ describe("supervisor", () => {
       seed({ todos: [{ ...release, supervision: { ...release.supervision!, run_started_at: iso(12_000) } }, tests, parser] });
       await open("root");
       expect(line().querySelector("[data-spinner]")).not.toBeNull();
-      expect([line().querySelector("[data-verdict-meta]")!.textContent, line().title]).toEqual(["督办 Agent · 正在看", "督办 Agent · Desk computer"]);
+      expect([line().querySelector("[data-verdict-meta]")!.textContent, line().title]).toEqual(["正在检查", "Supervise the release · Desk computer"]);
     });
 
     it("removes the redundant Agent activity section even when agent_lifecycle_v1 is advertised", async () => {

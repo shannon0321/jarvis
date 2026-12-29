@@ -7,7 +7,7 @@ import { agentKey } from "./agent-role";
 import { runsOn } from "./agent-runs";
 import { foldedState } from "./child-sessions";
 import type { MissionRow, TaskState } from "./mission";
-import { taskTeam, type AgentPart, type TeamRow } from "./task-tree";
+import { taskTeam, type TaskTeam, type TeamRow } from "./task-tree";
 import type { SessionLookup, Todo, TodoAgent } from "./todos";
 import type { Machine, Session } from "./types";
 
@@ -34,7 +34,6 @@ export interface ClassifiedMember {
 }
 
 export interface SubtaskMembers {
-  checks?: AgentPart;
   workers: ClassifiedMember[];
   /** Spawned collaborating sub-agents grouped in strict 3-tier order. */
   runningHelpers: ClassifiedMember[];
@@ -123,7 +122,10 @@ export function subtaskMembers(
   state: MemberContext & { asking: boolean; live: boolean },
   machines: readonly Machine[],
 ): SubtaskMembers {
-  const team = taskTeam(todo, todos, state);
+  return teamMembers(taskTeam(todo, todos, state), task, state, machines);
+}
+
+export function teamMembers(team: TaskTeam, task: MissionRow, state: MemberContext, machines: readonly Machine[]): SubtaskMembers {
   const primary = team.rows.find((r) => r.agent.source !== "spawned");
   const primaryMid = primary?.agent.machine_id;
 
@@ -155,7 +157,7 @@ export function subtaskMembers(
   const urgentRank = (m: ClassifiedMember) => (m.mark === "needs" || m.mark === "failed" ? 0 : 1);
   runningHelpers.sort((a, b) => urgentRank(a) - urgentRank(b));
 
-  return { checks: team.checks, workers, runningHelpers, waitingHelpers, doneHelpers, endedWorkers };
+  return { workers, runningHelpers, waitingHelpers, doneHelpers, endedWorkers };
 }
 
 /** Helper to collect every TodoAgent across a SubtaskMembers projection (for team-name resolution). */
@@ -164,4 +166,24 @@ export function memberAgentsList(m: SubtaskMembers): { agent: TodoAgent; called:
     agent: x.row.agent,
     called: x.row.called,
   }));
+}
+
+/** Group once by the worker that owns the branch. Rows arrive parent first, even for deeply nested helpers. */
+export function workerBranches(team: TaskTeam, members: SubtaskMembers) {
+  const branch = (): SubtaskMembers => ({ workers: [], endedWorkers: [], runningHelpers: [], waitingHelpers: [], doneHelpers: [] });
+  const byOwner = new Map<string, SubtaskMembers>();
+  const workers = members.workers.map((worker) => {
+    const group = branch();
+    byOwner.set(worker.key, group);
+    return { worker, members: group };
+  });
+  const loose = branch();
+  const owner = (agent: TodoAgent) => workers.length === 1 ? workers[0].members : byOwner.get(agent.via ?? "") ?? loose;
+  for (const { agent } of team.rows) {
+    if (agent.source === "spawned") byOwner.set(agentKey(agent), owner(agent));
+  }
+  for (const tier of ["runningHelpers", "waitingHelpers", "doneHelpers"] as const) {
+    for (const helper of members[tier]) owner(helper.row.agent)[tier].push(helper);
+  }
+  return { workers, loose };
 }

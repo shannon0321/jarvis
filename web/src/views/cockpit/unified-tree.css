@@ -9,6 +9,7 @@
    Glide's per-parent 1 px solid .ck-trunk-line takes over with zero gap and zero doubled line. */
 
 .ut-tree {
+  --ut-line: color-mix(in srgb, var(--ink-3) 75%, var(--line-strong));
   --ut-x0: 15.5px;
   --ut-x1: 35.5px;
   --ut-x2: 51.5px;
@@ -36,7 +37,7 @@
   top: calc(100% - 4px);
   left: var(--ut-x0);
   height: 8px;
-  border-left: 1px solid var(--line-strong);
+  border-left: 1px solid var(--ut-line);
   pointer-events: none;
 }
 
@@ -67,7 +68,7 @@
   top: 0;
   bottom: 0;
   left: var(--ut-at, var(--ut-x0));
-  border-left: 1px solid var(--line-strong);
+  border-left: 1px solid var(--ut-line);
   pointer-events: none;
 }
 
@@ -79,7 +80,7 @@
   left: var(--ut-at, var(--ut-x0));
   width: 10px;
   height: 6px;
-  border: 0 solid var(--line-strong);
+  border: 0 solid var(--ut-line);
   border-left-width: 1px;
   border-bottom-width: 1px;
   border-bottom-left-radius: 6px;
@@ -111,17 +112,17 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  border-left: 1px solid var(--line-strong);
+  border-left: 1px solid var(--ut-line);
   pointer-events: none;
 }
 
-/* Root stem from bottom of root socket (30 px) down to the first child. */
+/* Root stem from bottom of root socket (34 px) down to the first child. */
 .ut-root-stem {
   position: absolute;
-  top: 30px;
+  top: 34px;
   bottom: 0;
   left: var(--ut-x0);
-  border-left: 1px solid var(--line-strong);
+  border-left: 1px solid var(--ut-line);
   pointer-events: none;
 }
 
@@ -131,7 +132,7 @@
   top: var(--ut-stem-top);
   bottom: 0;
   left: var(--ut-stem-x, var(--ut-x1));
-  border-left: 1px solid var(--line-strong);
+  border-left: 1px solid var(--ut-line);
   pointer-events: none;
 }
 
@@ -192,31 +193,27 @@
 
 /* ── Root Node (Supervisor Agent or Main Conversation) ──────────────────────── */
 .ut-root-wrap {
-  position: relative;
-  /* how far in from the right the root's dots stand: beside its menu */
-  --ut-beside: 38px;
-}
-
-.ut-root-wrap:has(> a[target="_blank"]) {
-  --ut-beside: 52px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  margin-inline: 4px;
 }
 
 .ut-root-row {
-  position: relative;
   display: flex;
-  width: calc(100% - 8px);
+  flex: 1;
   min-width: 0;
-  margin-inline: 4px;
+  min-height: 44px;
   align-items: flex-start;
   gap: 10px;
-  padding: 6px 8px 6px 0;
-  border-radius: 10px;
+  padding: 10px 6px 6px 0;
+  border-radius: var(--radius-card);
   text-align: start;
   transition: background-color var(--dur-touch) var(--ease-out-strong);
 }
 
-.ut-root-row[data-has-menu] {
-  padding-inline-end: 34px;
+.ut-root-row:is(button, a) [data-flip-title] {
+  color: var(--accent-ink);
 }
 
 @media (hover: hover) {
@@ -248,17 +245,10 @@
   color: var(--ink-2);
 }
 
-.ut-root-menu {
-  position: absolute;
-  top: 5px;
-  right: 6px;
-  z-index: 3;
-}
-
 .ut-more-btn {
   display: grid;
-  width: 26px;
-  height: 26px;
+  width: 44px;
+  height: 44px;
   place-items: center;
   border-radius: 7px;
   color: var(--ink-3);
@@ -583,35 +573,6 @@ div.ut-node-meta:hover {
   color: var(--ink-3);
 }
 
-/* ── The way up to the task that supervises this one ─────────────────────────── */
-.ut-branch-head {
-  position: relative;
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  height: 32px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 10px 0 28px;
-  border-radius: 8px;
-  text-align: start;
-  font-size: 12.5px;
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-  transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
-}
-
-@media (hover: hover) {
-  .ut-branch-head:hover {
-    background: var(--hover);
-    color: var(--ink);
-  }
-}
-
-.ut-branch-head:focus-visible {
-  --focus-ring-offset: calc(var(--focus-ring-width) * -1);
-}
-
 /* ── Collaborating sub-agent (Axis 2 = 52 px under a subtask and in a single task; 68 px under a topic's; deeper with ↳) */
 .ut-collab-btn {
   position: relative;
@@ -652,19 +613,63 @@ div.ut-node-meta:hover {
   --focus-ring-offset: calc(var(--focus-ring-width) * -1);
 }
 
-/* ── Single-task Primary Worker (Axis 1 = 36 px; a closed one too, behind the root's dots) ──────────────────── */
+/* A shared task anchors peer workers at its title mark. A single worker takes the first axis itself. */
+.ut-u[data-branch]::before {
+  content: "";
+  position: absolute;
+  inset: 36px auto 0 25.5px;
+  border-left: 1px solid var(--ut-line);
+}
+
+.ut-run-wrap[data-peers] {
+  padding-top: 0;
+  --ut-x0: 17.5px;
+}
+
+.ut-worker {
+  --ut-elbow-top: 14px;
+  --ut-stem-top: 32px;
+}
+
+.ut-worker[data-d="0"] > .ut-child-stem {
+  --ut-stem-x: var(--ut-x0);
+}
+
 .ut-member-btn {
-  position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: start;
   width: calc(100% - 32px);
-  min-width: 0;
+  min-height: 44px;
   margin-inline-start: 28px;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 10px 6px 0;
-  border-radius: 10px;
+  padding: 10px calc(8px + var(--ut-dots, 0px)) 10px 0;
+  border-radius: var(--radius-card);
   text-align: start;
   transition: background-color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-worker[data-d="0"] > .ut-member-btn {
+  width: calc(100% - 12px);
+  margin-inline-start: 8px;
+}
+
+.ut-member-btn .ut-brand-slot {
+  display: inline-flex;
+  height: 20px;
+  vertical-align: top;
+}
+
+.ut-member-btn [data-agent-name] .ut-brand-slot {
+  margin-inline-end: 8px;
+}
+
+.ut-exception {
+  display: block;
+  padding: 0 8px 6px 24px;
+  font-size: var(--text-label);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 
 @media (hover: hover) {
@@ -706,10 +711,21 @@ div.ut-node-meta:hover {
   right: 8px;
 }
 
-/* the root's stand beside its menu, or its link */
-.ut-root-wrap > .ut-fold-dots {
-  top: 8px;
-  right: var(--ut-beside);
+/* A task and its supervisor have room for real, separate targets beside the title. */
+:is(.ut-root-wrap, [data-task-heading]) > .ut-fold-dots {
+  position: relative;
+  display: grid;
+  min-width: 44px;
+  height: 44px;
+  place-items: center;
+  background: transparent;
+  padding: 0;
+}
+
+:is(.ut-root-wrap, [data-task-heading]) > .ut-fold-dots[aria-expanded="false"] .ut-fold-face {
+  padding-inline: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 
 .ut-fold-face {
@@ -730,7 +746,7 @@ div.ut-node-meta:hover {
 }
 
 .ut-fold-up {
-  justify-self: end;
+  justify-self: center;
   opacity: 0;
   transform: translateY(-2px);
 }
@@ -832,19 +848,8 @@ div.ut-node-meta:hover {
   padding-inline-end: var(--ut-dots);
 }
 
-[data-has-dots] .ut-root-row[data-has-menu] {
-  padding-inline-end: calc(var(--ut-dots) + var(--ut-beside));
-}
-
-/* the link's words keep their own 40 px clear */
-[data-has-dots] .ut-root-wrap:has(> a[target="_blank"]) > .ut-root-row {
-  padding-inline-end: calc(var(--ut-dots) + var(--ut-beside) - 40px);
-}
-
-/* A finger's press is answered by a tone of ground, without movement. It stands after every hover, so a mouse's press wins too. */
 .ut-node:not([data-current]) > .ut-node-btn:active,
 .ut-root-row:is(button, a):not([aria-current="true"]):active,
-.ut-branch-head:active,
 .ut-fold-dots:active,
 .ut-collab-btn:not([aria-current="true"]):active,
 .ut-member-btn:not([aria-current="true"]):active {
@@ -867,26 +872,7 @@ div.ut-node-meta:hover {
     --ut-elbow-top: 12px;
     --ut-stem-top: 30px;
   }
-  .ut-root-row,
-  .ut-branch-head {
-    min-height: 44px;
-  }
-  /* 10 + the 24 px socket + 10: a one-line root and its menu (9 + 26 + 9) share the row's middle, the stem starts under the socket */
-  .ut-root-row {
-    padding-block: 10px;
-  }
-  .ut-root-menu {
-    top: 9px;
-  }
-  /* the link that stands where the menu would keeps to the first line */
-  .ut-root-wrap > a[target="_blank"] {
-    top: 10px;
-  }
-  .ut-root-stem {
-    top: 34px;
-  }
   .ut-node:not([data-two-line]) > .ut-node-btn,
-  .ut-member-btn:not([data-two-line]),
   .ut-collab-btn:not([data-two-line]) {
     padding-block: 12px;
   }
@@ -894,7 +880,6 @@ div.ut-node-meta:hover {
     padding-block: 8px 28px;
   }
   .ut-node-btn-stack,
-  .ut-member-btn[data-two-line],
   .ut-collab-btn[data-two-line] {
     padding-block: 8px;
   }
@@ -918,20 +903,10 @@ div.ut-node-meta:hover {
     top: calc(4px - var(--ut-elbow-top));
     bottom: calc(var(--ut-elbow-top) - 28px);
   }
-  .ut-root-wrap {
-    --ut-beside: 50px;
-  }
-  .ut-root-wrap:has(> a[target="_blank"]) {
-    --ut-beside: 58px;
-  }
-  .ut-root-wrap > .ut-fold-dots {
-    top: 12px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .ut-root-row,
-  .ut-branch-head,
   .ut-node,
   .ut-node-btn,
   .ut-node-meta,
@@ -947,4 +922,39 @@ div.ut-node-meta:hover {
   .ut-lit-wash {
     animation-duration: 1ms;
   }
+}
+
+/* The active subtask can take several lines. Its metadata keeps the desktop shortcut. */
+.ut-node[data-two-line]:has([data-rail-task]) > .ut-node-btn {
+  padding-block-end: 0;
+}
+
+.ut-node[data-two-line]:has([data-rail-task]) .ut-node-head {
+  height: auto;
+  min-height: 20px;
+  align-items: start;
+}
+
+.ut-node[data-two-line]:has([data-rail-task]) .ck-title,
+.ut-node-meta .ck-words {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ut-node:has([data-rail-task]) > .ut-node-meta {
+  position: static;
+  height: auto;
+  min-height: 44px;
+  margin-inline: 24px 6px;
+  padding: 0;
+  max-width: calc(100% - 30px);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .ut-node:has([data-rail-task]) > .ut-node-meta {
+    min-height: 26px;
+    padding-block: 2px 6px;
+  }
+  .ut-node[data-two-line] > [data-rail-task] { position: static; }
+  .ut-node[data-two-line] > [data-rail-task]::after { content: ""; position: absolute; inset: 0; }
 }

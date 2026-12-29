@@ -45,10 +45,11 @@ async function open(todo: Todo, sessions: Session[] = [], others: Todo[] = [], a
 const q = <T extends HTMLElement = HTMLElement>(sel: string) => host.querySelector<T>(sel);
 const text = (el: Element | null | undefined, part: string) => el?.querySelector(`[data-${part}]`)?.textContent ?? "";
 const rows = (list = "task-people") => [...host.querySelectorAll<HTMLElement>(`[data-${list}] [data-agent-row]`)];
-/** Each line of the tree: how far in it stands, its mark, its name or what it runs on, and what is said under that. */
-const tree = (list?: string) => rows(list).map((el) => [el.style.getPropertyValue("--depth"), el.querySelector<HTMLElement>("[data-mark]")?.dataset.mark, text(el, "agent-name") || text(el, "agent-runs"), text(el, "agent-step")]);
+const facts = (el: Element) => [...el.querySelectorAll("[data-agent-runs] > span")].map((line) => line.textContent).join(" · ");
+const tree = () => rows().map((el) => [el.style.getPropertyValue("--depth"), el.querySelector<HTMLElement>("[data-mark]")?.dataset.mark, facts(el) || text(el, "agent-name"), text(el, "agent-step")]);
 const line = () => q<HTMLButtonElement>("[data-supervisor]")!;
-const first = () => [line().querySelector<HTMLElement>("[data-verdict], [data-mark]")!.dataset.verdict ?? "turns", text(line(), "verdict-line"), text(line(), "verdict-meta")];
+const first = () => [text(line(), "flip-title"), text(line(), "verdict-meta")];
+const expandLog = () => click(q('[data-testid="todo-supervision-log"] [data-detail-fold]'));
 const click = async (el: Element | null | undefined) => { await act(async () => (el as HTMLElement).click()); await settle(); };
 /** The dots of a fold: whose they are by their key's start, else the only ones there are. */
 const fold = (key = "x:") => q<HTMLButtonElement>(`[data-fold-dots^="${key}"]`)!;
@@ -69,14 +70,15 @@ afterEach(async () => {
 });
 
 describe("the tree", () => {
-  it("says of the one that does the work what it runs on, never its role, that it works, or its live activity, and has its name in its tip", async () => {
+  it("says of the one that does the work what it runs on, never its role, that it works, or its live activity, and gives it its distinct name", async () => {
     const tip = () => rows()[0].title.split("\n");
     await open(task(), [session("work", { title: "Export the bills", cwd: "/home/u/.herdr/worktrees/persona/task-todo-0123456789abcdef", repo_root: "/home/u/code/persona", branch: "task/todo_0123456789abcdef", effort: "max", activity: "Run the export tests" })]);
     expect(tree()).toEqual([["1", "live", `Build box · persona · Opus 5.6 · ${t("lib-session-actions.effort_max")}`, ""]]);
     expect(tip()).toEqual(["Export the bills", "~/code/persona", "~/.herdr/worktrees/persona/task-todo-0123456789abcdef"]);
     expect(rows()[0].querySelector("[data-agent-mark]")!.getAttribute("data-agent-mark")).toBe("claude");
-    // what is not known is left out with its dot, and a name of its own stays in the tip
+    // what is not known is left out with its dot, and a distinct name also appears on the row
     await open(task({ agents: [agent("plain")] }), [session("plain", { title: "Exporter", model: undefined, cwd: "/code/app", branch: "zones" })]);
+    expect(text(rows()[0], "agent-name")).toBe("Exporter");
     expect([tree(), tip()]).toEqual([[["1", "live", "Build box · app", ""]], ["Exporter", "/code/app", "zones"]]);
     // one whose row is gone has what the task kept of it
     await open(task({ done_at: at(1), view: todoView("completed"), agents: [agent("work", { title: "Exporter", agent: "codex", cwd: "/code/app", released_at: at(1) })] }));
@@ -118,7 +120,8 @@ describe("the tree", () => {
 
   it("tells several that do the work apart by their names, each with its part and all it runs on", async () => {
     await open(task({ agents: [agent("a", { assignment: { title: "Server side" } }), agent("b", { assignment: { title: "Web side", state: "done" } })] }), [session("a", { title: "Server side" }), session("b", { title: "Pages" })]);
-    expect(tree()).toEqual([["1", "live", "Server side", "Build box · w · Opus 5.6"], ["1", "done", "Pages", `Web side · Build box · w · Opus 5.6 · ${t("cockpit.turn_handed_in")}`]]);
+    expect(rows().map((row) => text(row, "agent-name"))).toEqual(["Server side", "Pages"]);
+    expect(tree()).toEqual([["1", "live", "Build box · w · Opus 5.6", ""], ["1", "done", "Build box · w · Opus 5.6", `Web side · ${t("cockpit.turn_handed_in")}`]]);
   });
 
   it("folds those that are through with it, the last first, each with its time alone, and brings a helper in under nobody that left", async () => {
@@ -132,23 +135,23 @@ describe("the tree", () => {
     expect(rows().filter((el) => el.querySelector("time")).map((el) => [text(el, "agent-name"), el.querySelector("time")!.textContent])).toEqual([[t("cockpit.role_collaborator_n", { number: 2 }), clock(at(20))], ["First walk", clock(at(40))]]);
   });
 
-  it("ends a trunk only at a parent's last child: helpers hung on the root after two workers, the closed workers behind its dots, the way back", async () => {
+  it("ends each trunk at its own last child and keeps the distinct supervising task in Details", async () => {
     const last = () => [...host.querySelectorAll<HTMLElement>("[data-task-team] .ut-u[data-up][data-last]")].map((el) => el.dataset.flip);
     const ended = () => click(fold("x:root:"));
     await open(task({ agents: [agent("a"), agent("b"), helper("h", 10, { via: "box/a" })] }), [session("a"), session("b"), session("h")]);
-    expect(last()).toEqual(["collab:t:box/h"]);
+    expect(last()).toEqual(["collab:t:box/h", "worker:box/b"]);
     await open(task({ agents: [agent("work"), agent("old", { released_at: at(5) })] }), [session("work")]);
     await ended();
     expect(last()).toEqual(["worker:box/old"]);
     await ended();
-    // the supervising task's link comes after everything, and the trunk runs on to it past the open fold
     const boss = task({ id: "boss", agents: [agent("boss", { source: "leader" })] });
     await open(task({ agents: [agent("a"), agent("b"), helper("h", 10, { via: "box/a" }), agent("old", { released_at: at(5) })], supervision: { supervisor: "box/boss", done_when: ["x"] } }),
       [session("a"), session("b"), session("h")], [boss]);
-    expect(last()).toEqual(["sup-root:boss"]);
+    expect(last()).toEqual(["collab:t:box/h", "worker:box/b"]);
     await ended();
-    // the closed one hangs on the root among the rest, and the trunk runs on past it to the way back
-    expect([last(), tree("task-ended").length]).toEqual([["sup-root:boss"], 1]);
+    expect([last(), rows("task-ended").length]).toEqual([["collab:t:box/h", "worker:box/old"], 1]);
+    await click(q("[data-testid=todo-record] button"));
+    expect(q("[data-open-todo=boss]")!.textContent).toContain(boss.title);
   });
 
   it("says when it handed in, that it is out of reach, and why one did not start", async () => {
@@ -172,12 +175,11 @@ describe("the tree", () => {
     expect([line().dataset.supervisor, tree()[0][0]]).toEqual(["", "1"]);
     const part = task({ id: "part", title: "Its part", part_of: "t", supervision_log: undefined });
     await open(task({ agents: [] }), [session("work")], [{ ...part, supervision: undefined } as Todo]);
-    expect([line().dataset.supervisor, first()[2]]).toEqual(["main", t("todos.verdict_by_main")]);
+    expect(first()).toEqual(["Persona", t("cockpit.role_supervisor")]);
     await open(task({ agents: [] }), [session("work")], [part]);
-    expect([first()[1], first()[2]]).toEqual(["", [t("todos.verdict_by_main"), t("todos.verdict_parts", { count: 1 })].join(" · ")]);
-    // until something was concluded of the whole
+    expect(first()).toEqual(["Persona", t("todos.verdict_parts", { count: 1 })]);
     await open(task({ agents: [], supervision_log: { verdict: said("rework", 9, { round: 1, says: "It is too big" }), log: [] } }), [session("work")], [part]);
-    expect(first()[0]).toBe("rework");
+    expect(first()).toEqual(["Persona", t("todos.verdict_parts", { count: 1 })]);
   });
 });
 
@@ -185,43 +187,45 @@ it("turns one mark of the two: whoever checks it while it is theirs, whoever doe
   const turning = () => [...host.querySelectorAll("[data-spinner]")].map((el) => { const row = el.closest<HTMLElement>("[data-supervisor], [data-agent-row]")!; return row.dataset.supervisor ?? row.dataset.agentRow; });
   const looked = (state: "" | "pending_review") => ({ supervisor: "main", state, run_started_at: at(1) }) as Todo["supervision"];
   await open(task({ supervision: looked("") }), [session("work")]);
-  expect([turning(), first()]).toEqual([["box/work"], ["none", "", [t("todos.verdict_by_main"), t("todos.verdict_now")].join(" · ")]]);
+  expect([turning(), first()]).toEqual([["box/work"], ["Persona", t("todos.verdict_now")]]);
   await open(task({ supervision: looked("pending_review") }), [session("work")]);
   expect(turning()).toEqual(["main"]);
 });
 
 describe("its first line", () => {
-  const word = (key: string, says?: string, vars = {}) => says ? t("todos.verdict_line", { word: t(key, vars), says }) : t(key, vars);
-  const from = (minutes: number, ...more: string[]) => [t("todos.verdict_by_main"), clock(at(minutes)), ...more].join(" · ");
-  const lines: [string, Partial<Todo>, TodoSupervisionLog | undefined, [string, string, string]][] = [
-    ["nothing concluded yet: whose it is to look, and when they do", { supervision: { supervisor: "main", next_check_at: at(-30) } }, { log: [] }, ["none", "", [t("todos.verdict_by_main"), t("todos.verdict_next", { time: clock(at(-30)) })].join(" · ")]],
-    ["the manager is of before and says nothing", {}, undefined, ["none", "", t("todos.verdict_by_main")]],
-    ["it is being looked at", { supervision: { supervisor: "main", state: "pending_review", run_started_at: at(1) } }, { log: [] }, ["turns", t("todos.verdict_handed_in"), [t("todos.verdict_by_main"), t("todos.verdict_now")].join(" · ")]],
-    ["handed in", { supervision: { supervisor: "main", state: "pending_review" } }, { log: [] }, ["handed_in", t("todos.verdict_handed_in"), t("todos.verdict_by_main")]],
-    ["sent back, and looked at again since", { supervision: { supervisor: "main", state: "rework", round: 2 } }, { verdict: said("rework", 60, { round: 2, says: "No picture at 390" }), log: [said("heartbeat", 5), said("rework", 60)] },
-      ["rework", word("chat-supervisionreport.sent_back_round", "No picture at 390", { round: 2 }), from(60, t("todos.verdict_again", { time: clock(at(5)) }))]],
-    ["told something", {}, { verdict: said("steer", 8, { says: "First the header", to: { machine_id: "box", session_id: "work" } }), log: [] }, ["steer", "First the header", from(8)]],
-    ["checked, and with Main", { supervision: { supervisor: "main", state: "ready_for_main_closeout" } }, { verdict: said("verified", 3), log: [] }, ["verified", t("todos.verdict_closeout"), from(3)]],
-    ["called off, which its name says", { done_at: at(1), cancelled_at: at(1), done_by: "cancelled", view: todoView("canceled") }, { verdict: said("closed", 1, { says: "Another task did it" }), log: [] }, ["closed", "Another task did it", from(1)]],
-    ["accepted", { done_at: at(1), view: todoView("completed"), supervision: { supervisor: "main", state: "accepted" } }, { verdict: said("verified", 1, { final: true }), log: [] }, ["verified", t("todos.verdict_accepted"), from(1)]],
-  ];
-  it.each(lines)("%s", async (_, patch, log, want) => {
-    await open(task({ ...patch, supervision_log: log }), [session("work")]);
-    expect(first()).toEqual(want);
+  it.each([
+    ["steer", "First the header"], ["rework", "No picture at 390"], ["closed", "Another task did it"],
+  ])("keeps %s wording in the log, out of the supervisor name", async (kind, says) => {
+    const verdict = said(kind, 5, { says });
+    await open(task({ supervision_log: { verdict, log: [verdict] } }), [session("work")]);
+    expect(first()[0]).toBe("Persona");
+    expect(host.textContent).not.toContain(says);
+    await expandLog();
+    expect(q("[data-supervision-log]")!.textContent).toContain(says);
+  });
+
+  it("reports the active check, handoff and future time without a verdict", async () => {
+    const next = at(-30);
+    await open(task({ supervision: { supervisor: "main", next_check_at: next } }));
+    expect(first()).toEqual(["Persona", [t("cockpit.role_supervisor"), t("todos.next_check", { time: clock(next) })].join(" · ")]);
+    await open(task({ supervision: { supervisor: "main", state: "pending_review", next_check_at: at(10) } }));
+    expect(first()[1]).toBe(t("todos.verdict_handed_in"));
+    await open(task({ supervision: { supervisor: "main", state: "ready_for_main_closeout" } }));
+    expect(first()[1]).toBe(t("todos.verdict_closeout"));
   });
 
   it("says what a wait is for, once, with the way there", async () => {
     const gate = { label: "Approval", summary: "Approve the index", actor: "Platform", link: "https://example.com/change/12", until: at(-90) };
     await open(task({ view: todoView("parked", { gate, since: at(30) }), supervision: { supervisor: "main", state: "parked", parked: { ...gate, reason: gate.summary, waiting_on: "external_event", count: 1 } } as unknown as Todo["supervision"],
       supervision_log: { verdict: said("waiting", 30, { says: gate.summary, on: gate.actor, link: gate.link, until: gate.until }), log: [] } }));
-    expect(first().slice(0, 2)).toEqual(["waiting", word("todos.verdict_waiting", t("todos.verdict_held", { what: gate.summary, who: gate.actor }))]);
-    expect(q<HTMLAnchorElement>("[data-task-team] a")!.href).toBe(gate.link);
-    expect([q("[data-task-evidence]"), host.textContent!.split(gate.summary).length - 1]).toEqual([null, 1]);
+    expect(q("[data-task-evidence]")!.textContent).toContain(gate.actor);
+    expect(q<HTMLAnchorElement>("[data-task-evidence] a")!.href).toBe(gate.link);
+    expect(host.textContent!.split(gate.summary)).toHaveLength(2);
   });
 
   it.each([
-    ["todo_main_acceptance", "Persona supervises", "Checked by Persona", null],
-    ["todo_scheduled_acceptance", "Supervised by Nightly report audit", "Checked by Nightly report audit", "/s/example-host/scheduled-audit"],
+    ["todo_main_acceptance", "Persona", "Checked by Persona", null],
+    ["todo_scheduled_acceptance", "Nightly report audit", "Checked by Nightly report audit", "/s/example-host/scheduled-audit"],
   ])("replays the %s response into the verdict and criterion links", async (name, supervised, checked, destination) => {
     await initI18n("en");
     try {
@@ -231,8 +235,7 @@ describe("its first line", () => {
       vi.mocked(fetch).mockImplementation(async (url) =>
         Response.json(String(url).endsWith(`/todos/${input.todo.id}`) ? input : {}));
       await open({ ...input.todo, light: true });
-      expect(q("[data-verdict-line]")?.textContent).toBe("Accepted");
-      expect(q("[data-verdict-meta]")?.textContent).toBe(`${supervised} · ${clock(input.supervision.verdict!.at)}`);
+      expect(first()).toEqual([supervised, "Accepted"]);
       await click(q("[data-testid=todo-section-criteria] button[aria-expanded]"));
       const recorder = q("[data-testid=review-recorder]")!;
       expect(recorder.textContent).toBe(checked);
@@ -254,17 +257,18 @@ describe("its first line", () => {
     const conversation = { conversation_id: "schedule", is_main: false, machine_id: "box", title: "Nightly report audit" };
     await open(task({ view: todoView("agent_running", { supervising_conversation: conversation }),
       supervision: { supervisor: "schedule" }, supervision_log: { log: [] } }));
-    expect([line().getAttribute("href"), first()[2]]).toEqual(["/s/box/schedule", t("todos.supervised_by", { title: conversation.title })]);
+    expect([line().getAttribute("href"), first()[0]]).toEqual(["/s/box/schedule", conversation.title]);
   });
 
   it("links the historical reviewer while Main supervises a rehomed open task", async () => {
     const side = { conversation_id: "schedule", is_main: false, machine_id: "box", title: "Nightly report audit" };
     const verdict = said("rework", 5, { by: { kind: "persona", conversation: side } });
     await open(task({ supervision: { supervisor: "main", state: "rework" }, supervision_log: { verdict, log: [verdict] } }));
-    expect(first()[2]).toContain(t("todos.verdict_by_main"));
+    expect(first()[0]).toBe("Persona");
     expect(line().getAttribute("href")).toBeNull();
+    await expandLog();
     const review = q<HTMLAnchorElement>('a[href="/s/box/schedule"]')!;
-    expect(review.textContent).toBe(t("todos.recorded_by_conversation", { title: side.title }));
+    expect(review.textContent).toBe(t("todos.verdict_from_conversation", { title: side.title }));
     await click(review);
     expect(location.pathname).toBe("/s/box/schedule");
   });
@@ -273,10 +277,10 @@ describe("its first line", () => {
     const verdict = said("verified", 3, { final: true, by: { kind: "persona" } });
     const closed = { done_at: at(1), view: todoView("completed"), supervision: { supervisor: "main", state: "accepted" as const } };
     await open(task({ ...closed, supervision_log: { verdict, log: [verdict] } }));
-    expect(first()[2]).toContain(t("todos.verdict_by_main"));
+    expect(first()[0]).toBe("Persona");
     const deleted = { ...verdict, by: { kind: "persona", conversation: { conversation_id: "gone", is_main: false } } };
     await open(task({ ...closed, supervision_log: { verdict: deleted, log: [deleted] } }));
-    expect([line().tagName, first()[2]]).toEqual(["DIV", [t("todos.verdict_by_persona"), clock(verdict.at)].join(" · ")]);
+    expect([line().tagName, first()[0]]).toEqual(["DIV", t("todos.verdict_by_persona")]);
     history.replaceState(null, "", "/s/box/other");
     await click(line());
     expect(location.pathname).toBe("/s/box/other");
@@ -289,7 +293,7 @@ describe("its first line", () => {
         agents: [agent("work"), agent("lead", { source: "leader" })],
         supervision: { supervisor: "box/lead", state: "ready_for_main_closeout" }, supervision_log: { verdict, log: [verdict] } }));
       expect(line().dataset.supervisor).toBe("box/lead");
-      expect(first()[1]).toBe(t(conversation.is_main ? "todos.verdict_closeout" : "todos.verdict_checked"));
+      expect(first()[1]).toBe(t(conversation.is_main ? "todos.verdict_closeout" : "todos.verdict_closeout_ready"));
       if (!conversation.is_main) {
         const closeout = q<HTMLAnchorElement>('a[href="/s/box/schedule"]')!;
         expect(closeout.textContent).toBe(t("todos.verdict_closeout_conversation", { title: "Nightly report audit" }));
@@ -312,10 +316,15 @@ describe("its first line", () => {
     try {
       for (const others of [[parent], []]) {
         await open(child, [], others);
+        if (others.length) {
+          expect(line()).toBeNull();
+          expect(q("[data-task-check]")!.textContent).toBe(t("todos.verdict_accepted"));
+          await expandLog();
+        } else {
+          expect(first()[1]).toBe(t("todos.verdict_accepted"));
+        }
         expect(line().dataset.supervisor).toBe("box/lead");
-        expect(first()).toEqual(["verified", t("todos.verdict_accepted"), [t("todos.verdict_by_agent"), clock(log.verdict!.at)].join(" · ")]);
-        expect(host.textContent).not.toContain(t("todos.verdict_by_main"));
-        expect(q('[data-open-todo="goal"]')?.textContent).toBe(others.length ? t("todos.supervised_by", { title: parent.title }) : undefined);
+        expect(q('[data-open-todo="goal"]')).toBeNull();
       }
     } finally {
       await act(async () => { await initI18n("zh-Hans"); });
@@ -326,17 +335,104 @@ describe("its first line", () => {
     const supervised = { done_at: at(1), view: todoView("completed"), supervision: { supervisor: "box/lead", state: "accepted" as const } };
     for (const agents of [[agent("lead", { source: "leader", released_at: at(1) })], [agent("work", { source: "worker", via: "goal" })]]) {
       await open(task({ ...supervised, agents, supervision_log: { verdict: said("verified", 1, { by: main, final: true }), log: [] } }));
-      expect([line().dataset.supervisor, first()[2]]).toEqual(["box/lead", [t("todos.verdict_by_agent"), t("todos.verdict_main_at", { time: clock(at(1)) })].join(" · ")]);
+      expect([line().dataset.supervisor, first()[1]]).toEqual(["box/lead", t("todos.verdict_accepted")]);
       await open(task({ ...supervised, agents, supervision_log: { verdict: said("verified", 1, { by: { kind: "hub" }, final: true }), log: [] } }));
-      expect([line().dataset.supervisor, first()[2]]).toEqual(["box/lead", [t("todos.verdict_by_hub"), clock(at(1))].join(" · ")]);
+      expect([line().dataset.supervisor, first()[1]]).toEqual(["box/lead", t("todos.verdict_by_hub")]);
     }
   });
 
-  it("is a supervisor Agent's where one has it, and says so of what Main ruled over its head", async () => {
-    const watched = { agents: [agent("work"), agent("lead", { source: "leader" })], supervision: { supervisor: "box/lead", state: "rework", round: 1 } } as Partial<Todo>, team = [session("work"), session("lead", { state: "idle", status: "idle" })];
-    await open(task({ ...watched, supervision_log: { verdict: said("rework", 30, { by: lead, round: 1 }), log: [] } }), team);
-    expect([line().dataset.supervisor, first()[2]]).toEqual(["box/lead", [t("todos.verdict_by_agent"), clock(at(30))].join(" · ")]);
-    await open(task({ ...watched, supervision_log: { verdict: said("rework", 30, { round: 1 }), log: [] } }), team);
-    expect(first()[2]).toBe([t("todos.verdict_by_agent"), t("todos.verdict_main_at", { time: clock(at(30)) })].join(" · "));
+  it("keeps the assigned agent above the work when Main reviewed it", async () => {
+    const verdict = said("rework", 30, { round: 1 });
+    await open(task({ agents: [agent("work"), agent("lead", { source: "leader" })],
+      supervision: { supervisor: "box/lead", state: "rework", round: 1 }, supervision_log: { verdict, log: [verdict] } }),
+      [session("work"), session("lead", { title: "Review bills" })]);
+    expect([line().dataset.supervisor, first()[0]]).toEqual(["box/lead", "Review bills"]);
+    await expandLog();
+    expect(q("[data-supervision-log]")!.textContent).toContain(t("todos.verdict_from_conversation", { title: "Persona" }));
+  });
+});
+
+describe("one supervisor root per assignment", () => {
+  const goal = task({ id: "goal", title: "Release", agents: [] });
+  const worker = task({ part_of: goal.id, agents: [agent("work")], supervision_log: { log: [] } });
+  const staff = [session("work", { title: "Polish the page", cwd: "/code/site", effort: "xhigh" }), session("lead", { title: "Release review" })];
+  const supervisor = agent("lead", { source: "leader", title: "Release review" });
+  const delegated = { ...goal, agents: [supervisor] };
+  const byAgent = { ...worker, supervision: { supervisor: "box/lead" } };
+
+  it.each(["en", "zh-Hans"] as const)("keeps the parent tree, then opens a shared Main task at the worker in %s", async (language) => {
+    await initI18n(language);
+    try {
+      const next = at(-15);
+      const child = { ...worker, supervision: { supervisor: "main", next_check_at: next } };
+      await open(goal, staff, [child]);
+      expect(line().dataset.supervisor).toBe("main");
+      expect(q('[data-flip="t"]')?.dataset.up).toBe("root");
+      expect(q(".ut-root-stem")).not.toBeNull();
+      await open(child, staff, [goal]);
+      expect(q(".ut-root-wrap, .ut-root-stem, [data-up=root]")).toBeNull();
+      expect(text(rows()[0], "agent-name")).toBe("Polish the page");
+      expect([...rows()[0].querySelectorAll("[data-agent-runs] > span")].map((s) => s.textContent))
+        .toEqual(["Build box · site", `Opus 5.6 · ${t("chat-modelpill.effort_xhigh_short")}`]);
+      const summary = q("[data-testid=todo-supervision-log] button")!;
+      expect(summary.textContent).toContain(language === "en" ? "Next check" : "下次检查");
+      expect(summary.textContent).toContain(clock(next));
+      await click(summary);
+      expect(line().textContent).toBe(t("todos.supervisor_chat", { name: "Persona" }));
+      history.replaceState(null, "", "/s/box/work");
+      await click(line());
+      expect(location.pathname).toBe("/");
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  });
+
+  it("keeps a dedicated session reachable below the checklist, with helpers on the worker and its own live check", async () => {
+    const child = { ...byAgent, agents: [agent("work", { source: "worker", via: goal.id }), helper("test", 1)],
+      supervision: { ...byAgent.supervision, run_started_at: at(1) } };
+    await open(child, [...staff, session("test")], [delegated]);
+    expect(q(".ut-root-wrap")).toBeNull();
+    expect(q("[data-task-check]")!.textContent).toBe(t("todos.checking_by", { name: "Release review" }));
+    expect(q('[data-flip="collab:t:box/test"]')?.dataset).toMatchObject({ up: "worker:box/work", d: "1" });
+    expect(q('[data-flip="worker:box/work"] .ut-child-stem')).not.toBeNull();
+    await expandLog();
+    await click(line());
+    expect(location.pathname).toBe("/s/box/lead");
+  });
+
+  it("branches peers from the task, their helpers from each worker, and folds earlier workers at the task heading", async () => {
+    await open({ ...worker, agents: [agent("work"), agent("other"), helper("test", 2), helper("proof", 1, { via: "box/other" }), agent("old", { released_at: at(4) })] },
+      [...staff, session("other"), session("test"), session("proof")], [goal]);
+    expect([...host.querySelectorAll<HTMLElement>(".ut-worker")].map((n) => n.dataset.up)).toEqual(["task-heading", "task-heading"]);
+    expect([...host.querySelectorAll<HTMLElement>('[data-flip^="collab:"]')].map((n) => n.dataset.up)).toEqual(["worker:box/work", "worker:box/other"]);
+    const button = q("[data-task-heading] [data-fold-dots]")!;
+    await click(button);
+    expect(q("[data-task-ended] [data-last]")?.dataset.up).toBe("task-heading");
+    await click(button);
+    expect(q("[data-task-ended]")).toBeNull();
+  });
+
+  it("uses the direct parent and current session identity across handoffs in both directions", async () => {
+    await open(worker, staff, [goal]);
+    const handoff = async (todo: Todo, minutes: number) => {
+      await act(async () => { putTodo({ ...todo, updated_at: at(-minutes) }); });
+      await settle();
+      return q(".ut-root-row")?.dataset.supervisor;
+    };
+    expect(q(".ut-root-row")).toBeNull();
+    expect(await handoff(byAgent, 1)).toBe("box/lead");
+    expect(await handoff(delegated, 2)).toBeUndefined();
+    expect(await handoff(worker, 3)).toBe("main");
+    expect(await handoff(goal, 4)).toBeUndefined();
+  });
+
+  it("keeps an independent root for a missing parent, same title on another computer, or a via link alone", async () => {
+    await open(byAgent, staff);
+    expect(line().dataset.supervisor).toBe("box/lead");
+    await open(byAgent, staff, [{ ...delegated, agents: [{ ...supervisor, machine_id: "mac" }] }]);
+    expect(line().dataset.supervisor).toBe("box/lead");
+    await open({ ...byAgent, part_of: undefined, agents: [agent("work", { source: "worker", via: goal.id })] }, staff, [delegated]);
+    expect(line().dataset.supervisor).toBe("box/lead");
+    expect(q(".ut-worker")?.dataset.up).toBe("root");
   });
 });

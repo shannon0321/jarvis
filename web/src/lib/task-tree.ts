@@ -112,11 +112,6 @@ export const calledIn = (team: TaskTeam, names: readonly string[]) => (to: Pick<
   return at < 0 || all[at] === theWorker(team) ? undefined : names[at];
 };
 
-/** Whether somebody checks the task, whose line stands over its Agents (TaskTeam.tsx). A goal has that line while somebody checks a part
- *  of it (`parts`); of the whole it says something once that was concluded, is being looked at or is asked (`asks`). */
-export const isChecked = ({ supervision: sup }: Todo, team: TaskTeam, { goal, asks, concluded, parts }: { goal: boolean; asks: boolean; concluded: boolean; parts?: number }) =>
-  Boolean(team.checks || parts || sup?.supervisor && (!goal || asks || concluded || sup.run_started_at));
-
 /** The Manager copies the gate of the leading subtask, and when it began, onto the parent. */
 export function sameWait(parent: TodoPlace, child: TodoPlace | undefined): boolean {
   const a = parent.gate;

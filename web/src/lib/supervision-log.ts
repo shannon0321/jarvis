@@ -1,6 +1,5 @@
 // What a task's supervision came to, in the owner's words. The manager reads the verdicts from the ledger
-// (server/internal/assistant/supervision/log.go) and says what each is; here it is put in words once, for the line over the
-// task's Agents and for the log.
+// (server/internal/assistant/supervision/log.go) and says what each is; here each appears in the log with its evidence.
 import { t } from "../i18n";
 import { supervisionSignals } from "./supervision-signals";
 import type { TodoRunRef, TodoVerdict } from "./todo-view-wire";

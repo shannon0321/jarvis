@@ -956,12 +956,16 @@ tests read and a preview can serve.
   what is waited for, never whoever waits, and a finger has the whole node. A helper that waits for another Agent says the same on its own line.
 - **What is wrong is said in words at the end of the name**: that it needs the owner, in amber, or what failed, in red (a goal that failed by its parts
   says how many did), and the words lead to the question in the tray, else to the first part that failed.
-  Where somebody checks the task, the question itself is the first line of its tree instead. A finished task has the
+  A task with a tree puts the question above it, with a direct way to answer. A finished task has the
   time it closed there. What it must meet stands open while the task is under way and has no parts. Of a finished one what came out of it stands
   first, how it went out, its pull request and the files its checks name, and what it had to meet is one line, "checked 3/3": once Main
   says no more than one sentence of finished work, this page is where its proof is. A fold stays as it was left (`DetailFold`).
 - **A task's Agents are one tree** (`UnifiedTree.tsx`, `taskTeam`): whoever checks the task, whoever does the work, and under each the Agents it brought
   in; those that wait or are through fold behind their owner's dots.
+  - *One supervisor root per assignment*. A goal keeps its supervisor, icon, trunk and branches. So does a standalone task or one
+    with a different supervisor. A worker page skips that root only when its direct parent has the same current supervisor session
+    (computer and session for Agents). Its sole worker starts on the first axis. Peers branch from the task mark and helpers stay
+    under their worker. Task-wide folds and the menu move to the heading. Back covers the parent, Details any distinct supervising task.
   - *One node each, and a branch only to what it owns* (`TreeRows.tsx`): a subtask or an Agent is one state mark on the trunk's axis and its
     name, and flush under the name its maker's logo and what it runs on, or what holds it. The one Agent of a subtask is never a branch of it;
     only the Agents it brought in are.
@@ -978,15 +982,12 @@ tests read and a preview can serve.
     Past five, four stand for the most urgent states, followed by `+N`. A press opens them where they hang, and the dots give way
     to an arrow that shuts them, at the same width. They open
     by themselves where they hold the Agent in the middle, and the root's also where nothing under it is at work; a press stands.
-  - *Who checks it is what they concluded* (`lib/supervision-log.ts`): sent back in which round and why, waiting for whom, checked, closed. Who, when
-    and when they look next stand under it. Main is named only for its own conversation. A separate Persona conversation is named
-    with a link to its chat. Until something is concluded that is the whole line. The manager works the verdicts out of what was
-    recorded. A reply to a worker's question shows the answer with its time. Other instructions stay in the Agent's conversation.
-  - *A goal has that line while anybody checks a part of it*: the latest verdict on a part, with the part's name, until something is concluded
-    of the whole; under it who checks its parts (a supervisor Agent on the goal, else Main) and how many are open under them.
-  - *Who does the work is what it runs on* (`lib/agent-runs.ts`): computer · directory · model · thinking effort, after its mark and its maker's logo, in
-    the words of the row under its message box. The owner asked for exactly this on 2026-12-25, in place of its role and "at work". Its name is in its
-    tip. Too narrow, the directory gives way first, then the computer.
+  - *Who checks it*. The root links the current name to its chat. Scope, current state and the next scheduled check belong below
+    that name. A subtask with a shared supervisor shows an active check beside its title and the next check on the Supervision
+    disclosure below the checklist. It opens to the chat link and history. With a root, the disclosure holds history alone.
+    Answers and verdicts, including earlier reviewers, belong in that record. An owner question always stays visible.
+  - *Who does the work*. A worker row opens its session. Show its canonical title when distinct, then computer · folder and
+    maker's logo · model · thinking effort on separate lines. Both wrap at the column width. Show only known facts.
   - *A helper goes by its name*, and under that by what it runs on that the one above it does not. A second line is there only for news: that it
     waits, that it handed in, that it is out of reach, why it did not start (never execution progress).
 - **One mark turns of the two: whoever has the baton** (`agentNodes`). The worker while it builds, its supervisor or Main while they check, and

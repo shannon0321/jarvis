@@ -1,6 +1,6 @@
 // One task as a page of the right column: its mark and its name, what it waits for, who is on it, a goal's parts as the same rows
 // as the list it was opened from, what it must meet and delivered, and at its foot a box that always talks to Main (TaskComposer.tsx).
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../i18n";
 import { useTeamNames } from "../../lib/agent-title";
@@ -17,12 +17,13 @@ import { askOf, rowAlone, taskLook, type Mission } from "../../lib/mission";
 import { refreshTodos, useStore } from "../../lib/store";
 import { partsOf } from "../../lib/baton";
 import { goalCheck } from "../../lib/goal-check";
-import { calledIn, everyone, isChecked, sameWait, taskTeam } from "../../lib/task-tree";
+import { calledIn, everyone, sameWait, taskTeam } from "../../lib/task-tree";
 import { taskWait } from "../../lib/task-wait-info";
 import { isPersonalTodo } from "../../lib/todo-actions";
 import { useTodoLookup, useTodoMinute } from "../../lib/todo-owner-needs";
 import { todoRelations } from "../../lib/todo-relations";
-import { supervisionRole } from "../../lib/todo-supervisor";
+import { useTaskSupervisor } from "../todos/TaskSupervisor";
+import { TaskQuestion } from "./TreeRows";
 import { waitChainOf } from "../../lib/wait-chain";
 import { Button, cx, Loading } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
@@ -110,13 +111,14 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const assistant = useStore((s) => s.assistant);
   const chain = waitChainOf(todo, row, tasks, lookup, machines, needs, online), waits = chain.waitingOn.length;
   const log = detail.todo?.done_at === todo.done_at ? detail.todo?.supervision_log : undefined;
-  const team = taskTeam(log ? { ...todo, supervision_log: log } : todo, todos, { asking: asks, live: state === "live" || state === "handed" && Boolean(row.goesOn), lookup });
-  const role = useMemo(() => supervisionRole(todo, todos), [todo, todos]);
+  const task = log ? { ...todo, supervision_log: log } : todo;
+  const team = taskTeam(task, todos, { asking: asks, live: state === "live" || state === "handed" && Boolean(row.goesOn), lookup });
   const names = useTeamNames(everyone(team), todo.title), named = calledIn(team, names);
   const goal = group ? goalCheck(todo, todos, assistant) : undefined;
-  const checked = isChecked(todo, team, { goal: Boolean(group), asks: asked.length > 0, concluded: Boolean(log?.verdict), parts: goal?.count });
-  // what it waits for is said by its supervisor's line, unless somebody was asked, or another task is to bring it
-  const wait = taskWait(todo, now), told = todo.supervision?.state === "parked" && (!detail.todo || log?.verdict?.kind === "waiting") && !wait?.contact && !wait?.handoff;
+  const supervisor = useTaskSupervisor(task, todos, !!group, goal, team, now);
+  const checked = !!(supervisor.agent || supervisor.conversation || todo.supervision?.supervisor);
+  const checking = supervisor.shared && supervisor.checking && online && !asks && !team.rows.some((r) => r.at === "works");
+  const wait = gated && taskWait(todo, now);
   const related = useMemo(() => {
     const cluster = todoRelations(todos).get(todo.id);
     return cluster && [...cluster].sort(compareTodosByCreation);
@@ -143,29 +145,30 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const body = (
     <div data-task-body className="flex min-w-0 flex-col gap-5 px-2.5 pt-3 pb-6">
       {todo.room_id && <SeenByThem room={todo.room_id} todo={todo} />}
-      {(reminds || gated && !told) && <div className="flex flex-col gap-3" data-task-evidence>
-        {reminds && <ReminderActions todo={todo} />}
-        {gated && !told && (wait ? <TaskWaitInfo todo={todo} /> : <GateCard place={place} />)}
-      </div>}
+      {reminds && <div data-task-evidence><ReminderActions todo={todo} /></div>}
       {!detail.todo ? <TodoDetailPending error={detail.error} onRetry={detail.retry} /> : (
         <PartBoundary resetKey={todo.id}>
-          <TodoDetail todo={detail.todo} answered={asks} completeAbove={reminds} grouped={Boolean(group)} named={named} holderSaid={Boolean(peer?.asks && !todo.done_at)}
+          <TodoDetail todo={detail.todo} supervisor={supervisor} answered={asks} completeAbove={reminds} grouped={Boolean(group)} named={named} holderSaid={Boolean(peer?.asks && !todo.done_at)}
             owner={owner} lookup={lookup} open={place.zone !== "done"} todos={todos} related={related} onOpenTodo={openTask} />
         </PartBoundary>
       )}
     </div>
   );
 
-  const header = (
+  const header = (controls?: ReactNode, branch?: boolean, holds?: string) => (
     <>
-      <div data-flip="task-heading" className="ut-u">
+      <div data-flip="task-heading" data-holds={holds} data-branch={branch || undefined} className="ut-u">
         <div data-task-heading className="flex items-start gap-2.5 px-4.5 pt-3.5 pb-3.5">
-        <span className="mt-0.5 shrink-0"><Mark calm state={failed ? "failed" : state} /></span>
+        <span data-trunk-anchor="" className="mt-0.5 shrink-0"><Mark calm={!checking} state={failed ? "failed" : state} /></span>
         <div className="min-w-0 flex-1">
           <h2 ref={title} tabIndex={-1} className="text-[16px] leading-[23px] font-semibold text-ink outline-none [overflow-wrap:anywhere]">{todo.title}</h2>
+          {supervisor.shared && supervisor.status && !asks && <p data-task-check className="mt-1 text-meta text-ink-2 [overflow-wrap:anywhere]">
+            {supervisor.checking ? t("todos.checking_by", { name: supervisor.name }) : supervisor.status}
+          </p>}
           {peer && <TaskOrigin peer={peer} done={Boolean(todo.done_at)} />}
           {parts && <p data-task-parts-line className="mt-0.5 flex flex-wrap items-center gap-x-3 text-label leading-5 text-ink-3 tabular-nums [word-break:keep-all]"><PartsStrip counts={parts} said />{partWords(parts)}</p>}
         </div>
+        {controls}
         {(wrong || end) && <span data-task-end className="mt-0.75 flex max-w-[45%] shrink-0 gap-2 text-label text-ink-3 tabular-nums">
           {wrong && <button type="button" data-ask disabled={!ask && !broken} title={ask && t("decisions.review")}
             onClick={(e) => ask ? revealNeed(ask) : showFailed(e.currentTarget.closest("[data-task-scroll]")!, broke, tasks)}
@@ -174,10 +177,14 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
         </span>}
         </div>
       </div>
-      <div data-flip="task-waiting" className="ut-u"><WaitChain chain={chain} now={now} /></div>
+      <div data-flip="task-waiting" className="ut-u">
+        <WaitChain chain={chain} now={now} />
+        {gated && <div data-task-evidence className="mx-4.5 mb-3">{wait ? <TaskWaitInfo todo={todo} /> : <GateCard place={place} />}</div>}
+        {asked.length > 0 && hasTreeRoot && <div className="mx-4.5 mb-2"><TaskQuestion asks={asked} named={named} /></div>}
+      </div>
     </>
   );
-  const headerKey = `wait:${waits}`;
+  const headerKey = `wait:${waits}:${asked[0]?.key ?? ""}`;
 
   return <>
     <PageHead><span aria-hidden className={cx("min-w-0 flex-1 truncate text-meta font-semibold text-ink transition-opacity duration-(--dur-state)", !gone && "basis-0! opacity-0")}>{todo.title}</span></PageHead>
@@ -186,10 +193,10 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
     <div data-task-scroll className="h-full scroll-p-ring scroll-pb-fade-end overflow-x-clip overflow-y-auto overscroll-contain scrollbar-none"
       onScroll={(e) => setGone(Boolean(title.current && title.current.getBoundingClientRect().bottom < e.currentTarget.getBoundingClientRect().top))}>
       {group ? (
-        <UnifiedGoalTree todo={todo} row={row} rows={tasks} team={team} named={named} goal={goal} asks={asked} log={log} reading={!detail.todo && !detail.error} place={place} now={now} lookup={lookup} agent={agent} header={header} headerKey={headerKey} footer={body} />
+        <UnifiedGoalTree todo={todo} row={row} rows={tasks} team={team} supervisor={supervisor} now={now} lookup={lookup} agent={agent} header={header()} headerKey={headerKey} footer={body} />
       ) : (
-        <UnifiedSingleTree todo={todo} task={row} team={team} named={named} checked={checked} asks={asked} log={log} reading={!detail.todo && !detail.error} place={place} now={now} online={online}
-          lookup={lookup} agent={agent} root={role?.kind === "worker" ? role.root : undefined} header={header} headerKey={headerKey} footer={body} waits={chain.waitingOn} />
+        <UnifiedSingleTree todo={todo} task={row} team={team} supervisor={supervisor} checked={checked} now={now} online={online}
+          lookup={lookup} agent={agent} header={header} headerKey={headerKey} footer={body} waits={chain.waitingOn} />
       )}
     </div>
     <ScrollFade surface="canvas" className="z-1" />

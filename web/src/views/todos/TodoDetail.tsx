@@ -30,18 +30,20 @@ import { TodoDecisions, useTodoDecisions } from "./TodoDecisions";
 import { DeliveryFact } from "./DeliveryFact";
 import { PartBoundary } from "../PartBoundary";
 import { DetailFold, DetailSection, handedOut, hasNotes, TodoNotes } from "./TodoDetailSections";
+import { SupervisorLink, type TaskSupervisor } from "./TaskSupervisor";
 import { SupervisionLog } from "./SupervisionLog";
 
 const TaskExecutionPause = lazy(() => import("../assistant/ExecutionPause").then((m) => ({ default: m.TaskExecutionPause })));
 
 /** The task itself, as the page around it (views/cockpit/TaskBrief.tsx) leaves it to say: that one names it, its state, who is on it
- *  with what its supervisor concluded, and has the way to its questions. What it hangs on comes first (`children`), then what it must meet,
+ *  and has the way to its questions. What it hangs on comes first (`children`), then what it must meet,
  *  which stands open unless the task has parts, and what it delivered. Of finished work what there is to see comes first, and what it had to
  *  meet is a line. Behind a line each follow the record of its supervision and the rest that was written down, at the end of which stands
  *  the order as it was given.
  *  Its lazy parts keep a failure to themselves (PartBoundary), as every section does. */
-export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, todos, related, grouped, named, holderSaid, children }: {
+export function TodoDetail({ todo, supervisor, answered, owner, lookup, open, onOpenTodo, todos, related, grouped, named, holderSaid, children }: {
   todo: Todo;
+  supervisor?: TaskSupervisor;
   /** Its question stands above, with the way to answer it. */
   answered?: boolean;
   owner: string;
@@ -74,9 +76,9 @@ export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, to
   const standing = checkStanding(todo.supervision), log = todo.supervision_log;
   const checked = standing && [t("todos.criteria_checked", { count: standing.count }), standing.claimed && t("todos.criteria_claimed", { count: standing.claimed })].filter(Boolean).join(" · ");
   const spaces = todo.spaces ?? [];
-  // its supervisor's line says why it was closed
-  const cancelledReason = isCancelled(todo) && log?.verdict?.kind !== "closed" ? cancellationReason(todo) : undefined;
+  const cancelledReason = isCancelled(todo) ? cancellationReason(todo) : undefined;
   const role = useMemo(() => supervisionRole(todo, todos), [todo, todos]);
+  const root = role?.kind === "worker" && role.root?.id !== todo.part_of ? role.root : undefined;
   const subtasks = useMemo(() => grouped ? [] : subtasksOf(todo, todos, role), [todo, todos, role, grouped]);
   // what Main gave out has its place there, which the line at the foot leads to
   const fromMain = useStore((s) => Boolean(todo.origin && isMainSession(s.assistant, todo.origin))), given = fromMain ? ownerAgent(todo) : undefined;
@@ -89,6 +91,8 @@ export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, to
       aside={<span className="text-label text-ink-3 tabular-nums">{t("todos.related_progress", { done: subtasks.filter(isClosed).length, total: subtasks.length })}</span>}>
       <RelatedTodoCards peers={subtasks} onSelect={onOpenTodo} />
     </DetailSection>}
+    {root && <button type="button" data-open-todo={root.id} onClick={() => onOpenTodo(root.id)}
+      className="min-h-11 text-left text-meta text-accent-ink [overflow-wrap:anywhere]">{t("todos.supervised_by", { title: root.title })}</button>}
     {hasNotes(todo) && !order && (
       <DetailSection title={t("todos.detail_notes")} testId="todo-section-notes">
         <TodoNotes todo={todo} owner={owner} />
@@ -172,7 +176,13 @@ export function TodoDetail({ todo, answered, owner, lookup, open, onOpenTodo, to
 
       {todo.done_at || awaits ? [delivery, judgedBy] : [judgedBy, delivery]}
 
-      {Boolean(log?.log.length) && <DetailFold of={todo.id} title={t("todos.detail_log")} testId="todo-supervision-log"><SupervisionLog todo={todo} log={log!} named={named} /></DetailFold>}
+      {(supervisor?.shared || !!log?.log.length) && <DetailFold of={todo.id} title={t(supervisor?.shared ? "todos.detail_log" : "todos.supervision_history")}
+        aside={supervisor?.shared ? supervisor.next : undefined} testId="todo-supervision-log">
+        {supervisor?.shared && <SupervisorLink supervisor={supervisor} className="flex min-h-11 items-center text-left text-meta text-accent-ink [overflow-wrap:anywhere]">
+          {t("todos.supervisor_chat", { name: supervisor.name })}<Icon name="chevronRight" size={14} className="ml-1 shrink-0" />
+        </SupervisorLink>}
+        {log && <SupervisionLog todo={todo} log={log} named={named} supervisor={supervisor} />}
+      </DetailFold>}
       {folds ? <DetailFold of={todo.id} title={t("todos.detail_record")} testId="todo-record">{record}</DetailFold> : record}
     </div>
   );
