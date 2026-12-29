@@ -284,6 +284,68 @@ func TestBackgroundResultDuringDrain(t *testing.T) {
 	}
 }
 
+func TestPromptSettlementRespectsCommandOwnership(t *testing.T) {
+	for _, order := range []string{"inherited during settlement", "inherited after settlement", "newer prompt"} {
+		t.Run(order, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var finish chan struct{}
+				old := newFixture(t, func(cfg *RuntimeConfig) {
+					cfg.ContextHistory = func(string) agy.ContextSnapshot {
+						if finish != nil {
+							<-finish
+						}
+						return agy.ContextSnapshot{}
+					}
+				})
+				defer old.close()
+				id, agent, first := released(t, old)
+				old.stored(t)
+				timerFires(t, agent)
+				agent.update(t, runs("report", "make report"))
+				owner := old.prompted(t, agent, id, "Check the report", "owner", 4)
+				agent.reply(t, first.ID, map[string]any{"stopReason": acp.StopEndTurn})
+				synctest.Wait()
+				if order != "inherited after settlement" {
+					finish = make(chan struct{})
+				}
+				agent.reply(t, owner.ID, map[string]any{"stopReason": acp.StopEndTurn})
+				synctest.Wait()
+				if order == "newer prompt" {
+					latest := old.prompted(t, agent, id, "Check the build", "latest", 6)
+					agent.update(t, runs("build", "make"))
+					synctest.Wait()
+					close(finish)
+					synctest.Wait()
+					if s := old.session(id); !s.ActiveApplied || len(s.Background) != 1 || s.Background[0].ID != "report" {
+						t.Fatalf("new prompt applied=%v, background=%+v", s.ActiveApplied, s.Background)
+					}
+					agent.update(t, call(acp.UpdateToolCallUpdate, "build", acp.ToolCompleted))
+					agent.reply(t, latest.ID, map[string]any{"stopReason": acp.StopEndTurn})
+					old.wantIdle(t, id, "after the newer foreground call")
+				}
+				agent.update(t, call(acp.UpdateToolCallUpdate, "report", acp.ToolCompleted))
+				synctest.Wait()
+				if order == "inherited during settlement" {
+					close(finish)
+					synctest.Wait()
+				}
+				next := old.beside(t)
+				defer next.close()
+				if _, err := old.r.Release(id); !errors.Is(err, harness.ErrBusy) {
+					t.Fatalf("released before the inherited result was consumed: %v", err)
+				}
+				old.wantWorking(t, id, "waiting for the planner", proto.TurnPhaseThinking)
+				agent.chunk(t, acp.UpdateAgentChunk, "Report ready.")
+				agent.update(t, usageOf(200))
+				idleFor(wakeQuiet)
+				old.wantIdle(t, id, "after the planner")
+				moveAfterWake(t, old, next, id, agent, "")
+			})
+		})
+	}
+}
+
 func TestOnlyThePromptHeldForThisWakeCanEndItsReply(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

@@ -312,6 +312,11 @@ func (r *Runtime) startTurnLocked(id string, t *turn) {
 	t.n.held = nil
 	if wake := r.wakes[id]; wake != nil && wake.n == t.n && wake.generation != awaitingPlanner {
 		t.calls, t.generation = wake.calls, wake.generation
+		for callID := range t.calls {
+			if call := r.liveLocked(id).calls[callID]; call != nil {
+				call.owner = t.cursor
+			}
+		}
 		r.dropWakeLocked(id)
 	}
 	t.started = true
@@ -790,9 +795,10 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	}
 	retired := r.retireInputLocked(&current, t.cursor)
 	foregroundDone := before.ActiveTurn != current.ActiveTurn
-	// An earlier prompt cannot settle a wake that began before its reply arrived.
+	// The ACP reader already detached this prompt's commands. Session-wide
+	// settlement must leave any other prompt or wake in control of its work.
 	workChanged := false
-	settle := r.wakes[id] == nil && (foregroundDone || len(r.turns[id]) == 0)
+	settle := r.wakes[id] == nil && len(r.turns[id]) == 0
 	if settle {
 		work := r.liveLocked(id)
 		workChanged = work.settle(now, cancelled || errors.Is(err, acp.ErrClosed))
