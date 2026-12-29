@@ -269,6 +269,9 @@ func TestSupervisionDirectSendInteractionPendingQueuesAndDrains(t *testing.T) {
 	})
 	worker := todo.Agents[0]
 
+	// Drive the digest synchronously: queue admission precedes registration of the retry timer.
+	freezeDigestTimers(ctx, s)
+
 	// Simulate the race where Main looks idle to assistant, but devices/node returns CodeInteractionPending.
 	var block atomic.Bool
 	block.Store(true)
@@ -292,10 +295,9 @@ func TestSupervisionDirectSendInteractionPendingQueuesAndDrains(t *testing.T) {
 	reviewWaits(t, s, todo.ID)
 	s.sendDigest(ctx)
 
-	// Must be queued (not dropped as refusedForGood).
-	waitFor(t, "digest queued after CodeInteractionPending", func() bool {
-		return s.queuedFor("conv1") == 1
-	})
+	if got := s.queuedFor("conv1"); got != 1 {
+		t.Fatalf("queued %d digests after CodeInteractionPending, want 1", got)
+	}
 	if len(f.noticesTo("conv1")) != 0 {
 		t.Fatalf("unexpected delivery while interaction_pending: %q", f.noticesTo("conv1"))
 	}
