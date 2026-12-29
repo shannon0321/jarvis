@@ -118,13 +118,19 @@ func TestTwoAssistantsThatAlwaysAnswerStop(t *testing.T) {
 	answered := 0
 	answer := func() (some bool) {
 		for _, side := range []*installation{alice, bob} {
-			if side.told(chats[side]) {
-				side.turn(chats[side], func() {
-					peer := alice
-					if side == alice {
-						peer = bob
-					}
-					side.reply(chats[side], "@"+peer.assistant+" Reply "+strconv.Itoa(answered))
+			if session := chats[side]; side.told(session) {
+				peer := alice
+				if side == alice {
+					peer = bob
+				}
+				// The next call can already be running when this reply appears.
+				// Wait for this line, not for the whole conversation to go idle.
+				reply := "@" + peer.assistant + " Reply " + strconv.Itoa(answered)
+				side.reply(session, reply)
+				turnEnded(t, side.hub, side.node.m.cfg.ID, session)
+				n.until(side.name+" published "+reply, func() bool {
+					_, _, ok := side.line(room, reply)
+					return ok
 				})
 				answered, some = answered+1, true
 			}

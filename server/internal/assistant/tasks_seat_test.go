@@ -165,8 +165,8 @@ func TestHeldOwnerInputKeepsTheRuntimeOnItsTask(t *testing.T) {
 	}
 }
 
-// An Agent that goes on with a plan through todo_id takes the plan's lineage for that turn, whether it still runs or is
-// resumed: work an untrusted message asked for stays fenced in a session the owner opened.
+// Continuing a task preserves its lineage across reuse and resume. The current permission mode
+// determines whether an external send needs approval.
 func TestTodoIDPlanKeepsItsLineageOnTheAgentThatGoesOn(t *testing.T) {
 	for _, stopped := range []bool{false, true} {
 		t.Run(map[bool]string{false: "running", true: "resumed"}[stopped], func(t *testing.T) {
@@ -232,7 +232,15 @@ func TestTodoIDPlanKeepsItsLineageOnTheAgentThatGoesOn(t *testing.T) {
 			if _, allowed, err := s.causal.AdmitRuleWork(ctx, "box", old.SessionID); err != nil || allowed {
 				t.Fatalf("another automated hop was admitted: %t, %v", allowed, err)
 			}
-			if res := s.mcpCall(ctx, "box", old.SessionID, "a2a_send", mustJSON(map[string]any{"session_id": "peer:demo", "text": "Review the sample"}), false); !res.IsError ||
+			// Full access reaches peer lookup. The synthetic peer is deliberately unregistered.
+			args := mustJSON(map[string]any{"session_id": "peer:demo", "text": "Review the sample"})
+			if res := s.mcpCall(ctx, "box", old.SessionID, "a2a_send", args, false); !res.IsError ||
+				!strings.Contains(resultText(res), "no such peer is registered") {
+				t.Fatalf("full access did not reach peer lookup: %s", resultText(res))
+			}
+			old.PermissionMode = proto.ModeDefault
+			node.setSessions("box", old)
+			if res := s.mcpCall(ctx, "box", old.SessionID, "a2a_send", args, false); !res.IsError ||
 				!strings.Contains(resultText(res), "requires live owner approval") {
 				t.Fatalf("the continued Agent is not fenced: %s", resultText(res))
 			}
