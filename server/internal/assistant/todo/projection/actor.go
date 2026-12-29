@@ -15,7 +15,8 @@ import (
 //
 //  1. owner: a decision, a card, held delivery, a failed start or a reply in words waits on the owner (the rows that
 //     place it in Needs you or Can wait), a queue decision is pending, or it is the owner's own to-do;
-//  2. verified work goes to Main and an expired date-only wait returns to its keeper;
+//  2. verified work goes to Main, a submitted review to its keeper even while the worker finishes its turn,
+//     and an expired date-only wait returns to its keeper;
 //     an interrupted run that still holds it (no other run works or waits, and its supervisor did not park it since)
 //     is the owner's when only the owner can recover it or no supervisor is alive, Main's once its supervisor Agent
 //     escalated or when Main (a conversation) supervises it, else its supervisor's. A failed start or an interrupted run
@@ -43,6 +44,8 @@ func (r *reading) actor(p placement) string {
 		return keeper(f)
 	case f.Supervision != nil && f.Supervision.State == mainCloseout:
 		return assistantwire.TodoNextActorMain
+	case p.Reason == assistantwire.TodoReasonAgentRunning && reviewState(f) == reviewPending:
+		return keeper(f)
 	}
 	if p.Reason == assistantwire.TodoReasonQueued {
 		if slices.ContainsFunc(f.WaitingOn, func(t assistantwire.TodoDependency) bool { return t.Ended }) {

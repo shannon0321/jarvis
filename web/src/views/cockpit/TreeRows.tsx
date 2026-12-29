@@ -199,7 +199,7 @@ export function TreePartRow({ part, parent, tier, now, agent, lookup, freshDone,
 
   // The second line under the title (omitted for Completed rows and workerless waiting rows whose wait reason is already
   // printed on the right end, so a waiting reason is never duplicated on the same row).
-  const hasOwnerAsk = baton?.has === "owner" && Boolean(need) && !part.failed;
+  const hasOwnerAsk = Boolean(need) && !part.failed;
   const hasFailed = Boolean(part.failed);
   const rawWaitSubText = tier === "wait" && Boolean(baton || works)
     ? (part.place?.nudge ? waitLine(part.wait, now, t("cockpit.nudge")) : look.why || (works && workerAway ? t("cockpit.computer_offline", { name: workerMachine!.name }) : ""))

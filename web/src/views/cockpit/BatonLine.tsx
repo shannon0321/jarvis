@@ -11,7 +11,7 @@ import { exitsPlay, prefersReducedMotion } from "../../lib/busy-motion";
 import { clock, shortDuration } from "../../lib/format";
 import { jumpToDispatchMessage, jumpToSupervisionMessage, openAgentBeside, openTask, showMain } from "../../lib/handoff";
 import { litBy, setLit } from "../../lib/lit";
-import { mainHasIt, type MissionNeed, type MissionRow } from "../../lib/mission";
+import { mainHasIt, type MissionNeed, type MissionRow, type TaskLook } from "../../lib/mission";
 import { navigate } from "../../lib/router";
 import { useModelLists } from "../../lib/session-models";
 import { stateName } from "../../lib/state-labels";
@@ -20,14 +20,13 @@ import { timeMs } from "../../lib/times";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
 import { sideConversationRoute, supervisingConversation, supervisionBy } from "../../lib/todo-supervisor";
 import type { TodoAgent } from "../../lib/todos";
-import { waitChainOf, type WaitUpstream } from "../../lib/wait-chain";
+import type { WaitUpstream } from "../../lib/wait-chain";
 import { waitLine } from "../../lib/waits";
 import { AgentMark, SessionMark } from "../../ui/AgentMark";
 import { cx, EASE, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { Mark, workMarkLabel } from "../../ui/WorkMark";
-import { useMission } from "./mission-context";
 import { revealNeed } from "./reveal-need";
 
 const dots = (...words: (string | false | undefined)[]) => words.filter(Boolean).join(" · ");
@@ -107,24 +106,17 @@ export function WaitBranch({ waits, baton = "outside", nudge }: { waits: readonl
   return <button type="button" {...attrs} aria-label={label} onClick={go} {...litBy(lit, "rail")}>{body}</button>;
 }
 
-/** `why`: what there is to say of how the task stands (lib/mission.ts taskLook). `need`: its question to its owner. */
-export function BatonLine({ row, why, baton, need, now, waits }: { row: MissionRow; why: string; baton: Baton; need?: MissionNeed; now: number; waits?: readonly WaitUpstream[] }) {
-  const { tasks, needs, online } = useMission(), lookup = useTodoLookup(), machines = useStore((s) => s.machines);
-  const ownerAsk = baton.has === "owner" && Boolean(need) && !row.failed;
-  const waiting = !ownerAsk && (baton.has === "nobody" || baton.has === "outside");
-  const resolved = waits ?? (waiting && row.todo ? waitChainOf(row.todo, row, tasks, lookup, machines, needs, online).waitingOn : undefined);
-  const leads = resolved?.length && waiting && (!row.failed || resolved[0].kind === "task" && resolved[0].broken) ? resolved : undefined;
-  if (leads) return <WaitBranch waits={leads} baton={baton.has} nudge={row.place?.nudge} />;
-  return <BatonHolder row={row} why={why} baton={baton} need={need} now={now} />;
-}
-
-function BatonHolder({ row, why, baton: { has, works, checks, turns: under, since }, need, now }: { row: MissionRow; why: string; baton: Baton; need?: MissionNeed; now: number }) {
+// TaskRow resolves dependencies first. A live owner question can arrive before
+// the next task snapshot. Show its action until it leaves the decision tray.
+export function BatonLine({ row, look, baton, need, now }: { row: MissionRow; look: TaskLook; baton: Baton; need?: MissionNeed; now: number }) {
+  const { works, checks, since } = baton;
+  const has = need && !row.failed ? "owner" : baton.has;
   const lookup = useTodoLookup(), machines = useStore((s) => s.machines);
   const assistant = useStore((s) => s.assistant);
   useModelLists();
   const holds = has === "works" || has === "nobody" ? works : has === "checks" && checks !== "main" ? checks : undefined;
   // nothing turns beside one that is not there any more
-  const turns = under && !(holds && lookup.gone?.(holds.machine_id, holds.session_id));
+  const turns = baton.turns && has !== "owner" && look.state !== "away" && !(holds && lookup.gone?.(holds.machine_id, holds.session_id));
   // handed on while it is looked at, its words come once the two have passed each other
   const [was, setWas] = useState({ has, fresh: false });
   if (was.has !== has) setWas({ has, fresh: true });
@@ -141,11 +133,12 @@ function BatonHolder({ row, why, baton: { has, works, checks, turns: under, sinc
   const [words, tone] = ((): [string, string?] => {
     if (has === "owner" && need && !row.failed) return [t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need.ask }), "text-attention"];
     if (row.failed) return [row.label, "text-red"];
+    if (look.state === "away") return [look.why || look.word];
     if (has === "works") return [dots(sup?.state === "rework" && t("cockpit.baton_rework", { round: sup.round || 1 }), runs)];
     // overdue, somebody should be asked
     if (has === "outside" && row.place?.nudge) return [waitLine(row.wait, now, t("cockpit.nudge")), "text-attention"];
     // where nothing can say what it waits for, who it was with stands, and for how long nothing has moved
-    if (has !== "checks") return [why || (works && computer(works)?.online === false ? t("cockpit.computer_offline", { name: computer(works)!.name }) : dots(runs, long))];
+    if (has !== "checks") return [look.why || dots(runs, long)];
     if (recoveringInMain) return [t("cockpit.with_main")];
     if (checks === "main") {
       if (sup?.state === "ready_for_main_closeout") {

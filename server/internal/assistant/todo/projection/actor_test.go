@@ -74,6 +74,12 @@ func TestEveryOpenTodoHasOneNextActor(t *testing.T) {
 		{"a worker resumed after its permission card was withdrawn", func() Facts {
 			return actorTask(proto.Session{State: proto.StateNeedsYou, Status: proto.StatusWorking, StateSince: hours(-1)})
 		}, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, assistantwire.TodoNextActorSystem},
+		{"the worker reported for review before its working status cleared", func() Facts {
+			f := actorTask(proto.Session{State: proto.StateWorking, Status: proto.StatusWorking, StateSince: hours(-1)})
+			f.Supervision = supervisedBy("m2/lead")
+			f.Supervision.State = reviewPending
+			return f
+		}, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, assistantwire.TodoNextActorSupervisor},
 		{"a working worker still has a live permission card", func() Facts {
 			f := actorTask(proto.Session{State: proto.StateWorking, Status: proto.StatusWorking, StateSince: hours(-1)})
 			f.Interactions = []proto.Interaction{{ID: "ix-bash", MachineID: "m1", SessionID: "w1", Kind: proto.IxPermission, ToolName: "Bash", CreatedAt: hours(-1)}}

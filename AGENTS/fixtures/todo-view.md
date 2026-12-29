@@ -132,7 +132,9 @@ no steps.
   origin, no supervision, no Agent); for an interrupted run the owner when nobody supervises the to-do, only the owner
   can recover the error or its supervisor Agent is gone, else Main (a conversation supervises it, or its supervisor
   Agent escalated) or `supervisor`, the row then in Working with the `interrupted` reason, and none once its supervisor
-  parked it after the cut (the park places it); `system` for `agent_running`, `starting`, `queued`, `background`,
+  parked it after the cut (the park places it). A pending review belongs to its keeper and verified work belongs to Main.
+  Reject assigning the review back to the worker just because its turn is still running (`TestEveryOpenTodoHasOneNextActor`).
+  The system (`system`) takes other `agent_running` rows and also `starting`, `queued`, `background`,
   `usage_limit`, `timer` and `command`; `external` for `parked`, `someone_else`, `pr_open`, `deferred` and an open `delivering` (a request
   holding on a step's delivery); `main` for `persona_working`, or `supervisor` while its supervisor Agent holds the
   question of a run and has not passed it up;

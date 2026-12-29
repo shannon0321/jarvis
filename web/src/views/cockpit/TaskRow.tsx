@@ -65,7 +65,7 @@ export function TaskRow({ row, now, agent, mark, end }: { row: MissionRow; now: 
       branch={there ? <PeerLine peer={there} since={row.wait?.since ?? row.todo?.created_at} now={now} />
         : parts ? <><PartsStrip counts={parts} /><GoalChecker todo={row.todo} todos={todos} /></>
         : leads ? <WaitBranch waits={leads} baton={baton?.has ?? "outside"} />
-          : baton && <BatonLine row={row} why={look.why} baton={baton} need={need} now={now} waits={[]} />} />
+          : baton && <BatonLine row={row} look={look} baton={baton} need={need} now={now} />} />
   );
 }
 
