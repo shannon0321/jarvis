@@ -15,6 +15,7 @@ import (
 type sessionRow proto.Session
 
 type nativeRow struct {
+	ReleaseMinutes  int           `json:"idle_release_minutes,omitempty"`
 	ArchiveOverride bool          `json:"archive_override,omitempty"`
 	Conversation    string        `json:"agy_conversation"`
 	Window          uint32        `json:"checkpoint_window,omitempty"`

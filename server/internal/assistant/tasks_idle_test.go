@@ -16,38 +16,37 @@ func TestIdleCloseable(t *testing.T) {
 	since := now.Add(-13 * time.Hour)
 	wake := now.Add(time.Hour)
 	cases := []struct {
-		name    string
-		edit    func(*proto.Session)
-		since   time.Time
-		open    bool
-		touched time.Time
-		want    bool
+		name  string
+		edit  func(*proto.Session)
+		since time.Time
+		open  bool
+
+		want bool
 	}{
 		{"managed without a pane", func(s *proto.Session) {
 			s.Agent = "codex"
 			s.PaneID = ""
 			s.SourceKind = proto.SourceRuntime
 			s.RunnerDriven = true
-		}, since, false, time.Time{}, true},
-		{"external without a pane", func(s *proto.Session) { s.PaneID = ""; s.SourceKind = proto.SourceRuntime }, since, false, time.Time{}, false},
-		{"idle long enough", func(*proto.Session) {}, since, false, time.Time{}, true},
-		{"seen only just now (resumed)", func(*proto.Session) {}, now.Add(-time.Minute), false, time.Time{}, false},
-		{"active an hour ago", func(s *proto.Session) { s.UpdatedAt = now.Add(-time.Hour) }, since, false, time.Time{}, false},
-		{"scheduled wake", func(s *proto.Session) { s.Work = &proto.WorkState{Phase: proto.WorkDone, WakeAt: &wake} }, since, false, time.Time{}, false},
-		{"blocked on the user", func(s *proto.Session) { s.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser} }, since, false, time.Time{}, false},
-		{"blocked on CI", func(s *proto.Session) { s.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal} }, since, false, time.Time{}, false},
-		{"work done", func(s *proto.Session) { s.Work = &proto.WorkState{Phase: proto.WorkDone} }, since, false, time.Time{}, true},
-		{"loop", func(s *proto.Session) { s.Loop = &proto.LoopInfo{} }, since, false, time.Time{}, false},
-		{"background shell", func(s *proto.Session) { s.Background = []proto.BackgroundTask{{}} }, since, false, time.Time{}, false},
-		{"waiting for the user", func(s *proto.Session) { s.State = proto.StateNeedsYou }, since, false, time.Time{}, false},
-		{"open task, touched an hour ago", func(*proto.Session) {}, since, true, now.Add(-time.Hour), false},
-		{"open task, stalled", func(*proto.Session) {}, since, true, now.Add(-40 * time.Hour), true},
-		{"not started by Persona", func(s *proto.Session) { s.StartedByPersona = false }, since, false, time.Time{}, false},
+		}, since, false, true},
+		{"external without a pane", func(s *proto.Session) { s.PaneID = ""; s.SourceKind = proto.SourceRuntime }, since, false, false},
+		{"idle long enough", func(*proto.Session) {}, since, false, true},
+		{"seen only just now (resumed)", func(*proto.Session) {}, now.Add(-time.Minute), false, false},
+		{"active an hour ago", func(s *proto.Session) { s.UpdatedAt = now.Add(-time.Hour) }, since, false, false},
+		{"scheduled wake", func(s *proto.Session) { s.Work = &proto.WorkState{Phase: proto.WorkDone, WakeAt: &wake} }, since, false, false},
+		{"blocked on the user", func(s *proto.Session) { s.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser} }, since, false, false},
+		{"blocked on CI", func(s *proto.Session) { s.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal} }, since, false, false},
+		{"work done", func(s *proto.Session) { s.Work = &proto.WorkState{Phase: proto.WorkDone} }, since, false, true},
+		{"loop", func(s *proto.Session) { s.Loop = &proto.LoopInfo{} }, since, false, false},
+		{"background shell", func(s *proto.Session) { s.Background = []proto.BackgroundTask{{}} }, since, false, false},
+		{"waiting for the user", func(s *proto.Session) { s.State = proto.StateNeedsYou }, since, false, false},
+		{"open task", func(*proto.Session) {}, since, true, false},
+		{"not started by Persona", func(s *proto.Session) { s.StartedByPersona = false }, since, false, false},
 	}
 	for _, c := range cases {
 		s := idleAgent(now.Add(-48 * time.Hour))
 		c.edit(&s)
-		if got := idleCloseable(s, c.since, now, idle, c.open, c.touched); got != c.want {
+		if got := idleCloseable(s, c.since, now, idle, c.open); got != c.want {
 			t.Errorf("%s: idleCloseable = %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -77,6 +76,9 @@ func TestIdleAgentIsClosed(t *testing.T) {
 	ctx := context.Background()
 	s, f := newTaskService(t)
 	todo := startedTask(t, s, f) // its agent is s1 of an open task
+	edit := s.todos.Edit()
+	edit.Item(todo.ID).UpdatedAt = time.Now().Add(-7 * 24 * time.Hour)
+	edit.Close()
 	free := idleAgent(time.Now().Add(-48 * time.Hour))
 	free.SessionID, free.PaneID = "free", "w2:p1"
 	taskAgent := idleAgent(time.Now().Add(-48 * time.Hour))

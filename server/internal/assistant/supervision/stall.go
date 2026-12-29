@@ -390,7 +390,7 @@ func (b *StallBook) Observe(id string, f StallFacts) (Stall, StallAction) {
 	case st.Escalated || busy:
 	case reason == StallSupervisionStopped: // the breaker's own stop: no more wakes, one line to Main at once
 		action, st.Escalated = StallEscalateMain, true
-	case reason == StallSupervisorGone: // nobody to wake: Main takes it once the supervisor stays gone
+	case reason == StallSupervisorGone: // alert Main once if the supervisor remains unreachable
 		if age >= StallRecoverWithin {
 			action, st.Escalated = StallEscalateMain, true
 		}

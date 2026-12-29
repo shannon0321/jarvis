@@ -12,9 +12,10 @@ import (
 
 // CompanionModel is the model and automatic compaction selection carried on startup and input.
 type CompanionModel struct {
-	Model, Effort string
-	Main          bool
-	MainWindow    int
+	Model, Effort  string
+	Main           bool
+	MainWindow     int
+	ReleaseMinutes int
 }
 
 func (m CompanionModel) apply(args map[string]any) {
@@ -27,6 +28,7 @@ func (m CompanionModel) apply(args map[string]any) {
 	if m.Main {
 		args["is_main"] = true
 		args["main_compact_window"] = m.MainWindow
+		args["idle_compaction"] = assistantwire.IdleCompaction{ReleaseMinutes: m.ReleaseMinutes}
 	}
 }
 

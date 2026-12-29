@@ -71,7 +71,13 @@ func NewSignalRegistry() SignalRegistry {
 		r.byKind[kind] = d
 	}
 	add("worker_stopped", false, false, nil)
-	add("worker_fault", true, true, nil)
+	add("worker_fault", true, true, func(s Signal) string {
+		// Escalation to Main must not replace the supervisor's undelivered fault.
+		if s.SupervisorUp {
+			return "@origin"
+		}
+		return ""
+	})
 	add("worker_input", true, true, func(s Signal) string {
 		if s.Report == "" {
 			if s.SupervisorUp {

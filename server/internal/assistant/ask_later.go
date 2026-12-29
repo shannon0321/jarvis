@@ -325,7 +325,7 @@ func (s *Service) renderAskLater(ctx context.Context, ix proto.Interaction, r pr
 			break // told as closed unanswered
 		}
 		d, _ := askDeadlineOf(ix)
-		m.Expired = strings.TrimSpace(s.askExpiredResult(ctx, ix, t, d))
+		m.Expired = strings.TrimSpace(s.askExpiredResult(ctx, t, d))
 	}
 	return prompts.RenderAskLater(m)
 }

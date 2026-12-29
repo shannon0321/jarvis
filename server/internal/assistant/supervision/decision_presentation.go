@@ -7,7 +7,7 @@ import (
 )
 
 type Presentation struct {
-	HasDecision, DefaultAllowed                              bool
+	HasDecision                                              bool
 	OutsideID, OutsideKind, OutsideSource, OutsideBackground string
 	Stands, CostOfWaiting, WhyOwner                          string
 	From                                                     *DecisionOrigin
@@ -91,7 +91,7 @@ func DecisionLines(l i18n.Lang, loc *time.Location, a Presentation) []string {
 	if a.CostOfWaiting != "" {
 		out = append(out, i18n.T(l, "assistant-reports.decision_cost", i18n.Args{"cost": a.CostOfWaiting}))
 	}
-	if (NeverDefault(a.WhyOwner) || a.OutsideID != "" && !a.DefaultAllowed) && a.Deadline.IsZero() {
+	if (NeverDefault(a.WhyOwner) || a.OutsideID != "") && a.Deadline.IsZero() {
 		out = append(out, i18n.T(l, "assistant-reports.decision_never_default"))
 	}
 	return out

@@ -705,12 +705,18 @@ func TestCodexBackgroundInventoryRequiresAnExplicitDataList(t *testing.T) {
 			p, c, f := newFakeCodex(t, n, t.TempDir())
 			p.id, c.threadID = testThread, testThread
 			f.results["thread/backgroundTerminals/list"] = tc.result
-			c.syncTasks()
+			p.lastActive = time.Now().Add(-time.Hour)
+			p.inventory.Report([]string{"old work"})
+			n.procs[p.id] = p
+			n.sweepAssistants(t.Context())
+			if (n.procs[p.id] == nil) != tc.observed {
+				t.Fatalf("release with observed empty inventory = %v", tc.observed)
+			}
 			p.mu.Lock()
 			observed, _ := p.inventory.Evidence()
 			tasks := len(p.inventory.Tasks())
 			p.mu.Unlock()
-			if observed != tc.observed || tasks != 0 {
+			if observed != tc.observed || (observed && tasks != 0) {
 				t.Fatalf("inventory observed=%v tasks=%d, want observed=%v and no tasks", observed, tasks, tc.observed)
 			}
 		})

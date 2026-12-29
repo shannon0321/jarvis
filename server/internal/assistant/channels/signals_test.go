@@ -15,6 +15,7 @@ func TestSignalDescriptorsKeepPersistedKeysAndDeliveryRules(t *testing.T) {
 	}{
 		{Signal{Kind: "worker_stopped"}, "todo|worker_stopped", Triage, false, false},
 		{Signal{Kind: "worker_fault"}, "todo|worker_fault", Triage, true, true},
+		{Signal{Kind: "worker_fault", SupervisorUp: true}, "todo|worker_fault@origin", Triage, true, true},
 		{Signal{Kind: "worker_input", Report: "blocked"}, "todo|worker_input:blocked", Triage, true, true},
 		{Signal{Kind: "worker_input", Report: "question", SupervisorUp: true}, "todo|worker_input:question@origin", Triage, true, true},
 		{Signal{Kind: "worker_input", Key: "interaction"}, "todo|worker_input@interaction", Triage, true, true},

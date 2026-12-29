@@ -51,9 +51,6 @@ func (h machineWorktreeHosts) WorkspaceOpened(ctx context.Context, terminal host
 
 type machineCheckoutAgents struct{ n *Node }
 
-func (a machineCheckoutAgents) Refresh(ctx context.Context) error {
-	return a.n.refreshHostInventory(ctx, true)
-}
 func (a machineCheckoutAgents) LiveDirectories() []string {
 	var dirs []string
 	a.n.mu.Lock()

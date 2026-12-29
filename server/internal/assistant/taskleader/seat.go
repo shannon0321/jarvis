@@ -48,10 +48,6 @@ func SeatChain(chain []SeatChoice) string {
 	return ""
 }
 
-// SeatedFrom is how many parts of a request are open at once when it gets a supervisor Agent without anybody choosing
-// one: from then on each of them would wake its conversation.
-const SeatedFrom = 4
-
 // Acceptance is what decides who closes a to-do its supervisor Agent accepted.
 type Acceptance struct {
 	Part     bool     // it is a part of the to-do the Agent sits on: not that to-do, nor one that stands alone

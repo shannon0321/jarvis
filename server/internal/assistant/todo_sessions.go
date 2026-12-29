@@ -776,21 +776,6 @@ func (s *Service) lastTodoOfAgent(ctx context.Context, machine, id string) strin
 	return found
 }
 
-// openTaskOf reports the active ownership and last activity of a session's task.
-func (s *Service) openTaskOf(key [2]string) (open bool, touched time.Time) {
-	todoRead := s.todos.Read()
-	defer todoRead.Close()
-	id, ok := todoRead.FindActiveOwner(key)
-	if !ok {
-		return false, time.Time{}
-	}
-	t := todoRead.Item(id)
-	if t == nil {
-		return true, time.Time{}
-	}
-	return true, t.UpdatedAt
-}
-
 // openTodoSessionIDs is the sessions on machine linked to a still-open todo. An adoption must never take one: it
 // already belongs to another task, however fresh and same-directory it looks. The bool is false when the todo book
 // could not be read, in which case callers fail closed and skip the heuristic for this attempt.

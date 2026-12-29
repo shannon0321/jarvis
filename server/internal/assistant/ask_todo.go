@@ -62,17 +62,11 @@ type askTodo struct {
 	AnsweredAt        time.Time `json:"answered_at,omitzero"`
 	AnswerDeliveredAt time.Time `json:"answer_delivered_at,omitzero"`
 	DroppedAt         time.Time `json:"dropped_at,omitzero"`
-	// Deadline, Reversible and Recommends are the question's deadline, whether it can be undone, and each question's
-	// recommended option (#3127, decision_deadline.go). DueAt only records deadline processing: an irreversible
-	// question is reminded, not answered, and still needs the owner's decision.
+	// DueAt records the reminder. The question remains answerable after it.
 	Deadline     time.Time `json:"deadline,omitzero"`
 	Reversible   bool      `json:"reversible,omitempty"`
-	Recommends   []string  `json:"recommends,omitempty"`
 	Irreversible bool      `json:"irreversible,omitempty"`
 	DueAt        time.Time `json:"due_at,omitzero"`
-	// ByDefault reserves recommendation delivery, including recovery after a lost claim. A failed default clears it
-	// (askDefaultFailed), returning the question to the owner even though DueAt stays set.
-	ByDefault bool `json:"by_default,omitempty"`
 }
 
 // held: an answer of a's is being sent.
@@ -139,7 +133,7 @@ func (s *Service) expiredNativeQuestion(ctx context.Context, ix proto.Interactio
 		return r
 	}
 	deadline, _ := askDeadlineOf(ix)
-	r.Message = s.askExpiredResult(ctx, ix, todo, deadline)
+	r.Message = s.askExpiredResult(ctx, todo, deadline)
 	return r
 }
 
@@ -159,7 +153,7 @@ func (s *Service) askExpired(ctx context.Context, ix proto.Interaction) (Todo, e
 	rec := askTodo{TodoID: id, Interaction: ix.ID, MachineID: ix.MachineID, SessionID: ix.SessionID,
 		Questions: questions, QuestionDetails: ix.Questions, AskedAt: ix.CreatedAt, Irreversible: ix.Reversible != nil && !*ix.Reversible}
 	if d, ok := askDeadlineOf(ix); ok {
-		rec.Deadline, rec.Reversible, rec.Recommends = d.At, d.Reversible, d.Recommends
+		rec.Deadline, rec.Reversible = d.At, d.Reversible
 	}
 	if err := s.keepAskTodo(ctx, rec); err != nil {
 		return Todo{}, fmt.Errorf("keep its record: %w", err) // a to-do whose answer could go nowhere after a restart is not made
@@ -319,7 +313,7 @@ func (s *Service) claimAskTodoChecked(ctx context.Context, id string, answered, 
 	i := slices.IndexFunc(b.list, func(a askTodo) bool { return a.TodoID == id })
 	now := time.Now()
 	if i < 0 || !b.list[i].AnsweredAt.IsZero() || b.list[i].held(now) ||
-		answered && b.list[i].ByDefault || (!answered || inline) && !b.list[i].DroppedAt.IsZero() {
+		(!answered || inline) && !b.list[i].DroppedAt.IsZero() {
 		return askTodo{}, false, nil
 	}
 	prev := b.list[i]
@@ -369,20 +363,6 @@ func renderAskAnswer(a askTodo, loc *time.Location, choices []askChoice, thread,
 	}
 	for _, c := range choices {
 		m.Choices = append(m.Choices, prompts.AskTodoChoice{Question: contextText(c.Question), Choice: contextText(c.Choice), Reason: contextText(c.Reason)})
-	}
-	return prompts.RenderAskTodoAnswer(m)
-}
-
-// renderAskDefault is the message to the conversation that asked a when nobody decided by its deadline and its
-// recommended options were taken by default (#3127).
-func renderAskDefault(a askTodo, loc *time.Location, choices []askChoice) string {
-	m := prompts.AskTodoAnswer{When: a.AskedAt.In(loc).Format("01-02 15:04"), TodoID: a.TodoID, Defaulted: true,
-		Deadline: a.Deadline.In(loc).Format("01-02 15:04"), Several: len(a.Questions) > 1}
-	for _, q := range a.Questions {
-		m.Questions = append(m.Questions, contextText(q))
-	}
-	for _, c := range choices {
-		m.Choices = append(m.Choices, prompts.AskTodoChoice{Question: contextText(c.Question), Choice: contextText(c.Choice)})
 	}
 	return prompts.RenderAskTodoAnswer(m)
 }
@@ -468,7 +448,7 @@ func (s *Service) returnAskTodoAnswer(ctx context.Context, a askTodo, title stri
 	if err := s.tellAsker(ctx, a, title, renderAskAnswer(a, s.location(ctx), choices, false, false)); err != nil {
 		return err
 	}
-	s.recordLateAnswer(a, choices, "", "")
+	s.recordLateAnswer(a, choices)
 	s.settleAskClaim(ctx, a.TodoID, true)
 	s.closeAskTodo(ctx, a.TodoID)
 	return nil

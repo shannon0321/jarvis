@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
@@ -127,6 +128,8 @@ func TestAssistantResumesAConversationAnOlderNodeRanOnAnotherRuntime(t *testing.
 			params := map[string]any{"session_id": id, "launcher": "claude", "cwd": cwd, "text": "hello", "model_fingerprint": "fp-main", "is_main": true}
 			if hub == "older hub" {
 				params["runtime"] = "agentsdk"
+			} else {
+				params["idle_compaction"] = map[string]any{"release_minutes": 45}
 			}
 			raw, err := nodeCall(t, n, "assistant.send", params)
 			if err != nil {
@@ -141,6 +144,13 @@ func TestAssistantResumesAConversationAnOlderNodeRanOnAnotherRuntime(t *testing.
 			p := f.proc(id)
 			if p == nil {
 				t.Fatal("no process")
+			}
+			f.idle(t, id)
+			p.mu.Lock()
+			short, long := p.releaseDue(p.lastActive.Add(21*time.Minute)), p.releaseDue(p.lastActive.Add(46*time.Minute))
+			p.mu.Unlock()
+			if short != (hub == "older hub") || !long {
+				t.Fatalf("release policy for %s: 21m=%v 46m=%v", hub, short, long)
 			}
 			if i := slices.Index(p.cmd.Args, "--resume"); i < 0 || i+1 >= len(p.cmd.Args) || p.cmd.Args[i+1] != id ||
 				!slices.Contains(p.cmd.Args, "-ic") || slices.Contains(p.cmd.Args, "--session-id") ||

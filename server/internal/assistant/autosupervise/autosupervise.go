@@ -25,10 +25,6 @@ const (
 	RetryAfter = time.Minute
 )
 
-// UnlistedMost is how many digests may find a supervisor Agent's session not listed before the to-dos it supervises go
-// back to the conversation above.
-const UnlistedMost = 5
-
 // ErrNothing ends a start with no failure: nothing is left of the root to supervise.
 var ErrNothing = errors.New("nothing to supervise now")
 
@@ -71,14 +67,12 @@ type Gate struct {
 	mu     sync.Mutex
 	flying map[string]bool
 	until  map[string]time.Time // a root's next try, by the time its wait ends
-	missed map[string]int       // supervisor Agents by reference: digests that found the session not listed
-	gone   map[string]bool      // supervisor Agents by reference whose to-dos went back to the conversation above
 	failed map[string]bool      // roots whose last start failed
 }
 
 // New is a Gate counting time by clock.
 func New(clock Clock) *Gate {
-	return &Gate{clock: clock, flying: map[string]bool{}, until: map[string]time.Time{}, missed: map[string]int{}, gone: map[string]bool{},
+	return &Gate{clock: clock, flying: map[string]bool{}, until: map[string]time.Time{},
 		failed: map[string]bool{}}
 }
 
@@ -166,36 +160,6 @@ func Above(above, origin, supervisor, main string, unfit func(string) bool) stri
 		}
 	}
 	return main
-}
-
-// Missed counts one more digest that found supervisor Agent ref's session not listed, and says how many in a row.
-func (g *Gate) Missed(ref string) int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.missed[ref]++
-	return g.missed[ref]
-}
-
-// Seen forgets the digests that found ref's session missing: it is listed again.
-func (g *Gate) Seen(ref string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	delete(g.missed, ref)
-}
-
-// Gone records that the to-dos of supervisor Agent ref went back to the conversation above them; Left says so.
-func (g *Gate) Gone(ref string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.gone[ref] = true
-	delete(g.missed, ref)
-}
-
-// Left is whether Gone was recorded for supervisor Agent ref: what was still to be told it is moot.
-func (g *Gate) Left(ref string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.gone[ref]
 }
 
 // GoneNotice is the one notice the conversation above hears when supervisor Agent session is gone: n to-dos are its

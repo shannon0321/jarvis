@@ -3,13 +3,11 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
-	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -396,66 +394,4 @@ func TestCloseDoneTaskAgentsLoadsPersistedTodosAfterRestart(t *testing.T) {
 
 func (s *Service) doneTaskAgents(p idlereap.ClosedTodo) []doneTaskAgent {
 	return s.doneTaskSnapshot(p)
-}
-
-type reclaimFleet struct{ *fleetDevs }
-
-func (reclaimFleet) NodeAnnounced(machine, capability string) bool {
-	return machine != "old" && capability == nodeproto.WorktreeReclaim
-}
-
-func TestWorktreeReclaimSendsOnlyLocalTodoReferencesToEachCapableMachine(t *testing.T) {
-	fleet := reclaimFleet{newFleetDevs()}
-	answer := func(string, json.RawMessage) (any, error) { return []string{}, nil }
-	work := fleet.add("box", "box")
-	work.trust, work.call = "work", answer
-	fleet.add("personal", "personal").call = answer
-	fleet.add("away", "away").away = true
-	fleet.add("old", "old")
-	service := New(Options{Hub: newFakeHub(), Devices: fleet, Logf: testLogf(t)})
-	ctx := t.Context()
-	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
-	edit := service.todos.Edit()
-	for _, todo := range []Todo{
-		{ID: "open", Spaces: []TodoSpace{{MachineID: "box", Space: "workspace-id"}},
-			Agents: []TodoAgent{{MachineID: "box", Cwd: "/checkouts/open/subdir"}}},
-		{ID: "recent", DoneAt: new(now.Add(-23 * time.Hour)),
-			Agents: []TodoAgent{{MachineID: "box", Cwd: "/checkouts/recent"}}},
-		{ID: "old", DoneAt: new(now.Add(-24 * time.Hour)),
-			Agents: []TodoAgent{{MachineID: "box", Cwd: "/checkouts/old"}}},
-		{ID: "personal", Agents: []TodoAgent{{MachineID: "personal", Cwd: "/personal/checkout"}}},
-	} {
-		edit.Put(todo.ID, &todo)
-	}
-	edit.Close()
-	service.reclaimOrphanWorktrees(ctx, now)
-	for _, test := range []struct {
-		id                     string
-		directories, protected []string
-	}{
-		{"box", []string{"/checkouts/old", "/checkouts/open/subdir", "/checkouts/recent", "workspace-id"},
-			[]string{"/checkouts/open/subdir", "/checkouts/recent", "workspace-id"}},
-		{"personal", []string{"/personal/checkout"}, []string{"/personal/checkout"}},
-		{"away", nil, nil},
-		{"old", nil, nil},
-	} {
-		calls := fleet.callsTo(test.id, proto.MethodWorktreeReclaim)
-		if test.directories == nil {
-			if len(calls) != 0 {
-				t.Errorf("%s received reclaim with no reachable capable node: %s", test.id, calls)
-			}
-			continue
-		}
-		if len(calls) != 1 {
-			t.Errorf("%s received %d reclaim calls, want 1", test.id, len(calls))
-			continue
-		}
-		var req proto.WorktreeReclaim
-		if err := json.Unmarshal(calls[0], &req); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(req.Directories, test.directories) || !slices.Equal(req.Protected, test.protected) {
-			t.Errorf("%s received wrong reclaim inventory: %+v", test.id, req)
-		}
-	}
 }

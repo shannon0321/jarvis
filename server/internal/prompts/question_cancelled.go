@@ -11,28 +11,13 @@ func RenderQuestionUserSpoke() string { return render("agents/question_user_spok
 
 // QuestionMovedToTodo is what a native question returns when nobody answered in time and the question became a to-do (#1617).
 type QuestionMovedToTodo struct {
-	TodoID string
-	Title  string
-	// DefaultAt: when its recommended options are taken by default (a reversible question whose deadline is after its
-	// card's wait, #3127), MM-DD HH:MM; Overdue: its deadline passed, but it cannot be undone, so nothing was taken.
-	DefaultAt string
-	Overdue   bool
+	TodoID  string
+	Title   string
+	Overdue bool
 }
 
 func RenderQuestionMovedToTodo(q QuestionMovedToTodo) string {
 	return render("agents/question_moved_to_todo", q)
-}
-
-// QuestionDefaulted is what a native question returns when nobody answered by its deadline and the question could be undone: its
-// recommended options were taken by default and recorded on to-do TodoID (#3127).
-type QuestionDefaulted struct {
-	Deadline string // MM-DD HH:MM in the user's zone
-	TodoID   string
-	Choices  []AskTodoChoice
-}
-
-func RenderQuestionDefaulted(q QuestionDefaulted) string {
-	return render("agents/question_defaulted", q)
 }
 
 // QuestionAskedLater is what a native question returns outside the owner's own turn (#4928): the card is up (interaction ID) until Until

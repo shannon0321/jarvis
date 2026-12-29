@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +13,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/herdr"
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/node/machine"
-	"github.com/shannon0321/jarvis/server/internal/pathutil"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -907,162 +905,33 @@ func spaceHolding(ctx context.Context, h host.Host, dir string) (string, error) 
 
 func gitFailure(err error) string { return machine.GitFailure(err) }
 
-type reclaimInventory struct {
-	live  string
-	space string
-}
-
-func (reclaimInventory) Refresh(context.Context) error { return nil }
-func (i reclaimInventory) LiveDirectories() []string   { return []string{i.live} }
-func (i reclaimInventory) Spaces() []host.Space {
-	return []host.Space{{ID: "workspace-id", Cwd: i.space}}
-}
-
-func TestWorktreeReclaimRPCLeavesUnsafeCheckouts(t *testing.T) {
-	// The harness puts its sockets in /tmp, which reclamation excludes.
-	parent := os.Getenv("PERSONA_TEST_TMPDIR")
-	if parent == "" || pathutil.WithinFolder(pathutil.Real(parent), pathutil.Real("/tmp")) {
-		var err error
-		parent, err = filepath.Abs(".")
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	scratch, err := os.MkdirTemp(parent, ".worktree-test-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(scratch); err != nil {
-			t.Error(err)
-		}
-	})
-	if pathutil.WithinFolder(pathutil.Real(scratch), pathutil.Real("/tmp")) {
-		t.Skip("run with PERSONA_TEST_TMPDIR outside /tmp to exercise the allowlist")
-	}
+func TestLegacyWorktreeReclaimLeavesCheckoutAndBranch(t *testing.T) {
 	w := worktreeNode(t)
-	w.home = mkdir(t, filepath.Join(pathutil.Real(scratch), "home"))
-	linkedHome := filepath.Join(pathutil.Real(scratch), "home-link")
-	if err := os.Symlink(w.home, linkedHome); err != nil {
-		t.Fatal(err)
-	}
-	w.repo = mkdir(t, filepath.Join(w.home, "proj"))
-	runPullGit(t, w.repo, "init", "--initial-branch=main")
-	pullFixture{}.commit(t, w.repo, "app.txt", "one\n")
-	herdrRoot := filepath.Join(w.home, ".herdr", "worktrees", "proj")
-	siblingRoot := filepath.Join(w.home, ".worktrees", "proj")
-	add := func(root, branch string) string {
-		t.Helper()
-		path := filepath.Join(root, branch)
-		runPullGit(t, w.repo, "worktree", "add", "-b", branch, "--", path)
-		return path
-	}
-	write := func(path, content string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	merged := add(herdrRoot, "merged")
-	replayed := add(siblingRoot, "replayed")
-	// Git can record the checkout using the spelling under a linked home.
-	registeredReplay := filepath.Join(linkedHome, ".worktrees", "proj", "replayed")
-	write(filepath.Join(w.repo, ".git", "worktrees", "replayed", "gitdir"), filepath.Join(registeredReplay, ".git")+"\n")
-
-	directTarget := add(siblingRoot, "direct-target")
-	directLink := filepath.Join(siblingRoot, "direct-link")
-	if err := os.Symlink(directTarget, directLink); err != nil {
-		t.Fatal(err)
-	}
-	write(filepath.Join(w.repo, ".git", "worktrees", "direct-target", "gitdir"), filepath.Join(directLink, ".git")+"\n")
-	unmerged := add(siblingRoot, "unmerged")
-	dirty := add(herdrRoot, "dirty")
-	ignored := add(herdrRoot, "ignored")
-	hidden := add(herdrRoot, "hidden")
-	recent := add(herdrRoot, "recent")
-	live := add(herdrRoot, "live")
-	protected := add(herdrRoot, "protected")
-	space := add(herdrRoot, "space")
-	outside := add(filepath.Join(w.home, "elsewhere"), "outside")
-	release := add(filepath.Join(w.home, "swarm-release", ".worktrees"), "release")
-	temporary, err := os.MkdirTemp("/tmp", "persona-worktree-test-")
+	path := filepath.Join(filepath.Dir(w.repo), ".worktrees", "keep")
+	runPullGit(t, w.repo, "worktree", "add", "-b", "keep", path)
+	input, err := json.Marshal(proto.WorktreeReclaim{Directories: []string{w.repo}, Protected: []string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(temporary); err != nil {
-			t.Error(err)
-		}
-	})
-	temporary = add(temporary, "temporary")
-
-	pullFixture{}.commit(t, replayed, "feature.txt", "replay me\n")
-	pullFixture{}.commit(t, unmerged, "unique.txt", "unmerged\n")
-	pullFixture{}.commit(t, w.repo, "base.txt", "new base\n")
-	runPullGit(t, w.repo, "cherry-pick", "replayed")
-	write(filepath.Join(dirty, "app.txt"), "dirty\n")
-	write(filepath.Join(w.repo, ".git", "info", "exclude"), "local-output\n")
-	write(filepath.Join(ignored, "local-output"), "ignored\n")
-	runPullGit(t, hidden, "update-index", "--assume-unchanged", "app.txt")
-	write(filepath.Join(hidden, "app.txt"), "hidden\n")
-	now := time.Now().Add(48 * time.Hour)
-	changed := now.Add(-23 * time.Hour)
-	if err := os.Chtimes(filepath.Join(recent, "app.txt"), changed, changed); err != nil {
-		t.Fatal(err)
-	}
-
-	var mutations [][]string
 	w.n.machineService()
 	w.n.machine = machine.New(machine.Dependencies{
-		Home: w.home, Now: func() time.Time { return now },
+		Home: w.home, Now: func() time.Time { return time.Now().Add(48 * time.Hour) },
 		Worktrees: machine.WorktreeDependencies{
-			Agents: reclaimInventory{live: filepath.Join(live, "subdir"), space: space},
-			GitTimed: func(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
-				if dir == live || dir == directLink {
-					t.Errorf("started Git inspection in protected checkout %s: %v", dir, args)
-				}
-				if slices.Contains(args, "remove") || slices.Contains(args, "-d") || slices.Contains(args, "-D") {
-					mutations = append(mutations, slices.Clone(args))
-				}
-				return gitTimed(ctx, dir, timeout, args...)
+			Agents: machineCheckoutAgents{w.n},
+			GitTimed: func(context.Context, string, time.Duration, ...string) (string, error) {
+				t.Fatal("a background request reached Git")
+				return "", nil
 			},
 		},
 	})
-	input, err := json.Marshal(proto.WorktreeReclaim{
-		Directories: []string{w.repo}, Protected: []string{filepath.Join(protected, "subdir"), "workspace-id"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	ret, err := w.n.handle(t.Context(), proto.MethodWorktreeReclaim, input)
-	if err != nil {
+	if err != nil || len(ret.([]string)) != 0 {
+		t.Fatalf("legacy sweep = %v, %v", ret, err)
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
 		t.Fatal(err)
 	}
-	got := ret.([]string)
-	want := []string{merged, registeredReplay}
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Fatalf("reclaimed %v, want %v, Git mutations %v", got, want, mutations)
-	}
-	for _, path := range []string{w.repo, unmerged, dirty, ignored, hidden, recent, live, protected, space, outside, release, temporary, directLink, directTarget} {
-		if _, err := os.Stat(path); err != nil {
-			t.Errorf("protected checkout %s: %v", path, err)
-		}
-	}
-	for _, path := range want {
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("reclaimed checkout %s: %v", path, err)
-		}
-	}
-	if branches := runPullGit(t, w.repo, "branch", "--list", "merged", "replayed"); branches != "replayed" {
-		t.Errorf("only the rebase-equivalent branch should remain, got %q", branches)
-	}
-	if len(mutations) != 3 {
-		t.Fatalf("expected two removals and one branch deletion, got %v", mutations)
-	}
-	for _, args := range mutations {
-		if slices.Contains(args, "--force") || slices.Contains(args, "-D") {
-			t.Errorf("forced Git operation %v", args)
-		}
+	if got := runPullGit(t, w.repo, "branch", "--list", "keep"); !strings.Contains(got, "keep") {
+		t.Fatalf("branch = %q", got)
 	}
 }

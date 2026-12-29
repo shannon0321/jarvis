@@ -65,13 +65,15 @@ func (r *Runtime) reapIdle(now time.Time) []string {
 // reapableLocked: the session's server n has been idle for ttl and nothing of the session needs it now. r.mu is held.
 func (r *Runtime) reapableLocked(id string, n *native, now time.Time, ttl time.Duration) bool {
 	s, ok := r.sessions[id]
-	switch {
-	case !ok || s.Main || s.Assistant:
-		// The owner's main conversation keeps its server warm.
+	if !ok {
 		return false
-	case !n.alive() || !n.used.Idle(now, ttl):
+	}
+	if s.Main && s.ReleaseMinutes > 0 {
+		ttl = time.Duration(s.ReleaseMinutes) * time.Minute
+	} else if s.Main || s.Assistant {
 		return false
-	case s.Conversation == "" || n.conversation != s.Conversation:
+	}
+	if !n.alive() || !n.used.Idle(now, ttl) || s.Conversation == "" || n.conversation != s.Conversation {
 		return false
 	}
 	return r.quietLocked(id, s)

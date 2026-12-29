@@ -236,10 +236,7 @@ type Interaction struct {
 	// FoldedSide is its session's Session.FoldedSide: the side session whose chat the card is in when the asking
 	// session folds through one and is not that side (#7944). Set beside FoldedUnder when sent to clients.
 	FoldedSide string `json:"folded_side,omitempty"`
-	// Deadline is when an ask_user's questions take their recommended options by default (when Reversible) or are
-	// reminded again (when not); absent without one. Reversible is whether the asker said going ahead can be undone;
-	// absent when it did not say. Both are the asker's own words, kept on the card for the history
-	// (AGENTS/protocol/protocol.md "Decision fields").
+	// Deadline is a reminder time. Reversible describes the action and never grants consent.
 	Deadline *time.Time `json:"deadline,omitempty"`
 	// Reversible: see Deadline.
 	Reversible *bool `json:"reversible,omitempty"`

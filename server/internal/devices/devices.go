@@ -1174,19 +1174,6 @@ func (d *Devices) PhysicalAliases(id string) []string {
 	return slices.Compact(out)
 }
 
-// SessionInventoryCurrent reports whether a fresh connection supplied an inventory beyond its reconnect grace.
-func (d *Devices) SessionInventoryCurrent(id string, grace time.Duration) bool {
-	m := d.machineByID(id)
-	if m == nil {
-		return false
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	now := time.Now()
-	return m.peer != nil && m.online && m.sessionsListed && !m.connectedAt.IsZero() &&
-		now.Sub(m.connectedAt) >= grace && !now.Before(m.reloadUntil)
-}
-
 // ConnectedAt is when the machine's node's current connection began (zero: none).
 func (d *Devices) ConnectedAt(id string) time.Time {
 	m := d.machineByID(id)

@@ -476,14 +476,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		return "Nobody receives this: your work is not a task Persona supervises. Ask the user what you need the usual way.", errNoSupervisor
 	}
 	if s.agentSupervised(t) {
-		// A leader whose task closed leaves the worker to the conversation above it: rehome it now, so this report is
-		// told to that conversation. Only an explicit cancellation of the request cancels its workers.
-		if lead, _, _ := s.leaderAbove(t); lead.ID == "" || !s.leaderOpen(lead) {
-			var cancelled bool
-			if t, cancelled = s.rehomeWorker(ctx, t); cancelled {
-				return "The parent request was cancelled. Stop here.", errNoSupervisor
-			}
-		}
+		t = s.rehomeWorker(ctx, t)
 	}
 	reports, err := criteria.CleanReports(a.Criteria, t.Supervision.DoneWhen)
 	if err != nil {

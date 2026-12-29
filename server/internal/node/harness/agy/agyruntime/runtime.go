@@ -141,6 +141,8 @@ type parameters struct {
 	Occurrence     int                  `json:"occurrence"`
 	PromptsAfter   *int                 `json:"prompts_after"`
 	Restore        string               `json:"restore"`
+
+	Idle *assistantwire.IdleCompaction `json:"idle_compaction"`
 }
 
 func NewRuntime(cfg RuntimeConfig) *Runtime {
@@ -672,15 +674,13 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 		return s, nil
 	}
 	now := time.Now().UTC()
-	s := row{nativeRow: nativeRow{Main: p.Main, ForkHistory: forkEmpty}, sessionRow: sessionRow{
+	s := row{nativeRow: nativeRow{ForkHistory: forkEmpty}, sessionRow: sessionRow{
 		SessionID: p.ID, Cwd: p.Cwd, Agent: "agy", Launcher: cmp.Or(p.Launcher, "agy"), TitleSource: proto.TitleSourceRuntime,
 		Status: proto.StatusIdle, UpdatedAt: now, StartedByPersona: true,
 		Model: p.Model, Effort: p.Effort, PermissionMode: p.Perm,
 	}}
 	setContextBinding(&s, p.ContextBinding)
-	if p.Window != nil {
-		s.Window = *p.Window
-	}
+	s.applyMainPolicy(p)
 	s.SetStartedAt(now)
 	s.SetStartPhase(proto.StartSigningIn)
 	r.startPhase(s.SessionID, s.StartPhase())
@@ -744,6 +744,18 @@ func (r *Runtime) abandonStart(id string) {
 	}
 }
 
+func (s *row) applyMainPolicy(p parameters) {
+	if p.Window != nil {
+		s.Window = *p.Window
+	}
+	if p.Main {
+		s.Main = true
+		if p.Idle != nil {
+			s.ReleaseMinutes = p.Idle.EffectiveReleaseMinutes()
+		}
+	}
+}
+
 func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parameters) error {
 	before := s
 	if r.cfg.CheckPresence != nil {
@@ -752,10 +764,7 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 		}
 	}
 	applyTurnOptions(&s, p)
-	if p.Window != nil {
-		s.Window = *p.Window
-	}
-	s.Main = s.Main || p.Main
+	s.applyMainPolicy(p)
 	policy := matchProfile
 	if running(s) {
 		// A mode change applies to the next turn the session starts idle.

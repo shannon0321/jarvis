@@ -10,7 +10,6 @@ Queued {{len .Tasks}} task(s) for dispatch:
 {{- else if .Supervisor}} Leader conversation {{.Supervisor}} supervises this task and reviews it with task_review.
 {{- end}}
 {{- if .Pending}} The request's supervisor Agent is pending.{{ $agent = true }}{{end}}
-{{- if .Unasked}} A supervisor Agent was chosen automatically for the request due to its open subtasks. The user was told. Use todo_update with supervisor "main" to take it back.{{end}}
 {{- end}}
 {{end}}{{template "tools/dispatch_receipt" .Plan}}
 {{- if $agent}} A supervisor Agent checks and closes ordinary subtasks assigned to it. You close the request and subtasks that declared an irreversible action or wait for the user.{{end}}{{.Parents}}

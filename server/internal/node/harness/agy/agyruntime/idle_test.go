@@ -169,6 +169,37 @@ func TestAnOpenApprovalKeepsTheServer(t *testing.T) {
 	})
 }
 
+func TestMainUsesReleaseIntervalAndPreservesBackgroundWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := idleFixture(t)
+		id, agent := f.started(t, map[string]any{"is_main": true, "assistant": true, "idle_compaction": map[string]any{"release_minutes": 45}})
+		f.turned(t, agent, id)
+		f.stored(t)
+		idleFor(25 * time.Minute)
+		if stopped(agent) {
+			t.Fatal("released Main at the ordinary Agent interval")
+		}
+		f.r.mu.Lock()
+		row := f.r.sessions[id]
+		row.BackgroundWorking = true
+		f.r.sessions[id] = row
+		f.r.mu.Unlock()
+		idleFor(25 * time.Minute)
+		if stopped(agent) {
+			t.Fatal("released Main during background work")
+		}
+		f.r.mu.Lock()
+		row.BackgroundWorking = false
+		f.r.sessions[id] = row
+		f.r.mu.Unlock()
+		idleFor(time.Minute)
+		if !stopped(agent) {
+			t.Fatal("Main did not release its idle process")
+		}
+		f.close()
+	})
+}
+
 // The owner's main conversation, a conversation the CLI has not stored yet, and a controller with no TTL keep their
 // servers whatever the time.
 func TestServersThatAreNeverStoppedForIdleness(t *testing.T) {

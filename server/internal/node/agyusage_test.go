@@ -126,6 +126,7 @@ func TestAgyMainCompactWindowAndRuntimeUsageWindow(t *testing.T) {
 
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{
 		"launcher": agyAgent, "cwd": cwd, "text": "hello", "is_main": true, "main_compact_window": 1_000_000,
+		"idle_compaction": map[string]any{"release_minutes": 45},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +141,12 @@ func TestAgyMainCompactWindowAndRuntimeUsageWindow(t *testing.T) {
 	var sendReq map[string]any
 	if len(sends) != 1 || json.Unmarshal(sends[0], &sendReq) != nil || sendReq["is_main"] != true || sendReq["main_compact_window"] != float64(1_000_000) {
 		t.Fatalf("runtime session.send = %s, want is_main=true main_compact_window=1000000", sends)
+	}
+	for _, params := range []map[string]any{startReq, sendReq} {
+		policy, _ := params["idle_compaction"].(map[string]any)
+		if policy["release_minutes"] != float64(45) {
+			t.Fatalf("runtime idle policy = %v", policy)
+		}
 	}
 	if st, ok := n.state.Get(sid); !ok || !st.IsMain || st.MainCompactWindow != 1_000_000 {
 		t.Fatalf("state = %+v (ok=%v), want IsMain=true MainCompactWindow=1000000", st, ok)
@@ -216,6 +223,7 @@ func TestAgyMainCompactWindowAndRuntimeUsageWindow(t *testing.T) {
 	n.state.Put(sid, sessions.Record{Cwd: cwd, Launcher: ""})
 	if _, err := nodeCall(t, n, "session.send", map[string]any{
 		"session_id": sid, "text": "follow up", "is_main": true, "main_compact_window": 1_000_000,
+		"idle_compaction": map[string]any{"release_minutes": 35},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -223,6 +231,9 @@ func TestAgyMainCompactWindowAndRuntimeUsageWindow(t *testing.T) {
 	var lastSend map[string]any
 	if len(sends) < 2 || json.Unmarshal(sends[len(sends)-1], &lastSend) != nil || lastSend["is_main"] != true || lastSend["main_compact_window"] != float64(1_000_000) {
 		t.Fatalf("existing main session.send = %s, want is_main=true main_compact_window=1000000", sends[len(sends)-1])
+	}
+	if policy, _ := lastSend["idle_compaction"].(map[string]any); policy["release_minutes"] != float64(35) {
+		t.Fatalf("updated idle policy = %v", policy)
 	}
 	if st, ok := n.state.Get(sid); !ok || !st.IsMain || st.MainCompactWindow != 1_000_000 {
 		t.Fatalf("existing main state = %+v (ok=%v), want IsMain=true MainCompactWindow=1000000", st, ok)

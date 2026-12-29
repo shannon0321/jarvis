@@ -87,30 +87,17 @@ func seatNotices(s *Service, conversation string) (out []string) {
 	return out
 }
 
-// Nobody chose a supervisor: from the fourth open subtask on the request gets one by itself, says so once, and takes all
-// of them over, with no word to the Agents at work and none started again.
-func TestAFourthOpenSubtaskSeatsASupervisorAgentByItself(t *testing.T) {
-	s, f, root, parts := seatRequest(t, todoTestDB(t), "page", "tests", "docs")
-	if _, ok := supervisorAgentOf(s, root.ID); ok || todoNow(s, root.ID).SupervisorChoice != "" || len(seatNotices(s, "conv1")) != 0 {
-		t.Fatal("three open subtasks seated a supervisor")
-	}
-	answer, err := runJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{part(root.ID, "release", nil)}})
-	if err != nil || !strings.Contains(answer, "A supervisor Agent was chosen automatically") {
-		t.Fatalf("the plan's answer does not say: %q %v", answer, err)
-	}
-	waitFor(t, "the supervisor Agent", func() bool { _, ok := supervisorAgentOf(s, root.ID); return ok })
-	lead, _ := supervisorAgentOf(s, root.ID)
-	waitFor(t, "the four under it", func() bool { return supervises(s, lead, root.ID) })
-	// the fourth Agent starts in the background, beside the supervisor
-	waitFor(t, "the four workers and the supervisor", func() bool { return f.agentCount() == 5 })
-	listAutoAgents(s, f)
-	if got := seatNotices(s, "conv1"); len(got) != 1 || !strings.Contains(got[0], "Release checklist") {
-		t.Fatalf("the notice: %q", got)
-	}
+func TestFourthOpenSubtaskKeepsTheExistingSupervisor(t *testing.T) {
+	s, f, root, _ := seatRequest(t, todoTestDB(t), "page", "tests", "docs")
+	planWithTool(t, s, f, part(root.ID, "release", nil))
 	s.reseat(t.Context(), "", "")
-	all := s.todosWhere(t.Context(), "*", func(t *Todo) bool { return t.PartOf == root.ID })
-	if len(seatNotices(s, "conv1")) != 1 || len(all) != 4 || f.agentCount() != 5 || len(toWorkers(f, parts)) != 0 {
-		t.Fatalf("said again, or an Agent was told or started: %q, %d parts, %d agents, %q", seatNotices(s, "conv1"), len(all), f.agentCount(), toWorkers(f, parts))
+	if _, ok := supervisorAgentOf(s, root.ID); ok || todoNow(s, root.ID).SupervisorChoice != "" || f.agentCount() != 4 || len(seatNotices(s, "conv1")) != 0 {
+		t.Fatalf("unexpected supervisor for four workers: %+v, %d starts", todoNow(s, root.ID), f.agentCount())
+	}
+	for _, task := range s.todosWhere(t.Context(), "*", func(t *Todo) bool { return t.PartOf == root.ID }) {
+		if supervisorOf(task) != "conv1" {
+			t.Fatalf("supervisor changed: %v", task.Supervision)
+		}
 	}
 }
 
@@ -380,8 +367,20 @@ func TestAChoiceACutOffManagerSavedIsCompletedAfterARestart(t *testing.T) {
 	}
 }
 
-// A supervisor Agent seated by itself changes nothing of what cancelling its request does: the subtasks stay, as under a
-// conversation. Only a worker a task leader dispatched itself (linked by Via) goes with the request.
+func TestReseatKeepsExistingSupervisorWithoutAStoredChoice(t *testing.T) {
+	s, f, root, parts := seatRequest(t, todoTestDB(t), "page", "tests")
+	_, lead := attach(t, s, f, root.ID)
+	edit := s.todos.Edit()
+	edit.Item(root.ID).SupervisorChoice = ""
+	edit.Close()
+	s.reseat(t.Context(), "", "")
+	for _, part := range parts {
+		if got := supervisorOf(todoNow(s, part.ID)); got != leaderRef(lead.MachineID, lead.SessionID) {
+			t.Fatalf("supervisor changed to %q", got)
+		}
+	}
+}
+
 func TestCancellingARequestLeavesItsSubtasks(t *testing.T) {
 	s, f := newQuietServiceOn(t, todoTestDB(t))
 	f.mu.Lock()
@@ -395,11 +394,7 @@ func TestCancellingARequestLeavesItsSubtasks(t *testing.T) {
 	for _, name := range []string{"page", "tests", "docs", "release"} {
 		parts = append(parts, planWithTool(t, s, f, part(root.ID, name, nil)))
 	}
-	waitFor(t, "the supervisor Agent", func() bool { _, ok := supervisorAgentOf(s, root.ID); return ok })
-	lead, _ := supervisorAgentOf(s, root.ID)
-	waitFor(t, "the four under it", func() bool { return supervises(s, lead, root.ID) })
-	waitFor(t, "the workers", func() bool { return f.agentCount() == 5 })
-	listAutoAgents(s, f)
+	_, lead := attach(t, s, f, root.ID)
 	legacy, err := s.createTodo(t.Context(), "Old way", "A leader's own worker", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -418,8 +413,8 @@ func TestCancellingARequestLeavesItsSubtasks(t *testing.T) {
 			t.Fatalf("subtask %s of a cancelled request: done %v, supervised by %q", cur.Title, cur.DoneAt, supervisorOf(cur))
 		}
 	}
-	if cur := todoNow(s, legacy.ID); !cur.Cancelled() {
-		t.Fatalf("the leader's own worker was left: %+v", cur)
+	if cur := todoNow(s, legacy.ID); cur.DoneAt != nil || cur.Cancelled() || supervisorOf(cur) != "conv1" {
+		t.Fatalf("the leader's worker should await Main: %+v", cur)
 	}
 }
 

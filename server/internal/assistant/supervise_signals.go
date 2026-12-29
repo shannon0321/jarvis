@@ -86,7 +86,7 @@ func (g superviseSignal) currentEpoch(t Todo) bool {
 	if park := v.Parking(); park != nil {
 		parked = park.Until
 	}
-	if (t.Holds.Outside || len(v.Control.Pauses()) > 0) && (g.Kind == sigWorkerStopped || g.Kind == sigWorkerFault && !supervision.LostFault(g.FaultKind)) {
+	if (t.Holds.Outside || len(v.Control.Pauses()) > 0) && (g.Kind == sigWorkerStopped || g.Kind == sigWorkerFault && !g.SupervisorUp && !supervision.LostFault(g.FaultKind)) {
 		return false
 	}
 	return supervision.Signal(g).MatchesControl(v.Epoch(t), v.ControlPhaseFor(t), v.NextCheckAt, parked)
@@ -978,7 +978,7 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 	case act == supervision.StallWakeSupervisor && !orphaned && !(alreadyFaulted && f.Lost != ""): // an orphaned task's session_gone or workerLostIf is that wake
 		g.FaultKind = cmp.Or(f.Lost, g.FaultKind)
 		s.signal(g)
-	case act == supervision.StallEscalateMain && (st.Reason != supervision.StallSupervisorGone || f.SupervisorLive || !s.supervisorGone(ctx, supervisor, false)):
+	case act == supervision.StallEscalateMain:
 		g.To, g.SupervisorUp, g.Key = s.closeoutTarget(ctx, t), true, "task-"+g.Key // high-priority line to owner or Main
 		s.signal(g)
 	}

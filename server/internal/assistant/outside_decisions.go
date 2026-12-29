@@ -107,8 +107,10 @@ func outsideView(rec *outsideDecision) assistantwire.OutsideDecision {
 	for _, o := range a.Options {
 		out.Options = append(out.Options, assistantwire.OutsideDecisionOption{Label: o.Label, LeadsTo: o.LeadsTo})
 	}
-	if a.DefaultAllowed && a.Reversible && !neverDefault(a.WhyOwner) && !a.Deadline.IsZero() && (a.DueAt.IsZero() || a.ByDefault) {
+	if a.ByDefault { // historical answers
 		out.Default = defaultTaken
+	}
+	if !a.Deadline.IsZero() {
 		deadline := a.Deadline
 		out.Deadline = &deadline
 	}
@@ -142,7 +144,7 @@ func outsideErrorReply(err error) assistantwire.OutsideDecisionReply {
 // normalizeOutsideDecision applies the supervisor's complete-decision rules,
 // including moving the recommended option first. The caller's background and
 // reversibility are additional required facts; allow_default only controls the
-// automatic deadline, never whether a reversible answer is one tap.
+// reminder deadline, never whether a reversible answer is one tap.
 func normalizeOutsideDecision(in assistantwire.OutsideDecisionRequest) (reviewDecision, string, bool, string, error) {
 	if in.Reversible == nil {
 		return reviewDecision{}, "", false, "", outsideErr(http.StatusBadRequest, "invalid_decision", errors.New("reversible is required"))
@@ -287,9 +289,9 @@ func (s *Service) raiseOutsideDecision(ctx context.Context, caller *outsideCalle
 	a := acceptAsk{Conclusion: true, Outcome: outcomeDecide, Reason: d.Reason, Recommend: d.Recommend,
 		AskedAt: now, NoCard: true, WhyOwner: d.WhyOwner, Options: d.Options, CostOfWaiting: d.CostOfWaiting,
 		Reversible: *in.Reversible, OutsideID: id, OutsideSource: caller.name, OutsideKind: caller.kind,
-		OutsideBackground: background, DefaultAllowed: allowDefault, From: &askFrom{At: now, ByAssistant: true}}
+		OutsideBackground: background, From: &askFrom{At: now, ByAssistant: true}}
 	if allowDefault && a.Reversible && !neverDefault(a.WhyOwner) {
-		a.Deadline = now.Add(decisionDefaultAfter)
+		a.Deadline = now.Add(decisionReminderAfter)
 	}
 	rec := &outsideDecision{ID: id, Caller: caller.key, Ref: strings.TrimSpace(in.Ref), Fingerprint: fingerprint,
 		TodoID: todoID, AskTodoID: askTodoID, SourceKind: caller.kind, SourceName: caller.name, Ask: copyAcceptAsk(&a)}
@@ -400,20 +402,14 @@ func (s *Service) withdrawOutsideDecision(ctx context.Context, caller *outsideCa
 
 // answerOutside records one owner/default answer without any Agent or
 // supervisor delivery. Its caller holds the backing row's action lock.
-func (s *Service) answerOutside(ctx context.Context, id, asked string, answer outsideAnswer, byDefault bool) (acceptResult, error) {
+func (s *Service) answerOutside(ctx context.Context, id, asked string, answer outsideAnswer) (acceptResult, error) {
 	a, err := s.outsideAskRound(id, asked)
 	if err != nil || a == nil {
 		return acceptResult{}, err
 	}
-	if byDefault && !(a.DefaultAllowed && a.Reversible && !neverDefault(a.WhyOwner) && !a.Deadline.IsZero() && a.DueAt.IsZero() && !time.Now().Before(a.Deadline)) {
-		return acceptResult{}, nil
-	}
 	now := time.Now().UTC()
 	answer.AnsweredAt = now
 	answer.AnsweredBy = assistantwire.OutsideAnswerOwner
-	if byDefault {
-		answer.AnsweredBy = assistantwire.OutsideAnswerDefault
-	}
 	b := &s.accept
 	b.mu.Lock()
 	cur, err := s.readAcceptLocked(ctx, id)
@@ -431,7 +427,7 @@ func (s *Service) answerOutside(ctx context.Context, id, asked string, answer ou
 	if stays {
 		cur.Response = answer.Response
 		if !cur.Deadline.IsZero() && cur.DueAt.IsZero() {
-			cur.DueAt = now // an explanation was asked for: no default meanwhile
+			cur.DueAt = now // the owner requested more information
 		}
 	} else {
 		cur.AcceptedAt = now
@@ -439,9 +435,7 @@ func (s *Service) answerOutside(ctx context.Context, id, asked string, answer ou
 		if answer.Option != "" && answer.Option != cur.Recommend {
 			cur.Chosen = answer.Option
 		}
-		if byDefault {
-			cur.ByDefault, cur.DueAt = true, now
-		}
+
 	}
 	if err := s.saveAcceptErrLocked(ctx, id, cur); err != nil {
 		*cur = previous
@@ -479,9 +473,6 @@ func (s *Service) recordOutsideDecision(ctx context.Context, id string, a *accep
 	at := decisionNow()
 	row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: a.Reason,
 		Choice: decisionText(choice), Source: db.DecisionManual, CreatedAt: at}
-	if a.ByDefault {
-		row.Source, row.Reason = db.DecisionAgent, defaultReason(s.botLang(ctx), s.location(ctx), a.Deadline)
-	}
 	if ok, err := s.insertDecision(ctx, st, row); err != nil {
 		s.logf("outside decision %s: record answer: %v", a.OutsideID, err)
 	} else if ok {

@@ -316,6 +316,14 @@ func (s *Service) relayLocked(ctx context.Context) bool {
 	if rs.SupervisePending == nil {
 		rs.SupervisePending = map[string]superviseSignal{}
 	}
+	// Older managers shared a queue slot for a worker fault and its escalation.
+	// Reindex pending escalations before deduplication or acknowledgement.
+	for id, g := range rs.SupervisePending {
+		if g.Kind == sigWorkerFault && g.SupervisorUp && id != g.id() {
+			delete(rs.SupervisePending, id)
+			rs.SupervisePending[g.id()] = g
+		}
+	}
 	b.st, b.loaded = rs, true
 	// Reloading after an uncertain answer commit must not forget another message's in-flight drain or owner turn.
 	if b.draining == nil {

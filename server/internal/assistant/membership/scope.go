@@ -72,5 +72,6 @@ func SignalID(id, kind, session string, several bool) string {
 // followed by the separator and a session.
 func OfKind(id, todo, kind string) bool {
 	base := todo + "|" + kind
-	return id == base || strings.HasPrefix(id, base+Separator)
+	key, _, _ := strings.Cut(id, Separator)
+	return key == base || kind == "worker_fault" && key == base+"@origin"
 }

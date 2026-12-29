@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
-	"github.com/shannon0321/jarvis/server/internal/node/machine"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-func init() { machineRPC(proto.MethodWorktreeReclaim, (*machine.Service).ReclaimWorktrees) }
+func init() {
+	// Older managers may still request a sweep during an upgrade. Only worktree.remove can delete a checkout.
+	nodeRPC(proto.MethodWorktreeReclaim, func(*Node, context.Context, proto.WorktreeReclaim) ([]string, error) {
+		return []string{}, nil
+	})
+}
 
 // The worktree.* methods (Node.handle, #8089); see handle_file.go.
 const (

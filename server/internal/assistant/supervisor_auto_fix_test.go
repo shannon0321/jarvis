@@ -197,11 +197,18 @@ func TestAnUnobservedSupervisorRetainsItsTasks(t *testing.T) {
 	ctx := context.Background()
 	lead, _ := supervisorAgentOf(s, todo.ID)
 	hideListedAgent(f, lead)
-	for i := range autosupervise.UnlistedMost + 2 {
+	card := testNativeQuestion(t, lead.MachineID, lead.SessionID, "", askUserArgs)
+	s.fleet.mu.Lock()
+	s.ixMapLocked()[card.ID] = &pending{ix: card}
+	s.fleet.mu.Unlock()
+	for i := range 7 {
 		routine(t, s, todo.ID, "review@"+string(rune('a'+i)))
 		s.sendDigest(ctx)
 		if cur, _ := s.todoNow(todo.ID); cur.Supervision.Supervisor != leaderRef(lead.MachineID, lead.SessionID) {
 			t.Fatal("an incomplete inventory reassigned the supervisor")
+		}
+		if _, ok := s.pendingIx(card.ID); !ok {
+			t.Fatal("inventory miss cancelled a question")
 		}
 	}
 }

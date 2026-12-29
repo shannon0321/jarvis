@@ -117,18 +117,22 @@ type assistantProc struct {
 	// pendingRestart: a change this process cannot take waits for its turn's end (proto.Session.PendingRestart).
 	pendingRestart bool
 	lastActive     time.Time
-	partial        strings.Builder // text of the assistant message being generated
-	lastDelta      time.Time
-	deltaSent      string // the partial text last sent (partialGrewLocked, flushPartial)
-	deltaArmed     bool   // a trailing send of the partial text is on its way (flushPartial)
-	inventory      assistantrt.TaskInventory
-	liveContext    *proto.SessionFacets
-	loaded         []string // the instruction files Claude Code says it loaded; nil for an engine that never says
-	counted        bool     // the reply under way brought its own usage (ContextUsage)
-	context        int      // tokens in the conversation's context at its last request (claude), or after a compaction
-	compacting     bool     // an explicit compaction is running
-	manual         bool     // an explicit /compact: its end is reported
-	claudeVersion  string   // the Claude Code its system/init named (claude_code_version), "" before it
+
+	// Updated by Main deliveries without restarting the process.
+	idleReleaseMinutes int
+
+	partial       strings.Builder // text of the assistant message being generated
+	lastDelta     time.Time
+	deltaSent     string // the partial text last sent (partialGrewLocked, flushPartial)
+	deltaArmed    bool   // a trailing send of the partial text is on its way (flushPartial)
+	inventory     assistantrt.TaskInventory
+	liveContext   *proto.SessionFacets
+	loaded        []string // the instruction files Claude Code says it loaded; nil for an engine that never says
+	counted       bool     // the reply under way brought its own usage (ContextUsage)
+	context       int      // tokens in the conversation's context at its last request (claude), or after a compaction
+	compacting    bool     // an explicit compaction is running
+	manual        bool     // an explicit /compact: its end is reported
+	claudeVersion string   // the Claude Code its system/init named (claude_code_version), "" before it
 
 	// declaredWindow: the window the launcher declares (assistantCompaction.declared), 0 for none; replyModel: the
 	// model of the conversation's last reply.
@@ -400,7 +404,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if err := n.validAssistantModes(ctx, launcherOr(launcher, st.Launcher), mode, effort); err != nil {
 		return "", err
 	}
-	isMain, mainWindow := executionOption(options).IsMain, executionOption(options).MainCompactWindow
+	isMain, mainWindow := requested.IsMain, requested.MainCompactWindow
 	interject := executionOption(options).Interject // this message, not the conversation (assistant_interject.go)
 	if len(options) == 0 {
 		isMain, mainWindow = st.IsMain, st.MainCompactWindow
@@ -509,7 +513,8 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			execution.MainCompactWindow = max(mainWindow, 0) // the runtime bounds it by the model's window
 		}
 		handedOver = true // it says itself what failed before
-		return n.assistantSendRuntime(ctx, onRuntime, id, cwd, rl, text, images, mode, execution.Public, execution.Strict, execution.IsMain, execution.MainCompactWindow, selected, execution.Model, eff, execution.ContextBinding, interject)
+		choice := assistantrt.CompanionModel{Model: execution.Model, Effort: eff, Main: execution.IsMain, MainWindow: execution.MainCompactWindow, ReleaseMinutes: requested.idleReleaseMinutes}
+		return n.assistantSendRuntime(ctx, onRuntime, id, cwd, rl, text, images, mode, execution.Public, execution.Strict, choice, selected, execution.ContextBinding, interject)
 	}
 	if len(options) == 0 || (execution.Fingerprint == "" && execution.Model == "") {
 		if launcher == "" || launcher == st.Launcher {
@@ -801,6 +806,11 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		n.state.Put(id, st)
 	}
 
+	if execution.IsMain {
+		p.mu.Lock()
+		p.idleReleaseMinutes = requested.idleReleaseMinutes
+		p.mu.Unlock()
+	}
 	n.persistModes(id, mode, effort) // after saving state, including defaults filled on resume
 	if hasInput && supervisioninput.Is(ctx) {
 		p.mu.Lock()

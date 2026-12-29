@@ -5,6 +5,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -78,7 +79,7 @@ func TestAssistantRuntimeColdSendWaitsAsAStart(t *testing.T) {
 		}
 		m.opensIn(65 * time.Second)
 		begun := time.Now()
-		_, err := m.n.assistantSendRuntime(t.Context(), h, agyMain, row.Cwd, "agy", "Wake up", nil, "", false, false, true, 0, nil, "", "", nil, true)
+		_, err := m.n.assistantSendRuntime(t.Context(), h, agyMain, row.Cwd, "agy", "Wake up", nil, "", false, false, assistantrt.CompanionModel{Main: true}, nil, nil, true)
 		if err != nil || m.steps != 2 {
 			t.Fatalf("assistantSendRuntime ended after %s with %#v; steps=%d, want 2", time.Since(begun), err, m.steps)
 		}

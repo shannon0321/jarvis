@@ -17,9 +17,7 @@ import (
 
 const expiredAnswer = `{"dismiss":true,"reason":"` + proto.DismissedExpired + `"}`
 
-// Asked without waiting, a reversible question whose card waits until its deadline takes its recommended option when
-// nobody answered and the owner said nothing: the conversation is told so in one message, and its to-do is closed.
-func TestDetachedNativeQuestionTakesTheDefaultAtItsDeadline(t *testing.T) {
+func TestDetachedNativeQuestionDeadlineLeavesDecisionOpen(t *testing.T) {
 	e := newAskTodoEnv(t, nil)
 	card := e.question(askWithDefault("1m", true))
 	at := card.CreatedAt
@@ -27,11 +25,9 @@ func TestDetachedNativeQuestionTakesTheDefaultAtItsDeadline(t *testing.T) {
 	ix, _ := e.askLaterWith(card)
 	e.mustEnd(ix.ID, expiredAnswer)
 	got := e.told("c1x1x1")
-	if len(got) != 1 || !strings.Contains(got[0], "taken by default") || !strings.Contains(got[0], safeAskQuestion+" → Compact") {
-		t.Fatalf("told %q", got)
-	}
-	if todo := e.onlyAskTodo(); todo.DoneAt == nil {
-		t.Fatal("its to-do is still open")
+	todo := e.onlyAskTodo()
+	if len(got) != 1 || !strings.Contains(got[0], todo.ID) || strings.Contains(got[0], safeAskQuestion+" → Compact") || todo.DoneAt != nil {
+		t.Fatalf("question %+v, told %q", todo, got)
 	}
 }
 

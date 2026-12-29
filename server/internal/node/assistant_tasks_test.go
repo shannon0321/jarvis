@@ -41,8 +41,8 @@ func TestAssistantWithBackgroundTasksIsNotReaped(t *testing.T) {
 	if reap {
 		t.Fatal("an idle process with a background task running was reaped")
 	}
-	if !forgotten {
-		t.Fatal("a process idle past the background task idle limit should go even with tasks")
+	if forgotten {
+		t.Fatal("an old background task was discarded")
 	}
 
 	stream(`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`)
@@ -54,5 +54,39 @@ func TestAssistantWithBackgroundTasksIsNotReaped(t *testing.T) {
 	}
 	if st, _ := n.state.Get(id); len(st.Tasks) != 0 {
 		t.Fatalf("finished tasks still remembered: %v", st.Tasks)
+	}
+}
+
+func TestAssistantIdleReleaseProtectsTurnsAndCompactions(t *testing.T) {
+	at := time.Now()
+	p := &assistantProc{lastActive: at, idleReleaseMinutes: 5}
+	p.inventory.Report(nil)
+	if p.reapable(at.Add(4*time.Minute)) || !p.reapable(at.Add(5*time.Minute)) {
+		t.Fatal("custom release boundary ignored")
+	}
+	p.busy = true
+	if p.reapable(at.Add(24 * time.Hour)) {
+		t.Fatal("reaped busy process")
+	}
+	p.busy, p.compacting = false, true
+	if p.reapable(at.Add(24 * time.Hour)) {
+		t.Fatal("reaped compacting process")
+	}
+}
+
+func TestAssistantIdleReleaseNeedsFreshInventoryAfterMalformedUpdate(t *testing.T) {
+	p := &assistantProc{agent: "claude", lastActive: time.Now().Add(-time.Hour)}
+	p.inventory.Report(nil)
+	if _, err := p.recordBackgroundTasks([]byte("null")); err == nil {
+		t.Fatal("accepted null inventory")
+	}
+	if p.reapable(time.Now()) {
+		t.Fatal("stale empty inventory authorized release")
+	}
+	if _, err := p.recordBackgroundTasks([]byte("[]")); err != nil {
+		t.Fatal(err)
+	}
+	if !p.reapable(p.lastActive.Add(time.Hour)) {
+		t.Fatal("explicit empty inventory did not restore idle release")
 	}
 }

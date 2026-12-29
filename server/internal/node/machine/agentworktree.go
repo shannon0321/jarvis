@@ -12,17 +12,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/gitworktree"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
-	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	"github.com/shannon0321/jarvis/server/internal/pathutil"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -257,73 +254,6 @@ func (n *Service) AgentRunsIn(dir string) bool {
 	return false
 }
 
-// ReclaimWorktrees removes idle linked checkouts using an explicit allowlist and the Manager's open to-do references.
-// The owner-driven RemoveWorktree contract has separate confirmation semantics.
-func (n *Service) ReclaimWorktrees(ctx context.Context, req proto.WorktreeReclaim) ([]string, error) {
-	if req.Protected == nil {
-		return nil, operationRefusal("bad_request", "worktree reclaim requires a complete directory reference list", nil)
-	}
-	home := pathutil.Real(n.home)
-	if !filepath.IsAbs(home) {
-		return nil, nil
-	}
-	if err := n.worktrees.Agents.Refresh(ctx); err != nil {
-		return nil, err
-	}
-	paths := map[string]bool{}
-	repos := map[string]bool{}
-	addRepo := func(dir string) {
-		if dir = proto.ExpandHome(dir, n.home); filepath.IsAbs(dir) {
-			repos[pathutil.Real(dir)] = true
-		}
-	}
-	for _, dir := range req.Directories {
-		addRepo(dir)
-	}
-	for _, cwd := range n.worktrees.Agents.LiveDirectories() {
-		addRepo(cwd)
-	}
-	protected := make([]string, 0, len(req.Protected))
-	for _, dir := range req.Protected {
-		if p := proto.ExpandHome(dir, n.home); filepath.IsAbs(p) {
-			protected = append(protected, pathutil.Real(p))
-		}
-	}
-	for _, space := range n.worktrees.Agents.Spaces() {
-		addRepo(space.Cwd)
-		addRepo(space.ProjectPath)
-		if filepath.IsAbs(space.Cwd) && slices.ContainsFunc(req.Protected, func(ref string) bool {
-			return ref == space.ID || ref == space.Label || ref == space.DisplayName
-		}) {
-			protected = append(protected, pathutil.Real(space.Cwd))
-		}
-	}
-	for _, wt := range discoverWorktreeDirs(filepath.Join(home, ".herdr", "worktrees"), int(^uint(0)>>1)) {
-		paths[wt.path] = true
-		addRepo(wt.repoRoot)
-	}
-	for _, dir := range slices.Sorted(maps.Keys(repos)) {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if out, err := n.git(ctx, dir, "worktree", "list", "--porcelain", "-z"); err == nil {
-			for _, path := range linkedWorktreePaths(out) {
-				paths[path] = true
-			}
-		}
-	}
-	var removed []string
-	for _, dir := range slices.Sorted(maps.Keys(paths)) {
-		if ctx.Err() != nil {
-			return removed, ctx.Err()
-		}
-		if n.reclaimWorktree(ctx, dir, home, protected) {
-			removed = append(removed, dir)
-		}
-	}
-	return removed, nil
-}
-
 func linkedWorktreePaths(porcelain string) []string {
 	var paths []string
 	for token := range strings.SplitSeq(porcelain, "\x00") {
@@ -347,93 +277,6 @@ func reclaimableWorktreePath(dir, root, home string) bool {
 	herdr, sibling := filepath.Join(home, ".herdr", "worktrees"), filepath.Join(filepath.Dir(root), ".worktrees")
 	return dir != root && (dir != herdr && pathutil.WithinFolder(dir, herdr) ||
 		dir != sibling && pathutil.WithinFolder(dir, sibling))
-}
-
-func (n *Service) reclaimWorktree(ctx context.Context, dir, home string, protected []string) bool {
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || !idlereap.WorktreeQuiet(n.now(), info.ModTime()) {
-		return false
-	}
-	realDir := pathutil.Real(dir)
-	if slices.ContainsFunc(protected, func(p string) bool { return pathutil.WithinFolder(p, realDir) }) ||
-		n.AgentRunsIn(realDir) {
-		return false
-	}
-	gitDir, err := n.absGit(ctx, dir, "--git-dir")
-	if err != nil {
-		return false
-	}
-	common, err := n.absGit(ctx, dir, "--git-common-dir")
-	if err != nil || gitDir == common {
-		return false
-	}
-	out, err := n.git(ctx, dir, "worktree", "list", "--porcelain", "-z")
-	if err != nil {
-		return false
-	}
-	first, _, _ := strings.Cut(out, "\x00")
-	root, listed := strings.CutPrefix(first, "worktree ")
-	if !listed || !filepath.IsAbs(root) {
-		return false
-	}
-	realRoot := pathutil.Real(root)
-	if !reclaimableWorktreePath(realDir, realRoot, home) ||
-		!slices.ContainsFunc(linkedWorktreePaths(out), func(path string) bool {
-			return pathutil.Real(path) == realDir
-		}) {
-		return false
-	}
-	index, err := n.git(ctx, dir, "ls-files", "-v", "-z")
-	if err != nil || slices.ContainsFunc(strings.Split(index, "\x00"), func(line string) bool {
-		// Git status cannot attest tracked files hidden by skip-worktree or assume-unchanged.
-		return len(line) > 0 && (line[0] == 'S' || line[0] >= 'a' && line[0] <= 'z')
-	}) || n.worktreeDirtyCount(ctx, dir) != 0 {
-		return false
-	}
-	main := n.worktreeMainRef(ctx, root)
-	if main == "" {
-		return false
-	}
-	ancestor, unmerged := n.worktreeIntegration(ctx, dir, main)
-	if unmerged != 0 {
-		return false
-	}
-	branch, _ := n.git(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD")
-	branch = strings.TrimSpace(branch)
-	if !quietWorktreeFiles(ctx, dir, gitDir, n.now()) || n.AgentRunsIn(dir) {
-		return false
-	}
-	if _, err := n.gitTimed(ctx, root, time.Minute, "worktree", "remove", "--", dir); err != nil {
-		return false
-	}
-	if ancestor && branch != "" && "refs/heads/"+branch != main {
-		if _, err := n.git(ctx, root, "merge-base", "--is-ancestor", "refs/heads/"+branch, main); err == nil {
-			_, _ = n.git(ctx, root, "branch", "-d", "--", branch)
-		}
-	}
-	return true
-}
-
-// Files and per-worktree metadata both record changes, including checkouts and edits later restored to HEAD.
-func quietWorktreeFiles(ctx context.Context, dir, gitDir string, now time.Time) bool {
-	recent := errors.New("worktree changed during the quiet period")
-	quiet := func(_ string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if !idlereap.WorktreeQuiet(now, info.ModTime()) {
-			return recent
-		}
-		return nil
-	}
-	return filepath.WalkDir(dir, quiet) == nil && filepath.WalkDir(gitDir, quiet) == nil
 }
 
 func (n *Service) worktreeMainRef(ctx context.Context, root string) string {

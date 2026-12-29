@@ -209,6 +209,24 @@ func TestAssistantStreamsAndControlRequests(t *testing.T) {
 	}
 }
 
+func TestFirstEmptyInventoryReleasesMainOnTheDueSweep(t *testing.T) {
+	f := cliTest(t)
+	id, err := f.n.assistantSend(t.Context(), "", t.TempDir(), "claude", "hello", nil, "", "", modelExecution{IsMain: true, idleReleaseMinutes: 45, Fingerprint: "fp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.idle(t, id)
+	p := f.proc(id)
+	p.mu.Lock()
+	p.lastActive = time.Now().Add(-46 * time.Minute)
+	p.mu.Unlock()
+	writeFile(t, filepath.Join(f.dir, "control-extra.jsonl"), `{"type":"system","subtype":"background_tasks_changed","tasks":[]}`+"\n")
+	f.n.sweepAssistants(t.Context())
+	if f.proc(id) != nil {
+		t.Fatal("the inventory probe restarted the idle clock")
+	}
+}
+
 // Interrupting stops claude (its process group).
 func TestAssistantInterruptStopsTheProcess(t *testing.T) {
 	f := cliTest(t)

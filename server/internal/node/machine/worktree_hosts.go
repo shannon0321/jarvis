@@ -24,7 +24,6 @@ type WorktreeHosts interface {
 }
 
 type CheckoutAgents interface {
-	Refresh(context.Context) error
 	LiveDirectories() []string
 	Spaces() []host.Space
 }

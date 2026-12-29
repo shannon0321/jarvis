@@ -53,8 +53,7 @@ func (s *Service) addExpiredQuestionAsks(ctx context.Context, out map[string]tod
 	b.mu.Unlock()
 	for _, a := range records {
 		t, exists := s.todoNow(a.TodoID)
-		// A default reserves the answer even after its sending claim expires; DueAt alone may only mean a reminder.
-		if !exists || t.DoneAt != nil || a.ByDefault || !a.AnsweredAt.IsZero() || !a.DroppedAt.IsZero() || a.held(time.Now()) || len(a.Questions) == 0 {
+		if !exists || t.DoneAt != nil || !a.AnsweredAt.IsZero() || !a.DroppedAt.IsZero() || a.held(time.Now()) || len(a.Questions) == 0 {
 			continue
 		}
 		if _, has := out[a.TodoID]; has {
@@ -65,6 +64,7 @@ func (s *Service) addExpiredQuestionAsks(ctx context.Context, out map[string]tod
 			Question: a.Questions[0], AskedAt: a.AskedAt, Questions: questions}
 		if !a.Deadline.IsZero() {
 			ask.Deadline = &a.Deadline
+			ask.Default = defaultNever
 		}
 		if a.Irreversible || !a.Deadline.IsZero() && !a.Reversible {
 			ask.Default = defaultNever
@@ -105,7 +105,7 @@ func (s *Service) chooseExpiredQuestion(ctx context.Context, id, asked, option s
 	t, open := s.todoNow(id)
 	at, err := time.Parse(time.RFC3339Nano, asked)
 	if !exists || !open || t.DoneAt != nil || err != nil || !at.Equal(a.AskedAt) ||
-		a.ByDefault || !a.AnsweredAt.IsZero() || !a.DroppedAt.IsZero() || a.held(time.Now()) {
+		!a.AnsweredAt.IsZero() || !a.DroppedAt.IsZero() || a.held(time.Now()) {
 		return acceptResult{}, nil
 	}
 	questions := s.askTodoQuestions(ctx, a)
@@ -246,7 +246,7 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 	if follow != nil {
 		follow(ctx)
 	}
-	s.recordLateAnswer(a, choices, "", "")
+	s.recordLateAnswer(a, choices)
 	kept, went := make([]proto.ResumedDecision, 0, len(choices)), ""
 	for _, c := range choices {
 		kept = append(kept, proto.ResumedDecision{ID: a.TodoID, Question: c.Question, Answer: c.Choice})

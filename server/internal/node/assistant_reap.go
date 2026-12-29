@@ -96,18 +96,21 @@ func (p *assistantProc) stop() {
 	assistantrt.NewShutdown(osproc.StopGroup).Request(p.child())
 }
 
-// reapable: idle long enough to end; p.mu is held. Background tasks and monitors are children of the process
-// (killed with it) and wake it when they report, so a process waiting on them stays (2026-10-30: a 23-minute
-// background command was killed at minute 20 and the conversation never heard back).
+// releaseDue checks the foreground under p.mu. Codex background terminals
+// can finish between turns, so the sweep refreshes them separately.
+func (p *assistantProc) releaseDue(now time.Time) bool {
+	return !p.busy && !p.compacting && !p.manual && assistantrt.ReleaseDue(now.Sub(p.lastActive), p.idleReleaseMinutes) && !p.queue.HoldsInput(now)
+}
+
 func (p *assistantProc) reapable(now time.Time) bool {
-	return assistantrt.CanReap(now.Sub(p.lastActive), p.compacting, p.busy, p.inventory.HasTasks())
+	return p.releaseDue(now) && p.inventory.ConfirmedEmpty()
 }
 
 // reapAssistants ends processes idle for a while; their conversations resume on the next message. When ctx ends (the
 // connection did) a resident node hands its conversations over; any other node stops them and returns once they have
 // exited (stopAtConnectionEnd).
 func (n *Node) reapAssistants(ctx context.Context) {
-	assistantrt.ReapWhileConnected(ctx, n.sweepAssistants)
+	assistantrt.ReapWhileConnected(ctx, func() { n.sweepAssistants(ctx) })
 	if n.keeper != nil {
 		n.handOverAssistants()
 		return
@@ -139,9 +142,9 @@ func (n *Node) keepAssistant(p *assistantProc) bool {
 }
 
 // sweepAssistants releases idle processes and expires unfinished explicit compactions.
-func (n *Node) sweepAssistants() {
+func (n *Node) sweepAssistants(ctx context.Context) {
 	n.mu.Lock()
-	var idle []string
+	var idle []*assistantProc
 	var timedOut []string
 	for id, p := range n.procs {
 		p.mu.Lock()
@@ -149,8 +152,8 @@ func (n *Node) sweepAssistants() {
 			p.manual, p.compacting = false, false
 			timedOut = append(timedOut, id)
 		}
-		if p.reapable(time.Now()) {
-			idle = append(idle, id)
+		if n.recoveries[id] == nil && p.releaseDue(time.Now()) {
+			idle = append(idle, p)
 		}
 		p.mu.Unlock()
 	}
@@ -159,9 +162,37 @@ func (n *Node) sweepAssistants() {
 		n.compactionEnded(id, "压缩超过 10 分钟没有结果")
 	}
 	n.sweepCompactions()
-	for _, id := range idle {
-		n.cancelAssistantRecovery(id)
-		n.stopAssistantProcess(id)
-		n.rememberTasks(id, nil) // let go on purpose: nothing to tell it after a restart
+	for _, p := range idle {
+		if ctx.Err() != nil {
+			return
+		}
+		if p.cx != nil {
+			p.cx.syncTasks(ctx)
+		} else {
+			p.syncClaudeTasks(ctx)
+		}
+		if ctx.Err() == nil {
+			n.releaseIdleAssistant(p)
+		}
+	}
+}
+
+// A send, restart or recovery can have taken ownership during the inventory read.
+func (n *Node) releaseIdleAssistant(p *assistantProc) {
+	unlock, ok := n.typing.tryLock(p.id)
+	if !ok {
+		return
+	}
+	defer unlock()
+	n.mu.Lock()
+	p.mu.Lock()
+	release := n.procs[p.id] == p && n.recoveries[p.id] == nil && p.reapable(time.Now())
+	if release {
+		delete(n.procs, p.id)
+	}
+	p.mu.Unlock()
+	n.mu.Unlock()
+	if release {
+		p.stop()
 	}
 }

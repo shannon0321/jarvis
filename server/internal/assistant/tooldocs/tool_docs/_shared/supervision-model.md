@@ -10,7 +10,7 @@ A subtask's supervisor is its own explicit choice, else its parent request's, el
 
 - **Main**: dispatches top-level plans, handles startup failures and newly ready pieces, accepts or closes any task (root goals, tasks with declared irreversible `effects` or downstream effect tasks, tasks with open owner decisions), and reports final outcomes to the owner.
 - **Supervisor Agent (`supervisor: true` / `"agent"`)**: handles workers' stops, faults, questions, and checks; reworks gaps; parks waits on external events; and closes ordinary subtasks of its supervised request via `task_review(accept)`. Escalates blockers or owner-only decisions to Main via `report_to_supervisor(blocked|question)` and worker cards via `ask_escalate`. Its own native questions go directly to the owner.
-- **When to attach a Supervisor Agent**: always set `supervisor: true` for 3+ subtasks, multi-repo or iterative work, or any continuous/standing seat. From 4 open subtasks on, Persona attaches one automatically. Main supervises single tasks and tasks whose acceptance requires the owner directly.
+- **When to attach a Supervisor Agent**: always set `supervisor: true` for 3+ subtasks, multi-repo or iterative work, or any continuous/standing seat. Persona keeps the chosen supervisor as more subtasks open. Main supervises single tasks and tasks whose acceptance requires the owner directly.
 - **Moving back to Main (`supervisor: "main"`)**: the reply shows where every open subtask stands; inspect already-delivered subtasks immediately because no second wake is sent for them.
 
 ## What counts as proof before `task_review(accept)`

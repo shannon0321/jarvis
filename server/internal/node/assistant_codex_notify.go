@@ -214,7 +214,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		if !recovering {
 			n.notifySessions()
 		}
-		go c.syncTasks()
+		go c.syncTasks(context.Background())
 	case appserver.ThreadReverted:
 		p.mu.Lock()
 		p.partial.Reset()

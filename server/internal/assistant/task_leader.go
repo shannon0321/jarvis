@@ -725,14 +725,9 @@ func (s *Service) deliverSupervisorMessage(ctx context.Context, lead TodoAgent, 
 		return false
 	}
 	session, listed, err := s.sessionNow(ctx, lead.MachineID, lead.SessionID)
-	if err == nil && listed && !session.Archived {
-		s.autoGate().Seen(ref)
-	} else if inventory, ok := s.physicalDevices().(interface {
-		SessionInventoryCurrent(string, time.Duration) bool
-	}); err == nil &&
-		(listed && session.Archived || ok && inventory.SessionInventoryCurrent(lead.MachineID, orphanReconnectWait) &&
-			s.autoGate().Missed(ref) >= autosupervise.UnlistedMost) {
-		s.supervisorGone(ctx, ref, session.Archived)
+	// An incomplete listing leaves the outbox pending. The stall watch alerts Main.
+	if err == nil && listed && session.Archived {
+		s.supervisorGone(ctx, ref, true)
 	}
 	if err != nil || !listed || session.Archived {
 		s.logf("supervise: task leader %s is not listed; trying again", short(lead.SessionID))
@@ -1510,39 +1505,23 @@ func (s *Service) rehomeLeaderlessWorkers(ctx context.Context) {
 	}
 }
 
-// rehomeWorker keeps an orphan open until a conversation can take over. An explicit cancellation of the whole request
-// takes with it only the workers its task leader dispatched itself (linked by Via): a subtask stays, whoever supervised
-// it, as it does when a conversation did.
-func (s *Service) rehomeWorker(ctx context.Context, t Todo) (cur Todo, cancelled bool) {
+// rehomeWorker transfers supervision without deciding the worker's outcome.
+func (s *Service) rehomeWorker(ctx context.Context, t Todo) Todo {
 	if t.AwaitingMain() {
-		return t, false
+		return t
 	}
 	lead, _, ok := s.leaderAbove(t)
 	if !ok || lead.ID != "" && s.leaderOpen(lead) { // not leader-supervised, or its leader's task is open
-		return t, false
+		return t
 	}
 	up, _ := s.supervisorAboveTask(ctx, t)
-	cancelledRoot := lead.ID != "" && lead.Cancelled() && t.PartOf == "" && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-		return a.Source == sourceWorker && a.Via == lead.ID
-	})
-	if !cancelledRoot && (up == "" || s.isLeaderRef(up)) {
-		return t, false
-	}
-	if cancelledRoot {
-		reason := "its to-do was cancelled" // i18n-ignore: done_reason
-		s.logf("task %s: %s; cancelled", t.ID, reason)
-		if closed, err := s.closeTodo(ctx, t.ID, reviewClose(false, reason), nil); err != nil {
-			s.logf("task %s: rehome: %v", t.ID, err)
-		} else if closed {
-			s.closedWake(ctx, t.ID, "") // the hub cancelled it
-		}
-		cur, _ = s.todoNow(t.ID)
-		return cur, true
+	if up == "" || s.isLeaderRef(up) {
+		return t
 	}
 	s.logf("task %s: its task leader is gone; %s takes it over", t.ID, up)
 	if err := s.setTodoOrigin(ctx, t.ID, up); err != nil {
 		s.logf("task %s: rehome: origin: %v", t.ID, err)
-		return t, false // nothing changed yet: tried again at the next pass
+		return t // nothing changed yet: tried again at the next pass
 	}
 	var pending bool
 	v, _, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
@@ -1555,13 +1534,13 @@ func (s *Service) rehomeWorker(ctx context.Context, t Todo) (cur Todo, cancelled
 	})
 	if err != nil {
 		s.logf("task %s: rehome: %v", t.ID, err)
-		return t, false
+		return t
 	}
-	if machine, sid, _ := parseLeaderRef(t.Supervision.Supervisor); pending && !s.archiveCloseRequested(machine, sid) {
+	if machine, sid, _ := parseLeaderRef(t.Supervision.Supervisor); lead.Cancelled() || pending && !s.archiveCloseRequested(machine, sid) {
 		s.signal(superviseSignal{Todo: t.ID, Kind: sigWorkerFault, FaultKind: "session_gone", SupervisorUp: true, To: v.Supervisor, Key: reviewKey(&v), Detail: "its task leader is gone; this task is handed to you for review"})
 	}
-	cur, _ = s.todoNow(t.ID)
-	return cur, false
+	cur, _ := s.todoNow(t.ID)
+	return cur
 }
 
 // leaderOpen: the leader's own task is open.

@@ -121,5 +121,5 @@ func pendingKinds(s *Service, id string) (out []string) {
 func (s *Service) answerDecisionText(ctx context.Context, id, asked, text string) (acceptResult, error) {
 	s.taskActions.acquire(id)
 	defer s.taskActions.release(id)
-	return s.answerOutside(ctx, id, asked, outsideAnswer{Text: decisionText(text)}, false)
+	return s.answerOutside(ctx, id, asked, outsideAnswer{Text: decisionText(text)})
 }

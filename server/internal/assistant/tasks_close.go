@@ -3,17 +3,14 @@ package assistant
 import (
 	"context"
 	"errors"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
-	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
-// Stopping the agents of finished tasks. Once a task opened from an
+// Stopping workers of finished tasks. Supervisors keep their own sessions. Once a task opened from an
 // assistant conversation is done — by the user or by the assistant's judge (done.go) — its agents that have stayed
 // still for a while are stopped: the node quits the agent process and keeps its terminal, the shell it ran in (node
 // retire.go, session.stop; #4754; the node closes that terminal itself only after its grace period, #10111). The todo keeps the agents
@@ -52,7 +49,7 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 	doneSeen := doneSeen{}
 	idleSeen := idleSeen{}
 	endedSeen := endedSeen{}
-	var archived, reaped time.Time
+	var archived time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -60,15 +57,10 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 		case <-t.C:
 		}
 		s.closeDoneTaskAgents(ctx, refused, doneSeen)
-		s.archiveClosedSupervisors(ctx) // idle supervisor sessions of terminal to-dos (agent_archive_auto.go)
 		s.closeIdleAgents(ctx, refused, idleSeen)
 		s.closeEndedAgentTerminals(ctx, endedSeen) // Agents that quit, with close_ended_terminals on (agent_terminal_close.go)
 		s.orphanWatch(ctx, time.Now())             // open to-dos whose agents are all gone (tasks_orphan.go)
 		now := time.Now()
-		if now.Sub(reaped) >= time.Hour {
-			reaped = now
-			s.reclaimOrphanWorktrees(ctx, now)
-		}
 		if now.Sub(archived) >= autoArchiveEvery {
 			archived = now
 			s.archiveClosedSessions(ctx, now) // closed sessions idle for days (agent_archive_auto.go)
@@ -91,7 +83,7 @@ func (s *Service) doneTaskSnapshot(p idlereap.ClosedTodo) []doneTaskAgent {
 			continue
 		}
 		for _, a := range t.Agents {
-			if a.ReleasedAt != nil || a.DismissedAt != nil {
+			if isTodoSupervisorRow(*t, a) || a.ReleasedAt != nil || a.DismissedAt != nil {
 				continue
 			}
 			if _, open := todoRead.FindActiveOwner([2]string{a.MachineID, a.SessionID}); !open {
@@ -183,6 +175,10 @@ func (s *Service) doneTaskAgentRow(ctx context.Context, lists map[string]map[str
 // refusal; who names the reason in the log. True when the node answered: the agent is not running any more.
 func (s *Service) retireAgent(ctx context.Context, refused taskCloseRefused, who, machine string, c proto.Session, now time.Time) bool {
 	key := [2]string{machine, c.SessionID}
+	// The task may have been reassigned since the inventory was read.
+	if s.activeTodoOf(machine, c.SessionID) != "" || s.supervises(leaderRef(machine, c.SessionID)) {
+		return false
+	}
 	var res struct {
 		Stopped bool `json:"stopped"`
 	}
@@ -220,91 +216,4 @@ func (s *Service) retireAgent(ctx context.Context, refused taskCloseRefused, who
 		s.logf("%s: close agent %s/%s: %v", who, machine, c.SessionID, err)
 	}
 	return false
-}
-
-// reclaimOrphanWorktrees supplies the ledger's complete directory references. The node checks its live inventory
-// and Git state independently. A legacy node only implements owner-driven removal.
-func (s *Service) reclaimOrphanWorktrees(ctx context.Context, now time.Time) {
-	devices := s.physicalDevices()
-	nodes, ok := devices.(nodeAnnouncer)
-	if !ok || s.ensureTodosLoaded(ctx) != nil {
-		return
-	}
-	machines := map[string]*proto.WorktreeReclaim{}
-	for _, d := range devices.List() {
-		if d.Reachable && nodes.NodeAnnounced(d.ID, nodeproto.WorktreeReclaim) {
-			machines[d.ID] = &proto.WorktreeReclaim{Protected: []string{}}
-		}
-	}
-	if len(machines) == 0 {
-		return
-	}
-	add := func(machine, cwd string, protect bool) {
-		if req := machines[s.effectiveMachine(machine)]; req != nil && cwd != "" {
-			req.Directories = append(req.Directories, cwd)
-			if protect {
-				req.Protected = append(req.Protected, cwd)
-			}
-		}
-	}
-	read := s.todos.Read()
-	var todos []Todo
-	for _, t := range read.Entries() {
-		todos = append(todos, copyTodoLocked(t))
-	}
-	read.Close()
-	plans := map[string]*TaskPlan{}
-	for _, t := range todos {
-		protect := t.DoneAt == nil || !idlereap.WorktreeQuiet(now, *t.DoneAt)
-		for _, space := range t.Spaces {
-			add(space.MachineID, space.Space, protect)
-		}
-		for _, a := range t.Agents {
-			add(a.MachineID, a.Cwd, protect)
-		}
-		if !protect || t.PlanID == "" {
-			continue
-		}
-		plan := plans[t.PlanID]
-		if plan == nil {
-			var err error
-			plan, err = s.loadPlan(ctx, t.PlanID)
-			if errors.Is(err, errPlanNotFound) {
-				continue
-			}
-			if err != nil {
-				s.logf("worktree reclaim: read plan %s: %v", t.PlanID, err)
-				return
-			}
-			plans[t.PlanID] = plan
-		}
-		for _, task := range plan.Tasks {
-			if firstNonEmpty(task.TodoID, task.ReuseTodo, task.ReservedTodoID) == t.ID {
-				add(task.Machine, task.Cwd, true)
-				if workspace := task.WorkspaceResolved; workspace != nil {
-					add(firstNonEmpty(workspace.Machine, task.Machine), workspace.Path, true)
-				}
-				for _, worker := range task.Workers {
-					add(firstNonEmpty(worker.Machine, task.Machine), firstNonEmpty(worker.Cwd, task.Cwd), true)
-				}
-			}
-		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(machines)) {
-		req := machines[id]
-		slices.Sort(req.Directories)
-		req.Directories = slices.Compact(req.Directories)
-		slices.Sort(req.Protected)
-		req.Protected = slices.Compact(req.Protected)
-		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		var removed []string
-		err := s.nodeCall(callCtx, id, proto.MethodWorktreeReclaim, req, &removed)
-		cancel()
-		if err != nil {
-			s.logf("worktree reclaim on %s: %v", id, err)
-		}
-		for _, path := range removed {
-			s.logf("worktree reclaim: removed clean merged worktree on %s at %s", id, path)
-		}
-	}
 }

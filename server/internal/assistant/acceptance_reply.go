@@ -36,7 +36,7 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 		if recommend == "" {
 			return acceptResult{}, nil
 		}
-		return s.answerOutside(ctx, id, asked, outsideAnswer{Option: recommend}, false)
+		return s.answerOutside(ctx, id, asked, outsideAnswer{Option: recommend})
 	}
 	a.AcceptedAt = time.Now().UTC()
 	if err := s.saveAcceptErrLocked(ctx, id, a); err != nil {

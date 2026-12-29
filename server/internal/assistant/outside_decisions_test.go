@@ -73,7 +73,7 @@ func TestOutsideDecisionRaiseAnswerAndPush(t *testing.T) {
 	in := outsideFixture()
 	d := raiseOutside(t, e, "nightly", in)
 	if d.ID == "" || d.AskTodoID == "" || d.State != assistantwire.OutsideDecisionPending || d.Source.Kind != "extension" ||
-		d.Source.Name != "nightly" || d.Default != defaultTaken || d.Deadline == nil || time.Until(*d.Deadline) < 23*time.Hour {
+		d.Source.Name != "nightly" || d.Default != defaultNever || d.Deadline == nil || time.Until(*d.Deadline) < 23*time.Hour {
 		t.Fatalf("raised decision: %+v", d)
 	}
 	if d.Recommend != "Hold" || len(d.Options) != 2 || d.Options[0].Label != "Hold" {
@@ -98,7 +98,7 @@ func TestOutsideDecisionRaiseAnswerAndPush(t *testing.T) {
 	}
 
 	ask := listedAsk(t, e.s, d.AskTodoID)
-	if ask == nil || ask["question"] != in.Title || ask["recommend"] != "Hold" || ask["default"] != defaultTaken {
+	if ask == nil || ask["question"] != in.Title || ask["recommend"] != "Hold" || ask["default"] != defaultNever {
 		t.Fatalf("Needs you ask: %v", ask)
 	}
 	background, _ := ask["background"].(string)
@@ -378,9 +378,11 @@ func TestOutsideDecisionDefaultRule(t *testing.T) {
 		b.mu.Unlock()
 		e.s.sweepOutsideDeadlines(time.Now())
 		got := pollOutside(t, e, "nightly", d.ID)
-		if got.State != assistantwire.OutsideDecisionAnswered || got.Answer == nil || got.Answer.Option != "Hold" ||
-			got.Answer.AnsweredBy != assistantwire.OutsideAnswerDefault {
-			t.Fatalf("deadline answer: %+v", got)
+		if got.State != assistantwire.OutsideDecisionPending || got.Answer != nil || got.Default != defaultNever {
+			t.Fatalf("deadline answered without the owner: %+v", got)
+		}
+		if a, ok := e.s.askCopy(d.AskTodoID); !ok || a.DueAt.IsZero() || !a.AcceptedAt.IsZero() {
+			t.Fatalf("missing reminder: %+v", a)
 		}
 	})
 	t.Run("irreversible", func(t *testing.T) {

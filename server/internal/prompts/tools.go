@@ -93,7 +93,7 @@ type PlanReceiptTask struct {
 	Rules                                        string // the owner's rules it was handed (RenderRulesReceipt)
 	PreviousLaunchUnconfirmed                    bool
 	Supervisor                                   string // current owner: self, main, agent or a conversation ID
-	Pending, Unasked                             bool   // the request's supervisor is pending or was chosen automatically
+	Pending                                      bool   // the request's supervisor is pending
 	Agent                                        string // the Agent named for it, which joins others there or is resumed for it
 	Joins, Resumed                               bool
 	Follows                                      string // the earlier to-do a new Agent's brief points to

@@ -28,8 +28,8 @@ const (
 
 var ownerResponses = []string{respondDecideYourself, respondNotAsked, respondExplainFirst}
 
-// External requests can opt into a reversible default.
-const decisionDefaultAfter = 24 * time.Hour
+// Preserve the reminder window for reversible external requests.
+const decisionReminderAfter = 24 * time.Hour
 
 type DecisionOption = supervision.DecisionOption
 type reviewDecision = supervision.ReviewDecision
@@ -41,7 +41,7 @@ type askFrom = supervision.DecisionOrigin
 func presentDecision(a *acceptAsk) supervision.Presentation {
 	return supervision.Presentation{HasDecision: decideAsk(a), OutsideID: a.OutsideID, OutsideKind: a.OutsideKind,
 		OutsideSource: a.OutsideSource, OutsideBackground: a.OutsideBackground, From: a.From, Stands: a.Stands, Options: a.Options,
-		CostOfWaiting: a.CostOfWaiting, WhyOwner: a.WhyOwner, DefaultAllowed: a.DefaultAllowed, Deadline: a.Deadline}
+		CostOfWaiting: a.CostOfWaiting, WhyOwner: a.WhyOwner, Deadline: a.Deadline}
 }
 
 func backgroundText(l i18n.Lang, loc *time.Location, a *acceptAsk) string {
@@ -93,7 +93,7 @@ func (s *Service) chooseOption(ctx context.Context, id, asked, label string) (ac
 	if !slices.ContainsFunc(a.Options, func(o DecisionOption) bool { return o.Label == label }) {
 		return acceptResult{}, errDecisionOption
 	}
-	return s.answerOutside(ctx, id, asked, outsideAnswer{Option: label}, false)
+	return s.answerOutside(ctx, id, asked, outsideAnswer{Option: label})
 }
 
 func (s *Service) ownerCannotAnswer(ctx context.Context, id, asked, response string) (bool, error) {
@@ -102,6 +102,6 @@ func (s *Service) ownerCannotAnswer(ctx context.Context, id, asked, response str
 	}
 	s.taskActions.acquire(id)
 	defer s.taskActions.release(id)
-	result, err := s.answerOutside(ctx, id, asked, outsideAnswer{Response: response}, false)
+	result, err := s.answerOutside(ctx, id, asked, outsideAnswer{Response: response})
 	return result.taken, err
 }

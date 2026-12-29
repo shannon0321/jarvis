@@ -59,6 +59,11 @@ send, and every try is rendered from current facts under that ID. A try that is 
 outbox with a back-off for that Agent, and nobody else is told; the stall watch tells Main once when five minutes pass.
 Only an Agent that has stopped for good hands its signals to the conversation above at once.
 
+Only an explicit choice assigns a new supervisor Agent. Missing inventory raises a warning and preserves the
+assignment and its questions. Closing a leader leaves its separate workers open for the conversation above.
+A deadline reminds the owner and never selects an answer. Idle cleanup preserves open assignments, active
+turns and background work. Git checkout and branch deletion require an explicit request.
+
 A prerequisite that is cancelled or deleted never completes. Tell the dependent's owner once and let them decide.
 
 ### Scheduled runs
@@ -72,7 +77,7 @@ wins, and a run that failed saves nothing.
 
 ### Closing worker interactions
 
-When a task is cancelled or superseded, end requests owned by the closed assignment and stop its workers. Any other
+When a task is cancelled or superseded, end requests owned by the closed worker assignment and stop its workers. Any other
 close ends those requests too, as not given, and lets the workers finish.
 Recheck ownership before cleanup and keep later requests and reassigned workers intact. Send authorized interrupts
 on the control path while text delivery is held. The Node may withdraw the cancellable requests of the interrupted

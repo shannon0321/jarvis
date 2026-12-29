@@ -684,6 +684,37 @@ func TestConversationDedupReservationDoesNotErasePending(t *testing.T) {
 	}
 }
 
+func TestLegacyReservedEscalationSurvivesRestartAndReview(t *testing.T) {
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	s, f, todo := newSupervisedServiceOn(t, st)
+	freezeDigestTimers(t.Context(), s)
+	g := superviseSignal{Todo: todo.ID, Kind: sigWorkerFault, FaultKind: supervision.FaultTaskStalled, SupervisorUp: true, To: "conv1", Key: "reserved-warning", Detail: "Check this assignment", At: time.Now()}
+	s.signal(g)
+	reserveUndelivered(t, s, g)
+	var rs relayState
+	if _, err := st.Setting(t.Context(), relayKey, &rs); err != nil {
+		t.Fatal(err)
+	}
+	rs.SupervisePending[todo.ID+"|worker_fault"] = rs.SupervisePending[g.id()]
+	delete(rs.SupervisePending, g.id())
+	if err := st.PutSetting(t.Context(), relayKey, rs); err != nil {
+		t.Fatal(err)
+	}
+	simulateSupervisionRestart(t, s)
+	s.sendDigest(t.Context())
+	if got := f.noticesTo("conv1"); len(got) != 1 || !strings.Contains(got[0], todo.ID) {
+		t.Fatalf("replayed warning = %v", got)
+	}
+	if pending := storedSupervisePending(t, s); len(pending) != 0 {
+		t.Fatalf("unacknowledged: %+v", pending)
+	}
+	g.Key = "next-warning"
+	s.signal(g)
+	if taken := s.takePending(todo.ID, sigWorkerFault); len(taken) != 1 || taken[0].Key != g.Key {
+		t.Fatalf("review missed warning: %+v", taken)
+	}
+}
+
 // A newer stretch can replace the outbox after an older reservation but before delivery. Its different Key must not
 // make that unproven reservation look like a successful send after a restart.
 func TestNewerPendingAfterUndeliveredReservationIsNotDeduplicated(t *testing.T) {

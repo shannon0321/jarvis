@@ -583,6 +583,35 @@ func leaderDecisionFixture(t *testing.T) (*Service, *fakeHub, string) {
 
 // A leader whose own task closed: its open workers are rehomed to the conversation above it (which becomes their
 // supervisor and can review them), not left pending for ever.
+func TestCancelledLeaderLeavesWorkerForExplicitReview(t *testing.T) {
+	s, f := newQuietService(t)
+	leader := startTaskLeader(t, s, f)
+	worker := planWorker(t, s, f, nil)
+	agent := worker.Agents[0]
+	if _, _, err := s.updateSupervision(t.Context(), worker.ID, func(v *Supervision) bool {
+		return v.Control.SetExecution(assistantwire.ExecutionPause{Machine: agent.MachineID, Session: agent.SessionID, At: time.Now().UTC(), Count: 500, Limit: 500})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	freezeDigestTimers(t.Context(), s)
+	clearPending(s)
+	if closed, err := s.closeTodo(t.Context(), leader.ID, reviewClose(false, "cancel leader"), nil); err != nil || !closed {
+		t.Fatalf("cancel leader: %v %v", closed, err)
+	}
+	s.rehomeLeaderlessWorkers(t.Context())
+	cur := todoNow(s, worker.ID)
+	if cur.DoneAt != nil || cur.Cancelled() || supervisorOf(cur) != "conv1" || !todoHasActiveAgent(cur) {
+		t.Fatalf("worker after leader cancellation: %+v", cur)
+	}
+	if g, ok := pendingFaults(s, worker.ID)["session_gone"]; !ok || g.To != "conv1" {
+		t.Fatalf("no disposition request for Main: %+v", pendingFaults(s, worker.ID))
+	}
+	s.sendDigest(t.Context())
+	if !strings.Contains(strings.Join(f.noticesTo("conv1"), " "), worker.ID) {
+		t.Fatalf("Main did not receive the paused worker handover: %v", f.noticesTo("conv1"))
+	}
+}
+
 func TestClosedLeaderRehomesItsWorkers(t *testing.T) {
 	s, f := newQuietService(t)
 	ctx := context.Background()

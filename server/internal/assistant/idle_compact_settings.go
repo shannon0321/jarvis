@@ -10,7 +10,7 @@ import (
 const (
 	// The main conversation's idle process is let go this long after its last activity (#12008). Unset keeps the
 	// node's own 20 minutes.
-	defaultIdleReleaseMinutes = 20
+	defaultIdleReleaseMinutes = assistantwire.DefaultReleaseMinutes
 	minIdleReleaseMinutes     = assistantwire.MinReleaseMinutes
 	maxIdleReleaseMinutes     = assistantwire.MaxReleaseMinutes
 )

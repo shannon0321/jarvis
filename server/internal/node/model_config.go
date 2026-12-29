@@ -51,7 +51,8 @@ type modelExecution struct {
 	// #7314), sent with is_main; 0 (another conversation, a launcher Persona does not manage, an older manager, the
 	// setting at 0) leaves the launcher's (assistantCompactionPolicy). Omitted when 0, so a fingerprint from before it
 	// stays the same.
-	MainCompactWindow int `json:",omitempty"`
+	MainCompactWindow  int `json:",omitempty"`
+	idleReleaseMinutes int // delivery policy, independent of the launch fingerprint
 	// Origin records the source of a conversation.
 	Origin string `json:",omitempty"`
 	// OriginKnown distinguishes a manager's explicit ordinary (empty-origin) decision from a pre-upgrade record whose

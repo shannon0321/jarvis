@@ -2,11 +2,6 @@
 {{range .Questions}}- {{.}}
 {{end}}{{if .Dropped}}
 The user closed this to-do without giving an answer in it. Where the user already answered in the conversation, follow that answer; otherwise act on none of the options and do not ask the same question again; if things are still stuck here, tell the user briefly where.
-{{else if .Defaulted}}
-The user had not answered by the deadline, {{.Deadline}}. You said this could be undone, so your recommended options were taken by default and recorded on the to-do as decisions:
-{{range .Choices}}- {{with .Question}}{{.}} → {{end}}{{.Choice}}
-{{end}}
-The to-do is closed. Carry on with these defaults and tell the user briefly which ones were taken by default at the deadline and that they can change them at any time.
 {{else}}
 The user {{if .Thread}}replied in the Feishu topic bound to this to-do{{else}}recorded a decision on this to-do{{end}}:
 {{range .Choices}}- {{with .Question}}{{.}} → {{end}}{{.Choice}}{{with .Reason}} (reason: {{.}}){{end}}

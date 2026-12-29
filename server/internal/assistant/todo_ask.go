@@ -23,8 +23,8 @@ import (
 // A decision also carries what makes it answerable where it is listed (#3804, decision.go): question, what is to be
 // decided; why_owner, why only the owner can decide; options, the recommended first, each with what it leads to;
 // cost_of_waiting; from and stands, where the task came from and where it stands, as the hub knows them, and background,
-// both in one line in the request's language; deadline, and default: "taken" when the recommendation is taken at the
-// deadline, "never" when it never is; responses, the fixed answers the accept route takes besides an option. A
+// both in one line in the request's language. Deadlines only remind the owner.
+// Responses are the fixed answers the accept route takes besides an option. A
 // decision from before #3804 has none of them.
 type todoAsk struct {
 	Outcome   string    `json:"outcome,omitempty"`
@@ -82,13 +82,7 @@ func (s *Service) todoAsks(ctx context.Context) map[string]todoAsk {
 			a.WhyOwner, a.Options, a.CostOfWaiting = w.ask.WhyOwner, w.ask.Options, w.ask.CostOfWaiting
 			a.From, a.Stands, a.Background = w.ask.From, w.ask.Stands, backgroundText(l, loc, &w.ask)
 
-			switch {
-			case w.ask.DefaultAllowed && !w.ask.Deadline.IsZero() && w.ask.Reversible && w.ask.DueAt.IsZero() && a.Recommend != "":
-				d := w.ask.Deadline
-				a.Deadline, a.Default = &d, defaultTaken
-			case w.ask.WhyOwner != "" || !w.ask.Deadline.IsZero():
-				// Never taken: it cannot be undone, others will see it, the owner asked for the background first, or its
-				// default did not reach the agent.
+			if w.ask.WhyOwner != "" || !w.ask.Deadline.IsZero() {
 				a.Default = defaultNever
 				if d := w.ask.Deadline; !d.IsZero() && w.ask.DueAt.IsZero() {
 					a.Deadline = &d
@@ -147,7 +141,7 @@ func (s *Service) pushOutsideDecision(ctx context.Context, id string) (bool, err
 	for _, o := range a.Options {
 		n.Todo.Options = append(n.Todo.Options, o.Label)
 	}
-	if d := deadlineText(l, s.location(ctx), a.Deadline, a.Reversible, time.Now()); d != "" {
+	if d := deadlineText(l, s.location(ctx), a.Deadline, time.Now()); d != "" {
 		n.Body += "\n" + d
 	}
 	// Self-contained (#3804): where it came from and stands, what each option leads to, what waiting costs.

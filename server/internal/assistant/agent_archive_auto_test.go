@@ -2,12 +2,12 @@ package assistant
 
 import (
 	"context"
-	"fmt"
 	"slices"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/db"
+	"github.com/shannon0321/jarvis/server/internal/idlereap"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
@@ -225,176 +225,37 @@ func TestClosedSessionArchivesItself(t *testing.T) {
 	}
 }
 
-func TestArchiveClosedSupervisorsAndSafetyRedlines(t *testing.T) {
-	ctx := context.Background()
+func TestClosingTaskKeepsSupervisorSessionAndQuestion(t *testing.T) {
 	ft := newFleetTest(t)
-	ft.f.mu.Lock()
-	ft.f.sessions["mac"] = nil
-	ft.f.mu.Unlock()
+	ctx := t.Context()
 	if err := ft.s.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	doneAt := now.Add(-time.Minute)
-	restoredAt := now.Add(-10 * time.Second)
-
-	// Closed todo with idle runtime supervisor (should archive) + regular worker (MUST NOT archive immediately).
-	// Second closed todo with busy supervisor (MUST NOT archive while busy).
-	// Third closed todo with supervisor manually restored after close (MUST NOT re-archive).
-	// Fourth closed todo whose supervisor is ALSO Supervision.Supervisor of an open todo (RA-5 safety: MUST NOT archive).
-	todoEditfts := ft.s.todos.Edit()
-	todoEditfts.Put("td-closed", &Todo{
-		ID: "td-closed", Title: "Closed task", DoneAt: &doneAt,
-		Agents: []TodoAgent{
-			{MachineID: "mac", SessionID: "sup-done", Source: sourceLeader, LinkedAt: doneAt.Add(-time.Hour)},
-			{MachineID: "mac", SessionID: "worker-done", Source: sourceWorker, LinkedAt: doneAt.Add(-time.Hour)},
-		},
-	})
-	todoEditfts.Put("td-busy", &Todo{
-		ID: "td-busy", Title: "Closed with busy supervisor", DoneAt: &doneAt,
-		Agents: []TodoAgent{
-			{MachineID: "mac", SessionID: "sup-busy", Source: sourceLeader, LinkedAt: doneAt.Add(-time.Hour)},
-		},
-	})
-	todoEditfts.Put("td-restored", &Todo{
-		ID: "td-restored", Title: "Closed with restored supervisor", DoneAt: &doneAt,
-		Agents: []TodoAgent{
-			{MachineID: "mac", SessionID: "sup-restored", Source: sourceLeader, LinkedAt: doneAt.Add(-time.Hour)},
-		},
-	})
-	todoEditfts.Put("td-shared-closed", &Todo{
-		ID: "td-shared-closed", Title: "Closed sharing supervisor", DoneAt: &doneAt,
-		Agents: []TodoAgent{
-			{MachineID: "mac", SessionID: "sup-shared", Source: sourceLeader, LinkedAt: doneAt.Add(-time.Hour), ReleasedAt: &doneAt},
-		},
-	})
-	todoEditfts.Put("td-shared-open", &Todo{
-		ID: "td-shared-open", Title: "Open still supervised by sup-shared",
-		Supervision: &Supervision{Supervisor: leaderRef("mac", "sup-shared"), SupervisorSource: "auto"},
-		Agents: []TodoAgent{
-			{MachineID: "mac", SessionID: "worker-open", Source: sourceWorker, LinkedAt: doneAt.Add(-time.Hour)},
-		},
-	})
-	todoEditfts.Close()
-	ft.s.linksChanged(ctx)
-
-	row := func(id, host, status, state string) proto.Session {
-		return proto.Session{
-			MachineID: "mac", SessionID: id, Agent: "agy", Host: host, Title: id,
-			Status: status, State: state, StartedByPersona: true, UpdatedAt: doneAt,
-		}
-	}
-	supDone := row("sup-done", proto.HostAgy, proto.StatusDone, proto.StateUnread)
-	supDone.AwaitsReply = true
-	supDone.Work = &proto.WorkState{Phase: proto.WorkDone, JustFinished: true}
-	supRestored := row("sup-restored", proto.HostAgy, proto.StatusIdle, proto.StateIdle)
-	supRestored.ArchiveChangedAt = &restoredAt
-
-	list := []proto.Session{
-		supDone,
-		row("worker-done", proto.HostAgy, proto.StatusDone, proto.StateUnread),
-		row("sup-busy", proto.HostAgy, proto.StatusWorking, proto.StateWorking),
-		supRestored,
-		row("sup-shared", proto.HostAgy, proto.StatusIdle, proto.StateIdle),
-		row("worker-open", proto.HostAgy, proto.StatusWorking, proto.StateWorking),
-	}
-	ft.d.setSessions("mac", slices.Clone(list))
-
-	// Decoration: supervisor gets TodoRoleLeader and is demoted out of StateUnread / JustFinished / AwaitsReply.
-	byID := map[string]proto.Session{}
-	for _, s := range ft.s.decorated("mac") {
-		byID[s.SessionID] = s
-	}
-	if s := byID["sup-done"]; s.TodoRole() != proto.TodoRoleLeader || s.State != proto.StateIdle || s.AwaitsReply || (s.Work != nil && s.Work.JustFinished) {
-		t.Fatalf("decorated supervisor = %+v, want leader/idle without unread noise", s)
-	}
-	if s := byID["worker-done"]; s.TodoRole() != "" || s.State != proto.StateUnread {
-		t.Fatalf("decorated worker = %+v, want ordinary unread worker", s)
-	}
-
-	// Even with archive_closed_days = 0, closed supervisor convergence archives ONLY sup-done.
-	card := testNativeQuestion(t, "mac", supDone.SessionID, "", askUserArgs)
+	lead := TodoAgent{MachineID: "mac", SessionID: "sup", Source: sourceLeader, LinkedAt: now.Add(-time.Hour)}
+	todo := Todo{ID: "td-closed", Title: "Closed task", Origin: "conv1", Agents: []TodoAgent{lead}}
+	card := testNativeQuestion(t, "mac", lead.SessionID, "", askUserArgs)
 	ft.s.fleet.mu.Lock()
 	ft.s.ixMapLocked()[card.ID] = &pending{ix: card}
 	ft.s.fleet.mu.Unlock()
 	ft.s.record(card)
-	off := 0
-	setSettings(t, ft.s, func(v *Settings) { v.ArchiveClosedDays = &off })
-	if n := ft.s.archiveClosedSupervisors(ctx); n != 1 {
-		t.Fatalf("archiveClosedSupervisors = %d, want 1", n)
+	ft.s.closed(ctx, todo, db.TodoRow{ID: todo.ID, DoneAt: &now})
+	todo.DoneAt = &now
+	edit := ft.s.todos.Edit()
+	edit.Put(todo.ID, &todo)
+	edit.Close()
+	ft.d.setSessions("mac", []proto.Session{{MachineID: "mac", SessionID: lead.SessionID, Status: proto.StatusIdle, StartedByPersona: true, UpdatedAt: now}})
+	if ft.s.closedWorkerInteraction(card) {
+		t.Fatal("reconnected supervisor question treated as closed worker input")
 	}
-	got := archivedIDs(t, ft.s)
-	if !got["sup-done"] || len(got) != 1 {
-		t.Fatalf("archived = %v, want only sup-done (must protect worker-done, sup-busy, sup-restored, sup-shared)", got)
+	if got := ft.s.doneTaskAgents(idlereap.ClosedTodo{On: true, Every: true}); len(got) != 0 {
+		t.Fatalf("supervisor retired: %v", got)
 	}
-	if _, ok := ft.s.pendingIx(card.ID); ok {
-		t.Fatal("the closed supervisor's question is still pending")
-	}
-	if status, _, _ := ft.s.outcome(card.ID); status != "cancelled" {
-		t.Fatalf("question history = %q", status)
-	}
-}
-
-// countingDevs counts the reads of a machine's session list.
-type countingDevs struct {
-	Devices
-	reads atomic.Int64
-}
-
-func (d *countingDevs) Sessions(id string) ([]proto.Session, bool) {
-	d.reads.Add(1)
-	return d.Devices.Sessions(id)
-}
-
-func (d *countingDevs) AppendSessions(dst []proto.Session, id string) ([]proto.Session, bool) {
-	d.reads.Add(1)
-	return d.Devices.AppendSessions(dst, id)
-}
-
-func (d *countingDevs) SessionsWhere(id string, keep func(*proto.Session) bool) ([]proto.Session, bool) {
-	d.reads.Add(1)
-	return d.Devices.SessionsWhere(id, keep)
-}
-
-// The pass runs every minute and the closed supervisors only add up: it builds a computer's list once, not once for each
-// of them, which kept the manager busy on one core.
-func TestTheSupervisorArchivePassReadsAComputersListOnceHoweverManyAreArchived(t *testing.T) {
-	reads := func(supervisors int) int64 {
-		ft := newFleetTest(t)
-		// in place before anything is archived: that goes on in the background and asks the computers too
-		devs := &countingDevs{Devices: ft.s.devs}
-		ft.s.devs = devs
-		ft.f.mu.Lock()
-		ft.f.sessions["mac"] = nil
-		ft.f.mu.Unlock()
-		if err := ft.s.ensureTodosLoaded(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		doneAt := time.Now().UTC().Add(-time.Minute)
-		edit := ft.s.todos.Edit()
-		var list []proto.Session
-		for i := range supervisors {
-			id := fmt.Sprintf("sup-%03d", i)
-			edit.Put("td-"+id, &Todo{ID: "td-" + id, Title: id, DoneAt: &doneAt,
-				Agents: []TodoAgent{{MachineID: "mac", SessionID: id, Source: sourceLeader, LinkedAt: doneAt.Add(-time.Hour)}}})
-			list = append(list, proto.Session{MachineID: "mac", SessionID: id, Agent: "agy", Host: proto.HostAgy, Title: id,
-				Status: proto.StatusIdle, State: proto.StateIdle, StartedByPersona: true, UpdatedAt: doneAt})
-		}
-		edit.Close()
-		ft.s.linksChanged(t.Context())
-		ft.d.setSessions("mac", list)
-		for ft.s.archiveClosedSupervisors(t.Context()) != 0 {
-		}
-		if got := len(archivedIDs(t, ft.s)); got != supervisors {
-			t.Fatalf("archived %d of %d", got, supervisors)
-		}
-		before := devs.reads.Load()
-		if n := ft.s.archiveClosedSupervisors(t.Context()); n != 0 {
-			t.Fatalf("archived %d again", n)
-		}
-		return devs.reads.Load() - before
-	}
-	if one, many := reads(1), reads(40); many > one {
-		t.Fatalf("list reads grew with the archived supervisors: %d for 1, %d for 40", one, many)
+	row := closedAgent(now)
+	row.SessionID, row.MachineID = lead.SessionID, lead.MachineID
+	ft.d.setSessions("mac", []proto.Session{row})
+	ft.s.archiveClosedSessions(ctx, now.Add(7*24*time.Hour))
+	if _, ok := ft.s.pendingIx(card.ID); !ok || archivedIDs(t, ft.s)[lead.SessionID] {
+		t.Fatal("task closure took away the supervisor or its question")
 	}
 }

@@ -95,7 +95,6 @@
   "prerequisites_blocked": "Blocked by a cancelled, failed or missing prerequisite: {pieces}.",
   "request_waiting": "Queued. Waiting for acceptance of: {pieces}.",
   "request_ready": "Queued. Waiting to launch.",
-  "supervisor_unasked": "“{title}” has {count} subtasks open, so a supervisor Agent now looks after them. Say so if you want it back.",
   "supervisor_not_started": "A supervisor Agent for “{title}” could not start: {reason}. I supervise it meanwhile and try again in {minutes} minutes.",
   "request_unconfirmed": "The launch has not been confirmed. If no agent appears, check the computer before starting this work elsewhere. Persona will not repeat this launch automatically.",
   "workspace_queue_ended": "This task was waiting for a shared checkout. Retry the task to start it in its selected directory.",

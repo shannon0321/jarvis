@@ -51,18 +51,10 @@ func TestAskUserCardKeepsTheDecisionFields(t *testing.T) {
 		t.Fatalf("before the deadline: %s %+v", rec.Status, rec.Resolution)
 	}
 
-	// Past the deadline the recommendation is taken by default: the history says so, the card still expired.
-	todo := e.onlyAskTodo()
 	e.s.sweepDecisionDeadlines(time.Now().Add(7 * time.Hour))
-	waitFor(t, "the default recorded", func() bool {
-		r := askRecord(t, database, ix.ID).Resolution
-		return r != nil && r.Late
-	})
-	waitFor(t, "the to-do closed", func() bool { cur := e.get(todo.ID); return cur != nil && cur.DoneAt != nil })
 	rec = askRecord(t, database, ix.ID)
-	r := rec.Resolution
-	if rec.Status != "expired" || r.AnsweredBy != proto.AnsweredByDefault || r.Answers[safeAskQuestion] != "Compact" || r.Reason == "" || r.Dismiss {
-		t.Fatalf("after the deadline: %s %+v", rec.Status, r)
+	if rec.Status != "expired" || rec.Resolution == nil || rec.Resolution.Late || len(rec.Resolution.Answers) != 0 {
+		t.Fatalf("after the deadline: %+v", rec)
 	}
 }
 

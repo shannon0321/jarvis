@@ -73,7 +73,8 @@ const (
 	// SessionSkills: session.skills and validated explicit skill selections on ordinary session.send.
 	SessionSkills = "session_skills_v1"
 	// TaskExecution validates task directories and refuses execution substitutions.
-	TaskExecution   = "task_execution"
+	TaskExecution = "task_execution"
+	// WorktreeReclaim remains a valid empty-result RPC for older managers.
 	WorktreeReclaim = "worktree_reclaim_v1"
 	// TaskInput validates structured scheduled prompt selections before save and delivery.
 	TaskInput = "task_input"

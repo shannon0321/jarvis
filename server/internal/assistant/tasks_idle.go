@@ -8,22 +8,13 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// Stopping agents that have been idle for a long time. The pass in
-// tasks_close.go only knows agents of finished tasks; agents started directly (startAgent), agents of tasks that
-// stall or are never accepted, and stopped agents a message resumed (agent_send, the chat) would run for good.
-// An agent Persona started that has been still for idle_close_hours with nothing going on (retirable) is stopped the
-// same way (session.stop): its terminal, transcript and launch state stay and the next message resumes it.
-//
-// Left running besides what retirable keeps: an agent with a wake due (Work.WakeAt) or blocked on anything (Work.Phase
-// blocked: the user, another agent, CI or a deploy, a transient error), and one of an open task unless that task has
-// itself been quiet for idleStalledFactor times the idle time.
+// Idle retirement applies only to unassigned Agents. The supervision stall watch
+// wakes the supervisor or Main when an open assignment stops progressing.
 
 const (
 	// defaultIdleCloseHours is idle_close_hours when unset; 0 turns the pass off.
 	defaultIdleCloseHours = 12
 	maxIdleCloseHours     = 24 * 365
-	// idleStalledFactor: an open task untouched for this many idle times no longer protects its agents.
-	idleStalledFactor = 3
 )
 
 // idleCloseAfter is how long an agent must be idle before it is closed; 0 when the pass is off.
@@ -36,11 +27,11 @@ func (cfg Settings) idleCloseAfter() time.Duration {
 type idleSeen map[[2]string]time.Time
 
 // idleCloseable says whether c, first seen running at since, may be closed for being idle.
-func idleCloseable(c proto.Session, since, now time.Time, idle time.Duration, openTask bool, taskTouched time.Time) bool {
+func idleCloseable(c proto.Session, since, now time.Time, idle time.Duration, openTask bool) bool {
 	if c.Work != nil && (c.Work.Phase == proto.WorkBlocked || c.Work.WakeAt != nil) {
 		return false
 	}
-	if openTask && now.Sub(taskTouched) < idle*idleStalledFactor {
+	if openTask {
 		return false
 	}
 	return retirableAfter(c, since, now, idle)
@@ -83,8 +74,8 @@ func (s *Service) closeIdleAgents(ctx context.Context, refused taskCloseRefused,
 				seen[key] = now
 				since = now
 			}
-			open, touched := s.openTaskOf(key)
-			if !idleCloseable(c, since, now, idle, open, touched) || refused.Skip(key, c.UpdatedAt, now, taskCloseRetry) {
+			open := s.activeTodoOf(d.ID, c.SessionID) != ""
+			if !idleCloseable(c, since, now, idle, open) || refused.Skip(key, c.UpdatedAt, now, taskCloseRetry) {
 				continue
 			}
 			s.retireAgent(ctx, refused, "idle", d.ID, c, now)

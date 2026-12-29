@@ -63,9 +63,7 @@ type acceptAsk struct {
 	Outcome    string `json:"outcome,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 	Recommend  string `json:"recommend,omitempty"`
-	// Deadline: a decision's deadline (#3127, decision_deadline.go); zero: none. Past it unanswered, a Reversible one
-	// takes Recommend by default (ByDefault), one that is not is reminded once and keeps waiting; DueAt is when the
-	// deadline was handled either way.
+	// DueAt records a reminder. ByDefault is read only for historical answers.
 	Deadline   time.Time `json:"deadline,omitzero"`
 	Reversible bool      `json:"reversible,omitempty"`
 	DueAt      time.Time `json:"due_at,omitzero"`
@@ -123,8 +121,8 @@ type acceptAsk struct {
 	OutsideKind       string         `json:"outside_kind,omitempty"`
 	OutsideBackground string         `json:"outside_background,omitempty"`
 	OutsideAnswer     *outsideAnswer `json:"outside_answer,omitempty"`
-	DefaultAllowed    bool           `json:"default_allowed,omitempty"`
-	WithdrawnAt       time.Time      `json:"withdrawn_at,omitzero"`
+
+	WithdrawnAt time.Time `json:"withdrawn_at,omitzero"`
 	// Superseded marks an owner ask withdrawn by supervision (a legacy verification or a decision after new
 	// external information resolved it), with SupersededReason explaining why in natural language (#13112).
 	Superseded       bool   `json:"superseded,omitempty"`

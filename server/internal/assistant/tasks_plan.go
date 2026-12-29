@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
@@ -306,13 +305,6 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	if err := s.planBriefs(ctx, machine, sessionID, p.Tasks); err != nil {
 		return proto.ToolResult{}, err
 	}
-	seated := map[string]bool{} // Seats that already existed or were requested explicitly.
-	for _, t := range s.openTodos(ctx, func(t *Todo) bool {
-		_, active := todoSupervisorAgent(*t)
-		return active || t.SupervisorChoice == string(taskleader.ByAgent)
-	}) {
-		seated[t.ID] = true
-	}
 	s.planRules(ctx, p.Tasks)
 	receipt := prompts.PlanReceipt{}
 	started, err := s.dispatchPlan(ctx, p, planDispatch{parent: parent, scoped: scoped})
@@ -325,11 +317,6 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	}
 	dispatch := proto.WorkReceipt{V: 1, Tool: "task_plan", PlanID: started.ID, Count: len(started.Tasks)}
 	main := s.settings(ctx).Main
-	for _, t := range started.Tasks {
-		if t.AutoSupervisor && t.Error == "" {
-			seated[cmp.Or(s.partOf(t.TodoID), t.TodoID)] = true
-		}
-	}
 	for i, t := range started.Tasks {
 		t.planID, t.planIndex = started.ID, i
 		if t.joins {
@@ -361,7 +348,6 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 			}
 			if seat, chosen := s.todoNow(s.seatOf(todo)); chosen {
 				row.Pending = row.Supervisor != "agent" && s.pendingSeat(ctx, todo, seat)
-				row.Unasked = !seated[seat.ID] && (row.Pending || row.Supervisor == "agent")
 			}
 		}
 		receipt.Tasks = append(receipt.Tasks, row)

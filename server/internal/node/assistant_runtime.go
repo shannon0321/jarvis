@@ -103,7 +103,7 @@ func (n *Node) runtimeAssistantCwd(id, cwd string, st sessions.Record) string {
 // assistantSendRuntime is assistantSend on a runtime (h, nil when it is not connected): a new conversation is started
 // there (session.start with assistant). The message carries any notices or recovery due on a private turn, the
 // permission mode and the memory directory. Its first turn also maps any installed gated commands.
-func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd, launcher, text string, images []proto.Image, mode string, public, strict, isMain bool, mainCompactWindow int, selected []assistantskills.Entry, pickedModel, pickedEffort string, binding *proto.LaunchBinding, interject bool) (string, error) {
+func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd, launcher, text string, images []proto.Image, mode string, public, strict bool, choice assistantrt.CompanionModel, selected []assistantskills.Entry, binding *proto.LaunchBinding, interject bool) (string, error) {
 	hasInput := strings.TrimSpace(text) != "" || len(images) != 0
 	if id != "" && hasInput && n.runtimes.compacting(id) {
 		return "", runtimeCompactingRefusal(ctx)
@@ -114,11 +114,11 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		launcher = st.Launcher
 	}
 	if binding != nil {
-		pickedModel, pickedEffort = binding.Model, binding.Effort
+		choice.Model, choice.Effort = binding.Model, binding.Effort
 	}
-	if pickedModel == "" {
+	if choice.Model == "" {
 		if m, ok := n.managedLauncher(launcher); ok && m.Model != "" {
-			pickedModel = m.Model
+			choice.Model = m.Model
 		}
 	}
 	if id != "" {
@@ -140,7 +140,6 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		n.assistantRuntimeSkills(cwd)
 	}
 	memDir := n.memoryForUse(cwd)
-	choice := assistantrt.CompanionModel{Model: pickedModel, Effort: pickedEffort, Main: isMain, MainWindow: mainCompactWindow}
 	startedNew := id == ""
 	if startedNew {
 		start := assistantrt.CompanionStart{Cwd: cwd, PermissionMode: mode, Model: choice}
@@ -159,21 +158,21 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		id = s.SessionID
 		st.AwaitingFirstMessage = true
 	}
-	n.noteModes(id, mode, pickedEffort)
+	n.noteModes(id, mode, choice.Effort)
 	confirmedMode := n.assistantModeOf(id)
-	if !known || st.Launcher != launcher || st.Cwd != cwd || st.IsMain != isMain || st.MainCompactWindow != mainCompactWindow || hasInput && st.TaskExecution != strict {
+	if !known || st.Launcher != launcher || st.Cwd != cwd || st.IsMain != choice.Main || st.MainCompactWindow != choice.MainWindow || hasInput && st.TaskExecution != strict {
 		if st.StartedAt.IsZero() {
 			st.StartedAt = time.Now().UTC()
 		}
 		st.Launcher, st.Cwd = launcher, cwd
-		st.IsMain, st.MainCompactWindow = isMain, mainCompactWindow
+		st.IsMain, st.MainCompactWindow = choice.Main, choice.MainWindow
 		st.ContextBinding = binding
 		if hasInput {
 			st.TaskExecution = strict
 		}
 		n.state.Put(id, st)
 	}
-	n.persistModes(id, mode, pickedEffort)
+	n.persistModes(id, mode, choice.Effort)
 	if !hasInput {
 		awaitList(n.notifySessionsSoon())
 		return id, nil

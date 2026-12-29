@@ -26,9 +26,8 @@ type OutsideDecisionOption struct {
 }
 
 // OutsideDecisionRequest raises a rich owner decision without waiting for its
-// answer. AllowDefault is nil for the normal reversible 24-hour default; false
-// disables it for this decision. Reversible is required and describes the action
-// itself, not whether the caller wants that default.
+// answer. The legacy AllowDefault field controls only a reminder on eligible
+// reversible decisions. It never authorizes a response.
 type OutsideDecisionRequest struct {
 	TodoID        string                  `json:"todo_id,omitempty"`
 	Ref           string                  `json:"ref,omitempty"`
@@ -49,7 +48,7 @@ type OutsideDecisionSource struct {
 	Name string `json:"name"`
 }
 
-// OutsideDecisionAnswer is what the owner (or the permitted deadline default)
+// OutsideDecisionAnswer is what the owner (or a historical deadline default)
 // supplied. ExplainFirst can be present while the decision remains pending.
 type OutsideDecisionAnswer struct {
 	Option     string    `json:"option,omitempty"`

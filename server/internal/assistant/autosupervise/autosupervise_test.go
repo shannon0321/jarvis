@@ -125,24 +125,6 @@ func TestAShortWaitEndsBeforeTheCooldown(t *testing.T) {
 	}
 }
 
-func TestMissedSessionsAndGoneSupervisors(t *testing.T) {
-	t.Parallel()
-	g := New(ClockFunc(time.Now))
-	for i := 1; i <= UnlistedMost; i++ {
-		if got := g.Missed("box/s2"); got != i {
-			t.Fatalf("missed %d, want %d", got, i)
-		}
-	}
-	g.Seen("box/s2")
-	if g.Missed("box/s2") != 1 || g.Left("box/s2") {
-		t.Fatal("seen resets the count; nothing left yet")
-	}
-	g.Gone("box/s2")
-	if !g.Left("box/s2") || g.Missed("box/s2") != 1 {
-		t.Fatal("gone is remembered and clears the count")
-	}
-}
-
 // Somebody who asks for the supervisor does not wait out the cooldown of an earlier failure.
 func TestAskingAgainEndsTheCooldown(t *testing.T) {
 	t.Parallel()

@@ -15,8 +15,12 @@ func (p *assistantProc) recordBackgroundTasks(raw json.RawMessage) ([]string, er
 		return nil, err
 	}
 	p.mu.Lock()
+	// A probe confirming an empty inventory is not activity. Finishing
+	// real work starts a fresh idle interval for its follow-up.
+	if p.inventory.HasTasks() || len(tasks) > 0 {
+		p.lastActive = time.Now()
+	}
 	p.inventory.Report(tasks)
-	p.lastActive = time.Now()
 	p.mu.Unlock()
 	return tasks, nil
 }

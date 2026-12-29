@@ -97,11 +97,20 @@ func TestAssistantSendResumesAClaudeConversationOnClaude(t *testing.T) {
 	withFakeHub(t, n)
 	n.state.Put(claudeConversation, sessions.Record{Launcher: "claude", Cwd: t.TempDir()})
 	id, err := n.assistantSend(context.Background(), claudeConversation, "", codexKindLauncher, "hello", nil, "", "",
-		modelExecution{Model: "gpt-model", Fingerprint: "codex-binding"})
+		modelExecution{Model: "gpt-model", Fingerprint: "codex-binding", IsMain: true, idleReleaseMinutes: 45})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer n.stopAssistant(id)
+	n.mu.Lock()
+	p := n.procs[id]
+	n.mu.Unlock()
+	p.mu.Lock()
+	release := p.idleReleaseMinutes
+	p.mu.Unlock()
+	if release != 45 {
+		t.Fatalf("launcher normalization lost Main release interval: %d", release)
+	}
 	raw, err := os.ReadFile(argv)
 	if err != nil {
 		t.Fatal(err)

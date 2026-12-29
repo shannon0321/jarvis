@@ -285,8 +285,8 @@ func (c *codexConn) compacted(turn, item string) {
 }
 
 // syncTasks tracks the thread's background terminals so the process stays available while tasks are running.
-func (c *codexConn) syncTasks() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (c *codexConn) syncTasks(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	c.mu.Lock()
 	thread := c.threadID

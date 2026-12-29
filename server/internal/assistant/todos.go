@@ -1975,7 +1975,7 @@ func (s *Service) closed(ctx context.Context, before Todo, row db.TodoRow) {
 	satisfied := row.DoneBy != db.DoneByCancelled && row.DoneBy != db.DoneBySuperseded
 	if satisfied {
 		for _, a := range before.Agents {
-			if a.Active() && a.SessionID != "" {
+			if a.Active() && a.SessionID != "" && !isTodoSupervisorRow(before, a) {
 				s.endSessionCardsThrough(a.MachineID, a.SessionID, *row.DoneAt)
 			}
 		}
@@ -1986,7 +1986,6 @@ func (s *Service) closed(ctx context.Context, before Todo, row db.TodoRow) {
 		s.stopTaskAgents(ctx, before)
 	}
 	s.askTodoClosed(context.WithoutCancel(ctx), before.ID, row.Title) // a question's to-do closed unanswered (ask_todo.go)
-	s.archiveClosedSupervisorsSoon(ctx)
 	s.evaluateTodoAfterDependents(ctx, before.ID)
 	s.kickAdmissionQueue() // its Agent may be free for the next task planned for it
 	s.evaluateParentCloseoutForChild(ctx, before.ID)

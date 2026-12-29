@@ -372,10 +372,7 @@ type AskTodoAnswer struct {
 	Thread    bool
 	Dropped   bool
 	Several   bool // more than one question was asked
-	// Defaulted: nobody decided by the question's deadline (Deadline, MM-DD HH:MM) and it could be undone, so its
-	// recommended options were taken by default (#3127).
-	Defaulted bool
-	Deadline  string
+
 }
 
 // AskTodoChoice is one call of the user's: the question as they wrote it ("" for a reply in the topic), the choice, why.
@@ -386,11 +383,7 @@ type AskTodoChoice struct {
 }
 
 func RenderAskTodoAnswer(a AskTodoAnswer) string {
-	state := "ask_answered"
-	if a.Defaulted {
-		state = "ask_expired"
-	}
-	return personaSystemInput(cardActionKind, state, render("assistant/ask_answer", a))
+	return personaSystemInput(cardActionKind, "ask_answered", render("assistant/ask_answer", a))
 }
 
 // AskLater tells a conversation how its detached question ended:

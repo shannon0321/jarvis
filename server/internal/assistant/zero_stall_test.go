@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -326,7 +325,26 @@ func TestTodoListBriefingAndTheTodoRouteShowLiveWorkersAndStallsFirst(t *testing
 	}
 }
 
-func TestStallWatchTakesAGoneSupervisorAgentsTaskToMainAfterFiveMinutes(t *testing.T) {
+func TestMainWarningPreservesUndeliveredSupervisorFault(t *testing.T) {
+	s, f := newQuietService(t)
+	startTaskLeader(t, s, f)
+	w := planWorker(t, s, f, nil)
+	freezeDigestTimers(t.Context(), s)
+	clearPending(s)
+	stalled := superviseSignal{Todo: w.ID, Kind: sigWorkerFault, Key: "blocked", FaultKind: "turn_error", To: supervisorOf(w), NotBefore: time.Now().Add(time.Hour)}
+	alert := superviseSignal{Todo: w.ID, Kind: sigWorkerFault, Key: "warning", FaultKind: supervision.FaultTaskStalled, SupervisorUp: true, To: "conv1"}
+	s.signal(stalled)
+	s.signal(alert)
+	s.sendDigest(t.Context())
+	if !strings.Contains(strings.Join(f.noticesTo("conv1"), " "), w.ID) {
+		t.Fatalf("no immediate warning: %v", f.noticesTo("conv1"))
+	}
+	if got := pendingFaults(s, w.ID)["turn_error"]; got.Key != stalled.Key || !got.NotBefore.Equal(stalled.NotBefore) {
+		t.Fatalf("original fault was lost: %+v", got)
+	}
+}
+
+func TestStallWatchWarnsMainWithoutEvictingAnUnlistedSupervisor(t *testing.T) {
 	s, f := newQuietServiceOn(t, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
 	ctx := t.Context()
 	startTaskLeader(t, s, f)
@@ -334,7 +352,7 @@ func TestStallWatchTakesAGoneSupervisorAgentsTaskToMainAfterFiveMinutes(t *testi
 	freezeDigestTimers(ctx, s)
 	worker := w.Agents[0]
 	now := time.Now().UTC()
-	// Its worker finished; its supervisor Agent's computer lost it.
+	// The worker finished but its supervisor is unreachable.
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusOffline, UpdatedAt: now},
 		workerRow(worker, proto.StatusIdle, now))
 	clearPending(s)
@@ -347,9 +365,8 @@ func TestStallWatchTakesAGoneSupervisorAgentsTaskToMainAfterFiveMinutes(t *testi
 		t.Fatal("Main was told before the supervisor had five minutes to come back")
 	}
 	s.superviseWatch(ctx, now.Add(supervision.StallRecoverWithin))
-	root, _ := s.todoNow(s.supervisorRootOf("box/s1"))
-	if back, ok := pendingFaults(s, root.ID)["session_gone"]; !ok || back.To != "conv1" || !slices.Equal(back.HandedOver, []string{w.ID}) || supervisorOf(todoNow(s, w.ID)) != "conv1" {
-		t.Fatalf("after five minutes: %+v, want the task back with Main", pendingFaults(s, root.ID))
+	if g, ok := pendingFaults(s, w.ID)[supervision.FaultTaskStalled]; !ok || g.To != "conv1" || !g.SupervisorUp || supervisorOf(todoNow(s, w.ID)) != supervisorOf(w) {
+		t.Fatalf("want warning to Main and unchanged assignment, got %+v, %s", pendingFaults(s, w.ID), supervisorOf(todoNow(s, w.ID)))
 	}
 }
 
