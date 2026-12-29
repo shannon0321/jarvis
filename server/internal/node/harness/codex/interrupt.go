@@ -136,6 +136,7 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 		if recovery != nil {
 			boundary := s.liveTurn
 			s.row.Status = proto.StatusIdle
+			s.row.TurnInterrupted = true
 			s.row.UpdatedAt, s.row.Compaction = r.cfg.Clock.Now().UTC(), nil
 			s.row.SetStartPhase("")
 			s.row.SetTurnPhase("", "")
@@ -151,6 +152,7 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 					}
 					r.deltaLocked(s, "", "")
 				}
+				r.keepLocked()
 				r.publishLocked()
 			}()
 			return ack, nil
@@ -171,6 +173,7 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 	}
 	boundary := s.liveTurn
 	s.row.Status, s.turn = proto.StatusIdle, ""
+	s.row.TurnInterrupted = true
 	s.row.UpdatedAt, s.row.Compaction = r.cfg.Clock.Now().UTC(), nil
 	s.row.SetStartPhase("")
 	s.row.SetTurnPhase("", "")
@@ -192,6 +195,7 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 			}
 			r.deltaLocked(s, "", "")
 		}
+		r.keepLocked()
 		r.publishLocked()
 	}()
 	return ack, nil

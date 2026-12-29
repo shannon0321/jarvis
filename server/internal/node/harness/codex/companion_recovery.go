@@ -334,7 +334,7 @@ func (r *Runtime) sendRecoveryTurn(ctx context.Context, s *companionSession, app
 	id := reply.Turn.ID
 	if !cancelled && id != "" && !s.interrupted[id] {
 		if s.turn == "" && s.lastTurn == last {
-			s.turn, s.row.Status = id, proto.StatusWorking
+			s.startForegroundTurn(id)
 			s.row.SetTurnPhase(proto.TurnPhaseSubmitting, "")
 		}
 		if s.turn == id {

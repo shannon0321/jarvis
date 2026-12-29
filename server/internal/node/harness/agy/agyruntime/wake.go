@@ -186,6 +186,7 @@ func (r *Runtime) answeredWakeLocked(id string, t *turn, resp acp.PromptResponse
 
 func (s *row) showWake(wake *turn) {
 	s.Status, s.WokeByTask = proto.StatusWorking, true
+	s.TurnInterrupted = false
 	phase := proto.TurnPhaseThinking
 	if wake.open {
 		phase = proto.TurnPhaseResponding

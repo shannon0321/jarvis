@@ -33,6 +33,9 @@ func Key(list []proto.Session, size int) string {
 		if s.AwaitingFirstMessage || s.TurnError != "" || s.TurnErrorKind != "" {
 			fmt.Fprintf(&w.b, "turn:%t/%q/%q\n", s.AwaitingFirstMessage, s.TurnError, s.TurnErrorKind)
 		}
+		if s.TurnInterrupted {
+			w.b.WriteString("turn_interrupted\n")
+		}
 		w.b.WriteString("hierarchy:")
 		w.quote(s.ParentThreadID, '/')
 		w.quote(s.ParentSessionID, '/')

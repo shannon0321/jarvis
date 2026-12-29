@@ -51,6 +51,8 @@ type stored struct {
 	TurnError   string               `json:"turn_error,omitempty"`
 	StartedAt   time.Time            `json:"started_at"`
 	UpdatedAt   time.Time            `json:"updated_at"`
+
+	TurnInterrupted bool `json:"turn_interrupted,omitempty"`
 	// Uncertain are the client IDs of inputs nobody knows Claude took: a repeat of one is told so by the next runner
 	// too, never sent as new.
 	Uncertain []string `json:"uncertain_inputs,omitempty"`
@@ -121,6 +123,7 @@ func (r *Runtime) restored(v stored) *session {
 	s.row.WorkspaceID, s.row.Archived = v.Workspace, v.Archived
 	s.row.Title, s.row.TitleSource, s.row.TitleManual = v.Title, v.TitleSource, v.TitleManual
 	s.row.UpdatedAt, s.row.TurnError = v.UpdatedAt, v.TurnError
+	s.row.TurnInterrupted = v.TurnInterrupted
 	harness.RestoreOffline(&s.row, v.LastStatus)
 	if v.Binding != nil || v.Context != nil {
 		s.setFacets(func(f *proto.SessionFacets) { f.ContextBinding, f.NativeContext = v.Binding, v.Context })
@@ -138,7 +141,7 @@ func (s *session) record() stored {
 	rec := stored{Binding: l.Binding, Isolated: l.Isolated, TaskWorker: l.TaskWorker, Session: row.SessionID, Native: l.NativeID, Launcher: l.Launcher, Cwd: row.Cwd, Workspace: row.WorkspaceID,
 		Title: row.Title, TitleSource: row.TitleSource, TitleManual: row.TitleManual, Mode: l.Mode, Model: l.Model,
 		Effort: l.Effort, Archived: row.Archived, LastStatus: harness.LastForegroundStatus(&row, s.turn != ""),
-		TurnError: row.TurnError, StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
+		TurnError: row.TurnError, TurnInterrupted: row.TurnInterrupted, StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
 	if o := contextpolicy.Native(row); o != nil && o.UsableWindowTokens > 0 {
 		rec.Context = o
 	}

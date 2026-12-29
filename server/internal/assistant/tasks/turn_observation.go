@@ -50,7 +50,7 @@ func ObserveTurn(agents []proto.Session, recipient proto.Session,
 
 // SameTurnRow checks that stopped inventory still describes the transcript that was read.
 func SameTurnRow(now, last proto.Session) bool {
-	if now.Status == proto.StatusWorking || now.Starting {
+	if now.Status == proto.StatusWorking || now.Starting || now.TurnInterrupted != last.TurnInterrupted {
 		return false
 	}
 	if now.Rev != 0 || last.Rev != 0 {

@@ -95,6 +95,9 @@ func (s *Service) taskInboxRecipient(ctx context.Context, todo, machine, session
 // taskInboxTurnEnded handles only server-recorded deliveries to this recipient,
 // not a task's unrelated owner input, an old answer, or a user's explicit stop.
 func (s *Service) taskInboxTurnEnded(ctx context.Context, t Todo, last proto.Session, items []proto.Item, silent bool) bool {
+	if last.TurnInterrupted {
+		return false
+	}
 	_, items = splitLastTurn(items)
 	for _, it := range items {
 		if it.Kind == proto.KindNotice && it.Text == userStoppedNotice {

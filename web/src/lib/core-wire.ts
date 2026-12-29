@@ -1063,6 +1063,7 @@ export interface SessionWire {
   turn_error_kind?: string;
   turn_error_resets_at?: string;
   turn_error_resumes?: boolean;
+  turn_interrupted?: boolean;
   ultracode?: boolean;
   ultracode_lost_at?: string;
   ultracode_note?: string;

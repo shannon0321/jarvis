@@ -49,7 +49,8 @@ type fakeHub struct {
 	// agent's computer while the send is out); afterList, by machine, once after that machine's next sessions.list made
 	// with a listHooked context was answered. No lock held. sendHangs: session.send is never answered while the link
 	// stays up, and ends with the call's context, after beforeSend (a request that went out).
-	beforeSend func()
+	beforeSend      func()
+	beforeInterrupt func()
 	// beforeAssistantSend blocks a relay before its reply, without holding the fake's lock.
 	beforeAssistantSend func()
 	// beforeSessionGet runs once before checking an answer's destination, with no fake lock held.
@@ -323,6 +324,15 @@ func (f *fakeHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage
 		f.mu.Lock()
 		hook := f.beforeAssistantSend
 		f.beforeAssistantSend = nil
+		f.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}
+	if p.Method == "session.interrupt" {
+		f.mu.Lock()
+		hook := f.beforeInterrupt
+		f.beforeInterrupt = nil
 		f.mu.Unlock()
 		if hook != nil {
 			hook()

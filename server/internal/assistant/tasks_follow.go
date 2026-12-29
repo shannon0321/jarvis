@@ -442,14 +442,14 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		if settling {
 			return settleLater
 		}
-		if items, read = s.lastTurnItems(ctx, last.MachineID, last.SessionID); !read {
+		if items, read = s.lastTurnItems(ctx, last.MachineID, last.SessionID); !read && !last.TurnInterrupted {
 			return settleLater
 		}
-		if _, closed := turnEndOf(items); !closed {
+		if _, closed := turnEndOf(items); !closed && !last.TurnInterrupted {
 			return settleLater // it went on since the sweep read it
 		}
 		_, stopped := s.stopFor(last.MachineID, last.SessionID, s.taskStretch(t))
-		if cut.SessionID == "" && supervision.AwaitingAnswer(items) && quietTurnKind(items, stopped) == "" {
+		if cut.SessionID == "" && !last.TurnInterrupted && supervision.AwaitingAnswer(items) && quietTurnKind(items, stopped) == "" {
 			return settleHeld // stopped between its tools and its answer: held as below, with no start taken for it
 		}
 		if !heard {
@@ -516,11 +516,13 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		}
 	}
 	end, named := turnEndOf(items)
-	quiet := "" // the turn had no output: proto.TurnErrorNoOutput, or proto.TurnErrorStopped (silent_turns.go)
+	quiet := "" // no output or an intentional Stop (silent_turns.go)
 	// The Stop that interrupted this turn, if one did: read once, it classifies the turn and is the one its receipt
 	// spends, never a newer one (stopFor, forgetStop).
 	stop, stopped := s.stopFor(last.MachineID, last.SessionID, since)
-	if read {
+	if last.TurnInterrupted {
+		quiet = proto.TurnErrorStopped
+	} else if read {
 		quiet = quietTurnKind(items, stopped)
 	}
 	if cut.SessionID == "" && read && quiet == "" {
@@ -608,10 +610,8 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		s.markQuietTurn(last, quiet)
 		l := s.lang(cctx)
 		if quiet == proto.TurnErrorStopped {
-			// The owner stopped the conversation that handed the task out, and Persona's Stop interrupted the Agent before
-			// it had any output (stopReporting): stopped, not failed. A receipt that says so, with "Continue" on its card;
-			// no notice or report, which that conversation does not get until the owner talks in it again.
-			s.logf("task %s: stopped with its conversation before the turn had any output", t.ID)
+			// The requester already knows about the Stop. Record the interruption without a fault or another wake.
+			s.logf("task %s: stopped before the turn gave a final reply", t.ID)
 			body := receiptBody{Title: t.Title, State: "interrupted", Summary: i18n.T(l, "assistant-tasks.stopped"), Machine: name,
 				Error: quietTurnText(l, quiet), Cause: recovery.CauseStopped}
 			s.appendInterrupted(cctx, t, SessionRef{MachineID: last.MachineID, SessionID: last.SessionID}, body, true)

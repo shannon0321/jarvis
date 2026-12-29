@@ -184,6 +184,7 @@ func (c *connection) begin(s *session, id string) {
 		now := c.cfg.Clock.Now()
 		s.setFacets(func(f *proto.SessionFacets) { f.Turn = &proto.TurnState{ID: s.turn, StartedAt: now, Open: true} })
 		s.row.Status, s.row.UpdatedAt = proto.StatusWorking, now
+		s.row.TurnInterrupted = false
 		s.row.SetTurnPhase(proto.TurnPhaseSubmitting, "")
 		s.row.TurnError, s.row.TurnErrorKind, s.row.TurnErrorCode, s.row.TurnErrorResetsAt = "", "", "", nil
 	}

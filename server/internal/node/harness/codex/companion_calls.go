@@ -571,7 +571,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	if s.turn == "" && thread.Status == "active" {
 		for _, turn := range thread.Turns {
 			if turn.Status == "inProgress" {
-				s.turn, s.row.Status = turn.ID, proto.StatusWorking
+				s.startForegroundTurn(turn.ID)
 				app.turnStateLocked(s, turn, true)
 			}
 		}
@@ -860,7 +860,7 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 		r.mu.Lock()
 		if s.row.Status != proto.StatusOffline && inputCtx.Err() == nil && !s.interrupted[id] {
 			if s.turn == "" && s.lastTurn == last {
-				s.turn, s.row.Status = id, proto.StatusWorking
+				s.startForegroundTurn(id)
 				s.row.SetTurnPhase(proto.TurnPhaseSubmitting, "")
 			}
 			if s.turn == id {

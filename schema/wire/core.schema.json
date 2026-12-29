@@ -3410,6 +3410,9 @@
         "turn_error_resumes": {
           "type": "boolean"
         },
+        "turn_interrupted": {
+          "type": "boolean"
+        },
         "ultracode": {
           "type": "boolean"
         },

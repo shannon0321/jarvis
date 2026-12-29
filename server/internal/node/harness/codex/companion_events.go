@@ -325,7 +325,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		}
 		s.restrictedState.NoteTurnStarted()
 		s.contextEvents.BindIdleCompactionTurn(e.Turn.ID, s.lastTurn)
-		s.turn, s.row.Status = e.Turn.ID, proto.StatusWorking
+		s.startForegroundTurn(e.Turn.ID)
 		s.toolsOf(e.Turn.ID)
 		s.row.SetTurnPhase(proto.TurnPhaseThinking, "")
 		s.row.TurnError = ""
@@ -354,6 +354,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		}
 		var exhausted *assetrecovery.Event
 		if s.turn == "" || s.turn == e.Turn.ID {
+			s.row.TurnInterrupted = false
 			origErr := cmp.Or(e.Turn.Error.Message, e.Turn.Error.AdditionalDetails)
 			if origErr == "" && e.Turn.Status == "failed" {
 				origErr = s.row.TurnError
@@ -562,6 +563,11 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		r.publishChangedLocked(p)
 	}
 	return "", nil, nil
+}
+
+func (s *companionSession) startForegroundTurn(id string) {
+	s.turn, s.row.Status = id, proto.StatusWorking
+	s.row.TurnInterrupted = false
 }
 
 func (p *companion) turnStateLocked(s *companionSession, turn nativeTurn, open bool) {

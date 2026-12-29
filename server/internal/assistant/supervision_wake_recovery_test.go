@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
+	"github.com/shannon0321/jarvis/server/internal/assistant/recovery"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repositorystore"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -387,6 +389,106 @@ func TestWorkerFaultRecoveryStillWakesSupervisorUnderSameNativeTurnID(t *testing
 	msgs := fx.leaderMessages()
 	if len(msgs) != 2 || !strings.Contains(msgs[1], "worker_stopped") || !strings.Contains(msgs[1], "Recovered and finished.") {
 		t.Fatalf("post-fault completion did not wake supervisor: %q", msgs)
+	}
+}
+
+func TestMidToolStopUsesTheSupervisorsInterrupt(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		interrupt bool
+		refused   bool
+		applied   bool
+		recovered bool
+	}{
+		{name: "intentional interrupt", interrupt: true, applied: true},
+		{name: "unexpected stop"},
+		{name: "refused interrupt", interrupt: true, refused: true},
+		{name: "already idle", interrupt: true},
+		{name: "recovered interrupt", applied: true, recovered: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newAttachedSupervisorFixtureOn(t, &planMemStore{memStore: &memStore{}})
+			s, ctx := fx.s, t.Context()
+			freezeDigestTimers(ctx, s)
+			fx.worker.Status, fx.worker.State = proto.StatusWorking, proto.StateWorking
+			fx.syncSessions()
+			s.taskWorking(ctx, "box", fx.worker.SessionID)
+			fx.f.setItems(
+				proto.Item{Seq: 1, Kind: proto.KindText, Role: "user", Text: "Inspect the test output."},
+				proto.Item{Seq: 2, Kind: proto.KindToolUse, Role: "assistant", ToolName: "run_command", ToolUseID: "tool1"},
+			)
+
+			settle := func(interrupted bool) {
+				fx.worker.Status, fx.worker.State = proto.StatusIdle, proto.StateIdle
+				fx.worker.Rev++
+				fx.worker.UpdatedAt, fx.worker.LastText = time.Now(), ""
+				fx.worker.TurnInterrupted = interrupted
+				fx.syncSessions()
+				s.stopTurnEnded("box", fx.worker.SessionID, time.Now())
+				key := supervision.AwaitingKey{MachineID: "box", SessionID: fx.worker.SessionID}
+				grace := supervision.AwaitingAnswerGrace
+				s.tasks.awaiting.Hold(key, s.taskStretch(fx.todo), time.Now().Add(-grace), grace, nil)
+				if tc.recovered && interrupted {
+					if !s.recoverTurn(ctx, fx.todo, fx.worker) {
+						t.Fatal("confirmed interrupt was not recovered")
+					}
+				} else if got := s.settleTurn(ctx, "box", fx.worker.SessionID, ""); got != settleTaken {
+					t.Fatalf("settleTurn = %v, want settleTaken", got)
+				}
+				fx.flushDigestNow(t)
+			}
+			if tc.interrupt {
+				fx.f.mu.Lock()
+				fx.f.beforeInterrupt = func() { settle(tc.applied) }
+				fx.f.mu.Unlock()
+				fx.f.answerNode("session.interrupt", func(string, json.RawMessage) (any, error) {
+					if tc.refused {
+						return nil, errors.New("interrupt refused")
+					}
+					return map[string]bool{"settled": true}, nil
+				})
+				res := s.mcpCall(ctx, "box", fx.lead.SessionID, "agent_send",
+					mustMarshalJSON(t, map[string]any{"todo_id": fx.todo.ID, "interrupt": true}), false)
+				if res.IsError != tc.refused {
+					t.Fatalf("agent_send: %+v", res)
+				}
+				if got := fx.f.interrupted(); !slices.Equal(got, []string{"box/" + fx.worker.SessionID}) {
+					t.Fatalf("interrupt calls = %v", got)
+				}
+			} else {
+				settle(tc.applied)
+			}
+
+			faults := func() []string {
+				return slices.DeleteFunc(fx.leaderMessages(), func(text string) bool {
+					return !hasSignal(text, sigWorkerFault)
+				})
+			}
+			if tc.applied {
+				if got := faults(); len(got) != 0 {
+					t.Fatalf("intentional interrupt emitted worker_fault: %q", got)
+				}
+				if mark := s.quietMarks("box")[fx.worker.SessionID]; mark.kind != proto.TurnErrorStopped || !mark.holds(fx.worker) {
+					t.Fatalf("ended turn disposition = %+v, want stopped", mark)
+				}
+				if receipt := receiptOf(t, s, "conv1", fx.todo.ID, 1); receipt.Cause != recovery.CauseStopped {
+					t.Fatalf("interrupt receipt = %+v, want cause stopped", receipt)
+				}
+				// Reuse the native turn ID on a new work stretch with an independent tool-only end.
+				fx.worker.Status, fx.worker.State, fx.worker.TurnInterrupted = proto.StatusWorking, proto.StateWorking, false
+				fx.syncSessions()
+				s.taskWorking(ctx, "box", fx.worker.SessionID)
+				fx.f.setItems(
+					proto.Item{Seq: 3, Kind: proto.KindText, Role: "user", Text: "Inspect the next test output."},
+					proto.Item{Seq: 4, Kind: proto.KindToolUse, Role: "assistant", ToolName: "run_command", ToolUseID: "tool2"},
+				)
+				settle(false)
+			}
+			detail := i18n.T(s.lang(ctx), "assistant-tasks.silent_after_tools")
+			if got := faults(); len(got) != 1 || !strings.Contains(got[0], "turn_error") || !strings.Contains(got[0], detail) {
+				t.Fatalf("unexpected tool-only stop: got %q, want one worker_fault/turn_error with %q", got, detail)
+			}
+		})
 	}
 }
 

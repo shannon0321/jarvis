@@ -49,6 +49,8 @@ type stored struct {
 	TurnError      string               `json:"turn_error,omitempty"`
 	StartedAt      time.Time            `json:"started_at"`
 	UpdatedAt      time.Time            `json:"updated_at"`
+
+	TurnInterrupted bool `json:"turn_interrupted,omitempty"`
 	// Unknown are the message IDs nobody knows the app-server took: a repeat of one is told so by the next runner too.
 	Unknown []string `json:"unknown_deliveries,omitempty"`
 }
@@ -125,6 +127,7 @@ func (r *Runtime) restored(v stored) *companionSession {
 	}
 	s.row.Archived = v.Archived
 	s.row.UpdatedAt, s.row.TurnError = v.UpdatedAt, v.TurnError
+	s.row.TurnInterrupted = v.TurnInterrupted
 	harness.RestoreOffline(&s.row, v.LastStatus)
 	s.row.SetStartedAt(v.StartedAt)
 	s.ready, s.stored = true, true
@@ -180,7 +183,7 @@ func (s *companionSession) record() stored {
 	return stored{ContextBinding: contextpolicy.Binding(row), Unknown: unknown, Session: row.SessionID, Thread: row.SourceThreadID, Launcher: row.Launcher, Cwd: row.Cwd,
 		Title: row.Title, TitleSource: row.TitleSource, TitleManual: row.TitleManual, Mode: row.PermissionMode,
 		Model: row.Model, Effort: row.Effort, Switch: row.PendingSwitch, Archived: row.Archived,
-		LastStatus: harness.LastForegroundStatus(&row, s.turn != "" || s.recovery != nil), TurnError: row.TurnError,
+		LastStatus: harness.LastForegroundStatus(&row, s.turn != "" || s.recovery != nil), TurnError: row.TurnError, TurnInterrupted: row.TurnInterrupted,
 		ResumeOnSend: s.resumeOnSend, StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
 }
 

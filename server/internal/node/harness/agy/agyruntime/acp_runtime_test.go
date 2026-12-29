@@ -612,7 +612,7 @@ func TestInterruptCancelsTheConversationAndSettlesAtOnce(t *testing.T) {
 		if json.Unmarshal(wire, &receipt) != nil || receipt.Cancelled != 1 || len(f.session(id).PendingInputs) != 0 {
 			t.Fatalf("interrupted queue: %s", wire)
 		}
-		if s := f.session(id); s.Status != proto.StatusIdle || s.ActiveTurn != nil || s.InterruptedAt.IsZero() {
+		if s := f.session(id); s.Status != proto.StatusIdle || s.ActiveTurn != nil || s.InterruptedAt.IsZero() || !s.forList().TurnInterrupted {
 			t.Fatalf("interrupted row = %+v", s)
 		}
 		cancel := agent.expect(t, acp.MethodSessionCancel)
@@ -624,6 +624,15 @@ func TestInterruptCancelsTheConversationAndSettlesAtOnce(t *testing.T) {
 		synctest.Wait()
 		if s := f.session(id); s.Status != proto.StatusIdle || s.TurnErrorCode != "" || s.Facets != nil && s.Facets.TurnPhase != "" {
 			t.Fatalf("settled status=%q error=%q facets=%+v", s.Status, s.TurnErrorCode, s.Facets)
+		}
+		next := f.prompted(t, agent, id, "continue", "", 0)
+		agent.reply(t, next.ID, map[string]any{"stopReason": "end_turn"})
+		synctest.Wait()
+		if _, err := runtimeCall(t, f.r, "session.interrupt", id, nil); err != nil {
+			t.Fatal(err)
+		}
+		if s := f.session(id).forList(); s.Status != proto.StatusIdle || s.TurnInterrupted {
+			t.Fatalf("interrupt after a natural turn end = %+v", s)
 		}
 		f.close()
 	})

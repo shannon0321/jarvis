@@ -600,7 +600,9 @@ func TestInterruptCancelsAStartingTurnAndFencesItsLateFrames(t *testing.T) {
 			}
 			idleCtx, idleDone := context.WithDeadline(ctx, start.Add(300*time.Millisecond))
 			defer idleDone()
-			waitState(idleCtx, proto.StatusIdle)
+			if row := waitState(idleCtx, proto.StatusIdle); !row.TurnInterrupted {
+				t.Fatal("the interrupted foreground turn was not recorded")
+			}
 			select {
 			case err := <-old:
 				if err == nil {
@@ -622,7 +624,7 @@ func TestInterruptCancelsAStartingTurnAndFencesItsLateFrames(t *testing.T) {
 					if info.Model != "after-late-frames" {
 						continue
 					}
-					if info.Status != proto.StatusWorking || info.Facets == nil ||
+					if info.Status != proto.StatusWorking || info.TurnInterrupted || info.Facets == nil ||
 						info.Facets.Turn == nil || info.Facets.Turn.ID != "new-turn" {
 						t.Fatalf("late old frames altered the new turn: %s %+v", info.Status, info.Facets)
 					}

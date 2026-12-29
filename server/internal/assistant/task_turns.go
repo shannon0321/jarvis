@@ -886,10 +886,14 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 // again, later each time (the node did not answer, the task's agents did not all stop, the judgment did not land).
 func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (looked bool) {
 	items, read := s.lastTurnItems(ctx, last.MachineID, last.SessionID)
-	if !read {
+	if !read && !last.TurnInterrupted {
 		return false
 	}
 	end, closed := turnEndOf(items)
+	if !closed && last.TurnInterrupted {
+		end.At = last.UpdatedAt
+		closed = true
+	}
 	if closed && s.lifecycle != nil && !s.lifecycle.MayUseClosingTranscript(ctx, last.MachineID, last.SessionID, end.At) {
 		return false
 	}
@@ -972,6 +976,9 @@ func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (
 		return true
 	case settleHeld:
 		return true // nothing until its transcript is written to again: its row moves then
+	}
+	if last.TurnInterrupted && settled == settleTaken {
+		return true // the runtime confirmed the stop even if the transcript never named it
 	}
 	now, ok := s.turnOf(ctx, t.ID)
 	if !ok || !now.of(last, end) {
@@ -1126,7 +1133,7 @@ func (s *Service) workerTurnSettledAt(ctx context.Context, machine string, row p
 }
 
 func (s *Service) workerTurnSettledAtNow(ctx context.Context, machine string, row proto.Session, at, now time.Time) bool {
-	if !workerTurnFinishedAt(row, now) {
+	if row.TurnInterrupted || !workerTurnFinishedAt(row, now) {
 		return false
 	}
 	machine = s.canonical(machine)

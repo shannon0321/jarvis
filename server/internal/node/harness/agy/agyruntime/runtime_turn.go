@@ -223,6 +223,7 @@ func (r *Runtime) interrupt(id string) int {
 		at = s.InterruptedAt.Add(time.Nanosecond)
 	}
 	cancelled := len(s.PendingInputs)
+	s.TurnInterrupted = s.TurnInterrupted || running(s)
 	s.clearForeground()
 	s.UpdatedAt, s.InterruptedAt = at, at
 	s.Background, s.BackgroundWorking = nil, false
@@ -288,7 +289,7 @@ func (r *Runtime) turnAccepted(before, sent row, flight *turnRPC, at time.Time) 
 			}
 		}
 		s.Status, s.UpdatedAt = proto.StatusWorking, at
-		s.WokeByTask = false
+		s.WokeByTask, s.TurnInterrupted = false, false
 		delete(r.stopped, sent.SessionID)
 	}
 	if s.Model == before.Model && s.Effort == before.Effort {

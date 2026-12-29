@@ -4748,7 +4748,9 @@ in plan order (a task without `todo_id` did not start and has no link); no extra
 //   The web app shows the review hint only when the linked live to-do is pending_review; once done it shows the existing green completion card without the hint.
 //   interrupted: the Agent's turn was interrupted by a model service error; summary is "The model service errored and was interrupted", error is the original error text; clients draw it in red with "Continue".
 //   A turn with no reply, no tool calls and no error (the model service returned 200 with empty content) is also interrupted, with error "This turn produced no output: …"
-//   A turn Persona's Stop interrupted (its conversation was stopped) before it had any output is interrupted with "cause":"stopped", summary "Stopped along with its conversation", error the hub's sentence for it.
+//   A confirmed foreground interrupt is reported on the runtime's session row as optional "turn_interrupted":true.
+//   The flag belongs to the latest turn and is cleared when another turn starts. An idle interrupt acknowledgement
+//   only confirms settlement. A confirmed interruption produces a receipt with "cause":"stopped".
 //   Interrupted receipts after the fact: "cause":"model_error|rate_limited|auth|model_route|no_output|stopped",
 //   "resolution":"pending|cancelled|rerouted|resumed|accepted|done" (worked out by the hub on every read; a changed one is sent again as assistant_feed with the same id),
 //   "group":"<feed id>" on a receipt that joined an earlier one's batch (same cause, same chat, within 10 minutes; clients don't draw it on its own),

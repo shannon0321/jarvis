@@ -469,6 +469,8 @@ type Session struct {
 	// conversation in the same terminal with --permission-mode bypassPermissions (node/mode_restart.go, #6476). Until
 	// then PermissionMode is the mode it still runs in. Kept here, in the flags' padding, as SuggestionRisky is.
 	BypassPending bool `json:"bypass_pending,omitempty"`
+	// TurnInterrupted is reported by a runtime that ended the foreground turn in response to an explicit stop.
+	TurnInterrupted bool `json:"turn_interrupted,omitempty"`
 	// TurnError: the agent's latest turn ended in a model API error (the connection lost mid-response, overloaded,
 	// rate limited, the model service down…). The node sets it when the agent's own record says the turn failed
 	// (Codex: a rollout's task_complete.error, an app-server's failed turn, #2185); otherwise the hub reads it off the
@@ -480,7 +482,7 @@ type Session struct {
 	// error kinds): TurnErrorTransient (worth a "Continue"), TurnErrorUser (the user must act), TurnErrorUsageLimit
 	// (a subscription's usage limit, until it resets), or TurnErrorUnrecoverable (the conversation is invalid).
 	// The hub's permanent-error classification overrides a generic runtime kind; empty: read off the text.
-	// Or the hub's own word on a task Agent's turn that had no output at all
+	// Or the hub's own word on a task Agent's turn that had no output or was stopped by Persona
 	// (SilentTurnKind: TurnErrorNoOutput, TurnErrorStopped), with TurnError
 	// the sentence for it in the user's language (#10187).
 	TurnErrorKind string `json:"turn_error_kind,omitempty"`
@@ -587,11 +589,10 @@ const (
 	// The hub's word on a task Agent's turn that ended with no reply, tool call or image (#2349, #10187): no error the
 	// model service reported, and no "Done" either.
 	TurnErrorNoOutput = "no_output" // the model service answered nothing: interrupted, worth a "Continue"
-	TurnErrorStopped  = "stopped"   // Persona's own Stop interrupted it (its conversation was stopped): the owner's to go on with
+	TurnErrorStopped  = "stopped"   // Persona interrupted the turn: the owner can continue it
 )
 
-// SilentTurnKind: kind is the hub's word on a turn with no output (TurnErrorNoOutput, TurnErrorStopped), not an error
-// the model service reported: nothing for Session Triage to ask the user about or to continue by itself.
+// SilentTurnKind identifies the hub's no-output or stopped verdicts. Session Triage leaves their recovery to the owner.
 func SilentTurnKind(kind string) bool { return kind == TurnErrorNoOutput || kind == TurnErrorStopped }
 
 // Session.TurnErrorCode values.

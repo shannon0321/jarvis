@@ -846,7 +846,8 @@ func TestInterruptWithdrawsPendingPermission(t *testing.T) {
 
 func TestInterruptSettlesWhileAnotherOperationAndNativeControlAreBlocked(t *testing.T) {
 	t.Parallel()
-	f := connect(t)
+	state := filepath.Join(t.TempDir(), "claude.json")
+	f := connect(t, func(cfg *Config) { cfg.State = state })
 	_ = take(t, f.ctx, f.hello)
 	p := f.start(t, "First", nil)
 	_ = take(t, f.ctx, p.received)
@@ -880,7 +881,7 @@ func TestInterruptSettlesWhileAnotherOperationAndNativeControlAreBlocked(t *test
 	if err := f.peer.Call(stopCtx, "session.interrupt", map[string]string{"session_id": sid}, &receipt); err != nil || !receipt.Settled {
 		t.Fatalf("interrupt = %+v, %v", receipt, err)
 	}
-	f.next(t, "runtime.sessions", has(`"status":"idle"`))
+	f.next(t, "runtime.sessions", has(`"status":"idle"`, `"turn_interrupted":true`))
 	if took := time.Since(start); took >= 300*time.Millisecond {
 		t.Fatalf("idle published after %s", took)
 	}
@@ -903,6 +904,10 @@ func TestInterruptSettlesWhileAnotherOperationAndNativeControlAreBlocked(t *test
 	}
 	if err := take(t, f.ctx, sent); err != nil {
 		t.Fatal(err)
+	}
+	records, err := (&Runtime{cfg: Config{State: state}}).readState()
+	if err != nil || len(records) != 1 || records[0].LastStatus != proto.StatusWorking || records[0].TurnInterrupted {
+		t.Fatalf("persisted follow-up = %+v, %v", records, err)
 	}
 	f.next(t, "runtime.sessions", has(`"status":"working"`))
 	p.emit(t, `{"type":"assistant","uuid":"new-answer","message":{"content":[{"type":"text","text":"New output"}]}}`,

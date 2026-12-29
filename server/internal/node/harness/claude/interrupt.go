@@ -102,6 +102,7 @@ func (c *connection) interrupt(ctx context.Context, s *session, clear bool) (any
 	s.cancelCards(stop.worker)
 	id, turn := s.row.SessionID, s.liveTurn
 	s.resetTurn(proto.StatusIdle)
+	s.row.TurnInterrupted = true
 	s.row.Compaction = nil
 	s.row.UpdatedAt = c.cfg.Clock.Now().UTC()
 	s.mu.Unlock()
@@ -118,6 +119,9 @@ func (c *connection) endWorker(s *session) int {
 	s.worker = nil
 	s.cancelCards(w)
 	id, turn := s.row.SessionID, s.liveTurn.Turn
+	if s.turn != "" {
+		s.row.TurnInterrupted = true
+	}
 	s.resetTurn(proto.StatusIdle)
 	cancelled := len(s.order)
 	s.discardQueue()
@@ -172,20 +176,23 @@ func (c *connection) finishInterrupt(s *session, stop *interruptFlight) {
 		s.discardQueue()
 		s.cancelCards(w)
 		c.clearDeltas(s)
-		if s.modelResult == nil && c.ctx.Err() == nil {
-			v := s.record()
-			rec = &v
-		}
 	}
+	if s.modelResult == nil && c.ctx.Err() == nil {
+		v := s.record()
+		rec = &v
+	}
+	s.mu.Unlock()
+	// Keep the interrupt barrier until the stopped row has been saved. The next input can then persist its own turn.
+	if rec != nil {
+		c.keepLogged(*rec)
+	}
+	s.mu.Lock()
 	s.interruption = nil
 	close(stop.finished)
 	if s.worker == w {
 		c.askContext(s, w) // an answer that came meanwhile was dropped with the rest of the turn
 	}
 	s.mu.Unlock()
-	if rec != nil {
-		c.keepLogged(*rec)
-	}
 	if detached {
 		c.publishSoon()
 	}

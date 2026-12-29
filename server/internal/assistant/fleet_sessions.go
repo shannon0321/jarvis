@@ -168,15 +168,15 @@ func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time)
 	s.inOrder(func() { s.queueTurnEnded(context.Background(), ref, now) })
 }
 
-// reconnectedTurnEnd is sess's stop in the first list of its node's new connection, taken as the end of its turn only
-// once its transcript shows that turn closed (turnEndOf): a node that started again may not know yet that a turn still
-// runs. Not closed or not read: no end. The next working → stopped edge is its end then, or the supervision sweep
-// takes up one that ended unheard (task_turns.go).
+// reconnectedTurnEnd takes up the end of a reconnected session's turn when its runtime confirms the interruption or
+// its transcript shows the turn closed.
 func (s *Service) reconnectedTurnEnd(machine string, sess proto.Session, observedAt time.Time) {
-	items, read := s.lastTurnItems(context.Background(), machine, sess.SessionID)
-	if _, closed := turnEndOf(items); !read || !closed {
-		s.logf("agent %s/%s listed stopped as its node connected again, with no turn end in its transcript: not taken as one", machine, short(sess.SessionID))
-		return
+	if !sess.TurnInterrupted {
+		items, read := s.lastTurnItems(context.Background(), machine, sess.SessionID)
+		if _, closed := turnEndOf(items); !read || !closed {
+			s.logf("agent %s/%s listed stopped as its node connected again, with no turn end in its transcript: not taken as one", machine, short(sess.SessionID))
+			return
+		}
 	}
 	if p, ok := s.fleetPrevious(machine)[sess.SessionID]; !ok || p.Status == proto.StatusWorking {
 		return // no longer listed, or working again: that is its turn now
