@@ -899,7 +899,11 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 	})
 	f := supervision.StallFacts{Now: now, Supervised: v != nil, SupervisorLive: true, LastActive: supervision.LastActive(agents, now), Settle: settle(),
 		Unstarted: bare && !s.requestStartQueued(ctx, t)}
-	supervisor := "" // the Agent that must take what the to-do raises
+	supervisor := ""
+	if lead, seated := todoSupervisorAgent(t); seated {
+		f.Supervised = true
+		supervisor = leaderRef(lead.MachineID, lead.SessionID)
+	}
 	waiting, undelivered := s.waitsForSupervisor(t.ID)
 	if undelivered {
 		f.Undelivered, supervisor = waiting.Delivery.Since, waiting.Delivery.To

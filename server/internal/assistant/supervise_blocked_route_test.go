@@ -55,13 +55,12 @@ func TestAParkedTaskKeepsItsWaitWhenItsSupervisionChangesHands(t *testing.T) {
 	}
 }
 
-// When Main parked a supervised task, a supervisor Agent's later report of a block is noted on the to-do instead of
-// waking Main again, and opens no escalation that would refuse Main's wait.
-func TestASupervisorsBlockOnATaskMainParkedDoesNotWakeMainAgain(t *testing.T) {
-	s, _, root, _ := escalatingLeader(t)
+// Only an exact repeat of Main's wait with no new evidence can stay quiet.
+func TestSupervisorReportsOnAParkedTaskOnlySuppressTheKnownBlock(t *testing.T) {
+	s, f, root, _ := escalatingLeader(t)
 	now := time.Now().UTC()
 	if _, _, err := s.updateSupervision(t.Context(), root.ID, func(v *Supervision) bool {
-		v.State, v.Reviews = reviewParked, append(v.Reviews, TaskReview{At: now, Verdict: reviewParked, Reviewer: root.Origin})
+		v.State, v.Reviews = reviewParked, append(v.Reviews, TaskReview{At: now, Verdict: reviewParked, Reviewer: root.Origin, Reason: "SAME_BLOCK_AGAIN"})
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -77,7 +76,15 @@ func TestASupervisorsBlockOnATaskMainParkedDoesNotWakeMainAgain(t *testing.T) {
 	if cur := todoNow(s, root.ID); cur.Supervision.Escalation != nil || cur.Supervision.Progress == nil || !strings.Contains(cur.Supervision.Progress.Text, "SAME_BLOCK_AGAIN") {
 		t.Fatalf("the block was escalated or not noted: %+v %+v", cur.Supervision.Escalation, cur.Supervision.Progress)
 	}
-	if res, err := s.reportToOrigin(t.Context(), "box", "s1", root.ID, upReportQuestion, "A new question for Main", nil, now.Add(time.Second)); err != nil || pendingSignals(s) == before {
+	const changed = "The staging service is unavailable"
+	if _, err := s.reportToOrigin(t.Context(), "box", "s1", root.ID, upReportBlocked, changed, nil, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	flushParentCloseoutDigest(s)
+	if notices := strings.Join(f.noticesTo(root.Origin), "\n"); strings.Count(notices, changed) != 1 {
+		t.Fatalf("a new block failed to reach Main: %q", notices)
+	}
+	if res, err := s.reportToOrigin(t.Context(), "box", "s1", root.ID, upReportQuestion, "A new question for Main", nil, now.Add(2*time.Second)); err != nil || pendingSignals(s) == before {
 		t.Fatalf("a question still has to reach Main: %q %v", res, err)
 	}
 }

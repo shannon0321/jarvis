@@ -35,7 +35,7 @@ func (s *Service) closeoutVerdict(ctx context.Context, parent Todo, pieces []par
 }
 
 func closeoutPieceOf(t Todo) parentcloseout.Piece {
-	return parentcloseout.Piece{ID: t.ID, Title: t.Title, Done: t.DoneAt != nil, Cancelled: t.Cancelled(),
+	return parentcloseout.Piece{ID: t.ID, Title: t.Title, Reopened: t.ReopenedAt, Done: t.DoneAt != nil, Cancelled: t.Cancelled(),
 		StartFailed: t.StartError != "", Held: t.DoneAt != nil && !t.Cancelled() && t.Delivery.Held()}
 }
 

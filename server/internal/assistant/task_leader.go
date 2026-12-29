@@ -458,8 +458,8 @@ func (h supervisionLeaderReports) ReportRoute(ctx context.Context, machine, sess
 		return supervision.LeaderReportRoute{}, errors.New("your task has no available conversation above it for review")
 	}
 	r := supervision.LeaderReportRoute{Task: t.ID, Conversation: to, Machine: lead.MachineID, Session: lead.SessionID, LinkedAt: lead.LinkedAt}
-	if p := t.Supervision.Parking(); p != nil {
-		r.ParkReviewer = p.Reviewer
+	if p := t.Supervision.Parking(); p != nil && p.Reviewer == to {
+		r.ParkReason = p.Reason
 	}
 	return r, nil
 }

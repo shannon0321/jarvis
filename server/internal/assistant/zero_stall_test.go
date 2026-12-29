@@ -929,6 +929,40 @@ func TestParentGoalWithOpenPartsIsNotFlaggedTaskStalled(t *testing.T) {
 	}
 }
 
+func TestUnansweredParentCloseoutEscalatesWithoutAReviewLedger(t *testing.T) {
+	s, f, parent, parts := seatRequest(t, todoTestDB(t), "Check")
+	_, lead := attach(t, s, f, parent.ID)
+	ctx := t.Context()
+	freezeDigestTimers(ctx, s)
+	leadAccepts(t, s, lead, parts[0].ID)
+	if todoNow(s, parent.ID).Supervision != nil {
+		t.Fatal("the parent must have a supervisor without a ledger")
+	}
+	at := time.Now()
+	s.todos.closeoutNow = func() time.Time { return at }
+	for range parentcloseout.MaxWakes {
+		s.sweepParentCloseout(ctx)
+		g, ok := pendingParentCloseout(s, parent.ID)
+		if !ok {
+			t.Fatal("expected a parent review request")
+		}
+		clearPending(s)
+		s.wakesTold(ctx, []superviseSignal{g})
+		at = at.Add(parentcloseout.ReraiseAfter)
+	}
+	f.setSessions(lead.MachineID, workerRow(lead, proto.StatusIdle, at))
+	s.superviseWatch(ctx, at)
+	s.superviseWatch(ctx, at.Add(supervision.StallGrace))
+	if _, ok := pendingFaults(s, parent.ID)[supervision.FaultTaskStalled]; !ok {
+		t.Fatal("unanswered review did not reach the stall watch")
+	}
+	clearPending(s)
+	s.superviseWatch(ctx, at.Add(supervision.StallRecoverWithin))
+	if g := pendingFaults(s, parent.ID)[supervision.FaultTaskStalled]; !g.SupervisorUp || g.To != "conv1" || todoNow(s, parent.ID).DoneAt != nil {
+		t.Fatalf("expected an open parent escalated to Main: %+v", g)
+	}
+}
+
 func TestWorkerWaitingOnOneShotTimerIsNotStopped(t *testing.T) {
 	s, f, todo, w := zeroStallTask(t)
 	ctx := t.Context()

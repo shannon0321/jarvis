@@ -249,6 +249,18 @@ func TestParentCloseoutIdempotentAcrossSweepsAndRestart(t *testing.T) {
 		t.Fatalf("new completed child set did not trigger fresh parent_closeout wake: %q", got)
 	}
 
+	// Completing the same child after reopening it starts a fresh review of the same IDs.
+	for _, done := range []bool{false, true} {
+		if _, err := s2.editTodo(ctx, c2.ID, dbTodoDoneEdit(done)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s2.sweepParentCloseout(ctx)
+	flushParentCloseoutDigest(s2)
+	if got := sendsToConversation(f2, "conv1"); len(got) != 2 || !strings.Contains(got[1], c2.Title) {
+		t.Fatalf("a prior receipt hid the reopened child's completion: %q", got)
+	}
+
 	// Closing and reopening parent resets the persisted marker so a subsequent sweep can wake if needed.
 	if _, err := s2.editTodo(ctx, parent.ID, dbTodoDoneEdit(true)); err != nil {
 		t.Fatal(err)
@@ -277,7 +289,8 @@ func TestParentCloseoutWakesMainUntilExplicitCompletion(t *testing.T) {
 	ctx := t.Context()
 	holdDigests(s)
 	off := closeoutClock(s)
-	parent := createRequestAndPiece(t, s, "conv1", "Ship the release", "", "", nil)
+	runtimeChats(f, "conv1", "side")
+	parent := createRequestAndPiece(t, s, "side", "Ship the release", "", "", nil)
 	child := createRequestAndPiece(t, s, "conv1", "Build", "", parent.ID, nil)
 	if _, err := s.editTodo(ctx, child.ID, dbTodoDoneEdit(true)); err != nil {
 		t.Fatal(err)
@@ -293,8 +306,8 @@ func TestParentCloseoutWakesMainUntilExplicitCompletion(t *testing.T) {
 		}
 	}
 	flushParentCloseoutDigest(s)
-	if notices := supervisionTo(f, "conv1", sigParentCloseout); len(notices) != 1 || !strings.Contains(notices[0], child.Title) {
-		t.Fatalf("missing parent review in Main: %q", notices)
+	if notices := supervisionTo(f, "conv1", sigParentCloseout); len(notices) != 1 || !strings.Contains(notices[0], child.Title) || len(supervisionTo(f, "side", sigParentCloseout)) != 0 {
+		t.Fatalf("expected a review only in Main: main=%q side=%q", notices, f.noticesTo("side"))
 	}
 	if _, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": parent.ID, "state": "done"}); err != nil {
 		t.Fatal(err)
@@ -446,6 +459,13 @@ func TestParentCloseoutSupervisorSubmitsAnOwnerCreatedParent(t *testing.T) {
 	_, lead := attach(t, s, f, root.ID)
 	holdDigests(s)
 	leadAccepts(t, s, lead, parts[0].ID)
+	if todoNow(s, root.ID).Supervision != nil {
+		t.Fatal("the grouping parent already has a ledger")
+	}
+	runtimeChats(f, "conv1", "side")
+	if _, err := runJSON(t, s, "side", "todo_update", map[string]any{"id": root.ID, "state": "done"}); err == nil || !strings.Contains(err.Error(), "task_review") {
+		t.Fatalf("a side conversation could bypass the supervisor: %v", err)
+	}
 	leadAccepts(t, s, lead, root.ID)
 	mainAcceptsVerified(t, s, root.ID)
 }

@@ -132,7 +132,8 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		if cur.Origin == "" {
 			// An owner's task can have a supervision assignment without a dispatch origin.
 			assigned := cur.Supervision != nil && (supervision.AssignedToConversation(cur.Supervision.Supervisor, self) || cur.Supervision.Above == self)
-			return main && (assigned || a.Verdict == reviewParked)
+			_, seated := todoSupervisorAgent(cur)
+			return main && (assigned || seated || a.Verdict == reviewParked)
 		}
 		return s.mayReview(ctx, self, cur, main)
 	}

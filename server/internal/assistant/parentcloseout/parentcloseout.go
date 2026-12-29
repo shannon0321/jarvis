@@ -23,6 +23,7 @@ const (
 // Piece is one to-do whose part_of names the parent.
 type Piece struct {
 	ID, Title   string
+	Reopened    *time.Time
 	Done        bool // closed, whatever way
 	Cancelled   bool
 	StartFailed bool // its Agent did not start
@@ -84,11 +85,14 @@ func finished(pieces []Piece) bool {
 	return len(pieces) > 0
 }
 
-// Key identifies the finished set of pieces (and the parent's reopen generation) a wake was raised for.
+// Key identifies the finished set and the latest reopening of the parent or any of its pieces.
 func Key(pieces []Piece, reopened time.Time) string {
 	ids := make([]string, 0, len(pieces))
 	for _, c := range pieces {
 		ids = append(ids, c.ID)
+		if c.Reopened != nil && c.Reopened.After(reopened) {
+			reopened = *c.Reopened
+		}
 	}
 	sort.Strings(ids)
 	key := "children:" + strings.Join(ids, ",")

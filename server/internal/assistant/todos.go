@@ -547,7 +547,7 @@ func (s *Service) todosOf(ctx context.Context, conversation string) []Todo {
 	return s.todosWhere(ctx, conversation, nil)
 }
 
-// todosWhere copies matching to-dos. "*" includes manually linked to-dos once they have a supervision ledger.
+// todosWhere copies matching to-dos. "*" includes owner-created work with a supervisor or a review ledger.
 // keep reads the to-do under the to-dos' lock without changing it.
 func (s *Service) todosWhere(ctx context.Context, conversation string, keep func(*Todo) bool) []Todo {
 	if s.ensureTodosLoaded(ctx) != nil {
@@ -561,7 +561,8 @@ func (s *Service) todosWhere(ctx context.Context, conversation string, keep func
 		}
 		inConversation := t.Origin == conversation
 		if conversation == "*" {
-			inConversation = t.Origin != "" || t.Supervision != nil
+			_, seated := todoSupervisorAgent(*t)
+			inConversation = t.Origin != "" || t.Supervision != nil || seated
 		}
 		if inConversation && (keep == nil || keep(t)) {
 			list = append(list, copyTodoLocked(t))
