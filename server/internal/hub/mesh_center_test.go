@@ -93,6 +93,20 @@ func TestCenterRefusesNodeStreamNamingItAsOpener(t *testing.T) {
 	}
 }
 
+// Reachability precedes the asynchronous import. Wait for the stored device before making
+// an authenticated request so polling cannot exhaust the failure budget during handover.
+func (mh *testHub) waitHandover(t *testing.T, token, id string) {
+	t.Helper()
+	eventually(t, 20*time.Second, "the credential handed over", func() bool {
+		device, err := mh.store.DeviceTokenByHash(t.Context(), hashToken(token))
+		if err != nil || device == nil || device.ID != id {
+			return false
+		}
+		status, _ := mh.do(t, http.MethodGet, "/api/v1/machines", token, "")
+		return status == http.StatusOK
+	})
+}
+
 // A credential revoked on the center stays revoked when the center moves to a hub that still had a copy.
 func TestCenterRevocationSurvivesCenterMove(t *testing.T) {
 	center := startTestHub(t, hubB, "Office", nil, nil)
@@ -103,10 +117,7 @@ func TestCenterRevocationSurvivesCenterMove(t *testing.T) {
 	member.waitCenter(t, hubB)
 	center.waitCenter(t, hubB)
 	center.waitReachable(t, hubA)
-	eventually(t, 20*time.Second, "the credential handed over", func() bool {
-		st, _ := center.do(t, http.MethodGet, "/api/v1/machines", tok, "")
-		return st == http.StatusOK
-	})
+	center.waitHandover(t, tok, id)
 	if st, b := center.do(t, http.MethodDelete, "/api/v1/auth/tokens/"+id, admin, ""); st != http.StatusOK {
 		t.Fatalf("revoke: %d %s", st, b)
 	}
@@ -137,10 +148,7 @@ func TestCenterRevocationReachesHubThatWasAway(t *testing.T) {
 	member.waitCenter(t, hubB)
 	center.waitCenter(t, hubB)
 	center.waitReachable(t, hubA)
-	eventually(t, 20*time.Second, "the credential handed over", func() bool {
-		st, _ := center.do(t, http.MethodGet, "/api/v1/machines", tok, "")
-		return st == http.StatusOK
-	})
+	center.waitHandover(t, tok, id)
 	member.stop()
 	eventually(t, 20*time.Second, "the center sees the member gone", func() bool { return !center.h.meshView().reachable(hubA) })
 	if st, b := center.do(t, http.MethodDelete, "/api/v1/auth/tokens/"+id, admin, ""); st != http.StatusOK {
