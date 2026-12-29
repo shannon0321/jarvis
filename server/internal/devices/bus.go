@@ -215,7 +215,7 @@ func (m *Machine) prepareInventory(peer *rpc.Peer, fields map[string]json.RawMes
 	if m.inventory != nil || !m.nodeConnected(peer) {
 		return nil
 	}
-	m.inventory = &inventoryHandoff{peer: peer, awaiting: cfg}
+	m.inventory = &inventoryHandoff{peer: peer, awaiting: &cfg.CodexConfig}
 	return m.inventory
 }
 

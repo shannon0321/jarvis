@@ -111,3 +111,49 @@ func replayInventoryCall(t *testing.T, sent, report string, forwarded bool) {
 		t.Fatalf("inventories reaching hub=%q", events)
 	}
 }
+
+// The manager must pass through fields introduced by newer peers, including
+// fields on retained servers when a blocked server is filtered out.
+func TestConfigureNodePreservesInventoryExtensions(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		filtered  bool
+	}{
+		{"unchanged", `{"homes":["/work"],"future":{"version":3}}`, false},
+		{"filtered", `{"homes":["/blocked","/work"],"future":{"version":3},
+ "servers":[{"id":"old","home":"/blocked","future":{"version":1}},
+ {"id":"work","home":"/blocked","future":{"version":2}},
+ {"id":"work","home":"/work","future":{"version":3}}]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, m, _ := dirsHub(t)
+			f := connectDirsNode(t, m)
+			fields := map[string]json.RawMessage{"codex": json.RawMessage(tc.raw)}
+			if tc.filtered {
+				fields["codex_homes_blocked"] = json.RawMessage(`["/blocked"]`)
+			}
+			m.configureNode(context.Background(), m.peer, &devicewire.ConnectedReply{Configure: fields}, true)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			raw := f.configure[0]["codex"]
+			var got struct {
+				Homes   []string
+				Future  json.RawMessage
+				Servers []struct {
+					ID, Home string
+					Future   json.RawMessage
+				}
+			}
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Homes) != 1 || got.Homes[0] != "/work" || string(got.Future) != `{"version":3}` {
+				t.Errorf("forwarded inventory = %s", raw)
+			}
+			if tc.filtered && (len(got.Servers) != 1 || got.Servers[0].ID != "work" || got.Servers[0].Home != "/work" ||
+				string(got.Servers[0].Future) != `{"version":3}`) {
+				t.Errorf("forwarded servers = %s", raw)
+			}
+		})
+	}
+}
