@@ -76,14 +76,31 @@ func (c replyConversation) Row(context.Context, string) (proto.Session, bool) { 
 
 func TestIdleBeforeRoomReplyDoesNotPublishFailure(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		row  proto.Session
+	}{
+		{"idle", proto.Session{Status: proto.StatusIdle}},
+		{"previous interruption", proto.Session{Status: proto.StatusInterrupted}},
+		{"previous stop", proto.Session{Status: proto.StatusIdle, TurnErrorKind: proto.TurnErrorStopped}},
+		{"previous error", proto.Session{Status: proto.StatusIdle, TurnError: "failed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkRoomReplyAfterStaleInventory(t, tc.row)
+		})
+	}
+}
+
+func checkRoomReplyAfterStaleInventory(t *testing.T, row proto.Session) {
+	t.Helper()
 	const room, line = "room_x", "line_000000000000000000000001"
 	id := rooms.DeliveryID(room, line, line)
-	items := []proto.Item{{Role: "user", Kind: proto.KindText, Source: RoomSource("room", id)}}
-	listed := time.Unix(100, 0)
+	row.UpdatedAt = time.Unix(100, 0)
+	items := []proto.Item{{Role: "user", Kind: proto.KindText, Source: RoomSource("room", id), TS: row.UpdatedAt.Add(time.Second)}}
 	captured := &captureReply{}
 	d := New(Dependencies{
 		Rooms:         func() Rooms { return captured },
-		Conversations: replyConversation{row: proto.Session{Status: proto.StatusIdle, UpdatedAt: listed}},
+		Conversations: replyConversation{row: row},
 		Page: func(context.Context, string, int) ([]proto.Item, bool, error) {
 			return items, false, nil
 		},
@@ -92,11 +109,11 @@ func TestIdleBeforeRoomReplyDoesNotPublishFailure(t *testing.T) {
 	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
 		t.Fatalf("input alone: sent=%v err=%v", captured.sent, err)
 	}
-	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindToolUse, TS: listed.Add(time.Second)})
+	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindToolUse, TS: row.UpdatedAt.Add(2 * time.Second)})
 	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
 		t.Fatalf("in-flight tool: sent=%v err=%v", captured.sent, err)
 	}
-	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready."})
+	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready.", TS: row.UpdatedAt.Add(3 * time.Second)})
 	if err := d.Finish(t.Context(), "session", room, line, line, false); err != nil || len(captured.sent) != 1 || captured.sent[0].Text != "Ready." {
 		t.Fatalf("final reply: sent=%v err=%v", captured.sent, err)
 	}

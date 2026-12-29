@@ -35,24 +35,22 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 	if err != nil {
 		return err
 	}
-	if reply.latest {
-		if row.Status == proto.StatusInterrupted || row.TurnErrorKind == proto.TurnErrorStopped {
-			return nil
-		}
-		if !d.idle(&row) {
-			d.deps.Rebind(session, id)
-			return rooms.ErrBusy
-		}
-		if row.TurnError != "" {
-			reply.failed = true
-		} else if !posted && !reply.stopped && (reply.awaiting || reply.toolAt.After(row.UpdatedAt)) {
-			// An idle list can predate the send. It cannot settle an input alone
-			// or a tool call newer than the inventory.
-			return rooms.ErrBusy
-		}
+	if reply.latest && !d.idle(&row) {
+		d.deps.Rebind(session, id)
+		return rooms.ErrBusy
 	}
 	if posted || reply.stopped {
 		return nil
+	}
+	if reply.latest && (reply.awaiting || reply.toolAt.After(row.UpdatedAt)) {
+		return rooms.ErrBusy
+	}
+	// A cached stop or error predating this input belongs to an earlier turn.
+	if reply.latest && !row.UpdatedAt.Before(reply.inputAt) {
+		if row.Status == proto.StatusInterrupted || row.TurnErrorKind == proto.TurnErrorStopped {
+			return nil
+		}
+		reply.failed = reply.failed || row.TurnError != ""
 	}
 	if reply.failed || utf8.RuneCountInString(reply.text) > assistantwire.RoomTextMax {
 		reply.text = ""
@@ -62,7 +60,7 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 
 type reply struct {
 	text                              string
-	toolAt                            time.Time
+	inputAt, toolAt                   time.Time
 	latest, stopped, failed, awaiting bool
 }
 
@@ -98,7 +96,9 @@ func finalText(items []proto.Item, id string) (reply, bool) {
 			}
 			source := prompts.ItemSource(it)
 			matched = source != nil && source.Kind == proto.SourceRoom && source.TurnID == id
-			out.awaiting = matched && it.TurnEndedAt == nil
+			if matched {
+				out.inputAt, out.awaiting = it.TS, it.TurnEndedAt == nil
+			}
 			continue
 		}
 		if !matched {
