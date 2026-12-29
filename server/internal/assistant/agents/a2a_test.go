@@ -1153,13 +1153,17 @@ func TestA2ASendingAgainAfterAFailureIsANewMessage(t *testing.T) {
 	failed := a2aMessageID(t, h.resumedWith()[0])
 	st.waitForUpdate(t, "the failure", func() bool { return a2aReload(t, st, failed).settled() })
 	h.resumeErr = nil
-	if out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Again?"}); out.Delivery != "delivering" || out.Note != "" {
+	out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Again?"})
+	// The resume can finish before the caller reads the reply.
+	if (out.Delivery != "delivering" && out.Delivery != "delivered") || out.Note != "" {
 		t.Fatalf("sent again after the failure: %+v", out)
 	}
 	<-h.resumed
-	if again := a2aMessageID(t, h.resumedWith()[1]); again == failed {
-		t.Fatal("the failed message was reused")
+	again := a2aMessageID(t, h.resumedWith()[1])
+	if again == failed || out.InputID != a2aDeliveryID(again) {
+		t.Fatalf("retry id %q, failed id %q, reply %+v", again, failed, out)
 	}
+	st.waitForUpdate(t, "delivery of the new message", func() bool { return a2aReload(t, st, again).State == a2aDelivered })
 }
 
 // A start whose caller stopped waiting reaches it as a notice when it fails; a caller still waiting reads the failure
