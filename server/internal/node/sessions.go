@@ -68,7 +68,7 @@ type sessionInventory struct {
 	pass         *listPass
 	liveClaudes  []claudeProc
 	claudeStarts map[string]time.Time
-	runtimePaths map[string]string // named recorders only, empty when outside scope
+	runtimePaths map[string]string // scoped recorder paths for this list
 }
 
 func (a *sessionInventory) AppendLive(ctx context.Context, out []proto.Session, seen map[string]bool, refreshAgents bool) ([]proto.Session, time.Time) {
@@ -319,7 +319,7 @@ func (a *sessionInventory) mergeRuntimeRows(out []proto.Session, from int, inven
 			rm = inventory.meta[i-from]
 		}
 		hidden, path := a.mergeRuntimeRow(s, rm, &inventory)
-		if rm.transcript != "" {
+		if path != "" {
 			if a.runtimePaths == nil {
 				a.runtimePaths = make(map[string]string)
 			}
@@ -480,41 +480,50 @@ func (a *sessionInventory) FinalizeRows(ctx context.Context, out []proto.Session
 }
 
 func (a *sessionInventory) applyTurnSnapshots(rows []proto.Session, now time.Time) {
-	n := a.n
 	for i := range rows {
 		row := &rows[i]
-		path, named := a.runtimePaths[row.SessionID]
-		n.mu.Lock()
-		source := n.files[row.SessionID]
-		if !named {
-			path = n.paths[row.SessionID]
-		}
-		scan := n.bgScans[path]
-		n.mu.Unlock()
-		if named && source != nil && (path == "" || source.Where() != path) {
-			source = nil
-		}
-		if source != nil {
-			prevBg, prevEnded := row.Background, row.BackgroundEnded()
-			source.TurnSnapshot().Apply(row)
-			if n.nativeHarness(row.Agent).ReadsSidechainFiles() || row.Attached && row.SourceKind == "codex_app_server" {
-				row.Background = prevBg // the live adapter has already reconciled work against its native lifecycle
-				row.SetBackgroundEnded(prevEnded)
-			}
-		} else if scan != nil {
-			scan.mu.Lock()
-			if !scan.pending && scan.off == row.Rev {
-				// The selective reader sees all plan mutations as well as the file-backed preview.
-				scan.meta.TurnState().ApplyPlan(row)
-			}
-			scan.mu.Unlock()
-		}
+		a.applyTurnSnapshot(row)
 		if row.Status == proto.StatusOffline || row.Status == proto.StatusInterrupted {
 			row.Background = nil
 		}
 		turnmodel.ApplyContext(row)
 	}
 	a.reconcileSessionSubagents(rows, now)
+}
+
+// applyTurnSnapshot uses local state for a runtime only when this row names
+// its recorder. A file cached under the same public ID can belong to a predecessor.
+func (a *sessionInventory) applyTurnSnapshot(row *proto.Session) {
+	n := a.n
+	path := a.runtimePaths[row.SessionID]
+	if row.SourceKind == proto.SourceRuntime && path == "" {
+		return
+	}
+	n.mu.Lock()
+	source := n.files[row.SessionID]
+	if row.SourceKind != proto.SourceRuntime {
+		path = n.paths[row.SessionID]
+	}
+	scan := n.bgScans[path]
+	n.mu.Unlock()
+	if row.SourceKind == proto.SourceRuntime && source != nil && source.Where() != path {
+		source = nil
+	}
+	if source != nil {
+		prevBg, prevEnded := row.Background, row.BackgroundEnded()
+		source.TurnSnapshot().Apply(row)
+		if n.nativeHarness(row.Agent).ReadsSidechainFiles() || row.Attached && row.SourceKind == "codex_app_server" {
+			row.Background = prevBg // the live adapter has already reconciled work against its native lifecycle
+			row.SetBackgroundEnded(prevEnded)
+		}
+	} else if scan != nil {
+		scan.mu.Lock()
+		if !scan.pending && scan.off == row.Rev {
+			// The selective reader sees all plan mutations as well as the file-backed preview.
+			scan.meta.TurnState().ApplyPlan(row)
+		}
+		scan.mu.Unlock()
+	}
 }
 
 var sortNewestFirst, snippet, promptTitle = harness.SortNewestFirst, harness.Snippet, harness.PromptTitle

@@ -822,6 +822,19 @@ func TestRuntimeInventoryFinalizesOnlyTheCapturedTranscript(t *testing.T) {
 	if len(rows) != 1 || rows[0].LastText != "first" || rows[0].Plan != nil || len(rows[0].Subagents) != 1 || !rows[0].Subagents[0].Running {
 		t.Fatalf("replacement changed the captured turn: %+v", rows)
 	}
+
+	// A different connection has no previous reference to invalidate. Its
+	// own session must not inherit the plan still open under the public ID.
+	next := n.runtimes.add(nil)
+	next.ready, next.hello.Runtime = true, "replacement"
+	rh := RuntimeHost{reg: n.runtimes, node: n}
+	rh.event(next, "runtime.sessions", json.RawMessage(`{"sessions":[{"session_id":"shared","agent":"claude","status":"working","title":"replacement"}]}`))
+	current := sessionInventory{n: n, pass: newListPass()}
+	rows, _ = current.AppendRuntime(nil, map[string]bool{})
+	rows = current.FinalizeRows(t.Context(), rows, time.Now())
+	if len(rows) != 1 || rows[0].Title != "replacement" || rows[0].Plan != nil || len(rows[0].Subagents) != 0 {
+		t.Fatalf("unbound replacement inherited the recorder: %+v", rows)
+	}
 }
 
 func TestRuntimeInventoryCompactionUsesTheIncomingTranscript(t *testing.T) {

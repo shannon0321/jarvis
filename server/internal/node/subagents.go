@@ -233,10 +233,8 @@ func (inventory *sessionInventory) reconcileSessionSubagents(rows []proto.Sessio
 		}
 		var dir string
 		if !offline {
-			if path, named := inventory.runtimePaths[row.SessionID]; named {
-				dir = transcriptSubagentDir(path)
-			} else if row.SourceKind == proto.SourceRuntime {
-				dir = transcriptSubagentDir(n.ownTranscriptPath(row.SessionID))
+			if row.SourceKind == proto.SourceRuntime {
+				dir = transcriptSubagentDir(inventory.runtimePaths[row.SessionID])
 			} else {
 				dir = n.subagentDir(row.SessionID)
 			}
