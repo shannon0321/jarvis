@@ -202,7 +202,7 @@ def build(request):
             binary = root / (program + "-" + platform)
             run(["go", "build", "-tags", tags, "-trimpath", "-ldflags", flags,
                  "-o", str(binary), "./cmd/" + program], server, dict(env, GOOS=goos, GOARCH=arch))
-            with binary.open("rb") as src, gzip.open(artifacts / (binary.name + ".gz"), "wb") as dst:
+            with binary.open("rb") as src, gzip.open(artifacts / (binary.name + ".gz"), "wb", compresslevel=1) as dst:
                 shutil.copyfileobj(src, dst)
     ancestors = run(["git", "rev-list", f"--max-count={HISTORY_LIMIT}", selected["commit"]], source, output=True).splitlines()
     return {"ancestors": ancestors, "artifacts": str(artifacts)}

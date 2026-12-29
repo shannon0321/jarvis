@@ -39,8 +39,9 @@ esac
 """
 GO = """#!/bin/sh
 [ "$1" = build ] || exit 2
-echo "$*" | sed -n 's/.*-X main.version=\\([^ ]*\\).*-X main.commit=\\([0-9a-f]*\\).*/\\1 \\2/p' > "$TMPDIR/build"
-read -r version commit < "$TMPDIR/build"
+[ "$GOOS-$GOARCH" != "${FAIL_PLATFORM:-}" ] || exit 23
+echo "$*" | sed -n 's/.*-X main.version=\\([^ ]*\\).*-X main.commit=\\([0-9a-f]*\\).*/\\1 \\2/p' > "$TMPDIR/build-$GOOS-$GOARCH"
+read -r version commit < "$TMPDIR/build-$GOOS-$GOARCH"
 while [ "$1" != -o ]; do shift; done
 folder=$2
 shift 2
@@ -107,10 +108,6 @@ class DeployReleaseTests(unittest.TestCase):
         # The trunk's checkout, its remote, and a task's worktree that is one commit ahead.
         shutil.copytree(ROOT / "scripts", self.trunk / "scripts",
                         ignore=shutil.ignore_patterns("__pycache__", "test_*", "mock", "diag", "gen", "assets", "hooks"))
-        deploy = (self.trunk / DEPLOY).read_text()
-        platforms = "PLATFORMS=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)\n"
-        self.assertIn(platforms, deploy)
-        (self.trunk / DEPLOY).write_text(deploy.replace(platforms, "PLATFORMS=(linux-amd64)\n"))  # one is enough here
         for name, body in (("server/build-tags.txt", "tags\n"), ("web/package-lock.json", "{}\n"), ("code.txt", "one\n"),
                            (MIGRATIONS + "hub/0001_baseline.sql", "tables\n"), (MIGRATIONS + "manager/0001_baseline.sql", "tables\n"),
                            (".gitignore", "/server/bin/\n/web/dist/\n/web/node_modules/\n__pycache__/\n")):
@@ -122,9 +119,6 @@ class DeployReleaseTests(unittest.TestCase):
         self.git("remote", "add", "origin", str(self.base / "origin.git"), cwd=self.trunk)
         self.git("push", "-q", "origin", "main", cwd=self.trunk)
         self.git("worktree", "add", "-q", "-b", "task", str(self.work), cwd=self.trunk)
-        (self.work / "web/node_modules").mkdir()
-        (self.work / "web/node_modules/.persona-lock-sha256").write_text(
-            "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356\n")  # of package-lock.json
         (self.work / "code.txt").write_text("two\n")
         self.new = self.commit(self.work, "change")
 
@@ -188,6 +182,9 @@ class DeployReleaseTests(unittest.TestCase):
         said = self.deploy()
         self.assertEqual((self.live(), self.main()), ({self.new}, {self.new}), said)
         self.assertEqual((self.trunk / "code.txt").read_text(), "two\n")
+        for platform in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"):
+            for name in ("personad", "persona-node", "persona-link"):
+                self.assertIn(self.new, (self.state / f"bin/nodes/{name}-{platform}").read_text())
         self.assertIn(f"live: {self.new}", said)
         self.assertIn("hub: manager: on ", said)
         self.assertIn("hub: laptop: controller outdated", said)
@@ -228,6 +225,18 @@ class DeployReleaseTests(unittest.TestCase):
         self.deploy("rollback")
         self.assertEqual(self.live(), {self.old})
         self.assertFalse((self.base / "home/.persona").exists())
+
+    def test_either_worker_or_the_web_build_can_stop_the_release_before_land(self):
+        self.passed()
+        self.env["GOMAXPROCS"] = "6"
+        for platform in ("darwin-amd64", "linux-arm64"):
+            self.env["FAIL_PLATFORM"] = platform
+            self.deploy(code=23)
+            self.assertEqual((self.live(), self.main()), ({self.old}, {self.old}))
+        del self.env["FAIL_PLATFORM"]
+        self.env["MEANWHILE"] = "exit 31"
+        self.assertIn("web: build failed", self.deploy(code=31))
+        self.assertEqual((self.live(), self.main()), ({self.old}, {self.old}))
 
     def test_a_build_the_hub_does_not_take_leaves_everything_as_it_was(self):
         self.passed()

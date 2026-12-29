@@ -42,8 +42,7 @@ class PlanOrder(unittest.TestCase):
     def test_one_release_runs_in_the_plans_order(self):
         source = DEPLOY.read_text()
         steps = [
-            ('build "$plat"', "build the programs"),
-            ("|| build_web", "build the web client"),
+            ("\nbuild_all\n", "finish all builds"),
             ("\nland\n", "make it main"),
             ('stage_node "$t"', "stage every node"),
             ("  stage_hub ||", "stage the hub's programs and node packages"),

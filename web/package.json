@@ -7,13 +7,14 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "postinstall": "node scripts/installed-deps.mjs",
     "pake:build": "node scripts/build-pake.mjs",
     "predev": "npm run pake:build",
     "dev": "vite",
     "check:deps": "node scripts/installed-deps.mjs",
     "check:architecture": "node scripts/dependency-graph.mjs",
-    "prebuild": "npm run check:architecture && npm run pake:build",
-    "build": "tsc -b tsconfig.app.json && vite build --mode release",
+    "build:release": "node scripts/build-release.mjs",
+    "build": "npm run check:architecture && npm run pake:build && tsc -p tsconfig.app.json && vite build --mode release",
     "prebuild:development": "npm run check:architecture && npm run pake:build",
     "build:development": "tsc -b tsconfig.app.json && vite build --mode development-update",
     "typecheck": "tsc -b tsconfig.app.json",

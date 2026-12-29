@@ -103,7 +103,7 @@ sh scripts/test/tier1.sh                             # the same gate plus the te
 
 # --- server: default changed-scope build, vet and targeted tests (in server/) ---
 export GOFLAGS=-trimpath
-go build -tags "$(cat build-tags.txt)" ./... && go vet -tags "$(cat build-tags.txt)" ./...
+CGO_ENABLED=0 go build -tags "$(cat build-tags.txt)" ./... && go vet -tags "$(cat build-tags.txt)" ./...
 gofmt -l internal cmd                                # must print nothing
 
 # Targeted changed-scope tests (seconds; add -race for concurrency/state paths):
@@ -137,6 +137,7 @@ for d in ci deploy diag mock test; do (cd scripts/$d && python3 -m unittest disc
 | Several runs at once are fine | Every storage fixture has its own temporary path |
 | A new `dbtest.Path` file opens as a byte copy of its migration set, migrated once per test process | `db.Open` then only checks the recorded migrations; `dbtest` sets `PERSONA_DBTEST_TEMPLATE` for this, never set it elsewhere |
 | Under `timeout`, exit 124 is a timeout; any other non-zero exit is a failure even when every partition printed `ok` lines | Read the exit status, not only the tail |
+| `CGO_ENABLED=0` | Tier 0 sets this only for its production build to match deployment. Vet and tests keep their host environment, including CGO for the race detector |
 | `GOFLAGS=-trimpath` | All checkouts share one build cache. A test therefore finds repository files from its working directory (the package directory), never through `runtime.Caller` |
 
 Web tests are in `07`. Script tests are Python `unittest` files beside the scripts

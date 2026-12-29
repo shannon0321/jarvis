@@ -19,7 +19,7 @@ esac
 """
 # Every package passes. The one that EMPTY names has no test for the pattern.
 GO = """#!/bin/sh
-[ "$1" != test ] || echo "$*" >>"$CALLS"
+echo "$1 cgo=$CGO_ENABLED $*" >>"$CALLS"
 for package; do
     case $package in ./internal/*) ;; *) continue ;; esac
     note=
@@ -55,9 +55,12 @@ class ContractStep(unittest.TestCase):
                                       capture_output=True, text=True, timeout=30)
                 return done.returncode, done.stdout + done.stderr
 
-            status, output = tier0()
+            status, output = tier0(CGO_ENABLED="1")
             self.assertEqual(status, 0, output)
             calls = (root / "calls").read_text()
+            self.assertIn("build cgo=0 build -tags demo ./...", calls)
+            self.assertIn("vet cgo=1 vet", calls)
+            self.assertIn("test cgo=1 test", calls)
             self.assertIn("./internal/prompts ./internal/mcpserver", calls)
             # a golden in a package of its own counts, a test that names no record does not
             self.assertIn("-run ^(TestTheText)$ ./internal/assistant ./internal/assistant/board ./internal/hub", calls)

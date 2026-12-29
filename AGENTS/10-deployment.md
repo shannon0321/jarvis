@@ -81,7 +81,7 @@ contains its commit, which is going back.
 | Refuses uncommitted changes, and code without a passing `scripts/test/release-gate.sh` | Commit, run the gate on that commit, then deploy. The record goes by the content (`09`), so code that passed once needs no second run |
 | Takes the operation lock, `releases/hub/.publish.lock` (`scripts/deploy/operation_lock.py`) | Two releases never overlap; exit 75 says another one is running. Do not work around it |
 | Refuses a commit that lacks local `main`, `origin`'s `main` or the build the hub runs | Rebase onto it and run the gate on the result. No release takes another one back |
-| Builds everything before anything changes: the programs with `-tags "$(cat build-tags.txt)"` and a version from the nearest `v*` tag plus the build time, then the web app (`npm ci` when the lock file changed, `npm run build`) | One build for all programs of a release; their versions must match. A failing build, the first-screen budget included, leaves `main` and every machine as they were |
+| Builds everything before anything changes: the programs with `-tags "$(cat build-tags.txt)"` and a version from the nearest `v*` tag plus the build time, and the web app together. Up to two platform builds share the Go CPU budget with the web build | One build for all programs of a release; their versions must match. A failing build, the first-screen budget included, leaves `main` and every machine as they were |
 | Makes the commit `main`: pushes it to `origin`, then fast-forwards the local branch in the checkout that has it | What runs is always on `main` |
 | Runs one release plan, the same the hub's own update runs (`server/internal/hub/releaseplan`): stage every artifact, switch the hub, swap the controller of every named node, report each machine | Nothing serving changes before every artifact is in place and checked; a node whose build does not run there is skipped before the hub switches |
 | Stages the Hub, the Manager, the node programs of every platform and the web app in `releases/hub/next` of the hub's state root, and exchanges them with the installed files. The files that were replaced stay in `releases/hub/previous` | Nodes update themselves from the hub's `bin/nodes/`, so its packages are always of the hub's build |
@@ -92,6 +92,12 @@ contains its commit, which is going back.
 | Stages the build of each named computer beside its running one (`personad.staged`: checksum and `version` run there). After the switch it goes in place and the resident is asked for a verified reload (`node-launchd.sh restart-verify`) | The script reads the version from the serving controller (the resident host) for up to 15 s and reports `pending_reload` while the host still finishes work it runs itself: headless conversations, built-in companions still in the host, starts and launcher switches (`reload.HostWork`). Terminal Agents and drivers in runners never hold it back and keep running through the activation |
 | Reads back the commit that the hub answers with and the page it serves, then prints a line for the Manager and one for each machine (`controller current / 2 draining sessions`, from the update view's `release`) | A `pending_reload`, an outdated controller or a draining count is not a failure: the controller activates once its host's own work ends, and old runners finish their sessions there |
 | Starts the runtime with two SQLite files under `PERSONA_HOME/db` | A configuration that still names a PostgreSQL database starts only when both files are there: this version cannot import one |
+
+The clone keeps one release bundle under its common Git directory. `npm run build:release` checks both the bundle
+digest and its inputs (web, schemas, specs, browser WASM, tools and build environment). A miss runs the full
+`npm run build`. A clean `npm ci` stamps the lockfile hash so deployment leaves a matching install in place.
+Worktrees share the bundle, browser WASM and incremental compiler data, each with its own installed dependencies.
+Reuse refreshes the web deployment stamp for Hub selection unless `SOURCE_DATE_EPOCH` pins it.
 
 ### Rolling back
 

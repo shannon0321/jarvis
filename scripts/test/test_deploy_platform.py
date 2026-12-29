@@ -136,7 +136,6 @@ class DeployBuildsEveryPlatformTests(unittest.TestCase):
         text = DEPLOY.read_text()
         self.assertIn('PLATFORMS=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)', text)
         # A switch of an ssh computer to Persona Link sends the hub's persona-link-<plat> (devices/connector_package.go).
-        self.assertIn('for plat in "${PLATFORMS[@]}"; do build "$plat" personad persona-node persona-link; done', text)
         self.assertIn('for plat in "${PLATFORMS[@]}"; do\n    for name in personad persona-node persona-link; do', text)
 
     def test_a_package_is_staged_whole_with_its_version_or_not_at_all(self):

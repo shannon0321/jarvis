@@ -5,7 +5,8 @@
 //
 //   node scripts/installed-deps.mjs   (npm run check:deps)   exits 1 and lists what differs
 //   Vitest's globalSetup (vite.config.ts)                     stops the run before any test
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,6 +42,10 @@ export function staleMessage(stale) {
   ].join("\n");
 }
 
+export function installKey(dir) {
+  return createHash("sha256").update(readFileSync(join(dir, "package-lock.json"))).digest("hex");
+}
+
 const web = fileURLToPath(new URL("..", import.meta.url));
 
 /** Vitest's globalSetup: an error here stops the run before any test file loads. */
@@ -58,7 +63,12 @@ function isEntry() {
   }
 }
 
-if (isEntry()) {
+if (isEntry() && process.env.npm_lifecycle_event === "postinstall") {
+  // Only a clean install can attest to the entire lockfile, including transitive packages.
+  const stamp = join(web, "node_modules/.persona-lock-sha256");
+  if (process.env.npm_command === "ci") writeFileSync(stamp, installKey(web) + "\n");
+  else rmSync(stamp, { force: true });
+} else if (isEntry()) {
   const stale = staleDependencies(web);
   if (stale.length) {
     console.error(staleMessage(stale));

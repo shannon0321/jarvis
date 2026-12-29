@@ -145,40 +145,66 @@ if [ -z "$ROLLBACK" ]; then
   [ -z "$live" ] || contains "${live%-dirty}" "the build the hub runs ($live)"
 fi
 
-# web_deps (in web/): npm ci when there is no node_modules or package-lock.json changed since the last install, so a
-# pull that adds or bumps a dependency builds with it. npm's own node_modules/.package-lock.json never equals
-# package-lock.json (no root entry, no optional packages for other platforms): the lockfile's hash is kept instead.
-web_deps() {
-  local want
-  want=$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' package-lock.json)
-  [ -d node_modules ] && [ "$(cat node_modules/.persona-lock-sha256 2>/dev/null)" = "$want" ] && return 0
-  npm ci --no-audit --no-fund && printf '%s\n' "$want" > node_modules/.persona-lock-sha256
-}
-
-# build_web: the web client's dependencies and build (web/dist), before main or any machine changes (#1728): when it fails
-# its output is printed and nothing is deployed.
+# The release build checks its inputs and reuses only a verified bundle of this clone.
 build_web() {
-  local log
+  local log status
   log=$(mktemp)
-  if ! (cd ../web && web_deps && npm run build) >"$log" 2>&1; then
+  (cd ../web && npm run build:release) >"$log" 2>&1 || {
+    status=$?
     cat "$log" >&2
     rm -f "$log"
     echo "web: build failed (output above); nothing was deployed" >&2
-    exit 1
-  fi
+    return "$status"
+  }
+  tail -1 "$log"
   rm -f "$log"
-  echo "built web"
 }
 
 # build <os-arch> <program>...: bin/<program>-<os-arch> of each. One go command shares their work and links them in parallel.
 build() {
   local plat=$1 name
   shift
+  if [ "$plat" = "$hub_plat" ]; then set -- "$@" persona-hub persona-manager; fi
   mkdir -p "bin/$plat"
-  GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$plat/" "${@/#/./cmd/}"
+  GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -p "$GOMAXPROCS" -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$plat/" "${@/#/./cmd/}"
   for name in "$@"; do mv -f "bin/$plat/$name" "bin/$name-$plat"; done
   rmdir "bin/$plat"
 }
+# Each worker owns disjoint output directories. A failed worker stops its own queue.
+build_platforms() {
+  local i plat
+  for ((i=$1; i<${#PLATFORMS[@]}; i+=workers)); do
+    plat=${PLATFORMS[i]}
+    build "$plat" personad persona-node persona-link
+  done
+}
+
+# Divide the available Go parallelism between the two platform workers and the web build (WASM and esbuild).
+# Wait for every child even on failure so no build outlives the publish lock.
+build_all() {
+  local budget workers=2 i pid status=0 jobs=()
+  if [ -z "$HUB_TOO" ] && [ ${#NODES[@]} -eq 0 ]; then build_web; return; fi
+  budget=${GOMAXPROCS:-$(python3 ../scripts/test/machine_limits.py go-p)}
+  if [ "$budget" -lt 2 ]; then workers=1; fi
+  if [ -n "$WEB" ]; then
+    if [ "$budget" -gt 2 ]; then
+      GOMAXPROCS=$((budget / 3)) build_web &
+      jobs+=("$!")
+      budget=$((budget - budget / 3))
+    else
+      build_web
+    fi
+  fi
+  for ((i=0; i<workers; i++)); do
+    GOMAXPROCS=$((budget / workers)) build_platforms "$i" &
+    jobs+=("$!")
+  done
+  for pid in "${jobs[@]}"; do
+    wait "$pid" || status=$?
+  done
+  return "$status"
+}
+
 # adhoc_identifiers <dir>: the darwin builds in dir, signed ad hoc again under their program's identifier
 # (com.shannon0321.jarvis.personad, com.shannon0321.jarvis.persona-node, ...) in place of the a.out Go's linker always writes. Only the name
 # changes: an ad-hoc signature's designated requirement stays the build's cdhash, so keeping macOS privacy permissions
@@ -594,18 +620,16 @@ PLATFORMS=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)
 # other computer's.
 PROGRAMS=(persona-hub persona-manager)
 if [ "$HUB_PROGRAM" != persona-hub ] || ! on_hub '[ -S "$PERSONA_HOME/node-attach.sock" ]'; then PROGRAMS+=(personad); fi
+hub_plat=
+if [ -n "$HUB_TOO" ]; then hub_plat=$(machine_platform "$HUB") || exit 2; fi
+build_all
+if [ -n "$HUB_TOO" ]; then
+  python3 ../scripts/deploy/deployed_commits.py --local --commit "$COMMIT" --out bin/deployed-commits.txt
+fi
 if [ -n "$HUB_TOO" ] || [ ${#NODES[@]} -gt 0 ]; then
-  for plat in "${PLATFORMS[@]}"; do build "$plat" personad persona-node persona-link; done
-  if [ -n "$HUB_TOO" ]; then
-    hub_plat=$(machine_platform "$HUB") || exit 2
-    build "$hub_plat" persona-hub persona-manager
-    # The history the hub reads to tell what it runs.
-    python3 ../scripts/deploy/deployed_commits.py --local --commit "$COMMIT" --out bin/deployed-commits.txt
-  fi
   adhoc_identifiers bin
   echo "built $VERSION"
 fi
-[ -z "$WEB" ] || build_web
 if [ "$(sh ../scripts/test/gate_record.sh tree)" != "$TREE" ]; then
   echo "deploy: the checkout changed while it was built; nothing was deployed" >&2
   exit 2
