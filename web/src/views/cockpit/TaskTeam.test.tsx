@@ -13,7 +13,7 @@ import { initI18n, t } from "../../i18n";
 import { getCockpit, setWhole } from "../../lib/cockpit";
 import { clock } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
-import { getState, putTodo, reset, upsertSession } from "../../lib/store";
+import { applyMachine, getState, putTodo, reset, upsertSession } from "../../lib/store";
 import type { TodoSupervisionLog, TodoVerdict } from "../../lib/todo-view-wire";
 import type { Todo, TodoAgent } from "../../lib/todos";
 import type { Session } from "../../lib/types";
@@ -183,11 +183,14 @@ describe("the tree", () => {
   });
 });
 
-it("turns one mark of the two: whoever checks it while it is theirs, whoever does it while that goes on, though it is looked at meanwhile", async () => {
-  const turning = () => [...host.querySelectorAll("[data-spinner]")].map((el) => { const row = el.closest<HTMLElement>("[data-supervisor], [data-agent-row]")!; return row.dataset.supervisor ?? row.dataset.agentRow; });
+it("turns the heading and the worker while they do the work, then shows who checks it", async () => {
+  const turning = () => [...host.querySelectorAll("[data-spinner]")].map((el) => {
+    const row = el.closest<HTMLElement>("[data-task-heading], [data-supervisor], [data-agent-row]")!;
+    return row.dataset.supervisor ?? row.dataset.agentRow ?? "heading";
+  });
   const looked = (state: "" | "pending_review") => ({ supervisor: "main", state, run_started_at: at(1) }) as Todo["supervision"];
   await open(task({ supervision: looked("") }), [session("work")]);
-  expect([turning(), first()]).toEqual([["box/work"], ["Persona", t("todos.verdict_now")]]);
+  expect([turning(), first()]).toEqual([["heading", "box/work"], ["Persona", t("todos.verdict_now")]]);
   await open(task({ supervision: looked("pending_review") }), [session("work")]);
   expect(turning()).toEqual(["main"]);
 });
@@ -488,6 +491,10 @@ describe("the same assignment at either end of a parent link", () => {
       supervision: { ...review, state: "pending_review", run_started_at: at(1) } }, sessions, [delegated]);
     expect(q("[data-task-heading] [data-spinner]")).not.toBeNull();
     expect(text(rows()[0], "agent-name")).toBe("Export");
+    await act(async () => applyMachine({ id: "box", name: "Build box", online: false }));
+    await settle();
+    expect(q("[data-task-heading] [data-mark]")?.dataset.mark).toBe("away");
+    expect(q("[data-task-heading] [data-spinner]")).toBeNull();
   });
 
   it("keeps an untitled chat without an address informational", async () => {

@@ -94,10 +94,10 @@ export function TaskQuestion({ asks, named }: { asks: readonly MissionNeed[]; na
   </button>;
 }
 
-export function TreeRoot({ supervisor, busy, selected, lookup, online, children }: {
-  supervisor: TaskSupervisor; busy: boolean; selected?: AgentRef; lookup: SessionLookup; online: boolean; children: ReactNode;
+export function TreeRoot({ supervisor, busy, selected, lookup, children }: {
+  supervisor: TaskSupervisor; busy: boolean; selected?: AgentRef; lookup: SessionLookup; children: ReactNode;
 }) {
-  const { agent, name, meta, checking } = supervisor;
+  const { agent, name, meta, checkMark } = supervisor;
   const session = agent && lookup(agent.machine_id, agent.session_id);
   const computer = useStore((s) => s.machines.find((m) => m.id === agent?.machine_id)?.name);
   const runs = agent ? runsOn(agent, session, computer ?? "") : [];
@@ -105,7 +105,7 @@ export function TreeRoot({ supervisor, busy, selected, lookup, online, children 
   return <div className="ut-root-wrap">
     <SupervisorLink supervisor={supervisor} className="ut-root-row" current={current} title={dots([name, ...runs])}>
       <span className="ut-socket" data-trunk-anchor="" aria-hidden>
-        {checking && !busy ? <Mark state="live" calm={current || !online} /> :
+        {checkMark && !busy ? <Mark state={checkMark} /> :
           agent ? <BrandSlot session={session} agent={agent.agent} /> : <Icon name="main" size={14} />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 [overflow-wrap:anywhere]">
@@ -475,7 +475,6 @@ export function TreeRewokenAgentRow({ mid, sid, name, afterClose, agent }: { mid
   const machine = useStore((s) => s.machines.find((m) => m.id === mid)), away = machine?.online === false;
   const four = runsOn({ cwd: session?.cwd ?? "" }, session, machine?.name ?? "");
   const runs = staticRunsLine(four, false);
-  // the conversation in the middle shows itself whether it moves
   const current = agent?.mid === mid && agent.sid === sid;
   const { branch } = placeOf({ cwd: "", ...session }, "");
 
@@ -492,7 +491,7 @@ export function TreeRewokenAgentRow({ mid, sid, name, afterClose, agent }: { mid
       >
         <span className="ut-node-head">
           <span role="img" aria-label={away ? t("sidebar.offline") : stateName("working")} className="ut-node-mark">
-            <Mark state={away ? "away" : "live"} calm={current || !online} />
+            <Mark state={away ? "away" : "live"} calm={!online} />
           </span>
           <span data-flip-title className="ck-title ut-trunc-text">{ownTitle(name)}</span>
         </span>
@@ -515,13 +514,12 @@ export function TreeRewokenAgentRow({ mid, sid, name, afterClose, agent }: { mid
  *  under a waiting one).
  *  Permanently displays static `folder · model · effort` (never `session.activity`), honors `#45` `away`/`gone`,
  *  and clamps depth >= 4 at the same axis with a subtle `↳` prefix. */
-export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, current, online, freshDone, now }: {
+export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, current, freshDone, now }: {
   member: ClassifiedMember;
   displayName: string;
   taskTitle: string;
   depthLevel: number;
   current: boolean;
-  online: boolean;
   freshDone: boolean;
   now: number;
 }) {
@@ -562,7 +560,7 @@ export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, cu
           <span className="ut-node-mark"><span className="ck-mark-cell" data-flip-mark=""><DrawnTick /></span></span>
         ) : (
           <span role="img" aria-label={workMarkLabel(mark)} className="ut-node-mark">
-            <Mark state={mark} calm={current || !online || ended} />
+            <Mark state={mark} />
           </span>
         )}
         <span className={cx("flex min-w-0 items-center", ended && "text-ink-3")}>
@@ -582,8 +580,8 @@ export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, cu
 }
 
 /** One session target. Location and model have separate lines and can each wrap at the available width. */
-export function SingleWorkerRow({ member, displayName, sole, taskTitle, current, online, now, since, hasCollabs, told, depth }: {
-  member: ClassifiedMember; displayName: string; sole?: boolean; taskTitle: string; current: boolean; online: boolean;
+export function SingleWorkerRow({ member, displayName, sole, taskTitle, current, now, since, hasCollabs, told, depth }: {
+  member: ClassifiedMember; displayName: string; sole?: boolean; taskTitle: string; current: boolean;
   now: number; since?: string; hasCollabs: boolean; told?: boolean; depth: number;
 }) {
   const { row, mark, session, away, four, ownWait, sharedWait } = member;
@@ -605,7 +603,7 @@ export function SingleWorkerRow({ member, displayName, sole, taskTitle, current,
     title={[name || taskTitle, ...placePaths({ cwd: who.cwd ?? "", ...session }), branch, failed && does].filter(Boolean).join("\n")}
     style={{ "--depth": depth } as CSSProperties} className="ut-member-btn">
     <span role="img" aria-label={markLabel} data-trunk-anchor={hasCollabs ? "" : undefined} className="ut-node-mark">
-      <Mark state={mark} calm={current || !online} />
+      <Mark state={mark} />
     </span>
     <span className="flex min-w-0 flex-col gap-0.5 text-meta leading-5 [overflow-wrap:anywhere]">
       {name && <span data-agent-name data-flip-title className={cx("text-reading font-medium", ended && "text-ink-3")}>{(ended || !model) && brand}{name}</span>}
@@ -634,7 +632,6 @@ export function CollabBranchUnits({
   open,
   after,
   agent,
-  online,
   now,
   heldDone,
   followed,
@@ -653,7 +650,6 @@ export function CollabBranchUnits({
   /** Rows that lie behind the same dots and follow them: a task's closed workers. */
   after?: ReactNode;
   agent?: AgentRef;
-  online: boolean;
   now: number;
   heldDone?: ReadonlySet<string>;
   /** More of their parent's branch comes after them: none of them ends its trunk. */
@@ -694,7 +690,6 @@ export function CollabBranchUnits({
         taskTitle={taskTitle}
         depthLevel={depth + m.nestedDepth}
         current={Boolean(agent?.mid === m.row.agent.machine_id && agent.sid === m.row.agent.session_id)}
-        online={online}
         freshDone={Boolean(heldDone?.has(`collab:${ownerId}:${m.key}`))}
         now={now}
       />

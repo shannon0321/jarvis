@@ -117,7 +117,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const waitUntil = wait ? (wait.overdue ? undefined : wait.until) : gated ? timeMs(place.gate?.until) : undefined;
   const supervisor = useTaskSupervisor(task, todos, !!group, team, now, waitUntil);
   const checked = !!(supervisor.agent || supervisor.conversation || todo.supervision?.supervisor);
-  const checking = supervisor.shared && supervisor.checking && online && !asks && !team.rows.some((r) => r.at === "works");
+  const checkMark = supervisor.shared && !asks && !team.rows.some((r) => r.at === "works") ? supervisor.checkMark : undefined;
   const related = useMemo(() => {
     const cluster = todoRelations(todos).get(todo.id);
     return cluster && [...cluster].sort(compareTodosByCreation);
@@ -156,11 +156,11 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const header = (controls?: ReactNode, branch?: boolean, holds?: string) => (
     <div data-flip="task-heading" data-holds={holds} data-branch={branch || undefined} className="ut-u">
       <div data-task-heading className="flex items-start gap-2.5 px-4.5 pt-3.5 pb-3.5">
-        <span data-trunk-anchor="" className="mt-0.5 shrink-0"><Mark calm={!checking} state={failed ? "failed" : checking ? "live" : state} /></span>
+        <span data-trunk-anchor="" className="mt-0.5 shrink-0"><Mark state={failed ? "failed" : checkMark ?? state} /></span>
         <div className="min-w-0 flex-1">
           <h2 ref={title} tabIndex={-1} className="text-[16px] leading-[23px] font-semibold text-ink outline-none [overflow-wrap:anywhere]">{todo.title}</h2>
           {supervisor.shared && supervisor.status && !asks && <p data-task-check className="mt-1 text-meta text-ink-2 [overflow-wrap:anywhere]">
-            {supervisor.checking ? t("todos.checking_by", { name: supervisor.name }) : supervisor.status}
+            {supervisor.checkMark === "live" ? t("todos.checking_by", { name: supervisor.name }) : supervisor.status}
           </p>}
           {peer && <TaskOrigin peer={peer} done={Boolean(todo.done_at)} />}
           {parts && <p data-task-parts-line className="mt-0.5 flex flex-wrap items-center gap-x-3 text-label leading-5 text-ink-3 tabular-nums [word-break:keep-all]"><PartsStrip counts={parts} said />{partWords(parts)}</p>}

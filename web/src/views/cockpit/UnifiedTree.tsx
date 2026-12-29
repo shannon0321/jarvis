@@ -491,7 +491,6 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
             open={open}
             flat={spot.onSheet}
             agent={agent}
-            online={online}
             now={now}
             heldDone={heldKeys}
           />
@@ -607,7 +606,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
           <div data-ground="run" data-ground-box="" aria-hidden className="ut-ground" />
           <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-holds={rootHidden.length && !rootOpen ? rootHidden.flatMap(hiddenIn).join(" ") : undefined} className="ut-u">
             {(running.length + shownAgents.length > 0 || rootSheet) && <span aria-hidden className="ut-root-stem" />}
-            <TreeRoot supervisor={supervisor} busy={running.length > 0 || team.rows.some(({ at }) => at === "works")} selected={agent} lookup={lookup} online={online}>
+            <TreeRoot supervisor={supervisor} busy={running.length > 0 || team.rows.some(({ at }) => at === "works")} selected={agent} lookup={lookup}>
               <FoldDots foldKey={rootFold} marks={rootMarks} open={rootOpen} onToggle={() => setFold(rootFold, !rootOpen)} />
               {folds.length > 0 && <TreeMenu onAll={setAll} />}
             </TreeRoot>
@@ -774,7 +773,7 @@ export function UnifiedSingleTree({ todo, task, team, supervisor, checked, now, 
     <SingleWorkerRow member={w} displayName={nameOf(w)} depth={direct ? 0 : 1}
       sole={!w.row.ended && workers.length === 1} taskTitle={todo.title}
       current={agent?.mid === w.row.agent.machine_id && agent.sid === w.row.agent.session_id}
-      online={online} now={now} hasCollabs={hasCollabs}
+      now={now} hasCollabs={hasCollabs}
       since={handedIn(todo) ? todo.supervision?.pending_since ?? todo.supervision?.progress?.at : undefined}
       told={Boolean(waits?.length) && w.ownWait?.kind === "agent"} />
   );
@@ -797,7 +796,7 @@ export function UnifiedSingleTree({ todo, task, team, supervisor, checked, now, 
           <div data-ground="run" data-ground-box="" aria-hidden className="ut-ground" />
           {!shared && <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-holds={holds} className="ut-u">
             {(workers.length > 0 || after) && <span aria-hidden className="ut-root-stem" />}
-            <TreeRoot supervisor={supervisor} busy={team.rows.some(({ at }) => at === "works")} selected={agent} lookup={lookup} online={online}>
+            <TreeRoot supervisor={supervisor} busy={team.rows.some(({ at }) => at === "works")} selected={agent} lookup={lookup}>
               {controls}
             </TreeRoot>
           </div>}
@@ -817,12 +816,12 @@ export function UnifiedSingleTree({ todo, task, team, supervisor, checked, now, 
                 </div>
                 {visible && <CollabBranchUnits ownerId={todo.id} foldKey={key} taskTitle={todo.title} members={members}
                   parentUp={flip} depth={direct ? 1 : 2} zone="run" ancestorRails={last ? [] : ["var(--ut-x0)"]}
-                  open={open} agent={agent} online={online} now={now} heldDone={heldKeys} />}
+                  open={open} agent={agent} now={now} heldDone={heldKeys} />}
               </Fragment>;
             })}
             {after && <CollabBranchUnits ownerId={todo.id} foldKey={rootFold} taskTitle={todo.title} members={loose}
               parentUp={up} depth={1} zone="run" ancestorRails={[]} open={rootOpen} after={endedRows}
-              agent={agent} online={online} now={now} heldDone={heldKeys} />}
+              agent={agent} now={now} heldDone={heldKeys} />}
           </div>
         </div>
         {footer && <div data-flip="task-body" className="ut-u mx-2">{footer}</div>}

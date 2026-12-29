@@ -915,7 +915,9 @@ tests read and a preview can serve.
   its page, the Agent's, the strip, ⌘K, a list, the chat and a task's name in a reply, its hover card too. No view has a
   table of its own. A task needs the owner when the tray asks them a question about it (`lib/mission-store.ts`), never
   because of how the hub filed it: a question its supervisor or Main still holds is work under way everywhere. Work
-  under way is blue: a dot while it is being done, a ring while it is with whoever checks it (`handed`). Work nobody is at
+  under way is blue: the task detail heading turns while the task is live, compact summaries may use a dot, and a ring
+  shows a handoff to whoever checks it (`handed`). A working Agent's row keeps turning when its conversation opens.
+  **Reject** a static working mark caused by selection, focus or a read receipt. Work nobody is at
   has a still clock (`ui/WorkMark.tsx`), also where nobody can say what for. A hollow ring says one thing alone: nobody
   can reach it. An Agent with nothing of its own goes by the task it has (`lib/agent-look.ts`). A task for which nobody set
   the next step waits, and says so in words, while the hub asks its supervisor; it has failed once that changed nothing (`stalledLine`).

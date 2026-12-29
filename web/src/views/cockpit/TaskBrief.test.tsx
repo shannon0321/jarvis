@@ -18,7 +18,7 @@ import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
 import { setRoster } from "../../lib/managers";
 import { missionOf } from "../../lib/mission";
 import { stateName } from "../../lib/state-labels";
-import { getState, putTodo, reset, upsertSession } from "../../lib/store";
+import { applyMachine, getState, putTodo, reset, upsertSession } from "../../lib/store";
 import { makeSessionLookup, type Todo, type TodoAgent } from "../../lib/todos";
 import type { Interaction, Session } from "../../lib/types";
 import { todoView } from "../../test-support/todo-view";
@@ -56,8 +56,11 @@ const drawn = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>("[data-s
 const people = () => [...host.querySelectorAll<HTMLElement>("[data-task-people] [data-agent-row]")];
 /** The line of whoever checks the task. */
 const checks = () => q<HTMLButtonElement>("[data-supervisor]");
-/** What turns on the page, by the Agent it is on. */
-const turning = () => [...host.querySelectorAll("[data-spinner]")].map((el) => { const row = el.closest<HTMLElement>("[data-agent-row], [data-worker-agent], [data-supervisor]"); return row?.dataset.agentRow ?? row?.dataset.workerAgent ?? row?.dataset.supervisor ?? ""; });
+/** What turns on the page, by the heading or the Agent it is on. */
+const turning = () => [...host.querySelectorAll("[data-spinner]")].map((el) => {
+  const row = el.closest<HTMLElement>("[data-task-heading], [data-agent-row], [data-worker-agent], [data-supervisor]");
+  return row?.dataset.agentRow ?? row?.dataset.workerAgent ?? row?.dataset.supervisor ?? (row ? "heading" : "");
+});
 const click = async (el: Element | null | undefined) => { await act(async () => (el as HTMLElement).click()); await settle(); };
 const fold = (testId: string) => q<HTMLButtonElement>(`[data-testid=${testId}] [data-detail-fold]`);
 
@@ -104,12 +107,18 @@ describe("a task without parts", () => {
   });
 
   it.each<[string, Todo, string[], string[]]>([
-    ["the worker while it builds", building, ["work"], ["mac/work"]],
+    ["the task heading and worker while it builds", building, ["work"], ["heading", "mac/work"]],
     ["the supervisor while it checks, the worker being through", task("t", { agents: [link("work"), lead], ...supervised("pending_review") }), ["lead"], ["mac/lead"]],
     ["nobody once Main has it", task("t", { agents: [link("work"), lead], ...supervised("ready_for_main_closeout") }), [], []],
-  ])("one thing turns: %s", async (_, todo, busy, want) => {
+  ])("shows motion on %s", async (_, todo, busy, want) => {
     await open([todo], ["work", "lead"].map((id) => session(id, busy.includes(id) ? "working" : "idle")));
     expect(turning()).toEqual(want);
+    if (busy.includes("lead")) {
+      await click(checks());
+      await draw(todo.id, "lead");
+      expect(checks()!.getAttribute("aria-current")).toBe("true");
+      expect(turning()).toEqual(want);
+    }
   });
 
   it("a click on an Agent gives it the middle, the column stays on the task, and going between two of them moves no word", async () => {
@@ -118,13 +127,42 @@ describe("a task without parts", () => {
     await open([pair], busy);
     const before = people().map((el) => el.textContent);
     expect(before).toEqual(["Title of workMacBook · w", "Title of helperw"]);
+    expect.soft(heading().querySelector("[data-spinner].busy-motion"), "working task heading").not.toBeNull();
+    expect(people().map((el) => el.querySelector("[data-spinner].busy-motion") !== null)).toEqual([true, true]);
     for (const sid of ["helper", "work"]) {
       await click(q(`[data-agent-row="mac/${sid}"]`));
       expect([location.pathname, column().task]).toEqual([`/s/mac/${sid}`, null]);
       await draw("t", sid);
       expect(people().filter((el) => el.getAttribute("aria-current")).map((el) => el.dataset.agentRow)).toEqual([`mac/${sid}`]);
+      expect.soft(people().map((el) => el.querySelector("[data-spinner].busy-motion") !== null), `working rows after selecting ${sid}`).toEqual([true, true]);
+      expect.soft(heading().querySelector("[data-spinner].busy-motion"), "working task heading after selection").not.toBeNull();
       expect(people().map((el) => el.textContent)).toEqual(before);
     }
+  });
+
+  it("stops turning when the selected worker hands in", async () => {
+    await open([building], [session("work", "working"), session("lead", "idle")], [], "work");
+    expect(turning()).toEqual(["heading", "mac/work"]);
+    const later = new Date(Date.now() + 1).toISOString();
+    await act(async () => {
+      upsertSession(session("work", "unread", { completed_at: later, updated_at: later }));
+      putTodo({ ...building, ...supervised("pending_review"), view: todoView("finished_unseen"), updated_at: later });
+    });
+    await settle();
+    expect([mark(heading()), mark(people()[0]), people()[0].getAttribute("aria-current")]).toEqual(["handed", "done", "true"]);
+    expect(turning()).toEqual([]);
+  });
+
+  it("shows a selected supervisor as offline when its computer disconnects during review", async () => {
+    const todo = task("t", { agents: [link("work"), lead], supervision: {
+      supervisor: "mac/lead", state: "pending_review", run_started_at: at,
+    } });
+    await open([todo], [session("work", "idle"), session("lead", "working")], [], "lead");
+    expect(turning()).toEqual(["mac/lead"]);
+    await act(async () => applyMachine({ id: "mac", name: "MacBook", online: false }));
+    await settle();
+    expect([getState().conn, checks()!.getAttribute("aria-current")]).toEqual(["online", "true"]);
+    expect([mark(heading()), mark(checks()), turning()]).toEqual(["away", "away", []]);
   });
 
   it("marks where it stands and says at the end what is wrong, and what else the mark leaves open", async () => {
@@ -264,7 +302,7 @@ describe("a goal", () => {
     expect([q('[data-task-parts] [data-baton="works"]')!.textContent, q('[data-task-parts] [data-baton="works"]')!.title.split("\n")[0]]).toEqual(["w", "Title of work"]);
     expect(["asks", "busy", "still", "next"].map((id) => mark(row(id)))).toEqual(["needs", "live", "waits", "waits"]);
     expect([end("busy"), row("still")!.parentElement!.querySelector(".ck-words")!.textContent]).toEqual(["", `w · ${shortDuration(44 * 60_000)}`]);
-    // neither the goal's mark nor a part's turns: whoever is at it does
+    // The goal needs the owner. Its active part still shows who is at work.
     expect(turning()).toEqual(["mac/work"]);
     // what is over stands after what waits
     expect(row("still")!.compareDocumentPosition(row("past")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -432,7 +470,7 @@ describe("a goal", () => {
     const helped = task("helped", { part_of: "p", agents: [link("lone"), link("helper", { source: "spawned", via: "mac/lone", title: "verify: telemetry" })] });
     await open([goal, helped], [session("lone", "idle"), session("helper", "working", { title: "verify: telemetry" }), session("lead", "idle")]);
     expect([mark(row("helped")), row("helped")!.querySelector("[data-spinner]")]).toEqual(["live", null]);
-    expect(turning()).toEqual(["mac/helper"]);
+    expect(turning()).toEqual(["heading", "mac/helper"]);
     expect(row("helped")!.closest(".ut-u")!.querySelector(".ut-child-stem")).not.toBeNull();
     expect(q('[data-agent-row="mac/helper"]')!.closest(".ut-u")!.getAttribute("data-d")).toBe("2");
   });
@@ -449,6 +487,9 @@ describe("a goal", () => {
     expect(node.querySelectorAll("[data-spinner]")).toHaveLength(1);
     await click(woken);
     expect(location.pathname).toBe("/s/mac/early");
+    await draw("p", "early");
+    const selected = q('[data-task-parts] [data-agent-row="mac/early"][aria-current="true"]')!;
+    expect(selected.querySelector("[data-spinner].busy-motion")).not.toBeNull();
   });
 
   it("a part that finishes meanwhile goes to the others that are over, and once all are they are simply there", async () => {

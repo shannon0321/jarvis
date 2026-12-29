@@ -75,7 +75,10 @@ const node = (id: string) => q(`[data-flip="grp:${id}"] [data-group-node]`)!;
 const toggle = (id: string) => q<HTMLButtonElement>(`[data-branch-head="grp:${id}"]`)!;
 const opened = (id: string) => toggle(id).getAttribute("aria-expanded") === "true";
 const row = (id: string) => q<HTMLButtonElement>(`[data-rail-task="${id}"]`);
-const spinners = () => [...host.querySelectorAll("[data-spinner]")].map((el) => el.closest<HTMLElement>("[data-worker-agent], [data-agent-row]")?.dataset.workerAgent ?? el.closest<HTMLElement>("[data-agent-row]")?.dataset.agentRow ?? "");
+const spinners = () => [...host.querySelectorAll("[data-spinner]")].map((el) => {
+  const row = el.closest<HTMLElement>("[data-task-heading], [data-worker-agent], [data-agent-row]");
+  return row?.dataset.workerAgent ?? row?.dataset.agentRow ?? (row ? "heading" : "");
+});
 
 beforeEach(() => {
   made = 0;
@@ -104,7 +107,7 @@ describe("a topic in a goal", () => {
     expect(node("polish").querySelector("[data-mark]")!.getAttribute("data-mark")).toBe("live");
     // a part at work turns once, under the topic
     expect([row("layout")!.closest(".ut-u")!.getAttribute("data-up"), row("layout")!.closest(".ut-u")!.getAttribute("data-d")]).toEqual(["grp:polish", "2"]);
-    expect(spinners().sort()).toEqual(["mac/layout", "mac/solo", "mac/type"]);
+    expect(spinners().sort()).toEqual(["heading", "mac/layout", "mac/solo", "mac/type"]);
     // open, it lists all of them where they hang, at work, then waiting, then over: the topic is the fold, so no row
     // stands there only to be pressed, and its line has no dots of its own
     expect([...host.querySelectorAll<HTMLElement>('[data-up="grp:polish"] [data-rail-task]')].map((el) => el.dataset.railTask)).toEqual(["layout", "type", "contrast", "icons"]);
