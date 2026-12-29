@@ -2757,7 +2757,7 @@ func (n *Node) info(ctx context.Context) proto.NodeInfo {
 		HerdrRunning:       running,
 		HerdrRunningKnown:  runningKnown,
 		ClaudeVersion:      version,
-		UltracodeStart:     &proto.UltracodeStart{Agent: terminal.UltracodeAgent, Requires: terminal.UltracodeRequires(version)},
+		UltracodeStart:     n.ultracodeStart(version),
 		Version:            n.Version,
 		System:             n.system(ctx),
 		Engines:            engines(hv),

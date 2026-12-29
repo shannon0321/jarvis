@@ -38,7 +38,7 @@ export function ultracodeOn(s: Pick<Session, "ultracode" | "assistant">): boolea
 }
 
 export function ultracodeStartOffered(features: string[], agent: string, start?: Start): boolean {
-  return hubHas(features, ULTRACODE_FEATURE) && (start ? agent === start.agent : !!agent && legacyHarness(agent).ultracode === true);
+  return hubHas(features, ULTRACODE_FEATURE) && !!agent && (start ? agent === start.agent : legacyHarness(agent).ultracode === true);
 }
 
 /** Machines from before ultracode_start sent only their installed version. */

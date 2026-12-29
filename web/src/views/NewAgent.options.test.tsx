@@ -1615,6 +1615,13 @@ describe("ultracode", () => {
       expect(theSwitch()!.disabled).toBe(false);
     });
 
+    it.each(["persona", "zshrc"])("honors companion routing for a %s launcher", async (source) => {
+      launcher = { ...launcher, source };
+      stateUltracode.machines[0].ultracode_start = { agent: "" };
+      await open(source);
+      expect(theSwitch()).toBeNull();
+    });
+
     it("does not offer a terminal workflow to a runtime that starts the same agent", async () => {
       launcher = { ...launcher, source: "example-runtime" };
       stateUltracode.machines[0].ultracode_start = { agent: "claude" };

@@ -73,6 +73,15 @@ func ultracodeWaitNote(err error) string {
 	return ultracodeScreenWaitNote
 }
 
+// Structured routing owns all native starts of this agent, including managed providers and
+// shell aliases. An empty declaration is distinct from an older node that sent none.
+func (n *Node) ultracodeStart(version string) *proto.UltracodeStart {
+	if n.structuredLauncher("", terminal.UltracodeAgent) != "" {
+		return &proto.UltracodeStart{}
+	}
+	return &proto.UltracodeStart{Agent: terminal.UltracodeAgent, Requires: terminal.UltracodeRequires(version)}
+}
+
 func ultracodeVersionNote(version string) string {
 	if terminal.UltracodeRequires(version) != "" {
 		return "请升级到 Claude Code 2.1.284 或更新版本，旧版不支持独立的 ultracode 开关"

@@ -53,6 +53,25 @@ func TestUltracodeStartUsesTheAdvertisedVersion(t *testing.T) {
 	}
 }
 
+func TestUltracodeStructuredStarts(t *testing.T) {
+	n, _ := testNode(t)
+	withShellLaunchers(t, "shell-example")
+	n.setManaged([]proto.ManagedLauncher{{Name: "managed-example"}})
+	listingDriver(t, n, "claude", nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	start := n.info(ctx).UltracodeStart
+	for _, name := range []string{"claude", "shell-example", "managed-example"} {
+		driver, _ := n.startRuntime(name)
+		if driver == nil || driver.builtin != "claude" {
+			t.Fatalf("%s did not resolve to the companion", name)
+		}
+		if start == nil || start.Agent != "" {
+			t.Errorf("%s advertised a terminal switch for a companion: %+v", name, start)
+		}
+	}
+}
+
 func TestUltracodeOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name, output string

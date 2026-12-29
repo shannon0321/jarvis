@@ -9,6 +9,7 @@ import (
 )
 
 // UltracodeStart identifies the terminal agent that accepts the switch at launch.
+// Agent is empty when the node routes its starts through a structured companion.
 // Requires is set only when the installed version is known to be too old.
 type UltracodeStart struct {
 	Agent    string `json:"agent"`

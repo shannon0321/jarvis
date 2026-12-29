@@ -576,7 +576,7 @@ ultracode is independent of reasoning effort and adds no level to `EffortLevels`
 This API is for ordinary Claude Code Agent sessions; Persona's headless assistant chats, including the main chat, do not support it.
 A Persona-placed start (a tier or default that resolves to Claude Code) may ask `session.start` for it; a start refused for it (`ultracode_unsupported` or `node_outdated` below: a Codex or other non-Claude launcher, an older Claude Code, a node too old for it) goes again without it, once, since both refusals come before anything starts. A refused start does not count against the launcher's health. The web shows and changes it on to-dos ("Claude Code ultracode").
 
-For a new session the machine advertises `ultracode_start.agent`. Only a known old installation carries `ultracode_start.requires`, the minimum version to show beside `claude_version`. An unknown version may try. Only readers of older machines without this declaration compare versions locally. The Hub's `ultracode` feature is still required.
+For a new session the machine advertises `ultracode_start.agent`. An empty agent means structured companions handle native starts, including shell aliases and managed providers. Only a known old installation carries `ultracode_start.requires`, the minimum version to show beside `claude_version`. An unknown version may try. Only readers of older machines without this declaration compare versions locally. The Hub's `ultracode` feature is still required.
 
 Optional Session fields:
 
