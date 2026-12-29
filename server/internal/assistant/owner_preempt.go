@@ -15,7 +15,7 @@ import (
 )
 
 // turnInputKey carries what a send is to the turn it starts or joins, from a sender that knows better than the
-// message's source: an owner's start, a relay carrying the owner's words. s.call records it (turnDelivered).
+// message's source: an owner's start, a relay carrying the owner's words. s.call notes it in the turn book.
 type turnInputKey struct{}
 
 func withTurnInput(ctx context.Context, in turnctx.Input) context.Context {
@@ -36,7 +36,8 @@ func (s *Service) withTurn(ctx context.Context, conversation string) context.Con
 // newTurnID is a fresh intent id for a message of Persona's (proto.MessageSource.TurnID).
 func newTurnID() string { return "in_" + randomHex(8) }
 
-// turnDelivered: the send params went in (res), and in is what it is to its conversation's turn.
+// turnDelivered: in opened the conversation whose id the answer res brings, and it is what it is to that one's turn.
+// An input into a conversation known before the send is noted before the node has it (s.call).
 func (s *Service) turnDelivered(params any, res json.RawMessage, in *turnctx.Input) {
 	if in == nil {
 		return

@@ -3,13 +3,14 @@
 // notice). A tool reads it instead of asking the model who asked (RFC tool-contract-simplification §4.2): a turn the
 // owner started may start work at once, and its words and attachments are the owner's; any other turn's are not.
 //
-// Each input is recorded as it is accepted (Delivered), with its intent id: the app's client_msg_id for the owner's
-// message, the id Persona gave its own message (proto.MessageSource.TurnID). A turn begins when the conversation is
-// seen working (Started) and takes the inputs that came since the turn before ended; an input that comes while a turn
-// runs joins it (the runtimes read a message that comes mid-turn at the next tool boundary). One input of the owner's
-// makes the whole turn the owner's. A turn that starts with nothing new takes the inputs that came during the last
-// LateWindow of the turn before: those the model had no tool boundary left to read. An input that was accepted and then
-// refused is taken out again (Refused). The book is in memory only:
+// Each input is recorded as it goes to its computer (Delivered), with its intent id: the app's client_msg_id for the
+// owner's message, the id Persona gave its own message (proto.MessageSource.TurnID). A turn begins when the
+// conversation is seen working (Started) and takes the inputs that came since the turn before ended; an input that
+// comes while a turn runs joins it (the runtimes read a message that comes mid-turn at the next tool boundary), and one
+// that comes into a turn that has none is what started it. One input of the owner's makes the whole turn the owner's. A
+// turn that starts with nothing new, within Grace of the end of the turn before, takes the inputs that came during that
+// turn's last LateWindow: those the model had no tool boundary left to read. An input that did not go in is taken out
+// again (Refused). The book is in memory only:
 // after a restart a running turn is unknown until the next one, and a tool that needs the owner's word treats it as
 // not given. The Manager separately persists causal lineage at input and turn boundaries.
 package turnctx
@@ -177,11 +178,11 @@ func (b *Book) conv(key string) *conversation {
 	return c
 }
 
-// Delivered: input in was accepted into conversation key. It joins the turn that runs there, else it waits for the
-// next one.
-func (b *Book) Delivered(key string, in Input) {
+// Delivered: input in went into conversation key. It joins the turn that runs there, else it waits for the next one.
+// False: it was counted already, or nothing keeps it.
+func (b *Book) Delivered(key string, in Input) bool {
 	if b == nil || key == "" {
-		return
+		return false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -193,15 +194,20 @@ func (b *Book) Delivered(key string, in Input) {
 		in.Owner = &owner
 	}
 	if in.ID != "" && (seen(c.inputs, in.ID) && c.turn != nil && c.turn.Running || seen(c.pending, in.ID)) {
-		return // a retry of a send already counted
+		return false // a retry of a send already counted
 	}
 	if c.turn != nil && c.turn.Running {
+		// The first input of a turn that has none started it and was read: the turn was seen to run before the input was
+		// noted. One that joins a turn may come too late for that turn to read it.
+		if len(c.inputs) > 0 {
+			c.late = keepInputs(append(c.late, in))
+		}
 		c.inputs = keepInputs(append(c.inputs, in))
-		c.late = keepInputs(append(c.late, in))
 		*c.turn = contextOf(key, c.inputs, c.turn.Started, true)
-		return
+		return true
 	}
 	c.pending = keepInputs(append(c.pending, in))
+	return true
 }
 
 // Refused: input id, accepted into conversation key, did not go in. No turn has it, and none takes it.
@@ -224,8 +230,8 @@ func (b *Book) Refused(key, id string) {
 }
 
 // Started: conversation key began a new turn. It takes the inputs that came since the turn before ended, or when none
-// did, those that came in that turn's last LateWindow. A turn still running is taken for ended now: its end was
-// missed, and a turn that never ends must not lend its origin to the ones after it.
+// did and it begins within Grace of that end, those that came in that turn's last LateWindow. A turn still running is
+// taken for ended now: its end was missed, and a turn that never ends must not lend its origin to the ones after it.
 func (b *Book) Started(key string) { b.ObserveStart(key, true) }
 
 // ObserveStart returns the new turn for the visibility ledger. An initial or
@@ -244,21 +250,25 @@ func (b *Book) ObserveStart(key string, newTurn bool) (TurnContext, bool) {
 		}
 		c.turn.Running, c.ended = false, now
 	}
-	inputs := c.next()
+	inputs := c.next(now)
 	c.pending, c.late, c.inputs = nil, nil, inputs
 	t := contextOf(key, inputs, now, true)
 	c.turn = &t
 	return t, true
 }
 
-// next are the inputs a turn that starts now takes.
-func (c *conversation) next() []Input {
+// next are the inputs a turn that starts at now takes: those that wait for one, else, when it begins within Grace of
+// the end of the turn before, those that came too late for that one to read.
+func (c *conversation) next(now time.Time) []Input {
 	if len(c.pending) > 0 {
 		return c.pending
 	}
+	if c.ended.IsZero() || now.Sub(c.ended) > Grace {
+		return nil
+	}
 	var late []Input
 	for _, in := range c.late {
-		if !c.ended.IsZero() && c.ended.Sub(in.At) <= LateWindow {
+		if c.ended.Sub(in.At) <= LateWindow {
 			late = append(late, in)
 		}
 	}
@@ -326,7 +336,7 @@ func (b *Book) Unanswered(key string) []Unanswered {
 	running := c.turn != nil && c.turn.Running
 	inputs := c.inputs
 	if !running {
-		inputs = c.next()
+		inputs = c.next(b.clock())
 	}
 	var out []Unanswered
 	for _, in := range inputs {

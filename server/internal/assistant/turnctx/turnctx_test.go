@@ -235,6 +235,51 @@ func TestARefusedMessageIsInNoTurn(t *testing.T) {
 	theirs("sent again under its id", true)
 }
 
+// The computer may be seen working before the input that started its turn is noted: that input was read, so no later
+// turn takes it as one that came too late.
+func TestTheInputThatStartedATurnIsNotLate(t *testing.T) {
+	b, c := newBook()
+	b.Started("c")
+	b.Delivered("c", owner("m1", "start the build"))
+	if got, ok := b.Current("c"); !ok || !got.ByOwner() || got.TurnID != "m1" {
+		t.Fatalf("the turn it started: %+v %v", got, ok)
+	}
+	c.add(time.Second)
+	b.Ended("c")
+	c.add(time.Second)
+	b.Started("c")
+	if got, _ := b.Current("c"); got.ByOwner() || got.TurnID != "" {
+		t.Fatalf("the next turn: %+v", got)
+	}
+}
+
+// What came too late for a turn starts only a turn that begins within Grace of its end, as Unanswered says.
+func TestLateInputsStartOnlyATurnThatFollowsAtOnce(t *testing.T) {
+	b, c := newBook()
+	b.Delivered("c", persona("s1", Supervision))
+	b.Started("c")
+	b.Delivered("c", owner("late", "came as it finished"))
+	b.Ended("c")
+	c.add(Grace + time.Second)
+	waits(t, b, "once no turn followed")
+	b.Started("c")
+	if got, _ := b.Current("c"); got.ByOwner() || got.TurnID != "" {
+		t.Fatalf("a turn long after: %+v", got)
+	}
+}
+
+// Delivered says whether it counted the input, so that a send that did not go in takes back only its own note.
+func TestARetryIsNotCountedTwice(t *testing.T) {
+	b, _ := newBook()
+	if !b.Delivered("c", owner("m1", "hi")) || b.Delivered("c", owner("m1", "hi")) {
+		t.Fatal("waiting for its turn")
+	}
+	b.Started("c")
+	if b.Delivered("c", owner("m1", "hi")) {
+		t.Fatal("in its turn")
+	}
+}
+
 func TestAnIdleConversationIsForgotten(t *testing.T) {
 	b, c := newBook()
 	b.Delivered("old", owner("m1", "hi"))

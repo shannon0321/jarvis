@@ -992,6 +992,11 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		sid, _ := fields["session_id"].(string)
 		runDelivered = s.supervise.runs.OfferTurn(s.sessionKey(device, sid), targets, supervision.DeliveryReceipts(ctx), supervision.MidTurn(ctx), time.Now())
 	}
+	// The turn book hears of the input before the node does: the node may report the turn it starts before it answers.
+	noted := false
+	if turnIn != nil && session != "" {
+		s.turnMoved(session, func() { noted = s.turnCtx.Delivered(session, *turnIn) })
+	}
 	res, err := s.callDevice(cctx, p)
 	if sessionSend || method == DeviceAssistantSend {
 		preempt.TraceSend(s.logf, params, err == nil)
@@ -999,6 +1004,9 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	mayHaveDelivered := err == nil || sendUnknown(err)
 	if admitted {
 		s.settleCausalInput(context.WithoutCancel(ctx), device, session, input, mayHaveDelivered)
+	}
+	if noted && !mayHaveDelivered {
+		s.turnMoved(session, func() { s.turnCtx.Refused(session, turnIn.ID) })
 	}
 	if runDelivered != nil {
 		if u := runDelivered(err == nil); len(u.Targets) > 0 {
@@ -1018,7 +1026,9 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	if err == nil {
 		s.supervisedWriteDelivered(ctx, device, method, params)
 		round.Sent(&s.preempt, res, time.Now())
-		s.turnDelivered(params, res, turnIn)
+		if session == "" {
+			s.turnDelivered(params, res, turnIn)
+		}
 		if session == "" && turnIn != nil && inputDelivered(res) {
 			var out struct {
 				SessionID string `json:"session_id"`
