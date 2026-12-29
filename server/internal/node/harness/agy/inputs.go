@@ -14,31 +14,33 @@ import (
 
 const inputPath = ".persona-inputs.json"
 
-type clientInput struct {
-	At time.Time `json:"at"`
-	ID string    `json:"client_msg_id"`
+// ClientInput ties the delivery and its admission into a running prompt to the exported input.
+type ClientInput struct {
+	Steer bool      `json:"steer,omitempty"`
+	At    time.Time `json:"at"`
+	ID    string    `json:"client_msg_id"`
 }
 
-func readClientInputs(brain *os.Root) (map[int]clientInput, error) {
+func readClientInputs(brain *os.Root) (map[int]ClientInput, error) {
 	f, err := openRootFile(brain, inputPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return make(map[int]clientInput), nil
+		return make(map[int]ClientInput), nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	var inputs map[int]clientInput
+	var inputs map[int]ClientInput
 	err = json.NewDecoder(io.LimitReader(f, maxOverlayBytes)).Decode(&inputs)
 	if inputs == nil && err == nil {
-		inputs = make(map[int]clientInput)
+		inputs = make(map[int]ClientInput)
 	}
 	return inputs, err
 }
 
-// RecordClientInput associates a native step with the id of the input
+// RecordClientInput associates a native step with the input and delivery mode
 // observed by the controller. The native stamp distinguishes reused indices.
-func (ref Ref) RecordClientInput(index int, at time.Time, id string) error {
+func (ref Ref) RecordClientInput(index int, value ClientInput) error {
 	brain, err := ref.open()
 	if err != nil {
 		return err
@@ -48,7 +50,6 @@ func (ref Ref) RecordClientInput(index int, at time.Time, id string) error {
 	if err != nil {
 		return err
 	}
-	value := clientInput{At: at, ID: id}
 	if inputs[index] == value {
 		return nil
 	}
@@ -78,22 +79,26 @@ func writeMetadata(brain *os.Root, path string, data any) error {
 	return brain.Rename(tmp, path)
 }
 
-func annotateInputs(steps []agyStep, inputs map[int]clientInput) []agyStep {
+func annotateInputs(steps []agyStep, inputs map[int]ClientInput) []agyStep {
 	if len(inputs) == 0 {
 		return steps
 	}
 	out := append([]agyStep(nil), steps...)
 	for i := range out {
 		s := &out[i]
-		if s.nativeClientID || s.ClientMsgID != "" || s.Type != "USER_INPUT" {
+		if StepType(s.Type) != "USER_INPUT" {
 			continue
 		}
 		in, ok := inputs[s.seq-1]
-		if ok && in.ID != "" && !in.At.IsZero() && in.At.Unix() == nativeTime(s.CreatedAt).Unix() {
-			s.ClientMsgID = in.ID
-			key := strconv.Itoa(s.seq) + "/" + in.ID
-			s.record = mixHash(s.record, sha256.Sum256([]byte(key)))
+		if !ok || in.At.IsZero() || in.At.Unix() != nativeTime(s.CreatedAt).Unix() {
+			continue
 		}
+		if s.nativeClientID && (!in.Steer || s.ClientMsgID != in.ID) {
+			continue
+		}
+		s.ClientMsgID, s.steer = in.ID, in.Steer
+		key := strconv.Itoa(s.seq) + "/" + strconv.FormatBool(in.Steer) + "/" + in.ID
+		s.record = mixHash(s.record, sha256.Sum256([]byte(key)))
 	}
 	return out
 }

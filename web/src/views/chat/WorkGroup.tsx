@@ -16,7 +16,7 @@ import type { Item, SessionLive } from "../../lib/types";
 import { parseRetryAPIError } from "../../lib/api-errors";
 import type { ArtifactFacet } from "../../lib/turn-model-wire";
 import { personaCall } from "../../lib/turn-labels";
-import { commandCallName, dispatchedTasks, groupHeading, groupSummary, groupOpens, isCommandCall, isSubagentCall, namedCalls, nodeHasStepId, onlyCommand, toolDurationMs, tsMs, workDuration, type Activity, type Todo, type ToolStep, type WorkGroupNode, type WorkLineStyle, type WorkNode } from "../../lib/work-groups";
+import { commandCallName, dispatchedTasks, groupHeading, groupSummary, groupOpens, isCommandCall, isSubagentCall, namedCalls, onlyCommand, toolDurationMs, tsMs, workDuration, type Activity, type Todo, type ToolStep, type WorkGroupNode, type WorkLineStyle, type WorkNode } from "../../lib/work-groups";
 import { presentWorkStep, type StepPresentation } from "../../lib/work-step";
 import type { WorkCallOutcomes } from "../../lib/work-actions";
 import type { WorkflowCalls } from "../../lib/workflows";
@@ -244,16 +244,12 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
   // a line with a name of its own stands for that task, and lights up for those it handed out as well
   const anchor = useTaskAnchor(head?.task ?? primary?.id, head?.label ?? primary?.verb ?? t("cockpit.anchor_dispatch"), p.turnStart,
     head ? tasks.map(({ id }) => id) : primary?.linked);
-  const { heading: summary, handedOut, calls: counted, lead, outcomes, unresolvedIds, unresolvedFailures } = useMemo(() => groupSummary(g, p.calls, p.failedAgents, !head && tasks.length > 1), [g, p.calls, p.failedAgents, tasks.length, head]);
-  const orderedChildren = useMemo(() => {
+  const { heading: summary, handedOut, calls: counted, lead, outcomes, unresolvedFailures } = useMemo(() => groupSummary(g, p.calls, p.failedAgents, !head && tasks.length > 1), [g, p.calls, p.failedAgents, tasks.length, head]);
+  const children = useMemo(() => {
     // handed out in several, each task has a line of its own over these steps; a call that is not settled still says how it stands
     const named = new Set(anchors.length > 1 ? tasks.flatMap(({ step }) => step ?? []) : []);
-    const own = named.size ? g.children.filter((child) => child.kind !== "step" || !named.has(child.step.id)) : g.children;
-    if (!unresolvedIds.size) return own;
-    const pinned = own.filter((child) => nodeHasStepId(child, unresolvedIds));
-    const rest = own.filter((child) => !nodeHasStepId(child, unresolvedIds));
-    return [...pinned, ...rest];
-  }, [g.children, unresolvedIds, tasks, anchors.length]);
+    return named.size ? g.children.filter((child) => child.kind !== "step" || !named.has(child.step.id)) : g.children;
+  }, [g.children, tasks, anchors.length]);
   const atWork = useHelpers(p.mid, p.sid, p.turnStart, g.live && ofSubagents(g));
   const taskHeading = primary?.name && (primary.linked || primary.verb === t("cockpit.anchor_added")) ? `${primary.verb} · ${primary.name}` : undefined;
   // while it is at work the line names the call it is about, on an Agent's page with that call's own time while it runs
@@ -275,7 +271,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
   // the row says what kinds of work it did; its hover title adds how many calls ran, unless the row already says it
   const says = head ? [head.label, head.name, head.word, summary].filter(Boolean).join(" · ") : heading;
   const title = counted && !says.includes(counted) ? `${says} · ${counted}` : says;
-  const opens = Boolean(head?.said) || groupOpens(g) && orderedChildren.length > 0;
+  const opens = Boolean(head?.said) || groupOpens(g) && children.length > 0;
   const press = opens || head?.onGo;
   const open = opened && opens;
   const toggle = () => {
@@ -360,7 +356,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
         >
           {head?.said && <div className="px-1.5 pt-1 pb-2">{head.said}</div>}
           {/* a call without its result spins while the exchange runs, in a finished stretch too (it may still be going) */}
-          <WorkNodes scope={key} nodes={orderedChildren} p={inside} live={p.turnLive ?? g.live} />
+          <WorkNodes scope={key} nodes={children} p={inside} live={p.turnLive ?? g.live} />
           {g.live && <LiveThinking mid={p.mid} sid={p.sid} />}
         </div>
       </Collapse>

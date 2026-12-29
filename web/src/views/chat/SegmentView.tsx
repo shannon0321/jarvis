@@ -9,6 +9,7 @@ import { nestingKey, withNestedSubagents } from "../../lib/tasks";
 import { turnImages } from "../../lib/turn-images";
 import { aboutTasks, isOwnMessage, isSupervisionWake, segmentInput, taskOf, type SegmentInput } from "../../lib/turn-input";
 import { stepPosition, type Context, type Segment, type UserMessage } from "../../lib/timeline-types";
+import { reportStartsWork } from "../../lib/turn-supervision";
 import { usageKey } from "../../lib/turn-usage";
 import type { Item } from "../../lib/types";
 import { ENGINE_SWITCH_KIND } from "../../lib/engine-switch";
@@ -355,8 +356,8 @@ export const SegmentView = memo(function SegmentView({
   const working = live && !compacting;
   const shared = useRef<WorkNode[]>([]);
   const input = segmentInput(seg, trace);
-  // a report that came in is the head of the stretch it started, from before that has a step: one line, not two
-  const reported = input.kind === "source" && isSupervisionWake(input.message) ? `report-${input.message.id}` : "";
+  const report = input.kind === "source" && isSupervisionWake(input.message) ? input.message : undefined;
+  const reported = useMemo(() => report && reportStartsWork(report, steps) ? `report-${report.id}` : "", [report, steps]);
   const nodes = useMemo(() => {
     const made = workBlocks(steps, { live: working, turnStart, streaming: newWords, agentPlan: trace ? undefined : agentPlan?.todos.length ? agentPlan.id : "" });
     if (reported) {

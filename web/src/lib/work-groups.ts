@@ -491,12 +491,6 @@ function collectGroupSteps(g: WorkGroupNode): Step[] {
   return out;
 }
 
-export function nodeHasStepId(node: WorkNode, ids: ReadonlySet<string>): boolean {
-  if (!ids.size) return false;
-  if (node.kind === "step") return ids.has(node.step.id);
-  return node.children.some((child) => nodeHasStepId(child, ids));
-}
-
 /** A call that launched a subagent, and not a later word to one (wait, send, close). */
 export function isSubagentCall(step: Step): step is ToolStep {
   if (step.kind !== "tool") return false;
@@ -691,7 +685,6 @@ export function groupSummary(g: WorkGroupNode, outcomes: WorkCallOutcomes = reco
     handedOut: named.get("dispatch") ?? (work.has("dispatch") ? say(["dispatch"]) : undefined),
     calls,
     outcomes,
-    unresolvedIds,
     unresolvedFailures: unresolvedIds.size,
     lead: agentFailures
       ? "warning" as const

@@ -27,25 +27,31 @@ function dispatchReasonText(kind: DispatchFailureReasonKind): string {
   }
 }
 
-export function HealedDispatchRow({
+export function DispatchFailureRow({
+  healed,
+  refusal,
   kind = "generic",
   raw,
   data,
 }: {
+  healed: boolean;
+  refusal?: string;
   kind?: DispatchFailureReasonKind;
   raw?: string;
   data?: Record<string, string | undefined>;
 }) {
   const [open, setOpen] = useState(false);
   useAssistantName(); // its row is memoized, which a new name does not reach
-  const label = kind === "generic"
-    ? t("assistant-tasks.dispatch_healed")
-    : t("assistant-tasks.dispatch_healed_reason", { reason: dispatchReasonText(kind) });
+  const reason = kind === "generic" && refusal ? refusal : dispatchReasonText(kind);
+  const label = healed
+    ? kind === "generic" ? t("assistant-tasks.dispatch_healed") : t("assistant-tasks.dispatch_healed_reason", { reason })
+    : t("assistant-tasks.plan_failed_reason", { reason });
   return (
-    <div {...data} data-work-healed="true" className="flex w-full min-w-0 flex-col px-1.5 py-1 text-left">
+    <div {...data} data-work-process-card data-work-healed={healed || undefined} data-work-unresolved={!healed || undefined}
+      className="flex w-full min-w-0 flex-col px-1.5 py-1 text-left">
       <div className="flex min-h-[26px] min-w-0 items-center gap-2 text-label text-ink-3">
-        <Icon name="retry" size={13} className="shrink-0 text-ink-3" />
-        <span data-work-healed-label className="min-w-0 truncate">{label}</span>
+        {healed ? <Icon name="retry" size={13} className="shrink-0" /> : <Icon name="warning" size={15} className="shrink-0 text-red" />}
+        <span data-work-process-title data-work-healed-label={healed || undefined} className="min-w-0 truncate">{label}</span>
         {raw && (
           <button
             type="button"
@@ -78,11 +84,7 @@ export function WorkToolCard({ operation, healed }: { operation: Extract<WorkOpe
   const badge = t("assistant-tasks.work_dispatch");
   if (operation.outcome === "failed") {
     if (failureKind === "offered") return <WorkProcessCard lead={<Icon name="todo" size={15} />} badge={badge} title={dispatchReasonText(failureKind)} preview={raw} data={data} />;
-    if (healed) return <HealedDispatchRow kind={failureKind} raw={raw} data={data} />;
-    // a refusal no code words shows its own reason rather than a generic one
-    const reason = failureKind === "generic" && refusal ? refusal : dispatchReasonText(failureKind ?? "generic");
-    return <WorkProcessCard lead={<Icon name="warning" size={15} className="text-red" />} badge={badge} title={t("assistant-tasks.plan_failed_reason", { reason })}
-      preview={raw} data={{ ...data, "data-work-unresolved": "true" }} />;
+    return <DispatchFailureRow key={operation.id} healed={!!healed} kind={failureKind} refusal={refusal} raw={raw} data={data} />;
   }
   const status = operation.outcome === "pending" ? t("lib-work-groups.in_progress")
     : operation.outcome === "unknown" ? t("chat-a2acard.unknown") : undefined;

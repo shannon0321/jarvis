@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -700,6 +701,68 @@ func decodeInventoryRow(t *testing.T, r *Runtime, id string) row {
 		t.Fatal(err)
 	}
 	return rows[id]
+}
+
+func TestGoldenHistoryRecordsWhichInputSteeredARunningPrompt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		defer f.close()
+		id, agent := f.started(t, nil)
+		raw, err := os.ReadFile("testdata/mid_turn.jsonl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.SplitAfter(string(raw), "\n")
+		path := transcriptPath(f.data, fixtureConversation, "transcript_full.jsonl")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, input := range []struct {
+			client string
+			end    int
+		}{{"decision", 3}, {"report", 9}, {"owner", 10}} {
+			send := f.call(t, "session.send", id, map[string]any{"text": input.client, "client_msg_id": input.client})
+			agent.expect(t, acp.MethodSessionPrompt)
+			if err := os.WriteFile(path, []byte(strings.Join(lines[:input.end], "")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := send.wait(t); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+		history, err := agy.New(agy.Dependencies{}).Read(agy.Ref{Root: f.data, Conversation: fixtureConversation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Main replays the same item stream in SupervisionReportCard.test.tsx.
+		var inputs []string
+		var wire strings.Builder
+		encoder := json.NewEncoder(&wire)
+		for _, item := range agy.LightItems(history.Items()) {
+			if item.Facets.Input != nil {
+				inputs = append(inputs, item.ClientMsgID+"/"+item.Facets.Input.Via+"/"+item.Facets.TurnID)
+				item.Injected = prompts.DisplayInjection(item)
+				item.Source = prompts.ItemSource(item)
+			}
+			if err := encoder.Encode(item); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !slices.Equal(inputs, []string{"decision/typed/t0", "report/steer/t3", "owner/steer/t9"}) {
+			t.Fatalf("input order, delivery and native turns = %v", inputs)
+		}
+		const golden = "testdata/mid_turn.golden.jsonl"
+		if os.Getenv("UPDATE_GOLDEN") == "1" {
+			if err := os.WriteFile(golden, []byte(wire.String()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if want, err := os.ReadFile(golden); err != nil || wire.String() != string(want) {
+			t.Fatalf("mid-turn transcript differs from %s (regenerate with UPDATE_GOLDEN=1): %v", golden, err)
+		}
+	})
 }
 
 func TestInputWhileWorkingSteersAndBecomesTheNextTurn(t *testing.T) {

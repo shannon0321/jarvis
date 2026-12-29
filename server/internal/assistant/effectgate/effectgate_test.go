@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type grants map[string]bool // action -> covered
@@ -70,6 +72,9 @@ func TestAdmitHoldsEachPhaseToItsShape(t *testing.T) {
 		{"verify with effects", Task{Phase: PhaseVerify, Effects: []string{Merge}}, "wait on the outcome of a check"},
 	} {
 		err := g.Admit(t.Context(), c.task)
+		if proto.WorkRefusalCode(err) != proto.WorkErrorInvalidArguments {
+			t.Errorf("%s: dispatch refusal code = %q", c.name, proto.WorkRefusalCode(err))
+		}
 		if err == nil || !strings.Contains(err.Error(), c.kind) || !strings.Contains(err.Error(), "require_accepted_after") {
 			t.Errorf("%s: %v", c.name, err)
 		}

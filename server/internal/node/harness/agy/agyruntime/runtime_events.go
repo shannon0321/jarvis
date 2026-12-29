@@ -40,6 +40,7 @@ type turn struct {
 	cursor  *turnCursor // nil: the CLI started the work itself
 	input   int64       // native step index of its user input; -1 until exported
 	inputAt time.Time
+	steer   bool // this prompt joined a running generation, even if it ended before export
 	started bool
 	rev     uint32
 
@@ -98,6 +99,7 @@ func (r *Runtime) prompt(ctx context.Context, id string, n *native, cursor *turn
 		t.calls, t.generation, t.took = wake.calls, wake.generation, wake
 		r.dropWakeLocked(id)
 	}
+	t.steer = taken != nil || t.took != nil
 	r.turns[id] = append(r.turns[id], t)
 	r.mu.Unlock()
 	replied := make(chan error, 1)
@@ -299,9 +301,12 @@ func (r *Runtime) applyInput(id string, t *turn, index int64, at time.Time) {
 	}
 	r.mu.Unlock()
 	r.traceInput(t, "applied")
-	if t.cursor.ClientMessage != "" && r.cfg.Data != "" {
+	if (t.cursor.ClientMessage != "" || t.steer) && r.cfg.Data != "" {
 		ref := agy.Ref{Root: r.dataFor(t.n.conversation), Conversation: t.n.conversation}
-		if err := ref.RecordClientInput(int(index), at, t.cursor.ClientMessage); err != nil {
+		t.n.inputMu.Lock()
+		err := ref.RecordClientInput(int(index), agy.ClientInput{At: at, ID: t.cursor.ClientMessage, Steer: t.steer})
+		t.n.inputMu.Unlock()
+		if err != nil {
 			r.cfg.Logf("agy: save native input annotation: %v", err)
 		}
 	}

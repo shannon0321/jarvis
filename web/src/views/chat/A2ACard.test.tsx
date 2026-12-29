@@ -775,6 +775,30 @@ describe("Work process cards", () => {
     expect(healed.querySelector("[data-raw-error-text]")?.textContent).toContain("should be at most 300 characters");
   });
 
+  it("keeps a validation example behind an explicit details button when the same plan is retried", () => {
+    const error = 'Task plan rejected (written=false). Nothing was written.\n- task 1: An effect task needs after naming verify tasks. Example: [{"title":"Check"}]';
+    const plan = { title: "Publish" };
+    const [seg] = segments([
+      { id: "attempt", seq: 1, role: "assistant", kind: "tool_use", tool_use_id: "attempt", tool_name: "task_plan", tool_input: { tasks: [plan] } },
+      { id: "failure", seq: 2, role: "user", kind: "tool_result", tool_use_id: "attempt", is_error: true, text: error },
+      { id: "retry", seq: 3, role: "assistant", kind: "tool_use", tool_use_id: "retry", tool_name: "task_plan", tool_input: { tasks: [{ ...plan, after: ["todo_check"] }] } },
+      { id: "success", seq: 4, role: "user", kind: "tool_result", tool_use_id: "retry", text: "Queued 1 task for dispatch:",
+        work_receipt: { v: 1, tool: "task_plan", plan_id: "plan_docs", count: 1, todo_ids: ["todo_publish"] } },
+    ]);
+    act(() => root.render(<ChatContext.Provider value={baseCtx("assistant")}>
+      <SegmentView seg={seg} live={false} mid="box" sid="caller-session" expandFold={async () => true} />
+    </ChatContext.Provider>));
+    const group = openWork();
+    const rejected = group.querySelector('[data-work-unresolved]')!;
+    expect(rejected.textContent).not.toMatch(/verify tasks|Example:|written=false/);
+    const details = rejected.querySelector<HTMLButtonElement>("[data-raw-error-toggle]")!;
+    expect(details.getAttribute("aria-expanded")).toBe("false");
+    act(() => details.click());
+    expect(rejected.querySelector("[data-raw-error-text]")?.textContent).toBe(error);
+    act(() => details.click());
+    expect(rejected.textContent).not.toContain("Example:");
+  });
+
   it("names a refused plan's reason by its refusal code", () => {
     const when = "2026-11-19T08:00:00Z";
     const [seg] = segments([
@@ -812,7 +836,7 @@ describe("Work process cards", () => {
     expect(card.textContent).toContain("free Agent know0001 on box");
   });
 
-  it("pins truly unresolved dispatch failures to the top of both the collapsed heading and expanded steps", () => {
+  it("leads with unresolved dispatch failures in the heading and keeps the steps in order", () => {
     const when = "2026-11-19T08:00:00Z";
     const [seg] = segments([
       { id: "read", seq: 1, ts: when, role: "assistant", kind: "tool_use", tool_use_id: "r1", tool_name: "Read", tool_input: { file_path: "src/app.ts" } },
@@ -827,9 +851,10 @@ describe("Work process cards", () => {
     const group = openWork();
     expect(group.getAttribute("data-work-unresolved-failure")).toBe("1");
     expect(group.querySelector("[data-work-heading]")?.textContent).toBe("1 项任务没派出去 · 查看了文件");
-    const firstCard = group.querySelector("[data-work-detail] [data-work-unresolved='true'], [data-work-detail] [data-action-row]");
-    expect(firstCard?.getAttribute("data-work-tool")).toBe("task_plan");
-    expect(firstCard?.textContent).toContain("任务没派出去：这一步必须你本人确认，Persona 不能代点");
+    const steps = group.querySelectorAll("[data-work-detail] [data-work-unresolved='true'], [data-work-detail] [data-action-row]");
+    expect(steps[0].hasAttribute("data-action-row")).toBe(true);
+    expect(steps[1].getAttribute("data-work-tool")).toBe("task_plan");
+    expect(steps[1].textContent).toContain("任务没派出去：这一步必须你本人确认，Persona 不能代点");
   });
 
   it("folds a failed dispatch that a later message to the same Agent in the turn healed, even after words between them", () => {

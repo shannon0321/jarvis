@@ -219,7 +219,7 @@ type generation struct {
 	overlayFile os.FileInfo
 	overlay     overlay
 	inputFile   os.FileInfo
-	inputs      map[int]clientInput
+	inputs      map[int]ClientInput
 	fork        *atomic.Bool // the parent projection's append lease also identifies its snapshot
 	effective   []agyStep
 	projection  *Projection
@@ -485,6 +485,9 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, mark *watchM
 		}
 		if ovFile != nil {
 			micros = max(micros, ovFile.ModTime().UnixMicro())
+		}
+		if inputFile != nil {
+			micros = max(micros, inputFile.ModTime().UnixMicro())
 		}
 		h.rev = (1 << 51) + max(0, micros)
 		if sameSnapshot {

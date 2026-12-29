@@ -14,7 +14,7 @@ import { Icon } from "../../ui/icons";
 import { WorkProcessCard } from "../../ui/WorkProcessCard";
 import { decodeSessionAddress, resolveA2ASession } from "../../lib/session-address";
 import type { WorkOperation } from "../../lib/work-operation";
-import { HealedDispatchRow } from "./WorkToolCard";
+import { DispatchFailureRow } from "./WorkToolCard";
 
 /** What to check after a refused send: by its refusal code, else the code its words name (legacySendRefusal). */
 /** What a refused send says: its code's copy, else why it was refused, else what to check. */
@@ -86,7 +86,7 @@ export const A2ACard = memo(function A2ACard({ operation, mid, healed }: {
   // a send a later one of the same turn healed (reconcileDispatchSteps): one muted line, never a failure card
   if (healed && (status === "failed" || status === "expired") && !uncertain) {
     return (
-      <HealedDispatchRow
+      <DispatchFailureRow healed
         kind={operation.failureKind}
         raw={call.error ?? operation.raw}
         data={{

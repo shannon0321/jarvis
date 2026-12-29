@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
+import { transcriptItems } from "../../lib/item-upserts";
+import { loadPages } from "../../lib/lazy-page";
 import { chatLines } from "../../lib/chat-lines";
 import type { ConversationRole } from "../../lib/conversation-role";
 import story from "../../../../spec/fixtures/cockpit/asked_owner.json";
@@ -37,6 +39,7 @@ const task = (criteria: number): Todo => ({ id: "todo_oncall", title: "Ask both 
 const PROTOCOL = /Cut to fit|spec_rev|Evidence ref|independent checks|Needs verification|How to handle|source=|session_id|agent-0001|persona-|omitted|\(\+/u;
 
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
+beforeAll(async () => { await loadPages(); }, 60_000);
 beforeEach(() => { vi.useFakeTimers({ now: Date.parse(at) }); forgetExpanded(); held.openTask.mockClear(); held.todos = [task(2)]; host = document.body.appendChild(document.createElement("div")); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
 
@@ -234,6 +237,79 @@ const converse = async (role: ConversationRole, ...items: Partial<Item>[]) => {
 /** The server's own sample of a message. */
 const sample = (name: string) => readFileSync(join(__dirname, `../../../../server/internal/assistant/testdata/prompts/${name}.golden`), "utf8");
 const MARKED: Partial<Item> = { source: { kind: "supervision" }, injected: { kind: "system", state: "supervise", level: "triage", line: "督办：1 个派出去的任务要处理" } };
+
+// A decision, a report during its tool loop, then an owner message before the final reply.
+const replay = transcriptItems(readFileSync(join(__dirname,
+  "../../../../server/internal/node/harness/agy/agyruntime/testdata/mid_turn.golden.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)));
+
+it.each(["en", "zh-Hans"] as const)("keeps mixed work outside the incoming report in native order (%s)", async (lang) => {
+  await initI18n(lang);
+  try {
+    await converse("main", ...replay);
+    const segments = host.querySelectorAll("[data-segment]");
+    expect(segments).toHaveLength(3);
+    expect(segments[2].textContent).toContain("What changed?");
+    expect(segments[1].textContent).toContain("Select cover image");
+    const report = segments[1].querySelector("[data-supervision-report]")!;
+    press("[data-supervision-report] " + OPEN);
+    expect(report.textContent).toContain("Waiting for a color choice.");
+    expect(report.querySelector("[data-verdict]")?.getAttribute("data-verdict")).toBe("steer");
+    expect(report.querySelector("[data-work-duration], [data-thinking], [data-work-operation]")).toBeNull();
+    const work = segments[1].querySelector<HTMLElement>('[data-group-id^="work-"]')!;
+    act(() => work.querySelector("button")!.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const steps = [...work.querySelectorAll<HTMLElement>("[data-thinking], [data-work-operation]")];
+    expect(steps.map(row => row.dataset.workOutcome ?? row.textContent)).toEqual([
+      "Retry with the missing summary.", "failed", "delivered", "Wait for the check.", "accepted",
+    ]);
+    const failure = steps[1];
+    expect(failure.textContent).toContain(t("assistant-tasks.dispatch_reason_invalid_params"));
+    expect(failure.textContent).not.toMatch(/written=false|part_of|Example:|verify tasks/);
+    expect(failure.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+    act(() => failure.querySelector("button")!.click());
+    expect(failure.textContent).toContain('Example: [{"title":"Check the guide"');
+  } finally {
+    await initI18n("zh-Hans");
+  }
+});
+
+it.each([
+  ["envelope", "plan"], ["envelope", "task"], ["heading", "plan"], ["heading", "task"],
+])("keeps earlier mixed work separate with report IDs in the %s and parent on the %s", async (report, parent) => {
+  const earlier = replay.map(item => {
+    if (item.source?.kind === "supervision") {
+      const text = report === "heading" ? item.text!.slice(item.text!.indexOf("1. Task")) : item.text;
+      return { ...item, text, facets: { ...item.facets, input: { via: "typed" } } };
+    }
+    const args = item.tool_input;
+    if (parent === "task" && args?.part_of && Array.isArray(args.tasks)) {
+      const { part_of, tasks, ...rest } = args;
+      return { ...item, tool_input: { ...rest, tasks: tasks.map(task => ({ ...task, part_of })) } };
+    }
+    return item;
+  });
+  await converse("main", ...earlier);
+  expect(host.querySelectorAll("[data-segment]")).toHaveLength(3);
+  expect(one("[data-supervision-report] [data-work-name]")?.textContent).toContain("Select cover image");
+  expect(one("[data-supervision-report] [data-work-duration]")).toBeNull();
+  expect(host.querySelectorAll('[data-group-id^="work-"]')).toHaveLength(2);
+});
+
+it.each(["steer", "queued", "typed"])("only a report that starts work heads its steps (%s)", async (via) => {
+  const report = { ...MARKED, text: STOPPED_REPORT, facets: { input: { via } } };
+  await converse("main", report, { role: "assistant", kind: "thinking", text: "Consider the response." });
+  press("[data-supervision-report] " + OPEN);
+  expect(Boolean(one("[data-supervision-report] [data-thinking]"))).toBe(via === "typed");
+  expect(host.querySelectorAll("[data-work-group]")).toHaveLength(via === "typed" ? 1 : 2);
+});
+
+it("keeps a queued report separate from an unrelated send, including its status", async () => {
+  await converse("main", { ...MARKED, text: STOPPED_REPORT, queued: true },
+    { role: "assistant", kind: "tool_use", tool_name: "mcp__persona__agent_send", tool_use_id: "send", tool_input: { session_id: "other", text: "Continue" } },
+    { kind: "tool_result", tool_use_id: "send", text: "Sent." });
+  expect(host.querySelectorAll("[data-work-group]")).toHaveLength(2);
+  expect(one("[data-supervision-report] [data-verdict]")?.dataset.verdict).toBe("heartbeat");
+});
 
 it.each(["main", "supervisor", "agent"] as const)("is the same line wherever the supervising is done, with a reason for each signal the server knows: %s", async (role) => {
   held.todos = [];

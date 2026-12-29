@@ -74,7 +74,7 @@ type Task struct {
 // its worker's to read: the command boundary (Decide) holds a verify task to checking.
 func (g *Gate) Admit(ctx context.Context, t Task) error {
 	refuse := func(kind string, actions []string) error {
-		return errors.New(prompts.RenderEffectSplit(prompts.EffectSplit{Kind: kind, Actions: actions}))
+		return proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New(prompts.RenderEffectSplit(prompts.EffectSplit{Kind: kind, Actions: actions})))
 	}
 	switch t.Phase {
 	case PhaseVerify:

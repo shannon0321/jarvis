@@ -78,9 +78,10 @@ type native struct {
 	// reaped: the reaper stopped it for idleness (idle.go). Under Runtime.mu.
 	reaped bool
 
-	mu    sync.Mutex
-	model string
-	mode  string
+	inputMu sync.Mutex // concurrent prompts update the same input annotations file
+	mu      sync.Mutex
+	model   string
+	mode    string
 	// forks are the conversations this connection forked: the CLI may still
 	// report on them here after they were handed to servers of their own.
 	forking int

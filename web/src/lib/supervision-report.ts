@@ -3,7 +3,7 @@
 // criterion are read out of it, and every other line of the template stays behind.
 import { t } from "../i18n";
 import { isLegacySupervisionReport, isSupervisionEnvelope, isSupervisorBrief } from "./injected-compat";
-import { parsePersonaEnvelope, stripLeadingContexts } from "./injected-envelope";
+import { supervisionSections } from "./supervision-sections";
 import { blocksSyntheticInput, isRolloverBriefSource, sourceMetadata } from "./message-source";
 import type { ChatLine, UserMessage } from "./timeline-types";
 import { isSupervisionWake } from "./turn-input";
@@ -159,16 +159,12 @@ function readBlock(block: string) {
 
 /** The Agent session IDs named in each entry of a supervision wake (`session_id=...`), aligned with `supervisionReport`. */
 export function supervisionReportSessions(raw: string): string[][] {
-  const rest = stripLeadingContexts(raw), text = rest.trim(), envelope = parsePersonaEnvelope(text);
-  const body = (envelope?.body ?? rest).split(/^\s*How to handle (?:this signal|these signals):/m, 1)[0];
-  const headings = [...body.matchAll(/^\d+\. (?:Task|Worker to-do) “(.+?)” \(([^,\n)]+), signals?=([^)\n]+)\)(?::\s*([^\n]+))?/gm)];
-  return headings.slice(0, 32).map((entry, index) => {
-    const block = body.slice(entry.index! + entry[0].length, headings[index + 1]?.index);
+  return supervisionSections(raw).sections.map(({ reason, block }) => {
     const out = new Set<string>();
     const scan = (line: string) => {
       for (const [, sid] of line.matchAll(/\bsession_id=(\S+)/gu)) out.add(sid.replace(/[.,;:)]+$/u, ""));
     };
-    scan(entry[4] ?? "");
+    scan(reason);
     for (const line of block.split("\n")) {
       const trimmed = line.trim();
       if (WORDS.test(trimmed) || EVIDENCE.test(trimmed)) break;
@@ -181,31 +177,25 @@ export function supervisionReportSessions(raw: string): string[][] {
 /** Read the visible report before the template's handling instructions. The envelope gives the durable links. */
 export function supervisionReport(raw: string, source?: MessageSource): SupervisionReportEntry[] {
   if ((source && (source.kind !== "supervision" || isRolloverBriefSource(source))) || blocksSyntheticInput(sourceMetadata(raw))) return [];
-  const rest = stripLeadingContexts(raw);
-  const text = rest.trim();
-  const envelope = parsePersonaEnvelope(text);
-  if (!envelope && isSupervisorBrief(raw)) return [...text.matchAll(ASSIGNED)].map(([, todo, title, criteria]) => {
+  const { text, meta, sections } = supervisionSections(raw);
+  if (!meta && isSupervisorBrief(raw)) return [...text.matchAll(ASSIGNED)].map(([, todo, title, criteria]) => {
     const summary = clip(criteria.split("\n").map((line) => line.trim()).filter(Boolean).join("\n"));
     return { todo, title, state: "assigned", ...(summary ? { summary } : {}) };
   });
-  const legacy = !envelope && isLegacySupervisionReport(text);
-  if (envelope ? !isSupervisionEnvelope(envelope.meta) : !source && !legacy) return [];
-  const meta = envelope?.meta;
-  const body = (envelope?.body ?? rest).split(/^\s*How to handle (?:this signal|these signals):/m, 1)[0];
-  const headings = [...body.matchAll(/^\d+\. (?:Task|Worker to-do) “(.+?)” \(([^,\n)]+), signals?=([^)\n]+)\)(?::\s*([^\n]+))?/gm)];
-  const entries = headings.slice(0, 32).map((entry, index): SupervisionReportEntry => {
-    const { words, detail, reasons, criteria, evidence, moreEvidence } = readBlock(body.slice(entry.index! + entry[0].length, headings[index + 1]?.index));
-    const reason = withoutPlace(entry[4] ?? "").replace(/^the Agent is reporting to you on its own initiative:\s*/i, "");
-    const signals = entry[3].split(", ").filter((signal) => /^\w+$/u.test(signal)); // a link can follow them
+  const legacy = !meta && isLegacySupervisionReport(text);
+  if (meta ? !isSupervisionEnvelope(meta) : !source && !legacy) return [];
+  const entries = sections.map((entry): SupervisionReportEntry => {
+    const { words, detail, reasons, criteria, evidence, moreEvidence } = readBlock(entry.block);
+    const reason = withoutPlace(entry.reason).replace(/^the Agent is reporting to you on its own initiative:\s*/i, "");
+    const signals = entry.signals.split(", ").filter((signal) => /^\w+$/u.test(signal)); // a link can follow them
     const read = signals.map((signal) => signalOf(signal, signals.length > 1 ? reasons.get(signal) ?? "" : reason || detail));
     const told = GRAVEST.flatMap((state) => read.filter((signal) => signal.state === state))[0] ?? read[0];
-    return { todo: meta?.todo_ids?.includes(entry[2]) ? entry[2] : meta?.todo_ids?.[index] ?? entry[2],
-      title: entry[1], state: told.state, summary: clip(withoutCuts(words || told.words)) || undefined,
+    return { todo: entry.todo, title: entry.title, state: told.state, summary: clip(withoutCuts(words || told.words)) || undefined,
       ...(criteria.length ? { criteria } : {}), ...(evidence.length ? { evidence } : {}), ...(moreEvidence ? { moreEvidence } : {}) };
   });
   if (entries.length) return entries;
   // a report that is only words, with nothing of the template around them
-  const plain = envelope || legacy || raw.includes("<persona-") ? "" :
+  const plain = meta || legacy || raw.includes("<persona-") ? "" :
     text.split("\n").filter((line) => !PROTOCOL.test(line.trim())).join("\n").trim();
   return (meta?.todo_ids?.length ? meta.todo_ids : [undefined]).map((todo) => ({ todo, title: meta?.title, state: meta?.state,
     ...(plain ? { summary: clip(plain) } : {}) }));

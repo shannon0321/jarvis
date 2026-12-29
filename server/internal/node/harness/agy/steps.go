@@ -48,6 +48,7 @@ type agyStep struct {
 	backgroundStart string
 	stripped        bool
 	nativeClientID  bool
+	steer           bool
 }
 
 func (s *agyStep) stripBody() {

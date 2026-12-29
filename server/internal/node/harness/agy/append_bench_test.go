@@ -90,7 +90,7 @@ func BenchmarkWatchedNonAppendRefresh(b *testing.B) {
 					appendFixture(b, fullPath, done)
 					appendFixture(b, compactPath, done)
 				case "inputs":
-					if err := ref.RecordClientInput(0, nativeTime(stamp), "example-input"); err != nil {
+					if err := ref.RecordClientInput(0, ClientInput{At: nativeTime(stamp), ID: "example-input"}); err != nil {
 						b.Fatal(err)
 					}
 					sidecar = filepath.Join(ref.Root, "brain", ref.Conversation, inputPath)

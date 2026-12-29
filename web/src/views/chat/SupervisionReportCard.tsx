@@ -31,18 +31,20 @@ export default memo(function SupervisionReportCard({ msg, segment, work, p }: { 
     // a wake always has its line, also one whose text reads as no report
     return reported.length ? reported : [{} as SupervisionReportEntry];
   }, [rawText, msg.source]);
-  const reportedSessions = useMemo(() => entries.length < 2 ? [] : supervisionReportSessions(rawText), [entries.length, rawText]);
+  // A send in mixed work counts only for the report whose task or Agent it names.
+  const sole = !!work && entries.length === 1;
+  const reportedSessions = useMemo(() => sole ? [] : supervisionReportSessions(rawText), [sole, rawText]);
   // the Agents of each task: a call names its task by one of them as well
-  const agents = useStore((s) => entries.length < 2 ? "" : entries.map(({ todo }) => s.todos.find((x) => x.id === todo)?.agents?.map((agent) => agent.session_id).join(" ") ?? "").join("\n"));
+  const agents = useStore((s) => sole ? "" : entries.map(({ todo }) => s.todos.find((x) => x.id === todo)?.agents?.map((agent) => agent.session_id).join(" ") ?? "").join("\n"));
   const lineOf = useMemo(() => {
     const sessions = agents.split("\n").map((line) => line.split(" "));
     return (step: Step) => {
-      if (entries.length < 2) return 0;
+      if (sole) return 0;
       const call = step.kind === "tool" ? personaCall(step.use) : undefined;
       const target = (call && personaCallTarget(call)) ?? spokenTarget(step);
       return target ? entries.findIndex(({ todo }, i) => target.of === "todo" ? todo === target.id : reportedSessions[i]?.includes(target.id) || sessions[i].includes(target.id)) : -1;
     };
-  }, [entries, agents, reportedSessions]);
+  }, [entries, agents, reportedSessions, sole]);
   const parts = useMemo(() => {
     const none: WorkGroupNode = { kind: "group", id: `report-${msg.id}`, children: [], live: false };
     return splitWork(work ?? none, entries.map((_, i) => i ? `${none.id}:${i}` : none.id), lineOf, p.turnStart);

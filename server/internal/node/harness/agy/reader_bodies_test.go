@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -27,9 +28,10 @@ func TestReaderProjectsExactBodiesAfterStripping(t *testing.T) {
 	touch(writeFixture(t, ref, CompactTranscriptPath, user+compact))
 	fullPath := agyTestFile(t, ref.Root, ref.Conversation, user+planner)
 	touch(fullPath)
-	if err := ref.RecordClientInput(0, nativeTime(stamp), "example-input"); err != nil {
+	if err := ref.RecordClientInput(0, ClientInput{At: nativeTime(stamp), ID: "example-input"}); err != nil {
 		t.Fatal(err)
 	}
+	touch(filepath.Join(ref.Root, "brain", ref.Conversation, inputPath))
 	previous, coldPrevious := checkExactReaderProjection(t, r, ref, nil, nil)
 	first, _ := r.current(ref)
 	if first.projection.fullInput.Content != "Inspect the output" {
@@ -156,7 +158,7 @@ func TestNativeClientIDKeepsIdleAppendIncremental(t *testing.T) {
 	t.Cleanup(r.stopSweep)
 	file := agyTestFile(t, ref.Root, ref.Conversation,
 		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"`+stamp+`","content":"Question","client_msg_id":"native-input"}`+"\n")
-	if err := ref.RecordClientInput(0, nativeTime(stamp), "sidecar-input"); err != nil {
+	if err := ref.RecordClientInput(0, ClientInput{At: nativeTime(stamp), ID: "sidecar-input"}); err != nil {
 		t.Fatal(err)
 	}
 	first, coldFirst := checkExactReaderProjection(t, r, ref, nil, nil)

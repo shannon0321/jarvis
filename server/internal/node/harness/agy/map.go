@@ -108,6 +108,10 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 				Facets: &proto.ItemFacets{TurnID: turnID, Native: &proto.NativeRef{Agent: "agy", Type: step.Type}}})
 			return &h.items[len(h.items)-1]
 		}
+		inputVia := proto.InputViaTyped
+		if step.steer {
+			inputVia = proto.InputViaSteer
+		}
 		addMedia := func(role, toolUseID, clientMsgID string, attached map[string]bool, originalSlots int) {
 			if h.rowOnly {
 				return
@@ -146,7 +150,7 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 				image.ToolUseID, image.ClientMsgID = toolUseID, clientMsgID
 				image.Image = media.placeholder(h.source)
 				if role == "user" {
-					image.Facets.Input = &proto.InputFacet{Via: proto.InputViaTyped}
+					image.Facets.Input = &proto.InputFacet{Via: inputVia}
 				}
 			}
 		}
@@ -178,7 +182,7 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 			if text != "" {
 				it := add("0", "user", proto.KindText, withRolloverCheckpoint(step.Content, text))
 				it.ClientMsgID = step.ClientMsgID
-				it.Facets.Input = &proto.InputFacet{Via: proto.InputViaTyped}
+				it.Facets.Input = &proto.InputFacet{Via: inputVia}
 				if h.usage.first == "" {
 					h.usage.first = text
 					h.firstAt = nativeTime(step.CreatedAt)

@@ -444,7 +444,7 @@ All stream and pending cards belong to three families on the unified `CardFrame`
 - **Receipt cards** (`kind="receipt"`, `AgentLinkCard`, `WorkProcessCard`, `StreamSettledBar`): neutral single-line
   jumpable records without status fills. Work process cards (`ui/WorkProcessCard.tsx`) keep settled dispatches, Agent
   creation, collaboration messages and scheduled follow-ups in their work group; self-healed dispatch retries collapse
-  cleanly while truly unresolved failures stay surfaced with expandable raw error details.
+  cleanly. Unresolved failures lead the heading. The steps stay in execution order and raw errors open only on request.
 - **Notice cards** (`kind="notice"`, `ui/ErrorNotice.tsx` `Notice` / `ErrorNotice`, `FailedTaskRow`, `ModelFallbackCard`,
   `RefusalNotice`, `ContextRestartNotice`, `StoppedAgentLine`, `ListError`): neutral surface with one of three tone
   marks (`info` / `attention` / `danger`) and an explicit next-step action. `ChatTimelinePills` and `ConnectionPill`
@@ -936,7 +936,8 @@ tests read and a preview can serve.
   waits for the owner. While Main is at work the spinner stands in the mark's place and the running step
   follows the name; once it is over, only a task it handed out, or could not, does. Where the line is cut, that gives way
   before the name. It opens to what the Agent said and then to the steps, on one rail, and stays as the reader left it. So
-  there is at most one line before each piece of words; the reply always stands by itself. With several reports each has its
+  there is at most one line for the work a report starts. A report joining ongoing work or sharing a step with a plan for
+  another task stands separately, with the work in its own row. The reply always stands by itself. With several reports each has its
   line, and a step is on the line of the task it names, by itself or by its Agent; the rest is on the last. **No line claims a
   time it cannot know**: what a compact range holds is told apart once it is opened, and until then these lines have none.
 - **A voice call goes on over other pages** (`VoiceAway`), with its bar and the way back. It ends only by being ended.
@@ -1026,7 +1027,7 @@ tests read and a preview can serve.
   a report's: its words may be being read.
 - **What started a turn of Main never decides how the turn is drawn**: a supervisor's report, a schedule, another
   conversation, an answered decision and the owner's own message all head the same words and the same execution rows. The
-  trigger's own card or line says what came in and folds nothing but its own text; a report is the head of the first row.
+  trigger's own card or line says what came in and folds nothing but its own text; a report heads the first row only for work it starts.
 - **Dispatch anchors** (`TaskAnchor.tsx`): each of several tasks handed out is one line under the row, which leads to it. Its end says
   where it runs and, when an agent that knows the subject could have gone on, why it takes a new one; a phone leaves that to the
   title. The card of a single task says the reason under its title. The pointer on

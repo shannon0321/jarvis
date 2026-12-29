@@ -91,7 +91,7 @@ func (b *bareSource) said(t *testing.T, client string, lines ...string) {
 		if input, ok := strings.CutPrefix(text, "> "); ok {
 			kind, text = "USER_INPUT", input
 			if client != "" {
-				if err := b.ref().RecordClientInput(b.steps, at, client); err != nil {
+				if err := b.ref().RecordClientInput(b.steps, agy.ClientInput{At: at, ID: client}); err != nil {
 					t.Fatal(err)
 				}
 			}

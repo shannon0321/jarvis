@@ -52,7 +52,7 @@ function legacyDispatchRefusal(raw?: string): string | undefined {
   }
   if (/dependency cycle|circular/i.test(text)) return "dependency_cycle";
   if (/offline|unreachable|bad machine|unknown machine|not connected/i.test(text)) return "computer_unavailable";
-  if (/missing |required|invalid |unknown field|unexpected/i.test(text)) return "invalid_arguments";
+  if (/missing |required|invalid |unknown field|unexpected|Task plan rejected \(written=false\)/i.test(text)) return "invalid_arguments";
 }
 
 /** The code a refused send's words name (views/chat/A2ACard.tsx failureHint). */

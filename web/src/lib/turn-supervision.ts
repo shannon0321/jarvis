@@ -1,6 +1,8 @@
 import { workToolFailed } from "./tool-outcome";
 import { assistantBlocks } from "./assistant-fences";
-import { toolString } from "./persona-tool-address";
+import { supervisionSections } from "./supervision-sections";
+import { taskPlanTools } from "./persona-action-cards";
+import { isRecord, toolString } from "./persona-tool-address";
 import { personaToolCall } from "./persona-tool-call";
 import { isPersonaTool } from "./tool-identity";
 import { questionCardPosted } from "./tool-detail";
@@ -9,8 +11,27 @@ import { isAnswerText } from "./turn-content";
 import { isOwnerSupervisionInput } from "./turn-input";
 import { blockOrder } from "./turn-position";
 import { interruptNotice, isTransparentAnswer } from "./turn-upcast";
-import type { Step } from "./timeline-types";
+import type { Step, UserMessage } from "./timeline-types";
 import type { Item } from "./types";
+
+/** A report joining a running turn has its own disclosure. Its next model step can serve several inputs.
+ *  Older histories lack the steer facet, but a plan addressed to another root still rules out sole ownership. */
+export function reportStartsWork(message: UserMessage, steps: readonly Step[]): boolean {
+  const input = message.rawInput?.[0], via = input?.facets?.input?.via;
+  if (input?.queued || via === "queued" || via === "steer") return false;
+  const { meta, sections } = supervisionSections(input?.text ?? message.text);
+  const ids = meta?.todo_ids?.length ? meta.todo_ids : sections.map(section => section.todo);
+  if (!ids.length) return true;
+  const elsewhere = (task: unknown) => {
+    const parent = isRecord(task) && toolString(task.part_of);
+    return !!parent && !ids.includes(parent);
+  };
+  return !steps.some(step => {
+    if (step.kind !== "tool") return false;
+    const plan = personaToolCall(step.use, taskPlanTools)?.args;
+    return elsewhere(plan) || Array.isArray(plan?.tasks) && plan.tasks.some(elsewhere);
+  });
+}
 
 /** User-facing native questions and Persona's own visibility tools. */
 export function supervisionTool(rawName?: string): "notify_user" | "ask_user" | "task_review" | undefined {
