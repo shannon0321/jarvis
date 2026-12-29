@@ -37,7 +37,7 @@ export function DraftMentions({ input, text, ranges, metrics, imeComposing = fal
           {text.slice(ranges[i - 1]?.end ?? 0, start)}
           <span
             data-draft-session-mention={!task || undefined}
-            data-draft-task-mention={!!task || undefined}
+            data-draft-task-mention={task || undefined}
             className={
               "composer-mention rounded-chip [box-decoration-break:clone] " +
               (imeComposing ? "text-transparent" : "text-accent-ink")

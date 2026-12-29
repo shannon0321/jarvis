@@ -59,12 +59,17 @@ export function deleteInlineMentionOnKey(
   return { text: text.slice(0, hit.start) + text.slice(delEnd), caret: hit.start };
 }
 
+// A hub page path, resolved against the current BASE by linkHref and clickLink.
+const TASK_PATH = "/todos/";
+export const taskMentionURL = (id: string) => TASK_PATH + encodeURIComponent(id);
+
 /** A picked task or session links to its own address. Never infer a target from the visible label. */
-export function linkedMentionRanges(refs: readonly (MentionAttrs & { kind: string; url?: string })[], text: string, offset = 0) {
+export function linkedMentionRanges(refs: readonly (MentionAttrs & { url?: string })[], text: string, offset = 0) {
   return inlineMentionRanges(refs, text, offset).flatMap(({ start, end, ref }) => {
-    const task = ref.kind === "context" ? ref.attrs?.todo_id : undefined;
-    const url = task ? `/todos/${encodeURIComponent(task)}` : ref.url;
-    return url && (task || url.startsWith("persona://session/")) ? [{ start, end, url, task }] : [];
+    const { url } = ref;
+    if (!url) return [];
+    const task = url.startsWith(TASK_PATH);
+    return task || url.startsWith("persona://session/") ? [{ start, end, url, task }] : [];
   });
 }
 

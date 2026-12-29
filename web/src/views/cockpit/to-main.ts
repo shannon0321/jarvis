@@ -4,13 +4,14 @@ import { focusComposer } from "../../lib/card-keys";
 import { withContexts } from "../../lib/context-xml";
 import { mainConversation } from "../../lib/conversation-role";
 import { dropEcho, leaveToList, sendEcho, settleEcho, useAway } from "../../lib/decision-echo";
+import { uuid } from "../../lib/format";
 import { interactionTitle } from "../../lib/interaction-ask";
-import { addContext, taskContext } from "../../lib/links";
+import { addContext } from "../../lib/links";
 import { flashLit } from "../../lib/lit";
 import type { MissionNeed } from "../../lib/mission";
 import { outboxKey, prefillPersona, queueToSession, retryOutboxEntry } from "../../lib/outbox";
 import { leaveColumn } from "../../lib/panel";
-import { navigate, routeAt } from "../../lib/router";
+import { href, navigate, routeAt } from "../../lib/router";
 import { getState, useStore, type State } from "../../lib/store";
 import { isPersonalTodo } from "../../lib/todo-actions";
 import type { Todo } from "../../lib/todos";
@@ -25,8 +26,11 @@ const LANDED_MS = 1200;
 /** The hub has the message: within this the manager has said whose the question is. */
 const WORD_MS = 5000;
 
+/** A task as a message names it: the reference Main reads, with no words of its own. */
+const taskRef = (todo: Todo) => ({ kind: "context" as const, title: todo.title, url: href({ name: "todos", id: todo.id }), text: "", attrs: { todo_id: todo.id } });
+
 /** The message Main gets: the task it is about, then the words; `pictures` go with it, and need none. */
-export const aboutTask = (todo: Todo, words: string, pictures = false) => withContexts([taskContext(todo)], words, pictures);
+export const aboutTask = (todo: Todo, words: string, pictures = false) => withContexts([taskRef(todo)], words, pictures);
 
 /** The task whose question in the tray can be left to Main: a worker's, not a reminder of the owner's own, nor one only the owner answers,
  *  nor work that stopped, which has a way of its own (Recovery.tsx). */
@@ -47,7 +51,7 @@ function inWords({ action, ask }: MissionNeed): string {
  *  message's reference, the question as words under what is there. The question waits on in the tray. */
 export async function draftToMain(todo: Todo, need: MissionNeed) {
   const key = await prefillPersona(t("cockpit.hand_to_main_words", { question: inWords(need) }));
-  addContext(key, taskContext(todo));
+  addContext(key, { id: uuid(), ...taskRef(todo) });
 }
 
 const overMain = () => routeAt(location.href)?.name === "persona";

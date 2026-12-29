@@ -67,12 +67,15 @@ export function AssistantComposerPanel(props: PanelProps) {
   const assistant = useMemo<AssistantMentions>(() => ({
     tasks: tasks && ((query, limit) => {
       const q = query.trim().toLowerCase();
-      return [...tasks.values()].map(row => ({ row, score: matchPaletteWords(row.title, q, "") }))
-        .filter(({ row, score }) => score && row.title.trim() && row.title !== row.id)
+      return [...tasks.values()].flatMap(row => {
+        const name = row.title.replace(/\btodo_\w+\b/g, "").trim();
+        const score = matchPaletteWords(name, q, "");
+        return name && score ? [{ row, name, score }] : [];
+      })
         .sort((a, b) => b.score - a.score || Number(a.row.place?.zone === "done") - Number(b.row.place?.zone === "done")
           || byTime(b.row.todo!.updated_at, a.row.todo!.updated_at))
         .slice(0, limit)
-        .map(({ row }) => ({ kind: "task", id: `task:${row.id}`, name: row.title, detail: taskLook(row, online).word, todo: row.todo! }));
+        .map(({ row, name }) => ({ kind: "task", id: `task:${row.id}`, name, detail: taskLook(row, online).word, todo: row.todo! }));
     }),
     rows: (query: string) => {
       const out: MentionRow[] = [];

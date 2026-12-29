@@ -1,5 +1,5 @@
-<persona-context kind="context" title="Weather &amp; maps" url="/todos?id=todo_map" todo_id="todo_map" inline_label="@Weather &amp; maps" inline_start="8">
-
+<persona-context kind="context" title="@Weather &amp; maps" url="/todos/todo_map" inline_label="@Weather &amp; maps" inline_start="8">
+{"todo_id":"todo_map","title":"Weather & maps todo_0123456789abcdef"}
 </persona-context>
 
 Compare @Weather & maps

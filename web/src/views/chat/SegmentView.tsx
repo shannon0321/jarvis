@@ -169,7 +169,12 @@ export function UserBubble({ msg, mid, sid, pending, sendState, starting, onDele
 function BubbleText({ id, text: full, blocks, about, continued, ts, mid, sid, own, pending }: { id: string; text: string; blocks: Context[]; about: ReturnType<typeof aboutTasks>; continued?: boolean; ts?: string; mid: string; sid: string; own: boolean; pending?: boolean }) {
   const forwards = blocks.filter((c) => c.kind === "forward");
   const fill = own ? "bg-user-bubble" : "bg-neutral-bubble";
-  const split = useMemo(() => splitQuotes(full), [full]);
+  const split = useMemo(() => {
+    const quote = splitQuotes(full);
+    // A picked link in a typed "> " line belongs to the sentence, outside the folded quote card.
+    if (quote && linkedMentionRanges(blocks, full).some(({ start }) => start < full.length - quote.rest.length)) return null;
+    return quote;
+  }, [blocks, full]);
   const text = split ? split.rest : full;
   const mentions = useMemo(() => linkedMentionRanges(blocks, text, full.length - text.length), [blocks, text, full]);
   const cwd = getSession(mid, sid)?.cwd;
@@ -201,7 +206,7 @@ function BubbleText({ id, text: full, blocks, about, continued, ts, mid, sid, ow
       {mentions.map(({ start, end, url, task }, i) => (
         <Fragment key={start}>
           <PathText text={text.slice(mentions[i - 1]?.end ?? 0, start)} mid={mid} cwd={cwd} />
-          <a href={linkHref(url)} onClick={(event) => clickLink(event, url)} data-session-mention={!task || undefined} data-task-mention={!!task || undefined}
+          <a href={linkHref(url)} onClick={(event) => clickLink(event, url)} data-session-mention={!task || undefined} data-task-mention={task || undefined}
             className="rounded-chip bg-accent/14 px-1 font-medium text-accent-ink hover:underline dark:bg-accent/22">
             {text.slice(start, end)}
           </a>

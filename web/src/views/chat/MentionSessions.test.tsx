@@ -10,6 +10,7 @@ import taskMention from "../../../../spec/fixtures/cockpit/task_mention.txt?raw"
 import { initI18n, t } from "../../i18n";
 import { MissionProvider } from "../cockpit/mission-context";
 import { getContexts } from "../../lib/links";
+import { parseUserText } from "../../lib/turn-input";
 import { loadPages } from "../../lib/lazy-page";
 import { runtimeSessions } from "../../lib/runtime-list";
 import { applyCompleteSessions, getState, reset } from "../../lib/store";
@@ -259,8 +260,9 @@ describe("Main task mentions", () => {
     const base = { origin: "main" as const, created_at: at, updated_at: at };
     Object.assign(getState(), { todosLoaded: true, conn: "online", todos: [
       { ...base, id: "todo_old", title: "Weather / archive", done_at: at },
-      { ...base, id: "todo_map", title: "Weather & maps" },
-      { ...base, id: "todo_hidden", title: "todo_hidden" },
+      { ...base, id: "todo_map", title: "Weather & maps todo_0123456789abcdef" },
+      { ...base, id: "todo_note", title: "Interjection" },
+      { ...base, id: "todo_hidden", title: "todo_another" },
     ] });
     const catalog = async () => ({ catalog_version: 1, complete: true, skills: [{ id: "forecast", name: "weather", source: "project" }] });
     const mention = { ...SOURCE, skills: { manager: "helper", environment: "main", catalog } };
@@ -294,8 +296,16 @@ describe("Main task mentions", () => {
     expect(options()).toHaveLength(4);
     await act(async () => host.querySelectorAll<HTMLButtonElement>('[role="option"]')[2].click());
     expect(getContexts("persona-new")).toMatchObject([
-      { attrs: { todo_id: "todo_old" } }, { url: "persona://session/laptop/weather" }, { kind: "skill", attrs: { ref: "forecast" } },
+      { url: "/todos/todo_old", text: JSON.stringify({ todo_id: "todo_old", title: "Weather / archive" }) }, { url: "persona://session/laptop/weather" }, { kind: "skill", attrs: { ref: "forecast" } },
     ]);
+  });
+
+  it("keeps a picked task whose title also names a hidden system message", async () => {
+    const send = await show("en");
+    await type("@interjection");
+    key("Enter");
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-composer.send")}"]`)!.click());
+    expect(parseUserText(send.mock.calls[0][0].text).contexts).toMatchObject([{ url: "/todos/todo_note" }]);
   });
 
   it("sends the exact task pointer selected by mouse and drops it on editing the title", async () => {

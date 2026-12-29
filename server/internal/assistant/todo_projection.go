@@ -143,9 +143,7 @@ func (s *Service) handedTo(conversation string) map[string]projection.Handed {
 	out := map[string]projection.Handed{}
 	for _, m := range s.turnCtx.Unanswered(conversation) {
 		for _, tag := range contextTagRe.FindAllStringSubmatch(m.Text, -1) {
-			// An inline @ reference supplies context without handing the task to Main.
-			attrs := contextAttrs(tag[1])
-			if id := attrs["todo_id"]; id != "" && attrs["inline_label"] == "" {
+			if id := contextAttrs(tag[1])["todo_id"]; id != "" {
 				out[id] = projection.Handed{At: m.At, Until: m.Until}
 			}
 		}

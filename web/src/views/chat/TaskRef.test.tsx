@@ -59,6 +59,16 @@ describe("a message about a task", () => {
     expect(column().task?.id).toBe("todo_map");
   });
 
+  it("links an explicit pick on a typed quote line and shows no duplicate address for a handoff", async () => {
+    const typed = taskMention.replace("Compare ", "> Check ");
+    await draw(messages(said(typed), reply, said(about("todo_map", taskMention))));
+    expect(refs()).toHaveLength(0);
+    const links = host.querySelectorAll<HTMLAnchorElement>("[data-task-mention]");
+    expect(links).toHaveLength(2);
+    act(() => links[0].click());
+    expect(column().task?.id).toBe("todo_map");
+  });
+
   it("names the task as it stands now, in the bubble itself, and turns the column to it", async () => {
     await draw(messages(said(about("t1", "Hold the release"))));
     const [ref] = refs();

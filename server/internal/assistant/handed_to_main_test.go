@@ -285,8 +285,17 @@ func TestMainReceivesTaskMentionWithoutTakingOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out["is_main"] != true || !strings.HasSuffix(out["text"].(string), message) {
+	text := out["text"].(string)
+	if out["is_main"] != true || !strings.HasSuffix(text, message) {
 		t.Fatalf("Main lost the task context: %v", out)
+	}
+	quote := leadingContextRe.FindStringSubmatch(string(raw))
+	var pointer struct {
+		ID    string `json:"todo_id"`
+		Title string `json:"title"`
+	}
+	if len(quote) != 3 || json.Unmarshal([]byte(quote[2]), &pointer) != nil || pointer.ID != "todo_map" || pointer.Title != "Weather & maps todo_0123456789abcdef" {
+		t.Fatalf("invalid task pointer: %s", raw)
 	}
 	s.recordDirectOwnerInput(assistantwire.UserSpokeParams{SessionRef: SessionRef{MachineID: "server", SessionID: "conv1"}, ClientMsgID: "compare", Text: message})
 	if turn, ok := s.turnCtx.Current("conv1"); !ok || !strings.HasSuffix(turn.OwnerText(), message) {
