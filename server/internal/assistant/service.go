@@ -1511,6 +1511,9 @@ func (s *Service) finishTurn(ctx context.Context, r SessionRef, stamped bool) {
 		s.afterSettle(context.WithoutCancel(ctx), func(ctx context.Context, machine, id string) { s.rollover.OnTurnEnded(ctx, machine, id) }, r.MachineID, r.SessionID)
 	}
 	s.titleAfterTurn(ctx, r.MachineID, r.SessionID)
+	if s.isMain(ctx, r.SessionID) || s.supervises(r.SessionID) || s.supervises(leaderRef(s.canonical(r.MachineID), r.SessionID)) {
+		s.countNextMoves(ctx, s.todoViewNow(), machineSessions{})
+	}
 }
 
 // afterSettle runs settled for machine's session sid once its turn stayed still (settleDelay, read now), on a timer:

@@ -210,20 +210,6 @@ func HasPendingReview[S any](pending map[string]S, match func(S) (todo, kind str
 	return false
 }
 
-// UrgentTodoSet returns the set of todo IDs carrying a worker_fault, worker_input, or worker_stopped signal in list.
-func UrgentTodoSet[S any](list []S, match func(S) (todo, kind string)) map[string]bool {
-	var out map[string]bool
-	for _, g := range list {
-		if todo, kind := match(g); isUrgentWorkerSignal(kind) {
-			if out == nil {
-				out = map[string]bool{}
-			}
-			out[todo] = true
-		}
-	}
-	return out
-}
-
 func isUrgentWorkerSignal(kind string) bool {
 	return kind == "worker_fault" || kind == "worker_input" || kind == "worker_stopped"
 }

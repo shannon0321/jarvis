@@ -1080,8 +1080,13 @@ func moments(f *Facts, now time.Time) []time.Time {
 		}
 		add(run{s: &s}.endedAt().Add(SettleFor))
 	}
-	if v := f.Supervision; v != nil && v.NextCheckAt != nil {
-		add(v.NextCheckAt.Add(lookGrace))
+	if v := f.Supervision; v != nil {
+		if v.NextCheckAt != nil {
+			add(v.NextCheckAt.Add(lookGrace))
+		}
+		if v.Parked != nil && v.Parked.WaitingOn == parkDate {
+			add(v.Parked.Until)
+		}
 	}
 	if u := f.SomedayUntil; u != nil {
 		add(*u)

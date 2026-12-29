@@ -43,7 +43,7 @@ export const closedEnd = (row: MissionRow) =>
 /** `mark`: in place of its own. `end`: before its own. */
 export function TaskRow({ row, now, agent, mark, end }: { row: MissionRow; now: number; agent?: AgentRef; mark?: ReactNode; end?: string }) {
   const { needs, tasks, online } = useMission(), todos = useScopedTodos(), lookup = useTodoLookup(), machines = useStore((s) => s.machines);
-  const look = useLookOf()(row), { state } = look, baton = batonOf(row, state, todos), parts = row.group && state !== "undone" && state !== "done" ? partsOf(row, tasks, online) : undefined;
+  const look = useLookOf()(row), { state } = look, baton = batonOf(row, todos), parts = row.group && state !== "undone" && state !== "done" ? partsOf(row, tasks, online) : undefined;
   // its own question, else a part's, or a topic's part's
   const need = needAt(row.id, needs, tasks);
   // of a shared chat (lib/room-task.ts): while it is open, whom it is for, or whose answer it waits for on the other side

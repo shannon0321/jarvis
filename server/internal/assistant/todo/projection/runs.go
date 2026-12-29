@@ -416,12 +416,14 @@ func latestReview(v *Supervision) *Review {
 	return &v.Reviews[len(v.Reviews)-1]
 }
 
+const mainCloseout = "ready_for_main_closeout"
+
 // reviewState is the review state that holds now: a review that waits for Main's closeout still waits.
 func reviewState(f *Facts) string {
 	if f.Supervision == nil {
 		return ""
 	}
-	if f.DoneAt == nil && f.Supervision.State == "ready_for_main_closeout" {
+	if f.DoneAt == nil && f.Supervision.State == mainCloseout {
 		return reviewPending
 	}
 	return f.Supervision.State

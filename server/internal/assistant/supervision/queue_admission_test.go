@@ -92,3 +92,15 @@ func TestRehomedNewsIsNotHeldForTheOneBefore(t *testing.T) {
 		t.Fatalf("news that did not move changed: %+v", got)
 	}
 }
+
+func TestReleasingABatchKeepsHeldSignalsInFlight(t *testing.T) {
+	t.Parallel()
+	var b Queue[testQueuedSignal]
+	b.Init()
+	g := testQueuedSignal{Todo: "goal", Kind: MainCloseout, Key: "review", BatchTo: "main"}
+	b.Pending[g.QueueID()] = g
+	b.releaseBatch(&sync.Mutex{}, "main", nil)
+	if len(b.Pending) != 0 || b.InFlight[g.QueueID()].Key != g.Key {
+		t.Fatalf("release lost the review: %v", b.InFlight)
+	}
+}

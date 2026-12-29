@@ -203,10 +203,11 @@ type StallFacts struct {
 	SupervisorLive    bool
 	SupervisorWorks   bool   // it is in a turn now
 	SupervisorSession string // its supervisor's session id, so SupervisorTurnEnded can drop an asked hold on turn end
-	// Busy: something already carries it: a supervision run in progress, a signal pending for it, a review owed or
+	// Busy: something already carries it: a supervision run in progress, a signal pending for it or
 	// a close in progress. It is not stalled while busy, but what was done about the stall is remembered.
-	Busy     bool
-	NoEffect int // TrailingNoEffect of its runs
+	Busy       bool
+	ReviewOwed bool // the seat counts reminders for delivered work independently of recovery
+	NoEffect   int  // TrailingNoEffect of its runs
 	// LastActive is when its bound workers last moved as listed (LastActive), and Settle how long a turn's end stays
 	// still before its worker_stopped is raised: until StallSettleGrace past both, a worker's stop is being settled.
 	LastActive time.Time
@@ -311,6 +312,7 @@ type Stall struct {
 // StallBook remembers the stalled tasks between passes, and each task's live worker count. The zero value is ready.
 type StallBook struct {
 	mu    sync.Mutex
+	goals map[string]*goalReminders
 	now   map[string]Stall
 	live  map[string]int
 	lost  map[string]time.Time // since when every bound worker of a task has been missing (LostFor)
@@ -387,7 +389,7 @@ func (b *StallBook) Observe(id string, f StallFacts) (Stall, StallAction) {
 		grace = StallSettleGrace
 	}
 	switch {
-	case st.Escalated || busy:
+	case st.Escalated || busy || f.ReviewOwed && f.Undelivered.IsZero():
 	case reason == StallSupervisionStopped: // the breaker's own stop: no more wakes, one line to Main at once
 		action, st.Escalated = StallEscalateMain, true
 	case reason == StallSupervisorGone: // alert Main once if the supervisor remains unreachable

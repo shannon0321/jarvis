@@ -157,11 +157,13 @@ describe("UnifiedGoalTree 30+ concurrency trouble-first folding", () => {
     const withSup = task("o-sup", {
       part_of: "goal",
       agents: [link("o-sup"), link("lead", { source: "leader" })],
+      view: todoView("finished_unseen", { next_actor: "supervisor" }),
       supervision: { supervisor: "mac/lead", state: "pending_review" },
     });
     const withMain = task("o-main", {
       part_of: "goal",
       agents: [link("o-main")],
+      view: todoView("finished_unseen"),
       supervision: { supervisor: "main", state: "pending_review" },
     });
     const all = [...head, withAgent, withSup, withMain];
@@ -178,6 +180,7 @@ describe("UnifiedGoalTree 30+ concurrency trouble-first folding", () => {
     const mainOnly = Array.from({ length: 3 }, (_, i) => task(`m${i + 1}`, {
       part_of: "goal",
       agents: [link(`m${i + 1}`)],
+      view: todoView("finished_unseen"),
       supervision: { supervisor: "main", state: "pending_review" },
     }));
     await open([goal, ...head, ...mainOnly], [...head, ...mainOnly].map((p) => session(p.id)));

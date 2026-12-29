@@ -18,19 +18,19 @@ type QueuedSignal[S interface{ QueueID() string }] interface {
 // Queue owns gathered work, recipient spacing and the running digest's reservations. Its caller shares
 // the state lock with review transactions that retire or retract signals.
 type Queue[S QueuedSignal[S]] struct {
-	Pending        map[string]S
-	InFlightUrgent map[string]bool
-	PendingLoadMu  sync.Mutex
-	PendingLoaded  bool
-	Sent           map[string]string
-	Queued         map[string][]S
-	Batch          map[string]time.Time
-	BatchInterval  time.Duration
-	Told           map[string]time.Time
-	Timer          *time.Timer
-	TimerAt        time.Time
-	NoMainSince    time.Time
-	NoMainLogged   time.Time
+	Pending       map[string]S
+	InFlight      map[string]S // claimed by the running digest until delivery or return
+	PendingLoadMu sync.Mutex
+	PendingLoaded bool
+	Sent          map[string]string
+	Queued        map[string][]S
+	Batch         map[string]time.Time
+	BatchInterval time.Duration
+	Told          map[string]time.Time
+	Timer         *time.Timer
+	TimerAt       time.Time
+	NoMainSince   time.Time
+	NoMainLogged  time.Time
 }
 
 func (b *Queue[S]) Init() {
@@ -189,6 +189,17 @@ func (b *Queue[S]) holdLocked(to string, list []S, until func(*Signal)) {
 	}
 }
 
+// claimLocked keeps the entire delivery visible until Dispatch returns,
+// including signals added from a held batch during routing.
+func (b *Queue[S]) claimLocked(list []S) {
+	if b.InFlight == nil {
+		b.InFlight = make(map[string]S, len(list))
+	}
+	for _, g := range list {
+		b.InFlight[g.QueueID()] = g
+	}
+}
+
 func (b *Queue[S]) releaseBatch(mu sync.Locker, to string, current []S) []S {
 	mu.Lock()
 	defer mu.Unlock()
@@ -211,6 +222,7 @@ func (b *Queue[S]) releaseBatch(mu sync.Locker, to string, current []S) []S {
 		out[i] = out[i].WithSignal(signal)
 		b.Sent[out[i].QueueID()] = signal.Key
 	}
+	b.claimLocked(out)
 	return out
 }
 

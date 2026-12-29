@@ -121,8 +121,9 @@ func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, mach
 		mu.Unlock()
 		return
 	}
-	b.Pending, b.InFlightUrgent = held, UrgentTodoSet(list, func(g S) (string, string) { signal := g.SignalValue(); return signal.Todo, signal.Kind })
-	defer func() { mu.Lock(); b.InFlightUrgent = nil; mu.Unlock() }()
+	b.Pending = held
+	b.claimLocked(list)
+	defer func() { mu.Lock(); b.InFlight = nil; mu.Unlock() }()
 	mu.Unlock()
 	var retired []S
 	list = slices.DeleteFunc(list, func(g S) bool {

@@ -17,7 +17,7 @@ import { setWhole, useCockpit } from "../../lib/cockpit";
 import { useScopedTodos } from "../../lib/current-assistant";
 import { assignedChecker, goalCheck } from "../../lib/goal-check";
 import type { TaskSupervisor } from "../todos/TaskSupervisor";
-import { mainHasIt, waitsForOwner, type MissionRow } from "../../lib/mission";
+import { waitsForOwner, type MissionRow } from "../../lib/mission";
 import { useModelLists } from "../../lib/session-models";
 import { useStore } from "../../lib/store";
 import type { TaskTeam as Team } from "../../lib/task-tree";
@@ -354,10 +354,9 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
         agentsCount++;
         continue;
       }
-      const { state } = lookOf(part);
-      const baton = batonOf(part, state, todos);
-      if (baton?.has === "checks" || state === "handed") {
-        if (baton?.checks === "main" || (part.todo && mainHasIt(part.todo))) mainCount++;
+      const baton = batonOf(part, todos);
+      if (baton?.has === "checks") {
+        if (baton.checks === "main") mainCount++;
         else supervisorCount++;
       } else {
         agentsCount++;
@@ -421,7 +420,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
 
   const partHeightSig = (p: MissionRow, tier: "run" | "wait") => {
     const lk = lookOf(p);
-    const baton = batonOf(p, lk.state, todos);
+    const baton = batonOf(p, todos);
     const works = baton?.works ?? (held.has(p.id) ? ownerAgent(p.todo!) : undefined);
     const waitSub = tier === "wait"
       ? Boolean(waitChains.get(p.id)?.length || (p.place?.nudge ? waitLine(p.wait, now, t("cockpit.nudge")) : lk.why || (works && machines.find((m) => m.id === works.machine_id)?.online === false)))

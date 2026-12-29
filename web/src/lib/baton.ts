@@ -1,6 +1,6 @@
 // Whose move it is on a task that has begun, for the line under it wherever tasks are listed (views/cockpit/BatonLine.tsx): whoever has it now,
 // and the other of the two that share it, whoever does the work and whoever checks it.
-import { mainHasIt, taskLook, type Mission, type MissionRow, type TaskState } from "./mission";
+import { taskLook, type Mission, type MissionRow, type TaskState } from "./mission";
 import { latestReview } from "./supervision";
 import { timeMs } from "./times";
 import { ownerAgent } from "./todo-members";
@@ -21,16 +21,18 @@ export interface Baton {
 }
 
 /** None for one that is over, is a goal (its parts tell), or waits with nobody on it yet. */
-export function batonOf(row: MissionRow, state: TaskState, todos: readonly Todo[]): Baton | undefined {
+export function batonOf(row: MissionRow, todos: readonly Todo[]): Baton | undefined {
   const { todo } = row, sup = todo?.supervision;
   if (!todo || row.group || todo.done_at) return undefined;
-  const works = ownerAgent(todo), closes = sup?.state === "ready_for_main_closeout";
-  const checks = closes || mainHasIt(todo) ? "main" : sup?.supervisor ? supervisionAgentOf(todo, todos) ?? "main" : undefined;
-  const has = row.asking ? "owner" : state === "handed" ? "checks" : state === "live" ? "works" : state === "waits" && row.wait?.kind === "outside" ? "outside" : "nobody";
+  const actor = todo.view?.next_actor, works = ownerAgent(todo);
+  if (!actor || (!works && !sup?.supervisor && todo.view?.reason === "rest")) return undefined;
+  const checks = actor === "main" ? "main" : sup?.supervisor ? supervisionAgentOf(todo, todos) ?? "main" : undefined;
+  const has = actor === "owner" ? "owner" : actor === "main" || actor === "supervisor" ? "checks"
+    : actor === "external" ? "outside" : actor === "system" && todo.view?.phase === "working" ? "works" : "nobody";
   if (has === "nobody" && !works) return undefined;
   return {
     has, works, checks, turns: has === "works" || has === "checks" && Boolean(row.goesOn || sup?.run_started_at),
-    since: has !== "checks" ? row.movedAt : timeMs(closes ? latestReview(sup)?.at : sup?.pending_since ?? sup?.progress?.at),
+    since: has !== "checks" ? row.movedAt : timeMs(sup?.state === "ready_for_main_closeout" ? latestReview(sup)?.at : sup?.pending_since ?? sup?.progress?.at ?? todo.view?.since) || row.movedAt,
   };
 }
 

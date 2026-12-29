@@ -146,7 +146,7 @@ export function TreePartRow({ part, parent, tier, now, agent, lookup, freshDone,
   const machines = useStore((s) => s.machines);
   const look = useLookOf()(part);
   const { state } = look;
-  const baton = batonOf(part, state, todos);
+  const baton = batonOf(part, todos);
   const need = needAt(part.id, needs, tasks);
   const ids = taskAnchorIds(part, tasks);
   const anchor = useId();

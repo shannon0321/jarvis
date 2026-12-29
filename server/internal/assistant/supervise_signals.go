@@ -17,7 +17,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
@@ -735,7 +737,7 @@ func (s *Service) deferCheckDueIfHealthy(ctx context.Context, t Todo, agents []p
 	_, orphaned := s.orphanOf(t.ID)
 	s.supervise.mu.Lock()
 	faultSid := s.supervise.workerFaults[t.ID]
-	pendingUrgent := faultSid != "" && hasActiveBoundAgent(t, faultSid, s.canonical) || s.supervise.InFlightUrgent[t.ID] || supervision.HasPendingUrgent(s.supervise.Pending, signalTodoKind, t.ID)
+	pendingUrgent := faultSid != "" && hasActiveBoundAgent(t, faultSid, s.canonical) || supervision.HasPendingUrgent(s.supervise.InFlight, signalTodoKind, t.ID) || supervision.HasPendingUrgent(s.supervise.Pending, signalTodoKind, t.ID)
 	s.supervise.mu.Unlock()
 	if orphaned || pendingUrgent || v.WaitsOnPeople(t) || t.Holds.Outside {
 		return false
@@ -811,7 +813,6 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 		}
 		if t.AwaitingMain() {
 			s.queueSignal(s.mainCloseoutSignal(ctx, t, *t.Supervision.LastReview()))
-			continue
 		}
 		s.remedyWatch(ctx, t, now, history)
 		t = s.wakePredecessorPark(ctx, s.checkTaskHandoff(ctx, t, now), now)
@@ -836,9 +837,114 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	}
 	open := func(id string) bool { t, ok := s.todoNow(id); return ok && t.InPlay() }
 	s.supervise.stalls.Keep(open)
+	s.countNextMoves(ctx, now, lists)
 	s.supervise.toldTurns.Keep(open)
 	if s.turns.Expire() {
 		s.publish(ctx)
+	}
+}
+
+// reviewBusy requires a run or a signal. An unanswered review is work owed.
+func (s *Service) reviewBusy(t Todo) bool {
+	b := &s.supervise
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return t.Supervision != nil && t.Supervision.RunStartedAt != nil || supervision.HasPendingReview(b.InFlight, signalTodoKind, t.ID) || supervision.HasPendingReview(b.Pending, signalTodoKind, t.ID)
+}
+
+func (s *Service) seatBusy(ctx context.Context, lists machineSessions, machine, id string) bool {
+	on := s.listIn(ctx, lists, machine)
+	for _, c := range on.list {
+		if c.SessionID == id {
+			return c.Status != proto.StatusIdle || c.Archived || len(c.Queued) > 0 || s.relayBusy(machine, c) || s.queuedFor(id) > 0
+		}
+	}
+	return true // no observation of an idle seat
+}
+
+// countNextMoves uses the same projection as the web. The first release
+// counts reminders without admitting them to the outbox.
+func (s *Service) countNextMoves(ctx context.Context, now time.Time, lists machineSessions) {
+	read := s.todos.Read()
+	open := map[string]bool{}
+	for id, t := range read.Entries() {
+		if t.DoneAt == nil {
+			open[id] = true
+		}
+	}
+	ids := read.Around(open)
+	read.Close()
+	if len(ids) == 0 {
+		s.supervise.stalls.Reminders(now, nil, nil)
+		return
+	}
+	rows, err := s.listedTodosOf(ctx, false, ids)
+	if err != nil {
+		s.logf("supervise: read next moves: %v", err)
+		return
+	}
+	s.viewed(ctx, rows, now)
+	parents := map[string]string{}
+	for i := range rows {
+		parents[rows[i].ID] = requestIDOf(&rows[i].Todo)
+	}
+	moves := make([]supervision.NextMove, 0, len(open))
+	cfg := s.settings(ctx)
+	busy := map[string]bool{assistantwire.TodoNextActorMain: s.seatBusy(ctx, lists, cfg.mainRouteMachine(), cfg.Main)}
+	seats := map[string]string{}
+	for i := range rows {
+		t := &rows[i]
+		v := t.View
+		if v.NextActor == "" || v.Wait != nil && v.Wait.Until.After(now) {
+			continue
+		}
+		path := pieces.Lineage(t.ID, func(id string) string { return parents[id] })
+		m := supervision.NextMove{Todo: t.ID, Goal: path[len(path)-1], Actor: v.NextActor, Since: v.Since}
+		if t.UpdatedAt.After(m.Since) {
+			m.Since = t.UpdatedAt
+		}
+		if sv := t.Supervision; sv != nil && sv.SpecUpdatedAt != nil && sv.SpecUpdatedAt.After(m.Since) {
+			m.Since = *sv.SpecUpdatedAt
+		}
+		if v.NextActor == assistantwire.TodoNextActorSupervisor {
+			m.Supervisor = supervisorOf(t.Todo)
+		}
+		if c := v.SupervisingConversation; v.NextActor == assistantwire.TodoNextActorMain && c != nil && !c.IsMain {
+			m.Supervisor = c.ConversationID
+		}
+		moves = append(moves, m)
+		seat := m.Seat()
+		if seat == "" || seat == assistantwire.TodoNextActorOwner {
+			continue
+		}
+		seats[t.ID] = seat
+		if _, seen := busy[seat]; !seen {
+			machine, id, agent := parseLeaderRef(seat)
+			if !agent {
+				machine, id = s.conversationMachine(ctx, seat, ""), seat
+			}
+			busy[seat] = s.seatBusy(ctx, lists, machine, id)
+		}
+		if t.Supervision != nil && t.Supervision.RunStartedAt != nil {
+			busy[seat] = true
+		}
+	}
+	// A handoff may address a seat directly or name a task in its care.
+	b := &s.supervise
+	b.mu.Lock()
+	for _, queue := range []map[string]superviseSignal{b.Pending, b.InFlight} {
+		for _, g := range queue {
+			busy[seats[g.Todo]] = true
+			if g.To == cfg.Main && g.To != "" {
+				busy[assistantwire.TodoNextActorMain] = true
+			} else {
+				busy[g.To] = true
+			}
+		}
+	}
+	b.mu.Unlock()
+	for _, r := range s.supervise.stalls.Reminders(now, moves, busy) {
+		s.logf("supervise: would remind seat=%s todos=%s level=%d", r.Seat, strings.Join(r.Todos, ","), r.Level)
 	}
 }
 
@@ -941,10 +1047,8 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 		if f.NextCheckAt, f.NoEffect = v.NextCheckAt, supervision.TrailingNoEffect(v.Runs); !hasParts && park != nil && park.WaitingOn != parkDate {
 			f.WaitUntil = park.Until
 		}
-		s.supervise.mu.Lock()
-		f.Busy = v.RunStartedAt != nil || v.State == reviewPending ||
-			s.supervise.InFlightUrgent[t.ID] || supervision.HasPendingReview(s.supervise.Pending, signalTodoKind, t.ID)
-		s.supervise.mu.Unlock()
+		f.ReviewOwed = v.State == reviewPending || t.AwaitingMain()
+		f.Busy = s.reviewBusy(t)
 		f.StoppedAt, _ = supervisionStopped(t, now, func() []proto.Session { return agents })
 		supervisor = cmp.Or(supervisor, v.Supervisor)
 	}

@@ -332,3 +332,25 @@ func TestAHelpersErrorIsTheTasksOnlyWhileNobodyCarriesItOn(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifiedWorkBelongsToMainEvenWithASupervisor(t *testing.T) {
+	t.Parallel()
+	f := actorTask(proto.Session{Status: proto.StatusIdle, State: proto.StateIdle})
+	f.Supervision = supervisedBy("box/lead")
+	f.Supervision.State = "ready_for_main_closeout"
+	if got := View(f, testNow).NextActor; got != "main" {
+		t.Fatalf("verified work is with %q, want main", got)
+	}
+}
+
+func TestDateWaitReturnsToItsKeeperAtExpiry(t *testing.T) {
+	t.Parallel()
+	f := actorTask(proto.Session{State: proto.StateIdle, Status: proto.StatusIdle})
+	f.Supervision = parkedBy("box/lead", -1)
+	f.Supervision.Parked.WaitingOn = parkDate
+	until := f.Supervision.Parked.Until
+	before := View(f, testNow)
+	if before.NextActor != "external" || !before.NextChangeAt.Equal(until) || View(f, until).NextActor != "supervisor" {
+		t.Fatalf("date wait at %v: %q, next change %v, then %q", until, before.NextActor, before.NextChangeAt, View(f, until).NextActor)
+	}
+}

@@ -14,7 +14,7 @@ const sup = (patch: object) => ({ supervision: { supervisor: "main", ...patch } 
 const lookup = (_: string, id: string) => ({ session_id: id, machine_id: "box", state: "working", updated_at: at(3) }) as Session;
 const read = (todo: Todo, patch: Partial<MissionRow> = {}): [Baton | undefined, string] => {
   const row = { ...rowAlone(todo, lookup, NOW), ...patch }, { state } = taskLook(row, true);
-  return [batonOf(row, state, [todo]), state];
+  return [batonOf(row, [todo]), state];
 };
 const who = (side: Baton["works"] | "main") => side === "main" ? side : side?.session_id;
 
@@ -23,22 +23,32 @@ describe("the baton", () => {
     ["is the worker's while it builds, whoever checks it waiting", task(sup({ state: "" })), {}, ["works", "work", "main", true, "live"]],
     ["is the worker's alone where nobody checks", task(), {}, ["works", "work", undefined, true, "live"]],
     ["comes back with what was sent back", task({ agents: [work, lead], ...sup({ supervisor: "box/lead", state: "rework", round: 1 }) }), {}, ["works", "work", "lead", true, "live"]],
-    ["is Main's once the work is in, and Main is not at it yet", task(sup({ state: "pending_review", pending_since: at(2) })), {}, ["checks", "work", "main", false, "handed"]],
-    ["is Main's, who is at it", task(sup({ state: "pending_review", pending_since: at(2), run_started_at: at(1) })), {}, ["checks", "work", "main", true, "handed"]],
-    ["is its supervisor Agent's while that checks", task({ agents: [work, lead], ...sup({ supervisor: "box/lead", state: "pending_review" }) }), {}, ["checks", "work", "lead", true, "handed"]],
-    ["is Main's to close what an Agent has checked", task({ agents: [work, lead], ...sup({ supervisor: "box/lead", state: "ready_for_main_closeout" }) }), {}, ["checks", "work", "main", false, "handed"]],
+    ["is Main's once the work is in, and Main is not at it yet", task({ view: todoView("finished_unseen"), ...sup({ state: "pending_review", pending_since: at(2) }) }), {}, ["checks", "work", "main", false, "handed"]],
+    ["is Main's, who is at it", task({ view: todoView("finished_unseen"), ...sup({ state: "pending_review", pending_since: at(2), run_started_at: at(1) }) }), {}, ["checks", "work", "main", true, "handed"]],
+    ["is its supervisor Agent's while that checks", task({ view: todoView("finished_unseen", { next_actor: "supervisor" }), agents: [work, lead], ...sup({ supervisor: "box/lead", state: "pending_review", run_started_at: at(1) }) }), {}, ["checks", "work", "lead", true, "handed"]],
+    ["is Main's to close what an Agent has checked", task({ view: todoView("finished_unseen"), agents: [work, lead], ...sup({ supervisor: "box/lead", state: "ready_for_main_closeout" }) }), {}, ["checks", "work", "main", false, "handed"]],
     ["is Main's where it sees to a start that failed", task({ agents: [], start_error: "No launcher", view: todoView("persona_working", { next_actor: "main" }) }), {}, ["checks", undefined, "main", false, "handed"]],
-    ["is the owner's while they are asked", task(sup({ state: "" })), { asking: true }, ["owner", "work", "main", false, "needs"]],
+    ["is the owner's while they are asked", task({ view: todoView("agent_asks"), ...sup({ state: "" }) }), { asking: true }, ["owner", "work", "main", false, "needs"]],
     ["is somebody's outside", task({ view: todoView("parked", { next_actor: "external", gate: { label: "Approval" } }) }), {}, ["outside", "work", undefined, false, "waits"]],
-    ["is nobody's while the work rests", task({ view: todoView("rest") }), {}, ["nobody", "work", undefined, false, "waits"]],
+    ["is nobody's while a timer holds it", task({ view: todoView("timer") }), {}, ["nobody", "work", undefined, false, "waits"]],
   ])("%s", (_, todo, patch, want) => {
     const [baton, state] = read(todo, patch);
     expect([baton?.has, who(baton?.works), who(baton?.checks), baton?.turns, state]).toEqual(want);
   });
 
+  it.each([
+    ["supervisor", "checks", "lead"],
+    ["main", "checks", "main"],
+    ["owner", "owner", "lead"],
+    ["external", "outside", "lead"],
+  ] as const)("follows the pushed %s move while the worker row still looks live", (next_actor, has, checker) => {
+    const [baton] = read(task({ agents: [work, lead], ...sup({ supervisor: "box/lead" }), view: todoView("finished_unseen", { next_actor }) }));
+    expect([baton?.has, who(baton?.checks)]).toEqual([has, checker]);
+  });
+
   it("has been theirs since the work was handed in, and since it was checked for whoever closes it", () => {
-    expect(read(task(sup({ state: "pending_review", pending_since: at(2) })))[0]!.since).toBe(Date.parse(at(2)));
-    expect(read(task(sup({ state: "ready_for_main_closeout", reviews: [{ at: at(5), verdict: "ready_for_main_closeout" }] })))[0]!.since).toBe(Date.parse(at(5)));
+    expect(read(task({ view: todoView("finished_unseen"), ...sup({ state: "pending_review", pending_since: at(2) }) }))[0]!.since).toBe(Date.parse(at(2)));
+    expect(read(task({ view: todoView("finished_unseen"), ...sup({ state: "ready_for_main_closeout", reviews: [{ at: at(5), verdict: "ready_for_main_closeout" }] }) }))[0]!.since).toBe(Date.parse(at(5)));
   });
 
   it("is on no line of a task that has not begun, is over, has parts, or rests with nobody on it", () => {
