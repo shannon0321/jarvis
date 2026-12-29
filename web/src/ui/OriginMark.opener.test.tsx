@@ -35,14 +35,14 @@ type Listed = { id: string; name: string; manager?: string; icon_url?: string; c
 let installed: Listed[];
 let iconStatus: number;
 let host: HTMLDivElement, plain: HTMLDivElement, root: Root, plainRoot: Root;
-const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+const flush = () => act(() => vi.dynamicImportSettled());
 const urls = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
 /** The extension's own icon in a mark (Lark's tile is a picture too). */
 const logo = (el: Element) => el.querySelector<HTMLImageElement>("[data-opener] [data-extension-logo] > img");
 /** The icon's image comes in, or fails. */
 const load = (el: Element, event: "load" | "error" = "load") => act(() => { logo(el)!.dispatchEvent(new Event(event)); });
 
-// the lazy chunk's module, loaded once up front: a busy run's first import must not outlast the flushes below
+// Preload the chunk. The first lazy render still has its own import and React commit.
 beforeAll(async () => { await import("./OpenerTile"); });
 beforeEach(async () => {
   await initI18n("zh-Hans");
@@ -78,7 +78,7 @@ afterEach(() => {
 
 /** The mark for a conversation of `origin` opened as `session` says, and today's mark (no opener) beside it. */
 async function draw(origin: AutoOrigin, session?: Pick<Session, "opened_by" | "origin_ref" | "manager">) {
-  act(() => {
+  await act(async () => {
     root.render(<OriginMark origin={origin} size={16} session={session} />);
     plainRoot.render(<OriginMark origin={origin} size={16} />);
   });
