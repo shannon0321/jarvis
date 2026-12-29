@@ -113,7 +113,7 @@ export function MenuPanel({
       vv?.removeEventListener("resize", reposition);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- placed again when what decides its place or height changes
-  }, [place.rect, root ? place.anchor : null, root ? place.point?.x : 0, root ? place.point?.y : 0, place.width, maxHeight, rowCount, narrow, loading, loadError, listboxLabelledBy]);
+  }, [place.rect, root ? place.anchor : null, root ? place.point?.x : 0, root ? place.point?.y : 0, place.width, maxHeight, rows, rowCount, narrow, loading, loadError, listboxLabelledBy]);
 
   useLayoutEffect(() => {
     const el = rows[active];
@@ -145,6 +145,7 @@ export function MenuPanel({
       id={listboxLabelledBy ? id : undefined}
       role={listboxLabelledBy ? "listbox" : readingLabel === undefined ? "menu" : "dialog"}
       aria-labelledby={listboxLabelledBy}
+      onClick={listboxLabelledBy ? (e) => e.stopPropagation() : undefined}
       onMouseDown={listboxLabelledBy ? (e) => e.preventDefault() : undefined}
       aria-label={readingLabel}
       data-menu={listboxLabelledBy ? undefined : id}

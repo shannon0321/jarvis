@@ -175,6 +175,7 @@ function Advanced({ f, setF, set, hadEnv }: {
   set: <K extends keyof ProviderForm>(k: K) => (v: ProviderForm[K]) => void;
   hadEnv: boolean;
 }) {
+  const effortId = useId();
   const list = useId();
   const ids = useMemo(() => checkedIds(f), [f.models]);
   const launcher = f.kind !== "api";
@@ -251,8 +252,8 @@ function Advanced({ f, setF, set, hadEnv }: {
         <TextField label={t("settings-providerwizard.timeout")} value={f.timeout_ms} onChange={set("timeout_ms")} mono inputMode="numeric" placeholder="3000000" />
         <TextField label={t("settings-providerwizard.compact_window")} value={f.compact_window} onChange={set("compact_window")} mono inputMode="numeric" placeholder={t("settings-providerwizard.same_as_model_context")} />
         <TextField label={t("settings-providerwizard.max_context")} value={f.max_context} onChange={set("max_context")} mono inputMode="numeric" placeholder={t("settings-providerwizard.same_as_model_context")} />
-        <Labelled label={t("settings-providerwizard.default_effort")}>
-          <Select value={f.effort} onChange={set("effort")} aria-label={t("settings-providerwizard.default_effort")} className="w-full"
+        <Labelled htmlFor={effortId} label={t("settings-providerwizard.default_effort")}>
+          <Select id={effortId} value={f.effort} onChange={set("effort")} aria-label={t("settings-providerwizard.default_effort")} className="w-full"
             options={[{ value: "", label: t("settings-providerwizard.follow_model") }, ...EFFORT_LEVELS.map((e) => ({ value: e, label: effortLabel(e) }))]} />
         </Labelled>
       </div>

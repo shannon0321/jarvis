@@ -1,5 +1,5 @@
 import { Select } from "../../ui/Select";
-import { useEffect, useRef, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useId, useRef, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { launcherNameProblem, displayNameProblem } from "../../lib/launcher-presets";
 import { asksAuth, authLabel, chosenAuth, fallbackTitle, headerRuntimeHint, headersProblem, referencePending, testText, type ConnectField, type ProviderForm, type ProviderView, type TestResult } from "../../lib/providers";
 import type { Machine } from "../../lib/types";
@@ -39,6 +39,7 @@ export function ProviderWizardConnect({
   const { probeModel, setProbeModel, model, canProbe, testing, test, discovering, found, waiting, testByHand, runDiscover, setUrlTyping } = probes;
   const isNew = !old;
   const openAI = f.kind === "api" && (f.api === "responses" || f.api === "chat");
+  const viaId = useId();
   const moreRef = useRef<HTMLDivElement>(null);
   const authRef = useRef<HTMLDivElement>(null);
   const revealAuth = useRef(false);
@@ -131,8 +132,8 @@ export function ProviderWizardConnect({
         byReference={f.key_by_reference} stored={old?.key_reference}
         onByReference={keyRefs ? (on) => setF((x) => ({ ...x, key_by_reference: on, api_key: "" })) : undefined} />
       {f.kind === "api" && (
-        <Labelled label={t("settings-providerwizard.via")} hint={t("settings-providerwizard.via_hint")}>
-          <Select value={f.via_machine} onChange={set("via_machine")} aria-label={t("settings-providerwizard.via")} className="w-full"
+        <Labelled htmlFor={viaId} label={t("settings-providerwizard.via")} hint={t("settings-providerwizard.via_hint")}>
+          <Select id={viaId} value={f.via_machine} onChange={set("via_machine")} aria-label={t("settings-providerwizard.via")} className="w-full"
             options={[
               { value: "", label: t("settings-providerwizard.via_hub") },
               ...machines.map((m) => ({ value: m.id, label: m.name || m.id })),

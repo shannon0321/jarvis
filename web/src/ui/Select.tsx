@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type AriaAttributes, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type AriaAttributes, type KeyboardEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useLightLayer } from "../lib/back-close";
 import { composing } from "../lib/send-history";
@@ -35,9 +35,12 @@ export function Select({ id, className, size, disabled, value, options, onChange
   const list = uid + "-list";
   const selected = options.findIndex((o) => o.value === value);
   const current = options[selected];
-  const { ref, cut } = useClamped<HTMLSpanElement>(false, "x", current?.label);
+  // An extension can refresh its choices while keeping the draft. Show exactly what the form will submit.
+  const label = current?.label ?? value;
+  const { ref, cut } = useClamped<HTMLSpanElement>(false, "x", label);
   const [popup, setPopup] = useState<{ anchor: HTMLButtonElement; value: string } | null>(null);
-  const rows = useRef<(HTMLElement | null)[]>([]);
+  // The panel measures the rows again when a changed label wraps, even if the order stays the same.
+  const rows = useMemo<(HTMLElement | null)[]>(() => [], [options]);
   const keyed = useRef(false);
   const search = useRef({ text: "", time: 0 });
   // A catalog can refresh while open. Keep the highlighted choice by value and cancel if it disappears.
@@ -112,7 +115,7 @@ export function Select({ id, className, size, disabled, value, options, onChange
   const renderOption = (option: SelectOption, index: number) => (
     <div key={option.value} id={list + index} role="option" data-value={option.value} lang={option.lang}
       aria-selected={index === selected} aria-disabled={option.disabled}
-      ref={(el) => { rows.current[index] = el; }}
+      ref={(el) => { rows[index] = el; }}
       onPointerMove={(e) => {
         if (anchor && !option.disabled && index !== active && e.pointerType === "mouse") move(anchor, index, false);
       }}
@@ -141,11 +144,11 @@ export function Select({ id, className, size, disabled, value, options, onChange
         "transition-colors duration-(--dur-touch) enabled:cursor-pointer enabled:hover:bg-hover aria-expanded:bg-hover aria-invalid:border-red [--focus-ring-width:1px]",
         "disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:min-w-11",
         size === "sm" ? "h-7 px-2 text-label" : "h-8 px-2.5 text-meta", className)}>
-      <span ref={ref} lang={current?.lang} title={cut ? current?.label : undefined} className="truncate leading-snug">{current?.label}</span>
+      <span ref={ref} lang={current?.lang} title={cut ? label : undefined} className="truncate leading-snug">{label}</span>
       <Chevron from="down" size={14} open={open} className="text-ink-3" />
     </button>
     {anchor && createPortal(
-      <MenuPanel id={list} listboxLabelledBy={id ?? uid} rowCount={options.length} active={active} rows={rows.current} keyed={keyed}
+      <MenuPanel id={list} listboxLabelledBy={id ?? uid} rowCount={options.length} active={active} rows={rows} keyed={keyed}
         place={{ anchor, width: 208, align: "left", side: "bottom" }} maxHeight={360}>
         {options.map((option, i) => {
           if (!option.group) return renderOption(option, i);

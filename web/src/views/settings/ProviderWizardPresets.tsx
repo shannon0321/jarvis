@@ -128,6 +128,7 @@ export function KeyStep({ preset, pf, setPf, keyTest, onRetest, onOther, assign,
   keyRefs?: boolean;
 }) {
   const signup = signupHref(preset);
+  const modelId = useId();
   const choices = presetChoices(preset);
   const nameProblem = launcherNameProblem(pf.name);
   const hiddenProblem = displayNameProblem(pf.display_name) || (assign !== null ? nameProblem : "");
@@ -186,12 +187,12 @@ export function KeyStep({ preset, pf, setPf, keyTest, onRetest, onOther, assign,
         <TextField label={t("settings-providerwizard.display_name")} value={pf.display_name} onChange={(v) => setPf((x) => ({ ...x, display_name: v }))}
           placeholder={pf.name.trim() || presetTitle(preset)} error={displayNameProblem(pf.display_name)} hint={t("settings-providerwizard.display_name_hint")} />
         {assign !== null && nameField}
-        <Labelled label={t("settings-providerwizard.default_model")} hint={preset.models_error ? t("settings-providerwizard.preset_models_error", { error: preset.models_error }) : t("settings-providerwizard.default_model_hint")}>
+        <Labelled htmlFor={modelId} label={t("settings-providerwizard.default_model")} hint={preset.models_error ? t("settings-providerwizard.preset_models_error", { error: preset.models_error }) : t("settings-providerwizard.default_model_hint")}>
           {choices.length ? (
-            <Select value={pf.model} onChange={(model) => setPf((x) => ({ ...x, model }))} aria-label={t("settings-providerwizard.default_model")}
+            <Select id={modelId} value={pf.model} onChange={(model) => setPf((x) => ({ ...x, model }))} aria-label={t("settings-providerwizard.default_model")}
               className="w-full font-mono" options={choices.map((m) => ({ value: m.id, label: presetModelLabel(m) }))} />
           ) : (
-            <input value={pf.model} onChange={(e) => setPf((x) => ({ ...x, model: e.target.value }))} placeholder={t("settings-providerwizard.main_model")} aria-label={t("settings-providerwizard.default_model")} autoComplete="off" spellCheck={false} className={cx(INPUT, "font-mono")} />
+            <input id={modelId} value={pf.model} onChange={(e) => setPf((x) => ({ ...x, model: e.target.value }))} placeholder={t("settings-providerwizard.main_model")} aria-label={t("settings-providerwizard.default_model")} autoComplete="off" spellCheck={false} className={cx(INPUT, "font-mono")} />
           )}
         </Labelled>
       </Disclosure>

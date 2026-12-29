@@ -134,3 +134,35 @@ it("starts a new search after a miss when a saved value is absent from the catal
   key(" ");
   expect(change.mock.calls).toEqual([["c"]]);
 });
+
+it("keeps portal clicks inside the field when its parent card opens a page", () => {
+  const navigate = vi.fn();
+  act(() => root.render(<div onClick={navigate}>{field()}</div>));
+  act(() => trigger().focus());
+  key("End");
+  act(() => active().click());
+  expect(change.mock.calls).toEqual([["d"]]);
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+it("moves the highlight when an earlier row wraps without changing the order", () => {
+  vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+    return this.dataset.value === "c" && list()?.textContent?.includes("Longer") ? 120 : 72;
+  });
+  act(() => root.render(field()));
+  act(() => trigger().click());
+  key("ArrowDown");
+  const highlight = list()!.querySelector<HTMLElement>("span[aria-hidden]")!;
+  expect(highlight.style.transform).toBe("translateY(72px)");
+  act(() => root.render(field([{ ...options[0], label: "Longer name" }, ...options.slice(1)])));
+  expect(active().dataset.value).toBe("c");
+  expect(highlight.style.transform).toBe("translateY(120px)");
+});
+
+it("shows the stored value if a refreshed list no longer offers it", () => {
+  act(() => root.render(field()));
+  act(() => root.render(field(options.slice(1))));
+  expect(trigger().textContent).toBe(trigger().value);
+  expect(trigger().value).toBe("a");
+  expect(change).not.toHaveBeenCalled();
+});

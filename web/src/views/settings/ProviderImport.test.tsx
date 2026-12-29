@@ -161,6 +161,16 @@ describe("provider import", () => {
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 
+  it("opens the computer list from the visible label", async () => {
+    await draw();
+    const computer = q<HTMLButtonElement>("[role=combobox]");
+    expect(computer.value).toBe("laptop");
+    const label = [...document.querySelectorAll("label")].find((el) => el.textContent === t("settings-providerimport.computer"))!;
+    act(() => label.click());
+    expect(document.activeElement).toBe(computer);
+    expect(computer.ariaExpanded).toBe("true");
+  });
+
   it("admits only one import before rendering busy and across a close/reopen", async () => {
     const pending = deferred();
     answer = () => pending.promise;

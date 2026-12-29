@@ -50,6 +50,7 @@ export function ProviderImport({ open, onClose, onImported, machine: start, alia
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const view = useRef<{ open: boolean } | null>(null);
+  const machineId = useId();
   const hideId = useId();
 
   // Settings keeps this mounted across openings. Only the requesting view may close or show an inline error.
@@ -155,8 +156,8 @@ export function ProviderImport({ open, onClose, onImported, machine: start, alia
         <p className="py-6 text-center text-[12.5px] leading-relaxed text-ink-3">{t("settings-providerimport.no_computers")}</p>
       ) : (
         <div className="flex flex-col gap-3">
-          <Labelled label={t("settings-providerimport.computer")} hint={t("settings-providerimport.computer_hint")}>
-            <Select value={machine} onChange={setMachine} aria-label={t("settings-providerimport.computer")} className="w-full"
+          <Labelled htmlFor={machineId} label={t("settings-providerimport.computer")} hint={t("settings-providerimport.computer_hint")}>
+            <Select id={machineId} value={machine} onChange={setMachine} aria-label={t("settings-providerimport.computer")} className="w-full"
               options={machines.map((m) => ({ value: m.id, label: m.online ? m.name : `${m.name} ${t("settings-providerimport.offline_suffix")}` }))} />
           </Labelled>
           {!list && !error && <Loading />}

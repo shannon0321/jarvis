@@ -1933,6 +1933,7 @@ describe("requests", () => {
       expect(pending[1]!.body).toMatchObject({ via_machine: "" });
 
       const via = document.querySelector<HTMLButtonElement>(`[role=combobox][aria-label="${t("settings-providerwizard.via")}"]`)!;
+      expect(via.labels[0]?.textContent).toBe(t("settings-providerwizard.via"));
       chooseOption(via, "computer-b");
       expect(pending.map((r) => r.signal?.aborted)).toEqual([true, true]);
       click("settings-providerwizard.discover");
