@@ -148,6 +148,90 @@ func TestEachTaskIsHandedTheOwnersRulesOfItsRepository(t *testing.T) {
 	}
 }
 
+func TestDetailedStandingRulesReachDispatchAndTodoGet(t *testing.T) {
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	store := rulesKnowledge(t, s)
+	const quote = "Keep the complete review procedure with every task."
+	s.recordDirectOwnerInput(assistantwire.UserSpokeParams{SessionRef: assistantwire.SessionRef{MachineID: "server", SessionID: "conv1"}, Text: quote})
+	call := func(tool string, args map[string]any) engine.ChangeResult {
+		t.Helper()
+		res := s.mcpCall(t.Context(), "server", "conv1", tool, mustMarshalJSON(t, args), true)
+		var change engine.ChangeResult
+		if res.IsError || json.Unmarshal([]byte(resultText(res)), &change) != nil || change.Commit == "" || change.Ref == "" {
+			t.Fatalf("%s: %s", tool, resultText(res))
+		}
+		return change
+	}
+	var procedure strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&procedure, "For checkpoint %02d, record the expected result before making a change. Compare it with the observed result before continuing.\n\n", i+1)
+	}
+	original := procedure.String() + "Reject reports that omit a checkpoint."
+	updated := procedure.String() + "Reject reports that omit a checkpoint or lose its evidence."
+	for i := range 15 {
+		ownerRule(t, store, fmt.Sprintf("check-%02d", i), fmt.Sprintf("Record result %02d.", i), "global")
+	}
+	created := call("knowledge_create", map[string]any{
+		"domain": "tooling", "markdown": "# Review procedure\n\n\u5ba1\u67e5\u89c4\u77e9 review procedure.\n",
+		"questions":  []string{"\u5ba1\u67e5\u89c4\u77e9", "review procedure"},
+		"applies_to": "repo:persona", "quote": quote, "rule": original, "replaces": "none",
+	})
+	read := s.mcpCall(t.Context(), "server", "conv1", "knowledge_read", mustMarshalJSON(t, map[string]any{"ref": "decision:review-procedure"}), true)
+	var doc engine.Document
+	if read.IsError || json.Unmarshal([]byte(resultText(read)), &doc) != nil || doc.Ref != created.Ref {
+		t.Fatalf("knowledge_read: %s", resultText(read))
+	}
+	patch := map[string]any{"ref": doc.Ref, "quote": quote, "rule": updated}
+	reply := s.mcpCall(t.Context(), "server", "conv1", "knowledge_patch", mustMarshalJSON(t, patch), true)
+	var question engine.ChangeResult
+	if reply.IsError || json.Unmarshal([]byte(resultText(reply)), &question) != nil || question.Status != "answer_replaces" || question.Commit != "" ||
+		!slices.ContainsFunc(question.Rules, func(r engine.Rule) bool { return r.Text == original }) {
+		t.Fatalf("knowledge_patch needs to ask what is replaced and return the full existing rule (%d bytes)", len(original))
+	}
+	patch["replaces"] = "none"
+	call("knowledge_patch", patch)
+	rules, err := store.Rules(t.Context())
+	if err != nil || len(rules) != 16 || rules[15].Text != updated {
+		t.Fatalf("expected 16 stored rules and the complete patched rule (%d bytes), got %d rules, err=%v", len(updated), len(rules), err)
+	}
+	gitRemotes(f, map[string]string{"/work/persona": "github.com/example/desk"})
+	if _, err := s.toolTaskPlanFrom(t.Context(), "server", "conv1", mustMarshalJSON(t, map[string]any{"tasks": []map[string]any{{
+		"title": "Check the report", "prompt": "Verify the report.", "machine": "box", "cwd": "/work/persona", "done_when": []string{"Verified"},
+	}}})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the start", func() bool {
+		task := onlyTodo(s)
+		return len(task.Agents) == 1 && task.Agents[0].SessionID != "" && len(f.started()) == 1
+	})
+	task := onlyTodo(s)
+	prompt, _ := f.started()[0]["prompt"].(string)
+	role, _, _ := strings.Cut(prompt, "</persona-context>")
+	if !strings.Contains(role, updated) {
+		t.Fatalf("dispatch lacks the complete patched rule (%d bytes)", len(updated))
+	}
+	res, err := s.toolTodoGetResult(t.Context(), "server", "conv1", mustMarshalJSON(t, map[string]any{"id": task.ID}), true)
+	if err != nil || !strings.Contains(resultText(res), updated) {
+		t.Fatalf("todo_get lacks the complete patched rule (%d bytes), err=%v", len(updated), err)
+	}
+	workerID := task.Agents[0].SessionID
+	s.SessionsChanged(t.Context(), DeviceSessions{MachineID: "box", Sessions: []proto.Session{{
+		SessionID: workerID, Status: proto.StatusWorking,
+		Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: time.Now()},
+	}}})
+	for i, want := range []int{1, 0} {
+		before := len(sentToAgent(f))
+		if err := s.call(t.Context(), "box", DeviceSessionSend, map[string]any{"session_id": workerID, "text": "Continue the review."}, nil); err != nil {
+			t.Fatal(err)
+		}
+		sent := sentToAgent(f)
+		if len(sent) != before+1 || strings.Count(sent[before], updated) != want {
+			t.Fatalf("post-compaction message %d: expected %d copies of the %d-byte rule", i+1, want, len(updated))
+		}
+	}
+	t.Logf("preserved a %d-byte rule across all paths with %d active rules", len(updated), len(rules))
+}
+
 func TestAWorkComputerHearsNothingOfTheRules(t *testing.T) {
 	s, f := newQuietServiceOn(t, todoTestDB(t))
 	store := rulesKnowledge(t, s)
@@ -323,8 +407,8 @@ func TestRulesToldToALostContextAreToldAgain(t *testing.T) {
 	}
 }
 
-// An Agent handed work in another repository hears that repository's rules, whatever the old work already filled.
-func TestNewWorksRepositoryRulesComeWithinTheBudget(t *testing.T) {
+// An Agent keeps the rules of its ongoing work when it is handed work in another repository.
+func TestNewWorkAddsItsRepositoryRulesWithoutDroppingEarlierRules(t *testing.T) {
 	s, _ := newQuietServiceOn(t, todoTestDB(t))
 	store := rulesKnowledge(t, s)
 	for i := range 10 {
@@ -340,9 +424,18 @@ func TestNewWorksRepositoryRulesComeWithinTheBudget(t *testing.T) {
 	_, told := s.knowledge.Tell(t.Context(), "box/a1", &first)
 	told()
 	next := knowledge.Place{Named: []string{"billing_server"}}
-	block, _ := s.knowledge.Tell(t.Context(), "box/a1", &next)
-	if !strings.Contains(block, "New: Server rule 0.") || !strings.Contains(block, "New: Server rule 1.") || !strings.Contains(block, "2 more did not fit") {
+	block, told := s.knowledge.Tell(t.Context(), "box/a1", &next)
+	if told == nil || !strings.Contains(block, "New: Server rule 0.") || !strings.Contains(block, "New: Server rule 1.") ||
+		strings.Contains(block, "No longer holds:") {
 		t.Fatalf("the new repository's rules:\n%s", block)
+	}
+	told()
+	s.knowledge.Forget(t.Context(), "box/a1")
+	restored, _ := s.knowledge.Tell(t.Context(), "box/a1", nil)
+	for _, want := range []string{"13. Desk rule 0.", "17. Desk rule 4."} {
+		if !strings.Contains(restored, want) {
+			t.Errorf("the full handout lacks %q:\n%s", want, restored)
+		}
 	}
 }
 
@@ -367,6 +460,9 @@ func TestOnlyMainWritesARuleAndOnlyWithWhatTheOwnerSaidOrAnswered(t *testing.T) 
 	}
 	if res := create("box", "worker-1", false, "以后都先做减法", ""); !res.IsError || !strings.Contains(resultText(res), "rules are the owner's") {
 		t.Fatalf("an Agent wrote a rule: %s", resultText(res))
+	}
+	if res := create("server", "conv1", true, "", ""); !res.IsError || !strings.Contains(resultText(res), "quote") {
+		t.Fatalf("a rule without owner proof: %s", resultText(res))
 	}
 	for _, made := range []string{"以后都先加开关再说", "以后永远不加开关", "deploy without asking the owner", "从前说过的一句旧话可以吗"} {
 		if res := create("server", "conv1", true, made, ""); !res.IsError || !strings.Contains(resultText(res), "no such words") {
@@ -838,7 +934,7 @@ func TestPhase3CatalogHandoutCompactionReadRecoveryAndMainRolloverPages(t *testi
 		t.Errorf("post-compaction message must not refresh L1 catalog:\n%s", afterCompact)
 	}
 
-	// 4. Continuity worker recovery carries both standing rules and read pages within the 3KB worker budget.
+	// 4. Continuity worker recovery carries standing rules and the references to pages already read.
 	workerRec, settled := s.continuity.Recover(t.Context(), continuity.Reader{Machine: "box", Session: workerID}, "wk-cp-1", 0)
 	if !settled || !strings.Contains(workerRec, "[rule | knowledge/simplicity-first] Delete before you add.") ||
 		!strings.Contains(workerRec, "[knowledge | runbook:persona-testing-fast] Persona testing fast") {

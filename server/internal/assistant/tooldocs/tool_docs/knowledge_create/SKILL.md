@@ -23,4 +23,4 @@ Use `knowledge_create` to add a new verified page to the knowledge base after co
 - **Required structure in `markdown`**: start with `# Title`, a bilingual (Chinese + English) summary paragraph, the body, and a `## Evidence` section listing `YYYY-MM-DD`, source kind (`doc|code|test|command|live_test|user_confirmed`), and supporting facts.
 - **Required `questions`**: at least 2 recall questions — minimum one Chinese and one English-only, phrased in the page's own terms.
 - **If an earlier call's outcome is unclear**: search/read the page before retrying to avoid duplicate pages.
-- **Standing rule byte budget (Main)**: keep `rule` to one short sentence, name any superseded rule in `replaces`, and remove duplicates from About me.
+- **Standing rule hygiene (Main)**: write the full instruction in `rule`, including conditions and exceptions that Agents must apply. Name any superseded rule in `replaces` and remove duplicates from About me.

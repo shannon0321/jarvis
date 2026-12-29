@@ -29,11 +29,9 @@ type Place struct {
 // Handout are the owner's rules and L1 catalog pages for a piece of work.
 type Handout struct {
 	Repos   []string              // the repositories recognized, as repo:<id>
-	Rules   []engine.Rule         // in force for them, within one hand-out's budget
-	Left    int                   // how many did not fit
+	Rules   []engine.Rule         // all rules in force for them
 	Catalog []prompts.CatalogPage // L1 top-8 pages for this dispatch, <=800 bytes
 	Unread  bool                  // the store could not be read
-	all     []engine.Rule         // every rule in force for them
 }
 
 // Handout is the rules and L1 catalog for work at p; none without a mounted store.
@@ -67,9 +65,7 @@ func (d *Domain) RulesOnly(ctx context.Context, p Place) Handout {
 
 // handout is the rules in force for work in repos.
 func (d *Domain) handout(rules []engine.Rule, repos []string) Handout {
-	h := Handout{Repos: repos, all: engine.Select(rules, d.now(), repos...)}
-	h.Rules, h.Left = engine.Within(h.all)
-	return h
+	return Handout{Repos: repos, Rules: engine.Select(rules, d.now(), repos...)}
 }
 
 // recognize is the repositories of work at p: those it names, else the one its folder's remote is, else the three its
@@ -184,7 +180,6 @@ func (h Handout) RulesReceipt() string {
 		return ""
 	}
 	return prompts.RenderRulesReceipt(prompts.RulesReceipt{
-		Left:  h.Left,
 		Scope: h.scope(),
 		Names: h.Names(),
 	})
@@ -278,7 +273,7 @@ func (d *Domain) Brief(ctx context.Context, p Place) (block string, told func(ke
 		return "", nil
 	}
 	if len(h.Rules) > 0 || len(h.Catalog) > 0 {
-		block = prompts.RenderWorkingKnowledge(prompts.WorkingKnowledge{Rules: listed(h.Rules), Left: h.Left, Catalog: h.Catalog})
+		block = prompts.RenderWorkingKnowledge(prompts.WorkingKnowledge{Rules: listed(h.Rules), Catalog: h.Catalog})
 	}
 	return block, func(key string) {
 		_, _, generation := d.recall(ctx, key)
@@ -304,7 +299,7 @@ func (d *Domain) Tell(ctx context.Context, key string, work *Place) (block strin
 		return "", nil
 	}
 	repos := before.Repos
-	if work != nil { // the new work's repositories come first, so that its rules are within the budget
+	if work != nil { // keep the repositories of the new and ongoing work
 		repos = recognize(ctx, names, *work)
 		for _, id := range before.Repos {
 			if !slices.Contains(repos, id) {
@@ -315,7 +310,7 @@ func (d *Domain) Tell(ctx context.Context, key string, work *Place) (block strin
 	h := d.handout(rules, repos)
 	now := heardOf(h)
 	if !known || before.Lost {
-		wk := prompts.WorkingKnowledge{Rules: listed(h.Rules), Left: h.Left}
+		wk := prompts.WorkingKnowledge{Rules: listed(h.Rules)}
 		if !known {
 			title := ""
 			if work != nil {
@@ -329,7 +324,7 @@ func (d *Domain) Tell(ctx context.Context, key string, work *Place) (block strin
 			block = prompts.RenderWorkingKnowledge(wk)
 		}
 	} else {
-		changes := prompts.StandingRuleChanges{Left: h.Left}
+		var changes prompts.StandingRuleChanges
 		for _, r := range h.Rules {
 			if old, ok := before.Rules[r.Page]; !ok {
 				changes.Added = append(changes.Added, prompts.StandingRule{Rule: r.Text, Name: r.Name})
@@ -339,10 +334,8 @@ func (d *Domain) Tell(ctx context.Context, key string, work *Place) (block strin
 		}
 		for _, page := range slices.Sorted(maps.Keys(before.Rules)) {
 			old := before.Rules[page]
-			if i := slices.IndexFunc(h.all, func(r engine.Rule) bool { return r.Page == page }); i < 0 {
+			if _, kept := now.Rules[page]; !kept {
 				changes.Ended = append(changes.Ended, prompts.StandingRule{Rule: old.Rule, Name: old.Name})
-			} else if _, kept := now.Rules[page]; !kept {
-				now.Rules[page] = old // still in force, past this hand-out's budget
 			}
 		}
 		if len(changes.Added)+len(changes.Changed)+len(changes.Ended) > 0 {

@@ -25,5 +25,5 @@ Use `knowledge_patch` to atomically edit an existing knowledge page using its ve
 
 - **Always read fresh `ref` first** (`knowledge_read`), and re-read on optimistic-lock conflict.
 - **Three edit shapes**: `{old, new}` (`old` must match uniquely), `{section, text}` (empty `text` deletes the section), or `{section, append}`.
-- **Standing rule hygiene (Main)**: keep `rule` to one short enforceable sentence (respecting the standing rule byte budget); pass `replaces` (`same:PAGE` or the superseded rule page path) when retiring an old rule; remove duplicated lines from About me (`assistant.notes`).
+- **Standing rule hygiene (Main)**: write the complete instruction in `rule`, including applicable conditions and exceptions; pass `replaces` (`same:PAGE` or the superseded rule page path) when retiring an old rule; remove duplicated lines from About me (`assistant.notes`).
 - **`dispute` goes alone**: do not combine `dispute` with `edits`.

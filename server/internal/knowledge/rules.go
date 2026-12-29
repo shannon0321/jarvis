@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 )
 
-// A standing rule is a sentence of the owner's that holds for every hand-out in its scope. It is the header field rule
+// A standing rule is an instruction from the owner that holds for every hand-out in its scope. It is the header field rule
 // of a decision page of its own, with applies_to and until; the page says why. Only a write that proved the owner's
 // word changes those fields (transact refuses every other). A rule ends when a later one replaces it, when its until
 // passes, or when the owner ends it.
@@ -24,14 +24,10 @@ import (
 const (
 	// ScopeGlobal is the scope of a rule for all work; every other is one repository's, repo:<id>.
 	ScopeGlobal = "global"
-	// MaxRules and MaxRuleBytes bound what one hand-out carries: the global rules with those of one repository.
-	MaxRules     = 15
-	MaxRuleBytes = 2200
-	maxRuleRunes = 200
-	maxDisputes  = 3
-	mostQuotes   = 3
-	mostCopies   = 3
-	ownerKind    = "user_confirmed"
+	maxDisputes = 3
+	mostQuotes  = 3
+	mostCopies  = 3
+	ownerKind   = "user_confirmed"
 )
 
 // ErrOwnerOnly refuses a write that would change a rule without the owner's word.
@@ -72,20 +68,6 @@ func Select(rules []Rule, day time.Time, repos ...string) []Rule {
 	}
 	return out
 }
-
-// Within keeps of rules, in their order, those one hand-out can carry, and says how many it leaves out.
-func Within(rules []Rule) (kept []Rule, left int) {
-	size := 0
-	for i, r := range rules {
-		if size += handedBytes(r); i == MaxRules || size > MaxRuleBytes {
-			return rules[:i], len(rules) - i
-		}
-	}
-	return rules, 0
-}
-
-// handedBytes is what a rule takes of a hand-out: one line with its number, sentence and page name.
-func handedBytes(r Rule) int { return len("15.  ()\n") + len(r.Text) + len(r.Name) }
 
 // Rules are every rule the store holds, in force or ended: the global ones first, then by repository, oldest first.
 func (e *Engine) Rules(ctx context.Context) ([]Rule, error) {
@@ -317,9 +299,12 @@ func ruleStates(changes map[string]update) []RuleState {
 	return states
 }
 
-func checkSentence(rule string) error {
-	if rule == "" || strings.TrimSpace(rule) != rule || strings.ContainsAny(rule, "\r\n\x00") || utf8.RuneCountInString(rule) > maxRuleRunes {
-		return fmt.Errorf("rule is one sentence of at most %d characters", maxRuleRunes)
+func checkRuleText(rule string) error {
+	if rule == "" {
+		return errors.New("give rule: the owner's standing rule must contain text")
+	}
+	if strings.ContainsRune(rule, '\x00') {
+		return errors.New("rule must not contain NUL bytes")
 	}
 	return nil
 }
@@ -366,7 +351,7 @@ func checkRule(p Page, repos map[string]bool) error {
 		return errors.New("applies_to is global or one repo:<id>")
 	}
 	var problems []string
-	if err := checkSentence(m.Rule); err != nil {
+	if err := checkRuleText(m.Rule); err != nil {
 		problems = append(problems, err.Error())
 	}
 	if err := checkScope(m.AppliesTo[0], repos); err != nil {
@@ -412,38 +397,6 @@ func checkChangedRules(pages []Page, changes map[string]update) error {
 	return nil
 }
 
-// overBudget is the first hand-out the rules would be too many for, among those a rule of scopes goes into: all
-// hand-outs for a global rule, one repository's for its own.
-func overBudget(rules []Rule, day time.Time, scopes []string) error {
-	affected := scopes
-	if slices.Contains(scopes, ScopeGlobal) {
-		affected = []string{ScopeGlobal}
-		for _, r := range rules {
-			if r.Scope != ScopeGlobal && !slices.Contains(affected, r.Scope) {
-				affected = append(affected, r.Scope)
-			}
-		}
-	}
-	slices.Sort(affected)
-	for _, scope := range affected {
-		var repos []string
-		if scope != ScopeGlobal {
-			repos = []string{scope}
-		}
-		set := Select(rules, day, repos...)
-		if _, left := Within(set); left == 0 {
-			continue
-		}
-		size := 0
-		for _, r := range set {
-			size += handedBytes(r)
-		}
-		return fmt.Errorf("a hand-out takes at most %d rules and %d bytes; with this one %s would get %d rules and %d bytes: merge two or end one first. In force there: %s",
-			MaxRules, MaxRuleBytes, scope, len(set), size, ruleList(set))
-	}
-	return nil
-}
-
 func ruleList(rules []Rule) string {
 	lines := make([]string, len(rules))
 	for i, r := range rules {
@@ -476,7 +429,7 @@ type rulePlan struct {
 // answers with the rules in force, or turns c into a confirmation of the rule said again.
 func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan rulePlan, err error) {
 	w := *c.rule
-	w.Rule, w.AppliesTo, w.Until, w.Replaces = strings.Join(strings.Fields(w.Rule), " "), strings.TrimSpace(w.AppliesTo),
+	w.AppliesTo, w.Until, w.Replaces = strings.TrimSpace(w.AppliesTo),
 		strings.TrimSpace(w.Until), strings.TrimSpace(w.Replaces)
 	today := now.UTC().Format(time.DateOnly)
 	proof := "- " + today + " " + ownerKind + " " + strings.Join(strings.Fields(w.Proof), " ")
@@ -497,27 +450,28 @@ func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan ruleP
 		return plan, errors.New("this page is no longer current: record the rule on a new page")
 	}
 	next := current
-	next.Rule = cmp.Or(w.Rule, current.Rule)
+	if w.Rule != "" {
+		next.Rule = strings.TrimSpace(w.Rule)
+	}
 	next.AppliesTo = cmp.Or(w.AppliesTo, follow(successors(pages), current.AppliesTo))
 	same, again := strings.CutPrefix(w.Replaces, "same:")
 	if again && c.Operation == "patch" && (same == target || strings.TrimPrefix(same, "decision:") == pageName(target)) {
-		if w.Rule != "" && w.Rule != current.Rule {
-			plan.hint = "Kept this page's sentence (" + current.Rule + "); leave replaces out to change it."
+		if next.Rule != current.Rule {
+			plan.hint = "Kept this page's rule (" + current.Rule + "); leave replaces out to change it."
 		}
-		next.Rule, next.AppliesTo, w.Replaces, again = current.Rule, current.AppliesTo, "", false // it keeps its sentence
+		next.Rule, next.AppliesTo, w.Replaces, again = current.Rule, current.AppliesTo, "", false // it keeps its rule
 	}
+	wordsChanged := !slices.Equal(strings.Fields(next.Rule), strings.Fields(current.Rule))
 	switch {
 	case w.Until == "none":
 		next.Until = ""
 	case w.Until != "":
 		next.Until = w.Until
-	case next.Rule != current.Rule:
-		next.Until = "" // an end named for the old sentence does not end the new one
+	case wordsChanged:
+		next.Until = "" // an end named for the old rule does not end the new one
 	}
 	var problems []string
-	if next.Rule == "" {
-		problems = append(problems, "this page states no rule; give rule, the owner's rule in one sentence")
-	} else if err := checkSentence(next.Rule); err != nil {
+	if err := checkRuleText(next.Rule); err != nil {
 		problems = append(problems, err.Error())
 	}
 	scopeOK := false
@@ -579,11 +533,11 @@ func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan ruleP
 			Message: "knowledge: the owner said a rule again", Edits: []BodyEdit{{AddSection: evidenceHeading(said.Sections), Body: proof}},
 			Set: map[string]string{"last_confirmed": today}, Add: map[string][]string{"source": {ownerKind}}}
 		keepSaid(c, said.Metadata.Said, w.Proof)
-		plan.confirm, plan.hint = true, "Kept that page's sentence ("+rule.Text+") and added the owner's words to it."
+		plan.confirm, plan.hint = true, "Kept that page's rule ("+rule.Text+") and added the owner's words to it."
 		return plan, nil
 	}
 
-	changed := next.Rule != current.Rule || next.AppliesTo != current.AppliesTo
+	changed := wordsChanged || next.AppliesTo != current.AppliesTo
 	if changed && w.Replaces == "" && slices.ContainsFunc(beside, func(r Rule) bool { return r.Page != target }) {
 		plan.question = beside
 		return plan, nil
@@ -600,7 +554,7 @@ func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan ruleP
 			plan.old = append(plan.old, replaced.Text)
 		}
 	}
-	if current.Rule != "" && current.Rule != next.Rule {
+	if current.Rule != "" && wordsChanged {
 		plan.old = append(plan.old, current.Rule)
 	}
 	plan.confirm = next == current && len(plan.also) == 0
@@ -622,8 +576,8 @@ func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan ruleP
 		c.Clear = append(c.Clear, "until")
 	}
 	before := page.Metadata.Said
-	if next.Rule != current.Rule {
-		before = nil // the old sentence's words do not prove the new one
+	if wordsChanged {
+		before = nil // the old rule's words do not prove the new one
 	}
 	keepSaid(c, before, w.Proof)
 	if len(before) < len(page.Metadata.Said) {
@@ -700,7 +654,7 @@ func (p rulePlan) describe(c Change, states []RuleState, today string) *RuleChan
 	return out
 }
 
-// staleCopies are the places that still say what the replaced sentences said, with own the page of the rule that replaced
+// staleCopies are the places that still say what the replaced rules said, with own the page of the rule that replaced
 // them: own and About me first, then the pages that hold most of the words that set a sentence apart, the whole sentence
 // first. own is about the rule whatever it says, so there only words count that the rule no longer has. What a page's
 // evidence quotes was said on its day and counts nowhere.
@@ -971,7 +925,6 @@ func (e *Engine) setRules(ctx context.Context, message, source string, pages []s
 	opts := TransactionOptions{source: source, Message: message, owner: true}
 	return e.transact(ctx, opts, func(ctx context.Context, r repo, root *os.Root, _ *ChangeResult) (map[string]update, error) {
 		changes := map[string]update{}
-		var scopes []string
 		for _, page := range pages {
 			raw, err := readPage(root, page)
 			if errors.Is(err, fs.ErrNotExist) || err != nil {
@@ -987,19 +940,12 @@ func (e *Engine) setRules(ctx context.Context, message, source string, pages []s
 				return nil, err
 			}
 			maps.Copy(changes, one)
-			if want.AppliesTo != "" {
-				scopes = append(scopes, want.AppliesTo)
-			}
 		}
 		corpus, err := e.indexed(ctx, r)
 		if err != nil {
 			return nil, err
 		}
-		overlay, err := verifyChanges(ctx, corpus, changes, Change{Operation: "patch", Paths: pages, source: source}, r.Path, e.now())
-		if err != nil {
-			return nil, err
-		}
-		if err := overBudget(rulesOf(overlay), e.now(), scopes); err != nil {
+		if _, err := verifyChanges(ctx, corpus, changes, Change{Operation: "patch", Paths: pages, source: source}, r.Path, e.now()); err != nil {
 			return nil, err
 		}
 		return changes, planRegistry(root, changes)

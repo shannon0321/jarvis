@@ -182,6 +182,10 @@ task message. Ordinary turns carry recovery, rule notices, view feedback and Mai
 changes, replacing the `[Tasks Watch]` line) only when due. The transcript
 recognisers still strip historical snapshots and read historical closeouts.
 
+Standing Knowledge rules carry the complete instruction and its conditions into handouts, `todo_get` and
+context recovery. Reject byte or count budgets that omit applicable rules or cut their text. The dispatch
+and recovery regression in `assistant/knowledge_rules_test.go` checks the full rule at those boundaries.
+
 A compaction, a rollover and an engine switch are one event: the conversation keeps its public id and loses its
 context. A store that leaves out what a conversation was already told registers its reset with `continuity.Memory`
 (`newContinuity`), never on one delivery path. The records it goes on from have one source and one layout

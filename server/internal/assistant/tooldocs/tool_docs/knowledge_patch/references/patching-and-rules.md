@@ -1,5 +1,5 @@
 ---
-summary: Atomic edit operations, optimistic-lock ref handling, standing rule fields (replaces/quote/byte budget), and disputes in knowledge_patch.
+summary: Atomic edit operations, optimistic-lock ref handling, standing rule fields and provenance, and disputes in knowledge_patch.
 ---
 
 # `knowledge_patch`: edits, standing rules, and disputes
@@ -16,11 +16,11 @@ summary: Atomic edit operations, optimistic-lock ref handling, standing rule fie
 
 ## Standing rules (Main only)
 
-- `rule`: one crisp sentence stating the enforceable rule. Standing rules share a strict total byte budget injected into Agent prompts — keep each rule concise and put background/examples in the page body.
+- `rule`: the complete instruction Agents must apply. Include its conditions and exceptions, with multiple sentences or paragraphs when needed. Use the page body for background and evidence.
 - `applies_to`: `"global"` or `"repo:<ID>"`.
 - `quote`: the owner's exact words or decision card ID (`odc_...`). Never fabricate a quote.
 - `until`: `"YYYY-MM-DD"` expiry date or `"none"`.
-- `replaces`: the superseded rule page path, `"same:<PAGE>"`, or `"none"`. Always retire replaced rules so stale rules do not consume rule budget or contradict new ones.
+- `replaces`: the superseded rule page path, `"same:<PAGE>"`, or `"none"`. Always retire replaced rules so stale rules stop being handed out.
 
 ## Flagging errors (`dispute`)
 
