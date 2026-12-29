@@ -167,6 +167,62 @@ func TestLifecycleCommitReplaysWithOneRevisionAndRecordsMissingRanges(t *testing
 	}
 }
 
+func TestLifecyclePageOrdersOverlappingLinksAndMachineGapsByRevision(t *testing.T) {
+	t.Parallel()
+	ctx, d := t.Context(), open(t)
+	now := time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-30 * 24 * time.Hour)
+	start, release, dismiss := cutoff.Add(time.Hour), cutoff.Add(2*time.Hour), cutoff.Add(3*time.Hour)
+	if err := d.CreateTodo(ctx, TodoRow{ID: "task", Title: "History", CreatedAt: cutoff, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(ctx, `INSERT INTO todo_agents (todo_id, machine_id, session_id, linked_at, released_at, dismissed_at)
+		VALUES ('task','m','a',$1,$2,NULL), ('task','m','b',$1,NULL,$3), ('task','n','a',$2,NULL,NULL)`,
+		start, release, dismiss); err != nil {
+		t.Fatal(err)
+	}
+	add := func(rev int64, machine, session, kind, todo string, at time.Time) proto.LifecycleEvent {
+		t.Helper()
+		ref := strconv.FormatInt(rev, 10)
+		if _, err := d.Exec(ctx, `INSERT INTO agent_lifecycle_events
+			(revision, machine_id, session_id, kind, occurred_at, received_at, source, source_ref, confidence, todo_id)
+			VALUES ($1,$2,$3,$4,$5,$6,'history',$7,'observed',$8)`, rev, machine, session, kind, at, now, ref, todo); err != nil {
+			t.Fatal(err)
+		}
+		return proto.LifecycleEvent{Revision: rev, Machine: machine, Todo: todo, Received: now, Confidence: "observed",
+			LifecycleObservation: proto.LifecycleObservation{Session: session, Kind: kind, At: at, Source: "history", Ref: ref}}
+	}
+	const turn, gap = proto.LifecycleTurnStarted, proto.LifecycleGap
+	add(1, "m", "a", turn, "task", cutoff.Add(-time.Nanosecond))
+	direct := add(2, "m", "a", turn, "task", cutoff)
+	before := add(3, "m", "", gap, "", start.Add(-time.Nanosecond))
+	legacy := add(4, "m", "a", turn, "", start)
+	overlap := add(5, "m", "", gap, "", start)
+	add(6, "n", "", gap, "", start)
+	other := add(7, "m", "a", turn, "other", start)
+	released := add(8, "m", "a", turn, "", release)
+	active := add(9, "m", "", gap, "", release)
+	expired := add(10, "m", "", gap, "", dismiss)
+	add(11, "m", "b", turn, "", dismiss)
+	second := add(12, "n", "", gap, "", release)
+	both := add(13, "m", "", gap, "task", start)
+
+	check := func(todo string, cursor int64, forward bool, limit int, next int64, want ...proto.LifecycleEvent) {
+		t.Helper()
+		got, err := d.LifecyclePage(ctx, "m", "a", todo, cursor, forward, limit, cutoff)
+		if err != nil || got.Next != next || !slices.Equal(got.Events, want) {
+			t.Fatalf("page %q from %d forward=%t: got %+v, %v, want %+v next %d", todo, cursor, forward, got, err, want, next)
+		}
+	}
+	check("task", 0, true, 3, 5, direct, legacy, overlap)
+	check("task", 5, true, 3, 13, active, second, both)
+	check("task", 13, true, 3, 0)
+	check("task", 0, false, 3, 9, both, second, active)
+	check("task", 9, false, 3, 0, overlap, legacy, direct)
+	check("", 0, true, 9, 13, direct, before, legacy, overlap, other, released, active, expired, both)
+	check("", 0, false, 8, 3, both, expired, active, released, other, overlap, legacy, before)
+}
+
 func TestLifecyclePersistsOnlyInteractionReferencesAndPrunesByOccurrence(t *testing.T) {
 	ctx, d := context.Background(), open(t)
 	at := time.Now().UTC().Truncate(time.Microsecond)

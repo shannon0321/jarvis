@@ -223,30 +223,38 @@ func (d *Store) AppendLifecycle(ctx context.Context, machine string, events []pr
 
 // LifecyclePage provides both a chronological resume cursor and backwards history pagination.
 func (d *Store) LifecyclePage(ctx context.Context, machine, session, todo string, cursor int64, forward bool, limit int, since time.Time) (proto.LifecyclePage, error) {
-	where := `(e.machine_id = $1 AND (e.session_id = $5 OR (e.session_id = '' AND e.kind = 'coverage.gap')))`
-	if todo != "" {
-		where = `((e.todo_id <> '' AND e.todo_id = $1) OR (e.kind = 'coverage.gap' AND e.session_id = '' AND
-		  EXISTS (SELECT 1 FROM todo_agents a WHERE a.todo_id = $1 AND a.machine_id = e.machine_id
-		    AND a.linked_at <= e.occurred_at AND (a.released_at IS NULL OR a.released_at > e.occurred_at)
-		    AND (a.dismissed_at IS NULL OR a.dismissed_at > e.occurred_at)))
-		  OR (e.todo_id = '' AND e.session_id <> '' AND EXISTS (SELECT 1 FROM todo_agents a
-		    WHERE a.todo_id = $1 AND a.machine_id = e.machine_id AND a.session_id = e.session_id
-		    AND a.linked_at <= e.occurred_at AND (a.released_at IS NULL OR a.released_at > e.occurred_at)
-		    AND (a.dismissed_at IS NULL OR a.dismissed_at > e.occurred_at))))`
-	}
-	order := " AND e.revision < $2 ORDER BY e.revision DESC"
+	op, order := "<", "DESC"
 	if forward {
-		order = " AND e.revision > $2 ORDER BY e.revision ASC"
+		op, order = ">", "ASC"
 	} else if cursor == 0 {
 		cursor = math.MaxInt64
 	}
-	args := []any{todo, cursor, since, limit + 1}
-	if todo == "" {
-		args = append([]any{machine, cursor, since, limit + 1}, session)
-	}
-	rows, err := d.Query(ctx, `SELECT e.revision, e.machine_id, e.session_id, e.incarnation, e.kind,
+	events := `SELECT e.revision, e.machine_id, e.session_id, e.incarnation, e.kind,
 	    e.occurred_at, e.received_at, e.source, e.source_ref, e.turn_id, e.outcome, e.duration_ms, e.confidence, e.space_ref, coalesce(e.activity, ''), e.todo_id
-	  FROM agent_lifecycle_events e WHERE e.occurred_at >= $3 AND `+where+order+" LIMIT $4", args...)
+	  FROM agent_lifecycle_events e WHERE e.occurred_at >= $3 AND e.revision ` + op + ` $2 AND `
+	var query string
+	var args []any
+	if todo == "" {
+		// Merge disjoint session-index scans so the page limit stops both reads.
+		query = events + `e.machine_id = $1 AND e.session_id = $5
+		  UNION ALL ` + events + `e.machine_id = $1 AND e.session_id = '' AND e.kind = 'coverage.gap' AND $5 <> ''`
+		args = []any{machine, cursor, since, limit + 1, session}
+	} else {
+		// Screen out unlinked times and sessions before checking each interval. Direct
+		// ownership survives unlinking, and overlapping links count a machine gap once.
+		query = `WITH links AS (
+		    SELECT machine_id, session_id, linked_at, released_at, dismissed_at FROM todo_agents WHERE todo_id = $1
+		  ) ` + events + `(e.todo_id = $1 OR (
+		    e.occurred_at >= (SELECT min(linked_at) FROM links)
+		    AND ((e.session_id = '' AND e.kind = 'coverage.gap')
+		      OR (e.todo_id = '' AND e.session_id IN (SELECT session_id FROM links WHERE session_id <> '')))
+		    AND EXISTS (SELECT 1 FROM links a WHERE a.machine_id = e.machine_id
+		      AND (e.session_id = '' OR a.session_id = e.session_id)
+		      AND a.linked_at <= e.occurred_at AND (a.released_at IS NULL OR a.released_at > e.occurred_at)
+		      AND (a.dismissed_at IS NULL OR a.dismissed_at > e.occurred_at))))`
+		args = []any{todo, cursor, since, limit + 1}
+	}
+	rows, err := d.Query(ctx, query+" ORDER BY revision "+order+" LIMIT $4", args...)
 	if err != nil {
 		return proto.LifecyclePage{}, err
 	}
