@@ -153,6 +153,12 @@ func TestRuntimeSessionIsItsCodexThread(t *testing.T) {
 	})
 }
 
+func (h *runtimeConn) setCodexThreads(m map[string]string) {
+	h.mu.Lock()
+	h.codexThreads = m
+	h.mu.Unlock()
+}
+
 // Two sessions naming one Codex thread (an agent closed and another that took its conversation over): the thread is
 // listed as the one that runs, the same one on every list.
 func TestCodexThreadNamedTwice(t *testing.T) {

@@ -129,13 +129,13 @@ func (n *Node) markStopped(s *proto.Session) {
 
 // markRuntimeStopped gives a recorded stop precedence over built-in idle retirement.
 // Resume authority comes only from the node's own state.
-func (n *Node) markRuntimeStopped(s *proto.Session, cause proto.StopCause) {
-	if s.Capabilities == nil || !runtimeOffline(s.Status) || s.IsSubagent || strings.Contains(s.SessionID, subagentSep) || n.runtimeAssistant(s.SessionID) {
+func (n *Node) markRuntimeStopped(s *proto.Session, cause proto.StopCause, driver *runtimeConn) {
+	if s.Capabilities == nil || !runtimeOffline(s.Status) || s.IsSubagent || strings.Contains(s.SessionID, subagentSep) {
 		return
 	}
 	caps := *s.Capabilities // rows share capabilities values (harness/runtime/row.go)
 	caps.StopCause = cmp.Or(cause, caps.StopCause)
-	resumable := n.resumable(s.SessionID)
+	resumable := n.resumableWithDriver(s.SessionID, driver)
 	caps.DelegatedResume = cause.AllowsDelegatedResume() && resumable
 	caps.ResumeBy = proto.ResumeActors(caps.StopCause, caps.DelegatedResume, resumable)
 	s.Capabilities = &caps

@@ -160,12 +160,19 @@ func validPane(p string) bool {
 
 func normalizeRuntimeSessions(h *runtimeConn, list []proto.Session) []proto.Session {
 	h.mu.Lock()
+	threads := h.codexThreads
+	h.mu.Unlock()
+	return normalizeRuntimeRows(h, list, threads)
+}
+
+func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, threads map[string]string) []proto.Session {
+	h.mu.Lock()
 	profile := runtimeadapter.Profile{Runtime: h.hello.Runtime, Agent: h.hello.Agent, Label: h.hello.Name, Daemon: h.daemon != "", Builtin: h.builtin != "",
 		ConnectedAt: h.connectedAt, AgyRuntime: agyRuntimeID, SubagentSeparator: subagentSep,
 		ValidID: runtimeIDRe.MatchString, ValidPane: validPane, AgyStopped: runtimeOffline, Now: time.Now}
 	c := h.hello.Caps
 	if h.builtin == "codex" {
-		profile.CodexThreads = h.codexThreads
+		profile.CodexThreads = threads
 	}
 	profile.Caps = runtimeadapter.Capabilities{Send: c.Send, Steer: c.Steer, Interrupt: c.Interrupt, Modes: c.Modes, Model: c.Model,
 		Close: c.Close, Rename: c.Rename, Rewind: c.Rewind, Fork: c.Fork, QueueEdit: c.QueueEdit, QueueSendNow: c.QueueSendNow, ChildSessionRefs: c.ChildSessionRefs}

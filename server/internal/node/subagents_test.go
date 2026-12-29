@@ -808,7 +808,8 @@ func TestSubagentsConvergeAcrossResumeOfflineAndStandaloneChildren(t *testing.T)
 		}},
 		{SessionID: agyAgent + "-child-uuid", Agent: agyAgent, ParentSessionID: "agy-parent", Status: proto.StatusDone},
 	}
-	n.applyTurnSnapshots(rows, map[string]time.Time{parent: procStart}, now)
+	inventory := sessionInventory{n: n, claudeStarts: map[string]time.Time{parent: procStart}}
+	inventory.applyTurnSnapshots(rows, now)
 
 	liveByID := map[string]proto.Subagent{}
 	for _, a := range rows[0].Subagents {
@@ -850,7 +851,8 @@ func TestReconcilingSubagentsLeavesTheSharedListUnchanged(t *testing.T) {
 		{SessionID: "agy-parent", Agent: agyAgent, Status: proto.StatusOffline, Subagents: shared},
 		{SessionID: "claude-parent", Agent: "claude", Status: proto.StatusOffline, Subagents: shared},
 	}
-	n.reconcileSessionSubagents(rows, nil, now)
+	inventory := sessionInventory{n: n}
+	inventory.reconcileSessionSubagents(rows, now)
 	if !reflect.DeepEqual(shared, before) {
 		t.Fatalf("reconciling rewrote a list other session lists share: %+v", shared)
 	}

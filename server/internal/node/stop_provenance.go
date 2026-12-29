@@ -165,8 +165,12 @@ func (n *Node) supervisorResumeAllowed(id, mode, launcher string, delegated bool
 // resumable: this node can resume session id's own conversation: a Claude or Codex id, an Antigravity conversation it
 // recorded, or a session of a runtime that resumes its existing conversations.
 func (n *Node) resumable(id string) bool {
-	driver, _, known := n.runtimes.belongs(id)
-	return validID(id) || n.agyResumeIdentity(id) != "" || known && driver != nil && driver.toolPreparation().ResumeExisting
+	driver, _, _ := n.runtimes.belongs(id)
+	return n.resumableWithDriver(id, driver)
+}
+
+func (n *Node) resumableWithDriver(id string, driver *runtimeConn) bool {
+	return validID(id) || n.agyResumeIdentity(id) != "" || driver != nil && driver.toolPreparation().ResumeExisting
 }
 
 // saveRuntimeStop saves the owner's Stop of a runtime's session (saveStopCause). A structured companion's session has

@@ -36,9 +36,12 @@ func runtimeTranscripts(params json.RawMessage) map[string]string {
 		return nil
 	}
 	out := map[string]string{}
-	for _, s := range p.Sessions {
+	for i := len(p.Sessions) - 1; i >= 0; i-- {
+		s := &p.Sessions[i]
 		if namesTranscript(s.SessionID, s.Transcript) {
 			out[s.SessionID] = s.Transcript
+		} else {
+			delete(out, s.SessionID)
 		}
 	}
 	return out
@@ -64,6 +67,9 @@ func (n *Node) foundTranscripts(m map[string]string) map[string]string {
 // claudeFile is the file of Claude session t that a runtime names, wherever a runtime lists t itself: while a session
 // moves between two runners of a kind (runnergen), the runner it leaves names no transcript for it any more.
 func (n *Node) claudeFile(t string) string {
+	if t == "" {
+		return ""
+	}
 	if p := n.findOwnTranscriptPath(t, "claude", nil); n.scopedTranscriptAllows(p) {
 		return p
 	}
@@ -113,7 +119,7 @@ func (n *Node) runtimeTranscript(id string) string {
 		parent = p
 	}
 	t := n.runtimes.transcriptOf(parent)
-	if t == "" || n.claudeFile(t) == "" {
+	if n.claudeFile(t) == "" {
 		return ""
 	}
 	return t

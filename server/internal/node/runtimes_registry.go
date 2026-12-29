@@ -581,9 +581,9 @@ func (b *runtimeRegistry) beginWatchLocked(h *runtimeConn, id string, row proto.
 	return runtimeWatchAttempt{since: since, token: h.nextWatchToken, row: row}
 }
 
-// compactionsFinished reports session IDs on h whose compaction just transitioned from running to finished while the
+// compactionsFinished reports indexes of incoming rows on h whose compaction just transitioned from running to finished while the
 // session stayed alive (not offline). Used to arm post-compaction recovery for runtime supervisor sessions.
-func (b *runtimeRegistry) compactionsFinished(h *runtimeConn, list []proto.Session) []string {
+func (b *runtimeRegistry) compactionsFinished(h *runtimeConn, list []proto.Session) []int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var running map[string]bool
@@ -598,18 +598,18 @@ func (b *runtimeRegistry) compactionsFinished(h *runtimeConn, list []proto.Sessi
 	if len(running) == 0 {
 		return nil
 	}
-	var done []string
+	var done []int
 	for i := range list {
 		id := list[i].SessionID
 		if running[id] && (list[i].Compaction == nil || list[i].Compaction.State != proto.CompactionRunning) && list[i].Status != proto.StatusOffline {
-			done = append(done, id)
+			done = append(done, i)
 		}
 	}
 	return done
 }
 
 // publishSessions replaces the rows and their transcript references in one registry transaction.
-func (b *runtimeRegistry) publishSessions(h *runtimeConn, list []proto.Session, transcripts map[string]string) (map[string]runtimeWatchAttempt, []string, []string) {
+func (b *runtimeRegistry) publishSessions(h *runtimeConn, list []proto.Session, refs rowExtras) (map[string]runtimeWatchAttempt, []string, []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	h.mu.Lock()
@@ -630,7 +630,8 @@ func (b *runtimeRegistry) publishSessions(h *runtimeConn, list []proto.Session, 
 		}
 	}
 	h.setSessionsLocked(list)
-	moved := h.setTranscriptsLocked(transcripts)
+	moved := h.setTranscriptsLocked(refs.transcripts)
+	h.codexThreads = refs.threads
 	h.listed = true
 	rt := h.hello.Runtime
 	h.mu.Unlock()

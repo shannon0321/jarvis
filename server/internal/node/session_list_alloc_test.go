@@ -26,7 +26,7 @@ var listT0 = time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
 func listID(i int) string { return fmt.Sprintf("0e000000-0000-4000-8000-%012d", i) }
 
 func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) {
-	b.publishSessions(h, list, nil)
+	b.publishSessions(h, list, rowExtras{})
 }
 
 func (b *runtimeRegistry) appendSessions(dst []proto.Session) []proto.Session {

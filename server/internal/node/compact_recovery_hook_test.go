@@ -191,8 +191,8 @@ func TestCompactRecoveryRuntimeCompactionTransitionArmsAndSettlesSupervisorRecov
 	}
 	// Normal completion (CompactionRunning -> nil while live) arms RecoveryPending.
 	finished := reg.compactionsFinished(h, []proto.Session{{SessionID: sid, Status: proto.StatusIdle}})
-	if len(finished) != 1 || finished[0] != sid {
-		t.Fatalf("compactionsFinished = %v, want [%s]", finished, sid)
+	if len(finished) != 1 || finished[0] != 0 {
+		t.Fatalf("compactionsFinished = %v, want [0]", finished)
 	}
 	n.contextCompacted(sid)
 	st, _ := n.state.Get(sid)

@@ -170,7 +170,8 @@ func claudeProcessStarts(procs []claudeProc) map[string]time.Time {
 // offline/interrupted rows cannot have running subagents; live Claude rows are bounded by disk metadata, mtime
 // staleness, and the current claude process start time; standalone child rows (Antigravity/Codex) supersede
 // duplicate embedded entries on their parent.
-func (n *Node) reconcileSessionSubagents(rows []proto.Session, claudeStarts map[string]time.Time, now time.Time) {
+func (inventory *sessionInventory) reconcileSessionSubagents(rows []proto.Session, now time.Time) {
+	n := inventory.n
 	childrenByParent := map[string]map[string]bool{}
 	registerChild := func(parent, childID string) {
 		if parent == "" || childID == "" {
@@ -230,8 +231,17 @@ func (n *Node) reconcileSessionSubagents(rows []proto.Session, claudeStarts map[
 			}
 			continue
 		}
-		dir := n.subagentDir(row.SessionID)
-		procStart := claudeStarts[row.SessionID]
+		var dir string
+		if !offline {
+			if path, named := inventory.runtimePaths[row.SessionID]; named {
+				dir = transcriptSubagentDir(path)
+			} else if row.SourceKind == proto.SourceRuntime {
+				dir = transcriptSubagentDir(n.ownTranscriptPath(row.SessionID))
+			} else {
+				dir = n.subagentDir(row.SessionID)
+			}
+		}
+		procStart := inventory.claudeStarts[row.SessionID]
 		for j := range row.Subagents {
 			a := &row.Subagents[j]
 			if a.SessionID == "" && a.ID != "" {

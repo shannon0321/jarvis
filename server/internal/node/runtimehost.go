@@ -523,15 +523,13 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		if json.Unmarshal(params, &p) != nil {
 			return
 		}
-		var transcripts map[string]string
+		var refs rowExtras
 		var agyMoved []string
 		if !h.isDaemon() { // a daemon's offline sessions are not resumed in this machine's terminal engine
 			rt := h.id()
-			x := runtimeRowExtras(params, len(p.Sessions), rt == agyRuntimeID)
-			// …nor read from this machine's transcripts: a daemon names none (runtimetranscript.go).
-			transcripts = x.transcripts
+			refs = runtimeRowExtras(params, len(p.Sessions), rt == agyRuntimeID)
 			if n != nil {
-				transcripts = n.foundTranscripts(transcripts)
+				refs.transcripts = n.foundTranscripts(refs.transcripts)
 			}
 			if rt == agyRuntimeID {
 				var home string
@@ -540,34 +538,33 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 				} else {
 					home = n.home
 				}
-				agyMoved = h.setAgyRefs(x.agys, home)
+				agyMoved = h.setAgyRefs(refs.agys, home)
 			}
-			h.setCodexThreads(x.threads) // …nor are its Codex threads this machine's (runtimecodex.go)
-			if x.unlistedSaid && rh.reg.setUnlisted(h, x.unlisted) {
+			if refs.unlistedSaid && rh.reg.setUnlisted(h, refs.unlisted) {
 				forgetOfflineScan() // …nor its past sessions' transcripts (runtimeunlisted.go): the next list reads them again
 			}
 		}
-		list := normalizeRuntimeSessions(h, p.Sessions)
+		list := normalizeRuntimeRows(h, p.Sessions, refs.threads)
 		if cap(list) > 2*len(list)+8 { // the list shrank: keep no array of the old size
 			list = append(make([]proto.Session, 0, len(list)), list...)
 		}
-		compacted := rh.reg.compactionsFinished(h, list)
-		if n == nil {
-			compacted = nil
-		} else {
-			compacted = slices.DeleteFunc(compacted, func(id string) bool {
-				st, ok := n.state.Get(id)
-				return !ok || st.Guest != nil || st.GuestKind != "" || n.isAssistantSession(id)
+		var compacted []int
+		if n != nil {
+			compacted = slices.DeleteFunc(rh.reg.compactionsFinished(h, list), func(i int) bool {
+				row := &list[i]
+				st, ok := n.state.Get(row.SessionID)
+				tr := refs.transcripts[row.SessionID]
+				return !ok || st.Guest != nil || st.GuestKind != "" || n.assistantRow(row, tr, n.claudeFile(tr), nil)
 			})
 		}
 		h.compactionRows.Lock()
-		rewatch, driven, moved := rh.reg.publishSessions(h, list, transcripts)
-		for _, id := range compacted {
-			n.recordCompactionCheckpoint(id)
+		rewatch, driven, moved := rh.reg.publishSessions(h, list, refs)
+		for _, i := range compacted {
+			n.recordCompactionCheckpoint(list[i].SessionID)
 		}
 		h.compactionRows.Unlock()
-		for _, id := range compacted {
-			n.clearCompactionModelState(id)
+		for _, i := range compacted {
+			n.clearCompactionModelState(list[i].SessionID)
 		}
 		rh.sessionsWork(h, list)
 		for _, id := range driven { // started for the hub by another runtime: its cards go to the phone first here too
@@ -664,20 +661,25 @@ func runtimeRowExtras(params json.RawMessage, rows int, readAgy bool) rowExtras 
 	if readAgy {
 		x.agys = make(map[string]runtimeAgyFields, len(p.Sessions))
 	}
-	for _, s := range p.Sessions {
+	// Normalize keeps the first occurrence. Process references in reverse so
+	// even a missing reference on that row supersedes a later duplicate.
+	for i := len(p.Sessions) - 1; i >= 0; i-- {
+		s := &p.Sessions[i]
 		if readAgy && runtimeIDRe.MatchString(s.SessionID) {
-			if _, seen := x.agys[s.SessionID]; !seen {
-				x.agys[s.SessionID] = s.runtimeAgyFields
-			}
+			x.agys[s.SessionID] = s.runtimeAgyFields
 		}
 		if namesTranscript(s.SessionID, s.Transcript) {
 			x.transcripts[s.SessionID] = s.Transcript
+		} else {
+			delete(x.transcripts, s.SessionID)
 		}
 		if codex.IsUUID(s.CodexThread) && runtimeIDRe.MatchString(s.SessionID) {
-			if x.threads == nil { // few runtimes name one: no map until a row does
+			if x.threads == nil {
 				x.threads = map[string]string{}
 			}
 			x.threads[s.SessionID] = s.CodexThread
+		} else {
+			delete(x.threads, s.SessionID)
 		}
 	}
 	return x

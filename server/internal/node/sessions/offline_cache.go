@@ -55,10 +55,11 @@ type RuntimeOfflineKey struct {
 // RuntimeOfflineEntry holds one cached offline runtime row, the transcript/alias IDs it hides from resting scans, and
 // its precomputed fork support so subsequent list builds skip disk transcript lookups.
 type RuntimeOfflineEntry struct {
-	Key      RuntimeOfflineKey
-	Row      proto.Session
-	Hidden   []string
-	Forkable bool
+	Key            RuntimeOfflineKey
+	Row            proto.Session
+	Hidden         []string
+	Forkable       bool
+	TranscriptPath string // scoped path for in-memory turn snapshots on cache hits
 }
 
 // RuntimeOfflineCache caches merged offline runtime rows under the same TTL and scope key as OfflineCache.

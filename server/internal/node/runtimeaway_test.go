@@ -236,7 +236,7 @@ func TestRuntimeInventoryKeepsTheDisconnectedWinnersTranscript(t *testing.T) {
 		b.publishSessions(h, []proto.Session{{
 			SessionID: id, SourceKind: proto.SourceRuntime, Agent: "claude",
 			Status: proto.StatusIdle, Title: name, Cwd: "/away",
-		}}, map[string]string{id: tr})
+		}}, rowExtras{transcripts: map[string]string{id: tr}})
 		b.remove(h)
 	}
 	if dirs := (machineCheckoutAgents{n}).LiveDirectories(); !slices.Equal(dirs, []string{"/live"}) {
@@ -260,7 +260,7 @@ func TestRuntimeInventoryKeepsTheDisconnectedWinnersTranscript(t *testing.T) {
 	replacement.hello.Runtime = "replacement"
 	b.publishSessions(replacement, []proto.Session{{
 		SessionID: id, Title: "replacement", Cwd: "/current", Status: proto.StatusWorking,
-	}}, map[string]string{id: listID(0)})
+	}}, rowExtras{transcripts: map[string]string{id: listID(0)}})
 	a := sessionInventory{n: n, pass: newListPass()}
 	seen := map[string]bool{"plain": true}
 	rows, peak := a.mergeRuntimeRows(rows, len(prefix), inv, seen)
@@ -288,11 +288,11 @@ func TestRuntimeInventoryInvalidatesCachedAliasesWhenAnAwayRowLeaves(t *testing.
 			writeFork(t, n, parent, "")
 			writeFork(t, n, child, parent)
 			h.hello.Runtime = "parent"
-			b.publishSessions(h, []proto.Session{{SessionID: parent}}, map[string]string{parent: parent})
+			b.publishSessions(h, []proto.Session{{SessionID: parent}}, rowExtras{transcripts: map[string]string{parent: parent}})
 			b.remove(h)
 			other := b.add(nil)
 			other.hello.Runtime = "child"
-			b.publishSessions(other, []proto.Session{{SessionID: "branch", Status: proto.StatusOffline}}, map[string]string{"branch": child})
+			b.publishSessions(other, []proto.Session{{SessionID: "branch", Status: proto.StatusOffline}}, rowExtras{transcripts: map[string]string{"branch": child}})
 			check := func(want ...string) {
 				t.Helper()
 				a := sessionInventory{n: n, pass: newListPass()}

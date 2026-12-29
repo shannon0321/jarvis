@@ -735,7 +735,7 @@ func TestRuntimeInventoryCachesOnlyTheScopedTranscript(t *testing.T) {
 	publish := func(tr, text string) {
 		t.Helper()
 		sdkTranscript(t, n, tr, text)
-		n.runtimes.publishSessions(h, []proto.Session{row}, n.foundTranscripts(map[string]string{id: tr}))
+		n.runtimes.publishSessions(h, []proto.Session{row}, rowExtras{transcripts: n.foundTranscripts(map[string]string{id: tr})})
 	}
 	check := func(want, hidden string) {
 		t.Helper()
@@ -759,5 +759,128 @@ func TestRuntimeInventoryCachesOnlyTheScopedTranscript(t *testing.T) {
 	check("", "")
 	if got := n.runtimeTranscript(id); got != "" {
 		t.Fatalf("scoped RPC exposed transcript %q", got)
+	}
+}
+
+func TestRuntimeInventoryKeepsTheFirstRowsReferences(t *testing.T) {
+	n, h := listNode(t)
+	h.ready, h.hello.Runtime, h.builtin = true, "codex", "codex"
+	rh := RuntimeHost{reg: n.runtimes}
+	const id = "duplicate"
+	for _, first := range []string{listID(1), ""} {
+		for _, unlisted := range []string{"[]", "false"} {
+			raw := fmt.Sprintf(`{"sessions":[
+				{"session_id":"duplicate","title":"first","codex_thread":%q,"transcript":%q},
+				{"session_id":"duplicate","title":"other","codex_thread":%q,"transcript":%q}],
+				"unlisted_transcripts":%s}`, first, first, listID(2), listID(2), unlisted)
+			rh.event(h, "runtime.sessions", json.RawMessage(raw))
+			rows, inv := n.runtimes.appendSessionsMeta(nil)
+			if len(rows) != 1 || rows[0].Title != "first" || rows[0].SourceThreadID != first || n.runtimes.transcriptOf(id) != first ||
+				inv.threads[listID(2)].session != "" || (inv.threads[first].session == id) != (first != "") {
+				t.Fatalf("first reference %q, rows %+v, claims %+v", first, rows, inv.threads)
+			}
+		}
+	}
+}
+
+func TestRuntimeInventoryFinalizesOnlyTheCapturedTranscript(t *testing.T) {
+	n, h := listNode(t)
+	h.hello.Runtime = "recorder"
+	const id = "shared"
+	publish := func(tr string) {
+		n.runtimes.publishSessions(h, []proto.Session{{
+			SessionID: id, Status: proto.StatusWorking, Agent: "claude", SourceKind: proto.SourceRuntime,
+		}}, rowExtras{transcripts: map[string]string{id: tr}})
+	}
+	first := sdkTranscript(t, n, listID(1), "first")
+	second := writeTranscript(t, n.home, "/w/app", listID(2), time.Now(),
+		`{"type":"user","uuid":"u1","timestamp":"2026-11-06T10:00:00Z","message":{"role":"user","content":"make a plan"}}`,
+		`{"type":"assistant","uuid":"a","timestamp":"2026-11-06T10:00:02Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu","name":"TodoWrite","input":{"todos":[{"content":"second","status":"in_progress","activeForm":"second"}]}}]}}`,
+		`{"type":"user","uuid":"u2","timestamp":"2026-11-06T10:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu","content":"ok"}]}}`)
+	for i, path := range []string{first, second} {
+		dir := transcriptSubagentDir(path)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeSubagent(t, dir, "child", fmt.Sprintf(`{"finished":%t}`, i == 1), time.Minute)
+	}
+	publish(listID(1))
+	a := sessionInventory{n: n, pass: newListPass()}
+	rows, _ := a.AppendRuntime(nil, map[string]bool{})
+	publish(listID(2))
+	f, err := n.file(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if f.TurnSnapshot().Plan == nil {
+		t.Fatal("replacement turn has no plan")
+	}
+	rows = a.FinalizeRows(t.Context(), rows, time.Now())
+	if len(rows) != 1 || rows[0].LastText != "first" || rows[0].Plan != nil || len(rows[0].Subagents) != 1 || !rows[0].Subagents[0].Running {
+		t.Fatalf("replacement changed the captured turn: %+v", rows)
+	}
+}
+
+func TestRuntimeInventoryCompactionUsesTheIncomingTranscript(t *testing.T) {
+	n, h := listNode(t)
+	h.ready, h.hello.Runtime = true, "recorder"
+	rh := RuntimeHost{reg: n.runtimes, node: n}
+	const id = "shared"
+	n.state.Put(id, sessions.Record{Cwd: "/work"})
+	sdkTranscript(t, n, listID(1), "regular")
+	writeTranscript(t, n.home, n.assistantProject(), listID(2), time.Now(), "{}")
+	for _, pair := range [][2]int{{1, 2}, {2, 1}} {
+		rh.event(h, "runtime.sessions", json.RawMessage(fmt.Sprintf(`{"sessions":[{"session_id":"shared","status":"working","compaction":{"state":"running"},"transcript":%q}]}`, listID(pair[0]))))
+		rh.event(h, "runtime.sessions", json.RawMessage(fmt.Sprintf(`{"sessions":[{"session_id":"shared","status":"idle","transcript":%q}]}`, listID(pair[1]))))
+		st, _ := n.state.Get(id)
+		if (st.RecoveryPending != "") != (pair[1] == 1) {
+			t.Fatalf("transition %v armed recovery = %v", pair, st.RecoveryPending != "")
+		}
+	}
+}
+
+func TestRuntimeInventoryChangesThreadClaimsOnlyAtPublication(t *testing.T) {
+	n, h := listNode(t)
+	h.builtin, h.hello.Runtime = "codex", "codex"
+	const id = "shared"
+	first, second := listID(1), listID(2)
+	prepare := func(thread string) ([]proto.Session, rowExtras) {
+		refs := rowExtras{threads: map[string]string{id: thread}}
+		return normalizeRuntimeRows(h, []proto.Session{{SessionID: id, Agent: "codex"}}, refs.threads), refs
+	}
+	check := func(want string) {
+		t.Helper()
+		rows, inv := n.runtimes.appendSessionsMeta(nil)
+		if len(rows) != 1 || rows[0].SourceThreadID != want || len(inv.threads) != 1 || inv.threads[want].session != id {
+			t.Fatalf("want thread %q, rows %+v, claims %+v", want, rows, inv.threads)
+		}
+	}
+	rows, refs := prepare(first)
+	n.runtimes.publishSessions(h, rows, refs)
+	rows, refs = prepare(second)
+	check(first)
+	n.runtimes.publishSessions(h, rows, refs)
+	check(second)
+}
+
+func TestRuntimeInventoryUsesTheCapturedResumeAuthority(t *testing.T) {
+	n, h := listNode(t)
+	h.hello.Runtime = "original"
+	h.hello.Caps.ToolPreparation.ResumeExisting = true
+	const id = "shared"
+	row := proto.Session{SessionID: id, SourceKind: proto.SourceRuntime, Status: proto.StatusOffline, Capabilities: &proto.SessionCapabilities{}}
+	n.runtimes.setSessions(h, []proto.Session{row})
+	rows, inv := n.runtimes.appendSessionsMeta(nil)
+	next := n.runtimes.add(nil)
+	next.hello.Runtime = "replacement"
+	n.runtimes.setSessions(next, []proto.Session{row})
+	a := sessionInventory{n: n, pass: newListPass()}
+	rows, _ = a.mergeRuntimeRows(rows, 0, inv, map[string]bool{})
+	current, _ := a.AppendRuntime(nil, map[string]bool{})
+	if !rows[0].Capabilities.DelegatedResume || current[0].Capabilities.DelegatedResume {
+		t.Fatalf("resume with original %v, replacement %v", rows[0].Capabilities.DelegatedResume, current[0].Capabilities.DelegatedResume)
 	}
 }

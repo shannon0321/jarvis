@@ -17,13 +17,6 @@ import (
 // session's, and a message from the phone goes where the thread is open. A thread is matched by its id, in whichever
 // Codex home its rollout is. Not for a daemon's sessions: their threads are not on this machine.
 
-// setCodexThreads replaces the Codex threads this runtime's sessions are (nil: none).
-func (h *runtimeConn) setCodexThreads(m map[string]string) {
-	h.mu.Lock()
-	h.codexThreads = m
-	h.mu.Unlock()
-}
-
 // codexClaim is the runtime session a Codex thread is listed as, and whether that session runs (is not offline).
 type codexClaim struct {
 	session string

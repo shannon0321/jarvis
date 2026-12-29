@@ -68,6 +68,7 @@ type sessionInventory struct {
 	pass         *listPass
 	liveClaudes  []claudeProc
 	claudeStarts map[string]time.Time
+	runtimePaths map[string]string // named recorders only, empty when outside scope
 }
 
 func (a *sessionInventory) AppendLive(ctx context.Context, out []proto.Session, seen map[string]bool, refreshAgents bool) ([]proto.Session, time.Time) {
@@ -283,19 +284,16 @@ func (n *Node) runtimeOfflineKey(s *proto.Session, rm runtimeRowMeta, idsGen uin
 	}, true
 }
 
-// runtimeRowAssistant uses the listed location and scoped transcript even if the
-// registry has already handed the conversation to another connection.
-func (a *sessionInventory) runtimeRowAssistant(s *proto.Session, transcript, path string) bool {
-	if !runtimeSessionID(s.SessionID) {
-		return false
-	}
-	if assistant, known := a.n.assistantSessionState(s.SessionID); known {
+// assistantRow checks the location of this publication, including a compaction
+// boundary whose incoming transcript is not yet visible to independent callers.
+func (n *Node) assistantRow(s *proto.Session, transcript, path string, pass *listPass) bool {
+	if assistant, known := n.assistantSessionState(s.SessionID); known {
 		return assistant
 	}
 	if transcript == "" {
-		path = a.n.ownTranscriptPath(s.SessionID)
+		path = n.ownTranscriptPath(s.SessionID)
 	}
-	return a.n.assistantTranscript(path, a.pass) || identity.IsAssistantDir(s.Cwd)
+	return n.assistantTranscript(path, pass) || identity.IsAssistantDir(s.Cwd)
 }
 
 func (a *sessionInventory) AppendRuntime(out []proto.Session, seen map[string]bool) ([]proto.Session, int) {
@@ -320,7 +318,14 @@ func (a *sessionInventory) mergeRuntimeRows(out []proto.Session, from int, inven
 		if i-from < len(inventory.meta) {
 			rm = inventory.meta[i-from]
 		}
-		for _, id := range a.mergeRuntimeRow(s, rm, &inventory) {
+		hidden, path := a.mergeRuntimeRow(s, rm, &inventory)
+		if rm.transcript != "" {
+			if a.runtimePaths == nil {
+				a.runtimePaths = make(map[string]string)
+			}
+			a.runtimePaths[s.SessionID] = path
+		}
+		for _, id := range hidden {
 			seen[id] = true
 		}
 		seen[s.SessionID] = true
@@ -335,25 +340,24 @@ func (a *sessionInventory) mergeRuntimeRows(out []proto.Session, from int, inven
 	return out, peak
 }
 
-// mergeRuntimeRow returns the other transcript IDs hidden by this row, including on cache hits.
-func (a *sessionInventory) mergeRuntimeRow(s *proto.Session, rm runtimeRowMeta, inventory *runtimeInventory) []string {
+// mergeRuntimeRow returns hidden IDs and the scoped path used for final turn and subagent state.
+func (a *sessionInventory) mergeRuntimeRow(s *proto.Session, rm runtimeRowMeta, inventory *runtimeInventory) ([]string, string) {
 	n := a.n
 	cacheKey, cacheable := n.runtimeOfflineKey(s, rm, inventory.idsGen)
 	if cacheable {
 		if cached, ok := n.lookupRuntimeOffline(s.SessionID, cacheKey); ok {
 			*s = cached.Row
 			s.SetForkSupport(cached.Forkable)
-			return cached.Hidden
+			return cached.Hidden, cached.TranscriptPath
 		}
 	}
 
-	var path string
-	if rm.transcript != "" {
-		path = n.claudeFile(rm.transcript)
-	}
-	assistant := a.runtimeRowAssistant(s, rm.transcript, path)
+	path := n.claudeFile(rm.transcript)
+	assistant := runtimeSessionID(s.SessionID) && n.assistantRow(s, rm.transcript, path, a.pass)
 	st, _ := n.decorateState(s, false)
-	n.markRuntimeStopped(s, st.StopCause)
+	if !assistant {
+		n.markRuntimeStopped(s, st.StopCause, inventory.owners[s.SessionID])
+	}
 	if pick := st.PendingSwitch; pick != nil && time.Since(pick.At) <= switchMaxAge {
 		s.PendingSwitch = pick
 	}
@@ -380,14 +384,15 @@ func (a *sessionInventory) mergeRuntimeRow(s *proto.Session, rm runtimeRowMeta, 
 	forkable := n.runtimeForkable(*s, merged && !assistant && isClaudeTranscript(path, rm.transcript))
 	if cacheable {
 		n.putRuntimeOffline(s.SessionID, sessions.RuntimeOfflineEntry{
-			Key:      cacheKey,
-			Row:      *s,
-			Hidden:   hidden,
-			Forkable: forkable,
+			Key:            cacheKey,
+			Row:            *s,
+			Hidden:         hidden,
+			Forkable:       forkable,
+			TranscriptPath: path,
 		})
 	}
 	s.SetForkSupport(forkable)
-	return hidden
+	return hidden, path
 }
 
 func (a *sessionInventory) AppendNative(out []proto.Session, seen map[string]bool) []proto.Session {
@@ -465,7 +470,7 @@ func (a *sessionInventory) FinalizeRows(ctx context.Context, out []proto.Session
 	n := a.n
 	n.applyCodexGoals(ctx, out, now, codex.ReadGoals)
 	n.joinFolderSpaces(out) // one folder, one space, whichever app placed a session there (folderspace.go)
-	n.applyTurnSnapshots(out, a.claudeStarts, now)
+	a.applyTurnSnapshots(out, now)
 	for i := range out {
 		n.decorateCompanion(&out[i])
 		n.nativeHarness(out[i].Agent).ProjectSession(&out[i])
@@ -474,13 +479,21 @@ func (a *sessionInventory) FinalizeRows(ctx context.Context, out []proto.Session
 	return out
 }
 
-func (n *Node) applyTurnSnapshots(rows []proto.Session, claudeStarts map[string]time.Time, now time.Time) {
+func (a *sessionInventory) applyTurnSnapshots(rows []proto.Session, now time.Time) {
+	n := a.n
 	for i := range rows {
 		row := &rows[i]
+		path, named := a.runtimePaths[row.SessionID]
 		n.mu.Lock()
 		source := n.files[row.SessionID]
-		scan := n.bgScans[n.paths[row.SessionID]]
+		if !named {
+			path = n.paths[row.SessionID]
+		}
+		scan := n.bgScans[path]
 		n.mu.Unlock()
+		if named && source != nil && (path == "" || source.Where() != path) {
+			source = nil
+		}
 		if source != nil {
 			prevBg, prevEnded := row.Background, row.BackgroundEnded()
 			source.TurnSnapshot().Apply(row)
@@ -501,7 +514,7 @@ func (n *Node) applyTurnSnapshots(rows []proto.Session, claudeStarts map[string]
 		}
 		turnmodel.ApplyContext(row)
 	}
-	n.reconcileSessionSubagents(rows, claudeStarts, now)
+	a.reconcileSessionSubagents(rows, now)
 }
 
 var sortNewestFirst, snippet, promptTitle = harness.SortNewestFirst, harness.Snippet, harness.PromptTitle
