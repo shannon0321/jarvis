@@ -18,6 +18,8 @@ export interface RecentSetup {
   agent_type: string;
   /** Claude Code's permission mode; "" for the launcher's own and for every other agent. */
   mode: string;
+  /** Explicit speed for this start. Omitted to inherit. */
+  speed?: string;
   /** Claude Code's thinking effort; "" as for mode. */
   effort: string;
   /** RFC 3339, when it started. */

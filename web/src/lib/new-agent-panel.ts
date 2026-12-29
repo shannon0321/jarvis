@@ -13,12 +13,13 @@ import { launcherBlock, launcherWarning } from "./launcher-health";
 import type { ModelBinding } from "./model-config";
 import { cleanSetup, type PanelConfig, type PanelModel, type PanelProvider, type PanelState } from "./model-panel";
 import { providerIdNote, providerTitle } from "./provider-names";
-import { currentModelRow, modelLabel, type ModelList, type PillSetup } from "./session-models";
+import { bindingSpeed, currentModelRow, modelLabel, type ModelList, type PillSetup } from "./session-models";
 import type { Launcher } from "./types";
 
 /** What the form holds for the model: `launcher` "" follows Model settings › New agent; `model` "" is the launcher's
  *  default (the model settings' model where the launcher is theirs); `effort` "" is the model's own. */
 export interface ModelChoice {
+  speed?: string;
   launcher: string;
   model: string;
   effort: string;
@@ -185,6 +186,19 @@ export function formChoice(config: PanelConfig): ModelChoice {
   return { launcher: config.provider, model: config.model === DEFAULT_ROW ? "" : config.model, effort: config.effort ?? "" };
 }
 
+export function startSpeed(choice: ModelChoice, followed: ModelBinding, launcher?: Launcher, list?: LauncherModels | null) {
+  const model = (!list?.locked && choice.model) || followed.model;
+  const rows = list?.models ?? [];
+  const speeds = currentModelRow(rows, model)?.speeds;
+  const inherited = bindingSpeed(rows, model, followed.model, followed.speed) || launcher?.speed;
+  const active = choice.speed || inherited;
+  return {
+    speeds, inherited, speed: choice.speed,
+    blocked: Boolean(choice.speed && !speeds?.includes(choice.speed)),
+    active: active && speeds?.includes(active) ? active : undefined,
+  };
+}
+
 /** The pill: the engine and provider of the launcher that runs, the model it runs (its list's name for it), the effort
  *  it starts with (the one picked, else the model settings' on their launcher); `loading` while that launcher's list is
  *  read the first time, `failed` when that failed. */
@@ -210,6 +224,8 @@ export function newAgentPill(o: { launchers: Launcher[]; runs: string; list: Mod
     failed: list === undefined && Boolean(e.error),
   };
   if (model) out.model = model;
+  const speed = startSpeed(choice, followed, l, list);
+  if (speed.active === "fast") out.fast = true;
   const compact = (activeId ? listed(list, activeId) : d)?.compact_name;
   if (compact) out.compactModel = compact;
   const effort = takesEffort(list, cliEfforts(agent, l)) ? choice.effort || settingsEffort(choice, followed, list) || modelDefault : "";

@@ -398,6 +398,12 @@ export function currentModelRow(models: AgentModel[], model: string | undefined)
   return hits.find((m) => !m.default) ?? hits[0];
 }
 
+/** A binding with no explicit model applies to the launcher's default row only. */
+export function bindingSpeed(rows: AgentModel[], selected: string | undefined, model: string | undefined, speed: string | undefined) {
+  const row = currentModelRow(rows, selected);
+  return row && row === currentModelRow(rows, model) ? speed : undefined;
+}
+
 /** Whether a list says for each of its models which levels of thinking it takes, whatever the session itself reports. */
 export const namesEfforts = (list: LauncherModels | null | undefined): boolean => Boolean(list?.supports_start_effort || list?.catalog_order);
 

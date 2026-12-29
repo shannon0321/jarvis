@@ -35,6 +35,7 @@ export interface AgentLaunch {
   /** Picked in "New agent" for this start only (launcher-models.ts startPicks); none: the launcher's own. */
   model?: string;
   effort?: string;
+  speed?: string;
   /** Keep the launcher's native effort even when Model settings configures this launcher. */
   launcherDefaultEffort?: boolean;
   contextPolicy?: import("./types").ContextPolicy;
@@ -76,7 +77,7 @@ export interface AgentLaunch {
 }
 
 /** Starts an agent and opens its conversation at once; `replace` takes the current page's place in the history. */
-export function launchAgent(input: Pick<AgentLaunch, "todoId" | "todoRevision" | "todoManager" | "machineId" | "cwd" | "createDir" | "workspaceId" | "desktopProjectId" | "launcher" | "agentType" | "displayLauncher" | "displayEngine" | "displayModel" | "inlinePrompt" | "model" | "effort" | "contextPolicy" | "launcherDefaultEffort" | "permissionMode" | "ultracode" | "text" | "nameHint" | "attachments">, options: { replace?: boolean } = {}) {
+export function launchAgent(input: Pick<AgentLaunch, "todoId" | "todoRevision" | "todoManager" | "machineId" | "cwd" | "createDir" | "workspaceId" | "desktopProjectId" | "launcher" | "agentType" | "displayLauncher" | "displayEngine" | "displayModel" | "inlinePrompt" | "model" | "effort" | "speed" | "contextPolicy" | "launcherDefaultEffort" | "permissionMode" | "ultracode" | "text" | "nameHint" | "attachments">, options: { replace?: boolean } = {}) {
   const launch: AgentLaunch = { ...input, id: `local-${uuid()}`, phase: "creating", uploaded: {}, ...launchOpIds() };
   putLaunch(launch);
   const route = { name: "session" as const, mid: launch.machineId, sid: launch.id };

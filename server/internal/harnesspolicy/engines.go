@@ -41,8 +41,10 @@ type Lifecycle struct {
 // during a turn behave, and its permission modes. The node's native profiles, its session rows, the runtimes that
 // produce them and the launcher pickers all read it, so they cannot report different capabilities for one engine.
 type Engine struct {
-	ID     string
-	Family Family
+	// StartSpeeds are configurable defaults, further restricted by each model catalog.
+	StartSpeeds []string
+	ID          string
+	Family      Family
 	// ModelSwitch is when a model change takes effect (proto.ModelSwitchPolicy*).
 	ModelSwitch string
 	// SendWhileBusy is what a message sent during a running turn does (proto.SendWhileBusy*).
@@ -109,7 +111,7 @@ var engines = []Engine{
 		Lifecycle: Lifecycle{FinishSignal: "success", PreserveOnQuietExit: true, PreserveOnIdleReap: true},
 		Harness: Harness{Unnamed: true, ResumableSources: []string{""}, AssistantBackend: true, PromptOptional: true,
 			PersonaMCP: true, TerminalModes: true, UnreportedModel: true}},
-	{ID: "codex", Family: FamilyAppServer, ModelSwitch: proto.ModelSwitchPolicyNextTurn,
+	{ID: "codex", Family: FamilyAppServer, StartSpeeds: proto.Speeds, ModelSwitch: proto.ModelSwitchPolicyNextTurn,
 		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Codex, Efforts: proto.CodexEffortLevels, SleepsThroughCommands: true,
 		LauncherSwitch: proto.LauncherSwitchPolicyHandoff, HandoffTarget: "claude",
 		AppServer: AppServer{Executable: "codex", IdleReap: true, TurnPolicy: true, TurnModel: true, WorkerQuestions: true},

@@ -121,7 +121,7 @@ func foldedRow(models []proto.AgentModel, at []int, concrete bool) proto.AgentMo
 			row.Efforts, row.DefaultEffort = m.Efforts, m.DefaultEffort
 		}
 		if m := models[i]; len(row.ServiceTiers) == 0 && len(m.ServiceTiers) > 0 {
-			row.ServiceTiers = m.ServiceTiers
+			row.ServiceTiers, row.Speeds = m.ServiceTiers, m.Speeds
 		}
 	}
 	seen := map[string]bool{row.ID: true, row.Resolved: true}

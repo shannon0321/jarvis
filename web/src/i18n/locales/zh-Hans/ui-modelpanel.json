@@ -1,4 +1,7 @@
 {
+  "speed_default": "自动",
+  "speed_ultra": "极速",
+  "speed_cost": "加速回复会消耗更多额度。",
   "launcher_recent_failure": "启动器报告了错误。",
   "launcher_try_start": "仍可尝试启动 Agent。",
   "launcher_recheck": "重新检查",

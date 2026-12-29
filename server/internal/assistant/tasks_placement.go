@@ -457,7 +457,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if expectID != "" {
 		params["session_id"] = expectID
 	}
-	clearStandardSpeed(params)
+	if err := s.wireStartSpeed(ctx, m.ID, params); err != nil {
+		return "", "", err
+	}
 	s.setPlanThen(ctx, m.ID, params)
 	if err := s.checkRequestStart(ctx, *t); err != nil {
 		return "", "", err

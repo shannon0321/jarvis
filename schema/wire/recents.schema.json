@@ -45,6 +45,10 @@
           "type": "string",
           "description": "Claude Code's permission mode; \"\" for the launcher's own and for every other agent."
         },
+        "speed": {
+          "type": "string",
+          "description": "Explicit speed for this start. Omitted to inherit."
+        },
         "effort": {
           "type": "string",
           "description": "Claude Code's thinking effort; \"\" as for mode."

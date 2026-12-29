@@ -342,3 +342,54 @@ func TestLauncherDescribeNamesTheEditorFieldsAndActions(t *testing.T) {
 		t.Errorf("actions = %v", actions)
 	}
 }
+
+func TestManageLaunchersSpeedRoundTrip(t *testing.T) {
+	t.Parallel()
+	d, ctrl, _, read := testLauncherSettingsHarness(t, "box")
+	call := launcherCaller(t, d, &ctrl)
+	var rev string
+	for _, args := range []string{
+		`{"action":"add","key":"launchers","value":{"name":"relay","agent":"codex","model":"m","base_url":"https://example.com","speed":"standard"}}`,
+		`{"action":"set","key":"launchers","value":{"name":"relay","speed":"fast"}}`,
+		`{"action":"get","key":"launchers","value":{"name":"relay"}}`,
+	} {
+		r := call(args)
+		if r.IsError || !strings.Contains(toolResultText(r), `"speed"`) {
+			t.Fatalf("speed settings: %s", toolResultText(r))
+		}
+		row := storedNamed(t, read, "relay")
+		if rev != "" && row.Revision() != rev {
+			t.Fatal("speed edit changed the execution revision")
+		}
+		rev = row.Revision()
+	}
+	if got := storedNamed(t, read, "relay"); got.Speed != "fast" || got.Model != "m" {
+		t.Fatalf("saved launcher: %+v", got)
+	}
+	for _, scope := range []ScopeInput{
+		{MachineKeys: map[string]*string{"box": new("replacement")}},
+		{MachineKeyReferences: map[string]*string{"box": nil}},
+	} {
+		old := storedNamed(t, read, "relay")
+		in := SpeedInput(old, "standard")
+		in.ScopeInput = scope
+		next, err := d.PrepareLauncher(in, &old, pendingSeal)
+		if err != nil || next.Revision() == old.Revision() {
+			t.Fatalf("mixed key and speed change must advance the node revision: %v", err)
+		}
+	}
+	if r := call(`{"action":"set","key":"launchers","value":{"name":"relay","speed":"typo"}}`); !r.IsError {
+		t.Fatal("accepted an invalid speed")
+	}
+}
+
+func TestSpeedDefaultsOnlyApplyToMatchingCapableRows(t *testing.T) {
+	t.Parallel()
+	rows := []proto.AgentModel{{ID: "a", Default: true, Speeds: []string{"standard", "fast"}}, {ID: "b", Speeds: []string{"standard", "fast"}}, {ID: "c"}}
+	binding := assistantwire.ModelBinding{Speed: "fast"}
+	for model, want := range map[string]string{"": "fast", "a": "fast", "b": "standard", "c": ""} {
+		if got := InheritedSpeed(rows, model, binding, "standard"); got != want {
+			t.Errorf("model %q: speed %q, want %q", model, got, want)
+		}
+	}
+}

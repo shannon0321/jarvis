@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
+import { SpeedIcon } from "../icons/SpeedIcon";
 import { agentName } from "../../lib/agent-kind";
 import { contextSize, flyoutPlace, priceAmount, priceTier, shownEffort, type EngineChoice, type PanelConfig, type PanelRow } from "../../lib/model-panel";
 import { effortTitle } from "../../lib/session-actions";
@@ -153,11 +154,11 @@ export function Flyout({ rowEl, panelEl, instead, row, setup, mode, starred, dis
               aria-label={t("ui-modelpanel.fast")}
               onClick={() => onFast(!setup.fast)}
               className={cx(
-                "ml-auto flex size-7 shrink-0 items-center justify-center rounded-full border transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
+                "ml-auto flex size-7 shrink-0 pointer-coarse:size-11 items-center justify-center rounded-full border transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
                 setup.fast ? "border-transparent bg-fast-tint text-fast" : "border-line-strong text-ink-3 enabled:hover:bg-hover-2",
               )}
             >
-              <Icon name="bolt" size={14} className="fill-current" />
+              <SpeedIcon />
             </button>
           )}
         </div>

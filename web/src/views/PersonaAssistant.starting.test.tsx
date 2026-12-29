@@ -154,15 +154,15 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it("sends an explicit Fast choice with the first request, independently of effort, then clears it", async () => {
+  it.each([[true, "priority"], [false, "default"]] as const)("sends the explicit speed choice (%s) independently of effort, then clears it", async (fast, tier) => {
     Object.assign(getState(), { features: [ASSISTANT_START_SERVICE_TIER_FEATURE] });
     pickLauncher(NEW_CONVERSATION, "codex");
     pickModel(NEW_CONVERSATION, "gpt-fast");
     pickEffort(NEW_CONVERSATION, "high");
-    pickFast(true);
+    pickFast(fast);
     await act(async () => root.render(<PersonaAssistant />));
     await send();
-    expect(sentBody()).toMatchObject({ launcher: "codex", model: "gpt-fast", effort: "high", service_tier: "priority" });
+    expect(sentBody()).toMatchObject({ launcher: "codex", model: "gpt-fast", effort: "high", service_tier: tier });
     await act(async () => starts[0].resolve({ session: { machine_id: "hub", session_id: "c2", title: "" } as Session }));
     expect(pickedFast()).toBe(false);
   });

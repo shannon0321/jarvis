@@ -183,18 +183,18 @@ export function useAssistantModel(session: Session | undefined, mainStart = fals
     dropPick(key);
     toast(t("chat-modelpill.pick_dropped", { launcher: picked }), "info");
   }, [key, picked, info, session, kept]);
-  const setup = assistantSetup(chat, info);
+  const setup = assistantSetup(chat, info, (name) => modelList(mid, name, "assistant"));
   // A hub or native catalog that can't honor Fast disarms the draft even while the lazy panel is closed. A manager
   // change disarms it in the store, before this pill or its destination catalog answers.
   useEffect(() => {
-    if (session || !tier) return;
+    if (session || tier === undefined) return;
     if (!startServiceTier) {
-      pickFast(false);
+      pickFast();
       return;
     }
     const list = modelList(mid, setup.provider, "assistant").list;
     if (!list) return;
-    if (!modelSupportsFast(currentModelRow(list.models, setup.model))) pickFast(false);
+    if (!modelSupportsFast(currentModelRow(list.models, setup.model))) pickFast();
   }, [key, mid, session, setup.provider, setup.model, tier, startServiceTier, version]);
   useEffect(() => {
     if (mid && setup.provider) void readModels(mid, setup.provider, { purpose: "assistant", first: true });

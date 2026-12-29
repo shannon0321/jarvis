@@ -14,6 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func pauseStatus(l i18n.Lang, p ai.Pause) string {
@@ -97,7 +98,7 @@ func (s *Service) modelPurpose(ctx context.Context, id string, providers []Model
 		}
 	}
 	if p.Kind == "launcher" {
-		p.Fields = append(p.Fields, "effort", "permission_mode")
+		p.Fields = append(p.Fields, "effort", "permission_mode", "speed")
 		if carriesContextPolicy(p) {
 			p.Fields = append(p.Fields, "context_policy")
 		}
@@ -231,10 +232,11 @@ func (s *Service) modelConfigRoutes() {
 	}
 	s.handle("PATCH /api/v1/model-config/purposes/{id}", update)
 	s.handle("PUT /api/v1/model-config/purposes/{id}", update)
-	s.handle(assistantwire.TierContextPatch, s.updateTierContext)
+	s.handle(assistantwire.TierContextPatch, s.updateTierSettings)
+	s.handle(assistantwire.TierSpeedPatch, s.updateTierSettings)
 }
 
-func (s *Service) updateTierContext(w http.ResponseWriter, r *http.Request) {
+func (s *Service) updateTierSettings(w http.ResponseWriter, r *http.Request) {
 	if !userOnly(w, r) {
 		return
 	}
@@ -242,29 +244,42 @@ func (s *Service) updateTierContext(w http.ResponseWriter, r *http.Request) {
 		Profile string
 		Version *time.Time
 		Policy  json.RawMessage `json:"context_policy"`
+		Speed   *string         `json:"speed"`
 	}
 	if err := decodeBody(w, r, &in, 4096); err != nil {
 		writeBodyErr(w, err, err)
 		return
 	}
-	policy, err := contextpolicy.Decode(in.Policy)
-	if err != nil {
-		writeModelSettingsError(w, http.StatusBadRequest, err)
+	var policy *proto.ContextPolicy
+	var err error
+	if r.Pattern == assistantwire.TierContextPatch {
+		in.Speed = nil
+		policy, err = contextpolicy.Decode(in.Policy)
+		if err != nil {
+			writeModelSettingsError(w, http.StatusBadRequest, err)
+			return
+		}
+	} else if in.Speed == nil || !proto.ValidSpeed(*in.Speed) {
+		writeModelSettingsError(w, http.StatusBadRequest, i18n.Err("assistant-models.err_speed"))
 		return
 	}
-	if policy == nil || in.Profile == "" || in.Version == nil {
+	if policy == nil && in.Speed == nil || in.Profile == "" || in.Version == nil {
 		apierr.Write(w, http.StatusBadRequest, errors.New("profile, version and context_policy are required"))
 		return
 	}
 	actor := ProfileActor{Kind: "device", Name: r.Header.Get(assistantwire.DeviceNameHeader)}
 	tier := r.PathValue("tier")
-	status, err := s.saveTierContext(r.Context(), in.Profile, tier, *in.Version, policy, actor)
+	status, err := s.saveTierSettings(r.Context(), in.Profile, tier, *in.Version, policy, in.Speed, actor)
 	if status == http.StatusConflict {
 		apierr.WriteCode(w, http.StatusConflict, "model_config_conflict", i18n.Err("assistant-models.err_conflict"))
 		return
 	}
 	if err != nil {
 		writeModelSettingsError(w, status, err)
+		return
+	}
+	if in.Speed != nil {
+		apierr.WriteJSON(w, map[string]string{"profile": in.Profile, "tier": tier, "speed": *in.Speed})
 		return
 	}
 	apierr.WriteJSON(w, assistantwire.TierContextReceipt{Tier: tier, Profile: in.Profile, Policy: *policy})

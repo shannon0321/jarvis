@@ -8,6 +8,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -30,13 +31,51 @@ func validateStartSpeed(params map[string]any) (string, error) {
 	return speed, nil
 }
 
-// clearStandardSpeed leaves no override on the wire: the launcher's own setting
-// applies, including on a node that does not know the speed field.
-func clearStandardSpeed(params map[string]any) {
-	speed, _ := params["speed"].(string)
-	if !proto.FasterSpeed(speed) {
-		delete(params, "speed")
+// Inherited settings apply only where the selected model advertises them.
+// Explicit session and tier choices go to the node for strict admission.
+func (s *Service) applySpeedDefaults(ctx context.Context, machine string, params map[string]any, b ModelBinding) error {
+	launcher, _ := params["launcher"].(string)
+	if b.Provider != launcherProvider(launcher) {
+		b.Speed = ""
 	}
+	var fallback string
+	if managed, ok := s.managedNamed(ctx, launcher); ok {
+		fallback = managed.Speed
+	} else {
+		fallback = s.catalog.LocalSpeed(ctx, launcher)
+	}
+	if b.Speed == "" && fallback == "" {
+		return nil
+	}
+	catalog, err := s.askLauncherModels(ctx, machine, launcher, false)
+	if err != nil {
+		return err
+	}
+	model, _ := params["model"].(string)
+	if speed := models.InheritedSpeed(catalog.Models, model, b, fallback); speed != "" {
+		params["speed"] = speed
+	}
+	return nil
+}
+
+func (s *Service) wireStartSpeed(ctx context.Context, machine string, params map[string]any) error {
+	speed, _ := params["speed"].(string)
+	if speed == "" {
+		delete(params, "speed")
+		b, err := s.resolveModel(ctx, "agent.new")
+		if err != nil {
+			return err
+		}
+		return s.applySpeedDefaults(ctx, machine, params, b)
+	}
+	// Older nodes interpret standard as inheritance. Preserve their original payload.
+	if speed == "standard" {
+		nodes, _ := s.physicalDevices().(nodeAnnouncer)
+		if nodes == nil || !nodes.NodeAnnounced(machine, nodeproto.SpeedOverrides) {
+			delete(params, "speed")
+		}
+	}
+	return nil
 }
 
 // checkStartSpeed refuses unsupported faster choices before an approval card or

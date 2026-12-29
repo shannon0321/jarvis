@@ -55,7 +55,7 @@ func LauncherSetting() assistantwire.Setting {
 	return assistantwire.Setting{Key: "launchers", Title: "Launchers", Actions: []string{"list", "get", "add", "set", "sync", "remove", "test", "restore", "import"},
 		DryRun: assistantwire.DryRunCardPreview,
 		About:  "Get {name} for a local CLI's model IDs and efforts or a managed gateway's details. List shows managed gateways, counts and hidden shell launchers. Add, remove, import, base_url, key, header and env changes require a native owner card.",
-		Value:  "{name, display_name?, share?, scope_machines?, own_service?, catalog_only?, delivery?, base_url?, key_mode?, models?, tier models, context_policy?, model_context_policies?, proxy?, timeout_ms?, header_names?, env_names?, machine_key_modes?}; context policies take positive integer context_window_tokens and auto_compact_tokens; omit either to inherit. Add also needs model (share: selected defaults own_service to use unless set); test takes {name, models?} (up to 8, at once, 8 s each); restore {name}; import {machine, alias?, hide_aliases?}. Never supply credentials."}
+		Value:  "{name, display_name?, share?, scope_machines?, own_service?, catalog_only?, delivery?, base_url?, key_mode?, models?, tier models, speed?, context_policy?, model_context_policies?, proxy?, timeout_ms?, header_names?, env_names?, machine_key_modes?}; context policies take positive integer context_window_tokens and auto_compact_tokens; omit either to inherit. Add also needs model (share: selected defaults own_service to use unless set); test takes {name, models?} (up to 8, at once, 8 s each); restore {name}; import {machine, alias?, hide_aliases?}. Never supply credentials."}
 }
 
 // Only public fields travel in the settings tool. In particular neither
@@ -115,6 +115,9 @@ func parseLauncherCall(raw []byte) (string, launcherPatch, bool) {
 	case "remove", "sync":
 		return req.Action, v, v.Name != "" && len(fields) <= 1
 	case "add", "set":
+		if req.Action == "set" && v.Name != "" && v.Speed != nil && len(fields) == 2 {
+			return "speed", v, true
+		}
 		if !ValidManagedLauncherName(v.Name) || len(fields) < 2 || v.Base != nil && CheckGateway(*v.Base) != nil {
 			return "", v, false
 		}
@@ -161,9 +164,10 @@ func launcherResult(value any) proto.ToolResult {
 	return out
 }
 
-func localLauncherResult(name, machine string, catalog proto.LauncherModels) proto.ToolResult {
+func localLauncherResult(name, machine, speed string, catalog proto.LauncherModels) proto.ToolResult {
 	type model struct {
 		ID            string            `json:"id"`
+		Speeds        []string          `json:"speeds,omitempty"`
 		Efforts       []string          `json:"efforts,omitempty"`
 		DefaultEffort string            `json:"default_effort,omitempty"`
 		Resolved      string            `json:"resolved,omitempty"`
@@ -171,9 +175,9 @@ func localLauncherResult(name, machine string, catalog proto.LauncherModels) pro
 	}
 	rows := make([]model, 0, len(catalog.Models))
 	for _, m := range catalog.Models {
-		rows = append(rows, model{m.ID, m.Efforts, m.DefaultEffort, m.Resolved, m.Variants})
+		rows = append(rows, model{m.ID, m.Speeds, m.Efforts, m.DefaultEffort, m.Resolved, m.Variants})
 	}
-	return launcherResult(map[string]any{"name": name, "machine": machine, "agent": catalog.Agent, "models": rows, "locked": catalog.Locked})
+	return launcherResult(map[string]any{"name": name, "machine": machine, "agent": catalog.Agent, "models": rows, "speed": speed, "locked": catalog.Locked})
 }
 
 func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCall, raw json.RawMessage, c LauncherControl, lang i18n.Lang) proto.ToolResult {
@@ -213,7 +217,20 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 		if err != nil {
 			return proto.TextResult(i18n.English(err), true)
 		}
-		return localLauncherResult(v.Name, machine, catalog)
+		return localLauncherResult(v.Name, machine, d.LocalSpeed(ctx, v.Name), catalog)
+	}
+	if action == "speed" {
+		if i >= 0 {
+			action = "set"
+		} else {
+			if approval.OwnerRequired(ctx) {
+				return proto.TextResult("launcher_not_managed", true)
+			}
+			if err := d.SetLocalSpeed(ctx, c, v.Name, call.MachineID, *v.Speed); err != nil {
+				return proto.TextResult(i18n.English(err), true)
+			}
+			return launcherResult(map[string]any{"name": v.Name, "speed": *v.Speed})
+		}
 	}
 	var old *StoredLauncher
 	if i >= 0 {
@@ -358,6 +375,10 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 
 // Rehydrate the Web editor's required replacement fields; all optional
 // settings remain patches. The save lock checks this exact revision.
+func SpeedInput(old StoredLauncher, speed string) LauncherInput {
+	return (launcherPatch{Name: old.Name, launcherFields: launcherFields{Speed: &speed}}).input(&old)
+}
+
 func (v launcherPatch) input(old *StoredLauncher) LauncherInput {
 	in := LauncherInput{Name: v.Name, DisplayName: v.Display, Kind: v.Kind, Agent: v.Agent, API: v.API, Auth: v.Auth, Model: v.Model, CatalogOnly: v.Catalog,
 		ScopeInput: ScopeInput{Share: v.Share, ScopeMachines: v.Machines, Delivery: v.Delivery, OwnService: v.OwnService}}

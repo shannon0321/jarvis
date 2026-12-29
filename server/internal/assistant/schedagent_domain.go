@@ -124,6 +124,9 @@ func (h schedAgentHost) StartNewAgent(ctx context.Context, req schedagent.StartA
 	if mode, _ := p["permission_mode"].(string); mode != "" && own.permission == "" && !fit.supportsPermissionMode(mode) {
 		delete(p, "permission_mode")
 	}
+	if err := h.s.wireStartSpeed(ctx, am.ID, p); err != nil {
+		return proto.Session{}, "", err
+	}
 	h.s.selectNativeHost(ctx, am, fit, p)
 	h.s.setPlanThen(ctx, am.ID, p)
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartTimeout)

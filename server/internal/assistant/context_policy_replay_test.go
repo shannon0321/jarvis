@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
@@ -17,7 +18,7 @@ import (
 type contextReplayDevices struct{ *fleetDevs }
 
 func (contextReplayDevices) NodeAnnounced(_, capability string) bool {
-	return capability == nodeproto.ContextPolicy || capability == nodeproto.LegacyLaunchContext
+	return capability == nodeproto.SpeedOverrides || capability == nodeproto.ContextPolicy || capability == nodeproto.LegacyLaunchContext
 }
 
 func contextReplayService(t *testing.T) (*Service, *fakeHub, *fleetDevs, *proto.ModelContextCapability) {
@@ -36,7 +37,7 @@ func contextReplayService(t *testing.T) (*Service, *fakeHub, *fleetDevs, *proto.
 	}
 	catalog := proto.LauncherModels{Agent: "codex", CatalogFingerprint: "catalog-revision", AllowTypedModel: new(false),
 		Models: []proto.AgentModel{
-			{ID: "fixture-model", Default: true, ContextCapability: capability},
+			{ID: "fixture-model", Default: true, Speeds: []string{"standard", "fast"}, ContextCapability: capability},
 			{ID: "other-model", ContextCapability: capability},
 		}}
 	answer := func(method string, raw json.RawMessage) (any, error) {
@@ -501,4 +502,71 @@ func TestContextPolicyTierHTTPDistinguishesInvalidSelectionAndStoreFailure(t *te
 			t.Errorf("failed save changed %s: %+v", tier, row.ContextPolicy)
 		}
 	}
+}
+
+func TestSpeedSettingsReplay(t *testing.T) {
+	s, _, _, _ := contextReplayService(t)
+	ctx := t.Context()
+	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.codex", Model: "fixture-model"})
+	check := func(tier, speed, want string) {
+		t.Helper()
+		params, err := s.AgentStartParams(ctx, AgentStartParams{MachineID: "server", Params: map[string]any{"tier": tier, "speed": speed}})
+		got, _ := params["speed"].(string)
+		if err != nil || got != want {
+			t.Fatalf("start %q/%q: %v %v, want %q", tier, speed, params, err, want)
+		}
+	}
+	check("", "", "")
+	call := func(raw string) string {
+		t.Helper()
+		result := s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: json.RawMessage(raw), MachineID: "server", SessionID: "conv1"})
+		if result.IsError {
+			t.Fatal(modelGroupResultText(result))
+		}
+		return modelGroupResultText(result)
+	}
+	call(`{"action":"set","key":"launchers","value":{"name":"codex","speed":"fast"}}`)
+	check("", "", "fast")
+	peer := func(want string) {
+		t.Helper()
+		machine, _ := s.device(ctx, "server")
+		params := map[string]any{}
+		if err := s.preparePeerLaunch(ctx, machine, agents.Run{Launcher: "codex", Model: "fixture-model"}, agents.Named{Model: true}, params); err != nil || params["speed"] != want {
+			t.Fatalf("peer speed %v want %s, %v", params, want, err)
+		}
+	}
+	peer("fast")
+	other, err := s.AgentStartParams(ctx, AgentStartParams{MachineID: "server", Params: map[string]any{"launcher": "codex", "model": "other-model"}})
+	if err != nil || other["speed"] != nil {
+		t.Fatalf("unsupported model inherited speed: %v %v", other, err)
+	}
+	check("", "standard", "standard")
+	call(`{"action":"set","key":"models.agent.new","value":{"speed":"standard"}}`)
+	check("", "", "standard")
+	peer("standard")
+	tiers := map[string]ModelTier{"review": {Launcher: "codex", Model: "fixture-model"}}
+	putTierProfiles(t, s, "economy", tiers, tiers)
+	w := request(s, "GET", "/api/v1/model-config", "")
+	var config struct {
+		Version string `json:"tier_context_version"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &config); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"profile":"economy","version":"` + config.Version + `","speed":"fast"}`
+	for _, status := range []int{200, 409} {
+		w = request(s, "PATCH", "/api/v1/model-config/tiers/review/speed", body)
+		if w.Code != status {
+			t.Fatalf("speed edit: %d %s", w.Code, w.Body)
+		}
+	}
+	check("review", "", "fast")
+	check("review", "standard", "standard")
+	call(`{"action":"set","key":"models.agent.new","value":{"speed":null}}`)
+	check("", "", "fast")
+	w = request(s, "PATCH", "/api/v1/launchers/codex/speed", `{"speed":""}`)
+	if w.Code != 200 {
+		t.Fatalf("reset %d %s", w.Code, w.Body)
+	}
+	check("", "", "")
 }

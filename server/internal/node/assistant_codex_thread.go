@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/speed"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -64,6 +65,13 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 			Path string `json:"path"`
 		} `json:"thread"`
 	}
+	c.p.mu.Lock()
+	tier := c.p.model.ServiceTier
+	c.p.model.ServiceTier = ""
+	c.p.mu.Unlock()
+	if tier != "" && !resume {
+		params["serviceTier"] = tier
+	}
 	method := "thread/start"
 	if resume {
 		method = "thread/resume"
@@ -99,6 +107,14 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	}
 	n.mu.Unlock()
 	c.loadSpeedModels(ctx)
+	if tier != "" && !resume {
+		c.mu.Lock()
+		applied := c.serviceTier == tier && speed.Offered(c.models[c.speedModel].Tiers, tier)
+		c.mu.Unlock()
+		if !applied {
+			return serviceTierRefusal(ctx, "assistant_service_tier_refused")
+		}
+	}
 	if c.nameGates != nil { // larkCheck records what it confirmed under this id (p.id): the addresses stand for it from now on
 		c.nameGates(res.Thread.ID)
 	}

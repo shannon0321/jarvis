@@ -1,4 +1,6 @@
 {
+  "speed_unavailable": "当前模型未确认支持预设的速度。",
+  "inherit_speed": "使用默认速度",
   "title": "新建 Agent",
   "purpose": "你直接和它对话。要拆分和跟进，",
   "purpose_main": "回主对话交办",

@@ -60,7 +60,7 @@ func ReadModels(ctx context.Context, call func(context.Context, string, any, any
 	models := make(map[string]ModelEfforts, len(rows))
 	for _, m := range rows {
 		levels, def, tiers := m.Efforts()
-		for _, k := range []string{m.Model, m.ID} {
+		for _, k := range []string{m.Model, m.ID, m.Slug} {
 			if k != "" {
 				models[k] = ModelEfforts{Levels: modelcatalog.Efforts(levels), Default: def, Tiers: tiers}
 			}

@@ -70,6 +70,7 @@ type LauncherInput struct {
 	TimeoutMS     *int                   `json:"timeout_ms"`
 	CompactWindow *int                   `json:"compact_window"`
 	MaxContext    *int                   `json:"max_context"`
+	Speed         *string                `json:"speed"`
 	Effort        *string                `json:"effort"`
 	// ViaMachine (kind api): the computer that sends its requests (models_via.go); nil keeps it, "" this manager.
 	ViaMachine *string `json:"via_machine"`
@@ -195,6 +196,12 @@ func (in LauncherInput) CheckProvider() error {
 			}
 		}
 	}
+	if in.Speed != nil && *in.Speed != "" {
+		engine, _ := harnesspolicy.EngineOf(in.Agent)
+		if in.Kind == "api" || !slices.Contains(engine.StartSpeeds, *in.Speed) {
+			return i18n.Err("assistant-models.err_speed")
+		}
+	}
 	if in.Effort != nil {
 		if err := in.checkEffort("default", "", *in.Effort); err != nil {
 			return err
@@ -281,6 +288,7 @@ func (in LauncherInput) applyProvider(s *StoredLauncher) {
 	str(&s.Proxy, in.Proxy)
 	str(&s.NoProxy, in.NoProxy)
 	str(&s.Effort, in.Effort)
+	str(&s.Speed, in.Speed)
 	num(&s.TimeoutMS, in.TimeoutMS)
 	num(&s.CompactWindow, in.CompactWindow)
 	num(&s.MaxContext, in.MaxContext)
@@ -513,6 +521,14 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 	}
 	l.APIKey, l.Headers, l.HasHeaders, l.Env, l.HasEnv = "", "", false, "", false
 	l.Withheld, l.Rev = false, ""
+	// A speed-only edit does not replace the executable configuration published to nodes.
+	if old != nil && in.Speed != nil && len(in.MachineKeys) == 0 && len(in.MachineKeyReferences) == 0 {
+		before := *old
+		before.Updated, before.Speed = l.Updated, l.Speed
+		if reflect.DeepEqual(before, l) {
+			l.Updated = old.Updated
+		}
+	}
 	return l, nil
 }
 

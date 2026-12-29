@@ -118,12 +118,23 @@ func TestCodexAssistantColdSpawnPinsNativeCLIAndAcceptsUltra(t *testing.T) {
 	probedLaunchers(t, map[string]string{"codex": "codex"})
 	withFakeHub(t, n)
 	cwd := t.TempDir()
-	execution := modelExecution{Effort: "ultra", UseEffort: true, Fingerprint: "configured-effort"}
-	p, err := n.spawnCodexWithMode("", cwd, "codex", false, proto.ModeBypass, execution)
+	execution := modelExecution{Effort: "ultra", UseEffort: true, Fingerprint: "configured-effort", Speed: "fast"}
+	id, err := n.assistantSend(t.Context(), "", cwd, "codex", "", nil, proto.ModeBypass, "ultra", execution)
 	if err != nil {
 		t.Fatal(err)
 	}
+	n.mu.Lock()
+	p := n.procs[id]
+	n.mu.Unlock()
+	if p == nil {
+		t.Fatal("no new process")
+	}
 	t.Cleanup(p.stop)
+	var row proto.Session
+	p.cx.speedRow(&row)
+	if row.ServiceTier != "priority" {
+		t.Fatalf("Assistant thread speed: %q", row.ServiceTier)
+	}
 	if p.agent != "codex" || p.model.Effort != "ultra" || p.id != plainThread {
 		t.Fatalf("native process: agent=%q effort=%q id=%q", p.agent, p.model.Effort, p.id)
 	}

@@ -80,7 +80,7 @@ func (s *Service) templateTiers(ctx context.Context) (map[string]ModelTier, erro
 		if !proto.ValidModelID(b.Model) {
 			b.Model = "" // configured before #1644 held models to the rule: the launcher's default, as applyModel runs it
 		}
-		tiers[tier] = ModelTier{Launcher: name, Model: b.Model, Effort: b.Effort,
+		tiers[tier] = ModelTier{Launcher: name, Model: b.Model, Effort: b.Effort, Speed: b.Speed,
 			Description: i18n.T(s.requestCtxLang(ctx), "assistant-model_profiles.tier_"+tier)}
 	}
 	return tiers, nil

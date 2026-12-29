@@ -54,7 +54,7 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 		if err := checkStartSpeed(params, startAgent{}, resume); err != nil {
 			return nil, badRequest(err, s.appLang(ctx, p.Lang))
 		}
-		clearStandardSpeed(params)
+		delete(params, "speed")
 	} else {
 		own, err := s.resolveStart(ctx, params)
 		if err != nil {
@@ -95,9 +95,11 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 				return nil, err // a provider out of this computer's scope (models_launchers_scope.go)
 			}
 		}
+		if err := s.wireStartSpeed(ctx, p.MachineID, params); err != nil {
+			return nil, badRequest(err, s.appLang(ctx, p.Lang))
+		}
 	}
 	delete(params, "launcher_default_effort")
-	clearStandardSpeed(params)
 	s.setPlanThen(ctx, p.MachineID, params)
 	return params, nil
 }
@@ -117,7 +119,7 @@ func (s *Service) AgentResumeParams(ctx context.Context, p AgentResumeParams) (m
 	if err := checkStartSpeed(params, startAgent{}, p.SessionID); err != nil {
 		return nil, badRequest(err, s.requestCtxLang(ctx))
 	}
-	clearStandardSpeed(params)
+	delete(params, "speed")
 	q := map[string]any{}
 	if err := s.applyModel(ctx, "agent.new", q); err != nil {
 		s.logf("resume %s: 新建 Agent's launcher not applied: %v", p.SessionID, err)

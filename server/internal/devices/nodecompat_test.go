@@ -375,6 +375,20 @@ func TestMachineCallGatesAssistantServiceTier(t *testing.T) {
 			}
 		}
 	}
+	legacy := current("legacy")
+	legacy.Capabilities = slices.DeleteFunc(slices.Clone(legacy.Capabilities), func(c string) bool { return c == nodeproto.SpeedOverrides })
+	for _, info := range []proto.NodeInfo{legacy, current("new")} {
+		m.mu.Lock()
+		m.info = info
+		m.mu.Unlock()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		var re *rpc.Error
+		err := m.call(ctx, "assistant.send", map[string]any{"speed": "standard"}, nil)
+		if refused := errors.As(err, &re) && re.Code == proto.CodeNodeOutdated; refused == nodeHas(info, nodeproto.SpeedOverrides) {
+			t.Fatalf("canonical speed on %s: %v", info.Version, err)
+		}
+	}
 	// The new field is not a session.send option; that established path is unchanged.
 	m.mu.Lock()
 	m.info = without

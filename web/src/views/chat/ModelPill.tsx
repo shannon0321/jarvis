@@ -3,6 +3,7 @@
 // message. The tooltip says what runs until then.
 import { memo, type Ref } from "react";
 import { t } from "../../i18n";
+import { SpeedIcon } from "../../ui/icons/SpeedIcon";
 import { agentName } from "../../lib/agent-kind";
 import { pillEffort, pillShortName } from "../../lib/model-words";
 import { effortTitle } from "../../lib/session-actions";
@@ -78,7 +79,7 @@ export function ModelPill({ current, next, loading, failed, unknownModel, disabl
         {launcher && <span data-pill-target title={launcher} className="max-w-[160px] min-w-[3ch] shrink truncate text-ink-3 @max-[520px]/composer:hidden">{launcher} ·</span>}
         <span title={name} data-pill-name className={cx("min-w-0 truncate", compact !== short && "@max-[420px]/composer:hidden")}>{short}</span>
         {compact !== short && <span title={name} data-pill-compact className="hidden min-w-0 truncate @max-[420px]/composer:block">{compact}</span>}
-        {shown.fast && <Icon name="bolt" size={12} className="shrink-0 fill-current" />}
+        {shown.fast && <SpeedIcon />}
       </BarValue>
       {(shown.effort || onLevel) && (
         <BarValue

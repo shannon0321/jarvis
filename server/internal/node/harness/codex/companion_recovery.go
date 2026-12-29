@@ -32,6 +32,7 @@ type recoverySnapshot struct {
 	cwd        string
 	model      string
 	effort     string
+	tier       string
 	mode       string
 	turns      []string
 	images     []proto.Image
@@ -102,6 +103,7 @@ func (r *Runtime) runRestrictedAssetRecovery(ctx context.Context, s *companionSe
 		cwd:        s.row.Cwd,
 		model:      s.row.Model,
 		effort:     s.row.Effort,
+		tier:       s.row.ServiceTier,
 		mode:       s.row.PermissionMode,
 		turns:      slices.Clone(s.turns),
 		images:     s.restrictedState.ActiveImages(),
@@ -212,6 +214,9 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 	}
 	if snap.model != "" {
 		params["model"] = snap.model
+	}
+	if snap.tier != "" {
+		params["serviceTier"] = snap.tier
 	}
 	if snap.mode != "" {
 		approval, sandbox := nativePolicy(snap.mode)

@@ -137,13 +137,14 @@ export function FloatingSegment<K extends string = string>({
   value: K;
   onChange: (key: K) => void;
   ariaLabel: string;
-  size?: "xs" | "sm";
+  size?: "xs" | "sm" | "md";
   className?: string;
 }) {
   const itemSize =
     size === "xs"
       ? "h-5 px-2 text-submeta leading-tight"
-      : "h-6 px-2.5 text-label leading-tight";
+      : size === "sm" ? "h-6 px-2.5 text-label leading-tight"
+      : "h-7 px-2.5 text-label leading-tight pointer-coarse:min-h-11 pointer-coarse:min-w-11";
 
   const { onKeyDown, radio } = radios(items, value, onChange);
   return (

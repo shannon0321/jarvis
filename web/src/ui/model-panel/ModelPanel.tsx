@@ -11,7 +11,8 @@ import { navigate } from "../../lib/router";
 import { settingsHref } from "../../lib/settings-href";
 import { cx } from "../atoms";
 import { Icon } from "../icons";
-import { LauncherColumn, LevelColumn, SpeedSwitch } from "./Columns";
+import { LauncherColumn, LevelColumn } from "./Columns";
+import { SpeedSegments } from "../SpeedPicker";
 import { Flyout } from "./Flyout";
 import { FollowRow } from "./FollowRow";
 import { ModelList } from "./ModelList";
@@ -197,7 +198,7 @@ export function ModelPanel(props: ModelPanelProps): ReactNode {
           </div>
           <div className="flex shrink-0 items-center gap-2 border-t border-line px-3.5 py-[9px]">
             {columns && levelRow?.model.fast && (
-              <SpeedSwitch fast={Boolean(levelRow.setup.fast)} disabled={picking || Boolean(applying) || !rowCustomizable(levelRow, state, live)} onFast={(on) => void actions.edit(levelRow, { fast: on })} />
+              <SpeedSegments speeds={["standard", "fast"]} value={levelRow.setup.fast ? "fast" : "standard"} disabled={picking || Boolean(applying) || !rowCustomizable(levelRow, state, live)} onChange={(speed) => void actions.edit(levelRow, { fast: speed === "fast" })} />
             )}
             {columns && levelRow?.kind === "model" && levelRow.current && currentExtra && <div data-panel-extra className="min-w-0">{currentExtra}</div>}
             <button

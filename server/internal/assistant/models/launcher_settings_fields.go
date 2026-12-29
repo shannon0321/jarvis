@@ -32,6 +32,7 @@ type launcherFields struct {
 	TimeoutMS     *int             `json:"timeout_ms"`
 	CompactWindow *int             `json:"compact_window"`
 	MaxContext    *int             `json:"max_context"`
+	Speed         *string          `json:"speed"`
 	Effort        *string          `json:"effort"`
 	// HeaderNames and EnvNames replace every request header and extra variable: the owner types each value on the
 	// card; an empty list clears them.
@@ -129,6 +130,7 @@ func (f launcherFields) apply(in *LauncherInput, old *StoredLauncher) {
 		in.SubagentModel = *f.SubagentModel
 	}
 	in.OpusModel, in.SonnetModel, in.HaikuModel, in.FableModel = f.OpusModel, f.SonnetModel, f.HaikuModel, f.FableModel
+	in.Speed = f.Speed
 	in.SubagentForce, in.Proxy, in.NoProxy, in.Effort = f.SubagentForce, f.Proxy, f.NoProxy, f.Effort
 	in.TimeoutMS, in.CompactWindow, in.MaxContext = f.TimeoutMS, f.CompactWindow, f.MaxContext
 	if f.Models == nil {
@@ -199,7 +201,7 @@ func withEditorFields(l StoredLauncher, out map[string]any) map[string]any {
 		out["context"] = reports
 	}
 	for k, v := range map[string]any{"small_model": l.SmallModel, "subagent_model": l.SubagentModel, "opus_model": l.OpusModel, "sonnet_model": l.SonnetModel,
-		"haiku_model": l.HaikuModel, "fable_model": l.FableModel, "proxy": l.Proxy, "no_proxy": l.NoProxy, "effort": l.Effort, "subagent_force": l.SubagentForce,
+		"haiku_model": l.HaikuModel, "fable_model": l.FableModel, "proxy": l.Proxy, "no_proxy": l.NoProxy, "effort": l.Effort, "speed": l.Speed, "subagent_force": l.SubagentForce,
 		"timeout_ms": l.TimeoutMS, "compact_window": l.CompactWindow, "max_context": l.MaxContext} {
 		if v != "" && v != false && v != 0 {
 			out[k] = v

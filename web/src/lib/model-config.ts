@@ -7,6 +7,7 @@ import type { ModelCandidates } from "./model-candidates";
 import type { ContextPolicy } from "./turn-model-wire";
 
 export interface ModelBinding {
+  speed?: string;
   context_policy?: ContextPolicy;
   provider?: string;
   model?: string;
@@ -98,6 +99,7 @@ export function usageTokens(u: Pick<Partial<ModelUsage>, "input_tokens" | "outpu
 
 /** A tier of the model profile in use (GET /model-config): what the Agents of one kind of task start on. */
 export interface ModelTier {
+  speed?: string;
   context_policy?: ContextPolicy;
   name: string;
   launcher: string;

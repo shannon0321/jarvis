@@ -3,7 +3,7 @@
     "name": "tier_context_saved",
     "description": "A tier save confirms only the requested override.",
     "source": [
-      "server/internal/assistant/models_routes.go: updateTierContext"
+      "server/internal/assistant/models_routes.go: updateTierSettings"
     ],
     "derived": true,
     "decoder": "tier_context",
@@ -44,6 +44,10 @@
             "high"
           ],
           "default_effort": "low",
+          "speeds": [
+            "standard",
+            "fast"
+          ],
           "aliases": [
             "example-high"
           ],
@@ -73,6 +77,7 @@
         "/display_name": "Example launcher",
         "/models/0/compact_name": "Example",
         "/models/0/family": "example",
+        "/models/0/speeds/1": "fast",
         "/models/0/variants/high": "example-high",
         "/models/1/secondary": true
       }

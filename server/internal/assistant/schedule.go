@@ -260,6 +260,7 @@ func (s *Service) dispatchScheduledTask(t schedule.Task, run schedule.ScheduleRu
 		}
 	}
 	sp := taskStartParams(t, schedule.TaskPrompt(t, due, now, loc, manual, false), ex)
+	sp.TaskModel.Speed = model.effective.Speed
 	sess, err := s.startConversation(ctx, sp)
 	if err != nil {
 		s.logf("task %s: %v", t.ID, err)

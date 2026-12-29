@@ -146,6 +146,7 @@ func (s *Service) finishModel(ctx context.Context, id string, params map[string]
 		params["permission_mode"] = b.PermissionMode
 	}
 	// The profile and permission mode new conversations start in are not what a running process runs on (#4633): choosing one restarts nothing.
+	b.Speed = "" // a start preference does not restart a running conversation
 	b.ConfigDir = ""
 	b.PermissionMode = ""
 	b.ContextPolicy = nil // runtime context has an independent binding and lifetime

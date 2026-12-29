@@ -102,7 +102,7 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
   const chosen = useChosenManager();
   const startServiceTier = useStore((s) => hubHas(s.features, ASSISTANT_START_SERVICE_TIER_FEATURE)) && !chosen;
   const { info } = assistantLaunchers(mid);
-  const setup = assistantSetup(chat, info);
+  const setup = assistantSetup(chat, info, (name) => modelList(mid, name, "assistant"));
   const engine = chat.session?.agent || "claude";
   const running = Boolean(chat.session?.agent);
   const fast = Boolean(chat.session?.service_tiers?.some((x) => x.id === "priority"));
@@ -148,15 +148,15 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
     }
     if (!chat.session) {
       const row = list?.models.find((m) => m.id === config.model);
-      const fast = Boolean(startServiceTier && config.fast && modelSupportsFast(row));
-      if (!pick && fast) {
+      const fast = startServiceTier && modelSupportsFast(row) ? config.fast : undefined;
+      if (!pick && fast !== undefined) {
         // A Recent or Favorite can differ from the shown setup only by Fast. Pin every displayed start option anyway:
         // a cleared main must not revive its carried launcher, model or effort just because assistantPickOf saw no model edit.
         const pin = assistantPickOf(config, list, null);
         if (!pin) return false;
         keepHere(pin);
       }
-      pickFast(fast);
+      if (fast !== undefined || config.provider !== state.current?.provider || config.model !== state.current.model) pickFast(fast);
     }
     return true;
   };
@@ -170,13 +170,11 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
         const list = modelList(mid, now.provider, "assistant").list;
         const row = list?.models.find((m) => m.id === now.model);
         if (patch.fast && (!startServiceTier || !modelSupportsFast(row))) return false;
-        if (patch.fast) {
-          // Pin every displayed start option: a cleared main must not revive its carried launcher, model or effort.
-          const pick = assistantPickOf({ ...now, effort: patch.effort ?? now.effort }, list, null);
-          if (!pick) return false;
-          keepHere(pick);
-          effortApplied = patch.effort !== undefined;
-        }
+        // Pin the displayed setup so a carried launcher cannot replace it.
+        const pick = assistantPickOf({ ...now, effort: patch.effort ?? now.effort }, list, null);
+        if (!pick) return false;
+        keepHere(pick);
+        effortApplied = patch.effort !== undefined;
         pickFast(patch.fast);
       } else {
         const speed = speedStep(s, patch.fast, true);
@@ -193,7 +191,7 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
     else {
       pickLauncher(key, undefined);
       pickEffort(key, undefined);
-      pickFast(false);
+      pickFast();
     }
   };
   const onReload = (provider: string) => void readModels(mid, provider, { purpose: "assistant", refresh: true, first: provider === setup.provider });

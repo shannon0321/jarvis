@@ -25,6 +25,8 @@ var settingsWriteCoverage = map[string]string{
 	"PUT /api/v1/assistant/owner":              "assistant.owner_name",
 	"PATCH /api/v1/model-config/purposes/{id}": "models.assistant",
 	"PUT /api/v1/model-config/purposes/{id}":   "models.assistant",
+	assistantwire.TierSpeedPatch:               "model_profiles.tiers",
+	assistantwire.LauncherSpeedPatch:           "launchers",
 	assistantwire.TierContextPatch:             "model_profiles.tiers",
 	"POST /api/v1/launchers":                   "launchers",
 	"PUT /api/v1/launchers/{name}":             "launchers",

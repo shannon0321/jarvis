@@ -88,6 +88,8 @@ const (
 	// SessionStartSpeed: session.start takes speed for a new terminal Codex or Claude Code Agent.
 	// A node without it would silently drop the explicit choice and start at the launcher's own speed.
 	SessionStartSpeed = "session_start_speed"
+	// SpeedOverrides accepts canonical speed on assistant starts and explicit standard on Agent starts.
+	SpeedOverrides = "speed_overrides"
 	// NodeUpdate: the node.update.* methods. Whether an update can run right now is still
 	// node.info's node_update / node_update_reason.
 	NodeUpdate = "node_update"
@@ -236,7 +238,7 @@ const AgentSendSettings = "agent_send.settings.v1"
 const SessionToolPreparation = "session_tools.prepare.v1"
 
 // Announced is what a node built from this code announces.
-var Announced = []string{NativeInterrupt, InterruptQueue, AgentSendSettings, SessionToolPreparation, SourcePermissions, OwnerControls, SessionSkills, CreationReceipt, PersonaContracts, MCPWait, Sessions, SessionEchoStatus, ModelConfiguration, AssistantConfigDir, AssistantSupervisionInstructions, AssistantServiceTier, SessionStartSpeed, TaskExecution, WorktreeReclaim, TaskInput, NodeUpdate, MachineUID, HerdrServer, PluginNodeCall, Ultracode, Preview, Clipboard, LauncherSwitch, ModelHTTP, EngineSwitch, ModelRun, PaneCwd, NodeUpdateIdle, PaneNewSpace, MachineDiagnose, StartGoal, StartContinue, LauncherCheckAssistantTurn, StartAnswer, AssistantToolSearchFallback, AgentDirsBlocked, NodeLanes, ResumeOutsideHealth, DenyDirs}
+var Announced = []string{NativeInterrupt, InterruptQueue, AgentSendSettings, SessionToolPreparation, SourcePermissions, OwnerControls, SessionSkills, CreationReceipt, PersonaContracts, MCPWait, Sessions, SessionEchoStatus, ModelConfiguration, AssistantConfigDir, AssistantSupervisionInstructions, AssistantServiceTier, SessionStartSpeed, SpeedOverrides, TaskExecution, WorktreeReclaim, TaskInput, NodeUpdate, MachineUID, HerdrServer, PluginNodeCall, Ultracode, Preview, Clipboard, LauncherSwitch, ModelHTTP, EngineSwitch, ModelRun, PaneCwd, NodeUpdateIdle, PaneNewSpace, MachineDiagnose, StartGoal, StartContinue, LauncherCheckAssistantTurn, StartAnswer, AssistantToolSearchFallback, AgentDirsBlocked, NodeLanes, ResumeOutsideHealth, DenyDirs}
 
 // CreationReceipt preserves opaque creation IDs on every ordinary new-start path.
 const CreationReceipt = "creation_receipt.v1"

@@ -1,4 +1,7 @@
 {
+  "speed_default": "Auto",
+  "speed_ultra": "Ultra Fast",
+  "speed_cost": "Faster replies use more quota.",
   "launcher_recent_failure": "The launcher reported an error.",
   "launcher_try_start": "You can still try starting an Agent.",
   "launcher_recheck": "Check again",

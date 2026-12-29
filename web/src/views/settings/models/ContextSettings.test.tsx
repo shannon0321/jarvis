@@ -41,6 +41,7 @@ it("restores inheritance in the active profile, checks the save receipt and keep
     expect(host.children).toHaveLength(0);
     await show(config);
     await act(async () => host.querySelector("button")!.click());
+    expect(host.querySelector("[data-speed-picker]")).toBeNull();
     const window = host.querySelector<HTMLButtonElement>("[data-context-fields] [role=combobox]")!;
     expect(window.textContent).toBe("900,000");
     expect(host.textContent).toContain(t("context-policy.launcher"));
@@ -61,5 +62,31 @@ it("restores inheritance in the active profile, checks the save receipt and keep
   } finally {
     act(() => root.unmount());
     host.remove();
+  }
+});
+
+it("edits only the speed on the selected profile revision", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ profile: "daily", tier: "review", speed: "fast" }));
+  vi.stubGlobal("fetch", fetcher);
+  const catalog = { ...names, listOf: () => ({ list: { agent: "example", models: [{ id: "m", name: "Example", speeds: ["standard", "fast"] }] } }) };
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const changed = vi.fn();
+  try {
+    await act(async () => root.render(<ContextSettings manager="manager" config={config} launchers={[launcher]} names={catalog} onChanged={changed} />));
+    await act(async () => host.querySelector("button")!.click());
+    const speed = host.querySelector("[data-speed-picker]")!;
+    expect(speed.querySelector("select")).toBeNull();
+    const buttons = speed.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    expect(Array.from(buttons, (b) => b.dataset.panelSpeed)).toEqual(["auto", "standard", "fast"]);
+    expect(buttons[0].getAttribute("aria-checked")).toBe("true");
+    await act(async () => buttons[2].click());
+    expect(changed).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0][0]).toMatch(/model-config\/tiers\/review\/speed$/);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ version: config.tier_context_version, profile: "daily", speed: "fast" });
+  } finally {
+    act(() => root.unmount());
   }
 });

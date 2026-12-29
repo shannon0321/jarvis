@@ -9,12 +9,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
+	codexspeed "github.com/shannon0321/jarvis/server/internal/node/harness/codex/speed"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// Agent start speed is a one-start choice, never a launcher default or a resume
+// Agent start speed is a one-start choice, resolved from settings or an override, never a resume
 // setting. Validation and coded refusals live here so every start path agrees.
 func speedRefusal(code, reason string) error {
 	return refusal(code, reason, map[string]any{"reason": reason})
@@ -47,7 +49,7 @@ func (n *Node) prepareSessionStartSpeed(speed, launcher, resume string) (string,
 	if proto.IsExternalLauncher(launcher) || isCodexAppLauncher(launcher) {
 		return "", unsupportedStartSpeed(launcher, speed)
 	}
-	if h, _ := n.startRuntime(launcher); h != nil || n.agentKindOf(launcher, "") == agyAgent {
+	if h, _ := n.startRuntime(launcher); h != nil && harness.BuiltinStartRoute(h.builtin) != harness.StartCodex || n.agentKindOf(launcher, "") == agyAgent {
 		return "", unsupportedStartSpeed(launcher, speed)
 	}
 	return speed, nil
@@ -57,7 +59,7 @@ func (n *Node) prepareSessionStartSpeed(speed, launcher, resume string) (string,
 // a declared agent type when the launcher is Codex.
 func (m *modelExecution) applyStartSpeed(launcher, agent string, codex bool) error {
 	speed := m.Speed
-	if !proto.FasterSpeed(speed) {
+	if !proto.FasterSpeed(speed) && !(codex && speed == "standard") {
 		m.Speed = ""
 		return nil
 	}
@@ -71,7 +73,7 @@ func (m *modelExecution) applyStartSpeed(launcher, agent string, codex bool) err
 		return unsupportedStartSpeed(launcher, speed)
 	}
 	if agent == "codex" {
-		m.ServiceTier = proto.CodexServiceTier(speed)
+		m.ServiceTier = codexspeed.Tier(speed)
 	} else {
 		m.FastMode = true
 	}

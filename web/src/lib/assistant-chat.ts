@@ -16,6 +16,7 @@ export const NEW_CONVERSATION = "new";
 
 /** A launcher as GET /machines/{mid}/launchers lists it (the fields the assistant needs). */
 export interface AssistantLauncher {
+  speed?: string;
   health?: Launcher["health"];
   name: string;
   harness?: Launcher["harness"];
@@ -127,19 +128,23 @@ export function usePickedEffort(key: string): string | undefined {
   return useSyncExternalStore(subscribe, () => efforts.get(key), () => efforts.get(key));
 }
 
-/** Fast picked for the one new-conversation draft; false: Codex's own default. Independent of effort. */
-let startFast = false;
+/** The draft inherits until the user explicitly chooses Standard or Fast. */
+let startFast: boolean | undefined;
 
 export function pickedFast(): boolean {
-  return startFast;
+  return startFast === true;
 }
 
-export function pickFast(on: boolean) {
+export function pickedServiceTier() {
+  return startFast === undefined ? undefined : startFast ? "priority" : "default";
+}
+
+export function pickFast(on?: boolean) {
   startFast = on;
   listeners.forEach((l) => l());
 }
 
-export function usePickedFast(): boolean {
+export function usePickedFast() {
   return useSyncExternalStore(subscribe, () => startFast, () => startFast);
 }
 
@@ -152,7 +157,7 @@ export function dropPick(key: string) {
   picks.delete(key);
   models.delete(key);
   efforts.delete(key);
-  if (key === NEW_CONVERSATION) startFast = false;
+  if (key === NEW_CONVERSATION) startFast = undefined;
   listeners.forEach((l) => l());
 }
 

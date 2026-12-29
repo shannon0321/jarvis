@@ -1,4 +1,5 @@
 {
+  "err_speed": "Choose a speed supported by this model or leave it at the default.",
   "name_assistant": "Conversation defaults",
   "name_agent_new": "Agents",
   "name_kb": "Background processing",

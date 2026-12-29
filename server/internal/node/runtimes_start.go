@@ -92,6 +92,9 @@ func (n *Node) runtimeStart(ctx context.Context, p runtimeStartParams) (*proto.S
 	if p.ContextBinding != nil && h.builtin == "" {
 		return nil, contextpolicy.Refuse(contextpolicy.Unsupported), true
 	}
+	if proto.FasterSpeed(p.Speed) && harness.BuiltinStartRoute(h.builtin) != harness.StartCodex {
+		return nil, unsupportedStartSpeed(p.Launcher, p.Speed), true
+	}
 	if p.CreateDir && p.Resume == "" {
 		resolved, err := n.resolveStartDir(ctx, p.Cwd, true, false)
 		if err != nil {
@@ -148,6 +151,9 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	}
 	if p.ContextBinding != nil {
 		params["context_binding"] = p.ContextBinding
+	}
+	if harness.BuiltinStartRoute(h.builtin) == harness.StartCodex && p.Speed != "" {
+		params["speed"] = p.Speed
 	}
 	if h.builtin == "claude" && p.TaskWorker {
 		params["task_worker"] = true

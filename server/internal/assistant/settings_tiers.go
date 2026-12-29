@@ -251,7 +251,7 @@ func tierProfiles(profiles []ModelProfile) []settings.TierProfile {
 
 // The web editor changes only the displayed profile and tier. The proposal checks
 // the store revision again after catalog validation, without holding a lock over I/O.
-func (s *Service) saveTierContext(ctx context.Context, profile, tier string, version time.Time, policy *proto.ContextPolicy, actor ProfileActor) (int, error) {
+func (s *Service) saveTierSettings(ctx context.Context, profile, tier string, version time.Time, policy *proto.ContextPolicy, speed *string, actor ProfileActor) (int, error) {
 	ps, _, err := s.readModelProfiles(ctx)
 	if err != nil {
 		return http.StatusInternalServerError, err
@@ -267,7 +267,7 @@ func (s *Service) saveTierContext(ctx context.Context, profile, tier string, ver
 	if row, ok := ps.Profiles[i].Tiers[tier]; !ok || proto.IsExternalLauncher(row.Launcher) {
 		return http.StatusConflict, approvalops.ErrStale
 	}
-	edit := settings.TierEdit{Tier: tier, Profiles: []string{profile}, ContextPolicy: policy}
+	edit := settings.TierEdit{Tier: tier, Profiles: []string{profile}, ContextPolicy: policy, Speed: speed}
 	proposal, err := s.settingsTool.ProposeTierEdit(tierProfiles(ps.Profiles), ps.Revision, edit)
 	if err != nil {
 		return http.StatusBadRequest, err

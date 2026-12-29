@@ -180,7 +180,7 @@ func (s *Service) preparePeerLaunch(ctx context.Context, m Device, run agents.Ru
 	if err := checkStartSpeed(params, fit, ""); err != nil {
 		return err
 	}
-	return nil
+	return s.wireStartSpeed(ctx, m.ID, params)
 }
 
 func fillPurposeContext(params map[string]any, binding ModelBinding) {

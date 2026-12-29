@@ -210,6 +210,15 @@ func (s *Service) validateModel(ctx context.Context, p ModelPurpose, b ModelBind
 			return i18n.Err("assistant-models.err_provider_unsupported")
 		}
 	}
+	if b.Speed != "" {
+		if p.Kind != "launcher" || provider == nil {
+			return i18n.Err("assistant-models.err_speed")
+		}
+		engine, _ := harnesspolicy.EngineOf(provider.Agent)
+		if !slices.Contains(engine.StartSpeeds, b.Speed) {
+			return i18n.Err("assistant-models.err_speed")
+		}
+	}
 	if err := s.checkBindingEffort(ctx, p, b, provider); err != nil {
 		return err
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	claudecontext "github.com/shannon0321/jarvis/server/internal/node/harness/claude"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/speed"
 	"github.com/shannon0321/jarvis/server/internal/node/harnesscaps"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/node/supervisioninput"
@@ -391,11 +392,14 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	}
 	// Read and consume the one-shot choice before guest or launcher normalization can replace options. A resumed send
 	// must never lose an explicit tier and quietly continue on the thread's current speed.
-	startTier := executionOption(options).ServiceTier
+	if !proto.ValidSpeed(requested.Speed) {
+		return "", serviceTierRefusal(ctx, "assistant_service_tier_unsupported")
+	}
+	startTier := cmp.Or(requested.ServiceTier, speed.Tier(requested.Speed))
 	if startTier != "" {
 		options = slices.Clone(options)
 		for i := range options {
-			options[i].ServiceTier = ""
+			options[i].ServiceTier, options[i].Speed = "", ""
 		}
 		if resume {
 			return "", serviceTierRefusal(ctx, "assistant_service_tier_start_only")
@@ -664,6 +668,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		go func(id string) { contextReady <- n.assistantContext(id, supervision) }(id)
 	}
 	if id == "" { // a new Codex conversation: the thread's id is Codex's to pick
+		execution.ServiceTier = startTier
 		if p, err = n.spawnCodexWithMode("", cwd, launcher, false, mode, execution); err != nil {
 			return "", err
 		}
@@ -764,7 +769,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	execution.Origin = origin
 	execution.OriginKnown = originKnown || execution.OriginKnown
 	if startTier == "" {
-		n.noteModes(id, mode, effort) // the ordinary start keeps its original ordering
+		n.noteModes(id, mode, effort)
 	}
 	fresh := p == nil
 	if p == nil {
@@ -773,14 +778,6 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 	}
 	if startTier != "" {
-		// Acknowledge the native setting before persisting or exposing the new conversation. This process is either a
-		// new process, so a refusal must stop it rather than leave an unused conversation behind.
-		if err := p.cx.setSpeed(ctx, startTier); err != nil {
-			n.logf("assistant %s: Codex refused service tier %q before its first turn: %v", short(id), startTier, err)
-			n.stopAssistantProcess(id)
-			n.notifySessions()
-			return "", serviceTierRefusal(ctx, "assistant_service_tier_refused")
-		}
 		n.noteModes(id, mode, effort)
 	}
 	if st, known := n.state.Get(id); !known || st.Launcher != launcher || st.Cwd != cwd || !contextpolicy.Equal(st.ContextBinding, execution.ContextBinding) || st.Model != execution.Model || st.ModelFingerprint != execution.Fingerprint || st.ModelEffort != execution.Effort || st.Origin != origin || st.OriginKnown != execution.OriginKnown || st.ModelSource != execution.Source || st.IsMain != execution.IsMain || st.MainCompactWindow != execution.MainCompactWindow || st.ConfigDir != execution.ConfigDir || st.FollowsSetting != execution.FollowsSetting || hasInput && st.TaskExecution != execution.Strict || !resume && !hasInput {

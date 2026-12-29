@@ -165,6 +165,7 @@ type AgentModel struct {
 	// Efforts: the thinking efforts it takes, weakest first; none: no effort setting.
 	Efforts       []string `json:"efforts,omitempty"`
 	DefaultEffort string   `json:"default_effort,omitempty"`
+	Speeds        []string `json:"speeds,omitempty"`
 	// ServiceTiers: the speed choices this model natively advertises (Codex's serviceTiers), unchanged.
 	ServiceTiers []ServiceTier `json:"service_tiers,omitempty"`
 	// Custom: an id the user typed that the agent's own list does not have, remembered on the hub for this machine

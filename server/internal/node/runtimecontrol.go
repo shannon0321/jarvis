@@ -168,6 +168,7 @@ type runtimeStartParams struct {
 	CreateDir                     bool
 	Cwd, Prompt, Launcher         string
 	Model, PermissionMode, Effort string
+	Speed                         string
 	ClientMsgID                   string
 	Images                        []proto.Image
 	WorkspaceID                   string // a space of the runtime's to start in (one of its sessions' space_id)

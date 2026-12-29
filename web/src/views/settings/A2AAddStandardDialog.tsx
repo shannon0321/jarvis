@@ -22,7 +22,7 @@ import { Button, cx, Dialog, SECRET_INPUT } from "../../ui/atoms";
 import { ErrorNotice, Notice, type NoticeProps } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { A2AChip } from "../../ui/A2ABadges";
-import { A2A_INPUT, A2A_TEXT_INPUT, Field } from "./A2AFormParts";
+import { A2A_TEXT_INPUT, Field } from "./A2AFormParts";
 
 const PEER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const EGRESS: A2AEgressPolicy[] = ["public_only", "allow_private", "allow_loopback"];

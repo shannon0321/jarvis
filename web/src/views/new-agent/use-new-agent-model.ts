@@ -7,7 +7,7 @@ import {
   cliEfforts, effortChoices, fitEffort, followedBinding, launcherAgent, pickerLauncher,
 } from "../../lib/launcher-models";
 import type { NewAgentPreset } from "../../lib/new-agent";
-import { choiceCarries, type ModelChoice } from "../../lib/new-agent-panel";
+import { choiceCarries, startSpeed, type ModelChoice } from "../../lib/new-agent-panel";
 import { launcherTitle } from "../../lib/provider-names";
 import {
   loadRecentSetups, machineModel, presetHolds, presetKey, recentPresets, type RecentSetup,
@@ -52,7 +52,7 @@ function useModelSelection(open: boolean, { mid, machine, purposeManager, preset
       carrying.current = null;
       return;
     }
-    setChoice((previous) => ({ ...previous, effort: "" }));
+    setChoice((previous) => ({ ...previous, speed: undefined, effort: "" }));
     setProviderMode("");
     setDropped(null);
     setRecents(loadRecentSetups());
@@ -113,7 +113,7 @@ function useModelSelection(open: boolean, { mid, machine, purposeManager, preset
     setSelectedPreset(presetKey(setup));
     const behavior = launcherStartBehavior(setup.agent_type);
     if (behavior.savesMode) setMode(setup.mode);
-    pickModel({ ...savedChoice(mid, catalog, setup), effort: behavior.savesEffort ? setup.effort : "" });
+    pickModel({ ...savedChoice(mid, catalog, setup), speed: setup.speed, effort: behavior.savesEffort ? setup.effort : "" });
   };
 
   const presetSource = desktopLauncherSource(preset?.launcher);
@@ -178,6 +178,7 @@ export function useNewAgentModel(open: boolean, target: ModelTarget, features: s
 
   return {
     ...selection, models, launcher, entry, agent, desktopStart, behavior, context,
+    speed: startSpeed(choice, followed, entry, models.list),
     startOptions: { agent, list: models.list, followed, launcher: entry },
     modes, pickMode: behavior.savesMode ? setMode : setProviderMode, permissionMode, ultracodeShown, ultracodeBlocked,
   };

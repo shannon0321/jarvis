@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -171,4 +172,19 @@ func matchSelection(rows []proto.AgentModel, model string, remembered, equivalen
 		}
 	}
 	return "", proto.AgentModel{}
+}
+
+// InheritedSpeed resolves an unqualified binding against the catalog's default row.
+func InheritedSpeed(rows []proto.AgentModel, model string, b assistantwire.ModelBinding, launcher string) string {
+	_, row := matchSelection(rows, model, false, true)
+	if b.Speed != "" {
+		_, configured := matchSelection(rows, b.Model, false, true)
+		if row.ID == configured.ID && slices.Contains(row.Speeds, b.Speed) {
+			return b.Speed
+		}
+	}
+	if slices.Contains(row.Speeds, launcher) {
+		return launcher
+	}
+	return ""
 }

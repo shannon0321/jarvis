@@ -104,9 +104,10 @@ describe("the two values", () => {
     expect(grok.querySelector('[data-pill-engine="grok"] [data-agent-mark="letter"]')).not.toBeNull();
   });
 
-  it("Fast: a filled bolt in the ink of the name, and Fast in the tooltip", () => {
+  it("shows Fast with a small outlined mark and a named tooltip", () => {
     const host = pill({ current: { ...opus, engine: "codex", model: "5.5", fast: true } });
-    expect(modelIn(host).innerHTML).toContain("fill-current");
+    const mark = modelIn(host).querySelector("[data-speed-icon]")!;
+    expect(["width", "height", "fill", "stroke-width", "stroke-linecap"].map((attr) => mark.getAttribute(attr))).toEqual(["12", "12", "none", "1.5", "round"]);
     expect(modelIn(host).title).toBe(`Codex · 5.5 · gateway · 高 · ${t("chat-sessiondialogs.speed_fast")}`);
   });
 

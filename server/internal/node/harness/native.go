@@ -12,6 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/speed"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/skillscope"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/slashcommands"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -53,7 +54,7 @@ type Profile struct {
 func Profiles() []Profile {
 	profiles := []Profile{
 		{ID: "claude", SlashDisableArgument: "--disable-slash-commands", SlashProfileEnvironment: "CLAUDE_CONFIG_DIR", Hooks: BridgeHooks{Commands: slashcommands.Claude(), Session: turnmodel.ApplyOverview, Context: MessagesContext()}, Route: StartClaude, HerdrIntegration: true, SidechainFiles: true, SkillScope: skillscope.Claude, CompactionHook: true},
-		{ID: "codex", Hooks: BridgeHooks{Commands: slashcommands.Codex(), Session: turnmodel.ApplyOverview, Context: AppServerContext()}, Route: StartCodex, HerdrIntegration: true, NativeTitle: true, TerminalTurn: true, TerminalExitConfirmation: true, SkillScope: skillscope.Codex},
+		{ID: "codex", Hooks: BridgeHooks{Commands: slashcommands.Codex(), Models: []CatalogHook[proto.LauncherModels]{speed.Catalog}, Session: turnmodel.ApplyOverview, Context: AppServerContext()}, Route: StartCodex, HerdrIntegration: true, NativeTitle: true, TerminalTurn: true, TerminalExitConfirmation: true, SkillScope: skillscope.Codex},
 		{ID: "agy", Hooks: BridgeHooks{Commands: slashcommands.Agy(), Session: turnmodel.ApplyOverview, Context: ACPContext()}, Route: StartRuntime, HerdrIntegration: true, SkillScope: skillscope.Agy},
 		{ID: "runtime", Route: StartRuntime},
 	}
@@ -62,9 +63,9 @@ func Profiles() []Profile {
 		e, shipped := harnesspolicy.EngineOf(p.ID)
 		p.Family, p.SlashCommands = e.Family, shipped
 		id := p.ID
-		p.Hooks.Models = []CatalogHook[proto.LauncherModels]{func(_ context.Context, catalog proto.LauncherModels) (proto.LauncherModels, error) {
+		p.Hooks.Models = append(p.Hooks.Models, func(_ context.Context, catalog proto.LauncherModels) (proto.LauncherModels, error) {
 			return modelcatalog.Project(id, catalog), nil
-		}}
+		})
 		if p.SlashCommands {
 			p.Hooks.Slash = []CatalogHook[SlashProjection]{nativeSlashProjector(p.Hooks.Commands.Terminal)}
 		}

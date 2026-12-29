@@ -443,6 +443,11 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	if err := s.resolveNewChatContext(ctx, machine, params, configured, p.Launcher != "", p.Model != ""); err != nil {
 		return proto.Session{}, refusePick(http.StatusBadRequest, err)
 	}
+	if p.GuestTools == nil && p.ServiceTier == "" {
+		if err := s.applySpeedDefaults(withLauncherPurpose(ctx, "assistant"), machine, params, configured); err != nil {
+			return proto.Session{}, err
+		}
+	}
 	// Guest conversations do not inherit the owner's profile.
 	fromSetting := p.GuestTools == nil && s.withNewConversationProfile(ctx, machine, params)
 	used, _ := params["launcher"].(string)

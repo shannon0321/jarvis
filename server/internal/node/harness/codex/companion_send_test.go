@@ -646,3 +646,33 @@ func (p *companion) notificationLocked(s *companionSession, method string, e nat
 	reason, _, _ := p.notificationWithRecoveryLocked(s, method, e)
 	return reason
 }
+
+func TestSpeedReachesThreadTurnAndRuntimeUpdates(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	node, app := companionOnFixture(t, ctx, "codex")
+	go func() {
+		app.answer(app.receive("initialize"), map[string]any{})
+		app.receive("initialized")
+		assert := func(method, tier string) Message {
+			req := app.receive(method)
+			var p struct{ ServiceTier string }
+			if json.Unmarshal(req.Params, &p) != nil || p.ServiceTier != tier {
+				t.Errorf("%s got %s, want %s", method, req.Params, tier)
+			}
+			return req
+		}
+		app.answer(assert("thread/start", "priority"), json.RawMessage(`{"thread":{"id":"thread-main"},"model":"fixture","serviceTier":"priority"}`))
+		app.answer(app.receive("model/list"), json.RawMessage(`{"data":[{"model":"fixture","serviceTiers":[{"id":"priority","name":"Fast"}]}]}`))
+		app.answer(assert("turn/start", "priority"), json.RawMessage(`{"turn":{"id":"one"}}`))
+		app.answer(assert("thread/settings/update", "default"), map[string]any{})
+	}()
+	var started struct{ Session proto.Session }
+	callFixture(t, ctx, node, "session.start", map[string]string{"launcher": "codex", "prompt": "Hello", "speed": "fast"}, &started)
+	row := started.Session
+	if row.ServiceTier != "priority" || len(row.ServiceTiers) != 2 {
+		t.Fatalf("speed missing: %v %+v", row.ServiceTier, row.ServiceTiers)
+	}
+	callFixture(t, ctx, node, "session.speed", map[string]string{"session_id": row.SessionID, "service_tier": "default"}, nil)
+}

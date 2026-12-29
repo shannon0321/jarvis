@@ -297,6 +297,14 @@ describe("本地优先启动", () => {
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).not.toHaveProperty("context_policy");
   });
 
+  it.each(["standard", "fast"])("delivers the explicit %s override with creation", async (speed) => {
+    const fetcher = vi.fn().mockResolvedValue(response({ session }));
+    vi.stubGlobal("fetch", fetcher);
+    launchAgent({ ...input, speed, inlinePrompt: true });
+    await advanceDelivery(0);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ speed });
+  });
+
   it("requests the native agy effort with no effort override", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(response({ session })).mockResolvedValueOnce(response({}));
     vi.stubGlobal("fetch", fetcher);

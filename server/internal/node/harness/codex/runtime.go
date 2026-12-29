@@ -87,6 +87,8 @@ type companionSession struct {
 	usageTotal                                         int64
 	contextEvents                                      ContextEvents
 	contextConfig                                      ThreadContext
+	models                                             map[string]ModelEfforts
+	tierRevision                                       uint64
 	items                                              []proto.Item
 	history                                            string
 	revision                                           int

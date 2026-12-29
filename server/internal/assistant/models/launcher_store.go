@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 const (
@@ -135,4 +136,29 @@ func (d *Domain) RestoreLauncher(ctx context.Context, lock sync.Locker, name str
 		return false, err
 	}
 	return true, d.store().PutSetting(ctx, HiddenLaunchersKey, slices.DeleteFunc(hidden, func(n string) bool { return n == name }))
+}
+
+// A discovered command has no managed record. Its preference stays in Persona.
+func (d *Domain) LocalSpeed(ctx context.Context, name string) string {
+	var speed string
+	if st := d.store(); st != nil {
+		_, _ = st.Setting(ctx, "launchers.speed."+name, &speed)
+	}
+	return speed
+}
+
+func (d *Domain) SetLocalSpeed(ctx context.Context, c LauncherControl, name, machine, speed string) error {
+	_, catalog, err := c.LocalModels(ctx, name, machine)
+	if err != nil {
+		return err
+	}
+	_, row := matchSelection(catalog.Models, "", false, false)
+	if speed != "" && (!proto.ValidSpeed(speed) || !slices.Contains(row.Speeds, speed)) {
+		return i18n.Err("assistant-models.err_speed")
+	}
+	st := d.store()
+	if st == nil {
+		return i18n.Err("assistant-models.err_no_database")
+	}
+	return st.PutSetting(ctx, "launchers.speed."+name, speed)
 }

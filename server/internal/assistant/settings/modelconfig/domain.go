@@ -183,6 +183,9 @@ func (d *Domain) plan(ctx context.Context, p Purpose, in Patch) (planned, *Failu
 	if present(in.ConfigDir) && len(f.ConfigDirs) == 0 {
 		return bad(i18n.Err("assistant-models.err_config_dir_assistant_only"))
 	}
+	if present(in.Speed) && f.Kind != "launcher" {
+		return bad(i18n.Err("assistant-models.err_speed"))
+	}
 	if present(in.PermissionMode) && f.Kind != "launcher" {
 		return bad(i18n.Err("assistant-models.err_permission_mode_launcher_only"))
 	}

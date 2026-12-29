@@ -19,6 +19,7 @@ const (
 // StoredLauncher is a provider added in Persona as kept in settings: the key sealed.
 type StoredLauncher struct {
 	proto.ManagedLauncher
+	Speed     string `json:"speed,omitempty"`
 	KeySealed string `json:"key_sealed,omitempty"`
 	// HeadersSealed: Headers (ANTHROPIC_CUSTOM_HEADERS) sealed like the key; the embedded Headers is never stored.
 	HeadersSealed string `json:"headers_sealed,omitempty"`

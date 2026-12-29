@@ -24,6 +24,7 @@ export interface LauncherDetail {
 
 /** GET /api/v1/launchers' entry: a managed provider's fields (lib/providers.ts) plus a computer's own ones'. */
 export interface LauncherView extends ProviderView {
+  speed?: string;
   /** zshrc: an rc file's (~/.zshrc, ~/.bashrc); path: a wrapper script on the computer's PATH (#5954); builtin: plain claude. */
   source: "zshrc" | "path" | "persona" | "agy" | "builtin" | string;
   agent?: "claude" | "codex" | "agy" | string;

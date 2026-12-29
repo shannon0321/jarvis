@@ -7,10 +7,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../i18n";
 import { errorText } from "../lib/api";
-import { checkLauncher, machineLaunchers, type UnavailableLauncher } from "../lib/launcher-models";
+import { checkLauncher, followedBinding, machineLaunchers, type UnavailableLauncher } from "../lib/launcher-models";
 import type { ModelBinding } from "../lib/model-config";
 import type { PanelConfig } from "../lib/model-panel";
-import { formChoice, newAgentPanel, newAgentPill, type ModelChoice } from "../lib/new-agent-panel";
+import { SpeedPicker } from "../ui/SpeedPicker";
+import { startSpeed, formChoice, newAgentPanel, newAgentPill, type ModelChoice } from "../lib/new-agent-panel";
 import { launcherBlock } from "../lib/launcher-health";
 import { forgetModel, modelList, readModels, subscribeModelLists, useModelLists, type ModelList } from "../lib/session-models";
 import type { Launcher } from "../lib/types";
@@ -147,8 +148,11 @@ function NewAgentPanel({ mid, launchers, choice, context, runs, configured, unav
     [launchers, mid, choice.launcher, choice.model, choice.effort, configured, runs, unavailable, version],
   );
 
+  const speed = startSpeed(choice, followedBinding(runs, configured), launchers.find((l) => l.name === runs), modelList(mid, runs).list);
   const onPick = async (config: PanelConfig) => {
-    onChoice(formChoice(config));
+    const next = formChoice(config);
+    if (next.launcher === runs && next.model === choice.model) next.speed = choice.speed;
+    onChoice(next);
     return true;
   };
   const onApplyCurrent = async (patch: { effort?: string; fast?: boolean }) => {
@@ -170,8 +174,11 @@ function NewAgentPanel({ mid, launchers, choice, context, runs, configured, unav
       onReload={(provider) => void readModels(mid, provider, { refresh: true, first: provider === runs })}
       onForget={onForget}
       onRecheck={onRecheck}
-      header={context && (context.options.capability || context.policy || context.options.launcher || context.options.model || context.options.purpose) &&
+      header={<>
+        {speed.speeds && <div className="px-3 py-1"><SpeedPicker speeds={speed.speeds} value={speed.speed} inherited={speed.inherited} onChange={(value) => onChoice({ ...choice, speed: value || undefined })} /></div>}
+        {context && (context.options.capability || context.policy || context.options.launcher || context.options.model || context.options.purpose) &&
         <StartContext context={context} />}
+      </>}
       currentExtra={ultracode}
       follow={follow && { ...follow, onFollow: () => (onFollow(), true) }}
       engines

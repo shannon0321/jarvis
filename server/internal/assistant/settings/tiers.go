@@ -84,6 +84,9 @@ func (e TierEdit) patch(t assistantwire.ModelTier) assistantwire.ModelTier {
 	if e.Launcher != nil && strings.TrimSpace(*e.Launcher) != t.Launcher {
 		t = assistantwire.ModelTier{Launcher: strings.TrimSpace(*e.Launcher), Description: t.Description, Title: t.Title}
 	}
+	if e.Model != nil && strings.TrimSpace(*e.Model) != t.Model {
+		t.Speed = ""
+	}
 	for _, f := range []struct {
 		set  *string
 		into *string

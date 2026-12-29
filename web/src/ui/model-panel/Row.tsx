@@ -6,6 +6,7 @@
 // ID as its second line (a touch screen has no tooltip), and a touch screen adds the full ID to the provider's line.
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent } from "react";
 import { t } from "../../i18n";
+import { SpeedIcon } from "../icons/SpeedIcon";
 import { priceTier, shownEffort, type PanelRow } from "../../lib/model-panel";
 import { effortTitle } from "../../lib/session-actions";
 import { agentName } from "../../lib/agent-kind";
@@ -192,7 +193,7 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, block
           <span className="ml-auto flex shrink-0 items-center">
             <span title={setupTitle} data-row-setup className="flex max-w-[118px] shrink-0 items-center gap-1 truncate text-[12px] text-ink-3">
               {effort && <span className="truncate">{effortTitle(effort)}</span>}
-              {row.setup.fast && <Icon name="bolt" size={11} className="shrink-0 fill-current" />}
+              {row.setup.fast && <SpeedIcon />}
             </span>
           </span>
         )}

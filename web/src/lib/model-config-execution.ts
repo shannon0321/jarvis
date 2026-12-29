@@ -159,7 +159,7 @@ export function agentsOverride(p: ModelPurpose): boolean {
 
 /** The binding says something of its own: the row says **Separately configured**. */
 export function overridden(b: ModelBinding): boolean {
-  return !!(b.provider || b.model || b.effort || b.permission_mode);
+  return !!(b.provider || b.model || b.effort || b.speed || b.permission_mode);
 }
 
 /** A use with a record of its own under a category, told by its own data, whatever group this page lists it in and
@@ -217,10 +217,17 @@ export function modelPatch(p: ModelPurpose, draft: ModelDraft, effort = supports
  *  provider goes too. */
 export function resetPatch(p: ModelPurpose): Record<string, string | number | null> {
   const patch = modelPatch(p, { provider: "", model: "", effort: "", permission_mode: "" });
+  if (p.fields?.includes("speed")) patch.speed = null;
   if (!ownRecord(p)) return patch;
   const cleared: Record<string, string | number | null> = { ...patch, provider: null, model: null, effort: null };
   if (p.kind === "launcher" && supportsField(p, "permission_mode")) cleared.permission_mode = null;
   return cleared;
+}
+
+export function saveTierSpeed(manager: string, profile: string, version: string, tier: string, speed: string) {
+  return api<{ profile: string; tier: string; speed: string }>(`/model-config/tiers/${enc(tier)}/speed`, {
+    method: "PATCH", json: { profile, version, speed }, headers: manager ? { [MANAGER_HEADER]: manager } : undefined,
+  });
 }
 
 export function saveTierContext(manager: string, profile: string, version: string, tier: string, context_policy: ContextPolicy) {

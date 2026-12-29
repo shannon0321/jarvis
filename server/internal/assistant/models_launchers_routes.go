@@ -200,6 +200,37 @@ func (s *Service) launcherRoutes() {
 		}
 		apierr.WriteJSON(w, out)
 	})
+	s.handle(assistantwire.LauncherSpeedPatch, func(w http.ResponseWriter, r *http.Request) {
+		if !userOnly(w, r) {
+			return
+		}
+		var in struct {
+			Speed *string `json:"speed"`
+		}
+		if err := decodeBody(w, r, &in, 1024); err != nil {
+			writeBodyErr(w, err, err)
+			return
+		}
+		if in.Speed == nil {
+			writeModelSettingsError(w, http.StatusBadRequest, i18n.Err("assistant-models.err_speed"))
+			return
+		}
+		name, ctx := r.PathValue("name"), r.Context()
+		var err error
+		if old, ok := s.managedNamed(ctx, name); ok {
+			patch := models.SpeedInput(old, *in.Speed)
+			if err = s.validateLauncher(ctx, patch); err == nil {
+				_, err = s.saveLauncher(ctx, patch, &old)
+			}
+		} else {
+			err = s.catalog.SetLocalSpeed(ctx, s.launcherControl(), name, "", *in.Speed)
+		}
+		if err != nil {
+			writeModelSettingsError(w, http.StatusBadRequest, err)
+			return
+		}
+		apierr.WriteJSON(w, map[string]string{"speed": *in.Speed})
+	})
 	s.handle("PUT /api/v1/launchers/{name}", func(w http.ResponseWriter, r *http.Request) {
 		var in launcherInput
 		if err := decodeBody(w, r, &in, 1<<20); err != nil {
@@ -462,9 +493,12 @@ func (s *Service) machineLauncherRoutes() {
 			}
 			j := slices.IndexFunc(stored, func(m storedLauncher) bool { return m.Name == l.Name })
 			if j >= 0 && proto.CanonicalLauncherSource(l.Source) == "persona" {
+				shown[i].Speed = stored[j].Speed
 				shown[i].DisplayName = stored[j].DisplayName
 				shown[i].ContextPolicy = stored[j].ContextPolicy
 				shown[i].ModelContextPolicies = stored[j].ModelContextPolicies
+			} else {
+				shown[i].Speed = s.catalog.LocalSpeed(ctx, l.Name)
 			}
 			shown[i].DisplayName = modelcatalog.DisplayName(l.Name, l.AgentType, shown[i].DisplayName)
 		}

@@ -62,6 +62,7 @@ export interface LauncherModels {
 /** What "Model configuration" runs when a launcher picker is left alone (GET /machines/{mid}/launchers's `default`, #2455):
  *  `provider` is the launcher's name. */
 export interface LauncherDefault {
+  speed?: string;
   context_policy?: ModelBinding["context_policy"];
   provider?: string;
   model?: string;

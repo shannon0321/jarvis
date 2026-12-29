@@ -200,6 +200,7 @@ func (s *Service) healthLines(ctx context.Context, machine string) string {
 // display_name is the launcher's own (proto.Launcher.DisplayName): a runtime's name for its provider (#8261), which a
 // Persona-managed provider's own name replaces (launcher_auto_name).
 type launcherWithHealth struct {
+	Speed string `json:"speed,omitempty"`
 	proto.Launcher
 	ContextPolicy        *proto.ContextPolicy           `json:"context_policy,omitempty"`
 	ModelContextPolicies map[string]proto.ContextPolicy `json:"model_context_policies,omitempty"`

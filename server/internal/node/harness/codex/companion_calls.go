@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/speed"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -36,6 +37,8 @@ type runtimeParams struct {
 	MessageID        string               `json:"client_msg_id"`
 	Images           []proto.Image        `json:"images"`
 	Model            string               `json:"model"`
+	Speed            string               `json:"speed"`
+	ServiceTier      string               `json:"service_tier"`
 	Effort           string               `json:"effort"`
 	Mode             string               `json:"permission_mode"`
 	ReadOnly         bool                 `json:"readonly"`
@@ -95,6 +98,7 @@ type nativeTurn struct {
 }
 
 type threadReply struct {
+	ServiceTier    json.RawMessage `json:"serviceTier"`
 	Thread         nativeThread    `json:"thread"`
 	Model          string          `json:"model"`
 	Effort         string          `json:"reasoningEffort"`
@@ -109,6 +113,9 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, err
 		}
+	}
+	if p.Speed != "" && (method != "session.start" || p.ResumeID != "" || !proto.ValidSpeed(p.Speed)) {
+		return nil, &rpc.Error{Code: "invalid_request"}
 	}
 	if harness.GenerationMethod(method) {
 		return harness.GenerationCall(r, method, raw)
@@ -255,6 +262,8 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 	switch method {
 	case "session.send", proto.MethodSessionSendUnseen, proto.MethodSessionSteer:
 		return r.send(ctx, s, p, method)
+	case "session.speed":
+		return r.setSpeed(ctx, s, p.ServiceTier)
 	case "session.modes":
 		return r.stageModel(s, p)
 	case "session.close":
@@ -496,7 +505,10 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 			params["lastTurnId"] = p.AtItem
 		}
 	}
-	// The native thread RPC resolves the launcher's configured model without a separate catalog lookup.
+	tier := speed.Tier(p.Speed)
+	if tier != "" {
+		params["serviceTier"] = tier
+	}
 	var result threadReply
 	if err := app.wire.Call(ctx, method, params, &result); err != nil {
 		return nil, err
@@ -506,6 +518,19 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 		(forkOf != "" && (thread.ID == p.ResumeID || thread.Ephemeral)) {
 		r.unhandled(s, method, "", "invalid_thread_response")
 		return nil, errors.New("invalid app-server thread response")
+	}
+	var models map[string]ModelEfforts
+	if len(result.ServiceTier) != 0 {
+		listCtx, cancel := context.WithTimeout(ctx, modelcatalog.ProbeTimeout)
+		models, err = ReadModels(listCtx, app.wire.Call)
+		cancel()
+		if err != nil && tier != "" {
+			return nil, err
+		}
+	}
+	model := cmp.Or(result.Model, thread.Model, p.Model)
+	if tier != "" && (ServiceTier(result.ServiceTier) != tier || !speed.Offered(models[model].Tiers, tier)) {
+		return nil, &rpc.Error{Code: "agent_speed_model", Message: i18n.T(i18n.From(ctx), "rpc-errors.assistant_service_tier_refused")}
 	}
 	if result.TurnsCursor != "" {
 		thread.Turns, err = app.loadTurns(ctx, thread.ID)
@@ -532,7 +557,10 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 		s.promptTitleLocked(cmp.Or(thread.Preview, p.Prompt, p.Text)) // a new thread's first message is the one it starts with
 	}
 	s.threadPermission = threadPermission(result)
-	s.row.Cwd, s.row.Model, s.row.Effort = cmp.Or(thread.Cwd, p.Cwd), cmp.Or(result.Model, thread.Model, p.Model), cmp.Or(result.Effort, p.Effort)
+	s.row.Cwd, s.row.Model, s.row.Effort = cmp.Or(thread.Cwd, p.Cwd), model, cmp.Or(result.Effort, p.Effort)
+	s.models = models
+	s.row.ServiceTier = ServiceTier(result.ServiceTier)
+	s.refreshTiers()
 	s.contextConfig = contextConfig
 	contextConfig.Start(&s.row, thread.ID, p.ContextBinding)
 	// Kept before anything lists it: a restart lists the session again under this id, on this thread.
@@ -748,6 +776,9 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 		}
 		if model != "" {
 			params["model"] = model
+		}
+		if tier := speed.Tier(p.Speed); tier != "" {
+			params["serviceTier"] = tier
 		}
 		if p.MessageID != "" {
 			params["clientUserMessageId"] = p.MessageID

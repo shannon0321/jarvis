@@ -11,7 +11,6 @@ export function ContextFields({ draft, options, onChange }: {
 }) {
   const id = useId();
   const fieldClass = "focus-ring w-full min-w-0 rounded-control bg-inset px-2.5 text-reading tabular-nums text-ink placeholder:text-ink-2";
-  const input = cx(fieldClass, "min-h-11");
   return (
     <div className="@container/fields" data-context-fields>
       <div className="grid min-w-0 gap-3 @min-[34rem]/fields:grid-cols-2">

@@ -108,6 +108,7 @@ type LauncherView struct {
 	TimeoutMS     int      `json:"timeout_ms,omitempty"`
 	CompactWindow int      `json:"compact_window,omitempty"`
 	MaxContext    int      `json:"max_context,omitempty"`
+	Speed         string   `json:"speed,omitempty"`
 	Effort        string   `json:"effort,omitempty"`
 	// Origin is ManagedLauncher.Source ("" made by hand, "zshrc:<alias>@<machine>", "preset:<id>"); "source" is taken.
 	Origin string `json:"origin,omitempty"`
@@ -148,7 +149,7 @@ func launcherView(l storedLauncher) LauncherView {
 		CustomModelDescription: l.CustomModelDescription, Args: l.Args, HasKey: l.KeySealed != "", Auth: l.Auth,
 		Models: l.Models, OpusModel: l.OpusModel, SonnetModel: l.SonnetModel, HaikuModel: l.HaikuModel, FableModel: l.FableModel,
 		CatalogOnly: l.CatalogOnly, SubagentForce: l.SubagentForce, HasHeaders: l.HeadersSealed != "", HasEnv: l.EnvSealed != "", Proxy: l.Proxy, NoProxy: l.NoProxy, TimeoutMS: l.TimeoutMS,
-		CompactWindow: l.CompactWindow, MaxContext: l.MaxContext, Effort: l.Effort, Origin: l.Source,
+		CompactWindow: l.CompactWindow, MaxContext: l.MaxContext, Effort: l.Effort, Speed: l.Speed, Origin: l.Source,
 		Share: l.EffectiveShare(), ScopeMachines: l.ScopeMachines, Delivery: l.EffectiveDelivery(), OwnService: l.EffectiveOwnService(), LegacyScope: l.Share == "",
 		ViaMachine: l.ViaMachine, keySealed: l.KeySealed}
 }

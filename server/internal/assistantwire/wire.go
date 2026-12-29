@@ -282,6 +282,7 @@ func (t ModelTier) Apply(launcher, model, effort *string) bool {
 // binding an older hub stored with the main chat's "runtime" ("cli" or "agentsdk") reads without it, as the CLI every
 // assistant conversation runs on; the key is gone from the next write.
 type ModelBinding struct {
+	Speed          string               `json:"speed,omitempty"`
 	ContextPolicy  *proto.ContextPolicy `json:"context_policy,omitempty"`
 	Provider       string               `json:"provider,omitempty"`
 	Model          string               `json:"model,omitempty"`
@@ -304,6 +305,9 @@ func (b ModelBinding) Equal(other ModelBinding) bool {
 
 func (b ModelBinding) LauncherPicker() map[string]any {
 	out := map[string]any{"provider": strings.TrimPrefix(b.Provider, "launcher."), "model": b.Model, "effort": b.Effort}
+	if b.Speed != "" {
+		out["speed"] = b.Speed
+	}
 	if b.PermissionMode != "" {
 		out["permission_mode"] = b.PermissionMode
 	}

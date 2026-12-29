@@ -115,6 +115,7 @@ type nativeEvent struct {
 	Error      nativeError      `json:"error"`
 	WillRetry  bool             `json:"willRetry"`
 	Settings   struct {
+		ServiceTier     json.RawMessage `json:"serviceTier"`
 		Model, Effort   string
 		ReasoningEffort string `json:"reasoningEffort"`
 	} `json:"threadSettings"`
@@ -296,6 +297,10 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		}
 	case "thread/settings/updated":
 		s.applyModel(e.Settings.Model)
+		if tier := ServiceTier(e.Settings.ServiceTier); tier != "" {
+			s.row.ServiceTier = tier
+			s.tierRevision++
+		}
 		s.row.Effort = cmp.Or(e.Settings.ReasoningEffort, e.Settings.Effort, s.row.Effort)
 	case "thread/archived", "thread/unarchived":
 		s.row.Archived, activity = method == "thread/archived", false

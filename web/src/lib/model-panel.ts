@@ -232,7 +232,10 @@ export function rowSetup(provider: Pick<PanelProvider, "id" | "models"> & { engi
  *  Fast it lacks are left out. A model whose list is not read yet keeps the copy as it is. */
 export function copySetup(copy: PanelConfig, model: PanelModel, listed: boolean): PanelConfig {
   if (!listed) return cleanSetup(copy);
-  return cleanSetup({ provider: copy.provider, model: model.family && model.aliases?.includes(copy.model) ? copy.model : model.id, effort: takes(model, copy.effort), fast: model.fast ? copy.fast : undefined });
+  const setup = cleanSetup({ provider: copy.provider, model: model.family && model.aliases?.includes(copy.model) ? copy.model : model.id, effort: takes(model, copy.effort) });
+  // A saved setup without Fast explicitly restores Standard, even over a faster default.
+  if (model.fast) setup.fast = Boolean(copy.fast);
+  return setup;
 }
 
 /** The effort a setup runs at: its own, else the model's default (the triple and the slider show this). */

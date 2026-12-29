@@ -686,13 +686,14 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 			return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(i18n.From(ctx), "hub-machine.node_no_assistant_config_dir")}
 		}
 	}
-	if method == "assistant.send" && !nodeHas(info, nodeproto.AssistantServiceTier) {
+	if method == "assistant.send" && (!nodeHas(info, nodeproto.SpeedOverrides) || !nodeHas(info, nodeproto.AssistantServiceTier)) {
 		raw, _ := json.Marshal(params)
 		var fields struct {
 			ServiceTier string `json:"service_tier"`
+			Speed       string `json:"speed"`
 		}
 		_ = json.Unmarshal(raw, &fields)
-		if fields.ServiceTier != "" {
+		if fields.Speed != "" && !nodeHas(info, nodeproto.SpeedOverrides) || fields.ServiceTier != "" && !nodeHas(info, nodeproto.AssistantServiceTier) {
 			// An older node would start the conversation at Standard and drop an explicit, billable Fast choice.
 			return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(i18n.From(ctx), "hub-machine.node_no_assistant_service_tier")}
 		}

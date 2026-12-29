@@ -601,6 +601,7 @@ export interface TierContextReceipt {
 }
 
 export interface Launcher {
+  speed?: string;
   context_policy?: import("./turn-model-wire").ContextPolicy;
   model_context_policies?: Record<string, import("./turn-model-wire").ContextPolicy>;
   harness?: HarnessCapabilities;
@@ -794,6 +795,7 @@ export type LiveTextPhase = "thinking";
 
 /** Optional presentation data published by the node's model catalog. */
 export interface ModelCatalogEntry {
+  speeds?: string[];
   family?: string;
   secondary?: boolean;
   variants?: Record<string, string>;

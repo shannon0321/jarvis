@@ -10,7 +10,7 @@ import { startOfDay } from "../lib/feed";
 import { uuid } from "../lib/format";
 import { codedFailure, helpTopic, passesBySelf, refreshReadiness, type CodedFailure } from "../lib/readiness";
 import { hubHas, refreshAssistant, useStore } from "../lib/store";
-import { dropPick, effectiveLauncher, NEW_CONVERSATION, newMainDraft, pickedEffort, pickedFast, pickedLauncher, pickedModel, usePickedLauncher } from "../lib/assistant-chat";
+import { dropPick, effectiveLauncher, NEW_CONVERSATION, newMainDraft, pickedEffort, pickedServiceTier, pickedLauncher, pickedModel, usePickedLauncher } from "../lib/assistant-chat";
 import { ASSISTANT_START_SERVICE_TIER_FEATURE } from "../lib/assistant-models";
 import { noteSent, outboxMessage } from "../lib/outbox";
 import { CLEAR_MAIN_FEATURE, isClearCommand, mainCommands, useMainCleared } from "../lib/main-clear";
@@ -174,7 +174,7 @@ function Starter({ cleared }: { cleared?: boolean }) {
     const launcher = pickedLauncher(NEW_CONVERSATION);
     // written for the manager shown now: its retries go there even if the switcher moves meanwhile
     const chosen = chosenManager() ?? undefined;
-    const body = { prompt: out.text, images: out.images.length ? out.images : undefined, launcher, model: launcher ? pickedModel(NEW_CONVERSATION) : undefined, effort: pickedEffort(NEW_CONVERSATION), ...(starterMode ? { permission_mode: starterMode } : {}), service_tier: startServiceTier && !chosen && pickedFast() ? "priority" : undefined, main: true };
+    const body = { prompt: out.text, images: out.images.length ? out.images : undefined, launcher, model: launcher ? pickedModel(NEW_CONVERSATION) : undefined, effort: pickedEffort(NEW_CONVERSATION), ...(starterMode ? { permission_mode: starterMode } : {}), service_tier: startServiceTier && !chosen ? pickedServiceTier() : undefined, main: true };
     const headers = ownerHeaders(chosen);
     const from = shownManager();
     // one op id for this message, its quiet retries included (#1382); sent again after a refusal, it gets a new one

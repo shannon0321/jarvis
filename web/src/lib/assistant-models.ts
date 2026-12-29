@@ -8,10 +8,10 @@ import { assistantSwitchNeeded } from "./assistant-execution";
 // code: the panel's own data is lib/assistant-panel.ts, loaded with the panel.
 import { agentId, sessionAgent } from "./agent-kind";
 import { explicitLauncherModel } from "./compatibility";
-import { conversationKey, launcherOffered, NEW_CONVERSATION, pickedEffort, pickedFast, pickedLauncher, pickedModel } from "./assistant-chat";
+import { conversationKey, launcherOffered, NEW_CONVERSATION, pickedEffort, pickedServiceTier, pickedLauncher, pickedModel } from "./assistant-chat";
 import { modelSupportsFast, type LauncherDefault } from "./launcher-models";
 import { providerTitle } from "./provider-names";
-import { currentModelRow, pillModel, type AssistantLaunchers, type ModelList, type PillView } from "./session-models";
+import { bindingSpeed, currentModelRow, pillModel, type AssistantLaunchers, type ModelList, type PillView } from "./session-models";
 import type { ModelPick, Session } from "./types";
 
 /** The hub keeps a Persona chat's pick (`model_pick`, PUT / DELETE …/conversations/{id}/model). */
@@ -94,14 +94,22 @@ export function mainChatAgentMismatch(c: AssistantChat, info: AssistantLaunchers
 }
 
 /** The setup the chat's next message runs on (as the hub decides it, assistant/start.go sendModel). */
-export function assistantSetup(c: AssistantChat, info: AssistantLaunchers | undefined): AssistantSetup {
+export function assistantSetup(c: AssistantChat, info: AssistantLaunchers | undefined, listOf: (name: string) => ModelList): AssistantSetup {
   const s = c.session;
   const pick = assistantPick(c);
-  const fast = s?.service_tier === "priority" || (!s && pickedFast());
+  const def = c.def === undefined ? info?.def : c.def;
+  const launcher = pick?.launcher || def?.provider || c.config;
+  const picked = pickedServiceTier();
+  let fast = (s ? s.service_tier : picked) === "priority";
+  if (!s && !picked && launcher) {
+    const rows = listOf(launcher).list?.models ?? [];
+    const model = pick?.model || (launcher === def?.provider ? def?.model : undefined);
+    const bound = launcher === def?.provider && bindingSpeed(rows, model, def?.model, def?.speed);
+    fast = (bound || info?.launchers.find((l) => l.name === launcher)?.speed) === "fast";
+  }
   if (pick) return { provider: pick.launcher, model: pick.model, effort: pick.effort ?? s?.effort, ...(fast ? { fast: true } : {}), source: "pick" };
   const mismatch = mainChatAgentMismatch(c, info);
   if (s && mismatch) return { provider: mismatch.actualLauncher, model: s.model, effort: s.effort, ...(fast ? { fast: true } : {}), source: "own" };
-  const def = c.def === undefined ? info?.def : c.def;
   const fallback = info?.launchers[0]?.name || "";
   if (!s || (c.followsDefault ?? c.isMain)) {
     const provider = def?.provider || c.config || s?.launcher || fallback;

@@ -1,6 +1,7 @@
 // New agent's presets (#2134's recent setups, once a computer is picked): the launcher, model, permission mode and effort
 // of the latest starts on it, each once (lib/recent-setups.ts). A tap puts one back in the model pill and the mode chip;
 // the computer and the folder stay as the steps before chose them. Full access is said in its warning colour.
+import { speedTitle } from "../ui/SpeedPicker";
 import { presetKey, type RecentSetup } from "../lib/recent-setups";
 import { namedLauncher, providerIdNote, providerTitle, type Named } from "../lib/provider-names";
 import { BYPASS_MODE, effortTitle, modeTitle } from "../lib/session-actions";
@@ -16,6 +17,7 @@ function presetParts(s: RecentSetup, names: Named[]): { text: string; bypass?: b
   if (s.model) parts.push({ text: s.model });
   if (claude && s.mode) parts.push({ text: modeTitle(s.mode), bypass: s.mode === BYPASS_MODE });
   if ((claude || s.agent_type === "codex") && s.effort) parts.push({ text: effortTitle(s.effort) });
+  if (s.speed) parts.push({ text: speedTitle(s.speed) });
   return parts;
 }
 

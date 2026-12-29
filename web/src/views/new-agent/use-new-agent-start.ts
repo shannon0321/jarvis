@@ -19,7 +19,7 @@ type StartForm = {
   destination: Pick<ReturnType<typeof useNewAgentDestination>, "mid" | "manager" | "credential" | "targetOnline" | "workspace" | "workspaceCurrent">;
   desktop: Pick<ReturnType<typeof useDesktopDestination>, "createDir" | "directory" | "desktopProjectId" | "placeable">;
   model: Pick<ReturnType<typeof useNewAgentModel>,
-    "choice" | "context" | "mode" | "catalog" | "entry" | "launcher" | "agent" | "desktopStart" | "startOptions" | "behavior"
+    "choice" | "speed" | "context" | "mode" | "catalog" | "entry" | "launcher" | "agent" | "desktopStart" | "startOptions" | "behavior"
     | "presetUnavailable" | "permissionMode" | "ultracode" | "ultracodeShown" | "ultracodeBlocked">;
   draft: Parameters<typeof launchDraft>[0] & Pick<ReturnType<typeof useNewAgentDraft>, "clear" | "attachDocument" | "removeDocument">;
   preset?: NewAgentPreset | null;
@@ -29,14 +29,14 @@ function rememberStart(
   mid: string,
   directory: string,
   { choice, catalog, mode, agent, behavior, permissionMode }: StartForm["model"],
-  picks: ReturnType<typeof startPicks>,
+  picks: ReturnType<typeof startPicks> & { speed?: string },
 ) {
   if (directory) keepChoice(`new.cwd.${mid}`, directory);
   if (choice.launcher && !catalog.unified) keepChoice(`new.launcher.${mid}`, choice.launcher);
   if (behavior.savesMode) keepChoice(`new.mode.${mid}`, mode || null);
   rememberSetup({
     machine: mid, cwd: directory, launcher: choice.launcher, model: picks.model ?? "", agent_type: agent,
-    mode: behavior.savesMode ? permissionMode : "", effort: behavior.savesEffort ? (picks.effort ?? "") : "", at: setupTime(),
+    speed: picks.speed, mode: behavior.savesMode ? permissionMode : "", effort: behavior.savesEffort ? (picks.effort ?? "") : "", at: setupTime(),
   });
 }
 
@@ -44,13 +44,14 @@ function submitLaunch({ destination, desktop, model, draft, preset }: StartForm)
   const { mid, workspace } = destination;
   const { choice, startOptions, desktopStart, launcher, agent, behavior, permissionMode } = model;
   const picks = startPicks({ ...startOptions, model: choice.model, effort: choice.effort });
-  rememberStart(mid, desktop.directory, model, picks);
+  const { speed } = choice;
+  rememberStart(mid, desktop.directory, model, { ...picks, speed });
   const ultracode = model.ultracodeShown && !model.ultracodeBlocked && model.ultracode ? true : undefined;
   const defaultEffort = Boolean(startOptions.list?.supports_start_effort) && Boolean(choice.launcher) && !picks.effort;
   const id = launchAgent({
     machineId: mid, cwd: workspace?.cwd ?? desktop.directory, createDir: !workspace && desktop.createDir ? true : undefined, workspaceId: desktopStart ? undefined : workspace?.workspaceId,
     desktopProjectId: desktop.desktopProjectId, launcher: draft.projectDocument || desktopStart ? launcher : choice.launcher, ...picks,
-    contextPolicy: model.context.policy,
+    contextPolicy: model.context.policy, speed,
     launcherDefaultEffort: defaultEffort || undefined, permissionMode: permissionMode || undefined, ultracode,
     ...(behavior.inline ? { launcher, agentType: agent, inlinePrompt: true } : undefined), // the launcher shown, whose CLI it names
     displayLauncher: launcher || undefined, displayEngine: launcher ? agentId(agent) : undefined,
@@ -84,7 +85,7 @@ export function useNewAgentStart(open: boolean, onClose: () => void, form: Start
   }
 
   const hasFirst = draft.prompt.trim() || draft.attachments.length || projectDocument || draft.forwards.length;
-  const canStart = !model.catalog.loading && !model.presetUnavailable && workspaceCurrent && targetOnline && desktop.placeable
+  const canStart = !model.catalog.loading && !model.speed.blocked && !model.presetUnavailable && workspaceCurrent && targetOnline && desktop.placeable
     && !documentBlocked && !model.context.problem && (!model.behavior.needsFirst || Boolean(hasFirst));
 
   const dismiss = () => {

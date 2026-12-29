@@ -77,7 +77,7 @@ func (n *Node) start(ctx context.Context, cwd, launcher, prompt, resume, workspa
 		}
 		s, err, _ := n.runtimeStart(ctx, runtimeStartParams{
 			Cwd: cwd, CreateDir: execution.CreateDir, Launcher: launcher, AgentType: kind, Prompt: prompt, SessionID: newID, WorkspaceID: workspaceID,
-			Model: execution.Model, PermissionMode: mode, Effort: effort, FirstInputDeferred: execution.FirstInputDeferred, TaskWorker: execution.Source.TaskWorker(),
+			Model: execution.Model, Speed: execution.Speed, PermissionMode: mode, Effort: effort, FirstInputDeferred: execution.FirstInputDeferred, TaskWorker: execution.Source.TaskWorker(),
 		})
 		return s, err
 	}
@@ -89,12 +89,12 @@ func (n *Node) start(ctx context.Context, cwd, launcher, prompt, resume, workspa
 	}
 	var argv []string
 	codex := false
-	if proto.FasterSpeed(execution.Speed) {
+	if execution.Speed != "" {
 		argv, codex = n.codexLauncher(ctx, launcher)
 		if err := execution.applyStartSpeed(launcher, kind, codex); err != nil {
 			return nil, err
 		}
-		if execution.ServiceTier != "" {
+		if proto.FasterSpeed(execution.Speed) && execution.ServiceTier != "" {
 			if err := n.checkCodexStartSpeed(ctx, launcher, execution.Model, execution.ServiceTier); err != nil {
 				return nil, err
 			}
@@ -125,7 +125,7 @@ func (n *Node) start(ctx context.Context, cwd, launcher, prompt, resume, workspa
 	if route != harness.StartClaude && route != harness.StartCodex {
 		return nil, fmt.Errorf("unsupported agent type %q", kind)
 	}
-	if !proto.FasterSpeed(execution.Speed) {
+	if execution.Speed == "" {
 		argv, codex = n.codexLauncher(ctx, launcher)
 	}
 	if mode == "plan" {

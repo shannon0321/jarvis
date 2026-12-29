@@ -518,8 +518,9 @@ func TestFakeCodexAppServer(t *testing.T) {
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	for sc.Scan() {
 		var m struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
+			ID     json.RawMessage              `json:"id"`
+			Method string                       `json:"method"`
+			Params struct{ ServiceTier string } `json:"params"`
 		}
 		if json.Unmarshal(sc.Bytes(), &m) != nil || len(m.ID) == 0 || m.Method == "" {
 			continue // a notification, or the node answering a request of ours
@@ -529,7 +530,9 @@ func TestFakeCodexAppServer(t *testing.T) {
 			if record := os.Getenv("PERSONA_FAKE_CODEX_START"); record != "" {
 				_ = os.WriteFile(record, append([]byte(nil), sc.Bytes()...), 0o600)
 			}
-			result = map[string]any{"thread": map[string]any{"id": thread, "path": ""}}
+			result = map[string]any{"thread": map[string]any{"id": thread, "path": ""}, "model": "fixture", "serviceTier": m.Params.ServiceTier}
+		} else if m.Method == "model/list" {
+			result = json.RawMessage(`{"data":[{"id":"fixture","serviceTiers":[{"id":"priority","name":"Fast"}]}]}`)
 		}
 		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": result})
 		fmt.Println(string(b))

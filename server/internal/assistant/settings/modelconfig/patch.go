@@ -25,6 +25,7 @@ type Patch struct {
 	Revision       *int64          `json:"revision"`
 	Provider       json.RawMessage `json:"provider"`
 	Model          json.RawMessage `json:"model"`
+	Speed          json.RawMessage `json:"speed"`
 	Effort         json.RawMessage `json:"effort"`
 	PermissionMode json.RawMessage `json:"permission_mode"`
 	ContextPolicy  json.RawMessage `json:"context_policy"`
@@ -40,6 +41,7 @@ type Patch struct {
 // Apply puts the patch's binding fields on b. A different provider starts from nothing: the old provider's model,
 // effort and permission mode go with it.
 func (in Patch) Apply(b Binding) (Binding, error) {
+	previousModel := b.Model
 	if in.Provider != nil {
 		var provider string
 		if string(in.Provider) != "null" {
@@ -48,7 +50,7 @@ func (in Patch) Apply(b Binding) (Binding, error) {
 			}
 		}
 		if provider != b.Provider {
-			b.Model, b.Effort, b.PermissionMode = "", "", ""
+			b.Model, b.Effort, b.PermissionMode, b.Speed = "", "", "", ""
 			b.ContextPolicy = nil
 		}
 	}
@@ -65,7 +67,7 @@ func (in Patch) Apply(b Binding) (Binding, error) {
 	for _, f := range []struct {
 		raw json.RawMessage
 		dst *string
-	}{{in.Provider, &b.Provider}, {in.Model, &b.Model}, {in.Effort, &b.Effort}, {in.PermissionMode, &b.PermissionMode}, {in.ConfigDir, &b.ConfigDir}} {
+	}{{in.Provider, &b.Provider}, {in.Model, &b.Model}, {in.Effort, &b.Effort}, {in.Speed, &b.Speed}, {in.PermissionMode, &b.PermissionMode}, {in.ConfigDir, &b.ConfigDir}} {
 		if f.raw == nil {
 			continue
 		}
@@ -81,6 +83,12 @@ func (in Patch) Apply(b Binding) (Binding, error) {
 			return b, i18n.Err("assistant-models.err_field_invalid")
 		}
 		*f.dst = v
+	}
+	if b.Model != previousModel && in.Speed == nil {
+		b.Speed = ""
+	}
+	if !proto.ValidSpeed(b.Speed) {
+		return b, i18n.Err("assistant-models.err_speed")
 	}
 	if err := RefuseExternal(b); err != nil {
 		return b, err

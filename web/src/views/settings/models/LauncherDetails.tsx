@@ -19,7 +19,9 @@ import { Chevron } from "../../../ui/icons/IconTurn";
 import { LauncherExtensionSections } from "../ExtensionView";
 import { LauncherQuota } from "../LauncherQuota";
 import { RowConfirm } from "../SettingsParts";
-import { launcherPath, useLauncherCheck, type LauncherCheck, type LauncherDetail, type LauncherView } from "./launchers";
+import { currentModelRow, modelList, readModels, useModelLists } from "../../../lib/session-models";
+import { SpeedSetting } from "./SpeedSetting";
+import { launcherMachines, launcherPath, useLauncherCheck, type LauncherCheck, type LauncherDetail, type LauncherView } from "./launchers";
 
 const narrow = (items: string[]) => formatList(items, { type: "conjunction", style: "narrow" });
 
@@ -76,6 +78,13 @@ export function LauncherDetails({ name, onChanged, onEdit, onCopyLink }: { name:
     return () => { live = false; };
   }, [name]);
 
+  useModelLists();
+  const machine = l && l.kind !== "api" && launcherMachines(l, machines).find((id) => machines.some((m) => m.id === id && m.online));
+  useEffect(() => {
+    if (machine) void readModels(machine, name);
+  }, [machine, name]);
+  const rows = machine ? modelList(machine, name).list?.models : undefined;
+
   // the computers on which it sets the same, once
   const groups = useMemo(() => {
     const out: { ids: string[]; d: LauncherDetail }[] = [];
@@ -113,6 +122,12 @@ export function LauncherDetails({ name, onChanged, onEdit, onCopyLink }: { name:
         [t("settings.devices"), narrow((l.machines ?? []).map((id) => [mname(id), l.versions?.[id], l.stale?.includes(id) && `(${t("settings.stale_mark")})`].filter(Boolean).join(" ")))],
         ...(groups.length === 1 ? launcherFacts(groups[0].d) : []),
       ]} />
+      {rows && <SpeedSetting speeds={currentModelRow(rows, l.model)?.speeds} value={l.speed} onChanged={onChanged}
+        save={async (speed) => {
+          const saved = await api<{ speed: string }>(`${launcherPath(l.name)}/speed`, { method: "PATCH", json: { speed } });
+          setL({ ...l, speed: saved.speed });
+          return saved.speed;
+        }} />}
       {groups.length > 1 && groups.map((g) => (
         <section key={g.ids.join()}>
           <h5 className="mb-1.5 text-ink-3">{narrow(g.ids.map(mname))}</h5>

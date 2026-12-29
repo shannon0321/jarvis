@@ -91,6 +91,14 @@ export function NewAgentModelNotes({ model, onDismiss, focusMessage }: ModelActi
 
   return (
     <>
+      {model.speed.blocked && (models.list !== undefined || models.error) && (
+        <p role="alert" className="mt-2 text-label text-red">
+          {t("newagent.speed_unavailable")}{" "}
+          <button type="button" className="touch-hit h-8 text-accent-ink" onClick={() => model.pickModel({ ...model.choice, speed: undefined })}>
+            {t("newagent.inherit_speed")}
+          </button>
+        </p>
+      )}
       {model.context.problem && <p role="alert" className="mt-2 text-label text-red">{model.context.problem}</p>}
       {hasNotes && (
         <div aria-live="polite" className="mt-2 flex flex-col gap-1">

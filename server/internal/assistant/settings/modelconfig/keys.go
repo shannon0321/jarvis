@@ -115,6 +115,7 @@ func (u Use) schema() json.RawMessage {
 	props := map[string]any{"provider": text, "model": text, "effort": text, "runtime": map[string]any{"type": "string"},
 		"inherit": map[string]any{"const": true}, "revision": map[string]any{"type": "integer", "minimum": 0}}
 	if u.Kind == "launcher" {
+		props["speed"] = map[string]any{"enum": []any{nil, "standard", "fast", "ultrafast"}}
 		modes := []any{nil}
 		for _, m := range proto.PermissionModes {
 			modes = append(modes, m)
@@ -192,6 +193,7 @@ func (u Use) value(b Binding) (json.RawMessage, error) {
 	}
 	v := map[string]any{"provider": orNull(b.Provider), "model": orNull(b.Model), "effort": orNull(b.Effort)}
 	if u.Kind == "launcher" {
+		v["speed"] = orNull(b.Speed)
 		v["permission_mode"] = orNull(b.PermissionMode)
 	}
 	if u.ContextPolicy {
@@ -208,6 +210,7 @@ func (u Use) value(b Binding) (json.RawMessage, error) {
 type setValue struct {
 	Provider       json.RawMessage `json:"provider"`
 	Model          json.RawMessage `json:"model"`
+	Speed          json.RawMessage `json:"speed"`
 	Effort         json.RawMessage `json:"effort"`
 	PermissionMode json.RawMessage `json:"permission_mode"`
 	ContextPolicy  json.RawMessage `json:"context_policy"`
@@ -226,17 +229,17 @@ func (u Use) patch(raw json.RawMessage) (Patch, error) {
 	if err := dec.Decode(&v); err != nil {
 		return Patch{}, fmt.Errorf("value must be an object of only the fields to change (describe shows its schema): %v", err)
 	}
-	in := Patch{Revision: v.Revision, Provider: v.Provider, Model: v.Model, Effort: v.Effort, PermissionMode: v.PermissionMode,
+	in := Patch{Revision: v.Revision, Provider: v.Provider, Model: v.Model, Effort: v.Effort, Speed: v.Speed, PermissionMode: v.PermissionMode,
 		ConfigDir: v.ConfigDir, Runtime: v.Runtime, ContextPolicy: v.ContextPolicy}
 	if v.Inherit != nil {
 		if !*v.Inherit {
 			return Patch{}, errors.New("inherit takes only true")
 		}
-		if v.Provider != nil || v.Model != nil || v.Effort != nil || v.PermissionMode != nil || v.ContextPolicy != nil {
-			return Patch{}, errors.New("send inherit without provider, model, effort, permission_mode or context_policy")
+		if v.Provider != nil || v.Model != nil || v.Effort != nil || v.Speed != nil || v.PermissionMode != nil || v.ContextPolicy != nil {
+			return Patch{}, errors.New("send inherit without provider, model, effort, speed, permission_mode or context_policy")
 		}
 		null := json.RawMessage("null")
-		in.Provider, in.Model, in.Effort = null, null, null
+		in.Provider, in.Model, in.Effort, in.Speed = null, null, null, null
 		if u.Kind == "launcher" {
 			in.PermissionMode = null
 		}
@@ -244,7 +247,7 @@ func (u Use) patch(raw json.RawMessage) (Patch, error) {
 			in.ContextPolicy = null
 		}
 	}
-	if in.Provider == nil && in.Model == nil && in.Effort == nil && in.PermissionMode == nil && in.ConfigDir == nil && in.Runtime == nil && in.ContextPolicy == nil {
+	if in.Provider == nil && in.Model == nil && in.Effort == nil && in.Speed == nil && in.PermissionMode == nil && in.ConfigDir == nil && in.Runtime == nil && in.ContextPolicy == nil {
 		return Patch{}, errors.New("value names nothing to change")
 	}
 	if v.Revision != nil && *v.Revision < 0 {
@@ -475,6 +478,9 @@ func choice(key string, ids []string, provider string) error {
 func bindingText(l i18n.Lang, b Binding) string {
 	none := i18n.T(l, "assistant-settings_tool.none")
 	text := cmp.Or(b.Provider, none) + " · " + cmp.Or(b.Model, none)
+	if b.Speed != "" {
+		text += " · speed=" + b.Speed
+	}
 	if b.Effort != "" {
 		text += " · effort=" + b.Effort
 	}

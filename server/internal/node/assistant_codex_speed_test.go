@@ -96,3 +96,21 @@ func TestCodexAssistantSpeed(t *testing.T) {
 		t.Fatal("refused speed was advertised")
 	}
 }
+
+func TestAssistantStartSpeedRequiresNativeAcknowledgement(t *testing.T) {
+	for _, tier := range []string{"default", "priority"} {
+		n := codexTestNode(t)
+		p, c, f := newFakeCodex(t, n, t.TempDir())
+		p.model.ServiceTier = "priority"
+		f.results["thread/start"] = map[string]any{"thread": map[string]string{"id": testThread}, "model": "example", "serviceTier": tier}
+		f.results["model/list"] = json.RawMessage(`{"data":[{"id":"example","serviceTiers":[{"id":"priority","name":"Fast"}]}]}`)
+		err := c.start(t.Context(), "", p.cwd, false)
+		if (err == nil) != (tier == "priority") {
+			t.Fatalf("acknowledged %q: %v", tier, err)
+		}
+		var start struct{ ServiceTier string }
+		if json.Unmarshal(f.sent("thread/start")[0].Params, &start) != nil || start.ServiceTier != "priority" || p.model.ServiceTier != "" {
+			t.Fatalf("start tier %q, retained %q", start.ServiceTier, p.model.ServiceTier)
+		}
+	}
+}

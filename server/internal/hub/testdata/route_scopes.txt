@@ -252,10 +252,12 @@ agents.read          GET /api/v1/workspaces
 -                    GET {link.Path}
 -                    GET {link.StreamPath}
 -                    GET {peerPath}
+-                    PATCH /api/v1/launchers/{name}/speed
 -                    PATCH /api/v1/machines/{mid}/files/entry
 -                    PATCH /api/v1/managers/{id}
 -                    PATCH /api/v1/model-config/purposes/{id}
 -                    PATCH /api/v1/model-config/tiers/{tier}/context
+-                    PATCH /api/v1/model-config/tiers/{tier}/speed
 -                    PATCH /api/v1/rooms/{id}
 todos.write          PATCH /api/v1/todos/{id}
 -                    PATCH /api/v1/todos/{id}/decisions/{did}

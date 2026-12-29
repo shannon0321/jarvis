@@ -5,8 +5,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { t } from "../i18n";
 import { agentName } from "./agent-kind";
-import { NEW_CONVERSATION, pickEffort, pickLauncher, pickModel } from "./assistant-chat";
-import { assistantPick, assistantPillView, assistantSetup, type AssistantChat } from "./assistant-models";
+import { NEW_CONVERSATION, pickEffort, pickFast, pickLauncher, pickModel } from "./assistant-chat";
+import { assistantPick, assistantPillView, assistantSetup as resolveSetup, type AssistantChat } from "./assistant-models";
 import { assistantPanel, assistantPickOf } from "./assistant-panel";
 import type { LauncherModels } from "./launcher-models";
 import { panelSections } from "./model-panel";
@@ -40,11 +40,13 @@ const info: AssistantLaunchers = {
 };
 const read: Record<string, ModelList> = { claude: { list: claudeList }, relay: { list: relayList }, "team-api": { list: { agent: "claude", models: [] } } };
 const listOf = (name: string) => read[name] ?? {};
+const assistantSetup = (chat: AssistantChat, launchers: AssistantLaunchers | undefined) => resolveSetup(chat, launchers, listOf);
 const session = (x: Partial<Session> = {}): Session =>
   ({ machine_id: "server", session_id: "c1", title: "t", cwd: "/a", status: "idle", state: "idle", assistant: true, agent: "claude", launcher: "relay", model: "claude-sonnet-5-5", effort: "medium", ...x }) as Session;
 const chat = (x: Partial<AssistantChat> = {}): AssistantChat => ({ session: session(), isMain: false, kept: true, config: "claude", ...x });
 
 afterEach(() => {
+  pickFast();
   pickLauncher("server/c1", undefined);
   pickLauncher(NEW_CONVERSATION, undefined);
   pickEffort(NEW_CONVERSATION, undefined);
@@ -271,4 +273,19 @@ it("keeps a failing main-chat launcher selectable and explains its diagnosis", (
   }, () => ({ list: null }));
   expect(providers[0].launchWarning).toContain("隔离会话");
   expect(providers[0].unavailable).toBeUndefined();
+});
+
+it("matches a model-less speed binding only to the default row in a new conversation", () => {
+  const catalog = { launchers: [{ name: "studio", speed: "fast" }], def: { provider: "studio", speed: "standard" }, unavailable: [] };
+  const rows = () => ({ list: { agent: "example", models: [
+    { id: "first", name: "First", default: true }, { id: "second", name: "Second" },
+  ] } });
+  const draft = chat({ session: undefined });
+  expect(resolveSetup(draft, catalog, rows).fast).toBeUndefined();
+  pickLauncher(NEW_CONVERSATION, "studio");
+  pickModel(NEW_CONVERSATION, "second");
+  expect(resolveSetup(draft, catalog, rows).fast).toBe(true);
+  pickFast(false);
+  expect(resolveSetup(draft, catalog, rows).fast).toBeUndefined();
+  expect(resolveSetup(chat({ session: session({ service_tier: "priority" }) }), catalog, rows).fast).toBe(true);
 });

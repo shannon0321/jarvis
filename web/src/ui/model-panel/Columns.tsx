@@ -3,7 +3,6 @@
 // pointer (else the one that runs) on the right, and a footer with what that model adds: its speed, Claude Code's
 // ultracode. A launcher that can't take a pick here says why in its tooltip and once above its models, not as a line
 // under every such launcher. A narrow screen keeps the single launcher-first column (LauncherRow).
-import type { ReactNode } from "react";
 import { t } from "../../i18n";
 import { shownEffort, type PanelProvider, type PanelRow, type PanelState } from "../../lib/model-panel";
 import { weeklyQuota, type LauncherQuotaAnswer } from "../../lib/quota";
@@ -115,40 +114,6 @@ export function LevelColumn({ row, disabled, onLevel }: {
       )}
       {model && !levels.length && !note && !now && <p className="px-2.5 text-label leading-[1.4] text-ink-3">{t("ui-modelpanel.no_levels")}</p>}
       {note && <p className="px-2.5 pt-2 text-label leading-[1.4] text-ink-3">{note}</p>}
-    </div>
-  );
-}
-
-/** Standard or Fast (Codex's priority speed, where the model has it), as one control of two halves. */
-export function SpeedSwitch({ fast, disabled, onFast }: { fast: boolean; disabled: boolean; onFast: (on: boolean) => void }) {
-  const half = (on: boolean, label: ReactNode, name: string) => (
-    <button
-      type="button"
-      data-panel-speed={on ? "fast" : "standard"}
-      aria-pressed={fast === on}
-      aria-label={name}
-      title={on ? t("ui-modelpanel.fast") : undefined}
-      disabled={disabled}
-      onClick={() => fast !== on && onFast(on)}
-      className={cx(
-        "flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-label whitespace-nowrap transition-[background-color,box-shadow,color] duration-150 disabled:cursor-not-allowed disabled:opacity-50",
-        fast === on ? "bg-float font-medium text-ink shadow-hairline" : "text-ink-2 enabled:hover:text-ink",
-      )}
-    >
-      {label}
-    </button>
-  );
-  return (
-    <div role="group" aria-label={t("ui-modelpanel.speed")} className="flex shrink-0 items-center rounded-control bg-inset p-0.5">
-      {half(false, t("ui-modelpanel.speed_standard"), t("ui-modelpanel.speed_standard"))}
-      {half(
-        true,
-        <>
-          <Icon name="bolt" size={12} className="fill-current" />
-          {t("ui-modelpanel.fast_short")}
-        </>,
-        t("ui-modelpanel.fast_short"),
-      )}
     </div>
   );
 }

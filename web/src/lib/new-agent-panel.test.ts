@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { LauncherModels } from "./launcher-models";
 import { engineChoices, engineSetup, panelSections, shownEffort, type PanelProvider, type SectionsInput } from "./model-panel";
-import { choiceCarries, formChoice, newAgentPanel, newAgentPill, type ModelChoice } from "./new-agent-panel";
+import { startSpeed, choiceCarries, formChoice, newAgentPanel, newAgentPill, type ModelChoice } from "./new-agent-panel";
 import type { ModelList } from "./session-models";
 import type { Launcher } from "./types";
 
@@ -348,4 +348,21 @@ describe("another computer", () => {
     expect(choiceCarries({ launcher: "codex", model: "gpt-5.5", effort: "" }, launchers.filter((l) => l.name !== "codex"))).toBe(false);
     expect(choiceCarries({ launcher: "work_gw", model: "", effort: "" }, launchers)).toBe(false);
   });
+});
+
+it("uses advertised speeds for the selected model and disarms stale choices", () => {
+  const list = { agent: "engine", models: [
+    { id: "first", name: "First", default: true, speeds: ["standard", "fast"] }, { id: "other", name: "Other" },
+  ] };
+  const launcher = { name: "local", model: "first", speed: "fast" };
+  const choice = { launcher: "local", model: "", effort: "" };
+  expect(startSpeed(choice, {}, launcher, list).active).toBe("fast");
+  expect(startSpeed(choice, { speed: "standard" }, launcher, list).active).toBe("standard");
+  expect(startSpeed({ ...choice, speed: "fast" }, { speed: "standard" }, launcher, list).active).toBe("fast");
+  expect(startSpeed({ ...choice, speed: "fast", model: "other" }, {}, launcher, list).blocked).toBe(true);
+  expect(startSpeed({ ...choice, speed: "standard" }, {}, launcher)).toMatchObject({ blocked: true, speed: "standard" });
+  expect(startSpeed({ ...choice, speed: "standard" }, {}, launcher, list)).toMatchObject({ blocked: false, active: "standard" });
+  const second = { ...list, models: list.models.map((row) => ({ ...row, speeds: ["standard", "fast"] })) };
+  expect(startSpeed({ ...choice, model: "other" }, { speed: "standard" }, launcher, second).active).toBe("fast");
+  expect(startSpeed(choice, {}, launcher).active).toBeUndefined();
 });

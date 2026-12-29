@@ -12,7 +12,7 @@ import { a2aErrorCode, a2aErrorText, createA2APeer, leaseEndpoints, leaseScope }
 import type { A2APeer, A2ATrustZone } from "../../lib/types";
 import { Button, copyText, cx, Dialog, IconButton, SECRET_INPUT } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
-import { A2A_INPUT, A2A_TEXT_INPUT, Field } from "./A2AFormParts";
+import { A2A_TEXT_INPUT, Field } from "./A2AFormParts";
 
 const PEER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const ZONES: A2ATrustZone[] = ["paired", "external"];

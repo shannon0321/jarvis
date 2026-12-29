@@ -1,4 +1,5 @@
 {
+  "speed_settings": "模型速度与上下文",
   "title": "上下文与压缩",
   "settings": "模型方案与用途的上下文",
   "scope": "适用范围",

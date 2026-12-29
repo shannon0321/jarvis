@@ -140,6 +140,7 @@ func (s *companionSession) applyModel(model string) {
 		return
 	}
 	s.row.Model = model
+	s.refreshTiers()
 	harness.SwitchContextModel(&s.row, false)
 	harness.DeclareContextWindow(&s.row, s.contextConfig.window(model, nil))
 }

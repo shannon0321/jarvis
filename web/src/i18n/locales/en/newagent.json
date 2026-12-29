@@ -1,4 +1,6 @@
 {
+  "speed_unavailable": "This model hasn’t confirmed the preset speed.",
+  "inherit_speed": "Use default speed",
   "title": "New agent",
   "purpose": "You talk to it directly. To have work planned and followed up, ",
   "purpose_main": "ask in the main chat",

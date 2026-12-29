@@ -14,10 +14,10 @@ export const MAX_RECENT_PRESETS = 3;
 
 const FIELDS = ["machine", "cwd", "launcher", "model", "agent_type", "mode", "effort"] as const;
 /** What a preset puts back. */
-const CONFIGURATION = ["launcher", "model", "agent_type", "mode", "effort"] as const;
+const CONFIGURATION = ["launcher", "model", "agent_type", "mode", "effort", "speed"] as const;
 
 /** The same setup: every field but `at`. */
-const sameSetup = (a: RecentSetup, b: RecentSetup) => FIELDS.every((f) => a[f] === b[f]);
+const sameSetup = (a: RecentSetup, b: RecentSetup) => a.speed === b.speed && FIELDS.every((f) => a[f] === b[f]);
 
 /** A setup that started an agent goes first; the same one met again moves there with its new time; the first 20 stay. */
 export function recordSetup(before: RecentSetup[], setup: RecentSetup): RecentSetup[] {
@@ -42,8 +42,8 @@ export function machineModel(entries: RecentSetup[], machine: string, launcher: 
 }
 
 /** The form holds the preset: its launcher and model, effort for Claude Code or Codex, and Claude Code's mode. */
-export function presetHolds(setup: RecentSetup, form: { launcher: string; model: string; mode: string; effort: string }): boolean {
-  if (setup.launcher !== form.launcher || setup.model !== form.model) return false;
+export function presetHolds(setup: RecentSetup, form: { launcher: string; model: string; mode: string; effort: string; speed?: string }): boolean {
+  if (setup.speed !== form.speed || setup.launcher !== form.launcher || setup.model !== form.model) return false;
   if (setup.agent_type === "claude") return setup.mode === form.mode && setup.effort === form.effort;
   return setup.agent_type !== "codex" || setup.effort === form.effort;
 }
@@ -65,7 +65,7 @@ export function loadRecentSetups(store: Storage = localStorage): RecentSetup[] {
     const list: unknown = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(list)) return [];
     // only the fields of a setup: whatever else an entry carries is never kept
-    return list.filter(isSetup).slice(0, MAX_RECENT_SETUPS).map((e) => ({ machine: e.machine, cwd: e.cwd, launcher: e.launcher, model: e.model, agent_type: e.agent_type, mode: e.mode, effort: e.effort, at: e.at }));
+    return list.filter(isSetup).slice(0, MAX_RECENT_SETUPS).map((e) => ({ machine: e.machine, cwd: e.cwd, launcher: e.launcher, model: e.model, agent_type: e.agent_type, mode: e.mode, effort: e.effort, ...(typeof e.speed === "string" && { speed: e.speed }), at: e.at }));
   } catch {
     return [];
   }

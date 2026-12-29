@@ -59,6 +59,7 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
       desktop_project_id: launch.desktopProjectId || undefined,
       launcher: launch.launcher || undefined, agent_type: launch.agentType,
       model: launch.model || undefined,
+      speed: launch.speed,
       ...(launch.contextPolicy && { context_policy: launch.contextPolicy }),
       launcher_default_effort: launch.launcherDefaultEffort,
       permission_mode: launch.permissionMode || undefined,

@@ -173,8 +173,12 @@ func mergeModel(base, over ModelBinding) ModelBinding {
 	if over.Model != "" {
 		if over.Model != base.Model {
 			base.ContextPolicy = nil
+			base.Speed = ""
 		}
 		base.Model = over.Model
+	}
+	if over.Speed != "" {
+		base.Speed = over.Speed
 	}
 	if over.Effort != "" {
 		base.Effort = over.Effort
@@ -356,6 +360,7 @@ func (s *Service) modelUsable(ctx context.Context, b ModelBinding) bool {
 
 // modelBindingFingerprint changes when what the binding runs on does (the provider's settings, the key sealed anew).
 func (s *Service) modelBindingFingerprint(ctx context.Context, b ModelBinding) string {
+	b.Speed = ""          // a start preference never changes execution identity
 	b.ConfigDir = ""      // where new conversations start, not what this binding runs on (#4633)
 	b.PermissionMode = "" // applies to new starts/conversations, does not restart running ones
 	raw, _ := json.Marshal(b)
@@ -366,6 +371,7 @@ func (s *Service) modelBindingFingerprint(ctx context.Context, b ModelBinding) s
 	if name, ok := strings.CutPrefix(b.Provider, "launcher."); ok {
 		for _, l := range s.storedLaunchers(ctx) {
 			if l.Name == name {
+				l.Speed = ""
 				v, _ := json.Marshal(l)
 				raw = append(raw, v...)
 				break
