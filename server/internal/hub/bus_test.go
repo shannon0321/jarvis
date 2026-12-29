@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -553,4 +554,86 @@ func TestBusFromTheInternet(t *testing.T) {
 	requireCode(t, securityRequest(mux, "GET", bus.Path, "jb_wrong", "", "198.51.100.1:1", true), 401, "")
 	requireCode(t, securityRequest(mux, "GET", bus.Path, "jb_wrong", "", "198.51.100.1:1", true), 429, "rate_limited")
 	requireCode(t, securityRequest(mux, "GET", bus.Path, "jb_wrong", "", "127.0.0.1:1", false), 401, "")
+}
+
+// Revoking or replacing a manager detaches its bus connections synchronously (before serveBus exits and runs
+// busEnded), while preserving single-shot disconnect cleanup if no replacement connection takes over first.
+func TestBusHangUpRevokedDetachesCurrentImmediately(t *testing.T) {
+	h, _, _ := newBusHub(t)
+	newConn := func(id, key string) *busConn {
+		c := &busConn{
+			ident:    hubstore.BusIdentity{ID: id, Role: bus.RoleManager, Name: id},
+			proofKey: key,
+			peer:     rpc.New("h", io.Discard),
+			helloed:  make(chan struct{}),
+		}
+		c.closing.Do(func() {}) // keep serveBus teardown under the test's control
+		return c
+	}
+
+	// Case 1: revoked connection detaches before busEnded, pre-hello live conn cannot accept, and busEnded still cleans up.
+	c1 := newConn("m-0b0b0b", "key-old")
+	cPre := newConn("m-0b0b0b", "key-pre")
+	h.bus.mu.Lock()
+	h.bus.live = map[*busConn]struct{}{c1: {}, cPre: {}}
+	h.bus.current = map[string]*busConn{"m-0b0b0b": c1}
+	h.bus.mu.Unlock()
+	defer func() {
+		h.bus.mu.Lock()
+		clear(h.bus.live)
+		h.bus.mu.Unlock()
+	}()
+
+	h.busHangUp("m-0b0b0b", bus.CloseRevoked, "its token was revoked")
+	if got := h.busConnOf("m-0b0b0b"); got != nil {
+		t.Fatalf("busConnOf after CloseRevoked = %v, want nil", got)
+	}
+	if got := h.busProofKey("m-0b0b0b"); got != "" {
+		t.Fatalf("busProofKey after CloseRevoked = %q, want empty", got)
+	}
+	if h.busCurrent(c1) {
+		t.Fatal("revoked connection still reported as current")
+	}
+	if err := h.busAccept(t.Context(), cPre, busPresence{}); err == nil {
+		t.Fatal("pre-hello connection accepted after CloseRevoked")
+	}
+	h.busEnded(cPre)
+	h.busEnded(c1)
+	if !h.extLost.recently("m-0b0b0b", time.Now()) {
+		t.Fatal("busEnded did not run disconnect cleanup for detached connection")
+	}
+	h.bus.mu.Lock()
+	_, leftover := h.bus.detached["m-0b0b0b"]
+	h.bus.mu.Unlock()
+	if leftover {
+		t.Fatal("detached entry leaked after busEnded")
+	}
+
+	// Case 2: a replacement connection connects after CloseRevoked and before the revoked connection's busEnded runs;
+	// the late busEnded must neither clobber the replacement nor trigger disconnect cleanup.
+	old := newConn("m-0c0c0c", "key-1")
+	fresh := newConn("m-0c0c0c", "key-2")
+	h.bus.mu.Lock()
+	h.bus.live[old] = struct{}{}
+	h.bus.current["m-0c0c0c"] = old
+	h.bus.mu.Unlock()
+
+	h.busHangUp("m-0c0c0c", bus.CloseRevoked, "its token was replaced")
+	h.bus.mu.Lock()
+	h.bus.live[fresh] = struct{}{}
+	h.bus.mu.Unlock()
+	if err := h.busAccept(t.Context(), fresh, busPresence{}); err != nil {
+		t.Fatalf("replacement busAccept: %v", err)
+	}
+	h.busEnded(old)
+	if got := h.busConnOf("m-0c0c0c"); got != fresh {
+		t.Fatalf("busConnOf after stale busEnded = %v, want replacement", got)
+	}
+	if got := h.busProofKey("m-0c0c0c"); got != "key-2" {
+		t.Fatalf("busProofKey after stale busEnded = %q, want key-2", got)
+	}
+	if h.extLost.recently("m-0c0c0c", time.Now()) {
+		t.Fatal("stale busEnded triggered disconnect cleanup after replacement took over")
+	}
+	h.busEnded(fresh)
 }
