@@ -25,5 +25,6 @@
   "effort_max": "Max",
   "effort_max_detail": "Slowest and most careful",
   "codex_effort_minimal": "Minimal",
-  "codex_effort_ultra": "Ultra"
+  "codex_effort_ultra": "Ultra",
+  "codex_effort_persistent": "Persistent"
 }

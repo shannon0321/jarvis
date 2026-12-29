@@ -32,6 +32,7 @@ vi.mock("react-dom", async (original) => ({ ...(await original<typeof import("re
 import { FolderAgentDraft } from "./FolderAgentDraft";
 import { t } from "../i18n";
 import { credentialOwner } from "../lib/api";
+import * as agentStart from "../lib/new-agent";
 import { defaultManager } from "../lib/manager-choice";
 import { resetModelListsForTests } from "../lib/session-models";
 
@@ -82,7 +83,7 @@ describe("FolderAgentDraft New Session layout", () => {
           return new Response(JSON.stringify({
             agent: "codex",
             supports_start_effort: true,
-            models: [{ id: "gpt-6.2-sol", name: "6.2 Sol", default: true, default_effort: "low", efforts: ["low", "medium", "high", "xhigh"] }],
+            models: [{ id: "gpt-6.2-sol", name: "6.2 Sol", default: true, default_effort: "low", efforts: ["low", "medium", "high", "xhigh"], speeds: ["standard", "fast", "ultrafast"] }],
           }));
         }
         if (/\/machines\/[^/]+\/launchers(\?|$)/.test(url)) {
@@ -165,6 +166,25 @@ describe("FolderAgentDraft New Session layout", () => {
     act(() => host.querySelector<HTMLElement>('[data-folder="/workspace/gamma"]')!.click());
     expect(folder().title).toBe("laptop\n/workspace/gamma");
     expect(host.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("passes the speed selected in the model panel to the new Agent", async () => {
+    const start = vi.spyOn(agentStart, "launchAgent").mockReturnValue("fixture-launch");
+    try {
+      await draw();
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-model-pill]")!.click());
+      await act(async () => vi.dynamicImportSettled());
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-panel-speed="ultrafast"]')!.click());
+      const area = host.querySelector<HTMLTextAreaElement>("[data-composer-input]")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "Review the sample.");
+        area.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-testid=composer-send]")!.click());
+      expect(start).toHaveBeenCalledWith(expect.objectContaining({ launcher: "codex", displayModel: "gpt-6.2-sol", speed: "ultrafast" }), { replace: true });
+    } finally {
+      start.mockRestore();
+    }
   });
 
   it("gives a finger 44 px on every choice in the card", async () => {

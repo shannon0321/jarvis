@@ -10,7 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { agentName } from "../../lib/agent-kind";
-import { NEW_CONVERSATION, pickedEffort, pickedFast, pickedLauncher, pickedModel, pickEffort, pickFast, pickLauncher, pickModel } from "../../lib/assistant-chat";
+import { NEW_CONVERSATION, pickedEffort, pickedFast, pickedLauncher, pickedModel, pickedServiceTier, pickEffort, pickFast, pickLauncher, pickModel } from "../../lib/assistant-chat";
 import { panelSections } from "../../lib/model-panel";
 import { parseAPIError } from "../../lib/api-errors";
 import { requestModelPicker } from "../../lib/model-switch";
@@ -51,8 +51,10 @@ const claudeList = { agent: "claude", models: [
   { id: "haiku", name: "Haiku 5.5", resolved: "claude-haiku-5-5", efforts: ["low", "high"] },
 ] };
 const codexList = { agent: "codex", models: [
-  { id: "gpt-fast", name: "GPT Fast", efforts: ["low", "high"], service_tiers: [{ id: "default", name: "Standard" }, { id: "priority", name: "Fast" }] },
+  { id: "gpt-fast", name: "GPT Fast", efforts: ["low", "high"], speeds: ["standard", "fast"], service_tiers: [{ id: "default", name: "Standard" }, { id: "priority", name: "Fast" }] },
   { id: "gpt-standard", name: "GPT Standard", efforts: ["low", "high"] },
+  { id: "gpt-ultra", name: "GPT Ultra", default: true, efforts: ["low", "high"], speeds: ["standard", "fast", "ultrafast"] },
+  { id: "gpt-hosted", name: "Hosted GPT", efforts: ["low", "high"], service_tiers: [{ id: "priority", name: "Fast" }, { id: "ultrafast", name: "Ultrafast" }] },
 ] };
 const sharedLaunchers = launcherFixture.cases[0];
 let machine = 0;
@@ -262,7 +264,7 @@ describe("a Persona chat on a hub that keeps picks", () => {
   });
 
   it("Codex's Fast goes through the speed request", async () => {
-    await show(chat({ agent: "codex", service_tiers: [{ id: "default", name: "Standard" }, { id: "priority", name: "Fast" }] }));
+    await show(chat({ agent: "codex", launcher: "codex", model: "gpt-fast", capabilities: { send: true }, service_tiers: [{ id: "default", name: "Standard" }, { id: "priority", name: "Fast" }] }));
     await open();
     expect(await act(() => panel.props!.onApplyCurrent!({ fast: true }))).toBe(true);
     expect(calls.filter((c) => c.url.endsWith("/modes")).map((c) => c.body)).toEqual([{ service_tier: "priority" }]);
@@ -375,6 +377,35 @@ describe("an older hub and the new-conversation page", () => {
     expect(await act(() => panel.props!.onPick({ provider: "codex", model: "gpt-standard" }))).toBe(true);
     expect(panel.props!.state.current).toEqual({ provider: "codex", model: "gpt-standard" });
     expect(pickedFast()).toBe(false);
+  });
+
+  it("pins the catalog default with a draft speed instead of inheriting the configured model", async () => {
+    defaultSetup = { provider: "codex", model: "gpt-standard", effort: "low" };
+    await show(undefined);
+    await open();
+    expect(await act(() => panel.props!.onPick({ provider: "codex", model: "gpt-ultra", speed: "ultrafast" }))).toBe(true);
+    expect(pickedModel(NEW_CONVERSATION)).toBe("gpt-ultra");
+    expect(pickedServiceTier()).toBe("ultrafast");
+  });
+
+  it("keeps the running model's tiers out of a different pending model's setup", async () => {
+    await show(chat({ agent: "codex", launcher: "codex", model: "gpt-ultra", capabilities: { send: true },
+      service_tiers: [{ id: "priority", name: "Fast" }, { id: "ultrafast", name: "Ultrafast" }],
+      service_tier: "ultrafast", model_pick: { launcher: "codex", model: "gpt-hosted" } }));
+    await open();
+    expect(panel.props!.state.current?.model).toBe("gpt-hosted");
+    expect(panel.props!.currentSpeed).toBeUndefined();
+    expect(host.querySelector("[data-pill-speed]")).toBeNull();
+  });
+
+  it("does not offer native speed metadata for a hosted first turn", async () => {
+    defaultSetup = { provider: "codex", model: "gpt-hosted", effort: "low" };
+    await show(undefined);
+    await open();
+    expect(panel.props!.currentSpeed).toBeUndefined();
+    expect(await act(() => panel.props!.onApplyCurrent!({ fast: true }))).toBe(false);
+    expect(await act(() => panel.props!.onPick({ provider: "codex", model: "gpt-hosted", speed: "ultrafast" }))).toBe(true);
+    expect(pickedServiceTier()).toBeUndefined();
   });
 
   it("a Fast-only choice pins the displayed launcher, model and effort for a cleared main", async () => {

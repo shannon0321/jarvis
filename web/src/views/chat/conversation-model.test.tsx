@@ -25,7 +25,7 @@ const panel = vi.hoisted(() => ({ props: null as ModelPanelProps | null }));
 vi.mock("../../ui/model-panel/ModelPanel", () => ({
   ModelPanel: (p: ModelPanelProps) => {
     panel.props = p;
-    return <div data-testid="panel">{p.currentExtra}</div>;
+    return <div data-testid="panel">{p.header}{p.currentSpeed?.(() => {})}{p.currentExtra}</div>;
   },
 }));
 const toast = vi.hoisted(() => vi.fn());
@@ -287,25 +287,28 @@ describe("what an Agent runs on", () => {
   });
 
   it("a Codex thread: its own rows say why, its effort and Fast apply through the flyout, the speed only after the push", async () => {
-    const codex = agent({ agent: "codex", source_kind: "codex_app_server", launcher: "cx", capabilities: { send: true }, model: "gpt-5.5", efforts: ["low", "medium", "high"], service_tiers: [{ id: "default", name: "Standard" }, { id: "priority", name: "Fast" }] });
+    const codex = agent({ agent: "codex", source_kind: "codex_app_server", launcher: "cx", capabilities: { send: true }, model: "gpt-5.5", effort: "medium", efforts: ["low", "medium", "high"], service_tier: "default", service_tiers: [{ id: "default", name: "Standard" }, { id: "priority", name: "Fast" }] });
     await show(codex);
     expect(requestModelPicker(`mac-${machine}/s1`)).toBe(false); // no model switch: `/model` goes as text
     await open();
     expect(provider("cx").unavailable).toBe(t("chat-modelpanel.model_fixed", { agent: "Codex" }));
     expect(panel.props!.state.recommended).toEqual([]);
     expect(provider("cx").models![0]).toMatchObject({ id: "gpt-5.5", efforts: ["low", "medium", "high"], fast: true });
-    expect(await act(() => panel.props!.onApplyCurrent!({ fast: true }))).toBe(true);
+    expect(host.querySelector('[data-panel-speed="fast"]')).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-panel-speed="fast"]')!.click());
     expect(modes()).toEqual([{ service_tier: "priority" }]);
-    expect(getSession(codex.machine_id, "s1")?.service_tier).toBeUndefined();
+    expect(getSession(codex.machine_id, "s1")?.service_tier).toBe("default");
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-panel-speed="standard"]')!.click());
+    expect(modes()).toEqual([{ service_tier: "priority" }, { service_tier: "default" }]);
     expect(await act(() => panel.props!.onApplyCurrent!({ effort: "low" }))).toBe(true);
-    expect(modes()).toEqual([{ service_tier: "priority" }, { effort: "low" }]);
+    expect(modes()).toEqual([{ service_tier: "priority" }, { service_tier: "default" }, { effort: "low" }]);
     // Standard back from Fast, once the session's push says it runs Fast (the speed is sent only when it changes)
     const fast = { ...getSession(codex.machine_id, "s1")!, service_tier: "priority" };
     upsertSession(fast);
     act(() => root.render(<AgentModelPill session={fast} />));
     await flush();
     calls.length = 0;
-    await act(() => panel.props!.onApplyCurrent!({ fast: false }));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-panel-speed="standard"]')!.click());
     expect(modes()).toEqual([{ service_tier: "default" }]);
   });
 

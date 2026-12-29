@@ -3,6 +3,7 @@
 // (favorites, recent setups, per-model customizations). The panel (ui/model-panel/ModelPanel.tsx) draws them; each chat
 // kind builds them from its own sources (an Agent: its computer's launchers; a Persona chat: the assistant's list).
 import { matches } from "./launcher-models";
+import type { ModelSpeed } from "./model-speed";
 import { cleanModelId, validModelId } from "./model-id";
 import { isCurrentModel } from "./model-switch";
 import type { ModelCatalogEntry } from "./types";
@@ -39,6 +40,7 @@ export interface PanelModel {
   defaultEffort?: string;
   /** A Fast (priority) speed exists for this model on this engine. */
   fast?: boolean;
+  speeds?: readonly string[];
   /** Context window in tokens, when known. */
   context?: number;
   /** Exact catalog reference price, when known. */
@@ -95,6 +97,7 @@ export interface PanelConfig {
   model: string;
   effort?: string;
   fast?: boolean;
+  speed?: ModelSpeed;
 }
 
 /** What the chat runs and may switch to right now. */
@@ -131,6 +134,7 @@ export interface PanelFavorite extends PanelConfig {
 export interface PanelOverride {
   effort?: string;
   fast?: boolean;
+  speed?: ModelSpeed;
 }
 
 /** Overrides by `overrideKey(provider, model)`. */
@@ -141,15 +145,20 @@ export const RECENT_MAX = 5;
 
 export const overrideKey = (provider: string, model: string) => `${provider}\n${model}`;
 
-/** A setup without empty parts: no effort rather than "", no Fast rather than false. */
+/** Reads legacy Fast favorites and current explicit speed choices. */
+export function configSpeed(setup: Pick<PanelConfig, "fast" | "speed">): ModelSpeed | undefined {
+  return setup.speed ?? (setup.fast === undefined ? undefined : setup.fast ? "fast" : "standard");
+}
+
+/** A setup without empty parts. Preserve the legacy Fast encoding on disk. */
 export function cleanSetup(c: PanelConfig): PanelConfig {
-  return { provider: c.provider, model: c.model, ...(c.effort ? { effort: c.effort } : {}), ...(c.fast ? { fast: true } : {}) };
+  return { provider: c.provider, model: c.model, ...(c.effort ? { effort: c.effort } : {}), ...((c.speed === "ultrafast" || c.speed === "standard") ? { speed: c.speed } : configSpeed(c) === "fast" ? { fast: true } : {}) };
 }
 
 /** The same setup: provider, model, effort and Fast all alike (an unset part and an empty one are alike). */
 export function sameSetup(a: PanelConfig | null | undefined, b: PanelConfig | null | undefined): boolean {
   if (!a || !b) return false;
-  return a.provider === b.provider && a.model === b.model && (a.effort || "") === (b.effort || "") && Boolean(a.fast) === Boolean(b.fast);
+  return a.provider === b.provider && a.model === b.model && (a.effort || "") === (b.effort || "") && (configSpeed(a) ?? "standard") === (configSpeed(b) ?? "standard");
 }
 
 /** Favorites with `config` saved as a copy at the end; an identical setup already saved is not saved twice. */
@@ -182,7 +191,8 @@ export function setOverride(all: PanelOverrides, provider: string, model: string
   const merged: PanelOverride = { ...all[k], ...patch };
   const next: PanelOverride = {};
   if (merged.effort) next.effort = merged.effort;
-  if (merged.fast !== undefined) next.fast = merged.fast;
+  if (merged.speed) next.speed = merged.speed;
+  else if (merged.fast !== undefined) next.fast = merged.fast;
   const out = { ...all };
   if (Object.keys(next).length) out[k] = next;
   else delete out[k];
@@ -224,8 +234,10 @@ export function rowSetup(provider: Pick<PanelProvider, "id" | "models"> & { engi
   const currentEffort = state.currentEffortDisplayOnly ? undefined : current?.effort;
   const effort = now ? (state.starting ? takes(model, currentEffort) : currentEffort) : takes(model, override?.effort);
   // what runs is what runs: an unset Fast on the running model is Standard, not "unknown, take the override"
-  const fast = model.fast ? (now ? current?.fast : override?.fast) : undefined;
-  return cleanSetup({ provider: provider.id, model: model.id, effort, fast });
+  const saved = now ? current : override;
+  const speed = saved && configSpeed(saved);
+  return cleanSetup({ provider: provider.id, model: model.id, effort,
+    speed: speed && (model.speeds?.includes(speed) || model.fast && speed === "fast") ? speed : undefined });
 }
 
 /** A saved copy (a favorite, a recent entry) as it applies to the model now: an effort the model no longer takes and a
@@ -234,7 +246,8 @@ export function copySetup(copy: PanelConfig, model: PanelModel, listed: boolean)
   if (!listed) return cleanSetup(copy);
   const setup = cleanSetup({ provider: copy.provider, model: model.family && model.aliases?.includes(copy.model) ? copy.model : model.id, effort: takes(model, copy.effort) });
   // A saved setup without Fast explicitly restores Standard, even over a faster default.
-  if (model.fast) setup.fast = Boolean(copy.fast);
+  if (copy.speed && model.speeds?.includes(copy.speed)) setup.speed = copy.speed;
+  else if (model.fast || model.speeds?.includes("fast")) setup.fast = configSpeed(copy) === "fast";
   return setup;
 }
 
@@ -390,7 +403,7 @@ export function panelSections({ providers, state, view: chosen, query, favorites
       const setup = copySetup(c, r.model, r.listed);
       const starred = favorites.find((f) => f.provider === setup.provider && isCurrentModel(r.model, f.model) && sameSetup(copySetup(f, r.model, r.listed), setup));
       const now = state.current;
-      const current = Boolean(now) && runsNow(r.provider, r.model, now) && (setup.effort || "") === (now?.effort || "") && Boolean(setup.fast) === Boolean(now?.fast);
+      const current = Boolean(now) && runsNow(r.provider, r.model, now) && (setup.effort || "") === (now?.effort || "") && (configSpeed(setup) ?? "standard") === (now ? configSpeed(now) ?? "standard" : undefined);
       rows.push({ key: `recent:${i}`, kind: "recent", provider: r.provider, model: r.model, setup, starredUid: starred?.uid, current, customized: false });
     }
     return rows.length ? [{ key: "recent", kind: "recent", rows }] : [];

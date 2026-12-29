@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
-	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -78,6 +78,10 @@ func (s *Service) wireStartSpeed(ctx context.Context, machine string, params map
 	return nil
 }
 
+func (a startAgent) hasNativeStartSpeeds() bool {
+	return !runtimeSource(a.source) || harnesspolicy.IsCodexCompanion(a.source, a.agent)
+}
+
 // checkStartSpeed refuses unsupported faster choices before an approval card or
 // start. An unknown agent is checked again by the node rather than guessed here.
 func checkStartSpeed(params map[string]any, agent startAgent, resume string) error {
@@ -91,13 +95,11 @@ func checkStartSpeed(params map[string]any, agent startAgent, resume string) err
 	if resume != "" {
 		return i18n.ErrEnglish("assistant-tasks.speed_resume", i18n.Args{"speed": i18n.Verbatim(strconv.Quote(speed))})
 	}
-	source := compat.Source(agent.source)
-	terminal := source == "" || source == "zshrc" || source == "path" || source == "persona" || source == "builtin"
-	if !terminal || agent.agent != "" && !proto.SpeedSupported(agent.agent, speed) {
+	if !agent.hasNativeStartSpeeds() || agent.agent != "" && !proto.SpeedSupported(agent.agent, speed) {
 		launcher, _ := params["launcher"].(string)
 		kind := agent.agent
 		if kind == "" {
-			kind = source
+			kind = proto.CanonicalLauncherSource(agent.source)
 		}
 		return i18n.ErrEnglish("assistant-tasks.speed_unsupported", i18n.Args{
 			"launcher": i18n.Verbatim(strconv.Quote(launcher)), "kind": i18n.Verbatim(kind), "speed": i18n.Verbatim(strconv.Quote(speed)),

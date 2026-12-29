@@ -4,10 +4,10 @@
 // assistant's computer can run Persona chats on; its panel says whether the chat follows the default.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
-import { dropPick, launcherOffered, pickFast, usePickedEffort, usePickedFast, usePickedLauncher, usePickedModel } from "../../lib/assistant-chat";
+import { dropPick, launcherOffered, pickServiceTier, usePickedEffort, usePickedServiceTier, usePickedLauncher, usePickedModel } from "../../lib/assistant-chat";
 import { ASSISTANT_MODEL_PICK_FEATURE, ASSISTANT_START_SERVICE_TIER_FEATURE, assistantPickKey, assistantPillView, assistantSetup, choosesLevel, type AssistantChat, type AssistantSetup } from "../../lib/assistant-models";
 import { isMainSession } from "../../lib/conversation-role";
-import { modelSupportsFast } from "../../lib/launcher-models";
+import { startSpeedOptions, speedForServiceTier } from "../../lib/model-speed";
 import { onModelPicker, requestModelPicker, sessionLauncher } from "../../lib/model-switch";
 import { launchModelForSession } from "../../lib/new-agent";
 import { launcherTitle } from "../../lib/provider-names";
@@ -160,7 +160,7 @@ export function useAssistantModel(session: Session | undefined, mainStart = fals
   const picked = usePickedLauncher(key);
   usePickedModel(key);
   usePickedEffort(key);
-  const tier = usePickedFast();
+  const tier = usePickedServiceTier();
   const { info } = assistantLaunchers(mid);
   // the computer's default and what can run a Persona chat: once for the pill, again behind it on each opening
   useEffect(() => {
@@ -189,12 +189,13 @@ export function useAssistantModel(session: Session | undefined, mainStart = fals
   useEffect(() => {
     if (session || tier === undefined) return;
     if (!startServiceTier) {
-      pickFast();
+      pickServiceTier();
       return;
     }
     const list = modelList(mid, setup.provider, "assistant").list;
     if (!list) return;
-    if (!modelSupportsFast(currentModelRow(list.models, setup.model))) pickFast();
+    const speed = speedForServiceTier(tier);
+    if (!speed || !startSpeedOptions(currentModelRow(list.models, setup.model)?.speeds).includes(speed)) pickServiceTier();
   }, [key, mid, session, setup.provider, setup.model, tier, startServiceTier, version]);
   useEffect(() => {
     if (mid && setup.provider) void readModels(mid, setup.provider, { purpose: "assistant", first: true });

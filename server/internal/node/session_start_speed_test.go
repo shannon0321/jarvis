@@ -319,3 +319,21 @@ func TestClaudeFastSpeedFunctionWithoutZsh(t *testing.T) {
 		}
 	})
 }
+
+func TestHostedCodexTierIsNotAdvertisedForStarts(t *testing.T) {
+	n, _ := runtimeNode(t)
+	hello := paseoHello()
+	hello["launchers"] = []map[string]any{{"name": "codex-ferry", "agent": "codex", "models": []proto.AgentModel{
+		{ID: "fixture", Name: "Fixture", ServiceTiers: []proto.ServiceTier{{ID: "priority", Name: "Fast"}}},
+	}}}
+	dialRuntime(t, n, hello)
+
+	catalog, err := n.launcherModelChannel(t.Context(), "codex-ferry", "codex", false)
+	if err != nil || len(catalog.Models) != 1 {
+		t.Fatalf("hosted model catalog = %+v, %v", catalog, err)
+	}
+	model := catalog.Models[0]
+	if len(model.Speeds) != 0 || len(model.ServiceTiers) != 1 {
+		t.Fatalf("hosted model should keep its native tiers without advertising Persona start speeds: %+v", model)
+	}
+}

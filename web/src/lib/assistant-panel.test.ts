@@ -74,8 +74,8 @@ describe("the setup a Persona chat's next message runs on", () => {
     expect(assistantSetup(running, info)).toEqual({ provider: "codex", model: "gpt-5.5", effort: "medium", source: "own" });
     expect(assistantPillView(running, assistantSetup(running, info), info, listOf("codex"))).toMatchObject({ engine: "codex", provider: "codex", model: "5.5" });
     const fastRunning = chat({ isMain: true, session: session({ agent: "codex", launcher: "codex", model: "gpt-5.5", service_tier: "priority" }) });
-    expect(assistantSetup(fastRunning, info)).toEqual({ provider: "codex", model: "gpt-5.5", effort: "medium", fast: true, source: "own" });
-    expect(assistantPillView(fastRunning, assistantSetup(fastRunning, info), info, listOf("codex"))).toMatchObject({ engine: "codex", model: "5.5", fast: true });
+    expect(assistantSetup(fastRunning, info)).toEqual({ provider: "codex", model: "gpt-5.5", effort: "medium", speed: "fast", source: "own" });
+    expect(assistantPillView(fastRunning, assistantSetup(fastRunning, info), info, listOf("codex"))).toMatchObject({ engine: "codex", model: "5.5", speed: "fast" });
     const sameKind = { ...info, def: { provider: "codex" } };
     expect(assistantSetup(running, sameKind)).toEqual({ provider: "codex", model: "gpt-5.5", effort: "medium", source: "default" });
     const sameProviderID = { ...info, launchers: [{ name: "launcher.codex", source: "builtin" }], def: { provider: "launcher.codex" } };
@@ -281,11 +281,11 @@ it("matches a model-less speed binding only to the default row in a new conversa
     { id: "first", name: "First", default: true }, { id: "second", name: "Second" },
   ] } });
   const draft = chat({ session: undefined });
-  expect(resolveSetup(draft, catalog, rows).fast).toBeUndefined();
+  expect(resolveSetup(draft, catalog, rows).speed).toBe("standard");
   pickLauncher(NEW_CONVERSATION, "studio");
   pickModel(NEW_CONVERSATION, "second");
-  expect(resolveSetup(draft, catalog, rows).fast).toBe(true);
+  expect(resolveSetup(draft, catalog, rows).speed).toBe("fast");
   pickFast(false);
-  expect(resolveSetup(draft, catalog, rows).fast).toBeUndefined();
-  expect(resolveSetup(chat({ session: session({ service_tier: "priority" }) }), catalog, rows).fast).toBe(true);
+  expect(resolveSetup(draft, catalog, rows).speed).toBe("standard");
+  expect(resolveSetup(chat({ session: session({ service_tier: "priority" }) }), catalog, rows).speed).toBe("fast");
 });

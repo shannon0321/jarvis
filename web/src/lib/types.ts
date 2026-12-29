@@ -1058,6 +1058,7 @@ export interface UIModelFavorite {
   model: string;
   effort?: string;
   fast?: boolean;
+  speed?: string;
 }
 
 /** The stored document: revision 0 and no prefs until one is saved. */

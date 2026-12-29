@@ -152,7 +152,11 @@ func (d *Domain) putPrefs(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteBodyError(w, err, err)
 		return
 	}
-	doc, err := d.update(r.Context(), body.Revision, func(wire.UIPrefs) wire.UIPrefs { return *body.Prefs })
+	doc, err := d.update(r.Context(), body.Revision, func(previous wire.UIPrefs) wire.UIPrefs {
+		next := *body.Prefs
+		keepFavoriteSpeeds(previous.ModelFavorites, next.ModelFavorites)
+		return next
+	})
 	var bad invalid
 	switch {
 	case errors.Is(err, errStale):

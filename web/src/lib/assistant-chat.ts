@@ -4,6 +4,7 @@
 // messages, sent as `launcher` / `model` with each (POST …/messages), and the hub resumes the conversation on it; it lasts
 // for this page's life, like the app's `assistantLaunchers`. The new-conversation page has its own pick under
 // NEW_CONVERSATION (launcher, model and effort), sent with POST /assistant/conversations.
+import { serviceTierForSpeed } from "./model-speed";
 import { DEFAULT_AGENT_LAUNCHER } from "./harness-capabilities";
 import { useSyncExternalStore } from "react";
 import { t } from "../i18n";
@@ -128,24 +129,28 @@ export function usePickedEffort(key: string): string | undefined {
   return useSyncExternalStore(subscribe, () => efforts.get(key), () => efforts.get(key));
 }
 
-/** The draft inherits until the user explicitly chooses Standard or Fast. */
-let startFast: boolean | undefined;
+/** The draft inherits until the user chooses a native service tier. */
+let startTier: string | undefined;
 
 export function pickedFast(): boolean {
-  return startFast === true;
+  return startTier === serviceTierForSpeed("fast");
 }
 
 export function pickedServiceTier() {
-  return startFast === undefined ? undefined : startFast ? "priority" : "default";
+  return startTier;
 }
 
-export function pickFast(on?: boolean) {
-  startFast = on;
+export function pickServiceTier(tier?: string) {
+  startTier = tier;
   listeners.forEach((l) => l());
 }
 
-export function usePickedFast() {
-  return useSyncExternalStore(subscribe, () => startFast, () => startFast);
+export function pickFast(on?: boolean) {
+  pickServiceTier(on === undefined ? undefined : serviceTierForSpeed(on ? "fast" : "standard"));
+}
+
+export function usePickedServiceTier() {
+  return useSyncExternalStore(subscribe, pickedServiceTier, pickedServiceTier);
 }
 
 // What was picked for one assistant's new conversation came from its catalog: none of it goes to another, even with no pill mounted.
@@ -157,7 +162,7 @@ export function dropPick(key: string) {
   picks.delete(key);
   models.delete(key);
   efforts.delete(key);
-  if (key === NEW_CONVERSATION) startFast = undefined;
+  if (key === NEW_CONVERSATION) startTier = undefined;
   listeners.forEach((l) => l());
 }
 

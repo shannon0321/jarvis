@@ -39,9 +39,9 @@ func wireUIPrefs(t *testing.T, add wireAdder) {
 		return wireBody(t, w, http.StatusOK)
 	}
 	call("PUT", `{"revision":0,"prefs":{"theme":"dark","terminal":{"font_size":15,"cursor_style":"bar"},"diff":{"mode":"split"},`+
-		`"model_favorites":{"agent":[{"uid":"fav-1","provider":"example","model":"example-large","effort":"high"}]}}}`)
+		`"model_favorites":{"agent":[{"uid":"fav-1","provider":"example","model":"example-large","effort":"high","speed":"ultrafast"}]}}}`)
 	add("ui_prefs", "ui_prefs_document", "The browser preferences every app follows: one document with a revision; a field left out is each app's default.", "ui_prefs",
-		call("GET", ""), map[string]any{"/revision": 1, "/prefs/theme": "dark", "/prefs/terminal/font_size": 15, "/prefs/model_favorites/assistant": []any{}},
+		call("GET", ""), map[string]any{"/revision": 1, "/prefs/theme": "dark", "/prefs/terminal/font_size": 15, "/prefs/model_favorites/assistant": []any{}, "/prefs/model_favorites/agent/0/speed": "ultrafast"},
 		"server/internal/assistant/uiprefs/domain.go: Domain.getPrefs", "server/internal/assistantwire/ui_prefs.go: UIPrefsDoc")
 	if len(events) != 1 {
 		t.Fatalf("ui_prefs events: %d", len(events))

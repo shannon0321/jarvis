@@ -33,7 +33,6 @@
   "wt_removed_branch": "Worktree and branch removed",
   "wt_remove_failed": "Couldn’t remove the worktree: {error}",
   "bypass_confirm": "Switch to Full access",
-  "speed_fast": "Fast",
   "header_mode": "Permission mode: {mode}",
   "leave_bypass_confirm": "Switch to {mode}",
   "leave_bypass_detail": "This agent wasn't started with Full access, so it can't be switched back to it from here.",

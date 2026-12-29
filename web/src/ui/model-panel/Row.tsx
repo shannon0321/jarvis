@@ -5,6 +5,8 @@
 // check mark. Enter or Space picks it, ← or a right-click opens its setup flyout. A name cut short shows the model's whole
 // ID as its second line (a touch screen has no tooltip), and a touch screen adds the full ID to the provider's line.
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent } from "react";
+import { configSpeed } from "../../lib/model-panel";
+import { speedTitle } from "../../lib/model-speed";
 import { t } from "../../i18n";
 import { SpeedIcon } from "../icons/SpeedIcon";
 import { priceTier, shownEffort, type PanelRow } from "../../lib/model-panel";
@@ -75,7 +77,8 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, block
   const effort = shownEffort(row.setup, model);
   const tier = priceTier(model.price);
   // what the right side says, in words: "Claude Code · High · Fast"
-  const setupTitle = [agentName(provider.engine, provider.engineLabel), effort && effortTitle(effort), row.setup.fast && t("ui-modelpanel.fast_short")].filter(Boolean).join(" · ");
+  const speed = configSpeed(row.setup);
+  const setupTitle = [agentName(provider.engine, provider.engineLabel), effort && effortTitle(effort), speed && speedTitle(speed)].filter(Boolean).join(" · ");
   const off = Boolean(blocked) || Boolean(frozen);
   // the running model's row stays reachable while picks are off: its Customize still opens the flyout (effort, Fast), so it
   // is not announced as disabled (its pick is a no-op anyway, and Enter does nothing while blocked)
@@ -193,7 +196,8 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, block
           <span className="ml-auto flex shrink-0 items-center">
             <span title={setupTitle} data-row-setup className="flex max-w-[118px] shrink-0 items-center gap-1 truncate text-[12px] text-ink-3">
               {effort && <span className="truncate">{effortTitle(effort)}</span>}
-              {row.setup.fast && <SpeedIcon />}
+              {speed === "fast" && <SpeedIcon />}
+              {speed === "ultrafast" && <span>{speedTitle(speed)}</span>}
             </span>
           </span>
         )}

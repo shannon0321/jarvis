@@ -113,7 +113,15 @@ func (n *Node) launcherModelChannel(ctx context.Context, name, agentType string,
 			}
 		}
 	}
-	return n.nativeHarness(catalog.Agent).Bridge().Models(ctx, catalog)
+	catalog, err = n.nativeHarness(catalog.Agent).Bridge().Models(ctx, catalog)
+	if err != nil || !slices.ContainsFunc(catalog.Models, func(row proto.AgentModel) bool { return len(row.Speeds) > 0 }) || n.fasterStartRoute(name) {
+		return catalog, err
+	}
+	catalog.Models = slices.Clone(catalog.Models)
+	for i := range catalog.Models {
+		catalog.Models[i].Speeds = nil
+	}
+	return catalog, nil
 }
 
 func (n *Node) launcherModels(ctx context.Context, name, agentType string, refresh bool) (proto.LauncherModels, error) {

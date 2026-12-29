@@ -8,25 +8,27 @@
 import { useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, errorText, sessionPath } from "../../lib/api";
-import { assistantPickKey, assistantSetup, ASSISTANT_START_SERVICE_TIER_FEATURE, type AssistantChat, type AssistantSetup } from "../../lib/assistant-models";
+import { assistantPickKey, assistantSetup, assistantSpeedMatches, ASSISTANT_START_SERVICE_TIER_FEATURE, type AssistantChat, type AssistantSetup } from "../../lib/assistant-models";
 import { assistantPanel, assistantPickOf } from "../../lib/assistant-panel";
-import { pickEffort, pickFast, pickLauncher, pickModel } from "../../lib/assistant-chat";
+import { pickEffort, pickFast, pickLauncher, pickModel, pickedServiceTier, pickServiceTier } from "../../lib/assistant-chat";
 import { conversationModelPath, dropConversationPick } from "../../lib/assistant-pick";
-import { modelSupportsFast } from "../../lib/launcher-models";
+import { modelSpeed, serviceTierForSpeed, speedForServiceTier, startSpeedOptions } from "../../lib/model-speed";
 import { useChosenManager } from "../../lib/manager-choice";
-import type { PanelConfig } from "../../lib/model-panel";
+import { configSpeed, type PanelConfig } from "../../lib/model-panel";
 import { usePanelQuotas } from "../../lib/panel-quotas";
 import { TYPED_MODELS_FEATURE } from "../../lib/model-id";
 import { providerTitle } from "../../lib/provider-names";
 import { speedStep } from "../../lib/session-panel";
-import { assistantLaunchers, forgetModel, modelList, readModels, useModelLists } from "../../lib/session-models";
+import { assistantLaunchers, currentModelRow, forgetModel, modelList, readModels, useModelLists } from "../../lib/session-models";
 import { getSession, hubHas, refreshAssistant, upsertSession, useStore } from "../../lib/store";
 import type { ModelPick, Session } from "../../lib/types";
 import { Button, Dialog, toast } from "../../ui/atoms";
-import { ModelPanel } from "../../ui/model-panel/ModelPanel";
+import { SpeedPicker } from "../../ui/SpeedPicker";
+import { ModelPanel, type ModelPanelProps } from "../../ui/model-panel/ModelPanel";
 import { ASSISTANT_SEGMENTS_FEATURE, assistantSwitchNeeded, prepareConversationSwitch, submitConversationSwitch, type ConversationSwitchRequest } from "../../lib/conversation-switch";
 import { LevelMenu } from "./LevelMenu";
 import { setServiceTier } from "./SessionDialogs";
+import { SessionSpeedPicker, sessionSpeedOptions } from "./SessionSpeedPicker";
 
 /** PUT …/model {launcher, model?, effort?, machine_id}: kept for the conversation. Drawn at once; put back, with the hub's
  *  words (out of the computer's scope, gone, another engine than the chat runs, can't run assistant chats…), if it says
@@ -105,12 +107,13 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
   const setup = assistantSetup(chat, info, (name) => modelList(mid, name, "assistant"));
   const engine = chat.session?.agent || "claude";
   const running = Boolean(chat.session?.agent);
-  const fast = Boolean(chat.session?.service_tiers?.some((x) => x.id === "priority"));
-  const fastOn = Boolean(setup.fast);
+  const activeList = modelList(mid, setup.provider, "assistant");
+  const liveSpeeds = chat.session && assistantSpeedMatches(chat.session, setup, activeList) ? sessionSpeedOptions(chat.session) : [];
+  const fast = liveSpeeds.includes("fast");
   const { providers, state } = useMemo(
-    () => assistantPanel(setup, info, (name) => modelList(mid, name, "assistant"), { typed, engine, running, switching: Boolean(canSwitch && chat.kept && chat.session), starting: !chat.session && startServiceTier, fast, fastOn }),
+    () => assistantPanel(setup, info, (name) => modelList(mid, name, "assistant"), { typed, engine, running, switching: Boolean(canSwitch && chat.kept && chat.session), starting: !chat.session && startServiceTier, fast, liveSpeeds }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` stands for what was read
-    [setup.provider, setup.model, setup.effort, setup.fast, info, mid, typed, engine, running, fast, fastOn, startServiceTier, canSwitch, version],
+    [setup.provider, setup.model, setup.effort, setup.speed, info, mid, typed, engine, running, fast, chat.session, startServiceTier, canSwitch, version],
   );
   const latest = () => (chat.session ? (getSession(chat.session.machine_id, chat.session.session_id) ?? chat.session) : undefined);
   const key = assistantPickKey(chat);
@@ -146,18 +149,39 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
     } else if (config.provider !== state.current?.provider || config.model !== state.current.model) {
       return false;
     }
+    const speed = configSpeed(config);
     if (!chat.session) {
-      const row = list?.models.find((m) => m.id === config.model);
-      const fast = startServiceTier && modelSupportsFast(row) ? config.fast : undefined;
-      if (!pick && fast !== undefined) {
-        // A Recent or Favorite can differ from the shown setup only by Fast. Pin every displayed start option anyway:
-        // a cleared main must not revive its carried launcher, model or effort just because assistantPickOf saw no model edit.
-        const pin = assistantPickOf(config, list, null);
+      const row = currentModelRow(list?.models ?? [], config.model);
+      if (speed && startServiceTier && row && startSpeedOptions(row.speeds).includes(speed)) {
+        // A catalog default is a specific model when the user chooses one of its tiers.
+        const pin = pick ?? assistantPickOf(config, list, null);
         if (!pin) return false;
-        keepHere(pin);
+        keepHere({ ...pin, model: pin.model || row.id });
+        pickServiceTier(serviceTierForSpeed(speed));
+      } else if (config.provider !== state.current?.provider || config.model !== state.current.model) {
+        pickServiceTier();
       }
-      if (fast !== undefined || config.provider !== state.current?.provider || config.model !== state.current.model) pickFast(fast);
+    } else if (speed && config.provider === state.current?.provider && config.model === state.current.model) {
+      const session = latest();
+      const step = session && liveSpeeds.includes(speed) && speedStep(session, speed);
+      if (step && "service_tier" in step) return setServiceTier(session, step.service_tier);
     }
+    return true;
+  };
+  const chooseStartSpeed = (now: PanelConfig, value: string) => {
+    if (!value) {
+      pickServiceTier();
+      return true;
+    }
+    const list = modelList(mid, now.provider, "assistant").list;
+    const row = currentModelRow(list?.models ?? [], now.model);
+    const speed = modelSpeed(value);
+    if (!startServiceTier || !speed || !row || !startSpeedOptions(row.speeds).includes(speed)) return false;
+    // Pin the displayed setup so a carried launcher cannot replace it.
+    const pick = assistantPickOf(now, list, null);
+    if (!pick) return false;
+    keepHere({ ...pick, model: pick.model || row.id });
+    pickServiceTier(serviceTierForSpeed(speed));
     return true;
   };
   const onApplyCurrent = async (patch: { effort?: string; fast?: boolean }) => {
@@ -167,17 +191,10 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
     let effortApplied = false;
     if (patch.fast !== undefined) {
       if (!s) {
-        const list = modelList(mid, now.provider, "assistant").list;
-        const row = list?.models.find((m) => m.id === now.model);
-        if (patch.fast && (!startServiceTier || !modelSupportsFast(row))) return false;
-        // Pin the displayed setup so a carried launcher cannot replace it.
-        const pick = assistantPickOf({ ...now, effort: patch.effort ?? now.effort }, list, null);
-        if (!pick) return false;
-        keepHere(pick);
+        if (!chooseStartSpeed({ ...now, effort: patch.effort ?? now.effort }, patch.fast ? "fast" : "standard")) return false;
         effortApplied = patch.effort !== undefined;
-        pickFast(patch.fast);
       } else {
-        const speed = speedStep(s, patch.fast, true);
+        const speed = liveSpeeds.length > 1 && speedStep(s, patch.fast, true);
         if (!(speed && "service_tier" in speed && (await setServiceTier(s, speed.service_tier)))) return false;
       }
     }
@@ -200,6 +217,16 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
   };
   const launcher = info?.launchers.find((l) => l.name === setup.provider);
   const row = providers.find((p) => p.id === setup.provider)?.models?.find((m) => m.id === state.current?.model);
+  const nativeRow = currentModelRow(activeList.list?.models ?? [], setup.model);
+  const draftSpeeds = startServiceTier && !chat.session ? startSpeedOptions(nativeRow?.speeds) : [];
+  const current = state.current;
+  const session = chat.session;
+  const currentSpeed: ModelPanelProps["currentSpeed"] = session && liveSpeeds.length > 1
+    ? (onApplied) => <SessionSpeedPicker session={session} speeds={liveSpeeds} onApplied={onApplied} />
+    : draftSpeeds.length > 1 && current ? (onApplied) => (
+      <SpeedPicker speeds={draftSpeeds} value={speedForServiceTier(pickedServiceTier())} inherited={setup.speed}
+        onChange={(speed) => { if (chooseStartSpeed(current, speed)) onApplied(modelSpeed(speed)); }} />
+    ) : undefined;
   const named = [launcher ? providerTitle(launcher) : setup.provider, row?.name].filter(Boolean).join(" · ");
 
   const confirmSwitch = async () => {
@@ -228,13 +255,14 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
 
   return {
     choices: { providers, state, scope: "assistant" as const, onPick, onApplyCurrent }, launchers: info?.launchers, onReload, onForget,
+    currentSpeed,
     strip: <PickStrip chat={chat} setup={setup} named={named} onBack={back} />,
     engineSwitch: { pick: switchPick, error: switchError, busy: switching, uncertain: switchUncertain, confirm: confirmSwitch, cancel: cancelSwitch },
   };
 }
 
 export function AssistantModelPanel({ chat, mid, anchor, onClose }: ChoiceProps) {
-  const { choices, launchers, onReload, onForget, strip, engineSwitch: { pick: switchPick, error: switchError, busy: switching, uncertain: switchUncertain, confirm: confirmSwitch, cancel: cancelSwitch } } = useAssistantChoices({ chat, mid, onClose });
+  const { choices, launchers, onReload, onForget, strip, currentSpeed, engineSwitch: { pick: switchPick, error: switchError, busy: switching, uncertain: switchUncertain, confirm: confirmSwitch, cancel: cancelSwitch } } = useAssistantChoices({ chat, mid, onClose });
   const quotas = usePanelQuotas(mid, choices.providers, launchers);
   return ( <>
     <ModelPanel
@@ -246,6 +274,7 @@ export function AssistantModelPanel({ chat, mid, anchor, onClose }: ChoiceProps)
       onReload={onReload}
       onForget={onForget}
       header={strip}
+      currentSpeed={currentSpeed}
     />
     <Dialog open={Boolean(switchPick)} title={t("chat-modelpanel.switch_title")} onClose={cancelSwitch}
       footer={<><Button disabled={switching} onClick={cancelSwitch}>{t(switchUncertain ? "ui-atoms.close" : "common.cancel")}</Button><Button disabled={switching} busy={switching} onClick={() => void confirmSwitch()}>{t("chat-modelpanel.switch_confirm")}</Button></>}>

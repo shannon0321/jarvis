@@ -4,6 +4,7 @@
 import { memo, type Ref } from "react";
 import { t } from "../../i18n";
 import { SpeedIcon } from "../../ui/icons/SpeedIcon";
+import { speedTitle } from "../../lib/model-speed";
 import { agentName } from "../../lib/agent-kind";
 import { pillEffort, pillShortName } from "../../lib/model-words";
 import { effortTitle } from "../../lib/session-actions";
@@ -53,12 +54,12 @@ export function ModelPill({ current, next, loading, failed, unknownModel, disabl
   const named = shown.launcherName;
   const launcher = named && ![shown.engine, agentName(shown.engine, shown.engineLabel)].some((engine) => engine && engine.toLowerCase() === named.toLowerCase()) ? named : "";
   const words = (setup: PillSetup) => [
-    agentName(setup.engine, setup.engineLabel), setup.model ?? name, setup.launcherName || setup.provider, setup.effort && effortTitle(setup.effort), setup.fast && t("chat-sessiondialogs.speed_fast"),
+    agentName(setup.engine, setup.engineLabel), setup.model ?? name, setup.launcherName || setup.provider, setup.effort && effortTitle(setup.effort), setup.speed && speedTitle(setup.speed),
   ].filter(Boolean).join(" · ");
   const both = next && t("chat-modelpill.current_and_next", { current: words(current), next: words(next) });
   const moves = next && (next.provider !== current.provider || next.model !== current.model);
   const rises = next && next.effort !== current.effort;
-  const spoken = launcher ? `${launcher} · ${name}` : name;
+  const spoken = [launcher, name, shown.speed && speedTitle(shown.speed)].filter(Boolean).join(" · ");
   const thinking = t("chat-modelpill.effort"), effort = shown.effort && effortTitle(shown.effort);
   return (
     <>
@@ -79,7 +80,8 @@ export function ModelPill({ current, next, loading, failed, unknownModel, disabl
         {launcher && <span data-pill-target title={launcher} className="max-w-[160px] min-w-[3ch] shrink truncate text-ink-3 @max-[520px]/composer:hidden">{launcher} ·</span>}
         <span title={name} data-pill-name className={cx("min-w-0 truncate", compact !== short && "@max-[420px]/composer:hidden")}>{short}</span>
         {compact !== short && <span title={name} data-pill-compact className="hidden min-w-0 truncate @max-[420px]/composer:block">{compact}</span>}
-        {shown.fast && <SpeedIcon />}
+        {shown.speed === "fast" && <SpeedIcon />}
+        {shown.speed && <span data-pill-speed className="shrink-0 text-submeta text-ink-2">{speedTitle(shown.speed)}</span>}
       </BarValue>
       {(shown.effort || onLevel) && (
         <BarValue

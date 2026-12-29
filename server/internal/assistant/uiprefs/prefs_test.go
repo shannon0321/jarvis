@@ -195,3 +195,21 @@ func TestSettingsLeaves(t *testing.T) {
 		t.Fatalf("favourites read back as %#v", got)
 	}
 }
+
+func TestLegacyFavoriteEditKeepsExplicitSpeed(t *testing.T) {
+	h := newHarness(t, newMemStore())
+	put := func(body, expected string) {
+		t.Helper()
+		code, doc := prefsCall(h, "PUT", body)
+		if code != http.StatusOK {
+			t.Fatalf("PUT preferences: %d %v", code, doc)
+		}
+		favorites := doc["prefs"].(map[string]any)["model_favorites"].(map[string]any)["agent"].([]any)
+		if got := favorites[0].(map[string]any)["speed"]; got != expected {
+			t.Fatalf("favorite speed = %v, want %q", got, expected)
+		}
+	}
+	put(`{"revision":0,"prefs":{"model_favorites":{"agent":[{"uid":"a","provider":"example","model":"small","speed":"ultrafast"}]}}}`, "ultrafast")
+	put(`{"revision":1,"prefs":{"model_favorites":{"agent":[{"uid":"a","provider":"example","model":"small","effort":"high"},{"uid":"b","provider":"example","model":"other"}]}}}`, "ultrafast")
+	put(`{"revision":2,"prefs":{"model_favorites":{"agent":[{"uid":"a","provider":"example","model":"small","speed":"standard","effort":"high"}]}}}`, "standard")
+}

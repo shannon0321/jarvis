@@ -25,5 +25,6 @@
   "effort_max": "最高",
   "effort_max_detail": "最慢最仔细",
   "codex_effort_minimal": "极低",
-  "codex_effort_ultra": "超强"
+  "codex_effort_ultra": "超强",
+  "codex_effort_persistent": "持续"
 }

@@ -10,6 +10,8 @@ import (
 	"unicode"
 
 	wire "github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // The document's leaves: each is one choice of the web app, kept under the localStorage key it had there, and one
@@ -178,6 +180,30 @@ func (l leaf) check(v any) error {
 	return nil
 }
 
+// A legacy browser writes the whole list without speed. Keep a speed on the same favorite unless the browser changed
+// its model or legacy Fast choice. An explicit Standard from a current browser clears the faster choice.
+func keepFavoriteSpeeds(previous, next *wire.UIModelFavorites) {
+	if previous == nil || next == nil {
+		return
+	}
+	for _, scope := range [...]struct{ old, current []wire.UIModelFavorite }{
+		{previous.Agent, next.Agent}, {previous.Assistant, next.Assistant},
+	} {
+		for i := range scope.current {
+			row := &scope.current[i]
+			if row.Speed != "" {
+				continue
+			}
+			match := slices.IndexFunc(scope.old, func(old wire.UIModelFavorite) bool {
+				return old.UID == row.UID && old.Provider == row.Provider && old.Model == row.Model && old.Fast == row.Fast
+			})
+			if match >= 0 {
+				row.Speed = scope.old[match].Speed
+			}
+		}
+	}
+}
+
 func checkFavorites(list []wire.UIModelFavorite) error {
 	if len(list) > favoritesMost {
 		return fmt.Errorf("at most %d saved setups", favoritesMost)
@@ -189,6 +215,8 @@ func checkFavorites(list []wire.UIModelFavorite) error {
 			return errors.New("a saved setup has a uid, a provider and a model, each one line")
 		case f.Effort != "" && !plainText(f.Effort, favoriteShort):
 			return errors.New("a saved setup's effort is one word")
+		case !proto.ValidSpeed(f.Speed):
+			return i18n.Err("assistant-models.err_speed")
 		case seen[f.UID]:
 			return fmt.Errorf("uid %q more than once", f.UID)
 		}
@@ -299,7 +327,7 @@ func (l leaf) schema() json.RawMessage {
 	case kindFavorites:
 		setup := map[string]any{"type": "object", "required": []string{"uid", "provider", "model"}, "additionalProperties": false,
 			"properties": map[string]any{"uid": map[string]any{"type": "string"}, "provider": map[string]any{"type": "string"},
-				"model": map[string]any{"type": "string"}, "effort": map[string]any{"type": "string"}, "fast": map[string]any{"type": "boolean"}}}
+				"model": map[string]any{"type": "string"}, "effort": map[string]any{"type": "string"}, "fast": map[string]any{"type": "boolean"}, "speed": map[string]any{"type": "string", "enum": proto.Speeds}}}
 		list := map[string]any{"type": "array", "maxItems": favoritesMost, "items": setup}
 		s = map[string]any{"type": []string{"object", "null"}, "additionalProperties": false,
 			"properties": map[string]any{"agent": list, "assistant": list}}

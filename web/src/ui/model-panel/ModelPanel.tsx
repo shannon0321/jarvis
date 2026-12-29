@@ -3,9 +3,10 @@ import { createPortal } from "react-dom";
 import "./ModelPanel.css";
 import { t } from "../../i18n";
 import {
-  engineChoices, rowBlock, rowCustomizable,
+  engineChoices, modelKey, rowBlock, rowCustomizable,
   type PanelConfig, type PanelProvider, type PanelRow, type PanelScope, type PanelState,
 } from "../../lib/model-panel";
+import type { ModelSpeed } from "../../lib/model-speed";
 import type { LauncherQuotaAnswer } from "../../lib/quota";
 import { navigate } from "../../lib/router";
 import { settingsHref } from "../../lib/settings-href";
@@ -46,6 +47,8 @@ export interface ModelPanelProps {
   quotas?: Readonly<Record<string, LauncherQuotaAnswer>>;
   /** A strip above the search (a Persona chat's "Following the default" / "Picked for this chat", #5033). */
   header?: ReactNode;
+  /** The speed of the current session or draft, independent of the highlighted model row. */
+  currentSpeed?: (onApplied: (speed?: ModelSpeed) => void) => ReactNode;
   /** The overview row for following a default instead of a model of one's own
    *  (New Agent: Model settings › New agent). Checked while `active`; a click applies it, and the panel closes once it did. */
   follow?: {
@@ -68,7 +71,7 @@ export interface ModelPanelProps {
 }
 
 export function ModelPanel(props: ModelPanelProps): ReactNode {
-  const { anchor, onClose, providers, state, scope, quotas, currentExtra, header, follow, engines, onHelp, onConfigure, onForget, onReload, onRecheck, held } = props;
+  const { anchor, onClose, providers, state, scope, quotas, currentExtra, header, currentSpeed, follow, engines, onHelp, onConfigure, onForget, onReload, onRecheck, held } = props;
   const store = usePanelStore(scope);
   const listId = useId();
   const [fly, setFly] = useState<{ key: string; el: HTMLElement; keyboard: boolean } | null>(null);
@@ -79,6 +82,14 @@ export function ModelPanel(props: ModelPanelProps): ReactNode {
   const searching = view.kind === "search";
   const actions = useModelActions(props, store, columns, state, catalog.selectRow);
   const { live, picking, applying, flash } = actions;
+  const recordSpeed = (speed?: ModelSpeed) => {
+    const current = state.current;
+    if (!current) return;
+    const model = providers.find((provider) => provider.id === current.provider)?.models?.find((row) => row.id === current.model);
+    const setup = { ...current, speed, fast: undefined };
+    actions.recordApplied(setup);
+    if (model) store.setOverride(current.provider, modelKey(model), { speed, fast: undefined });
+  };
   const keys = useListNavigation(query, sections, fly?.el, placed, () => {
     if (searchPick) void actions.pick(searchPick);
   });
@@ -150,6 +161,7 @@ export function ModelPanel(props: ModelPanelProps): ReactNode {
           }}
         >
           {header && <div className="shrink-0">{header}</div>}
+          {currentSpeed && <div className="shrink-0 border-b border-line px-3.5 py-2">{currentSpeed(recordSpeed)}</div>}
           <div className="flex shrink-0 items-center gap-2 border-b border-line px-3.5 py-3 text-ink-3">
             <Icon name="search" size={14} className="shrink-0" />
             <input
@@ -197,7 +209,7 @@ export function ModelPanel(props: ModelPanelProps): ReactNode {
             {columns && <LevelColumn row={levelRow} disabled={levelOff} onLevel={(effort) => levelRow && void actions.chooseLevel(levelRow, effort)} />}
           </div>
           <div className="flex shrink-0 items-center gap-2 border-t border-line px-3.5 py-[9px]">
-            {columns && levelRow?.model.fast && (
+            {columns && levelRow?.model.fast && !(currentSpeed && levelRow.current) && (
               <SpeedSegments speeds={["standard", "fast"]} value={levelRow.setup.fast ? "fast" : "standard"} disabled={picking || Boolean(applying) || !rowCustomizable(levelRow, state, live)} onChange={(speed) => void actions.edit(levelRow, { fast: speed === "fast" })} />
             )}
             {columns && levelRow?.kind === "model" && levelRow.current && currentExtra && <div data-panel-extra className="min-w-0">{currentExtra}</div>}
@@ -232,7 +244,7 @@ export function ModelPanel(props: ModelPanelProps): ReactNode {
           engines={engines ? engineChoices(providers, flyRow, state) : undefined}
           onEngine={(choice) => void actions.pickEngine(flyRow, choice)}
           onEffort={(effort) => void actions.edit(flyRow, { effort })}
-          onFast={(on) => void actions.edit(flyRow, { fast: on })}
+          onFast={currentSpeed && flyRow.current ? undefined : (on) => void actions.edit(flyRow, { fast: on })}
           onReset={() => void actions.reset(flyRow)}
           onStar={() => actions.star(flyRow)}
           onClose={closeFly}

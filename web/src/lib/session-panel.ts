@@ -10,12 +10,13 @@
 // effort and speed only. Loaded with the panel, not with the composer.
 import { harnessCapabilities, sessionHarnessBehavior, stagesModelChange } from "./harness-capabilities";
 import { t } from "../i18n";
+import { advertisedSpeeds, serviceTierForSpeed, speedForServiceTier, type ModelSpeed } from "./model-speed";
 import { sessionCan, stateOf } from "./format";
 import { agentId, agentName } from "./agent-kind";
 import { defaultModel, launcherAgent, modelName, typedModelOffered, type AgentModel, type LauncherModels } from "./launcher-models";
 import { launcherBlock, launcherWarning } from "./launcher-health";
 import { validModelId } from "./model-id";
-import { cleanSetup, type PanelConfig, type PanelModel, type PanelProvider, type PanelState } from "./model-panel";
+import { cleanSetup, configSpeed, type PanelConfig, type PanelModel, type PanelProvider, type PanelState } from "./model-panel";
 import { canQueueTerminalEffort, canSwitchModel, isCurrentModel, modelBusy, sessionLauncher } from "./model-switch";
 import { launcherTitle, providerTitle } from "./provider-names";
 import { effortTitle } from "./session-actions";
@@ -34,7 +35,11 @@ function panelModel(m: AgentModel, current: boolean, s: Session, listed = true, 
   if (m.default_effort && (!current || s.effort || authoritative)) out.defaultEffort = m.default_effort;
   if (m.custom) out.custom = true;
   if (m.price) out.price = m.price;
-  if (current && hasFast(s)) out.fast = true;
+  if (current) {
+    const speeds = advertisedSpeeds(s.service_tiers);
+    if (speeds.length > 1) out.speeds = speeds;
+    if (hasFast(s)) out.fast = true;
+  }
   if (current && s.context_window) out.context = s.context_window;
   if (current && stagesModelChange(s)) {
     if (out.efforts.length && (sessionSwitches(s).effort || canSwitchModel(s))) out.effortNote = t("chat-modelpanel.effort_next_turn");
@@ -142,8 +147,9 @@ export function sessionPanel(s: Session, launchers: Launcher[] | undefined, list
 
   const model = row?.id ?? shownModel;
   const shownEffort = s.pending_effort && !s.effort_change_failed ? s.pending_effort : (s.effort || (ownList?.catalog_order ? row?.default_effort : undefined));
+  const activeSpeed = speedForServiceTier(s.service_tier);
   const state: PanelState = {
-    current: model ? cleanSetup({ provider: own, model, effort: shownEffort, fast: s.service_tier === "priority" }) : null,
+    current: model ? cleanSetup({ provider: own, model, effort: shownEffort, speed: activeSpeed === "standard" ? undefined : activeSpeed }) : null,
     // the models that switch at once: the session's own launcher's
     recommended: modelSwitch ? [own] : [],
   };
@@ -199,8 +205,8 @@ export function pickPlan(s: Session, config: PanelConfig, listOf: (launcher: str
     if (!same) steps.push({ model: config.model });
     if (effortChanged && effort) steps.push({ effort });
   }
-  // a saved setup without Fast is Standard (cleanSetup drops `fast: false`)
-  const speed = speedStep(s, Boolean(config.fast));
+  // A saved setup without a speed is Standard, including copies from before the speed field.
+  const speed = speedStep(s, configSpeed(config) ?? "standard");
   if (speed) steps.push(speed);
   return steps;
 }
@@ -229,8 +235,10 @@ function switchPlan(s: Session, config: PanelConfig, list: LauncherModels | null
 /** The speed a setup asks for (Codex's service tier): only where the thread has a Fast speed, and (a pick) only when it
  *  changes. `always`: the flyout's switch, sent whatever the session says: the session learns a speed only from the push
  *  after the agent took it, so Fast on and straight back off must send the second tap too. */
-export function speedStep(s: Session, fast: boolean | undefined, always = false): ModeStep | undefined {
-  if (fast === undefined || !hasFast(s)) return undefined;
-  const tier = fast ? "priority" : "default";
+export function speedStep(s: Session, value: ModelSpeed | boolean | undefined, always = false): ModeStep | undefined {
+  const speed = typeof value === "boolean" ? value ? "fast" : "standard" : value;
+  const supported = advertisedSpeeds(s.service_tiers);
+  if (!speed || supported.length < 2 || !supported.includes(speed)) return undefined;
+  const tier = serviceTierForSpeed(speed);
   return always || tier !== (s.service_tier ?? "default") ? { service_tier: tier } : undefined;
 }

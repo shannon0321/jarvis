@@ -14,9 +14,11 @@ import { onHubEvent } from "./store";
 import type { UIPrefs, UIPrefsDoc } from "./types";
 import { deviceOnly, keepPrefs, keptForm, localPrefs, onDeviceOnly, onUIPrefChange, prefAt, samePref, UI_PREF_PATHS, UI_PREFS_FEATURE, withPref } from "./ui-prefs";
 
+const UI_FAVORITE_SPEED_FEATURE = "ui_model_favorite_speed_v1";
 const RETRIES = 3; // refusals in a row before a change waits for the next hello
 const retry = new ReadRetry(); // a change made while the manager is away goes again by itself
 
+let favoriteSpeed = false;
 let active = false; // the hub has the feature
 let revision = -1; // the hub's document's, as last read or pushed; -1 before any
 let base: UIPrefs = {}; // that document
@@ -28,9 +30,24 @@ let hello = 0; // bumped by each hello: an answer to a read begun before the las
 
 const following = () => active && !deviceOnly();
 
+/** A peer without speed keeps the favorite's identity and legacy fields. Its matching local row owns the extra value. */
+function compatibleFavorites(prefs: UIPrefs, local?: UIPrefs): UIPrefs {
+  if (!prefs.model_favorites || favoriteSpeed && !local) return prefs;
+  const favorites = (scope: "agent" | "assistant") => prefs.model_favorites?.[scope]?.map((saved) => {
+    if (favoriteSpeed && saved.speed) return saved;
+    const own = local?.model_favorites?.[scope]?.find((row) => row.uid === saved.uid &&
+      row.provider === saved.provider && row.model === saved.model && row.fast === saved.fast);
+    if (own?.speed) return { ...saved, speed: own.speed };
+    if (!saved.speed) return saved;
+    const { speed: _, ...legacy } = saved;
+    return legacy;
+  });
+  return { ...prefs, model_favorites: { agent: favorites("agent"), assistant: favorites("assistant") } };
+}
+
 /** The leaves changed here: where this browser's value is not the hub's document's, as it keeps it. */
 function noteDirty() {
-  const local = localPrefs();
+  const local = compatibleFavorites(localPrefs());
   const hub = keptForm(base);
   for (const path of UI_PREF_PATHS) if (!samePref(local, hub, path)) dirty.add(path);
 }
@@ -40,10 +57,16 @@ function take(doc: UIPrefsDoc) {
   revision = doc.revision;
   base = doc.prefs ?? {};
   if (!following()) return;
-  keepPrefs(base, dirty);
-  const local = localPrefs();
+  const merged = compatibleFavorites(base, localPrefs());
+  keepPrefs(merged, dirty);
+  const local = compatibleFavorites(localPrefs());
   const hub = keptForm(base);
   for (const path of [...dirty]) if (samePref(local, hub, path)) dirty.delete(path);
+  if (favoriteSpeed) {
+    for (const path of ["model_favorites.agent", "model_favorites.assistant"]) {
+      if (!samePref(merged, base, path)) dirty.add(path);
+    }
+  }
 }
 
 function send() {
@@ -51,7 +74,7 @@ function send() {
   if (sending) return void (again = true);
   sending = true;
   const at = hello;
-  const local = localPrefs();
+  const local = compatibleFavorites(localPrefs());
   let prefs = base;
   for (const path of dirty) prefs = withPref(prefs, path, prefAt(local, path));
   api<UIPrefsDoc>("/ui/prefs", { method: "PUT", json: { revision: Math.max(revision, 0), prefs } }).then(
@@ -97,7 +120,7 @@ onUIPrefChange(() => {
 onDeviceOnly(() => {
   if (!following()) return;
   dirty.clear();
-  keepPrefs(base);
+  keepPrefs(compatibleFavorites(base, localPrefs()));
 });
 
 onHubEvent("hello", (msg) => {
@@ -105,12 +128,15 @@ onHubEvent("hello", (msg) => {
   retry.reset();
   const features = Array.isArray(msg.features) ? msg.features : [];
   active = features.includes(UI_PREFS_FEATURE);
+  const supportsFavoriteSpeed = features.includes(UI_FAVORITE_SPEED_FEATURE);
+  const speedCapabilityChanged = supportsFavoriteSpeed !== favoriteSpeed;
+  favoriteSpeed = supportsFavoriteSpeed;
   if (!active) {
     revision = -1;
     base = {};
     return;
   }
-  if (isResumed(msg) && revision >= 0) return void send(); // the pushes it missed come again
+  if (isResumed(msg) && revision >= 0 && !speedCapabilityChanged) return void send(); // the pushes it missed come again
   refused = 0;
   void read().then((doc) => {
     if (!doc) return;

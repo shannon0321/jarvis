@@ -17,7 +17,7 @@ import { modelPurpose, type ModelBinding } from "../lib/model-config";
 import { launchAgent } from "../lib/new-agent";
 import { formatFollowDetail, resolveFollowBinding, resolvedStartModel } from "../lib/new-agent-follow";
 import { fullPath, sessionFolders, startFolder } from "../lib/new-agent-folders";
-import { choiceCarries } from "../lib/new-agent-panel";
+import { choiceCarries, startSpeed } from "../lib/new-agent-panel";
 import { keepChoice } from "../lib/compatibility";
 import { whenStarted } from "../lib/new-agent-started";
 import { href, navigate, onLinkClick } from "../lib/router";
@@ -129,6 +129,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
   const hostCurrent = desktopStart || Boolean(pinnedDesktopSource) || (terminalWorkspace?.host || "herdr") === "herdr";
   const followed = followedBinding(picked, configured);
   const models = useModelList(mid, runs);
+  const speed = startSpeed(choice, followed, launcher, models.list);
   const context = useStartContext(true, choice, followed, launcher, models.list);
   const defaultModels = useModelList(mid, configuredProvider);
   const agent = launcherAgent(runs, launchers, models.list);
@@ -146,6 +147,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
     : placeStatus === "loading" || (launcherPinned && !currentOptions && !failed) ? { label: t("common.loading") }
     : !launcherReady ? { label: t("chat-modelpill.failed"), onClick: retryCatalog }
     : context.problem ? { label: context.problem }
+    : speed.blocked ? { label: t("newagent.inherit_speed"), onClick: () => changeChoice({ ...choice, speed: undefined }) }
     : folderMissing ? { label: t("newagent.pick_folder"), onClick: () => setFolderDialogOpen(true) }
     : undefined;
 
@@ -246,6 +248,7 @@ export function FolderAgentDraft({ draft }: { draft: Draft }) {
         displayLauncher: runs || undefined, displayEngine: runs ? agentId(agent) : undefined,
         displayModel: resolvedStartModel({ model: picks.model, followed, launcher, list: models.list }),
         contextPolicy: context.policy,
+        speed: speed.speed,
         launcherDefaultEffort: Boolean(models.list?.supports_start_effort) && Boolean(picked) && !picks.effort || undefined,
         ...target, text: message.text, attachments,
       }, { replace: true });

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
@@ -505,7 +506,8 @@ func TestContextPolicyTierHTTPDistinguishesInvalidSelectionAndStoreFailure(t *te
 }
 
 func TestSpeedSettingsReplay(t *testing.T) {
-	s, _, _, _ := contextReplayService(t)
+	s, f, _, _ := contextReplayService(t)
+	f.launcherList[0].Source = "codex"
 	ctx := t.Context()
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.codex", Model: "fixture-model"})
 	check := func(tier, speed, want string) {
@@ -569,4 +571,40 @@ func TestSpeedSettingsReplay(t *testing.T) {
 		t.Fatalf("reset %d %s", w.Code, w.Body)
 	}
 	check("", "", "")
+}
+
+func TestCodexCompanionStartSpeedReplay(t *testing.T) {
+	s, f, _, _ := contextReplayService(t)
+	f.launcherList = []proto.Launcher{
+		{Name: "codex", Source: "codex", Agent: "codex"},
+		{Name: "codex-ferry", Source: "ferry", Agent: "codex"},
+	}
+	if err := s.store().PutSetting(t.Context(), launchersZshrcKey, map[string][]proto.Launcher{
+		"server": {{Name: "codex-ferry", Source: "path", Agent: "codex"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := s.askLauncherModels(t.Context(), "server", "codex-ferry", false)
+	if err != nil || len(catalog.Models) == 0 || len(catalog.Models[0].Speeds) != 0 {
+		t.Fatalf("hosted Codex must not advertise faster starts through an older node: %+v, %v", catalog, err)
+	}
+	putTierProfiles(t, s, "economy", map[string]ModelTier{
+		"review": {Launcher: "codex", Model: "fixture-model", Speed: "fast"},
+		"deep":   {Launcher: "codex", Model: "fixture-model", Speed: "ultrafast"},
+		"ferry":  {Launcher: "codex-ferry", Model: "fixture-model", Speed: "fast"},
+	}, nil)
+	for _, tc := range []struct{ tier, speed string }{{"review", "fast"}, {"deep", "ultrafast"}, {"ferry", ""}} {
+		t.Run(tc.tier, func(t *testing.T) {
+			params, err := s.AgentStartParams(t.Context(), AgentStartParams{
+				MachineID: "server", Lang: "en", Params: map[string]any{"tier": tc.tier},
+			})
+			if tc.speed == "" {
+				if err == nil || !strings.Contains(err.Error(), "cannot apply speed") {
+					t.Fatalf("unsupported runtime: %v, %v", params, err)
+				}
+			} else if err != nil || params["speed"] != tc.speed {
+				t.Fatalf("expected speed %q on the Node request, got %v, %v", tc.speed, params, err)
+			}
+		})
+	}
 }

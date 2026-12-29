@@ -59,6 +59,7 @@ export function modeTitle(id?: string): string {
 export function effortTitle(id?: string): string {
   if (id === "minimal") return t("lib-session-actions.codex_effort_minimal");
   if (id === "ultra") return t("lib-session-actions.codex_effort_ultra");
+  if (id === "persistent") return t("lib-session-actions.codex_effort_persistent");
   return EFFORTS.find((option) => option.id === id)?.title ?? id ?? "";
 }
 

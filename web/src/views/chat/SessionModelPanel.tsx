@@ -23,6 +23,7 @@ import { ModelPanel } from "../../ui/model-panel/ModelPanel";
 import { EngineSwitchDialog } from "./EngineSwitchDialog";
 import { LevelMenu } from "./LevelMenu";
 import { setServiceTier, useModeSet } from "./SessionDialogs";
+import { SessionSpeedPicker, sessionSpeedOptions } from "./SessionSpeedPicker";
 import { UltracodeSwitchRow } from "./Ultracode";
 
 interface ChoiceProps {
@@ -136,6 +137,7 @@ function useSessionSetup(session: Session, displayModel: string | undefined) {
 export function SessionModelPanel({ session, displayModel, anchor, onClose }: ChoiceProps) {
   const { setup, launchers, onReload, onForget, asking, answer } = useSessionSetup(session, displayModel);
   const ultracode = useStore((s) => ultracodeOffered(session, s.features));
+  const speeds = sessionSpeedOptions(session);
   const quotas = usePanelQuotas(session.machine_id, setup.providers, launchers);
   return (
     <>
@@ -146,6 +148,7 @@ export function SessionModelPanel({ session, displayModel, anchor, onClose }: Ch
         onReload={onReload}
         onForget={onForget}
         quotas={quotas}
+        currentSpeed={speeds.length > 1 ? (onApplied) => <SessionSpeedPicker session={session} speeds={speeds} onApplied={onApplied} /> : undefined}
         currentExtra={ultracode ? <UltracodeSwitchRow session={session} /> : undefined}
         held={asking}
       />

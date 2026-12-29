@@ -7,6 +7,9 @@ import "time"
 // ui_prefs_v1 feature only while the default manager names it; without it the apps keep them in the browser alone.
 const CapabilityUIPrefs = "ui_prefs_v1"
 
+// CapabilityUIFavoriteSpeed allows the preferences document to round-trip explicit model speeds.
+const CapabilityUIFavoriteSpeed = "ui_model_favorite_speed_v1"
+
 // UIPrefsEvent is the apps' message of a change: {type, revision, prefs}, the whole document.
 const UIPrefsEvent = "ui_prefs"
 
@@ -86,4 +89,5 @@ type UIModelFavorite struct {
 	Model    string `json:"model"`
 	Effort   string `json:"effort,omitempty"`
 	Fast     bool   `json:"fast,omitempty"`
+	Speed    string `json:"speed,omitempty"`
 }

@@ -143,6 +143,7 @@
     "assistant_segments",
     "task_input",
     "ui_prefs_v1",
+    "ui_model_favorite_speed_v1",
     "remote_images",
     "assistant_start_service_tier",
     "todo_view",

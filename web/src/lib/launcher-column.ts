@@ -1,5 +1,5 @@
 // The on-demand launcher column reuses the existing setup and family projection (#10249).
-import { panelSections, sameSetup, type SectionsInput, type PanelSection, type PanelRow } from "./model-panel";
+import { configSpeed, panelSections, sameSetup, type SectionsInput, type PanelSection, type PanelRow } from "./model-panel";
 
 /** Launcher-first projection. Preserve row setup and family rules without promoting models out of their launcher. */
 export function launcherSections(
@@ -37,6 +37,7 @@ export function quickPicks(input: Omit<SectionsInput, "view">): PanelRow[] {
   for (const row of saved) {
     const index = rows.findIndex((before) => sameSetup(before.setup, row.setup) ||
       (before.provider.id === row.provider.id && resolved(before) === resolved(row) &&
+        (configSpeed(before.setup) ?? "standard") === (configSpeed(row.setup) ?? "standard") &&
         (nativeDefault(before) || nativeDefault(row))));
     if (index < 0) rows.push(row);
     else if (rows[index].kind === row.kind && nativeDefault(rows[index]) && !nativeDefault(row)) rows[index] = row;

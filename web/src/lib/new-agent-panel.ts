@@ -4,6 +4,7 @@
 // theirs, else the launcher's own), the setup that runs now, what a pick puts in the form and what the pill says. Pure:
 // views/NewAgentModel.tsx draws it, views/NewAgent.tsx holds the form.
 import { t } from "../i18n";
+import { modelSpeed } from "./model-speed";
 import { agentId } from "./agent-kind";
 import {
   cliEfforts, defaultDetail, defaultModel, effortChoices, followedBinding, launcherAgent, modelEffortChoices, modelName, takesEffort, typedModelOffered, type AgentModel, type LauncherModels,
@@ -128,6 +129,7 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, una
       name: runsModel ? t("lib-launcher-models.default_named", { name: runsModel }) : t("lib-launcher-models.default"),
       efforts: effortChoices(list, "", followed, own),
       providerDefault: true,
+      speeds: currentModelRow(all, followed.model || l.model)?.speeds,
     };
     const note = locked || folded?.description;
     if (note) first.description = note;
@@ -141,7 +143,7 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, una
     if (!locked) {
       for (const m of all) {
         if (m === folded) continue;
-        const row: PanelModel = { id: m.id, name: modelName(m), efforts: effortsOf(m), family: m.family, secondary: m.secondary, series: m.series };
+        const row: PanelModel = { id: m.id, name: modelName(m), efforts: effortsOf(m), speeds: m.speeds, family: m.family, secondary: m.secondary, series: m.series };
         if (m.description) row.description = m.description;
         if (m.resolved) row.resolved = m.resolved;
         if (m.aliases?.length) row.aliases = m.aliases;
@@ -172,7 +174,7 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, una
   const list = listOf(runs).list;
   const inheritedEffort = settingsEffort(choice, followed, list);
   const state: PanelState = {
-    current: runs ? cleanSetup({ provider: runs, model: choice.model || DEFAULT_ROW, effort: choice.effort || inheritedEffort }) : null,
+    current: runs ? cleanSetup({ provider: runs, model: choice.model || DEFAULT_ROW, effort: choice.effort || inheritedEffort, speed: modelSpeed(choice.speed) }) : null,
     recommended: [],
     starting: true,
   };
@@ -183,7 +185,8 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, una
 
 /** What a pick puts in the form: the launcher and model (a provider's Default row is no model), the effort. */
 export function formChoice(config: PanelConfig): ModelChoice {
-  return { launcher: config.provider, model: config.model === DEFAULT_ROW ? "" : config.model, effort: config.effort ?? "" };
+  const speed = config.speed ?? (config.fast ? "fast" : undefined);
+  return { launcher: config.provider, model: config.model === DEFAULT_ROW ? "" : config.model, effort: config.effort ?? "", ...(speed ? { speed } : {}) };
 }
 
 export function startSpeed(choice: ModelChoice, followed: ModelBinding, launcher?: Launcher, list?: LauncherModels | null) {
@@ -225,7 +228,7 @@ export function newAgentPill(o: { launchers: Launcher[]; runs: string; list: Mod
   };
   if (model) out.model = model;
   const speed = startSpeed(choice, followed, l, list);
-  if (speed.active === "fast") out.fast = true;
+  if (speed.speeds && speed.speeds.length > 1) out.speed = modelSpeed(speed.active) ?? "auto";
   const compact = (activeId ? listed(list, activeId) : d)?.compact_name;
   if (compact) out.compactModel = compact;
   const effort = takesEffort(list, cliEfforts(agent, l)) ? choice.effort || settingsEffort(choice, followed, list) || modelDefault : "";

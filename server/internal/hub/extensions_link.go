@@ -223,7 +223,7 @@ func (h *Hub) features() []string {
 	if h.defaultManagerNames(assistantwire.CapabilityAssistantSegments) {
 		out = append(out, assistantwire.CapabilityAssistantSegments)
 	}
-	for _, c := range []string{assistantwire.CapabilityTaskInput, assistantwire.CapabilityUIPrefs} {
+	for _, c := range []string{assistantwire.CapabilityTaskInput, assistantwire.CapabilityUIPrefs, assistantwire.CapabilityUIFavoriteSpeed} {
 		if h.defaultManagerNames(c) {
 			out = append(out, c)
 		}
@@ -238,7 +238,7 @@ func (h *Hub) features() []string {
 	for _, f := range h.extReport().Features {
 		switch f {
 		case assistantwire.CapabilityAssistantSegments, featureAgentSessionArchives, featureAgentSessionArchiveClose,
-			assistantwire.CapabilityTaskInput, featureAssistantStartServiceTier, featureSessionsSideFold, featureRemoteImages, featureTodoView, "todo_asks", featureTodoTimeline, assistantwire.CapabilityTodoRows, assistantwire.CapabilityTodosRecent, assistantwire.CapabilityFeedWindow, assistantwire.CapabilityUIPrefs:
+			assistantwire.CapabilityTaskInput, featureAssistantStartServiceTier, featureSessionsSideFold, featureRemoteImages, featureTodoView, "todo_asks", featureTodoTimeline, assistantwire.CapabilityTodoRows, assistantwire.CapabilityTodosRecent, assistantwire.CapabilityFeedWindow, assistantwire.CapabilityUIPrefs, assistantwire.CapabilityUIFavoriteSpeed:
 			continue // only manager hello can promise fleet archives, start speed, the side-session fold, remote images, the To-dos view, its answers and its history, the browser preferences
 		}
 		if !slices.Contains(out, f) {

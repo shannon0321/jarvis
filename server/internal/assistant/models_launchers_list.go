@@ -102,7 +102,7 @@ func machineSource(source string) bool { return source == "zshrc" || source == "
 // configuration (node/runtimes.go) is not.
 func listedRCLauncher(l proto.Launcher) bool {
 	return !proto.IsExternalLauncher(l.Name) && l.Source != proto.ExternalLauncherSource &&
-		(l.Source == "" || machineSource(l.Source) || l.AgentType == "agy")
+		(l.Source == "" || machineSource(l.Source) || l.AgentType == "agy" || harnesspolicy.IsCodexCompanion(l.Source, l.AgentType))
 }
 
 // launcherViews is the whole list: managed first (newest last), then ~/.zshrc ones by name; hidden ones flagged.
@@ -624,6 +624,14 @@ func (s *Service) loadLauncherCatalog(ctx context.Context, machine, name string,
 		policy := modelcatalog.ForLauncher(name, res.Agent).Catalog
 		if res.CatalogFingerprint == "" || policy.ProviderPresets {
 			res = policy.Project(name, res)
+		}
+		if slices.ContainsFunc(res.Models, func(row proto.AgentModel) bool { return len(row.Speeds) > 0 }) {
+			launchers, _ := s.launchersHere(withUnhidden(ctx, name), machine)
+			if l, found := launcherNamed(launchers, name); found && !startAgentOf(l).hasNativeStartSpeeds() {
+				for i := range res.Models {
+					res.Models[i].Speeds = nil
+				}
+			}
 		}
 		return res, nil
 	}

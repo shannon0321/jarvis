@@ -5,6 +5,7 @@
 // settings" row on top goes back to the default, and Claude Code's ultracode switch is in the
 // chosen model's flyout. The panel's data is lib/new-agent-panel.ts.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { modelSpeed } from "../lib/model-speed";
 import { t } from "../i18n";
 import { errorText } from "../lib/api";
 import { checkLauncher, followedBinding, machineLaunchers, type UnavailableLauncher } from "../lib/launcher-models";
@@ -145,13 +146,13 @@ function NewAgentPanel({ mid, launchers, choice, context, runs, configured, unav
   const { providers, state } = useMemo(
     () => newAgentPanel({ launchers, listOf: (name) => modelList(mid, name), choice, configured, runs, unavailable }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` stands for what was read
-    [launchers, mid, choice.launcher, choice.model, choice.effort, configured, runs, unavailable, version],
+    [launchers, mid, choice.launcher, choice.model, choice.effort, choice.speed, configured, runs, unavailable, version],
   );
 
   const speed = startSpeed(choice, followedBinding(runs, configured), launchers.find((l) => l.name === runs), modelList(mid, runs).list);
   const onPick = async (config: PanelConfig) => {
     const next = formChoice(config);
-    if (next.launcher === runs && next.model === choice.model) next.speed = choice.speed;
+    if (!next.speed && next.launcher === runs && next.model === choice.model) next.speed = choice.speed;
     onChoice(next);
     return true;
   };
@@ -174,11 +175,16 @@ function NewAgentPanel({ mid, launchers, choice, context, runs, configured, unav
       onReload={(provider) => void readModels(mid, provider, { refresh: true, first: provider === runs })}
       onForget={onForget}
       onRecheck={onRecheck}
-      header={<>
-        {speed.speeds && <div className="px-3 py-1"><SpeedPicker speeds={speed.speeds} value={speed.speed} inherited={speed.inherited} onChange={(value) => onChoice({ ...choice, speed: value || undefined })} /></div>}
-        {context && (context.options.capability || context.policy || context.options.launcher || context.options.model || context.options.purpose) &&
-        <StartContext context={context} />}
-      </>}
+      currentSpeed={(speed.speeds?.length ?? 0) > 1 ? (onApplied) => (
+        <SpeedPicker speeds={speed.speeds} value={speed.speed} inherited={speed.inherited} onChange={(value) => {
+          onChoice({ ...choice, speed: value || undefined });
+          onApplied(modelSpeed(value));
+        }} />
+      ) : undefined}
+      header={
+        context && (context.options.capability || context.policy || context.options.launcher || context.options.model || context.options.purpose) &&
+        <StartContext context={context} />
+      }
       currentExtra={ultracode}
       follow={follow && { ...follow, onFollow: () => (onFollow(), true) }}
       engines

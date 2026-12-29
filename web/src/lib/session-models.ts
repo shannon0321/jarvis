@@ -9,6 +9,7 @@
 import { companionModelHost, harnessCapabilities, sessionHarnessBehavior, stagesModelChange } from "./harness-capabilities";
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { t } from "../i18n";
+import { speedForServiceTier, type ModelSpeed } from "./model-speed";
 import { ApiError, credentialOwner, errorText, HubTimeoutError, onCredentialChange } from "./api";
 import { agentId, sessionAgent } from "./agent-kind";
 import { modelShort } from "./context-usage";
@@ -446,7 +447,7 @@ export interface PillSetup {
   model?: string;
   compactModel?: string;
   effort?: string;
-  fast?: boolean;
+  speed?: ModelSpeed | "auto";
 }
 
 /** What the pill says: the engine, the launcher and the model the session runs (its list's name for it once read), the
@@ -499,7 +500,8 @@ export function pillView(s: Session, e: ModelList, displayModel?: string): PillV
   if (model) out.model = model;
   if (row?.compact_name) out.compactModel = row.compact_name;
   if (effort) out.effort = effort;
-  if (s.service_tier === "priority") out.fast = true;
+  const speed = speedForServiceTier(s.service_tier);
+  if (speed) out.speed = speed;
   return out;
 }
 

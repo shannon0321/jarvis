@@ -46,13 +46,21 @@ func (n *Node) prepareSessionStartSpeed(speed, launcher, resume string) (string,
 	if !proto.FasterSpeed(speed) {
 		return speed, nil
 	}
-	if proto.IsExternalLauncher(launcher) || isCodexAppLauncher(launcher) {
-		return "", unsupportedStartSpeed(launcher, speed)
-	}
-	if h, _ := n.startRuntime(launcher); h != nil && harness.BuiltinStartRoute(h.builtin) != harness.StartCodex || n.agentKindOf(launcher, "") == agyAgent {
+	if !n.fasterStartRoute(launcher) {
 		return "", unsupportedStartSpeed(launcher, speed)
 	}
 	return speed, nil
+}
+
+// fasterStartRoute checks who owns dispatch before native model metadata can advertise a start speed.
+func (n *Node) fasterStartRoute(launcher string) bool {
+	if proto.IsExternalLauncher(launcher) || isCodexAppLauncher(launcher) {
+		return false
+	}
+	if h, _ := n.startRuntime(launcher); h != nil {
+		return harness.BuiltinStartRoute(h.builtin) == harness.StartCodex
+	}
+	return n.agentKindOf(launcher, "") != agyAgent
 }
 
 // applyStartSpeed resolves the actual terminal dispatch, which can differ from

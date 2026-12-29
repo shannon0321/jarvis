@@ -12,7 +12,7 @@ import (
 func newSpeedProfileService11141(t *testing.T, tierSpeed string) (*Service, *fakeHub, *profileTaskStore) {
 	t.Helper()
 	s, f, st := newProfileTaskService(t)
-	f.launcherList = []proto.Launcher{{Name: "codex", Agent: "codex"}, {Name: "claude", Agent: "claude"}, {Name: "agy", Agent: "agy"}}
+	f.launcherList = []proto.Launcher{{Name: "codex", Source: "codex", Agent: "codex"}, {Name: "claude", Agent: "claude"}, {Name: "agy", Agent: "agy"}}
 	saveTiers(t, s, map[string]ModelTier{"standard": speedTier11141(t,
 		ModelTier{Launcher: "codex", Model: "test-standard", Effort: "high"}, tierSpeed)})
 	return s, f, st

@@ -45,7 +45,7 @@ export function Flyout({ rowEl, panelEl, instead, row, setup, mode, starred, dis
   setupElsewhere?: boolean;
   onEngine?: (choice: EngineChoice) => void;
   onEffort: (effort: string) => void;
-  onFast: (on: boolean) => void;
+  onFast?: (on: boolean) => void;
   onReset: () => void;
   onStar: () => void;
   onClose: () => void;
@@ -106,7 +106,7 @@ export function Flyout({ rowEl, panelEl, instead, row, setup, mode, starred, dis
   }, [row.key]);
 
   const slider = !setupElsewhere && model.efforts.length > 1;
-  const fast = !setupElsewhere && model.fast;
+  const fast = !setupElsewhere && model.fast && onFast;
   // none set and no default known (a Claude Code model for a new Agent): the slider says so rather than sit on the lowest
   const effort = shownEffort(setup, model);
   const name = model.name;
@@ -152,7 +152,7 @@ export function Flyout({ rowEl, panelEl, instead, row, setup, mode, starred, dis
               aria-pressed={Boolean(setup.fast)}
               title={t("ui-modelpanel.fast")}
               aria-label={t("ui-modelpanel.fast")}
-              onClick={() => onFast(!setup.fast)}
+              onClick={() => onFast?.(!setup.fast)}
               className={cx(
                 "ml-auto flex size-7 shrink-0 pointer-coarse:size-11 items-center justify-center rounded-full border transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
                 setup.fast ? "border-transparent bg-fast-tint text-fast" : "border-line-strong text-ink-3 enabled:hover:bg-hover-2",

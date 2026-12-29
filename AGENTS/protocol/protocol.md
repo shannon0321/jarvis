@@ -5082,6 +5082,11 @@ replaces the document; each change raises the revision and is pushed whole as `u
 `ui.<path>` (null unsets it) through the same checks. The web applies the account's values unless the device is set to "this
 device only", and hands its own values to a document that has none.
 
+Model favorites can specify an explicit `speed` when the default manager announces `ui_model_favorite_speed_v1`.
+A browser on an older manager keeps that value locally for the same favorite. When the manager supports speed,
+the value syncs if the account has no explicit choice for that favorite. Reject treating an omitted speed in a
+legacy write as a reset. A current browser can explicitly select Standard.
+
 The user's language (`ui_language_v1`) stays the hub's `user_locale` ([i18n.md](i18n.md)). persona_settings `ui.language`
 and `client_hello.user_locale` set it; every change is pushed as `{"type":"locale","locale"}` and is the `locale` of the next
 `hello`. A client that sends `locale_scope` never moves it by what it shows.

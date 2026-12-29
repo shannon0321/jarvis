@@ -105,10 +105,10 @@ describe("the two values", () => {
   });
 
   it("shows Fast with a small outlined mark and a named tooltip", () => {
-    const host = pill({ current: { ...opus, engine: "codex", model: "5.5", fast: true } });
+    const host = pill({ current: { ...opus, engine: "codex", model: "5.5", speed: "fast" } });
     const mark = modelIn(host).querySelector("[data-speed-icon]")!;
     expect(["width", "height", "fill", "stroke-width", "stroke-linecap"].map((attr) => mark.getAttribute(attr))).toEqual(["12", "12", "none", "1.5", "round"]);
-    expect(modelIn(host).title).toBe(`Codex · 5.5 · gateway · 高 · ${t("chat-sessiondialogs.speed_fast")}`);
+    expect(modelIn(host).title).toBe(`Codex · 5.5 · gateway · 高 · ${t("ui-modelpanel.fast_short")}`);
   });
 
   it("what waits for the next message stands there with a clock, and the tooltip says what runs until then", () => {

@@ -10,6 +10,9 @@ import (
 // a launcher that does not run Claude Code (Agent), else what its name alone stands for.
 func LauncherCLI(l proto.Launcher) string { return cmp.Or(l.AgentType, l.Agent, NamedCLI(l.Name)) }
 
+// IsCodexCompanion identifies a launcher advertised by the native Codex runtime. A hosted Codex CLI has its host as the source.
+func IsCodexCompanion(source, agent string) bool { return source == "codex" && agent == "codex" }
+
 // NamedCLI is the CLI a launcher's name alone stands for: the engine of that name, else Claude Code, which every other
 // launcher runs unless something says otherwise.
 func NamedCLI(name string) string {

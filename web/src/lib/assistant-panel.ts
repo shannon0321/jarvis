@@ -12,8 +12,9 @@ import { t } from "../i18n";
 import { agentId, agentName } from "./agent-kind";
 import { explicitLauncherModel } from "./compatibility";
 import type { AssistantSetup } from "./assistant-models";
-import { defaultModel, modelName, modelSupportsFast, typedModelOffered, type AgentModel, type LauncherModels } from "./launcher-models";
+import { defaultModel, modelName, typedModelOffered, type AgentModel, type LauncherModels } from "./launcher-models";
 import { validModelId } from "./model-id";
+import type { ModelSpeed } from "./model-speed";
 import { launcherWarning } from "./launcher-health";
 import { cleanSetup, type PanelConfig, type PanelModel, type PanelProvider, type PanelState } from "./model-panel";
 import { providerTitle } from "./provider-names";
@@ -29,7 +30,10 @@ function panelModel(m: AgentModel, catalogFast: boolean, supported?: string[]): 
   if (m.resolved) out.resolved = m.resolved;
   if (m.aliases?.length) out.aliases = m.aliases;
   if (m.default_effort) out.defaultEffort = m.default_effort;
-  if (catalogFast && modelSupportsFast(m)) out.fast = true;
+  if (catalogFast) {
+    out.speeds = m.speeds;
+    if (m.speeds?.includes("fast")) out.fast = true;
+  }
   if (m.custom) out.custom = true;
   return out;
 }
@@ -54,6 +58,7 @@ export interface AssistantPanelOptions {
   /** The chat has Codex's Fast speed: the model it runs offers it ("as it runs": on when `fastOn`). */
   fast?: boolean;
   fastOn?: boolean;
+  liveSpeeds?: ModelSpeed[];
 }
 
 /** The panel's providers and state for a Persona chat running `setup`: `info` the computer's launchers for the main chat
@@ -103,11 +108,13 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
   const own = providers.find((p) => p.id === setup.provider);
   const row = own?.models ? currentModelRow(listOf(setup.provider).list?.models ?? [], setup.model) : undefined;
   const model = row?.id ?? setup.model ?? explicitLauncherModel(launchers.find((l) => l.name === setup.provider)?.model);
-  if (o.fast && model && own?.models) own.models = own.models.map((m) => (m.id === model ? { ...m, fast: true } : m));
+  if ((o.fast || o.liveSpeeds?.length) && model && own?.models) {
+    own.models = own.models.map((m) => m.id === model ? { ...m, fast: o.fast, speeds: o.liveSpeeds } : m);
+  }
   const currentRow = own?.models?.find((m) => m.id === model);
   const canFast = Boolean(currentRow?.fast || o.fast);
   const state: PanelState = {
-    current: model ? cleanSetup({ provider: setup.provider, model, effort: setup.effort || currentRow?.defaultEffort, fast: canFast && Boolean(setup.fast || o.fastOn) }) : null,
+    current: model ? cleanSetup({ provider: setup.provider, model, effort: setup.effort || currentRow?.defaultEffort, fast: canFast && (setup.speed === "fast" || Boolean(o.fastOn)), speed: setup.speed === "ultrafast" && currentRow?.speeds?.includes(setup.speed) ? setup.speed : undefined }) : null,
     recommended: own && !own.unavailable ? [setup.provider] : [],
   };
   return { providers, state };

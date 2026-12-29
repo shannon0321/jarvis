@@ -9,7 +9,8 @@ import { assistantSwitchNeeded } from "./assistant-execution";
 import { agentId, sessionAgent } from "./agent-kind";
 import { explicitLauncherModel } from "./compatibility";
 import { conversationKey, launcherOffered, NEW_CONVERSATION, pickedEffort, pickedServiceTier, pickedLauncher, pickedModel } from "./assistant-chat";
-import { modelSupportsFast, type LauncherDefault } from "./launcher-models";
+import type { LauncherDefault } from "./launcher-models";
+import { startSpeedOptions, modelSpeed, speedForServiceTier, type ModelSpeed } from "./model-speed";
 import { providerTitle } from "./provider-names";
 import { bindingSpeed, currentModelRow, pillModel, type AssistantLaunchers, type ModelList, type PillView } from "./session-models";
 import type { ModelPick, Session } from "./types";
@@ -45,8 +46,8 @@ export interface AssistantSetup {
   provider: string;
   model?: string;
   effort?: string;
-  /** Fast selected for this start, or acknowledged on the running native thread. */
-  fast?: boolean;
+  /** Speed selected for this start, or acknowledged on the running native thread. */
+  speed?: ModelSpeed;
   source: SetupSource;
 }
 
@@ -100,24 +101,34 @@ export function assistantSetup(c: AssistantChat, info: AssistantLaunchers | unde
   const def = c.def === undefined ? info?.def : c.def;
   const launcher = pick?.launcher || def?.provider || c.config;
   const picked = pickedServiceTier();
-  let fast = (s ? s.service_tier : picked) === "priority";
+  let speed = speedForServiceTier(s ? s.service_tier : picked);
   if (!s && !picked && launcher) {
     const rows = listOf(launcher).list?.models ?? [];
     const model = pick?.model || (launcher === def?.provider ? def?.model : undefined);
     const bound = launcher === def?.provider && bindingSpeed(rows, model, def?.model, def?.speed);
-    fast = (bound || info?.launchers.find((l) => l.name === launcher)?.speed) === "fast";
+    const inherited = bound || info?.launchers.find((l) => l.name === launcher)?.speed;
+    speed = modelSpeed(inherited || undefined);
   }
-  if (pick) return { provider: pick.launcher, model: pick.model, effort: pick.effort ?? s?.effort, ...(fast ? { fast: true } : {}), source: "pick" };
+  if (pick) return { provider: pick.launcher, model: pick.model, effort: pick.effort ?? s?.effort, ...(speed ? { speed } : {}), source: "pick" };
   const mismatch = mainChatAgentMismatch(c, info);
-  if (s && mismatch) return { provider: mismatch.actualLauncher, model: s.model, effort: s.effort, ...(fast ? { fast: true } : {}), source: "own" };
+  if (s && mismatch) return { provider: mismatch.actualLauncher, model: s.model, effort: s.effort, ...(speed ? { speed } : {}), source: "own" };
   const fallback = info?.launchers[0]?.name || "";
   if (!s || (c.followsDefault ?? c.isMain)) {
     const provider = def?.provider || c.config || s?.launcher || fallback;
-    return { provider, model: def?.model || (s?.launcher === provider ? s.model : undefined), effort: c.isMain ? def?.effort || s?.effort : s?.effort ?? (def?.effort || undefined), ...(fast ? { fast: true } : {}), source: "default" };
+    return { provider, model: def?.model || (s?.launcher === provider ? s.model : undefined), effort: c.isMain ? def?.effort || s?.effort : s?.effort ?? (def?.effort || undefined), ...(speed ? { speed } : {}), source: "default" };
   }
   // a launcher the list no longer offers is not what the next message runs on: the hub moves the chat to the assistant's
   const own = launcherOffered(info?.launchers ?? null, s.launcher) ? s.launcher : undefined;
-  return { provider: own || c.config || fallback, model: own ? s.model : undefined, effort: s.effort, ...(fast ? { fast: true } : {}), source: "own" };
+  return { provider: own || c.config || fallback, model: own ? s.model : undefined, effort: s.effort, ...(speed ? { speed } : {}), source: "own" };
+}
+
+/** A live speed belongs to the currently applied model, even when a different setup is queued. */
+export function assistantSpeedMatches(s: Session, setup: AssistantSetup, list: ModelList) {
+  if (s.launcher !== setup.provider || !s.model) return false;
+  if (s.model === setup.model) return true;
+  const rows = list.list?.models ?? [];
+  const applied = currentModelRow(rows, s.model);
+  return Boolean(applied && applied === currentModelRow(rows, setup.model));
 }
 
 /** Whether there are levels of thinking to choose from for it: its model lists several, or was typed by hand, and nobody knows which.
@@ -147,6 +158,9 @@ export function assistantPillView(c: AssistantChat, setup: AssistantSetup, info:
   if (model) out.model = model;
   if (row?.compact_name) out.compactModel = row.compact_name;
   if (effort) out.effort = effort;
-  if (setup.fast && (c.session || modelSupportsFast(row))) out.fast = true;
+  const speeds = startSpeedOptions(row?.speeds);
+  if (c.session) {
+    if (assistantSpeedMatches(c.session, setup, e)) out.speed = setup.speed;
+  } else if (speeds.length > 1) out.speed = setup.speed && speeds.includes(setup.speed) ? setup.speed : "auto";
   return out;
 }

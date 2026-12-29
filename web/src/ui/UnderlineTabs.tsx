@@ -129,6 +129,7 @@ export function FloatingSegment<K extends string = string>({
   items,
   value,
   onChange,
+  onReselect,
   ariaLabel,
   size = "xs",
   className,
@@ -137,6 +138,7 @@ export function FloatingSegment<K extends string = string>({
   value: K;
   onChange: (key: K) => void;
   ariaLabel: string;
+  onReselect?: (key: K) => void;
   size?: "xs" | "sm" | "md";
   className?: string;
 }) {
@@ -155,6 +157,7 @@ export function FloatingSegment<K extends string = string>({
           <button
             key={item.key}
             {...radio(i)}
+            onClick={selected && onReselect ? () => onReselect(item.key) : radio(i).onClick}
             className={cx(
               "touch-hit relative z-[1] inline-flex shrink-0 items-center justify-center rounded-chip whitespace-nowrap transition-colors duration-150 outline-none focus-visible:text-ink",
               itemSize,

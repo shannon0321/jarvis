@@ -174,7 +174,7 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/codex/models")) return json({ agent: "codex", models: [
-        { id: "gpt-fast", name: "GPT Fast", efforts: ["low", "high"], service_tiers: [{ id: "default", name: "Standard" }, { id: "priority", name: "Fast" }] },
+        { id: "gpt-fast", name: "GPT Fast", efforts: ["low", "high"], speeds: ["standard", "fast"], service_tiers: [{ id: "default", name: "Standard" }, { id: "priority", name: "Fast" }] },
       ] });
       if (url.includes("/launchers?purpose=assistant")) return json({
         launchers: [described({ name: "codex", source: "builtin", agent: "codex", agent_type: "codex" })],

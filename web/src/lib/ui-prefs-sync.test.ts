@@ -59,7 +59,7 @@ const flush = async () => {
   for (let i = 0; i < 6; i++) await setImmediate();
 };
 
-async function load(features = ["ui_prefs_v1"]) {
+async function load(features = ["ui_prefs_v1", "ui_model_favorite_speed_v1"]) {
   await import("./ui-prefs-sync");
   const prefs = await import("./ui-prefs");
   const hello = async (extra: Record<string, unknown> = {}) => {
@@ -91,13 +91,28 @@ describe("the browser preferences every device follows", () => {
     expect(localStorage.getItem("persona.terminal.cursorStyle")).toBe("bar");
     expect(localStorage.getItem("persona.diff.mode")).toBe("split");
     expect(JSON.parse(localStorage.getItem("persona.modelPanel..agent.favorites")!)).toEqual([
-      { uid: "fav-1", provider: "example", model: "example-large", effort: "high" },
+      { uid: "fav-1", provider: "example", model: "example-large", effort: "high", speed: "ultrafast" },
     ]);
     expect(told).toEqual(expect.arrayContaining(["persona.theme", "persona.terminal.fontSize", "persona.diff.mode"]));
     expect(document.documentElement.classList.contains("dark")).toBe(true); // drawn at once
     // an older push changes nothing
     await push({ ...event, revision: 1, prefs: { theme: "light" } });
     expect(localStorage.getItem("persona.theme")).toBe("dark");
+  });
+
+  it("accepts a newer explicit Standard after a push of Ultrafast", async () => {
+    const { hello, push, prefs } = await load();
+    await hello();
+    await push(event);
+    const first = (event.prefs as UIPrefs).model_favorites!.agent![0];
+    const standard = { ...first, speed: "standard" };
+    hub = { revision: 2, prefs: { model_favorites: { agent: [standard] } } };
+    await push({ type: "ui_prefs", ...hub });
+    expect(JSON.parse(localStorage.getItem("persona.modelPanel..agent.favorites")!)).toEqual([standard]);
+    localStorage.setItem("persona.theme", "dark");
+    prefs.uiPrefChanged();
+    await flush();
+    expect(puts[0]?.prefs.model_favorites?.agent).toEqual([standard]);
   });
 
   it("reads the account's values at the hello over what this browser kept", async () => {
@@ -168,6 +183,23 @@ describe("the browser preferences every device follows", () => {
     await hello();
     expect(puts).toEqual([{ revision: 0, prefs: { theme: "dark", diff: { code_wrap: true },
       model_favorites: { assistant: [{ uid: "a", provider: "example", model: "small" }] } } }]);
+  });
+
+  it("keeps Ultrafast locally when an older manager syncs the same favorite", async () => {
+    const key = "persona.modelPanel..assistant.favorites";
+    const saved = { uid: "a", provider: "example", model: "small" };
+    const local = { ...saved, speed: "ultrafast" };
+    localStorage.setItem(key, JSON.stringify([local]));
+    const { hello } = await load(["ui_prefs_v1"]);
+    await hello();
+    expect(puts).toEqual([{ revision: 0, prefs: { model_favorites: { assistant: [saved] } } }]);
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual([local]);
+    await hello();
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual([local]);
+    expect(puts).toHaveLength(1);
+    await hello({ features: ["ui_prefs_v1", "ui_model_favorite_speed_v1"] });
+    expect(puts[1]).toEqual({ revision: 1, prefs: { model_favorites: { assistant: [local] } } });
+    expect(hub.prefs.model_favorites?.assistant).toEqual([local]);
   });
 
   it("keeps everything here with a hub without the feature", async () => {

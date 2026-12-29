@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  cleanSetup, engineSetup, modelKey, shownEffort,
+  cleanSetup, configSpeed, engineSetup, modelKey, shownEffort,
   type EngineChoice, type PanelConfig, type PanelOverride, type PanelRow,
 } from "../../lib/model-panel";
 import type { ModelPanelProps } from "./ModelPanel";
@@ -47,6 +47,10 @@ export function useModelActions(
     },
     [],
   );
+  const recordApplied = (setup: PanelConfig) => {
+    if (columns && mounted.current) lastApplied.current = setup;
+    else store.pushRecent(setup);
+  };
   const apply = async (run: () => boolean | Promise<boolean>, setup: PanelConfig | null): Promise<boolean> => {
     if (picking) return false;
     setPicking(true);
@@ -56,10 +60,7 @@ export function useModelActions(
     } catch {
       ok = false;
     }
-    if (ok && setup) {
-      if (columns) lastApplied.current = setup;
-      else store.pushRecent(setup);
-    }
+    if (ok && setup) recordApplied(setup);
     if (!mounted.current) return ok;
     setPicking(false);
     if (ok && !columns) onClose();
@@ -92,6 +93,7 @@ export function useModelActions(
   });
 
   const edit = async (row: PanelRow, patch: PanelOverride) => {
+    if (patch.fast !== undefined) patch = { ...patch, speed: undefined };
     if (row.kind === "favorite" && row.favorite) {
       store.updateFavorite(row.favorite.uid, patch);
       return;
@@ -114,7 +116,10 @@ export function useModelActions(
       if (d && row.setup.effort && row.setup.effort !== d) patch.effort = d;
       // no default known: back to none, the model's own (an Agent not started yet; a running one sends nothing for it)
       else if (!d && row.setup.effort) patch.effort = "";
-      if (row.setup.fast) patch.fast = false;
+      if (configSpeed(row.setup) && configSpeed(row.setup) !== "standard") {
+        patch.fast = false;
+        patch.speed = undefined;
+      }
       if (Object.keys(patch).length && !(await applyLive(row, patch))) return;
     }
     store.resetOverride(row.provider.id, modelKey(row.model));
@@ -141,6 +146,6 @@ export function useModelActions(
   const pickFollow = (run: NonNullable<ModelPanelProps["follow"]>["onFollow"]) => apply(run, null);
 
   return {
-    live, picking, applying, flash, pick, pickEngine, pickFollow, star, edit, reset, chooseLevel,
+    live, picking, applying, flash, recordApplied, pick, pickEngine, pickFollow, star, edit, reset, chooseLevel,
   };
 }

@@ -70,6 +70,9 @@ web TypeScript config and checks the client, admin, screen, worker and public-sh
 - Choose a full snapshot, a server summary or a local patch explicitly. Clear omitted fields owned by a server
   projection. Preserve detail outside its scope. Derive row marks and counts from the same published ownership.
   Bind drafts to the question version the owner saw. Apply successful answers even if a later batch fails.
+- Show speed in the model pill and choose it in the model panel. A draft uses the selected model's start speeds, and
+  a running session uses its own advertised service tiers and acknowledged active speed. Reject borrowing speed
+  support from a highlighted row, the model's name or another launcher's catalog.
 - Test observable behavior with real wire samples or synthetic events. Exercise out-of-order HTTP and WS, history
   replacement, two segments, optimistic updates and partial failures. Check loading boundaries on the dependency
   graph. Replace tests tied to a file layout during moves while retaining their behavioral coverage.

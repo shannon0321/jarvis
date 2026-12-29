@@ -25,7 +25,8 @@
               "uid": "fav-1",
               "provider": "example",
               "model": "example-large",
-              "effort": "high"
+              "effort": "high",
+              "speed": "ultrafast"
             }
           ],
           "assistant": []
@@ -36,6 +37,7 @@
     "expected": {
       "accepted": true,
       "fields": {
+        "/prefs/model_favorites/agent/0/speed": "ultrafast",
         "/prefs/model_favorites/assistant": [],
         "/prefs/terminal/font_size": 15,
         "/prefs/theme": "dark",
@@ -64,6 +66,7 @@
               "effort": "high",
               "model": "example-large",
               "provider": "example",
+              "speed": "ultrafast",
               "uid": "fav-1"
             }
           ],
