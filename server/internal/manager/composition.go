@@ -408,11 +408,15 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	// When the north star's recording began (north_star.go).
 	go svc.RecordNorthStarStart(ctx)
 	if o.Ready != nil {
-		o.Ready(func(ctx context.Context) (bool, string) {
-			if why := devs.ReloadBlocker(); why != "" {
-				return false, why
+		o.Ready(func(ctx context.Context) (func() bool, string) {
+			commit, why := bh.Idle(ctx, svc, ext, devs.Resident)
+			if commit == nil {
+				return nil, why
 			}
-			return bh.Idle(ctx, svc, ext, devs.Resident)
+			if why := devs.ReloadBlocker(); why != "" {
+				return nil, why
+			}
+			return commit, ""
 		})
 	}
 	logf("connecting to %s as %s", hub, o.ID)

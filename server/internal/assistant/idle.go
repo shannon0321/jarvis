@@ -8,34 +8,77 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// Idle says whether the manager can stop now without cutting its own work off, and what holds it when not:
-// manager.RunBuiltin asks before the built-in manager's service starts again on a new binary. Its outbox holds
-// nothing back: what it keeps for the hub waits in its database and goes once it runs again.
-type Idle func(ctx context.Context) (idle bool, why string)
+// Idle checks for a safe reload. Only the watcher can commit a fresh result.
+// A request admitted during the check invalidates it, even if its reply already went out.
+type Idle func(ctx context.Context) (commit func() bool, why string)
+
+func (b *BusHub) answered() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.answering--
+	if b.answering == 0 && b.drained != nil {
+		close(b.drained)
+		b.drained = nil
+	}
+}
+
+// drainReplies waits for the quiet interval between reconnects. Polling can miss every
+// such interval if the peer reconnects at the same cadence as the watcher.
+func (b *BusHub) drainReplies(ctx context.Context) (func() bool, string) {
+	b.mu.Lock()
+	for b.answering != 0 {
+		if b.drained == nil {
+			b.drained = make(chan struct{})
+		}
+		drained, n := b.drained, b.answering
+		b.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Sprintf("answering %d request(s) of the hub's (an app's call, an extension's)", n)
+		case <-drained:
+		}
+		b.mu.Lock()
+	}
+	admitted := b.admitted
+	b.mu.Unlock()
+	return func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.admitted != admitted {
+			return false
+		}
+		b.reloading = true
+		return true
+	}, ""
+}
 
 // extServing is what idle needs of the extensions (extmgr.Manager): the requests relayed to them being served.
 type extServing interface{ Serving() int64 }
 
-// Idle checks a running manager's Idle: no request being answered (the hub's: an app's call, an extension's; the
-// computers': an agent's tool call, a write the gate forwarded), no hub event waiting to be handled, no request or
-// stream of the extensions' going (a voice call), and nothing the Manager owns still running. A computer's pending
-// card or question is taken up again after restart.
-func (b *BusHub) Idle(ctx context.Context, s *Service, ext extServing, resident func(string) bool) (bool, string) {
-	if n := b.answering.Load(); n > 0 {
-		return false, fmt.Sprintf("answering %d request(s) of the hub's (an app's call, an extension's)", n)
+// Idle prepares the manager for a verified binary replacement. Release passive waits first,
+// then check for outstanding replies, events, extension streams and manager-owned work.
+// A computer's pending card or question is taken up again after restart.
+func (b *BusHub) Idle(ctx context.Context, s *Service, ext extServing, resident func(string) bool) (func() bool, string) {
+	s.rooms.DrainSync()
+	commit, why := b.drainReplies(ctx)
+	if commit == nil {
+		return nil, why
 	}
 	if n := s.nodeAnswering.Load(); n > 0 {
-		return false, fmt.Sprintf("answering %d request(s) of the computers' (an agent's tool call)", n)
+		return nil, fmt.Sprintf("answering %d request(s) of the computers' (an agent's tool call)", n)
 	}
 	if n := b.pending.Load(); n > 0 {
-		return false, fmt.Sprintf("%d event(s) of the hub's not handled yet", n)
+		return nil, fmt.Sprintf("%d event(s) of the hub's not handled yet", n)
 	}
 	if ext != nil {
 		if n := ext.Serving(); n > 0 {
-			return false, fmt.Sprintf("%d request(s) or stream(s) of the extensions' open (a voice call, a live view)", n)
+			return nil, fmt.Sprintf("%d request(s) or stream(s) of the extensions' open (a voice call, a live view)", n)
 		}
 	}
-	return s.idle(ctx, resident)
+	if ok, why := s.idle(ctx, resident); !ok {
+		return nil, why
+	}
+	return commit, ""
 }
 
 // waitsOnPerson: a computer's request that waits on a person (a hook's card, an elicitation), however long: it is

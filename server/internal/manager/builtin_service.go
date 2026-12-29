@@ -512,8 +512,8 @@ func (e *env) builtinStatus(ctx context.Context, always bool) {
 // that does not run, or that it cannot start on, is not tried again: it goes on with the code it runs until another
 // file is there.
 var (
-	binaryCheck = time.Minute      // how often it looks at the file
-	idleCheck   = 10 * time.Second // how often it asks whether it is idle, once a new binary passed its check
+	binaryCheck = time.Second      // how often to look for a replacement or recheck a pending one
+	idleCheck   = 10 * time.Second // how long a single idle probe may take
 	versionWait = 30 * time.Second // how long the new binary's `version -v` may take
 )
 
@@ -616,8 +616,8 @@ func (w *binaryWatch) next(ctx context.Context, idle func() assistant.Idle) bool
 
 // idleAnswer is one answer of the manager's Idle.
 type idleAnswer struct {
-	idle bool
-	why  string
+	commit func() bool
+	why    string
 }
 
 // waitIdle waits for a fresh idle result. A late check is discarded before it is tried again.
@@ -641,8 +641,8 @@ func (w *binaryWatch) waitIdle(ctx context.Context, idle func() assistant.Idle) 
 				go func(ch chan<- idleAnswer, most time.Duration) {
 					pctx, cancel := context.WithTimeout(ctx, most)
 					defer cancel()
-					ok, busy := p(pctx)
-					ch <- idleAnswer{ok, busy}
+					commit, busy := p(pctx)
+					ch <- idleAnswer{commit, busy}
 				}(asked, idleCheck) // read here: the check may outlive this wait
 			}
 			why = noAnswer
@@ -650,8 +650,11 @@ func (w *binaryWatch) waitIdle(ctx context.Context, idle func() assistant.Idle) 
 				select {
 				case a := <-asked:
 					asked = nil
-					if a.idle {
-						return true
+					if a.commit != nil {
+						if a.commit() {
+							return true
+						}
+						continue // another request got in, wait for its reply
 					}
 					why = a.why
 				case <-time.After(idleCheck):
@@ -671,7 +674,7 @@ func (w *binaryWatch) waitIdle(ctx context.Context, idle func() assistant.Idle) 
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(idleCheck):
+		case <-time.After(binaryCheck):
 		}
 	}
 }

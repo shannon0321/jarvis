@@ -1693,3 +1693,81 @@ func TestAChatsWakeTurnIsNotPushed(t *testing.T) {
 		t.Fatal("main is no chat")
 	}
 }
+
+// A colleague keeps a sync request outstanding, even as the binary watcher checks for idle.
+func TestManagerReloadDrainsRoomSync(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeHub()
+		f.ownModels = true
+		db := todoTestDB(t)
+		st, _ := roomstore.Of(db)
+		if _, err := st.Side(t.Context(), aliceSide); err != nil {
+			t.Fatal(err)
+		}
+		r := &roomFixture{t: t, s: newServiceOn(t, f, db), st: st}
+		r.create(testRoom, "Bob", "Kira")
+		r.link()
+		b := &BusHub{svc: r.s, helloed: make(chan struct{})}
+		close(b.helloed)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		poll := func(wait int, have int64) <-chan assistantwire.HTTPResponse {
+			body, _ := json.Marshal(assistantwire.RoomSync{V: assistantwire.RoomVersion, Key: "k", Wait: wait,
+				Rooms: []assistantwire.RoomFrame{{ID: testRoom, Have: have}}})
+			header := http.Header{}
+			header.Set(assistantwire.ScopesHeader, extwire.A2ARoomPrefix+testRoom)
+			params, _ := json.Marshal(assistantwire.HTTPRequest{Method: http.MethodPost,
+				Path: "/api/v1/a2a/rooms/" + testRoom + "/sync", Header: header, Body: body})
+			done := make(chan assistantwire.HTTPResponse, 1)
+			go func() {
+				v, err := b.answer(ctx, assistantwire.MethodHTTP, params)
+				if err != nil {
+					t.Errorf("sync: %v", err)
+				}
+				done <- v.(assistantwire.HTTPResponse)
+			}()
+			return done
+		}
+		answer := func(done <-chan assistantwire.HTTPResponse) assistantwire.RoomFrame {
+			t.Helper()
+			res := <-done
+			var reply assistantwire.RoomSync
+			if res.Status != http.StatusOK || json.Unmarshal(res.Body, &reply) != nil ||
+				reply.V != assistantwire.RoomVersion || reply.Closed || len(reply.Rooms) != 1 || reply.Rooms[0].ID != testRoom {
+				t.Fatalf("sync: status %d, body %s", res.Status, res.Body)
+			}
+			return reply.Rooms[0]
+		}
+		initial := answer(poll(0, 0)) // acknowledge the connection event before waiting for news
+		resident := func(string) bool { return true }
+		pending := poll(assistantwire.RoomWaitMax, initial.Have)
+		synctest.Wait()
+		if b.answering != 1 {
+			t.Fatalf("sync did not wait: %+v", answer(pending))
+		}
+		start := time.Now()
+		commit, why := b.Idle(ctx, r.s, nil, resident)
+		if commit == nil {
+			t.Fatalf("room sync held the binary reload: %s", why)
+		}
+		first := answer(pending)
+		if first.Have != initial.Have || len(first.Lines) != 0 {
+			t.Fatalf("unexpected drain reply: %+v", first)
+		}
+		answer(poll(assistantwire.RoomWaitMax, first.Have)) // reconnect while reload is pending
+		if commit() {
+			t.Fatal("a reconnect should invalidate the outstanding probe")
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("sync took %s during reload", elapsed)
+		}
+		r.mine("Across the reload")
+		next := answer(poll(assistantwire.RoomWaitMax, first.Have))
+		if len(next.Lines) != 1 || next.Lines[0].Seq != initial.Have+1 || next.Have != initial.Have+1 {
+			t.Fatalf("line after drain: %+v", next)
+		}
+		if ack := answer(poll(assistantwire.RoomWaitMax, next.Have)); len(ack.Lines) != 0 {
+			t.Fatalf("repeated a delivered line: %+v", ack)
+		}
+	})
+}
