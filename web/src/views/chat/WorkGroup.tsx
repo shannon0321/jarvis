@@ -6,7 +6,6 @@ import { lazy, memo, type ReactElement, type ReactNode, Suspense, useEffect, use
 import { useSessionLive } from "../../lib/live";
 import { openBackgroundPanel } from "../../lib/background-panel";
 import { helpersAtWork, helpersWords, type Helpers } from "../../lib/background-work";
-import { childActivity } from "../../lib/turn-upcast";
 import { foldedChildren } from "../../lib/child-sessions";
 import { lazyPage } from "../../lib/lazy-page";
 import { getSession, useStore } from "../../lib/store";
@@ -557,7 +556,7 @@ function SubagentStep({ step, p }: { step: ToolStep; p: WorkProps }) {
   const meta = subagentFor(subagents, step);
   const notes = step.use.tool_use_id ? tasks.notes.get(step.use.tool_use_id) : undefined;
   const status = isNestedSubagentStep(step) ? nestedSubagentStatus(meta)
-    : agentStatus(step.result, meta, Boolean(p.turnLive), notes, childActivity(step.use, step.result)?.event === "started");
+    : agentStatus(step.result, meta, Boolean(p.turnLive), notes, step.child?.event === "started");
   return <Suspense fallback={null}><SubagentCard step={step} status={status} mid={p.mid} sid={p.sid} scope={p.scope} /></Suspense>;
 }
 

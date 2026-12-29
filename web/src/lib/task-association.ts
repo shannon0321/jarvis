@@ -1,4 +1,4 @@
-import { isSubagentLifecycle, segmentRef, toolAssociations, toolReference, type ToolAssociations } from "./tool-association";
+import { isSubagentLifecycle, nativeReference, segmentRef, toolAssociations, toolReference, type ToolAssociations } from "./tool-association";
 import type { Item } from "./types";
 import { taskIdentity } from "./turn-upcast";
 export { launchedTaskID, taskIdentity } from "./turn-upcast";
@@ -34,7 +34,8 @@ export function taskCalls(items: Item[], links?: ToolAssociations): Map<string, 
     if (isSubagentLifecycle(item)) {
       links ??= toolAssociations(items);
       const owner = links.owners.get(item.id);
-      const call = owner && links.byItem.get(owner)?.tool_use_id;
+      const use = owner && links.byItem.get(owner);
+      const call = use && nativeReference(use);
       if (call) calls.set(item.id, call);
       continue;
     }
@@ -48,7 +49,7 @@ export function taskCalls(items: Item[], links?: ToolAssociations): Map<string, 
 /** Only legacy agent notices whose launching call is loaded disappear into that call's disclosure. */
 export function attachedAgentNotices(items: Item[], links?: ToolAssociations): Set<string> {
   if (!items.some((item) => item.kind === "notice" && (item.task?.kind ?? item.facets?.task?.kind) === "agent")) return new Set();
-  const launches = new Set(items.filter((i) => i.kind === "tool_use" && (i.tool_name === "Agent" || i.tool_name === "Task" || i.tool_name === "invoke_subagent")).map((i) => i.tool_use_id));
+  const launches = new Set(items.filter((i) => i.kind === "tool_use" && (i.tool_name === "Agent" || i.tool_name === "Task" || i.tool_name === "invoke_subagent")).map(nativeReference));
   const calls = taskCalls(items, links);
   return new Set(items.filter((i) => i.kind === "notice" && (i.task?.kind ?? i.facets?.task?.kind) === "agent" && Boolean(calls.get(i.id)) && launches.has(calls.get(i.id))).map((i) => i.id));
 }

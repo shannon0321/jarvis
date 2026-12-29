@@ -18,7 +18,7 @@ vi.hoisted(() => {
 const transcript = vi.hoisted(() => ({ items: [] as Item[], loading: false, error: "", hasMore: false, preview: null, loadingEarlier: false, loadEarlier: async () => {}, expandFold: async () => {}, reload: () => {} }));
 const { ChatView } = await import("./ChatView");
 const { getState, reset, upsertSession } = await import("../../lib/store");
-const { followChildSession, useSubagentLink } = await import("../../lib/subagent-link");
+const { followChildSession, followSubagentLink, useSubagentLink } = await import("../../lib/subagent-link");
 const { forgetExpanded } = await import("./expanded");
 // The cards' chunks are loaded before the first synchronous render.
 await loadPages();
@@ -168,6 +168,8 @@ describe("children", () => {
       const receipt = item("user", "tool_result", 6, { tool_use_id: "launch",
         facets: { subagent: { id: "native", relation: "spawn", session_id: address, status: "running" } } });
       transcript.items.splice(3, 0, use, receipt);
+      transcript.items.push(item("assistant", "notice", 210, {
+        facets: { subagent: { id: "native", relation: "result", session_id: address, status: "completed", summary: "Done" } } }));
       transcript.items = transcript.items.map((it, i) => ({ ...it, seq: i + 1 }));
       upsertSession({ ...parent, agent });
       upsertSession(child(address, 150, { machine_id: "elsewhere", agent }));
@@ -251,6 +253,15 @@ describe("children", () => {
       const card = host.querySelector('[data-tool-use="child:k2"]');
       expect(card).not.toBeNull();
       expect(card?.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("keeps a parent@agent link until its folded child row arrives", async () => {
+      Object.assign(getState(), { loaded: false });
+      followSubagentLink("m", "p@helper");
+      await act(async () => root.render(<ChatView mid="m" sid="p" />));
+      await act(async () => upsertSession(child("p@helper", 150, { agent: "claude" })));
+      await flush();
+      expect(host.querySelector('[data-tool-use="child:p@helper"] button')?.getAttribute("aria-expanded")).toBe("true");
     });
 
     it("a child that is not this session's: just the chat", async () => {

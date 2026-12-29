@@ -140,17 +140,16 @@ describe("exchangeStarts", () => {
     expect(starts.map((e) => e.id)).toEqual(segs.map((s) => s.id));
     expect(exchangeSteps(segs[0]).length).toBeGreaterThan(0);
     const nested: ChatLine[] = [{ kind: "supervision", id: "r", live: false, lines }];
-    expect(exchangeStarts(nested)).toEqual(starts.map((s) => ({ ...s, line: "r" })));
+    expect(exchangeStarts(nested)).toEqual(starts.map((s) => ({ ...s, line: "r", trace: true })));
   });
 });
 
 it("uses the Codex launch at its native position and removes later activity for the same thread", () => {
   const ts = "2026-01-01T00:00:00Z";
-  const use = (event: string, id: string): Extract<Step, { kind: "tool" }> => ({
-    kind: "tool", id, images: [],
-    use: { id, seq: 8, ts, role: "assistant", kind: "tool_use", tool_name: "Agent",
-      tool_input: { event, agent_thread_id: "native-thread", message: "Verify the release" } },
-  });
+  const use = (event: string, id: string) => segments([{
+    id, seq: 8, ts, role: "assistant", kind: "tool_use", tool_name: "Agent",
+    tool_input: { event, agent_thread_id: "native-thread", message: "Verify the release" },
+  }])[0].steps[0];
   const child = { sid: "codex:native-thread", thread: "native-thread", at: ts };
   expect(placeSteps([use("started", "native-start")], [child])).toEqual([
     { kind: "child_session", id: "child:codex:native-thread", sid: child.sid, seq: 8, ts, prompt: "Verify the release" },
@@ -162,13 +161,12 @@ it("uses the Codex launch at its native position and removes later activity for 
 
 it("folds a legacy Codex receipt by its path basename without keeping the encrypted message", () => {
   const time = ts(5);
-  const launch: Extract<Step, { kind: "tool" }> = {
-    kind: "tool", id: "spawn", images: [],
-    use: { id: "spawn", seq: 8, ts: time, role: "assistant", kind: "tool_use", tool_name: "spawn_agent",
+  const launch = segments([
+    { id: "spawn", tool_use_id: "call", seq: 8, ts: time, role: "assistant", kind: "tool_use", tool_name: "spawn_agent",
       tool_input: { message: "gAAAAAB" + "A_".repeat(60) + "=", task_name: "verify_release" } },
-    result: { id: "receipt", seq: 9, ts: time, role: "user", kind: "tool_result",
+    { id: "receipt", tool_use_id: "call", seq: 9, ts: time, role: "user", kind: "tool_result",
       text: '{"task_name":"/root/verify_release"}' },
-  };
+  ])[0].steps[0];
   const child = { sid: "codex:child", thread: "native-child", taskName: "verify_release", at: time };
   expect(placeSteps([launch], [child])).toEqual([
     { kind: "child_session", id: "child:codex:child", sid: child.sid, seq: 8, ts: time },
@@ -199,11 +197,13 @@ describe("addressed child launches", () => {
     const both = replay(items, [child("right"), child("left")]);
     expect(both.order).toEqual([["child:left"], ["child:right"]]);
     expect(both.steps[0][0]).toMatchObject({ prompt: "Review a", seq: 2 });
-    expect(childTarget(both.places, "child:left")).toEqual({ sid: "left", line: "input:original" });
+    expect(childTarget(both.places, "child:left")).toEqual({ call: "child:left", launch: "segment:a:use", line: "input:original" });
     expect(childTarget(both.places, "segment:b:call")).toEqual(childTarget(both.places, "child:right"));
     const end = { ...start("b", "right"), seq: 4, facets: { subagent: { id: "shared", relation: "result" } } };
     expect(replay([first, start("a", "left"), input(3), end], [child("left")]).order)
       .toEqual([["child:left"], ["segment:b:use"]]);
+    const local = { ...end, id: "segment:b:end", seq: 5, tool_use_id: "finish" };
+    expect(replay([...items, local], [child("right"), child("left")]).order).toEqual(both.order);
   });
 
   it("leaves both unaddressed launches visible if a native id recurs across segments", () => {
@@ -213,6 +213,8 @@ describe("addressed child launches", () => {
 
   it("never consumes a same-name launch or its prompt without a unique pair", () => {
     const legacy = { ...start("a"), tool_name: "spawn_agent", facets: undefined, tool_input: { task_name: "/root/review", message: "Unrelated" } };
+    const refused: Item = { id: "segment:a:error", kind: "tool_result", role: "user", seq: 3, tool_use_id: legacy.tool_use_id, is_error: true };
+    expect(replay([input(1), legacy, refused], [child("right")]).order).toEqual([["segment:a:use", "child:right"]]);
     const pair = [input(1), legacy, { ...start("b", "right"), seq: 3 }];
     const out = replay(pair, [child("right")]);
     expect(out.order).toEqual([["segment:a:use", "child:right"]]);

@@ -14,7 +14,7 @@ import { isChildSessionStep } from "./child-cards";
 import { wakeSummary } from "./tasks";
 import { exchangeSteps, isGenericTaskUpdateLiteral, isGenericTaskUpdateText } from "./turn-segments";
 import { stepPosition, type Segment, type Step } from "./timeline-types";
-import { codexTaskName, codexTaskText, commandText, itemFacets, launchesChild } from "./turn-upcast";
+import { codexTaskName, codexTaskText, commandText, itemFacets } from "./turn-upcast";
 import type { PlanEntry } from "./turn-model-wire";
 import { isPlanEntry, type PlanSnapshot } from "./agent-plan";
 import { describeTool } from "./tool-registry";
@@ -493,7 +493,9 @@ function collectGroupSteps(g: WorkGroupNode): Step[] {
 
 /** A call that launched a subagent, and not a later word to one (wait, send, close). */
 export function isSubagentCall(step: Step): step is ToolStep {
-  return step.kind === "tool" && launchesChild(step.use, step.result);
+  if (step.kind !== "tool") return false;
+  if (step.child) return step.child.event === "started";
+  return itemFacets(step.use).tool?.kind === "agent";
 }
 
 function subagentName(step: ToolStep): string | undefined {
@@ -659,7 +661,7 @@ export function groupSummary(g: WorkGroupNode, outcomes: WorkCallOutcomes = reco
   const { kinds: work, dispatched, verbs, lead: tried } = groupWork(g, healedIds);
   const calls = callsPhrase(g);
   // a kind that can name its subject says it first, after a dispatch that was not sent; the rest follow as one phrase
-  const agents = [...new Map(steps.filter(isSubagentCall).map((step) => [step.childSession ?? step.use.facets?.subagent?.id ?? step.use.tool_use_id ?? step.id, step])).values()];
+  const agents = [...new Map(steps.filter(isSubagentCall).map((step) => [step.child?.sid ?? step.child?.thread ?? step.use.tool_use_id ?? step.id, step])).values()];
   const agentFailures = agents.filter((step) => failedAgents.includes(step.id)).length;
   const children = g.children.filter((child) => child.kind === "step" && isChildSessionStep(child.step)).length;
   const named = new Map<LineKind, string | undefined>([

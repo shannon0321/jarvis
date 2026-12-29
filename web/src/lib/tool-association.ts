@@ -1,5 +1,5 @@
 import type { Item } from "./types";
-import { launchesChild, taskIdentity } from "./turn-upcast";
+import { childActivity, itemFacets, taskIdentity, type ChildActivity } from "./turn-upcast";
 
 export function segmentRef(item: Item, id: string): string {
   const namespace = /^segment:[^:]+:/.exec(item.id)?.[0];
@@ -7,7 +7,7 @@ export function segmentRef(item: Item, id: string): string {
 }
 
 export function toolReference(item: Item): string | undefined {
-  return item.tool_use_id || parentReference(item);
+  return nativeReference(item) || parentReference(item);
 }
 
 function parentReference(item: Item): string | undefined {
@@ -15,7 +15,7 @@ function parentReference(item: Item): string | undefined {
   return parent ? segmentRef(item, parent) : undefined;
 }
 
-function nativeReference(item: Item): string | undefined {
+export function nativeReference(item: Item): string | undefined {
   return item.tool_use_id ? segmentRef(item, item.tool_use_id) : undefined;
 }
 
@@ -26,7 +26,9 @@ function childReference(item: Item): string | undefined {
 
 /** References that can reach back into the retained timeline prefix. */
 export function toolReferences(item: Item): string[] {
-  return [nativeReference(item), parentReference(item), childReference(item), item.facets?.subagent?.session_id].filter((ref) => ref !== undefined);
+  const task = taskIdentity(item);
+  return [nativeReference(item), parentReference(item), childReference(item), item.facets?.subagent?.session_id,
+    task && segmentRef(item, task), item.task?.tool_use_id && segmentRef(item, item.task.tool_use_id)].filter((ref) => ref !== undefined);
 }
 
 export function isSubagentLifecycle(item: Item): boolean {
@@ -45,31 +47,32 @@ export function toolAssociations(items: Item[]) {
   const nativeTurns = new Map<string, Map<string, string | null>>();
   const children = new Map<string, string | null>();
   const sessions = new Map<string, string>();
-  const childSessions = new Map<string, string>();
+  const activities = new Map<string, ChildActivity>();
   const owners = new Map<string, string>();
   const results = new Map<string, Item>();
   const images = new Map<string, Item[]>();
 
-  // The paired result can supply the public address or replace a provisional one.
-  // A later report may carry only a native id. Keep the address alongside the call.
-  function bindChild(call: string, item: Item) {
-    const facet = item.facets?.subagent;
-    if (!facet) {
-      // A typed report can follow a receipt from a runtime that only supplied a task id.
-      const use = item.kind === "tool_result" && byItem.get(call);
-      const legacy = use && launchesChild(use) && taskIdentity(item);
-      if (legacy) rememberCall(children, segmentRef(item, legacy), call);
+  // The result can finalize the address. Only a launch owns subsequent reports.
+  function bindChild(use: Item, result?: Item) {
+    const activity = childActivity(use, result);
+    if (!activity) {
+      if (result?.is_error) {
+        activities.delete(use.id);
+        return;
+      }
+      // A legacy agentId also appears on foreground reports. It can link a later
+      // notice without changing a completed result into a background launch.
+      const legacy = result && itemFacets(use).tool?.kind === "agent" && taskIdentity(result);
+      if (legacy) rememberCall(children, segmentRef(use, legacy), use.id);
       return;
     }
-    const prior = childSessions.get(call);
-    const sid = facet.session_id;
-    if (sid) childSessions.set(call, sid);
-    if (item.kind !== "notice" && facet.relation !== "spawn" && !(item.kind === "tool_result" && facet.relation === "result")) return;
-    const child = childReference(item);
-    if (child) rememberCall(children, child, call);
-    if (!sid) return;
-    if (prior && sessions.get(prior) === call) sessions.delete(prior);
-    sessions.set(sid, call);
+    const prior = activities.get(use.id);
+    activities.set(use.id, activity);
+    if (activity.event !== "started") return;
+    const { sid, thread } = activity;
+    if (thread) rememberCall(children, segmentRef(use, thread), use.id);
+    if (prior?.sid && sessions.get(prior.sid) === use.id) sessions.delete(prior.sid);
+    if (sid) sessions.set(sid, use.id);
   }
 
   for (const item of items) {
@@ -87,7 +90,7 @@ export function toolAssociations(items: Item[]) {
           nativeTurns.set(native, byTurn);
         }
       }
-      bindChild(item.id, item);
+      bindChild(item);
       continue;
     }
     if (!life && item.kind !== "tool_result" && item.kind !== "image") continue;
@@ -104,12 +107,16 @@ export function toolAssociations(items: Item[]) {
       const sid = facet?.session_id;
       const child = childReference(item);
       call = (sid && sessions.get(sid)) || call || (child && children.get(child));
-      const known = call && childSessions.get(call);
-      if (sid && known && sid !== known) call = undefined;
-      bindChild(call || item.id, item);
+      const launch = call ? activities.get(call) : undefined;
+      if (sid && launch?.sid && sid !== launch.sid) call = undefined;
+      if (!call) bindChild(item);
+      else if (launch?.event === "started" && sid && !launch.sid) {
+        launch.sid = sid;
+        sessions.set(sid, call);
+      }
     }
     if (!call) continue;
-    if (item.kind === "tool_result") bindChild(call, item);
+    if (item.kind === "tool_result") bindChild(byItem.get(call)!, item);
     owners.set(item.id, call);
     if (item.kind === "image") {
       const list = images.get(call);
@@ -119,7 +126,7 @@ export function toolAssociations(items: Item[]) {
       results.set(call, item);
     }
   }
-  return { owners, results, images, childSessions, byItem };
+  return { owners, results, images, activities, byItem };
 }
 
 export type ToolAssociations = ReturnType<typeof toolAssociations>;

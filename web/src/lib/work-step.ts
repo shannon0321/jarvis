@@ -1,4 +1,4 @@
-import { itemFacets, launchesChild } from "./turn-upcast";
+import { itemFacets } from "./turn-upcast";
 import type { Step } from "./timeline-types";
 import type { ArtifactFacet } from "./turn-model-wire";
 import { workOperation, type WorkOperation } from "./work-operation";
@@ -31,7 +31,7 @@ export function presentWorkStep(step: Step, { agentPlan, trace, workflowCalls }:
 
   const artifact = step.result?.facets?.artifact;
   if (artifact) return { kind: "artifact", step, artifact };
-  if (step.use.facets?.subagent || launchesChild(step.use, step.result)) return { kind: "subagent", step };
+  if (step.use.facets?.subagent || step.child?.event === "started" || itemFacets(step.use).tool?.kind === "agent") return { kind: "subagent", step };
   if (itemFacets(step.use).tool?.kind === "workflow") {
     return step.use.tool_use_id && workflowCalls?.known.has(step.use.tool_use_id)
       ? { kind: "workflow", step }

@@ -163,32 +163,42 @@ export function taskIdentity(item: Item): string | undefined {
     (item.kind === "tool_result" ? launchedTaskID(item.text ?? "") : undefined);
 }
 
-/** The call's explicit relation takes precedence over a generic tool kind. */
-export function launchesChild(use: Item, result?: Item): boolean {
-  const relation = use.facets?.subagent?.relation;
-  return relation ? relation === "spawn" : result?.facets?.subagent?.relation === "spawn" || itemFacets(use).tool?.kind === "agent";
+export interface ChildActivity {
+  sid?: string;
+  thread?: string;
+  event?: string;
+  prompt?: string;
+  taskName?: string;
 }
 
-export function childActivity(use: Item, result: Item | undefined): { thread?: string; event?: string; prompt?: string; taskName?: string } | undefined {
+/** Decode the launch separately from later reports. Messaging a child carries its
+ *  address too, but cannot establish a launch or complete one. */
+export function childActivity(use: Item, result?: Item): ChildActivity | undefined {
   const input = use.tool_input;
-  const subagent = use.facets?.subagent ?? result?.facets?.subagent;
+  const facet = use.facets?.subagent;
+  const receipt = result?.facets?.subagent;
+  const subagent = facet ?? receipt;
+  const prompt = codexTaskText(input?.prompt) ?? codexTaskText(input?.message);
   if (subagent) {
+    const sid = receipt?.session_id || facet?.session_id;
     const relation = subagent.relation;
-    if (relation !== "spawn" && relation !== "result" && relation !== "cancel") return;
-    const event = launchesChild(use, result) ? "started" : subagent.status ?? relation;
-    const prompt = codexTaskText(input?.prompt) ?? codexTaskText(input?.message);
-    return { thread: subagent.id, event, prompt, taskName: codexTaskName(subagent.name ?? input?.task_name) };
+    if (relation !== "spawn" && relation !== "result" && relation !== "cancel") return { sid };
+    const launch = relation === "spawn" || (!facet && itemFacets(use).tool?.kind === "agent");
+    const event = launch ? "started" : subagent.status ?? relation;
+    return { sid, thread: receipt?.id || subagent.id, event, prompt, taskName: codexTaskName(subagent.name ?? input?.task_name) };
   }
   const event = input?.event;
   const thread = input?.agent_thread_id;
   if (typeof thread === "string" && typeof event === "string") {
-    return { thread, event, prompt: codexTaskText(input?.message), taskName: codexTaskName(input?.task_name) };
+    return { thread, event, prompt, taskName: codexTaskName(input?.task_name) };
   }
-  if ((use.facets?.native?.name ?? use.tool_name) !== "spawn_agent" || result?.is_error) return;
-  const receipt = legacyCodexLaunchReceipt(result?.text);
-  const legacyThread = id(receipt?.agent_id) ? receipt.agent_id : id(receipt?.agent_thread_id) ? receipt.agent_thread_id : undefined;
-  const taskName = codexTaskName(receipt?.task_name) ?? codexTaskName(input?.task_name);
-  if (legacyThread || taskName) return { thread: legacyThread, taskName, event: "started", prompt: codexTaskText(input?.message) };
+  if (result?.is_error) return;
+  if ((use.facets?.native?.name ?? use.tool_name) === "spawn_agent") {
+    const legacy = legacyCodexLaunchReceipt(result?.text);
+    const thread = id(legacy?.agent_id) ? legacy.agent_id : id(legacy?.agent_thread_id) ? legacy.agent_thread_id : undefined;
+    const taskName = codexTaskName(legacy?.task_name) ?? codexTaskName(input?.task_name);
+    if (thread || taskName) return { thread, taskName, event: "started", prompt };
+  }
 }
 
 function legacyCodexLaunchReceipt(text: string | undefined): Record<string, unknown> | undefined {

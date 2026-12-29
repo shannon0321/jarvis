@@ -211,8 +211,8 @@ describe("timeline receipts", () => {
     expect(presentChat(items, opts, presentChat(before, opts)).lines).toEqual(full);
     const associated = steps(full);
     expect(associated).toMatchObject([
-      { id: "use-initial", childSession: "confirmed", result: done },
-      { id: "use-other", childSession: "other", result: undefined },
+      { id: "use-initial", child: { sid: "confirmed" }, result: done },
+      { id: "use-other", child: { sid: "other" }, result: undefined },
       { id: ambiguous.id, result: ambiguous },
     ]);
     const [first] = associated;
@@ -223,14 +223,46 @@ describe("timeline receipts", () => {
     expect(index.calls.has(ambiguous.id)).toBe(false);
   });
 
+  it("keeps reports with the launch when another call messages the same child", () => {
+    const facet = (relation: string) => ({ subagent: { id: "native", session_id: "helper", relation } });
+    const launch = { ...call(2, "launch", "Agent"), facets: facet("spawn") };
+    const follow = { ...call(3, "follow", "send_input"), facets: facet("message_to") };
+    const ack = { ...result(4, "follow"), facets: facet("result") };
+    const done = { ...notice(5, "task_update", "Done"), facets: facet("result") };
+    const items = [input(1), launch, follow, ack, done];
+    expect(steps(chatLines(items, { role: "agent" }))).toMatchObject([
+      { id: launch.id, result: done }, { id: follow.id, result: ack },
+    ]);
+    expect(projectTasks(items).index.calls.get(done.id)).toBe("launch");
+  });
+
+  it("keeps repeated local calls, metadata and reports with their own segments", () => {
+    const pair = (segment: string, seq: number) => [
+      { ...call(seq, "local", "Agent"), id: `segment:${segment}:use`, facets: { subagent: { id: "same", relation: "spawn" } } },
+      { ...notice(seq + 1, "task_update"), id: `segment:${segment}:done`,
+        facets: { subagent: { id: "same", relation: "result", summary: segment } } },
+    ];
+    const items = [input(1), ...pair("a", 2), ...pair("b", 4)];
+    const reports = projectTasks(items).index.reports;
+    const agents = ["a", "b"].map((s) => ({ id: "same", session_id: s, tool_use_id: `segment:${s}:local` }));
+    const shown = steps(chatLines(items, { role: "agent" }));
+    expect(shown.map((step) => step.kind === "tool" && subagentFor(agents, step))).toEqual(agents);
+    expect(reports.get("segment:a:local")).toEqual([items[2]]);
+    expect(reports.get("segment:b:local")).toEqual([items[4]]);
+  });
+
   it("joins a typed report to a legacy launch receipt within its segment", () => {
     const launch = call(2, "agent", "Agent");
     const receipt = result(3, "agent", "Async agent launched.\nagentId: helper");
     const report: Item = { ...notice(4, "task_update"), task: { kind: "agent", status: "completed", detail: "Done" },
       facets: { subagent: { id: "helper", relation: "result", summary: "Done" } } };
-    const items = [input(1), launch, receipt, report];
-    expect(projectTasks(items).index.reports.get("agent")).toEqual([report]);
-    expect(steps(chatLines(items, { role: "agent" }))).toMatchObject([{ id: launch.id, result: report }]);
+    const before = [input(1), launch, receipt, answer(4), input(5)];
+    const items = [...before, { ...report, seq: 6 }];
+    const opts = { role: "agent" as const };
+    const full = chatLines(items, opts);
+    expect(presentChat(items, opts, presentChat(before, opts)).lines).toEqual(full);
+    expect(projectTasks(items).index.reports.get("agent")).toEqual([items.at(-1)]);
+    expect(steps(full)).toMatchObject([{ id: launch.id, result: items.at(-1) }]);
   });
 
   it("keeps a late typed subagent result on its launch after a cached exchange", () => {

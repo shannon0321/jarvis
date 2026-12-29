@@ -3,7 +3,7 @@
 import { stateOf } from "./format";
 import type { AgentStatus } from "./work-groups";
 import { codexChildThread } from "./agent-kind";
-import { childActivity, codexTaskName } from "./turn-upcast";
+import { codexTaskName } from "./turn-upcast";
 import { segmentRef } from "./tool-association";
 import { isRoundLine, stepPosition, type ChatLine, type Step } from "./timeline-types";
 import type { Session } from "./types";
@@ -64,6 +64,7 @@ export function childPlaces(rows: readonly Session[], seen: Map<string, string>)
 interface ExchangeStart {
   id: string;
   line?: string;
+  trace?: boolean;
   start?: string;
   steps?: Step[];
 }
@@ -75,7 +76,7 @@ export function exchangeStarts(lines: readonly ChatLine[]): ExchangeStart[] {
     for (const l of ls) {
       if (l.kind === "segment") {
         const { id, user, start, steps } = l.seg;
-        out.push({ id, line: round ?? l.id, start: user?.ts ?? start, steps });
+        out.push({ id, line: round ?? l.id, trace: !!round, start: user?.ts ?? start, steps });
       } else if (isRoundLine(l)) walk(l.lines, round ?? l.id);
     }
   };
@@ -96,6 +97,7 @@ interface Card extends ChildPlace {
 
 export interface ChildPlacement {
   line: string;
+  trace?: boolean;
   cards: Card[];
   folded: Set<string>;
 }
@@ -122,19 +124,20 @@ export function placeChildren(exchanges: readonly ExchangeStart[], children: rea
   const placement = (exchange: ExchangeStart) => {
     let plan = by.get(exchange.id);
     if (!plan) {
-      plan = { line: exchange.line ?? exchange.id, cards: [], folded: new Set() };
+      plan = { line: exchange.line ?? exchange.id, trace: exchange.trace, cards: [], folded: new Set() };
       by.set(exchange.id, plan);
     }
     return plan;
   };
   const events = exchanges.flatMap((exchange) => (exchange.steps ?? []).flatMap((step) => {
-    if (step.kind !== "tool") return [];
-    const activity = childActivity(step.use, step.result);
-    return activity ? [{ ...activity, exchange, step }] : [];
+    if (step.kind !== "tool" || !step.child?.event) return [];
+    const { thread } = step.child;
+    return [{ ...step.child, ref: thread && segmentRef(step.use, thread), exchange, step }];
   }));
   const launches = events.filter((e) => e.event === "started");
-  const sessions = new Map(launches.map((e) => [e.step.childSession, e]));
+  const sessions = new Map(launches.map((e) => [e.sid, e]));
   const threads = unique(launches, (e) => e.thread);
+  const scoped = unique(launches, (e) => e.ref);
   const names = unique(launches, (e) => e.taskName);
   const rowsByThread = unique(children, (c) => c.thread);
   const rowsByName = unique(children, (c) => c.taskName);
@@ -143,28 +146,25 @@ export function placeChildren(exchanges: readonly ExchangeStart[], children: rea
     let launch = sessions.get(c.sid);
     if (!launch && c.thread && rowsByThread.get(c.thread) === c) {
       const native = threads.get(c.thread);
-      if (native && !native.step.childSession) launch = native;
+      if (native && !native.sid) launch = native;
     }
     if (!launch && c.taskName && rowsByName.get(c.taskName) === c) {
       const named = names.get(c.taskName);
-      if (named && !named.thread && !named.step.childSession) launch = named;
+      if (named && !named.thread && !named.sid) launch = named;
     }
     const home = launch?.exchange ?? byTime(exchanges, c, complete);
     if (!home) continue;
-    const use = launch?.step.use;
-    const call = use?.tool_use_id && segmentRef(use, use.tool_use_id);
-    const card = launch ? { ...c, launch: launch.step.id, call, prompt: launch.prompt } : c;
+    const card = launch ? { ...c, launch: launch.step.id, call: launch.step.use.tool_use_id, prompt: launch.prompt } : c;
     placement(home).cards.push(card);
     placed.add(c.sid);
   }
   for (const e of events) {
     if (e.event === "started") continue;
-    let sid = e.step.childSession;
-    if (!sid && e.thread) {
-      const launch = threads.get(e.thread);
-      if (launch && segmentRef(launch.step.use, e.thread) === segmentRef(e.step.use, e.thread)) {
-        sid = launch.step.childSession ?? rowsByThread.get(e.thread)?.sid;
-      } else if (!threads.has(e.thread)) sid = rowsByThread.get(e.thread)?.sid;
+    let sid = e.sid;
+    if (!sid && e.thread && e.ref) {
+      const launch = scoped.get(e.ref);
+      if (launch) sid = launch.sid ?? (launch === threads.get(e.thread) ? rowsByThread.get(e.thread)?.sid : undefined);
+      else if (!threads.has(e.thread)) sid = rowsByThread.get(e.thread)?.sid;
     }
     if (sid && placed.has(sid)) placement(e.exchange).folded.add(e.step.id);
   }
@@ -177,9 +177,10 @@ export function placeChildren(exchanges: readonly ExchangeStart[], children: rea
 /** Resolve both the public link and a jump to the launch after it became a card. */
 export function childTarget(places: ReadonlyMap<string, ChildPlacement>, call: string) {
   const sid = childOfCall(call);
-  for (const { cards, line } of places.values()) {
+  for (const { cards, line, trace } of places.values()) {
     const card = cards.find((c) => sid ? c.sid === sid : c.call === call);
-    if (card) return { sid: card.sid, line };
+    // A supervision trace displays the original call, including its input and output.
+    if (card) return { line, call: trace ? card.call : childCall(card.sid), launch: card.launch };
   }
 }
 

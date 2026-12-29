@@ -5,7 +5,7 @@ import type { ConversationRole } from "./conversation-role";
 import { isWorkerSuperviseDigest } from "./injected";
 import { sourceKey } from "./message-source";
 import { markModelChanges, replyModel } from "./model-change";
-import { attachedAgentNotices, taskCalls, taskIdentity } from "./task-association";
+import { attachedAgentNotices, taskCalls } from "./task-association";
 import { isRoundLine, stepPosition, type ChatLine, type ChatLinesOptions, type Segment } from "./timeline-types";
 import { toolAssociations, toolReferences, type ToolAssociations } from "./tool-association";
 import { isAnswerText, noticeNeedsOwnLine } from "./turn-content";
@@ -284,7 +284,6 @@ function renderChatLines(items: Item[], opts: ChatLinesOptions, prefix?: ChatChe
 interface TranscriptCheckpoint {
   from: number;
   calls: ReadonlySet<string>;
-  tasks: ReadonlySet<string>;
   plan: boolean;
 }
 
@@ -322,18 +321,14 @@ function closedBeforeInput(segment: Segment | undefined, last: Item): boolean {
 
 function checkpointAt(items: Item[], from: number): TranscriptCheckpoint {
   const calls = new Set<string>();
-  const tasks = new Set<string>();
   let plan = false;
   for (let i = 0; i < from; i++) {
     const item = items[i];
     for (const ref of toolReferences(item)) calls.add(ref);
     if (item.kind === "tool_use") calls.add(item.id);
-    if (item.task?.tool_use_id) calls.add(item.task.tool_use_id);
-    const task = taskIdentity(item);
-    if (task) tasks.add(task);
     plan ||= isPlanItem(item);
   }
-  return { from, calls, tasks, plan };
+  return { from, calls, plan };
 }
 
 function separable(checkpoint: TranscriptCheckpoint, tail: Item[]): boolean {
@@ -342,9 +337,7 @@ function separable(checkpoint: TranscriptCheckpoint, tail: Item[]): boolean {
     (!checkpoint.plan || !isPlanItem(item)) &&
     !item.usage?.some((u) => u.id) &&
     !item.fold?.usage?.some((u) => u.id) &&
-    !toolReferences(item).some((ref) => checkpoint.calls.has(ref)) &&
-    !checkpoint.calls.has(item.task?.tool_use_id ?? "") &&
-    !checkpoint.tasks.has(taskIdentity(item) ?? ""));
+    !toolReferences(item).some((ref) => checkpoint.calls.has(ref)));
 }
 
 function unchangedPrefix(items: Item[], previous: Item[], end: number): boolean {

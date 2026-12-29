@@ -149,13 +149,20 @@ describe("the line for a running subagent", () => {
     expect(said).toEqual([]);
   });
 
-  it("opens the background round of an Agent that holds the call", async () => {
+  it.each([false, true])("opens the original call in a background round with a folded child row present: %s", async (withChild) => {
     // i18n-ignore: these exact markers are the supervision wire contract, not UI copy.
     const wake = '📋 督办：你派出去的任务有 1 个要你处理\n<persona-supervision level="triage" />\n这是 Persona 的督办消息\nExample';
-    await chat("agent", "call-1", [asks("Start."), says("Started."), asks(wake), ...launches("call-1"), says("Looked."), asks("And now?"), says("Going on.")]);
+    const initial = [asks("Start."), says("Started."), asks(wake)];
+    const launch = launches("call-1");
+    if (withChild) launch[1].facets!.subagent!.session_id = "kid";
+    await chat("agent", "call-1", [...initial, ...launch, says("Looked."), asks("And now?"), says("Going on.")]);
     const round = () => host.querySelector("[data-supervision] > button");
     expect(round()?.getAttribute("aria-expanded")).toBe("false");
-    act(() => line()!.click());
+    if (withChild) {
+      act(() => upsertSession({ machine_id: "m", session_id: "kid", folded_under: "s", agent: "agy", title: "Review",
+        cwd: "/w", status: "idle", state: "idle" }));
+      act(() => backgroundChat("m", "s")!.jumpToCall!("child:kid"));
+    } else act(() => line()!.click());
     await until(() => lit.mock.calls.length || said.length);
     expect(round()?.getAttribute("aria-expanded")).toBe("true");
     expect(lit).toHaveBeenCalledWith(row("call-1"));

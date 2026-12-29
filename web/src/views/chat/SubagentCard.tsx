@@ -58,7 +58,8 @@ export function subagentMeta(meta: Subagent | undefined, took: string, harness: 
 
 export const SubagentCard = memo(function SubagentCard({ step, status, mid, sid, scope = "" }: { step: ToolStep; status?: AgentStatus; mid: string; sid?: string; scope?: string }) {
   const { subagents, tasks, lineStyle, harness } = useChatContext();
-  const { use, result, childSession } = step;
+  const { use, result } = step;
+  const childSession = step.child?.sid;
   const call = use.tool_use_id ?? use.id;
   const inp = (use.tool_input ?? {}) as Record<string, unknown>;
   const meta = subagentFor(subagents, step);

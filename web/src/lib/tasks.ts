@@ -7,7 +7,7 @@ import { stepPosition, type Step } from "./timeline-types";
 import { transcriptAppended } from "./transcript-items";
 import type { AgentStatus, ToolStep } from "./work-groups";
 import { taskCalls, taskIdentity } from "./task-association";
-import { toolReference } from "./tool-association";
+import { nativeReference, toolReference } from "./tool-association";
 import { workToolFailed } from "./tool-outcome";
 import { backgroundCommandTitle } from "./background-command-title";
 export { attachedAgentNotices } from "./task-association";
@@ -52,7 +52,7 @@ export function buildTaskIndex(items: Item[]): TaskIndex {
     if (use.ts && !x.startedAt.has(call)) x.startedAt.set(call, use.ts);
   };
   for (const it of items) {
-    if (it.kind === "tool_use") uses.set(it.tool_use_id ?? it.id, it);
+    if (it.kind === "tool_use") uses.set(nativeReference(it) ?? it.id, it);
     const call = calls.get(it.id);
     if (it.kind === "tool_result" && call && taskIdentity(it) && it.facets?.task?.kind !== "timer") x.started.add(call);
   }
@@ -88,7 +88,7 @@ export function projectTasks(items: Item[], previous?: TaskProjection): TaskProj
     const affectsTasks = items.slice(previous.items.length).some((i) => {
       if (i.task || i.facets?.task || i.facets?.subagent) return true;
       if (i.kind === "tool_use") {
-        const call = i.tool_use_id ?? i.id;
+        const call = nativeReference(i) ?? i.id;
         return subagentCallItem(i) || Boolean(i.facets?.tool?.task_id) ||
           previous.index.started.has(call) || previous.index.notes.has(call) || previous.index.reports.has(call);
       }
@@ -98,7 +98,7 @@ export function projectTasks(items: Item[], previous?: TaskProjection): TaskProj
     if (!affectsTasks) return { ...previous, items };
   }
   const agentCalls = new Set<string>();
-  for (const i of items) if (i.kind === "tool_use" && subagentCallItem(i)) agentCalls.add(i.tool_use_id ?? i.id);
+  for (const i of items) if (i.kind === "tool_use" && subagentCallItem(i)) agentCalls.add(nativeReference(i) ?? i.id);
   return { items, index: buildTaskIndex(items), agentCalls };
 }
 
@@ -323,10 +323,13 @@ const LAUNCH_RECEIPT = /^\s*(?:Async agent launched|This is an internal ID for y
 const AGENT_ID_LINE = /^\s*agentId:.*$/gm;
 
 /** A confirmed address wins over provisional native ids and reused calls. */
-export function subagentFor(all: Subagent[], { use, childSession }: ToolStep): Subagent | undefined {
-  if (childSession) return all.find((a) => a.session_id === childSession);
-  return all.find((a) => use.facets?.subagent?.id === a.id ||
-    Boolean(use.tool_use_id && subagentCall(a) === use.tool_use_id));
+export function subagentFor(all: Subagent[], { use, child }: ToolStep): Subagent | undefined {
+  if (child?.sid) return all.find((a) => a.session_id === child.sid);
+  const call = nativeReference(use);
+  const matches = all.filter((a) => call && subagentCall(a) === call);
+  if (matches.length) return matches.length === 1 ? matches[0] : undefined;
+  const native = all.filter((a) => a.id === child?.thread);
+  return native.length === 1 ? native[0] : undefined;
 }
 
 export function isLaunchReceipt(result?: Item): boolean {

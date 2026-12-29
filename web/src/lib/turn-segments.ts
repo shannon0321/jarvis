@@ -3,7 +3,7 @@ import { isCardActionItem } from "./card-action-input";
 import { engineSwitchOf } from "./engine-switch";
 import { sourceKey } from "./message-source";
 import { attachedAgentNotices, isEmptyLifecycleNotice } from "./task-association";
-import { isSubagentLifecycle, segmentRef, toolAssociations, type ToolAssociations } from "./tool-association";
+import { isSubagentLifecycle, nativeReference, segmentRef, toolAssociations, type ToolAssociations } from "./tool-association";
 import { localInput, type TimelineItem } from "./timeline-inputs";
 import { stepPosition, type Segment, type Step } from "./timeline-types";
 import { transcriptProse } from "./transcript-prose";
@@ -167,9 +167,12 @@ export function projectSegments(items: TimelineItem[], links: ToolAssociations, 
     }
     switch (it.kind) {
       case "tool_use": {
+        const child = links.activities.get(it.id);
+        const call = nativeReference(it);
+        const use = call && call !== it.tool_use_id ? { ...it, tool_use_id: call } : it;
         const st: Extract<Step, { kind: "tool" }> = {
-          kind: "tool", id: it.id, use: it,
-          result: links.results.get(it.id), childSession: links.childSessions.get(it.id),
+          kind: "tool", id: it.id, use, child,
+          result: links.results.get(it.id),
           images: links.images.get(it.id) ?? [],
         };
         const snapshot = plans.get(it.id);
@@ -205,9 +208,9 @@ export function projectSegments(items: TimelineItem[], links: ToolAssociations, 
         if (isSubagentLifecycle(it)) {
           if (!links.owners.has(it.id)) {
             const child = it.facets!.subagent!;
-            const use = { ...it, tool_use_id: it.tool_use_id || segmentRef(it, child.id) };
+            const use = { ...it, tool_use_id: nativeReference(it) || segmentRef(it, child.id) };
             const result = links.results.get(it.id) ?? (child.relation === "spawn" ? undefined : it);
-            cur.steps.push({ kind: "tool", id: it.id, use, images: [], childSession: links.childSessions.get(it.id), ...(result ? { result } : {}) });
+            cur.steps.push({ kind: "tool", id: it.id, use, images: [], child: links.activities.get(it.id), ...(result ? { result } : {}) });
             cur.tools++;
           }
           break;
