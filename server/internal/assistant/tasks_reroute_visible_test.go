@@ -99,6 +99,7 @@ func TestRerouteKeepsOriginalAndLatestLanding(t *testing.T) {
 		t.Fatalf("first move did not reroute: %+v", task)
 	}
 
+	requestTestIdle(t, s)       // the first launch records its success before the next failure
 	blockWorkLauncher(s, "box") // box now fails too.
 	// Repair server so it becomes the only healthy fallback; the second move lands there.
 	if r := s.recordHealth(ctx, "server", "work", healthResult{ok: true, source: healthSourceCheck}); r.State != healthOK {

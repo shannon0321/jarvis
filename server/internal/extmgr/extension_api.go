@@ -91,7 +91,7 @@ func (h *Manager) features() []string {
 	if on {
 		out = append(out, errorReportsFeature) // the apps and the hub send their errors (error_reports.go)
 	}
-	for _, p := range h.extensions.reg.List() {
+	for _, p := range h.extensions.reg.Snapshots() {
 		if !p.Record.Enabled || p.Problem != "" {
 			continue
 		}
