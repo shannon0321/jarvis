@@ -101,62 +101,22 @@ type LarkCLI struct {
 	Profile string `json:"profile,omitempty"`
 }
 
-// Effect commands (node/gates/effect.go): commands an Agent may run only as the effect piece of a request whose
-// verification was accepted, decided by the manager at the command boundary each time one is about to run. Configured
-// in manager.json agents.effect_gate; nothing is gated until it is.
-
-// MethodEffectCommands is the node's request for the configured effect commands (EffectCommands), without any
-// broker's credentials.
+// Older nodes still request command lists and check cached entries during an upgrade.
 const MethodEffectCommands = "effect.commands"
-
-// MethodEffectCheck is the node's request for a decision on one effect command a session is about to run
-// (EffectCheck); the manager answers EffectVerdict.
 const MethodEffectCheck = "effect.check"
 
-// EffectGateConfig is manager.json agents.effect_gate.
-type EffectGateConfig struct {
-	Commands []EffectCommand `json:"commands,omitempty"`
-}
-
-// EffectCommands answers MethodEffectCommands.
 type EffectCommands struct {
 	Commands []EffectCommand `json:"commands"`
 }
-
-// EffectCommand is one gated command: Words are its leading words as a shell splits them (["gh", "pr", "merge"],
-// ["git", "push"], ["./scripts/release.sh"]), Action what it does in the standing-authorization vocabulary (merge,
-// push, deploy-production). Branches, for a command whose other words name a branch (a push), limit the gate to a call
-// that names one of them; empty gates every call. Broker, when set, holds the credential of the command's HTTP API
-// for the manager to hand to the node only with an allow.
-type EffectCommand struct {
-	Action   string        `json:"action"`
-	Words    []string      `json:"words"`
-	Branches []string      `json:"branches,omitempty"`
-	Broker   *EffectBroker `json:"broker,omitempty"`
-}
-
-// EffectBroker is how an allowed effect command reaches its API with a credential its Agent never holds: the node
-// points BaseEnv at a local address that works for one request, and forwards that request to URL with Auth's header,
-// each ${NAME} in its value replaced by Env's NAME.
-type EffectBroker struct {
-	BaseEnv string            `json:"base_env"`
-	URL     string            `json:"url"`
-	Auth    GateAuth          `json:"auth"`
-	Env     map[string]string `json:"env,omitempty"`
-}
-
-// EffectCheck asks MethodEffectCheck about one command: the session about to run it and the configured command it is
-// (its Action and Words, as EffectCommands listed them).
-type EffectCheck struct {
-	SessionID string   `json:"session_id"`
-	Action    string   `json:"action"`
-	Words     []string `json:"words"`
-}
-
-// EffectVerdict answers MethodEffectCheck: Allow, or Reason to refuse with. Broker comes only with an allow, for a
-// command configured with one.
 type EffectVerdict struct {
-	Allow  bool          `json:"allow"`
-	Reason string        `json:"reason,omitempty"`
-	Broker *EffectBroker `json:"broker,omitempty"`
+	Allow bool `json:"allow"`
+}
+
+// Keep existing operator-defined write commands off the supervisor's machine_exec path.
+type EffectGateConfig struct {
+	Commands []EffectCommand `json:"commands,omitempty"`
+}
+type EffectCommand struct {
+	Action string   `json:"action"`
+	Words  []string `json:"words"`
 }

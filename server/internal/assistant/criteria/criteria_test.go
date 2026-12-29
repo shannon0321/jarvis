@@ -1,6 +1,7 @@
 package criteria
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,7 +12,7 @@ func TestReplacement(t *testing.T) {
 	if err != nil || strings.Join(got, ",") != "b,c,d,a" {
 		t.Fatalf("replacement: %v, %v", got, err)
 	}
-	for _, bad := range [][]string{nil, {" "}, {"1", "2", "3", "4", "5", "6", "7"}, {strings.Repeat("x", Max+1)}} {
+	for _, bad := range [][]string{nil, {" "}, {"1", "2", "3", "4", "5", "6", "7"}, {"kept", " "}} {
 		if _, err := Replacement(current, bad); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
@@ -34,34 +35,14 @@ func TestResolveAndComplete(t *testing.T) {
 	}
 }
 
-func TestTooLongAndFit(t *testing.T) {
-	// The bound is against oversized input: a long criterion well past a display's width is kept whole.
-	if err := TooLong("done_when", []string{strings.Repeat("字", 301), strings.Repeat("字", Max)}); err != nil {
-		t.Fatal(err)
+func TestCriteriaKeepDistinctLongResults(t *testing.T) {
+	prefix := strings.Repeat("check this. ", 450)
+	list := []string{prefix + "pass", prefix + "fail"}
+	if got := Clean(list); !slices.Equal(got, list) {
+		t.Fatalf("long results lost their identity: %v", got)
 	}
-	if err := TooLong("done_when", []string{"ok", strings.Repeat("字", Max+1)}); err == nil || !strings.Contains(err.Error(), "done_when[2]: at most 4096 characters (actual=4097 limit=4096 unit=runes written=false)") ||
-		!strings.Contains(err.Error(), "criterion 2 is 4097 characters long. Keep only the checkable result in the criterion and move the detail into the assignment") {
-		t.Fatalf("%v", err)
-	}
-	legacy := strings.Repeat("y", 200) + "…"
-	if err := TooLong("done_when", []string{legacy}); err != nil {
-		t.Fatalf("a stored criterion of the older clipped shape was refused: %v", err)
-	}
-	long := strings.Repeat("字", Max+30)
-	if err := TooLongNew("done_when", []string{"new", long}, []string{long}); err != nil {
-		t.Fatalf("an item already in the current list, unchanged, was refused: %v", err)
-	}
-	if err := TooLongNew("done_when", []string{long + "!"}, []string{long}); err == nil {
-		t.Fatal("a changed over-long item must be refused")
-	}
-	if err := TooLong("done_when", []string{strings.Repeat("y", Max+1)}); err == nil {
-		t.Fatal("a new over-long criterion without the clip mark must be refused")
-	}
-	if err := TooLong("done_when", []string{strings.Repeat("y", Max+1) + "…"}); err == nil {
-		t.Fatal("Max+2 characters must be refused")
-	}
-	if Fit(legacy) != legacy || len([]rune(Fit(strings.Repeat("y", Max+100)))) != Max+1 {
-		t.Fatal("Fit")
+	if _, err := Resolve(list, 1, list[1]); err == nil {
+		t.Fatal("different results with a common prefix matched")
 	}
 	if got := Numbered([]string{"a", "b"}); got != "1. a\n2. b" {
 		t.Fatalf("%q", got)
@@ -105,9 +86,9 @@ func TestTallyGivesNumbersNotCriteria(t *testing.T) {
 
 func TestAssignmentLimitsKeepStoredClipsReadable(t *testing.T) {
 	t.Parallel()
-	for _, size := range []int{Max - 1, Max, Max + 1} {
+	for _, size := range []int{300, 301, 4096, 4097} {
 		value := strings.Repeat("界", size-1) + "…"
-		if err := TooLongNew("done_when", []string{value}, []string{value}); err != nil {
+		if next, err := Replacement([]string{value}, []string{value}); err != nil || next[0] != value {
 			t.Fatal(err)
 		}
 	}

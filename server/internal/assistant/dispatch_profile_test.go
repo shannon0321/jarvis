@@ -105,6 +105,12 @@ func TestIncompatiblePairedSupervisorStaysWithMain(t *testing.T) {
 			if supervisorOf(own) != "conv1" || supervisorOf(shared) != ref || supervisorOf(todoNow(s, parent.ID)) != ref {
 				t.Fatalf("own %s, shared %s, request %s: %s", supervisorOf(own), supervisorOf(shared), supervisorOf(todoNow(s, parent.ID)), answer)
 			}
+			for _, kind := range []string{sigWorkerStopped, sigWorkerInput, sigTodoReady, sigWorkerFault} {
+				g := s.currentSupervisorSignal(superviseSignal{Todo: own.ID, Kind: kind, Report: "blocked"})
+				if _, _, attached := s.supervisorRoute(g); g.To != "conv1" || attached {
+					t.Fatalf("paired work delivered to the wrong supervisor: %+v", g)
+				}
+			}
 			checkPlanSupervisor(t, answer, own.ID, "You supervise this task")
 			checkPlanSupervisor(t, answer, shared.ID, "A supervisor Agent supervises this task")
 			waitFor(t, "the workers", func() bool { return len(todoNow(s, own.ID).Agents) == 1 && len(todoNow(s, shared.ID).Agents) == 1 })

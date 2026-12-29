@@ -124,7 +124,7 @@ func TestASupervisorRepliesInTheLanguageItsTaskAsksFor(t *testing.T) {
 		f.hello.Locale = "zh-Hans"
 		task := storedSupervisorTask()
 		task.Prompt, task.DoneWhen = c.prompt, []string{c.criterion}
-		if got := storedLeaderStart(t, s, f, task); !strings.Contains(got, prompts.RenderTaskLeader(prompts.TaskLeader{Language: c.language})) {
+		if got := storedLeaderStart(t, s, f, task); !strings.Contains(got, prompts.RenderTaskLeader(prompts.TaskLeader{Language: c.language, CanPlan: true})) {
 			t.Errorf("%q, %q: the supervisor got %q", c.prompt, c.criterion, got)
 		}
 	}

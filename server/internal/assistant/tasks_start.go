@@ -52,6 +52,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 	origin, caller := p.Conversation, ""
 	if dispatch.scoped != nil {
 		origin, caller = dispatch.scoped.origin, dispatch.scoped.caller
+		ctx = supervision.WithSpecEditor(ctx, caller)
 	}
 	supervisor := func(t PlanTask) string {
 		if caller != "" {
@@ -223,7 +224,10 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 			t.Queue = s.prerequisiteQueue(ctx, *t, s.requestBlockersNow(ctx, *t))
 		}
 		s.briefStarted(ctx, p, t, todo) // what was asked, kept from now on (task_brief_plan.go)
-		s.supersedeOnStart(ctx, p.Conversation, *t, todo)
+		if err := s.supersede(ctx, p.Conversation, *t, todo.ID, dispatch.scoped); err != nil {
+			s.failPlanSupervision(ctx, todo, t, err)
+			continue
+		}
 		// Its stage kind: general until a change of it shows up (task_stage_kind.go).
 		s.restage(ctx, todo.ID, nil)
 		// The planning lead owns its task from the first dispatch; main owns its own plans. A task leader's worker
@@ -330,12 +334,10 @@ func (s *Service) admitPlan(ctx context.Context, p *TaskPlan, slots []string, di
 	if err != nil {
 		return nil, err
 	}
-	for i := range p.Tasks {
-		task := &p.Tasks[i]
-		if resolve {
-			task.PartOf = parent.id
+	if resolve {
+		for i := range p.Tasks {
+			p.Tasks[i].PartOf = parent.id
 		}
-		task.RequestGate = s.planRequestGate(*task, *parent)
 	}
 	if parent.id == "" && parent.requestedTitle != "" {
 		p.Tasks[0].DeferredParentTitle = parent.requestedTitle
@@ -842,9 +844,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			s.failQueuedStart(ctx, task, i, t, queued)
 			return
 		}
-	} else if t.RequestGate == "" && s.planRequestGate(t) != "" {
-		s.logf("task %s: prerequisites changed before dispatch; make a new plan", t.TodoID)
-		return
 	}
 	if prerequisites {
 		// Only a launch that goes ahead shows on the to-do. The queue loop comes by every minute for one still waiting.
@@ -1250,7 +1249,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 		return nil, false, err
 	}
 	t := p.Tasks[i]
-	if t.prerequisiteGated() || s.planRequestGate(t) != "" {
+	if t.prerequisiteGated() {
 		return nil, false, retryRefused{i18n.Err("assistant-tasks.request_new_plan")}
 	}
 	t.Permission = strings.TrimSpace(t.Permission)

@@ -115,14 +115,6 @@ func (s *Service) fitTaskLauncher(ctx context.Context, t *PlanTask, m Device, ow
 	return agent, nil
 }
 
-// holdTask records effect commands that its node cannot gate.
-func (s *Service) holdTask(ctx context.Context, machine string, t *PlanTask) {
-	t.Unenforced = nil
-	if nodes, ok := s.physicalDevices().(nodeAnnouncer); len(s.hello(ctx).Agents.EffectGate.Commands) > 0 && (!ok || !nodes.NodeAnnounced(machine, nodeproto.EffectGate)) {
-		t.Unenforced = append(t.Unenforced, "effect_commands")
-	}
-}
-
 // taskDirectoryExists checks the mapped directory before a flexible task changes machines. Missing, denied or
 // unreadable paths (including a node too old to answer fs.stat) keep that machine out of the detour.
 func (s *Service) taskDirectoryExists(ctx context.Context, machine, dir string) bool {
@@ -260,7 +252,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	configuredMode, _ := params["permission_mode"].(string)
 	delete(params, "permission_mode")
-	switch s.holdTask(ctx, m.ID, t); {
+	switch {
 	case t.Permission == "" && configuredMode != "" && fit.supportsPermissionMode(configuredMode):
 		t.Permission = configuredMode
 	case fit.allowAllOver(t.Permission):
@@ -344,16 +336,8 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}()
 	}
 	// Prior decisions follow the assignment as user context.
-	background := ""
 	if decisions := s.todoHandoffDecisionsContext(ctx, t.TodoID); decisions != "" {
-		background = strings.TrimSpace(background + "\n\n" + decisions)
-	}
-	if background != "" {
-		prompt += "\n\n" + background
-	}
-	prompt, err = s.withStandingAuthorizations(ctx, m.ID, t.home(), prompt)
-	if err != nil {
-		return "", "", err
+		prompt += "\n\n" + decisions
 	}
 	prompt = prompts.WithConversationRole(prompt, strings.Join(rules, "\n\n"))
 	// Attachments must end the message.

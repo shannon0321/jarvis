@@ -62,7 +62,7 @@ func (s *Service) editTodoGuarded(ctx context.Context, id string, e managerstore
 	if cur.IsConcern() && cur.DoneAt == nil && e.Done != nil && *e.Done {
 		return Todo{}, managerstore.ErrConcernUnreported // only its report closes it (concerns.go); the store checks it again
 	}
-	links := e.PartOf != nil || e.After != nil || e.RequireAcceptedAfter != nil
+	links := e.PartOf != nil || e.After != nil
 	if f := s.pieceWriteHook; links && f != nil {
 		f(id)
 	}
@@ -151,6 +151,7 @@ func (s *Service) editTodoGuarded(ctx context.Context, id string, e managerstore
 	if reopening && row.DoneAt == nil && (current.DoneAt != nil ||
 		row.ReopenedAt != nil && (cur.ReopenedAt == nil || !row.ReopenedAt.Equal(*cur.ReopenedAt))) {
 		s.resetWakes(ctx, id)
+		s.wakeAbove(ctx, out, supervision.SpecEditor(ctx))
 	}
 	if e.PartOf != nil || e.After != nil {
 		s.todoLinksChanged(ctx, current.PartOf, out)

@@ -2919,18 +2919,8 @@ if os.environ.get("MOCK_ASK_HELD") == "1" and "todo_review" in TODO_ASKS:
     TODO_ASKS["todo_review"]["for_briefing"] = True
 
 # MOCK_RULE_SUGGESTIONS=1 (#4929, #5802):
-# the standing rule the hub suggests after the same answer three times, one of each kind: on the PR check's decision
-# (with MOCK_TODO_ASKS; `ask.suggestion`), on the network tests' question card (`interaction.suggestion`) and, with
-# MOCK_TASKS, on the open plan (`TaskPlan.suggestion`, filled in where the plan is read). POST
-# /api/v1/assistant/rule-suggestions/{id}/always and …/not-now answer one: it is gone from every card, and a second
-# answer is 404, as one the answers no longer earn.
+# Suggest delegation after repeated answers to a question card.
 RULE_SUGGESTIONS = {
-    "rs_mock_merge": {
-        "id": "rs_mock_merge", "kind": "standing_authorization",
-        "text": "You approved this 3 times. Always allow merging in /Users/me/code/weather on MacBook once checks pass and there are no conflicts?",
-        "scope": {"machine_id": "macbook", "machine": "MacBook", "directory": "/Users/me/code/weather", "action": "merge",
-                  "conditions": ["ci_green", "no_conflicts"], "quote": "Merge the PR now? → Yes"},
-        "creates": "standing_authorization", "count": 3},
     "rs_mock_delegate": {
         "id": "rs_mock_delegate", "kind": "delegate",
         # The hub's own words (server/internal/i18n/locales/en/assistant-rule_suggest.json "delegate"), Settings and all.
@@ -2938,9 +2928,7 @@ RULE_SUGGESTIONS = {
         "scope": {}, "creates": "", "setting": "agents.delegate", "count": 3},
 } if os.environ.get("MOCK_RULE_SUGGESTIONS") == "1" else {}
 RULE_SUGGESTIONS_ANSWERED = set()  # answered with Always or Not now
-RULE_GRANTS = []
-RULE_GRANTS_REVISION = [1]
-RULE_SUGGESTION_ON = {"todo_review": "rs_mock_merge", "ix_tests": "rs_mock_delegate"}
+RULE_SUGGESTION_ON = {"ix_tests": "rs_mock_delegate"}
 
 
 def rule_suggestion(card):
@@ -2961,16 +2949,6 @@ def rule_suggestions_area(h, method, p):
     RULE_SUGGESTIONS_ANSWERED.add(sg["id"])
     if m.group(2) == "not-now":
         h.send_json({"ok": True})
-    elif sg["kind"] == "standing_authorization":
-        grant = {"id": "sa_mock_%d" % (len(RULE_GRANTS) + 1), "action": "merge", "actions": ["merge"], "machine_id": "macbook",
-                 "directory": "/Users/me/code/weather", "conditions": ["ci_green", "no_conflicts"], "quote": sg["scope"]["quote"],
-                 # The hub's own words (server/internal/i18n/locales/en/assistant-rule_suggest.json "source").
-                 "source": "Suggested rule: the same answer 3 times in 14 days, confirmed with Always.",
-                 "granted_at": ago(), "reversible": True}
-        RULE_GRANTS.append(grant)
-        RULE_GRANTS_REVISION[0] += 1
-        h.send_json({"ok": True, "kind": sg["kind"], "creates": "standing_authorization", "revision": RULE_GRANTS_REVISION[0],
-                     "authorization": grant})
     else:
         h.send_json({"ok": True, "kind": sg["kind"], "creates": "", "setting": sg["setting"]})
     push_todos()  # a decision is worded again without the line; a pending card is sent again without it
@@ -4504,7 +4482,7 @@ if MOCK_TASKS:
     # first, so its `brief` item carries the computed setup lines, in the hub's own words
     # (server/internal/i18n/locales/en/assistant-setup_suggest.json): one with a settings page in every app (the triage's
     # switch), the remembered kinds
-    # of task (a plan card's checkbox), the standing authorizations (a page only the web app has) and one that no app
+    # of task (a plan card's checkbox) and one that no app
     # has a switch for.
     if os.environ.get("MOCK_BRIEF_SETUP") == "1":
         next(_i for _i in TASK_FEED[ASK1] if _i["kind"] == "brief")["body"]["setup"] = [
@@ -4512,11 +4490,6 @@ if MOCK_TASKS:
              "text": "Session triage, \"Wake on schedule\": 4 times an agent waiting on something else (CI, a deploy, another agent) "
                      "was set going again by hand; it would have been woken to check for itself. Cost: each wake runs a turn of "
                      "the agent on its own model. Where: Session triage in Settings."},
-            {"id": "standing_authorizations", "setting": "assistant.standing_authorizations", "count": 6,
-             "text": "Standing authorizations: 6 times you approved a merge, a push or a test deploy that you had already "
-                     "approved in the same directory; a standing authorization would not have asked again. Cost: Persona then "
-                     "does that step there without asking, within the conditions on the authorization. Where: Standing "
-                     "authorizations in Settings."},
             {"id": "delegate", "setting": "agents.delegate", "count": 5,
              "text": "Let Persona answer agents' own-call questions: 5 times you answered an agent's question with exactly what "
                      "the conversation supervising it recommended; Persona would have answered those for you. Cost: one model "
@@ -20819,7 +20792,7 @@ class H(BaseHTTPRequestHandler):
             LN["on"] = bool(os.environ.get("MOCK_LN"))  # low-distraction mode as the run started (/mock/ln)
             COOKIES_FAILED[0] = False  # MOCK_COOKIES_FAIL: the next read fails again
             # MOCK_RULE_SUGGESTIONS: every suggestion is offered again, and what Always made is gone (web/e2e/rule-suggestions.mjs)
-            RULE_SUGGESTIONS_ANSWERED.clear(); RULE_GRANTS.clear(); RULE_GRANTS_REVISION[0] = 1
+            RULE_SUGGESTIONS_ANSWERED.clear()
             HERDR_STOPPED.clear(); HERDR_STOPPED.update(herdr_env()); HERDR_STARTS.clear()  # the herdr row (#1916)
             HERDR_MODE["start"] = os.environ.get("MOCK_HERDR_START", ""); HERDR_MODE["gen"] += 1
             # A test that died before putting them back: the start-up delay (MOCK_DELAY), no paging.

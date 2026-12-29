@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -43,7 +42,6 @@ func (n *Node) toolGate() *gates.Gate {
 		}
 		n.toolPolicy = gates.New(gates.Dependencies{
 			OS: runtime.GOOS, Guarded: guarded, Home: n.home, ReadCUA: n.readCUA, Lark: n.lifecycleLark, Sessions: n.cuaSessions,
-			EffectCommands: n.effectCommands, EffectCheck: n.effectCheck, Broker: n.gates().broker(),
 			LarkPolicy: gates.LarkDependencies{
 				Config: n.assistantLark, Risk: n.larkCLIRisk, ReadCLI: readLarkCLI,
 				RetiredInbox: n.recordedInbox, IsAssistant: n.isAssistantSession,
@@ -114,40 +112,6 @@ func relayGates(cfg *proto.AssistantLark) {
 			g.Auth = &proto.GateAuth{}
 		}
 	}
-}
-
-// effectCommands are the effect commands the manager configured (proto.MethodEffectCommands, gates/effect.go), asked
-// at most once a minute; none from a manager that has none or does not know the request.
-func (n *Node) effectCommands(ctx context.Context) []proto.EffectCommand {
-	p := n.gates()
-	p.mu.Lock()
-	cached, at := p.effectCmds, p.effectAt
-	p.mu.Unlock()
-	if time.Since(at) < time.Minute || n.peer == nil {
-		return cached
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	var out proto.EffectCommands
-	if err := n.peer.Call(ctx, proto.MethodEffectCommands, map[string]any{}, &out); err == nil {
-		cached = out.Commands
-	}
-	p.mu.Lock()
-	p.effectCmds, p.effectAt = cached, time.Now()
-	p.mu.Unlock()
-	return cached
-}
-
-// effectCheck asks the manager whether a session may run one effect command now (proto.MethodEffectCheck).
-func (n *Node) effectCheck(ctx context.Context, c proto.EffectCheck) (proto.EffectVerdict, error) {
-	var v proto.EffectVerdict
-	if n.peer == nil {
-		return v, errors.New("no manager is connected")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	err := n.peer.Call(ctx, proto.MethodEffectCheck, c, &v)
-	return v, err
 }
 
 type larkProxyPort struct{ node *Node }

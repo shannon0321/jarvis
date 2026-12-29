@@ -817,7 +817,7 @@ func (s *Service) Action(ctx context.Context, a Action) (ActionResult, error) {
 		if !r.Cancel {
 			s.ownerHeard(session)
 		}
-		err := s.resolveAnswer(ctx, a.InteractionID, r, true, nil, nil)
+		err := s.resolveAnswer(ctx, a.InteractionID, r, true, nil)
 		return ActionResult{OK: err == nil}, err
 	}
 	ix, ok := s.detachedQuestion(a.InteractionID)

@@ -25,14 +25,15 @@ func TestScopedSupervisorDispatchScope(t *testing.T) {
 		{name: "foreign prerequisite", task: ScopeTask{After: []string{" todo_other "}}, problem: "after"},
 		{name: "group below root", group: "Topic", parent: "todo_piece", problem: "group"},
 		{name: "group below seated topic", group: "Topic", rootParent: "todo_goal", problem: "group"},
-		{name: "supersedes", task: ScopeTask{Supersedes: "todo_piece"}, problem: "supersedes"},
+		{name: "supersedes", task: ScopeTask{Supersedes: "todo_piece"}, want: "todo_root"},
+		{name: "other tree", task: ScopeTask{Supersedes: "todo_other"}, problem: "supersedes"},
+		{name: "supersede root", task: ScopeTask{Supersedes: "todo_root"}, problem: "supersedes"},
+		{name: "supersede closed", task: ScopeTask{Supersedes: "todo_closed"}, problem: "supersedes"},
 		{name: "related_to", task: ScopeTask{RelatedTo: []string{}}, problem: "related_to"},
 		{name: "attachments", task: ScopeTask{Attachments: []int{1}}, problem: "attachments"},
 		{name: "empty attachments", task: ScopeTask{Attachments: []int{}}, problem: "attachments"},
 		{name: "supervisor", task: ScopeTask{AutoSupervisor: true}, problem: "workers only"},
 		{name: "legacy leader", task: ScopeTask{Role: "leader"}, problem: "workers only"},
-		{name: "effects", task: ScopeTask{Effects: []string{"merge"}}, problem: "effects"},
-		{name: "effect phase", task: ScopeTask{EffectPhase: true}, problem: "phase"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parent, err := ScopeCheck(ScopeInput{

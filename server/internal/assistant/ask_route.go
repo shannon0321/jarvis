@@ -178,8 +178,7 @@ func (s *Service) waitingCards(todo, recipient string) []string {
 	return ids
 }
 
-// toolAskEscalate retains Main's standing-grant check and the fenced rework
-// budget decision. Neither operation releases an Agent's card to the owner.
+// Only Main escalates the rework budget to the owner.
 func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	if !s.isMain(ctx, self) {
 		return "", errLeaderScope
@@ -196,19 +195,9 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 		return "", fmt.Errorf("no open supervised task %s", a.TodoID)
 	}
 	ids := s.waitingCards(t.ID, self)
-	intents, err := standingIntents(args, true, ids)
-	if err != nil {
-		return "", err
-	}
 	_, result := s.hooks(ctx).Escalation(ctx, hookwire.SessionContext{SessionID: self, TodoID: t.ID}, a)
 	if err := result.Err(); err != nil {
 		return "", err
-	}
-	if len(intents) != 0 {
-		answered := s.standingAnswered(ids, intents)
-		if len(answered) != 0 {
-			return fmt.Sprintf("The user's standing authorization answered card(s) %s of task %s.", strings.Join(answered, ", "), t.ID), nil
-		}
 	}
 	if open, _ := openTodoEscalation(t); open != nil && open.ReworkRound != 0 && len(ids) == 0 {
 		return s.askReworkOwner(ctx, t.ID, open)

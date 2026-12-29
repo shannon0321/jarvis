@@ -186,7 +186,7 @@ func TestDigestWait(t *testing.T) {
 		{"a worker review advances an older routine digest", []superviseSignal{{Kind: sigCheckDue, At: now.Add(-10 * time.Second)}, turnEnd}, supervision.CompletionGather, true},
 		{"a fault", []superviseSignal{turnEnd, {Kind: sigWorkerFault, At: now}}, 0, true},
 		{"a line sent above", []superviseSignal{turnEnd, {Kind: sigWorkerStopped, SupervisorUp: true, At: now}}, 0, true},
-		{"an accepted to-do", []superviseSignal{{Kind: sigAccepted, At: now}}, supervision.CompletionGather, true},
+		{"a piece change", []superviseSignal{{Kind: sigAccepted, At: now}}, 0, true},
 		{"an early done report", []superviseSignal{early}, superviseGather, true},
 		{"a handoff's result", []superviseSignal{{Kind: sigWorkerStopped, Handoff: true, At: now}}, supervision.CompletionGather, true},
 		{"gathered", []superviseSignal{{Kind: sigWorkerStopped, EarlyReport: true, At: now.Add(-time.Minute)}}, 0, true},
@@ -267,7 +267,7 @@ func supervisedServiceInTurn(t *testing.T, st Store, said string, source *proto.
 	}
 	task := map[string]any{
 		"title": "修登录崩溃", "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app",
-		"done_when": []string{"PR 合并到 master", " ", "浅色 / 深色截图贴进 PR", "PR 合并到 master"},
+		"done_when": []string{"PR 合并到 master", "浅色 / 深色截图贴进 PR", "PR 合并到 master"},
 	}
 	if said != "" {
 		givenOwnerTurn(s, "conv1", "m-asked", said, time.Now())

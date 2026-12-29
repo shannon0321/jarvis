@@ -175,7 +175,7 @@ func TestScopeLedgerPropagationFollowsBriefCommitOrder(t *testing.T) {
 	}()
 	firstDone := make(chan struct{})
 	go func() {
-		_, _ = s.applyScope(context.Background(), old, scopeChange{DoneWhen: []string{"older propagated scope"}, Effects: []string{}, afterCommit: func() {
+		_, _ = s.applyScope(context.Background(), old, scopeChange{DoneWhen: []string{"older propagated scope"}, afterCommit: func() {
 			close(entered)
 			<-release
 		}})
@@ -184,7 +184,7 @@ func TestScopeLedgerPropagationFollowsBriefCommitOrder(t *testing.T) {
 	<-entered
 	secondDone := make(chan struct{})
 	go func() {
-		_, _ = s.applyScope(context.Background(), old, scopeChange{DoneWhen: []string{"newer propagated scope"}, Effects: []string{}})
+		_, _ = s.applyScope(context.Background(), old, scopeChange{DoneWhen: []string{"newer propagated scope"}})
 		close(secondDone)
 	}()
 	waitFor(t, "the second scope to finish or wait for the propagation boundary", func() bool {

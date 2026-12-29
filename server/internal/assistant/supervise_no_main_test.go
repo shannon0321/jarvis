@@ -720,7 +720,8 @@ func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
 	t.Run("supervisor-accepted task awaiting Main closeout", func(t *testing.T) {
 		s, f, root, _ := seatRequest(t, todoTestDB(t))
 		s.superviseTodo(t.Context(), root.ID, "conv1", []string{"Shipped"}, 0)
-		p := planWithTool(t, s, f, part(root.ID, "merges", map[string]any{"effects": []string{"merge"}}))
+		p := planWithTool(t, s, f, part(root.ID, "reserved", nil))
+		reservePiece(s, p.ID)
 		_, lead := attach(t, s, f, root.ID)
 		if res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, p.ID))); res.IsError {
 			t.Fatalf("supervisor review: %s", resultText(res))

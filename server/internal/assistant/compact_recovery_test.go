@@ -257,23 +257,12 @@ func TestCompactRecoveryIncludesNonNegotiableRulesWith16KiBBudget(t *testing.T) 
 	// A brief stored while task_plan still took out_of_bounds: its old bounds are not a rule of recovery.
 	legacyBrief(t, s, "brief_bounded", bounded.ID, `{"id":"brief_bounded","created_at":"2026-01-02T03:04:05Z","started_by":"owner",`+
 		`"goal":"Guarded task","done_when":["Done"],"out_of_bounds":["Never push directly to main"]}`)
-	if err := s.store().PutSetting(ctx, standingAuthorizationsKey, StandingAuthorizations{
-		Revision: 1,
-		Authorizations: []StandingAuthorization{{
-			ID: "sa_rule1", MachineID: "box", Directory: "/home/alice/repos/app",
-			Actions: []string{"push"}, Conditions: []string{"feature branch only"},
-			Quote: "push feature branches", Source: "owner", GrantedAt: time.Now().UTC(),
-		}},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	got := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv1", RecoveryID: "r1", RecoveryOnly: true}).Recovery
 	if len(got) > 16*1024 || !utf8.ValidString(got) {
 		t.Fatalf("invalid recovery: %d bytes", len(got))
 	}
 	for _, want := range []string{
 		"[rule | settings/launch_policy]", "allow_launchers=codex", "~/repos",
-		"[rule | standing_authorization/sa_rule1]", "actions=push scope=box:~/repos/app", "feature branch only",
 	} {
 		if !strings.Contains(html.UnescapeString(got), want) {
 			t.Errorf("recovery missing %q:\n%s", want, got)

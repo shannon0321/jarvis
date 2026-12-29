@@ -9,5 +9,5 @@
 {{- else if eq .Kind "parent_closeout"}}
 - `parent_closeout`: plan remaining work or submit the finished goal to Main with `task_review`.
 {{- else if eq .Kind "accepted"}}
-- `accepted`: the to-do ended. Stop. Persona handles closeout.
+- `accepted`: Check the changed piece with todo_get and continue the goal.
 {{- end}}

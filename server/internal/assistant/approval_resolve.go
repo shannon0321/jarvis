@@ -15,15 +15,9 @@ import (
 // resolvePreparedAnswer claims once, rechecks and applies through the retained
 // owner operation, then records the honest terminal outcome. In particular it
 // never treats clarification, a proxy answer or a remembered grant as Allow.
-func (s *Service) resolvePreparedAnswer(ctx context.Context, p *pending, r proto.Resolution, remember bool, authorization *standingResolution) error {
-	if authorization != nil || r.Remembered {
-		// Other prepared operations still require a fresh owner decision. A
-		// detachable command is the narrow exception: before release its original
-		// hook executes once under the new Always rule; after release Apply only
-		// records a no-retry covered outcome and creates no grant.
-		if authorization != nil || !p.ix.Detachable {
-			return errors.New("a standing or remembered authorization cannot approve a prepared card")
-		}
+func (s *Service) resolvePreparedAnswer(ctx context.Context, p *pending, r proto.Resolution, remember bool) error {
+	if r.Remembered && !p.ix.Detachable {
+		return errors.New("a remembered authorization cannot approve a prepared card")
 	}
 	s.fleet.mu.Lock()
 	if err := validateCardAnswer(p.ix, r); err != nil {
@@ -45,7 +39,7 @@ func (s *Service) resolvePreparedAnswer(ctx context.Context, p *pending, r proto
 		a := p.prepared.attempt
 		s.fleet.mu.Unlock()
 		<-a.done
-		return s.resolvePreparedAnswer(ctx, p, r, remember, authorization)
+		return s.resolvePreparedAnswer(ctx, p, r, remember)
 	}
 	if p.prepared.op.NativeOnly && (!devicewire.IsOwnerAnswer(ctx) || r.Always || r.Remembered || !r.UserAllowed() && !r.UserDenied() || !time.Now().Before(p.ix.ExpiresAt)) {
 		s.fleet.mu.Unlock()

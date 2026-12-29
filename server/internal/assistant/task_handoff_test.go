@@ -509,7 +509,7 @@ func TestTaskLeaderWithoutTerminalEntryKeepsItsNote(t *testing.T) {
 				h.info["box"] = proto.NodeInfo{Executable: "personad"}
 			}
 			prompt := taskLeaderTestStart(t, s, f)
-			if !strings.Contains(prompt, prompts.RenderTaskLeader(prompts.TaskLeader{Language: "Simplified Chinese"})) || strings.Contains(prompt, "from this terminal") ||
+			if !strings.Contains(prompt, prompts.RenderTaskLeader(prompts.TaskLeader{Language: "Simplified Chinese", CanPlan: true})) || strings.Contains(prompt, "from this terminal") ||
 				strings.Contains(prompt, "`tool task_plan`") || strings.Contains(prompt, "`tool task_review`") {
 				t.Fatalf("a leader without a verified terminal entry was pointed at one: %s", prompt)
 			}

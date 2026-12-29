@@ -315,7 +315,7 @@ type InterruptCategory struct {
 }
 
 // InterruptExcluded is what is never an interruption: cards a supervisor took first (routed; held: never told to the
-// owner; escalated: passed up), cards a standing authorization answered, and local test probes.
+// owner; escalated: passed up), historical automatic answers, and local test probes.
 type InterruptExcluded struct {
 	SupervisorRouted    int `json:"supervisor_routed"`
 	SupervisorHeld      int `json:"supervisor_held"`

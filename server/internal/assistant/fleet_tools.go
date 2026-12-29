@@ -495,7 +495,7 @@ func (s *Service) sessionMCPToolsForMeta(ctx context.Context, meta toolreg.Model
 	ranked := meta.Call.Assistant && role != sessioncap.Guest
 	a2a := role == sessioncap.Main || role == sessioncap.Assistant || role == sessioncap.Worker && !meta.Session.WorkNode && s.agents.Discoverable(ctx, agents.Ref{Machine: s.canonical(machine), Session: session})
 	var denied map[string]bool
-	if (ranked || policy.Widens()) && (machine != "" || session != "") {
+	if (ranked || role == sessioncap.Supervisor || policy.Widens()) && (machine != "" || session != "") {
 		denied = s.guard.DeniedForDiscovery(ctx, machine, session)
 	}
 	registry, err := s.sourceToolRegistry(ctx, shared, own, policy)

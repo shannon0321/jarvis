@@ -19,8 +19,7 @@ type BriefRequest struct {
 
 // BriefEvent is one entry of a brief's log. A scope change says what changed and the criteria/estimate it left;
 // dispatch starts one automatic task_plan round; completion records that round's first active completion and actual
-// minutes; estimate_due and overdue record accepted supervisor delivery. A scope change's Effects are declared by the
-// task from then on (todo_update's effects); Approval belongs only to one that added an effect the task had not declared.
+// minutes; estimate_due and overdue record accepted supervisor delivery. Older scope entries retain their original fields.
 type BriefEvent struct {
 	At               time.Time             `json:"at"`
 	Kind             string                `json:"kind"`
@@ -40,7 +39,7 @@ type BriefEvent struct {
 	ActualMinutes int           `json:"actual_minutes,omitempty"`
 	Added         []string      `json:"added,omitempty"`
 	Dropped       []string      `json:"dropped,omitempty"`
-	Effects       []string      `json:"effects,omitempty"` // a scope change's: the irreversible actions its criteria have the task take
+	Effects       []string      `json:"effects,omitempty"` // historical scope entries only
 	Approval      *BriefRequest `json:"approval,omitempty"`
 	// Auto marks an estimate the hub extended on its own because the Agent was making progress (extendEstimate); it
 	// keeps the clock where it was, and an estimate a supervisor or the owner sets starts the count again.

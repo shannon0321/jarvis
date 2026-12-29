@@ -21,6 +21,7 @@ import (
 var keptUnused = map[string]string{
 	"subscriptions":             "the owner keeps it",
 	"legacy_schema_migrations":  "the owner keeps it: the migrations PostgreSQL had applied before SQLite took over",
+	"deleted_request_gates":     "kept for rollback compatibility after its last reader was removed, until owner approval to drop",
 	"a2a_spawn_turns":           "kept for rollback compatibility after its last reader was removed, until owner approval to drop",
 	"task_workspace_heads":      "empty backend task-workspace table kept for rollback compatibility until owner approval to drop",
 	"task_workspace_operations": "empty backend task-workspace table kept for rollback compatibility until owner approval to drop",

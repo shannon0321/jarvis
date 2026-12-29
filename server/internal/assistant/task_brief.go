@@ -595,13 +595,13 @@ type TaskEstimateEvidence = todorecord.TaskEstimateEvidence
 // ---- superseding ----
 
 // supersedeProblems refuses duplicate replacements and tasks that a batch both replaces and runs on.
-func (s *Service) supersedeProblems(ctx context.Context, conversation string, tasks []PlanTask, reused map[string]bool) (problems []error) {
+func (s *Service) supersedeProblems(ctx context.Context, conversation string, tasks []PlanTask, reused map[string]bool, scoped *supervisorPlan) (problems []error) {
 	seen := map[string]bool{}
 	for i, t := range tasks {
 		if t.Supersedes == "" {
 			continue
 		}
-		err := s.supersedeRefusal(ctx, conversation, t)
+		err := s.supersedeRefusal(ctx, conversation, t, scoped)
 		if seen[t.Supersedes] {
 			err = fmt.Errorf("supersedes %s: another task of this plan replaces it already", t.Supersedes)
 		} else if err == nil && reused[t.Supersedes] {
@@ -616,11 +616,15 @@ func (s *Service) supersedeProblems(ctx context.Context, conversation string, ta
 // supersedeRefusal says why task may not replace the to-do it supersedes: there is none, this conversation neither
 // opened nor supervises it, it is closed (a failed start is not) or a concern, or it is an ancestor of the task: the
 // to-do the task runs on, the request it is a piece of, or one either continues.
-func (s *Service) supersedeRefusal(ctx context.Context, conversation string, task PlanTask) error {
+func (s *Service) supersedeRefusal(ctx context.Context, conversation string, task PlanTask, scoped *supervisorPlan) error {
 	id := task.Supersedes
 	t, ok := s.todoNow(id)
-	ancestors := slices.Concat(s.continuationTodos(task.ReuseTodo), s.continuationTodos(task.PartOf))
-	_, foreign := s.taskTodoForConversation(ctx, conversation, id)
+	parent := task.PartOf
+	if parent == "" && task.ReuseTodo != "" {
+		parent = s.partOf(task.ReuseTodo)
+	}
+	ancestors := slices.Concat(s.continuationTodos(task.ReuseTodo), s.continuationTodos(parent))
+	_, foreign := s.taskTodoForConversation(ctx, conversation, id, scoped)
 	switch {
 	case !ok:
 		return fmt.Errorf("supersedes %s: there is no such to-do", id)
@@ -630,38 +634,37 @@ func (s *Service) supersedeRefusal(ctx context.Context, conversation string, tas
 		return fmt.Errorf("supersedes %s: it is already done", id)
 	case t.IsConcern():
 		return fmt.Errorf("supersedes %s: a concern closes only once its outcome is reported", id)
+	case scoped != nil && (t.AwaitingMain() || s.ownerReserved(ctx, t)):
+		return fmt.Errorf("supersedes %s: Main or the owner must decide this piece", id)
 	case slices.Contains(ancestors, id):
 		return fmt.Errorf("supersedes %s: the task runs on it, is a piece of it or continues it, so it cannot replace it", id)
 	}
 	return nil
 }
 
-// supersedeOnStart closes the to-do a started plan task replaces (its supersedes) as superseded by successor, the
-// task's to-do; a refusal leaves both as they are, the new one running.
-func (s *Service) supersedeOnStart(ctx context.Context, conversation string, task PlanTask, successor Todo) {
-	if task.Supersedes == "" {
-		return
-	}
-	if err := s.supersede(ctx, conversation, task, successor.ID); err != nil {
-		s.logf("task %s: supersede %s: %v", successor.ID, task.Supersedes, err)
-	}
-}
-
 // supersede checks task's supersedes again (it may have closed or changed hands since the plan was made), then closes
 // it, releases its agents and points successor's brief link at it in one write (writeClose), which memory
 // then follows, and does what a closed task's end does: its workspace and supervisor Agent let go, its parent looked
 // at, its interrupted receipts resolved again (as rerouted, receiptResolution).
-func (s *Service) supersede(ctx context.Context, conversation string, task PlanTask, successor string) error {
-	if err := s.supersedeRefusal(ctx, conversation, task); err != nil {
+func (s *Service) supersede(ctx context.Context, conversation string, task PlanTask, successor string, scoped *supervisorPlan) error {
+	if task.Supersedes == "" {
+		return nil
+	}
+	if err := s.supersedeRefusal(ctx, conversation, task, scoped); err != nil {
 		return err
 	}
 	if s.todoDB() == nil {
 		return fmt.Errorf("superseding needs the store")
 	}
 	old := task.Supersedes
-	follow, err := s.writeClose(ctx, old, managerstore.Close{By: managerstore.DoneBySuperseded, Successor: successor}, nil)
+	follow, err := s.writeClose(ctx, old, managerstore.Close{By: managerstore.DoneBySuperseded, Successor: successor}, func(current Todo) bool {
+		return scoped == nil || s.supervisorMayWrite(current, scoped.root, scoped.caller) && !current.AwaitingMain() && !s.ownerWaits(current)
+	})
 	if err != nil {
 		return err
+	}
+	if follow == nil {
+		return managerstore.ErrTodoChanged
 	}
 	b := &s.tbriefs
 	b.mu.Lock()

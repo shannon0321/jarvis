@@ -10,14 +10,13 @@ import (
 // Book owns the in-memory Todo inventory, its membership indexes and the order
 // in which durable writes become visible to readers.
 type Book struct {
-	mu                  sync.RWMutex
-	writing             sync.Mutex
-	loaded              bool
-	todos               map[string]*Todo
-	deletedRequestGates map[string]bool
-	activeBySession     map[[2]string]string
-	snapshotSyncing     map[[2]string]bool
-	spacesByKey         map[string]string
+	mu              sync.RWMutex
+	writing         sync.Mutex
+	loaded          bool
+	todos           map[string]*Todo
+	activeBySession map[[2]string]string
+	snapshotSyncing map[[2]string]bool
+	spacesByKey     map[string]string
 }
 
 // BeginWrite serializes a durable mutation from validation through publication.
@@ -56,7 +55,6 @@ func (q Inventory) FindActiveOwner(key [2]string) (string, bool) {
 func (q Inventory) ActiveOwners() iter.Seq2[[2]string, string] {
 	return maps.All(q.book.activeBySession)
 }
-func (q Inventory) DeletedRequestGate(id string) bool  { return q.book.deletedRequestGates[id] }
 func (q Inventory) SyncingSnapshot(key [2]string) bool { return q.book.snapshotSyncing[key] }
 
 // Edit starts an atomic publication to the inventory. Durable changes first
@@ -94,12 +92,6 @@ func (w Edit) SetSnapshotSyncing(key [2]string, pending bool) {
 	} else {
 		delete(w.book.snapshotSyncing, key)
 	}
-}
-func (w Edit) MarkDeletedRequestGate(id string) {
-	if w.book.deletedRequestGates == nil {
-		w.book.deletedRequestGates = make(map[string]bool)
-	}
-	w.book.deletedRequestGates[id] = true
 }
 
 // Snapshot copies the current item while its generation is pinned.
@@ -162,13 +154,6 @@ func (t Todo) SupervisorAgent() (TodoAgent, bool) {
 
 func (q Inventory) AssignedItem(key [2]string) *Todo {
 	return q.Item(q.ActiveOwner(key))
-}
-
-func (q Inventory) HasRequestGate(root string) bool {
-	if t := q.Item(root); t != nil {
-		return t.RequireAcceptedAfter
-	}
-	return q.DeletedRequestGate(root)
 }
 
 // supervisorSessionsLocked returns all sessions (machine, session) that serve or served as a to-do's supervisor Agent

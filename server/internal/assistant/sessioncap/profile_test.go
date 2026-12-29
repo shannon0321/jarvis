@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 )
 
 func TestSupervisorDeclaresItsScopedToolsInTheirOriginalOrder(t *testing.T) {
@@ -170,7 +168,7 @@ func roleHome(t *testing.T, doc string) string {
 	return home
 }
 
-// A supervisor declares its managed tools and the knowledge reads; its other tools and knowledge writes wait.
+// The supervisor can plan by default. The full planning schema stays behind persona_call.
 func TestASupervisorDeclaresItsManagedToolsAndKnowledgeReads(t *testing.T) {
 	t.Parallel()
 	var names []string
@@ -179,7 +177,10 @@ func TestASupervisorDeclaresItsManagedToolsAndKnowledgeReads(t *testing.T) {
 	}
 	names = append(names, "knowledge_search", "knowledge_read", "knowledge_patch", "knowledge_create")
 	ranks := CoreRanks(Supervisor, KindSupervisor, names)
-	eager := append(assistantwire.ManagedSupervisorTools(), "tool_info", "knowledge_search", "knowledge_read")
+	if !slices.Contains(names, "task_plan") {
+		t.Fatal("missing built-in supervisor planner")
+	}
+	eager := []string{"task_review", "agent_read", "agent_send", "todo_get", "interaction_answer", "ask_escalate", "report_to_supervisor", "tool_info", "knowledge_search", "knowledge_read"}
 	for _, name := range names {
 		if (ranks[name] > 0) != slices.Contains(eager, name) {
 			t.Errorf("%s: rank %d", name, ranks[name])

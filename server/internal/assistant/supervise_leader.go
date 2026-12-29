@@ -302,9 +302,6 @@ func (s *Service) workerRefusal(ctx context.Context, machine, self string) error
 		machine = s.devs.Canonical(machine) // as the task's agents are kept
 	}
 	t, ok := s.taskOf(ctx, machine, self)
-	if s.isLeaderSession(machine, self) {
-		return errors.New("Main dispatches the workers. Use your supervisor tools to monitor and review them")
-	}
 	if !ok {
 		return nil
 	}
@@ -840,36 +837,17 @@ func (s *Service) unseatAgent(ctx context.Context, seat Todo, lead TodoAgent) {
 	go s.stopCancelledAgent(context.WithoutCancel(ctx), seat.ID, lead.MachineID, lead.SessionID)
 }
 
-// acceptance is what decides who closes t, which its supervisor Agent lead found done, with the to-dos that wait for t
-// (waitersOf). The plans are read only when nothing else has Main close it.
-func (s *Service) acceptance(ctx context.Context, lead TodoAgent, t Todo) (a taskleader.Acceptance, waiters []string) {
+// The supervisor closes its pieces unless the owner reserved a decision.
+func (s *Service) acceptance(ctx context.Context, lead TodoAgent, t Todo) (a taskleader.Acceptance) {
 	seat, _, sits := s.leaderTask(ctx, lead.MachineID, lead.SessionID)
 	a.Part = sits && slices.Contains(s.ancestorsOf(t), seat.ID)
+	a.Owner = s.ownerReserved(ctx, t)
+	return a
+}
+
+func (s *Service) ownerReserved(ctx context.Context, t Todo) bool {
 	decision, err := s.decisions.OpenFor(ctx, t.ID)
-	a.Owner = t.Origin == "" || s.ownerWaits(t) || s.cardsWaitForOwner(t) || s.outsideBackingPending(t.ID) || decision || err != nil // one made by hand is the owner's
-	if !a.Part || a.Owner {
-		return a, nil
-	}
-	plans, err := s.planExecutionHistory(ctx)
-	book, after, broken := s.pieceGraph(ctx)
-	if err != nil || broken != nil {
-		a.Unread = true
-		return a, nil
-	}
-	var read bool
-	a.Effects, read = s.everDeclared(t, plans)
-	a.Unread = !read
-	for id, x := range book {
-		if x.DoneAt != nil || id == t.ID || !slices.Contains(after(id, pieces.Links{PartOf: x.PartOf, After: x.After}), t.ID) {
-			continue
-		}
-		effects, read := s.everDeclared(*x, plans)
-		if a.Unread = a.Unread || !read; len(effects) > 0 {
-			a.Releases = append(a.Releases, id)
-		}
-	}
-	slices.Sort(a.Releases)
-	return a, s.waitersOf(t)
+	return t.Origin == "" || s.ownerWaits(t) || s.cardsWaitForOwner(t) || s.outsideBackingPending(t.ID) || decision || err != nil
 }
 
 // ownerWaits: a card about t waits for the owner, an Agent of it is paused for them, its supervisor asked something
@@ -893,32 +871,6 @@ func (s *Service) cardsWaitForOwner(t Todo) bool {
 	return slices.ContainsFunc(cards, func(ix proto.Interaction) bool {
 		return t.HeldBy(s.canonical(ix.MachineID), ix.SessionID, ix.CreatedAt)
 	})
-}
-
-// waitersOf are the open to-dos that name t in their after, sorted.
-func (s *Service) waitersOf(t Todo) (ids []string) {
-	read := s.todos.Read()
-	defer read.Close()
-	for id, x := range read.Entries() {
-		if x.DoneAt == nil && slices.Contains(x.After, t.ID) {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
-	return ids
-}
-
-// everDeclared are the irreversible actions to-do t declared in any round one of plans gave it and in any change of its
-// scope. read is false when the plan it came from is not among them.
-func (s *Service) everDeclared(t Todo, plans *planHistory) (effects []string, read bool) {
-	effects, read = plans.Declarations(t.ID, t.PlanID)
-	if brief, ok := s.briefOfTodo(t.ID); ok {
-		for _, e := range brief.Log {
-			effects = append(effects, e.Effects...)
-		}
-	}
-	slices.Sort(effects)
-	return slices.Compact(effects), read
 }
 
 func (s *Service) supervisionTiers(ctx context.Context) supervision.Tiers {
@@ -1100,7 +1052,7 @@ func (s *Service) startSupervisorAgent(ctx context.Context, seat Todo) (TodoAgen
 		return TodoAgent{}, nil, errors.New(errStartingAgain)
 	}
 	defer s.endTaskStart(seat.ID, st, proto.Session{})
-	t := PlanTask{Title: seat.Title, Role: roleLeader, TodoID: seat.ID, supervising: true}
+	t := PlanTask{Title: seat.Title, Role: roleLeader, TodoID: seat.ID, supervising: true, Guarded: s.guardedTodo(ctx, seat.ID)}
 	s.leaderDefaults(ctx, &t, list)
 	for _, under := range list { // it holds that work to the owner's rules it was handed
 		t.StandingRepos = append(t.StandingRepos, s.todoPlace(ctx, under).Named...)

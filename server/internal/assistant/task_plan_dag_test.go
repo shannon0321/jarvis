@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -24,17 +23,14 @@ func batchTask(title string) map[string]any {
 }
 
 func TestTaskPlanDispatchesForwardSlotDAG(t *testing.T) {
-	for _, gated := range []bool{false, true} {
-		t.Run(fmt.Sprintf("acceptance_gate_%t", gated), func(t *testing.T) {
+	for _, grouped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("grouped_%t", grouped), func(t *testing.T) {
 			env := newTodoEnv(t, nil)
 			root := requestTestSetup(t, env)
-			if gated {
-				env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
-			}
 			tasks := []map[string]any{batchTask("Summary"), batchTask("Build"), batchTask("Check"),
 				batchTask("Review"), batchTask("Measure")}
 			tasks[0]["after"] = []string{"#2", "#3", "#4", "#5"}
-			if gated {
+			if grouped {
 				for _, task := range tasks {
 					task["part_of"] = root.ID
 				}
@@ -63,7 +59,7 @@ func TestTaskPlanDispatchesForwardSlotDAG(t *testing.T) {
 			}
 			requestTestBlockers(t, env.s, p.ID, 0, want...)
 			for i, id := range want {
-				if gated {
+				if grouped {
 					acceptTodo(t, env.s, id)
 				} else if ok, err := env.s.autoDoneTodo(t.Context(), id, "Completed", time.Now()); err != nil || !ok {
 					t.Fatalf("complete prerequisite: %t, %v", ok, err)
@@ -90,7 +86,7 @@ func TestTaskPlanRejectionCarriesItsRefusalCode(t *testing.T) {
 	elsewhere := batchTask("Elsewhere")
 	elsewhere["machine"] = "nowhere"
 	long := batchTask("Long")
-	long["done_when"] = []string{strings.Repeat("x", criteria.Max+1)}
+	long["title"] = strings.Repeat("x", 4097)
 	for want, tasks := range map[string][]map[string]any{
 		proto.WorkErrorDependencyCycle: cycle,
 		proto.WorkErrorComputer:        {elsewhere},
@@ -114,10 +110,10 @@ func TestTaskPlanRejectsEveryInvalidTaskBeforeWriting(t *testing.T) {
 		batchTask("Fourth"), batchTask("Fifth")}
 	tasks[0]["after"] = []string{"#2"}
 	tasks[1]["after"] = []string{"#1"}
-	tasks[2]["done_when"] = []string{strings.Repeat("界", criteria.Max+1), strings.Repeat("é", criteria.Max+2)}
+	tasks[2]["done_when"] = []string{"check", " "}
 	tasks[3]["after"] = []string{"#4", "#8", "todo_missing"}
 	tasks[3]["done_when"] = []string{" ", "\t"}
-	tasks[4]["title"] = strings.Repeat("z", criteria.Max+1)
+	tasks[4]["title"] = strings.Repeat("z", 4097)
 	tasks[4]["readonly"] = true
 	tasks[4]["related_to"] = []string{"#5", "#7"}
 	tasks[4]["resources"] = []map[string]string{
@@ -129,7 +125,7 @@ func TestTaskPlanRejectsEveryInvalidTaskBeforeWriting(t *testing.T) {
 	receipt, failed := tool(t, s, "task_plan", map[string]any{"tasks": tasks})
 	for _, want := range []string{
 		"Nothing was written", "after dependency cycle #1 -> #2 -> #1",
-		"written=false", "task 3: done_when[1]", "actual=4097 limit=4096 unit=runes", "task 3: done_when[2]", "actual=4098 limit=4096 unit=runes", "criterion 2 is 4098 characters long",
+		"written=false", "task 3.done_when[2]",
 		"task 4: after cannot reference itself (#4)", `invalid task slot "#8"`, `no task "todo_missing"`,
 		"task 4: a task needs done_when",
 		"task 5.title", `task 5: unexpected property "readonly"`, `itself ("#5")`, `invalid task slot "#7"`,
@@ -437,12 +433,11 @@ func TestTaskPlanMixedTopicValidatesMovesBeforeAdmittingSiblings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
 		before := todoCount(s)
 		check := batchTask(root.Title)
-		check["todo_id"], check["after"] = root.ID, []string{"#1"}
+		check["todo_id"], check["after"] = root.ID, []string{"#2"}
 		args := map[string]any{"part_of": "Release", "group": "Packaging", "tasks": []any{batchTask("Build package"), check}}
-		if _, err := runJSON(t, s, "conv1", "task_plan", args); err == nil || !strings.Contains(err.Error(), "written=false") || !strings.Contains(err.Error(), errRequestGateRoot.Error()) {
+		if _, err := runJSON(t, s, "conv1", "task_plan", args); err == nil || !strings.Contains(err.Error(), "written=false") || !strings.Contains(err.Error(), "cycle") {
 			t.Fatalf("root move should reject the whole plan: %v", err)
 		}
 		if st != nil {
@@ -450,10 +445,10 @@ func TestTaskPlanMixedTopicValidatesMovesBeforeAdmittingSiblings(t *testing.T) {
 		}
 		plans, err := s.conversationPlans(ctx, "conv1")
 		current := todoNow(s, root.ID)
-		if err != nil || len(plans) != 0 || todoCount(s) != before || len(taskStartMachines(env.f)) != 0 || current.PartOf != "" || len(current.After) != 0 || !current.RequireAcceptedAfter {
+		if err != nil || len(plans) != 0 || todoCount(s) != before || len(taskStartMachines(env.f)) != 0 || current.PartOf != "" || len(current.After) != 0 {
 			t.Fatalf("partial admission: plans=%d, count=%d, root=%+v, err=%v", len(plans), todoCount(s), current, err)
 		}
-		env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":false}`)
+		check["after"] = []string{"#1"}
 		pieceTool(t, s, "conv1", "task_plan", args)
 		requestTestIdle(t, s)
 		if st != nil {

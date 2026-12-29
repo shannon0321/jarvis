@@ -44,9 +44,9 @@ func (d *Domain) Rights(session string, cause hookwire.CausalContext, tool strin
 		}
 	case "task_plan":
 		var plan planArgs
-		if json.Unmarshal(args, &plan) == nil && (plan.hasEffects() || slices.ContainsFunc(plan.joined(), func(agent string) bool {
+		if json.Unmarshal(args, &plan) == nil && slices.ContainsFunc(plan.joined(), func(agent string) bool {
 			return d.deps.Checks(agent) != words
-		})) {
+		}) {
 			return AskOwner
 		}
 	case "agent_send", "a2a_send": // steering is for the checks of this chat; any other Agent may be one that acts
@@ -87,22 +87,11 @@ func (d *Domain) Words(session string, cause hookwire.CausalContext) string {
 // planArgs is what Rights reads of task_plan's arguments.
 type planArgs struct {
 	Tasks []struct {
-		Effects []string `json:"effects"`
-		Agent   string   `json:"agent"`
+		Agent   string `json:"agent"`
 		Workers []struct {
 			Agent string `json:"agent"`
 		} `json:"workers"`
 	} `json:"tasks"`
-}
-
-// hasEffects: a task of the plan declares an irreversible action.
-func (p planArgs) hasEffects() bool {
-	for _, t := range p.Tasks {
-		if len(t.Effects) > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 // joined are the Agents there are that the plan hands work to.

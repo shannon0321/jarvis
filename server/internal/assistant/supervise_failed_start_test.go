@@ -374,8 +374,8 @@ func TestOwnerCanRetryASupervisedWorkersFailedStart(t *testing.T) {
 	if task := p.Tasks[i]; task.Start != nil || keptTabOf(task, time.Now()) != "w1:p2" {
 		t.Fatalf("expected a manually retryable kept tab: %+v", task)
 	}
-	waitFor(t, "the failed-start signal in the main conversation", func() bool {
-		return hasSignal(strings.Join(f.notices(), "\n"), sigWorkerFault)
+	waitFor(t, "the failed-start signal in the supervisor session", func() bool {
+		return hasSignal(strings.Join(sendsTo(f, "box", "s1"), "\n"), sigWorkerFault)
 	})
 	f.mu.Lock()
 	f.failStart = nil
@@ -389,8 +389,8 @@ func TestOwnerCanRetryASupervisedWorkersFailedStart(t *testing.T) {
 	if st := startsOf(f); st[len(st)-1]["in_pane"] != "w1:p2" {
 		t.Fatalf("retry did not reuse the kept tab: %v", st[len(st)-1])
 	}
-	if told := strings.Join(f.notices(), "\n"); strings.Count(told, "signal=worker_fault") != 1 || len(sendsTo(f, "box", "s1")) != 0 {
-		t.Fatalf("expected one failure in Main and a silent retry: %s", told)
+	if told := strings.Join(sendsTo(f, "box", "s1"), "\n"); strings.Count(told, "signal=worker_fault") != 1 || len(f.notices()) != 0 {
+		t.Fatalf("expected one failure at the supervisor and a silent retry: %s", told)
 	}
 	if got := todoNow(s, worker); len(todoWorkingMembers(got)) != 1 || supervisorOf(got) != "box/s1" {
 		t.Fatalf("repaired worker lost supervision: %+v", got)

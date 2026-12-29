@@ -372,7 +372,7 @@ func TestUnsupervisedNativeQuestionReachesTheOwnerDirectly(t *testing.T) {
 	if row[0].State != proto.StateNeedsYou {
 		t.Fatalf("standalone question lost owner attention: %+v", row[0])
 	}
-	if err := ft.s.resolveAnswer(t.Context(), ix.ID, proto.Resolution{Dismiss: true}, true, nil, nil); err != nil {
+	if err := ft.s.resolveAnswer(t.Context(), ix.ID, proto.Resolution{Dismiss: true}, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	nativeQuestionResult(t, done)
@@ -389,7 +389,7 @@ func TestMainTaskEditsSettleOnlyQuestionsTheyAdvance(t *testing.T) {
 		{"same criteria", root.ID, map[string]any{"done_when": root.Supervision.DoneWhen, "why": "Keep existing criteria"}, false},
 		{"another task's notes", worker.ID, map[string]any{"notes": "Keep the login page as it is."}, false},
 		{"answer in task notes", root.ID, map[string]any{"notes": "Use the example region for this rollout."}, true},
-		{"move the scope forward", root.ID, map[string]any{"done_when": []string{"Verify the example region"}, "effects": []string{}, "why": "The example region was selected"}, true},
+		{"move the scope forward", root.ID, map[string]any{"done_when": []string{"Verify the example region"}, "why": "The example region was selected"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if e := todoNow(s, root.ID).Supervision.Escalation; e == nil {

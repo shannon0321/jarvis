@@ -315,12 +315,12 @@ it("keeps a queued report separate from an unrelated send, including its status"
 it.each(["main", "supervisor", "agent"] as const)("is the same line wherever the supervising is done, with a reason for each signal the server knows: %s", async (role) => {
   held.todos = [];
   const text = sample("supervisor_message.every_kind"), signals = [...text.matchAll(/signal=(\w+)\)/gu)].map(([, signal]) => signal);
-  expect(signals).toHaveLength(10);
+  expect(signals).toEqual(["worker_stopped", "worker_fault", "worker_input", "check_due", "todo_ready", "parent_closeout", "accepted", "ready_for_main_closeout", "delivery_update"]);
   const example = (why: string) => `done: 督办 · ${why} | Example task | `;
   const expected = [
-    ...["验收", "异常", "提问", "复查", "任务就绪", "子任务完成", "已结束", "复核通过"].map(example),
-    "done: 督办 · 主对话已复核子任务 | Release | ",
-    example("有更新"),
+    ...["验收", "异常", "提问", "复查", "任务就绪", "子任务完成"].map(example),
+    "done: 督办 · 有更新 | Release | ",
+    example("复核通过"), example("有更新"),
   ];
   // as today's hub marks it, as one that gives only the mark, and from a page kept from before either
   for (const wire of [MARKED, { injected: MARKED.injected, client_msg_id: "sent-1" }, {}]) {

@@ -121,7 +121,7 @@ func (s *Service) knowledgeRules(ctx context.Context, p knowledge.Place) (out []
 
 // recoveryRules returns the owner's standing knowledge rules, so that a compacted conversation keeps its
 // non-negotiable constraints: a worker session's by its repositories, and for Main the global ones ahead of its launch
-// policy and standing authorizations.
+// policy.
 func (s *Service) recoveryRules(ctx context.Context, r continuity.Reader, todos []Todo, isWorker bool) []prompts.RecoveryEntry {
 	if isWorker {
 		if s.knowledge == nil || !s.knowledge.Mounted() {
@@ -139,13 +139,7 @@ func (s *Service) recoveryRules(ctx context.Context, r continuity.Reader, todos 
 	for _, d := range s.devices(ctx) {
 		homes[d.ID] = d.Home
 	}
-	var grants []todoread.RecoveryGrant
-	if sa, err := s.standingAuthorizations(ctx); err == nil {
-		for _, g := range sa.Authorizations {
-			grants = append(grants, todoread.RecoveryGrant{ID: g.ID, MachineID: g.MachineID, Directory: g.Directory, Actions: g.Actions, Conditions: g.Conditions})
-		}
-	}
-	return append(s.knowledgeRules(ctx, knowledge.Place{}), todoread.RecoveryRules(time.Now(), s.settings(ctx).LaunchPolicy, homes, grants)...)
+	return append(s.knowledgeRules(ctx, knowledge.Place{}), todoread.RecoveryRules(time.Now(), s.settings(ctx).LaunchPolicy, homes)...)
 }
 
 // recoveryKnowledge returns the knowledge pages to carry across context loss: for Main, its top 5 most-opened pages

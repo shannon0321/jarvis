@@ -6,25 +6,15 @@ import (
 	"testing"
 )
 
-// The same route table applies to each supervised to-do.
 func TestEverySignalKindOfASupervisedTodoHasItsRoute(t *testing.T) {
 	t.Parallel()
-	want := map[string]Destination{
-		KindWorkerStopped: ToSupervisor, KindWorkerFault: ToSupervisor, KindWorkerInput: ToSupervisor,
-		KindCheckDue: ToSupervisor, KindParentCloseout: ToSupervisor, KindTodoReady: ToMain, KindAccepted: ToMain, KindMainCloseout: ToMain, KindMainReviewed: ToSupervisor, KindDeliveryUpdate: ToMain,
-	}
 	for _, kind := range Kinds {
-		if got := Route(kind, "", ""); got != want[kind] {
-			t.Errorf("%s goes to %s, want %s", kind, got, want[kind])
+		if got := Route(kind, ""); got != ToSupervisor {
+			t.Errorf("%s goes to %s", kind, got)
 		}
 	}
-	if got := Route(KindWorkerInput, ReportProgress, ""); got != Absorbed {
+	if Route(KindWorkerInput, ReportProgress) != Absorbed {
 		t.Fatal("progress must remain silent")
-	}
-	for fault, want := range map[string]Destination{FaultStartFailed: ToMain, FaultStartUnknown: ToMain, "turn_error": ToSupervisor, "worker_offline": ToSupervisor} {
-		if got := Route(KindWorkerFault, "", fault); got != want {
-			t.Errorf("a %s goes to %s, want %s", fault, got, want)
-		}
 	}
 }
 
@@ -40,7 +30,6 @@ func TestBatchImmediateSeparatesUrgentSignalsFromRoutineCheckDue(t *testing.T) {
 		{KindWorkerInput, ReportProgress, false},
 		{KindWorkerFault, "", true},
 		{KindMainCloseout, "", true},
-		{KindMainReviewed, "", true},
 		{KindParentCloseout, "", true},
 		{KindTodoReady, "", true},
 		{KindAccepted, "", true},

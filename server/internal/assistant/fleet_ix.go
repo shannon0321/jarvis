@@ -821,11 +821,7 @@ func (s *Service) resolve(id string, r proto.Resolution) error {
 
 // Automatically replayed grants must not write themselves back after a concurrent revocation.
 func (s *Service) resolveRemembered(id string, r proto.Resolution, remember bool) error {
-	return s.resolveWithStanding(id, r, remember, nil)
-}
-
-func (s *Service) resolveWithStanding(id string, r proto.Resolution, remember bool, authorization *standingResolution) error {
-	return s.resolveAnswer(context.Background(), id, r, remember, authorization, nil)
+	return s.resolveAnswer(context.Background(), id, r, remember, nil)
 }
 
 // resolveApproved is resolve for an app's answer the hub relayed, with the device it vouched may approve a hand-off
@@ -843,15 +839,15 @@ func (s *Service) resolveApproved(ctx context.Context, id string, r proto.Resolu
 		// preserve the same owner-activity notification as every other answer path.
 		s.ownerHeard(ownerSession)
 	}
-	return s.resolveAnswer(ctx, id, r, true, nil, approver)
+	return s.resolveAnswer(ctx, id, r, true, approver)
 }
 
-func (s *Service) resolveAnswer(ctx context.Context, id string, r proto.Resolution, remember bool, authorization *standingResolution,
+func (s *Service) resolveAnswer(ctx context.Context, id string, r proto.Resolution, remember bool,
 	approver *assistantwire.HandoffApprover) error {
-	return s.logicalInteractionAnswer(ctx, id, r, func() error { return s.resolveActiveAnswer(ctx, id, r, remember, authorization, approver) })
+	return s.logicalInteractionAnswer(ctx, id, r, func() error { return s.resolveActiveAnswer(ctx, id, r, remember, approver) })
 }
 
-func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Resolution, remember bool, authorization *standingResolution,
+func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Resolution, remember bool,
 	approver *assistantwire.HandoffApprover) error {
 	r.ModeActor = nil // provenance is never taken from an answer body
 	cfg := s.settings(ctx)
@@ -862,13 +858,13 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 	connection := prepared != nil && prepared.ix.IsConnection()
 	s.fleet.mu.Unlock()
 	if connection {
-		if !isPrepared || !prepared.prepared.connection || authorization != nil || !approvalops.ValidDecision(ctx, prepared.ix, r, time.Now()) {
+		if !isPrepared || !prepared.prepared.connection || !approvalops.ValidDecision(ctx, prepared.ix, r, time.Now()) {
 			return errConnectionDecision
 		}
 		remember = false
 	}
 	if isPrepared {
-		return s.resolvePreparedAnswer(ctx, prepared, r, remember, authorization)
+		return s.resolvePreparedAnswer(ctx, prepared, r, remember)
 	}
 	// A manager work card is answered in the manager, not by the stopped agent. Its local dismiss/defer choices remain
 	// valid, but an answer that would send text must be refused before the card is claimed and its answer is retried.
@@ -891,7 +887,7 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		return errNotPending
 	}
 	handoff := p != nil && p.ix.ToolName == proto.SecretHandoffTool
-	if handoff && !proto.SecretHandoffDeclines(r) && (approver == nil || approver.DeviceID == "" || authorization != nil) {
+	if handoff && !proto.SecretHandoffDeclines(r) && (approver == nil || approver.DeviceID == "") {
 		s.fleet.mu.Unlock()
 		return errHandoffElsewhere // a channel, the assistant, a remembered answer, an older hub: a no only
 	}
@@ -951,9 +947,6 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 	if p != nil && p.route != nil && (!r.Dismiss || devicewire.IsOwnerAnswer(ctx)) {
 		a, ok := ownerfence.ActionOf(ctx)
 		authorized := ok && p.route.heldBy(cfg, a.Supervisor)
-		if authorization != nil {
-			authorized = p.route.to == mainSession && mainSession != ""
-		}
 		if r.AnsweredBy != proto.AnsweredByAssistant || !authorized {
 			main := p.route.to == mainSession
 			s.fleet.mu.Unlock()
@@ -974,10 +967,6 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 			s.fleet.mu.Unlock()
 			return ownerfence.Refusal(latest)
 		}
-	}
-	if p != nil && p.local != nil && authorization != nil {
-		s.fleet.mu.Unlock()
-		return fmt.Errorf("standing authorizations require a hook-waited card")
 	}
 	var localAnswer *questionPersistence
 	if p != nil && p.local != nil {
@@ -1014,7 +1003,7 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 	} else if p != nil {
 		p.claimed = true
 		p.resolution = &r
-		if durableQuestion(p.ix) || authorization != nil {
+		if durableQuestion(p.ix) {
 			p.persisting = &questionPersistence{done: make(chan struct{})}
 			p.persistenceErr = nil
 		}
@@ -1070,11 +1059,7 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		go s.InteractionResolved(context.Background(), InteractionResolved{Interaction: p.ix, Resolution: told, Status: status})
 		return err
 	}
-	if authorization != nil {
-		if err := s.persistStandingInteraction(p, told, authorization); err != nil {
-			return err
-		}
-	} else if durableQuestion(p.ix) {
+	if durableQuestion(p.ix) {
 		if err := s.persistQuestion(p, status, told); err != nil {
 			return err
 		}

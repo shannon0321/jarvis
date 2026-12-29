@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -26,6 +27,21 @@ import (
 
 // superviseTool marks a queued supervision message (relayMsg.Tool).
 const superviseTool = "supervise"
+
+// Normalize durable outbox and queued digest entries before routing them.
+func (g *superviseSignal) UnmarshalJSON(data []byte) error {
+	type wire superviseSignal
+	if err := json.Unmarshal(data, (*wire)(g)); err != nil {
+		return err
+	}
+	switch g.Kind {
+	case "main_reviewed":
+		g.Kind = sigAccepted
+	case sigMainCloseout:
+		g.SupervisorUp = true
+	}
+	return nil
+}
 
 // Deliverable admits only the current wire kinds. Retired outbox entries are acknowledged.
 func (g superviseSignal) Deliverable() bool {
@@ -161,9 +177,6 @@ func (r digestRoutes) SupervisorLaunching(_ context.Context, g supervision.Signa
 
 func (r digestRoutes) AttachedLeader(g supervision.Signal) (supervision.LeaderTarget, bool, bool) {
 	lead, dest, ok := r.s.supervisorRoute(superviseSignal(g))
-	if g.Kind == sigMainReviewed && (!ok || leaderRef(lead.MachineID, lead.SessionID) != g.To) {
-		return supervision.LeaderTarget{}, true, true
-	}
 	return supervision.LeaderTarget{Machine: lead.MachineID, Session: lead.SessionID},
 		ok && (dest == taskleader.ToSupervisor || dest == taskleader.Absorbed), dest == taskleader.Absorbed
 }
@@ -475,39 +488,16 @@ func (s *Service) digestEntryChecked(ctx context.Context, g superviseSignal, web
 	return e, ok, false
 }
 
-// mainReviewEntry names a sibling the supervisor can still act on. A rework
-// resumes its worker, so only another review or a held question needs attention.
-func (s *Service) mainReviewEntry(g superviseSignal) (prompts.SuperviseEntry, bool) {
-	root, _ := s.todoNow(g.Todo)
-	piece, _ := s.todoNow(g.ReviewedTodo)
-	if root.Supervision != nil && root.Supervision.WaitsOnPeople(root) {
-		return prompts.SuperviseEntry{}, false
-	}
-	if supervisorOf(piece) != g.To || mainReviewKey(piece) != g.Key {
-		return prompts.SuperviseEntry{}, false
-	}
-	workers := s.openLeaderWorkers(root)
-	s.fillTodoHolds(workers)
-	next := ""
-	for _, other := range workers {
-		if other.ID == piece.ID || supervisorOf(other) != g.To || other.AwaitingMain() {
-			continue
-		}
-		phase := other.Supervision.ControlPhaseFor(other)
-		if phase == supervision.ReadyForReview || other.Holds.Card && !other.Holds.Owner && len(s.heldAsks(other.ID, g.To)) > 0 {
-			next = other.ID
-			break
-		}
-		if piece.DoneAt != nil && phase == supervision.Running {
-			next = other.ID
-		}
-	}
-	return prompts.SuperviseEntry{ID: root.ID, Title: root.Title, Kind: g.Kind, SpecFromTodo: true,
-		MainVerdict: piece.ReviewState(), ReviewedTodo: piece.ID, Detail: next}, next != ""
-}
-
 // acceptedDigestEntry builds a compact (<300B) conclusion pointer for a closed to-do.
 func (s *Service) acceptedDigestEntry(ctx context.Context, g superviseSignal, _ string) (prompts.SuperviseEntry, bool) {
+	if g.ReviewedTodo != "" {
+		goal, ok := s.todoNow(g.Todo)
+		piece, found := s.todoNow(g.ReviewedTodo)
+		if !ok || !found || goal.DoneAt != nil || goal.Supervision != nil && goal.Supervision.WaitsOnPeople(goal) || s.seatOf(piece) != goal.ID || pieceChangeKey(piece) != g.Key {
+			return prompts.SuperviseEntry{}, false
+		}
+		return prompts.SuperviseEntry{ID: goal.ID, Title: goal.Title, Kind: sigAccepted, Detail: piece.ID, SpecFromTodo: true}, true
+	}
 	t, ok := s.todoNow(g.Todo)
 	if !ok || t.DoneAt == nil || t.Supervision == nil {
 		return prompts.SuperviseEntry{}, false
@@ -572,8 +562,6 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 	case sigParentCloseout:
 		e, ok, _ := s.parentCloseoutDigestEntry(ctx, g)
 		return e, ok
-	case sigMainReviewed:
-		return s.mainReviewEntry(g)
 	case sigMainCloseout:
 		t, ok := s.todoNow(g.Todo)
 		if !ok || !t.AwaitingMain() {

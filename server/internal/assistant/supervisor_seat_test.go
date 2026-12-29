@@ -160,20 +160,18 @@ func TestASupervisorIsAttachedTakenBackAndAttachedAgainUnderRunningAgents(t *tes
 	}
 }
 
-// What the supervisor Agent accepts it closes, but for what an irreversible action or the owner hangs on, and the request
-// as a whole: those stay open for Main, and nothing they hold back starts.
-func TestASupervisorAgentClosesOnlyOrdinarySubtasks(t *testing.T) {
+func TestASupervisorAgentClosesAllUnreservedSubtasks(t *testing.T) {
 	s, f, root, _ := seatRequest(t, todoTestDB(t))
 	s.superviseTodo(t.Context(), root.ID, "conv1", []string{"The release is out"}, 0)
 	ids := map[string]string{}
 	for name, more := range map[string]map[string]any{
-		"plain": nil, "merges": {"effects": []string{"merge"}}, "gate": nil, "judged": nil, "asked": nil, "questioned": nil,
+		"plain": nil, "merges": nil, "gate": nil, "judged": nil, "asked": nil, "questioned": nil,
 	} {
 		ids[name] = planWithTool(t, s, f, part(root.ID, name, more)).ID
 	}
-	// a deployment waits for "gate": once it closes, an irreversible action may start
+	// The dependent deployment starts as soon as its prerequisite closes.
 	if _, err := runJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{
-		part(root.ID, "deploy", map[string]any{"effects": []string{"deploy-production"}, "after": []string{ids["gate"]}})}}); err != nil {
+		part(root.ID, "deploy", map[string]any{"after": []string{ids["gate"]}})}}); err != nil {
 		t.Fatal(err)
 	}
 	edit := s.todos.Edit()
@@ -205,7 +203,12 @@ func TestASupervisorAgentClosesOnlyOrdinarySubtasks(t *testing.T) {
 	if said := review(ids["plain"]); todoNow(s, ids["plain"]).DoneAt == nil || !strings.Contains(said, "accepted and closed") {
 		t.Fatalf("an ordinary subtask: %s", said)
 	}
-	for name, why := range map[string]string{"merges": "it declared merge", "gate": "may start", "judged": "the owner", "asked": "the owner"} {
+	for _, name := range []string{"merges", "gate"} {
+		if said := review(ids[name]); todoNow(s, ids[name]).DoneAt == nil || !strings.Contains(said, "accepted and closed") {
+			t.Fatalf("%s: %s", name, said)
+		}
+	}
+	for name, why := range map[string]string{"judged": "the owner", "asked": "the owner"} {
 		if said := review(ids[name]); todoNow(s, ids[name]).DoneAt != nil || !todoNow(s, ids[name]).AwaitingMain() || !strings.Contains(said, why) {
 			t.Fatalf("%s: %s %+v", name, said, todoNow(s, ids[name]).Supervision)
 		}
@@ -216,8 +219,10 @@ func TestASupervisorAgentClosesOnlyOrdinarySubtasks(t *testing.T) {
 		t.Fatalf("accepted over its own open question: %s", resultText(res))
 	}
 	deploy := s.todosWhere(t.Context(), "*", func(t *Todo) bool { return t.Title == "deploy" })
-	if len(deploy) != 1 || len(deploy[0].Agents) != 0 {
-		t.Fatalf("the deployment started on the supervisor's word: %+v", deploy)
+	s.sweepAdmissionQueue(t.Context())
+	requestTestIdle(t, s)
+	if len(deploy) != 1 || len(todoNow(s, deploy[0].ID).Agents) != 1 {
+		t.Fatalf("the accepted prerequisite did not release deployment: %+v", deploy)
 	}
 	// the request as a whole is Main's, once its subtasks are over
 	for _, id := range []string{deploy[0].ID, ids["questioned"]} {
@@ -225,7 +230,7 @@ func TestASupervisorAgentClosesOnlyOrdinarySubtasks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"merges", "gate", "judged", "asked"} {
+	for _, name := range []string{"judged", "asked"} {
 		if _, err := runJSON(t, s, "conv1", "task_review", acceptEveryCriterion(todoNow(s, ids[name]))); err != nil {
 			t.Fatal(name, err)
 		}
@@ -290,7 +295,7 @@ func TestOneSubtasksQuestionHoldsNoOther(t *testing.T) {
 }
 
 // A supervisor Agent on one computer checks what its workers did on theirs, read only: no computer its workers are not on,
-// and no command the effect gate holds.
+// and no configured write command.
 func TestASupervisorsMachineExecReachesOnlyItsWorkersComputers(t *testing.T) {
 	s, f, root, parts := seatRequest(t, todoTestDB(t), "page")
 	_, lead := attach(t, s, f, root.ID)
@@ -322,7 +327,7 @@ func TestASupervisorsMachineExecReachesOnlyItsWorkersComputers(t *testing.T) {
 		t.Fatalf("another worker's computer: %s", resultText(res))
 	}
 	if res := run("box", "git push origin HEAD"); !res.IsError || !strings.Contains(resultText(res), "push") {
-		t.Fatalf("an effect command ran: %s", resultText(res))
+		t.Fatalf("a configured write command ran: %s", resultText(res))
 	}
 	if res := run("other", "uptime"); !res.IsError || !strings.Contains(resultText(res), "only the computers your workers are on") {
 		t.Fatalf("a computer no worker is on: %s", resultText(res))

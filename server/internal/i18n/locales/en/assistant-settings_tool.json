@@ -50,7 +50,6 @@
   "change_main_compact_window": "“Main chat compaction window”: {before} → {after}",
   "main_compact_window_launcher": "Follow the launcher",
   "main_compact_window_tokens": "{tokens} tokens",
-  "title_standing_authorizations": "Standing authorizations",
   "title_meeting_transcription_default": "Meeting transcription",
   "change_meeting_transcription_default": "Meeting transcription: {before} → {after}, for meetings started from now on. In hub mode, the meeting’s audio is sent to the hub’s transcription service. The hub deletes the audio once the minutes are written.",
   "meeting_transcription_device": "On device",

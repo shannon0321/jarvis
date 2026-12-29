@@ -17,7 +17,6 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
-	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
@@ -92,13 +91,10 @@ type PlanTask struct {
 	// turn it off, and one from a client that does not know it keeps the assistant's choice.
 	Ultracode *bool  `json:"ultracode,omitempty"`
 	Why       string `json:"why,omitempty"` // placement's own reason (a health detour, a note), never what a tool call says
-	// Phase: verify (checks, tests and reports; no irreversible action) or effect (the irreversible action, after an accepted verify task);
-	// Effects: the irreversible actions it declared it may take (task_plan's effects, effectgate.IsEffect), sorted; a
-	// task planned before tasks declared them has none, and none of its actions is authorized by them.
-	// Unenforced lists configured effect commands the selected node cannot gate.
-	Phase      string   `json:"phase,omitempty"`
-	Effects    []string `json:"effects,omitempty"`
-	Unenforced []string `json:"unenforced,omitempty"`
+	// Verify keeps the author out of the reviewer seat. Old plans retain their original fields.
+	Phase         string   `json:"phase,omitempty"`
+	LegacyEffects []string `json:"effects,omitempty"`
+	Unenforced    []string `json:"unenforced,omitempty"`
 	// CloseTabOnAccept is kept for historical plans that opted into terminal cleanup on acceptance.
 	CloseTabOnAccept   bool               `json:"close_tab_on_accept,omitempty"`
 	TerminalTarget     taskTerminalTarget `json:"terminal_target,omitzero"`
@@ -159,9 +155,8 @@ type PlanTask struct {
 	// PartOf and After: the request the task's to-do is a piece of and the pieces of it the to-do waits for
 	// (todo_pieces.go), checked when the plan is made and written on the to-do when the task starts; left out, a task on
 	// a to-do (todo_id) keeps that to-do's own. Not what the apps send back with an edit.
-	PartOf      string   `json:"part_of,omitempty"`
-	After       []string `json:"after,omitempty"`
-	RequestGate string   `json:"request_gate,omitempty"`
+	PartOf string   `json:"part_of,omitempty"`
+	After  []string `json:"after,omitempty"`
 	// Stored with a standalone task whose plan named a parent title. The
 	// next plan for the title can group it without recreating the task.
 	DeferredParentTitle string `json:"deferred_parent_title,omitempty"`
@@ -278,14 +273,6 @@ func memberAssignment(w planwire.Worker, since time.Time) *membership.Assignment
 
 // AssignedTodo returns the durable to-do ID of this execution, if assigned.
 func (t PlanTask) AssignedTodo() string { return t.TodoID }
-
-// HistoricalEffects includes the legacy effect phase even when no actions were named.
-func (t PlanTask) HistoricalEffects() (string, []string) {
-	if t.Phase == effectgate.PhaseEffect && len(t.Effects) == 0 {
-		return t.ReuseTodo, []string{t.Phase}
-	}
-	return t.ReuseTodo, t.Effects
-}
 
 type planHistoryReader = tasks.HistoryReader[PlanTask]
 type planHistory = tasks.PlanHistory[PlanTask]

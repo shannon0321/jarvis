@@ -50,7 +50,6 @@
   "change_main_compact_window": "「主对话压缩窗口」：{before} → {after}",
   "main_compact_window_launcher": "跟随启动器",
   "main_compact_window_tokens": "{tokens} 个 token",
-  "title_standing_authorizations": "长期授权",
   "title_meeting_transcription_default": "会议转写",
   "change_meeting_transcription_default": "会议转写：{before} → {after}，从新开始的会议起生效。使用 Hub 转写时，会议音频会发送给 Hub 的转写服务。纪要写好后，Hub 会删除音频。",
   "meeting_transcription_device": "在设备上",

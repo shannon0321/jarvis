@@ -30,7 +30,7 @@ func (s *Service) answerQuestion(ctx context.Context, machine, session, id strin
 	if ix.MachineID != machine || ix.SessionID != session {
 		return false, fmt.Errorf("interaction %s is not machine=%s session_id=%s's", id, machine, session)
 	}
-	if err := s.resolveAnswer(ctx, id, proto.Resolution{Answers: answers, AnsweredBy: proto.AnsweredByAssistant, Reason: reason}, true, nil, nil); err != nil {
+	if err := s.resolveAnswer(ctx, id, proto.Resolution{Answers: answers, AnsweredBy: proto.AnsweredByAssistant, Reason: reason}, true, nil); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -67,7 +67,7 @@ func (s *Service) answerApproval(ctx context.Context, machine, session, id, deci
 	} else if !allow {
 		r.Message = reason // the agent hears why
 	}
-	if err := s.resolveAnswer(ctx, id, r, true, nil, nil); err != nil {
+	if err := s.resolveAnswer(ctx, id, r, true, nil); err != nil {
 		return false, err
 	}
 	return true, nil

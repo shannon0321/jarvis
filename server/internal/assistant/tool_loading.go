@@ -555,7 +555,7 @@ func (s *Service) supervisorSessionInstructionTools(ctx context.Context, machine
 		return false, false
 	}
 	canPlan, hasMachineExec = supervisorToolsFor(meta.Session.Policy, meta.Session.WorkNode)
-	return canPlan && !s.guard.DeniedForDiscovery(ctx, machine, session)["task_plan"], hasMachineExec
+	return canPlan && !s.guard.DeniedForDiscovery(ctx, machine, session)["task_plan"] && s.dispatchToolGuard(ctx, machine, session, "task_plan") == nil, hasMachineExec
 }
 
 // standingTexts are the rules and instructions a conversation of kind is given, by which a tool taken away may be named.

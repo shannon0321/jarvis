@@ -179,10 +179,15 @@ type TodoDecisionView struct {
 	PhaseCompletedAt *time.Time `json:"phase_completed_at,omitempty"`
 }
 
+func ownerDecision(d managerstore.TodoDecisionRow) bool {
+	return d.Source == managerstore.DecisionManual || d.Source == managerstore.DecisionCard || d.Source == managerstore.DecisionThread
+}
+
 func (s *Service) decisionActor(cfg Settings, todo Todo, row managerstore.TodoDecisionRow) string {
-	switch row.Source {
-	case managerstore.DecisionManual, managerstore.DecisionCard, managerstore.DecisionThread:
+	if ownerDecision(row) {
 		return "owner"
+	}
+	switch row.Source {
 	case managerstore.DecisionSupervisor:
 		return "supervisor"
 	case managerstore.DecisionAgent:
@@ -449,32 +454,61 @@ func (s *Service) decisionsChanged(ctx context.Context, todoID string, at time.T
 	s.todosChanged(ctx)
 }
 
-// todoHandoffDecisionsContext also carries the decisions of the todo's actual continuation ancestors. Their records
-// stay historical context: no decision supersedes one on another todo, and none creates an authorization.
+// A missing record on one task must not erase the other decisions in a handoff.
+func (s *Service) decisionsInForce(ctx context.Context, id string) []managerstore.TodoDecisionRow {
+	st := s.todoDB()
+	if st == nil {
+		return nil
+	}
+	rows, err := st.ListTodoDecisions(ctx, id, false)
+	if err != nil {
+		s.logf("decisions: todo %s: %v", id, err)
+	}
+	return rows
+}
+
+// Compare only with decisions that the recipient will see. A brief read can
+// omit a local copy without losing the owner's answer on the goal.
+func (s *Service) parentDecisions(ctx context.Context, parents []string, shown []managerstore.TodoDecisionRow) []managerstore.TodoDecisionRow {
+	seen := map[[3]string]bool{}
+	remember := func(d managerstore.TodoDecisionRow) bool {
+		key := [3]string{d.Question, d.Choice, d.Reason}
+		if !ownerDecision(d) || seen[key] {
+			return false
+		}
+		seen[key] = true
+		return true
+	}
+	for _, d := range shown {
+		remember(d)
+	}
+	var out []managerstore.TodoDecisionRow
+	for _, id := range parents {
+		for _, d := range s.decisionsInForce(ctx, id) {
+			if remember(d) {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
 func (s *Service) todoHandoffDecisionsContext(ctx context.Context, todoID string) string {
 	return s.renderTodoDecisionsContext(ctx, todoID, s.continuationTodos(todoID))
 }
 
-// renderTodoDecisionsContext renders the effective decisions of ids (oldest first), globally in time order. A read
-// failure omits only that todo's decisions and is logged; the handoff still goes on with the rest.
 func (s *Service) renderTodoDecisionsContext(ctx context.Context, todoID string, ids []string) string {
-	st := s.todoDB()
-	if st == nil || todoID == "" {
-		return ""
-	}
+	t, _ := s.todoNow(todoID)
+	parents := slices.DeleteFunc(s.ancestorsOf(t), func(id string) bool { return slices.Contains(ids, id) })
 	var list []managerstore.TodoDecisionRow
 	for _, id := range ids {
-		rows, err := st.ListTodoDecisions(ctx, id, false)
-		if err != nil {
-			s.logf("decisions: todo %s: %v", id, err)
-			continue
-		}
-		list = append(list, rows...)
+		list = append(list, s.decisionsInForce(ctx, id)...)
 	}
+	list = append(list, s.parentDecisions(ctx, parents, list)...)
 	if len(list) == 0 {
 		return ""
 	}
-	return s.renderDecisionRows(ctx, todoID, ids, list, false)
+	return s.renderDecisionRows(ctx, todoID, slices.Concat(ids, parents), list, false)
 }
 
 // renderDecisionRows renders list (decisions of the to-dos ids, todoID the one the text is for) oldest first; added

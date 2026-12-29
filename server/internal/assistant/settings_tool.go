@@ -65,10 +65,7 @@ func (s *Service) ownSettings() []ownSetting {
 	getSet := []string{"get", "set"}
 	out := []ownSetting{
 		s.hiddenDirSetting(),
-		{Setting: Setting{Key: standingAuthorizationsKey, Title: "Standing authorizations", Actions: getSet,
-			About: "user-confirmed actions for one computer and absolute directory tree; only the main conversation may set them, and changes apply immediately with before → after",
-			Value: "{revision, authorizations: [{id?, machine_id, directory, actions, conditions, quote, source, reversible}]}; get first; retain existing entries unchanged or remove them; omit id for new grants; granted_at is set by the server"},
-			get: s.getStandingAuthorizations, set: s.setStandingAuthorizations},
+
 		{Setting: Setting{Key: "assistant.notes", Title: "About me", Actions: getSet,
 			About: "who the user is and how they like to be answered (Settings › Assistant › About me), Markdown that every request of the assistant carries: keep it short. A lasting rule goes to knowledge_create or knowledge_patch with rule, a direction for one goal to its to-do",
 			Value: "a string (Markdown; the whole text)"},
@@ -306,15 +303,6 @@ func (c settingsConnections) ListHint(ctx context.Context, call ToolCall, args j
 
 type settingsRegistry struct{ s *Service }
 
-func (r settingsRegistry) Authorize(ctx context.Context, call ToolCall, key, action string) error {
-	if key == standingAuthorizationsKey && action == "set" {
-		if !r.s.fromMainConversation(ctx, call) {
-			return errors.New("only the main conversation may change standing authorizations")
-		}
-	}
-	return nil
-}
-
 func (r settingsRegistry) Entries() []settings.Entry {
 	own := r.s.ownSettings()
 	out := make([]settings.Entry, 0, len(own))
@@ -374,7 +362,7 @@ func orNone(s string) string { return settings.OrNone(s) }
 
 // settingTitles are the settings' titles for the card the user approves on, in this file's namespace (Title stays
 // what the assistant reads).
-var settingTitles = map[string]string{standingAuthorizationsKey: "title_standing_authorizations", "assistant.notes": "title_notes", "assistant.main_tasks_quiet": "title_main_tasks_quiet",
+var settingTitles = map[string]string{"assistant.notes": "title_notes", "assistant.main_tasks_quiet": "title_main_tasks_quiet",
 	"assistant.idle_release_minutes":  "title_idle_release_minutes",
 	"assistant.launcher":              "title_launcher",
 	"assistant.delivery_gate":         "title_delivery_gate",

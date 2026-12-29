@@ -334,7 +334,7 @@ func TestTodoAfterReadyPromptRendering(t *testing.T) {
 	}
 }
 
-func TestTodoAfterReadyFailedStartAndRequireAcceptedGateAndUpdatedAfterSet(t *testing.T) {
+func TestTodoAfterReadyFailedStartAndUpdatedAfterSet(t *testing.T) {
 	t.Run("failed-start prerequisite never satisfies dependent", func(t *testing.T) {
 		st := &memStore{}
 		s, f := newTodoReadyService(t, st)
@@ -351,45 +351,6 @@ func TestTodoAfterReadyFailedStartAndRequireAcceptedGateAndUpdatedAfterSet(t *te
 		requireNoTodoReadyQueued(t, s, "failed-start prerequisite emitted wake")
 		if got := len(sendsToConversation(f, "conv1")); got != 0 {
 			t.Fatalf("failed-start prerequisite emitted wake: %v", sendsToConversation(f, "conv1"))
-		}
-	})
-
-	t.Run("RequireAcceptedAfter root requires accepted review, not PR merge alone", func(t *testing.T) {
-		st := &memStore{}
-		s, f := newTodoReadyService(t, st)
-		ctx := context.Background()
-
-		enforced := true
-		root, err := s.createPieceTodo(ctx, "conv1", "Strict root", "", managerstore.TodoEdit{RequireAcceptedAfter: &enforced})
-		if err != nil {
-			t.Fatal(err)
-		}
-		pre := createRequestAndPiece(t, s, "conv1", "Strict prereq", "", root.ID, nil)
-		dep := createRequestAndPiece(t, s, "conv1", "Strict dependent", "Strict notes", root.ID, []string{pre.ID})
-		s.superviseTodo(ctx, pre.ID, "conv1", nil, 0)
-
-		prURL := "https://github.com/example/app/pull/501"
-		s.setTaskStage(ctx, pre.ID, "review", prURL)
-
-		requireNoTodoReadyQueued(t, s, "PR merge bypassed RequireAcceptedAfter")
-		if got := len(sendsToConversation(f, "conv1")); got != 0 {
-			t.Fatalf("PR merge bypassed RequireAcceptedAfter: %v", sendsToConversation(f, "conv1"))
-		}
-
-		// Record accepted review and close as an acceptance does.
-		if _, _, err := s.updateSupervision(ctx, pre.ID, func(v *Supervision) bool {
-			v.State = reviewAccepted
-			v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: reviewAccepted})
-			return true
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if closed, err := s.closeTodo(ctx, pre.ID, reviewClose(true, "accepted"), nil); err != nil || !closed {
-			t.Fatalf("close: closed=%v err=%v", closed, err)
-		}
-		waitFor(t, "strict accepted wake", func() bool { return len(sendsToConversation(f, "conv1")) == 1 })
-		if msg := sendsToConversation(f, "conv1")[0]; !strings.Contains(msg, dep.ID) {
-			t.Fatalf("strict wake missing dependent:\n%s", msg)
 		}
 	})
 

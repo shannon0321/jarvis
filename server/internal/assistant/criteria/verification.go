@@ -232,7 +232,7 @@ func refusal(problems []string) error {
 func mergeVerifiedCheck(checks *[]Check, id string, n int, proof string) error {
 	var matched []int
 	for i, c := range *checks {
-		if Same(Fit(c.Criterion), id) {
+		if Same(textfmt.OneLine(c.Criterion), id) {
 			matched = append(matched, i)
 		}
 	}

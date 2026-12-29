@@ -6,9 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"slices"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/db"
 )
 
 var (
@@ -82,9 +83,8 @@ type TodoRow struct {
 	InboxItem string `json:"inbox_item"`
 	// PartOf is the to-do whose request this one is a piece of, "" for none; After the pieces of that request it waits
 	// for, never nil. The manager checks them before they are written.
-	PartOf               string   `json:"part_of"`
-	After                []string `json:"after"`
-	RequireAcceptedAfter bool     `json:"require_accepted_after"`
+	PartOf string   `json:"part_of"`
+	After  []string `json:"after"`
 	// SupervisorChoice is who the owner or Main chose to supervise it (assistant/taskleader.Choice): "agent" or "main",
 	// "" to follow the to-do it is a part of.
 	SupervisorChoice string `json:"supervisor_choice"`
@@ -194,13 +194,13 @@ type TodoAgentRow struct {
 }
 
 const todoColumns = `id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by, done_reason, reopened_at, quiet,
-	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, pinned_at, start_failed_at, COALESCE(supervisor_choice, ''), room_id, public_title`
+	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, inbox_item, part_of, after_ids, restored_at, someday_until, responsible, pinned_at, start_failed_at, COALESCE(supervisor_choice, ''), room_id, public_title`
 
 // todoDest is where a row of todoColumns is scanned to.
 func todoDest(r *TodoRow) []any {
 	return []any{&r.ID, &r.Title, &r.Notes, &r.DoneAt, &r.CreatedAt, &r.UpdatedAt, &r.Origin, &r.PlanID, &r.StartError, &r.DoneBy,
 		&r.DoneReason, &r.ReopenedAt, &r.Quiet, &r.DueAt, &r.DueDate, &r.RemindAt, &r.RemindedAt, &r.Priority, &r.Project, &r.Kind,
-		&r.SeenAt, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.RequireAcceptedAfter, &r.Responsible, &r.PinnedAt, &r.StartFailedAt, &r.SupervisorChoice,
+		&r.SeenAt, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.Responsible, &r.PinnedAt, &r.StartFailedAt, &r.SupervisorChoice,
 		&r.RoomID, &r.PublicTitle}
 }
 
@@ -378,11 +378,11 @@ func createTodo(ctx context.Context, executor interface {
 		return err
 	}
 	_, err = executor.Exec(ctx, `INSERT INTO todos (id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by,
-		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, start_failed_at, supervisor_choice,
+		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, responsible, start_failed_at, supervisor_choice,
 		room_id, public_title)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, date($15), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, NULLIF($27, ''), $28, $29)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, date($15), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, NULLIF($26, ''), $27, $28)`,
 		t.ID, t.Title, t.Notes, t.DoneAt, t.CreatedAt, t.UpdatedAt, t.Origin, t.PlanID, t.StartError, t.DoneBy, t.DoneReason, t.ReopenedAt, t.Quiet,
-		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.StartFailedAt, t.SupervisorChoice,
+		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), resp, t.StartFailedAt, t.SupervisorChoice,
 		t.RoomID, t.PublicTitle)
 	if err != nil {
 		return err
@@ -426,10 +426,9 @@ type TodoEdit struct {
 	Origin *string
 	// PartOf and After: the request it is a piece of ("" none) and the pieces it waits for (empty none); the caller has
 	// checked them (assistant/todo_pieces.go).
-	PartOf               *string
-	After                *[]string
-	RequireAcceptedAfter *bool
-	SupervisorChoice     *string
+	PartOf           *string
+	After            *[]string
+	SupervisorChoice *string
 	// SetResponsible updates Responsible (nil clears it); the caller has validated it (assistant/todo_responsible.go).
 	SetResponsible bool
 	Responsible    *TodoResponsible
@@ -501,9 +500,6 @@ func (e TodoEdit) Apply(cur *TodoRow, at time.Time) {
 	if e.After != nil {
 		cur.After = nonNilIDs(*e.After)
 	}
-	if e.RequireAcceptedAfter != nil {
-		cur.RequireAcceptedAfter = *e.RequireAcceptedAfter
-	}
 	if e.SupervisorChoice != nil {
 		cur.SupervisorChoice = *e.SupervisorChoice
 	}
@@ -572,11 +568,11 @@ func (d *Store) EditTodo(ctx context.Context, id string, e TodoEdit, updatedAt t
 		_, err = tx.Exec(ctx, `UPDATE todos SET title = $2, notes = $3, done_at = $4, updated_at = $5, start_error = $6,
 			done_by = $7, done_reason = $8, reopened_at = $9, due_at = $10, due_date = date($11), remind_at = $12, reminded_at = $13,
 			priority = $14, project = $15, origin = $16, part_of = $17, after_ids = $18, inbox_item = $19,
-			someday_until = $20, require_accepted_after = $21, responsible = $22, pinned_at = $23, start_failed_at = $24, supervisor_choice = NULLIF($25, ''),
-			room_id = $26, public_title = $27 WHERE id = $1`,
+			someday_until = $20, responsible = $21, pinned_at = $22, start_failed_at = $23, supervisor_choice = NULLIF($24, ''),
+			room_id = $25, public_title = $26 WHERE id = $1`,
 			cur.ID, cur.Title, cur.Notes, cur.DoneAt, cur.UpdatedAt, cur.StartError, cur.DoneBy, cur.DoneReason, cur.ReopenedAt,
 			cur.DueAt, cur.DueDate, cur.RemindAt, cur.RemindedAt, cur.Priority, cur.Project, cur.Origin, cur.PartOf, nonNilIDs(cur.After), cur.InboxItem,
-			cur.SomedayUntil, cur.RequireAcceptedAfter, resp, cur.PinnedAt, cur.StartFailedAt, cur.SupervisorChoice, cur.RoomID, cur.PublicTitle)
+			cur.SomedayUntil, resp, cur.PinnedAt, cur.StartFailedAt, cur.SupervisorChoice, cur.RoomID, cur.PublicTitle)
 		if err != nil {
 			return err
 		}
@@ -674,18 +670,12 @@ func (d *Store) FailTodo(ctx context.Context, id, startError string, at time.Tim
 // DeleteTodo deletes a todo by id. Cascading deletes remove its todo_agents.
 func (d *Store) DeleteTodo(ctx context.Context, id string) error {
 	return d.Transaction(ctx, func(tx *db.Tx) error {
-		var gated bool
-		err := tx.QueryRow(ctx, `DELETE FROM todos WHERE id=$1 RETURNING require_accepted_after`, id).Scan(&gated)
-		if errors.Is(err, db.ErrNoRows) {
-			return ErrTodoNotFound
-		}
+		tag, err := tx.Exec(ctx, `DELETE FROM todos WHERE id=$1`, id)
 		if err != nil {
 			return err
 		}
-		if gated {
-			if _, err := tx.Exec(ctx, `INSERT INTO deleted_request_gates(id) VALUES($1) ON CONFLICT DO NOTHING`, id); err != nil {
-				return err
-			}
+		if tag.RowsAffected() == 0 {
+			return ErrTodoNotFound
 		}
 		return removeTodoRelations(ctx, tx, id)
 	})
@@ -721,23 +711,6 @@ func (d *Store) AddTodoRelations(ctx context.Context, links map[string][]string)
 	return d.Transaction(ctx, func(tx *db.Tx) error {
 		return addTodoRelations(ctx, tx, links)
 	})
-}
-
-func (d *Store) DeletedRequestGates(ctx context.Context) (map[string]bool, error) {
-	rows, err := d.Query(ctx, `SELECT id FROM deleted_request_gates`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	gates := make(map[string]bool)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		gates[id] = true
-	}
-	return gates, rows.Err()
 }
 
 // KeptLinks are the links through a space that its unlink, move or void keeps rather than deletes (#10941: those whose

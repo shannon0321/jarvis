@@ -49,16 +49,6 @@ func SeatChain(chain []SeatChoice) string {
 }
 
 // Acceptance is what decides who closes a to-do its supervisor Agent accepted.
-type Acceptance struct {
-	Part     bool     // it is a part of the to-do the Agent sits on: not that to-do, nor one that stands alone
-	Effects  []string // the irreversible actions it declared
-	Unread   bool     // what it, or a to-do its close would let start, declared could not be read
-	Releases []string // the to-dos its close would let start that declared one
-	Owner    bool     // a decision of the owner's about it is open, or the owner checks it themselves
-}
+type Acceptance struct{ Part, Owner bool }
 
-// AgentCloses: the supervisor Agent's acceptance closes the to-do. Main closes every other one, on the evidence the
-// Agent submitted: a request as a whole, and whatever an irreversible action or a decision of the owner's hangs on.
-func (a Acceptance) AgentCloses() bool {
-	return a.Part && len(a.Effects) == 0 && !a.Unread && len(a.Releases) == 0 && !a.Owner
-}
+func (a Acceptance) AgentCloses() bool { return a.Part && !a.Owner }

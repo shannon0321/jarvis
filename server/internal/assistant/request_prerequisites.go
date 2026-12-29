@@ -10,61 +10,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 const requestGateKey = supervision.RequestGateKey
 
-func (t PlanTask) prerequisiteGated() bool { return t.RequestGate != "" || len(t.After) != 0 }
+func (t PlanTask) prerequisiteGated() bool { return len(t.After) != 0 }
 
 // waitsToStart: t starts only once its prerequisites are met and the Agent it names is free. Its start is claimed first,
 // and never repeated by itself.
 func (t PlanTask) waitsToStart() bool { return t.prerequisiteGated() || t.Agent != nil }
-
-var errRequestGateRoot = errors.New("require_accepted_after can only be enabled on a request's root to-do")
-
-// planRequestGate finds the request for a task's existing or proposed edges, including deleted enforced roots.
-func (s *Service) planRequestGate(task PlanTask, grouping ...taskParent) string {
-	todoRead := s.todos.Read()
-	defer todoRead.Close()
-	var root string
-	var after []string
-	if todo := todoRead.Item(firstNonEmpty(task.TodoID, task.ReuseTodo)); todo != nil {
-		if gate := todoRead.RequestGateOf(todo.PartOf); len(todo.After) != 0 && gate != "" {
-			return gate
-		}
-		root, after = todo.PartOf, todo.After
-	}
-	if task.PartOf != "" {
-		root = task.PartOf
-	}
-	if len(grouping) != 0 && root == grouping[0].id && grouping[0].grandparent != "" {
-		root = grouping[0].grandparent
-	}
-	if len(task.After) != 0 {
-		after = task.After
-	}
-	if len(after) != 0 {
-		return todoRead.RequestGateOf(root)
-	}
-	return ""
-}
-
-func (s *Service) hasRequestGate(parent string) bool {
-	return s.requestGateOf(parent) != ""
-}
-
-func (s *Service) requestGateOf(parent string) string {
-	todoRead := s.todos.Read()
-	defer todoRead.Close()
-	return todoRead.RequestGateOf(parent)
-}
 
 // requestBlockers are the to-dos task still waits for: its prerequisites, then the one the Agent it names is on. queued are
 // the plans that wait for a start, as the caller read them.
@@ -100,30 +59,13 @@ func (s *Service) waitingOn(ctx context.Context, task PlanTask) []string {
 	})
 }
 
-// unmetPrerequisites reads the live links and the plan prerequisites retained for review.
+// The live links are the only prerequisites after dispatch.
 func (s *Service) unmetPrerequisites(ctx context.Context, task PlanTask) []string {
-	todoRead := s.todos.Read()
-	parent, piece := todoRead.Item(task.RequestGate), todoRead.Item(task.TodoID)
-	if piece == nil || task.RequestGate != "" && (parent == nil || parent.Cancelled() || parent.PartOf != "") {
-		todoRead.Close()
-		return []string{firstNonEmpty(task.RequestGate, task.TodoID)}
+	piece, ok := s.todoNow(task.TodoID)
+	if !ok {
+		return []string{task.TodoID}
 	}
-	gated := todoRead.RequestGateOf(piece.PartOf) != ""
-	after := task.prerequisites(piece.After, gated)
-	todoRead.Close()
-	return s.unaccepted(ctx, s.standIns(task.TodoID, after), task.requiresPrerequisiteReview(gated))
-}
-
-func (t PlanTask) requiresPrerequisiteReview(gated bool) bool {
-	return t.RequestGate != "" || gated || t.Phase == effectgate.PhaseEffect
-}
-
-func (t PlanTask) prerequisites(after []string, gated bool) []string {
-	if t.TodoID == "" || t.requiresPrerequisiteReview(gated) {
-		// Removing an approved dependency cannot waive its review.
-		return slices.Concat(t.After, after)
-	}
-	return after
+	return s.unfinished(s.standIns(task.TodoID, piece.After))
 }
 
 func pendingTodoStart(t Todo) bool {
@@ -144,9 +86,6 @@ func (s *Service) prerequisiteTask(ctx context.Context, todo Todo, history planH
 		}
 	}
 	task := PlanTask{TodoID: todo.ID}
-	if len(todo.After) > 0 {
-		task.RequestGate = s.requestGateOf(todo.PartOf)
-	}
 	return task, false, nil
 }
 
@@ -176,25 +115,13 @@ func (s *Service) resolvePrerequisite(dep string) string {
 	return dep
 }
 
-// groupOnly identifies a grouping prerequisite whose review evidence lives entirely on its dispatched pieces.
-func groupOnly(t Todo, children []*Todo) bool {
-	v := t.Supervision
-	return !t.IsConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) &&
-		(v == nil || len(v.DoneWhen) == 0 && len(v.Reviews) == 0 && v.Escalation == nil) &&
-		!slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Source != sourceLeader && a.DismissedAt == nil }) &&
-		!slices.ContainsFunc(children, func(c *Todo) bool { return c.Origin == "" && c.Supervision == nil || closeoutPieceOf(*c).Held })
-}
-
-// unaccepted checks live completion, including all subtasks of a parent.
-func (s *Service) unaccepted(ctx context.Context, after []string, reviewed bool) []string {
+// unfinished includes parents whose children have not all finished.
+func (s *Service) unfinished(after []string) []string {
 	if len(after) == 0 {
 		return nil
 	}
 	todoRead := s.todos.Read()
-	type ownerCheck struct {
-		dep     Todo
-		blocker string
-	}
+	defer todoRead.Close()
 	children := map[string][]*Todo{}
 	for _, t := range todoRead.Entries() {
 		if t.PartOf != "" && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) {
@@ -202,30 +129,14 @@ func (s *Service) unaccepted(ctx context.Context, after []string, reviewed bool)
 		}
 	}
 	var blockers []string
-	var ownerChecks []ownerCheck
-	accepted := func(dep *Todo, blocker string) bool {
-		if dep == nil || dep.DoneAt == nil || dep.Cancelled() || dep.DoneBy == managerstore.DoneBySuperseded || dep.StartError != "" {
-			return false
-		}
-		if reviewed {
-			if dep.ReviewState() != reviewAccepted || dep.Supervision.LastReview() == nil ||
-				dep.Supervision.LastReview().Verdict != reviewAccepted || dep.DoneBy != managerstore.DoneByReview {
-				return false
-			}
-			if dep.Supervision.LastReview().UserCheck {
-				ownerChecks = append(ownerChecks, ownerCheck{Todo{ID: dep.ID, DoneAt: dep.DoneAt, ReopenedAt: dep.ReopenedAt}, blocker})
-			}
-		}
-		return true
-	}
-	var ready func(dep *Todo, id string, depth int) bool
-	ready = func(dep *Todo, id string, depth int) bool {
+	var ready func(dep *Todo, depth int) bool
+	ready = func(dep *Todo, depth int) bool {
 		if dep == nil || dep.DoneAt == nil || dep.Cancelled() || dep.DoneBy == managerstore.DoneBySuperseded || dep.StartError != "" {
 			return false
 		}
 		subtasks := children[dep.ID]
 		if len(subtasks) == 0 {
-			return !reviewed || accepted(dep, id)
+			return true
 		}
 		if depth == 0 {
 			return false
@@ -234,30 +145,16 @@ func (s *Service) unaccepted(ctx context.Context, after []string, reviewed bool)
 		for _, child := range subtasks {
 			parts = append(parts, closeoutPieceOf(*child))
 		}
-		if reviewed && !groupOnly(*dep, subtasks) && !accepted(dep, id) ||
-			!reviewed && !parentcloseout.Ready(parts) {
+		if !parentcloseout.Ready(parts) {
 			return false
 		}
 		return !slices.ContainsFunc(subtasks, func(child *Todo) bool {
-			return (reviewed || len(children[child.ID]) != 0) && !ready(child, id, depth-1)
+			return len(children[child.ID]) != 0 && !ready(child, depth-1)
 		})
 	}
 	for _, id := range after {
-		if !ready(todoRead.Item(id), id, pieces.MaxDepth) {
+		if !ready(todoRead.Item(id), pieces.MaxDepth) {
 			blockers = append(blockers, id)
-		}
-	}
-	todoRead.Close()
-	if len(ownerChecks) > 0 {
-		s.accept.mu.Lock()
-		defer s.accept.mu.Unlock()
-		for _, check := range ownerChecks {
-			dep := check.dep
-			ask, err := s.readAcceptLocked(ctx, dep.ID)
-			if err != nil || ask == nil || ask.Conclusion || decideAsk(ask) || ask.ByAssistant || ask.BySupervisor || ask.ByDefault ||
-				ask.AskedAt.IsZero() || acceptAskStale(ask, dep) || ask.AcceptedAt.Before(*dep.DoneAt) || ask.AcceptedAt.Before(ask.AskedAt) {
-				blockers = append(blockers, check.blocker)
-			}
 		}
 	}
 	return cleanIDs(blockers)
@@ -273,14 +170,11 @@ func (s *Service) prerequisiteQueue(ctx context.Context, task PlanTask, blockers
 		behind, _ := s.todoNow(blockers[0])
 		queue.Reason = i18n.T(s.lang(ctx), "assistant-tasks.agent_waiting", i18n.Args{"task": clip(oneLine(behind.Title), 80)})
 	} else if len(blockers) > 0 {
-		key := "assistant-tasks.request_waiting"
-		if task.RequestGate == "" {
-			key = "assistant-tasks.prerequisites_waiting"
-			for _, id := range blockers {
-				if dep, ok := s.todoNow(id); !ok || dep.Cancelled() || dep.DoneBy == managerstore.DoneBySuperseded || dep.StartError != "" {
-					key = "assistant-tasks.prerequisites_blocked"
-					break
-				}
+		key := "assistant-tasks.prerequisites_waiting"
+		for _, id := range blockers {
+			if dep, ok := s.todoNow(id); !ok || dep.Cancelled() || dep.DoneBy == managerstore.DoneBySuperseded || dep.StartError != "" {
+				key = "assistant-tasks.prerequisites_blocked"
+				break
 			}
 		}
 		queue.Reason = i18n.T(s.lang(ctx), key, i18n.Args{"pieces": strings.Join(blockers, ", ")})
@@ -348,7 +242,7 @@ func (s *Service) awaitingPrerequisites(ctx context.Context, t Todo) bool {
 		return false
 	}
 	task := plan.Tasks[i]
-	after := task.prerequisites(t.After, s.hasRequestGate(t.PartOf))
+	after := t.After
 	if task.Agent != nil {
 		after = append(slices.Clone(after), s.waitingOn(ctx, task)...)
 	}
@@ -381,7 +275,7 @@ func (s *Service) armStartedCheck(ctx context.Context, t PlanTask, now time.Time
 
 type requestBlocked struct{ ids []string }
 
-func (*requestBlocked) Error() string { return "request prerequisites are not accepted" }
+func (*requestBlocked) Error() string { return "prerequisites are incomplete" }
 
 func (s *Service) checkRequestStart(ctx context.Context, task PlanTask) error {
 	todo, ok := s.todoNow(task.TodoID)
@@ -459,7 +353,7 @@ func (s *Service) replaceTaskQueue(ctx context.Context, task PlanTask, next *Tas
 	current := &plan.Tasks[index]
 	expected, _ := json.Marshal(task.Queue)
 	actual, _ := json.Marshal(current.Queue)
-	if current.TodoID != task.TodoID || current.RequestGate != task.RequestGate || string(expected) != string(actual) {
+	if current.TodoID != task.TodoID || string(expected) != string(actual) {
 		return false
 	}
 	current.Queue = next
@@ -498,39 +392,4 @@ func (s *Service) replaceTaskQueue(ctx context.Context, task PlanTask, next *Tas
 		s.event(ctx, map[string]any{"type": "task_plan", "plan": s.planWithSpace(ctx, plan)})
 	}
 	return changed
-}
-
-// effectAssignments tells the effect gate what a session works on: its to-do, and the phase and unaccepted
-// prerequisites of the planned task that to-do runs, read from the live graph at the moment of asking.
-type effectAssignments struct{ s *Service }
-
-func (a effectAssignments) Assignment(ctx context.Context, machine, session string) (effectgate.Assignment, bool) {
-	todo, ok := a.s.taskOf(ctx, machine, session)
-	if !ok {
-		return effectgate.Assignment{}, false
-	}
-	out := effectgate.Assignment{TodoID: todo.ID, Supervised: todo.Supervision != nil && todo.Supervision.Supervisor != ""}
-	if cur, ok := a.s.session(ctx, machine, session); ok {
-		out.Cwd = cmp.Or(cur.WorkspaceCwd, cur.Cwd)
-	}
-	if plan, i, err := a.s.currentPlanAssignment(ctx, todo); err == nil {
-		if out.Phase = plan.Tasks[i].Phase; out.Phase == effectgate.PhaseEffect {
-			out.Blockers = a.s.unmetPrerequisites(ctx, plan.Tasks[i])
-		}
-	}
-	return out, true
-}
-
-// effectRequest answers a node's effect gate (proto.MethodEffectCommands, proto.MethodEffectCheck) from manager.json
-// agents.effect_gate.
-func (s *Service) effectRequest(ctx context.Context, machine, method string, params json.RawMessage) (any, error) {
-	commands := s.hello(ctx).Agents.EffectGate.Commands
-	if method == proto.MethodEffectCommands {
-		return effectgate.Listed(commands), nil
-	}
-	var p proto.EffectCheck
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, err
-	}
-	return s.effectGate().Answer(ctx, machine, p, commands), nil
 }

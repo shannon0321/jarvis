@@ -748,7 +748,7 @@
   },
   {
     "name": "task_plan",
-    "description": "Hand out tracked work in the owner's language with machine, cwd and done_when, to a new Agent or one that knows the subject (agent). Group stages or parallel tasks under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. Model overrides need owner approval.",
+    "description": "Main creates and closes root goals and asks the owner via decision_request. Supervisors plan, verify and close subtasks, escalating one hop via report_to_supervisor. Each worker gets one focused piece with goal decisions, standing rules, the L1 catalog and done_when. Group parallel or staged work under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. Model overrides need owner approval.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -811,7 +811,7 @@
               },
               "cwd": {
                 "type": "string",
-                "description": "Set the working directory explicitly."
+                "description": "Required for new Agents. Give the working directory explicitly."
               },
               "create_dir": {
                 "type": "boolean",
@@ -825,9 +825,10 @@
                 "minItems": 1,
                 "maxItems": 6,
                 "items": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "\\S"
                 },
-                "description": "Checkable results (\u003c=300c); ongoing: until owner closes it."
+                "description": "Checkable results. Ongoing work lasts until the owner ends it."
               },
               "tier": {
                 "type": "string",
@@ -893,25 +894,9 @@
               "phase": {
                 "type": "string",
                 "enum": [
-                  "verify",
-                  "effect"
-                ]
-              },
-              "effects": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "merge",
-                    "push",
-                    "deploy-test",
-                    "deploy-production",
-                    "send",
-                    "delete",
-                    "spend"
-                  ]
-                },
-                "description": "Irreversible actions asked."
+                  "verify"
+                ],
+                "description": "Independent verification. The author cannot review their work."
               },
               "resources": {
                 "type": "array",
@@ -966,7 +951,7 @@
   },
   {
     "name": "task_review",
-    "description": "Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned verification probes on a supervised to-do, judging against current done_when criteria from todo_get. A Supervisor Agent's accept closes ordinary subtasks while root goals and effect tasks route to Main; never accept an ongoing role per round (use wait or agent_send). Rework also reopens an accepted task. Close unsupervised items with todo_update instead, and call tool_info(\"task_review\") for verification, rework rounds, and waits.",
+    "description": "Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned verification probes on a supervised to-do, judging against current done_when criteria from todo_get. Supervisors close pieces. Main accepts goals and owner-reserved pieces. Never accept an ongoing role per round (use wait or agent_send). Rework also reopens an accepted task. Close unsupervised items with todo_update instead, and call tool_info(\"task_review\") for verification, rework rounds, and waits.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1275,7 +1260,7 @@
   },
   {
     "name": "todo_get",
-    "description": "Read the authoritative brief, numbered done_when, Agents, questions and review state. Repeat with id and state_version alone for changes. Use include_* to reread details or criterion/brief to narrow the view. Reread after spec edits before task_review. See tool_info(\"todo_get\") for evidence.",
+    "description": "Read the authoritative brief, numbered done_when, Agents, questions, review state and current owner decisions on parent tasks. Repeat with id and state_version alone for changes. Use include_* to reread details or criterion/brief to narrow the view. Reread after spec edits before task_review. See tool_info(\"todo_get\") for evidence.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1425,16 +1410,10 @@
           "minItems": 1,
           "maxItems": 6,
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S"
           },
-          "description": "The whole list, ≤300 characters each."
-        },
-        "effects": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "With done_when: irreversible actions new criteria add; [] none."
+          "description": "The whole list of 1–6 checkable results."
         },
         "checks": {
           "type": "array",

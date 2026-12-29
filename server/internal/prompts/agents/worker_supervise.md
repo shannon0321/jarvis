@@ -6,4 +6,4 @@ How to handle {{if eq (len .) 1}}this signal{{else}}these signals{{end}}:{{range
 {{.}}{{end}}
 {{end}}
 Reply and write task_review summaries in {{lang .Language}}.
-Stop on close. Await Main after escalation. Only ongoing work needs task_review(wait) or agent_send(next_check_in).
+Continue the goal. Await Main after escalation. Only ongoing work needs task_review(wait) or agent_send(next_check_in).

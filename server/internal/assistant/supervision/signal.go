@@ -115,7 +115,7 @@ func (g Signal) NativeWorkerQuestion() bool {
 // ActiveSignal lists the wire kinds eligible for delivery.
 func ActiveSignal(kind string) bool {
 	switch kind {
-	case "worker_stopped", "worker_fault", "worker_input", "check_due", "todo_ready", "parent_closeout", "accepted", MainCloseout, "main_reviewed", "delivery_update":
+	case "worker_stopped", "worker_fault", "worker_input", "check_due", "todo_ready", "parent_closeout", "accepted", MainCloseout, "delivery_update":
 		return true
 	}
 	return false
@@ -203,7 +203,7 @@ func HasPendingUrgent[S any](pending map[string]S, match func(S) (todo, kind str
 // A review of its pieces cannot account for a missing worker on the parent.
 func HasPendingReview[S any](pending map[string]S, match func(S) (todo, kind string), todoID string) bool {
 	for _, g := range pending {
-		if todo, kind := match(g); todo == todoID && kind != "parent_closeout" && kind != "main_reviewed" {
+		if todo, kind := match(g); todo == todoID && kind != "parent_closeout" && kind != "accepted" {
 			return true
 		}
 	}

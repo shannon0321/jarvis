@@ -53,13 +53,8 @@ Edit a to-do. state goes with id alone: done (unsupervised only), open (reopen) 
       "type": "array",
       "minItems": 1,
       "maxItems": 6,
-      "items": { "type": "string" },
-      "description": "The whole list, ≤300 characters each."
-    },
-    "effects": {
-      "type": "array",
-      "items": {"type": "string"},
-      "description": "With done_when: irreversible actions new criteria add; [] none."
+      "items": {"type": "string", "pattern": "\\S"},
+      "description": "The whole list of 1–6 checkable results."
     },
     "checks": {
       "type": "array",

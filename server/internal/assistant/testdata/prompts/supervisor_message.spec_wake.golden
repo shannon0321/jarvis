@@ -1,7 +1,7 @@
 <persona-context kind="message-source" title="">
 {"kind":"system","author":"persona"}
 </persona-context>
-<persona-envelope>{"v":1,"id":"env_d1b59322bf07fe57b3a7265cabcde1cd","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_example"],"args":{"count":"1"}}</persona-envelope>
+<persona-envelope>{"v":1,"id":"env_bea9c904349897d79d955375d205b268","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_example"],"args":{"count":"1"}}</persona-envelope>
 Persona · supervision: 1 of your to-do's tasks need you. This message is not from the user.
 
 1. Worker to-do “Check the staging read” (todo_example, signals=worker_stopped, worker_input)
@@ -14,4 +14,4 @@ How to handle these signals:
 - `worker_input`: Answer your worker via interaction_answer (card) or agent_send (report). For decisions beyond your authority, ask Main via ask_escalate or report_to_supervisor. Wait, then answer your worker yourself. Never ask the owner.
 
 Reply and write task_review summaries in Simplified Chinese.
-Stop on close. Await Main after escalation. Only ongoing work needs task_review(wait) or agent_send(next_check_in).
+Continue the goal. Await Main after escalation. Only ongoing work needs task_review(wait) or agent_send(next_check_in).

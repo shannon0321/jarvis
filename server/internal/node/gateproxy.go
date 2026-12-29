@@ -74,22 +74,6 @@ type gateProxy struct {
 
 	// reporting holds a slot for each report to the manager in flight (gateReportsMax).
 	reporting chan struct{}
-
-	// effect carries allowed effect commands' calls with their credentials (broker); effectCmds are the configured
-	// effect commands as the manager last listed them, at effectAt (Node.effectCommands).
-	effect     *gates.Broker
-	effectCmds []proto.EffectCommand
-	effectAt   time.Time
-}
-
-// broker is the effect commands' credential broker (gates.Broker), made at its first use.
-func (p *gateProxy) broker() *gates.Broker {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.effect == nil {
-		p.effect = gates.NewBroker(gates.BrokerDeps{Listen: func() (net.Listener, error) { return osproc.Listen("tcp", "127.0.0.1:0") }})
-	}
-	return p.effect
 }
 
 // gateKey is what an address at the proxy stands for.

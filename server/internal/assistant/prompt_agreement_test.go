@@ -254,9 +254,8 @@ func TestGoldenSupervisionTexts(t *testing.T) {
 		switch kind {
 		case sigCheckDue:
 			entries[len(entries)-1].Look = &prompts.SuperviseLook{Since: "30m", Active: "12m"}
-		case sigMainReviewed:
-			entries[len(entries)-1] = prompts.SuperviseEntry{ID: "todo_goal", Title: "Release", Kind: kind, Own: true,
-				MainVerdict: reviewAccepted, ReviewedTodo: "todo_release", Detail: "todo_verify", SpecFromTodo: true}
+		case sigAccepted:
+			entries[len(entries)-1] = prompts.SuperviseEntry{ID: "todo_goal", Title: "Release", Kind: kind, Own: true, Detail: "todo_release", SpecFromTodo: true}
 		}
 	}
 	golden(t, "supervisor_message.every_kind", prompts.RenderWorkerSupervise(new(Service).withSpecNotices(entries, "")))
@@ -341,10 +340,10 @@ func TestSupervisorMessagesSeparateEscalationFromActiveChecks(t *testing.T) {
 	for _, kind := range []string{"worker_stopped", "worker_input", "check_due", "accepted"} {
 		msg := prompts.RenderWorkerSupervise([]prompts.SuperviseEntry{{ID: "todo_1", Title: "Inspect", Kind: kind}})
 		tail := msg[strings.LastIndexByte(msg, '\n')+1:]
-		if len(tail) > 120 || !strings.Contains(tail, "Stop on close") || !strings.Contains(tail, "Await Main after escalation") || !strings.Contains(tail, "Only ongoing work") {
+		if len(tail) > 120 || !strings.Contains(tail, "Continue the goal") || !strings.Contains(tail, "Await Main after escalation") || !strings.Contains(tail, "Only ongoing work") {
 			t.Errorf("%s: %d-byte tail %q", kind, len(tail), tail)
 		}
-		if kind == "accepted" && strings.Contains(msg, "Continue any work") {
+		if kind == "accepted" && !strings.Contains(msg, "Check the changed piece") {
 			t.Fatal(msg)
 		}
 	}

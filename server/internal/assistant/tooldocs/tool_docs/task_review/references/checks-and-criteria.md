@@ -6,8 +6,8 @@ summary: Editing done_when criteria and attaching hub-run HTTP checks via todo_u
 
 ## Changing `done_when` criteria (`todo_update`)
 
-- Pass the entire `done_when` list (1–6 checkable outcomes, <=300 chars each) and a one-sentence `why` in the owner's language. Unchanged criteria keep their recorded evidence.
-- When adding or rewording criteria, include `effects` for any new irreversible actions introduced (`[]` for none). New undeclared effects are refused unless the owner's own message started the turn.
+- Pass the entire `done_when` list (1–6 checkable outcomes) and a one-sentence `why` in the owner's language. Unchanged criteria keep their recorded evidence.
+- When criteria change, check the owner’s instructions and current decisions in `todo_get`. Ask before widening the scope of an approved action.
 - A specification edit reaches a Supervisor Agent on its next natural wake; read `todo_get` before calling `task_review`.
 
 ## Hub-run typed checks (`todo_update` `checks`)

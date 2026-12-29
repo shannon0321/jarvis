@@ -12,7 +12,7 @@
   "interruptions": "Interruptions today: {value}; {change}",
   "availability": "Availability today (main and leader conversations): {value}; {change}",
   "failures": "Failures by reason: {list}",
-  "source": "Source: Persona's own records: cards and notifications that reached you (cards a supervisor took, standing authorizations and test probes excluded), and every start and resume of the main and leader conversations.",
+  "source": "Source: Persona's own records: cards and notifications that reached you (cards a supervisor took, automatic answers and test probes excluded), and every start and resume of the main and leader conversations.",
   "reason_conversation_not_found": "conversation not found",
   "reason_timeout": "timed out",
   "reason_machine_offline": "computer offline",

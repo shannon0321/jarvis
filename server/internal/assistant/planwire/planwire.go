@@ -2,12 +2,15 @@
 package planwire
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+const PhaseVerify = "verify"
 
 // Parent identifies a plan's parent. A legacy per-task ID names the parent
 // itself, while a top-level reference can group follow-up work.
@@ -40,8 +43,8 @@ type Task struct {
 	PartOf        string                          `json:"part_of"`
 	Supersedes    string                          `json:"supersedes"` // the open to-do this task replaces
 	After         []string                        `json:"after"`
-	Phase         string                          `json:"phase"`   // verify or effect (assistant/effectgate)
-	Effects       []string                        `json:"effects"` // the irreversible actions it may take (effectgate.IsEffect)
+	Phase         string                          `json:"phase"`
+	LegacyEffects json.RawMessage                 `json:"effects"` // Accepted from running sessions and ignored.
 	RelatedTo     []string                        `json:"related_to"`
 	OnDone        string                          `json:"on_done"`
 	Attachments   []int                           `json:"attachments"` // the owner's attachments of the turn, by number

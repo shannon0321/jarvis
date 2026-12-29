@@ -121,7 +121,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		if a.lead != nil {
 			// The supervisor can submit its finished parent for Main's decision, including a
 			// grouping task that has no review ledger of its own.
-			if a.Verdict == reviewAccepted && isTodoSupervisorTurn(cur, a.lead.MachineID, a.lead.SessionID) && !hasOwnWork(cur) {
+			if a.Verdict == reviewAccepted && !hasOwnWork(cur) && s.signalSupervisor(cur) == self {
 				_, pieces := s.closeoutPieces(cur.ID)
 				return parentcloseout.Ready(pieces)
 			}
@@ -148,12 +148,11 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	if t.AwaitingMain() {
 		closeout = t.Supervision.LastReview()
 	}
-	// What a supervisor Agent accepts it closes itself, but for what the owner or an irreversible action hangs on.
+	// The goal and pieces reserved by the owner go to Main.
 	var settles taskleader.Acceptance
-	var waiters []string
 	byAgent := a.lead != nil && !hubActing(ctx) && a.Verdict == reviewAccepted && t.DoneAt == nil && closeout == nil
 	if byAgent {
-		settles, waiters = s.acceptance(ctx, *a.lead, t)
+		settles = s.acceptance(ctx, *a.lead, t)
 		byAgent = settles.AgentCloses()
 	}
 	submit, acknowledgement, err := supervision.AdmitReview(supervision.ReviewAdmission{
@@ -288,7 +287,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		return "", err
 	}
 	// A parent can receive its first ledger when a supervisor submits it or Main reviews it.
-	ledger := t.Supervision != nil || submit || isMain && verdict == reviewAccepted || verdict == reviewParked
+	ledger := t.Supervision != nil || byAgent || submit || isMain && verdict == reviewAccepted || verdict == reviewParked
 	if t.Supervision == nil && verdict == reviewRework {
 		return "", fmt.Errorf("task %s is not supervised: send what is missing to its agent with agent_send, or ask the user in your answer", t.ID)
 	}
@@ -305,7 +304,6 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	var asked, approvedAbove, reopened bool
 	// A final verdict and the close it gives are one write; what comes of the close waits until the verdict is reported.
 	var follow func(context.Context)
-	var remaining []Todo
 	closes := (verdict == reviewAccepted || verdict == reviewCancelled) && t.DoneAt == nil
 	reason := cmp.Or(clip(oneLine(note), 80), "验收通过")
 	if verdict == reviewCancelled && !cannot {
@@ -355,15 +353,9 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 				stale = criteria.ErrChanged
 				return false
 			}
-			if byAgent && (s.ownerWaits(current) || !slices.Equal(s.waitersOf(current), waiters)) {
+			if byAgent && s.ownerWaits(current) {
 				stale = errors.New("the task changed during review; read todo_get and review it again")
 				return false
-			}
-			if parent := requestIDOf(&current); byAgent && parent != "" {
-				// Read in close order. Two parallel acceptances cannot both be the last active piece.
-				remaining = s.openTodos(ctx, func(other *Todo) bool {
-					return other.ID != current.ID && other.ID != parent && !isOutsideDecisionTodo(other.ID) && workerParentOf(*other, parent) == parent
-				})
 			}
 			reviewTodo = current
 			return check == nil || check(current)
@@ -425,7 +417,9 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 				}
 			}
 			judgedDone = v.State == reviewPending
-			if final && !approvedAbove && !s.isLeaderRef(v.Supervisor) {
+			if a.lead != nil && v.Supervisor == "" {
+				v.Supervise(self, autosupervise.Auto, cfg.Main)
+			} else if final && !approvedAbove && !s.isLeaderRef(v.Supervisor) {
 				v.Supervisor = self // the main conversation takes over an old main conversation's task, not a task leader's
 			} else if v.Supervisor == "" {
 				v.Supervisor = cmp.Or(t.Origin, self)
@@ -473,6 +467,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		t, _ = s.todoNow(t.ID)
 		s.linksChanged(ctx)
 		s.resetWakes(ctx, t.ID)
+		s.wakeAbove(ctx, t, self)
 	}
 	if question != nil {
 		if asked {
@@ -527,19 +522,14 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	_, _ = s.appendFeed(ctx, feedOwner, feedReview, t.ID, body)
 	if submit {
 		s.queueSignal(s.mainCloseoutSignal(ctx, Todo{ID: t.ID, Supervision: &v}, *v.LastReview()))
-		return prompts.RenderTaskReviewCloseout(prompts.TaskReviewCloseout{ID: t.ID, Effects: settles.Effects, Releases: settles.Releases,
-			Unread: settles.Unread, Owner: settles.Owner}) + deliveryNote, nil
-	}
-	// Only Main returns work to a supervisor. A repeated close or the supervisor's own verdict never does.
-	if isMain && final && (closes || closeout != nil && verdict == reviewRework) {
-		s.returnReviewToSupervisor(ctx, t.ID)
+		return prompts.RenderTaskReviewCloseout(prompts.TaskReviewCloseout{ID: t.ID, Owner: settles.Owner}) + deliveryNote, nil
 	}
 	conclusion := conclusionInput{Outcome: cmp.Or(a.Outcome, outcomeDone), Reason: a.Reason, Note: note, Checks: checks, Member: a.Member}
 	switch verdict {
 	case reviewAccepted, reviewCancelled:
 		carded, acceptedHere := false, false
 		if follow != nil {
-			follow(ctx)
+			follow(supervision.WithSpecEditor(ctx, self))
 		}
 		// A failed start never ran: its review closes it without inventing completion effects.
 		if follow != nil && !t.FailedStart() {
@@ -548,7 +538,6 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			}
 			if byAgent {
 				s.dropTaskReport(t.ID)
-				s.completionUplink(ctx, t.ID, remaining)
 			} else if cannot || ledger && acceptedHere {
 				// The conclusion is the one push about it: its card, not a line in the task report (#1226).
 				s.dropTaskReport(t.ID)
@@ -558,9 +547,6 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 				}
 			} else {
 				s.taskClosedReport(t, reason) // the bot's task report says it is closed, as for the judge's (reports.go)
-			}
-			if verdict == reviewCancelled {
-				s.closedWake(ctx, t.ID, self)
 			}
 		}
 		if verdict == reviewCancelled {
@@ -616,26 +602,6 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		return "", fmt.Errorf("recorded rework round %d, but sending it to the agent failed: %v (send it with agent_send)%s", v.Round, err, hint)
 	}
 	return fmt.Sprintf("Rework round %d of task %s (%q) is %s. When the agent stops again you get a supervision message to review it again.", v.Round, t.ID, t.Title, sent) + hint, nil
-}
-
-// The open parent owns delivery and its stall watch. Repeating a close does not
-// change the piece's epoch, but reopening it invalidates the handoff.
-func mainReviewKey(piece Todo) string {
-	return fmt.Sprintf("%s@%d", piece.ID, piece.Supervision.Epoch(piece))
-}
-
-func (s *Service) returnReviewToSupervisor(ctx context.Context, id string) {
-	piece, _ := s.todoNow(id)
-	ref := supervisorOf(piece)
-	machine, session, agent := parseLeaderRef(ref)
-	if !agent {
-		return
-	}
-	root, _, ok := s.leaderTask(ctx, machine, session)
-	if !ok || root.ID == piece.ID {
-		return
-	}
-	s.signal(superviseSignal{Todo: root.ID, To: ref, Kind: sigMainReviewed, ReviewedTodo: id, Key: mainReviewKey(piece)})
 }
 
 func (s *Service) newReworkQuestion(cfg Settings, t Todo, self, gaps string, round int, previous *supervision.Escalation) *supervision.Escalation {

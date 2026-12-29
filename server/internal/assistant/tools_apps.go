@@ -99,7 +99,7 @@ func (s *Service) answerToolInteraction(ctx context.Context, self string, a inte
 		if err != nil {
 			return "", err
 		}
-		return "Answered the terminal question.", s.resolveAnswer(ctx, id, r, false, nil, nil)
+		return "Answered the terminal question.", s.resolveAnswer(ctx, id, r, false, nil)
 	}
 	if ix.Kind != proto.IxQuestion {
 		return s.answerToolApproval(ctx, c, ix, a)

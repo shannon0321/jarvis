@@ -353,12 +353,6 @@ func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 	if _, err := s.putTaskBrief(ctx, briefRecord{Goal: "Check staging"}, "task"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store().PutSetting(ctx, standingAuthorizationsKey, StandingAuthorizations{Revision: 1, Authorizations: []StandingAuthorization{{
-		ID: "sa_staging", MachineID: "server", Actions: []string{"deploy"}, Conditions: []string{"Staging only, never publish automatically."},
-		Quote: "deploy to staging", Source: "owner", GrantedAt: now,
-	}}}); err != nil {
-		t.Fatal(err)
-	}
 	const choice = "Keep  production unchanged.\nPreserve <flags> & whitespace."
 	current := managerstore.TodoDecisionRow{ID: "decision", TodoID: "task", Question: "Rollout?", Choice: choice,
 		Source: managerstore.DecisionManual, SourceMachine: "desk", SourceSession: "origin", SourceMessage: "message-1", CreatedAt: now}
@@ -492,7 +486,7 @@ func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 	if len(f.sends) != 4 || f.sends[3]["session_id"] != "fresh" || f.sends[3]["once_id"] != "dcr_odc_next_1" || f.sends[3]["client_msg_id"] != nil || f.sends[3]["text"] != decision {
 		t.Fatal("direct decision lost its internal delivery protocol")
 	}
-	for _, want := range []string{"Next verify the cache.", choice, "Staging only, never publish automatically.", "end of quote", "Check staging", "first"} {
+	for _, want := range []string{"Next verify the cache.", choice, "end of quote", "Check staging", "first"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("missing %q", want)
 		}

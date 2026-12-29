@@ -12,7 +12,7 @@
   "interruptions": "今天打扰次数：{value}；{change}",
   "availability": "今天可用率（主对话和各主管会话）：{value}；{change}",
   "failures": "失败原因：{list}",
-  "source": "数据来源：Persona 自己的记录：送到你这里的卡片和通知（督办截住、长期授权自动放行和测试探针不算），以及主对话和各主管会话的每次发起与恢复。",
+  "source": "数据来源：Persona 自己的记录：送到你这里的卡片和通知（督办截住、自动答复和测试探针不算），以及主对话和各主管会话的每次发起与恢复。",
   "reason_conversation_not_found": "找不到对话",
   "reason_timeout": "超时",
   "reason_machine_offline": "电脑离线",

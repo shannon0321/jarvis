@@ -1,13 +1,10 @@
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/dialogwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -111,51 +108,6 @@ func TestQuietSupervisorShowsItsNativeQuestionAlongsideOtherCards(t *testing.T) 
 	row, ok = ft.s.decoratedSession(ix.MachineID, ix.SessionID)
 	if !ok || row.Quiet || row.State != proto.StateNeedsYou || row.PendingInteractions != 3 {
 		t.Fatalf("a concurrent card hid the supervisor's question: %+v", row)
-	}
-}
-
-type supervisorStandingStore struct {
-	*managerstore.Store
-	todoReads int
-}
-
-func (s *supervisorStandingStore) GetTodo(ctx context.Context, id string) (*managerstore.TodoRow, error) {
-	s.todoReads++
-	return s.Store.GetTodo(ctx, id)
-}
-
-func TestSupervisorQuestionsBypassStandingAuthorizationAndDelegation(t *testing.T) {
-	for _, source := range []string{"manual", sourceLeader} {
-		t.Run(source, func(t *testing.T) {
-			st := &supervisorStandingStore{Store: todoTestDB(t)}
-			ft := newFleetTestOn(t, st)
-			supervisorQuestionTodo(t, ft, source, false)
-			ix := testNativeQuestion(t, "mac", supervisorQuestionAgent, "", askUserArgs)
-			if !askroute.StandingCardCandidate(ix) || !asksForInput(ix) {
-				t.Fatal("test question is ineligible for standing authorization or delegation")
-			}
-			if source == "manual" {
-				c := proto.Session{SessionID: ix.SessionID, Cwd: "/code/app", Status: proto.StatusIdle}
-				c.SetTodoRole(proto.TodoRoleLeader)
-				worker := proto.Session{SessionID: supervisorQuestionWorker, Cwd: "/code/app", Status: proto.StatusIdle}
-				ft.d.setSessions("mac", []proto.Session{c, worker})
-				ft.f.setSessions("mac", c, worker)
-			}
-			worker := ix
-			worker.ID, worker.SessionID = "ix_worker", supervisorQuestionWorker
-			ft.s.fleet.mu.Lock()
-			ft.s.ixMapLocked()[ix.ID] = &pending{ix: ix}
-			ft.s.ixMapLocked()[worker.ID] = &pending{ix: worker}
-			ft.s.fleet.mu.Unlock()
-			before := st.todoReads
-			push := askroute.StandingIntent{Proceed: "Yes", Actions: []string{"push"}}
-			if ft.s.approveStandingInteraction(worker, push) || st.todoReads != before+1 {
-				t.Fatal("standing authorization did not evaluate the worker's task")
-			}
-			if ft.s.approveStandingInteraction(ix, push) || st.todoReads != before+1 {
-				t.Fatal("standing authorization evaluated the supervisor's question")
-			}
-		})
 	}
 }
 

@@ -177,9 +177,10 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 	case "assistant.lark":
 		out, err := s.assistantLark(ctx, machine)
 		return out, true, err
-	case proto.MethodEffectCommands, proto.MethodEffectCheck: // the node's effect gate (node/gates/effect.go)
-		out, err := s.effectRequest(ctx, machine, method, params)
-		return out, true, err
+	case proto.MethodEffectCommands: // Older nodes may still check cached commands.
+		return proto.EffectCommands{Commands: []proto.EffectCommand{}}, true, nil
+	case proto.MethodEffectCheck:
+		return proto.EffectVerdict{Allow: true}, true, nil
 	case proto.MethodLarkSent: // a write the gate proxy forwarded and the API took (node/gateproxy.go)
 		if s.ext == nil {
 			return nil, true, errors.New("lark.sent: no extensions, there is no ledger")

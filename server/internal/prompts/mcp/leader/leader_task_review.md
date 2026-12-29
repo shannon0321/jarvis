@@ -1,4 +1,4 @@
-Review todo_get criteria. Accept subtasks. Main closes roots and effects. Rework reopens. For ongoing roles use wait or agent_send. Use todo_update for unsupervised items.
+Review todo_get criteria. Accept subtasks. Main accepts goals and owner-reserved pieces. Rework reopens. For ongoing roles use wait or agent_send. Use todo_update for unsupervised items.
 
 ```json
 {

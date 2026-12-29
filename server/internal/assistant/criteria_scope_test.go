@@ -1,91 +1,43 @@
 package assistant
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
-	"github.com/shannon0321/jarvis/server/internal/jsonsubset"
-	"github.com/shannon0321/jarvis/server/internal/prompts"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// A new criterion over the limit is refused on every entry path, never clipped: the refusal names it by number with
-// its length and the limit, and says to keep the check in the criterion and move the detail into the assignment.
-func TestOverLongCriterionIsRefusedWhereItIsWritten(t *testing.T) {
-	long := strings.Repeat("字", criteria.Max+1)
-	s, f := newQuietService(t)
-	f.setSessions("box", proto.Session{SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Title: "秘书",
-		Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()}, proto.Session{SessionID: "s1abcdef", MachineID: "box", Cwd: "/code/app", Agent: "claude", Title: "x",
-		Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
-	for name, call := range map[string]func() (string, error){
-		"task_plan": func() (string, error) {
-			return runJSON(t, s, "conv1", "task_plan", briefTask(map[string]any{"done_when": []string{"fine", long}}))
-		},
-		"agent_send": func() (string, error) {
-			return giveTask(t, s, "conv1", "sec00001", "go", map[string]any{"title": "t", "done_when": []string{"fine", long}})
-		},
-	} {
-		_, err := call()
-		if err == nil || !strings.Contains(err.Error(), "done_when[2]: at most 4096 characters (actual=4097 limit=4096") ||
-			!strings.Contains(err.Error(), longCriterionHint) {
-			t.Fatalf("%s: %v", name, err)
+func TestLongCriteriaSurvivePlanningScopeAndReview(t *testing.T) {
+	for _, named := range []bool{false, true} {
+		s, f, _ := briefService(t, "Check the rollout")
+		args := briefTask(map[string]any{"done_when": []string{strings.Repeat("Check every region. ", 240) + "Report each failure."}})
+		if named {
+			secretary(f)
+			args["tasks"].([]map[string]any)[0]["agent"] = "sec00001"
 		}
-		todoRead := s.todos.Read()
-		n := todoRead.Count()
-		todoRead.Close()
-		if n != 0 {
-			t.Fatalf("%s wrote %d to-dos", name, n)
+		if _, err := runJSON(t, s, "conv1", "task_plan", args); err != nil {
+			t.Fatal(err)
 		}
-	}
-}
-
-func TestTaskScopeRefusesLongCriterionAndKeepsStoredOnes(t *testing.T) {
-	s, _, todo := newSupervisedService(t)
-	long := strings.Repeat("x", criteria.Max+1)
-	for _, args := range []map[string]any{{"done_when": []string{long}}, {"done_when": []string{"x", long}}} {
-		args["id"], args["why"] = todo.ID, "clearer"
-		if res, err := runJSON(t, s, "conv1", "todo_update", args); err == nil || !strings.Contains(err.Error(), "4097") ||
-			!strings.Contains(err.Error(), longCriterionHint) {
-			t.Fatalf("%v: %s %v", args, res, err)
+		requestTestIdle(t, s)
+		task := onlyTodo(s)
+		if !slices.Equal(task.Supervision.DoneWhen, args["tasks"].([]map[string]any)[0]["done_when"].([]string)) {
+			t.Fatal("assignment clipped a long result")
 		}
-	}
-	if got := todoNow(s, todo.ID).Supervision.DoneWhen; len(got) != 2 {
-		t.Fatalf("criteria changed: %v", got)
-	}
-	// A criterion an older build clipped keeps working: it is stored as it is and can be named by number.
-	legacy := strings.Repeat("y", 200) + "…"
-	if _, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool { v.DoneWhen[0] = legacy; return true }); err != nil {
-		t.Fatal(err)
-	}
-	if res, err := runJSON(t, s, "conv1", "task_review", acceptByNumbers(todo.ID, 1, 2)); err != nil ||
-		!strings.Contains(res, "accepted and closed") {
-		t.Fatalf("legacy criterion: %s %v", res, err)
-	}
-}
-
-// longCriterionHint is the part of an over-long criterion's refusal that says what to do about it.
-const longCriterionHint = "Keep only the checkable result in the criterion and move the detail into the assignment"
-
-// todo_update's schema leaves the criterion length to the server, which refuses an over-long one with its hint.
-func TestTodoUpdateLeavesCriterionLengthToTheServer(t *testing.T) {
-	schema, err := jsonsubset.Compile(prompts.Tool("todo_update").InputSchema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, _, todo := newSupervisedService(t)
-	for _, n := range []int{301, criteria.Max, criteria.Max + 1} {
-		text := strings.Repeat("界", n)
-		args := map[string]any{"id": todo.ID, "why": "Clarify the result", "done_when": []any{text}, "effects": []any{}}
-		problem := jsonsubset.Validate(schema, args)
-		_, err := runJSON(t, s, "conv1", "todo_update", args)
-		if want := n > criteria.Max; problem != "" || (err != nil) != want || want && !strings.Contains(err.Error(), "criterion 1 is 4097 characters long") {
-			t.Fatalf("%d characters: schema problem = %q, tool error = %v; want refusal = %t", n, problem, err, want)
+		legacy := strings.Repeat("y", 200) + "…"
+		revised := strings.Repeat("Collect every failure. ", 200) + "Confirm recovery."
+		if _, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": task.ID, "why": "Cover the recovery", "done_when": []string{legacy, revised}}); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if got := todoNow(s, todo.ID).Supervision.DoneWhen; len(got) != 1 || got[0] != strings.Repeat("界", criteria.Max) {
-		t.Fatalf("stored criteria after both edits = %q", got)
+		if _, err := runJSON(t, s, "conv1", "todo_get", map[string]any{"id": task.ID}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runJSON(t, s, "conv1", "task_review", acceptByNumbers(task.ID, 1, 2)); err != nil {
+			t.Fatal(err)
+		}
+		checks := todoNow(s, task.ID).Supervision.LastReview().Checks
+		if len(checks) != 2 || checks[0].Criterion != legacy || checks[1].Criterion != revised {
+			t.Fatal("review lost the original result")
+		}
 	}
 }
 
@@ -177,8 +129,8 @@ func TestTaskLeaderChecksByNumberAndScopeOperations(t *testing.T) {
 	if now[0] != before[0]+" (verified)" || now[1] != before[1] {
 		t.Fatalf("criteria: %v", now)
 	}
-	if _, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": w.ID, "why": "y", "done_when": []string{strings.Repeat("z", criteria.Max+1)}}); err == nil {
-		t.Fatal("a long criterion was accepted")
+	if _, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": w.ID, "why": "clarify", "done_when": []string{strings.Repeat("z", 4097), before[1]}}); err != nil {
+		t.Fatal(err)
 	}
 	if res := leaderCall(s, "task_review", acceptByNumbers(w.ID, 2, 1)); !res.IsError || !strings.Contains(resultText(res), "Call todo_get") {
 		t.Fatalf("review before reading the revised scope: %+v", res)

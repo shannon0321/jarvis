@@ -326,7 +326,7 @@ func (s *Service) channelResolve(ctx context.Context, ch, id string, r proto.Res
 		return nil, err
 	}
 	r.AnsweredBy, r.Remembered = "", false
-	if err := s.resolveAnswer(devicewire.WithOwnerAnswer(ctx), id, r, true, nil, nil); err != nil {
+	if err := s.resolveAnswer(devicewire.WithOwnerAnswer(ctx), id, r, true, nil); err != nil {
 		if errors.Is(err, errNotPending) {
 			return map[string]any{"ok": false, "status": s.endedStatus(ctx, id, err)}, nil
 		}

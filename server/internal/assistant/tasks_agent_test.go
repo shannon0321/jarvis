@@ -12,8 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
+
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
-	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -198,7 +199,7 @@ func TestAnOfferLeadsToTheAgentItShows(t *testing.T) {
 		t.Fatalf("%s, %+v", text, onlyPlanOf(t, s, "Check the live gateway").Agent)
 	}
 	verify := liveCheck()
-	verify["title"], verify["phase"], verify["agent"] = "Verify the fix of alarm 442278051", effectgate.PhaseVerify, "first001"
+	verify["title"], verify["phase"], verify["agent"] = "Verify the fix of alarm 442278051", planwire.PhaseVerify, "first001"
 	if text, _ := offered(t, s, verify); !strings.Contains(text, "which this task verifies") {
 		t.Fatalf("one that worked on it first may verify it: %q", text)
 	}
@@ -232,7 +233,7 @@ func TestReviewRoundsGoToTheSameReviewerNeverToTheAuthor(t *testing.T) {
 	f.setSessions("box", boxAgent("author01"), boxAgent("review01"))
 	didTask(s, alarmTodo, "Repair the parser", "See !391.", "author01", 2*time.Hour)
 	round := didTask(s, reviewTodo, "Review of the parser, round 1", "Review !391.", "review01", time.Hour)
-	round.PlanID = saveStoredPlan(t, s, "conv1", PlanTask{Title: round.Title, TodoID: round.ID, Machine: "box", Phase: effectgate.PhaseVerify})
+	round.PlanID = saveStoredPlan(t, s, "conv1", PlanTask{Title: round.Title, TodoID: round.ID, Machine: "box", Phase: planwire.PhaseVerify})
 	putTodo(s, round)
 
 	next := map[string]any{"title": "Check the fixes", "prompt": "Round 2 of !391: " + alarmTodo, "machine": "box", "cwd": "/code/app", "phase": "verify"}
@@ -1011,7 +1012,7 @@ func TestTheLineForAnAgentDoesNotBlockItsOwnTask(t *testing.T) {
 		f.setSessions("box", boxAgent("work0001"))
 		checked := onBoxTask(t, s, "someone1", "conv1", false, "It is checked")
 		acceptTodo(t, s, checked.ID)
-		if _, err := giveTask(t, s, "conv1", "work0001", "merge it", map[string]any{"title": "Merge it", "phase": "effect", "after": []string{checked.ID}}); err != nil {
+		if _, err := giveTask(t, s, "conv1", "work0001", "merge it", map[string]any{"title": "Merge it", "after": []string{checked.ID}}); err != nil {
 			t.Fatal(err)
 		}
 		on, _ := s.openTodoOfAgent("box", "work0001")
@@ -1021,8 +1022,8 @@ func TestTheLineForAnAgentDoesNotBlockItsOwnTask(t *testing.T) {
 		if _, err := giveTask(t, s, "conv1", "work0001", "and this", map[string]any{"title": "Later"}); err != nil {
 			t.Fatal(err)
 		}
-		if a, ok := (effectAssignments{s}).Assignment(t.Context(), "box", "work0001"); !ok || a.TodoID != on.ID || a.Phase != effectgate.PhaseEffect || len(a.Blockers) != 0 {
-			t.Fatalf("the running task is held up: %+v", a)
+		if cur, ok := s.openTodoOfAgent("box", "work0001"); !ok || cur.ID != on.ID {
+			t.Fatal("the queued follow-up displaced the current task")
 		}
 		blockers := func(title string) []string {
 			views, err := s.listedTodosOf(t.Context(), false, map[string]bool{mustTodo(t, s, title).ID: true})
@@ -1491,7 +1492,7 @@ func TestOfferPlanExcludesReleasedAuthorAndMultiMemberTodoID(t *testing.T) {
 	closeTodoNow(t, s, impl.ID)
 	rev := didTask(s, "todo_4444444444444444", "Review !444 round 1", "Check !444", "auth0001", time.Hour)
 	if err := s.savePlan(t.Context(), &TaskPlan{ID: "plan_rev444", Conversation: "conv1", State: planStarted,
-		Tasks: []PlanTask{{Title: rev.Title, TodoID: rev.ID, Phase: effectgate.PhaseVerify}}}); err != nil {
+		Tasks: []PlanTask{{Title: rev.Title, TodoID: rev.ID, Phase: planwire.PhaseVerify}}}); err != nil {
 		t.Fatal(err)
 	}
 	// Multi-member closed to-do mentioning !555 must not be offered by ambiguous to-do ID.

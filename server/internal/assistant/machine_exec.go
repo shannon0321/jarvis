@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/machineexec"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -28,12 +27,12 @@ func (s *Service) toolMachineExec(ctx context.Context, machine, self string, arg
 }
 
 // leaderMachineExec is machine_exec for supervisor Agent lead, to check on its computer what a worker did: only a
-// computer that an Agent of an open to-do it supervises works on, and no command the effect gate holds.
+// computer that an Agent of an open to-do it supervises works on, and no configured write command.
 func (s *Service) leaderMachineExec(ctx context.Context, lead TodoAgent, args json.RawMessage) (string, error) {
 	ref := leaderRef(lead.MachineID, lead.SessionID)
 	return s.machineExec(ctx, machineexec.Caller{Machine: lead.MachineID, Session: lead.SessionID, Class: "supervisor",
 		Refuses: func(machine, command string) error {
-			if action := effectgate.Names(command, s.hello(ctx).Agents.EffectGate.Commands); action != "" {
+			if action := machineexec.RestrictedCommand(command, s.hello(ctx).Agents.EffectGate.Commands); action != "" {
 				return fmt.Errorf("that command names a %s: a supervisor only reads and checks; nothing ran", action)
 			}
 			if len(s.openTodos(ctx, func(t *Todo) bool {

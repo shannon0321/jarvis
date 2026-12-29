@@ -362,7 +362,7 @@ func (s *Service) resumeTaskSeat(ctx context.Context, t Todo, c proto.Session, r
 		}
 		return proto.ToolResult{}, false, err
 	}
-	params := sendParamsWithInputID(c.SessionID, req.text, req.inputID)
+	params := sendParamsWithInputID(c.SessionID, s.withTodoDecisions(ctx, t.ID, req.text), req.inputID)
 	if req.binding != nil {
 		putAgentContext(params, req.binding)
 	}
@@ -404,7 +404,7 @@ func (s *Service) taskSeatPlan(ctx context.Context, t Todo, c proto.Session, pri
 		if known && (c.RepoRoot == "" || c.Cwd == before.Repo) {
 			task.Cwd, task.Repo = before.Cwd, before.Repo
 		}
-		task.Phase, task.Effects = before.Phase, before.Effects
+		task.Phase = before.Phase
 	}
 	if prior.Source == sourceLeader {
 		task.Role = roleLeader
@@ -591,7 +591,7 @@ func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, f
 	inputID := fmt.Sprintf("plan-input-%s-%d", plan.planID, plan.planIndex)
 	result, err := s.seat(ctx, t, taskSeatRequest{plan: plan, retry: retry, text: text, inputID: inputID, mode: seatReplace, forOwner: forOwner,
 		send: func(ctx context.Context, c proto.Session) error {
-			return s.sendSeatedPlan(ctx, c, text, inputID)
+			return s.sendSeatedPlan(ctx, c, t.ID, text, inputID)
 		},
 	})
 	plan.seatReused = err == nil && !result.new
@@ -614,8 +614,8 @@ func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, f
 // launches reserved, so that nothing is sent or launched twice.
 func (t PlanTask) fillsSeat() bool { return t.ReuseTodo != "" || t.Agent != nil }
 
-func (s *Service) sendSeatedPlan(ctx context.Context, c proto.Session, text, inputID string) error {
-	params := sendParamsWithInputID(c.SessionID, text, inputID)
+func (s *Service) sendSeatedPlan(ctx context.Context, c proto.Session, todoID, text, inputID string) error {
+	params := sendParamsWithInputID(c.SessionID, s.withTodoDecisions(ctx, todoID, text), inputID)
 	if contextFull(c) && agentguard.Compactable(c) {
 		params["compact_if_full"] = true
 		var cancel context.CancelFunc

@@ -22,7 +22,7 @@ summary: Reading domains/keys, risk levels (normal/sensitive/self/secret), recei
 
 ## What settings cover
 
-- Assistant behavior (`assistant.*`): tasks, supervision/close-out, idle compaction and release, folds, Main's computer and launcher, About Me (`assistant.notes`), and standing authorizations.
+- Assistant behavior (`assistant.*`): tasks, supervision/close-out, idle compaction and release, folds, Main's computer and launcher, About Me (`assistant.notes`) and owner approval.
 - Session triage (`agents.triage.*`), saved prompts, start page/sidebar, Inbox rules (`inbox.rules`), mail accounts (`mail.accounts`).
 - Extensions (`extension.<id>`), download mirrors, hub update settings (`hub.*`), device notifications (`notifications.devices`), per-CLI settings (`agent_settings.<cli>`), computers (`machines.*`), display (`agents.display`), and knowledge store (`knowledge.store`, never with credentials).
 

@@ -16,7 +16,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
-	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire/plandecode"
@@ -623,7 +622,7 @@ func (s *Service) endEscalation(ctx context.Context, id string, at time.Time) {
 // supervisorRoute applies the same signal policy to a supervised to-do and its workers.
 func (s *Service) supervisorRoute(g superviseSignal) (lead TodoAgent, dest taskleader.Destination, ok bool) {
 	t, found := s.todoNow(g.Todo)
-	if g.SupervisorUp || !found || t.DoneAt != nil {
+	if g.SupervisorUp || g.Unreachable || !found || t.DoneAt != nil || g.needsPlanner() && !s.isLeaderRef(g.To) {
 		return TodoAgent{}, "", false
 	}
 	dest = signalRoute(g)
@@ -631,6 +630,10 @@ func (s *Service) supervisorRoute(g superviseSignal) (lead TodoAgent, dest taskl
 	if !attached && s.agentSupervised(t) {
 		lead, _, ok = s.leaderSupervisor(t)
 		attached = dest == taskleader.Absorbed || ok && dest == taskleader.ToSupervisor
+	}
+	if !attached && supervisorOf(t) == "" {
+		seat, _ := s.todoNow(s.seatOf(t))
+		lead, attached = todoSupervisorAgent(seat)
 	}
 	if attached {
 		if s.selfWorkerSignal(g, lead) {
@@ -642,24 +645,13 @@ func (s *Service) supervisorRoute(g superviseSignal) (lead TodoAgent, dest taskl
 		}
 		return lead, dest, true
 	}
-	if g.Kind == sigTodoReady && (t.Supervision == nil || !s.agentSupervised(t)) {
-		for _, id := range s.ancestorsOf(t) {
-			root, _ := s.todoNow(id)
-			if !s.leaderOpen(root) {
-				break
-			}
-			if lead, ok = todoSupervisorAgent(root); ok {
-				return lead, taskleader.ToMain, true
-			}
-		}
-	}
 	return TodoAgent{}, "", false
 }
 
 // leaderRoute resolves the recipient of a supervisor signal or explicit card rung. The caller escalates if the
 // supervisor cannot be reached. Signals for the conversation above use digestTo.
 func (s *Service) leaderRoute(g superviseSignal) (lead TodoAgent, handled, reachable bool) {
-	if g.To != "" && !s.isLeaderRef(g.To) { // a ledger that names the supervisor Agent stamps its reference as To
+	if g.SupervisorUp || g.Unreachable || (g.To != "" || g.needsPlanner()) && !s.isLeaderRef(g.To) { // a ledger that names the supervisor Agent stamps its reference as To
 		return TodoAgent{}, false, false
 	}
 	t, ok := s.todoNow(g.Todo)
@@ -808,7 +800,7 @@ func (s *Service) returnToOutbox(signals []superviseSignal, ref string, now, at 
 		waits := supervision.DeliveryTo(supervision.Signal(g), ref, now)
 		// Refusing a handoff until the native turn ends is not a delivery outage.
 		// Preserve its message ID and start the stall clock on a real failure.
-		if g.Kind == sigMainReviewed && refusedWith(cause, assistantwire.CodeConversationBusy) {
+		if g.Kind == sigAccepted && refusedWith(cause, assistantwire.CodeConversationBusy) {
 			waits.Since = time.Time{}
 		} else if waits.Since.IsZero() {
 			waits.Since = now
@@ -1028,7 +1020,7 @@ func (s *Service) leaderTaskPlan(ctx context.Context, root Todo, lead TodoAgent,
 		t := planTaskOf(w)
 		check.Tasks = append(check.Tasks, taskleader.ScopeTask{ReuseTodo: t.ReuseTodo, After: t.After, Supersedes: t.Supersedes,
 			RelatedTo: w.RelatedTo, Attachments: w.Attachments, AutoSupervisor: t.AutoSupervisor,
-			Role: t.Role, Effects: t.Effects, EffectPhase: t.Phase == effectgate.PhaseEffect})
+			Role: t.Role})
 		problems = appendTaskError(problems, i, conditions.ValidateResources(t.Resources))
 		tasks[i] = t
 	}
@@ -1096,7 +1088,7 @@ func (s *Service) supervisorMayWrite(t Todo, root, caller string) bool {
 
 func (s *Service) supervisorMayContinue(t Todo, root, caller string) bool {
 	supervisor := supervisorOf(t)
-	return t.ID != root && (s.leaderOpen(t) || hubClosedTask(&t)) && t.DoneBy != managerstore.DoneBySuperseded &&
+	return t.ID != root && !t.AwaitingMain() && (s.leaderOpen(t) || hubClosedTask(&t)) && t.DoneBy != managerstore.DoneBySuperseded &&
 		s.seatOf(t) == root && (supervisor == "" || supervisor == caller)
 }
 
@@ -1479,7 +1471,7 @@ func (s *Service) openLeaderWorkers(root Todo) []Todo {
 	return slices.DeleteFunc(s.leaderWorkers(root), func(t Todo) bool { return !t.InPlay() })
 }
 
-// leaderReview binds a scoped caller to the shared review gates. Only Main can commit a terminal verdict.
+// leaderReview binds a scoped caller to the shared review gates. The assigned supervisor can accept its pieces.
 func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, a reviewRequest) (string, error) {
 	a.lead = &lead
 	ref := s.ownerInputRef(lead.MachineID, lead.SessionID)

@@ -11,9 +11,9 @@ summary: Accepting tasks with criterion evidence, supervisor-to-Main closeout ha
 - **Delivery gate**: Persona checks linked issues for closure; independently verify required PR, CI, and live deployment evidence before accepting.
 - **Worktrees**: confirm any git worktree created for the task is cleanly removed (`git worktree remove` and `git branch -d`, never `--force` or `-D`) once merged.
 - **Supervisor vs Main accept**:
-  - Accepting an ordinary subtask closes it. Main gets one completion notice for `on_done: "wake"` or when only waiting siblings remain. Parallel work stays quiet. When all pieces finish, the parent stays open. Its supervisor or Main receives a review request and decides whether to dispatch more work or submit the result.
+  - Accepting a piece closes it. Continue with the goal. Main sees the review in its feed. When the last piece finishes the parent remains open until explicitly accepted.
   - If the result leaves the parent waiting for an owner decision or sign-off, first send Main the question, options and recommendation via `report_to_supervisor(kind="question", todo_id=<parent>)`. Use `blocked` for an action and `ask_escalate` for an existing card. Accept only independently complete work. Leave the affected task open for the answer.
-  - For root goals, non-subtasks, subtasks declaring irreversible `effects` (or unblocking one), or tasks with an open owner decision, the Supervisor's `accept` keeps the task open and queues its evidence for Main — end your turn and do not open a question while Main reviews (use `report_to_supervisor(progress)` if extra context is needed).
+  - For goals and pieces reserved by the owner, acceptance submits evidence for Main. Continue independent work while waiting. Main or owner changes to a piece return to its supervisor.
   - Main checks the submitted proofs and calls `task_review` with `accept: {}` to reuse current valid proofs (and supplies fresh probes only for expired `fresh_required` criteria; within 10 minutes of the supervisor's check and within `ttl`, no re-probe is required).
 - **Tab closing**: when the owner opted in, acceptance closes idle Agent tabs automatically; report whether closed, skipped, or pending, and never close tabs manually.
 

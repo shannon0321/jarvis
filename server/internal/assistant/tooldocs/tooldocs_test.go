@@ -53,7 +53,7 @@ func TestLookupLevel1ReturnsSchemaCoreAndTopicIndex(t *testing.T) {
 		"`supervision-model`:",
 		"`fields-and-examples`:",
 		"`models-and-placement`:",
-		"`scope-and-effects`:",
+		"`scope-and-verification`:",
 		`Call ` + "`tool_info`",
 	} {
 		if !strings.Contains(out, want) {
@@ -117,7 +117,7 @@ func TestLookupEnforcesPermissionsAndTeachingErrors(t *testing.T) {
 
 	// Unauthorized tool does not leak embedded docs and lists only authorized tools.
 	out, isErr = store.Lookup(cat, Request{Name: "persona_settings"})
-	if !isErr || !strings.Contains(out, "not available in this session") || strings.Contains(out, "standing_authorizations") ||
+	if !isErr || !strings.Contains(out, "not available in this session") || strings.Contains(out, "keys-and-risks") ||
 		!strings.Contains(out, "custom_ext_action") {
 		t.Fatalf("unauthorized tool: isErr=%v out=%q", isErr, out)
 	}

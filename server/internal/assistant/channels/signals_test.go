@@ -21,7 +21,7 @@ func TestSignalDescriptorsKeepPersistedKeysAndDeliveryRules(t *testing.T) {
 		{Signal{Kind: "worker_input", Key: "interaction"}, "todo|worker_input@interaction", Triage, true, true},
 		{Signal{Kind: "check_due"}, "todo|check_due", Triage, false, false},
 		{Signal{Kind: "todo_ready"}, "todo|todo_ready", Triage, true, true},
-		{Signal{Kind: "main_reviewed", Key: "piece@7"}, "todo|main_reviewed@piece@7", Triage, true, true},
+		{Signal{Kind: "accepted", Key: "piece@7"}, "todo|accepted@piece@7", Triage, true, true},
 		{Signal{Kind: "future"}, "todo|future", Triage, false, false},
 	} {
 		s := tc.signal
@@ -57,7 +57,7 @@ func TestRoutineSignalsWaitOnlyForTheirOwnRecipientHold(t *testing.T) {
 	if got := d.DueAt(at, time.Time{}, hold, 3*time.Second); !got.Equal(hold) {
 		t.Fatalf("held routine signal due at %s, want its recipient's hold %s", got, hold)
 	}
-	if got := r.Describe(Signal{Kind: "accepted"}).DueAt(at, time.Time{}, hold, 3*time.Second); !got.Equal(at.Add(3 * time.Second)) {
+	if got := r.Describe(Signal{Kind: "todo_ready"}).DueAt(at, time.Time{}, hold, 3*time.Second); !got.Equal(at.Add(3 * time.Second)) {
 		t.Fatalf("an immediate signal waited for a recipient hold: %s", got)
 	}
 	check := r.Describe(Signal{Kind: "check_due"})
@@ -67,7 +67,7 @@ func TestRoutineSignalsWaitOnlyForTheirOwnRecipientHold(t *testing.T) {
 	if got := check.DueAt(at, time.Time{}, hold, 15*time.Second); !got.Equal(hold) {
 		t.Fatalf("held check_due due at %s, want its recipient hold %s", got, hold)
 	}
-	for _, urgent := range []string{"worker_input", "worker_fault", "ready_for_main_closeout", "main_reviewed"} {
+	for _, urgent := range []string{"worker_input", "worker_fault", "ready_for_main_closeout", "accepted"} {
 		if got := r.Describe(Signal{Kind: urgent}).DueAt(at, time.Time{}, hold, 15*time.Second); !got.Equal(at) {
 			t.Fatalf("urgent %s waited instead of firing immediately: %s", urgent, got)
 		}

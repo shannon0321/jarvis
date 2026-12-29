@@ -131,7 +131,7 @@ func confirmAsk(question string, extra ...any) map[string]any {
 }
 
 // A turn that brings no line, only our question that is over with its answers, holds a colleague's words as any line
-// does: what it then starts, a command into another conversation or a task with effects, asks the owner (here nobody can
+// does: what it then starts, a command into another conversation or an assignment outside the room, asks the owner (here nobody can
 // be asked: refused).
 func TestAQuestionsAnswersRunFenced(t *testing.T) {
 	r := newGroupFixture(t)
@@ -165,9 +165,8 @@ func TestAQuestionsAnswersRunFenced(t *testing.T) {
 		args map[string]any
 	}{
 		"a command for another conversation": {"agent_send", map[string]any{"session_id": "conv1", "text": "push the fix"}},
-		"a task with effects": {"task_plan", map[string]any{"tasks": []any{map[string]any{"title": "Push", "public_title": "Pushing",
-			"prompt": "push it", "machine": "box", "cwd": "/code/app", "done_when": []string{"pushed"}, "effects": []string{"push"}}}}},
-		"a question into another chat": {"room_confirm", map[string]any{"room_id": chatsOfTwo[bobSide], "ask": map[string]any{"question": "?"}}},
+		"a task steering an outside worker":  {"task_plan", map[string]any{"tasks": []any{map[string]any{"agent": "other", "title": "Check", "public_title": "Checking", "prompt": "Check it", "machine": "box", "cwd": "/code/app", "done_when": []string{"checked"}}}}},
+		"a question into another chat":       {"room_confirm", map[string]any{"room_id": chatsOfTwo[bobSide], "ask": map[string]any{"question": "?"}}},
 	} {
 		if out, failed := r.call(session, call.tool, call.args); !failed || !strings.Contains(out, "owner") {
 			t.Errorf("%s ran: %s", name, out)

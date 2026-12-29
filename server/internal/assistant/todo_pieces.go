@@ -41,10 +41,7 @@ func (s *Service) checkPieces(ctx context.Context, id string, p pieceEdit) (mana
 	if p.empty() {
 		return managerstore.TodoEdit{}, nil
 	}
-	book, effectiveAfter, err := s.pieceGraph(ctx)
-	if err != nil {
-		return managerstore.TodoEdit{}, err
-	}
+	book, effectiveAfter := s.pieceGraph()
 	return checkPieceIn(book, id, p, effectiveAfter)
 }
 
@@ -60,42 +57,19 @@ func checkPieceIn(book map[string]*Todo, id string, p pieceEdit, effectiveAfter 
 	return managerstore.TodoEdit{PartOf: links.PartOf, After: links.After}, err
 }
 
-// pieceGraph snapshots the stored links and resolves the plans that can keep
-// review prerequisites in force after those links are edited.
-func (s *Service) pieceGraph(ctx context.Context) (map[string]*Todo, func(string, pieces.Links) []string, error) {
+// pieceGraph snapshots the live links and follows replacements.
+func (s *Service) pieceGraph() (map[string]*Todo, func(string, pieces.Links) []string) {
 	todoRead := s.todos.Read()
 	book := make(map[string]*Todo, todoRead.Count())
-	deletedGates := map[string]bool{}
 	for id, t := range todoRead.Entries() {
 		todo := copyTodoLocked(t)
 		book[id] = &todo
-		if t.PartOf != "" && todoRead.Item(t.PartOf) == nil && todoRead.HasRequestGate(t.PartOf) {
-			deletedGates[t.PartOf] = true
-		}
 	}
 	todoRead.Close()
 
-	reviewPlans := map[string]PlanTask{}
-	history := s.planHistoryOnce()
-	for id, t := range book {
-		if t.DoneAt != nil {
-			continue
-		}
-		task, _, err := s.prerequisiteTask(ctx, *t, history)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(task.After) > 0 {
-			reviewPlans[id] = task
-		}
-	}
 	resolved := map[string]string{}
 	return book, func(id string, link pieces.Links) []string {
-		path := append([]string{link.PartOf}, pieces.Ancestors(book, todoLinks, link.PartOf)...)
-		gated := slices.ContainsFunc(path, func(at string) bool {
-			return book[at] != nil && book[at].RequireAcceptedAfter || deletedGates[at]
-		})
-		after := reviewPlans[id].prerequisites(link.After, gated)
+		after := link.After
 		effective := make([]string, len(after))
 		for i, dep := range after {
 			if resolved[dep] == "" {
@@ -104,7 +78,7 @@ func (s *Service) pieceGraph(ctx context.Context) (map[string]*Todo, func(string
 			effective[i] = resolved[dep]
 		}
 		return cleanIDs(effective)
-	}, nil
+	}
 }
 
 func cleanIDs(ids []string) []string { return pieces.CleanIDs(ids) }
@@ -155,45 +129,25 @@ func (t PlanTask) pieceEdit() pieceEdit {
 // returns the links to write, which may differ from e's.
 func (s *Service) recheckPieces(ctx context.Context, id string, e managerstore.TodoEdit) (managerstore.TodoEdit, error) {
 	p := pieceEdit{PartOf: e.PartOf, After: e.After}
-	if e.RequireAcceptedAfter == nil && p.empty() {
+	if p.empty() {
 		return managerstore.TodoEdit{}, nil
 	}
-	book, effectiveAfter, err := s.pieceGraph(ctx)
-	if err != nil {
-		return managerstore.TodoEdit{}, err
-	}
-	return applyPieceIn(book, id, p, e.RequireAcceptedAfter, effectiveAfter)
+	book, effectiveAfter := s.pieceGraph()
+	return applyPieceIn(book, id, p, effectiveAfter)
 }
 
 // applyPieceIn validates and applies one edit to a private graph shared by a plan or a single write.
-func applyPieceIn(book map[string]*Todo, id string, p pieceEdit, gate *bool, effectiveAfter func(string, pieces.Links) []string) (managerstore.TodoEdit, error) {
+func applyPieceIn(book map[string]*Todo, id string, p pieceEdit, effectiveAfter func(string, pieces.Links) []string) (managerstore.TodoEdit, error) {
 	links, err := checkPieceIn(book, id, p, effectiveAfter)
 	cur := book[id]
 	if err != nil || cur == nil {
 		return links, err
 	}
-	previous, enforced := cur.PartOf, cur.RequireAcceptedAfter
 	if links.PartOf != nil {
 		cur.PartOf = *links.PartOf
 	}
-	if gate != nil {
-		cur.RequireAcceptedAfter = *gate
-	}
-	if cur.RequireAcceptedAfter && (cur.PartOf != "" || cur.IsConcern()) {
-		return links, &pieceError{errRequestGateRoot}
-	}
 	if links.After != nil {
 		cur.After = *links.After
-	}
-	if cur.RequireAcceptedAfter && !enforced || cur.PartOf != previous {
-		// A link move or a newly enabled gate can reactivate saved prerequisites.
-		for child, t := range book {
-			if t.DoneAt == nil && slices.Contains(pieces.Ancestors(book, todoLinks, child), id) {
-				if _, err := checkPieceIn(book, child, pieceEdit{}, effectiveAfter); err != nil {
-					return links, err
-				}
-			}
-		}
 	}
 	return links, nil
 }
@@ -201,10 +155,7 @@ func applyPieceIn(book map[string]*Todo, id string, p pieceEdit, gate *bool, eff
 // planPieces checks proposed links in creation order against a private view, so the same
 // rules see earlier batch pieces and no changes are visible on a rejected plan.
 func (s *Service) planPieces(ctx context.Context, tasks []PlanTask, slots []string, parent taskParent) ([]int, []error) {
-	book, effectiveAfter, err := s.pieceGraph(ctx)
-	if err != nil {
-		return nil, []error{err}
-	}
+	book, effectiveAfter := s.pieceGraph()
 	if parent.rootTitle != "" {
 		book[parent.grandparent] = &Todo{ID: parent.grandparent, Title: parent.rootTitle}
 	}
@@ -233,7 +184,7 @@ func (s *Service) planPieces(ctx context.Context, tasks []PlanTask, slots []stri
 		if tasks[i].joins {
 			continue // A joining Agent leaves the task's existing links intact.
 		}
-		_, err := applyPieceIn(book, slots[i], tasks[i].pieceEdit(), nil, effectiveAfter)
+		_, err := applyPieceIn(book, slots[i], tasks[i].pieceEdit(), effectiveAfter)
 		problems = appendTaskError(problems, i, err)
 	}
 	return order, problems
@@ -382,9 +333,6 @@ func (s *Service) resolveTaskParent(ctx context.Context, self, ref string, group
 		return taskParent{}, fmt.Errorf("part_of: %s is not a task this conversation opened or supervises", t.ID)
 	}
 	if groupFollowUp && t.PartOf == "" && !s.todoHasChildren(t.ID) && !t.IsConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) && (t.PlanID != "" || t.Supervision != nil || todoHasAgents(t)) {
-		if t.RequireAcceptedAfter {
-			return taskParent{id: t.ID}, nil
-		}
 		return taskParent{id: "todo_" + randomHex(8), title: t.Title, first: t.ID}, nil
 	}
 	return taskParent{id: t.ID}, nil
@@ -410,7 +358,7 @@ func (s *Service) deferredParentChild(ctx context.Context, self, title string) (
 		}
 		t := read.Item(task.TodoID)
 		if t == nil || t.Origin != self || t.PartOf != "" || t.Cancelled() ||
-			t.DoneBy == managerstore.DoneBySuperseded || t.RequireAcceptedAfter || t.IsConcern() || read.HasChildren(t.ID) {
+			t.DoneBy == managerstore.DoneBySuperseded || t.IsConcern() || read.HasChildren(t.ID) {
 			continue
 		}
 		if chosen == nil || p.CreatedAt.Before(chosen.CreatedAt) || p.CreatedAt.Equal(chosen.CreatedAt) && p.ID < chosen.ID {

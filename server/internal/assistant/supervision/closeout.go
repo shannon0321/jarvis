@@ -37,7 +37,7 @@ func CloseoutSignalFor(id string, r TaskReview, target string) Signal {
 	if target != "" {
 		key += "@" + target
 	}
-	return Signal{Todo: id, Kind: MainCloseout, At: r.At, Key: key}
+	return Signal{Todo: id, Kind: MainCloseout, SupervisorUp: true, To: target, At: r.At, Key: key}
 }
 
 // CloseoutEntry renders the immutable evidence the reviewer submitted, independent of later worker reports, and what

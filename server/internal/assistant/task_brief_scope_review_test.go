@@ -28,7 +28,7 @@ func TestTaskScopePersistsInvalidatedReview(t *testing.T) {
 	todo = todoNow(s, todo.ID)
 	if _, err := s.applyScope(ctx, todo, scopeChange{
 		By: "conv1", Why: "The task now includes implementation",
-		DoneWhen: append(slices.Clone(brief.Criteria), "An additional regression test passes"), Effects: []string{},
+		DoneWhen: append(slices.Clone(brief.Criteria), "An additional regression test passes"),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestTodoUpdateScopeRestoresMainSupervision(t *testing.T) {
 	}
 	todo = todoNow(s, todo.ID)
 	if _, err := runJSON(t, s, "conv1", "todo_update", map[string]any{
-		"id": todo.ID, "why": "Cover the regression.", "done_when": append(slices.Clone(todo.Supervision.DoneWhen), "An additional regression test passes"), "effects": []string{},
+		"id": todo.ID, "why": "Cover the regression.", "done_when": append(slices.Clone(todo.Supervision.DoneWhen), "An additional regression test passes"),
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -51,7 +51,7 @@ func TestHeldQuestionStaysWithMain(t *testing.T) {
 	}
 	check("held while another Agent clears it", assistantwire.TodoListSectionWorking, assistantwire.TodoNextActorMain)
 
-	if err := s.resolveAnswer(t.Context(), ix.ID, proto.Resolution{Dismiss: true}, true, nil, nil); err != nil {
+	if err := s.resolveAnswer(t.Context(), ix.ID, proto.Resolution{Dismiss: true}, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	nativeQuestionResult(t, done)

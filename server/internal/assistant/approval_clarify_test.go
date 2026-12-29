@@ -168,7 +168,7 @@ func TestPreparedApprovalConcurrentAllowClaimsOnce(t *testing.T) {
 	allow := true
 	first := make(chan error, 1)
 	go func() {
-		first <- ft.s.resolvePreparedAnswer(context.Background(), p, proto.Resolution{Allow: &allow}, false, nil)
+		first <- ft.s.resolvePreparedAnswer(context.Background(), p, proto.Resolution{Allow: &allow}, false)
 	}()
 	select {
 	case <-started:
@@ -177,7 +177,7 @@ func TestPreparedApprovalConcurrentAllowClaimsOnce(t *testing.T) {
 	}
 	second := make(chan error, 1)
 	go func() {
-		second <- ft.s.resolvePreparedAnswer(context.Background(), p, proto.Resolution{Allow: &allow}, false, nil)
+		second <- ft.s.resolvePreparedAnswer(context.Background(), p, proto.Resolution{Allow: &allow}, false)
 	}()
 	select {
 	case err := <-second:
@@ -278,7 +278,7 @@ func TestPreparedApprovalRejectsAttributedAndRememberedAllow(t *testing.T) {
 			ft.s.fleet.mu.Lock()
 			p := ft.s.fleet.interactions["ix_attributed_"+tc.name]
 			ft.s.fleet.mu.Unlock()
-			err := ft.s.resolvePreparedAnswer(context.Background(), p, tc.r, false, nil)
+			err := ft.s.resolvePreparedAnswer(context.Background(), p, tc.r, false)
 			if tc.name == "remembered" {
 				if err == nil || applies.Load() != 0 {
 					t.Fatalf("remembered Allow: err=%v applies=%d", err, applies.Load())

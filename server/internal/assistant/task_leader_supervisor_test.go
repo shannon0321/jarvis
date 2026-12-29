@@ -39,10 +39,11 @@ func TestASupervisorListsItsScopedToolsAndNoSideChannel(t *testing.T) {
 			t.Fatalf("supervisor tools = %v, want %v", got, want)
 		}
 	}
-	if got := s.mcpCallRun(ctx, "box", "s1", "task_plan", nil, true); !got.IsError || got.Content[0].Text != "unknown tool task_plan" {
-		t.Fatalf("an assistant claim let the supervisor dispatch: %+v", got)
+	// Claiming to be the assistant must still leave this caller inside the supervisor's tree.
+	if got := s.mcpCallRun(ctx, "box", "s1", "task_plan", mustJSON(briefTask(map[string]any{"supervisor": true})), true); !got.IsError || !strings.Contains(resultText(got), "workers only") {
+		t.Fatalf("claimed assistant role escaped the supervisor scope: %s", resultText(got))
 	}
-	disabled := []string{"task_plan", "todo_update", "todo_list", "agents_list",
+	disabled := []string{"todo_update", "todo_list", "agents_list",
 		"agent_archive", "schedule_followup", "schedule_update", "schedule_state_set", "schedule_cancel", "list_followups",
 		"mail_search", "ask_user", "notify_user", "persona_call"}
 	for _, name := range append(disabled, assistantwire.A2AToolNames...) {
@@ -186,7 +187,7 @@ func TestASupervisedTodosRoutineSignalsNeverReachMain(t *testing.T) {
 		t.Fatalf("the main conversation was told of the supervisor's own to-do: %q", got)
 	}
 	for _, kind := range []string{sigWorkerStopped, sigWorkerInput, sigWorkerFault, sigCheckDue} {
-		if taskleader.Route(kind, "", "") == taskleader.ToMain {
+		if taskleader.Route(kind, "") == taskleader.ToMain {
 			t.Fatalf("%s goes to main", kind)
 		}
 	}
@@ -482,7 +483,7 @@ func TestScopeChangeReachesTheWorkerWithTheWholeList(t *testing.T) {
 	scoped := func(texts []string) []string {
 		return slices.DeleteFunc(slices.Clone(texts), func(m string) bool { return !strings.Contains(m, "changed what done means") })
 	}
-	if _, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": w.ID, "why": "the work changed", "done_when": []string{"tests pass", "docs updated"}, "effects": []string{}}); err != nil {
+	if _, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": w.ID, "why": "the work changed", "done_when": []string{"tests pass", "docs updated"}}); err != nil {
 		t.Fatal(err)
 	}
 	got := scoped(sendsTo(f, "box", agent))

@@ -384,7 +384,7 @@ func TestTaskLeaderMessages(t *testing.T) {
 		DoneWhen: []string{"测试通过"}, Round: 1}}
 	got := prompts.RenderWorkerSupervise(entries)
 	for _, want := range []string{"Persona · supervision: 1 of your to-do's tasks", `1. Worker to-do “改登录页” (todo_1, signal=worker_input): the worker needs input`,
-		"Review criteria:\n   1. [pending] 测试通过", "It said:\n     用哪个分支？", "agent_send", "Stop on close", "Await Main after escalation", "Only ongoing work"} {
+		"Review criteria:\n   1. [pending] 测试通过", "It said:\n     用哪个分支？", "agent_send", "Continue the goal", "Await Main after escalation", "Only ongoing work"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the worker supervision message lacks %q:\n%s", want, got)
 		}
@@ -454,7 +454,7 @@ func TestTaskLeaderReviewsItsWorkers(t *testing.T) {
 			t.Fatalf("%s: %+v", what, res)
 		}
 	}
-	if got := leaderToolNames(s.sessionMCPTools(ctx, "box", "s1", false, false)); !slices.Contains(got, "task_review") || slices.Contains(got, "task_plan") {
+	if got := leaderToolNames(s.sessionMCPTools(ctx, "box", "s1", false, false)); !slices.Contains(got, "task_review") || !slices.Contains(got, "task_plan") {
 		t.Fatalf("the leader's tools: %v", got)
 	}
 	if got := leaderToolNames(s.sessionMCPTools(ctx, "box", w1.Agents[0].SessionID, false, false)); slices.Contains(got, "task_review") {

@@ -1,13 +1,13 @@
 ---
-summary: Editing done_when criteria, effects, hub HTTP checks, supervisor switching, and closing concerns with todo_update.
+summary: Editing done_when criteria, hub HTTP checks, supervisor switching, and closing concerns with todo_update.
 ---
 
 # `todo_update`: criteria, hub checks, supervision, and state transitions
 
 ## Criteria and hub HTTP checks
 
-- `done_when`: full replacement list of 1–6 checkable results (<=300 chars each). Always pair with `why` (one sentence in the owner's language).
-- `effects`: pair with `done_when` when adding or rewording criteria to declare any newly introduced irreversible actions (`[]` for none).
+- `done_when`: full replacement list of 1–6 checkable results. Always pair with `why` (one sentence in the owner's language).
+- When criteria change, check the owner’s instructions and current decisions in `todo_get`. Ask before widening the scope of an approved action.
 - `checks`: attach hub-run checks by 1-based criterion index after the edit (`[{"criterion": 1, "kind": "http", "arg": "https://example.com/health 200 ok"}]`). Always pair with `why`. Checks run automatically when the task enters pending review; a failing check records `not_met` with its error.
 
 ## Hierarchy and supervision (Main only for `supervisor` and `related_to`)

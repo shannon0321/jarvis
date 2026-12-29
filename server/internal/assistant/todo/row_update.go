@@ -121,9 +121,6 @@ func (w Edit) Retire(id string) (*Todo, bool) {
 	if cur, ok := w.Find(id); ok {
 		_, hasLeader := cur.SupervisorAgent()
 		hadSupervisor := cur.DoneAt == nil && hasLeader
-		if cur.RequireAcceptedAfter {
-			w.MarkDeletedRequestGate(id)
-		}
 		for _, a := range cur.Agents {
 			if a.ReleasedAt == nil && a.DismissedAt == nil {
 				w.DeactivateAgent([2]string{a.MachineID, a.SessionID})

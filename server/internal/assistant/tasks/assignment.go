@@ -13,10 +13,9 @@ import (
 
 const PlanStarted = "started"
 
-// AssignedTask exposes a slot's execution binding and historical declarations.
+// AssignedTask exposes a slot's execution binding.
 type AssignedTask interface {
 	AssignedTodo() string
-	HistoricalEffects() (reuse string, effects []string)
 }
 
 // Plan is the task plan persisted by the Manager and shown on the conversation feed.

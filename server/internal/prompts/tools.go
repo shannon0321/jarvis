@@ -89,7 +89,7 @@ type PlanReceipt struct {
 type PlanReceiptTask struct {
 	Title, Machine, TodoID, Error, Phase, Parent string
 	Away                                         string // the computer of the Agent named for it, while that is away
-	Unenforced, WaitingOn                        []string
+	WaitingOn                                    []string
 	Catalog                                      []string
 	Rules                                        string // the owner's rules it was handed (RenderRulesReceipt)
 	PreviousLaunchUnconfirmed                    bool

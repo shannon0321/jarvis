@@ -151,7 +151,7 @@ func (s *Service) specReviewGuard(ctx context.Context, read Todo, reviewer strin
 	}
 }
 
-// cleanDoneWhen is a task's criteria as kept: trimmed, no empty or repeated ones, at most 6 of at most 300 characters.
+// cleanDoneWhen is a task's criteria as kept: trimmed, no empty or repeated ones, at most 6.
 var cleanDoneWhen = criteria.Clean
 
 // superviseTodo makes todo id a supervised task of conversation supervisor. A persistence failure leaves its in-memory

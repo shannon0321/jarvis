@@ -127,12 +127,12 @@ func TestSupersedeRefusesWhatIsNotTheCallersToReplace(t *testing.T) {
 		{"the to-do it runs on", PlanTask{Supersedes: "todo_mine", ReuseTodo: "todo_mine"}, "cannot replace it"},
 		{"the request it is a piece of", PlanTask{Supersedes: "todo_mine", PartOf: "todo_mine"}, "cannot replace it"},
 	} {
-		err := s.supersedeRefusal(ctx, "conv1", c.task)
+		err := s.supersedeRefusal(ctx, "conv1", c.task, nil)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
 	}
-	twice := s.supersedeProblems(ctx, "conv1", []PlanTask{{Supersedes: "todo_mine"}, {Supersedes: "todo_mine"}}, nil)
+	twice := s.supersedeProblems(ctx, "conv1", []PlanTask{{Supersedes: "todo_mine"}, {Supersedes: "todo_mine"}}, nil, nil)
 	if len(twice) != 1 || !strings.Contains(twice[0].Error(), "task 2: supersedes todo_mine: another task") {
 		t.Fatalf("two tasks replacing one to-do: %v", twice)
 	}

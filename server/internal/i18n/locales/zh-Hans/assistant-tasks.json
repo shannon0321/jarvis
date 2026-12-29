@@ -93,7 +93,6 @@
   "request_new_plan": "请在同一待办上重新规划任务。此请求不支持直接继续或重试启动。",
   "prerequisites_waiting": "正在等待以下前置任务完成：{pieces}。",
   "prerequisites_blocked": "以下前置任务中有已取消、失败或缺失的任务，暂无法启动：{pieces}。",
-  "request_waiting": "已排队，正在等待以下前置任务通过验收：{pieces}。",
   "request_ready": "已排队，正在等待启动。",
   "supervisor_not_started": "「{title}」的督办 Agent 没开起来：{reason}。先由我来督办，{minutes} 分钟后再试。",
   "request_unconfirmed": "尚未确认是否已启动。如果没有看到智能体，请先检查对应的电脑，再到别处开始这项工作。Persona 不会自动重试此次启动。",

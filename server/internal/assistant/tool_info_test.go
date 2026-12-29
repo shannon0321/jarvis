@@ -67,7 +67,7 @@ func TestToolInfoCoversEagerLazyRolesPermissionsAndLocalOverrides(t *testing.T) 
 		t.Fatalf("Supervisor tool_info(agent_send) should return leader schema: isErr=%v\n%s", isErr, out)
 	}
 	out, isErr = call("box", supSession, false, `{"name":"persona_settings"}`)
-	if !isErr || !strings.Contains(out, "not available in this session") || strings.Contains(out, "standing_authorizations") {
+	if !isErr || !strings.Contains(out, "not available in this session") || strings.Contains(out, "keys-and-risks") {
 		t.Fatalf("Supervisor must not inspect unauthorized persona_settings: isErr=%v\n%s", isErr, out)
 	}
 

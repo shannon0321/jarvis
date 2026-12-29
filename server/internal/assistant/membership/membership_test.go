@@ -24,7 +24,7 @@ func TestTheSupervisorAgentAndReleasedRowsAreNoMembers(t *testing.T) {
 }
 
 func TestEverySignalKindChoosesItsScopeOnce(t *testing.T) {
-	want := []string{"worker_stopped", "worker_fault", "worker_input", "check_due", "todo_ready", "parent_closeout", "accepted", "ready_for_main_closeout", "main_reviewed", "delivery_update"}
+	want := []string{"worker_stopped", "worker_fault", "worker_input", "check_due", "todo_ready", "parent_closeout", "accepted", "ready_for_main_closeout", "delivery_update"}
 	got := Kinds()
 	slices.Sort(got)
 	slices.Sort(want)

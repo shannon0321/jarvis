@@ -312,8 +312,7 @@ func TestBriefOfAssistantInitiatedWork(t *testing.T) {
 }
 
 // A scope change is an entry in the brief's log that applies the new criteria; the brief itself stays. New criteria
-// declare their effects; one the task did not declare is a step only the owner may allow, which requires the owner's
-// own turn, and the task declares it from then on. The change is in the next briefing, once.
+// are recorded in the next briefing once.
 func TestTaskScopeIsLogged(t *testing.T) {
 	s, f, asked := briefService(t, "please fix the login crash before Friday")
 	if got, isErr := tool(t, s, "task_plan", briefTask(nil)); isErr {
@@ -345,33 +344,15 @@ func TestTaskScopeIsLogged(t *testing.T) {
 	if v := onlyTodo(s).Supervision; strings.Join(v.DoneWhen, "|") != "PR merged to main" || v.ExpectMinutes != 0 {
 		t.Fatalf("ledger = %+v", v)
 	}
-	// Adding a deploy: not the supervisor's to add after a supervision message, and not without saying so.
-	risky := map[string]any{"id": todo.ID, "why": "it is ready",
-		"done_when": []string{"PR merged to main", "deployed to production and checked"}}
-	if got, isErr := tool(t, s, "todo_update", risky); !isErr || !strings.Contains(got, "give effects") {
-		t.Fatalf("new criteria without their effects: %s", got)
-	}
-	risky["effects"] = []string{"deploy-production"}
-	if got, isErr := tool(t, s, "todo_update", risky); !isErr || !strings.Contains(got, "only the owner may allow (deploy-production)") || !strings.Contains(got, "decision_request") {
-		t.Fatalf("a risky change after a supervision message: %s", got)
-	}
-	if b, _ := s.briefOfTodo(todo.ID); len(b.Log) != 2 || len(b.Criteria) != 1 {
-		t.Fatalf("the refused change was applied: %+v", b)
-	}
-	// The owner says yes: the turn their message starts may add the step, and the message stays on the entry.
-	f.setItems(supervision, proto.Item{ID: "m3", Seq: 3, TS: asked.Add(2 * time.Hour), Role: "user", Kind: proto.KindText, Text: "yes, deploy it to production too"})
-	s.turnCtx.Ended("conv1")
-	givenOwnerTurn(s, "conv1", "m3", "yes, deploy it to production too", asked.Add(2*time.Hour))
-	if got, isErr := tool(t, s, "todo_update", risky); isErr {
-		t.Fatalf("the approved change: %s", got)
+	// Ordinary changes require no extra declaration. Old calls may still carry the ignored fields.
+	update := map[string]any{"id": todo.ID, "why": "include the release check", "effects": []string{"deploy-production"}, "phase": "effect",
+		"done_when": []string{"PR merged to main", "release verified"}}
+	if got, isErr := tool(t, s, "todo_update", update); isErr {
+		t.Fatal(got)
 	}
 	b, _ = s.briefOfTodo(todo.ID)
-	if e := b.Log[len(b.Log)-1]; e.Approval == nil || e.Approval.Text != "yes, deploy it to production too" || e.Approval.MessageID != "m3" ||
-		!slices.Equal(e.Effects, []string{"deploy-production"}) {
-		t.Fatalf("approval = %+v", e)
-	}
-	if effects, _, ok := s.declaredEffects(context.Background(), todo); !ok || !slices.Contains(effects, "deploy-production") {
-		t.Fatalf("the allowed effect is not the task's: %v, %t", effects, ok)
+	if e := b.Log[len(b.Log)-1]; e.Approval != nil || len(e.Effects) > 0 || !slices.Equal(e.DoneWhen, []string{"PR merged to main", "release verified"}) {
+		t.Fatalf("scope=%+v", e)
 	}
 	// Another conversation is not its supervisor.
 	raw, _ := json.Marshal(map[string]any{"id": todo.ID, "why": "y", "done_when": []string{"x"}})
@@ -405,17 +386,12 @@ func TestTodoUpdateScopesANamedAgentsTaskThroughItsBrief(t *testing.T) {
 	if !ok || b.Reconstructed || len(b.DoneWhen) != 1 || len(briefEventsOf(b, briefEventScope)) != 0 {
 		t.Fatalf("brief = %+v, %v", b, ok)
 	}
-	// A turn the owner did not start: a risky criterion is refused, a plain one is logged.
 	stalled := prompts.RenderSupervise(prompts.Supervise{Entries: []prompts.SuperviseEntry{{ID: todo.ID, Title: todo.Title, Kind: sigWorkerStopped}}})
 	f.setItems(proto.Item{ID: "m2", Role: "user", Kind: proto.KindText, TS: time.Now(), Text: stalled})
 	s.turnCtx.Ended("conv1")
 	givenPersonaTurn(s, "conv1", &proto.MessageSource{Kind: proto.SourceSupervision}, stalled)
-	if got, isErr := tool(t, s, "todo_update", map[string]any{"id": todo.ID, "why": "include deployment", "effects": []string{"deploy-test"},
-		"done_when": []string{"the table link is posted", "deployed to preview"}}); !isErr || !strings.Contains(got, "only the owner may allow") {
-		t.Fatalf("todo_update with a risky criterion: %s", got)
-	}
 	if got, isErr := tool(t, s, "todo_update", map[string]any{"id": todo.ID, "why": "include the comparison", "notes": "Use the weekly table.",
-		"effects": []string{}, "done_when": []string{"the table link is posted", "last week's column is there"}}); isErr {
+		"done_when": []string{"the table link is posted", "last week's column is there"}}); isErr {
 		t.Fatalf("todo_update: %s", got)
 	}
 	b, _ = s.briefOfTodo(todo.ID)

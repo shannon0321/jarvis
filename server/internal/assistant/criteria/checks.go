@@ -34,7 +34,7 @@ func ResolveChecks(doneWhen []string, checks []Check) (out []Check, usedNumber b
 func ReviewEvidence(checks []Check) []Check {
 	out := make([]Check, 0, len(checks))
 	for _, c := range checks {
-		c.Criterion, c.Evidence = Fit(c.Criterion), textfmt.Clip(strings.TrimSpace(c.Evidence), 600)
+		c.Criterion, c.Evidence = textfmt.OneLine(c.Criterion), textfmt.Clip(strings.TrimSpace(c.Evidence), 600)
 		if c.Criterion != "" {
 			out = append(out, c)
 		}
@@ -60,7 +60,7 @@ func Complete(doneWhen []string, checks []Check) error {
 	}
 	matched := make([]int, len(doneWhen))
 	for i, check := range checks {
-		criterion := Fit(check.Criterion)
+		criterion := textfmt.OneLine(check.Criterion)
 		at, matches := -1, 0
 		for j, current := range doneWhen {
 			if Same(criterion, current) {

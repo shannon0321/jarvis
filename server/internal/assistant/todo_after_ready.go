@@ -129,18 +129,13 @@ func (s *Service) afterOf(ctx context.Context, candidate Todo) (out afterState) 
 		candidate.IsConcern() || isAskTodo(candidate.ID) || todoHasActiveAgent(candidate) {
 		return out
 	}
-	task, _, err := s.prerequisiteTask(ctx, candidate, s.planExecutionHistory)
-	if err != nil {
-		s.logf("task %s: check prerequisites: %v", candidate.ID, err)
-		return out
-	}
-	after := s.standIns(candidate.ID, task.prerequisites(candidate.After, s.hasRequestGate(candidate.PartOf)))
+	after := s.standIns(candidate.ID, candidate.After)
 	if len(after) == 0 {
 		return out
 	}
-	blockers := s.unmetPrerequisites(ctx, task)
+	blockers := s.unfinished(after)
 	todoRead := s.todos.Read()
-	for _, id := range cleanIDs(slices.Concat(after, blockers)) {
+	for _, id := range after {
 		dep, ok := todoRead.Find(id)
 		switch {
 		case !ok:
@@ -174,30 +169,11 @@ func todoReadyKey(candidate Todo) string {
 	return key
 }
 
-// todoReadySupervisor resolves the dispatching conversation for an unstarted dependent to-do.
-func (s *Service) todoReadySupervisor(ctx context.Context, cfg Settings, candidate Todo) string {
-	isLiveConversation := func(id string) bool { return id != cfg.Main && s.liveAssistantConversation(ctx, id) }
-
-	if sup := supervisorOf(candidate); sup != "" {
-		if s.isLeaderRef(sup) {
-			return s.conversationAbove(ctx, candidate)
-		}
-		if isLiveConversation(sup) {
-			return sup
-		}
-		if sup == cfg.Main {
-			return cfg.Main
-		}
-	}
-	if seat, ok := s.todoNow(s.seatOf(candidate)); ok {
-		return s.conversationAbove(ctx, seat)
-	}
-	if orig := candidate.Origin; orig != "" {
-		if isLiveConversation(orig) {
-			return orig
-		}
-		if orig == cfg.Main {
-			return cfg.Main
+// Inherit an unstarted piece's supervisor from its current seat.
+func (s *Service) todoReadySupervisor(ctx context.Context, cfg Settings, t Todo) string {
+	for _, id := range []string{s.signalSupervisor(t), t.Origin} {
+		if id == cfg.Main || s.isLeaderRef(id) || id != "" && s.liveAssistantConversation(ctx, id) {
+			return id
 		}
 	}
 	return cfg.Main
@@ -242,11 +218,7 @@ func (s *Service) sweepTodoAfterReady(ctx context.Context) {
 }
 
 func (s *Service) wakeDependentTodos(ctx context.Context, prereq string) {
-	book, effectiveAfter, err := s.pieceGraph(ctx)
-	if err != nil {
-		s.logf("todo_ready: read dependency graph: %v", err)
-		return
-	}
+	book, effectiveAfter := s.pieceGraph()
 	var candidates []*Todo
 	targets := append([]string{prereq}, pieces.Ancestors(book, todoLinks, prereq)...)
 	for _, t := range book {

@@ -8,8 +8,6 @@ import (
 
 type assignedTodo string
 
-func (t assignedTodo) HistoricalEffects() (string, []string) { return "", nil }
-
 func (t assignedTodo) AssignedTodo() string { return string(t) }
 
 func TestTaskAssignmentFollowsAnUnambiguousStartedSlot(t *testing.T) {

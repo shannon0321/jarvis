@@ -36,6 +36,7 @@ type Snapshot struct {
 	Agents                        []AgentReading
 	Subtasks                      []SubtaskReading
 	Decisions                     []DecisionReading
+	OwnerDecisions                []managerstore.TodoDecisionRow
 	Repositories                  repositorywire.TaskSet
 	Reports                       []Report `json:"-"` // include_reports=true (nil: not asked for)
 }
@@ -66,12 +67,16 @@ func (s Snapshot) Render(loc *time.Location) string {
 			b.WriteByte('\n')
 		}
 	}
+	if len(s.OwnerDecisions) > 0 {
+		b.WriteString("owner decisions in force on parent tasks:\n")
+		for _, d := range s.OwnerDecisions {
+			fmt.Fprintf(&b, "%s ", d.TodoID)
+			WriteDecision(&b, d, false, false, time.Time{}, loc, s.Layout)
+		}
+	}
 	if len(s.Decisions) > 0 {
 		b.WriteString("decisions in force:\n")
-		shown := s.Decisions
-		if !s.AllDecisions {
-			shown = NewestDecisions(s.Decisions, MaxDecisions)
-		}
+		shown := s.ShownDecisions()
 		for _, d := range shown {
 			WriteDecision(&b, d.Row, d.EarlierOutcome, d.Prior, d.At, loc, s.Layout)
 		}
@@ -84,6 +89,13 @@ func (s Snapshot) Render(loc *time.Location) string {
 	}
 	WriteReports(&b, s.Reports, loc, s.Layout)
 	return b.String()
+}
+
+func (s Snapshot) ShownDecisions() []DecisionReading {
+	if s.AllDecisions {
+		return s.Decisions
+	}
+	return NewestDecisions(s.Decisions, MaxDecisions)
 }
 
 // MaxDecisions is how many decisions in force a read shows unless it asks for notes whole.

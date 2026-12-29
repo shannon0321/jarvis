@@ -27,7 +27,7 @@ type AgentsConfig struct {
 	// Review is manager.json agents.review: the independent reviewer of a supervised task's finished change (#2173,
 	// docs/assistant/unified-entry.md "Independent review").
 	Review ReviewConfig `json:"review,omitzero"`
-	// EffectGate is manager.json agents.effect_gate: the commands Agents run only as an accepted request's effect piece.
+	// Existing command restrictions still apply to supervisor machine_exec.
 	EffectGate proto.EffectGateConfig `json:"effect_gate,omitzero"`
 }
 
@@ -176,7 +176,7 @@ var ManagerTools = slices.Concat(ManagedSupervisorTools(), RoomTools, ConditionT
 		"tool_info", "persona_call", "knowledge_search", "knowledge_read", "knowledge_scan", "knowledge_create", "knowledge_patch",
 		"schedule_followup", "schedule_update", "schedule_state_set", "schedule_cancel", "list_followups",
 		"machines_list", "machine_redeploy", "agents_list", "agent_archive", "persona_settings",
-		"task_plan", "todo_list", "todo_create", "todo_update", "session_rollover",
+		"todo_list", "todo_create", "todo_update", "session_rollover",
 	})
 
 // AgentToolNames are the manager's tools of the agents (not the assistant's conversations), its agentToolNames:
@@ -190,7 +190,7 @@ var AgentToolNames = []string{"report_to_supervisor"}
 // is bound too, so the manager refuses a stale call in the Agent's own scope. machine_exec is a supervisor Agent's, for
 // its workers' computers.
 var CallerTools = slices.Concat(AgentToolNames, A2AToolNames, ManagedSupervisorTools(), ConditionTools,
-	[]string{"task_plan", "secret_store", "persona_call", "machine_exec"})
+	[]string{"secret_store", "persona_call", "machine_exec"})
 
 // ProcessBoundTool: of CallerTools, one that reads or writes what only its caller may see (a mailbox, a secret). The
 // node binds it to the calling process and never takes the pane or session a request names for it.

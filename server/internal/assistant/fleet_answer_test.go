@@ -350,7 +350,7 @@ func TestNativeQuestionConcurrentAnswersShareOneClaim(t *testing.T) {
 	ownerDone, assistantDone := make(chan error, 1), make(chan error, 1)
 	go func() {
 		ownerDone <- ft.s.resolveAnswer(devicewire.WithOwnerAnswer(t.Context()), ix.ID,
-			proto.Resolution{Answers: map[string]string{"发吗？": "不发"}}, true, nil, nil)
+			proto.Resolution{Answers: map[string]string{"发吗？": "不发"}}, true, nil)
 	}()
 	<-started
 	go func() {

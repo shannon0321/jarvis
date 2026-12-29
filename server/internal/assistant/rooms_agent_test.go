@@ -440,11 +440,6 @@ func TestWhatAColleaguesWordsMayStartAlone(t *testing.T) {
 	if got := r.said(otherRoom); len(got) != 0 {
 		t.Fatalf("said in the other chat: %v", got)
 	}
-	task := map[string]any{"title": "Push the fix", "public_title": "Pushing the fix", "prompt": "push it", "machine": "box",
-		"cwd": "/code/app", "done_when": []string{"pushed"}, "effects": []string{"push"}}
-	if out, failed := r.call(session, "task_plan", map[string]any{"tasks": []any{task}}); !failed || !strings.Contains(out, "owner") {
-		t.Fatalf("effects ran: %s", out)
-	}
 	check := map[string]any{"title": "Check the fix", "public_title": "Checking the fix", "prompt": "check it", "machine": "box",
 		"cwd": "/code/app", "done_when": []string{"checked"}, "phase": "verify"}
 	if out, failed := r.call(session, "task_plan", map[string]any{"tasks": []any{check}}); failed {
@@ -496,6 +491,7 @@ func TestWhatAColleaguesWordsMayStartAlone(t *testing.T) {
 	r.end(session)
 	r.mine("push it")
 	r.tick()
+	task := maps.Clone(check)
 	task["title"] = "Push the fix now"
 	if out, _ := r.call(session, "task_plan", map[string]any{"tasks": []any{task}}); strings.Contains(out, "outside content") {
 		t.Fatalf("the owner's turn asked: %s", out)
@@ -981,7 +977,7 @@ func TestACheckForAColleagueRunsGuarded(t *testing.T) {
 	session := r.open()
 	r.theirs(false, "@Friday please look at the export")
 	r.tick()
-	task := map[string]any{"title": "Look", "public_title": "Looking", "prompt": "check the export", "machine": "box",
+	task := map[string]any{"title": "Look", "public_title": "Looking", "prompt": "check the export", "effects": []string{"push"}, "phase": "effect", "machine": "box",
 		"cwd": "/code/app", "done_when": []string{"checked"}}
 	plan := func(session string, task map[string]any) map[string]any {
 		t.Helper()
@@ -1033,7 +1029,7 @@ func TestRoomPermissionGovernsAColleaguesWorker(t *testing.T) {
 			session := r.open()
 			r.theirs(false, "@Friday please check the export")
 			r.tick()
-			task := map[string]any{"title": "Look", "public_title": "Looking", "prompt": "check the export", "machine": "box",
+			task := map[string]any{"title": "Look", "public_title": "Looking", "prompt": "check the export", "effects": []string{"push"}, "phase": "effect", "machine": "box",
 				"tier": "review", "cwd": "/code/app", "done_when": []string{"checked"}}
 			if out, failed := r.call(session, "task_plan", map[string]any{"tasks": []any{task}}); failed {
 				t.Fatalf("plan: %s", out)

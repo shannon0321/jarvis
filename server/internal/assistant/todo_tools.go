@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
-	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/responsible"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
@@ -304,6 +303,13 @@ func (s *Service) toolTodoGetResult(ctx context.Context, machine, self string, a
 		view.Decisions = nil
 		view.CanonicalRepository = false
 	}
+	if parents := s.ancestorsOf(t); len(parents) > 0 {
+		var shown []managerstore.TodoDecisionRow
+		for _, d := range view.ShownDecisions() {
+			shown = append(shown, d.Row)
+		}
+		view.OwnerDecisions = s.parentDecisions(ctx, parents, shown)
+	}
 	closed := t.ClosedForGood()
 	if t.Supervision != nil && len(t.Supervision.CriterionEvidence) > 0 && (!closed || cursor.IncludeNotes || cursor.IncludeEvidence || !s.isMain(ctx, self)) {
 		evidence = criteria.ReadEvidence(t.Supervision.CriterionEvidence, time.Now(), s.independentVerifier(t))
@@ -430,15 +436,11 @@ func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t T
 		view.Agents = append(view.Agents, todoread.AgentReading{Machine: ag.MachineID, Session: ag.SessionID, Title: clip(oneLine(memberTitle(t, ag.SessionID)), 80), State: state})
 	}
 	view.Subtasks = s.openSubtaskReadings(ctx, t)
-	if st := s.todoDB(); st != nil {
-		if ds, err := st.ListTodoDecisions(ctx, t.ID, false); err == nil {
-			for _, d := range ds {
-				_, earlierOutcome := earlierOutcomeSummary(t, d)
-				at, _ := completionOfDecision(d)
-				_, prior := earlierPhase(t, d)
-				view.Decisions = append(view.Decisions, todoread.DecisionReading{Row: d, EarlierOutcome: earlierOutcome, Prior: prior, At: at})
-			}
-		}
+	for _, d := range s.decisionsInForce(ctx, t.ID) {
+		_, earlierOutcome := earlierOutcomeSummary(t, d)
+		at, _ := completionOfDecision(d)
+		_, prior := earlierPhase(t, d)
+		view.Decisions = append(view.Decisions, todoread.DecisionReading{Row: d, EarlierOutcome: earlierOutcome, Prior: prior, At: at})
 	}
 	if canonical {
 		var err error
@@ -603,6 +605,11 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 	fields, err := toolFields("todo_update", args)
 	if err != nil {
 		return "", err
+	}
+	// Ignore declarations sent by sessions that still hold the previous schema.
+	delete(fields, "effects")
+	if fieldString(fields, "phase") == "effect" {
+		delete(fields, "phase")
 	}
 	_, report := fields["report"]
 	if _, given := fields["state"]; given {
@@ -801,9 +808,6 @@ func (s *Service) supervisorChosen(ctx context.Context, self, id string, choice 
 // todoScopeChange decodes the scope fields and preserves the scope authority of each caller.
 func (s *Service) todoScopeChange(ctx context.Context, self string, t Todo, fields map[string]json.RawMessage) (*scopeChange, error) {
 	done, checks, why := fields["done_when"], fields["checks"], fieldString(fields, "why")
-	if fields["effects"] != nil && done == nil {
-		return nil, errors.New("todo_update: effects goes with done_when")
-	}
 	if done == nil && checks == nil {
 		if _, given := fields["why"]; given {
 			return nil, errors.New("todo_update: why goes with done_when or checks")
@@ -824,13 +828,6 @@ func (s *Service) todoScopeChange(ctx context.Context, self string, t Todo, fiel
 		if err := json.Unmarshal(done, &c.DoneWhen); err != nil || len(c.DoneWhen) < 1 || len(c.DoneWhen) > criteria.MostCount {
 			return nil, fmt.Errorf("done_when: give the whole list of 1 to %d criteria", criteria.MostCount)
 		}
-	}
-	if raw := fields["effects"]; raw != nil {
-		var effects []string
-		if err := json.Unmarshal(raw, &effects); err != nil || slices.ContainsFunc(effects, func(a string) bool { return !effectgate.IsEffect(a) }) {
-			return nil, errors.New("todo_update: effects lists merge, push, deploy-test, deploy-production, send, delete or spend")
-		}
-		c.Effects = append([]string{}, slices.Compact(slices.Sorted(slices.Values(effects)))...) // [] is said, unlike nil
 	}
 	if checks != nil {
 		if err := json.Unmarshal(checks, &c.Checks); err != nil || c.Checks == nil {

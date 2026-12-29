@@ -70,20 +70,17 @@ type planSlot struct {
 	plan, task int
 }
 
-// PlanHistory keeps exact execution slots separate from declarations, which also
-// follow reuse targets and survive dismissal. Mutable plans never leave it by reference.
+// PlanHistory indexes exact execution slots. Mutable plans never leave it by reference.
 type PlanHistory[T AssignedTask] struct {
 	version  historyVersion
 	plans    []historyPlan[T]
-	present  map[string]bool
 	bindings map[string][]planSlot
-	effects  map[string][]string
 }
 
 func newPlanHistory[T AssignedTask](size int) *PlanHistory[T] {
 	return &PlanHistory[T]{
-		plans: make([]historyPlan[T], 0, size), present: make(map[string]bool, size),
-		bindings: make(map[string][]planSlot), effects: make(map[string][]string),
+		plans:    make([]historyPlan[T], 0, size),
+		bindings: make(map[string][]planSlot),
 	}
 }
 
@@ -104,18 +101,10 @@ func readHistory[T AssignedTask](ctx context.Context, store HistoryStore) (*Plan
 func (h *PlanHistory[T]) add(plan *Plan[T], load func() *Plan[T]) {
 	index := len(h.plans)
 	h.plans = append(h.plans, historyPlan[T]{plan.ID, plan.State == PlanStarted, load})
-	h.present[plan.ID] = true
 	for i, task := range plan.Tasks {
 		id := task.AssignedTodo()
 		h.bindings[id] = append(h.bindings[id], planSlot{index, i})
-		reuse, effects := task.HistoricalEffects()
-		if len(effects) == 0 {
-			continue
-		}
-		h.effects[id] = append(h.effects[id], effects...)
-		if reuse != id {
-			h.effects[reuse] = append(h.effects[reuse], effects...)
-		}
+
 	}
 }
 
@@ -128,11 +117,6 @@ func (h *PlanHistory[T]) Bindings(todo string) iter.Seq2[string, int] {
 			}
 		}
 	}
-}
-
-// Declarations returns caller-owned effects and whether the originating plan was observed.
-func (h *PlanHistory[T]) Declarations(todo, plan string) ([]string, bool) {
-	return slices.Clone(h.effects[todo]), plan == "" || h.present[plan]
 }
 
 // Plans yields independent plans in the store's order.

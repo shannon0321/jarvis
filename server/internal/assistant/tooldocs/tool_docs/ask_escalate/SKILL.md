@@ -10,7 +10,7 @@ shared_topics:
 ## When to use
 
 - A Supervisor asks Main for a decision on a worker's pending card. Give the task ID, reason and recommendation. Wait for Main, then use `interaction_answer` on the original card.
-- Main can check a standing authorization on its own direct cards or submit a pending rework budget for approval.
+- Main can submit a pending rework budget for approval.
 
 ## When NOT to use
 

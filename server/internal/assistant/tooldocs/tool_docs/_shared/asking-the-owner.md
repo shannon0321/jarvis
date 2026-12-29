@@ -1,5 +1,5 @@
 ---
-summary: When to act without asking vs ask the owner on a card, choosing native question vs decision_request, and standing authorizations.
+summary: When to act without asking vs ask the owner on a card, choosing native question vs decision_request and owner approval.
 ---
 
 # Asking the owner

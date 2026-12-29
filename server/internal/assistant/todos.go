@@ -15,6 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentnaming"
 	"github.com/shannon0321/jarvis/server/internal/assistant/responsible"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
@@ -1106,14 +1107,13 @@ func (s *Service) todoRoutes() {
 			return
 		}
 		var in struct {
-			Title                string          `json:"title"`
-			Notes                string          `json:"notes"`
-			Images               []media.Input   `json:"images"`
-			Project              *string         `json:"project"`
-			Kind                 string          `json:"kind"`
-			RequireAcceptedAfter *bool           `json:"require_accepted_after"`
-			RepositoryBindings   json.RawMessage `json:"repository_bindings"`
-			Responsible          json.RawMessage `json:"responsible"`
+			Title              string          `json:"title"`
+			Notes              string          `json:"notes"`
+			Images             []media.Input   `json:"images"`
+			Project            *string         `json:"project"`
+			Kind               string          `json:"kind"`
+			RepositoryBindings json.RawMessage `json:"repository_bindings"`
+			Responsible        json.RawMessage `json:"responsible"`
 			todo.PlanInput
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -1141,17 +1141,6 @@ func (s *Service) todoRoutes() {
 			return
 		} else if setResp {
 			plan.SetResponsible, plan.Responsible = true, respVal
-		}
-		if in.RequireAcceptedAfter != nil {
-			if !fullRole(r) {
-				apierr.Write(w, http.StatusForbidden, errors.New("only the owner can change request prerequisite enforcement"))
-				return
-			}
-			if kind == managerstore.KindConcern && *in.RequireAcceptedAfter {
-				apierr.Write(w, http.StatusBadRequest, errRequestGateRoot)
-				return
-			}
-			plan.RequireAcceptedAfter = in.RequireAcceptedAfter
 		}
 		if err := in.PlanInput.Apply(&plan); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -1211,17 +1200,16 @@ func (s *Service) todoRoutes() {
 		}
 
 		var in struct {
-			Title                *string         `json:"title"`
-			Notes                *string         `json:"notes"`
-			Done                 *bool           `json:"done"`
-			Pinned               *bool           `json:"pinned"`
-			ExpectedUpdatedAt    *time.Time      `json:"expected_updated_at"`
-			Project              *string         `json:"project"`
-			PartOf               json.RawMessage `json:"part_of"`
-			After                json.RawMessage `json:"after"`
-			RequireAcceptedAfter *bool           `json:"require_accepted_after"`
-			Responsible          json.RawMessage `json:"responsible"`
-			SupervisorChoice     *string         `json:"supervisor_choice"`
+			Title             *string         `json:"title"`
+			Notes             *string         `json:"notes"`
+			Done              *bool           `json:"done"`
+			Pinned            *bool           `json:"pinned"`
+			ExpectedUpdatedAt *time.Time      `json:"expected_updated_at"`
+			Project           *string         `json:"project"`
+			PartOf            json.RawMessage `json:"part_of"`
+			After             json.RawMessage `json:"after"`
+			Responsible       json.RawMessage `json:"responsible"`
+			SupervisorChoice  *string         `json:"supervisor_choice"`
 			todo.PlanInput
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&in); err != nil {
@@ -1245,11 +1233,6 @@ func (s *Service) todoRoutes() {
 			return
 		}
 		e := managerstore.TodoEdit{Title: in.Title, Notes: in.Notes, Done: in.Done, Pinned: in.Pinned, ExpectedUpdatedAt: in.ExpectedUpdatedAt}
-		if in.RequireAcceptedAfter != nil && !fullRole(r) {
-			apierr.Write(w, http.StatusForbidden, errors.New("only the owner can change request prerequisite enforcement"))
-			return
-		}
-		e.RequireAcceptedAfter = in.RequireAcceptedAfter
 		if in.Title != nil {
 			t := strings.TrimSpace(*in.Title)
 			if t == "" {
@@ -1997,6 +1980,9 @@ func (s *Service) closed(ctx context.Context, before Todo, row managerstore.Todo
 	s.evaluateTodoAfterDependents(ctx, before.ID)
 	s.kickAdmissionQueue() // its Agent may be free for the next task planned for it
 	s.evaluateParentCloseoutForChild(ctx, before.ID)
+	if current, ok := s.todoNow(before.ID); ok && current.DoneAt != nil {
+		s.wakeAbove(ctx, current, supervision.SpecEditor(ctx))
+	}
 	if t, ok := s.todoNow(before.ID); ok && (row.DoneBy == managerstore.DoneByReview || row.DoneBy == managerstore.DoneByCancelled) {
 		// A side conversation's task the main conversation supervised: the planning conversation hears it ended (#4669).
 		go s.taskEndedNotice(context.WithoutCancel(ctx), t, row.DoneBy == managerstore.DoneByReview, row.DoneReason)

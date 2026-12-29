@@ -144,7 +144,7 @@ intermediate work have no public reply.
 - **Tools** `room_read` looks up earlier lines. `room_send` can hold exact words for approval or post from
   a private conversation. In a public turn the final text already goes to the room. `room_confirm` asks a
   question and names the people asked.
-- **Rights**: with a colleague's words behind the turn, a task with effects, a line, question or answer into another
+- **Rights**: with a colleague's words behind the turn, a line, question or answer into another
   chat, steering or handing work to any Agent but this chat's checks, a new Agent and allowing a permission ask the
   owner first. What goes into its own chat and a question to the owner pass. A worker checking a colleague's request
   asks before commands unless the owner explicitly chose Full access in that room. Plan approval returns

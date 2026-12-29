@@ -8,7 +8,6 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type Dependencies struct {
@@ -16,13 +15,6 @@ type Dependencies struct {
 	OS         string
 	ReadCUA    func(context.Context, string, map[string]any) (json.RawMessage, bool)
 	Lark       func(context.Context, hookwire.Invocation, hookwire.ToolPayload) (hookwire.Decision, error)
-	// EffectCommands are the configured effect commands (none: nothing is gated); EffectCheck asks the manager about
-	// one a session is about to run; Broker opens the address of an allowed one's API (effect.go).
-	EffectCommands func(context.Context) []proto.EffectCommand
-	EffectCheck    func(context.Context, proto.EffectCheck) (proto.EffectVerdict, error)
-	Broker         interface {
-		Open(proto.EffectBroker) (string, error)
-	}
 	// Sessions records which agent session owns each Cua Driver session label (cuadriver.Registry).
 	Sessions CUASessions
 	// Guarded are Persona's own files and folders that no file tool writes without the owner (config_gate.go); Home is
@@ -47,7 +39,6 @@ func (g *Gate) Providers() []eval.Provider {
 	return []eval.Provider{
 		{ID: "cua-driver", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.cua},
 		{ID: "lark-cli", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.lark},
-		{ID: "effect-commands", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.effect},
 		{ID: "persona-config", Event: hookwire.PreToolCall, Priority: math.MaxInt, Evaluate: g.Config},
 	}
 }

@@ -40,7 +40,8 @@ func TestStoppedRolloutAfterMainClosesTheClick(t *testing.T) {
 	freezeDigestTimers(ctx, s)
 	verify := planWithTool(t, s, f, part(root.ID, "verify", nil))
 	workerFinishes(t, s, f, verify.ID)
-	click := planWithTool(t, s, f, part(root.ID, "confirm", map[string]any{"effects": []string{"deploy-production"}}))
+	click := planWithTool(t, s, f, part(root.ID, "confirm", nil))
+	reservePiece(s, click.ID)
 	_, lead := attach(t, s, f, root.ID)
 	// The preceding delivery consumed the supervisor's scheduled check.
 	if _, _, err := s.updateSupervision(ctx, verify.ID, func(v *Supervision) bool {
@@ -66,7 +67,7 @@ func TestStoppedRolloutAfterMainClosesTheClick(t *testing.T) {
 	mainAcceptsVerified(t, s, click.ID)
 	s.sendDigest(ctx)
 	got := sendsTo(f, "box", lead.SessionID)[before:]
-	if len(got) != 1 || !hasSignal(got[0], sigMainReviewed) {
+	if len(got) != 1 || !hasSignal(got[0], sigAccepted) || !strings.Contains(got[0], click.ID) {
 		t.Fatalf("handoff = %q", got)
 	}
 	if got := pushedMover(t, s, verify.ID); got != "supervisor" {

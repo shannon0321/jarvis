@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,8 +16,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
-
-const scopedSupervisorPolicy = `{"version":1,"roles":{"supervisor":{"allow":["task_plan","todo_create"]}}}`
 
 func seatDispatchSupervisor(t *testing.T, s *Service, f *fakeHub, parent string) (Todo, TodoAgent) {
 	t.Helper()
@@ -47,46 +44,25 @@ func seatDispatchSupervisor(t *testing.T, s *Service, f *fakeHub, parent string)
 	return todoNow(s, root.ID), lead
 }
 
-func enableSupervisorDispatch(t *testing.T, s *Service, settings func(string) proto.ToolResult) {
-	t.Helper()
-	res := onCard(t, s, "persona_settings", true, func() proto.ToolResult {
-		return settings(setPolicy(scopedSupervisorPolicy))
-	})
-	if res.IsError {
-		t.Fatal(resultText(res))
-	}
-}
-
 func supervisorPlanArgs(title string) map[string]any {
 	return briefTask(map[string]any{"title": title, "cwd": "/code/" + title,
 		"done_when": []string{"The check passes"}})
 }
 
 func TestScopedSupervisorDispatch(t *testing.T) {
-	s, f, settings := policyMain(t)
+	s, f, _ := policyMain(t)
 	ctx := t.Context()
 	root, lead := seatDispatchSupervisor(t, s, f, "")
 	const title = "Verify packaging index"
 	foreign := createRequestAndPiece(t, s, "conv1", title, "", "", nil)
 	args := supervisorPlanArgs(title)
 	catalog := func() []proto.Tool { return s.sessionMCPTools(ctx, lead.MachineID, lead.SessionID, false, false) }
-	if toolListed(catalog(), "task_plan") || !leadCall(s, lead, "task_plan", args).IsError {
-		t.Fatal("a default supervisor can discover or call task_plan")
-	}
-	const mainHint = "and dispatch new ones in their tree"
-	if strings.Contains(s.standingRules(ctx, "server", false), mainHint) {
-		t.Fatal("Main's rules advertise unauthorized supervisor dispatch")
-	}
-	eager := func(tools []proto.Tool) []proto.Tool {
-		return slices.DeleteFunc(tools, func(tool proto.Tool) bool { return tool.DeferLoading })
-	}
-	before := eager(catalog())
-	enableSupervisorDispatch(t, s, settings)
+	const mainHint = "dispatch new ones in their tree"
 	tools := catalog()
 	i := slices.IndexFunc(tools, func(tool proto.Tool) bool { return tool.Name == "task_plan" })
 	if i < 0 || !tools[i].DeferLoading || tools[i].CoreRank != 0 ||
-		!strings.Contains(tools[i].Description, "supervised request") || !reflect.DeepEqual(before, eager(slices.Clone(tools))) {
-		t.Fatal("an approved allow must expose the scoped schema with no eager change")
+		!strings.Contains(tools[i].Description, "supervised request") {
+		t.Fatal("the built-in planner must expose the scoped schema lazily")
 	}
 	if !strings.Contains(s.standingRules(ctx, "server", false), mainHint) {
 		t.Fatal("Main's rules lost authorized supervisor dispatch")
@@ -96,7 +72,7 @@ func TestScopedSupervisorDispatch(t *testing.T) {
 	}) {
 		t.Fatal("tool policy warnings omit authorized supervisor dispatch")
 	}
-	for _, field := range []string{"related_to", "attachments", "supersedes", "supervisor", "effects", "phase"} {
+	for _, field := range []string{"related_to", "attachments", "supervisor", "effects"} {
 		if strings.Contains(string(tools[i].InputSchema), `"`+field+`"`) {
 			t.Errorf("scoped schema advertises %s", field)
 		}
@@ -187,7 +163,7 @@ func scopedDispatchChild(t *testing.T, s *Service, res proto.ToolResult, root To
 }
 
 func TestScopedSupervisorDispatchRefusesWithoutWrites(t *testing.T) {
-	s, f, settings := policyMain(t)
+	s, f, _ := policyMain(t)
 	ctx := t.Context()
 	other := createRequestAndPiece(t, s, "conv1", "Other request", "", "", nil)
 	root, lead := seatDispatchSupervisor(t, s, f, other.ID)
@@ -196,7 +172,6 @@ func TestScopedSupervisorDispatchRefusesWithoutWrites(t *testing.T) {
 	if _, err := s.editTodo(ctx, closed.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
-	enableSupervisorDispatch(t, s, settings)
 	setDispatchTiers(t, s, f)
 	before := len(s.todosOf(ctx, "*"))
 	for _, tc := range []struct {
@@ -213,16 +188,13 @@ func TestScopedSupervisorDispatchRefusesWithoutWrites(t *testing.T) {
 		{name: "group under group", group: "Another topic", problem: "group requires"},
 		{name: "foreign reuse", fields: map[string]any{"todo_id": other.ID}, problem: "todo_id"},
 		{name: "foreign prerequisite", fields: map[string]any{"after": []string{other.ID}}, problem: "after"},
-		{name: "supersedes", fields: map[string]any{"supersedes": piece.ID}, problem: "require Main"},
+		{name: "supersedes", fields: map[string]any{"supersedes": other.ID}, problem: "supersedes"},
 		{name: "related", fields: map[string]any{"related_to": []string{piece.ID}}, problem: "require Main"},
 		{name: "attachments", fields: map[string]any{"attachments": []int{1}}, problem: "require Main"},
 		{name: "supervisor", fields: map[string]any{"supervisor": true}, problem: "workers only"},
 		{name: "incompatible supervisor", fields: map[string]any{"tier": "project"}, problem: "requires a different supervisor"},
 		{name: "qualified model", fields: map[string]any{"model": "project-relay/worker-example"}, problem: "requires a different supervisor"},
 		{name: "leader", fields: map[string]any{"role": "leader"}, problem: "workers only"},
-		{name: "effects with omitted phase", fields: map[string]any{"effects": []string{"merge"}}, problem: "effects"},
-		{name: "effects in verify phase", fields: map[string]any{"phase": "verify", "effects": []string{"merge"}}, problem: "effects"},
-		{name: "effect phase alone", fields: map[string]any{"phase": "effect"}, problem: "phase: effect"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := briefTask(tc.fields)
@@ -252,9 +224,8 @@ func TestScopedSupervisorDispatchRefusesWithoutWrites(t *testing.T) {
 }
 
 func TestScopedSupervisorDispatchKeepsPersonalWorkOffDedicatedLaunchers(t *testing.T) {
-	s, f, settings := policyMain(t)
+	s, f, _ := policyMain(t)
 	root, lead := seatDispatchSupervisor(t, s, f, "")
-	enableSupervisorDispatch(t, s, settings)
 	paired := setDispatchTiers(t, s, f)["supervisor-project"]
 	row := boxAgent(lead.SessionID)
 	row.Launcher, row.Model, row.Effort = paired.Launcher, paired.Model, paired.Effort
@@ -276,7 +247,7 @@ func TestScopedSupervisorDispatchKeepsPersonalWorkOffDedicatedLaunchers(t *testi
 }
 
 func TestScopedSupervisorDispatchSeatBoundary(t *testing.T) {
-	s, f, settings := policyMain(t)
+	s, f, _ := policyMain(t)
 	ctx := t.Context()
 	root, lead := seatDispatchSupervisor(t, s, f, "")
 	mainGroup := createRequestAndPiece(t, s, root.Origin, "Main's topic", "", root.ID, nil)
@@ -291,7 +262,6 @@ func TestScopedSupervisorDispatchSeatBoundary(t *testing.T) {
 	if err := s.superviseTodo(ctx, transferred.ID, "conv1", []string{originalCriterion}, 0); err != nil {
 		t.Fatal(err)
 	}
-	enableSupervisorDispatch(t, s, settings)
 	before := len(s.todosOf(ctx, "*"))
 	for name, args := range map[string]map[string]any{
 		"Main parent":         {"tasks": supervisorPlanArgs("check")["tasks"], "part_of": mainGroup.ID},
@@ -320,9 +290,8 @@ func TestScopedSupervisorDispatchSeatBoundary(t *testing.T) {
 }
 
 func TestScopedSupervisorDispatchTaint(t *testing.T) {
-	s, f, settings := policyMain(t)
+	s, f, _ := policyMain(t)
 	root, lead := seatDispatchSupervisor(t, s, f, "")
-	enableSupervisorDispatch(t, s, settings)
 	taint(t, s, lead.MachineID, lead.SessionID)
 	f.mu.Lock()
 	f.startReply = func(args map[string]any, row *proto.Session) {

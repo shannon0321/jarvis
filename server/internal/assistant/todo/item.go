@@ -112,10 +112,9 @@ type Todo struct {
 	// PartOf: the to-do whose request this one is a piece of; After: the pieces of that request it waits for
 	// (todo_pieces.go). Both empty for a to-do that is no piece. Clients
 	// that do not know them show the to-do as ever.
-	PartOf               string   `json:"part_of,omitempty"`
-	After                []string `json:"after,omitempty"`
-	RelatedIDs           []string `json:"related_ids,omitempty"`
-	RequireAcceptedAfter bool     `json:"require_accepted_after,omitempty"`
+	PartOf     string   `json:"part_of,omitempty"`
+	After      []string `json:"after,omitempty"`
+	RelatedIDs []string `json:"related_ids,omitempty"`
 	// SupervisorChoice: who the owner or the main conversation chose to supervise it (taskleader.Choice): "agent", a
 	// supervisor Agent its parts share, or "main"; empty follows the to-do it is a part of. Who does so now is in
 	// Supervision.Supervisor of each to-do.
@@ -266,7 +265,7 @@ func (t *Todo) SetPlan(row managerstore.TodoRow) {
 	t.RestoredAt, t.SomedayUntil = row.RestoredAt, row.SomedayUntil
 	t.InboxItem = row.InboxItem
 	t.PartOf, t.After = row.PartOf, slices.Clone(row.After)
-	t.RequireAcceptedAfter, t.SupervisorChoice = row.RequireAcceptedAfter, row.SupervisorChoice
+	t.SupervisorChoice = row.SupervisorChoice
 	t.Responsible = todorecord.ClonePtr(row.Responsible)
 	t.RoomID, t.PublicTitle = row.RoomID, row.PublicTitle
 }
@@ -285,7 +284,7 @@ func (t *Todo) KeepPlan(row *managerstore.TodoRow) {
 	row.RestoredAt, row.SomedayUntil = t.RestoredAt, t.SomedayUntil
 	row.InboxItem = t.InboxItem
 	row.PartOf, row.After = t.PartOf, slices.Clone(t.After)
-	row.RequireAcceptedAfter, row.SupervisorChoice = t.RequireAcceptedAfter, t.SupervisorChoice
+	row.SupervisorChoice = t.SupervisorChoice
 	row.Responsible = todorecord.ClonePtr(t.Responsible)
 	row.RoomID, row.PublicTitle = t.RoomID, t.PublicTitle
 }

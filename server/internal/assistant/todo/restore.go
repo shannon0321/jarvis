@@ -35,14 +35,6 @@ func (w Edit) ReadDurableInventory(ctx context.Context, st InventoryStore) (*Res
 	if err != nil {
 		return nil, err
 	}
-	if gates, ok := st.(interface {
-		DeletedRequestGates(context.Context) (map[string]bool, error)
-	}); ok {
-		w.book.deletedRequestGates, err = gates.DeletedRequestGates(ctx)
-		if err != nil {
-			return nil, err
-		}
-	}
 	slist, err := st.ListAllTodoSpaces(ctx)
 	if err != nil {
 		return nil, err

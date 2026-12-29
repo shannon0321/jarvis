@@ -276,7 +276,7 @@ func TestAcceptedReviewUsesCurrentCriteriaAfterScopeChange(t *testing.T) {
 	s, _, todo := newSupervisedService(t)
 	ctx := context.Background()
 	if _, err := s.applyScope(ctx, todo, scopeChange{By: "conv1", Why: "the scope changed",
-		DoneWhen: []string{"current build passes"}, Effects: []string{}}); err != nil {
+		DoneWhen: []string{"current build passes"}}); err != nil {
 		t.Fatal(err)
 	}
 	if res, err := reviewErr(s, todo.ID, acceptEveryCriterion(todo)); err == nil ||

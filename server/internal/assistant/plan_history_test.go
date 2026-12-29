@@ -54,7 +54,7 @@ func BenchmarkPlanHistoryAssignment(b *testing.B) {
 					tasks[j] = PlanTask{
 						TodoID: target.ID, Title: "Check startup", Prompt: strings.Repeat("Exercise startup and report the result. ", 12),
 						Machine: "box", Cwd: "/code/app", DoneWhen: []string{"ready", "tests pass"},
-						Effects: []string{"push"}, After: []string{"prior"},
+						After:   []string{"prior"},
 						Workers: []planwire.Worker{{Title: "Verify", DoneWhen: []string{"ready"}}},
 						Brief:   &TaskBrief{Log: []BriefEvent{{Kind: briefEventScope, Added: []string{"tests"}}}},
 						Queue:   &supervision.TaskQueue{Blockers: []string{"prior"}},
@@ -91,18 +91,18 @@ func BenchmarkPlanHistoryAssignment(b *testing.B) {
 	}
 }
 
-func TestPlanHistoryKeepsBindingsSeparateFromDeclarations(t *testing.T) {
+func TestPlanHistoryIndexesOnlyExecutionBindings(t *testing.T) {
 	ctx := t.Context()
 	st := newHistoryStore()
 	s := newServiceOn(t, newFakeHub(), st)
 	for _, plan := range []*TaskPlan{
 		{ID: "prior", Conversation: "previous", State: planDismissed, Tasks: []PlanTask{
-			{TodoID: "work", Effects: []string{"deploy"}},
+			{TodoID: "work"},
 			{ReuseTodo: "work", Phase: "effect"},
 		}},
 		{ID: "next", Conversation: "owner", State: planStarted, CreatedAt: time.Unix(1, 0), Tasks: []PlanTask{
-			{TodoID: "other", ReuseTodo: "work", Effects: []string{"push"}},
-			{TodoID: "work", ReuseTodo: "work", Effects: []string{"deploy"}},
+			{TodoID: "other", ReuseTodo: "work"},
+			{TodoID: "work", ReuseTodo: "work"},
 		}},
 	} {
 		if err := s.savePlan(ctx, plan); err != nil {
@@ -130,15 +130,7 @@ func TestPlanHistoryKeepsBindingsSeparateFromDeclarations(t *testing.T) {
 	if !slices.Equal(bindings, []string{"prior/0", "next/1"}) {
 		t.Fatalf("takeover bindings: %v", bindings)
 	}
-	effects, read := s.everDeclared(todo, history)
-	if !read || !slices.Equal(effects, []string{"deploy", "effect", "push"}) {
-		t.Fatalf("effects %v, read %t", effects, read)
-	}
-	effects[0] = "changed"
 	todo.PlanID = "absent"
-	if effects, read = s.everDeclared(todo, history); read || !slices.Equal(effects, []string{"deploy", "effect", "push"}) {
-		t.Fatalf("missing plan: %v, read %t", effects, read)
-	}
 	if err := s.savePlan(ctx, &TaskPlan{ID: "duplicate", State: planStarted, Tasks: []PlanTask{{TodoID: "work"}}}); err != nil {
 		t.Fatal(err)
 	}

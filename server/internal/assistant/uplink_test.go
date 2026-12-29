@@ -197,13 +197,13 @@ func TestAPieceUnderAnOpenParentClosesWithoutWakingMainOrAConclusion(t *testing.
 func TestSupervisorHandoffOnSubtaskAcceptance(t *testing.T) {
 	for _, tc := range []struct {
 		name, sibling string
-		wake, notify  bool
+		wake          bool
 	}{
-		{"last active piece", "waiting", false, true},
-		{"explicit wake during parallel work", "working", true, true},
-		{"both causes still send once", "waiting", true, true},
-		{"sibling just unblocked", "after", false, false},
-		{"parent closeout takes over", "closed", false, false},
+		{"last active piece", "waiting", false},
+		{"explicit wake during parallel work", "working", true},
+		{"explicit wake with waiting sibling", "waiting", true},
+		{"sibling just unblocked", "after", false},
+		{"parent closeout takes over", "closed", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, parent, parts := seatRequest(t, nil, "report", "release")
@@ -236,15 +236,11 @@ func TestSupervisorHandoffOnSubtaskAcceptance(t *testing.T) {
 			flushParentCloseoutDigest(s)
 			flushParentCloseoutDigest(s)
 			got := f.noticesTo("conv1")[n:]
-			if !tc.notify {
-				if len(got) != 0 {
-					t.Fatalf("unexpected wake: %q", got)
-				}
-				return
+			if len(got) != 0 {
+				t.Fatalf("supervisor acceptance woke Main: %q", got)
 			}
-			if len(got) != 1 || !strings.Contains(got[0], "signal=accepted") || !strings.Contains(got[0], "Accepted by its supervisor Agent") ||
-				!strings.Contains(got[0], `todo_get(id="`+id+`")`) || strings.Contains(got[0], "verified: report done") {
-				t.Fatalf("expected one compact pointer to the accepted piece, got %q", got)
+			if tc.sibling == "closed" {
+				return
 			}
 			if todoNow(s, parent.ID).DoneAt != nil || todoNow(s, other).DoneAt != nil || askOf(s, id) != nil {
 				t.Fatal("the handoff closed other work or sent an owner card")
@@ -406,10 +402,10 @@ func TestMainReviewReturnsOpenWorkToSupervisor(t *testing.T) {
 		{"repeated close", "twice", "pending", 1},
 		{"held question", "accept", "question", 1},
 		{"unlinked blocker", "direct", "pending", 1},
-		{"rework with pending review", "rework", "pending", 1},
+		{"rework with pending review", "rework", "pending", 0},
 		{"rework alone", "rework", "", 0},
 		{"other work", "accept", "running", 1},
-		{"external wait", "accept", "parked", 0},
+		{"external wait", "accept", "parked", 1},
 		{"last piece", "accept", "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -418,7 +414,7 @@ func TestMainReviewReturnsOpenWorkToSupervisor(t *testing.T) {
 			if err := s.superviseTodo(ctx, root.ID, "conv1", []string{"Release checked"}, 0); err != nil {
 				t.Fatal(err)
 			}
-			piece := planWithTool(t, s, f, part(root.ID, "release", map[string]any{"effects": []string{"deploy-production"}}))
+			piece := planWithTool(t, s, f, part(root.ID, "release", nil))
 			var sibling Todo
 			if tc.sibling != "" {
 				sibling = planWithTool(t, s, f, part(root.ID, "verify", nil))
@@ -445,10 +441,11 @@ func TestMainReviewReturnsOpenWorkToSupervisor(t *testing.T) {
 				}
 			}
 			if tc.action != "direct" {
+				reservePiece(s, piece.ID)
 				leadAccepts(t, s, lead, piece.ID)
 				s.sendDigest(ctx)
 				if !todoNow(s, piece.ID).AwaitingMain() || len(supervisionTo(f, "conv1", sigMainCloseout)) != 1 {
-					t.Fatal("effect did not reach Main for closeout")
+					t.Fatal("owner reservation did not reach Main for closeout")
 				}
 			}
 			now := time.Now()
@@ -493,13 +490,13 @@ func TestMainReviewReturnsOpenWorkToSupervisor(t *testing.T) {
 			}
 			got := sendsTo(f, lead.MachineID, lead.SessionID)[before:]
 			if tc.sibling == "" && tc.action == "accept" {
-				// The parent itself still needs one decision. No sibling handoff belongs in it.
-				if len(got) != 1 || !hasSignal(got[0], sigParentCloseout) || hasSignal(got[0], "main_reviewed") {
-					t.Fatalf("want only the parent decision, got %q", got)
+				// The last handoff and parent decision share one delivery.
+				if len(got) != 1 || !hasSignal(got[0], sigParentCloseout) || !hasSignal(got[0], "accepted") {
+					t.Fatalf("want one handoff with the parent decision, got %q", got)
 				}
 				return
 			}
-			if len(got) != tc.want || tc.want == 1 && (!hasSignal(got[0], "main_reviewed") || !strings.Contains(got[0], piece.ID) || !strings.Contains(got[0], sibling.ID) || !strings.Contains(got[0], "Main")) {
+			if len(got) != tc.want || tc.want == 1 && (!hasSignal(got[0], "accepted") || !strings.Contains(got[0], piece.ID) || !strings.Contains(got[0], "Main")) {
 				t.Fatalf("supervisor wakes = %d, want %d with Main's closeout for %s: %q", len(got), tc.want, piece.ID, got)
 			}
 		})
@@ -518,7 +515,7 @@ func TestMainReviewDeliveryStallBelongsToOpenParent(t *testing.T) {
 	}
 	s.sendDigest(ctx)
 	g, ok := s.waitsForSupervisor(root.ID)
-	if !ok || g.Kind != "main_reviewed" {
+	if !ok || g.Kind != "accepted" {
 		t.Fatal("the parent stall watch cannot see the failed handoff")
 	}
 	failSends(f, nil)
@@ -538,11 +535,12 @@ func TestMainReviewHandoffsKeepDistinctDecisionsAndRecheckTheRecipient(t *testin
 			ctx := t.Context()
 			s, f, root, parts := seatRequest(t, nil, "other")
 			release := func(name string) Todo {
-				return planWithTool(t, s, f, part(root.ID, name, map[string]any{"effects": []string{"deploy-production"}}))
+				return planWithTool(t, s, f, part(root.ID, name, nil))
 			}
 			first, second := release("first"), release("second")
 			_, lead := attach(t, s, f, root.ID)
 			freezeDigestTimers(ctx, s)
+			reservePiece(s, first.ID, second.ID)
 			leadAccepts(t, s, lead, first.ID)
 			leadAccepts(t, s, lead, second.ID)
 			s.sendDigest(ctx)
@@ -586,10 +584,11 @@ func TestMainReviewWakesSupervisorOnceAfterOpenTurn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			s, f, root, parts := seatRequest(t, nil, "verify")
-			piece := planWithTool(t, s, f, part(root.ID, "release", map[string]any{"effects": []string{"deploy-production"}}))
+			piece := planWithTool(t, s, f, part(root.ID, "release", nil))
 			_, lead := attach(t, s, f, root.ID)
 			freezeDigestTimers(ctx, s)
 			s.reviewStoppedWorkers(ctx, todoNow(s, parts[0].ID))
+			reservePiece(s, piece.ID)
 			leadAccepts(t, s, lead, piece.ID)
 			s.sendDigest(ctx)
 
@@ -620,7 +619,7 @@ func TestMainReviewWakesSupervisorOnceAfterOpenTurn(t *testing.T) {
 			mainAcceptsVerified(t, s, piece.ID)
 			s.sendDigest(ctx)
 			open, _ := s.session(ctx, lead.MachineID, lead.SessionID)
-			handoff := superviseSignal{Todo: root.ID, Kind: sigMainReviewed, Key: mainReviewKey(todoNow(s, piece.ID))}
+			handoff := superviseSignal{Todo: root.ID, Kind: sigAccepted, Key: pieceChangeKey(todoNow(s, piece.ID))}
 			s.supervise.mu.Lock()
 			pending := s.supervise.HasPending(handoff.id(), handoff.Key)
 			s.supervise.mu.Unlock()
@@ -642,9 +641,17 @@ func TestMainReviewWakesSupervisorOnceAfterOpenTurn(t *testing.T) {
 			s.sendDigest(ctx)
 			s.sendDigest(ctx)
 			got := append(open.Queued, sendsTo(f, lead.MachineID, lead.SessionID)[before:]...)
-			if len(got) != 1 || !hasSignal(got[0], "main_reviewed") || !strings.Contains(got[0], piece.ID) || !strings.Contains(got[0], parts[0].ID) {
+			if len(got) != 1 || !hasSignal(got[0], "accepted") || !strings.Contains(got[0], piece.ID) {
 				t.Fatalf("after turn: want one handoff, got %q", got)
 			}
 		})
+	}
+}
+
+func reservePiece(s *Service, ids ...string) {
+	e := s.todos.Edit()
+	defer e.Close()
+	for _, id := range ids {
+		e.Item(id).Priority = "high"
 	}
 }

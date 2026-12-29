@@ -334,7 +334,7 @@ func TestParentCloseoutAsksAboutCancelledPiecesWithoutReleasingDependents(t *tes
 	if notices := supervisionTo(f, "conv1", sigParentCloseout); len(notices) != 1 || !strings.Contains(notices[0], child.ID+", cancelled") {
 		t.Fatalf("expected the cancellation in the review request: %q", notices)
 	}
-	if todoNow(s, root.ID).DoneAt != nil || len(s.unaccepted(ctx, []string{root.ID}, false)) == 0 {
+	if todoNow(s, root.ID).DoneAt != nil || len(s.unfinished([]string{root.ID})) == 0 {
 		t.Fatal("a cancelled piece completed the request")
 	}
 }
@@ -395,9 +395,8 @@ func TestParentCloseoutWaitsForExplicitTopicCompletion(t *testing.T) {
 }
 
 func TestParentCloseoutSupervisedRootKeepsItsNextPhase(t *testing.T) {
-	s, f, settings := policyMain(t)
+	s, f, _ := policyMain(t)
 	ctx := t.Context()
-	enableSupervisorDispatch(t, s, settings)
 	root := createRequestAndPiece(t, s, "conv1", "Ship the release", "", "", nil)
 	first := planWithTool(t, s, f, part(root.ID, "Audit", nil))
 	_, lead := attach(t, s, f, root.ID)

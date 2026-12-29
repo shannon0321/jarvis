@@ -246,8 +246,6 @@ type Service struct {
 	mux    *http.ServeMux
 	routes []string
 
-	standingMu sync.Mutex // standing_authorizations.go: revocation and automatic answers serialize
-
 	// prepared is what this hub last gave a machine's node for a directory (key: machine id NUL directory), the
 	// standing rules and plugin skills, by prepareSpaceIf; refreshInstructions gives again what differs.
 	prepareLocks cardLocks
@@ -675,8 +673,7 @@ func (s *Service) newRoomAgent() *roomagent.Domain {
 	})
 }
 
-// chatCheckOf is the chat whose check agent works on: an open to-do of the chat whose task declares no irreversible
-// action, named by its id or by the session of an Agent on it; "" for none.
+// chatCheckOf identifies a worker whose active assignment follows this room’s permission policy.
 func (s *Service) chatCheckOf(agent string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -686,10 +683,6 @@ func (s *Service) chatCheckOf(agent string) string {
 		}))
 	}
 	for _, t := range s.openTodos(ctx, on) {
-		p, i, err := s.currentPlanAssignment(ctx, t)
-		if err != nil || len(p.Tasks[i].Effects) != 0 {
-			continue
-		}
 		for _, a := range t.Agents {
 			if !a.Active() || agent != t.ID && a.SessionID != agent {
 				continue

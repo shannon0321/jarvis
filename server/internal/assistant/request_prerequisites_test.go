@@ -78,7 +78,6 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 	todoStores(t, func(t *testing.T, env *todoEnv, database *managerstore.Store) {
 		ctx := context.Background()
 		root := requestTestSetup(t, env)
-		env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
 		first := requestTestPiece(t, env.s, root, "API")
 		second := requestTestPiece(t, env.s, root, "UI")
 		dependent := requestTestPiece(t, env.s, root, "Integration tests", first.ID, second.ID)
@@ -96,16 +95,10 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 		if _, err := env.s.reusableTodo(ctx, "conv1", dependent.ID, PlanTask{}, false); err == nil {
 			t.Fatal("a second plan must not take over an approved waiting start")
 		}
-		if closed, err := env.s.autoDoneTodo(ctx, second.ID, "Agent turn completed", time.Now()); err != nil || !closed {
-			t.Fatalf("judge completion: %t, %v", closed, err)
-		}
 		acceptTodo(t, env.s, first.ID)
 		env.s.sweepAdmissionQueue(ctx)
 		requestTestIdle(t, env.s)
 		requestTestBlockers(t, env.s, plan.ID, 2, second.ID)
-		if err := env.s.reopenTodo(ctx, second.ID); err != nil {
-			t.Fatal(err)
-		}
 		if _, _, err := env.s.updateSupervision(ctx, second.ID, func(ledger *Supervision) bool {
 			ledger.State = reviewRework
 			return true
@@ -135,11 +128,10 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 	})
 }
 
-func TestRequestGateCoversNewTopicAndNestedPrerequisites(t *testing.T) {
+func TestNewTopicWaitsForNestedPrerequisites(t *testing.T) {
 	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		s, ctx := env.s, t.Context()
 		root := requestTestSetup(t, env)
-		env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
 		prereq := requestTestPiece(t, s, root, "API")
 		answer := pieceTool(t, s, "conv1", "task_plan", map[string]any{
 			"part_of": root.ID, "group": "Client", "tasks": []map[string]any{{
@@ -148,16 +140,10 @@ func TestRequestGateCoversNewTopicAndNestedPrerequisites(t *testing.T) {
 			}},
 		})
 		plan, err := s.loadPlan(ctx, regexp.MustCompile(`plan_[0-9a-f]+`).FindString(answer))
-		if err != nil || plan.Tasks[0].RequestGate != root.ID {
-			t.Fatalf("the new topic lost its root gate: %+v, %v", plan, err)
+		if err != nil || plan.Tasks[0].PartOf == root.ID {
+			t.Fatalf("new topic: %+v, %v", plan, err)
 		}
 		requestTestBlockers(t, s, plan.ID, 0, prereq.ID)
-		legacyOnly := requestTestPiece(t, s, root, "API reference")
-		oldPlan := PlanTask{TodoID: plan.Tasks[0].TodoID, After: []string{legacyOnly.ID}}
-		if err := s.checkRequestStart(ctx, oldPlan); err == nil {
-			t.Fatal("the legacy plan started before its prerequisites were accepted")
-		}
-
 		// The top-level prerequisite was manually closed while a grandchild was still open.
 		other := env.create("Demo docs")
 		topic := requestTestPiece(t, s, other, "Guide")
@@ -167,49 +153,34 @@ func TestRequestGateCoversNewTopicAndNestedPrerequisites(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if blockers := s.unaccepted(ctx, []string{other.ID}, false); !slices.Equal(blockers, []string{other.ID}) {
+		if blockers := s.unfinished([]string{other.ID}); !slices.Equal(blockers, []string{other.ID}) {
 			t.Fatalf("open grandchild did not block its root: %v", blockers)
 		}
 		if _, err := s.editTodo(ctx, leaf.ID, dbTodoDoneEdit(true)); err != nil {
 			t.Fatal(err)
 		}
-		if blockers := s.unaccepted(ctx, []string{other.ID}, false); len(blockers) != 0 {
+		if blockers := s.unfinished([]string{other.ID}); len(blockers) != 0 {
 			t.Fatalf("finished hierarchy remains blocked: %v", blockers)
 		}
 	})
 }
 
 func TestRequestPrerequisitesMissingOrCancelledBlockEveryPlan(t *testing.T) {
-	for _, strict := range []bool{true, false} {
-		name := "legacy"
-		if strict {
-			name = "enforced"
-		}
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			env := newTodoEnv(t, nil)
-			root := requestTestSetup(t, env)
-			if strict {
-				env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
-			}
-			first := requestTestPiece(t, env.s, root, "API")
-			second := requestTestPiece(t, env.s, root, "UI")
-			dependent := requestTestPiece(t, env.s, root, "Integration tests", first.ID, second.ID)
-			env.must(http.MethodDelete, "/api/v1/todos/"+first.ID, "")
-			if closed, err := env.s.closeTodo(ctx, second.ID, reviewClose(false, "Cancelled"), nil); err != nil || !closed {
-				t.Fatalf("cancel: %t, %v", closed, err)
-			}
-			plan := requestTestPlan(t, env.s, dependent)
-			requestTestIdle(t, env.s)
-			if strict {
-				requestTestBlockers(t, env.s, plan.ID, 0, first.ID, second.ID)
-				if starts := taskStartMachines(env.f); len(starts) != 0 {
-					t.Fatalf("blocked task launched: %v", starts)
-				}
-			} else if starts := taskStartMachines(env.f); len(starts) != 0 {
-				t.Fatalf("a missing or cancelled dependency must prevent dispatch: %v", starts)
-			}
-		})
+	ctx := context.Background()
+	env := newTodoEnv(t, nil)
+	root := requestTestSetup(t, env)
+	first := requestTestPiece(t, env.s, root, "API")
+	second := requestTestPiece(t, env.s, root, "UI")
+	dependent := requestTestPiece(t, env.s, root, "Integration tests", first.ID, second.ID)
+	env.must(http.MethodDelete, "/api/v1/todos/"+first.ID, "")
+	if closed, err := env.s.closeTodo(ctx, second.ID, reviewClose(false, "Cancelled"), nil); err != nil || !closed {
+		t.Fatalf("cancel: %t, %v", closed, err)
+	}
+	plan := requestTestPlan(t, env.s, dependent)
+	requestTestIdle(t, env.s)
+	requestTestBlockers(t, env.s, plan.ID, 0, first.ID, second.ID)
+	if starts := taskStartMachines(env.f); len(starts) != 0 {
+		t.Fatalf("blocked task launched: %v", starts)
 	}
 }
 
@@ -218,7 +189,6 @@ func TestRequestPrerequisitesUnconfirmedStartNeverReplays(t *testing.T) {
 	env := newTodoEnv(t, database)
 	ctx := context.Background()
 	root := requestTestSetup(t, env)
-	env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
 	first := requestTestPiece(t, env.s, root, "API")
 	dependent := requestTestPiece(t, env.s, root, "Integration tests", first.ID)
 	plan := requestTestPlan(t, env.s, dependent)
@@ -384,7 +354,6 @@ func TestRequestPrerequisitesCancelledTargetDoesNotStart(t *testing.T) {
 	env := newTodoEnv(t, nil)
 	ctx := context.Background()
 	root := requestTestSetup(t, env)
-	env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
 	first := requestTestPiece(t, env.s, root, "API")
 	dependent := requestTestPiece(t, env.s, root, "Integration tests", first.ID)
 	plan := requestTestPlan(t, env.s, dependent)
@@ -404,7 +373,6 @@ func TestRequestPrerequisitesCancelledTargetDoesNotStart(t *testing.T) {
 func TestRequestPrerequisitesStalePlanLinksRefused(t *testing.T) {
 	env := newTodoEnv(t, nil)
 	root := requestTestSetup(t, env)
-	env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
 	first := requestTestPiece(t, env.s, root, "API")
 	task := inspectTestTask("")
 	task.Machine, task.PartOf, task.After = "server", root.ID, []string{first.ID}
@@ -444,62 +412,7 @@ func TestPlanAfterDispatchesOnlyWhenAllDependenciesComplete(t *testing.T) {
 	})
 }
 
-func TestRetainedApprovalEdgesInGraphAndViews(t *testing.T) {
-	for _, crossParent := range []bool{false, true} {
-		name := "same parent"
-		if crossParent {
-			name = "cross parent"
-		}
-		t.Run(name, func(t *testing.T) {
-			env := newTodoEnv(t, todoTestDB(t))
-			s, ctx := env.s, t.Context()
-			parent := requestTestSetup(t, env)
-			env.must(http.MethodPatch, "/api/v1/todos/"+parent.ID, `{"require_accepted_after":true}`)
-			other := parent
-			if crossParent {
-				other = env.create("Artifact preparation")
-			}
-			before := requestTestPiece(t, s, other, "Prepare artifacts")
-			after := requestTestPiece(t, s, parent, "Publish artifacts", before.ID)
-			plan := requestTestPlan(t, s, before, after)
-			requestTestIdle(t, s)
-
-			pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": after.ID, "after": []string{}})
-			requestTestIdle(t, s)
-			requestTestBlockers(t, s, plan.ID, 1, before.ID)
-			if kept := todoNow(s, after.ID); len(kept.After) != 0 {
-				t.Fatalf("the approved edge was copied into the stored after: %v", kept.After)
-			}
-			for _, target := range []string{after.ID, parent.ID} {
-				_, err := s.editTodo(ctx, before.ID, managerstore.TodoEdit{After: &[]string{target}})
-				if proto.WorkRefusalCode(err) != proto.WorkErrorDependencyCycle {
-					t.Fatalf("reverse edge %s → %s: got %v, want dependency cycle", before.ID, target, err)
-				}
-			}
-			reloadTodos(t, s)
-			if got := todoNow(s, before.ID); len(got.After) != 0 {
-				t.Fatalf("cycle was stored: %v", got.After)
-			}
-			view := s.openTodoViews(ctx, []Todo{todoNow(s, after.ID)})[after.ID]
-			if len(view.WaitingOn) != 1 || view.WaitingOn[0].ID != before.ID {
-				t.Fatalf("dependent view: %+v", view)
-			}
-			if crossParent {
-				source := s.openTodoViews(ctx, []Todo{todoNow(s, before.ID)})[before.ID]
-				if len(source.Unblocks) != 1 || source.Unblocks[0].ID != after.ID {
-					t.Fatalf("partial view lost the retained reverse edge: %+v", source)
-				}
-			}
-			acceptTodo(t, s, before.ID)
-			requestTestIdle(t, s)
-			if got := todoNow(s, after.ID); len(got.Agents) != 1 {
-				t.Fatalf("accepted prerequisite did not release the queued task: %+v", got)
-			}
-		})
-	}
-}
-
-func TestCompletedParentAfterSubtaskReplacementKeepsReviewGate(t *testing.T) {
+func TestCompletedParentAfterSubtaskReplacementReleasesFollowup(t *testing.T) {
 	env := newTodoEnv(t, todoTestDB(t))
 	s, ctx := env.s, t.Context()
 	root := requestTestSetup(t, env)
@@ -510,7 +423,7 @@ func TestCompletedParentAfterSubtaskReplacementKeepsReviewGate(t *testing.T) {
 	if _, err := s.editTodo(ctx, root.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.unaccepted(ctx, []string{root.ID}, false); !slices.Equal(got, []string{root.ID}) {
+	if got := s.unfinished([]string{root.ID}); !slices.Equal(got, []string{root.ID}) {
 		t.Fatalf("a parent with an unresolved failure released its dependent: %v", got)
 	}
 	if err := s.reopenTaskParent(ctx, root.ID); err != nil {
@@ -533,28 +446,5 @@ func TestCompletedParentAfterSubtaskReplacementKeepsReviewGate(t *testing.T) {
 	requestTestIdle(t, s)
 	if got := mustTodo(t, s, "Check the package"); len(got.Agents) != 1 {
 		t.Fatalf("closed parent still blocks the ordinary follow-up: %v", s.unmetPrerequisites(ctx, PlanTask{TodoID: got.ID}))
-	}
-	if got := s.unaccepted(ctx, []string{root.ID}, true); !slices.Equal(got, []string{root.ID}) {
-		t.Fatalf("closing the parent waived review: %v", got)
-	}
-}
-
-func TestEnablingReviewCannotRestoreAnEdgeThatClosesACycle(t *testing.T) {
-	env := newTodoEnv(t, todoTestDB(t))
-	s, ctx := env.s, t.Context()
-	parent := requestTestSetup(t, env)
-	before := requestTestPiece(t, s, parent, "Prepare artifacts")
-	hold := requestTestPiece(t, s, parent, "Check notes")
-	after := requestTestPiece(t, s, parent, "Publish artifacts", before.ID, hold.ID)
-	requestTestPlan(t, s, after)
-	requestTestIdle(t, s)
-	pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": after.ID, "after": []string{hold.ID}})
-	pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": before.ID, "after": []string{after.ID}})
-	requestTestIdle(t, s)
-	if _, err := s.editTodo(ctx, parent.ID, managerstore.TodoEdit{RequireAcceptedAfter: new(true)}); proto.WorkRefusalCode(err) != proto.WorkErrorDependencyCycle {
-		t.Fatalf("enabling review reintroduced a cycle: %v", err)
-	}
-	if got := todoNow(s, parent.ID); got.RequireAcceptedAfter {
-		t.Fatal("review setting was written despite the cycle")
 	}
 }

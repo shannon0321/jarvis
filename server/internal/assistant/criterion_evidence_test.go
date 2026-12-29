@@ -90,7 +90,8 @@ func TestTodoReviewReusesIndependentEvidenceAfterReload(t *testing.T) {
 func TestTaskLeaderFreshEvidenceNeedsNewProbeAndCurrentAuthority(t *testing.T) {
 	s, f := newQuietService(t)
 	startTaskLeader(t, s, f)
-	w := planWorker(t, s, f, map[string]any{"effects": []string{"deploy-test"}}) // Main's to close
+	w := planWorker(t, s, f, nil)
+	reservePiece(s, w.ID)
 	id := w.Supervision.DoneWhen[0]
 	probe := map[string]any{"criterion_id": id, "subject_fingerprint": "deployment-123", "policy": "fresh_required", "result": "fail",
 		"proof": "HTTP probe returned 503", "verified_at": time.Now().Add(-2 * time.Second).UTC(), "ttl": 300}

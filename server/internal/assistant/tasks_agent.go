@@ -10,11 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
+
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentrows"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
-	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
@@ -136,7 +137,7 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 // did it, is on it, or is named for it in a plan.
 func (s *Service) authorProblem(ctx context.Context, tasks []PlanTask, slots []string, i int) error {
 	t := tasks[i]
-	if t.Agent == nil || t.Phase != effectgate.PhaseVerify {
+	if t.Agent == nil || t.Phase != planwire.PhaseVerify {
 		return nil
 	}
 	who := reuse.Agent{Machine: t.Agent.Machine, Session: t.Agent.Session}
@@ -166,7 +167,7 @@ func (s *Service) authorProblem(ctx context.Context, tasks []PlanTask, slots []s
 	planned := task.Checks
 	task.Checks = func(id string) bool {
 		if j := slices.Index(slots, id); j >= 0 {
-			return tasks[j].Phase == effectgate.PhaseVerify
+			return tasks[j].Phase == planwire.PhaseVerify
 		}
 		return planned(id)
 	}
@@ -235,11 +236,11 @@ func (s *Service) agentWork(ctx context.Context) workHistory {
 func (s *Service) reuseTask(ctx context.Context, t PlanTask, links ...string) reuse.Task {
 	task := reuse.Task{Title: t.Title, Text: t.Prompt + "\n" + strings.Join(t.DoneWhen, "\n"),
 		Links: slices.Concat([]string{t.PartOf, t.Supersedes}, t.After, t.RelatedTo, links)}
-	if t.Phase == effectgate.PhaseVerify {
+	if t.Phase == planwire.PhaseVerify {
 		task.Checks = func(id string) bool {
 			done, _ := s.todoNow(id)
 			plan, i, err := s.currentPlanAssignment(ctx, done)
-			return err == nil && plan.Tasks[i].Phase == effectgate.PhaseVerify
+			return err == nil && plan.Tasks[i].Phase == planwire.PhaseVerify
 		}
 	}
 	return task
@@ -402,8 +403,8 @@ func (s *Service) checkJoin(ctx context.Context, sessionID, caller string, t Pla
 	if supervisor != caller && (supervisor == "" || !s.isMain(ctx, sessionID)) {
 		return notReusable(todo.ID, "it is not supervised from here")
 	}
-	if len(t.After)+len(t.RelatedTo)+len(t.Effects) != 0 || t.Supersedes+t.OnDone+t.Phase != "" || t.AutoSupervisor {
-		return proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("agent: it joins the Agents at work on %s at once and as that to-do is supervised; leave out after, supersedes, related_to, on_done, supervisor, phase and effects, or plan a task of its own", todo.ID))
+	if len(t.After)+len(t.RelatedTo) != 0 || t.Supersedes+t.OnDone+t.Phase != "" || t.AutoSupervisor {
+		return proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("agent: it joins the Agents at work on %s at once and as that to-do is supervised; leave out after, supersedes, related_to, on_done, supervisor and phase, or plan a task of its own", todo.ID))
 	}
 	if on, busy := s.openTodoOfAgent(t.Agent.Machine, t.Agent.Session); busy {
 		return proto.RefuseWork(proto.WorkErrorAgentBusy, fmt.Errorf("agent: it works on %s (%q) and joins %s once that is closed; name another Agent, or plan this then", on.ID, on.Title, todo.ID))
@@ -464,7 +465,9 @@ func (s *Service) join(ctx context.Context, t PlanTask, forOwner bool) (seated, 
 		ctx = knowledge.HandingOver(ctx, s.sessionKey(am.ID, c.SessionID), s.taskPlace(t))
 		inputID := "plan-join-" + randomHex(16)
 		has, err = s.seat(withMember(ctx, c.SessionID), todo, taskSeatRequest{text: text, inputID: inputID, mode: seatReplace, forOwner: forOwner,
-			send: func(ctx context.Context, c proto.Session) error { return s.sendSeatedPlan(ctx, c, text, inputID) }})
+			send: func(ctx context.Context, c proto.Session) error {
+				return s.sendSeatedPlan(ctx, c, todo.ID, text, inputID)
+			}})
 	}
 	if err != nil && !seatUncertain(err) {
 		if undo := s.undoJoin(context.WithoutCancel(ctx), todo.ID, TodoAgent{MachineID: am.ID, SessionID: c.SessionID}, ""); undo != nil {
@@ -659,10 +662,6 @@ func (s *Service) seatWords(ctx context.Context, t PlanTask, c proto.Session, te
 	}
 	if len(t.DoneWhen) != 0 && !t.joins { // a member's part names its criteria
 		text += "\n\n" + prompts.RenderTaskDoneWhen(t.DoneWhen)
-	}
-	text, err := s.withStandingAuthorizations(ctx, t.Machine, t.Cwd, text)
-	if err != nil {
-		return "", err
 	}
 	if len(t.Attachments)+len(t.Mentioned) > 0 { // they end the message
 		text = withAttachments(text, s.handAttachments(ctx, t.AttachFrom, t.Machine, t.Attachments, t.Mentioned))

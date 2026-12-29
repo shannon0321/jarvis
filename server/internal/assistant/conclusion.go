@@ -3,11 +3,13 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
+
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -105,77 +107,33 @@ func (s *Service) askConclusionOutcome(ctx context.Context, t Todo, in conclusio
 	return s.postAsk(ctx, t, a)
 }
 
-// completionUplink sends one conclusion above for an explicit wake, a stranded request or an undelivered root card.
-func (s *Service) completionUplink(ctx context.Context, id string, remaining []Todo) {
-	t, ok := s.todoNow(id)
-	if !ok || t.DoneAt == nil {
+// A piece change belongs to the open seat. Its outbox survives the piece closing.
+func pieceChangeKey(t Todo) string {
+	var control todorecord.Control
+	if t.Supervision != nil {
+		control = t.Supervision.Control
+	}
+	return fmt.Sprintf("%s@%d", t.ID, control.Current(t.ReopenedAt, t.DoneAt))
+}
+
+func (s *Service) wakeAbove(ctx context.Context, t Todo, who string) {
+	if t.PartOf != "" {
+		seat, ok := s.todoNow(s.seatOf(t))
+		lead, attached := todoSupervisorAgent(seat)
+		if !ok || !attached || seat.ID == t.ID {
+			return
+		}
+		ref := leaderRef(lead.MachineID, lead.SessionID)
+		if who != ref && s.signalSupervisor(t) == ref {
+			s.signal(superviseSignal{Todo: seat.ID, Kind: sigAccepted, To: ref, ReviewedTodo: t.ID, Key: pieceChangeKey(t)})
+		}
 		return
 	}
-	presented := !s.requestRoot(t) || s.completionCard(ctx, t)
-	if !presented || t.Supervision != nil && t.Supervision.OnDone == uplink.OnDoneWake || s.onlyWaitsRemain(ctx, remaining) {
-		s.wakeAbove(ctx, t)
-	}
-}
-
-// A finished set belongs to parent closeout. An unfinished set needs a handoff when no piece can advance.
-func (s *Service) onlyWaitsRemain(ctx context.Context, remaining []Todo) bool {
-	if len(remaining) == 0 {
-		return false
-	}
-	s.fillTodoHolds(remaining)
-	now := s.closeoutNow()
-	closed := func(id string) bool { t, ok := s.todos.Snapshot(id); return ok && t.DoneAt != nil }
-	for _, piece := range remaining {
-		if piece.FailedStart() || piece.Holds.Card && !piece.Holds.Owner {
-			return false
-		}
-		if v := piece.Supervision; v != nil && supervision.StillWaiting(v.ControlPhaseFor(piece), v.Parking(), now, closed) {
-			continue
-		}
-		if !s.awaitingPrerequisites(ctx, piece) {
-			return false
+	if t.DoneAt != nil && t.Supervision != nil && t.Supervision.OnDone == uplink.OnDoneWake {
+		if to := s.conversationAbove(ctx, t); to != "" && to != who {
+			s.signal(superviseSignal{Todo: t.ID, Kind: sigAccepted, To: to, Key: "accepted@" + t.DoneAt.UTC().Format(time.RFC3339Nano)})
 		}
 	}
-	return true
-}
-
-// wakeAbove tells the conversation above that closed to-do t ended: one signal per closing.
-func (s *Service) wakeAbove(ctx context.Context, t Todo) {
-	s.signal(superviseSignal{Todo: t.ID, Kind: sigAccepted, To: s.conversationAbove(ctx, t), Key: "accepted@" + t.DoneAt.UTC().Format(time.RFC3339Nano)})
-}
-
-// closedWake: to-do id was cancelled, or closed as cannot-do, by who. A to-do planned with on_done "wake" tells the
-// conversation above, unless that conversation is who closed it: it knows.
-func (s *Service) closedWake(ctx context.Context, id, who string) {
-	t, ok := s.todoNow(id)
-	if !ok || t.DoneAt == nil || t.Supervision == nil || t.Supervision.OnDone != uplink.OnDoneWake {
-		return
-	}
-	if above := s.conversationAbove(ctx, t); above != "" && above != who {
-		s.wakeAbove(ctx, t)
-	}
-}
-
-// completionCard posts the conclusion card of closed request root t and updates the Web UI feed.
-func (s *Service) completionCard(ctx context.Context, t Todo) bool {
-	s.dropTaskReport(t.ID)
-	rolled := rolledUp(t)
-	in := conclusionInput{Outcome: outcomeDone, Reason: rolledReason(t, rolled), Verified: (rolled || supervisorVerified(t)) && !s.ownerVerifies(t)}
-	if r := t.Supervision.LastReview(); r != nil {
-		in.Note, in.Checks = r.Note, r.Checks
-		if !rolled && r.Verdict == reviewAccepted && s.isLeaderRef(r.Reviewer) {
-			if to := cmp.Or(t.Origin, s.conversationAbove(ctx, t)); to != "" {
-				_, _ = s.appendFeed(ctx, to, feedReview, t.ID, reviewFeedBody{Title: t.Title, Verdict: r.Verdict, Round: t.Supervision.Round, Note: r.Note, Checks: r.Checks})
-			}
-		}
-	}
-	_, presented := s.askConclusionOutcome(ctx, t, in)
-	if in.Verified && !rolled {
-		if _, err := s.verifyBySupervisor(ctx, t.ID); err != nil {
-			s.logf("task %s: supervisor verify: %v", t.ID, err)
-		}
-	}
-	return presented
 }
 
 // rolledUp identifies a legacy automatic completion with no review of its own.
@@ -190,14 +148,6 @@ func rolledReason(t Todo, rolled bool) string {
 	}
 	lines := strings.Split(strings.TrimSpace(t.DoneReason), "\n")
 	return lines[len(lines)-1]
-}
-
-func (s *Service) requestRoot(t Todo) bool {
-	if slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Source == sourceWorker && a.Via != "" }) {
-		return false
-	}
-	p, ok := s.todoNow(t.PartOf)
-	return !ok || p.DoneAt != nil || p.Cancelled()
 }
 
 // completionFacts are what the hub knows of to-do t's completion as the card and the on_done wake tell it.

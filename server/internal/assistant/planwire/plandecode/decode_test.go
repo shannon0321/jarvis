@@ -167,9 +167,9 @@ func TestTaskPlanSchemaLeavesContextualChecksToAssistant(t *testing.T) {
 			t.Errorf("task_plan publishes %s", key)
 		}
 	}
-	// A criterion over the length limit is the assistant's to refuse (criteria.TooLong), not the published schema's.
+	// A criterion may contain multiple sentences and exceed the display width.
 	raw := json.RawMessage(`{"tasks":[{"title":"Review","prompt":"Inspect","machine":"box",
-		"done_when":[" ", "", "` + strings.Repeat("界", 301) + `"],"resources":[{"key":"` + strings.Repeat("界", 171) + `","mode":"shared"}]}]}`)
+		"done_when":["` + strings.Repeat("界", 4097) + `"],"resources":[{"key":"` + strings.Repeat("界", 171) + `","mode":"shared"}]}]}`)
 	if _, _, problems := Decode(raw, schema, false); len(problems) != 0 {
 		t.Fatalf("schema rejected fields reserved for contextual validation: %v", problems)
 	}

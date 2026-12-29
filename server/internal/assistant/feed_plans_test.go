@@ -208,7 +208,7 @@ func TestClonePlanHistorySharesNoMutableState(t *testing.T) {
 			WorkspaceResolved: &TaskWorkspaceResolved{Machine: "box", Path: "/code/app"},
 			RelatedTo:         []string{"todo_1"},
 			Ultracode:         &ultra,
-			Effects:           []string{"push"},
+			LegacyEffects:     []string{"push"},
 			Unenforced:        []string{"deploy"},
 			Reroute:           &PlanReroute{FromMachine: "box", ToMachine: "alt", Reason: "busy"},
 			DoneWhen:          []string{"green"},

@@ -481,8 +481,6 @@ func superviseChannels(blocks []SuperviseBlock) []SuperviseChannel {
 // SuperviseEntry is one task in it, with what happened (Kind: review, idle, needs_you, stalled, interrupted, failed,
 // started, escalated, ask, inbox…).
 type SuperviseEntry struct {
-	MainVerdict, ReviewedTodo string // main_reviewed: the verdict and the piece Main reviewed
-
 	Facts           *ReviewFacts
 	OmitRule        bool
 	FaultKind       string

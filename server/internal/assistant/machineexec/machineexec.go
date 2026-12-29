@@ -11,11 +11,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/shannon0321/jarvis/server/internal/readview"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/shannon0321/jarvis/server/internal/readview"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -319,4 +321,20 @@ type wallClock struct{}
 
 func (wallClock) WithTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, d)
+}
+
+// RestrictedCommand names a configured write a supervisor must leave to its worker.
+func RestrictedCommand(command string, configured []proto.EffectCommand) string {
+	for _, c := range configured {
+		words := c.Words
+		for _, field := range strings.Fields(command) {
+			if len(words) > 0 && strings.Contains(field, filepath.Base(words[0])) {
+				words = words[1:]
+			}
+		}
+		if len(c.Words) > 0 && len(words) == 0 {
+			return c.Action
+		}
+	}
+	return ""
 }

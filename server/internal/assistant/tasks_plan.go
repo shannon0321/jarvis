@@ -6,17 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
-	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
-	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
 	probes "github.com/shannon0321/jarvis/server/internal/assistant/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
@@ -37,7 +36,7 @@ func planTaskOf(w planwire.Task) PlanTask {
 	t := PlanTask{ContextPolicy: w.ContextPolicy, Title: w.Title, PublicTitle: strings.TrimSpace(w.PublicTitle), Prompt: w.Prompt, Machine: w.Machine, MachinePolicy: strings.TrimSpace(w.MachinePolicy), Cwd: w.Cwd, CreateDir: w.CreateDir, DoneWhen: w.DoneWhen,
 		Role: w.Role, Tier: w.Tier, Model: w.Model, Effort: w.Effort, ReuseTodo: strings.TrimSpace(w.TodoID), Supersedes: strings.TrimSpace(w.Supersedes),
 		PartOf: w.PartOf, After: w.After, OnDone: w.OnDone, Resources: w.Resources,
-		AutoSupervisor: w.Supervisor, Phase: w.Phase, Effects: slices.Compact(slices.Sorted(slices.Values(w.Effects))),
+		AutoSupervisor: w.Supervisor, Phase: w.Phase,
 		Workers: slices.Clone(w.Workers), RepoHint: strings.TrimSpace(w.Repo), who: strings.TrimSpace(w.Agent), asked: true}
 	for i := range t.Workers {
 		worker := &t.Workers[i]
@@ -92,14 +91,13 @@ func (s *Service) toolTaskPlanFrom(ctx context.Context, machine, sessionID strin
 	if err != nil {
 		problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, err))
 	}
-	outside := s.roomAgent.Words(sessionID, causality.FromContext(ctx)) != ""
+
 	for i := range tasks {
 		tasks[i].RoomID = room
 		if room != "" {
 			tasks[i].RoomCall = s.publicRoomTurn(sessionID)
 		}
-		// A task with an irreversible action was just approved by the owner, and runs as usual.
-		tasks[i].Guarded = len(tasks[i].Effects) == 0 && (outside || s.guardedTodo(ctx, tasks[i].ReuseTodo, tasks[i].Supersedes))
+
 	}
 	return s.planTasksWithParent(ctx, machine, sessionID, tasks, partOf, nil, problems...)
 }
@@ -130,8 +128,10 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		caller = scoped.caller
 	}
 	cause := causality.FromContext(ctx)
+	guarded := s.roomAgent.Words(sessionID, cause) != "" || scoped != nil && s.guardedTodo(ctx, scoped.root)
 	for i := range tasks {
 		t := &tasks[i]
+		t.Guarded = t.Guarded || guarded || s.guardedTodo(ctx, t.ReuseTodo, t.Supersedes)
 		t.Causal = cause
 		if cause.Trust != "" {
 			t.Causal = causality.InternalChild(cause)
@@ -145,7 +145,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		t.TodoID, t.Error, t.ErrorCode, t.ErrorArgs, t.RetryWith = "", "", "", nil, nil
 		slots[i] = "todo_" + randomHex(8)
 		t.WorkspaceResolved, t.ReservedTodoID = nil, slots[i]
-		t.RequestGate, t.Queue = "", nil
+		t.Queue = nil
 		t.CloseTabOnAccept, t.TerminalTarget, t.TerminalCleanup = false, taskTerminalTarget{}, ""
 		t.TerminalAuthorized = false
 		// Reroute is hub-owned: drop any reroute a plan arrives with, so healthyPlace seeds it only from a real health
@@ -157,7 +157,6 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		problems = appendTaskError(problems, i, t.checkRole())
 		problems = appendTaskError(problems, i, t.checkWorkers())
 		problems = appendTaskError(problems, i, t.normalizeMachinePolicy())
-		problems = appendTaskError(problems, i, refused(proto.WorkErrorTooLong, criteria.TooLong("done_when", t.DoneWhen))) // refused, never clipped
 		t.DoneWhen = cleanDoneWhen(t.DoneWhen)
 		t.Agent, t.Wake, t.PlannedBy, t.NewAgent, t.Follows, t.joins = nil, "", agents.Ref{}, "", "", false
 		problems = appendTaskError(problems, i, s.nameAgent(ctx, machine, sessionID, caller, t))
@@ -204,7 +203,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		slots[i], t.ReservedTodoID = id, id
 		unconfirmed[id] = reuse.unconfirmed
 	}
-	problems = append(problems, s.supersedeProblems(ctx, sessionID, tasks, reused)...)
+
 	for i := range tasks {
 		ids, err := s.resolveRelated(slots[i], tasks[i].RelatedTo, slots)
 		problems = appendTaskError(problems, i, err)
@@ -232,6 +231,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	if err != nil {
 		problems = append(problems, err)
 	}
+	problems = append(problems, s.supersedeProblems(ctx, sessionID, tasks, reused, scoped)...)
 	_, linkErrors := s.planPieces(ctx, tasks, slots, parent)
 	problems = append(problems, linkErrors...)
 	if len(linkErrors) == 0 {
@@ -245,7 +245,6 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	for i := range tasks {
 		t := &tasks[i]
 		ctx := batch.Context(ctx, probes.Scope{Launcher: t.Launcher, Model: t.Model, Tier: t.Tier, Permission: t.Permission, Directory: t.Cwd, Role: t.Role})
-		t.RequestGate = s.planRequestGate(*t, parent)
 		if t.Machine == "" {
 			continue // the schema already reported a missing computer
 		}
@@ -263,9 +262,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 			problems = appendTaskError(problems, i, i18n.Err("rpc-errors.agent_assistant_workspace"))
 			continue
 		}
-		if t.Agent != nil { // it keeps the launcher, model and mode it runs on
-			s.holdTask(ctx, m.ID, t)
-		} else {
+		if t.Agent == nil {
 			problems = append(problems, s.workerPlacementProblems(ctx, i, *t)...)
 			if err := s.fitNewAgent(ctx, sessionID, m, t); err != nil {
 				problems = appendTaskError(problems, i, err)
@@ -277,8 +274,6 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 			continue
 		}
 		s.resolveTaskRepo(ctx, t) // the kind planStartsAtOnce looks up
-		problems = appendTaskError(problems, i, s.effectGate().Admit(ctx, effectgate.Task{Machine: t.Machine, Cwd: t.Cwd, Phase: t.Phase, Effects: t.Effects,
-			Gated: t.RequestGate != "", After: t.After, Accepted: t.Phase == effectgate.PhaseEffect && len(s.unaccepted(ctx, t.After, true)) == 0}))
 		problems = appendTaskError(problems, i, s.planRole(ctx, machine, sessionID, t))
 	}
 	if err := planwire.Rejected(problems); err != nil {
@@ -326,7 +321,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 			t.TodoID = t.ReuseTodo
 		}
 		row := prompts.PlanReceiptTask{
-			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, Phase: t.Phase, Unenforced: t.Unenforced, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID],
+			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, Phase: t.Phase, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID],
 			Rules: t.rulesReceipt, Catalog: t.Catalog, Joins: t.joins, Resumed: t.Wake == wakeResumed, Follows: t.Follows}
 		if t.Agent != nil {
 			row.Agent, row.Follows = short(t.Agent.Session), ""
@@ -410,7 +405,7 @@ func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
 		}
 	}
 	d.Workspace, d.WorkspaceResolved = &TaskWorkspace{Mode: workspaceNone}, nil
-	d.Repo, d.Why, d.Reroute, d.Resources, d.RequestGate, d.After, d.Queue = "", "", nil, nil, "", nil, nil
+	d.Repo, d.Why, d.Reroute, d.Resources, d.After, d.Queue = "", "", nil, nil, nil, nil
 	d.ReservedTodoID, d.ReuseTodo, d.Supersedes, d.RelatedTo = "", "", "", nil
 	d.Agent, d.Wake, d.NewAgent, d.Follows = nil, "", "", ""
 	d.Error, d.ErrorCode, d.ErrorArgs, d.RetryWith, d.Start = "", "", nil, nil, nil
@@ -425,6 +420,10 @@ func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
 func (s *Service) guardedTodo(ctx context.Context, ids ...string) bool {
 	for _, id := range ids {
 		if t, ok := s.todoNow(id); ok && id != "" {
+			// A room's grouping goal has an origin but no execution slot.
+			if t.PlanID == "" && s.isRoomConversation(ctx, t.Origin) {
+				return true
+			}
 			if p, i, err := s.currentPlanAssignment(ctx, t); err == nil && p.Tasks[i].Guarded {
 				return true
 			}
@@ -456,7 +455,7 @@ func (s *Service) fitNewAgent(ctx context.Context, sessionID string, m Device, t
 			}
 			return err
 		}
-		switch s.holdTask(ctx, m.ID, t); {
+		switch {
 		case t.Permission == "" && configuredMode != "" && fit.supportsPermissionMode(configuredMode):
 			t.Permission = configuredMode
 		case fit.allowAllOver(t.Permission):

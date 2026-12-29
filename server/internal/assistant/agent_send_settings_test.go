@@ -265,7 +265,7 @@ func TestSupervisedModelRecoveryCardKeepsOneAdjudicator(t *testing.T) {
 					if _, err := mainCall("ask_escalate", escalation); err == nil {
 						t.Fatal("Main exposed the worker card")
 					}
-					if err := s.resolveAnswer(devicewire.WithOwnerAnswer(ctx), id, proto.Resolution{Answers: answers}, true, nil, nil); err == nil {
+					if err := s.resolveAnswer(devicewire.WithOwnerAnswer(ctx), id, proto.Resolution{Answers: answers}, true, nil); err == nil {
 						t.Fatal("owner answered the original worker card")
 					}
 				}

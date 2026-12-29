@@ -70,7 +70,7 @@ func domain(s *records) *Domain { return New(s, func() time.Time { return readAt
 
 func openRecords(todos int) *records {
 	s := &records{role: Main,
-		rules:     []prompts.RecoveryEntry{{Source: "standing_authorization/sa_1", Text: "actions=deploy conditions=Staging only."}},
+		rules:     []prompts.RecoveryEntry{{Source: "rule/release", Text: "actions=deploy conditions=Staging only."}},
 		decisions: []prompts.RecoveryEntry{{DecisionTask: "todo_000", Source: "decision/d1", Text: "Keep the old path & its <flag>."}},
 		ledger: Ledger{Decisions: []Decision{{ID: "odc_1", State: "pending", Source: "ci", Title: "Approve the rollout?", TodoID: "todo_000"}, {ID: "odc_0", State: "completed", Title: "Settled"}},
 			Followups: []Followup{{ID: "f_later", Label: "Weekly look"}, {ID: "f_1", Label: "Nightly check", Schedule: "daily", Next: readAt.Add(time.Hour)}},
@@ -102,7 +102,7 @@ func TestARecoveryAndAHandoffCarryTheSameRecords(t *testing.T) {
 		"[state | decision/odc_1] pending · ci · todo=todo_000 · Approve the rollout?",
 		"[state | followup/f_1] daily · next=2026-12-22T10:00:00Z · Nightly check\n[state | followup/f_later] Weekly look",
 		"[state | agent/box/loose] working · Sweep the logs",
-		"[rule | standing_authorization/sa_1] actions=deploy conditions=Staging only.",
+		"[rule | rule/release] actions=deploy conditions=Staging only.",
 		"[owner decision | todo/todo_000/decision/d1] Keep the old path & its <flag>.", "2 older on closed to-dos",
 		"[owner quote | session/box/main/item/u1 seq=7] Do  not publish.\nKeep   my spacing.",
 		"[owner image | session/box/main/item/p1 seq=8] image/png 30x20",

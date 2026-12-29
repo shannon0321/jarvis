@@ -20,15 +20,6 @@ func (q Inventory) HasAncestor(id, ancestor string) bool {
 	return id != "" && id != ancestor && slices.Contains(pieces.Lineage(id, q.ParentID), ancestor)
 }
 
-func (q Inventory) RequestGateOf(parent string) string {
-	for _, id := range pieces.Lineage(parent, q.ParentID) {
-		if q.HasRequestGate(id) {
-			return id
-		}
-	}
-	return ""
-}
-
 // Around returns the to-dos in the same request trees as heads.
 func (q Inventory) Around(heads map[string]bool) map[string]bool {
 	if len(heads) == 0 {

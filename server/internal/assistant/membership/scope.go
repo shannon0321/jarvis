@@ -27,7 +27,7 @@ type entry struct {
 // A new kind has to choose here: the table's test lists them all.
 var scopes = []entry{
 	{"worker_stopped", Session}, {"worker_fault", Session}, {"worker_input", Session},
-	{"check_due", ToDo}, {"todo_ready", ToDo}, {"parent_closeout", ToDo}, {"accepted", ToDo}, {"ready_for_main_closeout", ToDo}, {"main_reviewed", ToDo},
+	{"check_due", ToDo}, {"todo_ready", ToDo}, {"parent_closeout", ToDo}, {"accepted", ToDo}, {"ready_for_main_closeout", ToDo},
 	{"delivery_update", ToDo},
 }
 

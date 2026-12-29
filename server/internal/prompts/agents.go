@@ -168,10 +168,9 @@ func RenderTaskLeader(d TaskLeader) string { return render("agents/task_leader",
 // TaskReviewCloseout is what a supervisor Agent hears of its acceptance of to-do ID: Closed by it, else verified for Main
 // to close and why (none: the to-do is the Agent's own, or stands alone). Again: it was verified before.
 type TaskReviewCloseout struct {
-	ID                string
-	Closed, Again     bool
-	Effects, Releases []string
-	Unread, Owner     bool
+	ID            string
+	Closed, Again bool
+	Owner         bool
 }
 
 // RenderTaskReviewCloseout is the supervisor Agent's receipt after an acceptance (agents/task_review_closeout).

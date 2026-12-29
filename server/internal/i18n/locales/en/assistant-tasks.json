@@ -93,7 +93,6 @@
   "request_new_plan": "Plan a new task on this to-do. This request does not support continuing or retrying a launch directly.",
   "prerequisites_waiting": "Waiting for these prerequisites to finish: {pieces}.",
   "prerequisites_blocked": "Blocked by a cancelled, failed or missing prerequisite: {pieces}.",
-  "request_waiting": "Queued. Waiting for acceptance of: {pieces}.",
   "request_ready": "Queued. Waiting to launch.",
   "supervisor_not_started": "A supervisor Agent for “{title}” could not start: {reason}. I supervise it meanwhile and try again in {minutes} minutes.",
   "request_unconfirmed": "The launch has not been confirmed. If no agent appears, check the computer before starting this work elsewhere. Persona will not repeat this launch automatically.",

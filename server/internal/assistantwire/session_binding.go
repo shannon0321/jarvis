@@ -91,7 +91,7 @@ const ManagedRoleLeader = "leader"
 
 // ManagedSupervisorTools is the built-in Supervisor's native tool set.
 func ManagedSupervisorTools() []string {
-	return []string{"task_review", "agent_read", "agent_send", "todo_get", "interaction_answer", "ask_escalate", "report_to_supervisor"}
+	return []string{"task_plan", "task_review", "agent_read", "agent_send", "todo_get", "interaction_answer", "ask_escalate", "report_to_supervisor"}
 }
 
 func (c DriverCapabilities) SupportsManagedRole(role string) bool {

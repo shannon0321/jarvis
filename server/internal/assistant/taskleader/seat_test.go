@@ -54,19 +54,14 @@ func TestAChoiceIsReadByItsThreeWords(t *testing.T) {
 	}
 }
 
-// Every single reason keeps the close with Main, whatever else holds.
-func TestAnAgentClosesOnlyAnOrdinaryPart(t *testing.T) {
+func TestAnAgentClosesEveryPartExceptOwnerReservations(t *testing.T) {
 	t.Parallel()
 	if !(Acceptance{Part: true}).AgentCloses() {
 		t.Fatal("an ordinary part stays with Main")
 	}
 	for name, a := range map[string]Acceptance{
 		"the request itself, or a to-do on its own": {},
-		"merges":                     {Part: true, Effects: []string{"merge"}},
-		"declares what is not read":  {Part: true, Unread: true},
-		"lets a deployment start":    {Part: true, Releases: []string{"todo_deploy"}},
-		"waits for the owner":        {Part: true, Owner: true},
-		"a request that also merges": {Effects: []string{"merge"}},
+		"waits for the owner":                       {Part: true, Owner: true},
 	} {
 		if a.AgentCloses() {
 			t.Errorf("%s: closed by the Agent", name)

@@ -17,9 +17,9 @@ type ScopeInput struct {
 
 type ScopeTask struct {
 	ReuseTodo, Role, Supersedes string
-	After, Effects, RelatedTo   []string
+	After, RelatedTo            []string
 	Attachments                 []int
-	AutoSupervisor, EffectPhase bool
+	AutoSupervisor              bool
 }
 
 // ScopeCheck resolves the exact parent and refuses work outside a supervisor's authority.
@@ -50,12 +50,13 @@ func ScopeCheck(in ScopeInput) (string, error) {
 			}
 		}
 		switch {
-		case task.Supersedes != "", task.RelatedTo != nil, task.Attachments != nil:
-			return refuse(fmt.Errorf("task %d: supersedes, related_to and attachments require Main", i+1))
+		case task.Supersedes != "" && (task.Supersedes == in.Root || !in.Tree[task.Supersedes] || !in.Open(task.Supersedes) || !in.Reusable(task.Supersedes)):
+			return refuse(fmt.Errorf("task %d: supersedes must be an open piece in your supervised tree", i+1))
+		case task.RelatedTo != nil, task.Attachments != nil:
+			return refuse(fmt.Errorf("task %d: related_to and attachments require Main", i+1))
 		case task.AutoSupervisor, task.Role == "leader":
 			return refuse(fmt.Errorf("task %d: supervisors can dispatch workers only; omit supervisor or role: leader", i+1))
-		case len(task.Effects) > 0, task.EffectPhase:
-			return refuse(fmt.Errorf("task %d: effects and phase: effect require Main or the owner", i+1))
+
 		}
 	}
 	return parent, nil

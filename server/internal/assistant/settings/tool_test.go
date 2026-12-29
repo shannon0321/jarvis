@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -19,13 +18,9 @@ import (
 
 type toolRegistry struct {
 	entry Entry
-	err   error
 }
 
 func (r *toolRegistry) Entries() []Entry { return []Entry{r.entry} }
-func (r *toolRegistry) Authorize(context.Context, assistantwire.ToolCall, string, string) error {
-	return r.err
-}
 
 type toolHub struct {
 	request json.RawMessage
@@ -68,7 +63,7 @@ func (d *toolDirectory) Render(_ context.Context, _ assistantwire.ToolCall, _ Qu
 	return "available settings", nil
 }
 
-func TestToolAuthorizesBeforePreparingChange(t *testing.T) {
+func TestToolPreviewsBeforeApplyingChange(t *testing.T) {
 	t.Parallel()
 	current, reads, writes := false, 0, 0
 	f := Field{
@@ -88,7 +83,7 @@ func TestToolAuthorizesBeforePreparingChange(t *testing.T) {
 			return nil
 		},
 	}
-	registry := &toolRegistry{err: errors.New("scope denied"), entry: Entry{
+	registry := &toolRegistry{entry: Entry{
 		Setting: f.Definition(), Title: f.Title,
 		Prepare: func(ctx context.Context, _ string, raw json.RawMessage) (*Change, error) {
 			return f.Prepare(ctx, raw)
@@ -100,12 +95,7 @@ func TestToolAuthorizesBeforePreparingChange(t *testing.T) {
 	const set = `{"action":"set","key":"assistant.main_tasks_quiet","value":true,"id":"","prefix":"","cursor":"","view":"","max_bytes":0`
 	args := json.RawMessage(set + `}`)
 	call := assistantwire.ToolCall{}
-	got := d.Tool(t.Context(), call, args)
-	if !got.IsError || got.Content[0].Text != "scope denied" || reads != 0 || writes != 0 {
-		t.Fatalf("denied result %+v after %d reads and %d writes", got, reads, writes)
-	}
-	registry.err = nil
-	got = d.Tool(t.Context(), call, json.RawMessage(set+`,"dry_run":true}`))
+	got := d.Tool(t.Context(), call, json.RawMessage(set+`,"dry_run":true}`))
 	if got.IsError || !strings.Contains(got.Content[0].Text, `"dry_run":true`) || current || reads != 1 || writes != 0 {
 		t.Fatalf("dry run result %+v after %d reads and %d writes", got, reads, writes)
 	}

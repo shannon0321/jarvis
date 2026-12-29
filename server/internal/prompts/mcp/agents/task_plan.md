@@ -1,4 +1,4 @@
-Hand out tracked work in the owner's language with machine, cwd and done_when, to a new Agent or one that knows the subject (agent). Group stages or parallel tasks under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. Model overrides need owner approval.
+Main creates and closes root goals and asks the owner via decision_request. Supervisors plan, verify and close subtasks, escalating one hop via report_to_supervisor. Each worker gets one focused piece with goal decisions, standing rules, the L1 catalog and done_when. Group parallel or staged work under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. Model overrides need owner approval.
 
 ```json
 {
@@ -23,15 +23,15 @@ Hand out tracked work in the owner's language with machine, cwd and done_when, t
           "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits and facts. Rules are added."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID."},
           "repo": {"type": "string"},
-          "cwd": {"type": "string", "description": "Set the working directory explicitly."},
+          "cwd": {"type": "string", "description": "Required for new Agents. Give the working directory explicitly."},
           "create_dir": {"type": "boolean", "description": "Mkdir cwd (1 lvl)."},
           "supervisor": {"type": "boolean"},
           "done_when": {
             "type": "array",
             "minItems": 1,
             "maxItems": 6,
-            "items": {"type": "string"},
-            "description": "Checkable results (<=300c); ongoing: until owner closes it."
+            "items": {"type": "string", "pattern": "\\S"},
+            "description": "Checkable results. Ongoing work lasts until the owner ends it."
           },
           "tier": {"type": "string", "description": "machines_list tier."},
           "model": {
@@ -69,8 +69,7 @@ Hand out tracked work in the owner's language with machine, cwd and done_when, t
             "items": {"type": "string", "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"},
             "description": "Wait on todo_/#1-#8."
           },
-          "phase": {"type": "string", "enum": ["verify", "effect"]},
-          "effects": {"type": "array", "items": {"type": "string", "enum": ["merge", "push", "deploy-test", "deploy-production", "send", "delete", "spend"]}, "description": "Irreversible actions asked."},
+          "phase": {"type": "string", "enum": ["verify"], "description": "Independent verification. The author cannot review their work."},
           "resources": {
             "type": "array",
             "maxItems": 8,

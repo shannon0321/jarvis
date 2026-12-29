@@ -17,9 +17,6 @@ import (
 type entriesRegistry []Entry
 
 func (r entriesRegistry) Entries() []Entry { return r }
-func (entriesRegistry) Authorize(context.Context, assistantwire.ToolCall, string, string) error {
-	return nil
-}
 
 type fakeDisplay struct {
 	now  assistantwire.AgentsDisplay

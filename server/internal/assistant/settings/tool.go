@@ -65,7 +65,6 @@ type Owner interface {
 
 type Registry interface {
 	Entries() []Entry
-	Authorize(context.Context, assistantwire.ToolCall, string, string) error
 }
 
 type Directory interface {
@@ -164,9 +163,6 @@ func (d *Domain[P]) Tool(ctx context.Context, call assistantwire.ToolCall, args 
 	}
 	if a.Action == "remove" && len(a.Value) == 0 && a.ID != "" {
 		a.Value, _ = json.Marshal(a.ID)
-	}
-	if err := d.deps.Registry.Authorize(ctx, call, a.Key, a.Action); err != nil {
-		return proto.TextResult(i18n.English(err), true)
 	}
 	entries := d.deps.Registry.Entries()
 	switch a.Action {

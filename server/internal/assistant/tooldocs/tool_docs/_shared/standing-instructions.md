@@ -1,5 +1,5 @@
 ---
-summary: Routing lasting owner directives to standing rules, About me, to-dos, knowledge pages, or standing authorizations without duplicates.
+summary: Routing lasting owner directives to standing rules, About me, to-dos, knowledge pages without duplicates.
 ---
 
 # Where lasting instructions go
@@ -12,7 +12,6 @@ Store each directive in exactly one place so rules never drift or bloat per-turn
 | Who they are, how they like replies formatted | About me (`persona_settings` key `assistant.notes`). Every request carries it, so keep it short. |
 | A new direction or scope change for one active goal | `done_when` or `notes` on that to-do (`todo_update`), plus a 1-line `agent_send` if an Agent is actively running without a supervisor watch. |
 | A verified fact about a system, repo, person, or runbook | A knowledge page (`knowledge_create` / `knowledge_patch`). |
-| Approval ahead of time for a class of irreversible actions | A standing authorization (`persona_settings` key `assistant.standing_authorizations`). |
 
 ## Hygiene rules
 

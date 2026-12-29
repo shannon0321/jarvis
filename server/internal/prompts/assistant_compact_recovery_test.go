@@ -147,7 +147,7 @@ func TestRecoveryPrioritizesNonNegotiableRulesUnder16KiBBudgetAndRuneClips(t *te
 		ID: "checkpoint-16k",
 		Rules: []RecoveryEntry{
 			{Source: "settings/launch_policy", Text: "machine box: allow_launchers=codex; allow_cwd=~/work"},
-			{Source: "standing_authorization/sa1", Text: "actions=push conditions=绝不直接推送到主分支；" + strings.Repeat("核心边界规则不可违反。", 600)},
+			{Source: "rule/release", Text: "actions=push conditions=绝不直接推送到主分支；" + strings.Repeat("核心边界规则不可违反。", 600)},
 		},
 		State: []RecoveryEntry{
 			RecoveryTodoEntry(RecoveryTodo{ID: "t1", Stage: "working", Title: strings.Repeat("状态", 50), Notes: strings.Repeat("背景", 100)}),
@@ -163,7 +163,7 @@ func TestRecoveryPrioritizesNonNegotiableRulesUnder16KiBBudgetAndRuneClips(t *te
 	if len(got) > budget || !utf8.ValidString(got) {
 		t.Fatalf("len=%d valid=%v", len(got), utf8.ValidString(got))
 	}
-	for _, want := range []string{"[rule | settings/launch_policy]", "allow_launchers=codex", "[rule | standing_authorization/sa1]", "绝不直接推送到主分支", "todo_get id=t1"} {
+	for _, want := range []string{"[rule | settings/launch_policy]", "allow_launchers=codex", "[rule | rule/release]", "绝不直接推送到主分支", "todo_get id=t1"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in recovery (%d bytes)", want, len(got))
 		}
@@ -171,10 +171,10 @@ func TestRecoveryPrioritizesNonNegotiableRulesUnder16KiBBudgetAndRuneClips(t *te
 	// Under tighter pressure, an overlong CJK rule is rune-safely clipped in pass 2 rather than dropped.
 	tight := RenderBoundedCompactRecovery(CompactRecovery{
 		ID:    "tight",
-		Rules: []RecoveryEntry{{Source: "standing_authorization/sa1", Text: "禁止触碰生产库：" + strings.Repeat("保留中文规则", 400)}},
+		Rules: []RecoveryEntry{{Source: "rule/release", Text: "禁止触碰生产库：" + strings.Repeat("保留中文规则", 400)}},
 		Pins:  []RecoveryEntry{{Source: "pin", Text: "keep"}},
 	}, 1024)
-	if len(tight) > 1024 || !utf8.ValidString(tight) || !strings.Contains(tight, "[rule | standing_authorization/sa1]") || !strings.Contains(tight, "禁止触碰生产库") || !strings.HasSuffix(strings.TrimSpace(strings.Split(tight, "[owner quote")[0]), "…") {
+	if len(tight) > 1024 || !utf8.ValidString(tight) || !strings.Contains(tight, "[rule | rule/release]") || !strings.Contains(tight, "禁止触碰生产库") || !strings.HasSuffix(strings.TrimSpace(strings.Split(tight, "[owner quote")[0]), "…") {
 		t.Fatalf("tight rule clipping failed (%d bytes):\n%s", len(tight), tight)
 	}
 }

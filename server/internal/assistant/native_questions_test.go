@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
@@ -72,7 +71,7 @@ func TestNativeAssistantQuestionStaysWithTheOwner(t *testing.T) {
 			if !ok || card.AssistantQuestion != proto.QuestionWaiting || card.ToolName != tool || card.Kind != proto.IxQuestion {
 				t.Fatalf("unexpected card: %#v", card)
 			}
-			if ft.s.approveStandingInteraction(card, askroute.StandingIntent{Proceed: "Yes", Actions: []string{"merge"}}) || routable(card) || ft.s.routeAsk(t.Context(), card) {
+			if routable(card) || ft.s.routeAsk(t.Context(), card) {
 				t.Fatal("a native Assistant question was eligible for automatic approval or routing")
 			}
 			if err := ft.s.resolve(ix.ID, proto.Resolution{Answers: map[string]string{"Merge the PR?": "No"}}); err != nil {

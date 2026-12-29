@@ -320,13 +320,8 @@ func TestSupervisorCompactRecoveryReturnsStandingsOnlyForActiveSupervisors(t *te
 	if got.RecoveryID != "rec-1" || !strings.Contains(got.Recovery, part.ID) || !strings.Contains(got.Recovery, "Child fix") || !strings.Contains(got.Recovery, "tests green") {
 		t.Fatalf("supervisor compact recovery = %+v", got)
 	}
-	if strings.Contains(got.Recovery, "task_plan") || !strings.Contains(got.Recovery, "machine_exec") {
+	if !strings.Contains(got.Recovery, "load task_plan via persona_call") || !strings.Contains(got.Recovery, "machine_exec") {
 		t.Fatalf("default supervisor recovery advertises the wrong tools: %s", got.Recovery)
-	}
-	enableSupervisorDispatch(t, s, settings)
-	granted := nodeContext(t, s, "box", map[string]any{"session_id": "lead-1", "recovery_id": "rec-granted", "recovery_only": true})
-	if !strings.Contains(granted.Recovery, "load task_plan via persona_call") {
-		t.Fatalf("authorized supervisor lost planning after compaction: %s", granted.Recovery)
 	}
 	const deny = `{"version":1,"roles":{"supervisor":{"deny":["tag:tasks","machine_exec"]}}}`
 	if result := settings(setPolicy(deny)); result.IsError {

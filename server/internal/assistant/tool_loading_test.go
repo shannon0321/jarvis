@@ -342,7 +342,7 @@ func TestToolLoadingDeferredRoleToolsKeepAuthorizationAndBlockEscalation(t *test
 
 	supCatalog := s.sessionMCPTools(ctx, "box", supervisor, false, false)
 	for _, tool := range supCatalog {
-		wantDeferred := !slices.Contains(assistantwire.ManagedSupervisorTools(), tool.Name) && tool.Name != "tool_info"
+		wantDeferred := tool.Name == "task_plan" || !slices.Contains(assistantwire.ManagedSupervisorTools(), tool.Name) && tool.Name != "tool_info"
 		if tool.DeferLoading != wantDeferred {
 			t.Errorf("supervisor %s: deferred=%v, want %v", tool.Name, tool.DeferLoading, wantDeferred)
 		}
@@ -357,7 +357,7 @@ func TestToolLoadingDeferredRoleToolsKeepAuthorizationAndBlockEscalation(t *test
 	if res := s.mcpCall(ctx, "box", supervisor, "lease_list", json.RawMessage(`{}`), false); res.IsError {
 		t.Fatalf("supervisor could not call deferred lease_list: %+v", res)
 	}
-	for _, forbidden := range []string{"task_plan", "machine_exec", "a2a_sessions", "computer_run", "schedule_update"} {
+	for _, forbidden := range []string{"machine_exec", "a2a_sessions", "computer_run", "schedule_update"} {
 		if res := s.mcpCall(ctx, "box", supervisor, forbidden, json.RawMessage(`{}`), false); !res.IsError {
 			t.Errorf("supervisor unexpectedly called unauthorized tool %s: %+v", forbidden, res)
 		}

@@ -23,6 +23,6 @@ Use `todo_update` to modify an existing to-do's title, notes, reminders, links, 
 
 ## Common pitfalls
 
-- **`done_when` and `checks` require `why`**: pass the FULL `done_when` list (1–6 items, <=300 chars each) plus a 1-sentence `why` in the owner's language. Unchanged criteria preserve their evidence.
-- **New irreversible effects**: when adding/rewording criteria, pass `effects` (`[]` if none); undeclared effects are refused unless the owner's message started the turn.
+- **`done_when` and `checks` require `why`**: pass the FULL `done_when` list (1–6 items) plus a 1-sentence `why` in the owner's language. Unchanged criteria preserve their evidence.
+- When criteria change, check the owner’s instructions and current decisions in `todo_get`. Ask before widening the scope of an approved action.
 - **`notes` replaces the entire notes field**: read `todo_get(include_notes: true)` first so you do not overwrite existing context.

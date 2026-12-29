@@ -81,6 +81,8 @@ const GRAVEST = ["report_blocked", "worker_fault", "report_question", "worker_in
 function signalOf(signal: string, text: string): { state: string; words: string } {
   // The return signal carries routing instructions and internal task IDs for the supervisor.
   if (signal === "main_reviewed") return { state: signal, words: "" };
+  // This handoff is on the open goal, which has no terminal verdict.
+  if (signal === "accepted" && /\(piece=todo_\w+\)$/u.test(text)) return { state: "report", words: "" };
   const [, question, blocked] = (signal === "report" || signal === "worker_input") && ASKS.exec(text) || [];
   return (signal === "accepted" ? endingOf(text) : undefined) ??
     { state: question ? "report_question" : blocked ? "report_blocked" : signal, words: withoutReason(text) };

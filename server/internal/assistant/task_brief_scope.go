@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 	"slices"
-	"strings"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/acceptance"
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
@@ -20,10 +20,7 @@ import (
 // ---- scope changes and the clock (#3822) ----
 //
 // After a task is handed out, todo_update records changes to criteria and checks in its brief's log. The entry says
-// what changed and why, and leaves the criteria and expected time in effect; the original brief is kept. New criteria
-// come with the effects they have the task take (effectgate.IsEffect): one the task did not declare (declaredEffects)
-// is a step only the owner may allow, refused unless the owner's own message started the turn that makes it, and that
-// message is kept on the entry. The effects of a change are the task's declared ones from then on.
+// what changed and why, and leaves the criteria and expected time in effect; the original brief is kept.
 //
 // The clock: a brief past max(expect_minutes × 3, a day) since it was handed out (or since its latest scope change)
 // with no end raises one overdue signal to its supervisor, recorded in the log; a scope change starts the clock again.
@@ -36,18 +33,14 @@ const (
 
 // scopeChange is one change to a task's scope, as applyScope takes it: the whole criteria list after it (DoneWhen nil
 // keeps the criteria) and Expect, the expected time (0 keeps it). The owner-readable line of the change is made from
-// its difference. Effects: the irreversible actions its criteria have the task take (effectgate.IsEffect), sorted; nil
-// when the caller did not say. Approval: the owner's message that started the turn making the change, nil when there
-// is none.
+// its difference.
 type scopeChange struct {
 	By, Why      string
 	DoneWhen     []string
-	Effects      []string
 	Checks       []acceptance.Declared // typed checks declared on the criteria as they are after the change
 	Expect       int
 	SpecEdit     bool
 	Title, Notes *string
-	Approval     *BriefRequest
 	afterCommit  func() // test synchronization after the brief commit and before ledger propagation; nil in production
 }
 
@@ -99,23 +92,8 @@ func (s *Service) applyScope(ctx context.Context, t Todo, c scopeChange) (TaskBr
 		return brief, errScopeNothing
 	}
 	kind := briefEventScope
-	var risk []string
 	if expect > 0 && !criteriaChanged && !checksChanged {
-		// Estimate explanations are audit data and never extend the authorized work.
 		kind = briefEventEstimate
-	} else if c.Effects == nil && c.Approval == nil && slices.ContainsFunc(next, func(x string) bool { return !slices.Contains(brief.Criteria, x) }) {
-		// What new criteria have the task take is the caller's to declare: not declared, they may add anything.
-		return TaskBrief{}, errors.New("todo_update: done_when adds criteria: give effects, the irreversible actions they have the task take " +
-			"(merge, push, deploy-test, deploy-production, send, delete, spend; [] for none); nothing was applied")
-	} else if declared, _, ok := s.declaredEffects(ctx, t); !ok {
-		risk = c.Effects
-	} else {
-		risk = slices.DeleteFunc(slices.Clone(c.Effects), func(a string) bool { return slices.Contains(declared, a) })
-	}
-	if len(risk) > 0 && c.Approval == nil {
-		return TaskBrief{}, fmt.Errorf("this change adds a step only the owner may allow (%s): it was not applied. Ask your supervisor "+
-			"(Main uses decision_request with todo_id), and call todo_update again in the turn their answer starts",
-			strings.Join(risk, ", "))
 	}
 	scopes := 0
 	for _, e := range brief.Log {
@@ -131,12 +109,9 @@ func (s *Service) applyScope(ctx context.Context, t Todo, c scopeChange) (TaskBr
 		estimateSource = briefEstimateOverride
 	}
 	ev := BriefEvent{At: time.Now().UTC(), Kind: kind, Todo: t.ID, By: c.By, Change: clip(oneLine(c.Why), 300),
-		Why: clip(oneLine(c.Why), 300), ExpectMinutes: expect, EstimateSource: estimateSource, Effects: c.Effects}
+		Why: clip(oneLine(c.Why), 300), ExpectMinutes: expect, EstimateSource: estimateSource}
 	if criteriaChanged {
 		ev.DoneWhen = next
-	}
-	if len(risk) > 0 { // the owner's message that allowed it stays on the entry
-		ev.Approval = c.Approval
 	}
 	apply := func(id string, scope TaskBrief, track bool) func(*Supervision) bool {
 		return func(v *Supervision) bool {
@@ -212,9 +187,6 @@ func (s *Service) writeCombinedScope(ctx context.Context, t Todo, edit managerst
 
 // scopeTask reports whether the scope write also saved the title or notes.
 func (s *Service) scopeTask(ctx context.Context, t Todo, change scopeChange) (string, bool, error) {
-	if origin := s.callerOrigin(ctx, change.By); origin.Request != nil && len(origin.Request.Via) == 0 {
-		change.Approval = origin.Request
-	}
 	started := time.Now()
 	brief, err := s.applyScope(ctx, t, change)
 	if errors.Is(err, errScopeNothing) {

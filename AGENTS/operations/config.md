@@ -362,7 +362,7 @@ A manager's own sections of the configuration are in its `manager.json`, not in 
   }
   ```
 
-- `agents.effect_gate`: commands an Agent runs only as an effect task whose `after` verify task review accepted, decided at the command boundary each time (or where a standing authorization covers the action). **Off until `commands` lists one.** Each has `action` (`merge`, `push` or `deploy-production`), `words` (the command's leading words, e.g. `["gh", "pr", "merge"]`), optional `branches` (a push is gated only when it names one, or names no target) and optional `broker` (`base_env`, `url`, `auth` `{header, value}` with `${NAME}` taken from `env`: **secrets, only in `manager.json`**), whose credential the node puts on the command's API calls only after an allow. Covered: Bash calls that reach the node's PreToolCall hook (Claude Code sessions Persona starts) on a node announcing `effect_gate_v1`; a task's `unenforced` lists `effect_commands` where its node does not.
+- Supervisor `machine_exec` is for reading and checking on workers' computers. Existing `agents.effect_gate.commands` entries still identify prohibited commands there by their `words`. The node no longer intercepts worker commands. Reject treating the absence of a restriction as owner approval.
 
 - `hook_timeout_minutes` (default 30, 0 or negative also means 30): maximum time Claude Code hooks wait for phone answers (questions, approvals); timeout hands control back to the terminal.
 - `usage` (optional): subscription usage sources from an account-pool gateway (such as a relay), merged into the sidebar's usage bar.

@@ -7,7 +7,7 @@ import (
 )
 
 // NorthStarCard is one card of the interruption readout (assistant/north_star.go): a card raised, told to the user or
-// answered by a standing authorization in the window. The readout classifies it; the database only lists it.
+// answered automatically in the window. The readout classifies it; the database only lists it.
 type NorthStarCard struct {
 	ID                string
 	MachineID         string
