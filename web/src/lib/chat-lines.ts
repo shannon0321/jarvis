@@ -7,7 +7,7 @@ import { sourceKey } from "./message-source";
 import { markModelChanges, replyModel } from "./model-change";
 import { attachedAgentNotices, taskCalls } from "./task-association";
 import { isRoundLine, stepPosition, type ChatLine, type ChatLinesOptions, type Segment } from "./timeline-types";
-import { toolAssociations, toolReferences, type ToolAssociations } from "./tool-association";
+import { segmentRef, toolAssociations, toolReferences, type ToolAssociations } from "./tool-association";
 import { isAnswerText, noticeNeedsOwnLine } from "./turn-content";
 import { aboutTasks, inputOrigin, isOwnMessage, isOwnerSupervisionInput, isRolloverBriefInput, isSupervisionInput, isUserInput } from "./turn-input";
 import { exchangeSteps, groupSourceLabels, segmentIdentity, projectSegments, segments, taskInventoryPulse, viewFeedbackOnly } from "./turn-segments";
@@ -319,7 +319,7 @@ function closedBeforeInput(segment: Segment | undefined, last: Item): boolean {
   return segment.steps.length > 0 && segment.steps.every((step) => step.kind !== "tool" || Boolean(step.result));
 }
 
-function checkpointAt(items: Item[], from: number): TranscriptCheckpoint {
+function checkpointAt(items: Item[], from: number, prefix: readonly Segment[]): TranscriptCheckpoint {
   const calls = new Set<string>();
   let plan = false;
   for (let i = 0; i < from; i++) {
@@ -327,6 +327,14 @@ function checkpointAt(items: Item[], from: number): TranscriptCheckpoint {
     for (const ref of toolReferences(item)) calls.add(ref);
     if (item.kind === "tool_use") calls.add(item.id);
     plan ||= isPlanItem(item);
+  }
+  // A paired receipt can identify a launch even when neither item has a child facet.
+  for (const segment of prefix) {
+    for (const step of segment.steps) {
+      if (step.kind === "tool" && step.child?.event === "started" && step.child.thread) {
+        calls.add(segmentRef(step.use, step.child.thread));
+      }
+    }
   }
   return { from, calls, plan };
 }
@@ -380,7 +388,7 @@ function chatCheckpoint(items: Item[], lines: ChatLine[]): ChatCheckpoint | unde
     const exchange = prefix[i];
     if (exchange?.kind === "segment") model = replyModel(exchange.seg);
   }
-  return { ...checkpointAt(items, from), lines: prefix, countedUsage, model };
+  return { ...checkpointAt(items, from, prior), lines: prefix, countedUsage, model };
 }
 
 /** The raw segments the composer, plan and message receipts read, with the same safe append boundary. */
@@ -396,9 +404,9 @@ export function presentSegments(items: Item[], previous?: SegmentPresentation): 
   }
   const from = lastExchange(items);
   const at = from > 0 ? shown.findIndex((seg) => seg.user?.id === items[from].id) : -1;
-  const prefix = shown[at - 1];
-  const checkpoint = at > 0 && closedBeforeInput(prefix, items[from - 1]) ? { ...checkpointAt(items, from), segments: shown.slice(0, at) } : undefined;
-  return { items, segments: shown, checkpoint };
+  if (at <= 0 || !closedBeforeInput(shown[at - 1], items[from - 1])) return { items, segments: shown };
+  const prefix = shown.slice(0, at);
+  return { items, segments: shown, checkpoint: { ...checkpointAt(items, from, prefix), segments: prefix } };
 }
 
 const KINDS = ["in", "out", "cache_read", "cache_write", "cache_write_1h"] as const;

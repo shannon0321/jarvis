@@ -265,6 +265,26 @@ describe("timeline receipts", () => {
     expect(steps(full)).toMatchObject([{ id: launch.id, result: items.at(-1) }]);
   });
 
+  it("keeps a JSON agent_id launch and its late report together across a checkpoint", () => {
+    const launch = { ...call(2, "launch", "spawn_agent"), id: "segment:first:launch" };
+    const receipt = { ...result(3, "launch", '{"agent_id":"helper"}'), id: "segment:first:receipt" };
+    const before = [input(1), launch, receipt, answer(4), input(5)];
+    const report: Item = { ...notice(6, "task_update"), id: "segment:first:done",
+      facets: { subagent: { id: "helper", relation: "result", summary: "Done" } } };
+    const opts = { role: "agent" as const };
+    const prior = presentChat(before, opts);
+    const raw = presentSegments(before);
+    expect(prior.checkpoint).toBeDefined();
+    expect(raw.checkpoint).toBeDefined();
+    const unrelated = [...before, { ...report, id: "segment:other:done" }];
+    expect(presentChat(unrelated, opts, prior).lines[0]).toBe(prior.lines[0]);
+    const items = [...before, report];
+    const full = chatLines(items, opts);
+    expect(presentChat(items, opts, prior).lines).toEqual(full);
+    expect(presentSegments(items, raw).segments).toEqual(segments(items));
+    expect(steps(full)).toMatchObject([{ id: launch.id, result: report }]);
+  });
+
   it("keeps a late typed subagent result on its launch after a cached exchange", () => {
     const launch: Item = { ...call(2, "agent", "spawn_agent"), facets: { subagent: { id: "child", relation: "spawn" } } };
     const before = mergeItems([], [input(1), launch, result(3, "agent", "Started"), answer(4), input(5)]);
