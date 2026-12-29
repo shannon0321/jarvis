@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,30 +29,76 @@ func discoveryTools(t *testing.T, out map[string]any) ([]proto.Tool, string) {
 	return tools, revision
 }
 
-func guardHeartbeatEvents(t *testing.T) chan string {
-	t.Helper()
-	events := make(chan string, 4)
-	previousEvent := mcpToolsWatchEvent
-	mcpToolsWatchEvent = func(event string) { events <- event }
-	heartbeat := mcpToolsHeartbeat
-	mcpToolsHeartbeat = 20 * time.Millisecond
-	t.Cleanup(func() {
-		mcpToolsWatchEvent = previousEvent
-		mcpToolsHeartbeat = heartbeat
-	})
-	return events
+type watchProbe struct {
+	t      *testing.T
+	s      *Service
+	ctx    context.Context
+	wg     sync.WaitGroup
+	mu     sync.Mutex
+	tick   chan time.Time
+	events chan string
 }
 
-func requireWatchEvent(t *testing.T, events chan string, want string) {
+func newWatchProbe(t *testing.T, s *Service) *watchProbe {
 	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	p := &watchProbe{
+		t:      t,
+		s:      s,
+		ctx:    ctx,
+		tick:   make(chan time.Time),
+		events: make(chan string, 8),
+	}
+	s.mcpChanges.setWatchHooks(
+		func(event string) {
+			select {
+			case p.events <- event:
+			case <-ctx.Done():
+			}
+		},
+		func(time.Duration) (<-chan time.Time, func()) {
+			p.mu.Lock()
+			ch := p.tick
+			p.mu.Unlock()
+			return ch, func() {}
+		},
+	)
+	t.Cleanup(func() {
+		cancel()
+		p.wg.Wait()
+		s.mcpChanges.setWatchHooks(nil, nil)
+	})
+	return p
+}
+
+func (p *watchProbe) start(machine, session string, assistant, guest bool, since string) <-chan map[string]any {
+	p.t.Helper()
+	out := make(chan map[string]any, 1)
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		out <- p.s.sessionMCPToolsSince(p.ctx, machine, session, assistant, guest, since)
+	}()
+	return out
+}
+
+func (p *watchProbe) requireEvent(want string) {
+	p.t.Helper()
 	select {
-	case got := <-events:
+	case got := <-p.events:
 		if got != want {
-			t.Fatalf("watch event %q, want %q", got, want)
+			p.t.Fatalf("watch event %q, want %q", got, want)
 		}
 	case <-time.After(time.Second):
-		t.Fatalf("watch did not emit %q", want)
+		p.t.Fatalf("watch did not emit %q", want)
 	}
+}
+
+func (p *watchProbe) triggerHeartbeat() {
+	p.mu.Lock()
+	close(p.tick)
+	p.tick = make(chan time.Time)
+	p.mu.Unlock()
 }
 
 func TestDispatchGuardNaturalExpiryUpdatesRevisionAwareList(t *testing.T) {
@@ -77,18 +124,16 @@ func TestDispatchGuardNaturalExpiryUpdatesRevisionAwareList(t *testing.T) {
 	g.ExpiresAt = &expires
 	putGuard(t, s, g)
 
-	before, revision := discoveryTools(t, s.sessionMCPToolsSince(context.Background(), guardMachine, guardSession, true, false, ""))
+	before, revision := discoveryTools(t, s.sessionMCPToolsSince(t.Context(), guardMachine, guardSession, true, false, ""))
 	if slices.Contains(guardNamesOf(before), "task_plan") {
 		t.Fatal("the enabled guard did not narrow the initial list")
 	}
-	events := guardHeartbeatEvents(t)
-	watch := make(chan map[string]any, 1)
-	go func() {
-		watch <- s.sessionMCPToolsSince(context.Background(), guardMachine, guardSession, true, false, revision)
-	}()
-	requireWatchEvent(t, events, "wait")
+	probe := newWatchProbe(t, s)
+	watch := probe.start(guardMachine, guardSession, true, false, revision)
+	probe.requireEvent("wait")
 	advance <- now.Add(2 * time.Minute)
-	requireWatchEvent(t, events, "heartbeat")
+	probe.triggerHeartbeat()
+	probe.requireEvent("heartbeat")
 	after, nextRevision := discoveryTools(t, <-watch)
 	if nextRevision == revision {
 		t.Fatal("natural expiry did not change the discovery revision")
@@ -104,15 +149,13 @@ func TestDispatchGuardReadRecoveryUpdatesRevisionAwareList(t *testing.T) {
 	s := newServiceOn(t, f, st)
 	full := s.sessionMCPTools(context.Background(), guardMachine, guardSession, true, false)
 	st.down.Store(true)
-	_, revision := discoveryTools(t, s.sessionMCPToolsSince(context.Background(), guardMachine, guardSession, true, false, ""))
-	events := guardHeartbeatEvents(t)
-	watch := make(chan map[string]any, 1)
-	go func() {
-		watch <- s.sessionMCPToolsSince(context.Background(), guardMachine, guardSession, true, false, revision)
-	}()
-	requireWatchEvent(t, events, "wait")
+	_, revision := discoveryTools(t, s.sessionMCPToolsSince(t.Context(), guardMachine, guardSession, true, false, ""))
+	probe := newWatchProbe(t, s)
+	watch := probe.start(guardMachine, guardSession, true, false, revision)
+	probe.requireEvent("wait")
 	st.down.Store(false)
-	requireWatchEvent(t, events, "heartbeat")
+	probe.triggerHeartbeat()
+	probe.requireEvent("heartbeat")
 	after, nextRevision := discoveryTools(t, <-watch)
 	if nextRevision == revision {
 		t.Fatal("read recovery did not change the discovery revision")

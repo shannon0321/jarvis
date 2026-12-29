@@ -65,16 +65,10 @@ func TestExtensionToolsChangedWakesAWaitingWatch(t *testing.T) {
 	s := newTestService(t, newGuardFakeHub())
 	ext := &toolsExt{}
 	s.SetExtensions(ext)
-	events := make(chan string, 4)
-	previousEvent, heartbeat := mcpToolsWatchEvent, mcpToolsHeartbeat
-	mcpToolsWatchEvent, mcpToolsHeartbeat = func(event string) { events <- event }, time.Hour
-	t.Cleanup(func() { mcpToolsWatchEvent, mcpToolsHeartbeat = previousEvent, heartbeat })
-	_, revision := discoveryTools(t, s.sessionMCPToolsSince(context.Background(), guardMachine, guardSession, true, false, ""))
-	watch := make(chan map[string]any, 1)
-	go func() {
-		watch <- s.sessionMCPToolsSince(context.Background(), guardMachine, guardSession, true, false, revision)
-	}()
-	requireWatchEvent(t, events, "wait")
+	_, revision := discoveryTools(t, s.sessionMCPToolsSince(t.Context(), guardMachine, guardSession, true, false, ""))
+	probe := newWatchProbe(t, s)
+	watch := probe.start(guardMachine, guardSession, true, false, revision)
+	probe.requireEvent("wait")
 	ext.set("browser_look", "browser_run")
 	s.ExtensionToolsChanged()
 	select {

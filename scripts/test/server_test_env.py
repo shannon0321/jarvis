@@ -168,7 +168,7 @@ def set_go_build_environment(parent, environment):
     # must not inherit it. Keep runtime/profile isolation in both environments.
     toolchain_environment = dict(environment)
     toolchain_environment.update({key: value for key, value in parent.items() if key.upper() in PROXY_VARIABLES})
-    result = subprocess.run(["go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS"],
+    result = subprocess.run(["go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS", "GOTOOLCHAIN"],
                             env=toolchain_environment, capture_output=True, text=True, timeout=30)
     if result.returncode:
         raise ValueError("could not resolve Go build cache locations")
@@ -180,6 +180,11 @@ def set_go_build_environment(parent, environment):
         if not isinstance(value, str) or not value:
             raise ValueError("invalid Go build cache locations")
         environment[key] = value
+    gotoolchain = caches.get("GOTOOLCHAIN") or ""
+    if not isinstance(gotoolchain, str):
+        raise ValueError("invalid Go toolchain setting")
+    if gotoolchain:
+        environment["GOTOOLCHAIN"] = gotoolchain
     # The temporary HOME below hides a `go env -w GOFLAGS`, so the effective value goes on explicitly, with -trimpath:
     # without it the cache key holds each checkout's directory and no two checkouts share a compiled package (#10614).
     goflags = caches.get("GOFLAGS") or ""

@@ -80,13 +80,11 @@ func TestTodoLinkChangesNeverWakeAssistantAndOnlyWakeSupervisorRightsChanges(t *
 	workerInit := s.sessionMCPToolsSince(ctx, "box", "worker-1", false, false, "")
 	workerRev := workerInit["revision"].(string)
 
-	events := guardHeartbeatEvents(t)
-	asstWatch := make(chan map[string]any, 1)
-	go func() { asstWatch <- s.sessionMCPToolsSince(ctx, "box", "main-1", true, false, asstRev) }()
-	workerWatch := make(chan map[string]any, 1)
-	go func() { workerWatch <- s.sessionMCPToolsSince(ctx, "box", "worker-1", false, false, workerRev) }()
-	requireWatchEvent(t, events, "wait")
-	requireWatchEvent(t, events, "wait")
+	probe := newWatchProbe(t, s)
+	asstWatch := probe.start("box", "main-1", true, false, asstRev)
+	workerWatch := probe.start("box", "worker-1", false, false, workerRev)
+	probe.requireEvent("wait")
+	probe.requireEvent("wait")
 
 	todo, err := s.createTaskTodo(ctx, "Worker task", "", "main-1", "", "")
 	if err != nil {
@@ -99,14 +97,15 @@ func TestTodoLinkChangesNeverWakeAssistantAndOnlyWakeSupervisorRightsChanges(t *
 		t.Fatalf("close worker-only todo: %v %v", ok, err)
 	}
 
+	probe.triggerHeartbeat()
 	if got := <-asstWatch; got["unchanged"] != true {
 		t.Fatalf("worker todo changes woke assistant watch: %+v", got)
 	}
 	if got := <-workerWatch; got["unchanged"] != true {
 		t.Fatalf("worker-only todo changes woke worker watch: %+v", got)
 	}
-	requireWatchEvent(t, events, "heartbeat")
-	requireWatchEvent(t, events, "heartbeat")
+	probe.requireEvent("heartbeat")
+	probe.requireEvent("heartbeat")
 
 	// Real supervisor binding MUST wake the supervisor watch immediately while leaving assistant untouched.
 	supTodo, err := s.createTaskTodo(ctx, "Supervised task", "", "main-1", "", "")
@@ -116,12 +115,10 @@ func TestTodoLinkChangesNeverWakeAssistantAndOnlyWakeSupervisorRightsChanges(t *
 	supInit := s.sessionMCPToolsSince(ctx, "box", "sup-1", false, false, "")
 	supRev := supInit["revision"].(string)
 
-	asstWatch2 := make(chan map[string]any, 1)
-	go func() { asstWatch2 <- s.sessionMCPToolsSince(ctx, "box", "main-1", true, false, asstRev) }()
-	supWatch := make(chan map[string]any, 1)
-	go func() { supWatch <- s.sessionMCPToolsSince(ctx, "box", "sup-1", false, false, supRev) }()
-	requireWatchEvent(t, events, "wait")
-	requireWatchEvent(t, events, "wait")
+	asstWatch2 := probe.start("box", "main-1", true, false, asstRev)
+	supWatch := probe.start("box", "sup-1", false, false, supRev)
+	probe.requireEvent("wait")
+	probe.requireEvent("wait")
 
 	if err := s.linkPlanAgent(ctx, PlanTask{TodoID: supTodo.ID, Role: roleLeader}, "box", "sup-1", false); err != nil {
 		t.Fatal(err)
@@ -130,8 +127,9 @@ func TestTodoLinkChangesNeverWakeAssistantAndOnlyWakeSupervisorRightsChanges(t *
 	if supOut["unchanged"] == true || !slices.Contains(leaderToolNames(supOut["tools"].([]proto.Tool)), "task_review") {
 		t.Fatalf("supervisor binding did not grant leader tools: %+v", supOut)
 	}
+	probe.triggerHeartbeat()
 	if got := <-asstWatch2; got["unchanged"] != true {
 		t.Fatalf("supervisor binding woke assistant watch: %+v", got)
 	}
-	requireWatchEvent(t, events, "heartbeat")
+	probe.requireEvent("heartbeat")
 }
