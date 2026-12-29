@@ -154,12 +154,13 @@ type RoomHello struct {
 
 // RoomProfile is what a colleague sees of a side.
 type RoomProfile struct {
-	Name      string `json:"name"`
-	Assistant string `json:"assistant"`
-	Hue       string `json:"hue"`
-	Look      string `json:"look,omitempty"`  // one of the eight faces; "" is the butler
-	Photo     string `json:"photo,omitempty"` // a JPEG data URL
-	Team      string `json:"team,omitempty"`  // the person's
+	Name           string `json:"name"`
+	Assistant      string `json:"assistant"`
+	Hue            string `json:"hue"`
+	Look           string `json:"look,omitempty"` // one of the eight faces; "" is the butler
+	Photo          string `json:"photo,omitempty"`
+	AssistantPhoto string `json:"assistant_photo,omitempty"` // a JPEG data URL
+	Team           string `json:"team,omitempty"`            // the person's
 	// At is when its side changed it, Unix milliseconds of that side's clock: an older one never replaces a newer one.
 	At int64 `json:"at,omitempty"`
 }
@@ -273,16 +274,17 @@ type RoomRow struct {
 	Groups    bool        `json:"groups,omitempty"` // a chat of two: the other side's version knows groups
 }
 
-// RoomPerson is one side as a page shows it. Photo is the hash of the picture, read at RoomPhotoRoute.
+// RoomPerson is one side as a page shows it. Both photos are content hashes read at RoomPhotoRoute.
 type RoomPerson struct {
-	Side      string `json:"side"`
-	Name      string `json:"name"`
-	Assistant string `json:"assistant"`
-	Hue       string `json:"hue"`
-	Look      string `json:"look,omitempty"`
-	Photo     string `json:"photo,omitempty"`
-	Team      string `json:"team,omitempty"`
-	Left      bool   `json:"left,omitempty"` // out of the group
+	Side           string `json:"side"`
+	Name           string `json:"name"`
+	Assistant      string `json:"assistant"`
+	Hue            string `json:"hue"`
+	Look           string `json:"look,omitempty"`
+	Photo          string `json:"photo,omitempty"`
+	AssistantPhoto string `json:"assistant_photo,omitempty"`
+	Team           string `json:"team,omitempty"`
+	Left           bool   `json:"left,omitempty"` // out of the group
 }
 
 // RoomNow is what one side's assistant is at.

@@ -53,7 +53,10 @@ import { resetManagerChoice } from "../../lib/manager-choice";
 import { loadRoster, resetRoster } from "../../lib/managers";
 import { refreshAssistant, reset } from "../../lib/store";
 import { choosePersona } from "../assistant/Persona";
+import { photoFrom } from "./photo";
 import { NamesSettings } from "./NamesSettings";
+
+vi.mock("./photo", () => ({ photoFrom: vi.fn() }));
 
 let host: HTMLDivElement;
 let root: Root;
@@ -101,6 +104,7 @@ describe("Settings › Names", () => {
   it("shows what is in force, with no Save until something changes", async () => {
     await open();
     expect([field("you").value, field("assistant").value]).toEqual(["Alice", "Friday"]);
+    expect(host.querySelector('[data-column="assistant"] [data-photo-file]')).toBeNull();
     expect(offered()).toBe(false);
     await type("you", "Bob");
     expect(offered()).toBe(true);
@@ -140,7 +144,7 @@ describe("Settings › Names", () => {
     await type("assistant", "  Kira ");
     await press(host.querySelector<HTMLElement>('[data-look-id="persona-cap"]')!);
     await press(save());
-    expect(writes()).toEqual([["PATCH", "/managers/assistant", { name: "Kira" }], ["PUT", "/looks/current", { id: "persona-cap" }]]);
+    expect(writes()).toEqual([["PUT", "/looks/current", { id: "persona-cap" }], ["PATCH", "/managers/assistant", { name: "Kira" }]]);
     // the roster read after the rename has it, so there is nothing left to save
     expect(field("assistant").value).toBe("Kira");
     expect(offered()).toBe(false);
@@ -226,6 +230,50 @@ describe("Settings › Names", () => {
     await type("assistant", "Kira");
     await type("you", "  ");
     expect(preview()).toEqual(["Bob", "Kira", t("sidebar.owner_assistant", { person: "Bob" })]);
+  });
+
+  it("previews, saves, replaces and clears the assistant photo without changing the owner's", async () => {
+    const mine = "data:image/jpeg;base64,AQ==";
+    Object.assign(hub.owner, { photo: mine, assistant_photo: "" });
+    await open();
+    const column = host.querySelector('[data-column="assistant"]')!;
+    const file = column.querySelector<HTMLInputElement>("[data-photo-file]")!;
+    const button = column.querySelector<HTMLButtonElement>('[data-testid="names-assistant-photo"]')!;
+    expect(button.textContent).toContain(t("names.use_photo"));
+    Object.defineProperty(file, "files", { value: [new File(["picture"], "avatar.jpg")] });
+    for (const url of ["data:image/jpeg;base64,Ag==", "data:image/jpeg;base64,Aw=="]) {
+      vi.mocked(photoFrom).mockResolvedValueOnce(url);
+      await act(async () => { file.dispatchEvent(new Event("change", { bubbles: true })); });
+      expect(vi.mocked(photoFrom)).toHaveBeenCalledWith(file.files![0]);
+      expect([...host.querySelectorAll<HTMLImageElement>("[data-assistant-photo]")].map((img) => img.src)).toEqual([url, url]);
+      expect(column.querySelector('[aria-checked="true"]')).toBeNull();
+      expect(button.textContent).toContain(t("names.replace_photo"));
+      await press(save());
+      expect(writes().at(-1)).toEqual(["PUT", "/assistant/owner", { assistant_photo: url }]);
+      expect(offered()).toBe(false);
+    }
+    await press([...column.querySelectorAll("button")].find((item) => item.textContent === t("names.remove_photo"))!);
+    expect(host.querySelector("[data-assistant-photo]")).toBeNull();
+    expect(host.querySelector("[data-as-seen] [data-face]")?.getAttribute("data-face")).toBe("persona");
+    await press(save());
+    expect(hub.owner).toMatchObject({ photo: mine, assistant_photo: "" });
+  });
+
+  it("keeps the saved photo if choosing a preset fails and clears it only after the preset sticks", async () => {
+    const picture = "data:image/jpeg;base64,BA==";
+    hub.owner.assistant_photo = picture;
+    await open();
+    await press(host.querySelector<HTMLElement>('[data-look-id="persona-cap"]')!);
+    expect(host.querySelector('[data-as-seen] [data-face="persona-cap"]')).not.toBeNull();
+    hub.refuse["PUT /looks/current"] = { status: 503 };
+    await press(save());
+    expect(hub.owner.assistant_photo).toBe(picture);
+    expect(offered()).toBe(true);
+    delete hub.refuse["PUT /looks/current"];
+    await press(save());
+    expect(hub.look).toBe("persona-cap");
+    expect(hub.owner.assistant_photo).toBe("");
+    expect(offered()).toBe(false);
   });
 
   it("shows the butler to colleagues for what is not one of the eight faces, and says so", async () => {

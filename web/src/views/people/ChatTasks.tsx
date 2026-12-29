@@ -78,7 +78,7 @@ function Chat({ room }: { room: RoomRow }) {
                 <span className="block truncate text-meta font-medium text-ink">{person.name}{person.side === room.me && <span className="font-normal text-ink-3"> {t("rooms-tasks.you")}</span>}</span>
                 {person.team && <span data-team="" title={person.team} className="block truncate text-label text-ink-3">{person.team}</span>}
               </span>
-              <RoomFace person={person} size={32} />
+              <RoomFace room={room.id} person={person} size={32} />
               <span className="min-w-0 leading-[1.35]">
                 <span className="block truncate text-meta font-medium text-ink">{person.assistant}</span>
                 <span className="block truncate text-label text-ink-3">{person.side === room.me ? t("rooms-tasks.your_assistant") : whoseAssistant(person)}</span>

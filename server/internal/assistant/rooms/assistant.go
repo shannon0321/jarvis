@@ -23,15 +23,19 @@ var retries = [...]time.Duration{10 * time.Second, time.Minute, 5 * time.Minute,
 func personOf(p roomstore.Person) assistantwire.RoomPerson {
 	var profile assistantwire.RoomProfile
 	_ = json.Unmarshal(p.Profile, &profile)
-	out := assistantwire.RoomPerson{Side: p.Side, Name: profile.Name, Assistant: profile.Assistant, Hue: profile.Hue, Look: profile.Look,
-		Team: profile.Team, Left: p.Left != nil}
-	if data, ok := photoData(profile.Photo); ok {
-		out.Photo = photoHash(data)
-	}
-	return out
+	return assistantwire.RoomPerson{Side: p.Side, Name: profile.Name, Assistant: profile.Assistant, Hue: profile.Hue, Look: profile.Look,
+		Team: profile.Team, Left: p.Left != nil, Photo: photoHash(profile.Photo), AssistantPhoto: photoHash(profile.AssistantPhoto)}
 }
 
-func photoHash(data []byte) string {
+func photoHash(url string) string {
+	data, ok := photoData(url)
+	if !ok {
+		return ""
+	}
+	return hashJPEG(data)
+}
+
+func hashJPEG(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }

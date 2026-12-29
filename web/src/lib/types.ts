@@ -657,6 +657,8 @@ export interface AssistantOwner {
   team?: string;
   /** A data URL; left out when there is none. */
   photo?: string;
+  /** A data URL, "" for the selected look. Absent on managers without assistant photos. */
+  assistant_photo?: string;
   hue: string;
   chosen: boolean;
 }
@@ -876,7 +878,7 @@ export interface ExternalDecision extends DecisionRefWire {
 }
 
 /** A person of a shared chat and their assistant (assistantwire.RoomPerson). `look` is one of the eight faces ("" and anything else
- *  unknown: the butler); `photo` is the hash of their picture. */
+ *  unknown: the butler). Both photos are hashes for the room's photo route. */
 export interface RoomPerson {
   side: string;
   name: string;
@@ -884,6 +886,7 @@ export interface RoomPerson {
   hue: string;
   look?: string;
   photo?: string;
+  assistant_photo?: string;
   /** Their team, in their own words. */
   team?: string;
   /** Out of the group: they stay here, because the lines they wrote show who wrote them. */

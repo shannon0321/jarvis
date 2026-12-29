@@ -1,4 +1,4 @@
-// Package owner keeps what the person the assistant serves says of themselves: their name, their team, their photo and
+// Package owner keeps what the person the assistant serves says of themselves: their name, their team, both photos and
 // the colour the two of them share. GET /api/v1/assistant says them as owner and PUT /api/v1/assistant/owner changes
 // them. They are a setting of their own: the `assistant` setting is read all the time and has no room for a photo.
 package owner
@@ -71,10 +71,11 @@ type Domain struct {
 
 // saved is the setting. Name and Hue stay "" until a name is saved; the hue a name then gets stays through renames.
 type saved struct {
-	Name  string `json:"name,omitempty"`
-	Team  string `json:"team,omitempty"`
-	Photo string `json:"photo,omitempty"`
-	Hue   string `json:"hue,omitempty"`
+	Name           string `json:"name,omitempty"`
+	Team           string `json:"team,omitempty"`
+	Photo          string `json:"photo,omitempty"`
+	AssistantPhoto string `json:"assistant_photo,omitempty"`
+	Hue            string `json:"hue,omitempty"`
 }
 
 func New(deps Dependencies) *Domain {
@@ -124,9 +125,9 @@ func (d *Domain) Set(ctx context.Context, change wire.OwnerPut) (wire.Owner, err
 			return wire.Owner{}, ErrBadTeam
 		}
 	}
-	if change.Photo != nil {
-		if err := checkPhoto(*change.Photo); err != nil {
-			return wire.Owner{}, err
+	for _, photo := range []*string{change.Photo, change.AssistantPhoto} {
+		if photo != nil && !validPhoto(*photo) {
+			return wire.Owner{}, ErrBadPhoto
 		}
 	}
 	st := d.deps.Store()
@@ -148,6 +149,9 @@ func (d *Domain) Set(ctx context.Context, change wire.OwnerPut) (wire.Owner, err
 	}
 	if change.Photo != nil {
 		next.Photo = *change.Photo
+	}
+	if change.AssistantPhoto != nil {
+		next.AssistantPhoto = *change.AssistantPhoto
 	}
 	out := d.view(ctx, next)
 	if next == was {
@@ -175,7 +179,8 @@ func (d *Domain) view(ctx context.Context, s saved) wire.Owner {
 	if name == "" {
 		name = d.deps.Configured(ctx)
 	}
-	return wire.Owner{Name: name, Team: s.Team, Photo: s.Photo, Hue: cmp.Or(s.Hue, hueOf(name)), Chosen: s.Name != ""}
+	return wire.Owner{Name: name, Team: s.Team, Photo: s.Photo, AssistantPhoto: s.AssistantPhoto,
+		Hue: cmp.Or(s.Hue, hueOf(name)), Chosen: s.Name != ""}
 }
 
 // hueOf is the colour a name gets: the same for a name everywhere.
@@ -185,25 +190,22 @@ func hueOf(name string) string {
 	return hues[h.Sum32()%uint32(len(hues))]
 }
 
-// checkPhoto refuses what is not a photo as the apps upload one, reading no more of the picture than its header.
+// validPhoto checks the size and JPEG header of either profile picture.
 // "" is no photo.
-func checkPhoto(url string) error {
+func validPhoto(url string) bool {
 	if url == "" {
-		return nil
+		return true
 	}
 	data, ok := strings.CutPrefix(url, photoPrefix)
 	if !ok {
-		return ErrBadPhoto
+		return false
 	}
 	raw, err := base64.StdEncoding.DecodeString(data)
 	if err != nil || len(raw) > photoMost {
-		return ErrBadPhoto
+		return false
 	}
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
-	if err != nil || cfg.Width != cfg.Height || cfg.Width < sideLeast || cfg.Width > sideMost {
-		return ErrBadPhoto
-	}
-	return nil
+	return err == nil && cfg.Width == cfg.Height && cfg.Width >= sideLeast && cfg.Width <= sideMost
 }
 
 func (d *Domain) put(w http.ResponseWriter, r *http.Request) {

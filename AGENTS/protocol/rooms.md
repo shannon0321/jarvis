@@ -16,7 +16,7 @@ The wire types are in `server/internal/assistantwire/rooms.go`.
 
 ## What crosses
 
-Only a side's profile (both names, the person's team, photo, hue, face), lines, one word about what its assistant is
+Only a side's profile (both names, the person's team, both photos, hue, face), lines, one word about what its assistant is
 at, "agreed", "closed" or "left", that the side knows groups, and of a group its name and the sides in it. Everything
 leaves through one function (`compose`), built from public fields, with every text of ours past the A2A red line.
 To-do ids, private titles, computers, sessions, held lines and what was read never cross. A side speaks only for
@@ -42,7 +42,7 @@ itself:
 | `POST /api/v1/rooms/{id}/lines` | the owner's line |
 | `POST /api/v1/rooms/{id}/lines/{line}` | takes back a line that has not left, or lets it go |
 | `PATCH /api/v1/rooms/{id}` | what was read, muted |
-| `GET /api/v1/rooms/{id}/photos/{hash}` | a person's photo |
+| `GET /api/v1/rooms/{id}/photos/{hash}` | a person's or assistant's photo by its content hash |
 
 Rooms are rows of kind `room`. Without both names (`room_names`) nobody makes or takes an invitation.
 

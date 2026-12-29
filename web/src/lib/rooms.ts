@@ -12,7 +12,7 @@ import { compareListIds, newerFirst, rowTime } from "./session-identity";
 import type { RoomPerson, RoomRow } from "./types";
 import { boolean, id, list, record, sequence, shape, string } from "./wire-guards";
 
-const person = shape<RoomPerson>({ side: id, name: string, assistant: string, hue: string }, { look: string, photo: string, team: string, left: boolean });
+const person = shape<RoomPerson>({ side: id, name: string, assistant: string, hue: string }, { look: string, photo: string, assistant_photo: string, team: string, left: boolean });
 const row = shape<RoomRow>(
   { id, state: (value): value is RoomRow["state"] => id(value), me: id, people: list(person), rev: sequence, at: string, unread: sequence },
   {
@@ -117,7 +117,7 @@ export function useChatConversation(mid: string, sid: string): boolean {
   return useSyncExternalStore(subscribe, read, read);
 }
 
-// ---- a person's photo ----
+// ---- profile photos ----
 
 // Read once for a picture's hash, with the page's credentials and manager (an <img> sends neither), and kept while the page lives.
 const photos = new Map<string, Promise<string>>();
@@ -136,7 +136,7 @@ function readPhoto(room: string, hash: string): Promise<string> {
   return read;
 }
 
-/** The address of the photo of a person of `room` (RoomPerson.photo), undefined while it is not read. */
+/** The address of a room photo, undefined while it is not read. */
 export function useRoomPhoto(room: string, hash: string | undefined): string | undefined {
   const [shown, setShown] = useState<{ hash: string; url: string }>();
   useEffect(() => {

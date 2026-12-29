@@ -3,10 +3,12 @@ import { t } from "../../i18n";
 import { useHerdrTabName } from "../../lib/agents-display";
 import { sessionDisplayTab, sessionTitleDetail } from "../../lib/format";
 import { multiManager, useRoster } from "../../lib/managers";
+import { photoOf, useOwner } from "../../lib/owner";
 import type { SessionView } from "../../lib/router";
 import { takeoverAction } from "../../lib/turn-upcast";
 import type { Session } from "../../lib/types";
 import { backgroundCount } from "../../lib/workflows";
+import { AssistantPhoto } from "../../ui/AssistantAvatar";
 import { cx, IconButton } from "../../ui/atoms";
 import { HomeButton } from "../../ui/PageHead";
 import { RailFold, RailToggle } from "../cockpit/RailStrip";
@@ -43,6 +45,7 @@ export const Header = memo(function Header({
 }) {
   const preferTab = useHerdrTabName();
   // the name of the row that opened it; with several assistants, whose it is: a phone hides the sidebar's head
+  const photo = photoOf(useOwner(), "assistant_photo");
   const several = multiManager(useRoster());
   const name = main ? (several ? title : t("sidebar.main_chat")) : session && sessionDisplayTab(session, preferTab) || title;
   const back = view === "term" && onView ? () => onView("chat") : shellOpen ? onShell : undefined;
@@ -51,6 +54,7 @@ export const Header = memo(function Header({
       <header className="@container flex min-h-12 shrink-0 items-center gap-1.5 border-b border-line/70 bg-page px-3 sm:gap-2 sm:px-4">
         <SidebarButton />
         <div data-chat-title-row className={TITLE_ROW}>
+          {main && photo && <AssistantPhoto src={photo} size={20} className="ml-2" />}
           {!session ? <h1 data-chat-title className={cx(TITLE, "max-w-full truncate px-2 leading-8")}>{name}</h1>
             : main ? <MainTitle session={session} name={name} machineName={machineName} onSearch={onSearch} onShell={onShell} shellOpen={shellOpen} />
               : <AgentTitle session={session} name={name} detail={sessionTitleDetail(session, preferTab)} machineName={machineName} onSearch={onSearch}

@@ -8,6 +8,11 @@ import { cx } from "./atoms";
 /** An assistant is a rounded square whatever it wears, and a person a circle: shape tells who. */
 export const ASSISTANT_SHAPE = "rounded-[26%]";
 
+export function AssistantPhoto({ src, size, className }: { src: string; size: number; className?: string }) {
+  return <img aria-hidden alt="" draggable={false} src={src} width={size} height={size} data-assistant-photo
+    className={cx("shrink-0 object-cover", ASSISTANT_SHAPE, className)} style={{ width: size, height: size }} />;
+}
+
 // installing is orange here: on a blue avatar the list's accent dot would not show
 const STATUS: Record<Tone, string> = { green: "bg-green", grey: "bg-line-strong", accent: "bg-orange" };
 

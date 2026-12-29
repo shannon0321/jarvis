@@ -8,9 +8,9 @@ import { api, ApiError, errorText, getToken, isTransient } from "../../lib/api";
 import { useAssistantIdentity } from "../../lib/assistant-identity";
 import { lazyPage } from "../../lib/lazy-page";
 import { shownName, useRoster } from "../../lib/managers";
-import { hueOf, useOwner } from "../../lib/owner";
+import { hueOf, photoOf, useOwner } from "../../lib/owner";
 import { avatarFile, BUILTIN_PERSONA, isBuiltinPersona, isFacePersona, lookPackages, MOCHI_PERSONA, normalizePersonaChoice, offersMochi, personaFileURL, personaFiles, usablePersonas, withChosenReady, type FacePersona, type LookCurrent, type LookView, type PersonaInfo, type PersonaState } from "../../lib/persona";
-import { AssistantAvatar, ASSISTANT_SHAPE } from "../../ui/AssistantAvatar";
+import { AssistantAvatar, AssistantPhoto, ASSISTANT_SHAPE } from "../../ui/AssistantAvatar";
 import { isResumed } from "../../lib/reconnect";
 import { onHubEvent } from "../../lib/store";
 import type { UploadAnswer } from "../../lib/look-upload";
@@ -327,15 +327,17 @@ export function useDarkPage(): boolean {
  */
 export function PersonaAvatar({ size, state, persona, fallback, className }: { size: number; state?: PersonaState; persona?: PersonaInfo | null; fallback?: React.ReactNode; className?: string }) {
   const current = usePersona();
-  const hue = hueOf(useOwner()?.hue);
+  const owner = useOwner();
+  const photo = photoOf(owner, "assistant_photo");
   const dark = useDarkPage();
   const p = persona === undefined ? current.info : persona;
   const [broken, setBroken] = useState(false);
   const file = p ? avatarFile(p.manifest, size * Math.max(2, Math.ceil(typeof devicePixelRatio === "number" ? devicePixelRatio : 2)), dark) : undefined;
   useEffect(() => setBroken(false), [p?.id, p?.rev]);
+  if (persona === undefined && photo) return <AssistantPhoto src={photo} size={size} className={className} />;
   if (persona === undefined && current.face) return (
     <Suspense fallback={<span aria-hidden className={cx("inline-block shrink-0 bg-inset", ASSISTANT_SHAPE, className)} style={{ width: size, height: size }} />}>
-      <Face face={current.face} hue={hue} size={size} asleep={state === "offline"} className={className} />
+      <Face face={current.face} hue={hueOf(owner?.hue)} size={size} asleep={state === "offline"} className={className} />
     </Suspense>
   );
   const none = !p || !file || broken;

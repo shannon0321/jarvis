@@ -19,7 +19,7 @@ export function TaskOrigin({ peer, done }: { peer: TaskPeer; done: boolean }) {
   const route = useRoute(), here = route.name === "chat" && route.id === peer.room, { chat, faces } = peer;
   const lead = !peer.asks ? faces || !peer.person ? "" : t("rooms-tasks.for", { person: peer.person.name }) : done ? ""
     : peer.asks === "person" ? t("rooms-tasks.with_person", { person: peer.person.name }) : t("rooms-tasks.with_assistant", { name: peer.person.assistant, whose: whoseAssistant(peer.person) });
-  const mark = peer.asks === "assistant" && !done ? <RoomFace person={peer.person} size={16} />
+  const mark = peer.asks === "assistant" && !done ? <RoomFace room={peer.room} person={peer.person} size={16} />
     : faces && !peer.asks ? <GroupMark room={peer.room} people={faces} size={16} />
     : peer.person && <RoomAvatar room={peer.room} person={peer.person} size={16} />;
   return (
@@ -40,7 +40,7 @@ export function SeenByThem({ room: id, todo }: { room: string; todo: Todo }) {
   return (
     <section data-seen-by-them className="flex flex-col gap-1.5">
       <h3 className="text-meta font-semibold text-ink">{t("rooms-tasks.seen_by_all")}</h3>
-      <div className="flex min-w-0 items-center gap-2"><RoomFace person={room.people[0]!} size={24} /><RoomCard title={title} state={card?.state ?? ""} /></div>
+      <div className="flex min-w-0 items-center gap-2"><RoomFace room={id} person={room.people[0]!} size={24} /><RoomCard title={title} state={card?.state ?? ""} /></div>
       <p className="flex min-w-0 items-center gap-1 text-label text-ink-3"><Icon name="lock" size={12} className="shrink-0" />{t("rooms-tasks.rest_only_you")}</p>
     </section>
   );

@@ -76,6 +76,9 @@ func theirProfile(p assistantwire.RoomProfile) assistantwire.RoomProfile {
 	if _, ok := photoData(p.Photo); ok {
 		out.Photo = p.Photo
 	}
+	if _, ok := photoData(p.AssistantPhoto); ok {
+		out.AssistantPhoto = p.AssistantPhoto
+	}
 	return out
 }
 

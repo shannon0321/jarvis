@@ -90,7 +90,7 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
   else if (line.body.decided === true) under = <Under><span className="flex min-w-0 items-start gap-1"><Icon name="check" size={11} className="mt-[3px] shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{mine ? t("rooms.decided_me") : t("rooms.decided_them", { person: person.name })}</span></span></Under>;
   return (
     <div data-line={line.id} data-said={assistant ? "assistant" : "person"} data-side={mine ? "ours" : "theirs"} className={cx("flex min-w-0 items-start gap-2.5", mine && "flex-row-reverse", joins && "-mt-2.5")}>
-      <span className="w-8 shrink-0">{!joins && (assistant ? <RoomFace person={person} size={32} /> : <RoomAvatar room={room} person={person} size={32} />)}</span>
+      <span className="w-8 shrink-0">{!joins && (assistant ? <RoomFace room={room} person={person} size={32} /> : <RoomAvatar room={room} person={person} size={32} />)}</span>
       <div className={cx("flex min-w-0 flex-col gap-1", narrow ? "max-w-[86%]" : "max-w-[78%]", mine ? "items-end" : "items-start")}>
         {!joins ? (
           <span className={cx("flex max-w-full min-w-0 items-baseline gap-2 px-0.5 text-label", mine && "flex-row-reverse")}>
@@ -117,7 +117,7 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
 const PrivateLine = ({ room, me, words, mid, sid }: { room: string; me: RoomPerson; words: Words; mid: string; sid: string }) => (
   <div data-private-words={words.by} className="flex min-w-0 items-start gap-2 text-meta leading-relaxed text-ink">
     {words.by === "owner" ? <span className="mt-[3px] flex shrink-0"><RoomAvatar room={room} person={me} size={16} /></span>
-      : words.by === "assistant" ? <span className="mt-[3px] flex shrink-0"><RoomFace person={me} size={16} /></span>
+      : words.by === "assistant" ? <span className="mt-[3px] flex shrink-0"><RoomFace room={room} person={me} size={16} /></span>
       : <Icon name="info" size={13} className="mt-1 ml-px shrink-0 text-ink-3" />}
     <div className={cx("min-w-0 flex-1 [overflow-wrap:anywhere]", words.by === "assistant" && "room-written", words.by === "note" && "text-ink-3")}>
       {words.text && <Markdown text={words.text} small mid={mid} />}
@@ -201,7 +201,7 @@ export function Fold({ row, room, own }: { row: Extract<Row, { kind: "fold" }>; 
   return (
     <div data-fold className="min-w-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="group touch-hit -mx-1.5 flex w-[calc(100%+12px)] min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-left text-[length:var(--chat-secondary)] text-tool-ink focus-ring-inset">
-        <span aria-hidden className="flex shrink-0 -space-x-1">{people.slice(0, 5).map((person) => <RoomFace key={person.side} person={person} size={16} />)}</span>
+        <span aria-hidden className="flex shrink-0 -space-x-1">{people.slice(0, 5).map((person) => <RoomFace room={room.id} key={person.side} person={person} size={16} />)}</span>
         <span className="min-w-0 truncate transition-colors group-hover:text-ink">{title}</span>
         <span className="shrink-0 text-label tabular-nums">{row.count}</span>
         <Chevron open={open} from="down" size={12} />
@@ -216,7 +216,7 @@ export function Fold({ row, room, own }: { row: Extract<Row, { kind: "fold" }>; 
             const under = Boolean(inside.card) && before?.kind === "said" && before.line.side === inside.line.side;
             return person ? (
               <li key={inside.key} className={cx("flex min-w-0 gap-2 text-meta leading-relaxed text-ink-2", under && "-mt-0.5")}>
-                <span className="mt-0.5 flex w-4 shrink-0">{!under && <RoomFace person={person} size={16} />}</span>
+                <span className="mt-0.5 flex w-4 shrink-0">{!under && <RoomFace room={room.id} person={person} size={16} />}</span>
                 <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">{!under && <b className="font-medium text-ink">{person.assistant}</b>}{inside.card
                   ? <div className={cx(!under && "mt-0.5")}><RoomCard title={inside.card.title} state={inside.card.state} onOpen={inside.mine && inside.line.todo_id ? () => openTask(inside.line.todo_id!) : undefined} /></div>
                   : <Markdown text={saidText(inside.line)} small untrusted={!inside.mine} />}</div>
@@ -241,7 +241,7 @@ export function Now({ room, doing, side, live, own }: { room: RoomRow; side: str
     : tRich("rooms.now_working", { name });
   return (
     <div data-now={doing} role="status" className="flex min-w-0 items-start gap-2 text-[length:var(--chat-secondary)] text-ink-2">
-      <span className="flex h-[26px] shrink-0 items-center gap-2"><RoomFace person={person} size={20} /><span>{words}</span></span>
+      <span className="flex h-[26px] shrink-0 items-center gap-2"><RoomFace room={room.id} person={person} size={20} /><span>{words}</span></span>
       {live && own && <div data-now-steps className="min-w-0 flex-1"><Work group={live} room={room.id} own={own} live /></div>}
     </div>
   );

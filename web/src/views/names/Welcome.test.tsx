@@ -40,7 +40,10 @@ import { loadRoster, resetRoster } from "../../lib/managers";
 import { useWelcome } from "../../lib/owner";
 import { navigate, useRoute } from "../../lib/router";
 import { getState, refreshAssistant, reset } from "../../lib/store";
+import { photoFrom } from "./photo";
 import { Welcome } from "./Welcome";
+
+vi.mock("./photo", () => ({ photoFrom: vi.fn() }));
 
 let host: HTMLDivElement;
 let root: Root;
@@ -154,6 +157,23 @@ describe("the welcome page", () => {
     expect(at()).toBe("/");
     await answered();
     expect(at()).toBe("/");
+  });
+
+  it("waits for the assistant photo and includes it with the first name", async () => {
+    hub.owner!.assistant_photo = "";
+    await load("/welcome");
+    await answered();
+    let finish!: (photo: string) => void;
+    vi.mocked(photoFrom).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const file = host.querySelector<HTMLInputElement>('[data-column="assistant"] [data-photo-file]')!;
+    Object.defineProperty(file, "files", { value: [new File(["picture"], "avatar.jpg")] });
+    await act(async () => { file.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(start().disabled).toBe(true);
+    const photo = "data:image/jpeg;base64,AQ==";
+    await act(async () => finish(photo));
+    expect(host.querySelector("[data-as-seen] [data-assistant-photo]")?.getAttribute("src")).toBe(photo);
+    await act(async () => start().click());
+    expect(writes()).toEqual([["PUT", "/assistant/owner", { name: "Alice", assistant_photo: photo }]]);
   });
 
   it("saves the owner's name as it stands and the assistant's, and goes to Main chat", async () => {

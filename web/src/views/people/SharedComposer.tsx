@@ -114,7 +114,7 @@ function Box({ room, them, narrow }: { room: RoomRow; /** The colleague of a cha
       {asking && (
         <ul role="listbox" aria-label={t("rooms.for_whom")} className="absolute bottom-full left-0 z-20 mb-1 w-72 max-w-full rounded-card bg-surface p-1 shadow-overlay">
           <li role="option" aria-selected onMouseDown={(e) => { e.preventDefault(); choose(); }} className="flex h-9 cursor-default items-center gap-2 rounded-chip bg-hover px-2 text-meta text-ink">
-            <RoomFace person={me} size={16} /><span className="font-medium">{me.assistant}</span><span className="min-w-0 flex-1 truncate text-label text-ink-3">{t("rooms.only_you_see")}</span><Kbd>↵</Kbd>
+            <RoomFace room={room.id} person={me} size={16} /><span className="font-medium">{me.assistant}</span><span className="min-w-0 flex-1 truncate text-label text-ink-3">{t("rooms.only_you_see")}</span><Kbd>↵</Kbd>
           </li>
         </ul>
       )}
@@ -157,9 +157,9 @@ function Tabs({ room, them, side, onTurn, leftOn }: { room: RoomRow; them?: Room
     <div ref={track} role="radiogroup" aria-label={t("rooms.who_reads")} onKeyDown={keys} className="room-tabs relative z-[1] flex min-w-0">
       {box && <span aria-hidden data-ready={ready} className="room-tab-sheet" style={{ width: box.w, transform: `translateX(${box.x}px)` }} />}
       {tab("all", them
-        ? <span aria-hidden className={cx("flex shrink-0 items-center gap-1", side === "own" && "opacity-60 grayscale")}><RoomAvatar room={room.id} person={them} size={18} /><RoomFace person={them} size={16} asleep={side === "own"} /></span>
+        ? <span aria-hidden className={cx("flex shrink-0 items-center gap-1", side === "own" && "opacity-60 grayscale")}><RoomAvatar room={room.id} person={them} size={18} /><RoomFace room={room.id} person={them} size={16} asleep={side === "own"} /></span>
         : <GroupFaces room={room.id} people={readersOf(room).slice(0, 4)} size={18} asleep={side === "own"} />, audienceName(room))}
-      {tab("own", <><Icon name="lock" size={12} className="shrink-0" /><span aria-hidden className={cx("flex shrink-0", side === "all" && "opacity-60 grayscale")}><RoomFace person={me} size={16} asleep={side === "all"} /></span></>, t("rooms.only", { assistant: me.assistant }))}
+      {tab("own", <><Icon name="lock" size={12} className="shrink-0" /><span aria-hidden className={cx("flex shrink-0", side === "all" && "opacity-60 grayscale")}><RoomFace room={room.id} person={me} size={16} asleep={side === "all"} /></span></>, t("rooms.only", { assistant: me.assistant }))}
     </div>
   );
 }

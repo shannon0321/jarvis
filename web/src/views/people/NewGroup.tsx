@@ -103,7 +103,7 @@ export function NewGroup({ open, onClose }: { open: boolean; onClose: () => void
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className={cx("flex min-w-0 items-center gap-1.5 text-meta", able ? "text-ink" : "text-ink-3")}>
                       <span className="truncate font-medium">{person.name}</span><span className="shrink-0 text-ink-3">{t("rooms.and")}</span>
-                      <span className="flex shrink-0"><RoomFace person={person} size={16} /></span><span className="truncate">{person.assistant}</span>
+                      <span className="flex shrink-0"><RoomFace room={room} person={person} size={16} /></span><span className="truncate">{person.assistant}</span>
                     </span>
                     {!able && <span data-no-groups="" className="text-label text-ink-3">{t("rooms-people.no_groups")}</span>}
                   </span>

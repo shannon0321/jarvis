@@ -1,4 +1,4 @@
-// The owner of the screen (GET /assistant `owner`): their name, their team, their photo and the hue they share with their assistant. A manager from before
+// The owner of the screen (GET /assistant `owner`): their name, their team, both photos and the hue they share with their assistant. A manager from before
 // it sends none, and then there is no Names page, no welcome page and no owner line. The welcome page's one decision, whether it opens by
 // itself, is here too, as it is made of the same answer.
 import { useEffect, useRef } from "react";
@@ -23,10 +23,11 @@ export function ownerOf(answer: AssistantInfo | null | undefined): AssistantOwne
 }
 export const useOwner = () => useStore((s) => ownerOf(s.assistant));
 /** The photo, when it is a picture the page may draw: never an address to fetch. */
-export const photoOf = (owner: AssistantOwner | null | undefined) => owner?.photo?.startsWith("data:image/") ? owner.photo : undefined;
+export const photoOf = (owner: AssistantOwner | null | undefined, key: "photo" | "assistant_photo" = "photo") =>
+  owner?.[key]?.startsWith("data:image/") ? owner[key] : undefined;
 
-/** Changes the owner's name, team or photo ("" takes the team or the photo away); what is left out stays. */
-export async function saveOwner(patch: { name?: string; team?: string; photo?: string }): Promise<void> {
+/** Changes the name, team or photos ("" clears the team or either photo); what is left out stays. */
+export async function saveOwner(patch: Partial<Pick<AssistantOwner, "name" | "team" | "photo" | "assistant_photo">>): Promise<void> {
   const at = shownManager();
   const owner: unknown = await api("/assistant/owner", { method: "PUT", json: patch });
   if (isOwner(owner) && shownManager() === at) patchAssistant({ owner });

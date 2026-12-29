@@ -3237,7 +3237,7 @@ def is_read_only(h):
 # MOCK_OWNER=new: a fresh install, where no name was ever chosen and the built-in assistant is unnamed (the hub's
 # placeholder); MOCK_OWNER=none: a manager from before names.
 MOCK_OWNER = os.environ.get("MOCK_OWNER", "")
-OWNER = {"name": "Alice", "team": "" if MOCK_OWNER == "new" else "Order storage", "hue": "orange", "chosen": MOCK_OWNER != "new"}
+OWNER = {"name": "Alice", "assistant_photo": "", "team": "" if MOCK_OWNER == "new" else "Order storage", "hue": "orange", "chosen": MOCK_OWNER != "new"}
 PLACEHOLDER_ASSISTANT = "助手"
 
 
@@ -3269,7 +3269,7 @@ def photo_ok(photo):
 
 
 def owner_route(h, method, p, raw):
-    """PUT /api/v1/assistant/owner {name?, team?, photo?}: a field left out stays, photo "" takes it away; answers the
+    """PUT /api/v1/assistant/owner {name?, team?, photo?, assistant_photo?}: "" clears a photo; answers the
     owner and pushes assistant_owner, as the manager."""
     if p != "/api/v1/assistant/owner" or method != "PUT":
         return False
@@ -3283,12 +3283,14 @@ def owner_route(h, method, p, raw):
     if len(team) > 40 or any(ord(c) < 32 or "\u202a" <= c <= "\u202e" for c in team):
         return h.send_json({"error": "that team can't be used", "code": "bad_team"}, 400) or True
     photo = body.get("photo")
-    if photo and not photo_ok(photo):
+    if any(url and not photo_ok(url) for url in (photo, body.get("assistant_photo"))):
         return h.send_json({"error": "a photo is a square JPEG of 64 to 512 px, at most 32 KB", "code": "bad_photo"}, 400) or True
     if "name" in body:
         OWNER.update(name=name, chosen=True)
     if "team" in body:
         OWNER["team"] = team
+    if "assistant_photo" in body:
+        OWNER["assistant_photo"] = body["assistant_photo"]
     if photo:
         OWNER["photo"] = photo
     elif "photo" in body:

@@ -263,14 +263,16 @@ func (d *Domain) photo(ctx context.Context, room, hash string) ([]byte, bool, er
 	if err != nil {
 		return nil, false, err
 	}
-	i := slices.IndexFunc(r.People, func(p roomstore.Person) bool { return personOf(p).Photo == hash && hash != "" })
-	if i < 0 {
-		return nil, false, nil
+	for _, person := range r.People {
+		var profile assistantwire.RoomProfile
+		if err := json.Unmarshal(person.Profile, &profile); err != nil {
+			return nil, false, err
+		}
+		for _, url := range []string{profile.Photo, profile.AssistantPhoto} {
+			if data, ok := photoData(url); ok && hashJPEG(data) == hash {
+				return data, true, nil
+			}
+		}
 	}
-	var profile assistantwire.RoomProfile
-	if err := json.Unmarshal(r.People[i].Profile, &profile); err != nil {
-		return nil, false, err
-	}
-	data, ok := photoData(profile.Photo)
-	return data, ok, nil
+	return nil, false, nil
 }

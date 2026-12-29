@@ -64,7 +64,7 @@ export function PersonaPicker({ value, onPick, onUploaded, onGone }: { value: st
   ];
   const at = tiles.findIndex((one) => one.id === value);
   // what the hub keeps as the choice is not among what can be chosen: its package or its face is gone, and the butler stands in
-  const missing = s.loaded && !s.error && !tiles.some((one) => one.id === s.chosen);
+  const missing = value && s.loaded && !s.error && !tiles.some((one) => one.id === s.chosen);
   return (
     <div className="flex w-full flex-col items-center gap-2">
       <div ref={row} className="flex flex-wrap justify-center gap-1.5">

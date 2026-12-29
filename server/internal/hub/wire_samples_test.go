@@ -1863,7 +1863,7 @@ func groupWireSamples(add func(file, name, description, decoder string, input js
 		People: []string{bob, carol}, Until: at.Add(24 * time.Hour)})
 	add("rooms", "room_row_group", "A group: its name, the side that keeps it, and somebody who left it.", "room_row",
 		httpJSON(assistantwire.RoomRow{ID: group, Name: "Rollout tonight", State: assistantwire.RoomStateOpen, Me: alice, Host: alice,
-			People: []assistantwire.RoomPerson{{Side: alice, Name: "Alice", Assistant: "Friday", Hue: "teal", Team: "Order storage"},
+			People: []assistantwire.RoomPerson{{Side: alice, Name: "Alice", Assistant: "Friday", Hue: "teal", Team: "Order storage", AssistantPhoto: strings.Repeat("cd", 32)},
 				{Side: bob, Name: "Bob", Assistant: "Kira", Hue: "orange", Team: "Billing"}, {Side: carol, Name: "Carol", Assistant: "Otto", Hue: "green", Left: true}},
 			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomAsking}}, Rev: 14, At: at, Unread: 1}),
 		map[string]any{"/name": "Rollout tonight", "/host": alice, "/people/1/team": "Billing", "/people/2/left": true, "/now/0/doing": "asking"}, types)

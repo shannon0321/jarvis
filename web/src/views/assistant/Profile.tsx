@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, getToken } from "../../lib/api";
 import { useAssistantIdentity, useAssistantName } from "../../lib/assistant-identity";
 import { useRoster } from "../../lib/managers";
-import { useOwner } from "../../lib/owner";
+import { photoOf, useOwner } from "../../lib/owner";
 import { dotFile, PERSONA_STATES, personaFileURL, type PersonaState } from "../../lib/persona";
 import { navigate } from "../../lib/router";
 import { dayLabel, hm, untilLabel, upcoming, type Task } from "../../lib/routines";
@@ -58,9 +58,9 @@ export function Profile() {
   const machineName = machine?.name || assistant?.machine_id || (assistant ? "" : t("assistant-profile.hub_machine"));
   const next = tasks ? upcoming(tasks, 3) : [];
   const reach = [{ text: scoped.length ? t("assistant-profile.reach_machines", { machines: scoped.map((m) => m.name).join(t("assistant-profile.list_separator")) }) : t("assistant-profile.reach_hub_computers"), icon: "machine" as IconName }, ...REACH];
-  const butler = own && !persona.info && !persona.mochi && !persona.face;
-  // the seven faces the page draws stand still: they have no states to show
-  const states = own && !persona.face;
+  // Pixel faces and photos are still pictures.
+  const states = own && !persona.face && !photoOf(owner, "assistant_photo");
+  const butler = states && !persona.info && !persona.mochi;
 
   return (
     <div className="flex h-full flex-col">

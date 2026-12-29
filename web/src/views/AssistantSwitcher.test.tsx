@@ -458,6 +458,17 @@ describe("the sidebar's assistant switcher", () => {
   const owned = (name: string) => Object.assign(getState(), { assistant: { manager: "assistant", machine_id: "box", conversations: [], owner: { name, hue: "orange", chosen: true } } });
   const whose = () => head().querySelector("[data-assistant-owner]")?.textContent;
 
+  it("shows the shared assistant photo with its waiting mark and returns to the look on removal", async () => {
+    owned("Alice");
+    await render();
+    const profile = { name: "Alice", hue: "orange", chosen: true, assistant_photo: "data:image/jpeg;base64,AQ==" };
+    act(() => patchAssistant({ owner: profile }));
+    expect(head().querySelector("img[data-assistant-photo]")?.getAttribute("src")).toBe(profile.assistant_photo);
+    expect(head().querySelector("[data-avatar-waiting]")).not.toBeNull();
+    act(() => patchAssistant({ owner: { ...profile, assistant_photo: "" } }));
+    expect(head().querySelector("img[data-assistant-photo]")).toBeNull();
+  });
+
   it("says under the name whose assistant it is, while there is nothing wrong to say there", async () => {
     owned("Alice");
     await render();

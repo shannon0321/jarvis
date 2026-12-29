@@ -32,7 +32,7 @@ export function Strip({ room, top, narrow }: { room: RoomRow; top: RoomTop; narr
               return (
                 <li key={`${card.side}:${card.card}`} data-strip-card={card.state} className="flex h-7 min-w-0 items-center gap-2 text-label">
                   <Mark state={mark} inline />
-                  {person && <span aria-hidden className="flex shrink-0"><RoomFace person={person} size={16} /></span>}
+                  {person && <span aria-hidden className="flex shrink-0"><RoomFace room={room.id} person={person} size={16} /></span>}
                   <span title={card.title} className="min-w-0 flex-1 truncate text-ink">{card.title}</span>
                   <span title={person?.assistant} className="max-w-[35%] shrink-0 truncate text-ink-3">{person?.assistant}</span>
                   {word && <span className="sr-only">{word}</span>}

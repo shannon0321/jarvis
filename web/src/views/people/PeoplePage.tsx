@@ -160,7 +160,7 @@ const PeopleRow = memo(function PeopleRow({ room, needs, says, loud, time, onCon
   const inside = <>
     <span title={roomName(room)} className="flex min-w-0 items-center gap-1.5 text-meta font-medium text-ink">
       {group ? <><GroupMark room={room.id} people={readers} size={24} /><span className="truncate">{room.name}</span></>
-        : them ? <PairName picture={<RoomAvatar room={room.id} person={them} size={24} />} name={them.name} word={t("rooms.and")} face={<RoomFace person={them} size={16} />} assistant={them.assistant} />
+        : them ? <PairName picture={<RoomAvatar room={room.id} person={them} size={24} />} name={them.name} word={t("rooms.and")} face={<RoomFace room={room.id} person={them} size={16} />} assistant={them.assistant} />
           : <><span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-field text-ink-3"><Icon name="link" size={13} /></span><span className="truncate">{roomName(room)}</span></>}
     </span>
     <span className="flex min-w-0 items-center gap-1.5 text-label text-ink-3 @max-[34rem]/people:hidden">

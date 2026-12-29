@@ -241,8 +241,8 @@ func TestTheMergeOfAHalf(t *testing.T) {
 		got.Team != "Billing "+strings.Repeat("s", nameRunes-8) {
 		t.Errorf("profile: %+v", got)
 	}
-	got = theirProfile(assistantwire.RoomProfile{Name: "B", Hue: "pinkish", Look: "A look", Photo: photo(t, photoSide+1)})
-	if got.Hue != "" || got.Look != "" || got.Photo != "" {
+	got = theirProfile(assistantwire.RoomProfile{Name: "B", Hue: "pinkish", Look: "A look", Photo: photo(t, photoSide+1), AssistantPhoto: "https://example.com/avatar.jpg"})
+	if got.Hue != "" || got.Look != "" || got.Photo != "" || got.AssistantPhoto != "" {
 		t.Errorf("refused: %+v", got)
 	}
 	for _, bad := range []string{"data:image/png;base64,AAAA", photoURLHead + "not base64", photoURLHead + base64.StdEncoding.EncodeToString([]byte("not a jpeg")),
@@ -390,7 +390,7 @@ func TestTheLargestHalfFitsTheRoute(t *testing.T) {
 	}
 	picture := photoURLHead + base64.StdEncoding.EncodeToString(append(small, make([]byte, photoBytes-len(small))...))
 	name := strings.Repeat("\U0001F642", nameRunes)
-	me := assistantwire.RoomProfile{Name: name, Assistant: name, Team: name, Hue: "purple", Look: "persona-glasses", Photo: picture}
+	me := assistantwire.RoomProfile{Name: name, Assistant: name, Team: name, Hue: "purple", Look: "persona-glasses", Photo: picture, AssistantPhoto: picture}
 	text, _ := json.Marshal(assistantwire.RoomSaidBody{Text: strings.Repeat("x", assistantwire.RoomCallBytes/assistantwire.RoomCallLines-20)})
 	side := func(i int) string { return fmt.Sprintf("side_%024x", i) }
 	var lines []roomstore.Line

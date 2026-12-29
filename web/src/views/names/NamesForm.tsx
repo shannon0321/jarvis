@@ -1,15 +1,14 @@
 // The owner's picture and name beside the assistant's face and name, one form for Settings › Names and the welcome page. A person is round and
 // an assistant a rounded square; the two are told apart by shape before anything else.
-import { useId, useRef, useState } from "react";
+import { useId, useRef } from "react";
 import { shownName } from "../../lib/managers";
-import { AssistantAvatar } from "../../ui/AssistantAvatar";
-import { Button, cx, toast } from "../../ui/atoms";
+import { AssistantAvatar, AssistantPhoto } from "../../ui/AssistantAvatar";
+import { Button, cx } from "../../ui/atoms";
 import { PersonAvatar } from "../../ui/Faces";
 import { t } from "../../i18n";
 import { LookPicture, PersonaPicker } from "../assistant/PersonaPicker";
 import type { NameProblem } from "./name-rules";
-import { photoFrom } from "./photo";
-import type { Names, Refusal } from "./use-names";
+import type { Names, Picture, Refusal } from "./use-names";
 
 const FIELD = "h-10 w-full scroll-mb-20 rounded-control bg-field px-3 text-reading text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
 const COLUMN = "flex min-w-0 flex-1 flex-col items-center gap-3 px-5 py-5";
@@ -54,22 +53,28 @@ function NameField({ field, label, hint, placeholder, value, problem, disabled, 
   );
 }
 
+function PhotoPicker({ names, field }: { names: Names; field: Picture }) {
+  const file = useRef<HTMLInputElement>(null);
+  const photo = names.value[field];
+  const testId = field === "photo" ? "names-photo" : "names-assistant-photo";
+  return (
+    <div className="mt-auto flex flex-wrap justify-center gap-2">
+      <Button size="sm" icon={photo ? undefined : "image"} busy={names.reading === field} disabled={!!names.reading} testId={testId} onClick={() => file.current?.click()}>
+        {photo ? t("names.replace_photo") : t("names.use_photo")}
+      </Button>
+      {photo && <Button size="sm" tone="quiet" disabled={!!names.reading} onClick={() => names.removePhoto(field)}>{t("names.remove_photo")}</Button>}
+      <input ref={file} type="file" accept="image/*" hidden data-photo-file onChange={(e) => {
+        const chosen = e.target.files?.[0];
+        if (chosen) void names.pickPhoto(field, chosen);
+        e.target.value = "";
+      }} />
+    </div>
+  );
+}
+
 /** `onEnter`: Return in a field. `team`: the optional team has its field too. */
 export function NamesForm({ names, onEnter, team }: { names: Names; onEnter: () => void; team?: boolean }) {
   const { value, touched, problems, refused, edit, record, hue, kept, isDefault } = names;
-  const file = useRef<HTMLInputElement>(null);
-  const [reading, setReading] = useState(false);
-  const pick = async (chosen: File | undefined) => {
-    if (!chosen || reading) return;
-    setReading(true);
-    try {
-      edit({ photo: await photoFrom(chosen) });
-    } catch {
-      toast(t("names.photo_unreadable"), "error");
-    } finally {
-      setReading(false);
-    }
-  };
   return (
     <div data-name-fields className="flex divide-line max-sm:flex-col max-sm:divide-y sm:divide-x">
       <div data-column="you" className={COLUMN}>
@@ -80,20 +85,21 @@ export function NamesForm({ names, onEnter, team }: { names: Names; onEnter: () 
         {team && names.teams && <NameField field="team" label={t("names.team")} hint={t("names.team_hint")} placeholder={t("names.team_placeholder")} value={value.team}
           problem={said("team", value.team.trim(), touched.team === undefined ? null : problems.team, refused.team)}
           onChange={(value) => edit({ team: value })} onEnter={onEnter} />}
-        <Button size="sm" icon={value.photo ? "x" : "image"} busy={reading} testId="names-photo" onClick={() => value.photo ? edit({ photo: "" }) : file.current?.click()}>
-          {value.photo ? t("names.remove_photo") : t("names.use_photo")}
-        </Button>
-        <input ref={file} type="file" accept="image/*" hidden data-photo-file onChange={(e) => {
-          void pick(e.target.files?.[0]);
-          e.target.value = ""; // the same picture again is a change too
-        }} />
+        <PhotoPicker names={names} field="photo" />
       </div>
       <div data-column="assistant" className={COLUMN}>
-        {isDefault ? <LookPicture id={value.face} size={64} /> : record && <AssistantAvatar id={record.id} name={value.assistant.trim() || shownName(record)} isDefault={false} size={64} />}
+        {value.assistantPhoto ? <AssistantPhoto src={value.assistantPhoto} size={64} />
+          : isDefault ? <LookPicture id={value.face} size={64} />
+          : record && <AssistantAvatar id={record.id} name={value.assistant.trim() || shownName(record)} isDefault={false} size={64} />}
         <NameField field="assistant" label={t("names.assistant_name")} hint={t("names.assistant_name_hint")} placeholder={t("names.assistant_placeholder")} value={value.assistant}
           disabled={!record} problem={said("assistant", value.assistant.trim(), touched.assistant === undefined ? null : problems.assistant, refused.assistant)}
           onChange={(assistant) => edit({ assistant })} onEnter={onEnter} />
-        {isDefault && <PersonaPicker value={value.face} onPick={(face) => edit({ face })} onUploaded={names.followLook} onGone={names.forgetLook} />}
+        {isDefault && (
+          <fieldset className="w-full min-w-0" disabled={names.reading === "assistantPhoto"}>
+            <PersonaPicker value={value.assistantPhoto ? "" : value.face} onPick={names.pickLook} onUploaded={names.pickLook} onGone={names.forgetLook} />
+          </fieldset>
+        )}
+        {isDefault && names.assistantPhotos && <PhotoPicker names={names} field="assistantPhoto" />}
       </div>
     </div>
   );

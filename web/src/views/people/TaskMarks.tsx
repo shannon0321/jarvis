@@ -33,7 +33,7 @@ export function PeerLine({ peer, since, now }: { peer: TaskPeer & { person: Room
     lasted(since, now));
   return (
     <button type="button" data-baton="outside" data-peer-line={peer.room} data-flip-sub="" title={words} onClick={() => openChatBeside(peer.room)} className="ck-holder ck-wait">
-      {self ? <RoomAvatar room={peer.room} person={person} size={14} /> : <RoomFace person={person} size={14} />}
+      {self ? <RoomAvatar room={peer.room} person={person} size={14} /> : <RoomFace room={peer.room} person={person} size={14} />}
       <span className="min-w-0 truncate">{words}</span>
     </button>
   );

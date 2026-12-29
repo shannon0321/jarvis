@@ -1,6 +1,6 @@
 package assistantwire
 
-// The person's own name, team, photo and colour (assistant/owner): GET /api/v1/assistant says them as owner, OwnerRoute
+// The pair's photos and colour and the person's name and team (assistant/owner): GET /api/v1/assistant says them as owner, OwnerRoute
 // changes them and OwnerEvent tells the apps.
 
 // OwnerRoute takes an OwnerPut and answers the Owner; full devices only.
@@ -28,15 +28,19 @@ type Owner struct {
 	Team string `json:"team"`
 	// Photo is a JPEG data URL, left out when there is none.
 	Photo string `json:"photo,omitempty"`
+	// AssistantPhoto is the assistant's JPEG data URL. An empty string selects the chosen look.
+	// Its presence tells the app this manager supports assistant photos.
+	AssistantPhoto string `json:"assistant_photo"`
 	// Hue is the colour the person and their assistant share: red, orange, amber, green, teal, blue, purple or pink.
 	Hue string `json:"hue"`
 	// Chosen: a name was saved in the app.
 	Chosen bool `json:"chosen"`
 }
 
-// OwnerPut is OwnerRoute's body. A field left out stays as it is; "photo": "" removes the photo and "team": "" the team.
+// OwnerPut is OwnerRoute's body. A field left out stays as it is; an empty string clears either photo or the team.
 type OwnerPut struct {
-	Name  *string `json:"name,omitempty"`
-	Team  *string `json:"team,omitempty"`
-	Photo *string `json:"photo,omitempty"`
+	Name           *string `json:"name,omitempty"`
+	Team           *string `json:"team,omitempty"`
+	Photo          *string `json:"photo,omitempty"`
+	AssistantPhoto *string `json:"assistant_photo,omitempty"`
 }

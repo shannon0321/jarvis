@@ -8,7 +8,7 @@
   "states_label": "{name} in five states: idle, thinking, working, needs you, offline",
   "missing": "The chosen avatar isn't on the hub right now, so the default is shown. It switches back automatically when it returns.",
   "from_extension": "From {name}",
-  "upload_label": "Upload an image as an avatar",
+  "upload_label": "Create a named avatar for your devices",
   "delete": "Delete",
   "delete_label": "Delete {name}",
   "delete_title": "Delete “{name}”?",

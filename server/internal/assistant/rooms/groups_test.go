@@ -64,6 +64,41 @@ func bigPhoto(t *testing.T, n int) string {
 	return ""
 }
 
+func TestBothPhotosReachTheGroupAndOnlyCurrentPhotosAreServed(t *testing.T) {
+	p := five(t)
+	owner := bigPhoto(t, 1)
+	p.carol.Profile.Photo = owner
+	p.carol.Profile.Look = "persona-glasses"
+	var previous string
+	for _, picture := range []string{bigPhoto(t, 2), bigPhoto(t, 3), ""} {
+		p.carol.Profile.AssistantPhoto = picture
+		p.n.Advance(time.Minute)
+		p.n.Sync()
+		direct := row(t, p.alice, p.links[p.carol]).People[1]
+		members := row(t, p.bob, p.group).People
+		i := slices.IndexFunc(members, func(person assistantwire.RoomPerson) bool { return person.Name == "Carol" })
+		if i < 0 || members[i] != direct || direct.Look != "persona-glasses" || (direct.AssistantPhoto == "") != (picture == "") {
+			t.Fatalf("direct and group profiles differ: %+v, %+v", direct, members)
+		}
+		path := "/api/v1/rooms/" + p.group + "/photos/"
+		for hash, want := range map[string]string{direct.Photo: owner, direct.AssistantPhoto: picture} {
+			if want == "" {
+				continue
+			}
+			status, _, raw := p.bob.Route("GET", path+hash, nil)
+			if status != 200 || "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(raw) != want {
+				t.Fatalf("wrong photo for %s, status %d", hash, status)
+			}
+		}
+		if previous != "" {
+			if status, _, _ := p.bob.Route("GET", path+previous, nil); status != 404 {
+				t.Fatalf("superseded photo returned %d", status)
+			}
+		}
+		previous = direct.AssistantPhoto
+	}
+}
+
 func (p *party) all() []*roomstest.Side {
 	return []*roomstest.Side{p.alice, p.bob, p.carol, p.dan, p.eve}
 }

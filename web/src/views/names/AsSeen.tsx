@@ -1,7 +1,7 @@
 // Two lines as a colleague reads them, live: the person's and the assistant's, which always says whose it is. They keep the last names that
-// worked, and stand on the chat's ground, where the person's bubble reads in both themes. Only the eight faces reach a colleague, so
-// whatever else the assistant wears here shows there as the butler.
+// worked, and stand on the chat's ground, where the person's bubble reads in both themes. Profiles share photos and pixel faces.
 import { cx } from "../../ui/atoms";
+import { AssistantPhoto } from "../../ui/AssistantAvatar";
 import { AssistantFace, PersonAvatar } from "../../ui/Faces";
 import { t } from "../../i18n";
 import type { Names } from "./use-names";
@@ -28,7 +28,7 @@ export function AsSeen({ names }: { names: Names }) {
   return (
     <div data-as-seen className="flex flex-col gap-3.5 bg-page px-5 py-4">
       <Said face={<PersonAvatar name={preview.name} photo={preview.photo || undefined} hue={hue} size={32} />} name={preview.name || t("names.you")} words={t("names.sample_you")} />
-      <Said assistant face={<AssistantFace face={preview.face} hue={hue} size={32} />}
+      <Said assistant face={preview.assistantPhoto ? <AssistantPhoto src={preview.assistantPhoto} size={32} /> : <AssistantFace face={preview.face} hue={hue} size={32} />}
         // without a name yet, whose it is says it all
         name={preview.assistant || (preview.name ? undefined : t("names.your_assistant"))}
         whose={preview.name ? t("sidebar.owner_assistant", { person: preview.name }) : undefined} words={t("names.sample_assistant")} />

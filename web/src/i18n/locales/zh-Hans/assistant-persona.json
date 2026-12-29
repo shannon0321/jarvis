@@ -8,7 +8,7 @@
   "states_label": "{name}的五种状态：空闲、思考中、工作中、要你处理、离线",
   "missing": "选中的形象现在不在 hub 上，先用默认形象；回来后会自动换回。",
   "from_extension": "来自 {name}",
-  "upload_label": "上传图片做形象",
+  "upload_label": "为你的设备制作带名字的形象",
   "delete": "删除",
   "delete_label": "删除「{name}」",
   "delete_title": "删除「{name}」？",

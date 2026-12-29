@@ -1,4 +1,4 @@
-// The two names, the team, the face and the photo as a form: what stands on the screen is what is in force until the owner changes something, only what
+// The two names, the team, the face and the photos as a form: what stands on the screen is what is in force until the owner changes something, only what
 // was changed is sent, and a save that fails in one part says which and keeps what was typed. Settings › Names and the welcome page share it.
 import { useRef, useState } from "react";
 import { ApiError, errorText } from "../../lib/api";
@@ -9,10 +9,13 @@ import { BUILTIN_PERSONA, isFacePersona } from "../../lib/persona";
 import { useStore } from "../../lib/store";
 import type { FaceId } from "../../ui/assistant-faces";
 import { saveLook, shownLook, usePersona } from "../assistant/Persona";
+import { toast } from "../../ui/atoms";
+import { photoFrom } from "./photo";
 import { t } from "../../i18n";
 import { nameProblem, teamProblem, type NameProblem } from "./name-rules";
 
-interface Draft { name?: string; team?: string; photo?: string; assistant?: string; face?: string }
+export type Picture = "photo" | "assistantPhoto";
+interface Draft { name?: string; team?: string; photo?: string; assistant?: string; avatar?: { photo: string; face?: string } }
 /** The hub's or the manager's refusal of a name, until the name is edited: `word` is what was sent. */
 export interface Refusal { code: "reserved" | "bad"; word: string }
 
@@ -36,19 +39,25 @@ export function useNames() {
     name: owner?.name ?? "",
     team: owner?.team ?? "",
     photo: photoOf(owner) ?? "",
+    assistantPhoto: photoOf(owner, "assistant_photo") ?? "",
     // one that was never given a name of its own starts with an empty field, so that nobody saves a stand-in by accident
     assistant: record && !record.unnamed ? record.name : "",
     face: shownLook(look),
   };
   const [draft, setDraft] = useState<Draft>({});
-  const value = { name: draft.name ?? current.name, team: draft.team ?? current.team, photo: draft.photo ?? current.photo, assistant: draft.assistant ?? current.assistant, face: draft.face ?? current.face };
+  const value = {
+    name: draft.name ?? current.name, team: draft.team ?? current.team, photo: draft.photo ?? current.photo,
+    assistant: draft.assistant ?? current.assistant, face: draft.avatar?.face ?? current.face,
+    assistantPhoto: draft.avatar?.photo ?? current.assistantPhoto,
+  };
   const changed = {
     name: draft.name !== undefined && draft.name.trim() !== current.name,
     team: teams && draft.team !== undefined && draft.team.trim() !== current.team,
     photo: draft.photo !== undefined && draft.photo !== current.photo,
     // a hub without a roster renames nobody
     assistant: Boolean(record) && draft.assistant !== undefined && draft.assistant.trim() !== current.assistant,
-    face: isDefault && draft.face !== undefined && draft.face !== current.face,
+    face: isDefault && value.face !== current.face,
+    assistantPhoto: isDefault && value.assistantPhoto !== current.assistantPhoto,
   };
   const problems: { name: NameProblem | null; team: NameProblem | null; assistant: NameProblem | null } = {
     name: nameProblem(value.name, value.assistant),
@@ -70,7 +79,18 @@ export function useNames() {
     setRefused((r) => ({ name: patch.name === undefined ? r.name : undefined, team: patch.team === undefined ? r.team : undefined, assistant: patch.assistant === undefined ? r.assistant : undefined }));
     setFailures([]);
   };
-  const forget = (...keys: (keyof Draft)[]) => setDraft((d) => Object.fromEntries(Object.entries(d).filter(([key]) => !keys.includes(key as keyof Draft))));
+  const [reading, setReading] = useState<Picture>();
+  const changePhoto = (field: Picture, photo: string) => edit(field === "photo" ? { photo } : { avatar: { photo } });
+  const pickPhoto = async (field: Picture, file: File) => {
+    setReading(field);
+    try {
+      changePhoto(field, await photoFrom(file));
+    } catch {
+      toast(t("names.photo_unreadable"), "error");
+    } finally {
+      setReading(undefined);
+    }
+  };
   /** The parts of the draft that were sent are what is in force now; one typed over meanwhile stays. */
   const done = (sent: Draft, ...keys: (keyof Draft)[]) => setDraft((d) => Object.fromEntries(Object.entries(d).filter(([key, typed]) => !keys.includes(key as keyof Draft) || typed !== sent[key as keyof Draft])));
 
@@ -85,18 +105,34 @@ export function useNames() {
     const failed: string[] = [], no: typeof refused = {};
     const words = { name: value.name.trim(), team: value.team.trim(), assistant: value.assistant.trim() };
     const sent = draft;
-    const patch = { ...((changed.name || first && !owner.chosen) && { name: words.name }), ...(changed.team && { team: words.team }), ...(changed.photo && { photo: value.photo }) };
+    const patch = {
+      ...((changed.name || first && !owner.chosen) && { name: words.name }),
+      ...(changed.team && { team: words.team }),
+      ...(changed.photo && { photo: value.photo }),
+      ...(changed.assistantPhoto && { assistant_photo: value.assistantPhoto }),
+    };
+    if (changed.face) {
+      try {
+        await saveLook(value.face);
+        if (!changed.assistantPhoto) done(sent, "avatar");
+      } catch (e) {
+        // Keep the saved photo in force until the chosen look is in place.
+        delete patch.assistant_photo;
+        failed.push(t("names.save_failed_face", { error: errorText(e) }));
+      }
+    }
     const sends = Object.keys(patch);
     if (sends.length) {
       try {
         await saveOwner(patch);
         done(sent, "name", "team", "photo");
+        if ("assistant_photo" in patch) done(sent, "avatar");
       } catch (e) {
         const refusal = refusalOf(e, words.name);
         if (refusal) no.name = refusal;
         else if (e instanceof ApiError && e.code === "bad_team") no.team = { code: "bad", word: words.team };
         else if (e instanceof ApiError && e.code === "bad_photo") failed.push(t("names.photo_refused"));
-        else failed.push(t("team" in patch ? sends.length > 1 ? "names.save_failed_yours" : "names.save_failed_team"
+        else failed.push(t("assistant_photo" in patch ? "names.save_failed_yours" : "team" in patch ? sends.length > 1 ? "names.save_failed_yours" : "names.save_failed_team"
           : sends.length > 1 ? "names.save_failed_name_photo" : "name" in patch ? "names.save_failed_name" : "names.save_failed_photo", { error: errorText(e) }));
       }
     }
@@ -111,14 +147,6 @@ export function useNames() {
         else failed.push(t("names.save_failed_assistant", { error: managerError(e) }));
       }
     }
-    if (changed.face) {
-      try {
-        await saveLook(value.face);
-        done(sent, "face");
-      } catch (e) {
-        failed.push(t("names.save_failed_face", { error: errorText(e) }));
-      }
-    }
     setFailures(failed);
     setRefused(no);
     setBusy(false);
@@ -126,8 +154,8 @@ export function useNames() {
     return !failed.length && !no.name && !no.team && !no.assistant;
   }
 
-  const dirty = changed.name || changed.team || changed.photo || changed.assistant || changed.face;
-  // a face that travels to a colleague is one of the eight; anything else they see as the butler
+  const dirty = Object.values(changed).some(Boolean);
+  // Photos and the eight pixel faces travel to colleagues.
   const travels: FaceId | undefined = isDefault && (value.face === BUILTIN_PERSONA || isFacePersona(value.face)) ? value.face : undefined;
 
   return {
@@ -138,6 +166,7 @@ export function useNames() {
     record,
     isDefault,
     teams,
+    assistantPhotos: typeof owner?.assistant_photo === "string",
     value,
     /** What was typed, per field: a field not touched yet says nothing of its problems. */
     touched: draft,
@@ -146,16 +175,19 @@ export function useNames() {
     failures,
     busy,
     dirty,
-    canSave: dirty && !busy && !(changed.name && (problems.name || refused.name)) && !(changed.team && (problems.team || refused.team)) && !(changed.assistant && (problems.assistant || refused.assistant)),
+    canSave: dirty && !busy && !reading && !(changed.name && (problems.name || refused.name)) && !(changed.team && (problems.team || refused.team)) && !(changed.assistant && (problems.assistant || refused.assistant)),
     /** Both names work: what the welcome page needs before it starts. */
-    complete: !problems.name && !problems.assistant && !refused.name && !refused.assistant,
+    complete: !reading && !problems.name && !problems.assistant && !refused.name && !refused.assistant,
     kept,
-    preview: { ...kept, photo: value.photo, face: travels ?? BUILTIN_PERSONA, standIn: !travels },
+    preview: { ...kept, photo: value.photo, assistantPhoto: value.assistantPhoto, face: travels ?? BUILTIN_PERSONA, standIn: !value.assistantPhoto && !travels },
     edit,
-    /** The hub chose an uploaded picture: the form follows it. */
-    followLook: () => forget("face"),
+    reading,
+    pickPhoto,
+    removePhoto: (field: Picture) => changePhoto(field, ""),
+    /** A named look uploaded through the picker is already selected on the hub. */
+    pickLook: (face?: string) => edit({ avatar: { face, photo: "" } }),
     /** A deleted picture is nobody's choice any more. */
-    forgetLook: (id: string) => { if (draft.face === id) forget("face"); },
+    forgetLook: (id: string) => { if (draft.avatar?.face === id) edit({ avatar: undefined }); },
     save,
   };
 }

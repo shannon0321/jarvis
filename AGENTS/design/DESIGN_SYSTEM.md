@@ -670,7 +670,7 @@ letters. A face is not an icon: a row, a button or a task has a mark of 2.8, and
 | The head of the left column, the dock, a phone's bar; an exported picture | the head, 16 pixels | 32; 16 |
 | An empty Main | the figure from the waist up, 24 pixels | 72 |
 | His own page (`/assistant`) | the figure on a tile of 128, on its lower edge (another look is as large, so that nothing moves when one is chosen); his five states below | 96; 48 |
-| The Names and welcome pages, the lines a colleague reads | a face on a rounded square of the owner's hue: the butler's head or one of the seven | 64; 32 |
+| The Names and welcome pages, the lines a colleague reads | a photo cropped to a rounded square, or the butler or one of seven faces on the owner's hue | 64; 32 |
 | The app icon, the sign-in page | the figure rising from the lower edge of `#1f1e1d`, four fifths of it, in both themes | |
 | A browser's tab | the head, light and dark; with the letter while something waits (the count stands in the title; a badge would hide his face) | 16 and 32 |
 

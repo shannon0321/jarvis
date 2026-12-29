@@ -155,7 +155,7 @@ export function ConnectDialog({ open, room, onClose }: { open: boolean; room?: s
 function Compare({ room, them }: { room: RoomRow; them: RoomPerson }) {
   const pair = (person: RoomPerson, under: string) => (
     <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
-      <span className="flex items-end -space-x-1.5"><RoomAvatar room={room.id} person={person} size={48} /><RoomFace person={person} size={32} /></span>
+      <span className="flex items-end -space-x-1.5"><RoomAvatar room={room.id} person={person} size={48} /><RoomFace room={room.id} person={person} size={32} /></span>
       <span className="max-w-full text-center leading-snug">
         <span className="block truncate text-meta font-semibold text-ink">{t("rooms.pair", { person: person.name, assistant: person.assistant })}</span>
         <span className="block truncate text-label text-ink-3">{under}</span>

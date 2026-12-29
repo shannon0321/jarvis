@@ -37,7 +37,7 @@ export function RollCall({ room, line }: { room: RoomRow; line: TalkLine }) {
   if (!open) return (
     <button type="button" data-ask={line.id} data-ask-over={state.over || undefined} aria-expanded={false} onClick={() => setChosen(true)}
       className="group touch-hit -mx-1.5 flex w-[calc(100%+12px)] min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-left text-[length:var(--chat-secondary)] text-tool-ink focus-ring-inset">
-      {asker && <span aria-hidden className="flex shrink-0"><RoomFace person={asker} size={16} /></span>}
+      {asker && <span aria-hidden className="flex shrink-0"><RoomFace room={room.id} person={asker} size={16} /></span>}
       <span className="min-w-0 truncate transition-colors group-hover:text-ink">{everyone ? t("rooms.asked_everyone", { name, question: question.question }) : t("rooms.asked", { name, people: named(asked), question: question.question })}</span>
       {state.over
         ? <span className={cx("flex max-w-[50%] shrink-0 items-center gap-1 text-label", tone)}><Icon name={icon} size={11} className="shrink-0" /><span className="truncate">{verdict}</span></span>
@@ -49,7 +49,7 @@ export function RollCall({ room, line }: { room: RoomRow; line: TalkLine }) {
   // narrow: the question takes the whole width under who asks and how far it is
   const head = (
     <span className="grid min-w-0 flex-1 grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-x-2.5">
-      <span aria-hidden className="row-span-2 mt-0.5 flex">{asker && <RoomFace person={asker} size={28} />}</span>
+      <span aria-hidden className="row-span-2 mt-0.5 flex">{asker && <RoomFace room={room.id} person={asker} size={28} />}</span>
       <span className="min-w-0 truncate text-label text-ink-3">{everyone ? t("rooms.asks_everyone", { name }) : t("rooms.asks", { name, people: named(asked) })} · {clock(line.at)}</span>
       <span className={cx("flex max-w-[12rem] items-center gap-1 text-label @lg:row-span-2", state.over ? tone : "text-ink-3")}>
         {state.over ? <><Icon name={icon} size={11} className="shrink-0" /><span className="truncate">{verdict}</span></>

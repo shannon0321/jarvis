@@ -225,6 +225,22 @@ func TestAPhotoWithoutANameChoosesNoName(t *testing.T) {
 	}
 }
 
+func TestAssistantPhotoIsSavedReplacedAndClearedIndependently(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	mine := photo(t, 160, 160)
+	h.saves(body(t, map[string]any{"photo": mine}))
+	for _, picture := range []string{photo(t, 64, 64), sized(t, photoMost), ""} {
+		got := h.saves(body(t, map[string]any{"assistant_photo": picture}))
+		if got.Photo != mine || got.AssistantPhoto != picture || h.now() != got || h.told[len(h.told)-1] != got {
+			t.Fatal("the saved photos, response and push must agree")
+		}
+		if got := h.saves(`{"team":"Billing"}`); got.AssistantPhoto != picture {
+			t.Fatal("an unrelated edit changed the assistant photo")
+		}
+	}
+}
+
 func TestARefusedChangeSaysWhyAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -236,24 +252,26 @@ func TestARefusedChangeSaysWhyAndChangesNothing(t *testing.T) {
 	}
 	good := photo(t, 160, 160)
 	for name, c := range map[string]struct{ body, code string }{
-		"the app's name":    {body(t, map[string]any{"name": "persona"}), "reserved_name"},
-		"an empty name":     {`{"name":"  "}`, "bad_name"},
-		"a long name":       {body(t, map[string]any{"name": strings.Repeat("a", 41)}), "bad_name"},
-		"a reversed name":   {`{"name":"a\u202eb"}`, "bad_name"},
-		"no data URL":       {body(t, map[string]any{"photo": "https://example.com/a.jpg"}), "bad_photo"},
-		"another type":      {body(t, map[string]any{"photo": "data:image/png;base64,aGk="}), "bad_photo"},
-		"not base64":        {body(t, map[string]any{"photo": photoPrefix + "%%%"}), "bad_photo"},
-		"not a JPEG":        {body(t, map[string]any{"photo": photoPrefix + base64.StdEncoding.EncodeToString(png64.Bytes())}), "bad_photo"},
-		"wider than high":   {body(t, map[string]any{"photo": photo(t, 160, 120)}), "bad_photo"},
-		"under 64 px":       {body(t, map[string]any{"photo": photo(t, 63, 63)}), "bad_photo"},
-		"over 512 px":       {body(t, map[string]any{"photo": photo(t, 513, 513)}), "bad_photo"},
-		"over 32 KB":        {body(t, map[string]any{"photo": sized(t, photoMost+1)}), "bad_photo"},
-		"good name and bad": {body(t, map[string]any{"name": "Bob", "photo": photoPrefix}), "bad_photo"},
-		"a long team":       {body(t, map[string]any{"team": strings.Repeat("a", 41)}), "bad_team"},
-		"a team of lines":   {`{"team":"Billing\nand more"}`, "bad_team"},
-		"a reversed team":   {`{"team":"a\u202eb"}`, "bad_team"},
-		"good name, team":   {`{"name":"Bob","team":"\u0007"}`, "bad_team"},
-		"bad name and good": {body(t, map[string]any{"name": "Persona", "photo": good}), "reserved_name"},
+		"the app's name":           {body(t, map[string]any{"name": "persona"}), "reserved_name"},
+		"an empty name":            {`{"name":"  "}`, "bad_name"},
+		"a long name":              {body(t, map[string]any{"name": strings.Repeat("a", 41)}), "bad_name"},
+		"a reversed name":          {`{"name":"a\u202eb"}`, "bad_name"},
+		"no data URL":              {body(t, map[string]any{"photo": "https://example.com/a.jpg"}), "bad_photo"},
+		"another type":             {body(t, map[string]any{"photo": "data:image/png;base64,aGk="}), "bad_photo"},
+		"not base64":               {body(t, map[string]any{"photo": photoPrefix + "%%%"}), "bad_photo"},
+		"not a JPEG":               {body(t, map[string]any{"photo": photoPrefix + base64.StdEncoding.EncodeToString(png64.Bytes())}), "bad_photo"},
+		"wider than high":          {body(t, map[string]any{"photo": photo(t, 160, 120)}), "bad_photo"},
+		"under 64 px":              {body(t, map[string]any{"photo": photo(t, 63, 63)}), "bad_photo"},
+		"over 512 px":              {body(t, map[string]any{"photo": photo(t, 513, 513)}), "bad_photo"},
+		"over 32 KB":               {body(t, map[string]any{"photo": sized(t, photoMost+1)}), "bad_photo"},
+		"bad assistant photo":      {body(t, map[string]any{"photo": good, "assistant_photo": photo(t, 160, 120)}), "bad_photo"},
+		"oversize assistant photo": {body(t, map[string]any{"assistant_photo": sized(t, photoMost+1)}), "bad_photo"},
+		"good name and bad":        {body(t, map[string]any{"name": "Bob", "photo": photoPrefix}), "bad_photo"},
+		"a long team":              {body(t, map[string]any{"team": strings.Repeat("a", 41)}), "bad_team"},
+		"a team of lines":          {`{"team":"Billing\nand more"}`, "bad_team"},
+		"a reversed team":          {`{"team":"a\u202eb"}`, "bad_team"},
+		"good name, team":          {`{"name":"Bob","team":"\u0007"}`, "bad_team"},
+		"bad name and good":        {body(t, map[string]any{"name": "Persona", "photo": good}), "reserved_name"},
 	} {
 		code, out := h.put("", c.body)
 		if code != http.StatusBadRequest || out["code"] != c.code {

@@ -143,6 +143,26 @@ afterEach(async () => {
 });
 
 describe("the People page", () => {
+  it("reads the two profile pictures through the room and frames the assistant separately", async () => {
+    const create = vi.fn().mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
+    URL.createObjectURL = create;
+    URL.revokeObjectURL = vi.fn();
+    rooms = [room("room_b", [{ ...bob, photo: "first", assistant_photo: "second" }])];
+    await draw(<PeoplePage />);
+    const images = all('[data-people-row="room_b"] img');
+    expect(images.map((img) => img.getAttribute("src"))).toEqual(["blob:one", "blob:two"]);
+    expect(images[0].classList.contains("rounded-full")).toBe(true);
+    expect(images[1].classList.contains("rounded-[26%]")).toBe(true);
+    expect(images[1].classList.contains("object-cover")).toBe(true);
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/photos/")))
+      .toEqual([expect.stringContaining("/rooms/room_b/photos/first"), expect.stringContaining("/rooms/room_b/photos/second")]);
+    rooms = [room("room_b", [{ ...bob, photo: "first", look: "persona-cap" }])];
+    digest = "d2";
+    await push();
+    expect(q('[data-people-row="room_b"] [data-face="persona-cap"]')).not.toBeNull();
+    expect(q("[data-assistant-photo]")).toBeNull();
+  });
+
   it("lists what waits first, then by the days, and says how each chat stands", async () => {
     await draw(<PeoplePage />);
     expect(sections()).toEqual([["needs", ["room_g"]], ["today", ["room_b", "room_x"]], ["week", ["room_c", "room_e"]], ["earlier", ["room_d"]]]);

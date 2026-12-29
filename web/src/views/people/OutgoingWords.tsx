@@ -13,7 +13,7 @@ export function OutgoingWords({ room: id, text }: { room: string; text: string }
   return (
     <div data-outgoing className="mt-2 flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-start gap-2.5">
-        {me && <RoomFace person={me} size={32} />}
+        {me && <RoomFace room={id} person={me} size={32} />}
         <div data-outgoing-words className="room-words min-w-0 flex-1 rounded-[14px] rounded-tl-[6px] bg-surface px-3 py-2 text-meta leading-relaxed text-ink shadow-hairline [overflow-wrap:anywhere]">
           <Markdown text={text} small />
         </div>
@@ -23,7 +23,7 @@ export function OutgoingWords({ room: id, text }: { room: string; text: string }
           <span className="flex items-center gap-1.5"><Icon name="eye" size={12} />{t("rooms-tasks.read_by")}</span>
           {others.map((person) => (
             <span key={person.side} data-reader={person.side} className="flex min-w-0 items-center gap-1.5">
-              <RoomAvatar room={id} person={person} size={16} />{person.name}<RoomFace person={person} size={16} />{person.assistant}
+              <RoomAvatar room={id} person={person} size={16} />{person.name}<RoomFace room={id} person={person} size={16} />{person.assistant}
             </span>
           ))}
         </p>

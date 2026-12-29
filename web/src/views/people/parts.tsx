@@ -5,6 +5,7 @@ import { isFacePersona } from "../../lib/persona";
 import { useRoomPhoto } from "../../lib/rooms";
 import { cx } from "../../ui/atoms";
 import type { RoomPerson } from "../../lib/types";
+import { AssistantPhoto } from "../../ui/AssistantAvatar";
 import { AssistantFace, PairName, PersonAvatar } from "../../ui/Faces";
 
 /** A person of `room`: their photo, or two letters of their name on their colour. */
@@ -13,8 +14,10 @@ export function RoomAvatar({ room, person, size }: { room: string; person: RoomP
   return <PersonAvatar name={person.name} photo={photo} hue={hueOf(person.hue)} size={size} />;
 }
 
-/** Their assistant's face: one of the eight, and the butler for anything else. */
-export function RoomFace({ person, size, asleep }: { person: RoomPerson; size: number; asleep?: boolean }) {
+/** Their assistant's photo or pixel face. */
+export function RoomFace({ room, person, size, asleep }: { room: string; person: RoomPerson; size: number; asleep?: boolean }) {
+  const photo = useRoomPhoto(room, person.assistant_photo);
+  if (photo) return <AssistantPhoto src={photo} size={size} className={asleep ? "grayscale" : undefined} />;
   return <AssistantFace face={person.look && isFacePersona(person.look) ? person.look : "persona"} hue={hueOf(person.hue)} size={size} asleep={asleep} />;
 }
 
@@ -31,6 +34,6 @@ export function GroupFaces({ room, people, size, asleep }: { room: string; peopl
 export function RoomPair({ room, person }: { room: string; person: RoomPerson }) {
   return (
     <PairName picture={<RoomAvatar room={room} person={person} size={18} />} name={person.name} word={t("rooms.and")}
-      face={<RoomFace person={person} size={16} />} assistant={person.assistant} />
+      face={<RoomFace room={room} person={person} size={16} />} assistant={person.assistant} />
   );
 }
