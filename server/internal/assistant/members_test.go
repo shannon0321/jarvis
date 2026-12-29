@@ -429,7 +429,7 @@ func TestAJoiningAgentThatCannotComeBackIsReplaced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range plans {
+	for p := range plans.Plans {
 		for _, task := range p.Tasks {
 			if task.Title == "web side" && (task.Agent != nil || task.NewAgent == "" || task.Error != "" || len(task.StartedAgents) != 1 || task.StartedAgents[0].Session != members[1].Session) {
 				t.Fatalf("the plan's task: %+v", task)
@@ -445,7 +445,7 @@ func planNaming(t *testing.T, s *Service, sid string) PlanTask {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range plans {
+	for p := range plans.Plans {
 		for _, task := range p.Tasks {
 			if task.Agent != nil && task.Agent.Session == sid {
 				return task

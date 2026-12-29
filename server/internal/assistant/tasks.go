@@ -11,13 +11,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/tasks"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
+	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
 	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
@@ -279,6 +279,17 @@ func memberAssignment(w planwire.Worker, since time.Time) *membership.Assignment
 // AssignedTodo returns the durable to-do ID of this execution, if assigned.
 func (t PlanTask) AssignedTodo() string { return t.TodoID }
 
+// HistoricalEffects includes the legacy effect phase even when no actions were named.
+func (t PlanTask) HistoricalEffects() (string, []string) {
+	if t.Phase == effectgate.PhaseEffect && len(t.Effects) == 0 {
+		return t.ReuseTodo, []string{t.Phase}
+	}
+	return t.ReuseTodo, t.Effects
+}
+
+type planHistoryReader = tasks.HistoryReader[PlanTask]
+type planHistory = tasks.PlanHistory[PlanTask]
+
 // TaskPlan preserves the Manager's existing type for plans of assistant tasks.
 type TaskPlan = tasks.Plan[PlanTask]
 
@@ -375,15 +386,8 @@ type tasksState struct {
 	// turns: the turns completion handling took up, kept in the database (task_turns.go).
 	turns turnsState
 	// quiet: the verdicts on task Agents' turns with no output, and the agents Persona's Stop interrupted (silent_turns.go).
-	quiet quietTurns
-	// planHistory caches planExecutionHistory across reads while the store's PlanVersion and local writes stay unchanged.
-	planHistoryMu       sync.Mutex
-	planHistory         []*TaskPlan
-	planHistoryStoreID  uint64
-	planHistoryStoreVer uint64
-	planHistoryLocalVer uint64
-	planHistoryOK       bool
-	planLocalGen        atomic.Uint64
+	quiet       quietTurns
+	planHistory tasks.HistoryCache[PlanTask]
 }
 
 func newTasksState() tasksState {
@@ -399,7 +403,7 @@ func newTasksState() tasksState {
 // ---- plans and the feed: storage ----
 
 func (s *Service) invalidatePlanHistory() {
-	s.tasks.planLocalGen.Add(1)
+	s.tasks.planHistory.Invalidate()
 }
 
 func (s *Service) savePlan(ctx context.Context, p *TaskPlan) error {

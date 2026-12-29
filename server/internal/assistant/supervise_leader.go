@@ -14,7 +14,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentnaming"
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
-	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
@@ -911,20 +910,8 @@ func (s *Service) waitersOf(t Todo) (ids []string) {
 
 // everDeclared are the irreversible actions to-do t declared in any round one of plans gave it and in any change of its
 // scope. read is false when the plan it came from is not among them.
-func (s *Service) everDeclared(t Todo, plans []*TaskPlan) (effects []string, read bool) {
-	read = t.PlanID == ""
-	for _, p := range plans {
-		read = read || p.ID == t.PlanID
-		for _, task := range p.Tasks {
-			if task.TodoID != t.ID && task.ReuseTodo != t.ID {
-				continue
-			}
-			effects = append(effects, task.Effects...)
-			if task.Phase == effectgate.PhaseEffect && len(task.Effects) == 0 {
-				effects = append(effects, task.Phase)
-			}
-		}
-	}
+func (s *Service) everDeclared(t Todo, plans *planHistory) (effects []string, read bool) {
+	effects, read = plans.Declarations(t.ID, t.PlanID)
 	if brief, ok := s.briefOfTodo(t.ID); ok {
 		for _, e := range brief.Log {
 			effects = append(effects, e.Effects...)

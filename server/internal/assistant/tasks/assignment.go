@@ -13,9 +13,10 @@ import (
 
 const PlanStarted = "started"
 
-// AssignedTask exposes the durable to-do binding of a plan slot.
+// AssignedTask exposes a slot's execution binding and historical declarations.
 type AssignedTask interface {
 	AssignedTodo() string
+	HistoricalEffects() (reuse string, effects []string)
 }
 
 // Plan is the task plan persisted by the Manager and shown on the conversation feed.
@@ -46,7 +47,7 @@ type Assignment struct {
 // A retired binding or conversation handoff requires exactly one started slot in the full history.
 func CurrentAssignment[T AssignedTask](ctx context.Context, assignment Assignment,
 	load func(context.Context, string) (*Plan[T], error),
-	history func(context.Context) ([]*Plan[T], error),
+	history HistoryReader[T],
 ) (*Plan[T], int, error) {
 	if assignment.Plan != "" {
 		plan, err := load(ctx, assignment.Plan)
@@ -61,28 +62,24 @@ func CurrentAssignment[T AssignedTask](ctx context.Context, assignment Assignmen
 			}
 		}
 	}
-	plans, err := history(ctx)
+	h, err := history(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	var found *Plan[T]
-	foundAt := -1
-	for _, candidate := range plans {
-		if candidate.State != PlanStarted {
+	var found *planSlot
+	slots := h.bindings[assignment.Todo]
+	for i := range slots {
+		slot := &slots[i]
+		if !h.plans[slot.plan].started {
 			continue
 		}
-		for index, task := range candidate.Tasks {
-			if task.AssignedTodo() != assignment.Todo {
-				continue
-			}
-			if found != nil {
-				return nil, 0, ErrTaskNotInPlan
-			}
-			found, foundAt = candidate, index
+		if found != nil {
+			return nil, 0, ErrTaskNotInPlan
 		}
+		found = slot
 	}
 	if found == nil {
 		return nil, 0, ErrTaskNotInPlan
 	}
-	return found, foundAt, nil
+	return h.plans[found.plan].load(), found.task, nil
 }

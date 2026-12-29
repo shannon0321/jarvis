@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -155,13 +156,20 @@ func TestPlanExecutionHistoryCachesUntilPlanChanges(t *testing.T) {
 	if err := s.savePlan(ctx, p1); err != nil {
 		t.Fatal(err)
 	}
-	got1, err := s.planExecutionHistory(ctx)
+	read := func() ([]*TaskPlan, error) {
+		history, err := s.planExecutionHistory(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return slices.Collect(history.Plans), nil
+	}
+	got1, err := read()
 	if err != nil || len(got1) != 1 || st.history.Load() != 1 {
 		t.Fatalf("first read: len=%d queries=%d err=%v", len(got1), st.history.Load(), err)
 	}
 	// Mutating the caller's returned slice must not poison the cached copy.
 	got1[0].Tasks[0].Title = "mutated"
-	got2, err := s.planExecutionHistory(ctx)
+	got2, err := read()
 	if err != nil || len(got2) != 1 || got2[0].Tasks[0].Title != "First" || st.history.Load() != 1 {
 		t.Fatalf("second read must hit cache with isolated copy: len=%d title=%q queries=%d err=%v", len(got2), got2[0].Tasks[0].Title, st.history.Load(), err)
 	}
@@ -171,7 +179,7 @@ func TestPlanExecutionHistoryCachesUntilPlanChanges(t *testing.T) {
 	if err := s.savePlan(ctx, p2); err != nil {
 		t.Fatal(err)
 	}
-	got3, err := s.planExecutionHistory(ctx)
+	got3, err := read()
 	if err != nil || len(got3) != 2 || st.history.Load() != 2 {
 		t.Fatalf("post-save read: len=%d queries=%d err=%v", len(got3), st.history.Load(), err)
 	}
@@ -179,14 +187,13 @@ func TestPlanExecutionHistoryCachesUntilPlanChanges(t *testing.T) {
 	if err := s.patchPlanTask(ctx, p2.ID, 0, func(pt *PlanTask) { pt.Title = "Second updated" }); err != nil {
 		t.Fatal(err)
 	}
-	got4, err := s.planExecutionHistory(ctx)
+	got4, err := read()
 	if err != nil || len(got4) != 2 || got4[1].Tasks[0].Title != "Second updated" || st.history.Load() != 3 {
 		t.Fatalf("post-patch read: len=%d title=%q queries=%d err=%v", len(got4), got4[1].Tasks[0].Title, st.history.Load(), err)
 	}
 }
 
-// Every exported pointer, slice, and map inside a cloned TaskPlan must be independent of the source so concurrent
-// callers mutating a returned plan (e.g. reroutePlanTask) can never race with or poison s.tasks.planHistory.
+// Independent selections must share no exported pointer, slice or map with the source or one another.
 func TestClonePlanHistorySharesNoMutableState(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	win, compact := 200000, 150000
@@ -194,7 +201,7 @@ func TestClonePlanHistorySharesNoMutableState(t *testing.T) {
 	orig := []*TaskPlan{{
 		ID: "plan_deep", Conversation: "conv1", State: planStarted, CreatedAt: now, UpdatedAt: now,
 		Tasks: []PlanTask{{
-			Title: "Deep", Prompt: "Check", Machine: "box", Cwd: "/code/app",
+			TodoID: "work", Title: "Deep", Prompt: "Check", Machine: "box", Cwd: "/code/app",
 			ContextPolicy:     &proto.ContextPolicy{ContextWindowTokens: &win, AutoCompactTokens: &compact},
 			Resources:         []assistantwire.ResourceRequest{{Key: "port:8080", Mode: "exclusive"}},
 			Workspace:         &TaskWorkspace{Mode: workspaceNone},
@@ -249,10 +256,21 @@ func TestClonePlanHistorySharesNoMutableState(t *testing.T) {
 		}},
 	}}
 
-	cloned := clonePlanHistory(orig)
-	if !reflect.DeepEqual(cloned, orig) {
-		t.Fatalf("cloned plan differs from original")
+	st := newHistoryStore()
+	s := newServiceOn(t, newFakeHub(), st)
+	ctx := t.Context()
+	if err := s.savePlan(ctx, orig[0]); err != nil {
+		t.Fatal(err)
 	}
+	selectPlan := func() *TaskPlan {
+		t.Helper()
+		plan, slot, err := s.currentPlanAssignment(ctx, Todo{ID: "work"})
+		if err != nil || slot != 0 || !reflect.DeepEqual(plan, orig[0]) {
+			t.Fatalf("selected plan differs from original: slot %d error %v, plan %+v", slot, err, plan)
+		}
+		return plan
+	}
+	first, second := selectPlan(), selectPlan()
 
 	var assertDisjoint func(path string, a, b reflect.Value)
 	assertDisjoint = func(path string, a, b reflect.Value) {
@@ -294,5 +312,15 @@ func TestClonePlanHistorySharesNoMutableState(t *testing.T) {
 			}
 		}
 	}
-	assertDisjoint("plan", reflect.ValueOf(orig[0]), reflect.ValueOf(cloned[0]))
+	assertDisjoint("source", reflect.ValueOf(orig[0]), reflect.ValueOf(first))
+	assertDisjoint("plan", reflect.ValueOf(first), reflect.ValueOf(second))
+
+	task := &second.Tasks[0]
+	task.Brief.Log[0].Approval.Via[0] = "other"
+	*task.Workers[0].ContextPolicy.ContextWindowTokens = 1
+	task.ErrorArgs["launcher"] = "other"
+	task.Queue.Blockers[0] = "other"
+	if !reflect.DeepEqual(first, selectPlan()) || st.reads != 1 {
+		t.Fatalf("mutation escaped the selected plan or reloaded history: reads %d", st.reads)
+	}
 }

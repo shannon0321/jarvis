@@ -121,14 +121,14 @@ func (m MemoryPlans[T]) InConversation(conversation string) []*Plan[T] {
 	return plans
 }
 
-func (m MemoryPlans[T]) ExecutionHistory() []*Plan[T] {
-	var plans []*Plan[T]
+func (m MemoryPlans[T]) ExecutionHistory() *PlanHistory[T] {
+	history := newPlanHistory[T](len(m))
 	for _, plan := range m {
 		if plan.State == PlanStarted || plan.State == "dismissed" {
-			plans = append(plans, plan.snapshot())
+			history.add(plan, plan.snapshot)
 		}
 	}
-	return plans
+	return history
 }
 
 func (p *Plan[T]) snapshot() *Plan[T] {
@@ -137,12 +137,14 @@ func (p *Plan[T]) snapshot() *Plan[T] {
 	return &copy
 }
 
+type HistoryReader[T AssignedTask] func(context.Context) (*PlanHistory[T], error)
+
 // PlanHistoryOnce caches one history read for the duration of a sweep, including a read failure.
-func PlanHistoryOnce[T AssignedTask](read func(context.Context) ([]*Plan[T], error)) func(context.Context) ([]*Plan[T], error) {
+func PlanHistoryOnce[T AssignedTask](read HistoryReader[T]) HistoryReader[T] {
 	var once sync.Once
-	var plans []*Plan[T]
+	var plans *PlanHistory[T]
 	var err error
-	return func(ctx context.Context) ([]*Plan[T], error) {
+	return func(ctx context.Context) (*PlanHistory[T], error) {
 		once.Do(func() { plans, err = read(ctx) })
 		return plans, err
 	}

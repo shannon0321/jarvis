@@ -133,7 +133,7 @@ func pendingTodoStart(t Todo) bool {
 
 // prerequisiteTask resolves the same durable binding for the graph and views.
 // A task without a plan still has its stored prerequisites.
-func (s *Service) prerequisiteTask(ctx context.Context, todo Todo, history func(context.Context) ([]*TaskPlan, error)) (PlanTask, bool, error) {
+func (s *Service) prerequisiteTask(ctx context.Context, todo Todo, history planHistoryReader) (PlanTask, bool, error) {
 	if todo.PlanID != "" || todo.Supervision != nil || todo.Origin != "" && len(todo.After) != 0 {
 		plan, i, err := s.currentPlanAssignmentIn(ctx, todo, history)
 		switch {

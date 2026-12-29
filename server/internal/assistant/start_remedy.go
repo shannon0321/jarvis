@@ -163,7 +163,7 @@ func (s *Service) failedStartNotice(ctx context.Context, conversation string, t 
 // remedyWatch expires saved repairs whose tab is no longer kept and that are not starting again:
 // on the supervisor's tick, so a hub restarted meanwhile catches up. history is the sweep's one read of the plans
 // (planHistoryOnce): it only picks the starts to give up, and giveUpStart reads the one it gives up again.
-func (s *Service) remedyWatch(ctx context.Context, t Todo, now time.Time, history func(context.Context) ([]*TaskPlan, error)) {
+func (s *Service) remedyWatch(ctx context.Context, t Todo, now time.Time, history planHistoryReader) {
 	if len(t.Agents) > 0 || t.DoneAt != nil {
 		return
 	}
