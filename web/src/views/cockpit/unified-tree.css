@@ -618,6 +618,7 @@ div.ut-node-meta:hover {
   content: "";
   position: absolute;
   inset: 36px auto 0 25.5px;
+  pointer-events: none;
   border-left: 1px solid var(--ut-line);
 }
 
@@ -925,23 +926,23 @@ div.ut-node-meta:hover {
 }
 
 /* The active subtask can take several lines. Its metadata keeps the desktop shortcut. */
-.ut-node[data-two-line]:has([data-rail-task]) > .ut-node-btn {
+.ut-node[data-two-line]:has(> .ut-node-btn[data-rail-task]) > .ut-node-btn {
   padding-block-end: 0;
 }
 
-.ut-node[data-two-line]:has([data-rail-task]) .ut-node-head {
+.ut-node[data-two-line]:has(> .ut-node-btn[data-rail-task]) .ut-node-head {
   height: auto;
   min-height: 20px;
   align-items: start;
 }
 
-.ut-node[data-two-line]:has([data-rail-task]) .ck-title,
+.ut-node[data-two-line]:has(> .ut-node-btn[data-rail-task]) .ck-title,
 .ut-node-meta .ck-words {
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
-.ut-node:has([data-rail-task]) > .ut-node-meta {
+.ut-node:has(> .ut-node-btn[data-rail-task]) > .ut-node-meta {
   position: static;
   height: auto;
   min-height: 44px;
@@ -951,10 +952,10 @@ div.ut-node-meta:hover {
 }
 
 @media (hover: none), (pointer: coarse) {
-  .ut-node:has([data-rail-task]) > .ut-node-meta {
+  .ut-node:has(> .ut-node-btn[data-rail-task]) > .ut-node-meta {
     min-height: 26px;
     padding-block: 2px 6px;
   }
-  .ut-node[data-two-line] > [data-rail-task] { position: static; }
-  .ut-node[data-two-line] > [data-rail-task]::after { content: ""; position: absolute; inset: 0; }
+  .ut-node[data-two-line] > .ut-node-btn[data-rail-task] { position: static; }
+  .ut-node[data-two-line] > .ut-node-btn[data-rail-task]::after { content: ""; position: absolute; inset: 0; }
 }

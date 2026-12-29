@@ -15,7 +15,7 @@ import { batonOf, partsOf } from "../../lib/baton";
 import { exitsPlay, prefersReducedMotion } from "../../lib/busy-motion";
 import { setWhole, useCockpit } from "../../lib/cockpit";
 import { useScopedTodos } from "../../lib/current-assistant";
-import { assignedChecker } from "../../lib/goal-check";
+import { assignedChecker, goalCheck } from "../../lib/goal-check";
 import type { TaskSupervisor } from "../todos/TaskSupervisor";
 import { mainHasIt, waitsForOwner, type MissionRow } from "../../lib/mission";
 import { useModelLists } from "../../lib/session-models";
@@ -399,7 +399,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
     shown.length < list.length && <div aria-hidden style={{ height: `${(list.length - shown.length) * DONE_ROW_ESTIMATE_PX}px` }} />;
 
   const assistant = useStore((s) => s.assistant);
-  const topicCheckers = new Map(topics.map(({ id, todo }) => [id, assignedChecker(todo!, assistant)]));
+  const topicCheckers = new Map(topics.map(({ id, todo }) => [id, goalCheck(todo!, todos, assistant) ?? assignedChecker(todo!, assistant)]));
 
   // Every fold of the tree, for the root's menu: the root's, any healthy-running folds, each topic's, and each subtask's that holds helpers.
   const folds = [
@@ -591,7 +591,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
           {rails(spot.rails)}
           {divided && <span aria-hidden className="ut-divider" />}
           {open && <span aria-hidden className="ut-child-stem" />}
-          <TreeGroupRow part={topic} open={open} tier={tier} counts={counts.get(topic.id)!} agent={agent} freshDone={held.has(key)} onToggle={() => setFold(`grp:${topic.id}`, !open)} />
+          <TreeGroupRow part={topic} checker={topicCheckers.get(topic.id)!} parent={supervisor} open={open} tier={tier} counts={counts.get(topic.id)!} agent={agent} freshDone={held.has(key)} onToggle={() => setFold(`grp:${topic.id}`, !open)} />
         </div>
         {/* under a running topic its own sheet unrolls; inside an outer fold it lies on that one, as sheets do not nest */}
         {open && (zone && !spot.onSheet ? <div data-sheet={key} data-zone={zone} className="ut-sheet">{content}</div> : content)}

@@ -16,8 +16,8 @@ import { compareTodosByCreation, todoClosedAt, type Todo } from "../../lib/todos
 import { askOf, rowAlone, taskLook, type Mission } from "../../lib/mission";
 import { refreshTodos, useStore } from "../../lib/store";
 import { partsOf } from "../../lib/baton";
-import { goalCheck } from "../../lib/goal-check";
 import { calledIn, everyone, sameWait, taskTeam } from "../../lib/task-tree";
+import { timeMs } from "../../lib/times";
 import { taskWait } from "../../lib/task-wait-info";
 import { isPersonalTodo } from "../../lib/todo-actions";
 import { useTodoLookup, useTodoMinute } from "../../lib/todo-owner-needs";
@@ -108,17 +108,16 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const gated = (group || place.nudge || place.tier === "waits") && place.gate && !group?.children.some((child) => sameWait(place, tasks.get(child.id)?.place));
   // what it waits for from upstream stands under its name (WaitChain.tsx), and no other line of the page says it again
   const machines = useStore((s) => s.machines);
-  const assistant = useStore((s) => s.assistant);
   const chain = waitChainOf(todo, row, tasks, lookup, machines, needs, online), waits = chain.waitingOn.length;
   const log = detail.todo?.done_at === todo.done_at ? detail.todo?.supervision_log : undefined;
   const task = log ? { ...todo, supervision_log: log } : todo;
   const team = taskTeam(task, todos, { asking: asks, live: state === "live" || state === "handed" && Boolean(row.goesOn), lookup });
   const names = useTeamNames(everyone(team), todo.title), named = calledIn(team, names);
-  const goal = group ? goalCheck(todo, todos, assistant) : undefined;
-  const supervisor = useTaskSupervisor(task, todos, !!group, goal, team, now);
+  const wait = gated && taskWait(todo, now);
+  const waitUntil = gated ? wait ? wait.until : timeMs(place.gate?.until) : undefined;
+  const supervisor = useTaskSupervisor(task, todos, !!group, team, now, waitUntil);
   const checked = !!(supervisor.agent || supervisor.conversation || todo.supervision?.supervisor);
   const checking = supervisor.shared && supervisor.checking && online && !asks && !team.rows.some((r) => r.at === "works");
-  const wait = gated && taskWait(todo, now);
   const related = useMemo(() => {
     const cluster = todoRelations(todos).get(todo.id);
     return cluster && [...cluster].sort(compareTodosByCreation);
@@ -156,10 +155,9 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   );
 
   const header = (controls?: ReactNode, branch?: boolean, holds?: string) => (
-    <>
-      <div data-flip="task-heading" data-holds={holds} data-branch={branch || undefined} className="ut-u">
-        <div data-task-heading className="flex items-start gap-2.5 px-4.5 pt-3.5 pb-3.5">
-        <span data-trunk-anchor="" className="mt-0.5 shrink-0"><Mark calm={!checking} state={failed ? "failed" : state} /></span>
+    <div data-flip="task-heading" data-holds={holds} data-branch={branch || undefined} className="ut-u">
+      <div data-task-heading className="flex items-start gap-2.5 px-4.5 pt-3.5 pb-3.5">
+        <span data-trunk-anchor="" className="mt-0.5 shrink-0"><Mark calm={!checking} state={failed ? "failed" : checking ? "live" : state} /></span>
         <div className="min-w-0 flex-1">
           <h2 ref={title} tabIndex={-1} className="text-[16px] leading-[23px] font-semibold text-ink outline-none [overflow-wrap:anywhere]">{todo.title}</h2>
           {supervisor.shared && supervisor.status && !asks && <p data-task-check className="mt-1 text-meta text-ink-2 [overflow-wrap:anywhere]">
@@ -175,14 +173,13 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
             className={cx("touch-hit min-w-0 truncate rounded-chip font-medium enabled:hover:underline", failed ? "text-red" : "text-attention")}>{broken ? t("cockpit.parts_failed", { count: broken }) : failed ? row.label : word}</button>}
           {end && <span className="min-w-0 truncate">{end}</span>}
         </span>}
-        </div>
       </div>
-      <div data-flip="task-waiting" className="ut-u">
+      <div className={branch ? "pl-8" : undefined}>
         <WaitChain chain={chain} now={now} />
-        {gated && <div data-task-evidence className="mx-4.5 mb-3">{wait ? <TaskWaitInfo todo={todo} /> : <GateCard place={place} />}</div>}
+        {gated && <div data-task-evidence className="mx-4.5 mb-3">{wait ? <TaskWaitInfo todo={todo} /> : <GateCard place={place} now={now} />}</div>}
         {asked.length > 0 && hasTreeRoot && <div className="mx-4.5 mb-2"><TaskQuestion asks={asked} named={named} /></div>}
       </div>
-    </>
+    </div>
   );
   const headerKey = `wait:${waits}:${asked[0]?.key ?? ""}`;
 

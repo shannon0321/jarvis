@@ -37,3 +37,12 @@ it("says what was wrong where the ledger does, and only that something was where
   expect(calledFor(["worker_fault", "a_later_fault", "check_due"])).toBe(`${t("todos.run_signal_fault")} · ${t("todos.run_signal_scheduled")}`);
   expect(calledFor(undefined)).toBe("");
 });
+
+it("keeps identical instructions and checks separate across supervisor changes", () => {
+  const runs = ["one", "two"].map((machine_id) => ({ kind: "run" as const, run: { machine_id, session_id: "lead" } }));
+  const chats = ["main", "other"].map((conversation_id) => ({ kind: "persona" as const, conversation: { conversation_id, is_main: conversation_id === "main" } }));
+  for (const kind of ["heartbeat", "steer"] as const) {
+    const log = [...runs, ...chats].map((by, i) => ({ at: `2026-12-01T10:0${i}:00Z`, by, kind, says: "Continue" }));
+    expect(logLines(log, nameOf).map((line) => line.verdicts)).toEqual(log.map((v) => [v]));
+  }
+});

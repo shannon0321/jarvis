@@ -75,7 +75,7 @@ function GoalChecker({ todo, todos }: { todo: MissionRow["todo"]; todos: ReturnT
   const assistant = useStore((s) => s.assistant);
   const check = todo && goalCheck(todo, todos, assistant);
   if (!check?.count) return null;
-  const { lead, conversation } = check, session = lead && lookup(lead.machine_id, lead.session_id);
+  const { agent: lead, conversation } = check, session = lead && lookup(lead.machine_id, lead.session_id);
   return (
     <span role="img" aria-label={lead ? t("todos.verdict_by_agent") : supervisionBy(conversation)} data-goal-checks={lead ? agentKey(lead) : conversation?.is_main ? "main" : conversation?.conversation_id ?? ""} className="ck-checks">
       {!lead ? <Icon name="main" size={14} /> : session ? <SessionMark s={session} size={14} decorative /> : <AgentMark agent={lead.agent} size={14} decorative />}

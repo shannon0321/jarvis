@@ -3,7 +3,7 @@ import { t } from "../../i18n";
 import { agentKey } from "../../lib/agent-role";
 import { useAgentTitle } from "../../lib/agent-title";
 import { useAssistantName } from "../../lib/assistant-identity";
-import { assignedChecker, sameChecker, type Checker, type GoalCheck } from "../../lib/goal-check";
+import { assignedChecker, goalCheck, sameChecker, type Checker } from "../../lib/goal-check";
 import { openAgentBeside, showMain } from "../../lib/handoff";
 import { href, onLinkClick } from "../../lib/router";
 import { useStore } from "../../lib/store";
@@ -18,21 +18,24 @@ export function useCheckerName({ agent, conversation }: Checker) {
   const main = useAssistantName();
   const title = useAgentTitle(agent?.machine_id, agent?.session_id ?? "");
   if (agent) return title || agent.title || t("todos.verdict_by_agent");
-  return conversation?.is_main ? main : conversation?.title || t("todos.verdict_by_persona");
+  return conversation?.is_main ? main : conversation?.title || t("cockpit.role_supervisor");
 }
 
 /** The same assignment drives the tree, live status and the link inside the disclosure. */
-export function useTaskSupervisor(todo: Todo, todos: readonly Todo[], group: boolean, goal: GoalCheck | undefined, team: TaskTeam, now: number) {
+export function useTaskSupervisor(todo: Todo, todos: readonly Todo[], group: boolean, team: TaskTeam, now: number, waitUntil?: number) {
   const assistant = useStore((s) => s.assistant);
-  const assigned = assignedChecker(todo, assistant, goal);
+  const goal = group ? goalCheck(todo, todos, assistant) : undefined;
+  const assigned = goal ?? assignedChecker(todo, assistant);
   const parent = !group && todo.part_of && todos.find((p) => p.id === todo.part_of && p.id !== todo.id);
-  const shared = !!parent && sameChecker(assigned, assignedChecker(parent, assistant));
+  const above = parent && (goalCheck(parent, todos, assistant) ?? assignedChecker(parent, assistant));
+  const shared = !!above && sameChecker(assigned, above);
   const sup = todo.supervision, verdict = todo.supervision_log?.verdict;
-  const agent = todo.done_at && !shared ? team.checks?.agent ?? assigned.agent : assigned.agent;
-  const conversation = todo.done_at && !shared ? verdict?.by.conversation ?? assigned.conversation : assigned.conversation;
+  const { agent, conversation } = todo.done_at && !assigned.agent && !assigned.conversation
+    ? { agent: team.checks?.agent, conversation: verdict?.by.conversation } : assigned;
   const name = useCheckerName({ agent, conversation });
   const checking = !todo.done_at && (team.checks?.at === "works" || !!sup?.run_started_at);
-  const next = !todo.done_at && sup?.next_check_at && timeMs(sup.next_check_at) > now
+  const at = timeMs(sup?.next_check_at);
+  const next = !todo.done_at && sup?.next_check_at && at > now && at !== waitUntil
     ? t("todos.next_check", { time: usageLimitClock(sup.next_check_at, now) }) : undefined;
   const closing = sup?.state === "ready_for_main_closeout";
   const status = todo.done_at ? verdict?.by.kind === "hub" ? t("todos.verdict_by_hub")
@@ -41,8 +44,9 @@ export function useTaskSupervisor(todo: Todo, todos: readonly Todo[], group: boo
     : checking ? t("todos.verdict_now") : handedIn(todo) ? t("todos.verdict_handed_in") : undefined;
   const scope = goal?.count ? t("todos.verdict_parts", { count: goal.count })
     : todo.part_of ? t("todos.supervises_subtask") : t("cockpit.role_supervisor");
-  const meta = dots(status || scope, next);
-  return { agent, conversation, name, shared, checking, next, status, meta, closing };
+  const meta = dots(status || (name !== scope && scope), next);
+  const canOpen = !!(agent || conversation?.is_main || sideConversationRoute(conversation));
+  return { agent, conversation, name, shared, checking, next, status, meta, closing, canOpen };
 }
 
 export type TaskSupervisor = ReturnType<typeof useTaskSupervisor>;
@@ -61,4 +65,14 @@ export function SupervisorLink({ supervisor, children, className, current, title
   if (to) return <a {...attrs} href={href(to)} onClick={(e) => onLinkClick(e, to)}>{children}</a>;
   if (onOpen) return <button type="button" {...attrs} onClick={onOpen}>{children}</button>;
   return <div {...attrs}>{children}</div>;
+}
+
+/** The closing chat is distinct from the assigned supervisor. */
+export function CloseoutLink({ supervisor }: { supervisor: TaskSupervisor }) {
+  const { closing, agent, conversation } = supervisor;
+  const to = closing && agent && sideConversationRoute(conversation);
+  return to && conversation?.title ? <a href={href(to)} onClick={(e) => onLinkClick(e, to)}
+    className="text-link flex min-h-11 basis-full items-center text-label [overflow-wrap:anywhere]">
+    {t("todos.verdict_closeout_conversation", { title: conversation.title })}
+  </a> : null;
 }

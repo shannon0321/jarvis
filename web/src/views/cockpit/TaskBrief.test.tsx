@@ -507,7 +507,7 @@ describe("a goal", () => {
     expect(q(".ut-exception")!.textContent).toBe(t("todos.branch_supervisor", { name: "Persona" }));
     expect(checks()!.textContent).not.toContain(page.title);
     await open([goal, page, kept], sessions);
-    expect([checks()!.dataset.supervisor, q("[data-verdict-meta]")!.textContent]).toEqual(["main", t("todos.verdict_parts", { count: 1 })]);
+    expect([checks()!.dataset.supervisor, q("[data-verdict-meta]")!.textContent]).toEqual(["mac/lead", t("todos.verdict_parts", { count: 1 })]);
     await open([goal, next], sessions);
     expect(checks()!.dataset.supervisor).toBe("mac/lead");
   });

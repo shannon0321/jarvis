@@ -20,13 +20,11 @@ import { openAgentBeside, openTask, showMain } from "../../lib/handoff";
 import { litBy, setLit, useIsLit } from "../../lib/lit";
 import { mainHasIt, needAt, taskAnchorIds, type MissionNeed, type MissionRow } from "../../lib/mission";
 import { placeOf, placePaths } from "../../lib/session-place";
-import { href, onLinkClick } from "../../lib/router";
 import { stateName } from "../../lib/state-labels";
 import { useStore } from "../../lib/store";
 import type { calledIn } from "../../lib/task-tree";
 import { ownerAgent } from "../../lib/todo-members";
 import { useTodoLookup } from "../../lib/todo-owner-needs";
-import { sideConversationRoute } from "../../lib/todo-supervisor";
 import type { SessionLookup } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { byUrgency, dotsOf, memberAgentsList, staticRunsLine, type ClassifiedMember, type DotState, type SubtaskMembers } from "../../lib/unified-tree";
@@ -37,7 +35,7 @@ import { cx, Menu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Mark, workMarkLabel } from "../../ui/WorkMark";
-import { SupervisorLink, useCheckerName, type TaskSupervisor } from "../todos/TaskSupervisor";
+import { CloseoutLink, SupervisorLink, useCheckerName, type TaskSupervisor } from "../todos/TaskSupervisor";
 import { PartsStrip, partWords } from "./BatonLine";
 import { DrawnTick } from "./Glide";
 import { useLookOf, useMission, useMissionPart } from "./mission-context";
@@ -101,12 +99,11 @@ export function TaskQuestion({ asks, named }: { asks: readonly MissionNeed[]; na
 export function TreeRoot({ supervisor, busy, selected, lookup, online, children }: {
   supervisor: TaskSupervisor; busy: boolean; selected?: AgentRef; lookup: SessionLookup; online: boolean; children: ReactNode;
 }) {
-  const { agent, conversation, name, meta, checking, closing } = supervisor;
+  const { agent, name, meta, checking } = supervisor;
   const session = agent && lookup(agent.machine_id, agent.session_id);
   const computer = useStore((s) => s.machines.find((m) => m.id === agent?.machine_id)?.name);
   const runs = agent ? runsOn(agent, session, computer ?? "") : [];
   const current = !!agent && selected?.mid === agent.machine_id && selected.sid === agent.session_id;
-  const closeout = closing && agent && sideConversationRoute(conversation);
   return <div className="ut-root-wrap">
     <SupervisorLink supervisor={supervisor} className="ut-root-row" current={current} title={dots([name, ...runs])}>
       <span className="ut-socket" data-trunk-anchor="" aria-hidden>
@@ -119,10 +116,7 @@ export function TreeRoot({ supervisor, busy, selected, lookup, online, children 
       </span>
     </SupervisorLink>
     {children}
-    {closeout && conversation?.title && <a href={href(closeout)} onClick={(e) => onLinkClick(e, closeout)}
-      className="text-link ml-9 flex min-h-11 basis-full items-center text-label [overflow-wrap:anywhere]">
-      {t("todos.verdict_closeout_conversation", { title: conversation.title })}
-    </a>}
+    <CloseoutLink supervisor={supervisor} />
   </div>;
 }
 
@@ -183,8 +177,6 @@ export function TreePartRow({ part, parent, tier, now, agent, lookup, freshDone,
   const todo = part.todo!;
   const assistant = useStore((s) => s.assistant);
   const checker = assignedChecker(todo, assistant);
-  const checkerName = useCheckerName(checker);
-  const different = !todo.done_at && (checker.agent || checker.conversation) && (parent.agent || parent.conversation) && !sameChecker(checker, parent);
   // Keep the primary worker line intact during the 700 ms DrawnTick hold so the row never collapses before descending.
   const works = baton?.works ?? (freshDone ? ownerAgent(todo) : undefined);
   const workerSession = works ? lookup(works.machine_id, works.session_id) : undefined;
@@ -314,7 +306,7 @@ export function TreePartRow({ part, parent, tier, now, agent, lookup, freshDone,
           </span>
         </button>
       ) : null)}
-      {different && <span className="ut-exception">{t("todos.branch_supervisor", { name: checkerName })}</span>}
+      {!todo.done_at && <BranchSupervisor checker={checker} parent={parent} />}
     </div>
   );
 }
@@ -346,11 +338,19 @@ function AgentWaitedFor({ agent }: { agent: NonNullable<NonNullable<Session["wor
   return <WaitWords item={agentUpstream(agent, "", { tasks, lookup, machines, needs, online })} />;
 }
 
+function BranchSupervisor({ checker, parent }: { checker: Checker; parent: Checker }) {
+  const name = useCheckerName(checker);
+  if (!(checker.agent || checker.conversation) || !(parent.agent || parent.conversation) || sameChecker(checker, parent)) return null;
+  return <span className="ut-exception">{t("todos.branch_supervisor", { name })}</span>;
+}
+
 /** A topic, a subtask with subtasks of its own: one node that opens and shuts them where it stands, with its own page a
  *  button away. Its mark stands still whatever it says, since only what is at work turns. Shut, its second line counts its
  *  parts; open, they are there to be read. */
-export function TreeGroupRow({ part, open, tier, counts, agent, freshDone, onToggle }: {
+export function TreeGroupRow({ part, checker, parent, open, tier, counts, agent, freshDone, onToggle }: {
   part: MissionRow;
+  checker: Checker;
+  parent: Checker;
   open: boolean;
   tier: "run" | "wait" | "done";
   counts: PartCounts;
@@ -410,6 +410,7 @@ export function TreeGroupRow({ part, open, tier, counts, agent, freshDone, onTog
             <Chevron open={open} from="down" />
           </span>
         </span>
+        {!over && <BranchSupervisor checker={checker} parent={parent} />}
         {shut && (
           <span data-flip-sub="" data-group-parts="" className="ut-node-meta-line">
             <PartsStrip counts={counts} />
@@ -595,7 +596,8 @@ export function SingleWorkerRow({ member, displayName, sole, taskTitle, current,
 }) {
   const { row, mark, session, away, four, ownWait, sharedWait } = member;
   const { agent: who, does, failed, ended, called } = row;
-  const name = sole && sameTitle(displayName, called) && four.some(Boolean) ? undefined : displayName;
+  const canonical = useAgentTitle(who.machine_id, who.session_id) || who.title;
+  const name = sole && four.some(Boolean) ? canonical && !sameTitle(canonical, taskTitle) ? canonical : undefined : displayName;
   const part = who.assignment && name && !name.includes(called) && called;
   const status = failed ? does : ended ? "" : dots([part,
     mark === "waits" ? !sharedWait && !told && waitLine(ownWait, now)

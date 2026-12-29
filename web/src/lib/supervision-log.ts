@@ -1,5 +1,6 @@
 // What a task's supervision came to, in the owner's words. The manager reads the verdicts from the ledger
 // (server/internal/assistant/supervision/log.go) and says what each is; here each appears in the log with its evidence.
+import { agentKey } from "./agent-role";
 import { t } from "../i18n";
 import { supervisionSignals } from "./supervision-signals";
 import type { TodoRunRef, TodoVerdict } from "./todo-view-wire";
@@ -53,16 +54,18 @@ export function verdictLine(v: TodoVerdict, words: VerdictWords): string {
 /** One line of the log, and the verdicts it stands for, newest first. */
 export interface LogLine extends VerdictWords { key: string; kind: string; verdicts: TodoVerdict[] }
 
+const author = ({ by }: TodoVerdict) => by.run ? agentKey(by.run) : by.conversation?.conversation_id ?? by.kind;
+
 /** The log as lines: looks in a row that came to nothing new are one, and so are messages in a row that would read the same. */
 export function logLines(log: readonly TodoVerdict[], nameOf: Parameters<typeof verdictWords>[1]): LogLine[] {
   const lines: LogLine[] = [];
   for (const v of log) {
     if (!KINDS.includes(v.kind)) continue;
     const words = verdictWords(v, nameOf), last = lines.at(-1);
-    const joins = last?.kind === v.kind && (v.kind === "heartbeat" ||
+    const joins = last?.kind === v.kind && author(last.verdicts[0]) === author(v) && (v.kind === "heartbeat" ||
       v.kind === "steer" && !words.answered && !last.answered && last.says === words.says && last.to === words.to);
     if (joins) last.verdicts.push(v);
-    else lines.push({ key: `${v.at} ${v.kind} ${v.by.run?.session_id ?? v.by.kind} ${v.to?.session_id ?? ""}`, kind: v.kind, ...words, verdicts: [v] });
+    else lines.push({ key: `${v.at} ${v.kind} ${author(v)} ${v.to?.session_id ?? ""}`, kind: v.kind, ...words, verdicts: [v] });
   }
   return lines.map((line) => {
     const count = line.verdicts.length;

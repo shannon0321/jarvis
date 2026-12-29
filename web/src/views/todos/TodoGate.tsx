@@ -18,9 +18,9 @@ function gateParts(place: TodoPlace) {
 }
 
 /** The gate on the to-do's page: its words in full, when it is looked at next, whether a watch probes it, its link. */
-export function GateCard({ place }: { place: TodoPlace }) {
+export function GateCard({ place, now }: { place: TodoPlace; now: number }) {
   const { label, summary, actor, href, until, watched } = gateParts(place);
-  const next = until ? formatDate(until, { dateStyle: "medium", timeStyle: "short" }) : "";
+  const next = until && Date.parse(until) > now ? formatDate(until, { dateStyle: "medium", timeStyle: "short" }) : "";
   return (
     <div data-testid="todo-gate-card" data-nudge={place.nudge || undefined}
       className="mt-4 rounded-card border border-line bg-surface p-3">
@@ -33,7 +33,7 @@ export function GateCard({ place }: { place: TodoPlace }) {
       {summary && <p className="mt-2 text-[13px] text-ink [overflow-wrap:anywhere]" data-testid="todo-gate-summary">{summary}</p>}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">
         {actor && <span>{t("todos.gate_actor", { actor })}</span>}
-        {place.since > 0 && <span>{t("todos.gate_since", { duration: duration(Date.now() - place.since) })}</span>}
+        {place.since > 0 && <span>{t("todos.gate_since", { duration: duration(now - place.since) })}</span>}
         {next && <span>{t("todos.gate_next", { time: next })}</span>}
         {watched && <span>{t("todos.gate_watched")}</span>}
       </div>

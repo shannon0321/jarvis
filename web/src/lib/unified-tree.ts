@@ -178,9 +178,19 @@ export function workerBranches(team: TaskTeam, members: SubtaskMembers) {
     return { worker, members: group };
   });
   const loose = branch();
-  const owner = (agent: TodoAgent) => workers.length === 1 ? workers[0].members : byOwner.get(agent.via ?? "") ?? loose;
-  for (const { agent } of team.rows) {
-    if (agent.source === "spawned") byOwner.set(agentKey(agent), owner(agent));
+  // A released intermediary still identifies its branch. Never move its helpers onto a surviving peer.
+  const links = new Map([...team.rows, ...team.ended].map(({ agent }) => [agentKey(agent), agent.via]));
+  function owner(agent: TodoAgent) {
+    if (!agent.via && workers.length === 1) return workers[0].members;
+    let via = agent.via;
+    const path: string[] = [];
+    while (via && !byOwner.has(via) && !path.includes(via)) {
+      path.push(via);
+      via = links.get(via);
+    }
+    const group = via && byOwner.get(via) || loose;
+    for (const key of path) byOwner.set(key, group);
+    return group;
   }
   for (const tier of ["runningHelpers", "waitingHelpers", "doneHelpers"] as const) {
     for (const helper of members[tier]) owner(helper.row.agent)[tier].push(helper);

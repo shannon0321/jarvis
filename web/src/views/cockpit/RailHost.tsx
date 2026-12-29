@@ -111,9 +111,9 @@ function useBar(column: Column, agent?: AgentRef, chat?: string): Bar {
   if (!task) return { name: all };
   if (was?.chat && !goal) return { name: title ?? "", under: was.chat.view === "peek" ? chatPage("peek", wasName) : all, back: () => backTo(was) };
   if (from && from.id !== task.id && from.id !== goal?.id) {
-    return { name: title ?? "", under: fromTitle || t("assistant-tasks.task_fallback"), back: () => backTo({ task: from }) };
+    return { name: title ?? "", under: fromTitle || t("assistant-tasks.task_fallback"), backTask: from.id, back: () => backTo({ task: from }) };
   }
-  return { name: title ?? "", under: goal?.title ?? all, back: () => backTo({ task: goal ? { id: goal.id, title: goal.title } : null }) };
+  return { name: title ?? "", under: goal?.title ?? all, backTask: goal?.id, back: () => backTo({ task: goal ? { id: goal.id, title: goal.title } : null }) };
 }
 
 /** `chat`: the shared chat that has the middle. */

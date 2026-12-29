@@ -10,7 +10,7 @@ import { Icon } from "./icons";
 /** What the bar of the page it is around says: that page's name, and what it was opened from (`under`, none for Main or where
  *  that stands beside it) with the way there. `start` and `end`: what the shell has in every bar of the middle. On a phone,
  *  where every page has one: `task`, if a task's page lies under it, and where Main is further down, the way `home`. */
-export interface Bar { name: string; under?: string; back?: () => void; start?: ReactNode; end?: ReactNode; phone?: { task?: string; home?: () => void } }
+export interface Bar { name: string; under?: string; backTask?: string; back?: () => void; start?: ReactNode; end?: ReactNode; phone?: { task?: string; home?: () => void } }
 export const PageBar = createContext<Bar | null>(null);
 /** The same on a phone, where one page is all there is; null on a wide window. */
 export function usePhonePage() {

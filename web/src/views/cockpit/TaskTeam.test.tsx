@@ -273,17 +273,19 @@ describe("its first line", () => {
     expect(location.pathname).toBe("/s/box/schedule");
   });
 
-  it("uses the known assignment for a legacy verdict and leaves a deleted conversation without a link", async () => {
+  it("keeps the current assignment when an earlier reviewer is gone", async () => {
     const verdict = said("verified", 3, { final: true, by: { kind: "persona" } });
     const closed = { done_at: at(1), view: todoView("completed"), supervision: { supervisor: "main", state: "accepted" as const } };
     await open(task({ ...closed, supervision_log: { verdict, log: [verdict] } }));
     expect(first()[0]).toBe("Persona");
     const deleted = { ...verdict, by: { kind: "persona", conversation: { conversation_id: "gone", is_main: false } } };
     await open(task({ ...closed, supervision_log: { verdict: deleted, log: [deleted] } }));
-    expect([line().tagName, first()[0]]).toEqual(["DIV", t("todos.verdict_by_persona")]);
+    expect([line().dataset.supervisor, first()[0]]).toEqual(["main", "Persona"]);
+    await expandLog();
+    expect(q('a[href*="gone"]')).toBeNull();
     history.replaceState(null, "", "/s/box/other");
     await click(line());
-    expect(location.pathname).toBe("/s/box/other");
+    expect(location.pathname).toBe("/");
   });
 
   it.each([main.conversation, { conversation_id: "schedule", is_main: false, machine_id: "box", title: "Nightly report audit" }])(
@@ -435,4 +437,82 @@ describe("one supervisor root per assignment", () => {
     expect(line().dataset.supervisor).toBe("box/lead");
     expect(q(".ut-worker")?.dataset.up).toBe("root");
   });
+});
+
+describe("the same assignment at either end of a parent link", () => {
+  const grouping = task({ id: "plan", agents: [], supervision: undefined });
+  const part = task({ part_of: grouping.id, agents: [agent("work", { source: "worker", via: grouping.id })] });
+  const review = { supervisor: "box/lead" };
+  const delegated = { ...grouping, agents: [agent("lead", { source: "leader" })] };
+  const sessions = [session("work", { title: "Export" }), session("lead", { title: "Release review" })];
+
+  it("resolves a grouping parent with no ledger identically on its own page and both worker pages", async () => {
+    const sibling = { ...part, id: "sibling" };
+    await open(grouping, sessions, [part, sibling]);
+    expect(line().dataset.supervisor).toBe("main");
+    for (const child of [part, sibling]) {
+      await open(child, sessions, [grouping, child === sibling ? part : sibling]);
+      expect(line()).toBeNull();
+      await expandLog();
+      expect(line().dataset.supervisor).toBe("main");
+    }
+  });
+
+  it("keeps the supervising agent and a distinct accepting conversation through closeout", async () => {
+    const accepting = { conversation_id: "side", machine_id: "box", is_main: false, title: "Final checks" };
+    const child = { ...part, supervision: { ...review, state: "ready_for_main_closeout" as const },
+      view: todoView("finished_unseen", { supervising_conversation: accepting }) };
+    await open(child, sessions, [delegated]);
+    expect(line()).toBeNull();
+    await expandLog();
+    expect(line().dataset.supervisor).toBe("box/lead");
+    expect(q('a[href="/s/box/side"]')?.textContent).toContain("Final checks");
+    await open(child, sessions, [task({ id: "plan", agents: [] })]);
+    expect(line().dataset.supervisor).toBe("box/lead");
+  });
+
+  it("inherits a topic's supervisor from its goal and marks an explicitly different topic", async () => {
+    const topic = { ...grouping, id: "topic", part_of: "plan" };
+    const child = { ...part, part_of: topic.id, supervision: review };
+    await open(child, sessions, [topic, delegated]);
+    expect(line()).toBeNull();
+    await expandLog();
+    expect(line().dataset.supervisor).toBe("box/lead");
+    await open(delegated, sessions, [{ ...topic, supervision: { supervisor: "main" } }, { ...part, part_of: topic.id }]);
+    expect(q("[data-group-node] .ut-exception")?.textContent).toContain("Persona");
+    expect(q('[data-flip="t"] .ut-exception')).toBeNull();
+  });
+
+  it("gives a pending check the live mark and retains a worker title matching its assignment", async () => {
+    await open({ ...part, agents: [agent("work", { assignment: { title: "Export" } })],
+      supervision: { ...review, state: "pending_review", run_started_at: at(1) } }, sessions, [delegated]);
+    expect(q("[data-task-heading] [data-spinner]")).not.toBeNull();
+    expect(text(rows()[0], "agent-name")).toBe("Export");
+  });
+
+  it("keeps an untitled chat without an address informational", async () => {
+    const view = todoView("agent_running", { supervising_conversation: { is_main: false, conversation_id: "other" } });
+    await open({ ...part, view, supervision: { supervisor: "other" } }, sessions, [{ ...grouping, view }]);
+    await expandLog();
+    expect(q('[data-testid="todo-supervision-log"] [data-supervisor]')).toBeNull();
+    expect(q('[data-testid="todo-supervision-log"]')!.textContent).toContain(t("cockpit.role_supervisor"));
+  });
+
+  it("shows the gate's schedule once and omits an expired next check", async () => {
+    for (const until of [at(-15), at(10)]) {
+      await open(task({ view: todoView("parked", { gate: { label: "Approval", until } }),
+        supervision: { supervisor: "main", state: "parked", next_check_at: until } }));
+      expect(first()[1]).not.toContain(clock(until));
+      expect(q("[data-task-evidence]")!.textContent!.includes(clock(until))).toBe(Date.parse(until) > Date.now());
+    }
+  });
+});
+
+it("keeps helpers of a released peer separate and follows a released intermediary to its worker", async () => {
+  const peers = [agent("work"), agent("other"), helper("bridge", 3, { released_at: at(2) }), helper("leaf", 1, { via: "box/bridge" })];
+  const parentOfLeaf = () => q('[data-flip="collab:t:box/leaf"]')?.dataset.up;
+  await open(task({ agents: peers }), [session("work"), session("other"), session("leaf")]);
+  expect(parentOfLeaf()).toBe("worker:box/work");
+  await open(task({ agents: [agent("work", { released_at: at(1) }), ...peers.slice(1)] }), [session("other"), session("leaf")]);
+  expect(parentOfLeaf()).toBe("root");
 });

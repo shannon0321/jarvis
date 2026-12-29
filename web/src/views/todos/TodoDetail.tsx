@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useMemo, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useContext, useMemo, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { briefCriteria } from "../../lib/brief";
 import { isMainSession } from "../../lib/conversation-role";
@@ -18,6 +18,7 @@ import { Button, cx, Loading } from "../../ui/atoms";
 import { Notice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { StateGlyph } from "../../ui/icons/StateGlyph";
+import { PageBar } from "../../ui/PageHead";
 import { ProofStrip } from "../cockpit/ProofStrip";
 import { TodoRepositoryBindings } from "./TaskRepositoryBindingsEditor";
 import { TodoActionPanel } from "../TodoActionPanel";
@@ -30,7 +31,7 @@ import { TodoDecisions, useTodoDecisions } from "./TodoDecisions";
 import { DeliveryFact } from "./DeliveryFact";
 import { PartBoundary } from "../PartBoundary";
 import { DetailFold, DetailSection, handedOut, hasNotes, TodoNotes } from "./TodoDetailSections";
-import { SupervisorLink, type TaskSupervisor } from "./TaskSupervisor";
+import { CloseoutLink, SupervisorLink, type TaskSupervisor } from "./TaskSupervisor";
 import { SupervisionLog } from "./SupervisionLog";
 
 const TaskExecutionPause = lazy(() => import("../assistant/ExecutionPause").then((m) => ({ default: m.TaskExecutionPause })));
@@ -78,7 +79,10 @@ export function TodoDetail({ todo, supervisor, answered, owner, lookup, open, on
   const spaces = todo.spaces ?? [];
   const cancelledReason = isCancelled(todo) ? cancellationReason(todo) : undefined;
   const role = useMemo(() => supervisionRole(todo, todos), [todo, todos]);
-  const root = role?.kind === "worker" && role.root?.id !== todo.part_of ? role.root : undefined;
+  const bar = useContext(PageBar);
+  const back = bar?.phone?.task ?? bar?.backTask;
+  const root = role?.kind === "worker" && role.root?.id !== back ? role.root : undefined;
+  const parent = todo.part_of && todo.part_of !== back && todo.part_of !== root?.id && todos.find((p) => p.id === todo.part_of);
   const subtasks = useMemo(() => grouped ? [] : subtasksOf(todo, todos, role), [todo, todos, role, grouped]);
   // what Main gave out has its place there, which the line at the foot leads to
   const fromMain = useStore((s) => Boolean(todo.origin && isMainSession(s.assistant, todo.origin))), given = fromMain ? ownerAgent(todo) : undefined;
@@ -91,6 +95,8 @@ export function TodoDetail({ todo, supervisor, answered, owner, lookup, open, on
       aside={<span className="text-label text-ink-3 tabular-nums">{t("todos.related_progress", { done: subtasks.filter(isClosed).length, total: subtasks.length })}</span>}>
       <RelatedTodoCards peers={subtasks} onSelect={onOpenTodo} />
     </DetailSection>}
+    {parent && <button type="button" data-open-todo={parent.id} onClick={() => onOpenTodo(parent.id)}
+      className="min-h-11 text-left text-meta text-accent-ink [overflow-wrap:anywhere]">{t("cockpit.back_to_task", { title: parent.title })}</button>}
     {root && <button type="button" data-open-todo={root.id} onClick={() => onOpenTodo(root.id)}
       className="min-h-11 text-left text-meta text-accent-ink [overflow-wrap:anywhere]">{t("todos.supervised_by", { title: root.title })}</button>}
     {hasNotes(todo) && !order && (
@@ -178,9 +184,11 @@ export function TodoDetail({ todo, supervisor, answered, owner, lookup, open, on
 
       {(supervisor?.shared || !!log?.log.length) && <DetailFold of={todo.id} title={t(supervisor?.shared ? "todos.detail_log" : "todos.supervision_history")}
         aside={supervisor?.shared ? supervisor.next : undefined} testId="todo-supervision-log">
-        {supervisor?.shared && <SupervisorLink supervisor={supervisor} className="flex min-h-11 items-center text-left text-meta text-accent-ink [overflow-wrap:anywhere]">
+        {supervisor?.shared && !supervisor.canOpen && <span className="text-meta">{supervisor.name}</span>}
+        {supervisor?.shared && supervisor.canOpen && <SupervisorLink supervisor={supervisor} className="flex min-h-11 items-center text-left text-meta text-accent-ink [overflow-wrap:anywhere]">
           {t("todos.supervisor_chat", { name: supervisor.name })}<Icon name="chevronRight" size={14} className="ml-1 shrink-0" />
         </SupervisorLink>}
+        {supervisor?.shared && <CloseoutLink supervisor={supervisor} />}
         {log && <SupervisionLog todo={todo} log={log} named={named} supervisor={supervisor} />}
       </DetailFold>}
       {folds ? <DetailFold of={todo.id} title={t("todos.detail_record")} testId="todo-record">{record}</DetailFold> : record}
