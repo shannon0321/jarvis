@@ -864,6 +864,8 @@ describe("back in front or back on the network (resumeSocket)", () => {
       resumeSocket();
       failNext();
     }
+    expect(getState().conn).toBe("online");
+    vi.advanceTimersByTime(8_000);
     expect(getState()).toMatchObject({ conn: "offline", link: { paused: true, nextTry: 0 } });
     expect(FakeSocket.all).toHaveLength(1 + MAX_ATTEMPTS);
     resumeSocket();

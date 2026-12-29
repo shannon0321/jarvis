@@ -43,5 +43,6 @@
   "later": "You can change both later in Settings.",
   "start": "Start",
   "start_with": "Start with {assistant}",
+  "assistant_read_failed": "Couldn't load your assistant's name.",
   "failed_read": "Couldn't read your names: {error}"
 }

@@ -35,6 +35,7 @@ export function Welcome() {
             <h1 className="text-title font-semibold tracking-tight text-ink">{t("names.welcome")}</h1>
             <p className="mt-1 mb-5 text-reading text-ink-2">{t("names.intro")}</p>
             <Group><NamesForm names={names} onEnter={start} /></Group>
+            {names.retryRoster && <ListError text={t("names.assistant_read_failed")} onRetry={names.retryRoster} />}
             <Group title={t("names.preview_title_welcome")}><AsSeen names={names} /></Group>
             <div className="mt-1 flex flex-wrap items-center justify-end gap-3">
               <span className="mr-auto text-label text-ink-3">{t("names.later")}</span>

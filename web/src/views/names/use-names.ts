@@ -27,9 +27,10 @@ const refusalOf = (e: unknown, word: string): Refusal | undefined => {
 export function useNames() {
   const answered = useStore((s) => Boolean(s.assistant));
   const owner = useOwner();
-  const roster = useRosterAnswer();
+  const answer = useRosterAnswer();
+  const roster = typeof answer === "string" ? null : answer;
   const manager = useStore((s) => ownerManager(s.assistant));
-  const record = managerOf(roster ?? null, manager);
+  const record = managerOf(roster, manager);
   const look = usePersona();
   // only the hub's own assistant wears the look: another one has its monogram
   const isDefault = !record || record.id === roster?.default;
@@ -183,8 +184,9 @@ export function useNames() {
     busy,
     dirty,
     canSave: dirty && !busy && !reading && !(changed.name && (problems.name || refused.name)) && !(changed.team && (problems.team || refused.team)) && !(changed.assistant && (problems.assistant || refused.assistant)),
+    retryRoster: answer === "failed" || (roster && !record) ? loadRoster : undefined,
     /** Both names work: what the welcome page needs before it starts. */
-    complete: (roster === null || !!record) && !reading && !problems.name && !problems.assistant && !refused.name && !refused.assistant,
+    complete: (answer === "unsupported" || !!record) && !reading && !problems.name && !problems.assistant && !refused.name && !refused.assistant,
     kept,
     preview: { ...kept, photo: value.photo, assistantPhoto: value.assistantPhoto, face: travels ?? BUILTIN_PERSONA, standIn: !value.assistantPhoto && !travels },
     edit,

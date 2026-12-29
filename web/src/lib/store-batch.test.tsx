@@ -91,6 +91,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("replaces a stalled final attempt when the network comes back before its deadline", () => {
+  vi.useFakeTimers();
+  connect();
+  window.dispatchEvent(new Event("offline"));
+  for (let n = 1; n < MAX_ATTEMPTS; n++) {
+    FakeSocket.all.at(-1)!.onclose!({ code: 1006 });
+    vi.advanceTimersByTime(Math.ceil(getState().link.nextTry - Date.now()));
+  }
+  expect(FakeSocket.all).toHaveLength(MAX_ATTEMPTS);
+  const stale = FakeSocket.all.at(-1)!;
+  vi.advanceTimersByTime(4_000);
+  window.dispatchEvent(new Event("online"));
+  expect(FakeSocket.all).toHaveLength(MAX_ATTEMPTS + 1);
+  expect(stale.readyState).toBe(3);
+  FakeSocket.all.at(-1)!.push({ type: "hello", resumed: true });
+  vi.advanceTimersByTime(15_000);
+  expect(getState().conn).toBe("online");
+});
+
 it("restarts a paused connection once on network recovery, never on a repeated online event", () => {
   vi.useFakeTimers();
   connect();

@@ -276,7 +276,7 @@ function closed(sock: WebSocket, code: number) {
   const paused = attempts >= MAX_ATTEMPTS;
   const fast = drop?.restart && since < RESTART_FAST_MS;
   const wait = paused ? 0 : retryDelay(fast ? failures : backoff++, Boolean(drop?.restart), since, Math.random());
-  const conn = paused ? "offline" : shownConn(drop, drop ? failures : failures - 1, now);
+  const conn = shownConn(drop, drop ? failures : failures - 1, now, paused);
   // what the pill's details say (the facts change on every attempt; only the pill and its details read them)
   // a timed-out attempt says so at once; otherwise the cause stays until the probe tells another
   const link: ConnLink = {
@@ -297,7 +297,7 @@ const probeCredential = () => api("/machines", { timeout: 15_000 }).catch(() => 
 // The grace is over and the socket is still not back: show it as before.
 function showDrop() {
   if (!drop || stopped || state.conn !== "online") return;
-  set({ conn: shownConn(drop, failures, Date.now()) });
+  set({ conn: shownConn(drop, failures, Date.now(), state.link.paused) });
 }
 
 function resetReconnect() {
@@ -404,10 +404,12 @@ if (typeof document !== "undefined") {
 }
 if (typeof window !== "undefined") {
   window.addEventListener("online", () => {
-    const recovered = !state.link.networkUp;
-    set({ link: { ...state.link, networkUp: true } });
-    if (recovered && state.link.paused) reconnectNow();
-    else resumeSocket();
+    // The network can return during the last handshake, before the failed attempt would pause retries.
+    if (!state.link.networkUp) {
+      attempts = 0;
+      set({ link: { ...state.link, networkUp: true, paused: false } });
+    }
+    resumeSocket();
   });
   window.addEventListener("offline", () => set({ link: { ...state.link, networkUp: false } }));
 }

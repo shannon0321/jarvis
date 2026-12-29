@@ -43,5 +43,6 @@
   "later": "以后可以在设置里修改。",
   "start": "开始",
   "start_with": "和 {assistant} 一起开始",
+  "assistant_read_failed": "未能读取助手的名字。",
   "failed_read": "名字没读到：{error}"
 }

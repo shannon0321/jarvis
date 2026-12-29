@@ -137,8 +137,8 @@ export function managerError(e: unknown): string {
 
 // ── the roster the other pages go by (step 4: the switcher, grouping, push switches) ──
 
-// Undefined until the hub answers. Only an unsupported route confirms that there is no roster.
-let roster: ManagerList | null | undefined;
+// Only an unsupported route confirms that the hub has no roster.
+let roster: ManagerList | "pending" | "failed" | "unsupported" = "pending";
 let rosterLoad: Promise<void> | null = null;
 // a read asked for while one was out (a `managers` push, a change made here): once more after it, shared by every ask
 // meanwhile, as the hub may have answered the read out before the change it tells about
@@ -165,6 +165,10 @@ export function loadRoster(): Promise<void> {
     });
     return rosterAgain;
   }
+  // An earlier push or explicit read takes the place of a scheduled retry.
+  if (rosterRetry) clearTimeout(rosterRetry);
+  rosterRetry = null;
+  if (roster === "failed") setRoster("pending");
   rosterLoad = listManagers()
     .then((r) => {
       rosterRetries = 0;
@@ -191,18 +195,16 @@ function rosterFailed(e: unknown) {
   const status = (e as { status?: unknown } | null)?.status;
   if (status === 404 || rosterRetries >= ROSTER_RETRIES) {
     rosterRetries = 0;
+    if (roster === "pending") setRoster("failed");
     return;
   }
   rosterRetries++;
-  rosterRetry ??= setTimeout(() => {
-    rosterRetry = null;
-    void loadRoster();
-  }, ROSTER_RETRY_MS);
+  rosterRetry = setTimeout(loadRoster, ROSTER_RETRY_MS);
 }
 
 /** The roster as last read, or null until (and unless) the hub has one; for code outside React (useRoster in a view). */
 export function currentRoster(): ManagerList | null {
-  return roster ?? null;
+  return typeof roster === "string" ? null : roster;
 }
 
 /** Forgets the roster and any read waiting to be tried again (tests). */
@@ -213,20 +215,20 @@ export function resetRoster() {
   rosterLoad = null;
   rosterAgain = null;
   rosterReset++;
-  roster = undefined;
+  roster = "pending";
   clearConfirmedDefault();
 }
 
 /** Puts a roster in place (tests set one directly); the current assistant follows a default that moved, and goes back
  *  to the default when the one picked left the roster, is not installed, or is hidden from the switcher (#9055). */
-export function setRoster(next: ManagerList | null) {
-  roster = next;
-  if (next) {
+export function setRoster(next: ManagerList | "pending" | "failed" | null) {
+  roster = next ?? "unsupported";
+  if (next && typeof next !== "string") {
     setRosterDefault(next.default);
     const chosen = chosenManager();
     if (chosen && !switcherManagers(next).some((m) => m.id === chosen)) chooseManager(null);
     noteCurrentAssistant();
-  } else {
+  } else if (next === null) {
     clearConfirmedDefault();
   }
   rosterListeners.forEach((l) => l());
@@ -235,12 +237,12 @@ export function setRoster(next: ManagerList | null) {
 /** Keeps the pick's name and the head's display-only identity as the roster gives them. The latter includes the
  *  default, and only an installed current manager: an empty or installing-only roster must not show a stale one. */
 function noteCurrentAssistant() {
+  if (typeof roster === "string") return;
   const picked = chosenManager();
-  if (picked && roster) {
+  if (picked) {
     const manager = roster.managers.find((m) => m.id === picked);
     notePickedName(manager ? shownName(manager) : null);
   }
-  if (!roster) return;
   const current = installedManagers(roster).find((m) => m.id === shownManager());
   noteShownIdentity(current ? { id: current.id, name: shownName(current) } : null);
 }
@@ -267,7 +269,7 @@ export function useRoster(): ManagerList | null {
   return useSyncExternalStore(subscribeRoster, currentRoster, currentRoster);
 }
 
-/** First setup needs to distinguish an older hub (null) from a pending or failed read (undefined). */
+/** First setup needs to distinguish an older hub from a pending or failed read. */
 export function useRosterAnswer() {
   return useSyncExternalStore(subscribeRoster, () => roster, () => roster);
 }

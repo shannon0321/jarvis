@@ -152,12 +152,35 @@ describe("the welcome page", () => {
     await answered();
     expect(start().disabled).toBe(true);
     hub.rosterError = new ApiError(404, "missing", {});
-    await answered();
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
     expect(field("you").value).toBe("Alex");
     expect(field("assistant").disabled).toBe(true);
     expect(start().disabled).toBe(false);
     await startFromMain();
     expect(writes()).toEqual([["PUT", "/assistant/owner", { name: "Alex" }]]);
+  });
+
+  it("offers retry when roster reads stop and keeps the draft through recovery", async () => {
+    vi.useFakeTimers();
+    try {
+      hub.rosterError = new ApiError(503, "busy", {});
+      await load("/");
+      await answered();
+      await type("you", "Alex");
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(hub.calls.filter((c) => c.path === "/managers")).toHaveLength(4);
+      expect(start().disabled).toBe(true);
+      const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
+      expect(retry?.textContent).toBe(t("sidebar.retry"));
+      hub.rosterError = undefined;
+      await act(async () => retry!.click());
+      expect(field("you").value).toBe("Alex");
+      expect(field("assistant").value).toBe("Friday");
+      expect(start().disabled).toBe(false);
+      expect(writes()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens for an assistant that has no name of its own, though the owner's is chosen", async () => {

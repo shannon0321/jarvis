@@ -26,11 +26,11 @@ export function graceUntil(d: Drop): number {
 /**
  * What the page shows while reconnecting. `drop`: the drop that began while the page was online (none: it never was,
  * or it is back). `tries`: failed attempts since the drop. Inside the grace window nothing changes; after it, as
- * before: connecting for the first two attempts, then offline.
+ * before: connecting for the first two attempts, then offline. A paused connection also respects the grace.
  */
-export function shownConn(drop: Drop | null, tries: number, now: number): Conn {
+export function shownConn(drop: Drop | null, tries: number, now: number, paused = false): Conn {
   if (drop && now < graceUntil(drop)) return "online";
-  return tries > 1 ? "offline" : "connecting";
+  return paused || tries > 1 ? "offline" : "connecting";
 }
 
 /**
