@@ -125,6 +125,25 @@ func TestModelConfigReadsEachSettingOnce(t *testing.T) {
 	}
 }
 
+func TestLocalSpeedIsReadOnlyForLauncherSettings(t *testing.T) {
+	s, st, counter := memoFixture(t)
+	const key = "launchers.speed.work"
+	if err := st.PutSetting(t.Context(), key, "fast"); err != nil {
+		t.Fatal(err)
+	}
+	if r := modelRequest(s, "GET", "kb", ""); r.Code != 200 || counter.take()[key] != 0 {
+		t.Fatalf("purpose read a launcher start preference: %d", r.Code)
+	}
+	r := request(s, "GET", "/api/v1/launchers", "")
+	var out struct {
+		Launchers []LauncherView `json:"launchers"`
+	}
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &out) != nil || counter.take()[key] != 1 ||
+		!slices.ContainsFunc(out.Launchers, func(l LauncherView) bool { return l.Name == "work" && l.Speed == "fast" }) {
+		t.Fatalf("launcher settings lost the local speed: %d %s", r.Code, r.Body.String())
+	}
+}
+
 // The memo changes how often the settings are read, not what the pages say: both bodies are byte for byte what
 // the same reads straight from the store give.
 func TestModelConfigMemoChangesNoAnswer(t *testing.T) {

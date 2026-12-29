@@ -46,10 +46,9 @@ func (s *Service) readMachineKeys(ctx context.Context) ([]machineKey, error) {
 	return s.catalog.ReadMachineKeys(ctx)
 }
 
-// withKeyMachines fills the managed views' key_machines: the computers with a key of their own (a failed read: none),
-// and the keys that are references (withKeyReferences). Only Settings › Model providers shows them; Model
-// configuration does not read the setting.
-func (s *Service) withKeyMachines(ctx context.Context, views []LauncherView) []LauncherView {
+// withLauncherSettings adds managed keys and local speed preferences only to the launcher settings response.
+// Purpose resolution needs neither setting.
+func (s *Service) withLauncherSettings(ctx context.Context, views []LauncherView) []LauncherView {
 	var list []machineKey
 	if st := s.store(); st != nil {
 		_, _ = memoSetting(ctx, st, launchersMachineKeysKey, &list)
@@ -57,6 +56,7 @@ func (s *Service) withKeyMachines(ctx context.Context, views []LauncherView) []L
 	s.withKeyReferences(ctx, views, list)
 	for i := range views {
 		if views[i].Source != "persona" {
+			views[i].Speed = s.catalog.LocalSpeed(ctx, views[i].Name)
 			continue
 		}
 		for _, k := range list {

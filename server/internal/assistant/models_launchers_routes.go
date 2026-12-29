@@ -46,7 +46,7 @@ func (s *Service) launcherRoutes() {
 		} else {
 			zshrc = s.zshrcLaunchers(ctx, true)
 		}
-		views := s.withKeyMachines(ctx, s.launcherViewsOf(ctx, zshrc))
+		views := s.withLauncherSettings(ctx, s.launcherViewsOf(ctx, zshrc))
 		if b, ok := s.builtinClaude(ctx, zshrc); ok {
 			views = append(views, b)
 		}
@@ -60,7 +60,7 @@ func (s *Service) launcherRoutes() {
 			apierr.WriteJSON(w, map[string]any{"launcher": b})
 			return
 		}
-		for _, v := range s.withKeyMachines(ctx, s.launcherViews(ctx)) {
+		for _, v := range s.withLauncherSettings(ctx, s.launcherViews(ctx)) {
 			if v.Name != name {
 				continue
 			}
@@ -193,7 +193,7 @@ func (s *Service) launcherRoutes() {
 			writeModelSettingsError(w, status, err)
 			return
 		}
-		out := map[string]any{"launcher": s.withKeyMachines(ctx, []LauncherView{s.launcherView(l)})[0]}
+		out := map[string]any{"launcher": s.withLauncherSettings(ctx, []LauncherView{s.launcherView(l)})[0]}
 		if in.Assign != nil {
 			assigned, kept := s.assignIfDefault(ctx, launcherProvider(l.Name), in.Assign)
 			out["assigned"], out["kept"] = assigned, kept
@@ -279,7 +279,7 @@ func (s *Service) launcherRoutes() {
 			writeModelSettingsError(w, status, err)
 			return
 		}
-		apierr.WriteJSON(w, map[string]any{"launcher": s.withKeyMachines(r.Context(), []LauncherView{s.launcherView(saved)})[0]})
+		apierr.WriteJSON(w, map[string]any{"launcher": s.withLauncherSettings(r.Context(), []LauncherView{s.launcherView(saved)})[0]})
 	})
 	s.handle("DELETE /api/v1/launchers/{name}", func(w http.ResponseWriter, r *http.Request) {
 		deleted, status, err := s.deleteLauncher(r.Context(), r.PathValue("name"), "")

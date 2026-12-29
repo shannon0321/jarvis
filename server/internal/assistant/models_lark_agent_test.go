@@ -24,11 +24,11 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 	}
 	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom", Model: "provider-default"}})
 
-	assertState := func(want ModelBinding, revision int64, overridden bool) {
+	assertState := func(t *testing.T, want ModelBinding, revision int64, overridden bool) {
 		t.Helper()
 		p := purposeOf(t, s, purposeLarkAgent)
 		if p.Effective != want || p.Revision != revision || p.CategoryID != "agent.new" || p.Parent != "agent.new" ||
-			!slices.Equal(p.Fields, []string{"provider", "model", "effort", "permission_mode"}) {
+			!slices.Equal(p.Fields, []string{"provider", "model", "effort", "permission_mode", "speed"}) {
 			t.Fatalf("purpose: %+v; want binding %+v at revision %d", p, want, revision)
 		}
 		if overridden {
@@ -64,20 +64,20 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 		}
 	}
 
-	t.Run("no override ignores dormant record", func(t *testing.T) { assertState(inherited, 0, false) })
+	t.Run("no override ignores dormant record", func(t *testing.T) { assertState(t, inherited, 0, false) })
 	custom := ModelBinding{Provider: "launcher.lark-custom", Model: "lark-selected", Effort: "high"}
 	w := modelRequest(s, http.MethodPut, purposeLarkAgent, `{"revision":0,"provider":"launcher.lark-custom","model":"lark-selected","effort":"high"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("save: %d %s", w.Code, w.Body.String())
 	}
-	t.Run("explicit override reaches node", func(t *testing.T) { assertState(custom, 1, true) })
+	t.Run("explicit override reaches node", func(t *testing.T) { assertState(t, custom, 1, true) })
 	// A sparse update keeps the provider and model; both verbs share optimistic locking.
 	w = modelRequest(s, http.MethodPatch, purposeLarkAgent, `{"revision":1,"effort":"xhigh"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("sparse update: %d %s", w.Code, w.Body.String())
 	}
 	custom.Effort = "xhigh"
-	assertState(custom, 2, true)
+	assertState(t, custom, 2, true)
 	for _, method := range []string{http.MethodPut, http.MethodPatch} {
 		w = modelRequest(s, method, purposeLarkAgent, `{"revision":0,"model":"stale"}`)
 		if w.Code != http.StatusConflict {
@@ -88,10 +88,10 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("reset: %d %s", w.Code, w.Body.String())
 	}
-	t.Run("reset follows Agents again", func(t *testing.T) { assertState(inherited, 3, false) })
+	t.Run("reset follows Agents again", func(t *testing.T) { assertState(t, inherited, 3, false) })
 	inherited.Model = "agents-changed"
 	setModel(t, s, "agent.new", inherited)
-	assertState(inherited, 3, false)
+	assertState(t, inherited, 3, false)
 	// The saved override survives a manager restart, without restoring the retired namespace.
 	s2 := newServiceOn(t, f, st)
 	p := purposeOf(t, s2, purposeLarkAgent)

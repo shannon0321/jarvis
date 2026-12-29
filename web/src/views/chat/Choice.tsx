@@ -77,7 +77,7 @@ export function Choice({
       data-recommended={showRecommended || pick || undefined}
       {...data}
       className={cx(
-        "-mx-2 flex min-h-8 w-[calc(100%+1rem)] min-w-0 items-start gap-2 rounded-control px-2 py-1.5 pointer-coarse:min-h-11 pointer-coarse:py-3 text-left transition-[background-color,color,opacity] duration-100 enabled:hover:bg-hover",
+        "touch-hit -mx-2 flex min-h-8 w-[calc(100%+1rem)] min-w-0 items-start gap-2 rounded-control px-2 py-1.5 pointer-coarse:min-h-11 pointer-coarse:py-3 text-left transition-[background-color,color,opacity] duration-100 enabled:hover:bg-hover",
         // while the answer is on its way what was chosen stays plain to see
         on ? "bg-hover/70" : "disabled:opacity-40",
       )}

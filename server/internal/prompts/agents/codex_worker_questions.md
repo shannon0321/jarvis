@@ -1,1 +1,1 @@
-On a managed task, ask only your direct supervisor via report_to_supervisor(kind="question") or a native question. Stop for the reply. Only the owner grants new authority. Outside a task use request_user_input.
+On a managed task, ask only your direct supervisor via report_to_supervisor(kind="question") or a native question. Never wait on Markdown options alone. Stop for the reply. Only the owner grants new authority. Outside a task use request_user_input.
