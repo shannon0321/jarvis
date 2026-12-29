@@ -139,11 +139,11 @@ func TestSendCutOffIsUnknownAndNotRetyped(t *testing.T) {
 	go func() {
 		<-started
 		hubSide.Close(io.ErrUnexpectedEOF)
-		close(dropped)
 	}()
 	mux := h.routes()
 	body := `{"text":"部署一下","client_msg_id":"m1"}`
 	code, out := call(t, mux, "POST", sendPath, h.cfg.Token, body)
+	close(dropped) // a queued reply wins over Close, so the node answers only after the caller saw the cut
 	if code != 502 || out["delivered"] != "unknown" {
 		t.Fatalf("cut off: %d %v", code, out)
 	}

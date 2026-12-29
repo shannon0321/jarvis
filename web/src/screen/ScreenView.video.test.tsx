@@ -83,15 +83,15 @@ import { ScreenView } from "./ScreenView";
 let host: HTMLDivElement;
 let root: Root;
 const flush = async () => {
-  for (let i = 0; i < 5; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  await act(async () => { await vi.dynamicImportSettled(); });
 };
 const open = async () => {
-  act(() => root.render(<ScreenView target={{ mid: "macbook", token: "tok" }} />));
+  await act(async () => root.render(<ScreenView target={{ mid: "macbook", token: "tok" }} />));
   await flush();
 };
 // live; the picture menu, a lazy component, appears a moment later
 const connect = async () => {
-  act(() => void rfbs.at(-1)!.dispatchEvent(new CustomEvent("connect", { detail: {} })));
+  await act(async () => void rfbs.at(-1)!.dispatchEvent(new CustomEvent("connect", { detail: {} })));
   await flush();
 };
 const button = () => host.querySelector<HTMLButtonElement>('[data-testid="screen-video"]');

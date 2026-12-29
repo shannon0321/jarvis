@@ -45,7 +45,7 @@ WEB_OUTSIDE = ("e2e/", "dist/", "node_modules/", "public/", "vendor/")
 CONCURRENCY = re.compile(r"""(?x)
       (?<![\w.])go\s+[\w(]
     | (?<![\w.])(?:chan(?!\w)|select\s*\{)
-    | <-
+    | <- | \.Go\s*\(
     | (?<![\w.])(?:sync|atomic|errgroup|singleflight)\.\w+
     | (?<![\w.])(?:time|context)\.AfterFunc(?!\w)
     | (?<![\w.])signal\.Notify(?!\w)

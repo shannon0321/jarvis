@@ -40,6 +40,16 @@ class CommandTests(unittest.TestCase):
     def command(self, *args):
         return gtp.go_command(["go", "test", *args])
 
+    def test_one_failed_launch_fails_the_package_and_the_other_partitions_finish(self):
+        good = mock.Mock()
+        good.wait.return_value = 0
+        with mock.patch.object(signal, "signal"), mock.patch.object(gtp.subprocess, "Popen",
+                side_effect=[good, OSError("launch refused"), good]), \
+                mock.patch.object(sys, "stdout"), mock.patch.object(sys, "stderr") as errors:
+            self.assertEqual(gtp.run("./sample", [["a"], ["b"], ["c"]], jobs=1), 1)
+        self.assertEqual(good.wait.call_count, 2)
+        self.assertIn("launch refused", str(errors.write.call_args_list))
+
     def test_go_runs_each_binary_through_this_script_and_keeps_every_flag(self):
         flags = ["-race", "-count=1", "-p", "2", "-skip", "TestX|TestY", "-timeout", "20m"]
         command = self.command(*flags, "./internal/kb")

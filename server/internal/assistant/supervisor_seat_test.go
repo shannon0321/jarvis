@@ -244,9 +244,12 @@ func TestSupervisorSeatInheritsAcrossTopics(t *testing.T) {
 	s, f, root, _ := seatRequest(t, todoTestDB(t))
 	group := createRequestAndPiece(t, s, "conv1", "Visual polish", "", root.ID, nil)
 	first := planWithTool(t, s, f, part(group.ID, "Layout", nil))
+	// Inspect the assignment while the supervisor is starting, then let it take the seat.
+	release := holdLaunchers(t, f)
 	if out := pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": root.ID, "supervisor": "agent"}); !strings.Contains(out, "1 open to-do") {
 		t.Fatalf("choosing the root's supervisor omitted its grandchild: %s", out)
 	}
+	release()
 	waitFor(t, "root supervisor assigned to its grandchild", func() bool { return s.agentSupervised(todoNow(s, first.ID)) })
 	lead, _ := supervisorAgentOf(s, root.ID)
 	second := planWithTool(t, s, f, part(group.ID, "Contrast", map[string]any{"supervisor": true}))

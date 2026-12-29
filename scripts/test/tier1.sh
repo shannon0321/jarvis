@@ -2,7 +2,7 @@
 # Tier 1 (60 to 90 s on the 64-core build machine): check-fast.sh, then the tests of what the branch and the working
 # tree change (scripts/test/changed_scope.py): the unittests beside changed scripts, the web tests close to the changed
 # web files (the whole suite when a file every test reads changed), and `go test` of the changed Go packages, with -race
-# only on the concurrent ones (scripts/test/race_packages.py) outside the packages go_partitions splits.
+# only on the concurrent ones (scripts/test/race_packages.py) outside go_partitions.LARGE.
 # Usage: sh scripts/test/tier1.sh [base]; the base defaults to origin/main, else the local main, as in check-fast.sh.
 # On a shared host, acquire a Go test slot before running focused tests with GOMAXPROCS=4 and go test -p 4.
 # Run focused Vitest files with --maxWorkers=2. Coordinate one full-suite partitioned or sharded run at a time.

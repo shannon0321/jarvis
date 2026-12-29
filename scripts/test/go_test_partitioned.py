@@ -12,6 +12,7 @@ Each partition's output is printed whole when it ends, so lines never mix, and g
 with -v. -timeout is the package's. GO_TEST_JOBS bounds how many processes a split package runs at once (0 or unset:
 all of them); go test -p bounds how many packages do. The packages that take longest go first.
 """
+from concurrent.futures import ThreadPoolExecutor
 import os
 import signal
 import subprocess
@@ -89,8 +90,8 @@ def run_binary(binary, args):
 
 def run(package, commands, jobs=0):
     """Run commands, at most jobs at once (0: all), printing each one's output whole as it ends; 1 when any failed."""
-    slots, lock = threading.Semaphore(jobs or len(commands)), threading.Lock()
-    running, failed, stopped = set(), [], []
+    lock = threading.Lock()
+    running, stopped = set(), []
 
     def stop(signum, _frame):
         stopped.append(signum)
@@ -99,7 +100,7 @@ def run(package, commands, jobs=0):
 
     def partition(index, command):
         started = time.monotonic()
-        with slots, tempfile.TemporaryFile(mode="w+", errors="replace") as out:
+        with tempfile.TemporaryFile(mode="w+", errors="replace") as out:
             if stopped:
                 return
             process = subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT)
@@ -110,20 +111,22 @@ def run(package, commands, jobs=0):
             running.discard(process)
             out.seek(0)
             with lock:
-                if status:
-                    failed.append(index)
                 sys.stdout.write("== %s partition %d of %d, %.1fs, exit %d\n%s" % (
                     package, index, len(commands), time.monotonic() - started, status, out.read()))
                 sys.stdout.flush()
+            return status
 
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT, signal.SIGHUP):
         signal.signal(signum, stop)  # go asks a run past its -timeout for its goroutines with SIGQUIT
-    threads = [threading.Thread(target=partition, args=pair) for pair in enumerate(commands, 1)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    return 1 if failed or stopped else 0
+    # Join every launch before inspecting results. A worker exception must fail the package too.
+    with ThreadPoolExecutor(max_workers=jobs or len(commands)) as pool:
+        runs = [pool.submit(partition, i, cmd) for i, cmd in enumerate(commands, 1)]
+    try:
+        statuses = [run.result() for run in runs]
+    except OSError as err:
+        print("%s: could not run a partition: %s" % (package, err), file=sys.stderr)
+        return 1
+    return 1 if stopped or any(statuses) else 0
 
 
 def main(argv):

@@ -32,6 +32,7 @@ FILES = {
     "server/cmd/ignored.go": ("func TestNotATest() { golden() }", 0o644),
     "server/internal/assistant/plain_test.go": ("func TestPlain(t *testing.T) {\n}\n", 0o644),
     "server/internal/assistant/board/board_test.go": ('func TestTheText(t *testing.T) {\n\tgolden(t, "x", y)\n}\n', 0o644),
+    "server/internal/data/decode_test.go": ('func TestDecode(t *testing.T) {\n\t_ = testing.AllocsPerRun(5, decode)\n}\n', 0o644),
     "web/node_modules/.bin/tsc": ("#!/bin/sh\n", 0o755),
     "bin/python3": (PYTHON, 0o755),
     "bin/go": (GO, 0o755),
@@ -63,7 +64,8 @@ class ContractStep(unittest.TestCase):
             self.assertIn("test cgo=1 test", calls)
             self.assertIn("./internal/prompts ./internal/mcpserver", calls)
             # a golden in a package of its own counts, a test that names no record does not
-            self.assertIn("-run ^(TestTheText)$ ./internal/assistant ./internal/assistant/board ./internal/hub", calls)
+            self.assertIn("-run ^(TestDecode|TestTheText)$ ./internal/assistant ./internal/assistant/board "
+                          "./internal/data ./internal/hub", calls)
             for extra, empty in (({"EMPTY": "./internal/hub"}, "internal/hub"), ({"EMPTY": "./internal/prompts"}, "internal/prompts"),
                                  ({"SCHEMA_TESTS": "0"}, "test_wire_schema.py")):
                 with self.subTest(empty=empty):

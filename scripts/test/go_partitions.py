@@ -14,7 +14,8 @@ LARGE = {"./internal/assistant": 16, "./internal/hub": 8, "./internal/node": 6, 
 PACKAGES = {"./internal/assistant/rooms": 12, **LARGE}
 # The packages go test starts first: those above, and unsplit ones whose CPU-bound tests take about ten times longer
 # under -race (one test took 22 to 31 s).
-LONGEST = (*PACKAGES, "./internal/connector/github", "./internal/extension", "./internal/remoteimage")
+LONGEST = (*PACKAGES, "./internal/manager", "./internal/proto", "./internal/connector/github",
+           "./internal/extension", "./internal/remoteimage")
 # What `go test -run` selects: tests, examples and fuzz seeds. Benchmarks need -bench and are not listed here.
 TEST_NAME = re.compile(r"(?:Test|Example|Fuzz)\w*")
 # One argv string must stay well below Linux's 128 KiB limit for a single argument (MAX_ARG_STRLEN).

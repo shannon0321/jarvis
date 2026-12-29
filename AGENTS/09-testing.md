@@ -71,7 +71,7 @@ local checks, for example `sh scripts/test/check-fast.sh upstream/main` or
 The guard still rejects growth added by the fork. Hooks and release records keep their normal trunk checks.
 
 `python3 scripts/test/race_packages.py [--exempt | -v]` decides which packages are concurrent: a package is raced when
-its code or tests, under any build tag, have a go statement, a channel, a parallel test, a `sync/atomic`, `os/signal` or
+its code or tests, under any build tag, have a go statement, a channel, a parallel test, a `WaitGroup.Go` call, a `sync/atomic`, `os/signal` or
 `golang.org/x/sync` import, an `AfterFunc`, or a test server or listener. The others (pure data, static checks) give
 the detector nothing to compare; the counts go to stderr.
 
@@ -85,8 +85,11 @@ that broke.
 | Where | What Tier 0 runs |
 | --- | --- |
 | `internal/prompts`, `internal/mcpserver` | Every test |
-| Any other package under `internal/` or `cmd/` (`internal/hub` and `internal/assistant` always included) | Each test that mentions a golden, `WireSamples`, `ROUTE_SCOPES`, `spec/fixtures`, a `...BytesBudget` or `AgyDeclareBytes`. A new one is found by these words, so there is no list to add it to; any suite that runs no test fails the gate |
+| Any other package under `internal/` or `cmd/` (`internal/hub` and `internal/assistant` always included) | Each test that mentions a golden, `WireSamples`, `ROUTE_SCOPES`, `spec/fixtures`, a `...BytesBudget`, `AgyDeclareBytes` or an `AllocsPerRun` call. A new one is found by these words, so there is no list to add it to; any suite that runs no test fails the gate |
 | `scripts/test/test_wire_schema.py` | Every test |
+
+Run allocation limits without race instrumentation in Tier 0. Reject relying on the race run alone because
+instrumentation changes allocation counts and some tests suppress those thresholds under `-race`.
 
 This adds about 5 s with warm caches. The first run after an edit that `hub` or `assistant` compiles in also rebuilds
 their test binaries: allow it two minutes more. A targeted `go test` of them without `-race` has already built them.
@@ -116,7 +119,7 @@ build. Each names the command to run.
 | --- | --- |
 | Tier 1 web tests | Those importing a changed module, those of the same name, those naming a changed file or locale key, the whole suite of a changed state machine (sync, outbox, store, feed, transcript) and 8 guard files; not all that `vitest related` reaches, so a release still runs everything. A laptop-class machine leaves more than 100 files, or the whole suite, to the build machine (`tier1.sh` exits 3; `TIER1_WEB_LIMIT=0` runs them) |
 | One gate at a time | `gate_lock.py` holds a per-user lock while a gate runs; a second gate waits (`--no-wait` exits 75). The outer lock reports monotonic wait and execution times separately, with the exit status. Wrap a hand-run gate the same way: `python3 scripts/test/gate_lock.py -- <command>` |
-| Release lanes | After Tier 0, `machine_limits.py overlap-workers` budgets parallel Go, Web and script suites. It reserves one script worker and up to one extra CPU per Go package slot for split tests. Reject reserving every short-lived partition for the whole run, which starves Web workers as the partition count grows. Zero means serial suites, including on small machines. Every lane must finish successfully before recording a pass. |
+| Release lanes | After Tier 0, `machine_limits.py overlap-workers` budgets parallel Go, Web and script suites. It reserves one script worker and up to one extra CPU per Go package slot for split tests. Reject reserving every short-lived partition for the whole run, which starves Web workers as the partition count grows. On overlap, plain packages share the Go budget with race tests, taking one slot per eight. Zero Web workers means serial suites, including on small machines. Every lane must finish successfully before recording a pass. |
 | Web shards | `web_shards.py` runs the suite as parallel vitest processes and prints the totals of all shards, with the failed and skipped tests: 3 shards x 16 workers on the 64-core build machine when running Web alone, 1 x 3 on a 16 GB Mac |
 | Machine sizes | `machine_limits.py` gives the shards, the workers, `go test -p` (2 on a 16 GB Mac, 16 elsewhere) and how many processes of a split package run at once (2 there, else all); `WEB_TEST_SHARDS`, `WEB_TEST_WORKERS`, `GO_TEST_P` and `GO_TEST_JOBS` override |
 

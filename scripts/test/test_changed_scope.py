@@ -187,7 +187,7 @@ class ReleaseRaceTests(unittest.TestCase):
     """Whether a release changes concurrency, and so needs -race on every package (release-gate.sh)."""
 
     def test_lines_that_touch_concurrency_are_found(self):
-        for line in ("\tgo s.loop()", "\tgo func() {", "\tdone := make(chan struct{})", "\tselect {", "\tv := <-ch",
+        for line in ("\tgo s.loop()", "\twg.Go(work)", "\tgo func() {", "\tdone := make(chan struct{})", "\tselect {", "\tv := <-ch",
                      "\tmu sync.Mutex", "\ts.mu.Lock()", "\tdefer s.mu.RUnlock()", "\tvar n atomic.Int64",
                      "\tg, ctx := errgroup.WithContext(ctx)", "\ttime.AfterFunc(d, f)", "\tt.Parallel()",
                      "\tsignal.Notify(ch, os.Interrupt)"):

@@ -51,7 +51,7 @@ class ReasonTests(unittest.TestCase):
 
     def test_each_marker_makes_a_file_concurrent(self):
         for body, why in (("go worker(ctx)", "go statement"), ("go func() {}()", "go statement"),
-                          ("t.Parallel()", "parallel test"),
+                          ("t.Parallel()", "parallel test"), ("wg.Go(worker)", "go call"),
                           ("var c chan int", "channel"), ("x := <-c", "receive or send"), ("c <- 1", "receive or send"),
                           ("select {\ncase <-c:\n}", "channel"), ("time.AfterFunc(d, f)", "AfterFunc"),
                           ("context.AfterFunc(ctx, f)", "AfterFunc"), ("signal.Notify(c)", "signal handler"),

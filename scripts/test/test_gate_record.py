@@ -18,18 +18,23 @@ PUBLIC_ROOT = "4aafe82d92435bf2756f73f43196d13c24a00fb7"  # the only root commit
 # would.
 PYTHON = """#!/bin/sh
 if [ "$1" = scripts/test/gate_lock.py ]; then exec "$PYTHON" "$@"; fi
-[ -z "$TRACE" ] || echo "$*" >>"$TRACE"
+[ -z "$TRACE" ] || echo "$GO_TEST_P $*" >>"$TRACE"
 case "$*" in
+  *machine_limits.py*go-p*) echo 16; exit 0 ;;
   *overlap-workers*) echo "$WORKERS"; exit 0 ;;
   *release-race*) echo "$REASON"; exit 0 ;;
   *race_packages.py*) echo ./busy; exit 0 ;;
 esac
 if [ -n "$BARRIER" ]; then
+  meet=
   case "$*" in
-    *go_test_partitioned.py*) echo ready >"$BARRIER/go"; read -r ready <"$BARRIER/web" ;;
-    *"unittest test_other"*) read -r ready <"$BARRIER/go"; echo ready >"$BARRIER/scripts" ;;
-    *web_shards.py*) read -r ready <"$BARRIER/scripts"; echo ready >"$BARRIER/web" ;;
+    *go_test_partitioned.py*) meet='echo ready >"$BARRIER/go"; read -r ready <"$BARRIER/web"' ;;
+    *"unittest test_other"*) meet='read -r ready <"$BARRIER/go"; echo ready >"$BARRIER/scripts"' ;;
+    *web_shards.py*) meet='read -r ready <"$BARRIER/scripts"; echo ready >"$BARRIER/web"' ;;
   esac
+  if [ -n "$meet" ]; then
+    exec "$PYTHON" -c 'import os, signal, sys; signal.alarm(5); os.execl("/bin/sh", "sh", "-ec", sys.argv[1])' "$meet"
+  fi
 fi
 case "$*" in *web_shards.py*) eval "${MEANWHILE:-:}" ;; esac
 case "$*" in *"${FAIL:-no such script}"*) exit 1 ;; esac
@@ -58,7 +63,7 @@ class Repository(unittest.TestCase):
             (programs / name).chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.pop("PERSONA_TEST_GATE_HELD", None)
-        self.env.update(WORKERS="2", REASON="concurrency", TRACE="", PATH=f"{programs}:{self.env['PATH']}", PYTHON=sys.executable, HOME=str(self.root),
+        self.env.update(WORKERS="2", REASON="concurrency", TRACE="", BARRIER="", PATH=f"{programs}:{self.env['PATH']}", PYTHON=sys.executable, HOME=str(self.root),
                         PERSONA_TEST_GATE_LOCK=str(self.root / "gate.lock"),
                         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_AUTHOR_NAME="Test User", GIT_AUTHOR_EMAIL="test@example.com",
@@ -151,12 +156,24 @@ class GateRecordTests(Repository):
 
     def test_concurrency_classification_partitions_the_whole_list_once(self):
         trace = self.root / "calls"
-        done = self.gate(TRACE=str(trace), REASON="")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        calls = trace.read_text().splitlines()
-        self.assertEqual(sum("race_packages.py" in call for call in calls), 1)
-        self.assertEqual([call.split("30m ")[1] for call in calls if "go_test_partitioned" in call],
-                         ["-race ./busy", "./pure"])
+        for workers, slots in (("0", [("16", "-race ./busy"), ("16", "./pure")]),
+                               ("2", [("14", "-race ./busy"), ("2", "./pure")])):
+            with self.subTest(workers=workers):
+                trace.write_text("")
+                done = self.gate(TRACE=str(trace), REASON="", WORKERS=workers)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                calls = trace.read_text().splitlines()
+                self.assertEqual(sum("race_packages.py" in call for call in calls), 1)
+                got = [(call.split()[0], call.split("30m ")[1]) for call in calls if "go_test_partitioned" in call]
+                self.assertCountEqual(got, slots)
+                if workers == "0":
+                    self.assertEqual(got, slots)
+
+    def test_a_failed_plain_partition_cannot_record_a_pass(self):
+        failed = self.gate(REASON="", FAIL="./pure")
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertIn("go test failed", failed.stderr)
+        self.assertEqual(self.records(), [])
 
     def test_uncommitted_changes_are_tested_and_never_recorded(self):
         code, new = self.repo / "server/code.txt", self.repo / "server/new.txt"

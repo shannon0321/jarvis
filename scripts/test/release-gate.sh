@@ -66,8 +66,16 @@ go_suite() (
     plain=$(printf '%s\n' "$packages" | awk -v race="$race" 'BEGIN {
       n = split(race, names, "\n"); for (i = 1; i <= n; i++) seen[names[i]] = 1
     } !($0 in seen)') || exit 1
-    [ -z "$race" ] || step "go test -race" gotest -race $race
-    [ -z "$plain" ] || step "go test" gotest $plain
+    if [ "$workers" -gt 0 ] && [ "$go_p" -gt 1 ] && [ -n "$plain" ] && [ -n "$race" ]; then
+      # Share the package budget. Plain packages are short but add a tail after the last race test.
+      plain_slots=$(( (go_p + 7) / 8 ))
+      GO_TEST_P=$plain_slots timed "go test" gotest $plain & plain_pid=$!
+      GO_TEST_P=$((go_p - plain_slots)) step "go test -race" gotest -race $race
+      wait "$plain_pid" || fail "go test"
+    else
+      [ -z "$race" ] || step "go test -race" gotest -race $race
+      [ -z "$plain" ] || step "go test" gotest $plain
+    fi
   fi
   [ -z "$failed" ]
 )

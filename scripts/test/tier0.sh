@@ -42,7 +42,7 @@ gogate vet ./...
 whole="./internal/archguard ./internal/prompts ./internal/mcpserver"
 # Of the others run the tests that name a record or a size ceiling themselves, from their func line to the next: a new
 # one counts in any package. hub and assistant are always asked for theirs, so that losing them all is a failure.
-words='[Gg]olden|GOLDEN|WireSamples|ROUTE_SCOPES|spec(/|", ")fixtures|BytesBudget|AgyDeclareBytes'
+words='[Gg]olden|GOLDEN|WireSamples|ROUTE_SCOPES|spec(/|", ")fixtures|BytesBudget|AgyDeclareBytes|AllocsPerRun[(]'
 picked=$(cd server && find ./internal ./cmd -type f -name '*_test.go' -exec awk -v words="$words" -v whole=" $whole " '
         FNR == 1 || /^func / { test = "" }
         /^func Test/ { test = $2; sub(/[^A-Za-z0-9_].*/, "", test) }

@@ -112,6 +112,7 @@ func acceptedWithPull(t *testing.T, args bool, state *string) (*Service, *watchS
 func TestAnAcceptedTodosOpenRequestIsWatchedPastItsClosureAndToldOncePerState(t *testing.T) {
 	state := `{"state":"open","review":"pending"}`
 	s, st, todo, probes := acceptedWithPull(t, true, &state)
+	holdDigests(s) // inspect each queued update before the background dispatcher consumes it
 	ctx := context.Background()
 	s.watchDelivery(ctx, todo)
 	s.watchDelivery(ctx, todo) // accepted again after a reopen: still one watch
