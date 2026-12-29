@@ -88,15 +88,16 @@ export function answeredItems(it: FeedItem): AnsweredItem[] {
 }
 
 /** Upserts from either feed reader share a stable identity and retain a published transcript anchor. */
-export function mergeInto(list: FeedItem[], items: FeedItem[]): FeedItem[] {
+export function mergeInto(list: FeedItem[], items: FeedItem[], pushed?: ReadonlySet<string>): FeedItem[] {
   if (!items.length) return list;
   const byId = new Map(list.map((item) => [item.id, item]));
   let changed = false;
   for (const item of items) {
     const previous = byId.get(item.id);
-    const after_seq = item.after_seq ?? previous?.after_seq;
-    if (previous && after_seq === previous.after_seq && JSON.stringify(previous.body) === JSON.stringify(item.body)) continue;
-    byId.set(item.id, after_seq === item.after_seq ? item : { ...item, after_seq });
+    const [newer, older]: [FeedItem, FeedItem | undefined] = previous && pushed?.has(item.id) ? [previous, item] : [item, previous];
+    const after_seq = newer.after_seq ?? older?.after_seq;
+    if (previous && after_seq === previous.after_seq && (newer === previous || JSON.stringify(previous.body) === JSON.stringify(newer.body))) continue;
+    byId.set(item.id, after_seq === newer.after_seq ? newer : { ...newer, after_seq });
     changed = true;
   }
   return changed ? [...byId.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id)) : list;
