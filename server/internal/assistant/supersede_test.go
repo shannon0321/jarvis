@@ -132,7 +132,7 @@ func TestSupersedeRefusesWhatIsNotTheCallersToReplace(t *testing.T) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
 	}
-	twice := s.supersedeProblems(ctx, "conv1", []PlanTask{{Supersedes: "todo_mine"}, {Supersedes: "todo_mine"}})
+	twice := s.supersedeProblems(ctx, "conv1", []PlanTask{{Supersedes: "todo_mine"}, {Supersedes: "todo_mine"}}, nil)
 	if len(twice) != 1 || !strings.Contains(twice[0].Error(), "task 2: supersedes todo_mine: another task") {
 		t.Fatalf("two tasks replacing one to-do: %v", twice)
 	}

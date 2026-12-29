@@ -249,7 +249,8 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 	if !s.a2aAllowed(ctx, cfg, to) {
 		return nil, errA2AUnavailable
 	}
-	return s.a2aStore(ctx, st, c, to, a.Prompt, start, keys[0])
+	m, _, err := s.a2aStore(ctx, st, c, to, a.Prompt, start, keys[0])
+	return m, err
 }
 
 // spawnRole is the derived role a new peer of caller on machine is born with, "" for none.
@@ -413,14 +414,11 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 		if s.clock.Now().Sub(m.Attempted) <= s.startTimeout() {
 			return nil
 		}
-		// Settled here, after the caller's wait is over: a failure is sent to it as a notice.
-		if sess, ok, _ := s.nodes.Session(ctx, m.TargetMachine, m.TargetSession); ok {
-			return s.a2aLaunched(ctx, st, m, sess, sess.StartError != "", nil, true)
+		sess, ok, err := s.nodes.Session(ctx, m.TargetMachine, m.TargetSession)
+		if err != nil || !ok || sess.SessionID != m.TargetSession {
+			sess = proto.Session{}
 		}
-		if s.clock.Now().Sub(m.Attempted) > s.startTimeout()+time.Minute {
-			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, nil, true) // no answer and no session: unknown
-		}
-		return nil
+		return s.a2aLaunched(ctx, st, m, sess, nil, true)
 	}
 	dev, ok := s.machines.Resolve(ctx, m.TargetMachine)
 	if !ok || !dev.Online && !dev.Reachable {
@@ -436,17 +434,17 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 		caller, _ := s.a2aListed(ctx, m.source())
 		current, err := s.resolveRun(ctx, m.Start, caller)
 		if err != nil {
-			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, err, false)
+			return s.a2aLaunched(ctx, st, m, proto.Session{}, err, false)
 		}
 		if run.Launcher != "" && !run.sameSelection(current) {
-			return s.a2aLaunched(ctx, st, m, proto.Session{}, true, errors.New("The active tier changed while the Agent was queued; call a2a_create again."), false)
+			return s.a2aLaunched(ctx, st, m, proto.Session{}, errors.New("The active tier changed while the Agent was queued; call a2a_create again."), false)
 		}
 		run = current
 	}
 	named := Named{Model: m.Start.Model != "" || m.Start.Tier != "" && run.Model != "",
 		Launcher: m.Start.Launcher != "", ByMain: m.Start.ByMain}
 	if err := s.launches.Prepare(ctx, dev, run, named, request); err != nil {
-		return s.a2aLaunched(ctx, st, m, proto.Session{}, true, err, false)
+		return s.a2aLaunched(ctx, st, m, proto.Session{}, err, false)
 	}
 	if request["host"] == proto.HostAgy {
 		m.TargetSession = "agy-" + m.TargetSession
@@ -477,14 +475,14 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 		if told != nil && !definite {
 			told(target)
 		}
-		if out.Session.SessionID == "" && !definite {
-			return // unknown: the worker settles it from the computer's session list
+		if !definite && (err != nil || out.Session.SessionID == "" && out.Session.StartError == "") {
+			return // the worker checks the reserved session and opening input
 		}
 		keep, stop := s.clock.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()
 		latest, readErr := decodeMessage(st.A2AGet(keep, msgID))
 		if readErr == nil && latest != nil && latest.Start.Pending && !latest.settled() {
-			if err := s.a2aLaunched(keep, st, latest, out.Session, definite, err, false); err != nil {
+			if err := s.a2aLaunched(keep, st, latest, out.Session, err, false); err != nil {
 				s.logf("A2A launch %s: %v", msgID, err)
 			}
 		}
@@ -493,21 +491,15 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 	return nil
 }
 
-// a2aNotStarted is why a launch did not start: the node's or the manager's refusal, or the error its launcher stopped
-// with, so that the caller can start it another way. Only a start whose outcome is unknown says that Persona could
-// not confirm it.
-func a2aNotStarted(why string) string {
-	if why = textfmt.OneLine(why); why == "" {
-		return "Persona could not confirm the Agent started."
+// A session found after a lost reply still gets its completion watch. Only
+// the opening input's echo proves delivery in that session.
+func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session proto.Session, cause error, late bool) error {
+	failed := cause != nil || session.StartError != ""
+	unconfirmed := late && !failed && !s.a2aEchoed(ctx, m.target(), a2aDeliveryID(m.ID))
+	if unconfirmed && s.clock.Now().Sub(m.Attempted) < s.startTimeout()+time.Minute {
+		return nil
 	}
-	return "The Agent did not start: " + textfmt.Clip(why, 1000)
-}
-
-// a2aLaunched records the session or failure (a nil cause is possible when discovering the outcome later). A failure
-// reaches the caller as a notice when it stopped waiting (Start.Detached) or the outcome came late (after its wait
-// ended for sure); a caller still waiting reads it in its answer. A save that meets a change made meanwhile (a caller
-// detaching) reads the message again and records the same outcome.
-func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session proto.Session, failed bool, cause error, late bool) error {
+	target := m.target()
 	var why string
 	var refusal *startRefusal
 	if failed {
@@ -515,37 +507,45 @@ func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session 
 		if cause != nil {
 			why = cause.Error()
 		}
-		why = a2aNotStarted(why)
+		why = "The Agent did not start: " + textfmt.Clip(textfmt.OneLine(why), 1000)
 		if code, details := contextpolicy.ErrorDetails(cause); code != "" {
 			refusal = &startRefusal{Code: code, Details: details}
 		}
+	} else if session.SessionID != "" || !unconfirmed {
+		target.Session = cmp.Or(session.SessionID, target.Session)
+		if s.watchOpening != nil && !s.alreadyReplied(target, m.source(), m.Created) {
+			if err := s.watchOpening(ctx, m.ID, m.source(), target); err != nil {
+				s.logf("A2A opening watch %s: %v", m.ID, err)
+				why = "completion watch registration failed"
+			}
+		}
 	}
+	// Detaching the caller can change the revision while the launch is in flight.
 	for range 5 {
 		m.Start.Pending = false
 		m.Start.Refusal = refusal
+		m.TargetSession = target.Session
+		m.Start.Title, m.Start.Ran = session.Title, session.Launcher
 		var err error
 		switch {
-		case failed && (late || m.Start.Detached):
-			err = s.fail(ctx, st, m, why)
 		case failed:
-			m.State, m.Why = a2aFailed, why
-			err = s.save(ctx, st, m, 0)
+			err = s.fail(ctx, st, m, why)
+		case unconfirmed:
+			err = s.saveReceipt(ctx, st, m, proto.InputReceipt{State: proto.InputUnconfirmed})
 		default:
-			m.TargetSession = session.SessionID
-			m.Start.Title, m.Start.Ran = session.Title, session.Launcher
-			m.State, m.Why = a2aDelivered, ""
-			if session.StartError == "" && s.watchOpening != nil && !s.alreadyReplied(m.target(), m.source(), m.Created) {
-				if watchErr := s.watchOpening(ctx, m.ID, m.source(), m.target()); watchErr != nil {
-					s.logf("A2A opening watch %s: %v", m.ID, watchErr)
-					m.Why = "completion watch registration failed"
-				}
-			}
+			m.State, m.Why = a2aDelivered, why
 			err = s.save(ctx, st, m, 0)
 		}
-		if !errors.Is(err, errA2AConflict) {
-			if err == nil && !failed && s.launchConfirmed != nil {
+		if err == nil {
+			if !failed && session.SessionID != "" && s.launchConfirmed != nil {
 				s.launchConfirmed(ctx, m.TargetMachine, session)
 			}
+			if unconfirmed || failed && (late || m.Start.Detached) {
+				return s.a2aBounce(ctx, st, m)
+			}
+			return nil
+		}
+		if !errors.Is(err, errA2AConflict) {
 			return err
 		}
 		latest, readErr := decodeMessage(st.A2AGet(ctx, m.ID))

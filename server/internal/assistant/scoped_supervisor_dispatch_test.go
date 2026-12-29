@@ -207,6 +207,7 @@ func TestScopedSupervisorDispatchRefusesWithoutWrites(t *testing.T) {
 	}{
 		{name: "foreign parent", parent: other.ID, problem: "part_of"},
 		{name: "parent title", parent: root.Title, problem: "todo_ ID"},
+		{name: "title with group", parent: "New goal", group: "Topic", problem: "todo_ ID"},
 		{name: "closed parent", parent: closed.ID, problem: "is closed"},
 		{name: "leaf parent cannot redirect", parent: piece.ID, problem: "nest at most"},
 		{name: "group under group", group: "Another topic", problem: "group requires"},

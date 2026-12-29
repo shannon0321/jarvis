@@ -239,7 +239,13 @@ func (t Todo) AgentAborted(machineID, sessionID string) bool {
 // NeedsAcceptance reports whether t's open work closes only by an acceptance: it was handed out, planned or given
 // criteria, or an Agent works or worked on it. A ledger alone (a wait on a personal to-do) is no such work.
 func (t Todo) NeedsAcceptance() bool {
-	return t.DoneAt == nil && t.Supervision != nil && (t.Origin != "" || t.PlanID != "" || len(t.Supervision.DoneWhen) > 0 ||
+	if t.DoneAt != nil {
+		return false
+	}
+	if _, seated := t.SupervisorAgent(); seated {
+		return true
+	}
+	return t.Supervision != nil && (t.Origin != "" || t.PlanID != "" || len(t.Supervision.DoneWhen) > 0 ||
 		slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.DismissedAt == nil }))
 }
 

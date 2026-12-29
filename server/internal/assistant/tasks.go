@@ -196,8 +196,8 @@ type PlanTask struct {
 	Queue *TaskQueue `json:"queue,omitempty"`
 
 	// RepoHint is task_plan's repo. StandingRepos, Rules and Catalog are the repositories recognized for the task, the
-	// names of the owner's rules and the L1 catalog entity IDs it is handed (assistant/knowledge); rulesReceipt is what
-	// task_plan's answer says of them.
+	// names of the owner's rules and the L1 catalog entity IDs it is handed (assistant/knowledge); rulesReceipt groups
+	// the tasks handed the same rules in task_plan's answer.
 	RepoHint      string   `json:"repo_hint,omitempty"`
 	StandingRepos []string `json:"standing_repos,omitempty"`
 	Rules         []string `json:"rules,omitempty"`
@@ -403,6 +403,10 @@ func (s *Service) invalidatePlanHistory() {
 }
 
 func (s *Service) savePlan(ctx context.Context, p *TaskPlan) error {
+	return s.savePlanWithTodos(ctx, p, db.TaskPlanTree{})
+}
+
+func (s *Service) savePlanWithTodos(ctx context.Context, p *TaskPlan, tree db.TaskPlanTree) error {
 	st := s.store()
 	if st == nil {
 		s.tasks.mu.Lock()
@@ -412,7 +416,7 @@ func (s *Service) savePlan(ctx context.Context, p *TaskPlan) error {
 	}
 	raw, _ := json.Marshal(p.Tasks)
 	err := s.taskWorkflow.SavePlan(ctx, db.TaskPlanRow{ID: p.ID, Conversation: p.Conversation, Tasks: raw, State: p.State,
-		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt})
+		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}, tree)
 	if err == nil {
 		s.invalidatePlanHistory()
 	}

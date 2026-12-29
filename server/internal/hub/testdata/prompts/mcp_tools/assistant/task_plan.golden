@@ -10,13 +10,13 @@
     "properties": {
       "part_of": {
         "type": "string",
-        "description": "Parent or prior todo_ ID or title. Omit for standalone."
+        "description": "Parent or prior todo_ ID, or goal title. Omit for standalone."
       },
       "group": {
         "type": "string",
         "maxLength": 256,
         "pattern": "\\S",
-        "description": "Topic under part_of."
+        "description": "Create or reuse a topic even for one task. Requires an open root ID in part_of or, for Main, a goal title."
       },
       "room_id": {
         "type": "string",

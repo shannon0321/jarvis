@@ -503,7 +503,6 @@ func TestCompletedParentAfterSubtaskReplacementKeepsReviewGate(t *testing.T) {
 	env := newTodoEnv(t, todoTestDB(t))
 	s, ctx := env.s, t.Context()
 	root := requestTestSetup(t, env)
-	offset := closeoutClock(s)
 	failed := requestTestPiece(t, s, root, "Build the package")
 	if err := s.failTodo(ctx, failed.ID, "synthetic start failure"); err != nil {
 		t.Fatal(err)
@@ -521,10 +520,12 @@ func TestCompletedParentAfterSubtaskReplacementKeepsReviewGate(t *testing.T) {
 	if _, err := s.editTodo(ctx, replacement.ID, db.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
-	*offset = 2 * time.Minute
 	s.sweepParentCloseout(ctx)
-	if parent := todoNow(s, root.ID); parent.DoneAt == nil || parent.Cancelled() {
-		t.Fatalf("parent did not close after replacement: %+v", parent)
+	if todoNow(s, root.ID).DoneAt != nil {
+		t.Fatal("the replacement closed its parent")
+	}
+	if _, err := s.editTodo(ctx, root.ID, dbTodoDoneEdit(true)); err != nil {
+		t.Fatal(err)
 	}
 	followup := batchTask("Check the package")
 	followup["after"] = []string{root.ID}
@@ -534,7 +535,7 @@ func TestCompletedParentAfterSubtaskReplacementKeepsReviewGate(t *testing.T) {
 		t.Fatalf("closed parent still blocks the ordinary follow-up: %v", s.unmetPrerequisites(ctx, PlanTask{TodoID: got.ID}))
 	}
 	if got := s.unaccepted(ctx, []string{root.ID}, true); !slices.Equal(got, []string{root.ID}) {
-		t.Fatalf("the parent's automatic close waived review: %v", got)
+		t.Fatalf("closing the parent waived review: %v", got)
 	}
 }
 

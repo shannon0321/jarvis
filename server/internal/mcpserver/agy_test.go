@@ -199,8 +199,9 @@ func TestAgyGatewayServesEagerDeclarationsOverStdio(t *testing.T) {
 	var reply struct {
 		Result struct {
 			Tools []struct {
-				Name string
-				Meta map[string]bool `json:"_meta"`
+				Name        string
+				InputSchema map[string]any
+				Meta        map[string]bool `json:"_meta"`
 			}
 		}
 		Error *rpcError
@@ -211,6 +212,10 @@ func TestAgyGatewayServesEagerDeclarationsOverStdio(t *testing.T) {
 	tools := reply.Result.Tools
 	if reply.Error != nil || len(tools) != 2 || tools[0].Name != "task_plan" || tools[1].Name != prompts.PersonaCall {
 		t.Fatalf("unexpected AGY tools/list response: %+v", reply)
+	}
+	var declared map[string]any
+	if err := json.Unmarshal(tool.InputSchema, &declared); err != nil || !reflect.DeepEqual(tools[0].InputSchema, declared) {
+		t.Fatalf("task_plan schema changed at the gateway: %v, %v", err, tools[0].InputSchema)
 	}
 	for _, tool := range tools {
 		if !tool.Meta["antigravity/alwaysLoad"] {

@@ -267,14 +267,3 @@ func (s *Service) taskRuntimeSettled(ctx context.Context, t Todo) bool {
 	agents, reached := s.taskAgentsReached(ctx, t)
 	return reached && taskAgentsSettled(t, s.rowsProven(agents))
 }
-
-// A turn that starts before this lock invalidates the judgment. One that starts
-// afterwards reopens the automatically closed task through taskWorking.
-func (s *Service) finishCurrentTask(ctx context.Context, id, reason string, work time.Time) (bool, error) {
-	s.tasks.completionMu.Lock()
-	defer s.tasks.completionMu.Unlock()
-	if !s.taskWorkCurrent(id, work) {
-		return false, nil
-	}
-	return s.autoDoneTodo(ctx, id, reason, work)
-}

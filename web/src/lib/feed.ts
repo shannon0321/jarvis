@@ -9,12 +9,12 @@ import { getState, onHubEvent, todosPushed } from "./store";
 import { applySnapshot } from "./assistant-views";
 import { readFeedCache } from "./feed-cache";
 import { readFeedPages, type FeedContinuation, type FeedReadFilter } from "./feed-reader";
-import { decodeFeedEvent, decodeFeedPage, decodePlanEvent, FEED_WINDOW_FEATURE } from "./feed-wire";
+import { decodeFeedEvent, decodeFeedPage, decodePlanEvent, FEED_WINDOW_FEATURE, type FeedPage } from "./feed-wire";
 import { ReadRetry, retryableRead } from "./read-retry";
 import { isResumed } from "./reconnect";
 import type { TaskBrief } from "./brief";
 import { todoLaunchState, type Todo, type TodoAsk } from "./todos";
-import { BUILTIN_MANAGER, conversationManager, defaultManager, itemHeaders, managerHeaderFor, noteConversation } from "./manager-choice";
+import { conversationManager, defaultManager, itemHeaders, managerHeaderFor, messageManager, noteConversation } from "./manager-choice";
 import { boolean, id, number, oneOf, record, shape, string } from "./wire-guards";
 
 export type TaskWorkspace = "new" | "none" | { existing: string } | { new: { branch?: string } }
@@ -275,286 +275,288 @@ export function feedToKeep(conversation: string): FeedItem[] | undefined {
   });
 }
 
-function received(items: FeedItem[], patch: Partial<FeedState> = {}) {
+function received(items: FeedItem[], plans = st.plans, conversation?: string, changes?: LiveChanges) {
   items = items.filter((it) => !deletedConversationID(it.conversation));
-  const feeds = { ...(patch.feeds ?? st.feeds) };
-  // one merge per conversation: merging item by item re-sorted the whole feed once per item of a 500-item page
+  const feeds = { ...st.feeds };
+  if (conversation) feeds[conversation] ??= [];
+  // Merge once per conversation so a page only sorts each feed once.
   const byConversation = new Map<string, FeedItem[]>();
   for (const it of items) {
     const group = byConversation.get(it.conversation);
     if (group) group.push(it);
     else byConversation.set(it.conversation, [it]);
   }
-  for (const [c, group] of byConversation) feeds[c] = mergeInto(feeds[c] ?? [], group);
-  set({ ...patch, feeds });
+  for (const [c, group] of byConversation) feeds[c] = mergeInto(feeds[c] ?? [], group, changes?.get(c)?.items);
+  set({ feeds, plans });
   if (items.some((i) => i.kind === "task" || i.kind === "receipt")) todosPushed();
 }
 
+type LiveChanges = Map<string, { items: Set<string>; plans: Set<string> }>;
+
 interface FeedRead {
+  manager: string;
   controller: AbortController;
   current: () => boolean;
-  again: boolean;
-  windowed: boolean;
   changes: LiveChanges;
-}
-
-interface LiveChanges {
-  items: Map<string, FeedItem>;
-  plans: Set<string>;
 }
 
 const FEED_WINDOW_LIMIT = 100;
 const FEED_OLDER_PAGES_CAP = 20;
 
-const reads = new Map<string, FeedRead>();
-const olderReads = new Map<string, AbortController>();
-const olderRetries = new Map<string, ReadRetry>();
-const retries = new Map<string, ReadRetry>();
-interface FeedProgress {
+interface FeedWindow {
+  next?: FeedContinuation;
+  coveredFrom?: number;
+  reading?: boolean;
+}
+
+// A cursor and the coverage it proves belong to one manager.
+interface FeedHistory {
   manager: string;
-  // The lower bound for a new snapshot comes from a completed HTTP traversal.
   since?: string;
   pending?: { position: FeedContinuation; latestAt?: string; changes: LiveChanges };
-  // Windowed descending history traversal (feed_window_v1):
-  windowed?: boolean;
-  olderCursor?: string;
-  olderSeen?: Set<string>;
-  olderExhausted?: boolean;
-  coveredFrom?: number;
+  window?: FeedWindow;
+}
+
+// The conversation keeps its demand and retry budgets while its owner is being resolved.
+interface FeedProgress {
+  conversation: string;
+  endpoint: string;
+  owner: () => string;
+  current: () => boolean;
+  active: Set<FeedRead>;
+  foreground?: { read: FeedRead; again: boolean; windowed: boolean };
+  retry: ReadRetry;
+  olderRetry: ReadRetry;
+  history?: FeedHistory;
   wantFrom?: number;
 }
 const progressByConversation = new Map<string, FeedProgress>();
 
-function changesDuringRead(conversation: string): LiveChanges | undefined {
-  return reads.get(conversation)?.changes ?? progressByConversation.get(conversation)?.pending?.changes;
+function stopReads(progress: FeedProgress) {
+  for (const read of progress.active) read.controller.abort();
+  progress.retry.stop();
+  progress.olderRetry.stop();
 }
 
-function needsMoreOlder(progress: FeedProgress | undefined): progress is FeedProgress & { wantFrom: number } {
-  return Boolean(progress?.windowed && !progress.olderExhausted && progress.olderCursor
-    && progress.wantFrom !== undefined
-    && (progress.coveredFrom === undefined || !(progress.coveredFrom < progress.wantFrom)));
+function conversationOwner(conversation: string) {
+  const noted = conversationManager(conversation);
+  if (noted) return noted;
+  for (const list of Object.values(getState().sessions)) {
+    const session = list.find((s) => s.session_id === conversation);
+    if (session) return session.manager;
+  }
+}
+
+function feedProgress(conversation: string): FeedProgress {
+  const account = credentialOwner();
+  const previous = progressByConversation.get(conversation);
+  if (previous?.current()) return previous;
+  if (previous) stopReads(previous);
+  const scope = conversationDeletionScope();
+  const endpoint = `/assistant/conversations/${enc(conversation)}/feed`;
+  const progress: FeedProgress = {
+    conversation, endpoint, active: new Set(), retry: new ReadRetry(), olderRetry: new ReadRetry(),
+    owner: () => conversationOwner(conversation) ?? managerHeaderFor(endpoint) ?? defaultManager(),
+    current: () => scope === conversationDeletionScope() && account === credentialOwner() && progressByConversation.get(conversation) === progress,
+  };
+  progressByConversation.set(conversation, progress);
+  return progress;
+}
+
+function startRead(progress: FeedProgress, manager: string, changes: LiveChanges = new Map()): FeedRead {
+  const controller = new AbortController();
+  const read = { manager, controller, changes, current: () => !controller.signal.aborted && progress.current() && manager === progress.owner() };
+  progress.active.add(read);
+  return read;
+}
+
+function readOptions(read: FeedRead) {
+  return { headers: itemHeaders(read.manager), signal: read.controller.signal, isAuthContextCurrent: read.current };
+}
+
+// The hub routes an unaddressed request by conversation even before the roster tells us its owner.
+// A legacy foreground page can also publish rows into another conversation.
+function recordPush(conversation: string, kind: "items" | "plans", id: string) {
+  function mark(changes: LiveChanges) {
+    let rows = changes.get(conversation);
+    if (!rows) changes.set(conversation, rows = { items: new Set(), plans: new Set() });
+    rows[kind].add(id);
+  }
+  for (const progress of progressByConversation.values()) {
+    if (progress.conversation === conversation) {
+      for (const read of progress.active) mark(read.changes);
+    } else if (progress.foreground) {
+      mark(progress.foreground.read.changes);
+    }
+    const pending = progress.history?.pending;
+    if (pending && (progress.conversation === conversation || pending.position.mode === "legacy")) mark(pending.changes);
+  }
+}
+
+function needsMoreOlder(progress: FeedProgress): progress is FeedProgress & { wantFrom: number; history: FeedHistory & { window: FeedWindow } } {
+  const window = progress.history?.window;
+  const { wantFrom } = progress;
+  return !!window?.next && wantFrom !== undefined && (window.coveredFrom === undefined || window.coveredFrom >= wantFrom);
 }
 
 onCredentialChange(() => {
-  for (const read of reads.values()) read.controller.abort();
-  reads.clear();
-  for (const ctl of olderReads.values()) ctl.abort();
-  olderReads.clear();
-  for (const retry of olderRetries.values()) retry.stop();
-  olderRetries.clear();
-  for (const retry of retries.values()) retry.stop();
-  retries.clear();
+  for (const progress of progressByConversation.values()) stopReads(progress);
   progressByConversation.clear();
   if (Object.keys(st.feeds).length || Object.keys(st.plans).length) {
     set({ feeds: keptFeeds(), plans: {} });
   }
 });
 
-/** A conversation's feed: what came since the newest item it has. A read asked for while one is out runs once more
- *  after it (a reconnect's hello during the first read on open was dropped, and what was pushed meanwhile stayed missing). */
+/** A reconnect during a read queues one more catch-up from the completed HTTP window. */
 export async function loadFeed(conversation: string) {
   if (deletedConversationID(conversation)) return;
-  let retry = retries.get(conversation);
-  if (!retry) retries.set(conversation, retry = new ReadRetry());
-  retry.reset();
-  await readFeed(conversation, retry);
+  const progress = feedProgress(conversation);
+  progress.retry.reset();
+  await readFeed(progress);
 }
 
-async function readFeed(conversation: string, retry: ReadRetry) {
-  const account = credentialOwner();
-  const previous = reads.get(conversation);
-  if (previous?.current()) {
-    previous.again = true;
+async function readFeed(progress: FeedProgress): Promise<void> {
+  if (progress.foreground?.read.current()) {
+    progress.foreground.again = true;
     return;
   }
-  previous?.controller.abort();
-  const controller = new AbortController();
-  const scope = conversationDeletionScope();
-  const read: FeedRead = {
-    controller, again: false, windowed: getState().features.includes(FEED_WINDOW_FEATURE), changes: { items: new Map(), plans: new Set() },
-    current: () => !controller.signal.aborted && scope === conversationDeletionScope() && account === credentialOwner(),
-  };
-  reads.set(conversation, read);
-  try {
-    do {
-      read.again = false;
-      if (!await receiveFeedPages(conversation, read)) break;
-      retry.reset();
-    } while (read.again && read.current());
-  } catch (error) {
-    // The transport records these failures. The rest of the chat can render without this read, which comes again by
-    // itself: the manager is away after each release, and no hello tells an open page that it is back.
-    if (!(error instanceof ApiError || error instanceof HubTimeoutError || isAbort(error) || isTransient(error))) throw error;
-    if (read.current() && retryableRead(error)) retry.later(() => void readFeed(conversation, retry));
-  } finally {
-    if (reads.get(conversation) === read) reads.delete(conversation);
+  const { retry } = progress;
+  while (progress.current()) {
+    const manager = progress.owner();
+    if (progress.history?.manager !== manager) {
+      for (const active of progress.active) {
+        if (active.manager !== manager) active.controller.abort();
+      }
+      progress.history = { manager };
+    }
+    const history = progress.history;
+    const read = startRead(progress, manager, history.pending?.changes);
+    const foreground = { read, again: false, windowed: getState().features.includes(FEED_WINDOW_FEATURE) };
+    progress.foreground = foreground;
+    let complete = false;
+    try {
+      complete = await receiveFeedPages(progress, history, read, foreground.windowed);
+    } catch (error) {
+      // The manager can be away after a release without another hello to trigger a read.
+      if (!(error instanceof ApiError || error instanceof HubTimeoutError || isAbort(error) || isTransient(error))) throw error;
+      if (read.current() && retryableRead(error)) retry.later(() => void readFeed(progress));
+    } finally {
+      progress.active.delete(read);
+      if (progress.foreground === foreground) progress.foreground = undefined;
+    }
+    if (read.controller.signal.aborted) return;
+    if (manager !== progress.owner()) continue;
+    if (!complete) return;
+    retry.reset();
+    if (!foreground.again) return;
   }
 }
 
-function feedOwner(conversation: string, endpoint: string) {
-  const owner = conversationManager(conversation)
-    ?? Object.values(getState().sessions).flat().find((s) => s.session_id === conversation)?.manager
-    ?? managerHeaderFor(endpoint);
-  return { owner, manager: owner ?? defaultManager() };
-}
-
-function mergeFeedPagePlans(conversation: string, manager: string, plansIn: readonly TaskPlan[], snapshot: boolean, skip?: ReadonlySet<string>): Record<string, TaskPlan> | undefined {
-  if (!plansIn.length) return undefined;
-  const plans = { ...st.plans };
-  for (const plan of plansIn) {
-    if (deletedConversationID(plan.conversation) || (snapshot && plan.conversation !== conversation)
-      || skip?.has(plan.id)) continue;
+/** A push during this read owns its row. Coverage always uses the original HTTP timestamps. */
+function mergeFeedPage(progress: FeedProgress, read: FeedRead, page: FeedPage, scoped: boolean) {
+  const { conversation } = progress;
+  const { manager } = read;
+  const items = scoped ? page.items.filter((it) => it.conversation === conversation) : page.items;
+  const plans = page.plans.length ? { ...st.plans } : st.plans;
+  for (const plan of page.plans) {
+    if (deletedConversationID(plan.conversation) || (scoped && plan.conversation !== conversation)
+      || read.changes.get(plan.conversation)?.plans.has(plan.id)) continue;
     noteConversation(plan.conversation, manager);
     plans[plan.id] = { ...plan, manager };
   }
-  return plans;
+  received(items, plans, conversation, read.changes);
+  return items;
 }
 
-async function receiveFeedPages(conversation: string, read: FeedRead): Promise<boolean> {
-  const endpoint = `/assistant/conversations/${enc(conversation)}/feed`;
-  const { owner, manager } = feedOwner(conversation, endpoint);
-  const windowedCap = getState().features.includes(FEED_WINDOW_FEATURE);
-  read.windowed = windowedCap;
-  const previous = progressByConversation.get(conversation);
-  const progress: FeedProgress = previous?.manager === manager ? previous : { manager };
-  // Publish the progress entry before awaiting so concurrent loadOlderFeed calls record wantFrom on the same object.
-  progressByConversation.set(conversation, progress);
-  const { since, pending } = progress;
-  const initialWindowed = windowedCap && !since && !pending;
+async function receiveFeedPages(progress: FeedProgress, history: FeedHistory, read: FeedRead, windowed: boolean): Promise<boolean> {
+  const { conversation, endpoint } = progress;
+  const { since, pending } = history;
+  const initialWindowed = windowed && !since && !pending;
   const filter: FeedReadFilter | undefined = initialWindowed
     ? { order: "desc", kinds: DRAWN_FEED_KINDS, limit: FEED_WINDOW_LIMIT, slim: true, maxPages: 1 }
-    : windowedCap
-      ? { kinds: DRAWN_FEED_KINDS, slim: true }
-      : undefined;
-  const options = { headers: itemHeaders(owner), signal: read.controller.signal, isAuthContextCurrent: read.current, filter };
-  progress.pending = undefined;
-  read.changes = pending?.changes ?? { items: new Map(), plans: new Set() };
+    : windowed ? { kinds: DRAWN_FEED_KINDS, slim: true } : undefined;
+  const options = { ...readOptions(read), filter };
+  history.pending = undefined;
   let latestAt = pending?.latestAt;
-  for await (const { page, snapshot, complete, resume } of readFeedPages(endpoint, since, options, pending?.position)) {
+  for await (const { page, snapshot, next, limited } of readFeedPages(endpoint, since, options, pending?.position)) {
     if (!read.current()) return false;
-    const items = snapshot ? page.items.filter((item) => item.conversation === conversation) : page.items;
-    let oldestMs: number | undefined;
+    const items = mergeFeedPage(progress, read, page, snapshot);
     for (const item of items) {
-      const ms = Date.parse(item.at);
-      if (item.conversation === conversation && (!latestAt || ms >= Date.parse(latestAt))) latestAt = item.at;
-      if (Number.isFinite(ms) && (oldestMs === undefined || ms < oldestMs)) oldestMs = ms;
+      if (item.conversation === conversation && (!latestAt || Date.parse(item.at) >= Date.parse(latestAt))) latestAt = item.at;
     }
-    const plans = mergeFeedPagePlans(conversation, manager, page.plans, snapshot, read.changes.plans);
-    received(items.map((item) => {
-      const live = item.conversation === conversation ? read.changes.items.get(item.id) : undefined;
-      return live ? { ...live, after_seq: live.after_seq ?? item.after_seq } : item;
-    }), {
-      feeds: st.feeds[conversation] ? st.feeds : { ...st.feeds, [conversation]: [] },
-      plans: plans ?? st.plans,
-    });
     applySnapshot(conversation, page);
-    if (initialWindowed && page.order === "desc") {
-      const current = progressByConversation.get(conversation);
-      if (current && current !== progress && current.wantFrom !== undefined) {
-        progress.wantFrom = progress.wantFrom === undefined ? current.wantFrom : Math.min(progress.wantFrom, current.wantFrom);
-      }
-      progress.windowed = true;
-      if (latestAt) {
-        const next = new Date(Date.parse(latestAt) - 1).toISOString();
-        if (!progress.since || Date.parse(next) > Date.parse(progress.since)) progress.since = next;
-      }
-      if (!page.nextCursor) {
-        progress.olderCursor = undefined;
-        progress.olderExhausted = true;
-        progress.coveredFrom = Number.NEGATIVE_INFINITY;
-      } else {
-        progress.olderCursor = page.nextCursor;
-        progress.olderSeen = new Set([page.nextCursor]);
-        progress.olderExhausted = false;
-        progress.coveredFrom = oldestMs;
-      }
-      progressByConversation.set(conversation, progress);
-      if (needsMoreOlder(progress)) void loadOlderFeed(conversation, progress.wantFrom);
+    if (initialWindowed && snapshot && page.order === "desc") {
+      history.window = { next };
+      coverOlder(history.window, items);
+    } else if (next) {
+      if (!limited) continue;
+      history.pending = { position: next, latestAt, changes: read.changes };
       return true;
     }
-    if (resume) {
-      progress.pending = { position: resume, latestAt, changes: read.changes };
-      progressByConversation.set(conversation, progress);
-      return true;
-    }
-    if (complete) {
-      // Keep the final timestamp in the next snapshot's window. The server's since filter is exclusive.
-      const next = latestAt && (snapshot ? new Date(Date.parse(latestAt) - 1).toISOString() : latestAt);
-      if (next && (!since || Date.parse(next) > Date.parse(since))) progress.since = next;
-      progressByConversation.set(conversation, progress);
-      if (needsMoreOlder(progress)) void loadOlderFeed(conversation, progress.wantFrom);
-      return true;
-    }
+    // Include ties at the last timestamp in the next snapshot's exclusive since filter.
+    const from = latestAt && (snapshot ? new Date(Date.parse(latestAt) - 1).toISOString() : latestAt);
+    if (from && (!since || Date.parse(from) > Date.parse(since))) history.since = from;
+    if (needsMoreOlder(progress)) void loadOlderFeed(conversation, progress.wantFrom);
+    return true;
   }
   return false;
+}
+
+function coverOlder(window: FeedWindow, items: readonly FeedItem[]) {
+  for (const item of items) {
+    const at = Date.parse(item.at);
+    if (window.coveredFrom === undefined || at < window.coveredFrom) window.coveredFrom = at;
+  }
 }
 
 /** Pages backwards through Main's feed under `feed_window_v1` only as far as the loaded transcript (`targetFromMs`). */
 export async function loadOlderFeed(conversation: string, targetFromMs: number): Promise<void> {
   if (deletedConversationID(conversation)) return;
-  const endpoint = `/assistant/conversations/${enc(conversation)}/feed`;
-  const { owner, manager } = feedOwner(conversation, endpoint);
-  const existing = progressByConversation.get(conversation);
-  const progress: FeedProgress = existing?.manager === manager ? existing : { manager };
-  progress.wantFrom = progress.wantFrom === undefined ? targetFromMs : Math.min(progress.wantFrom, targetFromMs);
-  progressByConversation.set(conversation, progress);
-  if (!getState().features.includes(FEED_WINDOW_FEATURE)) return;
-  if (!needsMoreOlder(progress)) return;
-  if (olderReads.has(conversation)) return;
+  const progress = feedProgress(conversation);
+  progress.wantFrom = Math.min(progress.wantFrom ?? targetFromMs, targetFromMs);
+  if (!getState().features.includes(FEED_WINDOW_FEATURE) || !progress.history) return;
+  if (progress.history.manager !== progress.owner()) return readFeed(progress);
+  if (!needsMoreOlder(progress) || progress.history.window.reading) return;
 
-  let retry = olderRetries.get(conversation);
-  if (!retry) olderRetries.set(conversation, retry = new ReadRetry());
-
-  const account = credentialOwner();
-  const scope = conversationDeletionScope();
-  const controller = new AbortController();
-  const current = () => !controller.signal.aborted && scope === conversationDeletionScope() && account === credentialOwner();
-  olderReads.set(conversation, controller);
+  const { history, olderRetry } = progress;
+  const { window } = history;
+  const read = startRead(progress, history.manager);
+  const options = { ...readOptions(read), filter: { slim: true, maxPages: FEED_OLDER_PAGES_CAP } };
+  window.reading = true;
   try {
-    for (let step = 0; step < FEED_OLDER_PAGES_CAP && current(); step++) {
-      const cursor = progress.olderCursor;
-      if (!cursor || progress.olderExhausted) break;
-      if (progress.coveredFrom !== undefined && progress.wantFrom !== undefined && progress.coveredFrom < progress.wantFrom) break;
-      const raw = await api<unknown>(`${endpoint}?cursor=${enc(cursor)}&slim=1`, { headers: itemHeaders(owner), signal: controller.signal });
-      if (!current()) return;
-      const page = decodeFeedPage(raw);
-      if (!page) return;
-      const items = page.items.filter((item) => item.conversation === conversation);
-      let oldestMs = progress.coveredFrom;
-      for (const item of items) {
-        const ms = Date.parse(item.at);
-        if (Number.isFinite(ms) && (oldestMs === undefined || ms < oldestMs)) oldestMs = ms;
-      }
-      const liveChanges = changesDuringRead(conversation);
-      const plans = mergeFeedPagePlans(conversation, manager, page.plans, true, liveChanges?.plans);
-      received(items.map((item) => {
-        const live = liveChanges?.items.get(item.id);
-        return live ? { ...live, after_seq: live.after_seq ?? item.after_seq } : item;
-      }), {
-        feeds: st.feeds[conversation] ? st.feeds : { ...st.feeds, [conversation]: [] },
-        plans: plans ?? st.plans,
-      });
-      retry.reset();
-      if (!page.nextCursor) {
-        progress.olderCursor = undefined;
-        progress.olderExhausted = true;
-        progress.coveredFrom = Number.NEGATIVE_INFINITY;
-        break;
-      }
-      const seen = progress.olderSeen ?? (progress.olderSeen = new Set());
-      if (seen.has(page.nextCursor)) break;
-      seen.add(page.nextCursor);
-      progress.olderCursor = page.nextCursor;
-      progress.coveredFrom = oldestMs;
+    for await (const { page, next } of readFeedPages(progress.endpoint, undefined, options, window.next)) {
+      if (!read.current() || progress.history.window !== window) break;
+      coverOlder(window, mergeFeedPage(progress, read, page, true));
+      window.next = next;
+      olderRetry.reset();
+      if (!needsMoreOlder(progress)) break;
     }
   } catch (error) {
     if (!(error instanceof ApiError || error instanceof HubTimeoutError || isAbort(error) || isTransient(error))) throw error;
-    if (current() && retryableRead(error) && needsMoreOlder(progress)) {
+    if (read.current() && retryableRead(error) && needsMoreOlder(progress)) {
       const want = progress.wantFrom;
-      retry.later(() => void loadOlderFeed(conversation, want));
+      olderRetry.later(() => { if (progress.current()) void loadOlderFeed(conversation, want); });
     }
   } finally {
-    if (olderReads.get(conversation) === controller) olderReads.delete(conversation);
+    window.reading = false;
+    progress.active.delete(read);
+  }
+  if (progress.current() && progress.history === history && history.manager !== progress.owner()) await readFeed(progress);
+}
+
+async function readTargetedFeed(conversation: string, query: string) {
+  const progress = feedProgress(conversation);
+  const read = startRead(progress, progress.owner());
+  try {
+    const raw = await api<unknown>(`${progress.endpoint}?${query}`, readOptions(read));
+    if (!read.current()) return;
+    const page = decodeFeedPage(raw);
+    if (!page || (!page.items.length && !page.plans.length)) return;
+    return mergeFeedPage(progress, read, page, true);
+  } catch (error) {
+    if (!(error instanceof ApiError || error instanceof HubTimeoutError || isAbort(error) || isTransient(error))) throw error;
+  } finally {
+    progress.active.delete(read);
   }
 }
 
@@ -562,20 +564,7 @@ export async function loadOlderFeed(conversation: string, targetFromMs: number):
 export async function loadFeedNotices(conversation: string): Promise<void> {
   if (deletedConversationID(conversation)) return;
   if (!getState().features.includes(FEED_WINDOW_FEATURE)) return loadFeed(conversation);
-  const endpoint = `/assistant/conversations/${enc(conversation)}/feed`;
-  const { owner } = feedOwner(conversation, endpoint);
-  const account = credentialOwner();
-  const scope = conversationDeletionScope();
-  try {
-    const raw = await api<unknown>(`${endpoint}?paginate=1&order=desc&limit=${FEED_WINDOW_LIMIT}&kinds=notice&slim=1`, { headers: itemHeaders(owner) });
-    if (account !== credentialOwner() || scope !== conversationDeletionScope()) return;
-    const page = decodeFeedPage(raw);
-    if (!page) return;
-    const items = page.items.filter((item) => item.conversation === conversation);
-    if (items.length) received(items);
-  } catch (error) {
-    if (!(error instanceof ApiError || error instanceof HubTimeoutError || isAbort(error) || isTransient(error))) throw error;
-  }
+  await readTargetedFeed(conversation, `paginate=1&order=desc&limit=${FEED_WINDOW_LIMIT}&kinds=notice&slim=1`);
 }
 
 /** Looks up the dispatch feed item(s) for an Agent/task on the hub when outside the loaded feed window. */
@@ -589,74 +578,48 @@ export async function lookupDispatchFeed(
   if (target.planId) params.set("plan_id", target.planId);
   if (target.sessionId) params.set("agent", target.sessionId);
   if (params.size === 1) return undefined;
-  const endpoint = `/assistant/conversations/${enc(conversation)}/feed`;
-  const { owner, manager } = feedOwner(conversation, endpoint);
-  const account = credentialOwner();
-  const scope = conversationDeletionScope();
-  try {
-    const raw = await api<unknown>(`${endpoint}?${params}`, { headers: itemHeaders(owner) });
-    if (account !== credentialOwner() || scope !== conversationDeletionScope()) return undefined;
-    const page = decodeFeedPage(raw);
-    if (!page) return undefined;
-    const items = page.items.filter((item) => item.conversation === conversation);
-    const plans = mergeFeedPagePlans(conversation, manager, page.plans, true);
-    if (items.length || plans) {
-      received(items, {
-        feeds: st.feeds[conversation] ? st.feeds : { ...st.feeds, [conversation]: [] },
-        plans: plans ?? st.plans,
-      });
-    }
-    return items.find((it) => it.kind === "routed" && target.sessionId && it.body?.new_agent === target.sessionId)
-      ?? (target.planId ? items.find((it) => it.kind === "plan" && it.ref === target.planId) : undefined)
-      ?? (target.todoId ? items.find((it) => it.kind === "task" && it.ref === target.todoId) : undefined)
-      ?? items.find((it) => it.kind === "plan")
-      ?? items[0];
-  } catch (error) {
-    if (!(error instanceof ApiError || error instanceof HubTimeoutError || isAbort(error) || isTransient(error))) throw error;
-    return undefined;
-  }
+  const page = await readTargetedFeed(conversation, params.toString());
+  if (!page) return;
+  const ids = new Set(page.map((it) => it.id));
+  const items = st.feeds[conversation]?.filter((it) => ids.has(it.id)) ?? [];
+  return items.find((it) => it.kind === "routed" && target.sessionId && it.body?.new_agent === target.sessionId)
+    ?? (target.planId ? items.find((it) => it.kind === "plan" && it.ref === target.planId) : undefined)
+    ?? (target.todoId ? items.find((it) => it.kind === "task" && it.ref === target.todoId) : undefined)
+    ?? items.find((it) => it.kind === "plan")
+    ?? items[0];
 }
 
 onHubEvent("assistant_feed", (m) => {
   const item = decodeFeedEvent(m);
   if (!item || deletedConversationID(item.conversation)) return;
-  changesDuringRead(item.conversation)?.items.set(item.id, item);
+  recordPush(item.conversation, "items", item.id);
   received([item]);
 });
 // A connection that did not resume missed events: the conversations open here read their feed (and cards) again.
 // If hello announces feed_window_v1 while an unwindowed initial read is still in flight, cancel it and switch to windowed mode.
 onHubEvent("hello", (m) => {
-  const restarted = new Set<string>();
-  if (getState().features.includes(FEED_WINDOW_FEATURE)) {
-    for (const [c, read] of [...reads]) {
-      const progress = progressByConversation.get(c);
-      if (!read.windowed && !progress?.since) {
-        read.controller.abort();
-        reads.delete(c);
-        restarted.add(c);
-        void loadFeed(c);
-      }
-    }
-  }
-  if (!isResumed(m)) {
-    for (const [c, progress] of progressByConversation) {
-      if (restarted.has(c)) continue;
-      // Skip placeholder progress entries created solely by loadOlderFeed before the initial loadFeed has run.
-      if (!progress.since && !progress.windowed && !reads.has(c)) continue;
-      void loadFeed(c);
-    }
-    return;
-  }
+  const windowed = getState().features.includes(FEED_WINDOW_FEATURE);
   for (const [c, progress] of progressByConversation) {
-    if (needsMoreOlder(progress)) void loadOlderFeed(c, progress.wantFrom);
+    const foreground = progress.foreground;
+    const { history } = progress;
+    if (windowed && foreground && !foreground.windowed && !history?.since) {
+      foreground.read.controller.abort();
+      progress.foreground = undefined;
+      void loadFeed(c);
+    } else if (!isResumed(m)) {
+      // A targeted read or a transcript bound alone does not subscribe the conversation.
+      if (history?.since || history?.window || foreground) void loadFeed(c);
+    } else if (needsMoreOlder(progress)) {
+      void loadOlderFeed(c, progress.wantFrom);
+    }
   }
 });
 onHubEvent("task_plan", (m) => {
   const plan = decodePlanEvent(m);
   if (!plan || deletedConversationID(plan.conversation)) return;
-  const manager = typeof m.manager === "string" ? m.manager : BUILTIN_MANAGER;
+  const manager = messageManager(m);
   noteConversation(plan.conversation, manager);
-  changesDuringRead(plan.conversation)?.plans.add(plan.id);
+  recordPush(plan.conversation, "plans", plan.id);
   set({ plans: { ...st.plans, [plan.id]: { ...plan, manager } } });
 });
 
@@ -669,13 +632,7 @@ onHubEvent("task_plan", (m) => {
  * The manager a page noted for it, else the one the hub's sessions list has it under; none for the default's.
  */
 export function conversationHeaders(conversation: string): Record<string, string> | undefined {
-  const noted = conversationManager(conversation);
-  if (noted) return itemHeaders(noted);
-  for (const list of Object.values(getState().sessions)) {
-    const s = list.find((x) => x.session_id === conversation);
-    if (s) return itemHeaders(s.manager);
-  }
-  return undefined;
+  return itemHeaders(conversationOwner(conversation));
 }
 
 /** The Handled button of a question in a `brief` item's `later` list: "marked", or "handled" when the hub says it is not in
@@ -723,14 +680,8 @@ export function startInFlight(todo: Todo, plans: Record<string, TaskPlan>): bool
 onConversationDeleted((_mid, sid) => {
   const feeds = { ...st.feeds };
   delete feeds[sid];
-  reads.get(sid)?.controller.abort();
-  reads.delete(sid);
-  olderReads.get(sid)?.abort();
-  olderReads.delete(sid);
-  olderRetries.get(sid)?.stop();
-  olderRetries.delete(sid);
-  retries.get(sid)?.stop();
-  retries.delete(sid);
+  const progress = progressByConversation.get(sid);
+  if (progress) stopReads(progress);
   progressByConversation.delete(sid);
   const plans = Object.fromEntries(Object.entries(st.plans).filter(([, plan]) => plan.conversation !== sid));
   set({ feeds, plans });

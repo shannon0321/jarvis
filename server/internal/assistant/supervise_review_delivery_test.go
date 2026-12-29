@@ -49,7 +49,7 @@ func newMemRepoStore() *memRepoStore {
 	return &memRepoStore{memStore: &memStore{}, sets: map[string]repository.TaskSet{}, plans: map[string]db.TaskPlanRow{}}
 }
 
-func (m *memRepoStore) CreateTaskPlan(_ context.Context, row db.TaskPlanRow) error {
+func (m *memRepoStore) CreateTaskPlanWithTodos(_ context.Context, row db.TaskPlanRow, _ db.TaskPlanTree) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.plans[row.ID] = row

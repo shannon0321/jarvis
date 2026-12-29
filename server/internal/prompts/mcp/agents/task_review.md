@@ -4,6 +4,10 @@ Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned
 {
   "type": "object",
   "required": ["todo_id"],
+  "anyOf": [
+    {"required": ["accept"]},
+    {"type": "object", "properties": {"verification": {"type": "array", "items": {"type": "object", "required": ["policy", "result", "proof"]}}}}
+  ],
   "additionalProperties": false,
   "properties": {
     "todo_id": {
@@ -65,18 +69,25 @@ Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned
     "verification": {
       "type": "array",
       "maxItems": 6,
-      "description": "Probes (alone or with accept): criterion or criterion_id, subject_fingerprint (e.g. SHA), result.",
+      "description": "New probes need policy, result and proof. Only with accept, reuse a cached pass by criterion or criterion_id and exact subject_fingerprint alone.",
       "items": {
         "type": "object",
         "required": ["subject_fingerprint"],
-          "properties": {
+        "oneOf": [{"required": ["criterion"]}, {"required": ["criterion_id"]}],
+        "anyOf": [
+          {"required": ["policy", "result", "proof"]},
+          {"type": "object", "additionalProperties": false, "properties": {
+            "criterion": {"type": "integer"}, "criterion_id": {"type": "string"}, "subject_fingerprint": {"type": "string"}
+          }}
+        ],
+        "properties": {
           "criterion": {"type": "integer", "minimum": 1},
           "criterion_id": {"type": "string"},
-          "subject_fingerprint": {"type": "string"},
+          "subject_fingerprint": {"type": "string", "minLength": 1},
           "policy": {"type": "string", "enum": ["cacheable", "fresh_required"]},
           "result": {"type": "string", "enum": ["pass", "fail"]},
           "ttl": {"type": "integer", "description": "Seconds, default 3600."},
-          "proof": {"type": "string"}
+          "proof": {"type": "string", "pattern": "\\S"}
         }
       }
     }

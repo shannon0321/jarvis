@@ -1061,7 +1061,7 @@ func (m *memStore) failKey(key string, err error) {
 // noPlans is a store without the task_plans and assistant_feed tables.
 type noPlans struct{}
 
-func (noPlans) CreateTaskPlan(context.Context, db.TaskPlanRow) error {
+func (noPlans) CreateTaskPlanWithTodos(context.Context, db.TaskPlanRow, db.TaskPlanTree) error {
 	return errors.New("no task_plans here")
 }
 func (noPlans) TaskPlan(context.Context, string) (*db.TaskPlanRow, error) {

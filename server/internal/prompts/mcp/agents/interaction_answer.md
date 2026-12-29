@@ -1,4 +1,4 @@
-Answer a waiting coding Agent's question card using session_id and interaction_id (from agents_list or a supervision message) with exact option labels and a short reason. Only Main answers permission prompts (Allow, Always allow, or Deny); forward owner-only choices, approvals, plans, and terminal dialogs via ask_escalate. Call tool_info("interaction_answer") for answer formats and boundaries.
+Answer a waiting Agent with session_id and interaction_id from agents_list or supervision, exact labels and a short reason. The answer delivers the decision. Use agent_read before further instructions. Only Main answers permissions (Allow, Always allow, Deny). Route owner-only choices, approvals, plans and terminal dialogs via ask_escalate. See tool_info("interaction_answer") for formats.
 
 ```json
 {

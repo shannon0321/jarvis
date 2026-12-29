@@ -5178,8 +5178,11 @@ target as input whatever the target is doing: through `session.send` into a runn
 `conversation`, whose JSON adds that id as `relay_id`), then the canonical envelope of channel `a2a` and kind
 `peer_message` (`from_session`, `machine` and `title` name the sender), one `(Persona: …)` note for the receiving
 model, a blank line and the sender's words. Clients show the sender's words under the source; an `a2a` envelope is
-never an injected notice. When a message cannot be delivered, Persona sends its sender a notice of its own with the
-same source shape, titled `Persona`.
+never an injected notice. An immediate refusal is returned to the caller once. A refusal learned later or after the
+caller detached arrives as a notice titled `Persona`. If the reply is lost, Persona checks the original input ID
+in the target conversation. The reserved session can appear before its first input. When observation ends without
+confirmation, Persona keeps the receipt and reserved identity, reports the uncertainty once and stops without
+sending the input again.
 
 A new peer inherits the verified calling session's launcher, model and effort unless the call names a different
 launcher or an active model tier. Model and effort overrides apply to the selected launcher. Persona checks the

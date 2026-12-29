@@ -27,7 +27,7 @@ type Store interface {
 	PutSetting(ctx context.Context, key string, v any) error
 
 	// The plans the assistant handed the user (task_plan).
-	CreateTaskPlan(ctx context.Context, p db.TaskPlanRow) error
+	CreateTaskPlanWithTodos(ctx context.Context, p db.TaskPlanRow, tree db.TaskPlanTree) error
 	TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) // db.ErrTaskPlanNotFound
 	// TaskPlansByID reads the plans with ids in one query; an id with no plan is left out.
 	TaskPlansByID(ctx context.Context, ids []string) ([]db.TaskPlanRow, error)

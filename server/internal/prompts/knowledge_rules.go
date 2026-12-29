@@ -47,15 +47,12 @@ func RenderStandingRuleChanges(c StandingRuleChanges) string {
 // RenderRulesToCheck is what todo_get adds for the main conversation about a task it supervises (tools/rules_to_check).
 func RenderRulesToCheck(rules []StandingRule) string { return render("tools/rules_to_check", rules) }
 
-// RulesReceipt is what task_plan says of the rules and L1 catalog pages a task was handed: their counts, scopes and
-// names, or that they could not be read.
+// RulesReceipt names the rules a task received and any omissions.
 type RulesReceipt struct {
-	Count, Left  int
-	Scope        string
-	Names        []string
-	CatalogCount int
-	Catalog      []string
-	Unread       bool
+	Left   int
+	Scope  string
+	Names  []string
+	Unread bool
 }
 
 // RenderRulesReceipt is that part of a task's receipt line (tools/rules_receipt).

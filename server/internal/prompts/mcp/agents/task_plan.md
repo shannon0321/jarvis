@@ -6,8 +6,8 @@ Hand out tracked work in the owner's language with machine, cwd and done_when, t
   "additionalProperties": false,
   "required": ["tasks"],
   "properties": {
-    "part_of": {"type": "string", "description": "Parent or prior todo_ ID or title. Omit for standalone."},
-    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Topic under part_of."},
+    "part_of": {"type": "string", "description": "Parent or prior todo_ ID, or goal title. Omit for standalone."},
+    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Create or reuse a topic even for one task. Requires an open root ID in part_of or, for Main, a goal title."},
     "room_id": {"type": "string", "description": "From Main: the shared chat (room_…) it is for."},
     "tasks": {
       "type": "array",

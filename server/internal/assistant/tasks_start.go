@@ -37,6 +37,7 @@ import (
 type planDispatch struct {
 	parent taskParent
 	scoped *supervisorPlan
+	moves  []db.TaskPlanMove
 }
 
 // dispatchPlan records p as started, opens or reuses a todo for each task, emits its feed and event updates,
@@ -49,7 +50,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 	if len(options) != 0 {
 		dispatch = options[0]
 	}
-	parent, origin, caller := dispatch.parent, p.Conversation, ""
+	origin, caller := p.Conversation, ""
 	if dispatch.scoped != nil {
 		origin, caller = dispatch.scoped.origin, dispatch.scoped.caller
 	}
@@ -110,58 +111,32 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 			return nil, err
 		}
 		s.resolveTaskRepo(ctx, task)
-		task.RequestGate = s.planRequestGate(*task)
 		slots[i] = firstNonEmpty(task.ReuseTodo, task.ReservedTodoID)
 		supervisors[i] = supervisor(*task)
 	}
-	if parent.title != "" || parent.requestedTitle != "" || parent.group != "" {
+	if dispatch.parent.needsResolution() {
 		s.taskParentMu.Lock()
 		defer s.taskParentMu.Unlock()
-		// A concurrent plan may already have saved the first standalone task
-		// or created the parent since validation.
-		var err error
-		if parent.group != "" && dispatch.scoped != nil {
-			parent, err = s.resolveSupervisorPlanGroup(ctx, dispatch.scoped, parent.grandparent, parent.group)
-		} else if parent.group != "" {
-			parent, err = s.resolveTaskGroup(ctx, origin, parent.grandparent, parent.group)
-		} else if ref := parent.requestedTitle; ref != "" {
-			parent, err = s.planParent(ctx, p.Conversation, p.Tasks, &planwire.Parent{Ref: ref})
-		} else {
-			parent, err = s.refreshTaskParent(ctx, p.Conversation, parent)
-		}
-		if err != nil {
-			return nil, err
-		}
-		for i := range p.Tasks {
-			task := &p.Tasks[i]
-			task.PartOf = parent.id
-			task.RequestGate = s.planRequestGate(*task, parent)
-			supervisors[i] = supervisor(*task)
-		}
-		if parent.id == "" && parent.requestedTitle != "" {
-			p.Tasks[0].DeferredParentTitle = parent.requestedTitle
-		}
 	}
-	order, problems := s.planPieces(ctx, p.Tasks, slots, parent)
-	if err := planwire.Rejected(problems); err != nil {
+	order, err := s.admitPlan(ctx, p, slots, &dispatch)
+	if err != nil {
+		for _, t := range p.Tasks {
+			s.releaseTakenTodo(t.ReuseTodo, t.seatClaim)
+		}
 		return nil, err
 	}
-	if dispatch.scoped != nil {
-		if err := dispatch.scoped.recheck(ctx); err != nil {
-			return nil, planwire.Rejected([]error{err})
-		}
-	}
-	p.State = planStarted
-	if existing, err := s.loadPlan(ctx, p.ID); err == nil && existing != nil {
-		if _, err := s.movePlan(ctx, p, existing.State); err != nil {
-			return nil, err
-		}
-	} else if err := s.savePlan(ctx, p); err != nil {
-		return nil, err
-	}
+	parent := dispatch.parent
 	defer s.discardEmptyTaskParent(ctx, parent)
-	if err := s.createTaskParent(ctx, origin, p.Tasks[0].Project, parent); err != nil {
-		return nil, err
+	if parent.group == "" {
+		if err := s.createTaskParent(ctx, origin, p.Tasks[0].Project, parent); err != nil {
+			return nil, err
+		}
+	} else {
+		s.todosChanged(ctx)
+		for _, move := range dispatch.moves {
+			current, _ := s.todoNow(move.ID)
+			s.todoLinksChanged(ctx, move.From, current)
+		}
 	}
 	var feedTodos []string
 	for _, i := range order {
@@ -202,13 +177,13 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 				todo = moved
 			}
 			before = todo
-			todo, err = s.startPieces(ctx, *t, todo)
+			if parent.group == "" {
+				todo, err = s.startPieces(ctx, *t, todo)
+			}
+		} else if parent.group != "" {
+			todo, _ = s.todoNow(t.ReservedTodoID)
 		} else {
-			title := s.taskTitle(ctx, t.Title, t.Prompt)
-			row := s.taskTodoRow(ctx, t.ReservedTodoID, title, t.Prompt, origin, p.ID, t.Project)
-			row.PartOf, row.After = t.PartOf, t.After
-			row.RoomID, row.PublicTitle = t.RoomID, t.PublicTitle
-			todo, err = s.insertTodo(ctx, row)
+			todo, err = s.insertTodo(ctx, s.planTodoRow(ctx, origin, p.ID, *t))
 		}
 		if err != nil {
 			t.Error = err.Error()
@@ -315,6 +290,129 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 		}
 	}
 	return p, nil
+}
+
+func (s *Service) planTodoRow(ctx context.Context, origin, planID string, task PlanTask) db.TodoRow {
+	title := s.taskTitle(ctx, task.Title, task.Prompt)
+	row := s.taskTodoRow(ctx, task.ReservedTodoID, title, task.Prompt, origin, planID, task.Project)
+	row.PartOf, row.After = task.PartOf, task.After
+	row.RoomID, row.PublicTitle = task.RoomID, task.PublicTitle
+	return row
+}
+
+// admitPlan resolves the original request again under the parent lock. An explicit
+// topic holds the inventory write order through validation, commit and publication.
+func (s *Service) admitPlan(ctx context.Context, p *TaskPlan, slots []string, dispatch *planDispatch) ([]int, error) {
+	parent, scoped := &dispatch.parent, dispatch.scoped
+	resolve := parent.needsResolution()
+	if parent.group != "" {
+		// Claim existing seats before entering the inventory write order. Reconciliation can contact the node.
+		for i := range p.Tasks {
+			t := &p.Tasks[i]
+			if t.ReuseTodo != "" && !t.joins {
+				if err := s.claimTodoForTask(ctx, p.Conversation, t, scoped); err != nil {
+					return nil, planwire.Rejected(appendTaskError(nil, i, err))
+				}
+			}
+		}
+		finish := s.todos.BeginWrite()
+		defer finish()
+	}
+	var err error
+	switch {
+	case parent.group != "" && scoped != nil:
+		*parent, err = s.resolveSupervisorPlanGroup(ctx, scoped, parent.grandparent, parent.group)
+	case parent.requestedTitle != "" || parent.group != "":
+		ref := cmp.Or(parent.requestedTitle, parent.grandparent)
+		*parent, err = s.planParent(ctx, p.Conversation, p.Tasks, &planwire.Parent{Ref: ref, Group: parent.group})
+	case parent.title != "":
+		*parent, err = s.refreshTaskParent(ctx, p.Conversation, *parent)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for i := range p.Tasks {
+		task := &p.Tasks[i]
+		if resolve {
+			task.PartOf = parent.id
+		}
+		task.RequestGate = s.planRequestGate(*task, *parent)
+	}
+	if parent.id == "" && parent.requestedTitle != "" {
+		p.Tasks[0].DeferredParentTitle = parent.requestedTitle
+	}
+	order, problems := s.planPieces(ctx, p.Tasks, slots, *parent)
+	if err := planwire.Rejected(problems); err != nil {
+		return nil, err
+	}
+	origin := p.Conversation
+	if scoped != nil {
+		origin = scoped.origin
+		if err := scoped.recheck(ctx); err != nil {
+			return nil, planwire.Rejected([]error{err})
+		}
+	}
+	p.State = planStarted
+	if parent.group != "" {
+		dispatch.moves, err = s.createTaskGroup(ctx, p, origin, *dispatch, order)
+		return order, err
+	}
+	if existing, err := s.loadPlan(ctx, p.ID); err == nil && existing != nil {
+		_, err = s.movePlan(ctx, p, existing.State)
+		return order, err
+	}
+	return order, s.savePlan(ctx, p)
+}
+
+func (s *Service) createTaskGroup(ctx context.Context, p *TaskPlan, origin string, dispatch planDispatch, order []int) ([]db.TaskPlanMove, error) {
+	parent := dispatch.parent
+	var tree db.TaskPlanTree
+	project := p.Tasks[0].Project
+	if parent.rootTitle != "" {
+		if first, ok := s.todoNow(parent.first); ok {
+			project = first.Project
+			tree.Moves = append(tree.Moves, db.TaskPlanMove{ID: first.ID, PartOf: parent.grandparent, After: first.After})
+		}
+		tree.Rows = append(tree.Rows, s.taskTodoRow(ctx, parent.grandparent, parent.rootTitle, "", origin, "", project))
+	}
+	if parent.title != "" {
+		row := s.taskTodoRow(ctx, parent.id, parent.title, "", origin, "", project)
+		row.PartOf = parent.grandparent
+		tree.Rows = append(tree.Rows, row)
+	}
+	for _, i := range order {
+		task := &p.Tasks[i]
+		switch {
+		case task.joins:
+			continue
+		case task.ReuseTodo == "":
+			task.TodoID = task.ReservedTodoID
+			tree.Rows = append(tree.Rows, s.planTodoRow(ctx, origin, p.ID, *task))
+		default:
+			current, err := s.todoForTask(ctx, p.Conversation, task.ReuseTodo, task.Agent != nil, dispatch.scoped)
+			if err != nil {
+				return nil, planwire.Rejected(appendTaskError(nil, i, err))
+			}
+			after := task.After
+			if len(after) == 0 {
+				after = current.After
+			}
+			tree.Moves = append(tree.Moves, db.TaskPlanMove{ID: current.ID, From: current.PartOf, PartOf: task.PartOf, After: after})
+		}
+	}
+	if err := s.savePlanWithTodos(ctx, p, tree); err != nil {
+		return nil, err
+	}
+	edit := s.todos.Edit()
+	defer edit.Close()
+	for _, row := range tree.Rows {
+		edit.InsertRow(row)
+	}
+	for _, move := range tree.Moves {
+		t := edit.Item(move.ID)
+		t.PartOf, t.After, t.UpdatedAt = move.PartOf, slices.Clone(move.After), p.UpdatedAt
+	}
+	return tree.Moves, nil
 }
 
 // seatPlan has the tasks of plan p supervised by whom they are to be (seatTask), once all of them are there.
@@ -434,7 +532,11 @@ func (s *Service) todoForTask(ctx context.Context, conversation, id string, name
 	if t, _ := s.todoNow(id); named && ownersOwn(t) && s.isMain(ctx, conversation) && (len(scope) == 0 || scope[0] == nil) {
 		return t, nil
 	}
-	return s.taskTodoForConversation(ctx, conversation, id, scope...)
+	t, err := s.taskTodoForConversation(ctx, conversation, id, scope...)
+	if err == nil && t.ClosedForGood() && !hubClosedTask(&t) {
+		return Todo{}, notReusable(id, "it is already done")
+	}
+	return t, err
 }
 
 // ownersOwn: t is an open to-do the owner keeps, no task of a conversation, and no Agent works on it.
@@ -456,9 +558,6 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id string, tas
 	if err != nil {
 		return todoReuse{}, err
 	}
-	if t.ClosedForGood() && !hubClosedTask(&t) {
-		return todoReuse{}, notReusable(id, "it is already done")
-	}
 	var reuse todoReuse
 	if queue := s.requestStartQueue(ctx, t); queue != nil {
 		if s.tasks.launches.State(id, nil, true, queue) != assistantwire.TodoLaunchUnconfirmed {
@@ -475,9 +574,6 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id string, tas
 		t, err = s.todoForTask(ctx, conversation, id, task.Agent != nil, scope...)
 		if err != nil {
 			return todoReuse{}, err
-		}
-		if t.ClosedForGood() && !hubClosedTask(&t) {
-			return todoReuse{}, notReusable(id, "it is already done")
 		}
 	}
 	if s.startRemedying(ctx, t) {
@@ -542,18 +638,17 @@ func (s *Service) canReplaceAgent(ctx context.Context, a TodoAgent, allowIdle bo
 	return false
 }
 
-// takeTodoForTask rechecks the plan's authority and reserves the same start used by
+// claimTodoForTask rechecks the plan's authority and reserves the same start used by
 // replies and retries. The current occupant stays linked until its replacement is confirmed.
-func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation string, task *PlanTask, scope ...*supervisorPlan) (Todo, error) {
+func (s *Service) claimTodoForTask(ctx context.Context, conversation string, task *PlanTask, scope ...*supervisorPlan) error {
 	id := task.ReuseTodo
 	start, busy := s.taskWorkflow.ClaimBinding(id)
 	if busy {
-		return Todo{}, notReusable(id, "another plan is starting an agent on it")
+		return notReusable(id, "another plan is starting an agent on it")
 	}
 	if start == nil {
-		return Todo{}, notReusable(id, errStartingAgain)
+		return notReusable(id, errStartingAgain)
 	}
-	task.seatClaim = start
 	current, err := s.todoForTask(ctx, conversation, id, task.Agent != nil, scope...)
 	if err == nil {
 		_, _, err = s.reconcileTaskSeat(ctx, current)
@@ -563,8 +658,20 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 	}
 	if err != nil {
 		s.releaseTakenTodo(id, start)
-		return Todo{}, err
+		return err
 	}
+	task.seatClaim = start
+	return nil
+}
+
+// takeTodoForTask starts a new round on a claimed seat. Grouped plans reserve all seats at admission.
+func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation string, task *PlanTask, scope ...*supervisorPlan) (Todo, error) {
+	if task.seatClaim == nil {
+		if err := s.claimTodoForTask(ctx, conversation, task, scope...); err != nil {
+			return Todo{}, err
+		}
+	}
+	id, start := task.ReuseTodo, task.seatClaim
 	// TodoID is the execution binding; ReuseTodo preserves each historical plan's intended target.
 	// Retire old bindings while this takeover holds the to-do, before the new agent can ask for approval. Main-chat
 	// handoffs move the to-do, not its plans, so the old current binding can belong to any earlier conversation.
@@ -601,7 +708,7 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 		case cur.DoneAt != nil:
 			open := false
 			if _, err := s.editTodoGuarded(ctx, id, db.TodoEdit{Done: &open}, func(current Todo) error {
-				if current.DoneAt == nil || !current.DoneAt.Equal(*cur.DoneAt) {
+				if !hubClosedTask(&current) || !current.DoneAt.Equal(*cur.DoneAt) {
 					return db.ErrTodoChanged
 				}
 				return nil
@@ -611,7 +718,7 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 			}
 		}
 	}
-	if ownersOwn(current) {
+	if current, _ := s.todoNow(id); ownersOwn(current) {
 		if err := s.setTodoOrigin(ctx, id, conversation); err != nil {
 			s.releaseTakenTodo(id, start)
 			return Todo{}, fmt.Errorf("take to-do %s: %w", id, err)

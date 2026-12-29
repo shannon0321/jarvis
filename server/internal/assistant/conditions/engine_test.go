@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -366,5 +367,65 @@ func TestAWakeThatCannotBeDeliveredIsPacedAndEnds(t *testing.T) {
 	}
 	if pass(d, c, 5*time.Second, 3*24*720); h.attempts != maxWakes || len(h.gaveUp) != 1 || h.gaveUp[0].Owner != owner {
 		t.Fatalf("after nine days: %d tries, given up %+v; want %d and its Agent named once", h.attempts, h.gaveUp, maxWakes)
+	}
+}
+
+func TestConditionToolsUseReturnedIDsAndEnforceOwnership(t *testing.T) {
+	t.Parallel()
+	deps, _, clock := fixture()
+	d := New(deps)
+	owner, other := Ref{Session: "reader"}, Ref{Session: "other"}
+	call := func(who Ref, name, args string) (any, error) {
+		t.Helper()
+		return d.Tool(t.Context(), who, name, json.RawMessage(args), func(context.Context, *Probe) error { return nil }, nil, "")
+	}
+	for _, tc := range []struct{ name, args, fields string }{
+		{"lease_acquire", `{"resource":"project","mode":"shared"}`, "key, mode, ttl_seconds, wait_seconds"},
+		{"lease_renew", `{"lease_id":"example","ttl_seconds":50}`, "lease_id"},
+		{"lease_release", `{"id":"example"}`, "lease_id"},
+		{"watch_cancel", `{"id":"example"}`, "watch_id"},
+	} {
+		if _, err := call(owner, tc.name, tc.args); err == nil || !strings.Contains(err.Error(), "unknown field") || !strings.HasSuffix(err.Error(), tc.fields) {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+	}
+	var receipt struct {
+		ID        string
+		State     string
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	run := func(name, args string) {
+		t.Helper()
+		out, err := call(owner, name, args)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		raw, err := json.Marshal(out)
+		if err != nil || json.Unmarshal(raw, &receipt) != nil {
+			t.Fatalf("%s: %v, %s", name, err, raw)
+		}
+	}
+	owned := func(name, args string) {
+		t.Helper()
+		if _, err := call(other, name, args); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("other session %s: %v", name, err)
+		}
+		run(name, args)
+	}
+	run("watch_register", `{"kind":"file","action":"exists","path":"output"}`)
+	owned("watch_cancel", fmt.Sprintf(`{"watch_id":%q}`, receipt.ID))
+	run("lease_acquire", `{"key":"project","mode":"shared","ttl_seconds":50}`)
+	if receipt.State != "held" {
+		t.Fatalf("lease state %q", receipt.State)
+	}
+	args := fmt.Sprintf(`{"lease_id":%q}`, receipt.ID)
+	clock.advance(time.Second)
+	owned("lease_renew", args)
+	if !receipt.ExpiresAt.Equal(clock.Now().Add(50 * time.Second)) {
+		t.Fatal(receipt)
+	}
+	owned("lease_release", args)
+	if _, err := call(owner, "lease_renew", args); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
 	}
 }

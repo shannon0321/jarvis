@@ -1,4 +1,4 @@
-Read a coding Agent's recent replies and tool activity by session_id, or another Persona assistant conversation by conversation (never both). Pass brief: true for the latest reply and read metadata (add full: true for the whole reply), echo reply_version to detect changes, or reuse next_seq as since_seq with history for incremental reads. Call tool_info("agent_read") for cursor paging and truncation guidance.
+Read recent replies and tools by session_id (Agent) or conversation (Persona), never both. Use brief=true for the last reply, add full=true for the whole reply. Recheck with the same target and reply_version alone. For incremental reads use next_seq as since_seq with history. See tool_info("agent_read") for paging.
 
 ```json
 {

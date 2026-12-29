@@ -257,6 +257,37 @@ describe("windowed descending feed (feed_window_v1)", () => {
     expect(getFeedState().feeds[conversation]?.map((i) => i.id)).toEqual(["oldest", "middle", "newest", "arrived"]);
   });
 
+  it.each([{}, { next_cursor: "first" }])("rejects a broken older cursor before merging or advancing coverage (%j)", async (invalid) => {
+    const pages = [
+      { items: [card("head", oldAt)], order: "desc", next_cursor: "first" },
+      { items: [card("tie", oldAt)], order: "desc", next_cursor: "second" },
+      { items: [card("invalid", oldAt - 1)], ...invalid },
+      { items: [card("valid", oldAt - 1)], order: "desc", next_cursor: "third" },
+    ];
+    const fetcher = vi.fn(async (_url: string) => Response.json(pages.shift()));
+    vi.stubGlobal("fetch", fetcher);
+    await loadFeed(conversation);
+    await loadOlderFeed(conversation, oldAt);
+    await loadOlderFeed(conversation, oldAt);
+    expect(fetcher.mock.calls.map(([url]) => query(url).get("cursor"))).toEqual([null, "first", "second", "second"]);
+    expect(getFeedState().feeds[conversation].map((it) => it.id)).toEqual(["valid", "head", "tie"]);
+  });
+
+  it("stops at the older page budget and continues from the last verified cursor", async () => {
+    const cursors: (string | null)[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      cursors.push(query(url).get("cursor"));
+      const n = cursors.length;
+      return Response.json({ items: [card(String(n), oldAt)], order: "desc", next_cursor: n < 22 ? String(n) : "" });
+    }));
+    await loadFeed(conversation);
+    await loadOlderFeed(conversation, oldAt);
+    expect(cursors).toHaveLength(21);
+    await loadOlderFeed(conversation, oldAt);
+    expect(cursors.slice(20)).toEqual(["20", "21"]);
+    expect(getFeedState().feeds[conversation]).toHaveLength(22);
+  });
+
   it("loads notices and looks up an older dispatch item on demand", async () => {
     const conflict: FeedItem = { id: "instruction-conflict-1", conversation, at: new Date(oldAt).toISOString(), kind: "notice", body: { text: "sync conflict" } };
     const dispatched: FeedItem = { id: "disp-1", conversation, at: new Date(oldAt).toISOString(), kind: "routed", ref: "todo_old", body: { new_agent: "sess_old" } };

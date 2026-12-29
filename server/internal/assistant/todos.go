@@ -547,7 +547,7 @@ func (s *Service) todosOf(ctx context.Context, conversation string) []Todo {
 	return s.todosWhere(ctx, conversation, nil)
 }
 
-// todosWhere copies matching to-dos. "*" includes manually linked to-dos once they have a supervision ledger.
+// todosWhere copies matching to-dos. "*" includes owner-created work with a supervisor or a review ledger.
 // keep reads the to-do under the to-dos' lock without changing it.
 func (s *Service) todosWhere(ctx context.Context, conversation string, keep func(*Todo) bool) []Todo {
 	if s.ensureTodosLoaded(ctx) != nil {
@@ -561,7 +561,8 @@ func (s *Service) todosWhere(ctx context.Context, conversation string, keep func
 		}
 		inConversation := t.Origin == conversation
 		if conversation == "*" {
-			inConversation = t.Origin != "" || t.Supervision != nil
+			_, seated := todoSupervisorAgent(*t)
+			inConversation = t.Origin != "" || t.Supervision != nil || seated
 		}
 		if inConversation && (keep == nil || keep(t)) {
 			list = append(list, copyTodoLocked(t))
@@ -1993,19 +1994,6 @@ func (s *Service) closed(ctx context.Context, before Todo, row db.TodoRow) {
 		// A side conversation's task the main conversation supervised: the planning conversation hears it ended (#4669).
 		go s.taskEndedNotice(context.WithoutCancel(ctx), t, row.DoneBy == db.DoneByReview, row.DoneReason)
 	}
-}
-
-// autoDoneTodo closes to-do id by the hub when it is still open and was not reopened after work began; false when the
-// owner got there first (done it, reopened it), it is gone, or it is a concern. A still check, given, runs with the
-// writers held and closes nothing when it says no.
-func (s *Service) autoDoneTodo(ctx context.Context, id, reason string, work time.Time, still ...func() bool) (bool, error) {
-	done, err := s.closeTodo(ctx, id, db.Close{By: db.DoneByAuto, Reason: reason, WorkSince: &work}, func(Todo) bool {
-		return len(still) == 0 || still[0]()
-	})
-	if errors.Is(err, db.ErrTodoNotFound) {
-		return false, nil
-	}
-	return done, err
 }
 
 // reopenTodo reopens done todo id as the user's PATCH {done: false} does (reopened_at set: the stretch of work before

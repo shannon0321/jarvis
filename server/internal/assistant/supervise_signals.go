@@ -35,7 +35,7 @@ const (
 	// sigTodoReady: an open, unstarted dependent to-do has all of its after prerequisites satisfied, or one of them
 	// was cancelled or deleted (todo_after_ready.go, #12606).
 	sigTodoReady = "todo_ready"
-	// sigParentCloseout: an open parent to-do with no active Agent has all part_of children done (todo_parent_closeout.go, #13100).
+	// sigParentCloseout requests a decision when all the pieces of an open parent have finished.
 	sigParentCloseout = "parent_closeout"
 	// sigAccepted announces a terminal result. sigMainCloseout requests a decision on an open task.
 	sigAccepted     = "accepted"
@@ -798,7 +798,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	s.pruneTurns(ctx)
 	s.pruneWakes(ctx)
 	s.sweepTodoAfterReady(ctx)
-	s.sweepParentCloseout(ctx)
+	closing := s.sweepParentCloseout(ctx)
 	tasks := s.todosWhere(ctx, "*", func(t *Todo) bool { return t.InPlay() })
 	s.backfillBriefs(ctx, tasks)
 	lists, settle := machineSessions{}, sync.OnceValue(func() time.Duration { return s.settleDelay(ctx) })
@@ -806,7 +806,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	history := s.planHistoryOnce()
 	for _, t := range tasks {
 		if t.Supervision == nil {
-			s.stallWatch(ctx, t, s.taskAgentsIn(ctx, t, lists), lists, now, settle, asked) // an unsupervised task's lost worker too
+			s.stallWatch(ctx, t, s.taskAgentsIn(ctx, t, lists), lists, now, settle, asked[t.ID], closing[t.ID]) // an unsupervised task's lost worker too
 			continue
 		}
 		if t.AwaitingMain() {
@@ -826,7 +826,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 			s.reviewFinishedExits(t, agents, now)
 			s.watchTurn(ctx, t, agents)
 		}
-		s.stallWatch(ctx, t, agents, lists, now, settle, asked)
+		s.stallWatch(ctx, t, agents, lists, now, settle, asked[t.ID], closing[t.ID])
 		_, stopped := supervisionStopped(t, now, func() []proto.Session { return agents })
 		if !stopped && !s.deferCheckDueIfHealthy(ctx, t, agents, now) {
 			for _, g := range watchSignals(t, agents, now) {
@@ -885,8 +885,8 @@ func supervisionStopped(t Todo, now time.Time, workers func() []proto.Session) (
 // stallWatch holds open task t to the zero-silent-stall invariant on every tick, whatever its control phase
 // (supervision.Stalled): its supervisor is woken at once, past its check; Main hears when the supervisor is gone,
 // changes nothing twice, or does not recover lost workers within five minutes (supervision.StallBook).
-// asked are the to-dos Persona asked the owner about, who has the question still or answered it a moment ago.
-func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session, lists machineSessions, now time.Time, settle func() time.Duration, asked map[string]bool) {
+// asked covers a pending or recently answered owner question. closing comes from this sweep's closeout verdict.
+func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session, lists machineSessions, now time.Time, settle func() time.Duration, asked, closing bool) {
 	v, bound := t.Supervision, func(a TodoAgent) bool {
 		return a.Active() && !isTodoSupervisorRow(t, a) && !isTodoHelperRow(t, a, s.canonical)
 	}
@@ -899,7 +899,11 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 	})
 	f := supervision.StallFacts{Now: now, Supervised: v != nil, SupervisorLive: true, LastActive: supervision.LastActive(agents, now), Settle: settle(),
 		Unstarted: bare && !s.requestStartQueued(ctx, t)}
-	supervisor := "" // the Agent that must take what the to-do raises
+	supervisor := ""
+	if lead, seated := todoSupervisorAgent(t); seated {
+		f.Supervised = true
+		supervisor = leaderRef(lead.MachineID, lead.SessionID)
+	}
 	waiting, undelivered := s.waitsForSupervisor(t.ID)
 	if undelivered {
 		f.Undelivered, supervisor = waiting.Delivery.Since, waiting.Delivery.To
@@ -927,8 +931,8 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 	f.Unlisted = !gone && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
 		return bound(a) && (s.listIn(ctx, lists, a.MachineID).unlisted || finding && connectedJustNow(s.devs.ConnectedAt(a.MachineID), now))
 	})
-	hasParts := !slices.ContainsFunc(t.Agents, bound) && s.hasOpenParts(t.ID)
-	f.ExternalWait, f.Asked = hasParts, asked[t.ID]
+	hasParts := !slices.ContainsFunc(t.Agents, bound) && (closing || s.hasOpenParts(t.ID))
+	f.ExternalWait, f.Asked = hasParts, asked
 	if v != nil {
 		park := v.Parking()
 		f.OwnerWait = v.WaitsOnPeople(t)
@@ -939,7 +943,7 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 		}
 		s.supervise.mu.Lock()
 		f.Busy = v.RunStartedAt != nil || v.State == reviewPending ||
-			s.supervise.InFlightUrgent[t.ID] || supervision.HasPending(s.supervise.Pending, signalTodoKind, t.ID)
+			s.supervise.InFlightUrgent[t.ID] || supervision.HasPendingReview(s.supervise.Pending, signalTodoKind, t.ID)
 		s.supervise.mu.Unlock()
 		f.StoppedAt, _ = supervisionStopped(t, now, func() []proto.Session { return agents })
 		supervisor = cmp.Or(supervisor, v.Supervisor)

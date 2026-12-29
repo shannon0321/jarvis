@@ -70,7 +70,7 @@ func TestPendingSpawnReservationsShareOnlyTheirParentTasksFanout(t *testing.T) {
 		if i == 0 {
 			child = warm
 		}
-		m, err := s.a2aStore(ctx, st, from, child, "Review the build.", &Start{ParentTask: task, Pending: true}, fmt.Sprint(i))
+		m, _, err := s.a2aStore(ctx, st, from, child, "Review the build.", &Start{ParentTask: task, Pending: true}, fmt.Sprint(i))
 		if err != nil {
 			t.Fatal(err)
 		}

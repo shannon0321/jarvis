@@ -4,12 +4,12 @@ summary: Inspect active condition watchers registered by this session, their las
 
 # `watch_list`
 
-Use `watch_list` (no arguments) to list all active watchers registered by the current session, including each watcher's `watch_id`, last observed state, and state hash.
+Use `watch_list` (no arguments) to list all active watchers registered by the current session, including each watcher's `id`, last observed state, and state hash.
 
 ## When to use
 
 - Checking whether a watcher is already active before registering a duplicate with `watch_register`.
-- Finding a `watch_id` to cancel with `watch_cancel`.
+- Passing the returned `id` as `watch_id` to `watch_cancel`.
 
 ## When NOT to use
 

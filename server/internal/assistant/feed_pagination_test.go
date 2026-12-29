@@ -74,6 +74,51 @@ func TestFeedPaginationCursorRoundtrip(t *testing.T) {
 	}
 }
 
+func TestFeedConcurrentReadersKeepTheirOwnCursorAcrossTies(t *testing.T) {
+	s, _ := newTaskServiceOn(t, todoTestDB(t))
+	const conversation = "tied-feed"
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	plan := &TaskPlan{ID: "tied-plan", Conversation: conversation, State: planStarted, CreatedAt: at, UpdatedAt: at,
+		Tasks: []PlanTask{{Title: "Check", Prompt: "Check the log", Machine: "box", Cwd: "/work"}}}
+	if err := s.savePlan(t.Context(), plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b", "c"} {
+		if _, _, err := s.appendFeedItem(t.Context(), id, false, conversation, feedPlan, plan.ID, nil, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A version-one cursor from before order, kinds and limit were added.
+	legacy := rawJSON(map[string]any{"version": 1, "conversation": conversation, "until": at, "after_at": at, "after_id": "a"})
+	const path = "/api/v1/assistant/conversations/" + conversation + "/feed?"
+	for _, test := range []struct {
+		name, query string
+		pages       []string
+	}{
+		{"legacy", "cursor=" + base64.RawURLEncoding.EncodeToString(legacy), []string{"bc"}},
+		{"descending", "order=desc&kinds=plan&limit=1", []string{"c", "b", "a"}},
+		{"lookup", "plan_id=" + plan.ID, []string{"abc"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			query := test.query
+			for i, want := range test.pages {
+				code, page := inboxCall(t, s, "GET", path+query+"&slim=1", "")
+				var got string
+				for _, item := range pageItems(t, page) {
+					got += item.ID
+				}
+				plans, _ := page["plans"].(map[string]any)
+				next, _ := page["next_cursor"].(string)
+				if code != 200 || plans[plan.ID] == nil || got != want || (next == "") != (i == len(test.pages)-1) {
+					t.Fatalf("page %d: want %q with plan, got %d %v", i, want, code, page)
+				}
+				query = "cursor=" + url.QueryEscape(next)
+			}
+		})
+	}
+}
+
 func TestFeedPaginationRejectsInvalidCursorState(t *testing.T) {
 	now := time.Now().UTC()
 	base := feedCursor{Version: 1, Conversation: "chat", Until: now, AfterAt: now.Add(-time.Minute), AfterID: "synthetic-card"}

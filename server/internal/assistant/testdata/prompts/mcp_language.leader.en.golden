@@ -1,11 +1,34 @@
 [
   {
     "name": "task_review",
-    "description": "Record one review verdict (accept, rework or wait) or fingerprint-pinned verification probes on a supervised to-do, judging against current done_when criteria from todo_get. Your accept closes ordinary subtasks while root goals and effect tasks route to Main; never accept an ongoing role per round (use wait or agent_send). Rework also reopens an accepted task. Close unsupervised items with todo_update instead, and call tool_info(\"task_review\") for verification, rework rounds, and waits.",
+    "description": "Review todo_get criteria. Accept subtasks. Main closes roots and effects. Rework reopens. For ongoing roles use wait or agent_send. Use todo_update for unsupervised items.",
     "input_schema": {
       "type": "object",
       "required": [
         "todo_id"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "accept"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "verification": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "policy",
+                  "result",
+                  "proof"
+                ]
+              }
+            }
+          }
+        }
       ],
       "additionalProperties": false,
       "properties": {
@@ -107,11 +130,47 @@
         "verification": {
           "type": "array",
           "maxItems": 6,
-          "description": "Probes (alone or with accept): criterion or criterion_id, subject_fingerprint (e.g. SHA), result.",
+          "description": "Probes need policy, result and proof. Only accept can reuse a criterion and exact fingerprint alone.",
           "items": {
             "type": "object",
             "required": [
               "subject_fingerprint"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "criterion"
+                ]
+              },
+              {
+                "required": [
+                  "criterion_id"
+                ]
+              }
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "policy",
+                  "result",
+                  "proof"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "criterion": {
+                    "type": "integer"
+                  },
+                  "criterion_id": {
+                    "type": "string"
+                  },
+                  "subject_fingerprint": {
+                    "type": "string"
+                  }
+                }
+              }
             ],
             "properties": {
               "criterion": {
@@ -122,7 +181,8 @@
                 "type": "string"
               },
               "subject_fingerprint": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1
               },
               "policy": {
                 "type": "string",
@@ -143,7 +203,8 @@
                 "description": "Seconds, default 3600."
               },
               "proof": {
-                "type": "string"
+                "type": "string",
+                "pattern": "\\S"
               }
             }
           }
@@ -243,7 +304,7 @@
   },
   {
     "name": "todo_get",
-    "description": "Read one to-do's authoritative brief, 1-based done_when criteria, linked Agents, open questions, and review state. Echo state_version to receive only changes since your last check, or pass criterion/brief/include_* flags to keep output compact. Always re-read todo_get after specification edits before task_review; call tool_info(\"todo_get\") for evidence fields.",
+    "description": "Read the authoritative brief, numbered done_when, Agents, questions and review state. Repeat with id and state_version alone for changes. Use include_* to reread details or criterion/brief to narrow the view. Reread after spec edits before task_review. See tool_info(\"todo_get\") for evidence.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -287,7 +348,7 @@
   },
   {
     "name": "interaction_answer",
-    "description": "Answer a waiting coding Agent's question card using session_id and interaction_id (from agents_list or a supervision message) with exact option labels and a short reason. Only Main answers permission prompts (Allow, Always allow, or Deny); forward owner-only choices, approvals, plans, and terminal dialogs via ask_escalate. Call tool_info(\"interaction_answer\") for answer formats and boundaries.",
+    "description": "Answer a waiting Agent with session_id and interaction_id from agents_list or supervision, exact labels and a short reason. The answer delivers the decision. Use agent_read before further instructions. Only Main answers permissions (Allow, Always allow, Deny). Route owner-only choices, approvals, plans and terminal dialogs via ask_escalate. See tool_info(\"interaction_answer\") for formats.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -488,7 +549,7 @@
   },
   {
     "name": "watch_register",
-    "description": "Register a condition, then finish the turn unless state is already matched. Persona wakes once on match, change, or timeout. Keep webhook URLs private.",
+    "description": "Register a condition. To cancel, pass the returned id as watch_id. Unless already matched, end the turn until Persona wakes you on match, change or timeout. Keep webhook URLs private.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -602,7 +663,7 @@
   },
   {
     "name": "watch_cancel",
-    "description": "Cancel one of this session's pending conditions without waking it.",
+    "description": "Pass only watch_id (the id from watch_register or watch_list) to cancel your pending watch without a wake.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -620,7 +681,7 @@
   },
   {
     "name": "lease_acquire",
-    "description": "Request a named resource for concurrent reading or exclusive writing. Use it once held. If queued, finish the turn so Persona can resume this session after the grant or deadline. Renew a held lease before its TTL expires.",
+    "description": "Acquire a named key for shared reading or exclusive writing. Use it only when held. If state is waiting, end the turn until grant or timeout. Use the returned id as lease_id for renewal or release.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -657,7 +718,7 @@
   },
   {
     "name": "lease_renew",
-    "description": "Extend this session's held lease by its original TTL. If it has expired, acquire a fresh lease before using the resource again.",
+    "description": "Pass only lease_id (the returned id) to renew your held lease for its original TTL. Acquire again after expiry.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -675,7 +736,7 @@
   },
   {
     "name": "lease_release",
-    "description": "Give up this session's grant or queue entry. The control plane attends to the next requests.",
+    "description": "Pass only lease_id (the returned id) to release your grant or queue entry.",
     "input_schema": {
       "type": "object",
       "properties": {

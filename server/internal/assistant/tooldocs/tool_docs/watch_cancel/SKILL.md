@@ -8,5 +8,5 @@ Use `watch_cancel(watch_id)` to remove a pending condition watcher that is no lo
 
 ## Common pitfalls
 
-- Obtain `watch_id` from `watch_register` or `watch_list`; you can cancel only watchers owned by your session.
+- Pass the `id` from `watch_register` or `watch_list` as `watch_id`. Only your session can cancel its own watchers.
 - Cancelling suppresses future wakes cleanly without triggering a turn.

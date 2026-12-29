@@ -57,6 +57,9 @@ func (s *Service) reviewTo(cfg Settings, g superviseSignal, to string) string {
 	if !ok || !asksVerdict(g, t) {
 		return to
 	}
+	if g.Kind == sigParentCloseout && supervisorOf(t) == "" {
+		return cfg.Main
+	}
 	if t.Supervision != nil {
 		if by := supervising(t.Supervision, t.Origin); cfg.mainNow(by) != by {
 			return ""
