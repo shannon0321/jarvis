@@ -178,8 +178,7 @@ func (s *Domain) a2aPost(ctx context.Context, st Store, c Caller, to Ref, asked,
 	if m != nil || err != nil {
 		return m, m != nil, err
 	}
-	m, err = s.a2aStore(ctx, st, c, to, text, nil, keys[0])
-	return m, false, err
+	return s.a2aStore(ctx, st, c, to, text, nil, keys[0])
 }
 
 // a2aFind is the message c stored within a2aRetryWindow for text to to (or, with start, for the Agent start starts
@@ -201,7 +200,7 @@ func (s *Domain) a2aFind(ctx context.Context, st Store, c Caller, to Ref, text s
 
 // a2aStore stores text from c to to (with start: the first message of the Agent start starts) under request key.
 // A message stored under key meanwhile is returned instead.
-func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text string, start *Start, key string) (*message, error) {
+func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text string, start *Start, key string) (*message, bool, error) {
 	m := &message{A2ARow: db.A2ARow{ID: s.newID(), Owner: c.Owner, Request: key, TargetMachine: to.Machine,
 		TargetSession: to.Session, SourceMachine: c.Ref.Machine, SourceSession: c.Ref.Session, State: a2aQueued},
 		messageBody: messageBody{Text: text, SourceTitle: c.title, Start: start}}
@@ -210,7 +209,7 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 	}
 	cause, err := s.a2aLineage(ctx, st, c)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	m.Causal = cause
 	if m.Causal.RootID == "" {
@@ -220,13 +219,13 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 		m.Permission = devicewire.SourcePermissionFrom(ctx)
 	}
 	if err := m.encode(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	stored, err := decodeMessage(st.A2ACreate(ctx, m.A2ARow))
 	if err == nil && stored == nil {
 		err = errA2AConflict
 	}
-	return stored, err
+	return stored, stored != nil && stored.ID != m.ID, err
 }
 
 // a2aLineage is the work a message from c belongs to: the call's, else its session's, never the owner's own trust.

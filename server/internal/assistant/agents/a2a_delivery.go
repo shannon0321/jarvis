@@ -132,6 +132,16 @@ func (s *Domain) process(ctx context.Context, st Store, cfg assistantwire.A2ACon
 	if m.Start != nil && m.Start.Pending {
 		return s.deliverLaunch(ctx, st, m)
 	}
+	before := m.Input
+	if err := s.advanceSend(ctx, st, cfg, m); err != nil {
+		return err
+	}
+	return s.reportSend(ctx, st, m, before)
+}
+
+// advanceSend records one step. The tool returns its own result. Only background
+// work and calls whose caller has gone away need a separate notice.
+func (s *Domain) advanceSend(ctx context.Context, st Store, cfg assistantwire.A2AConfig, m *message) error {
 	if m.Held || m.State == a2aSending || m.State == a2aUncertain {
 		return s.a2aObserveDelivery(ctx, st, m)
 	}
@@ -159,6 +169,14 @@ func (s *Domain) process(ctx context.Context, st Store, cfg assistantwire.A2ACon
 		return s.a2aResume(ctx, st, m, sess)
 	}
 	return s.a2aDeliver(ctx, st, m, sess)
+}
+
+func (s *Domain) reportSend(ctx context.Context, st Store, m *message, before proto.InputReceipt) error {
+	if m.State == a2aFailed || m.State == a2aObserved && m.Input.State == proto.InputUnconfirmed ||
+		m.Input.State == proto.InputHeld && before != m.Input {
+		return s.a2aBounce(ctx, st, m)
+	}
+	return nil
 }
 
 // a2aEndpointClosed: session ref was deleted, archived or hidden: it takes no messages any more.
@@ -202,6 +220,8 @@ type a2aDeliveryReceipt struct {
 }
 
 func (s *Domain) a2aDeliveryAnswered(ctx context.Context, st Store, m *message, resumed bool, receipt a2aDeliveryReceipt, err error) error {
+	ctx, cancel := s.clock.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
 	if err == nil && receipt.Held {
 		m.State, m.Held = a2aQueued, true
 		m.Why = "waiting for the owner's open request to be answered or closed"
@@ -211,9 +231,9 @@ func (s *Domain) a2aDeliveryAnswered(ctx context.Context, st Store, m *message, 
 		if input.State == "" {
 			input.State = proto.InputUnconfirmed
 		}
-		return s.savePeerReceipt(ctx, st, m, input)
+		return s.saveReceipt(ctx, st, m, input)
 	}
-	return s.a2aAnswered(ctx, st, m.ID, resumed, err)
+	return s.a2aAnswered(ctx, st, m, resumed, err)
 }
 
 // a2aResume resumes ended session sess with m as its first input.
@@ -227,8 +247,7 @@ func (s *Domain) a2aResume(ctx context.Context, st Store, m *message, sess proto
 	}
 	params := map[string]any{"resume_session_id": to.Session, "prompt": text, "resume_automatic": true,
 		"resume_delegated": true, "client_msg_id": a2aDeliveryID(m.ID), "message_source": source}
-	id := m.ID
-	go func() {
+	go func(m message) {
 		ctx, cancel := s.clock.WithTimeout(s.runContext(), s.startTimeout())
 		defer cancel()
 		var out struct {
@@ -240,15 +259,19 @@ func (s *Domain) a2aResume(ctx context.Context, st Store, m *message, sess proto
 		if err == nil && (resumed != "" && resumed != to.Session || out.Session.StartError != "") {
 			err = errors.New(textfmt.FirstNonEmpty(out.Session.StartError, "the session came back under another id"))
 		}
-		if err := s.a2aDeliveryAnswered(ctx, st, m, true, out.a2aDeliveryReceipt, err); err != nil {
-			s.logf("A2A resume %s: %v", id, err)
+		before := m.Input
+		if err = s.a2aDeliveryAnswered(ctx, st, &m, true, out.a2aDeliveryReceipt, err); err == nil {
+			err = s.reportSend(ctx, st, &m, before)
+		}
+		if err != nil {
+			s.logf("A2A resume %s: %v", m.ID, err)
 		}
 		s.Wake()
-	}()
+	}(*m)
 	return nil
 }
 
-// a2aAnswered records how the target's computer answered a delivery of message id, a send or (resumed) a resume:
+// a2aAnswered records how the target's computer answered a send or (resumed) a resume:
 //
 //   - taken: delivered;
 //   - refused for good (a missing working directory or a session that takes no messages from Agents; for a resume,
@@ -258,56 +281,40 @@ func (s *Domain) a2aResume(ctx context.Context, st Store, m *message, sess proto
 //     (agent_stopped, or a companion's unsupported for an ended thread) is looked at again soon, when the session's
 //     row decides between a resume and the owner's Stop;
 //   - an outcome the node could not tell: uncertain, for its echo to decide.
-func (s *Domain) a2aAnswered(ctx context.Context, st Store, id string, resumed bool, err error) error {
-	keep, cancel := s.clock.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer cancel()
+func (s *Domain) a2aAnswered(ctx context.Context, st Store, m *message, resumed bool, err error) error {
 	code := a2aRefusalCode(err)
 	why := ""
 	if err != nil {
 		why = textfmt.Clip(textfmt.OneLine(err.Error()), 300)
 	}
-	for range 5 {
-		m, readErr := decodeMessage(st.A2AGet(keep, id))
-		if readErr != nil || m == nil || m.settled() {
-			return readErr
+	next := 2 * time.Second
+	switch {
+	case err == nil:
+		m.State, m.Why = a2aDelivered, ""
+	case resumed && code == proto.CodeAgentStopped:
+		m.State, m.Why = a2aFailed, errA2AOwnStop.Error()
+	case code == proto.CodeWorkdirGone || code == proto.CodeNoFolder || resumed && a2aResumeImpossible(code):
+		m.State, m.Why = a2aFailed, why
+		if resumed {
+			m.Why = "that session cannot be resumed: " + why
 		}
-		next := 2 * time.Second
-		switch {
-		case err == nil:
-			m.State, m.Why = a2aDelivered, ""
-		case resumed && code == proto.CodeAgentStopped:
-			m.State, m.Why = a2aFailed, errA2AOwnStop.Error()
-		case code == proto.CodeWorkdirGone || code == proto.CodeNoFolder || resumed && a2aResumeImpossible(code):
-			m.State, m.Why = a2aFailed, why
-			if resumed {
-				m.Why = "that session cannot be resumed: " + why
-			}
-		case !resumed && (code == "read_only" || code == "peer_unsupported"):
-			m.State, m.Why = a2aFailed, "that session does not take messages from Agents: "+why
-		case s.a2aNoDelivery(err):
-			m.Tries++
-			m.State, m.Why, next = a2aQueued, why, a2aBackoff(m.Tries)
-			if !resumed && (code == proto.CodeAgentStopped || code == "unsupported") {
-				m.Why = "that session ended as the message went; Persona resumes it"
-			}
-			if s.clock.Now().Sub(m.Created) > a2aWaitFor {
-				m.State, m.Why = a2aFailed, "Persona could not deliver it for a day: "+why
-			} else if resumed && code == "resume_not_allowed" && m.Tries >= a2aResumeRefusals {
-				m.State, m.Why = a2aFailed, "its computer keeps refusing to resume that session: "+why
-			}
-		default:
-			m.State = a2aUncertain
+	case !resumed && (code == "read_only" || code == "peer_unsupported"):
+		m.State, m.Why = a2aFailed, "that session does not take messages from Agents: "+why
+	case s.a2aNoDelivery(err):
+		m.Tries++
+		m.State, m.Why, next = a2aQueued, why, a2aBackoff(m.Tries)
+		if !resumed && (code == proto.CodeAgentStopped || code == "unsupported") {
+			m.Why = "that session ended as the message went; Persona resumes it"
 		}
-		saveErr := s.save(keep, st, m, next)
-		if errors.Is(saveErr, errA2AConflict) {
-			continue
+		if s.clock.Now().Sub(m.Created) > a2aWaitFor {
+			m.State, m.Why = a2aFailed, "Persona could not deliver it for a day: "+why
+		} else if resumed && code == "resume_not_allowed" && m.Tries >= a2aResumeRefusals {
+			m.State, m.Why = a2aFailed, "its computer keeps refusing to resume that session: "+why
 		}
-		if saveErr == nil && m.State == a2aFailed {
-			return s.a2aBounce(keep, st, m)
-		}
-		return saveErr
+	default:
+		m.State = a2aUncertain
 	}
-	return errA2AConflict
+	return s.save(ctx, st, m, next)
 }
 
 // a2aRefusalCode is the node's refusal code of err, "" for any other error.
@@ -378,7 +385,7 @@ func (s *Domain) a2aObserveDelivery(ctx context.Context, st Store, m *message) e
 		}
 		switch status.Failure {
 		case db.HeldUnclear, db.HeldUnconfirmed:
-			return s.fail(ctx, st, m, "the outbox could not confirm delivery; check the target conversation before sending again")
+			return s.a2aConfirm(ctx, st, m)
 		default:
 			why := textfmt.Clip(textfmt.OneLine(status.Reason), 300)
 			if why != "" {
@@ -390,13 +397,6 @@ func (s *Domain) a2aObserveDelivery(ctx context.Context, st Store, m *message) e
 		if m.PeerTarget {
 			return s.observePeerReceipt(ctx, st, m)
 		}
-		if m.Held {
-			if s.a2aEchoed(ctx, m.target(), a2aDeliveryID(m.ID)) {
-				m.State, m.Why = a2aDelivered, ""
-				return s.save(ctx, st, m, 0)
-			}
-			return s.fail(ctx, st, m, "the outbox no longer has this input or a delivery receipt; check the target before sending again")
-		}
 		return s.a2aConfirm(ctx, st, m)
 	}
 }
@@ -407,8 +407,8 @@ func (s *Domain) a2aConfirm(ctx context.Context, st Store, m *message) error {
 		m.State, m.Why = a2aDelivered, ""
 		return s.save(ctx, st, m, 0)
 	}
-	if s.clock.Now().Sub(m.Attempted) > a2aConfirmFor {
-		return s.fail(ctx, st, m, "Persona could not confirm that it arrived; if no answer comes, send it again")
+	if s.clock.Now().Sub(m.Attempted) >= a2aConfirmFor {
+		return s.saveReceipt(ctx, st, m, proto.InputReceipt{State: proto.InputUnconfirmed})
 	}
 	return nil
 }
@@ -433,6 +433,9 @@ func (s *Domain) a2aEchoed(ctx context.Context, to Ref, id string) bool {
 // wait leaves m waiting, with why; a message that waited a2aWaitFor fails with it.
 func (s *Domain) wait(ctx context.Context, st Store, m *message, why string) error {
 	if s.clock.Now().Sub(m.Created) > a2aWaitFor {
+		if m.Start != nil {
+			return s.a2aLaunched(ctx, st, m, proto.Session{}, errors.New(why), true)
+		}
 		return s.fail(ctx, st, m, "it waited a day: "+why)
 	}
 	if m.Why == why {
@@ -442,16 +445,10 @@ func (s *Domain) wait(ctx context.Context, st Store, m *message, why string) err
 	return s.save(ctx, st, m, 8*time.Second)
 }
 
-// fail records that m will not be delivered, and why, and tells its sender.
+// fail records a definitive refusal.
 func (s *Domain) fail(ctx context.Context, st Store, m *message, why string) error {
 	m.State, m.Why = a2aFailed, why
-	if m.Start != nil {
-		m.Start.Pending = false
-	}
-	if err := s.save(ctx, st, m, 0); err != nil {
-		return err
-	}
-	return s.a2aBounce(ctx, st, m)
+	return s.save(ctx, st, m, 0)
 }
 
 // received tells the observe rules of A2AReceived that m reached its session, after that is stored. It is work a rule
@@ -476,12 +473,13 @@ func (s *Domain) received(ctx context.Context, m *message) {
 		PeerID: m.SourceSession, PeerMachineID: m.SourceMachine, Text: m.Text})
 }
 
-// a2aBounce tells the sender of failed message m, as a message of Persona's own, that it was not delivered and why,
-// so that it does not wait for an answer. A notice is never bounced.
+// a2aBounce reports a delivery update to the sender. A notice is never bounced.
 func (s *Domain) a2aBounce(ctx context.Context, st Store, m *message) error {
 	if m.Owner == noticeOwner || m.SourceSession == "" {
 		return nil
 	}
+	ctx, cancel := s.clock.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
 	to := m.target()
 	title := to.Session
 	if sess, ok := s.a2aListed(ctx, to); ok {
@@ -555,10 +553,11 @@ func (s *Domain) observePeerReceipt(ctx context.Context, st Store, m *message) e
 	if input.State == "" {
 		input.State = proto.InputUnconfirmed
 	}
-	return s.savePeerReceipt(ctx, st, m, input)
+	return s.saveReceipt(ctx, st, m, input)
 }
 
-func (s *Domain) savePeerReceipt(ctx context.Context, st Store, m *message, input proto.InputReceipt) error {
+// saveReceipt stops observing at the deadline without releasing the request or claiming non-delivery.
+func (s *Domain) saveReceipt(ctx context.Context, st Store, m *message, input proto.InputReceipt) error {
 	keep, cancel := s.clock.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	changed := m.Input != input
@@ -569,19 +568,12 @@ func (s *Domain) savePeerReceipt(ctx context.Context, st Store, m *message, inpu
 	case proto.InputExpired:
 		m.State = a2aFailed
 	default:
-		if s.clock.Now().Sub(m.Attempted) >= a2aConfirmFor {
+		if m.Start != nil || s.clock.Now().Sub(m.Attempted) >= a2aConfirmFor {
 			m.State = a2aObserved
 		}
 	}
 	if !changed && !m.settled() {
 		return nil
 	}
-	if err := s.save(keep, st, m, 8*time.Second); err != nil {
-		return err
-	}
-	if input.State == proto.InputExpired || changed && input.State == proto.InputHeld ||
-		m.settled() && input.State == proto.InputUnconfirmed {
-		return s.a2aBounce(keep, st, m)
-	}
-	return nil
+	return s.save(keep, st, m, 8*time.Second)
 }

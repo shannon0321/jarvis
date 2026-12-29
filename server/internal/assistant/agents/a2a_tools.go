@@ -373,16 +373,17 @@ func (s *Domain) a2aSend(ctx context.Context, st Store, cfg assistantwire.A2ACon
 		if m, old, err = s.a2aPost(ctx, st, c, to, a.Text, text); err != nil {
 			return a2aengine.Outcome{}, err
 		}
-		if !old {
+		if !old && !m.settled() {
 			// The first attempt runs in this call, so the answer says how it went; the worker takes over from here. A
 			// call cancelled meanwhile does not cut the attempt short, which would leave its outcome unknown.
 			attempt, cancel := s.clock.WithTimeout(context.WithoutCancel(ctx), a2aAttempt)
-			if err := s.process(attempt, st, cfg, m); err != nil && !errors.Is(err, errA2AConflict) {
-				s.logf("A2A %s: %v", m.ID, err)
-			}
+			err := s.advanceSend(attempt, st, cfg, m)
 			cancel()
-			if latest, err := decodeMessage(st.A2AGet(ctx, m.ID)); err == nil && latest != nil {
-				m = latest
+			if err == nil && ctx.Err() != nil {
+				err = s.reportSend(ctx, st, m, proto.InputReceipt{})
+			}
+			if err != nil && !errors.Is(err, errA2AConflict) {
+				s.logf("A2A %s: %v", m.ID, err)
 			}
 		}
 		return a2aengine.Outcome{State: m.State, TaskID: m.ID}, nil

@@ -153,7 +153,7 @@ func (d *DB) A2ASpawn(ctx context.Context, machine, session string) (spawn A2ASp
 		coalesce(json_extract(body, '$.start.label'), ''), coalesce(json_extract(body, '$.start.scope'), json_extract(body, '$.text'), '')
 		FROM a2a_messages
 		WHERE target_machine=$1 AND target_session=$2 AND json_type(body, '$.start') IS NOT NULL
-		AND state IN ('sending','delivered') AND owner_key='session:' || source_machine || '/' || source_session
+		AND state IN ('sending','delivered','observed') AND owner_key='session:' || source_machine || '/' || source_session
 		ORDER BY created_at DESC,id DESC LIMIT 1`, machine, session).Scan(&spawn.ID, &spawn.ParentTask, &spawn.Label, &spawn.Words)
 	if errors.Is(err, ErrNoRows) {
 		err = nil
@@ -186,12 +186,12 @@ type A2ALaunchOrigin struct {
 func (d *DB) A2ALaunchOrigins(ctx context.Context, machine string, sessions []string) ([]A2ALaunchOrigin, error) {
 	rows, err := d.pool.Query(ctx, `WITH RECURSIVE lineage AS (
 		SELECT id, target_machine, target_session, source_machine, source_session, created_at FROM a2a_messages
-		WHERE target_machine=$1 AND target_session IN (SELECT value FROM json_each($2)) AND state IN ('sending','delivered') AND json_type(body, '$.start') IS NOT NULL
+		WHERE target_machine=$1 AND target_session IN (SELECT value FROM json_each($2)) AND state IN ('sending','delivered','observed') AND json_type(body, '$.start') IS NOT NULL
 		AND owner_key='session:' || source_machine || '/' || source_session
 		UNION
 		SELECT a.id, a.target_machine, a.target_session, a.source_machine, a.source_session, a.created_at FROM a2a_messages a
 		JOIN lineage l ON a.target_machine=l.source_machine AND a.target_session=l.source_session AND a.created_at<=l.created_at
-		WHERE a.state IN ('sending','delivered') AND json_type(a.body, '$.start') IS NOT NULL
+		WHERE a.state IN ('sending','delivered','observed') AND json_type(a.body, '$.start') IS NOT NULL
 		AND a.owner_key='session:' || a.source_machine || '/' || a.source_session
 	)
 	SELECT l.target_machine, l.target_session, l.source_machine, l.source_session, l.created_at,
