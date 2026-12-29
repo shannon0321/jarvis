@@ -16,6 +16,7 @@ export function useClamped<T extends HTMLElement>(open: boolean, axis: "x" | "y"
     if (el && !open) setCut(axis === "x" ? el.scrollWidth > el.clientWidth + 1 : el.scrollHeight > el.clientHeight + 1);
   }, [el, open, axis]);
   useLayoutEffect(measure, [measure, words]);
+  const observeWords = words === undefined;
   useLayoutEffect(() => {
     if (!el) return;
     let live = true;
@@ -23,13 +24,13 @@ export function useClamped<T extends HTMLElement>(open: boolean, axis: "x" | "y"
     const ro = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => measure());
     ro?.observe(el);
     // new words in the same box (a clamped text that grows keeps its height)
-    const mo = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(() => measure());
+    const mo = !observeWords || typeof MutationObserver === "undefined" ? undefined : new MutationObserver(() => measure());
     mo?.observe(el, { childList: true, subtree: true, characterData: true });
     return () => {
       live = false;
       ro?.disconnect();
       mo?.disconnect();
     };
-  }, [el, measure]);
+  }, [el, measure, observeWords]);
   return { ref: setEl, cut };
 }

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseOption, selectOptions } from "../../test-support/select";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -192,7 +193,8 @@ describe("basics", () => {
       await open(blankTask());
       const text = dialog().textContent ?? "";
       expect(text).not.toContain("schedule_followup");
-      const options = [...dialog().querySelectorAll("option")].map((o) => o.textContent);
+      const permissions = [...dialog().querySelectorAll("label")].find((el) => el.textContent?.startsWith(t("assistant-taskeditor.permission_label")))!;
+      const options = selectOptions(permissions.querySelector<HTMLButtonElement>("[role=combobox]")!).map((o) => o.textContent);
       expect(options).toContain("自动审批");
       expect(text).toContain("可以选「自动审批」");
       expect(text).not.toContain("「自动」");
@@ -313,11 +315,6 @@ describe("agent", () => {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 
-  const select = (el: HTMLSelectElement, value: string) => act(() => {
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(el, value);
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-
   beforeEach(() => {
     Object.assign(getState(), {
       assistant: { machine_id: "server", timezone: "Asia/Shanghai", conversations: [] },
@@ -361,19 +358,19 @@ describe("agent", () => {
 
       await act(async () => { btn("复用已有 Agent").click(); });
       await act(async () => vi.dynamicImportSettled());
-      await vi.waitFor(() => expect(dialog().querySelectorAll("select").length).toBeGreaterThanOrEqual(2));
+      await vi.waitFor(() => expect(dialog().querySelectorAll<HTMLButtonElement>("[role=combobox]").length).toBeGreaterThanOrEqual(2));
 
       // Assistant-only chat section is hidden; computer & existing Agent dropdowns are shown.
       expect(dialog().textContent).not.toContain("在同一个对话里运行");
-      const selects = [...dialog().querySelectorAll("select")];
+      const selects = [...dialog().querySelectorAll<HTMLButtonElement>("[role=combobox]")];
       const sessionSelect = selects[1];
-      const optionTexts = [...sessionSelect.options].map((o) => o.textContent);
+      const optionTexts = selectOptions(sessionSelect).map((o) => o.textContent);
       expect(optionTexts.some((txt) => txt?.includes("Ops Bot"))).toBe(true);
       expect(optionTexts.some((txt) => txt?.includes("Assistant"))).toBe(false);
 
       // Fill title, select Ops Bot, fill prompt, and submit.
       type(dialog().querySelector<HTMLInputElement>("input:not([type])")!, "DM Patrol");
-      select(sessionSelect, "sess-ops");
+      chooseOption(sessionSelect, "sess-ops");
       type(dialog().querySelector("textarea")!, "Check DMs");
 
       await act(async () => btn("添加").click());
@@ -451,14 +448,15 @@ describe("execution", () => {
 
   const flush=async()=>{for(let i=0;i<12;i++) await act(async()=>{await Promise.resolve();});};
 
-  const field=(label:string)=>[...document.querySelectorAll('label')].find((el)=>el.textContent?.startsWith(label))!.querySelector<HTMLInputElement|HTMLSelectElement>('input,select')!;
+  const field=(label:string)=>[...document.querySelectorAll('label')].find((el)=>el.textContent?.startsWith(label))!.querySelector<HTMLInputElement|HTMLButtonElement>('input,[role=combobox]')!;
 
-  const change=async(el:HTMLInputElement|HTMLSelectElement,value:string)=>{
-   await act(async()=>{
-    const prototype=el instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(prototype,'value')!.set!.call(el,value);
-    el.dispatchEvent(new Event(el instanceof HTMLSelectElement?'change':'input',{bubbles:true}));
-   });await flush();
+  const change=async(el:HTMLInputElement|HTMLButtonElement,value:string)=>{
+   if (el instanceof HTMLButtonElement) chooseOption(el, value);
+   else act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+   });
+   await flush();
   };
 
   const click=async(label:string)=>{
@@ -541,7 +539,7 @@ describe("execution", () => {
    await expand(false);
    expect(document.querySelector('summary')!.textContent).toContain('agents · codex · agent-default · high');
    await expand();
-   const modelButton=[...document.querySelectorAll('button')].find((b)=>b.getAttribute('aria-expanded')==='false'&&b.querySelector('span'))!;
+   const modelButton=document.querySelector<HTMLButtonElement>('fieldset button[aria-expanded]:not([role=combobox])')!;
    await act(async()=>modelButton.click());await flush();
    const modelChoice=[...document.querySelectorAll('button')].find((b)=>b.textContent?.includes('Test model'))!;
    expect(modelChoice).toBeTruthy();await act(async()=>modelChoice.click());await flush();
@@ -580,7 +578,7 @@ describe("execution", () => {
    }));
    await render();
    if(kind==='model'){
-    const picker=[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-expanded')==='false'&&b.querySelector('span'))!;
+    const picker=document.querySelector<HTMLButtonElement>('fieldset button[aria-expanded]:not([role=combobox])')!;
     await act(async()=>picker.click());await flush();
     const choice=[...document.querySelectorAll('button')].find(b=>b.textContent?.includes('Test model'))!;
     await act(async()=>choice.click());await flush();
@@ -626,7 +624,7 @@ describe("execution", () => {
    await render();
    await change(field(t('assistant-taskeditor.execution_directory')),'/work/project');
    if(kind==='model'){
-    const picker=[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-expanded')==='false'&&b.querySelector('span'))!;
+    const picker=document.querySelector<HTMLButtonElement>('fieldset button[aria-expanded]:not([role=combobox])')!;
     await act(async()=>picker.click());await flush();
     const choice=[...document.querySelectorAll('button')].find(b=>b.textContent?.includes('Test model'))!;
     await act(async()=>choice.click());await flush();
@@ -728,9 +726,9 @@ describe("execution", () => {
    catalog=status;
    saved={...saved,session_id:'origin',launcher:'unavailable-agent',model:'saved-model',effort:'high'};
    await render();
-   const agent=field(t('assistant-taskeditor.execution_agent')) as HTMLSelectElement;
+   const agent=field(t('assistant-taskeditor.execution_agent')) as HTMLButtonElement;
    expect(agent.value).toBe('unavailable-agent');
-   expect(agent.selectedOptions[0].textContent).toContain(t('assistant-taskeditor.execution_unavailable'));
+   expect(agent.textContent).toContain(t('assistant-taskeditor.execution_unavailable'));
    const save=()=>[...document.querySelectorAll('button')].find(b=>b.textContent?.trim()===t('common.save'))!;
    expect(save().disabled).toBe(true);
    expect(writes).toEqual([]);
@@ -777,7 +775,7 @@ describe("execution", () => {
    }
    expect(document.body.textContent).toContain('saved-unknown');
    expect(field(t('settings-modelconfiguration.effort')).value).toBe('low');
-   const picker=document.querySelector<HTMLButtonElement>('fieldset button[aria-expanded]')!;
+   const picker=document.querySelector<HTMLButtonElement>('fieldset button[aria-expanded]:not([role=combobox])')!;
    expect(picker.closest('fieldset')!.disabled).toBe(false);
    await act(async()=>picker.click());await flush();
    const search=document.querySelector<HTMLInputElement>(`input[aria-label="${t('ui-modelpicker.search_label')}"]`)!;

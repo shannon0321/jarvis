@@ -27,13 +27,13 @@ export type MenuPlacement =
 
 /** Positions and scrolls one menu level and draws the highlight beneath its active row. */
 export function MenuPanel({
-  id, rowCount, active, renaming, failure, rows, keyed, place, maxHeight, header, headerAsWritten, readingLabel, loading, loadError,
+  id, rowCount, active, renaming, failure, rows, keyed, place, maxHeight, header, headerAsWritten, readingLabel, listboxLabelledBy, loading, loadError,
   onMouseEnter, onMouseLeave, children,
 }: {
   id: string;
   rowCount: number;
   active: number;
-  renaming: string | null;
+  renaming?: string | null;
   failure?: string;
   rows: readonly (HTMLElement | null)[];
   /** Scroll the active row into view after keyboard navigation. */
@@ -44,10 +44,11 @@ export function MenuPanel({
   header?: string;
   headerAsWritten?: boolean;
   readingLabel?: string;
+  listboxLabelledBy?: string;
   loading?: boolean;
   loadError?: string;
-  onMouseEnter: () => void;
-  onMouseLeave: () => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -76,7 +77,9 @@ export function MenuPanel({
       el.style.maxHeight = "none";
       // ...at the width it will have: rows whose text wraps (`detail`, `wrap`) are taller in a narrower panel, and the
       // first placement has no width yet, so a menu above its anchor came out too short and covered it (#5584)
-      el.style.width = `${Math.min(place.width, innerWidth - 16)}px`;
+      const anchor = root && place.anchor?.getBoundingClientRect();
+      const width = listboxLabelledBy && anchor ? Math.max(place.width, anchor.width) : place.width;
+      el.style.width = `${Math.min(width, innerWidth - 16)}px`;
       // a capped menu is placed for the height it will have, so it stays beside its anchor
       const h = Math.min(el.offsetHeight, maxHeight ?? Infinity);
       el.style.maxHeight = capped;
@@ -87,8 +90,8 @@ export function MenuPanel({
         const { x, y } = place.point;
         const right = x + Math.min(place.width, innerWidth - 16) + 8 > innerWidth; // no room on the right: it opens leftwards
         at = placeMenu({ left: x, right: x, top: y, bottom: y }, h, { width: place.width, align: right ? "right" : "left", side: "bottom", screenW: innerWidth, screenH: innerHeight, view, gap: 0, beside: !narrow });
-      } else if (place.anchor) {
-        at = placeMenu(place.anchor.getBoundingClientRect(), h, { width: place.width, align: place.align, side: place.side, screenW: innerWidth, screenH: innerHeight, view, beside: !narrow });
+      } else if (anchor) {
+        at = placeMenu(anchor, h, { width, align: place.align, side: place.side, screenW: innerWidth, screenH: innerHeight, view, beside: !narrow });
       } else return;
       const { maxHeight: room, ...rest } = at;
       // as tall as the window (or what the keyboard leaves) allows, 8px inside it, as placeMenu keeps it (the class's cap)
@@ -98,14 +101,19 @@ export function MenuPanel({
     reposition();
     // An open menu keeps to where it belongs when the window or the visual viewport (a phone keyboard) resizes.
     const vv = window.visualViewport;
+    const trackAnchor = (event: Event) => {
+      if (root && event.target instanceof Node && event.target.contains(place.anchor)) reposition();
+    };
+    if (listboxLabelledBy) window.addEventListener("scroll", trackAnchor, true);
     window.addEventListener("resize", reposition);
     vv?.addEventListener("resize", reposition);
     return () => {
+      if (listboxLabelledBy) window.removeEventListener("scroll", trackAnchor, true);
       window.removeEventListener("resize", reposition);
       vv?.removeEventListener("resize", reposition);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- placed again when what decides its place or height changes
-  }, [place.rect, root ? place.anchor : null, root ? place.point?.x : 0, root ? place.point?.y : 0, place.width, maxHeight, rowCount, narrow, loading, loadError]);
+  }, [place.rect, root ? place.anchor : null, root ? place.point?.x : 0, root ? place.point?.y : 0, place.width, maxHeight, rowCount, narrow, loading, loadError, listboxLabelledBy]);
 
   useLayoutEffect(() => {
     const el = rows[active];
@@ -113,7 +121,7 @@ export function MenuPanel({
     // the keys moved the highlight to a row the cut hides (or the fade covers): the menu scrolls it into view. Not
     // for the pointer, whose row is in view already, so the menu never scrolls under it
     if (el && ref.current && keyed.current) reveal(ref.current, el);
-  }, [active, keyed, rows]);
+  }, [active, keyed, rows, pos]);
 
   const measureMore = () => {
     const el = ref.current;
@@ -134,10 +142,13 @@ export function MenuPanel({
   return (
     <div
       ref={ref}
-      role={readingLabel === undefined ? "menu" : "dialog"}
+      id={listboxLabelledBy ? id : undefined}
+      role={listboxLabelledBy ? "listbox" : readingLabel === undefined ? "menu" : "dialog"}
+      aria-labelledby={listboxLabelledBy}
+      onMouseDown={listboxLabelledBy ? (e) => e.preventDefault() : undefined}
       aria-label={readingLabel}
-      data-menu={id}
-      className="fixed z-50 max-h-[calc(100dvh-(--spacing(4)))] overflow-y-auto rounded-[12px] bg-surface p-1.5 shadow-overlay"
+      data-menu={listboxLabelledBy ? undefined : id}
+      className="fixed z-50 max-h-[calc(100dvh-(--spacing(4)))] overflow-y-auto overscroll-contain rounded-[12px] bg-surface p-1.5 shadow-overlay"
       style={{ ...pos, animation: "pop-in 160ms var(--ease-out-strong) both", transformOrigin: origin }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

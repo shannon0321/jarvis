@@ -1,3 +1,4 @@
+import { Select } from "../../ui/Select";
 import { useId } from "react";
 import { formatDate, t } from "../../i18n";
 import type { CandidateDraft, CandidateMode, ModelCandidates } from "../../lib/model-candidates";
@@ -30,10 +31,9 @@ export function ExtensionCandidates({ setting, draft, providers, busy, problem, 
 
   return <Group title={t("settings-modelconfiguration.candidate_title")} anchor="extension-candidates">
     <fieldset disabled={busy} className="min-w-0 space-y-3 p-3">
-      <select aria-label={t("settings-modelconfiguration.candidate_title")} className={fieldClass} value={draft.mode}
-        onChange={(e) => setMode(e.target.value as CandidateMode)}>
-        {setting.modes.filter((mode) => modeLabels[mode]).map((mode) => <option key={mode} value={mode}>{t(modeLabels[mode])}</option>)}
-      </select>
+      <Select aria-label={t("settings-modelconfiguration.candidate_title")} className="w-full" value={draft.mode}
+        onChange={(v) => setMode(v as CandidateMode)}
+        options={setting.modes.filter((mode) => modeLabels[mode]).map((mode) => ({ value: mode, label: t(modeLabels[mode]) }))} />
       {draft.mode === "custom" && <>
         <p className="text-label text-ink-2">{t("settings-modelconfiguration.candidate_order_hint")}</p>
         <ol className="space-y-2">
@@ -52,11 +52,12 @@ export function ExtensionCandidates({ setting, draft, providers, busy, problem, 
               </div>
               <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
                 <label className="min-w-0 text-label text-ink-2">{t("settings-modelconfiguration.provider")}
-                  <select className={fieldClass} aria-label={t("settings-modelconfiguration.candidate_provider", { index })} value={row.provider} onChange={(e) => patch({ provider: e.target.value, model: "" })}>
-                    <option value="">{t("settings-modelconfiguration.candidate_select")}</option>
-                    {row.provider && !provider && <option value={row.provider} disabled>{saved?.provider_name || row.provider}</option>}
-                    {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
+                  <Select className="w-full" aria-label={t("settings-modelconfiguration.candidate_provider", { index })} value={row.provider}
+                    onChange={(provider) => patch({ provider, model: "" })} options={[
+                      { value: "", label: t("settings-modelconfiguration.candidate_select") },
+                      ...(row.provider && !provider ? [{ value: row.provider, label: saved?.provider_name || row.provider, disabled: true }] : []),
+                      ...providers.map((p) => ({ value: p.id, label: p.name })),
+                    ]} />
                 </label>
                 <label className="min-w-0 text-label text-ink-2">{t("settings-modelconfiguration.model")}
                   <input className={fieldClass} aria-label={t("settings-modelconfiguration.candidate_model", { index })} spellCheck={false} autoComplete="off" list={list}

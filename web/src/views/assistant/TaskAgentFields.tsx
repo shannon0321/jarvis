@@ -1,5 +1,6 @@
 // Direct coding-Agent target configuration for scheduled tasks (reuse_agent / new_agent).
 // Lazy-loaded from TaskEditor so the Assistant-only path stays lean.
+import { Select } from "../../ui/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText } from "../../lib/api";
 import { sessionIdPrefix, sessionTitle, stateOf } from "../../lib/format";
@@ -186,40 +187,22 @@ export function TaskAgentFields({
   return (
     <div className="flex flex-col gap-3 rounded-card bg-inset p-3 shadow-hairline">
       <Field label={t("assistant-taskeditor.agent_computer")}>
-        <select
-          className={inputClass}
-          value={machineId}
-          disabled={disabled}
-          onChange={(e) => {
-            const nextMid = e.target.value;
-            if (mode === "reuse_agent") {
-              setTarget({ machine_id: nextMid, session_id: "", session_title: undefined, session_agent: undefined, session_state: undefined });
-            } else {
-              setTarget({ machine_id: nextMid, launcher: "", model: "", effort: "" });
-            }
-          }}
-        >
-          <option value="">{t("assistant-taskeditor.agent_computer_pick")}</option>
-          {machineId && !availableMachines.some((m) => m.id === machineId) && (
-            <option value={machineId}>{target.machine_name || machineId}</option>
-          )}
-          {availableMachines.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}{m.online ? "" : ` · ${t("assistant-taskeditor.computer_offline")}`}
-            </option>
-          ))}
-        </select>
+        <Select className="w-full" value={machineId} disabled={disabled}
+          onChange={(machine_id) => setTarget(mode === "reuse_agent"
+            ? { machine_id, session_id: "", session_title: undefined, session_agent: undefined, session_state: undefined }
+            : { machine_id, launcher: "", model: "", effort: "" })}
+          options={[
+            { value: "", label: t("assistant-taskeditor.agent_computer_pick") },
+            ...(machineId && !availableMachines.some((m) => m.id === machineId) ? [{ value: machineId, label: target.machine_name || machineId }] : []),
+            ...availableMachines.map((m) => ({ value: m.id, label: m.online ? m.name : `${m.name} · ${t("assistant-taskeditor.computer_offline")}` })),
+          ]} />
       </Field>
 
       {mode === "reuse_agent" ? (
         <>
           <Field label={t("assistant-taskeditor.agent_session")}>
-            <select
-              className={inputClass}
-              value={target.session_id ?? ""}
-              disabled={disabled || !machineId}
-              onChange={(e) => {
-                const sid = e.target.value;
+            <Select className="w-full" value={target.session_id ?? ""} disabled={disabled || !machineId}
+              onChange={(sid) => {
                 const pickedSess = agentSessions.find((s) => s.session_id === sid);
                 setTarget({
                   session_id: sid,
@@ -228,25 +211,15 @@ export function TaskAgentFields({
                   session_state: pickedSess?.state || pickedSess?.status || undefined,
                 });
               }}
-            >
-              <option value="">
-                {loadingSessions
-                  ? t("assistant-taskeditor.agent_session_loading")
-                  : agentSessions.length === 0 && machineId
-                    ? t("assistant-taskeditor.agent_session_empty")
-                    : t("assistant-taskeditor.agent_session_pick")}
-              </option>
-              {target.session_id && !agentSessions.some((s) => s.session_id === target.session_id) && (
-                <option value={target.session_id}>
-                  {[target.session_title || sessionIdPrefix(target.session_id), target.session_agent, t("assistant-taskeditor.execution_unavailable")].filter(Boolean).join(" · ")}
-                </option>
-              )}
-              {agentSessions.map((s) => (
-                <option key={s.session_id} value={s.session_id}>
-                  {sessionOptionLabel(s)}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: "", label: loadingSessions ? t("assistant-taskeditor.agent_session_loading")
+                  : agentSessions.length === 0 && machineId ? t("assistant-taskeditor.agent_session_empty") : t("assistant-taskeditor.agent_session_pick") },
+                ...(target.session_id && !agentSessions.some((s) => s.session_id === target.session_id) ? [{
+                  value: target.session_id,
+                  label: [target.session_title || sessionIdPrefix(target.session_id), target.session_agent, t("assistant-taskeditor.execution_unavailable")].filter(Boolean).join(" · "),
+                }] : []),
+                ...agentSessions.map((s) => ({ value: s.session_id, label: sessionOptionLabel(s) })),
+              ]} />
           </Field>
 
           {bound && (
@@ -279,24 +252,13 @@ export function TaskAgentFields({
           </Field>
 
           <Field label={t("assistant-taskeditor.agent_launcher")}>
-            <select
-              className={inputClass}
-              value={target.launcher ?? ""}
-              disabled={disabled || !machineId}
-              onChange={(e) => setTarget({ launcher: e.target.value, model: "", effort: "" })}
-            >
-              <option value="">
-                {t("assistant-taskeditor.agent_launcher_default", { name: launcherTitle(defaultLauncher, knownLaunchers) || "…" })}
-              </option>
-              {target.launcher && !knownLaunchers.some((l) => l.name === target.launcher) && (
-                <option value={target.launcher}>{target.launcher}</option>
-              )}
-              {knownLaunchers.map((l) => (
-                <option key={l.name} value={l.name}>
-                  {launcherTitle(l.name, knownLaunchers)}{l.agent ? ` · ${l.agent}` : ""}
-                </option>
-              ))}
-            </select>
+            <Select className="w-full" value={target.launcher ?? ""} disabled={disabled || !machineId}
+              onChange={(launcher) => setTarget({ launcher, model: "", effort: "" })}
+              options={[
+                { value: "", label: t("assistant-taskeditor.agent_launcher_default", { name: launcherTitle(defaultLauncher, knownLaunchers) || "…" }) },
+                ...(target.launcher && !knownLaunchers.some((l) => l.name === target.launcher) ? [{ value: target.launcher, label: target.launcher }] : []),
+                ...knownLaunchers.map((l) => ({ value: l.name, label: [launcherTitle(l.name, knownLaunchers), l.agent].filter(Boolean).join(" · ") })),
+              ]} />
           </Field>
 
           {machineId && effectiveLauncher && (
@@ -325,16 +287,12 @@ export function TaskAgentFields({
 
           {(efforts.length > 0 || target.effort) && (
             <Field label={t("settings-modelconfiguration.effort")}>
-              <select
-                className={inputClass}
-                value={target.effort ?? ""}
-                disabled={disabled}
-                onChange={(e) => setTarget({ effort: e.target.value })}
-              >
-                <option value="">{[defaultLabel, defaultEffort].filter(Boolean).join(" · ")}</option>
-                {target.effort && !efforts.includes(target.effort) && <option value={target.effort}>{savedEffort(target.effort, list, efforts)}</option>}
-                {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
-              </select>
+              <Select className="w-full" value={target.effort ?? ""} disabled={disabled} onChange={(effort) => setTarget({ effort })}
+                options={[
+                  { value: "", label: [defaultLabel, defaultEffort].filter(Boolean).join(" · ") },
+                  ...(target.effort && !efforts.includes(target.effort) ? [{ value: target.effort, label: savedEffort(target.effort, list, efforts) }] : []),
+                  ...efforts.map((value) => ({ value, label: value })),
+                ]} />
             </Field>
           )}
 

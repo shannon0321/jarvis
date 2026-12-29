@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseOption, selectOptions } from "../../test-support/select";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
@@ -1931,11 +1932,8 @@ describe("requests", () => {
       expect(pending[0]!.body).toMatchObject({ via_machine: "" });
       expect(pending[1]!.body).toMatchObject({ via_machine: "" });
 
-      const via = document.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-providerwizard.via")}"]`)!;
-      act(() => {
-        via.value = "computer-b";
-        via.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      const via = document.querySelector<HTMLButtonElement>(`[role=combobox][aria-label="${t("settings-providerwizard.via")}"]`)!;
+      chooseOption(via, "computer-b");
       expect(pending.map((r) => r.signal?.aborted)).toEqual([true, true]);
       click("settings-providerwizard.discover");
       click("settings-providerwizard.test");
@@ -2101,11 +2099,8 @@ describe("requests", () => {
         has_headers: true, has_env: true, via_machine: "computer-b", timeout_ms: 30000,
       });
       type(input('[data-provider-field="display_name"] input'), "");
-      const via = document.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-providerwizard.via")}"]`)!;
-      act(() => {
-        via.value = "";
-        via.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      const via = document.querySelector<HTMLButtonElement>(`[role=combobox][aria-label="${t("settings-providerwizard.via")}"]`)!;
+      chooseOption(via, "");
       const request = await save();
       expect(request.path).toBe("/api/v1/launchers/provider-a");
       expect(request.body).toMatchObject({ model: "saved-model", display_name: "", via_machine: "" });
@@ -2543,14 +2538,10 @@ describe("tiers", () => {
     });
   }
 
-  const tierSelect = (label: string) => input(`select[aria-label="${label}"]`) as unknown as HTMLSelectElement;
+  const tierSelect = (label: string) => document.querySelector<HTMLButtonElement>(`[role=combobox][aria-label="${label}"]`)!;
 
   function choose(label: string, value: string) {
-    const el = tierSelect(label);
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(el, value);
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    chooseOption(tierSelect(label), value);
   }
 
   const summary = () => document.body.querySelector("section dl")?.textContent ?? "";
@@ -2615,7 +2606,7 @@ describe("tiers", () => {
       expect(hasButton(t("settings-providerwizard.tiers_apply"))).toBe(false);
       // the default model is offered as "the session's model", not again by name (empty already runs it)
       click(t("settings-providerwizard.tiers_adjust"));
-      expect([...tierSelect("Opus").querySelectorAll("option")].map((o) => o.value)).toEqual(["", SONNET, HAIKU]);
+      expect(selectOptions(tierSelect("Opus")).map((o) => o.value)).toEqual(["", SONNET, HAIKU]);
       await save();
       expect(posted()).toMatchObject({ model: OPUS, sonnet_model: SONNET, small_model: HAIKU });
       expect(posted()).not.toHaveProperty("opus_model");

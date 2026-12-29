@@ -100,8 +100,8 @@ describe("explicit available native renderer guard", () => {
     ];
     const { host, sent } = await mount(undefined, initial);
     expect(host.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe("");
-    expect(host.querySelector("select")!.value).toBe("a");
-    expect([...host.querySelectorAll("select")].at(-1)!.value).toBe("safe");
+    expect(host.querySelector<HTMLButtonElement>("[role=combobox]")!.value).toBe("a");
+    expect([...host.querySelectorAll<HTMLButtonElement>("[role=combobox]")].at(-1)!.value).toBe("safe");
     await act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent === "Submit")!.click(); });
     expect(sent.filter((r) => r.request === "event")).toMatchObject([{ interaction: { value: JSON.parse('{"choice":"a","enabled":"false","__proto__":"safe"}') } }]);
   });

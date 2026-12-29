@@ -1,3 +1,4 @@
+import { Select } from "../../ui/Select";
 import { useEffect, useRef, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { launcherNameProblem, displayNameProblem } from "../../lib/launcher-presets";
 import { asksAuth, authLabel, chosenAuth, fallbackTitle, headerRuntimeHint, headersProblem, referencePending, testText, type ConnectField, type ProviderForm, type ProviderView, type TestResult } from "../../lib/providers";
@@ -5,7 +6,7 @@ import type { Machine } from "../../lib/types";
 import { Button, cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Segmented } from "../assistant/parts";
-import { BusyLine, Disclosure, FIELD, INPUT, KeyField, Labelled, LineAction, SecretField, TextField } from "./ProviderFields";
+import { BusyLine, Disclosure, FIELD, KeyField, Labelled, LineAction, SecretField, TextField } from "./ProviderFields";
 import type { useProviderWizardForm } from "./use-provider-wizard-form";
 import type { FoundModels, useGatewayProbes } from "./use-provider-wizard-probes";
 import { t } from "../../i18n";
@@ -131,12 +132,12 @@ export function ProviderWizardConnect({
         onByReference={keyRefs ? (on) => setF((x) => ({ ...x, key_by_reference: on, api_key: "" })) : undefined} />
       {f.kind === "api" && (
         <Labelled label={t("settings-providerwizard.via")} hint={t("settings-providerwizard.via_hint")}>
-          <select value={f.via_machine} onChange={(e) => set("via_machine")(e.target.value)} aria-label={t("settings-providerwizard.via")} className={INPUT}>
-            <option value="">{t("settings-providerwizard.via_hub")}</option>
-            {[...machines.map((m) => [m.id, m.name || m.id]), ...(f.via_machine && !machines.some((m) => m.id === f.via_machine) ? [[f.via_machine, f.via_machine]] : [])].map(([id, name]) => (
-              <option key={id} value={id}>{name}</option>
-            ))}
-          </select>
+          <Select value={f.via_machine} onChange={set("via_machine")} aria-label={t("settings-providerwizard.via")} className="w-full"
+            options={[
+              { value: "", label: t("settings-providerwizard.via_hub") },
+              ...machines.map((m) => ({ value: m.id, label: m.name || m.id })),
+              ...(f.via_machine && !machines.some((m) => m.id === f.via_machine) ? [{ value: f.via_machine, label: f.via_machine }] : []),
+            ]} />
         </Labelled>
       )}
       <RequestHeaders f={f} setF={setF} hadHeaders={!!old?.has_headers} savedNames={old?.header_names} error={f.headers_touched ? headersProblem(f.headers) : ""} />

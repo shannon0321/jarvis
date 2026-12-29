@@ -1,6 +1,7 @@
 // An extension's View (docs/extensions/extensions.md "Declarative UI" "UI slots" "Navigation"), loaded and carried out: an extension page in
 // Settings › Extensions or from the sidebar, a section on a launcher's or a machine's page, a card on "Extension cards", an inbox item's body.
 // How the items look is views/extensions/ViewBody.tsx. Logic in lib/extension-ui.ts.
+import { Select } from "../../ui/Select";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { currentLanguage, t } from "../../i18n";
 import { credentialOwner, getToken, onCredentialChange } from "../../lib/api";
@@ -167,13 +168,8 @@ function KeptView({ view, native, compact, bare, title, onWide }: { view: UIView
                   />
                 )}
                 {view.filter && (
-                  <select aria-label={view.filter.title ?? view.filter.name} className={NATIVE.field} value={filterValue} disabled onChange={NOOP}>
-                    {view.filter.choices.map((it) => (
-                      <option key={it.value} value={it.value}>
-                        {it.title ?? it.value}
-                      </option>
-                    ))}
-                  </select>
+                  <Select aria-label={view.filter.title ?? view.filter.name} value={filterValue} disabled onChange={NOOP}
+                    options={view.filter.choices.map((it) => ({ value: it.value, label: it.title ?? it.value }))} />
                 )}
               </div>
             )}

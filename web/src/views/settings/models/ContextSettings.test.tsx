@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseOption } from "../../../test-support/select";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -40,17 +41,14 @@ it("restores inheritance in the active profile, checks the save receipt and keep
     expect(host.children).toHaveLength(0);
     await show(config);
     await act(async () => host.querySelector("button")!.click());
-    const window = host.querySelector<HTMLSelectElement>("[data-context-fields] select")!;
-    expect(window.selectedOptions[0].textContent).toBe("900,000");
+    const window = host.querySelector<HTMLButtonElement>("[data-context-fields] [role=combobox]")!;
+    expect(window.textContent).toBe("900,000");
     expect(host.textContent).toContain(t("context-policy.launcher"));
     const save = () => [...host.querySelectorAll("button")].find((b) => b.textContent === t("common.save"))!;
-    const clear = async () => act(async () => host.querySelector<HTMLButtonElement>("[data-context-fields] button")!.click());
+    const clear = async () => act(async () => host.querySelector<HTMLButtonElement>("[data-context-fields] button:not([role=combobox])")!.click());
     expect(save().disabled).toBe(true);
     await clear();
-    await act(async () => {
-      window.value = "500000";
-      window.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    chooseOption(window, "500000");
     await act(async () => save().click());
     expect(changed).not.toHaveBeenCalled();
     expect(host.querySelector("[role=alert]")?.textContent).toContain("900,000");

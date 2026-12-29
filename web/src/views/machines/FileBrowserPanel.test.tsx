@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseOption } from "../../test-support/select";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -751,14 +752,11 @@ describe("FileBrowserPanel", () => {
     });
     const upload = FakeXHR.last!;
     const onload = upload.onload!;
-    await act(async () => {
-      const computer = host.querySelector<HTMLSelectElement>("select")!;
-      computer.focus();
-      computer.value = "m2";
-      computer.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const computer = host.querySelector<HTMLButtonElement>("[role=combobox]")!;
+    computer.focus();
+    chooseOption(computer, "m2");
 
-    expect(document.activeElement).toBe(host.querySelector("select"));
+    expect(document.activeElement).toBe(host.querySelector<HTMLButtonElement>("[role=combobox]"));
     expect(signal?.aborted).toBe(true);
     expect(upload.aborted).toBe(true);
     await act(async () => {

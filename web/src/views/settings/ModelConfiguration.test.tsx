@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseOption, selectOptions } from "../../test-support/select";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -106,11 +107,7 @@ describe("basics", () => {
   const row = () => purposeRow(current.id).querySelector("button")!;
 
   async function choose(id: string) {
-    await act(async () => {
-      const select = dialog()!.querySelector("select")!;
-      select.value = id;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    chooseOption(dialog()!.querySelector<HTMLButtonElement>("[role=combobox]")!, id);
     await flush();
   }
 
@@ -178,7 +175,7 @@ describe("basics", () => {
       pressEscape();
       await flush();
       expect(open_()).toBe(true);
-      expect(dialog()!.querySelector("select")!.value).toBe("launcher.responses");
+      expect(dialog()!.querySelector<HTMLButtonElement>("[role=combobox]")!.value).toBe("launcher.responses");
       expect(writes).toEqual([]);
     });
 
@@ -251,7 +248,7 @@ describe("basics", () => {
     });
 
     it("names a provider it can't pick by the provider's name (a launcher's display name, #5029), or its ID once gone", async () => {
-      const picked = () => dialog()!.querySelector("select")!.selectedOptions[0].textContent;
+      const picked = () => dialog()!.querySelector<HTMLButtonElement>("[role=combobox]")!.textContent;
       current = extension({ provider: "launcher.custom" });
       await render();
       await open();
@@ -416,11 +413,11 @@ describe("permission mode", () => {
 
   const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
 
-  const button = (label: string, scope: ParentNode = document) => [...scope.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label)!;
+  const button = (label: string, scope: ParentNode = document) => [...scope.querySelectorAll<HTMLButtonElement>("button:not([role=combobox])")].find((b) => b.textContent?.trim() === label)!;
 
-  const permSelect = () => dialog().querySelector<HTMLSelectElement>("[data-permission-mode-select]");
+  const permSelect = () => dialog().querySelector<HTMLButtonElement>("[data-permission-mode-select]");
 
-  const providerSelect = () => dialog().querySelector<HTMLSelectElement>("select")!;
+  const providerSelect = () => dialog().querySelector<HTMLButtonElement>("[role=combobox]")!;
 
   async function render(opened: string | null = null) {
     function Harness() {
@@ -439,11 +436,8 @@ describe("permission mode", () => {
     await flush();
   }
 
-  async function selectValue(el: HTMLSelectElement, value: string) {
-    await act(async () => {
-      el.value = value;
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+  async function selectValue(el: HTMLButtonElement, value: string) {
+    chooseOption(el, value);
     await flush();
   }
 
@@ -475,8 +469,8 @@ describe("permission mode", () => {
       const select = permSelect()!;
       expect(select).not.toBeNull();
       // Default option shows inherited mode from Main chat
-      expect(select.options[0].textContent).toContain(modeTitle("acceptEdits"));
-      expect([...select.options].map((o) => o.value)).toEqual(["", "default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
+      expect(selectOptions(select)[0].textContent).toContain(modeTitle("acceptEdits"));
+      expect(selectOptions(select).map((o) => o.value)).toEqual(["", "default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
 
       await selectValue(select, "bypassPermissions");
       expect(dialog().textContent).toContain(BYPASS_WARNING);
@@ -508,13 +502,13 @@ describe("permission mode", () => {
       expect(permSelect()).toBeNull();
 
       await selectValue(providerSelect(), "launcher.grok");
-      expect([...permSelect()!.options].map((o) => o.value)).toEqual(["", "default", "bypassPermissions"]);
+      expect(selectOptions(permSelect()!).map((o) => o.value)).toEqual(["", "default", "bypassPermissions"]);
 
       await selectValue(providerSelect(), "launcher.agy");
-      expect([...permSelect()!.options].map((o) => o.value)).toEqual(["", "default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
+      expect(selectOptions(permSelect()!).map((o) => o.value)).toEqual(["", "default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
 
       await selectValue(providerSelect(), "launcher.codex");
-      expect([...permSelect()!.options].map((o) => o.value)).toEqual(["", "default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
+      expect(selectOptions(permSelect()!).map((o) => o.value)).toEqual(["", "default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
     });
   });
 });

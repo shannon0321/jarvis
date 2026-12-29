@@ -2,6 +2,7 @@
 // The import dialog of Settings › Model providers (#5024) through its real HTTP client: the defaults it opens with (one
 // provider per alias when the aliases differ, hiding on), the body it posts, the reasons an alias stays, and the
 // computer-less and failing cases.
+import { chooseOption } from "../../test-support/select";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,11 +129,8 @@ describe("provider import", () => {
     preview = (machine) => json({ machine, providers: PREVIEW });
     await draw();
     await click(importButton());
-    const select = q<HTMLSelectElement>("select");
-    act(() => {
-      select.value = "desk";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const select = q<HTMLButtonElement>("[role=combobox]");
+    chooseOption(select, "desk");
     await flush();
 
     pending.finish(json({ error: "The earlier computer is offline", code: "offline" }, 503));
@@ -159,7 +157,7 @@ describe("provider import", () => {
 
     expect(closed).not.toHaveBeenCalled();
     expect(imported).toHaveBeenCalledOnce();
-    expect(q<HTMLSelectElement>("select").value).toBe("laptop");
+    expect(q<HTMLButtonElement>("[role=combobox]").value).toBe("laptop");
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 
@@ -347,18 +345,15 @@ describe("provider import", () => {
     preview = (machine) => json({ machine, providers: [PREVIEW[1]] });
     await draw(MACHINES, { machine: "desk", alias: "cc_relay" });
     expect(calls.filter((c) => c.method === "GET")).toEqual([expect.objectContaining({ query: "machine=desk&alias=cc_relay" })]);
-    expect(q<HTMLSelectElement>("select").value).toBe("desk");
+    expect(q<HTMLButtonElement>("[role=combobox]").value).toBe("desk");
     await click(importButton());
     expect(posted()).toEqual({ machine: "desk", providers: ["cc_relay"], split: [], hide_aliases: true, alias: "cc_relay" });
   });
 
   it("keeps reading one alias on another computer picked", async () => {
     await draw(MACHINES, { machine: "desk", alias: "cc_relay" });
-    const select = q<HTMLSelectElement>("select");
-    act(() => {
-      select.value = "laptop";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const select = q<HTMLButtonElement>("[role=combobox]");
+    chooseOption(select, "laptop");
     await flush();
     expect(calls.at(-1)).toMatchObject({ method: "GET", query: "machine=laptop&alias=cc_relay" });
   });
@@ -366,24 +361,18 @@ describe("provider import", () => {
   it("explains instead of showing a picker when there is no computer", async () => {
     await draw([]);
     expect(text()).toContain(t("settings-providerimport.no_computers"));
-    expect(document.body.querySelector("select")).toBeNull();
+    expect(document.body.querySelector<HTMLButtonElement>("[role=combobox]")).toBeNull();
     expect(calls).toEqual([]);
     expect(importButton().disabled).toBe(true);
   });
 
   it("keeps the outdated and offline computers' messages", async () => {
     await draw();
-    const select = q<HTMLSelectElement>("select");
-    act(() => {
-      select.value = "old";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const select = q<HTMLButtonElement>("[role=combobox]");
+    chooseOption(select, "old");
     await flush();
     expect(q('[role="alert"]').textContent).toBe(t("lib-providers.node_outdated"));
-    act(() => {
-      select.value = "desk";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    chooseOption(select, "desk");
     await flush();
     expect(q('[role="alert"]').textContent).toBe(t("lib-providers.offline"));
     expect(importButton().disabled).toBe(true);

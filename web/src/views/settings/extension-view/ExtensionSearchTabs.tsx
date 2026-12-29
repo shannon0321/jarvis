@@ -1,3 +1,4 @@
+import { Select } from "../../../ui/Select";
 import { t } from "../../../i18n";
 import type { UIFilter, UISearch, UITabs } from "../../../lib/extension-ui";
 import { cx, Spinner } from "../../../ui/atoms";
@@ -31,19 +32,8 @@ export function SearchFilterBar({
         </label>
       )}
       {filter && (
-        <select
-          aria-label={filter.title || filter.name}
-          value={filterValue}
-          disabled={!!busy}
-          onChange={(e) => onFilter(e.target.value)}
-          className={cx(inputClass, "w-auto max-w-[200px] shrink-0")}
-        >
-          {filter.choices.map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.title || c.value}
-            </option>
-          ))}
-        </select>
+        <Select aria-label={filter.title || filter.name} value={filterValue} disabled={!!busy} onChange={onFilter}
+          className="max-w-[200px]" options={filter.choices.map((c) => ({ value: c.value, label: c.title || c.value }))} />
       )}
       {busy && <Spinner />}
     </div>

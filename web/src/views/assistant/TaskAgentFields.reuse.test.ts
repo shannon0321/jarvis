@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { selectOptions } from "../../test-support/select";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -42,7 +43,7 @@ describe("Agents a task can be handed to", () => {
         agent_target: { machine_id: "box", mode: "reuse_agent" } },
       disabled: false, busyFresh: false, onChange: action, onStartOver: action, onOpenAgent: action,
     })));
-    expect([...host.querySelectorAll("option")].filter((option) => option.value && option.value !== "box")
+    expect([...host.querySelectorAll<HTMLButtonElement>("[role=combobox]")].flatMap(selectOptions).filter((option) => option.value && option.value !== "box")
       .map((option) => [option.value, option.textContent])).toEqual([
       ["idle-stop", "Unread Agent"],
       ["running", `Running Agent · ${stateName("working")}`],

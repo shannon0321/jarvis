@@ -1,5 +1,6 @@
 // Lazy-loaded Ports & Processes inspector for Machines (#12352).
 // Fetches on demand only when opened or explicitly refreshed (no background polling).
+import { Select } from "../../ui/Select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, enc, errorText, isAbort, nodeOutdated } from "../../lib/api";
 import type { Machine } from "../../lib/types";
@@ -285,18 +286,8 @@ export function PortsProcessesPanel({ machines, initialMachineId }: { machines: 
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1.5 text-xs text-ink-3">
             <span>{t("machines-procs.machine_label")}</span>
-            <select
-              aria-label={t("machines-procs.machine_label")}
-              value={mid}
-              onChange={(e) => setSelectedId(e.target.value)}
-              className="h-8 rounded-control bg-inset px-2 text-xs text-ink shadow-hairline outline-none"
-            >
-              {onlineMachines.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+            <Select aria-label={t("machines-procs.machine_label")} value={mid} onChange={setSelectedId}
+              options={onlineMachines.map((m) => ({ value: m.id, label: m.name }))} />
           </label>
           <Button tone="secondary" icon="retry" busy={loading} onClick={() => void load(mid, tab, protocol, sort)}>
             {loading ? t("machines-procs.refreshing") : t("machines-procs.refresh")}

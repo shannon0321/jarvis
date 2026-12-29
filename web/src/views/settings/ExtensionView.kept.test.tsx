@@ -2,6 +2,7 @@
 // An extension page on reload: the full page draws its last view at once,
 // inert and marked as updating, before the hello and while the extension draws it again, and the drawing replaces it
 // and is kept for the next load. Never another manager's or another UI version's, never a form typed into.
+import { selectOptions } from "../../test-support/select";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -232,10 +233,10 @@ describe("an extension page on reload", () => {
     expect(search).not.toBeNull();
     expect(search.value).toBe("alpha");
     expect(search.placeholder).toBe("Search fleet");
-    const filter = cached.querySelector<HTMLSelectElement>("select")!;
+    const filter = cached.querySelector<HTMLButtonElement>("[role=combobox]")!;
     expect(filter).not.toBeNull();
     expect(filter.value).toBe("prod");
-    expect([...filter.options].map((o) => o.textContent)).toEqual(["All envs", "Production"]);
+    expect(selectOptions(filter).map((o) => o.textContent)).toEqual(["All envs", "Production"]);
     expect(cached.querySelector("aside")).not.toBeNull();
     expect(cached.textContent).toContain("Cached status");
 
@@ -245,7 +246,7 @@ describe("an extension page on reload", () => {
     expect(kept()).toBeNull();
     expect(host.querySelectorAll("[role=tab]")).toHaveLength(2);
     expect(host.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe("alpha");
-    expect(host.querySelector<HTMLSelectElement>("select")?.value).toBe("prod");
+    expect(host.querySelector<HTMLButtonElement>("[role=combobox]")?.value).toBe("prod");
     expect(host.querySelector("aside")).not.toBeNull();
     expect(host.textContent).toContain("Fresh status");
   });
@@ -281,7 +282,7 @@ describe("an extension page on reload", () => {
     expect(cached).not.toBeNull();
     expect([...cached.querySelectorAll("[role=tab]")].map((el) => el.textContent)).toEqual(["Open", "Closed"]);
     expect(cached.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe("node");
-    expect(cached.querySelector<HTMLSelectElement>("select")?.value).toBe("eu");
+    expect(cached.querySelector<HTMLButtonElement>("[role=combobox]")?.value).toBe("eu");
   });
 
   it("starts the HTTP render immediately on page open for a cached HTTP nav_page without waiting for hello, managers, or prefs", async () => {

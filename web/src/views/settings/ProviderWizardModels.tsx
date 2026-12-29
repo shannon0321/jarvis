@@ -1,3 +1,4 @@
+import { Select } from "../../ui/Select";
 import { useId, useMemo, useState } from "react";
 import { contextDraft, hasEditableContextCapability, matchedContextModel } from "../../lib/context-policy";
 import type { AgentModel } from "../../lib/launcher-models";
@@ -56,11 +57,8 @@ function LauncherContext({ f, old, ids, nodeModels, setF }: Pick<ReturnType<type
   return (
     <section className="flex min-w-0 flex-col gap-3 rounded-card bg-surface p-3 shadow-hairline" data-launcher-context>
       <h3 className="text-meta font-medium text-ink">{t("context-policy.title")}</h3>
-      <select className="focus-ring min-h-11 w-full rounded-control bg-inset px-2 text-reading text-ink" aria-label={t("context-policy.scope")}
-        value={selected} onChange={(e) => setModel(e.target.value)}>
-        <option value="">{t("context-policy.general")}</option>
-        {ids.map((id) => <option key={id} value={id}>{labelOf(id)}</option>)}
-      </select>
+      <Select className="w-full" aria-label={t("context-policy.scope")} value={selected} onChange={setModel}
+        options={[{ value: "", label: t("context-policy.general") }, ...ids.map((id) => ({ value: id, label: labelOf(id) }))]} />
       <ContextFields options={providerContextOptions(f, selected, old, nodeModels)} draft={f.contextEdits?.[selected] ?? contextDraft(saved)}
         onChange={(draft) => setF((form) => ({ ...form, contextEdits: { ...form.contextEdits, [selected]: draft } }))} />
       <p className="text-submeta text-ink-2">{t("context-policy.future")}</p>
@@ -161,14 +159,9 @@ function ModelRow({ m, showEffort, isDefault, onChange, onDefault }: { m: FormMo
           </div>
           <label className="flex items-center gap-1.5 text-[11.5px] text-ink-3">
             <span className="whitespace-nowrap">{t("settings-providerwizard.default_effort_short")}</span>
-            <select value={m.default_effort} onChange={(e) => onChange({ default_effort: e.target.value })} aria-label={t("settings-providerwizard.model_default_effort", { id: m.id })} className={SMALL}>
-              <option value="">{t("settings-providerwizard.unspecified")}</option>
-              {levels.map((e) => (
-                <option key={e} value={e}>
-                  {effortLabel(e)}
-                </option>
-              ))}
-            </select>
+            <Select size="sm" value={m.default_effort} onChange={(default_effort) => onChange({ default_effort })}
+              aria-label={t("settings-providerwizard.model_default_effort", { id: m.id })}
+              options={[{ value: "", label: t("settings-providerwizard.unspecified") }, ...levels.map((e) => ({ value: e, label: effortLabel(e) }))]} />
           </label></>}
         </div>
       )}
@@ -259,14 +252,8 @@ function Advanced({ f, setF, set, hadEnv }: {
         <TextField label={t("settings-providerwizard.compact_window")} value={f.compact_window} onChange={set("compact_window")} mono inputMode="numeric" placeholder={t("settings-providerwizard.same_as_model_context")} />
         <TextField label={t("settings-providerwizard.max_context")} value={f.max_context} onChange={set("max_context")} mono inputMode="numeric" placeholder={t("settings-providerwizard.same_as_model_context")} />
         <Labelled label={t("settings-providerwizard.default_effort")}>
-          <select value={f.effort} onChange={(e) => set("effort")(e.target.value)} aria-label={t("settings-providerwizard.default_effort")} className={INPUT}>
-            <option value="">{t("settings-providerwizard.follow_model")}</option>
-            {EFFORT_LEVELS.map((e) => (
-              <option key={e} value={e}>
-                {effortLabel(e)}
-              </option>
-            ))}
-          </select>
+          <Select value={f.effort} onChange={set("effort")} aria-label={t("settings-providerwizard.default_effort")} className="w-full"
+            options={[{ value: "", label: t("settings-providerwizard.follow_model") }, ...EFFORT_LEVELS.map((e) => ({ value: e, label: effortLabel(e) }))]} />
         </Labelled>
       </div>
       {launcher && (
@@ -298,14 +285,11 @@ function TierSelect({ label, hint, value, ids, def, auto, empty, onChange }: { l
         {auto && <Pill>{t("settings-providerwizard.tier_auto")}</Pill>}
       </span>
     }>
-      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className={cx(INPUT, "font-mono")}>
-        <option value="">{empty ?? (def ? t("settings-providerwizard.same_as_default_named", { model: def }) : t("settings-providerwizard.same_as_default"))}</option>
-        {options.map((m) => (
-          <option key={m} value={m}>
-            {m}
-          </option>
-        ))}
-      </select>
+      <Select id={id} value={value} onChange={onChange} aria-label={label} className="w-full font-mono"
+        options={[
+          { value: "", label: empty ?? (def ? t("settings-providerwizard.same_as_default_named", { model: def }) : t("settings-providerwizard.same_as_default")) },
+          ...options.map((m) => ({ value: m, label: m })),
+        ]} />
     </Labelled>
   );
 }

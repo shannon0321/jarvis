@@ -1,3 +1,4 @@
+import { Select } from "../../ui/Select";
 import { t } from "../../i18n";
 import { machineFileDownloadURL } from "../../lib/machine-files-api";
 import { Button, cx, Loading } from "../../ui/atoms";
@@ -92,18 +93,8 @@ export function FileBrowserPreview({ mid, view }: { mid: string; view: ReturnTyp
 
               {mode === "tail" && (
                 <>
-                  <select
-                    aria-label={t("machines-files.tail_lines_label")}
-                    value={tailLines}
-                    onChange={(e) => changeTailLines(Number(e.target.value))}
-                    className="h-7 rounded-control bg-inset px-2 text-xs text-ink shadow-hairline outline-none"
-                  >
-                    {TAIL_LINE_OPTIONS.map((n) => (
-                      <option key={n} value={n}>
-                        {t("machines-files.tail_lines_option", { count: n })}
-                      </option>
-                    ))}
-                  </select>
+                  <Select size="sm" aria-label={t("machines-files.tail_lines_label")} value={String(tailLines)} onChange={(v) => changeTailLines(Number(v))}
+                    options={TAIL_LINE_OPTIONS.map((n) => ({ value: String(n), label: t("machines-files.tail_lines_option", { count: n }) }))} />
                   <Button
                     tone="secondary"
                     icon="retry"

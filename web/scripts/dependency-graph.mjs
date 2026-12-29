@@ -60,6 +60,15 @@ function scanSources(root) {
   for (const file of files) {
     const from = nameOf(root, file);
     const ast = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+    if (ast.text.includes("<select")) {
+      function checkControl(node) {
+        if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(ast) === "select") {
+          projection.push({ layer: "native select", from, to: `use ui/Select at line ${ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1}` });
+        }
+        ts.forEachChild(node, checkControl);
+      }
+      checkControl(ast);
+    }
     if (workRenderers.has(from)) {
       for (const line of rawWorkReaders(ast)) projection.push({ layer: "work renderer", from, to: `raw result at line ${line}` });
     }

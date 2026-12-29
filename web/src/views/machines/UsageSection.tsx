@@ -3,6 +3,7 @@
 // hides its kind: cache reads are often nine tenths of it), the cache hit rate, and each model's and launcher's share.
 // Hovering either chart (or ← → on it) shows that moment in both; the legend then says that moment's values. The areas
 // and lines are memoized layers, so a move redraws the crosshair and the read-outs only.
+import { Select } from "../../ui/Select";
 import { memo, useEffect, useMemo, useState } from "react";
 import { api, ApiError, enc, errorText, isAbort } from "../../lib/api";
 import { clockTicks, hm, scale, timeAt, yAxis } from "../../lib/machine-detail";
@@ -25,7 +26,6 @@ import {
 } from "../../lib/tokens";
 import { perMinute, stackLayers } from "../../lib/usage-rate";
 import { Button, cx, Loading } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
 import { SegmentedTrack } from "../../ui/Segmented";
 import { formatDate, t } from "../../i18n";
 import { useWidth } from "../../lib/use-width";
@@ -274,24 +274,14 @@ function Filter({ label, all, value, options, labelOf = launcherName, onChange, 
   disabled?: boolean;
 }) {
   return (
-    <label className={cx("relative inline-flex h-7 items-center rounded-full px-3 text-[12px] shadow-hairline", value !== null ? "bg-accent-tint text-accent-ink" : "bg-inset text-ink-2", disabled && "opacity-50")}>
-      <span className="sr-only">{label}</span>
-      <select
-        className="cursor-pointer appearance-none bg-transparent pr-4 outline-none disabled:cursor-not-allowed"
-        value={value ?? "\u0000all"}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value === "\u0000all" ? null : e.target.value)}
-      >
-        <option value={"\u0000all"}>{all}</option>
-        {value !== null && !options.some((o) => o.value === value) && <option value={value}>{labelOf(value)}</option>}
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <Icon name="chevron" size={12} className="pointer-events-none absolute right-2" />
-    </label>
+    <Select size="sm" aria-label={label} value={value ?? "\u0000all"} disabled={disabled}
+      className={value !== null ? "font-medium" : undefined}
+      onChange={(next) => onChange(next === "\u0000all" ? null : next)}
+      options={[
+        { value: "\u0000all", label: all },
+        ...(value !== null && !options.some((o) => o.value === value) ? [{ value, label: labelOf(value) }] : []),
+        ...options,
+      ]} />
   );
 }
 

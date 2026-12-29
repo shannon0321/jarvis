@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Settings › General: "This device only" appears where the hub keeps the preferences for the account and tells the hub at
 // once; while the browser follows the account the language is the account's (no Match system), and its own again after.
+import { selectOptions } from "../../test-support/select";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,7 +42,7 @@ const render = () =>
       </>,
     ),
   );
-const options = () => [...host.querySelectorAll("option")].map((o) => o.value);
+const options = () => selectOptions(host.querySelector<HTMLButtonElement>("[role=combobox]")!).map((o) => o.value);
 
 describe("this device only", () => {
   it("offers device-only preferences before hello", () => {

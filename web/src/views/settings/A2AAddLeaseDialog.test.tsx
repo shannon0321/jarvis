@@ -58,7 +58,7 @@ afterEach(() => {
 const dialog = () => document.querySelector('[role="dialog"]')!;
 const testId = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement;
 const button = (text: string) => [...dialog().querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement;
-const field = (label: string) => [...dialog().querySelectorAll("label")].find((l) => l.querySelector("span")?.textContent === label)!.querySelector("input, select") as HTMLInputElement;
+const field = (label: string) => [...dialog().querySelectorAll("label")].find((l) => l.querySelector("span")?.textContent === label)!.querySelector("input")!;
 function type(input: HTMLInputElement, value: string) {
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);

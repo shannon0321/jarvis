@@ -3,6 +3,7 @@
 // prompt, permission mode, which conversation runs go into, "Run now", the last result and the task's own runs.
 // A new one has "Cancel" / "Add", so trying a template and backing out creates nothing; an existing one is saved with
 // "Save" and deleted after an inline confirmation.
+import { Select } from "../../ui/Select";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { api, ApiError, enc, errorText } from "../../lib/api";
 import { navigate } from "../../lib/router";
@@ -375,26 +376,21 @@ export function TaskEditor({
             )}
             <div>
               <Field label={t("assistant-taskeditor.permission_label")}>
-                <select
-                  className={draft.permission_mode === BYPASS ? inputClass.replace(" text-ink ", " font-medium text-red ") : inputClass}
+                <Select className={cx("w-full", draft.permission_mode === BYPASS && "font-medium text-red")}
                   value={askBypass ? BYPASS : draft.permission_mode === "default" ? "" : draft.permission_mode ?? ""}
-                  onChange={(e) => {
-                    const v = e.target.value;
+                  onChange={(v) => {
                     if (v === BYPASS && draft.permission_mode !== BYPASS) setAskBypass(true);
                     else {
                       setAskBypass(false);
                       set({ permission_mode: v || undefined });
                     }
                   }}
-                >
-                  <option value="">{isAgent ? t("assistant-taskeditor.permission_default_agent") : t("assistant-taskeditor.permission_default")}</option>
-                  {draft.permission_mode && draft.permission_mode !== "default" && !PERMISSION_MODES.some((m) => m.id === draft.permission_mode) && (
-                    <option value={draft.permission_mode}>{draft.permission_mode}</option>
-                  )}
-                  {PERMISSION_MODES.map((m) => (
-                    <option key={m.id} value={m.id}>{m.title}</option>
-                  ))}
-                </select>
+                  options={[
+                    { value: "", label: isAgent ? t("assistant-taskeditor.permission_default_agent") : t("assistant-taskeditor.permission_default") },
+                    ...(draft.permission_mode && draft.permission_mode !== "default" && !PERMISSION_MODES.some((m) => m.id === draft.permission_mode)
+                      ? [{ value: draft.permission_mode, label: draft.permission_mode }] : []),
+                    ...PERMISSION_MODES.map((m) => ({ value: m.id, label: m.title })),
+                  ]} />
               </Field>
             </div>
             {askBypass ? (

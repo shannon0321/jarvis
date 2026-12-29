@@ -1,5 +1,6 @@
 // Machines: every computer's CPU / memory / network now and over the last hour, as Insight Cards. "Add computer"
 // (feature machines_add) adds one from here, and a computer waiting to be confirmed (trust pending) says so on its card.
+import { Select } from "../ui/Select";
 import { memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { keepChoice, storedValue } from "../lib/compatibility";
 import { screenPath, showsScreen } from "../lib/computer";
@@ -194,14 +195,8 @@ export function Machines() {
       <PageHead className="@container/machine-views min-h-12 py-1 sm:h-auto!">
         <h1 className="shrink-0 text-sm font-semibold text-ink">{t("machines.title")}</h1>
         <div className="flex-1" />
-        <select
-          aria-label={t("machines.view_label")}
-          value={view}
-          onChange={(event) => chooseView(event.target.value as MachinesView)}
-          className="h-8 min-w-0 max-w-48 rounded-control bg-field px-2.5 text-meta text-ink shadow-inset-field max-sm:bg-transparent max-sm:shadow-none pointer-coarse:min-h-11 @min-[72rem]/machine-views:hidden"
-        >
-          {views.map(({ v, label }) => <option key={v} value={v}>{label}</option>)}
-        </select>
+        <Select aria-label={t("machines.view_label")} value={view} onChange={(v) => chooseView(v as MachinesView)}
+          className="max-w-48 @min-[72rem]/machine-views:hidden" options={views.map(({ v, label }) => ({ value: v, label }))} />
         <div className="hidden @min-[72rem]/machine-views:block">
           <Segmented compact value={view} onChange={chooseView} label={t("machines.view_label")} options={views} />
         </div>

@@ -1,3 +1,4 @@
+import { Select } from "../ui/Select";
 import { useId } from "react";
 import { formatNumber, t } from "../i18n";
 import { contextField, contextFields, type ContextDraft, type ContextOptions } from "../lib/context-policy";
@@ -26,11 +27,12 @@ export function ContextFields({ draft, options, onChange }: {
               </div>
               <div className="mt-1 flex min-w-0 items-center gap-2">
                 {editable && choices?.length ? (
-                  <select id={field} className={input} value={value} aria-invalid={!valid} aria-describedby={field + "-hint"} onChange={(e) => set(e.target.value)}>
-                    <option value="">{placeholder}</option>
-                    {value && !valid && <option value={value}>{value}</option>}
-                    {choices.map((n) => <option key={n} value={n}>{formatNumber(n)}</option>)}
-                  </select>
+                  <Select id={field} className="w-full tabular-nums" value={value} aria-invalid={!valid} aria-describedby={field + "-hint"} onChange={set}
+                    options={[
+                      { value: "", label: placeholder },
+                      ...(value && !valid ? [{ value, label: value }] : []),
+                      ...choices.map((n) => ({ value: String(n), label: formatNumber(n) })),
+                    ]} />
                 ) : (
                   <input id={field} type="text" inputMode="numeric" autoComplete="off" readOnly={!editable} aria-invalid={!valid} aria-describedby={field + "-hint"}
                     className={cx(input, !editable && "bg-transparent px-0")} value={value} placeholder={placeholder} onChange={(e) => set(e.target.value)} />

@@ -1,3 +1,4 @@
+import { Select } from "../../ui/Select";
 import { useId } from "react";
 import { assignSummary, regionBlocked, BUILTIN_PLUGIN, displayNameProblem, launcherNameProblem, presetChoices, presetHost, presetModelLabel, presetRunsClaude, presetSubtitle, presetTestable, presetTitle, signupHref, type LauncherPreset, type PresetForm } from "../../lib/launcher-presets";
 import { providerTitle } from "../../lib/provider-names";
@@ -187,13 +188,8 @@ export function KeyStep({ preset, pf, setPf, keyTest, onRetest, onOther, assign,
         {assign !== null && nameField}
         <Labelled label={t("settings-providerwizard.default_model")} hint={preset.models_error ? t("settings-providerwizard.preset_models_error", { error: preset.models_error }) : t("settings-providerwizard.default_model_hint")}>
           {choices.length ? (
-            <select value={pf.model} onChange={(e) => setPf((x) => ({ ...x, model: e.target.value }))} aria-label={t("settings-providerwizard.default_model")} className={cx(INPUT, "font-mono")}>
-              {choices.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {presetModelLabel(m)}
-                </option>
-              ))}
-            </select>
+            <Select value={pf.model} onChange={(model) => setPf((x) => ({ ...x, model }))} aria-label={t("settings-providerwizard.default_model")}
+              className="w-full font-mono" options={choices.map((m) => ({ value: m.id, label: presetModelLabel(m) }))} />
           ) : (
             <input value={pf.model} onChange={(e) => setPf((x) => ({ ...x, model: e.target.value }))} placeholder={t("settings-providerwizard.main_model")} aria-label={t("settings-providerwizard.default_model")} autoComplete="off" spellCheck={false} className={cx(INPUT, "font-mono")} />
           )}

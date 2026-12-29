@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { selectOptions } from "../../test-support/select";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,7 +43,7 @@ describe("catalog", () => {
     let draft: Task = { ...blankTask(), id: "job", execution_machine_id: "first", launcher: "first" };
     const changed = vi.fn();
     const render = async () => { await act(async () => root.render(<TaskExecutionFields draft={draft} disabled={false} onChange={changed} />)); await flush(); };
-    const picker = () => host.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    const picker = () => host.querySelector<HTMLButtonElement>('button[aria-expanded]:not([role=combobox])')!;
     const options = () => [...host.querySelectorAll('[role="option"]')].map((el) => el.textContent);
     const reply = async (index: number, model: string) => { await act(async () => pending[index].resolve(json({ agent: "codex", supports_start_effort: true, models: [{ id: model, name: model, efforts: ["high"] }] }))); await flush(); };
     await render();
@@ -75,9 +76,9 @@ describe("catalog", () => {
     expect(host.textContent).toContain("Current catalog unavailable");
     expect(changed).not.toHaveBeenCalled();
     // A failed model read must not disable the saved-launcher inheritance recovery control.
-    const agent = [...host.querySelectorAll("label")].find((el) => el.textContent?.startsWith(t("assistant-taskeditor.execution_agent")))!.querySelector("select")!;
+    const agent = [...host.querySelectorAll("label")].find((el) => el.textContent?.startsWith(t("assistant-taskeditor.execution_agent")))!.querySelector<HTMLButtonElement>("[role=combobox]")!;
     expect(agent.disabled).toBe(false);
-    expect(agent.options[0].value).toBe("");
+    expect(selectOptions(agent)[0].value).toBe("");
   });
 
   it("previews the selected computer's inherited provider and its own model defaults", async () => {
@@ -118,9 +119,9 @@ describe("catalog", () => {
     await act(async () => { details.open = true; details.dispatchEvent(new Event("toggle")); });
     await flush();
     expect(details.querySelector("summary")!.textContent).toContain("second · codex · test-alias · low");
-    const effort = [...host.querySelectorAll("label")].find((el) => el.textContent?.startsWith(t("settings-modelconfiguration.effort")))!.querySelector("select")!;
-    expect([...effort.options].map((option) => option.value)).toEqual(["", "low"]);
-    expect(effort.options[0].textContent).toContain("low");
+    const effort = [...host.querySelectorAll("label")].find((el) => el.textContent?.startsWith(t("settings-modelconfiguration.effort")))!.querySelector<HTMLButtonElement>("[role=combobox]")!;
+    expect(selectOptions(effort).map((option) => option.value)).toEqual(["", "low"]);
+    expect(selectOptions(effort)[0].textContent).toContain("low");
     expect(changed).not.toHaveBeenCalled();
   });
 
@@ -138,9 +139,9 @@ describe("catalog", () => {
     const details = host.querySelector("details")!;
     await act(async () => { details.open = true; details.dispatchEvent(new Event("toggle")); });
     await flush();
-    const effort = [...host.querySelectorAll("label")].find((el) => el.textContent?.startsWith(t("settings-modelconfiguration.effort")))!.querySelector("select")!;
+    const effort = [...host.querySelectorAll("label")].find((el) => el.textContent?.startsWith(t("settings-modelconfiguration.effort")))!.querySelector<HTMLButtonElement>("[role=combobox]")!;
     expect(effort.value).toBe("ultra");
-    expect(effort.selectedOptions[0].textContent).toBe(listed ? t("lib-launcher-models.effort_not_offered", { effort: "ultra" }) : "ultra");
+    expect(effort.textContent).toBe(listed ? t("lib-launcher-models.effort_not_offered", { effort: "ultra" }) : "ultra");
     expect(changed).not.toHaveBeenCalled();
   });
 });
@@ -226,7 +227,7 @@ describe("manager", () => {
     expect(host.textContent).not.toContain("First computer");
     await reply(read("second", "/purposes/assistant"), purpose("second-model"));
     await reply(read("second", "/launchers?"), launchers);
-    const picker = () => host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    const picker = () => host.querySelector<HTMLButtonElement>("button[aria-expanded]:not([role=combobox])")!;
     expect(picker().closest("fieldset")?.disabled).toBe(true);
     // The old transport deliberately ignores AbortSignal, including after the current read fails.
     await reply(read("second", "/models?"), { error: "Second catalog unavailable" }, 503);

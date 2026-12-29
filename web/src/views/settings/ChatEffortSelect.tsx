@@ -1,11 +1,10 @@
 // The reasoning effort of a use running on a Chat Completions connection: the levels its model's stored capabilities
 // report, and the select the model configuration's editor offers them in.
+import { Select } from "../../ui/Select";
 import { t } from "../../i18n";
 import type { ModelProvider } from "../../lib/model-config";
 import { EFFORT_LEVELS } from "../../lib/providers";
 import { effortTitle } from "../../lib/session-actions";
-
-const inputClass = "h-9 w-full rounded-control bg-field px-3 text-meta text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
 
 /** The model whose capabilities apply: a legacy Chat tier alias resolves to the stored model ID it stands for. */
 function capabilityModel(provider: ModelProvider, model: string) {
@@ -46,11 +45,12 @@ export function ChatEffortSelect({ state, value, inherited, disabled, onChange }
   const effortLabel = (effort: string) => effort === "off" || effort === "none" ? t("settings-modelconfiguration.api_effort_off") : effortTitle(effort);
   return <label className="block">
     <span className="mb-1 block text-label font-medium text-ink-2">{t("settings-modelconfiguration.effort")}</span>
-    <select className={inputClass} value={value} disabled={disabled || (state.unsupported || state.unavailable) && !value} onChange={(event) => onChange(event.target.value)}>
-      <option value="">{inherited ? t("settings-modelconfiguration.api_effort_inherit", { effort: effortLabel(inherited) }) : t("settings-modelconfiguration.follow_default")}</option>
-      {value && !state.efforts.includes(value) && <option value={value}>{t("settings-modelconfiguration.model_current", { id: effortLabel(value) })}</option>}
-      {state.efforts.filter((effort) => value !== "none" || effort !== "off").map((effort) => <option key={effort} value={effort}>{effortLabel(effort)}</option>)}
-    </select>
+    <Select className="w-full" value={value} disabled={disabled || (state.unsupported || state.unavailable) && !value} onChange={onChange}
+      options={[
+        { value: "", label: inherited ? t("settings-modelconfiguration.api_effort_inherit", { effort: effortLabel(inherited) }) : t("settings-modelconfiguration.follow_default") },
+        ...(value && !state.efforts.includes(value) ? [{ value, label: t("settings-modelconfiguration.model_current", { id: effortLabel(value) }) }] : []),
+        ...state.efforts.filter((effort) => value !== "none" || effort !== "off").map((effort) => ({ value: effort, label: effortLabel(effort) })),
+      ]} />
     <span className="mt-1 block text-submeta text-ink-3">{state.unsupported ? t("settings-modelconfiguration.api_effort_unsupported")
       : state.unavailable ? t("settings-modelconfiguration.api_effort_unavailable")
       : state.reported ? t("settings-modelconfiguration.api_effort_hint") : t("settings-modelconfiguration.api_effort_unknown")}</span>

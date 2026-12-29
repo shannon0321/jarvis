@@ -228,6 +228,9 @@ What you must not break:
     reaches up into the chat's area, where the chat's positioned fade is painted over it.
     `web/e2e/chat-end-clearance.mjs` measures both.
 
+Use `ui/Select` for a single choice from a list. The architecture check rejects native select elements in production JSX.
+Keep editable suggestions in a text field with a datalist.
+
 Use the components of `src/ui/` (`Button`, `IconButton`, `Dialog`, `Menu`, `Switch`, `Segmented`, `StatusMark`,
 `SearchField`, `ErrorNotice`, `Collapse`, `toast`) before you write a new one.
 

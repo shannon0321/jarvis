@@ -1,3 +1,4 @@
+import { Select } from "../../../ui/Select";
 import { useState } from "react";
 import { t } from "../../../i18n";
 import { ApiError } from "../../../lib/api";
@@ -79,10 +80,8 @@ export function ContextSettings({ manager, config, names, launchers, onChanged }
       </button>
       <Collapse open={open} lazy>
         <div className="flex flex-col gap-3 px-4 pt-1 pb-4">
-          <select aria-label={t("context-policy.scope")} className="focus-ring min-h-11 w-full min-w-0 rounded-control bg-inset px-2 text-reading text-ink"
-            value={target.id} onChange={(e) => setId(e.target.value)}>
-            {targets.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select>
+          <Select aria-label={t("context-policy.scope")} className="w-full" value={target.id} onChange={setId}
+            options={targets.map((item) => ({ value: item.id, label: item.title }))} />
           <p className="text-label text-ink-2 [overflow-wrap:anywhere]">{[name.model, name.effort && effortTitle(name.effort), launcher?.display_name || names.accountName(name.account), target.profile].filter(Boolean).join(" · ")}</p>
           <EditContext key={JSON.stringify([manager, profile?.id, target.id, target.version])} target={target} options={options} onChanged={onChanged} />
         </div>

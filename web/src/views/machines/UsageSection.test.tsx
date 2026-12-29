@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseOption, selectOptions } from "../../test-support/select";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,8 +28,8 @@ let root: Root;
 let host: HTMLDivElement;
 const total = () => host.querySelector("dl dd")?.textContent;
 const section = () => host.querySelector('[data-testid="machine-usage"]')!;
-const select = (index: number) => host.querySelectorAll<HTMLSelectElement>("select")[index];
-const options = (index: number) => [...select(index).options].map((o) => o.value);
+const select = (index: number) => host.querySelectorAll<HTMLButtonElement>("[role=combobox]")[index];
+const options = (index: number) => selectOptions(select(index)).map((o) => o.value);
 const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
 const rangeButton = (range: UsageRange) => button(t(`machines-usage.range_${range}`));
 const retryButton = () => button(t("machines-usage.retry"));
@@ -41,11 +42,8 @@ const answer = async (read: Read, response: Response) => {
 const report = (overrides: Partial<MachineUsage> = {}) => json({ usage: { ...usage, ...overrides } });
 const clickRange = async (range: UsageRange) => { await act(async () => rangeButton(range).click()); };
 const choose = async (index: number, value: string) => {
-  await act(async () => {
-    const control = select(index);
-    control.value = value;
-    control.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  chooseOption(select(index), value);
+  await act(async () => {});
 };
 const retry = async () => { await act(async () => retryButton().click()); };
 const visible = async (state: DocumentVisibilityState = "visible") => {
@@ -372,7 +370,7 @@ describe("launchers by their display names (#5029)", () => {
   it("names a provider by its display name with its ID; an rc alias and Other read as before", async () => {
     providerNames.list = [{ name: "launcher-a", display_name: "我的中转 站" }];
     await ready();
-    expect([...select(1).options].map((o) => o.textContent)).toEqual([t("machines-usage.all_launchers"), "我的中转 站 (launcher-a)", "launcher-b", t("machines-usage.other_launcher")]);
+    expect(selectOptions(select(1)).map((o) => o.textContent)).toEqual([t("machines-usage.all_launchers"), "我的中转 站 (launcher-a)", "launcher-b", t("machines-usage.other_launcher")]);
     const card = [...host.querySelectorAll("h3")].find((h) => h.textContent === t("machines-usage.by_launcher"))!.parentElement!;
     const labels = [...card.querySelectorAll("button")].map((b) => b.querySelector("span")!);
     expect(labels.map((l) => [l.textContent, l.classList.contains("font-mono")])).toEqual([
@@ -382,7 +380,7 @@ describe("launchers by their display names (#5029)", () => {
     // picked, then gone from the catalog: still said by its display name
     await choose(1, "launcher-a");
     await answer(reads.at(-1)!, report({ launchers: [], total: {} }));
-    expect(select(1).selectedOptions[0].textContent).toBe("我的中转 站 (launcher-a)");
+    expect(select(1).textContent).toBe("我的中转 站 (launcher-a)");
   });
 });
 

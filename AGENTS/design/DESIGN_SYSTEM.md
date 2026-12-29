@@ -425,6 +425,7 @@ a new screen reuses the one beside it.
 | Inset well / settled bar | `rounded-control bg-inset shadow-hairline` (code, briefs, review checklists); `StreamSettledBar` uses `rounded-card bg-inset shadow-hairline` |
 | Notice (`Notice` / `ErrorNotice`) | `rounded-card border border-line bg-surface` (`p-3` card or `px-3 py-2` compact dock bar), three tones: `info` (neutral `info` mark), `attention` (amber `warning` mark), `danger` (red `alertCircle` mark); always paired with explicit next-step actions and optional collapsible details / ✕ (`onDismiss`) |
 | `Dialog` | a centred card (440 px default); on a phone a page from 480 px on, else a bottom sheet (`SHEET_QUERY`); focus is trapped and returns to the opener |
+| Single choice | `ui/Select` shows the current value and a turning `Chevron` in a `rounded-control` surface. The trigger follows Button heights (32 px, 28 px for `sm`, at least 44 px on touch). Focus stays on it while the shared menu panel presents a listbox, with a tick for the saved value and a highlight for navigation. |
 | Popover, menu | `--shadow-overlay`; `Menu` (208 px default) |
 | Side panel | `PanelHeader` plus a body, in the right column; opened by hand |
 

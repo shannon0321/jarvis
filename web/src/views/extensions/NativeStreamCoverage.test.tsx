@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Shared schema examples and native DOM checks. Not browser geometry or live backend acceptance.
+import { chooseOption } from "../../test-support/select";
 import { t } from "../../i18n";
 const exampleSources = import.meta.glob<string>("../../../../schema/extension/examples/View.*.json", { query: "?raw", import: "default", eager: true });
 import { act } from "react";
@@ -44,9 +45,9 @@ async function click(label: string, within: ParentNode = host) {
   expect(button, `Missing supported native control ${label}`).toBeDefined();
   await act(async () => button!.click());
 }
-async function type(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
-  const prototype = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-  await act(async () => { Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(el, value); el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
+async function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const prototype = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  await act(async () => { Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(el, value); el.dispatchEvent(new Event("input", { bubbles: true })); });
 }
 async function replace(key: string, item: Component) {
   const s = session.getState().snapshot!;
@@ -265,7 +266,7 @@ describe("root chrome, drafts and stable confirmations", () => {
     const { sent } = await mount(initial);
     await type(host.querySelector<HTMLInputElement>('input[type="search"]')!, "local query");
     await act(async () => vi.advanceTimersByTimeAsync(300));
-    await type(host.querySelector("select")!, "new"); await click("B0"); await click("More");
+    chooseOption(host.querySelector<HTMLButtonElement>("[role=combobox]")!, "new"); await act(async () => {}); await click("B0"); await click("More");
     expect(events(sent)).toMatchObject([
       { key: "root", event: "change", action: "search", value: { q: "local query", kind: "all", tab: "a" } },
       { key: "root", event: "change", action: "filter", value: { q: "local query", kind: "new", tab: "a" } },

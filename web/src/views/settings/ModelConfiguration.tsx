@@ -1,6 +1,7 @@
 // Every use of a model, for Settings › Models' Advanced: what it runs on now, how it inherits that, its status and its last
 // 7 days' calls, and the editor of each with all it takes. The page's first half (settings/models) leads with the few that
 // people ask about and shares this configuration.
+import { Select } from "../../ui/Select";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, errorText } from "../../lib/api";
 import {
@@ -304,11 +305,16 @@ function PurposeEditor({ manager, id, sourceName, catalog, onClose, onSaved }: {
         {supportsField(p, "provider") && <div>
           <label className="block">
             <span className="mb-1 block text-[12px] font-medium text-ink-2">{t("settings-modelconfiguration.model_provider")}</span>
-            <select className={inputClass} value={draft.provider} disabled={busy} onChange={(e) => setDraft((d) => chooseProvider(d, e.target.value))}>
-              <option value="">{follow || t("settings-modelconfiguration.follow_default")}</option>
-              {draft.provider && !candidates.some((v) => v.id === draft.provider) && <option value={draft.provider}>{draft.provider.startsWith("legacy.") ? t("settings-modelconfiguration.not_configured") : t("settings-modelconfiguration.provider_unavailable", { id: providerName(draft.provider, data?.providers) ?? draft.provider })}</option>}
-              {candidates.map((v) => <option key={v.id} value={v.id}>{v.hidden ? t("settings-modelconfiguration.provider_hidden", { name: v.name }) : v.name}</option>)}
-            </select>
+            <Select className="w-full" value={draft.provider} disabled={busy} onChange={(provider) => setDraft((d) => chooseProvider(d, provider))}
+              options={[
+                { value: "", label: follow || t("settings-modelconfiguration.follow_default") },
+                ...(draft.provider && !candidates.some((v) => v.id === draft.provider) ? [{
+                  value: draft.provider,
+                  label: draft.provider.startsWith("legacy.") ? t("settings-modelconfiguration.not_configured")
+                    : t("settings-modelconfiguration.provider_unavailable", { id: providerName(draft.provider, data?.providers) ?? draft.provider }),
+                }] : []),
+                ...candidates.map((v) => ({ value: v.id, label: v.hidden ? t("settings-modelconfiguration.provider_hidden", { name: v.name }) : v.name })),
+              ]} />
           </label>
           {/* the In-meeting conversation: why only these providers are offered (#7980) */}
         </div>}
@@ -357,14 +363,14 @@ function PurposeEditor({ manager, id, sourceName, catalog, onClose, onSaved }: {
         </label>)}
         {permissionModes.length > 0 && <label className="block">
           <span className="mb-1 block text-label font-medium text-ink-2">{t("settings-modelconfiguration.permission_mode")}</span>
-          <select data-permission-mode-select className={inputClass} value={draft.permission_mode ?? ""} disabled={busy}
-            onChange={(e) => setDraft((d) => ({ ...d, permission_mode: e.target.value }))}>
-            <option value="">{inheritedPermissionMode ? t("settings-modelconfiguration.permission_mode_inherit", { mode: modeTitle(inheritedPermissionMode) }) : t("settings-modelconfiguration.follow_default")}</option>
-            {draft.permission_mode && !permissionModes.some((m) => m.id === draft.permission_mode) && (
-              <option value={draft.permission_mode}>{modeTitle(draft.permission_mode)}</option>
-            )}
-            {permissionModes.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-          </select>
+          <Select data-permission-mode-select className="w-full" value={draft.permission_mode ?? ""} disabled={busy}
+            onChange={(permission_mode) => setDraft((d) => ({ ...d, permission_mode }))}
+            options={[
+              { value: "", label: inheritedPermissionMode ? t("settings-modelconfiguration.permission_mode_inherit", { mode: modeTitle(inheritedPermissionMode) }) : t("settings-modelconfiguration.follow_default") },
+              ...(draft.permission_mode && !permissionModes.some((m) => m.id === draft.permission_mode)
+                ? [{ value: draft.permission_mode, label: modeTitle(draft.permission_mode) }] : []),
+              ...permissionModes.map((m) => ({ value: m.id, label: m.title })),
+            ]} />
           <span className={`mt-1 block text-submeta ${draft.permission_mode === BYPASS_MODE ? "text-red" : "text-ink-3"}`}>
             {draft.permission_mode === BYPASS_MODE
               ? BYPASS_WARNING

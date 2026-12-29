@@ -2,6 +2,7 @@
 // inspects user systemd/launchd services and Docker containers, shows bounded
 // recent logs in a dialog, and gates start/stop/restart behind explicit UI
 // confirmation with Persona self-protection guardrails.
+import { Select } from "../../ui/Select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, enc, errorText, isAbort, nodeOutdated, pastHub } from "../../lib/api";
@@ -261,18 +262,8 @@ export function ServicesPanel({ machines }: { machines: Machine[] }) {
         {machines.length > 1 ? (
           <label className="flex items-center gap-2 text-label text-ink-2">
             <span className="shrink-0">{t("machines-services.machine_label")}</span>
-            <select
-              aria-label={t("machines-services.machine_label")}
-              value={mid}
-              onChange={(e) => setSelectedMid(e.target.value)}
-              className="h-8 max-w-56 rounded-control bg-inset px-2.5 pr-7 text-label text-ink shadow-hairline outline-none"
-            >
-              {machines.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} {!m.online ? `(${t("machines.offline")})` : ""}
-                </option>
-              ))}
-            </select>
+            <Select aria-label={t("machines-services.machine_label")} value={mid} onChange={setSelectedMid} className="max-w-56"
+              options={machines.map((m) => ({ value: m.id, label: m.online ? m.name : `${m.name} (${t("machines.offline")})` }))} />
           </label>
         ) : (
           activeMachine && <span className="text-meta font-semibold text-ink">{activeMachine.name}</span>
@@ -472,18 +463,8 @@ export function ServicesPanel({ machines }: { machines: Machine[] }) {
         title={logTarget ? t("machines-services.logs_title", { name: logTarget.name }) : ""}
         footer={
           <div className="flex w-full flex-wrap items-center gap-2">
-            <select
-              aria-label={t("machines-services.logs_lines_label")}
-              value={logLines}
-              onChange={(e) => setLogLines(Number(e.target.value))}
-              className="h-8 rounded-control bg-surface px-2.5 pr-7 text-label text-ink shadow-hairline outline-none"
-            >
-              {LOG_LINE_CHOICES.map((n) => (
-                <option key={n} value={n}>
-                  {t("machines-services.logs_lines_option", { count: n })}
-                </option>
-              ))}
-            </select>
+            <Select aria-label={t("machines-services.logs_lines_label")} value={String(logLines)} onChange={(v) => setLogLines(Number(v))}
+              options={LOG_LINE_CHOICES.map((n) => ({ value: String(n), label: t("machines-services.logs_lines_option", { count: n }) }))} />
             <Button
               tone="secondary"
               size="sm"

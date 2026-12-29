@@ -85,7 +85,7 @@ describe("the Inbox page", () => {
     expect(row("http:a").textContent).toContain("chat-bridge · 在「发布群」 · Alice");
     expect(row("http:a").textContent).toContain("外部");
     expect(row("http:b").textContent).not.toContain("外部");
-    expect(host.querySelector('select[aria-label="来源"]')).not.toBeNull();
+    expect(host.querySelector('[role=combobox][aria-label="来源"]')).not.toBeNull();
   });
 
   it("files an item from its menu, with Undo, and keeps no button row under it", async () => {

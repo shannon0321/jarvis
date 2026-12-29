@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseOption } from "../test-support/select";
 import { webcrypto } from "node:crypto";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -26,15 +27,17 @@ const flush = async () => { await act(async () => { await new Promise((resolve) 
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label)!;
 const field = (label: string) => {
   const el = [...document.querySelectorAll("label")].find((l) => l.textContent === label)!;
-  return document.getElementById(el.htmlFor) as HTMLInputElement;
+  return document.getElementById(el.htmlFor) as HTMLInputElement | HTMLButtonElement;
 };
 const click = async (label: string) => { await act(async () => button(label).click()); await flush(); };
 const labelled = (label: string) => [...document.querySelectorAll("label")].some((l) => l.textContent === label);
 async function input(label: string, value: string) {
+  const el = field(label);
+  if (el instanceof HTMLButtonElement) return chooseOption(el, value);
   await act(async () => {
-    const el = field(label); const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
-    el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+    el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 async function mount() { await act(async () => root.render(<NewWorktree request={request} onClose={closes} />)); await flush(); }

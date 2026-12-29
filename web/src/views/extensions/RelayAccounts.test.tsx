@@ -5,6 +5,7 @@
 // view, or an account's page when the state names one; the type, the status and the search answer what the extension
 // would. Checked: the search box and the status filter once at the top, the type segmented and the counts in the first
 // section, a section per group with its rows, a row pushing the account's page (and back), no launcher anywhere.
+import { chooseOption, selectOptions } from "../../test-support/select";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -102,12 +103,12 @@ describe("中转账号 (quota-relay's sidebar page)", () => {
     const page = await open();
     // the search box and the filter once, above every section, not inside one
     expect(page.querySelectorAll('input[type="search"]')).toHaveLength(1);
-    expect(page.querySelectorAll("select")).toHaveLength(1);
+    expect(page.querySelectorAll<HTMLButtonElement>("[role=combobox]")).toHaveLength(1);
     expect(page.querySelector('input[type="search"]')?.closest("section")).toBeNull();
-    expect(page.querySelector("select")?.closest("section")).toBeNull();
-    const filter = page.querySelector("select")!;
+    expect(page.querySelector<HTMLButtonElement>("[role=combobox]")?.closest("section")).toBeNull();
+    const filter = page.querySelector<HTMLButtonElement>("[role=combobox]")!;
     expect(filter.value).toBe("all");
-    expect(texts(filter, "option")).toEqual(views.default.filter!.choices.map((c) => c.title));
+    expect(selectOptions(filter).map((o) => o.textContent)).toEqual(views.default.filter!.choices.map((c) => c.title));
     // the type segmented in the first section, "All" chosen, every count in its title
     const first = page.querySelector("section")!;
     const types = [...first.querySelectorAll('[role="radio"]')];
@@ -145,7 +146,7 @@ describe("中转账号 (quota-relay's sidebar page)", () => {
     expect(sent.state).toBe(views.default.state);
     expect(texts(page, "section > h3")).toEqual(["Kiro · Free · 60", "Kiro · 1"]);
     expect(page.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe("Kiro 61");
-    expect(page.querySelectorAll("select")).toHaveLength(1);
+    expect(page.querySelectorAll<HTMLButtonElement>("[role=combobox]")).toHaveLength(1);
   });
 
   it("asks for what is typed in the search box, with the status filter's choice, and keeps the box as typed", async () => {
@@ -170,11 +171,8 @@ describe("中转账号 (quota-relay's sidebar page)", () => {
 
   it("sends the status filter's choice with the search typed", async () => {
     const page = await open();
-    const filter = page.querySelector("select")!;
-    act(() => {
-      filter.value = "cooldown";
-      filter.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const filter = page.querySelector<HTMLButtonElement>("[role=combobox]")!;
+    chooseOption(filter, "cooldown");
     await settle();
     expect(hub.sent.at(-1)).toMatchObject({ action: "status", values: { status: "cooldown", q: "" } });
   });

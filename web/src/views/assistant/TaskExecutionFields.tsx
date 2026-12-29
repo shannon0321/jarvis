@@ -1,4 +1,5 @@
 // Task-local execution choices. Discovery uses the selected computer and the same launcher/model APIs as chat.
+import { Select } from "../../ui/Select";
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../lib/api";
 import { modelPurpose, type ModelPurpose } from "../../lib/model-config";
@@ -91,18 +92,23 @@ export function TaskExecutionFields({ draft, saved, disabled, onChange }: { draf
     <div className="mt-3 flex flex-col gap-3">
       <p className="text-submeta leading-relaxed text-ink-3">{t("assistant-taskeditor.execution_inheritance")}</p>
       <Field label={t("assistant-taskeditor.execution_computer")}>
-        <select className={inputClass} value={draft.execution_machine_id ?? ""} disabled={disabled} onChange={(e) => onChange({ execution_machine_id: e.target.value })}>
-          <option value="">{t("assistant-taskeditor.computer_default", { name: availableMachines.find((m) => m.id === main?.machine_id)?.name || main?.machine_id || "…" })}</option>
-          {draft.execution_machine_id && !availableMachines.some((m) => m.id === draft.execution_machine_id) && <option value={draft.execution_machine_id}>{draft.execution_machine_id}</option>}
-          {availableMachines.map((m) => <option key={m.id} value={m.id}>{m.name}{m.online ? "" : ` · ${t("assistant-taskeditor.computer_offline")}`}</option>)}
-        </select>
+        <Select className="w-full" value={draft.execution_machine_id ?? ""} disabled={disabled}
+          onChange={(execution_machine_id) => onChange({ execution_machine_id })}
+          options={[
+            { value: "", label: t("assistant-taskeditor.computer_default", { name: availableMachines.find((m) => m.id === main?.machine_id)?.name || main?.machine_id || "…" }) },
+            ...(draft.execution_machine_id && !availableMachines.some((m) => m.id === draft.execution_machine_id)
+              ? [{ value: draft.execution_machine_id, label: draft.execution_machine_id }] : []),
+            ...availableMachines.map((m) => ({ value: m.id, label: m.online ? m.name : `${m.name} · ${t("assistant-taskeditor.computer_offline")}` })),
+          ]} />
       </Field>
       <Field label={t("assistant-taskeditor.execution_agent")}>
-        <select className={inputClass} value={draft.launcher ?? ""} disabled={disabled} onChange={(e) => onChange({ launcher: e.target.value, model: "", effort: "" })}>
-          <option value="">{t("assistant-taskeditor.agent_default", { name: launcherTitle(inheritedLauncher, known) || "…" })}</option>
-          {draft.launcher && !known.some((l) => l.name === draft.launcher) && <option value={draft.launcher}>{draft.launcher} · {t("assistant-taskeditor.execution_unavailable")}</option>}
-          {known.map((l) => <option key={l.name} value={l.name}>{launcherTitle(l.name, known)}{l.agent ? ` · ${l.agent}` : ""}</option>)}
-        </select>
+        <Select className="w-full" value={draft.launcher ?? ""} disabled={disabled} onChange={(launcher) => onChange({ launcher, model: "", effort: "" })}
+          options={[
+            { value: "", label: t("assistant-taskeditor.agent_default", { name: launcherTitle(inheritedLauncher, known) || "…" }) },
+            ...(draft.launcher && !known.some((l) => l.name === draft.launcher)
+              ? [{ value: draft.launcher, label: `${draft.launcher} · ${t("assistant-taskeditor.execution_unavailable")}` }] : []),
+            ...known.map((l) => ({ value: l.name, label: [launcherTitle(l.name, known), l.agent].filter(Boolean).join(" · ") })),
+          ]} />
       </Field>
       <div>
         <span className="mb-1 block text-label font-medium text-ink-2">{t("settings-modelconfiguration.specific_model")}</span>
@@ -111,11 +117,12 @@ export function TaskExecutionFields({ draft, saved, disabled, onChange }: { draf
         {models.status === "error" && <p role="alert" className="mt-1 break-words text-label text-red">{models.error}</p>}
       </div>
       <Field label={t("settings-modelconfiguration.effort")}>
-        <select className={inputClass} value={draft.effort ?? ""} disabled={disabled} onChange={(e) => onChange({ effort: e.target.value })}>
-          <option value="">{[defaultLabel, defaultEffort].filter(Boolean).join(" · ")}</option>
-          {draft.effort && !efforts.includes(draft.effort) && <option value={draft.effort}>{savedEffort(draft.effort, list, efforts)}</option>}
-          {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
-        </select>
+        <Select className="w-full" value={draft.effort ?? ""} disabled={disabled} onChange={(effort) => onChange({ effort })}
+          options={[
+            { value: "", label: [defaultLabel, defaultEffort].filter(Boolean).join(" · ") },
+            ...(draft.effort && !efforts.includes(draft.effort) ? [{ value: draft.effort, label: savedEffort(draft.effort, list, efforts) }] : []),
+            ...efforts.map((value) => ({ value, label: value })),
+          ]} />
       </Field>
       <Field label={t("assistant-taskeditor.execution_directory")} note={t("assistant-taskeditor.directory_hint")}>
         <input className={inputClass} value={draft.cwd ?? ""} disabled={disabled} placeholder={t("assistant-taskeditor.directory_follow")} spellCheck={false} autoComplete="off" onChange={(e) => onChange({ cwd: e.target.value })} />

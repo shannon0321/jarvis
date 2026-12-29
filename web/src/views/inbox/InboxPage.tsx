@@ -3,6 +3,7 @@
 // addresses, what it says and what became of it (InboxRow); its ⋯ menu sends it to the main conversation, files it or
 // opens the original. Four or more open rows can be picked and marked together. The head links to the rules over them in
 // Settings. No channel is named here; nothing is sorted by a model. A lazy page with its own text namespace.
+import { Select } from "../../ui/Select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
@@ -268,11 +269,8 @@ export function InboxPage() {
                   </Button>
                 )}
                 {sources.length > 1 && (
-                  <select aria-label={t("inbox.source_label")} value={source} onChange={(e) => setSource(e.target.value)}
-                    className="h-8 rounded-control border border-line bg-surface px-2 text-label text-ink pointer-coarse:min-h-11">
-                    <option value="">{t("inbox.source_all")}</option>
-                    {sources.map((s) => <option key={s} value={s}>{s}</option>)}
-                  </select>
+                  <Select aria-label={t("inbox.source_label")} value={source} onChange={setSource}
+                    options={[{ value: "", label: t("inbox.source_all") }, ...sources.map((s) => ({ value: s, label: s }))]} />
                 )}
               </div>
             )}

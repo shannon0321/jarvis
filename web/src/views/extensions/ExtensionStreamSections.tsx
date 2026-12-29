@@ -1,4 +1,5 @@
 // Shared native renderer; only an explicitly supplied, authenticated app adapter activates it.
+import { Select } from "../../ui/Select";
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { Action, UIStreamEvent, UIStreamSnapshot, UIStreamValue } from "../../lib/extension-wire";
 import { ExtensionUIStreamSession, nativeStreamGap, nativeStreamSlots, same, streamPageKey, type StreamPageIdentity } from "../../lib/extension-ui-stream";
@@ -170,13 +171,14 @@ function StreamPage({ session, displayed, handlers: h, active, embedded, compact
   const [help, setHelp] = useNativeState(local, "keys-help", false);
   const [summary, setSummary] = useNativeState(scopeLocal(local, `review/${view.review?.name}`), "summary", "");
   const queryValues = { ...(view.search ? { q } : {}), ...(view.filter ? { [view.filter.name]: filter } : {}), ...(view.tabs ? { [view.tabs.name]: tab } : {}) };
+  const fields = "input,textarea,button[role=combobox]";
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(searchTimer.current), [displayed]);
   useLayoutEffect(() => {
     const saved = local.get<{ key: string; index: number; start: number | null; end: number | null }>("focus");
     if (active && saved && document.activeElement === document.body) {
       const node = [ref.current!, ...ref.current!.querySelectorAll<HTMLElement>("[data-native-key]")].find((n) => n.dataset.nativeKey === saved.key);
-      const input = node?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input,textarea,select")[saved.index];
+      const input = node?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>(fields)[saved.index];
       if (input && !input.disabled) {
         restoringFocus.current = true;
         try { input.focus({ preventScroll: true }); if ("setSelectionRange" in input && saved.start !== null) { try { input.setSelectionRange(saved.start, saved.end); } catch { /* date/range inputs have no text selection */ } } }
@@ -189,10 +191,10 @@ function StreamPage({ session, displayed, handlers: h, active, embedded, compact
       if (target) { target.scrollTop = position.top; target.scrollLeft = position.left; }
     }
   }, [displayed, active]); // restore only on a keyed tree/remount, not every keystroke
-  const rememberFocus = (target: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) => {
+  const rememberFocus = (target: HTMLElement) => {
     if (restoringFocus.current || target instanceof HTMLInputElement && target.type === "password") return;
     const node = target.closest<HTMLElement>("[data-native-key]");
-    if (node) local.set("focus", { key: node.dataset.nativeKey!, index: [...node.querySelectorAll("input,textarea,select")].indexOf(target), start: "selectionStart" in target ? target.selectionStart : null, end: "selectionEnd" in target ? target.selectionEnd : null });
+    if (node) local.set("focus", { key: node.dataset.nativeKey!, index: [...node.querySelectorAll(fields)].indexOf(target), start: "selectionStart" in target ? target.selectionStart : null, end: "selectionEnd" in target ? target.selectionEnd : null });
   };
   const rememberAfterInput = (target: HTMLInputElement) => {
     // A browser checks microtasks between native listeners, so queueMicrotask can still
@@ -201,7 +203,7 @@ function StreamPage({ session, displayed, handlers: h, active, embedded, compact
   };
   const isReview = reviewing(view);
   return <div ref={ref} className={NATIVE.page} data-native-key={displayed.root_key}
-    onFocusCapture={(e) => rememberFocus(e.target as HTMLInputElement)}
+    onFocusCapture={(e) => rememberFocus(e.target)}
     onInputCapture={(e) => rememberAfterInput(e.target as HTMLInputElement)}
     onSelectCapture={(e) => rememberAfterInput(e.target as HTMLInputElement)}
     onBlurCapture={(e) => { if (e.relatedTarget && !ref.current?.contains(e.relatedTarget as Node)) local.set("focus", null); }}
@@ -220,7 +222,14 @@ function StreamPage({ session, displayed, handlers: h, active, embedded, compact
         const action = view.search!.action, values = { ...queryValues, q: value };
         searchTimer.current = setTimeout(() => { void h.onNativeAct?.(action, values); }, NATIVE.searchDelay);
       }} />}
-      {view.filter && <select aria-label={view.filter.title ?? view.filter.name} className={NATIVE.field} value={filter} disabled={h.locked} onChange={(e) => { const value = e.target.value; setFilter(value); void h.onNativeAct?.(view.filter!.action, { ...queryValues, [view.filter!.name]: value }); }}>{view.filter.choices.map((it) => <option key={it.value} value={it.value}>{it.title ?? it.value}</option>)}</select>}
+      {view.filter && (
+        <Select aria-label={view.filter.title ?? view.filter.name} value={filter} disabled={h.locked}
+          options={view.filter.choices.map((it) => ({ value: it.value, label: it.title ?? it.value }))}
+          onChange={(value) => {
+            setFilter(value);
+            void h.onNativeAct?.(view.filter!.action, { ...queryValues, [view.filter!.name]: value });
+          }} />
+      )}
     </div>}
     <ReviewProvider view={isReview ? view : null} page={session.pageKey} fetch={h.nativeFetch!} local={local} nativeCaches={caches}>
       {isReview && <><ReviewToolbar view={view} onHelp={() => setHelp(true)} />{active && !h.locked && <ReviewKeys onHelp={() => setHelp(true)} />}<KeysHelp open={help} onClose={() => setHelp(false)} /></>}

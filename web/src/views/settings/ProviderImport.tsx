@@ -3,6 +3,7 @@
 // model whether each alias becomes a provider of its own, and import them (POST), optionally hiding the imported aliases in
 // Persona. The keys never come to the browser: the hub reads them again from that computer and keeps them sealed. Opened
 // for one alias the wizard found (#5193), it starts on that alias's computer and reads only that alias (`alias` on both).
+import { Select } from "../../ui/Select";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import {
@@ -26,7 +27,7 @@ import { useStore } from "../../lib/store";
 import { Button, cx, Dialog, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Pill } from "./SettingsParts";
-import { CheckMark, ChoiceRows, INPUT, Labelled } from "./ProviderFields";
+import { CheckMark, ChoiceRows, Labelled } from "./ProviderFields";
 import { formatList, t } from "../../i18n";
 
 export function ProviderImport({ open, onClose, onImported, machine: start, alias }: {
@@ -155,14 +156,8 @@ export function ProviderImport({ open, onClose, onImported, machine: start, alia
       ) : (
         <div className="flex flex-col gap-3">
           <Labelled label={t("settings-providerimport.computer")} hint={t("settings-providerimport.computer_hint")}>
-            <select value={machine} onChange={(e) => setMachine(e.target.value)} aria-label={t("settings-providerimport.computer")} className={INPUT}>
-              {machines.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                  {m.online ? "" : t("settings-providerimport.offline_suffix")}
-                </option>
-              ))}
-            </select>
+            <Select value={machine} onChange={setMachine} aria-label={t("settings-providerimport.computer")} className="w-full"
+              options={machines.map((m) => ({ value: m.id, label: m.online ? m.name : `${m.name} ${t("settings-providerimport.offline_suffix")}` }))} />
           </Labelled>
           {!list && !error && <Loading />}
           {error && (

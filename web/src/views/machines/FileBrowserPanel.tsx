@@ -1,3 +1,4 @@
+import { Select } from "../../ui/Select";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import type { MachineFileEntry } from "../../lib/machine-files-api";
@@ -26,7 +27,7 @@ export function FileBrowserPanel({ machines, initialMachineId }: { machines: Mac
   const [tailLines, setTailLines] = useState(200);
   const [wrap, setWrap] = useState(false);
   const restoreSwitcherFocus = useRef(false);
-  const switcherRef = useCallback((element: HTMLSelectElement | null) => {
+  const switcherRef = useCallback((element: HTMLButtonElement | null) => {
     if (element && restoreSwitcherFocus.current) {
       restoreSwitcherFocus.current = false;
       element.focus();
@@ -52,24 +53,14 @@ export function FileBrowserPanel({ machines, initialMachineId }: { machines: Mac
         <h2 className="text-sm font-semibold text-ink">{t("machines-files.title")}</h2>
       </div>
       <div className="flex-1" />
-      <label className="flex items-center gap-2 text-xs text-ink-3">
+      <label className="flex min-w-0 items-center gap-2 text-xs text-ink-3">
         <span>{t("machines-files.machine_label")}</span>
-        <select
-          ref={switcherRef}
-          aria-label={t("machines-files.machine_label")}
-          value={machine.id}
-          onChange={(event) => {
-            restoreSwitcherFocus.current = event.currentTarget === document.activeElement;
-            setSelectedMid(event.target.value);
+        <Select ref={switcherRef} aria-label={t("machines-files.machine_label")} value={machine.id}
+          onChange={(mid) => {
+            restoreSwitcherFocus.current = true;
+            setSelectedMid(mid);
           }}
-          className="h-8 rounded-control bg-inset px-2.5 text-xs text-ink shadow-hairline outline-none"
-        >
-          {machines.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name} {!m.online ? `(${t("machines.offline")})` : ""}
-            </option>
-          ))}
-        </select>
+          options={machines.map((m) => ({ value: m.id, label: m.online ? m.name : `${m.name} (${t("machines.offline")})` }))} />
       </label>
     </div>
   );

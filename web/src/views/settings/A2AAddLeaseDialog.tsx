@@ -3,6 +3,7 @@
 // issues it a lease token with one click: a scoped device token holding only a2a.lease:<id>, minted through the hub's
 // device token route. The token is shown once, to copy or hide; it is kept nowhere and never shown again (a lost one
 // is signed out in Settings › Devices and another issued). Beside it, the three routes the Agent calls and how. Opened from a pull-lease peer's card, the dialog only issues a token for it.
+import { Select } from "../../ui/Select";
 import { useEffect, useState, type FormEvent } from "react";
 import { t } from "../../i18n";
 import { mintScopedDeviceToken } from "../../lib/devices";
@@ -111,9 +112,8 @@ export function A2AAddLeaseDialog({ open, onClose, onSaved, peer: existing }: {
               <input className={A2A_INPUT} maxLength={280} value={description} onChange={(e) => setDescription(e.target.value)} />
             </Field>
             <Field label={t("outbox.a2a_zone")} hint={t("outbox.a2a_zone_hint")}>
-              <select className={A2A_INPUT} value={zone} onChange={(e) => setZone(e.target.value as A2ATrustZone)}>
-                {ZONES.map((z) => <option key={z} value={z}>{t(`outbox.a2a_zone_${z}_option`)}</option>)}
-              </select>
+              <Select className="w-full" value={zone} onChange={(v) => setZone(v as A2ATrustZone)}
+                options={ZONES.map((z) => ({ value: z, label: t(`outbox.a2a_zone_${z}_option`) }))} />
             </Field>
             <button type="submit" hidden />
           </form>

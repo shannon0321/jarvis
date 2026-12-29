@@ -1,3 +1,4 @@
+import { Select } from "../../../ui/Select";
 import { useEffect, useRef, type ReactNode } from "react";
 import { t } from "../../../i18n";
 import { initials } from "../../../lib/extension-ui-appearance";
@@ -159,13 +160,8 @@ export function Field({ item: it, dense, value, locked, onChange }: { item: UIIt
           })}
         </div>
       ) : (
-        <select id={id} value={value} disabled={locked} onChange={(e) => onChange(e.target.value)} className={cx(inputClass, "max-w-[320px]")}>
-          {choices.map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.title || c.value}
-            </option>
-          ))}
-        </select>
+        <Select id={id} value={value} disabled={locked} onChange={onChange} className="w-full max-w-[320px]"
+          options={choices.map((c) => ({ value: c.value, label: c.title || c.value }))} />
       );
   } else {
     control = (

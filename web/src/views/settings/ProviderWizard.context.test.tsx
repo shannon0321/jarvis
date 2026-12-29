@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseOption } from "../../test-support/select";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -96,11 +97,8 @@ describe("ProviderWizard launcher context from Node models", () => {
     await flush();
     expect(compactInput.getAttribute("aria-invalid")).toBe("true");
     // Raising window to 1,000,000 widens the dynamic ceiling to 967,000 so 200,000 becomes valid.
-    const windowSelect = section.querySelector<HTMLSelectElement>("[data-context-fields] select")!;
-    act(() => {
-      windowSelect.value = "1000000";
-      windowSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const windowSelect = section.querySelector<HTMLButtonElement>("[data-context-fields] [role=combobox]")!;
+    chooseOption(windowSelect, "1000000");
     await flush();
     expect(compactInput.getAttribute("aria-invalid")).toBe("false");
 

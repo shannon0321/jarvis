@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseOption, selectOptions } from "../../test-support/select";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +7,7 @@ import { formatDate, initI18n, t } from "../../i18n";
 import type { ModelBinding, ModelProvider, ModelPurpose } from "../../lib/model-config";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { ModelConfiguration, useModelConfiguration } from "./ModelConfiguration";
+import { chatEffortState } from "./ChatEffortSelect";
 import { effortTitle } from "../../lib/session-actions";
 import { isolateBlock } from "../../test-support/shared-suite";
 
@@ -58,9 +60,9 @@ describe("candidates", () => {
 
   const control = <T extends HTMLElement,>(label: string): T => Array.from(dialog().querySelectorAll<T>("[aria-label]")).find((e) => e.getAttribute("aria-label") === label)!;
 
-  const mode = () => control<HTMLSelectElement>(tr("title"));
+  const mode = () => control<HTMLButtonElement>(tr("title"));
 
-  const provider = (i: number) => control<HTMLSelectElement>(tr("provider", i));
+  const provider = (i: number) => control<HTMLButtonElement>(tr("provider", i));
 
   const model = (i: number) => control<HTMLInputElement>(tr("model", i));
 
@@ -68,7 +70,6 @@ describe("candidates", () => {
 
   const click = async (node: HTMLElement) => act(async () => node.click());
 
-  const choose = async (el: HTMLSelectElement, value: string) => act(async () => { el.value = value; el.dispatchEvent(new Event("change", { bubbles: true })); });
 
   const type = async (el: HTMLInputElement, value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
@@ -112,7 +113,7 @@ describe("candidates", () => {
     it.each(["en", "zh-Hans"])("shows ordered requests, resolution, problems and last use in %s", async (lang) => {
       await initI18n(lang); await render();
       expect(mode().value).toBe("extension");
-      expect([...mode().options].map((o) => o.text)).toEqual([tr("extension"), tr("off"), tr("custom")]);
+      expect(selectOptions(mode()).map((o) => o.textContent)).toEqual([tr("extension"), tr("off"), tr("custom")]);
       const history = dialog().querySelector("details")!;
       expect(history.open).toBe(false); await click(history.querySelector("summary")!);
       expect([...history.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["firstNorth", `missing${tr("unavailable")} · No configured provider offers this model`]);
@@ -121,17 +122,17 @@ describe("candidates", () => {
     });
 
     it("edits, caps, reorders and removes pairs, including a provider default, in one sparse revisioned write", async () => {
-      await render(); await choose(mode(), "custom");
+      await render(); chooseOption(mode(), "custom");
       expect(action(t("common.save")).disabled).toBe(true);
-      expect([...provider(1).options].map((o) => o.value)).toEqual(["", "launcher.primary", "launcher.messages"]);
-      await choose(provider(1), "launcher.primary"); await type(model(1), "manual/model"); await click(action(tr("add")));
-      await choose(provider(2), "launcher.primary"); await type(model(2), " manual/model ");
+      expect(selectOptions(provider(1)).map((o) => o.value)).toEqual(["", "launcher.primary", "launcher.messages"]);
+      chooseOption(provider(1), "launcher.primary"); await type(model(1), "manual/model"); await click(action(tr("add")));
+      chooseOption(provider(2), "launcher.primary"); await type(model(2), " manual/model ");
       expect(action(tr("add")).disabled).toBe(true); expect(action(t("common.save")).disabled).toBe(true);
       expect(dialog().textContent).toContain(tr("duplicate"));
-      await choose(provider(2), "launcher.messages"); expect(model(2).value).toBe("");
+      chooseOption(provider(2), "launcher.messages"); expect(model(2).value).toBe("");
       await click(action(tr("up", 2))); expect(provider(1).value).toBe("launcher.messages");
       await click(action(tr("down", 1))); await click(action(tr("remove", 1))); expect(provider(1).value).toBe("launcher.messages");
-      await click(action(tr("add"))); await choose(provider(2), "launcher.primary"); await type(model(2), " model-b ");
+      await click(action(tr("add"))); chooseOption(provider(2), "launcher.primary"); await type(model(2), " model-b ");
       await click(action(t("common.save")));
       expect(writes).toEqual([{ manager: "manager-b", body: { revision: 7, candidates: { mode: "custom", custom: [{ provider: "launcher.messages", model: "" }, { provider: "launcher.primary", model: "model-b" }] } } }]);
     });
@@ -151,11 +152,11 @@ describe("candidates", () => {
         { provider: "launcher.retired", provider_name: "Retired", model: "old-model", available: false, problem: "Connection removed" },
         { provider: "launcher.primary", model: "default-a", configured_model: "", available: true },
       ];
-      await render(); expect(provider(1).selectedOptions[0].text).toBe("Retired");
+      await render(); expect(provider(1).textContent).toBe("Retired");
       expect(dialog().textContent).toContain("Connection removed"); expect(model(2).value).toBe("");
       await click(action(tr("up", 2))); expect(action(t("common.save")).disabled).toBe(true);
       expect(action(t("settings-modelconfiguration.restore")).disabled).toBe(true);
-      await choose(provider(2), "launcher.messages"); await type(model(2), "replacement");
+      chooseOption(provider(2), "launcher.messages"); await type(model(2), "replacement");
       await click(action(t("common.save")));
       expect(writes[0].body).toEqual({ revision: 7, candidates: { mode: "custom", custom: [
         { provider: "launcher.primary", model: "" }, { provider: "launcher.messages", model: "replacement" },
@@ -165,42 +166,42 @@ describe("candidates", () => {
     it("uses the manager's authoritative list even when old provider metadata is missing", async () => {
       current.candidates!.modes = ["off", "custom"]; current.candidates!.mode = "off";
       current.candidates!.direct_provider_ids = ["launcher.no-key", "launcher.other"];
-      await render(); expect([...mode().options].map((option) => option.value)).toEqual(["off", "custom"]);
-      await choose(mode(), "custom");
+      await render(); expect(selectOptions(mode()).map((option) => option.value)).toEqual(["off", "custom"]);
+      chooseOption(mode(), "custom");
       expect(provider(1).value).toBe("launcher.no-key");
-      expect([...provider(1).options].map((option) => option.value)).toEqual(["", "launcher.no-key"]);
+      expect(selectOptions(provider(1)).map((option) => option.value)).toEqual(["", "launcher.no-key"]);
       await click(action(t("common.save")));
       expect(writes[0].body).toEqual({ revision: 7, candidates: { mode: "custom", custom: [{ provider: "launcher.no-key", model: "" }] } });
     });
 
     it("keeps unsaved rows on a 409 and requires explicit reload before using the newer revision", async () => {
-      await render(); await choose(mode(), "custom"); await choose(provider(1), "launcher.primary"); await type(model(1), "my-pending");
+      await render(); chooseOption(mode(), "custom"); chooseOption(provider(1), "launcher.primary"); await type(model(1), "my-pending");
       current = { ...current, revision: 8, candidates: { ...current.candidates!, mode: "off" } };
       await click(action(t("common.save")));
       expect(model(1).value).toBe("my-pending"); expect(action(t("common.save")).disabled).toBe(true);
       await click(action(t("common.save"))); expect(writes).toHaveLength(1);
       await click(action(t("settings-modelconfiguration.reload_discard"))); expect(mode().value).toBe("off");
-      await choose(mode(), "extension"); await click(action(t("common.save")));
+      chooseOption(mode(), "extension"); await click(action(t("common.save")));
       expect(writes[1].body).toEqual({ revision: 8, candidates: { mode: "extension" } });
     });
 
     it("saves off and a changed ordinary binding atomically", async () => {
-      await render(); await choose(mode(), "off"); await type(control<HTMLInputElement>(t("settings-modelconfiguration.specific_model")), "shared-draft");
+      await render(); chooseOption(mode(), "off"); await type(control<HTMLInputElement>(t("settings-modelconfiguration.specific_model")), "shared-draft");
       await click(action(t("common.save")));
       expect(writes).toHaveLength(1); expect(writes[0].body).toMatchObject({ revision: 7, model: "shared-draft", candidates: { mode: "off" } });
     });
 
     it("respects an empty direct list even when keyed providers exist", async () => {
       current.candidates!.direct_provider_ids = []; current.candidates!.requested = [];
-      await render(); expect(dialog().textContent).toContain(tr("no_requests")); await choose(mode(), "custom");
+      await render(); expect(dialog().textContent).toContain(tr("no_requests")); chooseOption(mode(), "custom");
       expect(action(tr("add")).disabled).toBe(true); expect(action(t("common.save")).disabled).toBe(true); expect(dialog().textContent).toContain(tr("no_providers"));
-      await choose(mode(), "off"); await click(action(t("common.save"))); expect(writes[0].body).toEqual({ revision: 7, candidates: { mode: "off" } });
+      chooseOption(mode(), "off"); await click(action(t("common.save"))); expect(writes[0].body).toEqual({ revision: 7, candidates: { mode: "off" } });
     });
 
     it("filters older hub providers conservatively, preserving its original model spelling", async () => {
       delete current.candidates!.direct_provider_ids; current.candidates!.mode = "custom";
       current.candidates!.custom = [{ model: "old/choice", provider: "launcher.primary", available: true }]; await render();
-      expect([...provider(1).options].map((o) => o.value)).toEqual(["", "launcher.primary", "launcher.messages"]); expect(model(1).value).toBe("old/choice");
+      expect(selectOptions(provider(1)).map((o) => o.value)).toEqual(["", "launcher.primary", "launcher.messages"]); expect(model(1).value).toBe("old/choice");
       await type(model(1), "bad model"); expect(action(t("common.save")).disabled).toBe(true);
       await type(model(1), "old/choice"); await click(action(t("common.save"))); expect(writes[0].body).not.toHaveProperty("candidates");
     });
@@ -381,17 +382,17 @@ describe("child purposes", () => {
 
   const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
 
-  const button = (label: string, scope: ParentNode = document) => [...scope.querySelectorAll("button")].find((b) => b.textContent === label);
+  const button = (label: string, scope: ParentNode = document) => [...scope.querySelectorAll<HTMLButtonElement>("button:not([role=combobox])")].find((b) => b.textContent === label);
 
   const effort = () => dialog().querySelector<HTMLInputElement>('input[list="model-efforts"]');
 
-  const effortSelect = () => [...dialog().querySelectorAll<HTMLSelectElement>("select")]
+  const effortSelect = () => [...dialog().querySelectorAll<HTMLButtonElement>("[role=combobox]")]
     .find((node) => node.closest("label")?.querySelector("span")?.textContent === t("settings-modelconfiguration.effort"));
 
   const modelField = () => dialog().querySelector<HTMLInputElement>(`input[aria-label="${t("settings-modelconfiguration.specific_model")}"]`);
 
   /** The launcher list's picker (its trigger), and one of its rows. */
-  const picker = () => dialog().querySelector<HTMLButtonElement>("button[aria-expanded]");
+  const picker = () => dialog().querySelector<HTMLButtonElement>("button[aria-expanded]:not([role=combobox])");
 
   const option = (name: string) => [...dialog().querySelectorAll<HTMLButtonElement>('[role="option"]')].find((b) => b.textContent?.startsWith(name));
 
@@ -413,11 +414,7 @@ describe("child purposes", () => {
   }
 
   async function choose(value: string) {
-    await act(async () => {
-      const select = dialog().querySelector("select")!;
-      select.value = value;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    chooseOption(dialog().querySelector<HTMLButtonElement>("[role=combobox]")!, value);
     await flush();
   }
 
@@ -509,7 +506,7 @@ describe("child purposes", () => {
       await open(ROOM);
       expect(dialog().textContent).toContain("Conversation helper");
       expect(dialog().textContent).toContain("Follows Main chat");
-      const options = [...dialog().querySelectorAll<HTMLOptionElement>("select option")];
+      const options = selectOptions(dialog().querySelector<HTMLButtonElement>("[role=combobox]")!);
       expect(options.map((o) => o.value)).toEqual(["", "launcher.claude", "api.messages"]);
       expect(options[0].textContent).toBe("Follow Main chat");
       expect(dialog().querySelector('[role="radiogroup"]')).toBeNull();
@@ -528,7 +525,7 @@ describe("child purposes", () => {
     it("the summary helper shows effort only where the provider takes one", async () => {
       await render();
       await open(MINUTES);
-      expect([...dialog().querySelectorAll<HTMLOptionElement>("select option")][0].textContent).toBe("Use default");
+      expect(selectOptions(dialog().querySelector<HTMLButtonElement>("[role=combobox]")!)[0].textContent).toBe("Use default");
       expect(effort()).not.toBeNull();
       await choose("api.chat");
       expect(effort()).toBeNull();
@@ -547,18 +544,17 @@ describe("child purposes", () => {
       setApart(MINUTES, { provider: "api.chat", model: "chat-exact" }, 4);
       await render();
       await open(MINUTES);
-      expect([...effortSelect()!.options].map((option) => option.value)).toEqual(["", "off", "low"]);
+      expect(selectOptions(effortSelect()!).map((option) => option.value)).toEqual(["", "off", "low"]);
       expect(effortSelect()!.disabled).toBe(false);
       type(modelField()!, "chat-none");
       await flush();
       expect(effortSelect()!.disabled).toBe(true);
-      expect([...effortSelect()!.options].map((option) => option.value)).toEqual([""]);
+      expect(effortSelect()!.value).toBe("");
+      expect(effortSelect()!.textContent).toBe(t("settings-modelconfiguration.follow_default"));
+      expect(chatEffortState(providers[3], "chat-none").efforts).toEqual([]);
       type(modelField()!, "chat-exact");
       await flush();
-      await act(async () => {
-        effortSelect()!.value = "low";
-        effortSelect()!.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      chooseOption(effortSelect()!, "low");
       await act(async () => button("Save", dialog())!.click());
       await flush();
       expect(patches).toEqual([{ path: "/api/v1/model-config/purposes/extension.processing", body: { revision: 4, provider: "api.chat", model: "chat-exact", effort: "low" } }]);
@@ -577,12 +573,9 @@ describe("child purposes", () => {
       };
       await render();
       await open(MINUTES);
-      expect([...effortSelect()!.options].map((option) => option.value)).toEqual(["", "off", "low"]);
-      await act(async () => {
-        effortSelect()!.value = "";
-        effortSelect()!.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-      expect(effortSelect()!.options[0].textContent).toBe(t("settings-modelconfiguration.api_effort_inherit", { effort: effortTitle("high") }));
+      expect(selectOptions(effortSelect()!).map((option) => option.value)).toEqual(["", "off", "low"]);
+      chooseOption(effortSelect()!, "");
+      expect(selectOptions(effortSelect()!)[0].textContent).toBe(t("settings-modelconfiguration.api_effort_inherit", { effort: effortTitle("high") }));
     });
 
     it("uses effective inheritance for a same-provider Chat record when the catalog is unavailable", async () => {
@@ -598,12 +591,9 @@ describe("child purposes", () => {
         revision: 4, fields,
       };
       await render(MINUTES);
-      expect([...effortSelect()!.options].map((option) => option.value)).toEqual(["", "off", "low"]);
-      expect(effortSelect()!.options[0].textContent).toBe(t("settings-modelconfiguration.api_effort_inherit", { effort: effortTitle("high") }));
-      await act(async () => {
-        effortSelect()!.value = "low";
-        effortSelect()!.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      expect(selectOptions(effortSelect()!).map((option) => option.value)).toEqual(["", "off", "low"]);
+      expect(selectOptions(effortSelect()!)[0].textContent).toBe(t("settings-modelconfiguration.api_effort_inherit", { effort: effortTitle("high") }));
+      chooseOption(effortSelect()!, "low");
       await act(async () => button("Save", dialog())!.click());
       await flush();
       expect(patches).toEqual([{ path: "/api/v1/model-config/purposes/extension.processing", body: { revision: 4, provider: "api.chat", model: null, effort: "low" } }]);
@@ -622,11 +612,8 @@ describe("child purposes", () => {
       expect(requested()).toContain("/api/v1/model-config/purposes/kb");
       type(modelField()!, "");
       await flush();
-      expect([...effortSelect()!.options].map((option) => option.value)).toEqual(["", "off", "low"]);
-      await act(async () => {
-        effortSelect()!.value = "low";
-        effortSelect()!.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      expect(selectOptions(effortSelect()!).map((option) => option.value)).toEqual(["", "off", "low"]);
+      chooseOption(effortSelect()!, "low");
       await act(async () => button("Save", dialog())!.click());
       await flush();
       expect(patches).toEqual([{ path: "/api/v1/model-config/purposes/extension.processing", body: { revision: 4, provider: null, model: null, effort: "low" } }]);
@@ -659,11 +646,8 @@ describe("child purposes", () => {
       await flush();
       type(modelField()!, "");
       await flush();
-      expect([...effortSelect()!.options].map((option) => option.value)).toEqual(["", "off", "medium"]);
-      await act(async () => {
-        effortSelect()!.value = "medium";
-        effortSelect()!.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      expect(selectOptions(effortSelect()!).map((option) => option.value)).toEqual(["", "off", "medium"]);
+      chooseOption(effortSelect()!, "medium");
       await act(async () => button("Save", dialog())!.click());
       await flush();
       expect(patches).toEqual([{ path: "/api/v1/model-config/purposes/extension.processing", body: { revision: 4, provider: null, model: null, effort: "medium" } }]);

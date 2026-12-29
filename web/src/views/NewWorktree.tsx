@@ -1,3 +1,4 @@
+import { Select, type SelectOption } from "../ui/Select";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../i18n";
 import { credentialOwner, errorText, subscribeCredentialOwner } from "../lib/api";
@@ -116,22 +117,18 @@ function Composer({ session, request, onClose }: { session: WorktreeCreationSess
       <Button tone="quiet" onClick={() => { notified.current = ""; session.fresh(); }}>{t("worktree-composer.create_another")}</Button>
     </div> : <form className="flex flex-col gap-3 text-sm text-ink-2" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <fieldset disabled={locked || !validOwner} className="flex min-w-0 flex-col gap-3">
-        <Select label={t("worktree-composer.machine")} value={source.mid} onChange={(v) => { const choice = choices.find((c) => c.target.machineId === v); if (choice) selectSource(choice.target); }}>
-          {availableMachines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-          {!availableMachines.length && <option value={source.mid}>{source.label || source.cwd || t("worktree-composer.current_machine")}</option>}
-        </Select>
-        <Select label={t("worktree-composer.project")} value={project} onChange={(v) => { const choice = sameHost.find((c) => projectOf(c.row) === v); if (choice) selectSource(choice.target); }}>
-          {projects.map(([id, row]) => <option key={id} value={id}>{row.project_name || row.title || row.cwd}</option>)}
-        </Select>
-        <Select label={t("worktree-composer.git_source")} value={key} onChange={(v) => { const choice = sameHost.find((c) => sourceKey(toSource(c.target)) === v); if (choice) selectSource(choice.target); }}>
-          {sameHost.filter((c) => projectOf(c.row) === project).map((c) => <option key={sourceKey(toSource(c.target))} value={sourceKey(toSource(c.target))}>{c.row.title || c.row.branch || c.row.cwd}</option>)}
-        </Select>
+        <SelectField label={t("worktree-composer.machine")} value={source.mid} onChange={(v) => { const choice = choices.find((c) => c.target.machineId === v); if (choice) selectSource(choice.target); }}
+          options={availableMachines.length ? availableMachines.map((m) => ({ value: m.id, label: m.name }))
+            : [{ value: source.mid, label: source.label || source.cwd || t("worktree-composer.current_machine") }]} />
+        <SelectField label={t("worktree-composer.project")} value={project} onChange={(v) => { const choice = sameHost.find((c) => projectOf(c.row) === v); if (choice) selectSource(choice.target); }}
+          options={projects.map(([value, row]) => ({ value, label: row.project_name || row.title || row.cwd }))} />
+        <SelectField label={t("worktree-composer.git_source")} value={key} onChange={(v) => { const choice = sameHost.find((c) => sourceKey(toSource(c.target)) === v); if (choice) selectSource(choice.target); }}
+          options={sameHost.filter((c) => projectOf(c.row) === project).map((c) => ({ value: sourceKey(toSource(c.target)), label: c.row.title || c.row.branch || c.row.cwd }))} />
         {source.cwd && <p className="break-all text-xs text-ink-3">{source.cwd}</p>}
         {!info ? <Notice error={Boolean(read.key === key && read.error)}>{read.key === key && read.error || WORKTREE_COPY.reading}</Notice> : <>
           <p className="truncate text-xs text-ink-3" title={info.root}>{info.branch ? t("worktree.repo_on_branch", { repo: info.repoName, branch: info.branch }) : t("worktree.repo_detached", { repo: info.repoName })}</p>
-          {info.automatic_name && <Select label={t("worktree-composer.naming")} value={draft.automaticName ? "auto" : "manual"} onChange={(v) => session.update({ automaticName: v === "auto" })}>
-            <option value="manual">{t("worktree-composer.manual")}</option><option value="auto">{t("worktree-composer.generated")}</option>
-          </Select>}
+          {info.automatic_name && <SelectField label={t("worktree-composer.naming")} value={draft.automaticName ? "auto" : "manual"} onChange={(v) => session.update({ automaticName: v === "auto" })}
+            options={[{ value: "manual", label: t("worktree-composer.manual") }, { value: "auto", label: t("worktree-composer.generated") }]} />}
           {!draft.automaticName && <>
             <Input label={t("worktree.branch_label")} placeholder={t("worktree.branch_placeholder")} value={draft.branch} onChange={(v) => session.update(typeBranch(draft, info.path, v))} />
             <Input label={t("worktree.path_label")} value={draft.pathEdited ? draft.path : suggestedPath(info.path, draft.branch)} onChange={(v) => session.update(typePath(draft, info.path, v))} hint={t("worktree.path_hint")} />
@@ -153,10 +150,10 @@ const toSource = (target: WorkspaceTarget): WorktreeTarget => ({ mid: target.mac
   label: target.label, cwd: target.cwd, owner: target.owner, manager: target.manager });
 const control = "min-h-9 w-full min-w-0 rounded-control bg-field px-3 py-2 text-sm text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]";
 function Notice({ error, children }: { error?: boolean; children: ReactNode }) { return <p role={error ? "alert" : "status"} className={cx("break-words text-sm", error ? "text-red" : "text-ink-3")}>{children}</p>; }
-function Select({ label, value, onChange, children }: { label: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
+function SelectField({ label, ...props }: { label: string; value: string; onChange: (value: string) => void; options: SelectOption[] }) {
   const id = useId();
   return <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-ink-2" htmlFor={id}>{label}</label>
-    <select id={id} className={control} value={value} onChange={(e) => onChange(e.target.value)}>{children}</select>
+    <Select id={id} className="w-full" {...props} />
   </div>;
 }
 function Input({ label, value, onChange, placeholder, hint }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string; hint?: string }) {

@@ -90,9 +90,8 @@
   --seg-thumb-bg: #ffffff;
   --ink-hover: #2b2a28;
   --ink-active: #3a3936;
-  /* A dropdown's arrow (#2314, the select rule below): ui/icons.tsx `chevron` stroked in --ink-3. A background image
-     cannot read var(), so the color is written out here, equal to --ink-3. */
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2363625c' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6.25l4 4 4-4'/%3E%3C/svg%3E");
+  /* The mask of a disclosure summary. */
+  --summary-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2363625c' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6.25l4 4 4-4'/%3E%3C/svg%3E");
   --stripe-bg: #f3f1ea;
   --accent: #c96442;
   --accent-ink: #9a4022;
@@ -190,7 +189,6 @@
   --seg-thumb-bg: #393834;
   --ink-hover: #e5e4dd;
   --ink-active: #d5d3ca;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a3a198' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6.25l4 4 4-4'/%3E%3C/svg%3E");
   --stripe-bg: #222220;
   --accent: #d97757;
   --accent-ink: #f0a386;
@@ -564,7 +562,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: var(--fo
 @layer base {
   summary { list-style: none; }
   summary::-webkit-details-marker { display: none; }
-  summary:not(.list-none)::after { content: ""; display: inline-block; flex: none; width: 12px; height: 12px; margin-inline-start: 4px; vertical-align: -1.5px; background: currentColor; mask: var(--select-chevron) center / contain no-repeat; transition: transform var(--dur-state) var(--ease-out-strong); }
+  summary:not(.list-none)::after { content: ""; display: inline-block; flex: none; width: 12px; height: 12px; margin-inline-start: 4px; vertical-align: -1.5px; background: currentColor; mask: var(--summary-chevron) center / contain no-repeat; transition: transform var(--dur-state) var(--ease-out-strong); }
   details[open] > summary:not(.list-none)::after { transform: rotate(180deg); }
 }
 button { cursor: pointer; }
@@ -767,20 +765,7 @@ section[data-segment] { contain-intrinsic-block-size: auto var(--seg-est, 0px); 
 /* iOS zooms the page into any focused field under 16px: on touch screens none is. Unlayered on purpose, so it wins
    over the text-[13px] utilities. */
 @media (pointer: coarse) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select { font-size: max(16px, 1em); }
-}
-/* Dropdowns (#2314): left to the browser, a <select>'s arrow ignores the field's padding. Chrome pins a bold black arrow
-   2 px from the right edge, Safari drops the padding and draws ⇕. A single-line select draws the icon set's chevron
-   (--select-chevron) instead, 10 px in like the fields' text (px-2.5) and 12 px wide like a menu's, and keeps its text
-   6 px clear of it. Unlayered on purpose, so its right padding wins over the px-* utilities; a select that draws its
-   own arrow sets appearance-none (Machines › Usage's filter pills). */
-select:not([multiple], [size], .appearance-none) {
-  appearance: none;
-  padding-right: 28px;
-  background-image: var(--select-chevron);
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 12px 12px;
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea { font-size: max(16px, 1em); }
 }
 
 /* ══ #3559 status marks and the segmented thumb (follows Moshi; own block, kept apart from the reduced-motion work of #3475) ══ */

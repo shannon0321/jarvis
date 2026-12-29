@@ -110,7 +110,9 @@ describe("useClamped", () => {
     tall = 200;
     act(() => root.render(<Probe words text="a much longer text" />));
     expect(host.querySelector("button")?.textContent).toBe("more");
-    await act(async () => { await Promise.resolve(); }); // the observer's own look, which finds the same
+    const measured = reads;
+    await act(async () => { await Promise.resolve(); });
+    expect(reads).toBe(measured);
   });
 
   it("keeps 收起 while open, whatever the box does", () => {

@@ -6,6 +6,7 @@
 // refused with a2a_card_changed, and the card is read again for another review), then stores each credential
 // write-only. A token URL on another site needs the owner's explicit yes. Then the connection can be tested.
 // Secrets live only in this dialog's state until stored; they are dropped on every new read of the card and on close.
+import { Select } from "../../ui/Select";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { t } from "../../i18n";
 import {
@@ -207,14 +208,12 @@ export function A2AAddStandardDialog({ open, onClose, onSaved }: { open: boolean
                 placeholder="https://agent.example.com" onChange={(e) => setUrl(e.target.value)} />
             </Field>
             <Field label={t("outbox.a2a_std_egress")}>
-              <select className={A2A_INPUT} value={egress} onChange={(e) => setEgress(e.target.value as A2AEgressPolicy)}>
-                {EGRESS.map((p) => <option key={p} value={p}>{t(`outbox.a2a_egress_${p}`)}</option>)}
-              </select>
+              <Select className="w-full" value={egress} onChange={(v) => setEgress(v as A2AEgressPolicy)}
+                options={EGRESS.map((p) => ({ value: p, label: t(`outbox.a2a_egress_${p}`) }))} />
             </Field>
             <Field label={t("outbox.a2a_std_jws")}>
-              <select className={A2A_INPUT} value={jwsMode} onChange={(e) => setJwsMode(e.target.value as A2AJWSMode)}>
-                {JWS_MODES.map((m) => <option key={m} value={m}>{t(`outbox.a2a_jws_mode_${m}`)}</option>)}
-              </select>
+              <Select className="w-full" value={jwsMode} onChange={(v) => setJwsMode(v as A2AJWSMode)}
+                options={JWS_MODES.map((m) => ({ value: m, label: t(`outbox.a2a_jws_mode_${m}`) }))} />
             </Field>
             <Field label={t("outbox.a2a_std_pin")} hint={t("outbox.a2a_std_pin_hint")}>
               <input className={cx(A2A_INPUT, "font-mono")} autoComplete="off" spellCheck={false} value={pin} maxLength={128} onChange={(e) => setPin(e.target.value)} />
@@ -232,9 +231,8 @@ export function A2AAddStandardDialog({ open, onClose, onSaved }: { open: boolean
               <input className={A2A_INPUT} maxLength={80} value={name} disabled={peer !== null} onChange={(e) => setName(e.target.value)} />
             </Field>
             <Field label={t("outbox.a2a_zone")} hint={t("outbox.a2a_zone_hint")}>
-              <select className={A2A_INPUT} value={zone} disabled={peer !== null} onChange={(e) => setZone(e.target.value as A2ATrustZone)}>
-                {ZONES.map((z) => <option key={z} value={z}>{t(`outbox.a2a_zone_${z}_option`)}</option>)}
-              </select>
+              <Select className="w-full" value={zone} disabled={peer !== null} onChange={(v) => setZone(v as A2ATrustZone)}
+                options={ZONES.map((z) => ({ value: z, label: t(`outbox.a2a_zone_${z}_option`) }))} />
             </Field>
             <section className="flex flex-col gap-2" aria-label={t("outbox.a2a_std_credentials")}>
               <div>
