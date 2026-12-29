@@ -18,7 +18,7 @@ type Room struct {
 	Host           string // the side that numbers the lines
 	Session        string // our assistant's conversation for this chat, "" before there is one
 	Rev            int64  // grows with every change of a line or of a person
-	Pending        string // Call whose answer has yet to be published or held.
+	Pending        string // Call whose answer has yet to be published.
 	Heard          int64  // the last line our assistant has read
 	Seen           int64  // the last line the owner has read
 	Muted          bool

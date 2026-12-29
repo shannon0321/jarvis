@@ -101,12 +101,6 @@ describe("the chat's rows", () => {
     expect(shape(timeline(lines, [], ME, false))).toEqual(["t1", "t2+", "t3", "t4", "t5"]);
   });
 
-  it("leave words that wait for the owner's pick to their card over the box", () => {
-    seq = 0;
-    const lines = [line(1, BOB), bot(2, ME, { seq: undefined, held: "owner" }), line(3, ME, { seq: undefined, held: "five_seconds" })];
-    expect(shape(timeline(lines, [], ME, false))).toEqual(["t1", "t3"]);
-  });
-
   it("in a group, fold three or more lines in a row by two or more assistants, their cards with them, the last left in sight", () => {
     seq = 0;
     const DAN = "side_d";

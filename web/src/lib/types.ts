@@ -850,7 +850,7 @@ export interface DecisionAction {
   label: string;
   style?: "primary" | "secondary" | "danger" | "quiet";
   /** answer: the pick is the owner's answer to a question Persona queued itself (source persona.internal). */
-  on_pick: "relay_main" | "snooze" | "dismiss" | "answer" | "release";
+  on_pick: "relay_main" | "snooze" | "dismiss" | "answer";
   confirm?: boolean;
   snooze_seconds?: number;
 }
@@ -885,8 +885,6 @@ export interface ExternalDecision extends DecisionRefWire {
   updated_at: string;
   /** The shared chat this decision belongs to (lib/rooms.ts). */
   room_id?: string;
-  /** A card that releases exact words: what they are. */
-  message?: { text: string };
 }
 
 /** A person of a shared chat and their assistant (assistantwire.RoomPerson). `look` is one of the eight faces ("" and anything else
@@ -979,7 +977,7 @@ export interface RoomTop {
 }
 
 /** One line of a shared chat as its owner reads it (assistantwire.RoomLineView). `kind` is said, task, event or ask, or one a
- *  newer version writes. `held` says why a line of ours has not left: five_seconds, for_assistant, private, secret or owner. */
+ *  newer version writes. `held` says why a line of ours has not left: five_seconds, for_assistant, private or secret. */
 export interface RoomLine {
   id: string;
   seq?: number;

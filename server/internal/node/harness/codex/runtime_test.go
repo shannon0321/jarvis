@@ -287,7 +287,7 @@ func TestCompanionStreamsAndSteers(t *testing.T) {
 			}()
 			const allocatedID = "c7ad4dc4-e656-41ff-b443-9caddd36aa1c"
 			var started struct{ Session proto.Session }
-			callFixture(t, ctx, node, "session.start", map[string]string{"launcher": profile, "session_id": allocatedID}, &started)
+			callFixture(t, ctx, node, "session.start", map[string]string{"launcher": profile, "session_id": allocatedID, "permission_mode": proto.ModeDefault}, &started)
 			if started.Session.SessionID != allocatedID {
 				t.Fatalf("session ID = %q, want %q", started.Session.SessionID, allocatedID)
 			}

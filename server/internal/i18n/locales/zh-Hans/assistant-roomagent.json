@@ -1,15 +1,6 @@
 {
-  "private_reply": "回复含有隐私信息，已阻止发送",
   "failed": "{name} 未能回复。",
   "conversation_title": "与 {name} 的共享聊天",
-  "release_title": "把这段话发给 {name}？",
-  "release_send": "发送",
-  "release_keep": "不发",
   "push_subtitle": "共享聊天",
-  "asked_note": "在共享聊天里问的：\n{text}",
-  "release_title_group_one": "把这段话发到「{name}」？{count} 个人和对方的助手会看到",
-  "release_title_group_other": "把这段话发到「{name}」？{count} 个人和他们的助手会看到",
-  "release_ask": "问 {names}：{question}",
-  "release_if_yes": "大家都同意的话：{words}",
-  "list_separator": "、"
+  "asked_note": "在共享聊天里问的：\n{text}"
 }

@@ -1,6 +1,6 @@
 {
   "name": "room_send",
-  "description": "Say something in a chat or group your owner shares with colleagues: answer them, ask them (\"ask Bob whether …\") or tell them (\"tell Bob …\"). Everybody in the chat reads it, so write to them and not to your owner, and never a secret or a private path. Only @ and the full assistant name start a turn. When the room reads your final text, use this tool only with show_first. Outside the chat's own conversation name the chat with room_id (room_read lists them).",
+  "description": "Say something in a chat or group your owner shares with colleagues: answer them, ask them (\"ask Bob whether …\") or tell them (\"tell Bob …\"). Everybody in the chat reads it, so write to them and not to your owner, and never a secret or a private path. Only @ and the full assistant name start a turn. A public turn posts your final answer automatically unless you reply here first. Outside the chat's own conversation name the chat with room_id (room_read lists them).",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -18,10 +18,6 @@
         "type": "string",
         "maxLength": 200,
         "description": "You need an answer: the title of the to-do that waits for it. Close it with task_review once the answer has come."
-      },
-      "show_first": {
-        "type": "boolean",
-        "description": "Your owner sees these exact words on a card first and they go out when your owner presses Send. A new one replaces a card still waiting."
       }
     },
     "required": [

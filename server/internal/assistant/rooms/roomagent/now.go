@@ -26,7 +26,7 @@ func (d *Domain) TurnEnded(session string) {
 
 // Finish publishes only the terminal answer of the admitted room input.
 // An idle inventory may precede the transcript on the wire.
-func (d *Domain) Finish(ctx context.Context, session, room, line, answers string) error {
+func (d *Domain) Finish(ctx context.Context, session, room, line, answers string, posted bool) error {
 	row, known := d.deps.Conversations.Row(ctx, session)
 	if !known {
 		return errors.New("room session unavailable")
@@ -49,7 +49,7 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 			reply.failed = true
 		}
 	}
-	if reply.stopped {
+	if posted || reply.stopped {
 		return nil
 	}
 	if reply.failed || utf8.RuneCountInString(reply.text) > assistantwire.RoomTextMax {
@@ -126,16 +126,23 @@ func (d *Domain) publish(ctx context.Context, session, room, id, line, text stri
 	}
 	text, err := d.deps.Outgoing(ctx, session, room, text)
 	if err != nil {
-		// The policy or owner refused this delivery. Retrying it would ask twice.
+		// A policy refusal settles this delivery.
 		d.deps.Logf("rooms: %s: outgoing reply refused", room)
 		return nil
 	}
-	held := d.deps.Guard(text) != ""
-	said, err := chats.Send(ctx, rooms.Say{Room: room, Text: text, OnceID: id, Answers: line, ShowFirst: held})
-	if err != nil || !held {
-		return err
+	_, err = chats.Send(ctx, rooms.Say{Room: room, Text: text, OnceID: id, Answers: line})
+	if rooms.CodeOf(err) == assistantwire.CodeRoomLineSecret {
+		return nil // A permanent refusal must not stall the next call.
 	}
-	return d.ask(ctx, view, said.Line, text, said.Line)
+	return err
+}
+
+// Changed invalidates the activity reported for each chat.
+func (d *Domain) Changed() {
+	d.mu.Lock()
+	d.changes++
+	clear(d.told)
+	d.mu.Unlock()
 }
 
 // Listed tells each chat what its conversation on a computer's list is at. A chat that waits for a conversation that is
@@ -162,7 +169,7 @@ func (d *Domain) Listed(list []proto.Session) {
 	}
 }
 
-// WaitsChanged says that a card opened or closed, or a question or held words did: every chat is told anew.
+// WaitsChanged says that a card opened or closed, or a question did: every chat is told anew.
 func (d *Domain) WaitsChanged() {
 	d.mu.Lock()
 	d.questions = nil
@@ -232,7 +239,7 @@ func (d *Domain) at(ctx context.Context, room, session string, c *proto.Session)
 	return working(c)
 }
 
-// questioned says that a question or held words of chat room wait for the owner, read once after they change.
+// questioned says that a question of chat room waits for the owner, read once after they change.
 func (d *Domain) questioned(ctx context.Context, room string) bool {
 	d.mu.Lock()
 	chats, at := d.questions, d.questionsAt

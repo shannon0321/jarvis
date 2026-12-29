@@ -17,7 +17,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
-	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
@@ -490,7 +489,7 @@ func (s *Service) outsideBackingPending(id string) bool {
 
 // newDecisionsDomain wires the decisions a source raises over HTTP (assistant/decisions) and registers their routes.
 func (s *Service) newDecisionsDomain() *decisions.Domain {
-	d := decisions.New(decisions.Dependencies{Store: storeOf[decisions.Store](s), Words: roomWords{s},
+	d := decisions.New(decisions.Dependencies{Store: storeOf[decisions.Store](s),
 		Host: decisionsHost{s}, Logf: s.logf, Changed: func(context.Context) {
 			s.todosPushSoon()          // shown in the to-do trays: their push
 			s.roomAgent.WaitsChanged() // a shared chat's assistant waits for the owner, or no longer
@@ -540,49 +539,6 @@ func (s *Service) decidedTurn(session string) bool {
 	t, ok := s.turnCtx.Current(session)
 	return ok && t.Decided
 }
-
-// roomCards are the owner's cards for words a shared chat's conversation holds back.
-type roomCards struct{ s *Service }
-
-func (c roomCards) Ask(ctx context.Context, h roomagent.Held) error {
-	_, err := c.s.decisions.AskRelease(ctx, releaseCard(h))
-	return err
-}
-
-func (c roomCards) Held(ctx context.Context) ([]roomagent.Held, error) {
-	held, err := c.s.decisions.Held(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]roomagent.Held, len(held))
-	for i, r := range held {
-		out[i] = roomagent.Held{Room: r.Room, Line: r.Line, Text: r.Text, Slot: r.Slot}
-	}
-	return out, nil
-}
-
-func (c roomCards) Withdraw(ctx context.Context, h roomagent.Held) error {
-	return c.s.decisions.WithdrawRelease(ctx, releaseCard(h).Release)
-}
-
-func releaseCard(h roomagent.Held) decisions.ReleaseCard {
-	return decisions.ReleaseCard{Release: decisions.Release{Room: h.Room, Line: h.Line, Text: h.Text, Slot: h.Slot},
-		Title: h.Title, Send: h.Send, Keep: h.Keep, Readers: h.Readers}
-}
-
-// roomWords release and drop the held words the owner decided about.
-type roomWords struct{ s *Service }
-
-func (w roomWords) Card(ctx context.Context, held decisions.Release) (decisions.ReleaseCard, bool, error) {
-	h, there, err := w.s.roomAgent.Card(ctx, roomagent.Held{Room: held.Room, Line: held.Line, Text: held.Text, Slot: held.Slot})
-	return releaseCard(h), there, err
-}
-
-func (w roomWords) Release(ctx context.Context, line string) error {
-	return w.s.roomAgent.Release(ctx, line)
-}
-
-func (w roomWords) Drop(ctx context.Context, line string) error { return w.s.roomAgent.Drop(ctx, line) }
 
 // NoteTodo adds line to to-do id's notes, as an edit of the to-do (which refuses a to-do that is not there).
 func (h decisionsHost) NoteTodo(ctx context.Context, id, line string) error {
@@ -722,9 +678,10 @@ func (h decisionsHost) SendResume(ctx context.Context, agent *decisions.Session,
 	if err := st.PutTranscriptReceipt(ctx, machine, session, key, proto.TranscriptReceipt{Decisions: details}); err != nil {
 		return err
 	}
-	if agent != nil && agent.Conversation {
-		ctx = withTurnInput(ctx, turnctx.Input{ID: id, Origin: turnctx.System, Kind: turnctx.KindDecision})
-	} else if agent != nil {
+	if owner {
+		ctx = withTurnInput(ctx, turnctx.Input{ID: id, Origin: turnctx.Owner, Kind: turnctx.KindDecision})
+	}
+	if agent != nil && !agent.Conversation {
 		return h.SendAgent(ctx, *agent, text, id)
 	}
 	return h.sendMain(ctx, machine, session, text, id, owner)

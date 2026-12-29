@@ -667,6 +667,7 @@ func (h *Hub) conversationSent(mid, sid, id string, status int, body []byte, out
 	switch {
 	case status == http.StatusOK:
 		r.Outcome = assistantwire.ConversationDelivered
+		r.Queued = sendReturnedQueued(body)
 	case outcome == sendUnknown:
 		r.Outcome = assistantwire.ConversationUnknown
 	default:

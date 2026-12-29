@@ -51,6 +51,18 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		if s.closedWorkerInteraction(ix) || s.skipListedCodexCard(machine, ix) {
 			continue
 		}
+		if grant, ok := s.bypassAutoAllow(context.Background(), ix); ok {
+			err := s.answerCodex(context.Background(), ix, grant)
+			// Retry only a proven non-delivery. The node checks the same dialog ID again.
+			if errors.Is(err, rpc.ErrNotSent) || nodeDelivered(err) == "none" {
+				err = s.answerCodex(context.Background(), ix, grant)
+			}
+			if err != nil {
+				s.logf("codex: answer %s: %v", ix.ID, err)
+				s.workEvent(machine, ix.SessionID, "permission_delivery_failed", map[string]any{"card": ix.ID, "tool": ix.ToolName})
+			}
+			continue
+		}
 		ix = cleanTitle(ix)
 		if input {
 			ix = commandinput.Card(lang, ix)
@@ -85,9 +97,9 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		}
 		var pd *pending
 		if proto.IsCommandInputCard(ix) {
-			pd = s.commandInputPending(machine, ix)
+			pd = s.commandInputPending(ix)
 		} else {
-			pd = s.codexPending(machine, ix)
+			pd = s.codexPending(ix)
 		}
 		// A screen card for the same session read the terminal without knowing Codex: an approval or an overlay
 		// question card is that dialog read properly. An async question is not on the terminal's keyboard at all.
@@ -151,10 +163,16 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 	}
 }
 
+func (s *Service) answerCodex(ctx context.Context, ix proto.Interaction, r proto.Resolution) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), codexAnswerTimeout)
+	defer cancel()
+	return s.nodeCall(ctx, ix.MachineID, "codex.answer", map[string]any{"session_id": ix.SessionID, "id": ix.ID, "resolution": r}, nil)
+}
+
 // codexPending is the manager's side of a Codex card: answering it asks the node. When the node could not type the
 // answer (a draft in the box, the TUI elsewhere) the card comes back, still open on the computer; when the node says
 // Codex no longer asks it (prompt_changed), the node's next list has what is there now.
-func (s *Service) codexPending(machine string, ix proto.Interaction) *pending {
+func (s *Service) codexPending(ix proto.Interaction) *pending {
 	p := &pending{ix: ix, codex: true, agentAsks: true}
 	p.local = func(answerCtx context.Context, r proto.Resolution) error {
 		if r.Dismiss { // handed back to the computer: the same question asked again later is announced (#3766)
@@ -163,9 +181,7 @@ func (s *Service) codexPending(machine string, ix proto.Interaction) *pending {
 			delete(s.fleet.codexEnded, ix.ID)
 			s.fleet.mu.Unlock()
 		}
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(answerCtx), codexAnswerTimeout)
-		defer cancel()
-		err := s.nodeCall(ctx, machine, "codex.answer", map[string]any{"session_id": ix.SessionID, "id": ix.ID, "resolution": r}, nil)
+		err := s.answerCodex(answerCtx, ix, r)
 		var re *rpc.Error
 		changed := errors.As(err, &re) && re.Code == screen.PromptChanged
 		if (err == nil || changed) && !r.Dismiss {

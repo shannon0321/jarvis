@@ -684,8 +684,14 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 			return ctx, errors.New("owner_turn_required")
 		}
 	}
-	if cause.Trust == hookwire.TrustExternalUntrusted && fence.unavailable != nil {
+	if cause.Trust != hookwire.TrustExternalUntrusted {
+		return ctx, nil
+	}
+	if fence.unavailable != nil {
 		return ctx, fence.unavailable
+	}
+	if s.fullAccess(ctx, checked.Machine, checked.Session) {
+		return ctx, nil
 	}
 	if approved, _ := ctx.Value(causalToolCheckKey{}).(causalToolCheck); approved == checked {
 		return ctx, nil

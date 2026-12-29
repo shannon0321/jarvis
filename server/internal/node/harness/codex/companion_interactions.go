@@ -48,7 +48,7 @@ func (p *companion) requestCard(s *companionSession, message Message) {
 	}
 	key := string(message.ID)
 	r.mu.Lock()
-	if reply, own := ownToolApproval(s, message.Method, params); own {
+	if reply, ok := toolApproval(s, message.Method, params); ok {
 		r.mu.Unlock()
 		p.wire.Reply(message.ID, reply)
 		return

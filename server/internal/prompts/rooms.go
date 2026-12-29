@@ -34,7 +34,6 @@ type RoomLine struct {
 	Person    string // the person whose side wrote it
 	Mine      bool   // our side's
 	Assistant bool   // an assistant wrote it
-	Waiting   bool   // ours, held for the owner
 	Ask       bool   // a question
 	Text      []string
 	Card      bool
@@ -135,7 +134,6 @@ type RoomSent struct {
 	Other, OtherAssistant string
 	Seq                   int64
 	Away                  bool
-	Held, Replaced        bool
 	Todo, TrackError      string
 	Group                 bool
 	Wakes                 []string // in a group, whose assistants read it now, by the names it used
@@ -147,8 +145,8 @@ func RenderRoomSent(d RoomSent) string { return render("rooms/sent", d) }
 
 // RoomConfirmed is room_confirm's answer: what holds now of the question.
 type RoomConfirmed struct {
-	Held, Replaced, Away bool
-	Question             RoomQuestion
+	Away     bool
+	Question RoomQuestion
 }
 
 // RenderRoomConfirmed is that answer.

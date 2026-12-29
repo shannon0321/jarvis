@@ -84,7 +84,7 @@ reading the host as away.
 
 - The owner's line waits five seconds. The look may keep it (`for_assistant`, `private`) and the red line holds a
   secret for good. A line taken back that may have arrived comes back if the host numbered it.
-- The assistant's lines and task cards leave at once; with `show_first` the owner releases the words.
+- Assistant messages and task cards leave directly. A password, key or private path is refused before storage.
 - The host writes `connected` once and `stopped` after three consecutive assistant calls. A person writing resets
   the budget. A Continue action names the pause it releases. A second tap on the same pause grants nothing.
 
@@ -136,31 +136,26 @@ TestRoomCallsAcrossInstallations and TestRoomCallsAndReturns cover the quiet log
 ## The assistant in a chat
 
 Opening a room reserves an empty conversation. The manager admits one public input at a time and records
-its identity with the input cursor. At completion only that input's final answer can be posted. Its line ID
+its identity with the input cursor. A direct reply and automatic final text share one delivery ID. The first
+published reply wins, including after restart. Its line ID
 includes the responding side and the input identity. A public answer is processed through the outgoing rules.
 Only a call is a request. Other words are quoted background and task cards stay out of it. Private inputs and
 intermediate work have no public reply.
 
-- **Tools** `room_read` looks up earlier lines. `room_send` can hold exact words for approval or post from
-  a private conversation. In a public turn the final text already goes to the room. `room_confirm` asks a
-  question and names the people asked.
-- **Rights**: with a colleague's words behind the turn, a line, question or answer into another
+- **Tools** `room_read` looks up earlier lines. `room_send` posts directly. `room_confirm` asks the named
+  people a question. Only they can answer it.
+- **Rights** In prompting modes, with a colleague's words behind the turn, a message into another
   chat, steering or handing work to any Agent but this chat's checks, a new Agent and allowing a permission ask the
   owner first. What goes into its own chat and a question to the owner pass. A worker checking a colleague's request
   asks before commands unless the owner explicitly chose Full access in that room. Plan approval returns
   the check to asking. Extensions keep their own permissions. An unset room has its own prompt-before-command
   default, independent of private chat settings. The manager applies the room's local policy
-  on the current session, sends and segment switches. No choice crosses to a colleague or changes the checks above.
+  on the current session, sends and segment switches. No choice crosses to a colleague. Full access follows the [harness policy](../design/agent-harness.md).
   Permission cards keep no "Always allow".
 - **Tasks**: `task_plan` takes `room_id` (taken from the conversation in a chat) and a `public_title` per task. The
   to-do keeps both. The card shows working, waiting, done or blocked. An approval pause remains working.
   Withdrawing a card still uses the gone record. In a closed chat's
   conversation a task without `public_title` is the owner's own.
-- **Exact words**: a held line, question or answer raises one decision (`room_id`, `message.text`), a `permission`
-  card, whose Send (`on_pick: release`) releases that line and no other and whose other answer drops it; no model
-  wakes. A press on a card whose words or readers changed is refused and the card shown anew. A chat has one card per
-  slot (a line, a question, the answer to each question): a newer draft replaces it, and an answer's card goes once its
-  question is over. A group's card names the group and how many read it.
 - **What the colleague sees** Only a public call shows activity under its line. The steps, private messages,
   room permission choice and the owner's approval cards stay on that side.
 - **Push**: a line a colleague wrote themselves, unless the chat is muted or read meanwhile; never an assistant's.

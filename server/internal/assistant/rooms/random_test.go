@@ -70,7 +70,7 @@ func randomDay(t *testing.T, seed uint64) {
 			s.Say(room, fmt.Sprintf("line %d%s", step, []string{"", "x", "xx", "xxx", "xxxx"}[rng.IntN(5)]))
 		case 1:
 			note("%s sends", s.Name)
-			if _, err := s.Domain.Send(ctx, rooms.Say{Room: room, Text: fmt.Sprintf("assistant %d", step), ShowFirst: rng.IntN(5) == 0}); err != nil {
+			if _, err := s.Domain.Send(ctx, rooms.Say{Room: room, Text: fmt.Sprintf("assistant %d", step)}); err != nil {
 				t.Fatal(err)
 			}
 		case 2:

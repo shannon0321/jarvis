@@ -116,7 +116,6 @@ const (
 	RoomHeldForAssistant = "for_assistant" // it reads as meant for the assistant
 	RoomHeldPrivate      = "private"       // it reads as private
 	RoomHeldSecret       = "secret"        // it holds a password, a key or a private path
-	RoomHeldOwner        = "owner"         // the assistant asked the owner to release these words
 )
 
 // The states of a room on a page.
@@ -217,7 +216,7 @@ type RoomContinue struct {
 type RoomSaidBody struct {
 	Answers string `json:"answers,omitempty"`
 	Text    string `json:"text"`
-	Decided bool   `json:"decided,omitempty"` // the owner's press released or caused it
+	Decided bool   `json:"decided,omitempty"` // the owner's answer caused it
 }
 
 // RoomTaskBody is the body of a task line: the newest line of a card is the card.

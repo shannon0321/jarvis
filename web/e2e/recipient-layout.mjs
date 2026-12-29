@@ -1,4 +1,4 @@
-// Real approval card and task rail against the mock hub's room, with two unbroken 40-character identities.
+// Real room question and task rail against the mock hub's room, with two unbroken 40-character identities.
 // Run the hub with MOCK_ROOMS=1 MOCK_ROOM_TASKS=1 and point a Vite preview at it via PERSONA_HUB_URL.
 // node web/e2e/recipient-layout.mjs http://127.0.0.1:5173 [screenshot directory]
 import assert from "node:assert/strict";
@@ -15,8 +15,6 @@ if (screenshots) await mkdir(screenshots, { recursive: true });
 
 const room = "room_" + "1".repeat(24);
 const names = ["Maximilian".repeat(4), "Wilhelmina".repeat(4)];
-const title = "Send this to " + names[0] + "?";
-const words = "The index is ready.\n\nBilling can ship after 22:15.";
 assert.ok(names.every((name) => /^\S{40}$/.test(name)));
 
 // Measure the rendered glyph boxes, including text whose element has already been shrunk by flex.
@@ -56,38 +54,20 @@ try {
         [recipient.name, recipient.assistant] = names;
         await route.fulfill({ response, json: page });
       });
-      await context.route(/\/api\/v1\/decisions(?:\?|$)/, async (route) => {
-        const response = await route.fetch();
-        const { decisions } = await response.json();
-        const approval = decisions.find(({ id }) => id === "dec_room_words");
-        approval.card.title = title;
-        approval.card.category = "permission";
-        approval.card.actions[0].on_pick = "release";
-        approval.card.actions[1].on_pick = "dismiss";
-        approval.card.summary = "Short preview.";
-        approval.message.text = words;
-        await route.fulfill({ response, json: { decisions: [approval] } });
-      });
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
       const shot = async (view) => {
         if (screenshots) await page.screenshot({ path: join(screenshots, `${sample}-${view}.png`) });
       };
       await page.goto(new URL(`/chat/${room}?token=mock`, base).href);
-      const card = page.locator('[data-decision="dec_room_words"]');
-      const readers = card.locator("[data-outgoing-readers]");
-      await readers.waitFor();
+      const card = page.locator('[data-decision="dec_room_time"]');
+      await card.waitFor();
       await page.evaluate(() => document.fonts.ready);
-      const namesBoxes = await readers.evaluate(textBounds, names);
-      const readersBox = await readers.boundingBox();
       const fits = (box, lines) => lines.length > 0 &&
         lines.every(({ left, right }) => left >= box.x - 0.5 && right <= Math.min(width, box.x + box.width) + 0.5);
       const inside = (outer, inner) => fits(outer, [{ left: inner.x, right: inner.x + inner.width }]);
-      assert.equal(await card.getByText(title, { exact: true }).isVisible(), true);
-      const content = card.locator("[data-outgoing-words]");
-      assert.deepEqual(await content.locator("p").allTextContents(), words.split("\n\n"));
-      assert.equal(await card.getByText("Short preview.", { exact: true }).count(), 0);
-      for (const action of ["send", "keep"]) {
+      assert.match(await card.textContent(), /21:30/);
+      for (const action of ["move", "keep"]) {
         const option = card.getByTestId(`decision-action-${action}`);
         await option.click({ trial: true });
         assert.ok(inside({ x: 0, width }, await option.boundingBox()), `${sample}: clipped ${action}`);
@@ -102,7 +82,7 @@ try {
       });
       const ground = theme === "light" ? ["#faf9f5", "#f4f3ee", "#ffffff"] : ["#1f1e1d", "#1f1e1d", "#30302e"];
       assert.deepEqual(colors, ground);
-      await shot("approval");
+      await shot("question");
 
       await page.locator("[data-audience]").click();
       const rail = page.locator("[data-chat-tasks] [data-rail-scroll]");
@@ -111,9 +91,7 @@ try {
       await rail.evaluate((scroller) => { scroller.scrollTop = scroller.scrollHeight; });
       const [railBox, actionBox] = await Promise.all([rail.boundingBox(), disconnect.boundingBox()]);
       const right = (box) => box.x + box.width;
-      const glyphRight = (lines) => Math.max(...lines.map((line) => line.right));
-      console.log(`${sample} card right ${right(readersBox).toFixed(1)}, name right edges ${namesBoxes.map(glyphRight).map((x) => x.toFixed(1)).join(", ")} (${namesBoxes.map((lines) => lines.length).join("/")} lines), rail right ${right(railBox).toFixed(1)}, disconnect right ${right(actionBox).toFixed(1)}, grounds ${colors.join("/")}`);
-      if (!namesBoxes.every((lines) => fits(readersBox, lines))) failures.push(`${sample}: clipped approval identity`);
+      console.log(sample, "room question visible, rail and disconnect right edges", right(railBox), right(actionBox), "grounds", colors.join("/"));
       if (!inside(railBox, actionBox)) failures.push(`${sample}: clipped disconnect action`);
       for (const name of names) {
         const label = rail.locator("[data-chat-readers]").getByText(name, { exact: true });

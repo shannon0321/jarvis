@@ -27,8 +27,6 @@ import { getState, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import type { ExternalDecision, Interaction, RoomRow, Session } from "../../lib/types";
 import { todoView } from "../../test-support/todo-view";
-import { Toasts } from "../../ui/atoms";
-import { DecisionCard } from "../assistant/TaskDecision";
 import { ChatDockCards } from "../chat/ChatDock";
 import { MissionProvider, useMissionPart } from "../cockpit/mission-context";
 import { ColumnPage } from "../cockpit/RailHost";
@@ -64,14 +62,8 @@ const todos = [
 ];
 const decision = (id: string, title: string, patch: Partial<ExternalDecision> = {}): ExternalDecision => ({
   id, source: "persona.internal", dedupe_key: `d/${id}`, state_hash: "v1", state: "pending", resume_policy: "wake_main", created_at: at, updated_at: at, ...patch,
-  card: { title, actions: [{ id: "send", label: "Send it", on_pick: "answer" }, { id: "keep", label: "Don't send", on_pick: "answer" }] },
+  card: { title, actions: [{ id: "yes", label: "Yes", on_pick: "answer" }, { id: "no", label: "No", on_pick: "answer" }] },
 }) as ExternalDecision;
-/** As the server raises the card that releases held words (assistant/decisions/release.go). */
-const releaseCard = (id: string, text: string, patch: Partial<ExternalDecision> = {}): ExternalDecision => ({
-  ...decision(id, "Send this to Bob?", { room_id: ROOM, message: { text }, ...patch }),
-  card: { title: "Send this to Bob?", summary: text, category: "permission", recommend: "send",
-    actions: [{ id: "send", label: "Send it", style: "primary", on_pick: "release" }, { id: "keep", label: "Don't send", style: "secondary", on_pick: "dismiss" }] },
-});
 const card = { id: "line_card", seq: 3, kind: "task", side: OPEN.me, assistant: true, at, body: { card: "card_1", title: "Check the backfill for table locks", state: "working" }, todo_id: "t_for" };
 
 let host: HTMLDivElement, root: Root;
@@ -297,16 +289,8 @@ describe("the column of a chat's page", () => {
 });
 
 describe("a chat's questions", () => {
-  it("says in words of its own that released words went to the chat", async () => {
-    decisions = [releaseCard("d_words", "Our 8 tickets run tonight.")];
-    await draw(<><DecisionCard decision={decisions[0]!} /><Toasts /></>);
-    await click([...host.querySelectorAll("button[aria-pressed]")].find((button) => button.textContent!.includes("Send it")));
-    expect(writes.map(({ path }) => path)).toEqual(["/decisions/d_words/resolve"]);
-    expect(document.body.textContent).toContain("已发到聊天里");
-  });
-
   it("in a quick look takes no number key pressed elsewhere", async () => {
-    decisions = [decision("d_other", "Reset the phone?"), decision("d_words", "Send this to Bob?", { room_id: ROOM, message: { text: "Our 8 tickets run tonight." } })];
+    decisions = [decision("d_other", "Reset the phone?"), decision("d_time", "Move the meeting?", { room_id: ROOM })];
     await draw(<>
       <div data-chat-dock id="main-dock"><ChatDockCards mid="mac" sid="main" isMain cards={{ pending: [], dockAnswered: [] }} focus={{ compactDock: false, short: false, keyboard: false, cardField: false, dismissKeyboard: () => {} }} /></div>
       <div id="look"><Questions /></div>
@@ -322,8 +306,8 @@ describe("a chat's questions", () => {
     expect(writes).toEqual([]);
   });
 
-  it("stand over its box with the exact words, and one answer settles them in Main's tray too", async () => {
-    decisions = [releaseCard("d_words", "Our 8 tickets run tonight."), decision("d_other", "Reset the phone?")];
+  it("one answer in the room settles the question in Main's tray too", async () => {
+    decisions = [decision("d_time", "Move the meeting?", { room_id: ROOM }), decision("d_other", "Reset the phone?")];
     const focus = { compactDock: false, short: false, keyboard: false, cardField: false, dismissKeyboard: () => {} };
     await draw(<>
       <div data-chat-dock id="main-dock"><ChatDockCards mid="mac" sid="main" isMain cards={{ pending: [], dockAnswered: [] }} focus={focus} /></div>
@@ -331,14 +315,11 @@ describe("a chat's questions", () => {
     </>);
     const main = () => host.querySelector("#main-dock [data-decision-dock]")!, chat = () => host.querySelector("#chat-dock [data-decision-dock]");
     expect(chat()!.getAttribute("data-decision-dock")).toBe("one");
-    expect(chat()!.querySelector("[data-outgoing-words]")!.textContent).toBe("Our 8 tickets run tonight.");
-    // all of them, and only there: the card's summary would say them a second time
-    expect(chat()!.textContent!.split("Our 8 tickets run tonight.")).toHaveLength(2);
-    expect(chat()!.querySelector("[data-outgoing-readers]")!.textContent).toBe("会看到的人BobKira");
+    expect(chat()!.textContent).toContain("Move the meeting?");
     expect(main().getAttribute("data-decision-dock")).toBe("deck");
 
-    await click([...chat()!.querySelectorAll("button[aria-pressed]")].find((button) => button.textContent!.includes("Send it")));
-    expect(writes.map(({ path }) => path)).toEqual(["/decisions/d_words/resolve"]);
+    await click([...chat()!.querySelectorAll("button[aria-pressed]")].find((button) => button.textContent!.includes("Yes")));
+    expect(writes.map(({ path }) => path)).toEqual(["/decisions/d_time/resolve"]);
     expect(chat()).toBeNull();
     expect(main().getAttribute("data-decision-dock")).toBe("one");
     expect(main().textContent).toContain("Reset the phone?");

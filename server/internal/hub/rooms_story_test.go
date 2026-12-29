@@ -91,12 +91,6 @@ type pending struct {
 	State     string `json:"state"`
 	StateHash string `json:"state_hash"`
 	RoomID    string `json:"room_id"`
-	Card      struct {
-		Title string `json:"title"`
-	} `json:"card"`
-	Message *struct {
-		Text string `json:"text"`
-	} `json:"message"`
 }
 
 // decision is the card that waits for i's owner about the chat.
@@ -248,58 +242,28 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 	n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "We keep 22:00."); return ok })
 	n.until("Friday asks nobody any more", func() bool { return !bob.does(room, aliceSide, assistantwire.RoomAsking) })
 
-	// Exact words: Friday holds them for Alice's pick. Bob has them only after it, as her decision, and no model is woken.
+	// A direct reply and the terminal text share the same public input.
 	const exact = "Confirmed: 22:00 tonight, config first."
 	bob.say(room, "@Friday Could you confirm that in writing?")
 	n.reads(alice, "Could you confirm that in writing?")
-	alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": exact, "show_first": true}) })
-	if bob.does(room, aliceSide, assistantwire.RoomAsking) {
-		t.Fatal("private card visible to Bob")
-	}
-	held := alice.decision(room)
-	if held.Message == nil || held.Message.Text != exact {
-		t.Fatalf("the card: %+v", held)
-	}
-	n.clock.Advance(time.Minute)
-	if _, _, early := bob.line(room, exact); early {
-		t.Fatal("Bob has the words before Alice's pick")
-	}
-	woken := alice.woken()
-	alice.press(held, "send")
-	n.until("Bob has the exact words, as Alice's decision", func() bool {
+	alice.turn(friday, func() {
+		alice.must(friday, "room_send", map[string]any{"text": exact})
+		alice.reply(friday, "Already sent.")
+	})
+	n.until("Bob sees the direct reply", func() bool {
 		_, body, ok := bob.line(room, exact)
-		return ok && body.Decided
+		return ok && !body.Decided && body.Answers != ""
 	})
-	if got := alice.woken(); got != woken {
-		t.Fatalf("the pick woke a model: %d messages after %d", got, woken)
+	if _, _, extra := alice.line(room, "Already sent."); extra {
+		t.Fatal("posted the terminal text as a second reply")
 	}
-
-	n.until("Friday asks nobody any more", func() bool { return !bob.does(room, aliceSide, assistantwire.RoomAsking) })
-
-	// A card that would read differently now is refused and shown anew: Bob's assistant takes another name meanwhile.
-	const later = "See you at the release."
-	bob.say(room, "@Friday See you tonight?")
-	n.reads(alice, "See you tonight?")
-	alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": later, "show_first": true}) })
-	old := alice.decision(room)
-	bob.ok(nil, http.MethodPatch, "/api/v1/managers/"+assistantwire.AssistantID, map[string]any{"name": "Max"})
-	n.until("Alice sees the new name", func() bool {
-		row, _ := alice.row(room)
-		return len(row.People) == 2 && row.People[1].Assistant == "Max"
-	})
-	if status, code, _ := alice.ask(http.MethodPost, "/api/v1/decisions/"+old.ID+"/resolve",
-		map[string]any{"action_id": "send", "expected_state_hash": old.StateHash}); status != http.StatusConflict {
-		t.Fatalf("a changed card was taken: %d %s", status, code)
+	var cards struct{ Decisions []pending }
+	alice.ok(&cards, http.MethodGet, "/api/v1/decisions", nil)
+	for _, d := range cards.Decisions {
+		if d.RoomID == room && d.State == "pending" {
+			t.Fatal("unexpected owner decision")
+		}
 	}
-	anew := alice.decision(room)
-	if anew.StateHash == old.StateHash || !strings.Contains(anew.Card.Title, "Bob") {
-		t.Fatalf("shown anew: %+v", anew)
-	}
-	if _, _, early := bob.line(room, later); early {
-		t.Fatal("the refused pick sent the words")
-	}
-	alice.press(anew, "send")
-	n.until("Bob has the words after the second pick", func() bool { _, _, ok := bob.line(room, later); return ok })
 }
 
 // woken is how many messages i's computer has been given.

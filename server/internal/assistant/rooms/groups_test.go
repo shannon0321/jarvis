@@ -383,10 +383,6 @@ func TestAGroupKeepsTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.n.Sync()
-	if _, err := carol.Domain.Send(context.Background(), rooms.Say{Room: p.group, Text: "zzmarkzz-shown first", ShowFirst: true}); err != nil {
-		t.Fatal(err)
-	}
-	p.n.Sync()
 	for _, message := range p.n.Wire {
 		if strings.Contains(message, "zzmarkzz") {
 			t.Fatalf("crossed: %s", message)

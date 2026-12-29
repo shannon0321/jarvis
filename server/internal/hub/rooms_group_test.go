@@ -132,22 +132,13 @@ func TestFiveInstallationsLastAndLeave(t *testing.T) {
 	room := newRoomID("room_")
 	alice.ok(nil, http.MethodPost, "/api/v1/rooms/groups", assistantwire.RoomGroupCreate{ID: room, Name: "Release week", People: e.colleagues()})
 	g := e.group(room)
-	chats := g.chats
 
-	// Scene: a line taken back within its five seconds, a word to Friday alone and words Alice holds back stay home.
+	// A line taken back within its five seconds stays private.
 	alice.private["line taken back"] = "The contractor's rate went up to nine hundred."
 	var taken assistantwire.RoomLineView
 	alice.ok(&taken, http.MethodPost, "/api/v1/rooms/"+room+"/lines", assistantwire.RoomSay{ID: newRoomID("line_"), Text: alice.private["line taken back"]})
 	alice.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/lines/"+taken.ID, assistantwire.RoomLineDo{Do: assistantwire.RoomTakeBack})
 	n.clock.Advance(10 * time.Second)
-	alice.tell(chats[alice], "Keep the budget question to yourself.")
-	n.readsIn(alice, chats[alice], "Keep the budget question to yourself.")
-	alice.private["words held back"] = "Draft only: the budget item could be dropped."
-	alice.turn(chats[alice], func() {
-		alice.must(chats[alice], "room_send", map[string]any{"text": alice.private["words held back"], "show_first": true})
-	})
-	alice.press(alice.decision(room), "keep")
-
 	// Scene: Eve's computer is off for an hour and Alice's manager restarts meanwhile, and everybody gets each line once.
 	const first, second = "@Friday the first thing you missed.", "@Milo @Otto And a second one."
 	eve.off()

@@ -10,7 +10,6 @@ import { CardFrame } from "../../ui/CardFrame";
 import { useClamped } from "../../ui/use-clamped";
 import { useCardTapGuard } from "../chat/card-tap-guard";
 import { Choice } from "../chat/Choice";
-import { OutgoingWords } from "../people/OutgoingWords";
 
 /** What a decision's card says beside its question: that it is risky. The line over the card names its source and its task. */
 const RISK = <div className="mb-1 flex"><span className="inline-flex h-5 items-center rounded-chip bg-red-tint px-1.5 text-label font-medium text-red">{t("decisions.risk_high")}</span></div>;
@@ -108,8 +107,7 @@ export function DecisionQuestionView({ d, draft, busy, brief, mode = "own", onEd
       identity={card.risk_level === "high" && RISK}
       identityTrailing={<DeepLink href={card.deep_link} />}
       title={card.title}
-      // a card that releases words shows them in full below, where its summary would say them a second time
-      reason={d.message ? undefined : brief && card.summary ? <BriefSummary text={card.summary} /> : card.summary}
+      reason={brief && card.summary ? <BriefSummary text={card.summary} /> : card.summary}
       reasonData={{ "data-decision-summary": "" }}
       evidence={card.facts?.length ? (
         <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 rounded-chip bg-inset px-2.5 py-1.5 text-label">
@@ -125,7 +123,6 @@ export function DecisionQuestionView({ d, draft, busy, brief, mode = "own", onEd
             {needsConfirm ? t("decisions.send_confirm") : t("decisions.send")}
           </Button>}
     >
-      {d.message?.text && d.room_id && <OutgoingWords room={d.room_id} text={d.message.text} />}
 
       {draft.error && <Notice tone="danger" compact role="alert" data-decision-item-error className="mt-2" message={draft.error} details={draft.details} />}
 

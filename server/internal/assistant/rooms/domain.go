@@ -196,7 +196,7 @@ func (d *Domain) Tick(ctx context.Context) (next time.Time) {
 		if leaves := l.At.Add(fiveSeconds); d.now().Before(leaves) {
 			due(leaves)
 			d.look(l)
-		} else if err := d.release(ctx, l.ID, false, "five_seconds"); err != nil {
+		} else if err := d.release(ctx, l.ID, assistantwire.RoomHeldFiveSeconds); err != nil {
 			d.deps.Logf("rooms: line %s: %v", l.ID, err)
 		}
 	}

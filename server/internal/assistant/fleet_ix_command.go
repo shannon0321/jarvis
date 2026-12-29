@@ -24,8 +24,8 @@ func (s *Service) commandInputs() *commandinput.Tracker {
 	return s.fleet.commandInputs
 }
 
-func (s *Service) commandInputPending(machine string, ix proto.Interaction) *pending {
-	p := s.codexPending(machine, ix)
+func (s *Service) commandInputPending(ix proto.Interaction) *pending {
+	p := s.codexPending(ix)
 	answer := p.local
 	p.local = func(ctx context.Context, r proto.Resolution) error {
 		err := commandinput.Error(answer(ctx, r))

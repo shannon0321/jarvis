@@ -92,8 +92,8 @@ func TestRedLine(t *testing.T) {
 	if _, err := alice.Domain.Send(context.Background(), rooms.Say{Room: room, Text: secret}); rooms.CodeOf(err) != "room_line_secret" {
 		t.Fatalf("the assistant's: %v", err)
 	}
-	if _, err := bob.Domain.Send(context.Background(), rooms.Say{Room: room, Text: secret, ShowFirst: true}); rooms.CodeOf(err) != "room_line_secret" {
-		t.Fatalf("shown first: %v", err)
+	if _, err := bob.Domain.Send(context.Background(), rooms.Say{Room: room, Text: secret, OnceID: "reply"}); rooms.CodeOf(err) != assistantwire.CodeRoomLineSecret {
+		t.Fatalf("public reply: %v", err)
 	}
 	for _, message := range n.Wire {
 		if strings.Contains(message, "sk-proj") {
@@ -234,9 +234,6 @@ func TestNothingPrivateCrosses(t *testing.T) {
 		s.Say(room, "for you only "+marker)
 		s.Say(room, "my token is ghp_abcdefghijklmnopqrstuvwxyz0123456789 "+marker)
 		n.Advance(time.Minute)
-		if _, err := s.Domain.Send(ctx, rooms.Say{Room: room, Text: "held " + marker, ShowFirst: true}); err != nil {
-			t.Fatal(err)
-		}
 		seq := int64(3)
 		muted := true
 		s.Route(http.MethodPatch, "/api/v1/rooms/"+room, assistantwire.RoomPatch{Seen: &seq, Muted: &muted})

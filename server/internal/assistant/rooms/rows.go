@@ -293,11 +293,7 @@ func (d *Domain) lines(ctx context.Context, room string, before int64, limit int
 	for _, l := range lines {
 		v := ownerView(l)
 		if l.Kind == assistantwire.RoomKindAsk {
-			q := find(qs, l.ID)
-			if q == nil { // one the owner holds back
-				q = find(questions(append(slices.Clone(asked), l), r.People), l.ID)
-			}
-			v.Ask = q.state()
+			v.Ask = find(qs, l.ID).state()
 		}
 		out.Lines = append(out.Lines, v)
 	}

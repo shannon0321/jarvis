@@ -18,6 +18,10 @@ func (s *Service) waitOneShotPreparedCard(ctx context.Context, ix proto.Interact
 	if err != nil {
 		return approvalops.Outcome{}, fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
 	}
+	return finishOneShot(ctx, r, op)
+}
+
+func finishOneShot(ctx context.Context, r proto.Resolution, op approvalops.Operation) (approvalops.Outcome, error) {
 	switch {
 	case r.UserAllowed():
 		if err := ctx.Err(); err != nil {

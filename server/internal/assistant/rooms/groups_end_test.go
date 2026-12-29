@@ -458,7 +458,7 @@ func groupDay(t *testing.T, seed uint64) {
 			s.Say(p.group, fmt.Sprintf("line %d", step))
 		case 1:
 			trail = append(trail, s.Name+" sends")
-			if _, err := s.Domain.Send(ctx, rooms.Say{Room: p.group, Text: fmt.Sprintf("assistant %d for Kira", step), ShowFirst: rng.IntN(6) == 0}); err != nil {
+			if _, err := s.Domain.Send(ctx, rooms.Say{Room: p.group, Text: fmt.Sprintf("assistant %d for Kira", step)}); err != nil {
 				t.Fatal(err, trail)
 			}
 		case 2:
@@ -516,11 +516,7 @@ func groupDay(t *testing.T, seed uint64) {
 	}
 	for _, s := range p.all()[1:] {
 		got := said(t, s, p.group)
-		// Words held back for the owner are only on their writer's page.
-		held := func(lines []string) []string {
-			return slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return strings.HasSuffix(l, "]") })
-		}
-		if !slices.Equal(held(got), held(want)) {
+		if !slices.Equal(got, want) {
 			t.Fatalf("seed %d: %s reads:\n%s\nAlice:\n%s\n%v", seed, s.Name, strings.Join(got, "\n"), strings.Join(want, "\n"), trail)
 		}
 		if a, b := asks(s), asks(p.alice); a != b {

@@ -63,6 +63,8 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 			observe := s.causal.Start
 			if event == proto.EventTurnEnded {
 				observe = s.causal.End
+			} else if p.ClientMessageID != "" {
+				s.settleCausalInput(ctx, machine, p.SessionID, p.ClientMessageID, true)
 			}
 			if err := observe(ctx, s.canonical(machine), p.SessionID, turn); err != nil {
 				s.logf("causality: native turn boundary: %v", err)
@@ -105,7 +107,7 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 		}
 		return false
 	case "codex.interactions": // the Codex questions and approvals open on this machine (fleet_ix_codex.go)
-		s.syncCodexInteractions(machine, params)
+		s.inOrder(func() { s.syncCodexInteractions(machine, params) })
 		return false
 	case "hook.event":
 		var p map[string]any

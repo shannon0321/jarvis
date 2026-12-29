@@ -54,6 +54,11 @@ func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op
 	if reservedCard(ix) && !(op.NativeOnly && ix.ToolName == approvalops.LauncherTool) || ix.Kind != proto.IxPermission || op.Apply == nil {
 		return approvalops.Outcome{}, errClarifyUnavailable
 	}
+	if !op.NativeOnly {
+		if r, ok := s.bypassAutoAllow(ctx, ix); ok {
+			return finishOneShot(ctx, r, op)
+		}
+	}
 	if approvalops.OwnerRequired(ctx) { // the taint fence left its approval to this card (asksOwnerItself)
 		ix, op = s.untrustedCard(ctx, ix, op)
 	}

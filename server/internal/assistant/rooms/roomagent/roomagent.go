@@ -1,6 +1,6 @@
 // Package roomagent is the owner's assistant in a chat shared with a colleague (assistant/rooms): the conversation that
-// reads and answers it, the tools it does that with, the cards of the chat's tasks, the words it holds back for the
-// owner, what the colleague sees it doing, the push of a colleague's line and the look at the owner's own.
+// reads and answers it, the tools it does that with, the cards of the chat's tasks,
+// what the colleague sees it doing, the push of a colleague's line and the look at the owner's own.
 //
 // What a colleague's side writes is never the owner's: whatever it starts runs as outside content, and Rights names the
 // calls that then ask the owner first.
@@ -28,13 +28,9 @@ type Rooms interface {
 	Read(ctx context.Context, room string, after int64) (rooms.Page, error)
 	Send(ctx context.Context, in rooms.Say) (rooms.Said, error)
 	Ask(ctx context.Context, in rooms.Asking) (rooms.Confirm, error)
-	// Pending reports that the words of line still wait for the owner and would count when sent.
-	Pending(ctx context.Context, line string) (bool, error)
 	Free(session string)
 	Doing(session, doing string)
 	Task(ctx context.Context, c rooms.Card) error
-	Release(ctx context.Context, line string) error
-	Drop(ctx context.Context, line string) error
 }
 
 // Seen is what is there under a conversation's id.
@@ -87,22 +83,6 @@ type Todos interface {
 	Cards(ctx context.Context) ([]rooms.Card, bool)
 }
 
-// Held is the owner's card for words the assistant held back.
-type Held struct {
-	Room, Line, Text  string
-	Slot              string   // what the words are: a new card takes the place of the chat's waiting one of its slot
-	Title, Send, Keep string   // the card's words, in the owner's language
-	Readers           []string // who reads the chat
-}
-
-// Decisions are the owner's cards.
-type Decisions interface {
-	Ask(ctx context.Context, h Held) error
-	// Held are the cards that still wait for the owner; only their Room and Line are read.
-	Held(ctx context.Context) ([]Held, error)
-	Withdraw(ctx context.Context, h Held) error
-}
-
 // Model is a small model's answer.
 type Model interface {
 	Complete(ctx context.Context, system, user string, maxTokens int) (string, error)
@@ -123,8 +103,7 @@ type Dependencies struct {
 	Page       func(ctx context.Context, session string, before int) ([]proto.Item, bool, error)
 	Rebind     func(session, id string)
 
-	Todos     Todos
-	Decisions Decisions
+	Todos Todos
 	// Outgoing puts the words session is about to send into a chat to the owner's rules (A2ASend) and answers what to
 	// send.
 	Outgoing func(ctx context.Context, session, room, text string) (string, error)
@@ -135,7 +114,7 @@ type Dependencies struct {
 	// Card says that session's conversation waits for the owner on a card of its own. Every list of sessions asks it,
 	// so it reads memory only.
 	Card func(session string) bool
-	// Asked are the chats whose question or held words wait for the owner; read again only after WaitsChanged.
+	// Asked are the chats whose questions wait for the owner; read again only after WaitsChanged.
 	Asked func(ctx context.Context) (map[string]bool, error)
 	// Checks is the chat whose check agent works on, named by a to-do or a session: a to-do of the chat that declares
 	// no irreversible action; "" for none.
@@ -162,7 +141,7 @@ type Domain struct {
 	// chats is conversation → its chat, as stored when first asked for; nil until then. A conversation's chat never
 	// changes, and one opened since is in opened.
 	chats map[string]string
-	// questions are the chats whose question or held words wait for the owner, nil until read after a change of them,
+	// questions are the chats whose questions wait for the owner, nil until read after a change of them,
 	// which questionsAt counts.
 	questions   map[string]bool
 	questionsAt int
@@ -176,10 +155,7 @@ type Domain struct {
 	// waiting are the conversations that were busy when their chat had lines for them.
 	waiting map[string]bool
 	cards   work
-	held    work
 	nows    work
-	asked   int          // the cards asked for, so that "none waits" is not noted over a new one
-	quiet   bool         // no card waits
 	gone    []rooms.Card // cards to take out
 	// written are the cards as last written, by to-do; the cards' writer alone touches it.
 	written map[string]rooms.Card
@@ -348,18 +324,4 @@ func other(r rooms.Room) assistantwire.RoomPerson {
 		return assistantwire.RoomPerson{}
 	}
 	return r.Others[0]
-}
-
-// readers is who reads a chat besides the owner, as the fingerprint of a card compares it.
-func readers(r rooms.Room) []string {
-	out := []string{}
-	for _, p := range r.Others {
-		out = append(out, readerKey(p))
-	}
-	return out
-}
-
-func readerKey(p assistantwire.RoomPerson) string {
-	b, _ := json.Marshal([]string{p.Side, p.Name, p.Assistant})
-	return string(b)
 }

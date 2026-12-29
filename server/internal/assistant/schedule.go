@@ -61,7 +61,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.rows.Run(ctx)
 	go s.peerA2A.Run(ctx)
 	go s.rooms.Run(ctx)
-	s.roomAgent.WaitsChanged() // a question or held words still waiting for the owner
+	s.roomAgent.WaitsChanged() // a question still waiting for the owner
 	if s.lifecycle != nil {
 		go s.lifecycle.Run(ctx)
 	}

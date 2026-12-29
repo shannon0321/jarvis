@@ -76,16 +76,10 @@ func (c *readChats) Read(context.Context, string, int64) (rooms.Page, error) {
 
 // readDecisions are the owner's cards: the chats whose questions wait.
 type readDecisions struct {
-	roomagent.Decisions
 	reads   int
 	waiting map[string]bool
 	// reading is run once while the waiting chats are being read: they may change just then.
 	reading func()
-}
-
-func (f *readDecisions) Held(context.Context) ([]roomagent.Held, error) {
-	f.reads++
-	return nil, nil
 }
 
 func (f *readDecisions) asked(context.Context) (map[string]bool, error) {
@@ -131,7 +125,7 @@ func TestAListOfSessionsReadsNothingWhileNothingChanged(t *testing.T) {
 	}
 	start := func() *roomagent.Domain {
 		d := roomagent.New(roomagent.Dependencies{Rooms: func() roomagent.Rooms { return chats }, Conversations: conversations,
-			Decisions: decisions, Todos: noTodos{}, Card: func(session string) bool { return cards[session] },
+			Todos: noTodos{}, Card: func(session string) bool { return cards[session] },
 			PublicTurn: func(string) string { return "room:room3:line_000000000000000000000001" }, Asked: decisions.asked, Spawn: func(fn func()) { fn() }})
 		chats.d = d
 		return d
@@ -225,7 +219,7 @@ func TestABusyChatIsFreedOnce(t *testing.T) {
 	decisions := &readDecisions{}
 	conversations := &seenConversations{busy: true}
 	d := roomagent.New(roomagent.Dependencies{Rooms: func() roomagent.Rooms { return chats }, Conversations: conversations,
-		Decisions: decisions, Todos: noTodos{}, PublicTurn: func(string) string { return "room:room3:line_000000000000000000000001" }, Asked: decisions.asked, Spawn: func(fn func()) { fn() }})
+		Todos: noTodos{}, PublicTurn: func(string) string { return "room:room3:line_000000000000000000000001" }, Asked: decisions.asked, Spawn: func(fn func()) { fn() }})
 	chats.d = d
 	if _, err := d.Tell(t.Context(), rooms.Turn{Room: rooms.Room{ID: "room1"}, Session: "chat1"}); !errors.Is(err, rooms.ErrBusy) {
 		t.Fatal(err)

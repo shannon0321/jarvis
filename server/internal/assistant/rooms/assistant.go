@@ -1,6 +1,7 @@
 package rooms
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -89,14 +90,13 @@ func linesOf(lines []roomstore.Line, r roomstore.Room, me string) []LineOf {
 	for _, l := range lines {
 		who := people[l.Side]
 		v := LineOf{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Name: who.Name, Person: who.Name, Assistant: l.Assistant,
-			Mine: l.Side == me, At: l.At, Held: l.Held}
+			Mine: l.Side == me, At: l.At}
 		if l.Assistant {
 			v.Name = who.Assistant
 		}
 		switch l.Kind {
 		case assistantwire.RoomKindSaid:
-			b := saidBody(l)
-			v.Text, v.Decided = b.Text, b.Decided
+			v.Text = saidBody(l).Text
 		case assistantwire.RoomKindTask:
 			b := taskBody(l)
 			v.Card, v.Title, v.State = b.Card, b.Title, b.State
@@ -217,7 +217,7 @@ func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, erro
 		switch {
 		case l.Seq != 0:
 			numbered = append(numbered, l)
-		case l.Held == "" || l.Held == assistantwire.RoomHeldOwner:
+		case l.Held == "":
 			unsent = append(unsent, l)
 		}
 	}
@@ -351,11 +351,13 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	if r.Pending != "" {
 		call, _, err := st.Line(ctx, r.Pending)
 		if err == nil {
-			answers := r.Pending
-			if call.Call != "" {
-				answers = call.Call
+			answers := cmp.Or(call.Call, r.Pending)
+			id := DeliveryID(r.ID, r.Pending, answers)
+			var posted bool
+			_, posted, err = st.Line(ctx, eventID(r.ID, me+":"+id))
+			if err == nil {
+				err = d.deps.Finish(ctx, r.Session, r.ID, r.Pending, answers, call.Side == me && personsLine(call), posted)
 			}
-			err = d.deps.Finish(ctx, r.Session, r.ID, r.Pending, answers, call.Side == me && personsLine(call))
 		}
 		if errors.Is(err, ErrBusy) {
 			return

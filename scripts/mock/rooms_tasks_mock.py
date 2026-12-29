@@ -2,7 +2,7 @@
 a domain of scripts/mock/mock_domains.py, on with MOCK_ROOMS=1 MOCK_ROOM_TASKS=1.
 
 The to-dos are these alone: four of the chat (one an Agent is at, one waiting for Kira, one whose Agent failed, one done) beside
-two others of the owner's. Two questions are about the chat (exact words to send, and a time Kira asks to move) and one is
+two others of the owner's. One question is about the chat (a time Kira asks to move) and one is
 not; answering one takes it off the list. The conversation behind the chat also asks before it deletes a folder, a
 permission card that keeps no Always, on a row no list shows (origin room).
 """
@@ -65,9 +65,6 @@ def register(d):
 
     def questions():
         return [
-            question("dec_room_words", "Send this to Bob & Kira?", "It says when your change is safe to ship after.",
-                     [("send", "Send it"), ("keep", "Don't send")], recommend="send", room_id=ROOM,
-                     message={"text": "The index is built by **22:12** on a copy of the data. Billing can ship any time after 22:15."}),
             question("dec_room_time", "Kira asks: can your change start at 21:30 instead of 22:00?",
                      "Keeping 22:00 is safer: the change window only opens then, and billing ships after it anyway.",
                      [("keep", "Keep 22:00"), ("move", "Start at 21:30")], recommend="keep", room_id=ROOM),

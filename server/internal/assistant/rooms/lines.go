@@ -1,6 +1,7 @@
 package rooms
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -156,8 +157,8 @@ func (d *Domain) draft(ctx context.Context, l roomstore.Line) (Draft, error) {
 	return Draft{Room: room, Text: saidBody(l).Text, Before: linesOf(talk, r, me)}, nil
 }
 
-// release lets a line held for one of from go: the host numbers it, decided marks it released by the owner.
-func (d *Domain) release(ctx context.Context, id string, decided bool, from ...string) error {
+// release lets a line held for one of from go: the host numbers it.
+func (d *Domain) release(ctx context.Context, id string, from ...string) error {
 	st := d.store()
 	l, found, err := st.Line(ctx, id)
 	if err != nil || !found {
@@ -170,7 +171,7 @@ func (d *Domain) release(ctx context.Context, id string, decided bool, from ...s
 	if l.Kind == assistantwire.RoomKindSaid && d.deps.Guard(saidBody(l).Text) != "" {
 		return Fail(assistantwire.CodeRoomLineSecret, errors.New("private content cannot leave the room"))
 	}
-	kept, released, err := st.Release(ctx, id, r.Host == me, decided, from...)
+	kept, released, err := st.Release(ctx, id, r.Host == me, from...)
 	if err == nil && released {
 		d.looked(r.ID, id)
 		d.left(ctx, r, me, kept)
@@ -252,13 +253,13 @@ func (d *Domain) lineDo(ctx context.Context, room, id, do string) error {
 		case state(r) != assistantwire.RoomStateOpen:
 			return Fail(assistantwire.CodeRoomClosed, errors.New("the chat is not open"))
 		}
-		return d.release(ctx, id, l.Held == assistantwire.RoomHeldOwner, assistantwire.RoomHeldFiveSeconds,
-			assistantwire.RoomHeldForAssistant, assistantwire.RoomHeldPrivate, assistantwire.RoomHeldOwner)
+		return d.release(ctx, id, assistantwire.RoomHeldFiveSeconds,
+			assistantwire.RoomHeldForAssistant, assistantwire.RoomHeldPrivate)
 	}
 	return badRequest(errors.New("do must be take_back or send"))
 }
 
-// Send is the assistant's line to everybody, or, with ShowFirst, to the owner's card first.
+// Send is the assistant's line to everybody.
 func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 	r, me, err := d.openRoom(ctx, in.Room)
 	if err != nil {
@@ -268,8 +269,17 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 	if err != nil {
 		return Said{}, err
 	}
-	if rule := d.deps.Guard(text); rule != "" && !(in.ShowFirst && in.OnceID != "") {
+	if rule := d.deps.Guard(text); rule != "" {
 		return Said{}, Fail(assistantwire.CodeRoomLineSecret, fmt.Errorf("%s: a password, a key or a private path never leaves", rule))
+	}
+	// The persisted call also covers a tool arriving before a restarted manager saw the turn.
+	if in.OnceID == "" && in.Session != "" && in.Session == r.Session && r.Pending != "" {
+		call, _, err := d.store().Line(ctx, r.Pending)
+		if err != nil {
+			return Said{}, err
+		}
+		in.Answers = cmp.Or(call.Call, r.Pending)
+		in.OnceID = DeliveryID(r.ID, r.Pending, in.Answers)
 	}
 	id := eventID(r.ID, me+":"+in.OnceID)
 	if in.OnceID == "" {
@@ -281,27 +291,22 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 	body, _ := json.Marshal(assistantwire.RoomSaidBody{Text: text, Decided: in.Decided, Answers: in.Answers})
 	line := roomstore.Line{ID: id, Room: r.ID, Kind: assistantwire.RoomKindSaid, Side: me, Body: body}
 	line.At, line.Assistant = d.now(), true
-	return d.utter(ctx, r, me, line, in.ShowFirst)
+	return d.utter(ctx, r, me, line)
 }
 
-// utter writes a line of our assistant, or keeps it for the owner's card with showFirst, and says what came of it.
-func (d *Domain) utter(ctx context.Context, r roomstore.Room, me string, line roomstore.Line, showFirst bool) (Said, error) {
-	if showFirst {
-		line.Held = assistantwire.RoomHeldOwner
-	}
-	kept, _, err := d.store().Write(ctx, line, r.Host == me)
+// utter publishes one line and reports its delivery.
+func (d *Domain) utter(ctx context.Context, r roomstore.Room, me string, line roomstore.Line) (Said, error) {
+	kept, added, err := d.store().Write(ctx, line, r.Host == me)
 	if err != nil {
 		return Said{}, err
 	}
-	out := Said{Line: kept.ID, Seq: kept.Seq, Held: kept.Held}
+	out := Said{Line: kept.ID, Seq: kept.Seq, Repeated: !added}
 	if r.Name != "" {
 		if out.Wakes, out.Stopped, err = d.reach(ctx, r, me, kept); err != nil {
 			return Said{}, err
 		}
 	}
-	if showFirst {
-		d.touched()
-	} else {
+	if added {
 		d.left(ctx, r, me, kept)
 	}
 	rooms, err := d.store().Rooms(ctx)
@@ -330,49 +335,6 @@ func (d *Domain) reach(ctx context.Context, r roomstore.Room, me string, l rooms
 		return nil, true, nil
 	}
 	return c.calls[l.ID], false, nil
-}
-
-// Release sends the words the owner released, marked as decided. Releasing a line again does nothing.
-func (d *Domain) Release(ctx context.Context, line string) error {
-	st := d.store()
-	if st == nil {
-		return errNoStore
-	}
-	l, found, err := st.Line(ctx, line)
-	switch {
-	case err != nil:
-		return err
-	case !found:
-		return Fail(assistantwire.CodeRoomUnknown, errors.New("the words are gone"))
-	case l.Held == "":
-		return nil
-	case l.Held != assistantwire.RoomHeldOwner:
-		return Fail(assistantwire.CodeRoomUnknown, errors.New("not waiting for the owner"))
-	}
-	if _, _, err := d.openRoom(ctx, l.Room); err != nil {
-		return err
-	}
-	return d.release(ctx, line, true, assistantwire.RoomHeldOwner)
-}
-
-// Drop removes words the owner did not release.
-func (d *Domain) Drop(ctx context.Context, line string) error {
-	st := d.store()
-	if st == nil {
-		return errNoStore
-	}
-	l, found, err := st.Line(ctx, line)
-	if err != nil || !found {
-		return err
-	}
-	if l.Held != assistantwire.RoomHeldOwner {
-		return Fail(assistantwire.CodeRoomLineSent, errors.New("the words are not waiting for the owner"))
-	}
-	if _, err := st.TakeBack(ctx, line, false); err != nil {
-		return err
-	}
-	d.touched()
-	return nil
 }
 
 var cardStates = []string{assistantwire.RoomCardWorking, assistantwire.RoomCardWaiting, assistantwire.RoomCardDone,

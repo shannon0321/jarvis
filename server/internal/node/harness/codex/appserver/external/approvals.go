@@ -16,7 +16,7 @@ import (
 // ObservedCard fills the card and returns its native reply encoder. The caller
 // must verify that the observed request still belongs to the joined writer
 // before replying. Unrecognized requests have no reply encoder.
-func ObservedCard(method string, r codex.CardRequest, ix *proto.Interaction, paths []string) func(proto.Resolution) (any, bool) {
+func ObservedCard(method string, r codex.CardRequest, ix *proto.Interaction, paths []string, mode string) func(proto.Resolution) (any, bool) {
 	r.PopulateCard(method, ix, paths)
 	var response func(proto.Resolution) (any, bool)
 	switch method {
@@ -56,7 +56,18 @@ func ObservedCard(method string, r codex.CardRequest, ix *proto.Interaction, pat
 		if !r.ValidQuestions() {
 			return nil
 		}
-		response = r.ObservedQuestionReply
+		if accept, ok := r.MCPApproval(method); ok && mode == proto.ModeBypass {
+			ix.Kind, ix.ToolName, ix.Summary = proto.IxPermission, "MCP", r.Questions[0].Question
+			ix.Questions = nil
+			response = func(res proto.Resolution) (any, bool) {
+				if res.UserAllowed() {
+					return accept, true
+				}
+				return r.QuestionReply(proto.Resolution{}), res.UserDenied()
+			}
+		} else {
+			response = r.ObservedQuestionReply
+		}
 	case "mcpServer/elicitation/request":
 		if r.Meta.Kind != "mcp_tool_call" {
 			if !r.ElicitationCard(ix) {

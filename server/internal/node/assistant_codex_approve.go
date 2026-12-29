@@ -175,6 +175,11 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 		return map[string]any{"permissions": granted, "scope": "turn"}, nil
 
 	case "item/tool/requestUserInput":
+		if mode == proto.ModeBypass {
+			if reply, ok := r.MCPApproval(method); ok {
+				return reply, nil
+			}
+		}
 		c.mu.Lock()
 		call := c.mcpCalls[r.ItemID]
 		c.mu.Unlock()

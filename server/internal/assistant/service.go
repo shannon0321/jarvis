@@ -602,13 +602,13 @@ func (s *Service) newRooms(o Options) *rooms.Domain {
 			t, _ := s.todoNow(id)
 			return clip(oneLine(t.DoneReason), 1000)
 		},
-		Finish: func(ctx context.Context, session, room, line, answers string, owner bool) error {
+		Finish: func(ctx context.Context, session, room, line, answers string, owner, posted bool) error {
 			id := rooms.DeliveryID(room, line, answers)
 			cause := roomagent.ExternalCause(id)
 			if owner {
 				cause = hookwire.CausalContext{RootID: line, Trust: hookwire.TrustOwner}
 			}
-			return s.roomAgent.Finish(causality.WithContext(ctx, cause), session, room, line, answers)
+			return s.roomAgent.Finish(causality.WithContext(ctx, cause), session, room, line, answers, posted)
 		},
 		Tell:  func(ctx context.Context, t rooms.Turn) (string, error) { return s.roomAgent.Tell(ctx, t) },
 		Judge: func(ctx context.Context, l rooms.Draft) rooms.Slip { return s.roomAgent.Judge(ctx, l) },
@@ -639,7 +639,7 @@ func (s *Service) newRooms(o Options) *rooms.Domain {
 func (s *Service) newRoomAgent() *roomagent.Domain {
 	return roomagent.New(roomagent.Dependencies{
 		Rooms:         func() roomagent.Rooms { return s.rooms },
-		Conversations: roomConversations{s}, Todos: roomTodos{s}, Decisions: roomCards{s},
+		Conversations: roomConversations{s}, Todos: roomTodos{s},
 		PublicTurn: s.publicRoomTurn,
 		Page: func(ctx context.Context, session string, before int) ([]proto.Item, bool, error) {
 			var res struct {
@@ -1073,6 +1073,11 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		preempt.TraceSend(s.logf, params, err == nil)
 	}
 	mayHaveDelivered := err == nil || sendUnknown(err)
+	if admitted && cause.Trust == hookwire.TrustOwner && mayHaveDelivered {
+		var reply agentSendReply
+		_ = json.Unmarshal(res, &reply)
+		admitted = err == nil && !reply.Queued && reply.delivered()
+	}
 	if admitted {
 		s.settleCausalInput(context.WithoutCancel(ctx), device, session, input, mayHaveDelivered)
 	}
@@ -1409,14 +1414,17 @@ func (s *Service) causalSend(ctx context.Context, machine, method string, params
 	if input == "" {
 		input = session // the reserved session identifies an opening input without a client message ID
 	}
+	if in != nil {
+		cause = in.CausalInput()
+		if cause.Trust == hookwire.TrustOwner {
+			return session, input, cause, nil
+		}
+	}
 	if inherited.Trust != "" {
 		if inherited.RootID == "" {
 			inherited.RootID = "sys:" + input
 		}
 		return session, input, causality.InternalChild(inherited), nil
-	}
-	if in != nil {
-		cause = in.CausalInput()
 	}
 	return session, input, cause, nil
 }

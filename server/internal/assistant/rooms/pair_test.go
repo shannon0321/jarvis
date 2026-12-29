@@ -226,7 +226,7 @@ func TestAssistantLines(t *testing.T) {
 	_, alice, bob, room := pair(t)
 	alice.Told, bob.Told = nil, nil
 	out, err := alice.Domain.Send(context.Background(), rooms.Say{Room: room, Text: "@Kira, when does your release go out?"})
-	if err != nil || out.Seq != 2 || out.Held != "" || out.Away {
+	if err != nil || out.Seq != 2 || out.Away {
 		t.Fatalf("send: %+v %v", out, err)
 	}
 	exchange(t, bob, room)
@@ -244,45 +244,6 @@ func TestAssistantLines(t *testing.T) {
 	want := []string{"01 Alice: connected", "02 Friday: @Kira, when does your release go out?", "03 Kira: Friday, at 21:30."}
 	same(t, said(t, alice, room), want...)
 	same(t, said(t, bob, room), want...)
-}
-
-// A decision the owner's card releases goes as decided, and exactly once; a dropped one never goes.
-func TestShowFirst(t *testing.T) {
-	_, alice, bob, room := pair(t)
-	out, err := alice.Domain.Send(context.Background(), rooms.Say{Room: room, Text: "We can move it to 21:30.", ShowFirst: true})
-	if err != nil || out.Held != "owner" || out.Seq != 0 {
-		t.Fatalf("held: %+v %v", out, err)
-	}
-	exchange(t, bob, room)
-	same(t, said(t, bob, room), "01 Alice: connected")
-	same(t, said(t, alice, room), "01 Alice: connected", "- Friday: We can move it to 21:30. [owner]")
-	for range 2 {
-		if err := alice.Domain.Release(context.Background(), out.Line); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exchange(t, bob, room)
-	same(t, said(t, bob, room), "01 Alice: connected", "02 Friday: We can move it to 21:30.")
-	if got := string(bob.Lines(room)[1].Body); !strings.Contains(got, `"decided":true`) {
-		t.Fatalf("not marked: %s", got)
-	}
-	dropped, err := alice.Domain.Send(context.Background(), rooms.Say{Room: room, Text: "Never mind.", ShowFirst: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := alice.Domain.Drop(context.Background(), dropped.Line); err != nil {
-		t.Fatal(err)
-	}
-	if err := alice.Domain.Drop(context.Background(), dropped.Line); err != nil {
-		t.Fatalf("dropped twice: %v", err)
-	}
-	if err := alice.Domain.Release(context.Background(), dropped.Line); rooms.CodeOf(err) != "room_unknown" {
-		t.Fatalf("released dropped words: %v", err)
-	}
-	if err := alice.Domain.Drop(context.Background(), out.Line); rooms.CodeOf(err) != "room_line_sent" {
-		t.Fatalf("dropped sent words: %v", err)
-	}
-	same(t, said(t, alice, room), "01 Alice: connected", "02 Friday: We can move it to 21:30.")
 }
 
 // meanwhile is a store that lets something happen once while a turn is composed.

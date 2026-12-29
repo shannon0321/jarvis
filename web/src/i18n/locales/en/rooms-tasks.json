@@ -33,7 +33,6 @@
   "from_group": ", from the group {chat}",
   "from_group_alone": "From the group {chat}",
   "open_group": "Open the group {chat}",
-  "read_by": "Read by",
   "chat": "Chat",
   "permission_actor": "{name} (your assistant)",
   "runs_on": "{assistant} · on {computer} · in “{room}”"

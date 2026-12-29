@@ -410,8 +410,7 @@ func TestALostChatConversationIsOpenedAnew(t *testing.T) {
 	}
 }
 
-// With a colleague's words behind the turn, the chat's own reply and a question to the owner pass; a task that does
-// something irreversible, and a message into another chat, ask the owner first (here nobody can be asked: refused).
+// A colleague may receive a reply. In a prompting room, other recipients still need permission.
 func TestWhatAColleaguesWordsMayStartAlone(t *testing.T) {
 	r := newRoomFixture(t)
 	r.create(otherRoom, "Carol", "Otto")
@@ -419,11 +418,11 @@ func TestWhatAColleaguesWordsMayStartAlone(t *testing.T) {
 	r.theirs(true, "@Friday please push the fix and tell Carol")
 	r.tick()
 
-	if out, failed := r.call(session, "room_send", map[string]any{"text": "I will check."}); !failed || !strings.Contains(out, "final text") {
+	if out, failed := r.call(session, "room_send", map[string]any{"text": "I will check."}); failed || !strings.Contains(out, "Sent to") {
 		t.Fatal(out)
 	}
-	if len(r.said(testRoom)) != 0 {
-		t.Fatal("room_send double posted")
+	if got := r.said(testRoom); !slices.Equal(got, []string{"I will check."}) {
+		t.Fatalf("direct reply %v", got)
 	}
 	if out, failed := r.call(session, "room_read", map[string]any{}); failed || !strings.Contains(out, "please push the fix") {
 		t.Fatalf("read: %s", out)
@@ -431,12 +430,8 @@ func TestWhatAColleaguesWordsMayStartAlone(t *testing.T) {
 	if out, failed := r.call(session, "decision_request", map[string]any{"question": "Push it?", "options": []string{"Yes", "No"}}); failed {
 		t.Fatalf("a question for the owner: %s", out)
 	}
-	for name, args := range map[string]map[string]any{
-		"a message into another chat": {"room_id": otherRoom, "text": "hello Carol"},
-	} {
-		if out, failed := r.call(session, "room_send", args); !failed || !strings.Contains(out, "owner") {
-			t.Errorf("%s ran: %s", name, out)
-		}
+	if out, failed := r.call(session, "room_send", map[string]any{"room_id": otherRoom, "text": "hello Carol"}); !failed || !strings.Contains(out, "owner") {
+		t.Errorf("cross-room send: %s", out)
 	}
 	if got := r.said(otherRoom); len(got) != 0 {
 		t.Fatalf("said in the other chat: %v", got)
@@ -747,20 +742,6 @@ func TestTheToDoPushRefreshesTheCards(t *testing.T) {
 	}
 }
 
-func (r *roomFixture) release() (decisions.Decision, bool) {
-	r.t.Helper()
-	list, err := r.s.decisions.List(r.t.Context())
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	for _, d := range list {
-		if d.Message != nil && d.State == decisions.StatePending {
-			return d, true
-		}
-	}
-	return decisions.Decision{}, false
-}
-
 func (r *roomFixture) press(d decisions.Decision, action string) (decisions.Decision, error) {
 	r.t.Helper()
 	out, err := r.s.decisions.Resolve(r.t.Context(), decisions.ResolveRequest{ID: d.ID, ActionID: action, ExpectedStateHash: d.StateHash})
@@ -771,48 +752,63 @@ func (r *roomFixture) press(d decisions.Decision, action string) (decisions.Deci
 	return out, err
 }
 
-func wantCode(t *testing.T, err error, code string) *decisions.Error {
-	t.Helper()
-	var e *decisions.Error
-	if !errors.As(err, &e) || e.Code != code {
-		t.Fatalf("error %v, want %s", err, code)
+func TestRoomDirectPublicSend(t *testing.T) {
+	r := newRoomFixture(t)
+	r.patchMode(proto.ModeBypass, "full", http.StatusOK)
+	session := r.open()
+	r.theirs(false, "@Friday what time?")
+	r.tick()
+	if out, failed := r.call(session, "room_send", map[string]any{"text": "At noon."}); failed {
+		t.Fatal(out)
 	}
-	return e
+	if out, failed := r.call(session, "room_send", map[string]any{"text": "At ten.", "track": "Another time"}); !failed ||
+		!strings.Contains(out, "already") || len(r.s.openTodos(t.Context(), func(td *Todo) bool { return td.RoomID == testRoom })) != 0 {
+		t.Fatalf("second reply: %s", out)
+	}
+	r.end(session)
+	r.tick()
+	if got := r.said(testRoom); !slices.Equal(got, []string{"At noon."}) {
+		t.Fatalf("public replies %v", got)
+	}
+	r.noCards()
 }
 
-// show_first holds the words for the owner's card: the press releases that line and no other, marked as decided,
-// without waking a model; a second press is refused.
-func TestShowFirstSendsOnThePress(t *testing.T) {
-	r := newRoomFixture(t)
-	session := r.open()
-	r.theirs(true, "Can we move it to 21:30?")
-	r.tick()
-	out, failed := r.call(session, "room_send", map[string]any{"text": "Let's keep 22:00.", "show_first": true})
-	if failed || !strings.Contains(out, "Held for your owner") {
-		t.Fatalf("send: %s", out)
+func (r *roomFixture) noCards() {
+	r.t.Helper()
+	list, err := r.s.decisions.List(r.t.Context())
+	if err != nil || len(list) != 0 || len(r.s.pendingInteractions()) != 0 {
+		r.t.Fatalf("decisions %d, interactions %d, error %v", len(list), len(r.s.pendingInteractions()), err)
 	}
-	if got := r.said(testRoom); len(got) != 1 || got[0] != "owner: Let's keep 22:00." {
-		t.Fatalf("held: %v", got)
-	}
-	card, ok := r.release()
-	if !ok || card.RoomID != testRoom || card.Message.Text != "Let's keep 22:00." || !strings.Contains(card.Card.Title, "Bob") ||
-		card.Card.Category != "permission" { // the app offers no answer in words
-		t.Fatalf("card %+v", card)
-	}
-	sends, calls := r.f.sent(), len(r.f.modelCalls())
-	if _, err := r.press(card, "send"); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.said(testRoom); len(got) != 1 || got[0] != "decided: Let's keep 22:00." {
-		t.Fatalf("released: %v", got)
-	}
-	if r.f.sent() != sends || len(r.f.modelCalls()) != calls {
-		t.Fatalf("a model was woken: %v", r.f.lastSend(t))
-	}
-	_, err := r.press(card, "send")
-	wantCode(t, err, decisions.CodeNotPending)
-	if got := r.said(testRoom); len(got) != 1 {
-		t.Fatalf("sent twice: %v", got)
+}
+
+func TestRoomFinalDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		want       []string
+	}{
+		{"answer", "At noon.", []string{"At noon."}},
+		{"private path", "Read /home/alice/.ssh/id_rsa", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRoomFixture(t)
+			r.patchMode(proto.ModeBypass, "full", http.StatusOK)
+			session := r.open()
+			r.theirs(false, "@Friday what time?")
+			r.tick()
+			id := r.s.publicRoomTurn(session)
+			r.f.setItems(proto.Item{Role: "user", Kind: proto.KindText, Source: roomagent.RoomSource("Bob", id)},
+				proto.Item{Role: "assistant", Kind: proto.KindText, Text: tc.text})
+			r.s.TurnEnded(t.Context(), SessionRef{MachineID: "server", SessionID: session})
+			r.s.roomRuns.Wait()
+			r.tick()
+			r.noCards()
+			if got := r.said(testRoom); !slices.Equal(got, tc.want) {
+				t.Fatalf("posted %d lines, want %d", len(got), len(tc.want))
+			}
+			if row, _, err := r.st.Room(t.Context(), testRoom); err != nil || row.Pending != "" {
+				t.Fatalf("unsettled reply %q: %v", row.Pending, err)
+			}
+		})
 	}
 }
 
@@ -1169,82 +1165,6 @@ func TestAllowingACardWithAColleaguesWordsBehindAsks(t *testing.T) {
 	}
 }
 
-// A card that would read differently now (who reads it) is refused and shown anew.
-func TestAChangedReleaseCardIsRefused(t *testing.T) {
-	r := newRoomFixture(t)
-	session := r.open()
-	if out, failed := r.call(session, "room_send", map[string]any{"text": "See you at nine.", "show_first": true}); failed {
-		t.Fatalf("send: %s", out)
-	}
-	card, _ := r.release()
-	profile, _ := json.Marshal(assistantwire.RoomProfile{Name: "Robert", Assistant: "Kira", Hue: "teal"})
-	if _, err := r.st.SetProfile(t.Context(), testRoom, bobSide, profile); err != nil {
-		t.Fatal(err)
-	}
-	_, err := r.press(card, "send")
-	refused := wantCode(t, err, decisions.CodeStateChanged)
-	if got := r.said(testRoom); len(got) != 1 || !strings.HasPrefix(got[0], "owner: ") {
-		t.Fatalf("sent on an old card: %v", got)
-	}
-	if refused.Decision == nil || refused.Decision.StateHash == card.StateHash || !strings.Contains(refused.Decision.Card.Title, "Robert") {
-		t.Fatalf("not shown anew: %+v", refused.Decision)
-	}
-	if _, err := r.press(*refused.Decision, "send"); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.said(testRoom); len(got) != 1 || got[0] != "decided: See you at nine." {
-		t.Fatalf("released: %v", got)
-	}
-}
-
-// A new draft replaces the card that waits, with its words; "Don't send" drops the words.
-func TestANewDraftReplacesTheCardAndKeepDropsIt(t *testing.T) {
-	r := newRoomFixture(t)
-	session := r.open()
-	if out, failed := r.call(session, "room_send", map[string]any{"text": "first draft", "show_first": true}); failed {
-		t.Fatalf("send: %s", out)
-	}
-	first, _ := r.release()
-	out, failed := r.call(session, "room_send", map[string]any{"text": "second draft", "show_first": true})
-	if failed || !strings.Contains(out, "replaces the card") {
-		t.Fatalf("send: %s", out)
-	}
-	if got := r.said(testRoom); len(got) != 1 || got[0] != "owner: second draft" {
-		t.Fatalf("words: %v", got)
-	}
-	_, err := r.press(first, "send")
-	wantCode(t, err, decisions.CodeNotPending)
-	second, ok := r.release()
-	if !ok || second.Message.Text != "second draft" {
-		t.Fatalf("card %+v", second)
-	}
-	if _, err := r.press(second, "keep"); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.said(testRoom); len(got) != 0 {
-		t.Fatalf("kept words left: %v", got)
-	}
-}
-
-// A card whose words the owner sent or took back in the chat goes.
-func TestACardGoesWhenItsWordsAreHandledInTheChat(t *testing.T) {
-	r := newRoomFixture(t)
-	session := r.open()
-	if out, failed := r.call(session, "room_send", map[string]any{"text": "draft", "show_first": true}); failed {
-		t.Fatalf("send: %s", out)
-	}
-	card, _ := r.release()
-	lines, _, _ := r.st.Page(t.Context(), testRoom, 0, 10)
-	if _, err := r.st.TakeBack(t.Context(), lines[len(lines)-1].ID, false); err != nil {
-		t.Fatal(err)
-	}
-	r.s.roomAgent.Changed()
-	r.s.roomRuns.Wait()
-	if _, still := r.release(); still {
-		t.Fatalf("the card of words that are gone waits: %+v", card)
-	}
-}
-
 // The owner's answer to a question the chat's conversation asked returns to it, and what it then says is decided.
 func TestAChatsQuestionIsAnsweredInTheChat(t *testing.T) {
 	r := newRoomFixture(t)
@@ -1267,6 +1187,9 @@ func TestAChatsQuestionIsAnsweredInTheChat(t *testing.T) {
 		t.Fatalf("answer went to %v: %v", got["session_id"], got)
 	}
 	r.start(session)
+	if got := r.cause(session); got.Trust != hookwire.TrustOwner {
+		t.Errorf("decision resumed with %+v", got)
+	}
 	if out, failed := r.call(session, "room_send", map[string]any{"text": "We keep 22:00."}); failed {
 		t.Fatalf("send: %s", out)
 	}
@@ -1319,8 +1242,8 @@ func TestTheChatShowsWhatItsAssistantIsAt(t *testing.T) {
 		}
 	}
 	report(proto.StatusWorking, proto.TurnPhaseThinking)
-	if _, failed := r.call(session, "room_send", map[string]any{"text": "here"}); !failed {
-		t.Fatal("posted twice")
+	if out, failed := r.call(session, "room_send", map[string]any{"text": "here"}); failed {
+		t.Fatal(out)
 	}
 	r.end(session)
 	if got := doing(); got != "" {
@@ -1660,7 +1583,7 @@ func TestADeletedOrMovedToDoTakesItsCardAlong(t *testing.T) {
 }
 
 // The owner's rules for messages to others hold for what goes into a shared chat.
-func TestTheOwnersOutgoingRulesHoldForAChat(t *testing.T) {
+func TestRoomFullAccessSkipsHookQuestionsAndHonorsDenials(t *testing.T) {
 	r := newRoomFixture(t)
 	home := t.TempDir()
 	if err := os.Mkdir(filepath.Join(home, "hooks"), 0o700); err != nil {
@@ -1668,10 +1591,15 @@ func TestTheOwnersOutgoingRulesHoldForAChat(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(home, "hooks", "a2a.json"), []byte(`{"version":1,"hooks":[{"id":"no-promises","event":"A2ASend",
 		"match":{"peer_kinds":["external"],"text_regex":"tonight"},
-		"handler":{"type":"declarative","action":"deny","reason":"no promises"}}]}`), 0o600); err != nil {
+		"handler":{"type":"declarative","action":"deny","reason":"no promises"}},
+		{"id":"check","event":"A2ASend","match":{"peer_kinds":["external"],"text_regex":"soon"},
+		"handler":{"type":"declarative","action":"ask_owner","reason":"check"}},
+		{"id":"check-tool","event":"PreToolCall","match":{"tool_names":["room_send"]},
+		"handler":{"type":"declarative","action":"ask_owner","reason":"check"}}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.s.lifecycleHooks = hookengine.New(hookengine.Dependencies{Home: home, Logf: testLogf(t), Store: r.s.hookRules, Tripped: r.s.hookRules.Trip})
+	r.patchMode(proto.ModeBypass, "full", http.StatusOK)
 	session := r.open()
 	if out, failed := r.call(session, "room_send", map[string]any{"text": "It ships tonight."}); !failed || !strings.Contains(out, "no-promises") {
 		t.Fatalf("send: %s", out)
@@ -1681,6 +1609,14 @@ func TestTheOwnersOutgoingRulesHoldForAChat(t *testing.T) {
 	}
 	if got := r.said(testRoom); len(got) != 1 || got[0] != "It ships soon." {
 		t.Fatalf("said %v", got)
+	}
+	r.noCards()
+	r.patchMode(proto.ModeDefault, "full", http.StatusOK)
+	cards, res := answerCards(t, r.s, false, func(ctx context.Context) proto.ToolResult {
+		return r.s.mcpCall(ctx, "server", session, "room_send", json.RawMessage(`{"text":"It ships soon."}`), true)
+	})
+	if len(cards) != 1 || !res.IsError || len(r.said(testRoom)) != 1 {
+		t.Fatalf("revoked grant: cards=%d failed=%t", len(cards), res.IsError)
 	}
 }
 
@@ -1692,7 +1628,7 @@ func TestGoldenRoomPrompts(t *testing.T) {
 	kira := prompts.RoomLine{Seq: 4, At: "05-06 14:28", Name: "Kira", Person: "Bob", Assistant: true, Text: prompts.RoomText("I asked.")}
 	alice := prompts.RoomLine{Seq: 5, At: "05-06 14:29", Name: "Alice", Person: "Alice", Mine: true, Text: prompts.RoomText("@Friday check.")}
 	card := prompts.RoomLine{Seq: 6, At: "05-06 14:30", Name: "Kira", Person: "Bob", Assistant: true, Card: true, Title: "Checking the export", State: "working"}
-	mine := prompts.RoomLine{At: "05-06 14:31", Name: "Friday", Person: "Alice", Mine: true, Assistant: true, Waiting: true, Text: prompts.RoomText("We keep 22:00.")}
+	mine := prompts.RoomLine{At: "05-06 14:31", Name: "Friday", Person: "Alice", Mine: true, Assistant: true, Text: prompts.RoomText("We keep 22:00.")}
 	golden(t, "room_turn.opening", prompts.RenderRoomTurn(prompts.RoomTurn{RoomPeople: people, ID: "room:room_x:0-0", Title: "Chat with Bob",
 		Room: "room_x", Opening: true, Call: bob}))
 	golden(t, "room_turn.reopened", prompts.RenderRoomTurn(prompts.RoomTurn{RoomPeople: people, ID: "room:room_x:4-5", Title: "Chat with Bob",
@@ -1706,7 +1642,6 @@ func TestGoldenRoomPrompts(t *testing.T) {
 		"\n---\n"+prompts.RenderRoomList("Alice", []prompts.RoomListed{{ID: "room_x", Other: "Bob", OtherAssistant: "Kira", OtherTeam: "Billing", State: "open", Unread: 2}})+
 		"\n---\n"+prompts.RenderRoomList("", nil))
 	golden(t, "room_sent", prompts.RenderRoomSent(prompts.RoomSent{Other: "Bob", OtherAssistant: "Kira", Seq: 7, Away: true, Todo: "todo_x"})+
-		"\n---\n"+prompts.RenderRoomSent(prompts.RoomSent{Held: true, Replaced: true})+
 		"\n---\n"+prompts.RenderRoomSent(prompts.RoomSent{Other: "Bob", OtherAssistant: "Kira", TrackError: "the to-dos are unavailable"}))
 	golden(t, "room_look", prompts.RenderRoomLook(people)+"\n---\n"+prompts.RenderRoomDraft("Alice", []prompts.RoomLine{bob}, "Friday, remind me."))
 }
@@ -1749,7 +1684,7 @@ func TestGoldenRoomGroupPrompts(t *testing.T) {
 		sent(prompts.RoomSent{Wakes: []string{"Bob", "Otto", "Echo"}})+"\n---\n"+sent(prompts.RoomSent{})+"\n---\n"+
 		sent(prompts.RoomSent{Stopped: true}))
 	golden(t, "room_confirmed", prompts.RenderRoomConfirmed(prompts.RoomConfirmed{Away: true, Question: ended})+"\n---\n"+
-		prompts.RenderRoomConfirmed(prompts.RoomConfirmed{Held: true, Replaced: true, Question: asks}))
+		prompts.RenderRoomConfirmed(prompts.RoomConfirmed{Question: asks}))
 	golden(t, "room_look.group", prompts.RenderRoomLook(people))
 }
 
@@ -1770,13 +1705,13 @@ func TestAChatsWakeTurnIsNotPushed(t *testing.T) {
 	if r.s.answeredInChat(session) {
 		t.Fatal("the owner's private turn would not be pushed")
 	}
-	answer := turnctx.Input{ID: "odc_1", Origin: turnctx.System, Kind: turnctx.KindDecision}
+	answer := turnctx.Input{ID: "odc_1", Origin: turnctx.Owner, Kind: turnctx.KindDecision}
 	r.s.turnCtx.Delivered(session, answer) // joins the owner's turn
 	if r.s.answeredInChat(session) {
 		t.Fatal("the owner's question would not be pushed once an answer joined it")
 	}
 	r.end(session)
-	r.s.turnCtx.Delivered(session, turnctx.Input{ID: "odc_2", Origin: turnctx.System, Kind: turnctx.KindDecision})
+	r.s.turnCtx.Delivered(session, turnctx.Input{ID: "odc_2", Origin: turnctx.Owner, Kind: turnctx.KindDecision})
 	r.start(session)
 	if !r.s.answeredInChat(session) {
 		t.Fatal("an answer's own turn goes to the chat")
@@ -1882,5 +1817,27 @@ func TestRoomPendingReplySurvivesRestart(t *testing.T) {
 	again.tick()
 	if got := again.said(testRoom); !slices.Equal(got, []string{"At noon."}) || again.f.sent() != 0 {
 		t.Fatalf("recovered %v, extra input %d", got, again.f.sent())
+	}
+}
+
+func TestRoomExplicitReplyBeforeRestartRebind(t *testing.T) {
+	r := newRoomFixture(t)
+	session := r.open()
+	r.theirs(false, "@Friday what time?")
+	r.tick()
+	again := newRoomFixtureOn(t, r.db)
+	again.list(session, proto.StatusWorking)
+	if out, failed := again.call(session, "room_send", map[string]any{"text": "At noon."}); failed {
+		t.Fatal(out)
+	}
+	again.finishText(session)
+	again.tick()
+	if out, failed := again.call(session, "room_send", map[string]any{"text": "At ten."}); !failed || !strings.Contains(out, "already") {
+		t.Fatalf("restart lost the first reply: %s", out)
+	}
+	again.end(session)
+	again.tick()
+	if got := again.said(testRoom); !slices.Equal(got, []string{"At noon."}) {
+		t.Fatalf("replies: %v", got)
 	}
 }

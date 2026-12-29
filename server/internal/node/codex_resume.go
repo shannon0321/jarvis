@@ -193,10 +193,7 @@ func (n *Node) resumeCodexThread(ctx context.Context, id, launcher, text string,
 	}
 	previousMode := st.AppMode
 	if mode != "" {
-		st.AppMode = "" // An explicit non-plan choice restores the launcher's own permission behavior.
-		if mode == "plan" {
-			st.AppMode = mode
-		}
+		st.AppMode = mode
 	}
 	complete := mine && st.Launcher != "" && st.Cwd != ""
 	busy := refusal(codexResumeRefused, "这个 Codex 会话正在电脑上运行（或还在启动），这次没有发送：等它出现在列表里再发。", nil)

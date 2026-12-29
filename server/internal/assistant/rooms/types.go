@@ -54,8 +54,8 @@ type Store interface {
 	// Follow keeps the numbered lines the host sent (a member): of side's own lines only the number, of the others'
 	// the whole line. It answers those it did not have.
 	Follow(ctx context.Context, room, side string, lines []roomstore.Line) ([]roomstore.Line, error)
-	// Release lets a line held for one of from go, numbering it when number; decided marks its body as the owner's.
-	Release(ctx context.Context, id string, number, decided bool, from ...string) (roomstore.Line, bool, error)
+	// Release lets a line held for one of from go, numbering it when number.
+	Release(ctx context.Context, id string, number bool, from ...string) (roomstore.Line, bool, error)
 	// Hold keeps back a line in its five seconds for held.
 	Hold(ctx context.Context, id, held string) (bool, error)
 	// TakeBack removes a line that has no number; keep leaves a mark of one that may have arrived (roomstore.HeldTaken).
@@ -108,7 +108,7 @@ type Dependencies struct {
 	// Tell puts a turn into the room's conversation, making one when the turn has none, and answers its session.
 	// ErrBusy: asked again after Free.
 	Tell        func(context.Context, Turn) (session string, err error)
-	Finish      func(ctx context.Context, session, room, pending, answers string, owner bool) error
+	Finish      func(ctx context.Context, session, room, pending, answers string, owner, posted bool) error
 	CheckResult func(todo string) string
 	// Judge is the look at the owner's line before it leaves; its context ends when the line leaves anyway.
 	Judge func(context.Context, Draft) Slip
@@ -210,9 +210,7 @@ type LineOf struct {
 	Assistant bool   // an assistant wrote it
 	Mine      bool   // our side's
 	At        time.Time
-	Held      string // why it has not left (assistantwire.RoomHeld…)
 	Text      string // a said line, or the question of an ask line
-	Decided   bool   // a said line the owner's press released or caused
 	Card      string // a task line, with Title and State
 	Title     string
 	State     string
@@ -271,18 +269,17 @@ type Page struct {
 
 // Say is the assistant's line.
 type Say struct {
-	Room, Text      string
-	OnceID, Answers string
-	Decided         bool // the owner's answer to a decision started this turn
-	ShowFirst       bool // held for the owner until Release or Drop
+	Room, Text, Session string
+	OnceID, Answers     string
+	Decided             bool // the owner's answer to a decision started this turn
 }
 
 // Said is what came of a Say.
 type Said struct {
-	Line string // its id: Release and Drop name it
-	Seq  int64  // 0 until the host numbered it
-	Held string // assistantwire.RoomHeldOwner while it waits for the owner
-	Away bool   // the other side cannot be reached now: it goes when they are back
+	Repeated bool // this public call already has a reply
+	Line     string
+	Seq      int64 // 0 until the host numbered it
+	Away     bool  // the other side cannot be reached now: it goes when they are back
 	// Wakes, in a group, are the others whose assistants read the line now because its words name them; the rest see
 	// it. Stopped: the assistants have written as much as they may since a person did, so this line wakes nobody.
 	Wakes   []Mention
@@ -325,24 +322,22 @@ type Reply struct {
 // How long a question waits for answers, in hours.
 const AskHours, AskHoursMax = 24, 168
 
-// Asking is our assistant's question to people of a room, or with ShowFirst to the owner's card first.
+// Asking is our assistant's question to people of a room.
 type Asking struct {
-	Room      string
-	Question  string
-	IfYes     string
-	People    []string // the sides asked; none: everybody else
-	Hours     int      // 1 to AskHoursMax; 0: AskHours
-	ShowFirst bool
+	Room     string
+	Question string
+	IfYes    string
+	People   []string // the sides asked; none: everybody else
+	Hours    int      // 1 to AskHoursMax; 0: AskHours
 }
 
 // Answering is our side's yes or no to a question that asks us.
 type Answering struct {
-	Room      string
-	Ask       string // the question's ask line
-	Yes       bool
-	Note      string
-	Person    bool // the owner said so: their pick began this turn
-	ShowFirst bool
+	Room   string
+	Ask    string // the question's ask line
+	Yes    bool
+	Note   string
+	Person bool // the owner said so: their pick began this turn
 }
 
 // Confirm is what came of Ask or Answer: our line, as Said, and the question with what holds now. A question that is

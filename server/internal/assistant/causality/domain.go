@@ -2,6 +2,7 @@ package causality
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
@@ -88,9 +89,23 @@ func unknown() hookwire.CausalContext {
 	return hookwire.CausalContext{DispatchGen: 1, Trust: hookwire.TrustInternal}
 }
 
+func pendingOwners(cur managerstore.CausalState) map[string]string {
+	if cur.Opening == nil {
+		return nil
+	}
+	return cur.Opening.OwnerRoots
+}
+
 func (d *Domain) Admit(ctx context.Context, machine, session, input string, cause hookwire.CausalContext) error {
 	return d.update(ctx, machine, session, func(cur managerstore.CausalState) managerstore.CausalState {
-		if cur.Active {
+		if cause.Trust == hookwire.TrustOwner && cur.Trust == string(hookwire.TrustExternalUntrusted) && cur.SourceEvent != input {
+			// The previous turn keeps its authority until delivery is confirmed.
+			owners := map[string]string{input: cause.RootID}
+			maps.Copy(owners, pendingOwners(cur))
+			cur.Opening = &managerstore.CausalOpening{OwnerRoots: owners}
+			return cur
+		}
+		if cur.Active || len(pendingOwners(cur)) > 0 {
 			cur.CausalLineage = toLineage(Join(FromLineage(cur.CausalLineage), cause))
 			return keepOpening(cur)
 		}
@@ -117,6 +132,19 @@ func (d *Domain) SettleInput(ctx context.Context, machine, session, input string
 		return nil
 	}
 	return d.update(ctx, machine, session, func(cur managerstore.CausalState) managerstore.CausalState {
+		if owners := pendingOwners(cur); owners[input] != "" {
+			if mayHaveDelivered {
+				cur.CausalLineage = managerstore.CausalLineage{RootID: owners[input], Trust: string(hookwire.TrustOwner)}
+				cur.SourceEvent, cur.Active = input, true
+			}
+			cur.Opening = nil
+			if len(owners) > 1 {
+				next := maps.Clone(owners)
+				delete(next, input)
+				cur.Opening = &managerstore.CausalOpening{OwnerRoots: next}
+			}
+			return cur
+		}
 		if cur.Opening == nil || cur.Opening.InputID != input {
 			return cur
 		}
@@ -138,6 +166,9 @@ func (d *Domain) Start(ctx context.Context, machine, session, turn string) error
 			return cur
 		}
 		if turn == "" && cur.Opening != nil {
+			if len(pendingOwners(cur)) > 0 {
+				return cur // An uncorrelated working observation is not delivery.
+			}
 			return keepOpening(cur)
 		}
 		if turn != "" {
@@ -146,7 +177,9 @@ func (d *Domain) Start(ctx context.Context, machine, session, turn string) error
 			cur.TurnID = "working"
 		}
 		cur.Active = true
-		cur.Opening = nil
+		if len(pendingOwners(cur)) == 0 {
+			cur.Opening = nil
+		}
 		return cur
 	})
 }
@@ -166,7 +199,9 @@ func (d *Domain) End(ctx context.Context, machine, session, turn string) error {
 			cur.TurnID = turn
 		}
 		cur.Active = false
-		cur.Opening = nil
+		if len(pendingOwners(cur)) == 0 {
+			cur.Opening = nil
+		}
 		return cur
 	})
 }

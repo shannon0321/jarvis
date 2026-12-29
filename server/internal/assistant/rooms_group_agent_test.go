@@ -451,13 +451,17 @@ func TestAShortTurnLendsNothingToTheNext(t *testing.T) {
 		}
 	})
 	r.tick()
-	if _, failed := r.call(session, "room_send", map[string]any{"text": "Thanks."}); !failed {
-		t.Fatal("double send")
+	beforeReply := len(r.said(testRoom))
+	if got := say("Thanks."); got != "Thanks." {
+		t.Fatalf("direct reply: %q", got)
 	}
 	if _, failed := r.call(session, "room_confirm", map[string]any{"answer": map[string]any{"ask": question, "yes": true}}); !failed {
 		t.Fatal("assistant answered a question")
 	}
 	finish()
+	if got := r.said(testRoom); len(got) != beforeReply+1 || got[beforeReply] != "Thanks." {
+		t.Fatalf("public replies: %v", got)
+	}
 
 	r.mine("@Friday, tell them the plan.")
 	seen(func(turn turnctx.TurnContext) {

@@ -1,14 +1,12 @@
 // The shared chat as its owner reads it: the room's lines and, merged in by time, the owner's own conversation with their
 // assistant about it (server/internal/assistant/rooms/roomagent), which only they see. Pure, so it is tested without a DOM.
 import { cardOf, foldCards, questionOf, type RoomCard, type TalkLine } from "../../lib/room-talk";
-import type { ResumedDecision } from "../../lib/continuity-wire";
-import type { Echo } from "../../lib/decision-echo";
 import type { OutboxEntry } from "../../lib/outbox";
 import type { AnsweredCard } from "../../lib/store";
 import { stepPosition, type ChatLine, type Step } from "../../lib/timeline-types";
 import { workToolFailed } from "../../lib/tool-outcome";
 import { personaCall } from "../../lib/turn-labels";
-import type { ExternalDecision, Item } from "../../lib/types";
+import type { Item } from "../../lib/types";
 import { workBlocks, type WorkGroupNode, type WorkNode } from "../../lib/work-groups";
 
 /** The source of the messages that only bring the room's lines into the assistant's conversation (proto.SourceRoom): the
@@ -30,7 +28,6 @@ export type Block = { id: string; ts?: string } & (
   | { kind: "work"; group: WorkGroupNode }
   | { kind: "kept"; line: TalkLine }
   | { kind: "question"; need: string }
-  | { kind: "decision"; decisions: readonly ResumedDecision[]; line?: string; echo?: Echo["state"] }
   | { kind: "answered"; card: AnsweredCard }
   | { kind: "unsent"; entry: OutboxEntry }
 );
@@ -85,26 +82,8 @@ export function callWork(lines: readonly ChatLine[]): Map<string, WorkGroupNode[
   return work;
 }
 
-/** A release card's answer belongs at the original question, including when the owner kept the words private. */
-export function releaseReceipts(room: string, decisions: readonly ExternalDecision[], echoes: readonly Echo[],
-  away: (question: { id: string; revision: string }) => boolean): Block[] {
-  const sending = new Map(echoes.flatMap(({ decisions, state }) => decisions.map((answer) => [answer.id, { answer, state }] as const)));
-  return decisions.flatMap((decision): Block[] => {
-    if (decision.room_id !== room || !decision.message) return [];
-    const { id, created_at: ts, resolved_at } = decision;
-    const base = { kind: "decision" as const, id: `question:${id}`, ts };
-    const action = decision.card.actions.find((action) => action.id === decision.action_id);
-    if ((decision.state === "completed" || decision.state === "dismissed") && resolved_at && action) return [{
-      ...base, decisions: [{ id, question: decision.card.title, action_id: action.id, answer: action.label, resolved_at }],
-    }];
-    const echo = away({ id, revision: decision.state_hash }) && sending.get(id);
-    return echo ? [{ ...base, decisions: [echo.answer], echo: echo.state }] : [];
-  });
-}
-
 function rowOf(line: TalkLine, me: string): Row | Extract<Block, { kind: "kept" }> | undefined {
-  // The owner's approval card shows the held words once.
-  if (line.held === "owner" || line.kind === "continue") return undefined;
+  if (line.kind === "continue") return undefined;
   const mine = line.side === me;
   // that a question is over is said by the question itself
   if (line.kind === "event") return line.body.what === "closed" ? undefined : { kind: "event", key: line.id, line };
@@ -163,7 +142,6 @@ export function timeline(lines: readonly TalkLine[], blocks: readonly Block[], m
   const from = older && lines.length ? Date.parse(lines[0].at) : -Infinity;
   const at = (block: Block) => Date.parse(block.ts ?? "") || Infinity;
   const waiting = blocks.filter((block) => at(block) >= from || block.kind === "question" || block.kind === "unsent"
-    || block.kind === "decision" && (block.echo || block.decisions.some(({ resolved_at }) => Date.parse(resolved_at ?? "") >= from))
     || block.kind === "work" && block.group.live).sort((a, b) => at(a) - at(b));
   const rows: Row[] = [];
   let next = 0;

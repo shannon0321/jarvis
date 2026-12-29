@@ -40,10 +40,6 @@
           "question"
         ],
         "additionalProperties": false
-      },
-      "show_first": {
-        "type": "boolean",
-        "description": "Your owner sees these exact words on a card first."
       }
     },
     "additionalProperties": false,

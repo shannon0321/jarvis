@@ -629,3 +629,21 @@ func TestOnlyADecisionIsTheOwnersAnswer(t *testing.T) {
 		t.Errorf("custom: %q, %v", answer, ok)
 	}
 }
+
+func TestOnlyCurrentRoomQuestionsCanWait(t *testing.T) {
+	t.Parallel()
+	f, ctx := newFixture(t), t.Context()
+	other := f.ask(t, AskRequest{Key: "older/draft", Room: "room_example", Question: "Archived?", Options: []string{"Yes"}})
+	if waiting, err := f.d.RoomsWaiting(ctx); err != nil || waiting["room_example"] {
+		t.Fatal(waiting, err)
+	}
+	if _, err := f.d.Resolve(ctx, ResolveRequest{ID: other.ID, ActionID: "o1", ExpectedStateHash: other.StateHash}); codeOf(err) != CodeNotPending {
+		t.Fatalf("unsupported action: %v", err)
+	}
+	if _, err := f.d.Request(ForRoom(ctx, "room_example"), RequestArgs{Question: "Choose?", Options: []string{"Today", "Tomorrow"}}); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, err := f.d.RoomsWaiting(ctx); err != nil || !waiting["room_example"] {
+		t.Fatal(waiting, err)
+	}
+}

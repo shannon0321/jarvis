@@ -16,6 +16,9 @@ func TestInputPermissionUsesTheAcknowledgedTurn(t *testing.T) {
 	if err != nil || got != (proto.RuntimeInputPermission{Mode: proto.ModeDefault}) {
 		t.Fatalf("staged bypass escaped the current turn: %+v %v", got, err)
 	}
+	if _, allowed := toolApproval(s, "item/commandExecution/requestApproval", CardRequest{}); allowed || s.snapshot().PermissionMode != proto.ModeDefault {
+		t.Fatal("a staged grant reached the active command")
+	}
 	s.turn = "next"
 	got, err = r.request(t.Context(), proto.MethodRuntimeInputPermission, params)
 	if err != nil || got != (proto.RuntimeInputPermission{}) {

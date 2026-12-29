@@ -225,8 +225,17 @@ func (s *companionSession) listed() listedSession {
 	return listed
 }
 
+// A mode staged for the next turn cannot authorize a tool in the active one.
+func (s *companionSession) permissionMode() string {
+	if s.turn != "" && s.turn == s.permissionTurn {
+		return s.activePermission
+	}
+	return s.row.PermissionMode
+}
+
 func (s *companionSession) snapshot() proto.Session {
 	row := s.row
+	row.PermissionMode = s.permissionMode()
 	row.Status = harness.PublishStatus(row.Status)
 	row.SetForkSupport(row.SourceThreadID != "" && !row.IsSubagent && !row.Starting && !row.Archived &&
 		s.turn == "" && row.Status != proto.StatusWorking && row.Status != proto.StatusBlocked)

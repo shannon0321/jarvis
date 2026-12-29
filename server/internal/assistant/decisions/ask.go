@@ -265,3 +265,27 @@ func clipRunes(s string, n int) string {
 	r := []rune(s)
 	return string(r[:n-1]) + "…"
 }
+
+// RoomsWaiting lists the shared chats with questions for the owner.
+func (d *Domain) RoomsWaiting(ctx context.Context) (map[string]bool, error) {
+	st, err := d.store()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := st.ExternalDecisions(ctx, []string{StatePending, StateSnoozed}, time.Time{}, 0)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, r := range rows {
+		if roomRef(r.Source, r.ExternalRef) && effective(r, d.now()) != StateWithdrawn {
+			out[r.ExternalRef] = true
+		}
+	}
+	return out, nil
+}
+
+// roomRef reports that ref names a shared chat, as the decisions of a chat's conversation do.
+func roomRef(source, ref string) bool {
+	return source == InternalSource && strings.HasPrefix(ref, "room_")
+}

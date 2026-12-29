@@ -60,7 +60,7 @@ func OfOwner(id, text string) Input {
 // the book's aggregate ByOwner status cannot elevate a turn's trust.
 func (in Input) CausalInput() hookwire.CausalContext {
 	switch {
-	case in.Origin == Owner && in.Owner != nil && in.Owner.Conversation == "":
+	case in.Origin == Owner && (in.Kind == KindDecision || in.Owner != nil && in.Owner.Conversation == ""):
 		return hookwire.CausalContext{RootID: "own:" + in.ID, Trust: hookwire.TrustOwner}
 	default:
 		return hookwire.CausalContext{RootID: "sys:" + in.ID, Trust: hookwire.TrustInternal}

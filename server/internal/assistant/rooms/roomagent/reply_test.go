@@ -59,6 +59,9 @@ func (c *captureReply) OfSession(string) (rooms.Room, bool) {
 	return rooms.Room{ID: "room_x", State: assistantwire.RoomStateOpen, Me: assistantwire.RoomPerson{Assistant: "Friday"}}, true
 }
 func (c *captureReply) Send(_ context.Context, s rooms.Say) (rooms.Said, error) {
+	if s.Text == "private" {
+		return rooms.Said{}, rooms.Fail(assistantwire.CodeRoomLineSecret, errors.New("private path"))
+	}
 	c.sent = append(c.sent, s)
 	return rooms.Said{}, nil
 }
@@ -82,6 +85,7 @@ func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 	}{
 		{"older", "Public", proto.StatusInterrupted, "Public"},
 		{"refused", "Do not send", proto.StatusIdle, ""},
+		{"secret", "private", proto.StatusIdle, ""},
 		{"oversize", strings.Repeat("a", assistantwire.RoomTextMax+1), proto.StatusIdle, "failure"},
 		{"tool only", "", proto.StatusIdle, "failure"},
 		{"stopped", "", proto.StatusIdle, ""},
@@ -117,7 +121,7 @@ func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 					}
 					return text, nil
 				}})
-			err := d.Finish(t.Context(), "session", room, line, line)
+			err := d.Finish(t.Context(), "session", room, line, line, false)
 			if tc.name == "running" {
 				if !errors.Is(err, rooms.ErrBusy) || rebound != id {
 					t.Fatal("unbound recovery", err, rebound)

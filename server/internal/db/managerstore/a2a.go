@@ -227,6 +227,7 @@ type CausalOpening struct {
 	InputID       string
 	Previous      CausalLineage
 	PreviousEvent string
+	OwnerRoots    map[string]string // input ID to owner root, pending native delivery
 }
 
 // CausalState is the Manager's durable lineage for one live conversation.

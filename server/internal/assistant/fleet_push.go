@@ -88,7 +88,7 @@ func (s *Service) answeredInChat(session string) bool {
 		return false
 	}
 	t, ok := s.turnCtx.Current(session)
-	return ok && (t.Kind == proto.SourceRoom || t.Decided && t.Starter != turnctx.Owner)
+	return ok && (t.Kind == proto.SourceRoom || t.Kind == turnctx.KindDecision || t.Decided && t.Starter != turnctx.Owner)
 }
 
 // afterTurnCompletion owns a delayed completion so a fixture can stop one still pending and drain one already running

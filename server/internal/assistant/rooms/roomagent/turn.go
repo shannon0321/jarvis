@@ -134,7 +134,7 @@ func (d *Domain) when(ctx context.Context, t time.Time) string {
 // line is l as a prompt shows it.
 func (d *Domain) line(ctx context.Context, l rooms.LineOf) prompts.RoomLine {
 	out := prompts.RoomLine{Seq: l.Seq, At: d.when(ctx, l.At), Name: l.Name, Person: l.Person, Mine: l.Mine,
-		Assistant: l.Assistant, Waiting: l.Held == assistantwire.RoomHeldOwner, Ask: l.Kind == assistantwire.RoomKindAsk}
+		Assistant: l.Assistant, Ask: l.Kind == assistantwire.RoomKindAsk}
 	if l.Kind == assistantwire.RoomKindTask {
 		out.Card, out.Title, out.State = true, l.Title, l.State
 		return out

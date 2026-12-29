@@ -100,15 +100,15 @@ beforeEach(() => {
     if (path.endsWith("/items")) return Response.json({ items, has_more: false });
     const body = typeof init.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
     calls.push({ method: init.method ?? "GET", path, body });
-    if (path === "/decisions/release/resolve") {
-      decisions = decisions.map((d) => ({ ...d, state: "dismissed", action_id: String(body?.action_id), resolved_at: room.at }));
+    if (path === "/decisions/time/resolve") {
+      decisions = decisions.map((d) => ({ ...d, state: "completed", action_id: String(body?.action_id), resolved_at: room.at }));
       return Response.json({});
     }
     if (path === "/decisions/batch-resolve") {
       const choices = new Map((body?.items as { id: string; action_id: string }[]).map((item) => [item.id, item.action_id]));
       decisions = decisions.map((d) => {
         const action_id = choices.get(d.id);
-        return action_id ? { ...d, state: action_id === "send" ? "completed" : "dismissed", action_id, resolved_at: room.at } : d;
+        return action_id ? { ...d, state: "completed", action_id, resolved_at: room.at } : d;
       });
       return Response.json({ results: [...choices.keys()].map((id) => ({ id, ok: true })) });
     }
@@ -557,22 +557,22 @@ describe("the private side of a shared chat", () => {
     },
   );
 
-  it("folds a new approval while typing, scopes its keys and keeps its receipt at the original position", async () => {
+  it("folds a new room question while typing and scopes its keys", async () => {
     const askedAt = "2030-01-01T11:12:00Z";
-    const approval: ExternalDecision = {
-      id: "release", source: "persona.internal", dedupe_key: "release", state_hash: "1", state: "pending", resume_policy: "none",
-      room_id: ID, created_at: askedAt, updated_at: askedAt, message: { text: "The release is planned for tonight." },
-      card: { title: "Send this to the room?", actions: [{ id: "send", label: "Send it", on_pick: "release" }, { id: "keep", label: "Keep it", on_pick: "dismiss" }] },
+    const question: ExternalDecision = {
+      id: "time", source: "persona.internal", dedupe_key: "time", state_hash: "1", state: "pending", resume_policy: "wake_main",
+      room_id: ID, created_at: askedAt, updated_at: askedAt,
+      card: { title: "Move the meeting?", actions: [{ id: "move", label: "Move it", on_pick: "answer" }, { id: "keep", label: "Keep it", on_pick: "answer" }] },
     };
-    decisions = [approval];
+    decisions = [question];
     items = [{ id: "ask", seq: 1, role: "user", kind: "text", ts: "2030-01-01T11:11:00Z", text: "Draft an update." }];
     lines = [said(1, BOB, "A public update.", { at: "2030-01-01T11:14:00Z" })];
     await show(open({ at: "2030-01-01T11:15:00Z" }));
     await act(async () => box().focus());
     await act(async () => {
       mission.publish({ ...mission.read(), needs: [{
-        key: "decision:release@1", at: Date.parse(askedAt), chat: ID, ask: approval.card.title, from: "",
-        action: { kind: "decision", id: approval.id, revision: approval.state_hash, decision: approval },
+        key: "decision:time@1", at: Date.parse(askedAt), chat: ID, ask: question.card.title, from: "",
+        action: { kind: "decision", id: question.id, revision: question.state_hash, decision: question },
       }] });
     });
     await settle();
@@ -584,23 +584,21 @@ describe("the private side of a shared chat", () => {
     expect(frame.querySelector("[data-open-need]")).not.toBeNull();
     await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true })));
     await settle();
-    expect(sent("POST", "/decisions/release/resolve")).toEqual([]);
+    expect(sent("POST", "/decisions/time/resolve")).toEqual([]);
 
     await press([...frame.querySelectorAll("button[aria-pressed]")].find((one) => one.textContent?.includes("Keep it")));
-    expect(sent("POST", "/decisions/release/resolve").map((call) => call.body?.action_id)).toEqual(["keep"]);
-    await act(async () => clearEchoes());
+    expect(sent("POST", "/decisions/time/resolve").map((call) => call.body?.action_id)).toEqual(["keep"]);
+    await act(async () => mission.publish({ ...mission.read(), needs: [] }));
     await settle();
-    expect(frame.querySelector("[data-open-need]")).toBeNull();
-    expect(frame.querySelector('[data-decision-receipt="sent"]:not([data-echo])')?.textContent).toContain("Keep it");
-    expect(frame.nextElementSibling?.getAttribute("data-line")).toBe("line_1");
+    expect(host.querySelector("[data-open-need]")).toBeNull();
   });
 
-  it("stages and submits both Room approvals together across an intervening public line", async () => {
+  it("stages and submits both room questions together across an intervening public line", async () => {
     const at = (minute: number) => new Date(Date.UTC(2030, 0, 1, 11, minute)).toISOString();
     decisions = [1, 3].map((minute) => ({
-      id: `release-${minute}`, source: "persona.internal", dedupe_key: `release-${minute}`, state_hash: "1", state: "pending",
-      resume_policy: "none", room_id: ID, created_at: at(minute), updated_at: at(minute), message: { text: `Draft ${minute}` },
-      card: { title: `Send draft ${minute}?`, actions: [{ id: "send", label: "Send it", on_pick: "release" }, { id: "keep", label: "Keep it", on_pick: "dismiss" }] },
+      id: `time-${minute}`, source: "persona.internal", dedupe_key: `time-${minute}`, state_hash: "1", state: "pending",
+      resume_policy: "wake_main", room_id: ID, created_at: at(minute), updated_at: at(minute),
+      card: { title: `Move meeting ${minute}?`, actions: [{ id: "move", label: "Move it", on_pick: "answer" }, { id: "keep", label: "Keep it", on_pick: "answer" }] },
     }));
     lines = [said(1, BOB, "A public update.", { at: at(2) })];
     await show(open({ at: at(4) }));
@@ -613,16 +611,16 @@ describe("the private side of a shared chat", () => {
     expect(first.nextElementSibling?.getAttribute("data-line")).toBe("line_1");
     expect(first.nextElementSibling?.nextElementSibling).toBe(second);
 
-    await press([...first.querySelectorAll("button[aria-pressed]")].find((one) => one.textContent?.includes("Send it")));
+    await press([...first.querySelectorAll("button[aria-pressed]")].find((one) => one.textContent?.includes("Move it")));
     await press([...second.querySelectorAll("button[aria-pressed]")].find((one) => one.textContent?.includes("Keep it")));
     expect(calls.filter(({ method, path }) => method === "POST" && path.startsWith("/decisions"))).toEqual([]);
-    expect(first.querySelector('[aria-pressed="true"]')?.textContent).toContain("Send it");
+    expect(first.querySelector('[aria-pressed="true"]')?.textContent).toContain("Move it");
     expect(second.querySelector('[aria-pressed="true"]')?.textContent).toContain("Keep it");
     expect(host.querySelectorAll('[data-testid="tray-send"]')).toHaveLength(1);
     await press(second.querySelector('[data-testid="tray-send"]'));
     expect(sent("POST", "/decisions/batch-resolve").map((call) => call.body?.items)).toEqual([[
-      { id: "release-1", action_id: "send", expected_state_hash: "1" },
-      { id: "release-3", action_id: "keep", expected_state_hash: "1" },
+      { id: "time-1", action_id: "move", expected_state_hash: "1" },
+      { id: "time-3", action_id: "keep", expected_state_hash: "1" },
     ]]);
   });
 });

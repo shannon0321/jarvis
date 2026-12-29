@@ -849,6 +849,10 @@ func (s *Service) tellRules(ctx context.Context, device, method string, params a
 func inputDelivered(res json.RawMessage) bool {
 	var r agentSendReply
 	_ = json.Unmarshal(res, &r)
+	return r.delivered()
+}
+
+func (r agentSendReply) delivered() bool {
 	return !r.InteractionHeld && r.Input.State != proto.InputHeld && r.Input.State != proto.InputExpired &&
 		r.Input.State != proto.InputUnconfirmed
 }

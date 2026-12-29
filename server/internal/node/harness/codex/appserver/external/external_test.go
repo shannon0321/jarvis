@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -170,5 +171,31 @@ func TestExternalSettingFallbackOnlyForMissingMethod(t *testing.T) {
 		if result.Cause != native || result.Deferred != (code == -32601) || (err == nil) != result.Deferred {
 			t.Fatalf("code=%d, result=%+v, error=%v", code, result, err)
 		}
+	}
+}
+
+func TestObservedMCPApprovalUsesPermissionChannel(t *testing.T) {
+	t.Parallel()
+	var req codex.CardRequest
+	if err := json.Unmarshal([]byte(`{"questions":[{"id":"mcp_tool_call_approval","question":"Run knowledge_search?", "options":[{"label":"Accept"},{"label":"Decline"}]}]}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	var ix proto.Interaction
+	lower := ObservedCard("item/tool/requestUserInput", req, &ix, nil, proto.ModeDefault)
+	if lower == nil || ix.Kind != proto.IxQuestion || len(ix.Questions) != 1 {
+		t.Fatal(ix)
+	}
+	ix = proto.Interaction{}
+	respond := ObservedCard("item/tool/requestUserInput", req, &ix, nil, proto.ModeBypass)
+	if respond == nil || ix.Kind != proto.IxPermission || len(ix.Questions) != 0 {
+		t.Fatal(ix)
+	}
+	if _, ok := respond(proto.Resolution{Allow: new(true), AnsweredBy: proto.AnsweredByAssistant}); ok {
+		t.Fatal("an assistant answered a protected choice")
+	}
+	result, ok := respond(proto.Resolution{Allow: new(true)})
+	raw, _ := json.Marshal(result)
+	if !ok || string(raw) != `{"answers":{"mcp_tool_call_approval":{"answers":["Accept"]}}}` {
+		t.Fatal(string(raw))
 	}
 }

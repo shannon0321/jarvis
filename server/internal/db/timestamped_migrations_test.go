@@ -74,3 +74,43 @@ func TestMigrationVersionAcceptsBaselineAndUTCTimestamps(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomDraftMigrationPreservesPrivateLinesAndQuestions(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "manager.sqlite"), ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, stmt := range []string{
+		`INSERT INTO rooms (id,host) VALUES ('room_a','me')`,
+		`INSERT INTO room_lines(id, room_id, kind, side_id, by_assistant, body, held, at) VALUES
+		('draft', 'room_a', 'said', 'me', 1, '{}', 'owner', persona_now()),
+		('private', 'room_a', 'said', 'me', 0, '{}', 'private', persona_now())`,
+		`INSERT INTO external_decisions (id,source,dedupe_key,state_hash,state,dispatch_status) VALUES
+		('a','persona.internal','room/room_a/draft','v','pending',''),
+		('b','persona.internal','room/room_a/older','v','completed','pending'),
+		('c','persona.internal','main/room_a/ask','v','pending','')`,
+	} {
+		if _, err := store.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sql, err := migrations.ReadFile("migrations/manager/20261229150924_retire_room_drafts.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migrateFrom(ctx, fstest.MapFS{"migrations/manager/20991231234501_replay.sql": {Data: sql}}); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	err = store.QueryRow(ctx, `SELECT
+		(SELECT held FROM room_lines WHERE id='draft')='taken' AND
+		(SELECT held FROM room_lines WHERE id='private')='private' AND
+		(SELECT state FROM external_decisions WHERE id='a')='withdrawn' AND
+		(SELECT dispatch_status FROM external_decisions WHERE id='b')='skipped' AND
+		(SELECT state FROM external_decisions WHERE id='c')='pending'`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("draft migration: %v %v", ok, err)
+	}
+}

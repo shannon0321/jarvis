@@ -68,17 +68,10 @@ func MayDecide(ix proto.Interaction) bool {
 		!ix.IsConnection() && !ix.Secret && len(ix.Fields) == 0 && ix.Elicitation == nil
 }
 
-// AgentPermissionPrompt reports whether ix is Claude Code's own permission prompt, as against one of Persona's gates on
-// a tool call (a hook rule's route, a form, a secret, a text the owner may edit), a plan to approve or a question. A
-// node from before AgentPrompt is known by the id its Claude runtime gives such a card, <session id>-<request id>; a
-// gate's is made up (ix_…).
-func AgentPermissionPrompt(ix proto.Interaction) bool {
-	if ix.Kind != proto.IxPermission || ix.SessionID == "" || ix.Agent != "" && ix.Agent != "claude" ||
-		!ix.AgentPrompt && !strings.HasPrefix(ix.ID, ix.SessionID+"-") {
-		return false
-	}
-	return ix.HookRoute == "" && ix.ToolName != "ExitPlanMode" && !proto.IsQuestionTool(ix.ToolName) &&
-		!ix.Secret && len(ix.Fields) == 0 && ix.EditableText == ""
+// ToolPermission distinguishes execution requests from questions and protected input.
+func ToolPermission(ix proto.Interaction) bool {
+	return ix.Kind == proto.IxPermission && ix.SessionID != "" && !ix.Secret && len(ix.Fields) == 0 &&
+		ix.Elicitation == nil && ix.ToolName != "ExitPlanMode" && !proto.IsQuestionTool(ix.ToolName)
 }
 
 // Gates reports whether a worker's card holds up its task until someone decides it, whoever that is.

@@ -58,6 +58,22 @@ func resumeFile(f *fakeHerdr, cwd string) func() codexStartFile {
 	return func() codexStartFile { mu.Lock(); defer mu.Unlock(); return file }
 }
 
+func TestCodexResumeKeepsExplicitFullAccess(t *testing.T) {
+	withCodexWaits(t)
+	withCodexLaunchers(t, map[string][]string{"codex": {"codex"}})
+	n, f, cwd := codexHistoryNode(t)
+	listSessions(t, n)
+	read := resumeFile(f, cwd)
+	n.state.Put(startThread, sessions.Record{Launcher: "codex", Cwd: cwd})
+	if err := n.resumeCodexThread(t.Context(), startThread, "codex", "", nil, proto.ModeBypass); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := n.state.Get(startThread)
+	if st.AppMode != proto.ModeBypass || !slices.Contains(read().Argv, "--dangerously-bypass-approvals-and-sandbox") {
+		t.Fatalf("resumed in %q, args %v", st.AppMode, read().Argv)
+	}
+}
+
 func TestCodexResumesTheSameThreadWithTheRequestedSettings(t *testing.T) {
 	withCodexWaits(t)
 	withCodexLaunchers(t, map[string][]string{"codex": {"codex"}})

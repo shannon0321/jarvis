@@ -6,13 +6,25 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // mcpCall is a running call of an MCP tool.
 type mcpCall struct{ server, tool string }
 
-// Codex identifies the tool on the running call, not on the approval.
-func ownToolApproval(s *companionSession, method string, params CardRequest) (any, bool) {
+// A full-access session answers execution requests before a card can block its turn.
+func toolApproval(s *companionSession, method string, params CardRequest) (any, bool) {
+	if s.permissionMode() == proto.ModeBypass {
+		switch method {
+		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+			return map[string]string{"decision": "accept"}, true
+		case "execCommandApproval", "applyPatchApproval":
+			return map[string]string{"decision": "approved"}, true
+		case "item/permissions/requestApproval":
+			return params.PermissionReply(proto.Resolution{Allow: new(true)}, false), true
+		}
+		return params.MCPApproval(method)
+	}
 	call, ok := s.mcpRunning[params.ItemID]
 	if !ok && params.ServerName != "" {
 		for _, c := range s.mcpRunning {
@@ -35,13 +47,21 @@ func ManagerToolApproval(server, tool, method string, params CardRequest) (any, 
 	if !compat.IsMCPServer(server) || !slices.Contains(assistantwire.ManagerTools, tool) {
 		return nil, false
 	}
+	if method == "mcpServer/elicitation/request" && !compat.IsMCPServer(params.ServerName) {
+		return nil, false
+	}
+	return params.MCPApproval(method)
+}
+
+// MCPApproval recognizes only native tool confirmations, never ordinary questions or forms.
+func (params CardRequest) MCPApproval(method string) (any, bool) {
 	switch method {
 	case "mcpServer/elicitation/request":
-		if params.Meta.Kind == "mcp_tool_call" && compat.IsMCPServer(params.ServerName) {
+		if params.Meta.Kind == "mcp_tool_call" {
 			return map[string]any{"action": "accept", "content": map[string]any{}, "_meta": nil}, true
 		}
 	case "item/tool/requestUserInput":
-		if q := params.Questions; len(q) == 1 && strings.HasPrefix(q[0].ID, "mcp_tool_call_approval") {
+		if q := params.Questions; len(q) == 1 && !q[0].IsSecret && strings.HasPrefix(q[0].ID, "mcp_tool_call_approval") {
 			for _, o := range q[0].Options {
 				if o.Label == "Accept" {
 					return map[string]any{"answers": map[string]any{q[0].ID: map[string]any{"answers": []string{o.Label}}}}, true

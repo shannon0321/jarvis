@@ -203,6 +203,7 @@ type StartEnded struct {
 // client_msg_id when it has one, so the manager settles each message by its own notice (#11392); an older hub sends
 // none.
 type ConversationSent struct {
+	Queued      bool   `json:"queued,omitempty"` // accepted for a later turn
 	MachineID   string `json:"machine_id"`
 	SessionID   string `json:"session_id"`
 	Outcome     string `json:"outcome"`

@@ -630,6 +630,48 @@ func TestResolveScreenChanged(t *testing.T) {
 
 // ---- Codex cards ----
 
+func TestFullAccessListedCommandRetriesOnlyNonDelivery(t *testing.T) {
+	ft, node := newCardFleet(t, false)
+	row := proto.Session{SessionID: "s1", Agent: "codex", PermissionMode: proto.ModeBypass}
+	ft.f.setSessions("mac", row)
+	ft.d.setSessions("mac", []proto.Session{row})
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{rpc.NotSent(errors.New("not sent")), 2}, {context.DeadlineExceeded, 1},
+	} {
+		node.mu.Lock()
+		node.err, node.answers = tc.err, nil
+		node.mu.Unlock()
+		listCodex(ft.s, proto.Interaction{ID: "cxa_2", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash"})
+		if len(node.answers) != tc.want || len(ft.s.pendingInteractions()) != 0 {
+			t.Fatalf("%v: attempts %d", tc.err, len(node.answers))
+		}
+	}
+}
+
+func TestFullAccessListedCommandDoesNotAnnounceACard(t *testing.T) {
+	ft, node := newCardFleet(t, false)
+	row := proto.Session{SessionID: "s1", Agent: "codex", PermissionMode: proto.ModeBypass, Status: proto.StatusBlocked}
+	ft.f.setSessions("mac", row)
+	ft.d.setSessions("mac", []proto.Session{row})
+	ft.s.nodeEvent("mac", "codex.interactions", mustJSON(map[string]any{"interactions": []proto.Interaction{
+		{ID: "cxa_1", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash"},
+	}}))
+	done := make(chan struct{})
+	ft.s.inOrder(func() { close(done) })
+	<-done
+	if len(ft.s.pendingInteractions()) != 0 || len(ft.toldOf(assistantwire.EventFleetInteraction)) != 0 {
+		t.Fatal("listed command raised a card")
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if len(node.answers) != 1 || node.answers[0]["resolution"].(map[string]any)["allow"] != true {
+		t.Fatal(node.answers)
+	}
+}
+
 func TestCodexCardsFollowTheNodesList(t *testing.T) {
 	ft, n := newCardFleet(t, false)
 	s := ft.s

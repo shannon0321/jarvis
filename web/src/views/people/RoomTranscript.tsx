@@ -3,10 +3,8 @@
 // marks what is on screen as read.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { useAway, useEchoes } from "../../lib/decision-echo";
-import { useDecisions } from "../../lib/decisions";
+import { useAway } from "../../lib/decision-echo";
 import { clock } from "../../lib/format";
-import { useShownManager } from "../../lib/manager-choice";
 import { useMissionPart } from "../../lib/mission-store";
 import { questionOf, saidText, markSeen, useRoomTalk } from "../../lib/room-talk";
 import { isGroup, partnerOf, personOf, useRoom } from "../../lib/rooms";
@@ -24,7 +22,7 @@ import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
 import { RoomAnswer } from "./RoomAnswer";
 import { RollCall } from "./RollCall";
 import { Strip } from "./Strip";
-import { releaseReceipts, timeline, type Block, type Row } from "./timeline";
+import { timeline, type Block, type Row } from "./timeline";
 import { useFollow } from "./use-follow";
 import "./people.css";
 
@@ -57,19 +55,15 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const session = room.session;
   const handles = useMemo((): PrivateHandles | undefined => own && session ? { mid: session.machine_id, sid: session.session_id, expandFold: own.expandFold } : undefined, [own?.expandFold, session?.machine_id, session?.session_id, Boolean(own)]);
   const awayFromTray = useAway();
-  const echoes = useEchoes();
-  const { list: decisions } = useDecisions(useShownManager());
   const needs = useMissionPart((mission) => mission.needs.filter((need) => room.state === "open" && need.chat === room.id && need.action.kind !== "room_question" && !awayFromTray(need.action)));
   const blocks = own?.blocks ?? NO_BLOCKS;
   const group = isGroup(room);
   const rows = useMemo(() => {
-    const cards = new Map(needs.map((need): [string, Block] => {
-      const id = `question:${need.action.id}`;
-      return [id, { kind: "question", id, need: need.key, ts: need.at ? new Date(need.at).toISOString() : undefined }];
+    const cards = needs.map((need): Block => ({
+      kind: "question", id: `question:${need.action.id}`, need: need.key, ts: need.at ? new Date(need.at).toISOString() : undefined,
     }));
-    for (const receipt of releaseReceipts(room.id, decisions, echoes, awayFromTray)) cards.set(receipt.id, receipt);
-    return timeline(talk.lines, [...blocks, ...cards.values()], room.me, talk.more, group);
-  }, [talk.lines, blocks, needs, room.id, room.me, talk.more, group, decisions, echoes, awayFromTray]);
+    return timeline(talk.lines, [...blocks, ...cards], room.me, talk.more, group);
+  }, [talk.lines, blocks, needs, room.me, talk.more, group]);
   // what an open question's card already says of those it waits for is not said again under the lines: that they ask their
   // person, and while the question is the latest thing said, whatever else they are at
   const waited = new Set(rows.flatMap((row) => row.kind === "ask" && row.line.ask && !row.line.ask.over ? row.line.ask.missing : []));

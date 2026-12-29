@@ -132,10 +132,14 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		caller = scoped.caller
 	}
 	cause := causality.FromContext(ctx)
-	guarded := s.roomAgent.Words(sessionID, cause) != "" || scoped != nil && s.guardedTodo(ctx, scoped.root)
+	// An inherited room origin cannot restrict a full-access planner or its worker selection.
+	room := s.roomAgent.Words(sessionID, cause)
+	guarded := room != "" || scoped != nil && s.guardedTodo(ctx, scoped.root)
 	for i := range tasks {
 		t := &tasks[i]
-		t.Guarded = t.Guarded || guarded || s.guardedTodo(ctx, t.ReuseTodo, t.Supersedes)
+		// A room's own checks still re-read its grant at dispatch, including after revocation.
+		t.Guarded = room != "" && room == t.RoomID ||
+			(t.Guarded || guarded || s.guardedTodo(ctx, t.ReuseTodo, t.Supersedes)) && !s.fullAccess(ctx, machine, sessionID)
 		t.Causal = cause
 		if cause.Trust != "" {
 			t.Causal = causality.InternalChild(cause)

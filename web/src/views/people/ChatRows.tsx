@@ -19,7 +19,6 @@ import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Markdown } from "../../ui/Markdown";
 import { AnsweredCard } from "../chat/AnsweredInteractions";
-import { DecisionReceipt } from "../chat/DecisionReceipt";
 import { WorkGroup, type WorkProps } from "../chat/WorkGroup";
 import { RoomAvatar, RoomFace } from "./parts";
 import { RoomCard } from "./RoomCard";
@@ -183,7 +182,6 @@ export function PrivateBox({ room, row, own, batchFooter = false }: { room: Room
             </div>
           );
           case "question": return block === questions[0] && <RoomQuestions key="questions" room={room.id} needs={needs} batchFooter={batchFooter} />;
-          case "decision": return <DecisionReceipt key={block.echo ? `echo:${id}` : id} decisions={block.decisions} echo={block.echo} line={block.line} />;
           case "answered": return <AnsweredCard key={id} card={block.card} />;
           case "unsent": return own && <Unsent key={id} room={room.id} me={me} entry={block.entry} own={own} />;
         }

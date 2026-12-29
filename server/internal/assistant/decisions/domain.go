@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -94,8 +95,6 @@ type RoomHost interface {
 type Dependencies struct {
 	Store func() Store
 	Host  Host
-	// Words releases the lines shared chats hold for the owner; nil: there are none.
-	Words Words
 	// Changed tells the apps the decisions changed.
 	Changed func(ctx context.Context)
 	Clock   Clock
@@ -193,6 +192,10 @@ func picked(state string, resolved *time.Time, action string) bool {
 
 // effective is the state the owner sees: a snooze that ran out is pending again.
 func effective(r managerstore.ExternalDecision, now time.Time) string {
+	// Only questions can still wait in a room, including after a rollback.
+	if (r.State == StatePending || r.State == StateSnoozed) && roomRef(r.Source, r.ExternalRef) && !strings.HasPrefix(r.DedupeKey, mainRequestKeyPrefix) {
+		return StateWithdrawn
+	}
 	if r.State == StateSnoozed && r.SnoozeUntil != nil && !now.Before(*r.SnoozeUntil) {
 		return StatePending
 	}
@@ -216,9 +219,6 @@ func view(r managerstore.ExternalDecision, now time.Time, payload bool) Decision
 	}
 	if roomRef(r.Source, r.ExternalRef) {
 		out.RoomID = r.ExternalRef
-	}
-	if held := releaseOf(r); held != nil {
-		out.RoomID, out.Message = held.Room, &Message{Text: held.Text}
 	}
 	return out
 }
@@ -407,12 +407,9 @@ func (d *Domain) List(ctx context.Context) ([]Decision, error) {
 	return out, nil
 }
 
-// supportsCustom says whether a decision accepts a free-form owner custom decision: Persona's own queued questions
-// (decision_request / ask_escalate) and external cards whose resolution relays to the main conversation. A release
-// card sends the words it shows or none.
 func supportsCustom(cur managerstore.ExternalDecision, card Card) bool {
 	if cur.Source == InternalSource {
-		return releaseOf(cur) == nil
+		return true
 	}
 	return slices.ContainsFunc(card.Actions, func(a Action) bool { return a.OnPick == PickRelayMain })
 }
@@ -463,12 +460,6 @@ func pick(tx *managerstore.DecisionTx, in ResolveRequest, now time.Time) (manage
 	switch a.OnPick {
 	case PickDismiss:
 		r.State, r.ClosedAt = StateDismissed, &now
-		if releaseOf(cur) != nil { // the words are dropped
-			r.DispatchStatus, r.DispatchedAt = deliveryPending, nil
-		}
-	case PickRelease:
-		r.State, r.ClosedAt, r.OutcomeSummary = StateCompleted, &now, answerOf(card, a.ID)
-		r.DispatchStatus, r.DispatchedAt = deliveryPending, nil
 	case PickAnswer:
 		r.State, r.ClosedAt, r.OutcomeSummary = StateCompleted, &now, answerOf(card, a.ID)
 		queueResume(&r)
@@ -543,11 +534,6 @@ func (d *Domain) Batch(ctx context.Context, in BatchRequest) (BatchResult, error
 		res, now := BatchItem{ID: item.ID}, d.now() // each at its own time: they are delivered in the order they were given
 		if e := checkPick(&item); e != nil {
 			res.Code, res.Error, res.err = e.Code, e.Error(), e
-			out.Results = append(out.Results, res)
-			continue
-		}
-		if e := d.checkRelease(ctx, st, item); e != nil {
-			res.Code, res.Error, res.Decision, res.err = e.Code, e.Error(), e.Decision, e
 			out.Results = append(out.Results, res)
 			continue
 		}
@@ -688,20 +674,14 @@ func (d *Domain) Deliver(ctx context.Context) {
 		d.d.Logf("decisions: read what is due: %v", err)
 		return
 	}
-	var dispatch, resumes, releases []managerstore.ExternalDecision
+	var dispatch, resumes []managerstore.ExternalDecision
 	for _, r := range due {
 		if r.DispatchStatus == deliveryPending && r.State == StateExecuting {
 			dispatch = append(dispatch, r)
 		}
-		if r.DispatchStatus == deliveryPending && releaseOf(r) != nil {
-			releases = append(releases, r)
-		}
 		if r.ResumeStatus == deliveryPending {
 			resumes = append(resumes, r)
 		}
-	}
-	if len(releases) > 0 {
-		d.releases(ctx, st, releases)
 	}
 	if len(dispatch) > 0 {
 		d.dispatch(ctx, st, dispatch)

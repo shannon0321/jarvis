@@ -135,10 +135,9 @@ func (d *Domain) list(ctx context.Context) (string, error) {
 
 func (d *Domain) send(ctx context.Context, session string, args json.RawMessage) (string, error) {
 	var in struct {
-		RoomID    string `json:"room_id"`
-		Text      string `json:"text"`
-		Track     string `json:"track"`
-		ShowFirst bool   `json:"show_first"`
+		RoomID string `json:"room_id"`
+		Text   string `json:"text"`
+		Track  string `json:"track"`
 	}
 	if err := decode(assistantwire.RoomSendTool, args, &in); err != nil {
 		return "", err
@@ -150,9 +149,6 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 	with := other(room)
 	if room.State != assistantwire.RoomStateOpen {
 		return "", fmt.Errorf("room_send: %s is %s, so nothing can be sent there", called(room), room.State)
-	}
-	if !in.ShowFirst && d.deps.PublicTurn(session) != "" {
-		return "", errors.New("room_send: your final text is posted to the room automatically; use show_first for owner review")
 	}
 	text := strings.TrimSpace(in.Text)
 	track := strings.TrimSpace(in.Track)
@@ -169,7 +165,12 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 	}
 	chats := d.deps.Rooms()
 	d.say(session, assistantwire.RoomWriting)
-	said, err := chats.Send(ctx, rooms.Say{Room: room.ID, Text: text, Decided: d.deps.Decided(session), ShowFirst: in.ShowFirst})
+	// An explicit reply and the automatic final answer address the same public input.
+	say := rooms.Say{Room: room.ID, Session: session, Text: text, Decided: d.deps.Decided(session)}
+	if id := d.deps.PublicTurn(session); id != "" && room.Session == session {
+		say.OnceID, say.Answers = id, rooms.AnsweredLine(id)
+	}
+	said, err := chats.Send(ctx, say)
 	switch rooms.CodeOf(err) {
 	case assistantwire.CodeRoomLineSecret:
 		return "", errors.New("room_send: these words hold a password, a key or a private path, which never leave; send them without it")
@@ -179,19 +180,13 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 	if err != nil {
 		return "", fmt.Errorf("room_send: %w", err)
 	}
-	out := prompts.RoomSent{Other: with.Name, OtherAssistant: with.Assistant, Seq: said.Seq, Away: said.Away, Held: in.ShowFirst,
+	if said.Repeated {
+		return "", errors.New("room_send: this call already has its reply")
+	}
+	out := prompts.RoomSent{Other: with.Name, OtherAssistant: with.Assistant, Seq: said.Seq, Away: said.Away,
 		Group: room.Group(), Stopped: said.Stopped}
 	for _, m := range said.Wakes {
 		out.Wakes = append(out.Wakes, m.Name)
-	}
-	if in.ShowFirst {
-		out.Replaced = d.takeBack(ctx, room.ID, "")
-		if err := d.ask(ctx, room, said.Line, text, ""); err != nil {
-			if drop := chats.Drop(ctx, said.Line); drop != nil {
-				d.deps.Logf("rooms: drop %s: %v", said.Line, drop)
-			}
-			return "", fmt.Errorf("room_send: the card for your owner could not be made (%w); nothing was sent, try again", err)
-		}
 	}
 	if track != "" {
 		answers := with.Assistant // who is to answer

@@ -271,17 +271,17 @@ func TestWritingAndReleasing(t *testing.T) {
 		t.Fatal("a repeat grew the rev")
 	}
 
-	if _, released, err := s.Release(ctx, "line_h", true, false, "owner"); err != nil || released {
+	if _, released, err := s.Release(ctx, "line_h", true, "private"); err != nil || released {
 		t.Fatalf("released from a state it is not in: %v %v", released, err)
 	}
-	got, released, err := s.Release(ctx, "line_h", true, true, "five_seconds", "owner")
-	if err != nil || !released || got.Seq != 2 || got.Held != "" || !strings.Contains(string(got.Body), `"decided":true`) {
+	got, released, err := s.Release(ctx, "line_h", true, "five_seconds", "private")
+	if err != nil || !released || got.Seq != 2 || got.Held != "" || string(got.Body) != string(held.Body) {
 		t.Fatalf("release: %+v %v %v", got, released, err)
 	}
-	if _, released, err := s.Release(ctx, "line_h", true, false, "five_seconds"); err != nil || released {
+	if _, released, err := s.Release(ctx, "line_h", true, "five_seconds"); err != nil || released {
 		t.Fatalf("released twice: %v %v", released, err)
 	}
-	if _, released, err := s.Release(ctx, "line_none", true, false, "five_seconds"); err != nil || released {
+	if _, released, err := s.Release(ctx, "line_none", true, "five_seconds"); err != nil || released {
 		t.Fatalf("released a line that is not there: %v %v", released, err)
 	}
 
@@ -328,7 +328,7 @@ func TestReceiving(t *testing.T) {
 	}
 	rev := room(t, s, ctx, roomA).Rev
 	held := said("line_1", "", member, "other words", t0)
-	held.Held, held.Todo = "owner", "todo_x"
+	held.Held, held.Todo = "private", "todo_x"
 	added, err = s.Receive(ctx, roomA, []Line{held})
 	if err != nil || len(added) != 0 || room(t, s, ctx, roomA).Rev != rev {
 		t.Fatalf("a repeat: %+v %v", added, err)

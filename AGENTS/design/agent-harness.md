@@ -41,3 +41,16 @@
 - **Reject.** Manual copying of root decisions into Worker prompts, a subtask view or Worker resume missing an
   applicable decision, an escalation that skips the adjacent role, or an external close or reopen with no
   Supervisor wake.
+
+## Full access
+
+- **Rule.** In `bypassPermissions`, execute permitted tools without asking the owner or supervisor.
+  This covers native commands, MCP, messages and task dispatch, including turns triggered by a colleague.
+  Use the room's own mode for its conversation and the worker's applied mode for its calls. A full-access
+  planner can reuse an available Agent by session or to-do ID regardless of earlier room input. An authenticated
+  owner input or answer to `decision_request` starts a fresh causal root. Keep genuine questions, protected
+  input, explicit denials and deterministic room secret checks. See the
+  [Manager replay](../../server/internal/assistant/bypass_prompts_test.go) and
+  [native requests](../../server/internal/node/harness/codex/companion_questions_test.go).
+- **Reject.** Turning a hook or external origin into an execution prompt in full access, answering a genuine
+  question automatically, treating a quoted answer as owner input, or granting full access in a lower mode.

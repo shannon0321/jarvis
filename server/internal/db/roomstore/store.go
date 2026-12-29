@@ -343,9 +343,9 @@ func checkQuestion(ctx context.Context, tx *db.Tx, l Line) error {
 	if l.Kind == assistantwire.RoomKindAsk {
 		var pending bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM room_lines q
- WHERE q.room_id=$1 AND q.side_id=$2 AND q.kind='ask' AND q.held<>'taken' AND ($4<>'owner' OR q.held<>'owner') AND q.id<>$3
+ WHERE q.room_id=$1 AND q.side_id=$2 AND q.kind='ask' AND q.held='' AND q.id<>$3
  AND NOT EXISTS (SELECT 1 FROM room_lines e WHERE e.room_id=q.room_id AND e.kind='event'
- AND json_extract(e.body,'$.what')='closed' AND json_extract(e.body,'$.ask')=q.id))`, l.Room, l.Side, l.ID, l.Held).Scan(&pending); err != nil {
+ AND json_extract(e.body,'$.what')='closed' AND json_extract(e.body,'$.ask')=q.id))`, l.Room, l.Side, l.ID).Scan(&pending); err != nil {
 			return err
 		}
 		if pending {
@@ -453,10 +453,8 @@ func (s Store) Follow(ctx context.Context, room, side string, lines []Line) ([]L
 	return added, err
 }
 
-// Release lets a line held for one of from go: numbered when number, and when decided its body says that the owner
-// decided it: decided of a said line, person of an answer. It answers the line as it is now and whether this call
-// released it.
-func (s Store) Release(ctx context.Context, id string, number, decided bool, from ...string) (Line, bool, error) {
+// Release lets an owner's line leave once from one of the allowed states.
+func (s Store) Release(ctx context.Context, id string, number bool, from ...string) (Line, bool, error) {
 	var out Line
 	released := false
 	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
@@ -465,16 +463,9 @@ func (s Store) Release(ctx context.Context, id string, number, decided bool, fro
 		if err != nil || !found || l.Held == "" || !slices.Contains(from, l.Held) {
 			return err
 		}
-		if err := checkQuestion(ctx, tx, l); err != nil {
-			return err
-		}
 		set := `held = ''`
 		if number {
 			set += `, seq = ` + next
-		}
-		if decided {
-			set += `, body = CASE kind WHEN 'said' THEN json_set(body, '$.decided', json('true'))
-				WHEN 'answer' THEN json_set(body, '$.person', json('true')) ELSE body END`
 		}
 		if _, err := tx.Exec(ctx, `UPDATE room_lines SET `+set+` WHERE id = $1 AND room_id = $2`, id, l.Room); err != nil {
 			return err
@@ -575,7 +566,7 @@ func (s Store) Page(ctx context.Context, room string, before int64, limit int) (
 		return lines, more, nil
 	}
 	here, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NULL AND held <> $2
-		AND kind <> 'answer' ORDER BY rowid DESC LIMIT $3`, room, HeldTaken, limit)
+		AND (by_assistant=0 OR held='') AND kind <> 'answer' ORDER BY rowid DESC LIMIT $3`, room, HeldTaken, limit)
 	if err != nil {
 		return nil, false, err
 	}

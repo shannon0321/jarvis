@@ -1333,7 +1333,6 @@ func wireExternalDecisionRefs(t *testing.T, add wireAdder, now time.Time) {
 			"/decisions/0/inbox_item_id": row.InboxItemID, "/decisions/0/payload": nil, "/decisions/1/id": unlinked.ID,
 			"/decisions/1/todo_id": nil, "/decisions/1/external_ref": nil, "/decisions/1/inbox_item_id": nil},
 		"server/internal/assistant/decisions/http.go: RegisterRoutes")
-	addReleaseCardSample(t, add, now)
 }
 
 type wireAdder func(string, string, string, string, json.RawMessage, map[string]any, ...string)
@@ -1944,38 +1943,4 @@ func groupWireSamples(add func(file, name, description, decoder string, input js
 		map[string]any{"/rooms/1/group/sides/0": alice, "/rooms/1/group/people/0/name": "Carol", "/rooms/1/group/people/0/team": "Billing",
 			"/rooms/1/others/0/doing":      "asking",
 			"/rooms/1/lines/0/body/if_yes": "Start at 22:00"}, types, shape)
-}
-
-// addReleaseCardSample is the card of words a shared chat's conversation held for the owner, as the decisions route lists
-// it.
-func addReleaseCardSample(t *testing.T, add func(file, name, description, decoder string, input json.RawMessage, fields map[string]any, sources ...string), now time.Time) {
-	t.Helper()
-	store, err := managerstore.Open(t.Context(), dbtest.Path(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(store.Close)
-	const room, line = "room_0123456789abcdef01234567", "line_0123456789abcdef01234567"
-	card, err := json.Marshal(decisions.Card{Title: "Send this to Bob?", Summary: "Let's keep 22:00.", Category: "permission", Recommend: "send",
-		Actions: []decisions.Action{{ID: "send", Label: "Send", Style: "primary", OnPick: decisions.PickRelease},
-			{ID: "keep", Label: "Don't send", Style: "secondary", OnPick: decisions.PickDismiss}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := managerstore.ExternalDecision{ID: "example-release", Source: decisions.InternalSource, DedupeKey: "room/" + room + "/" + line,
-		StateHash: "example-revision", State: decisions.StatePending, Epoch: 1, Card: card, ResumePolicy: decisions.ResumeNone,
-		ExternalRef: room, Payload: json.RawMessage(`{"release":{"room":"` + room + `","line":"` + line + `","text":"Let's keep 22:00."}}`),
-		CreatedAt: now, UpdatedAt: now}
-	if err := store.DecisionTransaction(t.Context(), func(tx *managerstore.DecisionTx) error { return tx.InsertDecision(row) }); err != nil {
-		t.Fatal(err)
-	}
-	mux := http.NewServeMux()
-	decisions.New(decisions.Dependencies{Store: func() decisions.Store { return store }}).RegisterRoutes(
-		func(route string, handler http.HandlerFunc) { mux.Handle(route, handler) })
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/decisions", nil))
-	add("interactions", "external_decision_release", "A release card names its chat and the exact words; its send releases them and wakes no model.",
-		"external_decisions", wireBody(t, w, http.StatusOK),
-		map[string]any{"/decisions/0/room_id": room, "/decisions/0/message/text": "Let's keep 22:00.", "/decisions/0/card/actions/0/on_pick": "release"},
-		"server/internal/assistant/decisions/release.go")
 }

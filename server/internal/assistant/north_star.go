@@ -232,7 +232,7 @@ func (s *Service) ConversationSent(ctx context.Context, r ConversationSent) {
 	}
 	if outcome == outcomeFailed {
 		s.ownerNotSent(r.MachineID, r.SessionID, r.ClientMsgID)
-	} else {
+	} else if outcome == outcomeOK && !r.Queued {
 		s.settleCausalInput(context.WithoutCancel(ctx), r.MachineID, r.SessionID, r.ClientMsgID, true)
 	}
 	s.recordSend(r.MachineID, r.SessionID, "resume", originApp, false, outcome, r.Code, r.Error)

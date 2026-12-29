@@ -66,7 +66,7 @@ func (d *Domain) Ask(ctx context.Context, in Asking) (Confirm, error) {
 	}
 	body, _ := json.Marshal(assistantwire.RoomAskBody{Question: question, IfYes: ifYes, People: people,
 		Until: d.now().Add(time.Duration(hours) * time.Hour)})
-	return d.confirm(ctx, r, me, roomstore.Line{Room: r.ID, Kind: assistantwire.RoomKindAsk, Side: me, Body: body}, "", in.ShowFirst)
+	return d.confirm(ctx, r, me, roomstore.Line{Room: r.ID, Kind: assistantwire.RoomKindAsk, Side: me, Body: body}, "")
 }
 
 // Answer is our side's answer to a question that asks us. A question that is over takes none.
@@ -96,13 +96,12 @@ func (d *Domain) Answer(ctx context.Context, in Answering) (Confirm, error) {
 		return Confirm{}, badRequest(errors.New("the question does not ask us"))
 	}
 	body, _ := json.Marshal(assistantwire.RoomAnswerBody{Ask: in.Ask, Yes: in.Yes, Note: note, Person: in.Person})
-	return d.confirm(ctx, r, me, roomstore.Line{Room: r.ID, Kind: assistantwire.RoomKindAnswer, Side: me, Body: body}, in.Ask,
-		in.ShowFirst)
+	return d.confirm(ctx, r, me, roomstore.Line{Room: r.ID, Kind: assistantwire.RoomKindAnswer, Side: me, Body: body}, in.Ask)
 }
 
 // confirm writes a question or an answer of our assistant and says what holds now of the question ask, "" for the line
 // itself.
-func (d *Domain) confirm(ctx context.Context, r roomstore.Room, me string, line roomstore.Line, ask string, showFirst bool) (Confirm, error) {
+func (d *Domain) confirm(ctx context.Context, r roomstore.Room, me string, line roomstore.Line, ask string) (Confirm, error) {
 	id, err := d.newID(linePrefix)
 	if err != nil {
 		return Confirm{}, err
@@ -111,7 +110,7 @@ func (d *Domain) confirm(ctx context.Context, r roomstore.Room, me string, line 
 		id = eventID(r.ID, "answer:"+me+":"+ask)
 	}
 	line.ID, line.At, line.Assistant = id, d.now(), true
-	said, err := d.utter(ctx, r, me, line, showFirst)
+	said, err := d.utter(ctx, r, me, line)
 	if err != nil {
 		return Confirm{}, err
 	}
@@ -121,9 +120,6 @@ func (d *Domain) confirm(ctx context.Context, r roomstore.Room, me string, line 
 	}
 	if ask == "" {
 		ask = id
-		if showFirst {
-			lines = append(lines, line) // the owner holds it back
-		}
 	}
 	out := Confirm{Said: said}
 	if q := find(questions(lines, r.People), ask); q != nil {

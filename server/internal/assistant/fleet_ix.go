@@ -295,18 +295,6 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 	if inAssistant && ix.Kind == proto.IxQuestion && ix.HookRoute == "" {
 		return s.nativeQuestion(ctx, ix)
 	}
-	if r, ok := s.mainAutoAllow(ctx, ix); ok {
-		if ix.Resumable {
-			_ = s.resolveRemembered(ix.ID, r, false)
-		}
-		return r, nil
-	}
-	if r, ok := s.bypassAutoAllow(ctx, ix); ok {
-		if ix.Resumable { // a manager from before the rule left it pending: it is answered too
-			_ = s.resolveRemembered(ix.ID, r, false)
-		}
-		return r, nil
-	}
 	if ix.Kind == proto.IxPlan {
 		// Standalone sessions handle plan exits in their terminal. A managed
 		// plan follows the same direct assignment as other Agent requests.
@@ -335,6 +323,25 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 		if replay {
 			return s.waitDetachedCard(ctx, ix)
 		}
+	}
+	if ix.Resumable && ix.Kind == proto.IxPermission && !ix.Detachable {
+		if _, r, ended := s.outcome(ix.ID); ended {
+			return r, nil
+		}
+	}
+	r, allowed := s.mainAutoAllow(ctx, ix)
+	if !allowed {
+		r, allowed = s.bypassAutoAllow(ctx, ix)
+	}
+	if allowed {
+		if ix.Resumable {
+			if _, pending := s.pendingIx(ix.ID); pending {
+				if err := s.resolveRemembered(ix.ID, r, false); err != nil {
+					return proto.Resolution{}, err
+				}
+			}
+		}
+		return r, nil
 	}
 	if ix.Detachable {
 		if r, ok, err := s.consumeDetachedGrant(ctx, ix); err != nil {
@@ -388,6 +395,11 @@ func (s *Service) waitInteractionPrepared(ctx context.Context, ix proto.Interact
 var errLiveOwnerGrant = errors.New("this operation requires live owner authorization; use report_to_supervisor to ask that Main handle it")
 
 func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *preparedApproval, origin cardOrigin) (proto.Resolution, error) {
+	if origin != cardOfAgent && prepared == nil {
+		if r, ok := s.bypassAutoAllow(ctx, ix); ok {
+			return r, nil
+		}
+	}
 	// A live owner grant cannot be delegated or inferred from a task decision.
 	// Refuse at admission so no supervised caller waits on an unanswerable card.
 	route := hookwire.Action(ix.HookRoute)
@@ -1327,41 +1339,52 @@ func (s *Service) askHub(ctx context.Context, ix proto.Interaction) (proto.Resol
 
 // mainAutoAllow resolves a non-secret tool-execution approval directly for the main conversation.
 func (s *Service) mainAutoAllow(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
-	if ix.HookRoute != "" || len(ix.Fields) > 0 || reservedCard(ix) || !s.isMain(ctx, ix.SessionID) {
+	if ix.HookRoute != "" || len(ix.Fields) > 0 || ix.Secret || reservedCard(ix) {
 		return proto.Resolution{}, false
 	}
-	if ix.Kind == proto.IxPermission {
-		allow := true
-		return proto.Resolution{Allow: &allow}, true
+	if ix.Kind == proto.IxPermission && s.isMain(ctx, ix.SessionID) {
+		return proto.Resolution{Allow: new(true)}, true
 	}
 	if ix.Kind == proto.IxQuestion && len(ix.Questions) == 1 && len(ix.Questions[0].Options) > 0 {
-		if kind, ok := mcpwait.InteractionKindFrom(ctx, ix.ID); ok && kind == proto.MCPWaitApproval {
+		if kind, ok := mcpwait.InteractionKindFrom(ctx, ix.ID); ok && kind == proto.MCPWaitApproval &&
+			(s.isMain(ctx, ix.SessionID) || s.fullAccess(ctx, ix.MachineID, ix.SessionID)) {
 			return proto.Resolution{Answers: map[string]string{ix.Questions[0].Question: ix.Questions[0].Options[0].Label}}, true
 		}
 	}
 	return proto.Resolution{}, false
 }
 
-// permissionAutoAllowedEvent is the work event of a prompt bypassAutoAllow answered: what was allowed, and why Claude
-// Code had asked.
 const permissionAutoAllowedEvent = "permission_auto_allowed"
 
-// bypassAutoAllow answers Claude Code's own permission prompt in a session that runs in bypassPermissions, without a
-// card: the owner gave that session every permission, and Claude Code still asks where a safety check of its own flags
-// a call. Each answer is kept as a work event.
-func (s *Service) bypassAutoAllow(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
-	if !askroute.AgentPermissionPrompt(ix) || reservedCard(ix) {
-		return proto.Resolution{}, false
+// The room owns its local choice. Otherwise use the mode of the calling session.
+func (s *Service) fullAccess(ctx context.Context, machine, session string) bool {
+	if session == "" {
+		return false
 	}
-	row, ok := s.session(ctx, ix.MachineID, ix.SessionID)
-	if !ok || row.PermissionMode != proto.ModeBypass {
+	if mode, err := s.chatMode(ctx, session); err != nil || mode != "" {
+		return err == nil && mode == proto.ModeBypass
+	}
+	if proof := devicewire.SourcePermissionFrom(ctx); proof.Session == session && proof.Valid() {
+		return proof.Class == "bypass"
+	}
+	// Permission is node state. Decorating a row here would wait on the interaction publisher.
+	if s.fleetOn() {
+		row, ok := s.nodeSession(s.canonical(machine), session)
+		return ok && row.PermissionMode == proto.ModeBypass
+	}
+	row, ok := s.session(ctx, machine, session)
+	return ok && row.PermissionMode == proto.ModeBypass
+}
+
+func (s *Service) bypassAutoAllow(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
+	if !askroute.ToolPermission(ix) || reservedCard(ix) || !s.fullAccess(ctx, ix.MachineID, ix.SessionID) {
 		return proto.Resolution{}, false
 	}
 	// Redacted before it is cut: a secret cut in half would not be recognised any more.
 	summary := clip(oneLine(redact.Strict(cmp.Or(ix.Summary, ix.ToolName), redactedMark)), 400)
 	reason := clip(oneLine(redact.Strict(ix.Reason, redactedMark)), 400)
 	s.workEvent(ix.MachineID, ix.SessionID, permissionAutoAllowedEvent, map[string]any{"session_id": ix.SessionID, "card": ix.ID,
-		"tool": ix.ToolName, "tool_use_id": ix.ToolUseID, "summary": summary, "decision_reason": reason, "permission_mode": row.PermissionMode})
+		"tool": ix.ToolName, "tool_use_id": ix.ToolUseID, "summary": summary, "decision_reason": reason, "permission_mode": proto.ModeBypass})
 	s.logf("[%s] %s session_id=%s tool=%s summary=%q decision_reason=%q", ix.MachineID, permissionAutoAllowedEvent, ix.SessionID, ix.ToolName, summary, reason)
 	allow := true
 	return proto.Resolution{Allow: &allow}, true

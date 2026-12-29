@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver/external"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -32,7 +33,12 @@ func (c *codexRemote) request(m codexMessage) {
 		return // a blocked Agent folder (agentdirs.go): no card; an observer never answers, Codex's own client decides
 	}
 	r.Command = unwrapShell(r.Command)
-	response := external.ObservedCard(m.Method, r, &ix, paths)
+	var mode string
+	if m.Method == "item/tool/requestUserInput" {
+		meta := c.n.metaOf(ix.SessionID)
+		mode = codex.PermissionMode(meta.mode, meta.sandbox)
+	}
+	response := external.ObservedCard(m.Method, r, &ix, paths, mode)
 	if response == nil {
 		return
 	}

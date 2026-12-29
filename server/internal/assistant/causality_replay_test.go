@@ -80,15 +80,24 @@ func TestCausalReplayAcrossManagerRestart(t *testing.T) {
 		}
 	}
 	drain(s)
-	s.recordDirectOwnerInput(assistantwire.UserSpokeParams{MachineID: "server", SessionID: "conv1", ClientMsgID: "owner-joins", Text: "Continue"})
-	restarted := newManager()
-	if got, err := restarted.causal.ForToolCall(ctx, "server", "conv1"); err != nil || got != auto {
-		t.Fatalf("mixed turn after restart = %+v, %v; want %+v", got, err, auto)
-	}
 	for _, session := range []string{"conv1", "unknown"} {
-		if _, allowed, err := restarted.causal.AdmitRuleWork(ctx, "server", session); err != nil || allowed {
+		if _, allowed, err := s.causal.AdmitRuleWork(ctx, "server", session); err != nil || allowed {
 			t.Fatalf("rule admission for %s = %t, %v", session, allowed, err)
 		}
+	}
+	s.recordDirectOwnerInput(assistantwire.UserSpokeParams{MachineID: "server", SessionID: "conv1", ClientMsgID: "owner-joins", Text: "Continue"})
+	if got, err := s.causal.ForToolCall(ctx, "server", "conv1"); err != nil || got != auto {
+		t.Errorf("owner input took effect before delivery: %+v, %v", got, err)
+	}
+	s.ConversationSent(ctx, ConversationSent{MachineID: "server", SessionID: "conv1", ClientMsgID: "owner-joins", Outcome: assistantwire.ConversationFailed})
+	if got, err := st.CausalState(ctx, "server", "conv1"); err != nil || !got.Active || causality.FromLineage(got.CausalLineage) != auto {
+		t.Fatalf("failed owner input lost its predecessor: %+v, %v", got, err)
+	}
+	s.recordDirectOwnerInput(assistantwire.UserSpokeParams{MachineID: "server", SessionID: "conv1", ClientMsgID: "owner-retry", Text: "Continue"})
+	s.ConversationSent(ctx, ConversationSent{MachineID: "server", SessionID: "conv1", ClientMsgID: "owner-retry", Outcome: assistantwire.ConversationDelivered})
+	restarted := newManager()
+	if got, err := restarted.causal.ForToolCall(ctx, "server", "conv1"); err != nil || got != (hookwire.CausalContext{RootID: "own:owner-retry", Trust: hookwire.TrustOwner}) {
+		t.Fatalf("owner turn after restart = %+v, %v", got, err)
 	}
 	if got, err := restarted.causal.ForToolCall(ctx, "server", "unknown"); err != nil || got.Trust != hookwire.TrustInternal {
 		t.Fatalf("legacy tools = %+v, %v", got, err)
@@ -106,11 +115,27 @@ func TestCausalReplayAcrossManagerRestart(t *testing.T) {
 		got != (hookwire.CausalContext{}) {
 		t.Fatalf("opening for a different child = %+v, %v", got, err)
 	}
+	if err := restarted.causal.Admit(ctx, "server", "conv1", "outside", initial); err != nil {
+		t.Fatal(err)
+	}
+	restarted.recordDirectOwnerInput(assistantwire.UserSpokeParams{MachineID: "server", SessionID: "conv1", ClientMsgID: "owner-new", Text: "New work"})
+	restarted.ConversationSent(ctx, ConversationSent{MachineID: "server", SessionID: "conv1", ClientMsgID: "owner-new", Outcome: assistantwire.ConversationDelivered, Queued: true})
+	if got, err := restarted.causal.ForToolCall(ctx, "server", "conv1"); err != nil || got.Trust != hookwire.TrustExternalUntrusted {
+		t.Fatalf("queued input changed the active turn: %+v %v", got, err)
+	}
+	restarted.recordDirectOwnerInput(assistantwire.UserSpokeParams{MachineID: "server", SessionID: "conv1", ClientMsgID: "second", Text: "More work"})
 	restarted.nodeEvent("server", proto.EventTurnEnded, mustJSON(proto.TurnBoundary{SessionID: "conv1", Turn: 1}))
 	drain(restarted)
-	restarted.recordDirectOwnerInput(assistantwire.UserSpokeParams{MachineID: "server", SessionID: "conv1", ClientMsgID: "owner-new", Text: "New work"})
+	restarted.nodeEvent("server", proto.EventTurnStarted, mustJSON(proto.TurnBoundary{SessionID: "conv1", Turn: 2, ClientMessageID: "owner-new"}))
+	drain(restarted)
 	if got, err := restarted.causal.ForToolCall(ctx, "server", "conv1"); err != nil || got != (hookwire.CausalContext{RootID: "own:owner-new", Trust: hookwire.TrustOwner}) {
 		t.Fatalf("new owner turn = %+v, %v", got, err)
+	}
+	restarted.nodeEvent("server", proto.EventTurnEnded, mustJSON(proto.TurnBoundary{SessionID: "conv1", Turn: 2}))
+	restarted.nodeEvent("server", proto.EventTurnStarted, mustJSON(proto.TurnBoundary{SessionID: "conv1", Turn: 3, ClientMessageID: "second"}))
+	drain(restarted)
+	if got, err := restarted.causal.ForToolCall(ctx, "server", "conv1"); err != nil || got.RootID != "own:second" || got.Trust != hookwire.TrustOwner {
+		t.Fatalf("second queued owner input = %+v %v", got, err)
 	}
 	if err := restarted.call(ctx, "server", DeviceAssistantSend, map[string]any{
 		"session_id": "conv1", "once_id": "xa2a-xa2a_demo-1", "text": "Reply from an external peer",
@@ -118,7 +143,7 @@ func TestCausalReplayAcrossManagerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, err := restarted.causal.ForToolCall(ctx, "server", "conv1"); err != nil ||
-		got != (hookwire.CausalContext{RootID: "own:owner-new", Trust: hookwire.TrustExternalUntrusted}) {
+		got != (hookwire.CausalContext{RootID: "own:second", Trust: hookwire.TrustExternalUntrusted}) {
 		t.Fatalf("peer reply did not taint the joined turn: %+v, %v", got, err)
 	}
 }

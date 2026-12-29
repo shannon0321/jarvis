@@ -12,6 +12,10 @@ import (
 )
 
 func questionServer(t *testing.T) (*appFixture, <-chan proto.Interaction, chan<- proto.Resolution) {
+	return questionServerMode(t, proto.ModeDefault)
+}
+
+func questionServerMode(t *testing.T, mode string) (*appFixture, <-chan proto.Interaction, chan proto.Resolution) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	t.Cleanup(cancel)
@@ -39,7 +43,7 @@ func questionServer(t *testing.T) (*appFixture, <-chan proto.Interaction, chan<-
 	}
 	go app.startedThread()
 	var started struct{ Session proto.Session }
-	callFixture(t, ctx, node, "session.start", map[string]string{"launcher": "codex"}, &started)
+	callFixture(t, ctx, node, "session.start", map[string]string{"launcher": "codex", "permission_mode": mode}, &started)
 	app.onThread("turn/started", map[string]any{"turn": map[string]string{"id": "active"}})
 	return app, cards, answers
 }
@@ -198,5 +202,36 @@ func TestManagedCodexLaunchPrefersDecisionTools(t *testing.T) {
 		if !strings.Contains(args, word) {
 			t.Errorf("missing %q", word)
 		}
+	}
+}
+
+func TestFullAccessApprovesToolsButLeavesQuestionsOpen(t *testing.T) {
+	t.Parallel()
+	app, cards, answers := questionServerMode(t, proto.ModeBypass)
+	for _, tc := range []struct{ method, params, want string }{
+		{"item/commandExecution/requestApproval", `{"itemId":"run","command":"pwd"}`, "accept"},
+		{"item/tool/requestUserInput", `{"itemId":"search","questions":[{"id":"mcp_tool_call_approval","question":"Run knowledge_search?","options":[{"label":"Accept"},{"label":"Decline"}]}]}`, "Accept"},
+		{"mcpServer/elicitation/request", `{"itemId":"mcp","serverName":"persona","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"name":"knowledge_search"}}}`, "accept"},
+	} {
+		var params map[string]any
+		if err := json.Unmarshal([]byte(tc.params), &params); err != nil {
+			t.Fatal(err)
+		}
+		params["threadId"], params["turnId"] = "thread-main", "active"
+		answers <- proto.Resolution{Dismiss: true}
+		app.write(map[string]any{"id": tc.method, "method": tc.method, "params": params})
+		if reply := app.receive(""); !strings.Contains(string(reply.Result), tc.want) || len(cards) != 0 {
+			t.Fatalf("%s: result %s, cards %d", tc.method, reply.Result, len(cards))
+		}
+		<-answers
+	}
+	app.write(map[string]any{"id": "question", "method": "item/tool/requestUserInput", "params": map[string]any{
+		"threadId": "thread-main", "itemId": "choice", "questions": []any{map[string]any{"id": "format", "question": "Which format?"}}}})
+	if ix := nextQuestionCard(t, cards); ix.Kind != proto.IxQuestion {
+		t.Fatalf("question became %s", ix.Kind)
+	}
+	answers <- proto.Resolution{Answers: map[string]string{"Which format?": "CSV"}}
+	if reply := app.receive(""); !strings.Contains(string(reply.Result), "CSV") {
+		t.Fatal(string(reply.Result))
 	}
 }
