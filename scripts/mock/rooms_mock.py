@@ -206,6 +206,10 @@ class Rooms:
         for key in ("agreed", "closed_by", "session", "away_since"):
             if room.get(key):
                 row[key] = room[key]
+        if room["state"] == "open":
+            row["default_permission_mode"] = "default"
+            if room.get("permission_mode"):
+                row["permission_mode"] = room["permission_mode"]
         if room["muted"]:
             row["muted"] = True
         doing = [{"side": side, "doing": what} for side, what in room["now"].items() if what]
@@ -483,6 +487,8 @@ class Rooms:
                 room["seen"] = max(room["seen"], body["seen"])
             if isinstance(body.get("muted"), bool):
                 room["muted"] = body["muted"]
+            if "permission_mode" in body:
+                room["permission_mode"] = body["permission_mode"]
         self.push()
         return h.send_json({})
 
@@ -577,6 +583,7 @@ def register(d):
     rooms = Rooms(d.hub)
     one = r"/api/v1/rooms/(?P<id>room_[0-9a-zA-Z_]+)"
     d.feature("rows_v1")
+    d.feature("room_permission_mode_v1")
     d.hello(rooms.hello)
     d.route("GET", "/api/v1/rows", rooms.read_rows)
     d.route("GET", "/api/v1/endpoints", rooms.endpoints)

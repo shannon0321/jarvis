@@ -913,6 +913,9 @@ export interface RoomRow {
   agreed?: string[];
   closed_by?: "me" | "them";
   expires_at?: string;
+  /** The owner's choice for this room. An open room advertises the inherited mode separately. */
+  permission_mode?: string;
+  default_permission_mode?: string;
   /** My assistant's conversation for this chat, once it is there. */
   session?: { machine_id: string; session_id: string };
   /** Grows with every change of what its lines say. */

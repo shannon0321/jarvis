@@ -261,6 +261,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.settingsChanged(ctx)
+	if in.Launcher != "" || in.DefaultPermissionMode != "" && in.DefaultPermissionMode != before.DefaultPermissionMode {
+		s.rooms.DefaultChanged()
+	}
 	if in.Notes != nil {
 		s.refreshInstructions(ctx)
 	}

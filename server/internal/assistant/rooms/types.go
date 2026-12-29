@@ -45,6 +45,7 @@ type Store interface {
 	SetSession(ctx context.Context, room, session string) error
 	SetHeard(ctx context.Context, room string, seq int64) error
 	SetSeen(ctx context.Context, room string, seq int64) (bool, error)
+	SetPermissionMode(ctx context.Context, room, mode string) error
 	SetMuted(ctx context.Context, room string, muted bool) (bool, error)
 
 	// Write adds a line of this side once, by its id, and numbers it when number (the host does). It answers the line as
@@ -117,7 +118,9 @@ type Dependencies struct {
 	// Revoke ends the hub's credential of the link of a room this side hosts. It is called until it succeeds.
 	Revoke func(ctx context.Context, room string) error
 	// Changed says that the rows read differently.
-	Changed func()
+	Changed               func()
+	DefaultPermissionMode func(context.Context) (string, error)
+	ApplyPermissionMode   func(ctx context.Context, session string) error
 	// Where is the computer our conversation session runs on.
 	Where func(ctx context.Context, session string) (machine string)
 	// Manager is this assistant's id on its hub, which an invitation names.

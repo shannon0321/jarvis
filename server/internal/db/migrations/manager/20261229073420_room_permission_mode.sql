@@ -1,0 +1,1 @@
+ALTER TABLE rooms ADD COLUMN permission_mode TEXT NOT NULL DEFAULT '';

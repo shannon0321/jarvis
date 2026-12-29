@@ -697,7 +697,7 @@ func (c roomConversations) Look(ctx context.Context, session string) roomagent.S
 // Start opens a chat's conversation under id, in the assistant's directory with its instructions, named after the chat.
 func (c roomConversations) Start(ctx context.Context, id string, m roomagent.Message) (string, error) {
 	sess, err := c.s.startConversation(c.s.roomTurn(ctx, m), startParams{Text: m.Text, Source: &m.Source, Origin: OriginRoom,
-		NewSessionID: id, PermissionMode: proto.ModeDefault})
+		NewSessionID: id})
 	if err != nil {
 		return "", err
 	}
@@ -730,11 +730,21 @@ var chatModeCalls = map[string]bool{DeviceAssistantSend: true, DeviceSessionSend
 	proto.MethodSessionSendUnseen: true, proto.MethodSessionSteer: true, assistantwire.DeviceAssistantAnswerAgain: true,
 	"session.modes": true, "session.start": true, "session.resume": true}
 
-// fixChatMode keeps a shared chat's conversation in the default permission mode, whatever the call names: a
-// colleague's words are behind its turns, so a command, a write or a fetch of the CLI's own asks the owner.
-func (s *Service) fixChatMode(ctx context.Context, method string, params map[string]any) bool {
+// chatMode is the local owner's policy. A historical room session with no live room stays restricted.
+func (s *Service) chatMode(ctx context.Context, id string) (string, error) {
+	if room, ok := s.roomAgent.RoomOf(id); ok {
+		return s.rooms.PermissionMode(ctx, room)
+	}
+	if id != "" && s.isRoomConversation(ctx, id) {
+		return proto.ModeDefault, nil
+	}
+	return "", nil
+}
+
+// applyChatMode keeps an app send, model pick or relay from overriding the room's policy.
+func (s *Service) applyChatMode(ctx context.Context, method string, params map[string]any) (bool, error) {
 	if !chatModeCalls[method] {
-		return false
+		return false, nil
 	}
 	var id string
 	for _, key := range []string{"session_id", "new_session_id", "resume_session_id"} {
@@ -742,23 +752,29 @@ func (s *Service) fixChatMode(ctx context.Context, method string, params map[str
 			break
 		}
 	}
-	if !s.chatConversation(ctx, id) {
-		return false
+	mode, err := s.chatMode(ctx, id)
+	if err != nil || mode == "" {
+		return false, err
 	}
-	params["permission_mode"] = proto.ModeDefault
-	return true
+	params["permission_mode"] = mode
+	return true, nil
 }
 
-// fixChatModeRaw is fixChatMode for a call of the app's, as the hub relays it.
-func (s *Service) fixChatModeRaw(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, bool) {
+// chatModeParams applies the same policy to the app's calls relayed by the hub.
+func (s *Service) chatModeParams(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+	if !chatModeCalls[method] {
+		return nil, nil
+	}
 	var params map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	if !chatModeCalls[method] || dec.Decode(&params) != nil || !s.fixChatMode(ctx, method, params) {
-		return nil, false
+	if err := dec.Decode(&params); err != nil {
+		return nil, err
 	}
-	out, err := json.Marshal(params)
-	return out, err == nil
+	if changed, err := s.applyChatMode(ctx, method, params); !changed || err != nil {
+		return nil, err
+	}
+	return json.Marshal(params)
 }
 
 // chatConversation: id is the conversation of a chat shared with a colleague, now or once.

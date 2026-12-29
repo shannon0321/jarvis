@@ -1,4 +1,8 @@
 {
+  "permission_header": "{assistant}’s permissions in this chat",
+  "permission_label": "{assistant}’s permissions in this chat, {mode}",
+  "permission_inherit": "Follow settings",
+  "permission_full_warning": "{assistant} can edit files and run commands without asking, even when a colleague sends the message.",
   "pair": "{person} & {assistant}",
   "all_people": "All {count} people",
   "invitation": "Invitation",

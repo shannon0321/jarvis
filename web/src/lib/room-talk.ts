@@ -312,6 +312,7 @@ export const sendAnyway = (room: string, line: string) => act(room, `/lines/${en
 export const agreeRoom = (room: string) => act(room, "/agree");
 /** "The words differ", taking an invitation back, disconnecting, or removing a closed chat (ask first). */
 export const leaveRoom = (room: string) => act(room, "/leave");
+export const setRoomPermission = (room: string, mode: string) => api<unknown>(roomPath(room), { method: "PATCH", json: { permission_mode: mode } });
 export const setRoomMuted = (room: string, muted: boolean) => api<unknown>(roomPath(room), { method: "PATCH", json: { muted } });
 
 const seen = new Map<string, number>();

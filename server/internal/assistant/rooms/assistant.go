@@ -394,7 +394,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		turn.Owner = ownersTurn(told, me)
 	}
 	var freed int
-	d.with(room, func(l *live) { freed = l.freed })
+	d.with(room, func(l *live) { freed, l.modeChanged = l.freed, false })
 	session, err := d.deps.Tell(ctx, turn)
 	if errors.Is(err, ErrBusy) && r.Session != "" {
 		d.with(room, func(l *live) { l.busy = l.freed == freed })
@@ -415,6 +415,14 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	if session != r.Session {
 		if err := st.SetSession(ctx, room, session); err != nil {
 			d.deps.Logf("rooms: %s: %v", room, err)
+			return
+		}
+		var changed bool
+		d.with(room, func(l *live) { changed = l.modeChanged })
+		if changed {
+			if err := d.deps.ApplyPermissionMode(ctx, session); err != nil {
+				d.deps.Logf("rooms: %s: %v", room, err)
+			}
 		}
 		d.touched()
 	}

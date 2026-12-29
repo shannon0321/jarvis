@@ -330,8 +330,14 @@ func TestAChatsCredentialReachesItsChatAlone(t *testing.T) {
 			t.Errorf("%s: %d %s, want %s", what, status, code, c.want)
 		}
 	}
-	for _, path := range []string{"/api/v1/assistant", "/api/v1/rooms/" + bobRoom + "/lines", "/api/v1/todos"} {
-		req, _ := http.NewRequest(http.MethodGet, alice.app.URL+path, nil)
+	for _, call := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/v1/assistant", ""},
+		{http.MethodGet, "/api/v1/rooms/" + bobRoom + "/lines", ""},
+		{http.MethodGet, "/api/v1/todos", ""},
+		{http.MethodGet, "/api/v1/rows?set=room/assistant", ""},
+		{http.MethodPatch, "/api/v1/rooms/" + bobRoom, `{"permission_mode":"bypassPermissions"}`},
+	} {
+		req, _ := http.NewRequest(call.method, alice.app.URL+call.path, strings.NewReader(call.body))
 		req.Header.Set("Authorization", "Bearer "+bobs)
 		res, err := alice.app.Client().Do(req)
 		if err != nil {
@@ -339,7 +345,7 @@ func TestAChatsCredentialReachesItsChatAlone(t *testing.T) {
 		}
 		_ = res.Body.Close()
 		if res.StatusCode != http.StatusForbidden {
-			t.Errorf("the chat's credential opened %s: %d", path, res.StatusCode)
+			t.Errorf("the chat's credential opened %s: %d", call.path, res.StatusCode)
 		}
 	}
 }

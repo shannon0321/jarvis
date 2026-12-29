@@ -83,6 +83,9 @@ func (u modelUse) Save(ctx context.Context, b, effective ModelBinding, candidate
 	if err := u.s.writeModelRecord(ctx, u.p.ID, u.p.Revision, b, c, set); err != nil {
 		return err
 	}
+	if u.p.ID == "assistant" && effective.PermissionMode != u.p.Effective.PermissionMode {
+		u.s.rooms.DefaultChanged()
+	}
 	if u.p.Kind == "api" {
 		if config, err := u.s.apiConfig(ctx, effective); err == nil {
 			ai.ResetGate(config)

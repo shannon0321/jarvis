@@ -518,12 +518,20 @@ func TestTwoInstallationsConnectAndTalk(t *testing.T) {
 		}
 	}
 
+	alice.ok(nil, http.MethodPatch, "/api/v1/rooms/"+room, map[string]string{"permission_mode": proto.ModeBypass})
+	n.until("only Alice sees her permission mode", func() bool {
+		mine, _ := alice.row(room)
+		return mine.PermissionMode == proto.ModeBypass && mine.DefaultPermissionMode == proto.ModeDefault
+	})
 	alice.say(room, "Could you check the rollout order?")
 	n.until("Bob has Alice's line", func() bool { return len(bob.said(room)) == 1 })
 	bob.say(room, "Yes, after lunch.")
 	n.bothHave(room, alice, bob, "2 Could you check the rollout order?", "3 Yes, after lunch.") // line 1 says they connected
 	// What crossed is what the test looks at: the lines went to the host from away, and came back.
 	crossed := n.wire.text()
+	if other, _ := bob.row(room); other.PermissionMode != "" || strings.Contains(crossed, "permission_mode") || strings.Contains(crossed, proto.ModeBypass) {
+		t.Fatal("a local permission choice crossed to the colleague")
+	}
 	for _, words := range []string{"Could you check the rollout order?", "Yes, after lunch.", `"name":"Alice"`, `"assistant":"Kira"`, "Authorization: Bearer "} {
 		if !strings.Contains(crossed, words) {
 			t.Errorf("%q is not in what crossed", words)

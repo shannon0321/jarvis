@@ -42,6 +42,8 @@ var failures = map[string]struct {
 	assistantwire.CodeRoomUnreachable: {http.StatusBadGateway, "assistant-rooms.unreachable"},
 	assistantwire.CodeRoomConnected:   {http.StatusConflict, "assistant-rooms.connected"},
 	assistantwire.CodeRoomKey:         {http.StatusForbidden, "assistant-rooms.key"},
+	assistantwire.CodeRoomMode:        {http.StatusBadRequest, "assistant-rooms.bad_permission_mode"},
+	assistantwire.CodeRoomModePending: {http.StatusConflict, "assistant-rooms.permission_mode_pending"},
 	assistantwire.CodeRoomClosed:      {http.StatusConflict, "assistant-rooms.closed"},
 	assistantwire.CodeRoomUnknown:     {http.StatusNotFound, "assistant-rooms.unknown"},
 	assistantwire.CodeRoomLineSent:    {http.StatusConflict, "assistant-rooms.line_sent"},
@@ -238,7 +240,7 @@ func (d *Domain) patchRoute(w http.ResponseWriter, r *http.Request) {
 	if !d.read(w, r, smallBody, &in) {
 		return
 	}
-	d.done(w, d.seen(r.Context(), r.PathValue("id"), in))
+	d.done(w, d.patch(r.Context(), r.PathValue("id"), in))
 }
 
 func (d *Domain) photoRoute(w http.ResponseWriter, r *http.Request) {

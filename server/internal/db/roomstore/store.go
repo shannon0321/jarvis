@@ -54,7 +54,7 @@ func (s Store) Side(ctx context.Context, propose string) (string, error) {
 
 // ---- rooms and people ----
 
-const roomColumns = `id, name, host, session_id, rev, heard_seq, seen_seq, muted, created_at, closed_at, closed_by, removed_at`
+const roomColumns = `id, name, host, session_id, rev, heard_seq, seen_seq, muted, permission_mode, created_at, closed_at, closed_by, removed_at`
 
 // Rooms is every room with its people, the oldest first.
 func (s Store) Rooms(ctx context.Context) ([]Room, error) { return s.rooms(ctx, "") }
@@ -105,7 +105,7 @@ func (s Store) rooms(ctx context.Context, where string, args ...any) ([]Room, er
 
 func scanRoom(row db.CollectableRow) (Room, error) {
 	var r Room
-	err := row.Scan(&r.ID, &r.Name, &r.Host, &r.Session, &r.Rev, &r.Heard, &r.Seen, &r.Muted, &r.Created, &r.Closed, &r.ClosedBy, &r.Removed)
+	err := row.Scan(&r.ID, &r.Name, &r.Host, &r.Session, &r.Rev, &r.Heard, &r.Seen, &r.Muted, &r.PermissionMode, &r.Created, &r.Closed, &r.ClosedBy, &r.Removed)
 	return r, err
 }
 
@@ -247,6 +247,12 @@ func (s Store) SetHeard(ctx context.Context, room string, seq int64) error {
 func (s Store) SetSeen(ctx context.Context, room string, seq int64) (bool, error) {
 	res, err := s.db.Exec(ctx, `UPDATE rooms SET seen_seq = $2 WHERE id = $1 AND seen_seq < $2`, room, seq)
 	return err == nil && res.RowsAffected() > 0, err
+}
+
+// SetPermissionMode changes only this installation's assistant. It never advances the shared revision.
+func (s Store) SetPermissionMode(ctx context.Context, room, mode string) error {
+	_, err := s.db.Exec(ctx, `UPDATE rooms SET permission_mode = $2 WHERE id = $1`, room, mode)
+	return err
 }
 
 // SetMuted turns a room's notices off or on; false when they were so.

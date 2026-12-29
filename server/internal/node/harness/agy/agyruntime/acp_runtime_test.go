@@ -798,6 +798,26 @@ func (a *fakeAgent) chosen(t *testing.T, id string) string {
 	return answer.Outcome.Outcome + ":" + answer.Outcome.OptionID
 }
 
+func TestAssistantRecognizesItsToolsAndCanLeavePlanMode(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		defer f.close()
+		id, agent := f.started(t, map[string]any{"assistant": true, "permission_mode": proto.ModeDefault})
+		s := f.session(id)
+		if !agent.profile.Assistant || permissionPolicy(s, false, acp.ToolCallRef{Name: "mcp_persona_tool_info"}) != allowAction {
+			t.Errorf("assistant tool required approval with profile %+v", agent.profile)
+		}
+		for _, mode := range []string{proto.ModePlan, proto.ModeBypass, proto.ModeDefault} {
+			if _, err := runtimeCall(t, f.r, "session.modes", id, map[string]any{"permission_mode": mode}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.session(id); got.PermissionMode != mode || got.Conversation != s.Conversation {
+				t.Errorf("wanted %s on the same conversation, got %s on %s", mode, got.PermissionMode, got.Conversation)
+			}
+		}
+	})
+}
+
 func TestApprovalsAskTheOwnerAndBypassAllowsTools(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, nil)

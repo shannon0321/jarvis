@@ -13,6 +13,7 @@ import { lazyDialog } from "../../ui/LazyOverlay";
 import { useChatColumn } from "../chat/ChatColumn";
 import { TITLE } from "../chat/ConversationTitle";
 import { GroupFaces, RoomPair } from "./parts";
+import { RoomPermission } from "./RoomPermission";
 import { RoomQuestions } from "./RoomQuestions";
 import { RoomTranscript } from "./RoomTranscript";
 import { SharedComposer } from "./SharedComposer";
@@ -36,6 +37,7 @@ export function SharedChat({ id }: { id: string }) {
             </button>
           ) : <span className="truncate">{room ? roomName(room) : t("app.title_chat")}</span>}
         </h1>
+        {room?.state === "open" && room.default_permission_mode && <RoomPermission room={room} inherited={room.default_permission_mode} />}
         {room && (them || isGroup(room)) && <Audience room={room} />}
       </PageHead>
       {unopened && room ? <Unopened room={room} /> : <RoomTranscript id={id} />}

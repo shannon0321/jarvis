@@ -59,8 +59,7 @@ type PlanTask struct {
 	// read about it (assistant/rooms/roomagent).
 	RoomID      string `json:"room_id,omitempty"`
 	PublicTitle string `json:"public_title,omitempty"`
-	// Guarded: planned with a colleague's words behind the turn, or in place of such a task: its Agent starts in the
-	// default permission mode on every start, so that running anything asks.
+	// Guarded checks the owner's room policy at each start of work caused by a colleague or replacing such work.
 	Guarded bool   `json:"guarded,omitempty"`
 	Machine string `json:"machine"`
 	// MachinePolicy defaults to fixed; only explicit flexible tasks may move to another machine.

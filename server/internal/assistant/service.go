@@ -574,6 +574,18 @@ func (s *Service) newRooms(o Options) *rooms.Domain {
 			s.roomAgent.Notify(ctx, r, l)
 		},
 		Guard: roomGuard,
+		DefaultPermissionMode: func(ctx context.Context) (string, error) {
+			model, err := s.modelRecord(ctx, "assistant")
+			if err != nil {
+				return "", err
+			}
+			settings, _ := s.settingsLastGood(ctx)
+			// A shared chat with no owner preference keeps asking before commands.
+			return cmp.Or(model.Binding.PermissionMode, settings.DefaultPermissionMode, proto.ModeDefault), nil
+		},
+		ApplyPermissionMode: func(ctx context.Context, session string) error {
+			return s.call(ctx, s.conversationMachine(ctx, session, ""), "session.modes", map[string]any{"session_id": session}, nil)
+		},
 		Where: func(ctx context.Context, session string) string {
 			return s.conversationMachine(ctx, session, "")
 		},
@@ -777,7 +789,9 @@ func (s *Service) lang(ctx context.Context) i18n.Lang {
 // call is a DeviceCall whose answer is read into out (nil: not read).
 func (s *Service) call(ctx context.Context, device, method string, params, out any) error {
 	if p, ok := params.(map[string]any); ok {
-		s.fixChatMode(ctx, method, p) // a shared chat's conversation asks before a command
+		if _, err := s.applyChatMode(ctx, method, p); err != nil {
+			return beforeNodeWrite(method, err)
+		}
 	}
 	sessionSend := method == DeviceSessionSend || method == DeviceSessionSendOnce
 	if p, ok := params.(map[string]any); ok && execution.AdmitsInput(method) {

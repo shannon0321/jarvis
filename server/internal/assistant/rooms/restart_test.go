@@ -13,6 +13,30 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 )
 
+func TestRoomPermissionChangedWhileOpening(t *testing.T) {
+	t.Parallel()
+	n := roomstest.New(t)
+	alice, bob := n.Side("Alice", "Friday"), n.Side("Bob", "Kira")
+	var applied []string
+	alice.Configure = func(d *rooms.Dependencies) {
+		d.ApplyPermissionMode = func(_ context.Context, session string) error {
+			applied = append(applied, session)
+			return nil
+		}
+	}
+	alice.Start()
+	alice.Tell = func(turn rooms.Turn) (string, error) {
+		if status, _, body := alice.Route(http.MethodPatch, "/api/v1/rooms/"+turn.Room.ID, `{"permission_mode":"plan"}`); status != http.StatusOK {
+			t.Fatalf("change during start: %d %s", status, body)
+		}
+		return "starting", nil
+	}
+	room := n.Connect(alice, bob)
+	if !slices.Equal(applied, []string{"starting"}) || len(alice.Told) != 1 || row(t, alice, room).PermissionMode != "plan" {
+		t.Fatalf("applied %v after %d turns", applied, len(alice.Told))
+	}
+}
+
 // opens connects the two sides from where they are and checks that both show the same words first.
 func opens(t *testing.T, alice, bob *roomstest.Side, room string) {
 	t.Helper()

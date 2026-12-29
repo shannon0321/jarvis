@@ -295,6 +295,7 @@ func (r *Runtime) turnAccepted(before, sent row, flight *turnRPC, at time.Time) 
 	if s.PermissionMode == before.PermissionMode {
 		s.PermissionMode = sent.PermissionMode
 	}
+	s.Assistant = sent.Assistant
 	s.Window, s.Main, s.ReleaseMinutes = sent.Window, sent.Main, sent.ReleaseMinutes
 	s.setConversation(sent.Conversation)
 	setNativeContext(&s, flight.native)

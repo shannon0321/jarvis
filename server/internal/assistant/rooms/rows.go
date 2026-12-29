@@ -3,6 +3,7 @@ package rooms
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -26,6 +27,10 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 	if err != nil {
 		return nil, next, err
 	}
+	mode, err := d.deps.DefaultPermissionMode(ctx)
+	if err != nil {
+		return nil, next, err
+	}
 	links := openLinks(rooms, me)
 	var rows []proto.Row
 	for _, r := range rooms {
@@ -35,6 +40,9 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 		row, at, err := d.row(ctx, r, me, links)
 		if err != nil {
 			return nil, next, err
+		}
+		if row.State == assistantwire.RoomStateOpen {
+			row.PermissionMode, row.DefaultPermissionMode = r.PermissionMode, mode
 		}
 		raw, err := json.Marshal(row)
 		if err != nil {
@@ -174,18 +182,81 @@ func (d *Domain) awaySince(l *live, r roomstore.Room, me string) *time.Time {
 	return &since
 }
 
-// seen keeps what the owner has read of room, and mutes or unmutes it.
-func (d *Domain) seen(ctx context.Context, room string, patch assistantwire.RoomPatch) error {
-	if _, _, err := d.find(ctx, room); err != nil {
+// PermissionMode resolves the owner's choice on each delivery, including a start before the session is listed.
+func (d *Domain) PermissionMode(ctx context.Context, room string) (string, error) {
+	r, found, err := d.store().Room(ctx, room)
+	if err != nil {
+		return "", err
+	}
+	if !found || state(r) != assistantwire.RoomStateOpen {
+		return proto.ModeDefault, nil
+	}
+	if r.PermissionMode != "" {
+		return r.PermissionMode, nil
+	}
+	return d.deps.DefaultPermissionMode(ctx)
+}
+
+// applyMode marks a concurrent opening before reading the bound session. Either the binding
+// observes the change or this call sees the new session, without sending another message.
+func (d *Domain) applyMode(ctx context.Context, room string) error {
+	d.with(room, func(l *live) { l.modeChanged = l.telling })
+	r, found, err := d.store().Room(ctx, room)
+	if err != nil || !found || r.Session == "" {
 		return err
 	}
-	changed := false
+	return d.deps.ApplyPermissionMode(ctx, r.Session)
+}
+
+// DefaultChanged updates only conversations following the owner's settings. Model settings
+// are saved under a lock, so node calls run outside the writer.
+func (d *Domain) DefaultChanged() {
+	st := d.store()
+	if st == nil {
+		return
+	}
+	d.spawn(func() {
+		ctx := d.background()
+		rooms, err := st.Rooms(ctx)
+		if err != nil {
+			d.deps.Logf("rooms: %v", err)
+			return
+		}
+		for _, r := range rooms {
+			if r.PermissionMode == "" && state(r) == assistantwire.RoomStateOpen {
+				if err := d.applyMode(ctx, r.ID); err != nil {
+					d.deps.Logf("rooms: %s: %v", r.ID, err)
+				}
+			}
+		}
+		d.deps.Changed()
+	})
+}
+
+// patch changes the owner's local settings without sending a frame to another installation.
+func (d *Domain) patch(ctx context.Context, room string, patch assistantwire.RoomPatch) error {
+	r, _, err := d.find(ctx, room)
+	if err != nil {
+		return err
+	}
+	changed := patch.PermissionMode != nil
+	if mode := patch.PermissionMode; mode != nil {
+		if state(r) != assistantwire.RoomStateOpen {
+			return Fail(assistantwire.CodeRoomClosed, errors.New("the chat is not open"))
+		}
+		if *mode != "" && !slices.Contains(proto.PermissionModes, *mode) {
+			return Fail(assistantwire.CodeRoomMode, errors.New("unknown permission mode"))
+		}
+		if err := d.store().SetPermissionMode(ctx, room, *mode); err != nil {
+			return err
+		}
+	}
 	if patch.Seen != nil {
 		moved, err := d.store().SetSeen(ctx, room, *patch.Seen)
 		if err != nil {
 			return err
 		}
-		changed = moved
+		changed = changed || moved
 	}
 	if patch.Muted != nil {
 		muted, err := d.store().SetMuted(ctx, room, *patch.Muted)
@@ -196,6 +267,11 @@ func (d *Domain) seen(ctx context.Context, room string, patch assistantwire.Room
 	}
 	if changed {
 		d.deps.Changed()
+	}
+	if patch.PermissionMode != nil {
+		if err := d.applyMode(ctx, room); err != nil {
+			return Fail(assistantwire.CodeRoomModePending, err)
+		}
 	}
 	return nil
 }

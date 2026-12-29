@@ -171,6 +171,7 @@ func TestRoomsAndPeople(t *testing.T) {
 	// What the page does not show by its lines leaves rev alone.
 	for _, set := range []func() error{
 		func() error { return s.SetSession(ctx, roomA, "s1") },
+		func() error { return s.SetPermissionMode(ctx, roomA, "plan") },
 		func() error { return s.SetLink(ctx, roomA, member, "") },
 		func() error { return s.SetHeard(ctx, roomA, 7) },
 		func() error { _, err := s.SetSeen(ctx, roomA, 5); return err },
@@ -181,7 +182,7 @@ func TestRoomsAndPeople(t *testing.T) {
 		}
 	}
 	r = room(t, s, ctx, roomA)
-	if r.Rev != rev || r.Session != "s1" || r.People[1].Link != "" || r.Heard != 7 || r.Seen != 5 || !r.Muted {
+	if r.Rev != rev || r.Session != "s1" || r.People[1].Link != "" || r.Heard != 7 || r.Seen != 5 || !r.Muted || r.PermissionMode != "plan" || room(t, s, ctx, roomB).PermissionMode != "" {
 		t.Fatalf("settings: %+v (rev %d)", r, rev)
 	}
 	if err := s.SetHeard(ctx, roomA, 3); err != nil || room(t, s, ctx, roomA).Heard != 7 {

@@ -1793,8 +1793,9 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 	add("rooms", "room_row_open", "An open chat: unread lines, an assistant at work, the other side unreachable.", "room_row",
 		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateOpen, Me: alice, Host: bob, People: people, Agreed: []string{alice, bob},
 			Session: &assistantwire.SessionRef{MachineID: "m_example", SessionID: "s_example"}, Rev: 9, At: at, Unread: 2,
+			PermissionMode: proto.ModeBypass, DefaultPermissionMode: proto.ModeDefault,
 			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomChecking}}, AwaySince: &at, Muted: true, Groups: true}),
-		map[string]any{"/host": bob, "/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true, "/groups": true}, types)
+		map[string]any{"/host": bob, "/permission_mode": proto.ModeBypass, "/default_permission_mode": proto.ModeDefault, "/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true, "/groups": true}, types)
 	add("rooms", "room_row_closed", "A chat the other side ended stays readable.", "room_row",
 		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateClosed, Me: alice, Host: alice, People: people, ClosedBy: "them", Rev: 11, At: at}),
 		map[string]any{"/state": "closed", "/closed_by": "them"}, types)

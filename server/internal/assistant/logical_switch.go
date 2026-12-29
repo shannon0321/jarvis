@@ -417,8 +417,10 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 				p.PermissionMode = "default"
 			}
 		}
-		if s.chatConversation(ctx, c.SessionID) {
-			p.PermissionMode = proto.ModeDefault // a shared chat's conversation asks before a command
+		if mode, err := s.chatMode(ctx, c.SessionID); err != nil {
+			return err
+		} else if mode != "" {
+			p.PermissionMode = mode
 		}
 		handoff, claimed, err := st.ConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID)
 		if err != nil {
@@ -653,6 +655,11 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 			delete(queued.Params, key)
 		}
 		queued.Params["launcher"], queued.Params["model"], queued.Params["effort"], queued.Params["permission_mode"] = a.Launcher, a.Model, a.Effort, a.PermissionMode
+	}
+	if mode, err := s.chatMode(ctx, c.SessionID); err != nil {
+		return err
+	} else if mode != "" {
+		queued.Params["permission_mode"] = mode
 	}
 	if c.Switch != nil {
 		raw, _, err := st.ConversationPreparation(ctx, c.MachineID, c.SessionID, c.Switch.OperationID)

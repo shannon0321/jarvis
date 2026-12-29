@@ -93,6 +93,8 @@
     "derived": true,
     "decoder": "room_row",
     "input": {
+      "permission_mode": "bypassPermissions",
+      "default_permission_mode": "default",
       "id": "room_000000000000000000000001",
       "state": "open",
       "me": "side_0000000000000000000000a1",
@@ -137,10 +139,12 @@
     "expected": {
       "accepted": true,
       "fields": {
+        "/default_permission_mode": "default",
         "/groups": true,
         "/host": "side_0000000000000000000000b1",
         "/muted": true,
         "/now/0/doing": "checking",
+        "/permission_mode": "bypassPermissions",
         "/session/machine_id": "m_example",
         "/unread": 2
       }

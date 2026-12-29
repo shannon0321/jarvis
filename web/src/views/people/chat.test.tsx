@@ -10,8 +10,9 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 
-import { t } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { column } from "../../lib/entry";
+import { BYPASS_MODE, modeTitle } from "../../lib/session-actions";
 import { connect, reset } from "../../lib/store";
 import type { RoomLine, RoomRow } from "../../lib/types";
 import { SharedChat } from "./SharedChat";
@@ -105,16 +106,69 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function show(rows = room) {
+async function show(rows = room, features: string[] = []) {
   room = rows;
   connect();
   Socket.last.onopen?.();
-  Socket.last.push({ type: "hello", features: ["rows_v1"], event_stream: "s", event_seq: 1, resumed: false,
+  Socket.last.push({ type: "hello", features: ["rows_v1", ...features], event_stream: "s", event_seq: 1, resumed: false,
     rows: { sets: [{ kind: "room", scope: "assistant", digest: "d1" }], legacy: ["session", "todo", "decision", "pairing"] } });
   await settle(200);
   await act(async () => root.render(createElement(SharedChat, { id: ID })));
   await settle(200);
 }
+
+describe("room permissions", () => {
+  const feature = ["room_permission_mode_v1"];
+  const picker = () => host.querySelector("[data-room-permission]");
+  const option = (title: string) => [...document.querySelectorAll('[role="menuitemradio"]')].find((item) => item.textContent?.includes(title));
+
+  it("changes only this room and follows the owner row after a push", async () => {
+    await show(open({ default_permission_mode: "plan" }), feature);
+    expect(picker()?.getAttribute("aria-label")).toContain("Friday");
+    expect(picker()?.textContent).toBe("计划模式");
+    expect(host.querySelector("[data-shared-composer] [data-room-permission]")).toBeNull();
+    await press(picker());
+    expect(option("跟随对话设置")?.getAttribute("aria-checked")).toBe("true");
+    await press(option("自动审批"));
+    expect(sent("PATCH", `/rooms/${ID}`).map((c) => c.body)).toEqual([{ permission_mode: "auto" }]);
+    expect(picker()?.textContent).toBe("计划模式");
+    Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2",
+      rows: [{ id: ID, row: { ...room, permission_mode: "auto" } }] });
+    await settle();
+    expect(picker()?.textContent).toBe("自动审批");
+    await press(picker());
+    await press(option("跟随对话设置"));
+    expect(sent("PATCH", `/rooms/${ID}`).at(-1)?.body).toEqual({ permission_mode: "" });
+    expect(sent("POST", `/rooms/${ID}/lines`)).toHaveLength(0);
+  });
+
+  it("confirms full access for this assistant before saving", async () => {
+    await initI18n("en");
+    try {
+      await show(open({ default_permission_mode: "default", session: undefined }), feature);
+      await press(picker());
+      expect(document.body.textContent).toContain("Friday’s permissions in this chat");
+      expect(option("Follow settings")?.getAttribute("aria-checked")).toBe("true");
+      await press(option(modeTitle(BYPASS_MODE)));
+      expect(document.body.textContent).toContain("even when a colleague");
+      expect(sent("PATCH", `/rooms/${ID}`)).toHaveLength(0);
+      await press(option("Switch to Full access"));
+      expect(sent("PATCH", `/rooms/${ID}`)[0]?.body).toEqual({ permission_mode: "bypassPermissions" });
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  });
+
+  it("stays hidden when an older hub has no feature", async () => {
+    await show(open({ default_permission_mode: "default" }));
+    expect(picker()).toBeNull();
+  });
+
+  it("stays hidden when an older manager has no room policy", async () => {
+    await show(open(), feature);
+    expect(picker()).toBeNull();
+  });
+});
 
 describe("the message box", () => {
   it("writes to everybody under the line's own id, turns to the assistant when called by name, and brings words over only when asked", async () => {

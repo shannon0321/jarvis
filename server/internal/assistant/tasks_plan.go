@@ -459,11 +459,8 @@ func (s *Service) fitNewAgent(ctx context.Context, sessionID string, m Device, t
 		case fit.allowAllOver(t.Permission):
 			t.Permission = "bypassPermissions"
 		}
-		if t.Guarded { // the card shows the mode it starts in, and a launcher without it is refused now
-			if !fit.supportsPermissionMode(proto.ModeDefault) {
-				return i18n.Err("assistant-models.err_permission_mode_unsupported")
-			}
-			t.Permission = proto.ModeDefault
+		if err := s.guardTaskMode(ctx, t, fit); err != nil {
+			return err
 		}
 	}
 	// Unset: settled on the computer it lands on, so the card shows what will run (tasks_permission.go).

@@ -13,19 +13,20 @@ const HeldTaken = "taken"
 
 // Room is a shared chat with its people.
 type Room struct {
-	ID       string
-	Name     string // a group's; "" for a chat of two
-	Host     string // the side that numbers the lines
-	Session  string // our assistant's conversation for this chat, "" before there is one
-	Rev      int64  // grows with every change of a line or of a person
-	Heard    int64  // the last line our assistant has read
-	Seen     int64  // the last line the owner has read
-	Muted    bool
-	Created  time.Time
-	Closed   *time.Time
-	ClosedBy string     // the side that ended it
-	Removed  *time.Time // when the owner removed it: it is shown nowhere and goes once its link has ended
-	People   []Person
+	ID             string
+	Name           string // a group's; "" for a chat of two
+	Host           string // the side that numbers the lines
+	Session        string // our assistant's conversation for this chat, "" before there is one
+	Rev            int64  // grows with every change of a line or of a person
+	Heard          int64  // the last line our assistant has read
+	Seen           int64  // the last line the owner has read
+	Muted          bool
+	PermissionMode string // This owner's choice for the local assistant. Empty inherits the conversation default.
+	Created        time.Time
+	Closed         *time.Time
+	ClosedBy       string     // the side that ended it
+	Removed        *time.Time // when the owner removed it: it is shown nowhere and goes once its link has ended
+	People         []Person
 }
 
 // Person is one side of a room.

@@ -41,6 +41,8 @@ const (
 	CodeRoomUnreachable = "room_unreachable" // the other side cannot be reached now; try again
 	CodeRoomConnected   = "room_connected"   // already connected with this side
 	CodeRoomKey         = "room_key"         // the proof of the link does not match
+	CodeRoomMode        = "room_permission_mode"
+	CodeRoomModePending = "room_permission_mode_pending"
 	CodeRoomClosed      = "room_closed"      // the chat is not open
 	CodeRoomUnknown     = "room_unknown"     // no such chat, line or photo
 	CodeRoomLineSent    = "room_line_sent"   // the line has left already
@@ -252,11 +254,14 @@ type RoomInvitation struct {
 
 // RoomRow is a shared chat on a page: the row of kind proto.RowsRoom.
 type RoomRow struct {
-	ID    string `json:"id"`
-	Name  string `json:"name,omitempty"` // a group's; a chat of two has none
-	State string `json:"state"`          // RoomState…
-	Me    string `json:"me"`             // my side
-	Host  string `json:"host"`           // the side that keeps the room
+	// Local to the owner. Only an open room advertises a default and accepts changes.
+	PermissionMode        string `json:"permission_mode,omitempty"`
+	DefaultPermissionMode string `json:"default_permission_mode,omitempty"`
+	ID                    string `json:"id"`
+	Name                  string `json:"name,omitempty"` // a group's; a chat of two has none
+	State                 string `json:"state"`          // RoomState…
+	Me                    string `json:"me"`             // my side
+	Host                  string `json:"host"`           // the side that keeps the room
 	// People are the room's sides, me first and then in the host's order; who left a group stays.
 	People []RoomPerson `json:"people"`
 	Words  []string     `json:"words,omitempty"`  // while comparing
@@ -398,6 +403,7 @@ type RoomLineDo struct {
 
 // RoomPatch is RoomPatchRoute's body; a field left out stays as it is.
 type RoomPatch struct {
-	Seen  *int64 `json:"seen,omitempty"` // the last line the owner has read
-	Muted *bool  `json:"muted,omitempty"`
+	PermissionMode *string `json:"permission_mode,omitempty"` // empty restores inheritance
+	Seen           *int64  `json:"seen,omitempty"`            // the last line the owner has read
+	Muted          *bool   `json:"muted,omitempty"`
 }

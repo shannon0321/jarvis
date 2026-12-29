@@ -238,6 +238,14 @@ func TestRuntimeAssistantModeForwardsAssistant(t *testing.T) {
 	if got.SessionID != id || got.Mode != "plan" || !got.Assistant {
 		t.Fatalf("session.modes payload: %s", calls[0])
 	}
+	host.mu.Lock()
+	host.answer = func(string, json.RawMessage) (any, error) {
+		return nil, &rpc.Error{Code: proto.CodeModesUnsupported}
+	}
+	host.mu.Unlock()
+	if _, err := nodeCall(t, n, "session.modes", map[string]any{"session_id": id, "permission_mode": proto.ModeBypass}); err == nil || n.assistantModeOf(id) != proto.ModePlan {
+		t.Fatalf("rejected switch: %v, recorded %q", err, n.assistantModeOf(id))
+	}
 }
 
 func TestAssistantOnARuntimeKeepsFirstTurnMemoryAndSendsOrdinaryText(t *testing.T) {

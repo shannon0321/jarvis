@@ -118,7 +118,10 @@ func applyTurnOptions(s *row, p parameters) {
 	if p.Effort != "" {
 		s.Effort = p.Effort
 	}
-	if p.Mode != "" && s.PermissionMode != "plan" {
+	// Existing assistant sessions can predate the role on the stored row.
+	s.Assistant = s.Assistant || p.Assistant
+	// A read-only Agent stays in plan mode. An assistant can leave it in place.
+	if p.Mode != "" && (s.Assistant || s.PermissionMode != proto.ModePlan) {
 		s.PermissionMode = p.Mode
 	}
 }

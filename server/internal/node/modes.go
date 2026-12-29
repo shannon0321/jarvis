@@ -332,15 +332,16 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 			}
 			return n.applyAssistantModes(ctx, p, mode, effort)
 		}
-		n.noteModes(id, mode, effort)
-		n.persistModes(id, mode, effort)
 		if n.runtimeAssistant(id) {
 			if h, _, _ := n.runtimes.belongs(id); h != nil {
-				cctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
-				_ = h.peer.Call(cctx, "session.modes", map[string]any{"session_id": id, "permission_mode": mode, "effort": effort, "assistant": true}, nil)
-				cancel()
+				_, err := runtimePeerCall(ctx, h, "session.modes", map[string]any{"session_id": id, "permission_mode": mode, "effort": effort, "assistant": true})
+				if err != nil {
+					return err
+				}
 			}
 		}
+		n.noteModes(id, mode, effort)
+		n.persistModes(id, mode, effort)
 		if p != nil && p.alive() {
 			if effort != "" {
 				p.mu.Lock()

@@ -7,6 +7,8 @@
   "unreachable": "暂时连不上对方，请稍后再试。",
   "connected": "你和这位同事已经连接过了。",
   "key": "无法验证这次连接，请让对方重新发一个邀请。",
+  "bad_permission_mode": "请从列表中选择权限模式。",
+  "permission_mode_pending": "权限已保存，助手暂时无法切换。新权限将在下一条消息时生效。",
   "closed": "这个共享聊天没有开启。",
   "unknown": "这个共享聊天已经不在了。",
   "line_sent": "这条消息已经发出去了。",

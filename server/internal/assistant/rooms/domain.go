@@ -54,6 +54,8 @@ type live struct {
 	looked  map[string]bool
 	link    *loops // the member's
 
+	modeChanged bool // the owner changed permissions while Tell was opening a conversation
+
 	key       string    // the host: the link's key, so that a caller without it is refused before the store is read
 	strangers allowance // the host: what calls without the key may still cost
 	waiter    int       // the host: which of the member's waiting calls is the newest

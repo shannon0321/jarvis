@@ -7,6 +7,8 @@
   "unreachable": "Your colleague cannot be reached right now. Try again in a moment.",
   "connected": "You are already connected with this colleague.",
   "key": "This connection could not be verified. Ask for a new invitation.",
+  "bad_permission_mode": "Choose a permission mode from the list.",
+  "permission_mode_pending": "Permissions saved. The assistant could not switch now. Your choice applies on the next message.",
   "closed": "This shared chat is not open.",
   "unknown": "This shared chat is not here any more.",
   "line_sent": "This message has already gone out.",

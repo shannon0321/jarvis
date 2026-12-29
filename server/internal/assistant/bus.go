@@ -715,10 +715,10 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			if err := json.Unmarshal(params, &p); err != nil {
 				return nil, err
 			}
-			// The app's sends and mode changes to a shared chat's conversation keep it asking before a command.
-			if fixed, ok := s.fixChatModeRaw(ctx, p.Method, p.Params); ok {
+			if fixed, err := s.chatModeParams(ctx, p.Method, p.Params); err != nil {
+				return nil, err
+			} else if fixed != nil {
 				p.Params = fixed
-				var err error
 				if params, err = json.Marshal(p); err != nil {
 					return nil, err
 				}

@@ -251,8 +251,7 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 	}
 	ix.SupervisorPending = false
 	ix.AssistantQuestion = ""
-	// A shared chat's conversation keeps no "Always allow": any later turn may carry a colleague's words, and each
-	// command of its asks the owner.
+	// A shared chat's permissions come from the owner's room setting, never a remembered card answer.
 	if s.chatConversation(ctx, ix.SessionID) {
 		ix.AlwaysKeys, ix.AlwaysLabel = nil, ""
 	}

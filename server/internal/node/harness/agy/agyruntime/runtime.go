@@ -676,7 +676,7 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 	now := time.Now().UTC()
 	s := row{nativeRow: nativeRow{ForkHistory: forkEmpty}, sessionRow: sessionRow{
 		SessionID: p.ID, Cwd: p.Cwd, Agent: "agy", Launcher: cmp.Or(p.Launcher, "agy"), TitleSource: proto.TitleSourceRuntime,
-		Status: proto.StatusIdle, UpdatedAt: now, StartedByPersona: true,
+		Status: proto.StatusIdle, UpdatedAt: now, StartedByPersona: true, Assistant: p.Assistant,
 		Model: p.Model, Effort: p.Effort, PermissionMode: p.Perm,
 	}}
 	setContextBinding(&s, p.ContextBinding)

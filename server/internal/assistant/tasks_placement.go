@@ -408,17 +408,10 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	defer unlockTaskSpace()
 
-	mode := t.Permission
-	if mode == "" { // a plan saved before task_plan settled it, or a task started another way (tasks_permission.go)
-		mode = proto.ModeBypass
+	if err := s.guardTaskMode(ctx, t, fit); err != nil {
+		return "", "", err
 	}
-	if t.Guarded { // whatever the plan, a preset or the launcher's habit say, on a first start and on every later one
-		if !fit.supportsPermissionMode(proto.ModeDefault) {
-			return "", "", i18n.Err("assistant-models.err_permission_mode_unsupported")
-		}
-		mode = proto.ModeDefault
-	}
-	params["permission_mode"] = mode
+	params["permission_mode"] = cmp.Or(t.Permission, proto.ModeBypass)
 	if t.Ultracode != nil && *t.Ultracode {
 		params["ultracode"] = true
 	}

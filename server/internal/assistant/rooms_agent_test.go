@@ -321,7 +321,11 @@ func TestALineToABusyChatGoesInWhenItsTurnEnds(t *testing.T) {
 // a colleague's words still.
 func TestAChatGoesOnAfterARestart(t *testing.T) {
 	r := newRoomFixture(t)
+	r.patchMode(proto.ModeBypass, "full", http.StatusOK)
 	session := r.open()
+	if got := r.f.lastSend(t)["permission_mode"]; got != proto.ModeBypass {
+		t.Fatalf("room choice at start: %v", got)
+	}
 	r.theirs(true, "before the restart")
 	r.tick()
 	r.end(session)
@@ -338,7 +342,7 @@ func TestAChatGoesOnAfterARestart(t *testing.T) {
 		t.Fatalf("sent %d", again.f.sent())
 	}
 	got := again.f.lastSend(t)
-	if got["session_id"] != session || !strings.Contains(roomText(got), "> after it") || strings.Contains(roomText(got), "> before the restart") {
+	if got["session_id"] != session || got["permission_mode"] != proto.ModeBypass || !strings.Contains(roomText(got), "> after it") || strings.Contains(roomText(got), "> before the restart") {
 		t.Fatalf("after the restart: %v", got)
 	}
 	if c := again.cause(session); c.Trust != hookwire.TrustExternalUntrusted {
@@ -780,11 +784,93 @@ func (d *appCalls) Request(_ context.Context, method string, params json.RawMess
 	return json.RawMessage(`{}`), true, nil
 }
 
-// A colleague's words are behind a chat's turns, so its conversation runs in the default mode, whatever the settings or
-// the app say: what its CLI does beyond reading is the owner's card, and that card keeps no "Always allow".
+func (r *roomFixture) patchMode(mode, role string, want int) {
+	r.t.Helper()
+	body, _ := json.Marshal(assistantwire.RoomPatch{PermissionMode: &mode})
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/rooms/"+testRoom, bytes.NewReader(body))
+	req.Header.Set(RoleHeader, role)
+	res := httptest.NewRecorder()
+	r.s.ServeHTTP(res, req)
+	if res.Code != want {
+		r.t.Fatalf("permission %q: %d %s", mode, res.Code, res.Body)
+	}
+}
+
+func TestRoomPermissionDefaultsReachOnlyInheritingSessions(t *testing.T) {
+	r := newRoomFixture(t)
+	session := r.open()
+	var modes []string
+	r.f.answerNode("session.modes", func(_ string, raw json.RawMessage) (any, error) {
+		var pick map[string]any
+		if err := json.Unmarshal(raw, &pick); err != nil || pick["session_id"] != session {
+			t.Errorf("wrong session: %s", raw)
+		}
+		modes = append(modes, fmt.Sprint(pick["permission_mode"]))
+		return map[string]bool{"ok": true}, nil
+	})
+	if w, _ := permissionSettingsRequest(t, r.s, http.MethodPut, "/api/v1/assistant", "assistant", "full", `{"default_permission_mode":"bypassPermissions"}`); w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
+	r.s.roomRuns.Wait()
+	if w := modelRequest(r.s, http.MethodPatch, "assistant", `{"revision":0,"permission_mode":"plan"}`); w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
+	r.s.roomRuns.Wait()
+	r.patchMode("auto", "full", http.StatusOK)
+	if w := modelRequest(r.s, http.MethodPatch, "assistant", `{"revision":1,"permission_mode":"default"}`); w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
+	r.s.roomRuns.Wait()
+	if !slices.Equal(modes, []string{proto.ModeBypass, proto.ModePlan, "auto"}) {
+		t.Fatalf("applied %v", modes)
+	}
+}
+
+func TestRoomPermissionInheritsAndChangesTheSameSession(t *testing.T) {
+	r := newRoomFixture(t)
+	setSettings(t, r.s, func(v *Settings) { v.DefaultPermissionMode = proto.ModePlan })
+	session := r.open()
+	if got := r.f.lastSend(t)["permission_mode"]; got != proto.ModePlan {
+		t.Fatalf("start ignored the conversation default: %v", got)
+	}
+	setModel(t, r.s, "assistant", ModelBinding{PermissionMode: "auto"})
+	r.theirs(false, "check the schedule")
+	r.tick()
+	if got := r.f.lastSend(t)["permission_mode"]; got != "auto" {
+		t.Fatalf("send ignored the assistant model default: %v", got)
+	}
+	var modes []string
+	r.f.answerNode("session.modes", func(machine string, raw json.RawMessage) (any, error) {
+		var p map[string]any
+		if err := json.Unmarshal(raw, &p); err != nil || machine != "server" || p["session_id"] != session {
+			t.Errorf("wrong mode target: %s %s", machine, raw)
+		}
+		modes = append(modes, fmt.Sprint(p["permission_mode"]))
+		return map[string]bool{"ok": true}, nil
+	})
+	r.patchMode(proto.ModeBypass, roleExtension, http.StatusForbidden)
+	r.patchMode(proto.ModeBypass, "read", http.StatusForbidden)
+	r.patchMode("unknown", "", http.StatusBadRequest)
+	if mode, err := r.s.chatMode(t.Context(), session); err != nil || mode != "auto" || len(modes) != 0 {
+		t.Fatalf("refused change: %q %v %v", mode, modes, err)
+	}
+	for _, mode := range proto.PermissionModes {
+		r.patchMode(mode, "full", http.StatusOK)
+		if got, err := r.s.chatMode(t.Context(), session); err != nil || got != mode {
+			t.Fatalf("stored %q, want %q: %v", got, mode, err)
+		}
+	}
+	r.patchMode("", "full", http.StatusOK)
+	if !slices.Equal(modes, append(slices.Clone(proto.PermissionModes), "auto")) || r.session() != session || r.f.sent() != 2 {
+		t.Fatalf("mode calls %v, session %s, sends %d", modes, r.session(), r.f.sent())
+	}
+}
+
+// A send or a generic mode change cannot override the local owner's room choice.
 func TestAChatsConversationAsksBeforeACommand(t *testing.T) {
 	r := newRoomFixture(t)
 	setSettings(t, r.s, func(v *Settings) { v.DefaultPermissionMode = proto.ModeBypass })
+	r.patchMode(proto.ModeDefault, "", http.StatusOK)
 	mode := func(what string, params map[string]any, want string) {
 		t.Helper()
 		if params["permission_mode"] != want {
@@ -910,6 +996,28 @@ func TestACheckForAColleagueRunsGuarded(t *testing.T) {
 	own["title"], own["public_title"] = "Mine", "Mine"
 	if got := plan("conv1", own)["permission_mode"]; got != proto.ModeBypass {
 		t.Fatalf("the owner's task runs in %v", got)
+	}
+}
+
+func TestRoomPermissionGovernsAColleaguesWorker(t *testing.T) {
+	for _, mode := range []string{proto.ModeBypass, "auto", proto.ModeDefault} {
+		t.Run(mode, func(t *testing.T) {
+			r := newRoomFixture(t)
+			putTierProfiles(t, r.s, "economy", map[string]ModelTier{"review": {Launcher: "claude", PermissionMode: proto.ModeBypass}}, nil)
+			r.patchMode(mode, "full", http.StatusOK)
+			session := r.open()
+			r.theirs(false, "please check the export")
+			r.tick()
+			task := map[string]any{"title": "Look", "public_title": "Looking", "prompt": "check the export", "machine": "box",
+				"tier": "review", "cwd": "/code/app", "done_when": []string{"checked"}}
+			if out, failed := r.call(session, "task_plan", map[string]any{"tasks": []any{task}}); failed {
+				t.Fatalf("plan: %s", out)
+			}
+			waitFor(t, "the agent", func() bool { return len(r.f.started()) > 0 })
+			if got := r.f.started()[0]["permission_mode"]; got != mode {
+				t.Fatalf("worker started in %v, room set to %s", got, mode)
+			}
+		})
 	}
 }
 

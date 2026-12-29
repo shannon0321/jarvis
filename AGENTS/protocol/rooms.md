@@ -146,10 +146,13 @@ when it is woken and how to use questions.
   under the assistant's tool policy.
 - **Rights**: with a colleague's words behind the turn, a task with effects, a line, question or answer into another
   chat, steering or handing work to any Agent but this chat's checks, a new Agent and allowing a permission ask the
-  owner first; what goes into its own chat and a question to the owner pass. A task planned so, and one that takes its place, starts its Agent
-  in the `default` mode. The extensions' tools are never pre-allowed in a chat's conversation. The conversation runs in the `default`
-  permission mode, fixed against settings, picks and mode changes: what its CLI does beyond reading is the owner's
-  card, which keeps no "Always allow".
+  owner first. What goes into its own chat and a question to the owner pass. A worker checking a colleague's request
+  follows that room's local policy at planning and launch. Guarded work without matching room provenance stays in
+  `default`. The extensions' tools are never pre-allowed at launch. The owner's room header sets the
+  local assistant's permission mode through the owner-only room patch. An empty choice inherits `models.assistant`,
+  then the owner's conversation default. With neither set, the room keeps `default`. The manager applies that policy
+  on the current session, sends and segment switches. No choice crosses to a colleague or changes the checks above.
+  Permission cards keep no "Always allow".
 - **Tasks**: `task_plan` takes `room_id` (taken from the conversation in a chat) and a `public_title` per task. The
   to-do keeps both and its card follows it: `working`, `waiting`, `done`, `blocked`, `gone`. In a closed chat's
   conversation a task without `public_title` is the owner's own.

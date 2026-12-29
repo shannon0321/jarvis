@@ -1,4 +1,8 @@
 {
+  "permission_header": "{assistant} 在此聊天中的权限",
+  "permission_label": "{assistant} 在此聊天中的权限，{mode}",
+  "permission_inherit": "跟随对话设置",
+  "permission_full_warning": "即使是同事发来的消息，{assistant} 也能直接改文件、运行命令，无需你批准。",
   "pair": "{person} 和 {assistant}",
   "all_people": "全部 {count} 人",
   "invitation": "邀请",
