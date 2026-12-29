@@ -65,8 +65,8 @@ func TestColdUserInputsDiscoversBranchesWithoutLoadingOlderItems(t *testing.T) {
 		t.Fatalf("cold base=%d, err=%v", f.base, err)
 	}
 	base, oldHistory := f.base, f.End().History
-	first := proto.UserInputPosition{ID: "first#0", Seq: 1}
-	current := proto.UserInputPosition{ID: "current#0", Seq: 12}
+	first := proto.UserInputPosition{ID: "first#0", Seq: 1, Preview: "First question"}
+	current := proto.UserInputPosition{ID: "current#0", Seq: 12, Preview: "Replacement question"}
 	got := requireInputPositions(t, f, first, current)
 	if f.base != base || got.History == oldHistory {
 		t.Fatalf("base=%d (was %d), history=%q (was %q)", f.base, base, got.History, oldHistory)
@@ -80,7 +80,7 @@ func TestColdUserInputsDiscoversBranchesWithoutLoadingOlderItems(t *testing.T) {
 	if _, err := f.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	last := proto.UserInputPosition{ID: "next#0", Seq: 14}
+	last := proto.UserInputPosition{ID: "next#0", Seq: 14, Preview: "Second replacement"}
 	requireInputPositions(t, f, first, last)
 	older, _, _ := f.After(0, 100)
 	if got := UserInputPositions(older); !reflect.DeepEqual(got, []proto.UserInputPosition{first, last}) {
@@ -146,8 +146,8 @@ func TestUserInputScanSharesColdReplayAndCatchesUpWhilePaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(probe.resume)
-	requireInputPositions(t, f, proto.UserInputPosition{ID: "u0#0", Seq: 1},
-		proto.UserInputPosition{ID: "tail#0", Seq: 8}, proto.UserInputPosition{ID: "next#0", Seq: 9})
+	requireInputPositions(t, f, proto.UserInputPosition{ID: "u0#0", Seq: 1, Preview: "First question"},
+		proto.UserInputPosition{ID: "tail#0", Seq: 8, Preview: "Latest question"}, proto.UserInputPosition{ID: "next#0", Seq: 9, Preview: "Appended question"})
 	if got := probe.full.Load(); got != 1 {
 		t.Fatalf("cold replay traversed the prefix %d times", got)
 	}
@@ -206,7 +206,7 @@ func TestCachedUserInputsRejectSameSizeRewriteUntilStrictRefresh(t *testing.T) {
 	if _, err := f.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	old := requireInputPositions(t, f, proto.UserInputPosition{ID: "first#0", Seq: 1})
+	old := requireInputPositions(t, f, proto.UserInputPosition{ID: "first#0", Seq: 1, Preview: "First question"})
 	rewrite := strings.Replace(l.b.String(), "first", "other", 1)
 	if err := os.WriteFile(path, []byte(rewrite), 0600); err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func TestCachedUserInputsRejectSameSizeRewriteUntilStrictRefresh(t *testing.T) {
 	if _, _, err := f.RefreshExportSpan(); err != nil {
 		t.Fatal(err)
 	}
-	got := requireInputPositions(t, f, proto.UserInputPosition{ID: "other#0", Seq: 1})
+	got := requireInputPositions(t, f, proto.UserInputPosition{ID: "other#0", Seq: 1, Preview: "First question"})
 	if got.History == old.History {
 		t.Fatalf("same-size replacement kept history %q", got.History)
 	}
@@ -234,7 +234,7 @@ func TestUserInputsFollowsIndexedMigrationAndRevision(t *testing.T) {
 	if _, err := f.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	first := requireInputPositions(t, f, proto.UserInputPosition{ID: "first#0", Seq: 1})
+	first := requireInputPositions(t, f, proto.UserInputPosition{ID: "first#0", Seq: 1, Preview: "Rollout question"})
 	record := func(text string) CodexRecord {
 		return CodexRecord{Type: "event_msg", Payload: []byte(fmt.Sprintf(
 			`{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":%q}]}}`, text))}

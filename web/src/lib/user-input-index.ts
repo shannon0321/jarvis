@@ -1,14 +1,14 @@
 import { segmentKey } from "./rollover";
+import { isCardActionItem } from "./card-action-input";
 import { injectedOf } from "./injected";
 import { inputEntryId, type chatRowLocator } from "./chat-search";
 import { engineSwitchOf } from "./engine-switch";
 import { sourceOf } from "./message-source";
 import { mergeRolloverBoundaries, navRailPreview, navRailTicks, type NavRailTick, type RolloverBoundary } from "./nav-rail";
 import { parseUserText } from "./turn-input";
-import type { UserInputIndex } from "./continuity-wire";
-import type { Item } from "./types";
+import type { Item, UserInputIndex } from "./types";
 
-export type { UserInputIndex, UserInputPosition } from "./continuity-wire";
+export type { UserInputIndex, UserInputPosition } from "./types";
 
 /** An input index represents all positions in one transcript generation. */
 export function validUserInputIndex(value: unknown): value is UserInputIndex {
@@ -23,19 +23,22 @@ export function validUserInputIndex(value: unknown): value is UserInputIndex {
   let last = 0;
   return index.inputs.every((input) => {
     if (!input || typeof input !== "object" || typeof input.id !== "string" || !input.id || ids.has(input.id) || !Number.isSafeInteger(input.seq) || input.seq < last || input.seq <= 0) return false;
+    if (input.preview !== undefined && typeof input.preview !== "string" ||
+        input.attachments_only !== undefined && (!Number.isSafeInteger(input.attachments_only) || input.attachments_only < 1) ||
+        input.image_only !== undefined && typeof input.image_only !== "boolean") return false;
     ids.add(input.id); last = input.seq;
     return true;
   });
 }
 
-const previewByItem = new WeakMap<Item, { text: string; attachments: number }>();
+const previewByItem = new WeakMap<Item, { text: string; attachments: number; images: number }>();
 
 function inputPreview(item: Item) {
   let preview = previewByItem.get(item);
   if (!preview) {
     const { text, contexts, files, photos } = parseUserText(item.text ?? "");
     const attachments = files.length + photos.length + contexts.filter((context) => context.kind !== "message-source" && !engineSwitchOf(context)).length;
-    preview = { text, attachments };
+    preview = { text, attachments, images: photos.length };
     previewByItem.set(item, preview);
   }
   return preview;
@@ -60,30 +63,38 @@ export function windowUserInputs(index: UserInputIndex, earliestSeq?: number): U
 }
 
 export function indexedNavTicks(index: UserInputIndex, locator: ReturnType<typeof chatRowLocator>, items: Item[], boundaries: readonly RolloverBoundary[] = []): NavRailTick[] {
-  const wanted = new Set(index.inputs.map((input) => inputEntryId(input.id)));
+  // Nodes from before previews were indexed still supply positions. Use their loaded rows when available.
+  const wanted = new Set(index.inputs.filter((input) => !input.preview && !input.attachments_only).map((input) => inputEntryId(input.id)));
   const loaded = new Map(navRailTicks(locator.rows.map((row) => row.line)).map((tick) => [tick.id, tick]));
-  const previews = new Map<string, { text: string; attachments: number }>();
+  const previews = new Map<string, { text: string; attachments: number; images: number }>();
   for (const item of items) {
-    if (item.role !== "user" || (item.kind !== "text" && item.kind !== "image") || item.tool_use_id) continue;
+    if (item.role !== "user" || (item.kind !== "text" && item.kind !== "image") || item.tool_use_id || item.wake || item.turn_visibility === "archived") continue;
     const key = inputEntryId(item.id);
+    if (!wanted.has(key) || !locator.input(item.id)) continue;
     const injected = injectedOf(item);
-    if (!wanted.has(key) || !locator.input(item.id) || injected || sourceOf(item, injected)) continue;
-    const part = item.kind === "image" ? { text: "", attachments: 1 } : inputPreview(item);
+    if (injected || sourceOf(item, injected) || isCardActionItem(item)) continue;
+    const part = item.kind === "image" ? { text: "", attachments: 1, images: 1 } : inputPreview(item);
     const current = previews.get(key);
-    previews.set(key, { text: [current?.text, part.text].filter(Boolean).join("\n"), attachments: (current?.attachments ?? 0) + part.attachments });
+    previews.set(key, {
+      text: [current?.text, part.text].filter(Boolean).join("\n"),
+      attachments: (current?.attachments ?? 0) + part.attachments,
+      images: (current?.images ?? 0) + part.images,
+    });
   }
   const ticks = index.inputs.map((input, i) => {
     const key = segmentKey(input.id);
     const row = locator.input(input.id);
     const tick = row && loaded.get(row.line.id);
     const details = previews.get(inputEntryId(input.id));
-    const preview = details ? navRailPreview(details.text) : tick?.preview ?? "";
-    const attachments = details?.attachments ?? tick?.attachmentsOnly;
+    const indexed = input.preview || input.attachments_only;
+    const preview = indexed ? input.preview ?? "" : details ? navRailPreview(details.text) : tick?.preview ?? "";
+    const attachments = input.attachments_only ?? details?.attachments ?? tick?.attachmentsOnly;
+    const imageOnly = indexed ? input.image_only : details ? details.images === attachments : tick?.imageOnly;
     return {
       id: `seg:${input.id}`, seq: input.seq, lineId: row?.id, ordinal: index.total - index.inputs.length + i + 1,
       ...(key ? { segment: key } : {}),
       preview,
-      ...(!preview && attachments ? { attachmentsOnly: attachments } : {}),
+      ...(!preview && attachments ? { attachmentsOnly: attachments, imageOnly } : {}),
       ...(tick?.answerExcerpt ? { answerExcerpt: tick.answerExcerpt } : {}),
     };
   });

@@ -553,7 +553,7 @@ func TestLogicalInputPositionsMatchBackwardPagesAcrossRollover(t *testing.T) {
 				if p.UserInputs {
 					idx := proto.UserInputIndex{History: token, Total: size, Inputs: []proto.UserInputPosition{}}
 					for n := 1; n <= size; n++ {
-						idx.Inputs = append(idx.Inputs, proto.UserInputPosition{ID: id(n), Seq: n})
+						idx.Inputs = append(idx.Inputs, proto.UserInputPosition{ID: id(n), Seq: n, Preview: "Same question"})
 					}
 					return idx, nil
 				}
@@ -578,7 +578,8 @@ func TestLogicalInputPositionsMatchBackwardPagesAcrossRollover(t *testing.T) {
 				if err := s.call(t.Context(), "server", DeviceSessionItems, map[string]any{"session_id": c.SessionID, "before_seq": n + 1, "turns": 7, "visible_exchanges": true}, &page); err != nil {
 					t.Fatal(err)
 				}
-				if page.History != index.History || len(page.Items) != 7 || page.Items[6].ID != target.ID || page.Items[6].Seq != n || target.Seq != n || page.Items[0].Seq != n-6 {
+				if page.History != index.History || len(page.Items) != 7 || page.Items[6].ID != target.ID || page.Items[6].Seq != n ||
+					target.Seq != n || target.Preview != page.Items[6].Text || page.Items[0].Seq != n-6 {
 					t.Fatalf("input %d: target=%+v got=%+v", n, target, page)
 				}
 			}

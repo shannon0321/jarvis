@@ -651,7 +651,7 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 	bounded := !strict && !userInputs && principalOf(r.Context()).Role != roleScoped &&
 		(foldRange || requestDeclares(r, proto.FeatureSessionItemUpserts))
 	if userInputs {
-		params["user_inputs"] = true // only a count/position projection, never message bodies
+		params["user_inputs"] = true // positions and bounded previews, without message bodies
 	}
 	// Omit empty cursor parameters on older runtimes.
 	for _, k := range []string{"before_seq", "limit", "turns", "turn_telemetry"} {

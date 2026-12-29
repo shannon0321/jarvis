@@ -1635,9 +1635,41 @@ func wireHistoryCoverage(t *testing.T, add wireAdder, input proto.Item) {
 	index := wireNode(t, func(json.RawMessage) any {
 		return proto.UserInputIndex{LogicalSegments: 2, Inputs: positions, Total: len(positions), History: generation}
 	})
-	add("items", "items_user_input_index", "The input index carries transcript positions and a generation without message bodies.",
-		"user_input_index", read("?user_inputs=1", index), map[string]any{"/logical_segments": 2, "/total": 1, "/inputs/0/id": input.ID, "/inputs/0/seq": input.Seq, "/history": generation},
+	add("items", "items_user_input_index", "The input index carries transcript positions, a preview and a generation.",
+		"user_input_index", read("?user_inputs=1", index), map[string]any{"/logical_segments": 2, "/total": 1, "/inputs/0/id": input.ID, "/inputs/0/seq": input.Seq, "/inputs/0/preview": input.Text, "/history": generation},
 		"server/internal/hub/http.go: Hub.sessionItems", "server/internal/transcript/user_inputs.go: UserInputPositions")
+
+	var history []proto.Item
+	for i := 1; i <= 56; i++ {
+		item := proto.Item{ID: fmt.Sprintf("example-input-%d#0", i), Seq: 3 * i, Role: "user", Kind: proto.KindText,
+			Text: fmt.Sprintf("Example question %d", i)}
+		switch i {
+		case 1:
+			item.Text = "> Quoted material\nCompare the examples\n<attached_images>\n/work/example.png\n</attached_images>"
+		case 2:
+			item.Text = "<attached_images>\n/work/example.png\n</attached_images>"
+		case 3:
+			item.Text = "检查历史记录"
+		}
+		history = append(history, item)
+		if i == 3 {
+			history = append(history,
+				proto.Item{ID: "example-supervision", Seq: 10, Role: "user", Kind: proto.KindText,
+					Text: prompts.RenderSupervise(prompts.Supervise{Entries: []prompts.SuperviseEntry{{ID: "demo-task", Title: "Review examples"}}})},
+				proto.Item{ID: "example-resumed", Seq: 11, Role: "user", Kind: proto.KindText,
+					Text: prompts.RenderDecisionAnswered(prompts.DecisionAnswered{ID: "odc_example", Question: "Proceed?", Answer: "Yes"})},
+			)
+		}
+	}
+	long := transcript.UserInputPositions(history)
+	longIndex := wireNode(t, func(json.RawMessage) any {
+		return proto.UserInputIndex{LogicalSegments: 2, Inputs: long, Total: len(long), History: generation}
+	})
+	add("items", "items_main_timeline_index", "An older Main input has a preview without loading its history page.",
+		"user_input_index", read("?user_inputs=1", longIndex), map[string]any{
+			"/logical_segments": 2, "/total": 56, "/inputs/0/preview": "Compare the examples", "/inputs/1/attachments_only": 1,
+			"/inputs/1/image_only": true, "/inputs/2/preview": "检查历史记录", "/inputs/3/seq": 12,
+		}, "server/internal/hub/http.go: Hub.sessionItems", "server/internal/transcript/user_inputs.go: UserInputPositions")
 }
 
 func wireErrors(t *testing.T, add wireAdder) {

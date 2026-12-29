@@ -103,7 +103,11 @@ func HeaderConflict(h http.Header, name string) bool {
 	a, b := h.Get(name), h.Get(HeaderName(name))
 	return a != "" && b != "" && a != b
 }
-func ContextPattern() string { return `(?:jarvis|persona)-context` }
+
+const messageTagPrefix = `(?:jarvis|persona)-`
+
+func ContextPattern() string { return messageTagPrefix + "context" }
+func FilePattern() string    { return messageTagPrefix + "file" }
 func ContextNames() []string { return []string{"jarvis-context", "persona-context"} }
 
 // compat is also built on its own, copied without the rest of the server (standalone compatibility builds),

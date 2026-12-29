@@ -36,7 +36,8 @@ func LogicalInputs(ctx context.Context, generation string, segments []conversati
 			if !visible {
 				continue
 			}
-			out.Inputs = append(out.Inputs, proto.UserInputPosition{ID: seg.ItemID(it.ID), Seq: seq})
+			it.ID, it.Seq = seg.ItemID(it.ID), seq
+			out.Inputs = append(out.Inputs, it)
 		}
 	}
 	out.Total = len(out.Inputs)

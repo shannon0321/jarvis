@@ -145,7 +145,7 @@ def continuity_samples():
         if case["name"] == "session_rollover":
             yield "SessionRolloverWire", case["name"], case["input"]
     for case in hub_samples("items"):
-        if case["name"] == "items_user_input_index":
+        if case["decoder"] == "user_input_index":
             yield "UserInputIndex", case["name"], case["input"]
         if case["name"] == "items_continuity":
             item = case["input"]["items"][0]
@@ -163,7 +163,7 @@ def transcript_samples():
             value = case["input"]
             where = f"{path} {case['name']}"
             if file == "items":
-                if case["name"] == "items_user_input_index":
+                if case["decoder"] == "user_input_index":
                     continue
                 definition = {
                     "items_http_fragment": "ItemPageFragment",

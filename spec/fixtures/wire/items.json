@@ -1772,7 +1772,7 @@
   },
   {
     "name": "items_user_input_index",
-    "description": "The input index carries transcript positions and a generation without message bodies.",
+    "description": "The input index carries transcript positions, a preview and a generation.",
     "source": [
       "server/internal/hub/http.go: Hub.sessionItems",
       "server/internal/transcript/user_inputs.go: UserInputPositions"
@@ -1784,7 +1784,8 @@
       "inputs": [
         {
           "id": "entry_text#0",
-          "seq": 1
+          "seq": 1,
+          "preview": "请检查示例。"
         }
       ],
       "logical_segments": 2,
@@ -1795,9 +1796,320 @@
       "fields": {
         "/history": "history_example",
         "/inputs/0/id": "entry_text#0",
+        "/inputs/0/preview": "请检查示例。",
         "/inputs/0/seq": 1,
         "/logical_segments": 2,
         "/total": 1
+      }
+    }
+  },
+  {
+    "name": "items_main_timeline_index",
+    "description": "An older Main input has a preview without loading its history page.",
+    "source": [
+      "server/internal/hub/http.go: Hub.sessionItems",
+      "server/internal/transcript/user_inputs.go: UserInputPositions"
+    ],
+    "derived": true,
+    "decoder": "user_input_index",
+    "input": {
+      "total": 56,
+      "inputs": [
+        {
+          "id": "example-input-1#0",
+          "seq": 3,
+          "preview": "Compare the examples"
+        },
+        {
+          "id": "example-input-2#0",
+          "seq": 6,
+          "attachments_only": 1,
+          "image_only": true
+        },
+        {
+          "id": "example-input-3#0",
+          "seq": 9,
+          "preview": "检查历史记录"
+        },
+        {
+          "id": "example-input-4#0",
+          "seq": 12,
+          "preview": "Example question 4"
+        },
+        {
+          "id": "example-input-5#0",
+          "seq": 15,
+          "preview": "Example question 5"
+        },
+        {
+          "id": "example-input-6#0",
+          "seq": 18,
+          "preview": "Example question 6"
+        },
+        {
+          "id": "example-input-7#0",
+          "seq": 21,
+          "preview": "Example question 7"
+        },
+        {
+          "id": "example-input-8#0",
+          "seq": 24,
+          "preview": "Example question 8"
+        },
+        {
+          "id": "example-input-9#0",
+          "seq": 27,
+          "preview": "Example question 9"
+        },
+        {
+          "id": "example-input-10#0",
+          "seq": 30,
+          "preview": "Example question 10"
+        },
+        {
+          "id": "example-input-11#0",
+          "seq": 33,
+          "preview": "Example question 11"
+        },
+        {
+          "id": "example-input-12#0",
+          "seq": 36,
+          "preview": "Example question 12"
+        },
+        {
+          "id": "example-input-13#0",
+          "seq": 39,
+          "preview": "Example question 13"
+        },
+        {
+          "id": "example-input-14#0",
+          "seq": 42,
+          "preview": "Example question 14"
+        },
+        {
+          "id": "example-input-15#0",
+          "seq": 45,
+          "preview": "Example question 15"
+        },
+        {
+          "id": "example-input-16#0",
+          "seq": 48,
+          "preview": "Example question 16"
+        },
+        {
+          "id": "example-input-17#0",
+          "seq": 51,
+          "preview": "Example question 17"
+        },
+        {
+          "id": "example-input-18#0",
+          "seq": 54,
+          "preview": "Example question 18"
+        },
+        {
+          "id": "example-input-19#0",
+          "seq": 57,
+          "preview": "Example question 19"
+        },
+        {
+          "id": "example-input-20#0",
+          "seq": 60,
+          "preview": "Example question 20"
+        },
+        {
+          "id": "example-input-21#0",
+          "seq": 63,
+          "preview": "Example question 21"
+        },
+        {
+          "id": "example-input-22#0",
+          "seq": 66,
+          "preview": "Example question 22"
+        },
+        {
+          "id": "example-input-23#0",
+          "seq": 69,
+          "preview": "Example question 23"
+        },
+        {
+          "id": "example-input-24#0",
+          "seq": 72,
+          "preview": "Example question 24"
+        },
+        {
+          "id": "example-input-25#0",
+          "seq": 75,
+          "preview": "Example question 25"
+        },
+        {
+          "id": "example-input-26#0",
+          "seq": 78,
+          "preview": "Example question 26"
+        },
+        {
+          "id": "example-input-27#0",
+          "seq": 81,
+          "preview": "Example question 27"
+        },
+        {
+          "id": "example-input-28#0",
+          "seq": 84,
+          "preview": "Example question 28"
+        },
+        {
+          "id": "example-input-29#0",
+          "seq": 87,
+          "preview": "Example question 29"
+        },
+        {
+          "id": "example-input-30#0",
+          "seq": 90,
+          "preview": "Example question 30"
+        },
+        {
+          "id": "example-input-31#0",
+          "seq": 93,
+          "preview": "Example question 31"
+        },
+        {
+          "id": "example-input-32#0",
+          "seq": 96,
+          "preview": "Example question 32"
+        },
+        {
+          "id": "example-input-33#0",
+          "seq": 99,
+          "preview": "Example question 33"
+        },
+        {
+          "id": "example-input-34#0",
+          "seq": 102,
+          "preview": "Example question 34"
+        },
+        {
+          "id": "example-input-35#0",
+          "seq": 105,
+          "preview": "Example question 35"
+        },
+        {
+          "id": "example-input-36#0",
+          "seq": 108,
+          "preview": "Example question 36"
+        },
+        {
+          "id": "example-input-37#0",
+          "seq": 111,
+          "preview": "Example question 37"
+        },
+        {
+          "id": "example-input-38#0",
+          "seq": 114,
+          "preview": "Example question 38"
+        },
+        {
+          "id": "example-input-39#0",
+          "seq": 117,
+          "preview": "Example question 39"
+        },
+        {
+          "id": "example-input-40#0",
+          "seq": 120,
+          "preview": "Example question 40"
+        },
+        {
+          "id": "example-input-41#0",
+          "seq": 123,
+          "preview": "Example question 41"
+        },
+        {
+          "id": "example-input-42#0",
+          "seq": 126,
+          "preview": "Example question 42"
+        },
+        {
+          "id": "example-input-43#0",
+          "seq": 129,
+          "preview": "Example question 43"
+        },
+        {
+          "id": "example-input-44#0",
+          "seq": 132,
+          "preview": "Example question 44"
+        },
+        {
+          "id": "example-input-45#0",
+          "seq": 135,
+          "preview": "Example question 45"
+        },
+        {
+          "id": "example-input-46#0",
+          "seq": 138,
+          "preview": "Example question 46"
+        },
+        {
+          "id": "example-input-47#0",
+          "seq": 141,
+          "preview": "Example question 47"
+        },
+        {
+          "id": "example-input-48#0",
+          "seq": 144,
+          "preview": "Example question 48"
+        },
+        {
+          "id": "example-input-49#0",
+          "seq": 147,
+          "preview": "Example question 49"
+        },
+        {
+          "id": "example-input-50#0",
+          "seq": 150,
+          "preview": "Example question 50"
+        },
+        {
+          "id": "example-input-51#0",
+          "seq": 153,
+          "preview": "Example question 51"
+        },
+        {
+          "id": "example-input-52#0",
+          "seq": 156,
+          "preview": "Example question 52"
+        },
+        {
+          "id": "example-input-53#0",
+          "seq": 159,
+          "preview": "Example question 53"
+        },
+        {
+          "id": "example-input-54#0",
+          "seq": 162,
+          "preview": "Example question 54"
+        },
+        {
+          "id": "example-input-55#0",
+          "seq": 165,
+          "preview": "Example question 55"
+        },
+        {
+          "id": "example-input-56#0",
+          "seq": 168,
+          "preview": "Example question 56"
+        }
+      ],
+      "logical_segments": 2,
+      "history": "history_example"
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/inputs/0/preview": "Compare the examples",
+        "/inputs/1/attachments_only": 1,
+        "/inputs/1/image_only": true,
+        "/inputs/2/preview": "检查历史记录",
+        "/inputs/3/seq": 12,
+        "/logical_segments": 2,
+        "/total": 56
       }
     }
   },

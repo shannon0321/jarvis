@@ -13,7 +13,7 @@ export const NAV_RAIL_OBSERVER_MS = 250;
 
 function labelOf(tick: NavRailTick): string {
   if (tick.boundaryOnly && tick.segmentStart) return t("chat-navrail.segment", { number: tick.segmentStart });
-  return tick.preview || (tick.attachmentsOnly ? t("chat-navrail.attachments", { count: tick.attachmentsOnly }) : tick.ordinal ? t("chat-navrail.input", { index: tick.ordinal }) : "");
+  return tick.preview || (tick.imageOnly ? t("chat-navrail.image") : tick.attachmentsOnly ? t("chat-navrail.attachments", { count: tick.attachmentsOnly }) : "");
 }
 
 const ownerOf = (tick: NavRailTick) => tick.lineId ?? (tick.seq === undefined ? tick.id : undefined);
@@ -319,7 +319,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
   const center = indexOf(windowCenter ?? marked);
   const plan = planNavRailTicks(ticks.length, height, center < 0 ? ticks.length - 1 : center);
   const shown = ticks.slice(plan.start, plan.start + plan.count);
-  const previewTick = ticks.find((tick) => tick.id === preview);
+  const previewTick = ticks.find((tick) => tick.id === preview && (tick.preview || tick.attachmentsOnly || tick.segmentStart));
   const currentIndex = indexOf(marked);
   const focusedMark = preview ?? pending;
   const previewIndex = indexOf(focusedMark);
@@ -422,11 +422,12 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
           e.preventDefault();
           e.stopPropagation();
           const picked = ticks[next];
+          const label = labelOf(picked);
           pick(picked.id, "keyboard");
           setWindowCenter(picked.id);
-          setAnnouncement(picked.boundaryOnly
-            ? labelOf(picked)
-            : t("chat-navrail.selection", { index: picked.ordinal ?? next + 1, count: navTotal, preview: labelOf(picked), answer: picked.answerExcerpt ?? "" }));
+          setAnnouncement(picked.boundaryOnly ? label : label
+            ? t("chat-navrail.selection", { index: picked.ordinal ?? next + 1, count: navTotal, preview: label, answer: picked.answerExcerpt ?? "" })
+            : t("chat-navrail.selection_message", { index: picked.ordinal ?? next + 1, count: navTotal }));
         } else if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           e.stopPropagation();
@@ -482,6 +483,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
         const i = plan.start + k;
         const isCurrent = tick.id === active;
         const isPreview = tick.id === focusedMark;
+        const label = labelOf(tick);
         const mark = navRailMark(i, ticks.length, currentIndex < 0 ? null : currentIndex, previewIndex < 0 ? null : previewIndex);
         return (
           <button
@@ -491,10 +493,12 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
             data-segment-start={tick.segmentStart}
             tabIndex={-1}
             aria-label={tick.boundaryOnly
-              ? labelOf(tick)
-              : [tick.segmentStart && t("chat-navrail.segment", { number: tick.segmentStart }), t("chat-navrail.jump", { index: tick.ordinal ?? i + 1, preview: labelOf(tick) })].filter(Boolean).join(" · ")}
+              ? label
+              : [tick.segmentStart && t("chat-navrail.segment", { number: tick.segmentStart }), label
+                ? t("chat-navrail.jump", { index: tick.ordinal ?? i + 1, preview: label })
+                : t("chat-navrail.jump_message", { index: tick.ordinal ?? i + 1 })].filter(Boolean).join(" · ")}
             aria-current={isCurrent ? "true" : undefined}
-            aria-describedby={tick.id === preview ? previewId : undefined}
+            aria-describedby={tick.id === previewTick?.id ? previewId : undefined}
             className="flex shrink-0 items-center justify-end"
             style={{ height: plan.pitch, paddingRight: M.endInset }}
             onMouseEnter={() => pick(tick.id)}
@@ -539,7 +543,7 @@ export function NavRail({ ticks, total, scroller, onJump, reset }: {
         >
           <span data-nav-preview-surface className="block rounded-nav-preview border border-line bg-surface shadow-nav-preview" style={{ padding: M.previewPadding }}>
             {previewTick.segmentStart && <span className={cx("block text-label font-medium text-accent-ink", !previewTick.boundaryOnly && "mb-1")}>{t("chat-navrail.segment", { number: previewTick.segmentStart })}</span>}
-            {!previewTick.boundaryOnly && <span data-nav-preview-title className="block truncate text-sm font-semibold text-ink">{labelOf(previewTick)}</span>}
+            {!previewTick.boundaryOnly && labelOf(previewTick) && <span data-nav-preview-title className="block truncate text-sm font-semibold text-ink">{labelOf(previewTick)}</span>}
             {previewTick.answerExcerpt && <span data-nav-preview-excerpt className="line-clamp-2 text-sm leading-relaxed text-ink-2" style={{ marginTop: M.previewParagraphGap }}>{previewTick.answerExcerpt}</span>}
           </span>
         </button>

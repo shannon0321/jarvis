@@ -25,6 +25,7 @@ export interface NavRailTick {
   preview: string;
   /** A question with no words of its own (only pictures, files or picked contexts): how many, for a fallback label. */
   attachmentsOnly?: number;
+  imageOnly?: boolean;
   /** A bounded answer excerpt, or visible follow-up text in this exchange while the answer is not available. */
   answerExcerpt?: string;
 }
@@ -112,7 +113,8 @@ function segmentTick(line: Extract<ChatLine, { kind: "segment" }>): NavRailTick 
   const msg = line.seg.user;
   if (!msg || !isOwnMessage(msg) || isLoopTick(msg)) return null;
   const preview = navRailPreview(wordsOf(msg));
-  const attachments = msg.images.length + (msg.files?.length ?? 0) + (msg.photos?.length ?? 0) + msg.contexts.length;
+  const images = msg.images.length + (msg.photos?.length ?? 0);
+  const attachments = images + (msg.files?.length ?? 0) + msg.contexts.length;
   if (!preview && !attachments) return null;
   const answer = responseExcerpt(line.seg);
   const first = msg.rawInput?.[0];
@@ -123,7 +125,7 @@ function segmentTick(line: Extract<ChatLine, { kind: "segment" }>): NavRailTick 
     ...(first && first.seq > 0 ? { seq: first.seq } : {}),
     ...(segment ? { segment } : {}),
     preview,
-    ...(preview ? {} : { attachmentsOnly: attachments }),
+    ...(preview ? {} : { attachmentsOnly: attachments, imageOnly: images === attachments }),
     ...(answer ? { answerExcerpt: answer } : {}),
   };
 }

@@ -3,8 +3,15 @@
 import { act, Profiler, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import historySamples from "../../../../spec/fixtures/wire/items.json";
+import { initI18n } from "../../i18n";
+import { chatLines } from "../../lib/chat-lines";
+import { chatRowLocator } from "../../lib/chat-search";
+import { displayLines } from "../../lib/feed";
 import { NAV_RAIL_MIN_TICKS, type NavRailTick } from "../../lib/nav-rail";
 import { NAV_RAIL_METRICS as M } from "../../lib/nav-rail-metrics";
+import type { Item } from "../../lib/types";
+import { indexedNavTicks, validUserInputIndex } from "../../lib/user-input-index";
 
 // `matches` is read live and `set` notifies subscribers: viewport.ts caches the MediaQueryList, so a later test (or a
 // later flip in one test) changes the pointer the mounted rail already follows.
@@ -86,6 +93,34 @@ afterEach(() => {
 });
 
 describe("NavRail", () => {
+  it.each([["en", "[Image]"], ["zh-Hans", "［图片］"]])("previews older Main inputs with only the newest rows loaded in %s", async (lang, image) => {
+    const index: unknown = historySamples.find((sample) => sample.name === "items_main_timeline_index")?.input;
+    if (!validUserInputIndex(index)) throw new Error("Expected the Hub's timeline index");
+    const items: Item[] = index.inputs.slice(-3).map((input) => ({
+      id: input.id, seq: input.seq, role: "user", kind: "text", text: input.preview,
+    }));
+    const wake: Item = { id: "recent-supervision", seq: 167, role: "user", kind: "text", text: "Fixture check",
+      source: { kind: "supervision", origin: { kind: "supervision", transport: "relay", visibility: "internal", notify: "silent" } } };
+    items.splice(2, 0, wake);
+    const rows = displayLines(chatLines(items, { role: "main" }), []);
+    const ticks = indexedNavTicks(index, chatRowLocator(rows), items);
+    expect(ticks).toHaveLength(56);
+    expect(ticks.slice(0, 4).map(({ ordinal, seq }) => [ordinal, seq])).toEqual([[1, 3], [2, 6], [3, 9], [4, 12]]);
+    expect(ticks[0].lineId).toBeUndefined();
+    await initI18n(lang);
+    try {
+      act(() => root.render(<NavRail ticks={ticks} total={index.total} scroller={scrollerWith(1000, 800)} onJump={() => {}} reset="main" />));
+      await settle();
+      for (const [i, preview] of ["Compare the examples", image, "检查历史记录"].entries()) {
+        const tick = host.querySelector(`[data-tick="${i}"]`)!;
+        act(() => tick.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+        expect(host.querySelector("[data-nav-preview-title]")?.textContent).toBe(preview);
+      }
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  });
+
   it("keeps global input ordinals in labels and keyboard announcements for a 50-mark window", async () => {
     const ticks = Array.from({ length: 50 }, (_, i) => ({ ...tick(i), ordinal: 629 + i }));
     act(() => root.render(<NavRail ticks={ticks} total={678} scroller={scrollerWith(1000, 800)} onJump={() => {}} reset="example/global" />));
@@ -98,6 +133,28 @@ describe("NavRail", () => {
     act(() => rail.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })));
     expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain("629");
     expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain("678");
+  });
+
+  it.each([
+    ["en", "Jump to message 46", "Message 46 of 56", "Message 47 of 56"],
+    ["zh-Hans", "跳到第 46 条消息", "第 46 条消息，共 56 条", "第 47 条消息，共 56 条"],
+  ])("announces distinct positions from an older server in %s", async (lang, label, first, second) => {
+    await initI18n(lang);
+    try {
+      const ticks = [{ id: "older", ordinal: 46, preview: "" }, { id: "next", ordinal: 47, preview: "" }];
+      act(() => root.render(<NavRail ticks={ticks} total={56} scroller={scrollerWith(1000, 800)} onJump={() => {}} reset="main" />));
+      await settle();
+      const rail = host.querySelector<HTMLElement>("[data-nav-rail]")!;
+      expect(rail.querySelector("button[data-tick]")?.getAttribute("aria-label")).toBe(label);
+      const announce = () => rail.querySelector('[aria-live="polite"]')?.textContent;
+      act(() => rail.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })));
+      expect(announce()).toBe(first);
+      act(() => rail.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+      expect(announce()).toBe(second);
+      expect(rail.querySelector("[data-nav-preview]")).toBeNull();
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 
   it("fits the hit strip between the column edge and native or overlay scrollbars", async () => {

@@ -66,6 +66,12 @@ export interface SessionRolloverWire {
 export interface UserInputPosition {
   id: string;
   seq: number;
+  /** Bounded first line of the owner's input, without attachment or model markup. */
+  preview?: string;
+  /** Number of attachments when the owner sent no text. */
+  attachments_only?: number;
+  /** All attachments are images. */
+  image_only?: boolean;
 }
 
 export interface UserInputIndex {

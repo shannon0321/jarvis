@@ -6,8 +6,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 // ReceiptKeys separates the successor's seed from the predecessor's request
@@ -21,20 +24,80 @@ func ReceiptKeys(session, id, text string) (target, checkpoint, decision string)
 }
 
 type inputBlock struct {
-	position          proto.UserInputPosition
-	content, excluded bool
+	position        proto.UserInputPosition
+	images, files   int
+	quote, excluded bool
 }
 
 func projectInputBlock(it proto.Item) (inputBlock, bool) {
 	if it.Role != "user" || (it.Kind != proto.KindText && it.Kind != proto.KindImage) || it.ToolUseID != "" {
 		return inputBlock{}, false
 	}
-	text := strings.TrimSpace(it.Text)
-	return inputBlock{
-		position: proto.UserInputPosition{ID: it.ID, Seq: it.Seq},
-		content:  it.Kind == proto.KindImage || text != "",
-		excluded: it.From != "" || it.Wake || prompts.TranscriptInjection(it) != nil || prompts.ItemSource(it) != nil || strings.HasPrefix(text, "/loop"),
-	}, true
+	b := inputBlock{position: proto.UserInputPosition{ID: it.ID, Seq: it.Seq}}
+	_, peer := prompts.PeerMessageWords(it.Text)
+	b.excluded = it.From != "" || it.Wake || it.TurnVisibility == TurnArchived || peer ||
+		prompts.TranscriptInjection(it) != nil || prompts.ItemSource(it) != nil ||
+		prompts.PersonaAuthoredContext(it.Text) || it.Kind == proto.KindText && prompts.IsLegacyCardInput(it)
+	if b.excluded {
+		return b, true
+	}
+	if it.Kind == proto.KindImage {
+		b.images = 1
+		return b, true
+	}
+	text := inputWords(it.Text, &b)
+	b.excluded = strings.HasPrefix(text, "/loop")
+	b.position.Preview, b.quote = textfmt.InputPreview(text)
+	return b, true
+}
+
+var inputFiles = lazyre.New(`<` + compat.FilePattern() + `\b([^>]*?)>(?:\s*</` + compat.FilePattern() + `>)?`)
+var inputPhotos = lazyre.New(`(?s)<attached_images>(.*?)</attached_images>`)
+var inputImagePlaceholder = lazyre.New(`\[Image #\d+\] ?`)
+
+func inputWords(text string, b *inputBlock) string {
+	if _, request, quoted := QuotedReferencePrompt(text); quoted {
+		text = request
+	}
+	if strings.Contains(text, "<") {
+		for _, context := range contextBlockRe.FindAllStringSubmatch(text, -1) {
+			attrs := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(context[1], "<"), ">"))
+			if !strings.ContainsAny(attrs, " \t\r\n") || !sameContextTag(context[1], context[3]) {
+				continue
+			}
+			kind, title, checkpoint := parseContextAttrs(context[1])
+			if !isHiddenSystemContext(kind, title, checkpoint) && kind != "message-source" && kind != "engine-switch" &&
+				kind != "ui-action" && kind != "side-conversation" {
+				b.files++
+			}
+		}
+		text = StripInjected(text)
+		text = inputFiles.ReplaceAllStringFunc(text, func(tag string) string {
+			for _, attr := range contextAttrRe.FindAllStringSubmatch(inputFiles.FindStringSubmatch(tag)[1], -1) {
+				if attr[1] == "path" && attr[2] != "" {
+					b.files++
+					break
+				}
+			}
+			return ""
+		})
+		text = inputPhotos.ReplaceAllStringFunc(text, func(block string) string {
+			paths := make(map[string]struct{})
+			for path := range strings.SplitSeq(inputPhotos.FindStringSubmatch(block)[1], "\n") {
+				path = strings.TrimSpace(path)
+				if strings.HasPrefix(path, "/") || strings.HasPrefix(path, "~") {
+					paths[path] = struct{}{}
+				}
+			}
+			b.images += len(paths)
+			return ""
+		})
+		text = textfmt.WithoutModelProse(text)
+	}
+	if strings.Contains(text, "[Image #") {
+		text = inputImagePlaceholder.ReplaceAllString(text, "")
+	}
+	return strings.TrimSpace(text)
 }
 
 type inputGroups struct {
@@ -54,14 +117,25 @@ func (g *inputGroups) add(b inputBlock) {
 		return
 	}
 	first := &g.order[i]
-	first.content = first.content || b.content
 	first.excluded = first.excluded || b.excluded
+	first.images += b.images
+	first.files += b.files
+	if first.position.Preview == "" || first.quote && !b.quote && b.position.Preview != "" {
+		first.position.Preview, first.quote = b.position.Preview, b.quote
+	}
 }
 
 func (g *inputGroups) positions() []proto.UserInputPosition {
 	out := make([]proto.UserInputPosition, 0, len(g.order))
 	for _, b := range g.order {
-		if b.content && !b.excluded {
+		if b.excluded {
+			continue
+		}
+		if b.position.Preview == "" {
+			b.position.AttachmentsOnly = b.images + b.files
+			b.position.ImageOnly = b.images > 0 && b.files == 0
+		}
+		if b.position.Preview != "" || b.position.AttachmentsOnly > 0 {
 			out = append(out, b.position)
 		}
 	}
@@ -69,7 +143,7 @@ func (g *inputGroups) positions() []proto.UserInputPosition {
 }
 
 // UserInputPositions groups blocks by entry identity, not text or model turn. Genuine queued inputs count;
-// system deliveries, peers, loop wakes and tool-result images do not. No message bodies leave this projection.
+// system deliveries, peers, loop wakes and tool-result images do not. Only bounded owner previews leave it.
 func UserInputPositions(items []proto.Item) []proto.UserInputPosition {
 	var groups inputGroups
 	for _, it := range items {
@@ -163,6 +237,12 @@ func (f *File) buildUserInputs(flight *userInputFlight, source fileRevision, rew
 		err = source.check(checkIndexed)
 		if err == nil {
 			for _, item := range items {
+				if item.Role == "user" && item.Kind == proto.KindText && item.FullSize > 0 {
+					item, err = f.Full(item.ID)
+					if err != nil {
+						break
+					}
+				}
 				if b, ok := projectInputBlock(item); ok {
 					state.groups.add(b)
 				}
@@ -228,7 +308,7 @@ func (f *File) scanUserInputs(source fileRevision, rewind int, tree *branchTree,
 			if item.Role != "user" || (item.Kind != proto.KindText && item.Kind != proto.KindImage) {
 				continue
 			}
-			if b, ok := projectInputBlock(LightItem(item)); ok {
+			if b, ok := projectInputBlock(item); ok {
 				blocks = append(blocks, b)
 			}
 		}

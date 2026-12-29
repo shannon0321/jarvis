@@ -2,6 +2,7 @@ package textfmt
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 )
@@ -46,15 +47,58 @@ func TranscriptProse(s string) string {
 }
 
 func replyProse(s string) string {
-	if strings.Contains(s, "<") {
-		s = systemProseLead.ReplaceAllString(s, "")
-		s = internalProseBlock.ReplaceAllString(s, "")
-		s = clippedProseBlock.ReplaceAllString(s, "")
-	}
+	s = WithoutModelProse(s)
 	if strings.Contains(s, "[it says ") {
 		s = legacyClaim.ReplaceAllString(s, "")
 	}
 	return strings.TrimSpace(s)
+}
+
+// WithoutModelProse strips the runtime's model-only wrappers from plain transcript text.
+func WithoutModelProse(s string) string {
+	if !strings.Contains(s, "<") {
+		return s
+	}
+	s = systemProseLead.ReplaceAllString(s, "")
+	s = internalProseBlock.ReplaceAllString(s, "")
+	return clippedProseBlock.ReplaceAllString(s, "")
+}
+
+// InputPreview gives the first non-quote line for the navigation rail.
+// The second result reports that only quoted text was available.
+func InputPreview(text string) (string, bool) {
+	var quote string
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, ">") {
+			return boundInputPreview(line), false
+		}
+		if quote == "" {
+			quote = line
+		}
+	}
+	return boundInputPreview(strings.TrimSpace(strings.TrimPrefix(quote, ">"))), true
+}
+
+func boundInputPreview(line string) string {
+	const maxUnits = 120
+	units, end := 0, 0
+	for i, r := range line {
+		units++
+		if r > 0xffff {
+			units++
+		}
+		if units < maxUnits {
+			end = i + utf8.RuneLen(r)
+		}
+		if units > maxUnits {
+			return line[:end] + "…"
+		}
+	}
+	return strings.Clone(line)
 }
 
 // TranscriptPreview is the readable portion of a stored turn.

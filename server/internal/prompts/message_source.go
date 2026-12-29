@@ -179,7 +179,8 @@ func ProtectUserMessage(text string) string {
 	head, _, _ := strings.Cut(injectedBody(text), "\n")
 	_, envelope := parseEnvelopeHeader(head)
 	_, peerMsg := PeerMessageWords(text)
-	if found || envelope || peerMsg || viewActionFooterOffset(text) >= 0 || RolloverCheckpoint(text) != "" || ParseRelaySource(text) != nil || ParseInjected(text) != nil {
+	if found || envelope || peerMsg || cardExchangeInput(text, "") ||
+		RolloverCheckpoint(text) != "" || ParseRelaySource(text) != nil || ParseInjected(text) != nil {
 		return messageSourceText(text, struct {
 			Author string `json:"author"`
 		}{"user"})
@@ -283,6 +284,12 @@ func OwnerWords(text string) (words string, ok bool) {
 func UserAuthoredContext(text string) bool {
 	meta, found := readSourceMetadata(text)
 	return meta.protectsUser(found)
+}
+
+// PersonaAuthoredContext identifies inputs explicitly marked as written by Persona.
+func PersonaAuthoredContext(text string) bool {
+	meta, _ := readSourceMetadata(text)
+	return meta.personaAuthored()
 }
 
 func (meta messageSourceMetadata) protectsUser(found bool) bool {

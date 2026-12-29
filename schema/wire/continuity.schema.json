@@ -121,7 +121,10 @@
       "required": ["id", "seq"],
       "properties": {
         "id": { "type": "string" },
-        "seq": { "type": "integer" }
+        "seq": { "type": "integer" },
+        "preview": { "type": "string", "description": "Bounded first line of the owner's input, without attachment or model markup." },
+        "attachments_only": { "type": "integer", "description": "Number of attachments when the owner sent no text." },
+        "image_only": { "type": "boolean", "description": "All attachments are images." }
       }
     },
     "UserInputIndex": {

@@ -66,6 +66,12 @@ type SessionRolloverWire struct {
 type UserInputPosition struct {
 	ID  string `json:"id"`
 	Seq int    `json:"seq"`
+	// Bounded first line of the owner's input, without attachment or model markup.
+	Preview string `json:"preview,omitempty"`
+	// Number of attachments when the owner sent no text.
+	AttachmentsOnly int `json:"attachments_only,omitempty"`
+	// All attachments are images.
+	ImageOnly bool `json:"image_only,omitempty"`
 }
 
 type UserInputIndex struct {
