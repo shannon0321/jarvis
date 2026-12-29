@@ -111,16 +111,11 @@ func typedNoticeText(l i18n.Lang, it proto.Item) (string, bool) {
 		return tt(l, "model_switched"), true
 	case proto.NoticeCodeTaskUpdate:
 		if it.Task != nil {
-			if key, args := transcript.LegacyTaskNoteHead(it.Task); key != "" {
-				text := tt(l, key, args)
-				if it.Task.Title != "" {
-					text += " · " + it.Task.Title
-				}
-				return text, true
-			}
+			return transcript.TaskNoteText(l, it), true
 		}
-		if native := it.Facets.Native; native != nil && native.Agent == "claude" {
-			return it.Text, true // structured Claude tasks carry their own summary or just inventory
+		if it.Facets.Task != nil || it.Facets.Subagent != nil {
+			// Inventory events carry their own summary. An empty summary is silent.
+			return it.Text, true
 		}
 		return tt(l, "task_updated"), true
 	case proto.NoticeCodeTimerFired:

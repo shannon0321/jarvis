@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -159,51 +160,23 @@ func taskNotes(xml string) ([]*proto.TaskNote, []string) {
 // BackgroundTaskUpdate identifies the generic task notice on its way from a node or runtime to the hub.
 const BackgroundTaskUpdate = "后台任务有更新"
 
-// noteText is the notice's one line: "Background command done · <title>", "Monitor event · <the event's first line>"… (in Chinese).
+// noteText gives older clients the same task line in the node's transcript language.
 func noteText(n *proto.TaskNote) string {
-	failed := "失败"
-	if n.ExitCode != nil {
-		failed = "失败（退出码 " + strconv.Itoa(*n.ExitCode) + "）"
-	}
-	var head string
-	switch n.Kind {
-	case "shell":
-		head = map[string]string{"completed": "后台命令完成", "failed": "后台命令" + failed, "killed": "后台命令已停止",
-			"stopped": "后台命令已停止"}[n.Status]
-		if head == "" {
-			head = "后台命令"
-		}
-	case "monitor":
-		if n.Status == "event" {
-			if ev := oneLine(n.Detail, noteTitleLen); ev != "" {
-				return "Monitor 事件 · " + ev
-			}
-			head = "Monitor 事件"
-		} else {
-			head = map[string]string{"ended": "Monitor 结束", "stopped": "Monitor 已停止", "killed": "Monitor 已停止",
-				"failed": "Monitor " + failed, "completed": "Monitor 结束"}[n.Status]
-			if head == "" {
-				head = "Monitor"
-			}
-		}
-	case "agent":
-		head = map[string]string{"completed": "子 Agent 完成", "failed": "子 Agent 失败", "waiting": "子 Agent 在等它的后台任务",
-			"killed": "子 Agent 已停止", "stopped": "子 Agent 已停止", "cancelled": "子 Agent 已停止", "canceled": "子 Agent 已停止",
-			"interrupted": "子 Agent 已停止"}[n.Status]
-		if head == "" {
-			head = "子 Agent"
-		}
-	case "workflow":
-		head = map[string]string{"completed": "后台 workflow 完成", "failed": "后台 workflow 失败",
-			"killed": "后台 workflow 已停止", "stopped": "后台 workflow 已停止"}[n.Status]
-		if head == "" {
-			head = "后台 workflow"
-		}
-	default:
+	key, args := taskNoteHead(n)
+	if key == "" {
 		if n.Title == "" {
 			return BackgroundTaskUpdate
 		}
 		return n.Title
+	}
+	return taskNoteLine(tt(i18n.ZhHans, key, args), n)
+}
+
+func taskNoteLine(head string, n *proto.TaskNote) string {
+	if n.Kind == "monitor" && n.Status == "event" {
+		if ev := oneLine(n.Detail, noteTitleLen); ev != "" {
+			return head + " · " + ev
+		}
 	}
 	if n.Title == "" {
 		return head

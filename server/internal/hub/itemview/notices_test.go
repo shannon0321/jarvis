@@ -22,11 +22,10 @@ func TestAgyPaneNoticeLocalization(t *testing.T) {
 }
 
 // userLine is a transcript line with a user message saying s, as Claude Code writes it.
-func userLine(t *testing.T, s string) []proto.Item {
+func userLine(t *testing.T, s string, meta *transcript.Meta) []proto.Item {
 	t.Helper()
 	content, _ := json.Marshal(s)
-	var meta transcript.Meta
-	items := transcript.ParseLine(1, []byte(`{"type":"user","uuid":"u1","message":{"role":"user","content":`+string(content)+`}}`), &meta)
+	items := transcript.ParseLine(1, []byte(`{"type":"user","uuid":"u1","message":{"role":"user","content":`+string(content)+`}}`), meta)
 	if len(items) != 1 {
 		t.Fatalf("%q: %d items", s, len(items))
 	}
@@ -46,6 +45,8 @@ func TestLocalizedTranscriptItems(t *testing.T) {
 			"Background command stopped · tail -f x"},
 		{note(`<task-id>a</task-id><status>completed</status><summary>Agent "Review the diff" finished</summary><result>ok</result>`),
 			"Subagent finished · Review the diff"},
+		{note(`<task-id>a</task-id><status>cancelled</status><summary>Agent "Review" was stopped</summary>`),
+			"Subagent stopped · Review"},
 		{note(`<task-id>m</task-id><summary>Monitor event: "Watch CI"</summary><event>build 42 passed</event>`),
 			"Monitor event · build 42 passed"},
 		// A background workflow's end (#5511): the node writes it in Chinese since #3731.
@@ -57,20 +58,29 @@ func TestLocalizedTranscriptItems(t *testing.T) {
 		{note(`<task-id>w</task-id><status>killed</status><summary>Dynamic workflow "parity-audit" was stopped</summary>`),
 			"Background workflow stopped · parity-audit"},
 		{note(`<task-id>z</task-id><summary>Something new happened</summary>`), "Something new happened"},
+		{note(`<task-id>z</task-id>`), "A background task has an update"},
 		{"[Request interrupted by user]", "Interrupted"},
 	}
 	for _, c := range cases {
-		items := userLine(t, c.in)
-		zh := items[0].Text
-		if got := Localize(i18n.ZhHans, items); got[0].Text != zh {
-			t.Fatalf("zh-Hans changed %q into %q", zh, got[0].Text)
+		checkUserLine(t, c.in, c.en)
+	}
+}
+
+// A note sent by a node that projects turn facets should read like the same note from an older node.
+func checkUserLine(t *testing.T, line, en string) {
+	t.Helper()
+	var meta transcript.Meta
+	meta.TrackTurnState()
+	items := append(userLine(t, line, &transcript.Meta{}), userLine(t, line, &meta)...)
+	zh := items[0].Text
+	for lang, want := range map[i18n.Lang]string{i18n.En: en, i18n.ZhHans: zh} {
+		got := Localize(lang, items)
+		if got[0].Text != want || got[1].Text != want {
+			t.Errorf("%s legacy %q, typed %q, want %q", lang, got[0].Text, got[1].Text, want)
 		}
-		if got := Localize(i18n.En, items); got[0].Text != c.en {
-			t.Errorf("%s: %q → %q, want %q", i18n.En, zh, got[0].Text, c.en)
-		}
-		if items[0].Text != zh {
-			t.Fatal("the node's items were written to")
-		}
+	}
+	if items[0].Text != zh || items[1].Text != zh {
+		t.Fatal("the node's items were written to")
 	}
 }
 
@@ -105,43 +115,38 @@ func TestLocalizedCodexHeartbeatAnswer(t *testing.T) {
 	}
 }
 
-// Every heading the node writes for a task note (transcript/tasknote.go noteText) is one the hub knows: its zh-Hans
-// text is the node's, word for word, so en gets its own instead of the node's Chinese.
+// Pin the headings independently of the shared node and Hub formatter.
 func TestTaskNoteHeadsMatchTheNode(t *testing.T) {
-	for _, kind := range []string{"Background command", "Monitor", "Agent", "Dynamic workflow"} {
-		for _, c := range []struct{ status, outcome string }{
-			{"completed", "completed"}, {"failed", "failed"}, {"killed", "was stopped"}, {"stopped", "was stopped"},
-			{"", "timed out"}, {"", "stream ended"}, {"", "is waiting on its own background work"},
-		} {
+	t.Parallel()
+	for _, c := range []struct {
+		status, outcome string
+		keys            [4]string
+	}{
+		{"completed", "completed", [4]string{"shell_completed", "monitor_ended", "agent_completed", "workflow_completed"}},
+		{"failed", "failed", [4]string{"shell_failed", "monitor_failed", "agent_failed", "workflow_failed"}},
+		{"killed", "was stopped", [4]string{"shell_stopped", "monitor_stopped", "agent_stopped", "workflow_stopped"}},
+		{"stopped", "was stopped", [4]string{"shell_stopped", "monitor_stopped", "agent_stopped", "workflow_stopped"}},
+		{"", "timed out", [4]string{"shell", "monitor", "agent", "workflow"}},
+		{"", "stream ended", [4]string{"shell", "monitor_ended", "agent", "workflow"}},
+		{"", "is waiting on its own background work", [4]string{"shell", "monitor", "agent_waiting", "workflow"}},
+	} {
+		for i, kind := range []string{"Background command", "Monitor", "Agent", "Dynamic workflow"} {
 			xml := "<task-notification><task-id>t</task-id>"
 			if c.status != "" {
 				xml += "<status>" + c.status + "</status>"
 			}
 			xml += "<summary>" + kind + ` "the title" ` + c.outcome + "</summary></task-notification>"
-			items := userLine(t, xml)
+			items := userLine(t, xml, &transcript.Meta{})
 			if items[0].Task == nil || items[0].Task.Kind == "task" {
 				t.Fatalf("%s: not a task note: %+v", xml, items[0])
 			}
-			key, zh := mustHead(t, items[0].Task), items[0].Text
-			if want := tt(i18n.ZhHans, key) + " · the title"; zh != want {
-				t.Errorf("%s/%s: the node writes %q, the hub's zh-Hans %q is %q", items[0].Task.Kind, items[0].Task.Status, zh, key, want)
-			}
-			for _, l := range []i18n.Lang{i18n.En} {
-				if got, want := Localize(l, items)[0].Text, tt(l, key)+" · the title"; got != want {
-					t.Errorf("%s %s/%s: %q → %q, want %q", l, items[0].Task.Kind, items[0].Task.Status, zh, got, want)
+			for _, lang := range []i18n.Lang{i18n.ZhHans, i18n.En} {
+				if got, want := Localize(lang, items)[0].Text, tt(lang, c.keys[i])+" · the title"; got != want {
+					t.Errorf("%s %s/%s: got %q, want %q", lang, kind, c.outcome, got, want)
 				}
 			}
 		}
 	}
-}
-
-func mustHead(t *testing.T, n *proto.TaskNote) string {
-	t.Helper()
-	key, args := transcript.LegacyTaskNoteHead(n)
-	if key == "" || args != nil {
-		t.Fatalf("no plain heading for %+v", n)
-	}
-	return key
 }
 
 func TestLocalizedNotices(t *testing.T) {
@@ -293,16 +298,9 @@ func TestLocalizedPaseoLines(t *testing.T) {
 			"A scheduled run started: nightly"},
 	}
 	for _, c := range cases {
-		items := userLine(t, c.in)
-		zh := items[0].Text
-		if got := Localize(i18n.ZhHans, items); got[0].Text != zh {
-			t.Fatalf("zh-Hans changed %q into %q", zh, got[0].Text)
-		}
-		if got := Localize(i18n.En, items)[0].Text; got != c.en {
-			t.Errorf("%s: %q → %q, want %q", i18n.En, zh, got, c.en)
-		}
+		checkUserLine(t, c.in, c.en)
 	}
-	untitled := userLine(t, env(`kind="agent-message" source-agent-id="c1" message-id="m1"`, "Found it."))
+	untitled := userLine(t, env(`kind="agent-message" source-agent-id="c1" message-id="m1"`, "Found it."), &transcript.Meta{})
 	for l, want := range map[i18n.Lang]string{i18n.En: "Another session", i18n.ZhHans: transcript.FromSession} {
 		if got := Localize(l, untitled)[0]; got.From != want || got.Text != "Found it." {
 			t.Errorf("%s: %+v", l, got)
@@ -314,7 +312,7 @@ func TestCanonicalNoticeCodesLocalizeWithoutNativeText(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans} {
 		items := []proto.Item{
 			{Kind: proto.KindNotice, Text: "native line", Facets: &proto.ItemFacets{Notice: &proto.NoticeFacet{Code: proto.NoticeCodeAPIError, Args: map[string]string{"error": "network timeout"}}}},
-			{Kind: proto.KindNotice, Text: "native line", Facets: &proto.ItemFacets{Notice: &proto.NoticeFacet{Code: proto.NoticeCodeTaskUpdate}}, Task: &proto.TaskNote{Kind: "shell", Status: "completed", Title: "sample command"}},
+			{Kind: proto.KindNotice, Text: tt(i18n.ZhHans, "shell_completed") + " · stale command", Facets: &proto.ItemFacets{Notice: &proto.NoticeFacet{Code: proto.NoticeCodeTaskUpdate}}, Task: &proto.TaskNote{Kind: "shell", Status: "completed", Title: "sample command"}},
 			{Kind: proto.KindNotice, Text: "unknown future wording", Facets: &proto.ItemFacets{Notice: &proto.NoticeFacet{Code: "future_notice"}}},
 		}
 		got := Localize(lang, items)
@@ -325,19 +323,33 @@ func TestCanonicalNoticeCodesLocalizeWithoutNativeText(t *testing.T) {
 	}
 }
 
-func TestClaudeTaskUpdateKeepsNativeSummaryAndSilentInventory(t *testing.T) {
-	facets := &proto.ItemFacets{
-		Native: &proto.NativeRef{Agent: "claude", Type: "task_notification"},
-		Notice: &proto.NoticeFacet{Code: proto.NoticeCodeTaskUpdate, Severity: proto.NoticeSeverityInfo},
-	}
-	items := []proto.Item{
-		{Kind: proto.KindNotice, Role: "system", Facets: facets},
-		{Kind: proto.KindNotice, Role: "system", Text: "Tests completed", Facets: facets},
+func TestTaskUpdateKeepsCodexSummary(t *testing.T) {
+	t.Parallel()
+	var meta transcript.Meta
+	meta.TrackTurnState()
+	const line = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"TaskNotification","id":"job","task_notification":{"type":"task","taskId":"job","summary":"Tests completed"}}}}`
+	items := transcript.ParseLine(1, []byte(line), &meta)
+	if len(items) != 1 || items[0].Facets.Notice.Code != proto.NoticeCodeTaskUpdate {
+		t.Fatalf("task update: %+v", items)
 	}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans} {
-		got := Localize(lang, items)
-		if got[0].Text != "" || got[1].Text != "Tests completed" {
-			t.Fatalf("%s rewrote native task updates: %+v", lang, got)
+		if got := Localize(lang, items)[0].Text; got != "Tests completed" {
+			t.Errorf("%s summary: %q", lang, got)
+		}
+	}
+}
+
+func TestGenericTaskUpdateKeepsInteraction(t *testing.T) {
+	t.Parallel()
+	it := proto.Item{Kind: proto.KindNotice, Role: "system", Wake: true, Facets: &proto.ItemFacets{
+		Notice: &proto.NoticeFacet{Code: proto.NoticeCodeTaskUpdate},
+		Interaction: &proto.InteractionFacet{ID: "choice", Kind: proto.InteractionKindQuestion, Status: proto.InteractionStatusAnswered,
+			Answers: map[string]string{"Continue?": "Yes"}},
+	}}
+	for lang, want := range map[i18n.Lang]string{i18n.En: "A background task has an update", i18n.ZhHans: transcript.BackgroundTaskUpdate} {
+		got := Localize(lang, []proto.Item{it})[0]
+		if got.Text != want || !got.Wake || got.Facets.Interaction.Answers["Continue?"] != "Yes" || it.Text != "" {
+			t.Errorf("%s generic task update: %+v", lang, got)
 		}
 	}
 }

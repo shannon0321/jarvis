@@ -24,7 +24,7 @@ func LocalizeLegacyItem(l i18n.Lang, it proto.Item) (proto.Item, bool) {
 	}
 	switch {
 	case it.Kind == proto.KindNotice && it.Task != nil:
-		set(&it.Text, taskNoteText(l, it.Task, it.Text))
+		set(&it.Text, TaskNoteText(l, it))
 	case it.Kind == proto.KindNotice && it.Wake && it.Text == BackgroundTaskUpdate:
 		set(&it.Text, tt(l, "task_updated"))
 	case it.Kind == proto.KindNotice:
@@ -105,8 +105,8 @@ func runtimeResultText(l i18n.Lang, s string) string {
 	return rest[:i] + tt(l, "runtime_exit_code", i18n.Args{"code": code})
 }
 
-// LegacyTaskNoteHead is the key of a task note's heading (transcript/tasknote.go noteText), "" for a task of another kind.
-func LegacyTaskNoteHead(n *proto.TaskNote) (key string, args i18n.Args) {
+// taskNoteHead returns the shared heading key and arguments, or an empty key for an unrecognized task.
+func taskNoteHead(n *proto.TaskNote) (key string, args i18n.Args) {
 	failed := func(prefix string) (string, i18n.Args) {
 		if n.ExitCode != nil {
 			return prefix + "_failed_code", i18n.Args{"code": strconv.Itoa(*n.ExitCode)}
@@ -144,7 +144,7 @@ func LegacyTaskNoteHead(n *proto.TaskNote) (key string, args i18n.Args) {
 			return "agent_failed", nil
 		case "waiting":
 			return "agent_waiting", nil
-		case "killed", "stopped":
+		case "killed", "stopped", "cancelled", "canceled", "interrupted":
 			return "agent_stopped", nil
 		}
 		return "agent", nil
@@ -162,19 +162,22 @@ func LegacyTaskNoteHead(n *proto.TaskNote) (key string, args i18n.Args) {
 	return "", nil
 }
 
-// taskNoteText is a task note's line in l: its heading rewritten from the note's kind and status when text is what the
-// node wrote for them (the "background command finished · <title>" heading), what follows the heading (the title, a Monitor's event) kept.
-func taskNoteText(l i18n.Lang, n *proto.TaskNote, text string) string {
+// TaskNoteText localizes a task note, preserving the node's event detail and permission wording.
+func TaskNoteText(l i18n.Lang, it proto.Item) string {
+	n, text := it.Task, it.Text
 	// A Paseo child waiting for a permission (transcript/paseo.go): its words, not a subagent's wait for its own work.
 	if n.Kind == "agent" && n.Status == "waiting" && (text == PaseoPermissionNotice || strings.HasPrefix(text, PaseoPermissionNotice+" · ")) {
 		return tt(l, "agent_permission") + strings.TrimPrefix(text, PaseoPermissionNotice)
 	}
-	key, args := LegacyTaskNoteHead(n)
+	key, args := taskNoteHead(n)
 	if key == "" {
 		if text == BackgroundTaskUpdate {
 			return tt(l, "task_updated")
 		}
 		return text
+	}
+	if it.Facets != nil && it.Facets.Notice != nil && it.Facets.Notice.Code == proto.NoticeCodeTaskUpdate {
+		return taskNoteLine(tt(l, key, args), n)
 	}
 	zh := tt(i18n.ZhHans, key, args)
 	switch {
