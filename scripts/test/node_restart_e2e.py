@@ -181,7 +181,7 @@ class Manager:
 
 
 def exercise(old, candidate):
-    with tempfile.TemporaryDirectory(prefix="persona-restart-") as directory:
+    with tempfile.TemporaryDirectory(prefix="persona-restart-", dir=Path("/tmp").resolve()) as directory:
         root = Path(directory)
         state = root / "state"
         bin_dir = root / "bin"

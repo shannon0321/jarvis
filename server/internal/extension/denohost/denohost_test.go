@@ -24,6 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/extension/sandbox"
 	"github.com/shannon0321/jarvis/server/internal/extension/sourcevalidate"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
+	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
 
 func TestMain(m *testing.M) {
@@ -108,7 +109,7 @@ func runPair(t *testing.T, full bool, development ...bool) {
 		t.Skipf("actual namespace sandbox unavailable: %s", sup.Why)
 	}
 	self, _ := os.Executable()
-	root := t.TempDir()
+	root := testhome.ShortDir(t)
 	adapter, err := InstallAdapter(filepath.Join(root, "adapter"))
 	if err != nil {
 		t.Fatal(err)

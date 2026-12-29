@@ -78,7 +78,7 @@ class GateLockTests(unittest.TestCase):
         self.assertIn('exec python3 scripts/test/gate_lock.py -- sh scripts/test/release-gate.sh "$@"', gate)
         self.assertLess(gate.index("exec python3 scripts/test/gate_lock.py"), gate.index("sh scripts/test/tier0.sh"))
         self.assertIn("changed_scope.py release-race", gate)
-        self.assertIn('step "vitest" python3 scripts/test/web_shards.py', gate)
+        self.assertIn('step "vitest" python3 -I scripts/test/web_shards.py', gate)
 
 
 if __name__ == "__main__":

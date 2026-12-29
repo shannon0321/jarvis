@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -27,16 +28,16 @@ import (
 // cuaBundle is CuaDriver.app: opening it starts the daemon, which holds the macOS permissions (TCC) under its own name.
 const cuaBundle = "com.trycua.driver"
 
-func (d *Service) findCua() string {
-	if d.installOS != "darwin" {
+func findCua(home string) string {
+	if runtime.GOOS != "darwin" {
 		return ""
 	}
 	if p, err := exec.LookPath("cua-driver"); err == nil {
 		return p
 	}
 	var places []string
-	if d.home != "" {
-		places = append(places, filepath.Join(d.home, ".local", "bin", "cua-driver"))
+	if home != "" {
+		places = append(places, filepath.Join(home, ".local", "bin", "cua-driver"))
 	}
 	places = append(places, "/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
 	for _, p := range places {
@@ -72,9 +73,7 @@ func (d *Service) computerStatus(ctx context.Context) proto.Computer {
 			}
 		}
 	}
-	if out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-n", "Root", "-d1").Output(); err == nil {
-		c.Desktop = parseConsole(string(out), os.Getuid())
-	}
+	c.Desktop = d.desktop(ctx)
 	screen := d.screen(ctx)
 	c.ScreenSharing, c.ScreenCursor, c.Displays = screen.Sharing, screen.Cursor, screen.Displays
 	c.ScreenVideo = screen.Video
@@ -85,6 +84,14 @@ func (d *Service) computerStatus(ctx context.Context) proto.Computer {
 	// questions asked at once arrive in.
 	c.Checked = d.now().UTC()
 	return c
+}
+
+func desktop(ctx context.Context) string {
+	out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-n", "Root", "-d1").Output()
+	if err != nil {
+		return ""
+	}
+	return parseConsole(string(out), os.Getuid())
 }
 
 // parseConsole reads `ioreg -n Root -d1`: whose desktop is on screen (IOConsoleUsers) and whether it is locked.

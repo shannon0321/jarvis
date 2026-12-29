@@ -320,7 +320,7 @@ func TestTheLiveScreenTakesTheAppsDeviceToken(t *testing.T) {
 		if port == screenPort {
 			return vnc.Addr().String()
 		}
-		return "127.0.0.1:1"
+		return "" // no other port is available on this node
 	}, func(method string, params json.RawMessage) {
 		var p struct {
 			KeepAwake bool `json:"keep_awake"`

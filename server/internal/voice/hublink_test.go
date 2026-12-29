@@ -7,10 +7,17 @@ import (
 	"time"
 )
 
+// These tests feed events directly. Keep listen from starting a second, network-backed reader.
+func offlineLink() *hubLink {
+	h := newHubLink(nil, log.New(io.Discard, "", 0).Printf)
+	h.cancel = func() {}
+	return h
+}
+
 // The link's read loop never waits on a listener: one whose events are full is marked dirty (its next check reads
 // everything again), and the rest still get theirs.
 func TestHubLinkDispatchNeverBlocks(t *testing.T) {
-	h := newHubLink(newHubClient("http://127.0.0.1:1", "t"), log.New(io.Discard, "", 0).Printf)
+	h := offlineLink()
 	slow, quick := h.listen(), h.listen()
 	defer slow.close()
 	defer quick.close()
@@ -49,7 +56,7 @@ func TestHubLinkDispatchNeverBlocks(t *testing.T) {
 // What the hub pushes: a turn's end (turn_duration, the main conversation's empty delta, a Stop hook), a changed
 // state; not every step, not what nobody watches.
 func TestHubLinkReadsTheHubsEvents(t *testing.T) {
-	h := newHubLink(newHubClient("http://127.0.0.1:1", "t"), log.New(io.Discard, "", 0).Printf)
+	h := offlineLink()
 	l := h.listen()
 	defer l.close()
 	l.watch(linkKey{"m", "s"}, 0)
@@ -99,7 +106,7 @@ func TestHubLinkReadsTheHubsEvents(t *testing.T) {
 // A subscription catches up, after a reconnect, from the last line the link saw of the conversation (a batch's to_seq
 // or its last item), not from where the call or a run began: what is replayed is only what it missed.
 func TestHubLinkCatchesUpFromWhatItSaw(t *testing.T) {
-	h := newHubLink(newHubClient("http://127.0.0.1:1", "t"), log.New(io.Discard, "", 0).Printf)
+	h := offlineLink()
 	l := h.listen()
 	defer l.close()
 	k := linkKey{"m", "s"}

@@ -80,9 +80,9 @@ script_suite() (
         for file in test_*.py; do
           [ "$file" = test_wire_schema.py ] || set -- "$@" "${file%.py}"
         done
-        python3 -m unittest "$@"
+        python3 -I ../test/isolated.py python3 -m unittest "$@"
       else
-        python3 -m unittest discover -p 'test_*.py'
+        python3 -I ../test/isolated.py python3 -m unittest discover -p 'test_*.py'
       fi
     ) || fail "scripts/$d unittests"
   done
@@ -97,14 +97,14 @@ wire_passed=no
 # or recording success, including after a failure.
 workers=$(python3 scripts/test/machine_limits.py overlap-workers) || exit 2
 if [ "$workers" -gt 0 ]; then
-  timed "vitest" python3 scripts/test/web_shards.py --workers "$workers" & web_pid=$!
+  timed "vitest" python3 -I scripts/test/web_shards.py --workers "$workers" & web_pid=$!
   timed "script tests" script_suite & script_pid=$!
   go_suite || fail "Go"
   wait "$web_pid" || fail "vitest"
   wait "$script_pid" || fail "script tests"
 else
   go_suite || fail "Go"
-  step "vitest" python3 scripts/test/web_shards.py
+  step "vitest" python3 -I scripts/test/web_shards.py
   step "script tests" script_suite
 fi
 

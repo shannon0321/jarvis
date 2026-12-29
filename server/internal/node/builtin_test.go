@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/extension"
+	"github.com/shannon0321/jarvis/server/internal/node/computeruse"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -19,6 +21,12 @@ func TestBuiltinProgramsAnswerLikeTheirOldNames(t *testing.T) {
 	n, _ := testNode(t) // the old names go through handle's prelude: a node with its state
 	n.dir, n.logger = filepath.Join(n.home, ".persona"), log.New(os.Stderr, "", 0)
 	withFakeHub(t, n)
+	absent := func() string { return "" }
+	n.residentPlugins().computer = newComputerUse(t.Logf, computeruse.Host{
+		Home: n.home, CUABin: absent, LCUBin: absent, EgoApp: absent,
+		Desktop: func(context.Context) string { return "" },
+		Screen:  func(context.Context) computeruse.ScreenStatus { return computeruse.ScreenStatus{} },
+	})
 	for _, c := range []struct {
 		old, id, method string
 		params          any

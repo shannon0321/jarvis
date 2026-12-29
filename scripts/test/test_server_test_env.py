@@ -47,6 +47,16 @@ class ServerTestEnvironmentTests(unittest.TestCase):
         child["HTTPS_PROXY"] = "http://fixture.example.invalid:8080"
         self.assertEqual(child["HTTPS_PROXY"], "http://fixture.example.invalid:8080")
 
+    def test_git_agents_and_locale_belong_to_the_fixture(self):
+        host = {key: "host" for key in ("SSH_AUTH_SOCK", "SSH_AGENT_PID", "GIT_CONFIG_GLOBAL", "GIT_DIR",
+                                        "GIT_SSH_COMMAND", "GEMINI_CLI_HOME", "HERDR_SOCKET_PATH", "CLAUDECODE",
+                                        "CODEX_HOME", "ANTIGRAVITY_CLI_CONFIG_DIR", "LANGUAGE", "LC_TIME",
+                                        "XDG_RUNTIME_DIR", "NODE_OPTIONS", "PYTHONUSERBASE", "PYTHONSAFEPATH")}
+        child = ISOLATION.clean_environment(dict(host, TZ="Pacific/Kiritimati", LANG="fr_FR.UTF-8", LC_ALL="fr_FR.UTF-8"))
+        self.assertFalse(host.keys() & child.keys())
+        self.assertEqual(child["PYTHONNOUSERSITE"], "1")
+        self.assertEqual((child["TZ"], child["LANG"], child["LC_ALL"], child["GIT_CONFIG_NOSYSTEM"]), ("UTC", "C", "C", "1"))
+
     def test_go_test_environment_has_no_runtime_profile_and_is_cleaned_up(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -165,11 +175,11 @@ sys.exit(subprocess.call(sys.argv[1:]))
             tools, plain = root / "tools", root / "plain"
             tools.mkdir()
             plain.mkdir()
-            hidden = ("claude", "claude-wrapped", "codex", "agy")
+            hidden = (*ISOLATION.PROGRAMS, "claude-wrapped", "CODEX.EXE")
             for name in (*hidden, "tool", "claudette"):
                 (tools / name).write_text("#!/bin/sh\n")
                 (tools / name).chmod(0o700)
-            path = os.pathsep.join((str(plain), str(tools), "", str(root / "missing")))
+            path = os.pathsep.join((str(plain), str(tools), "", ".", str(root / ".persona/bin"), str(root / "missing")))
             caches = {key: str(root / key.lower()) for key in ("GOCACHE", "GOMODCACHE", "GOPATH")}
             seen = []
 
@@ -184,9 +194,9 @@ sys.exit(subprocess.call(sys.argv[1:]))
                 return subprocess.CompletedProcess(command, 0)
 
             with self.mock_commands(run):
-                self.assertEqual(ISOLATION.run_tests(["go", "test"], {"PATH": path}), 0)
+                self.assertEqual(ISOLATION.run_tests(["go", "test"], {"PATH": path, "HOME": str(root)}), 0)
             entries = seen[0].split(os.pathsep)
-            self.assertEqual((entries[0], entries[2], entries[3]), (str(plain), "", str(root / "missing")))
+            self.assertEqual(entries, [str(plain), entries[1], str(root / "missing")])
             self.assertFalse(Path(entries[1]).exists())
 
     def test_sandbox_owned_sticky_tmp_uses_the_next_trusted_root(self):

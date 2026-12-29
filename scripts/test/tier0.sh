@@ -43,15 +43,14 @@ whole="./internal/archguard ./internal/prompts ./internal/mcpserver"
 # Of the others run the tests that name a record or a size ceiling themselves, from their func line to the next: a new
 # one counts in any package. hub and assistant are always asked for theirs, so that losing them all is a failure.
 words='[Gg]olden|GOLDEN|WireSamples|ROUTE_SCOPES|spec(/|", ")fixtures|BytesBudget|AgyDeclareBytes'
-picked=$(cd server && grep -rlE "$words" ./internal ./cmd --include='*_test.go' |
-    xargs awk -v words="$words" -v whole=" $whole " '
+picked=$(cd server && find ./internal ./cmd -type f -name '*_test.go' -exec awk -v words="$words" -v whole=" $whole " '
         FNR == 1 || /^func / { test = "" }
         /^func Test/ { test = $2; sub(/[^A-Za-z0-9_].*/, "", test) }
         test && $0 ~ words {
             package = FILENAME; sub(/\/[^\/]*$/, "", package)
             if (!index(whole, " " package " ")) print package, test
             test = ""
-        }')
+        }' {} +)
 packages=$(printf '%s\n' ./internal/hub ./internal/assistant "$picked" | cut -d' ' -f1 | sort -u)
 tests=$(printf '%s\n' "$picked" | cut -d' ' -f2 | sort -u | paste -sd '|' -)
 
@@ -63,7 +62,7 @@ logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 gogate test -count=1 $whole >"$logs/1" 2>&1 & suites=$!
 gogate test -count=1 -run "^($tests)\$" $packages >"$logs/2" 2>&1 & suites="$suites $!"
-python3 scripts/test/test_wire_schema.py >"$logs/3" 2>&1 & suites="$suites $!"
+python3 -I scripts/test/isolated.py python3 scripts/test/test_wire_schema.py >"$logs/3" 2>&1 & suites="$suites $!"
 broken=
 for suite in $suites; do wait "$suite" || broken=1; done
 # All that failed: the tests, then their package. One that ran no test has not passed, whatever its exit status.

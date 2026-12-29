@@ -20,7 +20,7 @@ tests=$(scope scripts)
 if [ -n "$tests" ]; then
   printf '%s\n' "$tests" | while read -r dir modules; do
     echo "tier1: scripts/$dir: $modules"
-    (cd "scripts/$dir" && python3 -m unittest $modules)
+    (cd "scripts/$dir" && python3 -I ../test/isolated.py python3 -m unittest $modules)
   done
 fi
 
@@ -30,10 +30,10 @@ if [ -n "$handover" ]; then
   echo "tier1: web tests NOT run here: $handover. Run tier1.sh on the build machine, or set TIER1_WEB_LIMIT=0." >&2
 elif [ "$web" = "--all" ]; then
   echo "tier1: shared web configuration changed: the whole vitest suite"
-  python3 scripts/test/web_shards.py
+  python3 -I scripts/test/web_shards.py
 elif [ -n "$web" ]; then
   echo "tier1: vitest:" $(printf '%s\n' "$web" | grep -c .) "test file(s) close to the change"
-  python3 scripts/test/web_shards.py $web
+  python3 -I scripts/test/web_shards.py $web
 fi
 
 race=$(scope go-race)

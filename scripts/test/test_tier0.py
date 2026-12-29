@@ -29,7 +29,7 @@ done
 """
 FILES = {
     "server/build-tags.txt": ("demo\n", 0o644),
-    "server/cmd/README": ("", 0o644),
+    "server/cmd/ignored.go": ("func TestNotATest() { golden() }", 0o644),
     "server/internal/assistant/plain_test.go": ("func TestPlain(t *testing.T) {\n}\n", 0o644),
     "server/internal/assistant/board/board_test.go": ('func TestTheText(t *testing.T) {\n\tgolden(t, "x", y)\n}\n', 0o644),
     "web/node_modules/.bin/tsc": ("#!/bin/sh\n", 0o755),

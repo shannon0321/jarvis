@@ -91,7 +91,7 @@ func transcriptionPlugin(t *testing.T, cfg Config) (*Plugin, *httptest.Server, *
 		t.Fatal(err)
 	}
 	logs := &lockedLog{}
-	pl := New(cfg, "http://127.0.0.1:1", "hubtoken", log.New(logs, "", 0))
+	pl := New(cfg, "", "hubtoken", log.New(logs, "", 0))
 	srv := httptest.NewServer(pl.Handler())
 	t.Cleanup(srv.Close)
 	return pl, srv, logs
@@ -100,7 +100,7 @@ func transcriptionPlugin(t *testing.T, cfg Config) (*Plugin, *httptest.Server, *
 // bareTrPlugin serves a plugin of cfg as it is (one without upstreams is not valid to Config.validate).
 func bareTrPlugin(t *testing.T, cfg Config) *httptest.Server {
 	t.Helper()
-	pl := New(cfg, "http://127.0.0.1:1", "hubtoken", log.New(io.Discard, "", 0))
+	pl := New(cfg, "", "hubtoken", log.New(io.Discard, "", 0))
 	srv := httptest.NewServer(pl.Handler())
 	t.Cleanup(srv.Close)
 	return srv

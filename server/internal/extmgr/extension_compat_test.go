@@ -265,7 +265,7 @@ func TestMarketSetSpec(t *testing.T) {
 		t.Fatalf("%d %v", code, mk)
 	}
 	id := mk["id"]
-	if code, out := call(t, mux, "PUT", fmt.Sprintf("/api/v1/extensions/-/markets/%s", id), phone, `{"spec": "https://127.0.0.1:1/nowhere/"}`); code != 400 {
+	if code, out := call(t, mux, "PUT", fmt.Sprintf("/api/v1/extensions/-/markets/%s", id), phone, fmt.Sprintf(`{"spec": %q}`, srv.URL+"/nowhere/")); code != 400 {
 		t.Fatalf("an address that cannot be read changes nothing: %d %v", code, out)
 	}
 	code, moved := call(t, mux, "PUT", fmt.Sprintf("/api/v1/plugins/-/markets/%s", id), phone, fmt.Sprintf(`{"spec": %q}`, srv.URL+"/new/"))

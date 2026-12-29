@@ -37,11 +37,29 @@ type CUAOutput struct {
 	Ended         func(error) bool
 }
 
+// Host supplies the local desktop and driver probes. Probing can start a CLI or contact a running service.
+type Host struct {
+	Home                   string
+	CUABin, LCUBin, EgoApp func() string
+	Desktop                func(context.Context) string
+	Screen                 func(context.Context) ScreenStatus
+}
+
+func LocalHost(screen func(context.Context) ScreenStatus) Host {
+	home, _ := os.UserHomeDir()
+	return Host{
+		Home: home, Screen: screen, Desktop: desktop,
+		CUABin: func() string { return findCua(home) },
+		LCUBin: func() string { return findLCU(home) },
+		EgoApp: func() string { return findEgoApp(home) },
+	}
+}
+
 type Dependencies struct {
 	CUAOutput        CUAOutput
 	PlistString      func(context.Context, string, string) string
 	Now              func() time.Time
-	Screen           func(context.Context) ScreenStatus
+	Host             Host
 	KeepAwake        func()
 	Screenshot       func(string) *proto.Image
 	FittedScreenshot func(string) *proto.Image
@@ -58,6 +76,7 @@ type Service struct {
 	plistString                  func(context.Context, string, string) string
 	now                          func() time.Time
 	screen                       func(context.Context) ScreenStatus
+	desktop                      func(context.Context) string
 	keepAwake                    func()
 	screenshot, fittedScreenshot func(string) *proto.Image
 	killGroupOnCancel            func(*exec.Cmd)
@@ -82,22 +101,23 @@ type Service struct {
 }
 
 func New(deps Dependencies) *Service {
-	home, _ := os.UserHomeDir()
+	host := deps.Host
 	d := &Service{
 		cuaOutput:   deps.CUAOutput,
 		plistString: deps.PlistString,
-		now:         deps.Now, screen: deps.Screen, keepAwake: deps.KeepAwake, screenshot: deps.Screenshot,
+		now:         deps.Now, screen: host.Screen, desktop: host.Desktop, keepAwake: deps.KeepAwake, screenshot: deps.Screenshot,
 		fittedScreenshot: deps.FittedScreenshot, killGroupOnCancel: deps.PrepareInstaller,
 		egoProbe: deps.BrowserProbe, cookieLog: deps.Logf, environment: deps.Environment,
 		cuaJob: jobSlot{now: deps.Now}, egoJob: jobSlot{now: deps.Now},
-		installOS: runtime.GOOS, installArch: runtime.GOARCH, home: home,
+		installOS: runtime.GOOS, installArch: runtime.GOARCH, home: host.Home,
+		cuaBin: host.CUABin, lcuBin: host.LCUBin, egoApp: host.EgoApp,
 		egoDMG: egoDMG, verifyEgoApp: checkEgoApp,
 		openPath: "/usr/bin/open", clickSoundFile: "/System/Library/Sounds/Tink.aiff", afplayPath: "/usr/bin/afplay",
 		cuaDaemonArgs: runningCuaDaemon, cuaInstallBase: "https://cua.ai/driver/",
 		lcuReleaseAPI:              "https://api.github.com/repos/amontlabs/lcu/releases/latest",
 		lcuForwardingWrapperHashes: forwardingWrapperHashes(),
 	}
-	d.cuaBin, d.lcuBin, d.chatgptApp, d.egoApp, d.runEgo = d.findCua, d.findLCU, d.findChatGPT, d.findEgoApp, d.runEgoCommand
+	d.chatgptApp, d.runEgo = d.findChatGPT, d.runEgoCommand
 	d.lcuCommand = func() (string, []string) { return d.lcuBin(), nil }
 	d.lcuInstallRun = d.runLCUInstaller
 	return d

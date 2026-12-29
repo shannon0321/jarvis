@@ -167,6 +167,7 @@ Details → [AGENTS/07-frontend-development.md](AGENTS/07-frontend-development.m
 diff touches — never test untouched modules or run broad `-race` suites across whole big packages or `server/...`.**
 **Run builds, type checks, tests and headless browsers on a Linux build machine when you have one; on a small
 computer run them one at a time (`09`).**
+Use `scripts/test/isolated.py` for script tests and `scripts/test/web_shards.py` for Vitest.
 Server tests go through `scripts/test/server_test_env.py` with `-count=1` and targeted
 `-run` patterns (add `-race` only on targeted tests). Skip web checks and builds when `web/` and shared wire/spec files
 are untouched; doc-only changes require `sh scripts/test/check-fast.sh` alone. A release runs everything under one lock, with bounded parallel suites on large hosts. It passes

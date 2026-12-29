@@ -175,6 +175,16 @@ def executable(path: Path, text: str):
     path.chmod(0o755)
 
 
+def mac_tools(home: Path) -> str:
+    """A launchd host on either OS, with neither the host's service manager nor its systemctl on PATH."""
+    tools = home / 'tools'
+    executable(tools / 'uname', '#!/bin/sh\necho Darwin\n')
+    executable(tools / 'launchctl', '#!/bin/sh\necho "launchctl $*" >> "$HOME/calls"\n')
+    for tool in ('bash', 'cat', 'cp', 'dirname', 'git', 'id', 'mv', 'python3', 'sed', 'sh'):
+        os.symlink(shutil.which(tool), tools / tool)
+    return str(tools)
+
+
 @unittest.skipUnless(shutil.which('bash') and os.name == 'posix', 'needs bash on a Unix')
 class HubProgramKeptOnDeploy(unittest.TestCase):
     """The program the hub's unit runs stays the one it runs: persona-hub once its owner switched to it (`hub setup`),
@@ -482,13 +492,7 @@ esac
         self.assertEqual((r.returncode, moved), (1, False), r.stderr)
 
     def test_a_mac_asks_too(self):
-        # Told apart by its uname and by having no systemctl: only these tools are on its PATH.
-        tools = self.home / 'tools'
-        executable(tools / 'uname', '#!/bin/sh\necho Darwin\n')
-        executable(tools / 'launchctl', '#!/bin/sh\necho "launchctl $*" >> "$HOME/calls"\n')
-        for tool in ('bash', 'cat', 'dirname', 'git', 'id', 'python3', 'sed', 'sh'):
-            os.symlink(shutil.which(tool), tools / tool)
-        self.env['PATH'] = str(tools)
+        self.env['PATH'] = mac_tools(self.home)
         agent = self.home / 'Library/LaunchAgents/my.hub.plist'
         agent.parent.mkdir(parents=True)
         agent.write_bytes(plistlib.dumps({'Label': 'my.hub', 'ProgramArguments': [str(self.root / 'bin/persona-hub'), 'run']}))
@@ -555,13 +559,7 @@ class HubProgramOnAMac(unittest.TestCase):
                        for k, v in job.items()}
                 with open(home / 'Library/LaunchAgents' / f'{label}.plist', 'wb') as f:
                     plistlib.dump({'Label': label, **job}, f)
-            tools = home / 'tools'
-            executable(tools / 'uname', '#!/bin/sh\necho Darwin\n')
-            executable(tools / 'launchctl', '#!/bin/sh\necho "launchctl $*" >> "$HOME/calls"\n')
-            for tool in ('python3', 'dirname', 'id', 'cp', 'mv', 'cat', 'sh'):
-                os.symlink(shutil.which(tool), tools / tool)
-            env = {'HOME': str(home), 'PATH': str(tools), 'PERSONA_HOME': str(root)}
-            r = sent(env, bash=shutil.which('bash'))
+            r = sent({'HOME': str(home), 'PATH': mac_tools(home), 'PERSONA_HOME': str(root)})
             calls = (home / 'calls').read_text().splitlines() if (home / 'calls').exists() else []
             return r, [c.replace(str(root), '<root>') for c in calls], os.getuid()
 

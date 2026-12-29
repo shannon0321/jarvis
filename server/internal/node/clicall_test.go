@@ -95,7 +95,7 @@ func TestPeerProcess(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("no peer process here: every caller is refused")
 	}
-	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "s"))
+	ln, err := net.Listen("unix", filepath.Join(testhome.ShortDir(t), "s"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestCLICallOnlyForTheAssistant(t *testing.T) {
 	go func() { _ = n.peer.Serve(ctx, h2nR) }()
 	t.Cleanup(func() { _ = n2hW.Close(); _ = h2nW.Close() })
 
-	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "s"))
+	ln, err := net.Listen("unix", filepath.Join(testhome.ShortDir(t), "s"))
 	if err != nil {
 		t.Fatal(err)
 	}

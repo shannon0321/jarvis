@@ -142,7 +142,7 @@ func TestEgoEndToEnd(t *testing.T) {
 		t.Skip("needs ego lite set up on this Mac: PERSONA_EGO_E2E=1")
 	}
 	ctx := context.Background()
-	svc := testService(t)
+	svc := serviceWithHost(t, LocalHost(func(context.Context) ScreenStatus { return ScreenStatus{} }))
 	if app := svc.egoApp(); app == "" {
 		t.Fatal("not installed")
 	} else if err := svc.verifyEgoApp(ctx, app); err != nil {

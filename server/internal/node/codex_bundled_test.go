@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
 
 // withBundledCodex makes path the ChatGPT app's bundled Codex CLI for the test ("" for none).
@@ -142,7 +143,7 @@ func TestBundledCodexCompanionAndShellCommands(t *testing.T) {
 		t.Fatalf("codexAssistantCommand = %q, want pinned executable %q", script, wantQuoted)
 	}
 	if _, err := interactiveShell(); err == nil {
-		rh := &RuntimeHost{path: filepath.Join(t.TempDir(), "runtime.sock")}
+		rh := &RuntimeHost{path: filepath.Join(testhome.ShortDir(t), "runtime.sock")}
 		profile, ok := rh.appServerProfile("codex", "codex")
 		if !ok || profile.Shell == "" || !strings.Contains(profile.Command, "exec "+wantQuoted+` "$@"`) {
 			t.Fatalf("appServerProfile = %+v (ok=%v), want shell with bundled fallback %q", profile, ok, cli)

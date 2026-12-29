@@ -6,19 +6,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-func (d *Service) findLCU() string {
-	if d.installOS != "darwin" && d.installOS != "linux" {
+func findLCU(home string) string {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return ""
 	}
 	var places []string
-	if d.home != "" {
-		places = append(places, filepath.Join(d.home, ".local", "share", "lcu", "current", "bin", "lcu"))
+	if home != "" {
+		places = append(places, filepath.Join(home, ".local", "share", "lcu", "current", "bin", "lcu"))
 	}
 	places = append(places, "/opt/lcu/current/bin/lcu")
 	for _, p := range places {
@@ -119,9 +120,7 @@ func (d *Service) lcuStatus(ctx context.Context) proto.Computer {
 		c.Daemon = true
 	}
 	if d.installOS == "darwin" {
-		if out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-n", "Root", "-d1").Output(); err == nil {
-			c.Desktop = parseConsole(string(out), os.Getuid())
-		}
+		c.Desktop = d.desktop(ctx)
 		screen := d.screen(ctx)
 		c.ScreenSharing, c.ScreenCursor, c.Displays = screen.Sharing, screen.Cursor, screen.Displays
 		c.ScreenVideo = screen.Video

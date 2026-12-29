@@ -242,7 +242,7 @@ func TestVoicesEndpointAnswersStale(t *testing.T) {
 	pl := New(Config{Providers: []Provider{
 		{ID: "rt", URL: up.url(), Key: "k", Dialect: DialectLive},
 		{ID: "cmd", URL: up.url(), KeyCommand: "echo very-secret-token >&2; exit 3", Dialect: DialectLive},
-	}}, "http://127.0.0.1:1", "", log.New(&logs, "", 0))
+	}}, "", "", log.New(&logs, "", 0))
 	srv := httptest.NewServer(pl.Handler())
 	defer srv.Close()
 	for _, model := range []string{"rt/m1", "cmd/m1"} {

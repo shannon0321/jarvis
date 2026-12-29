@@ -1,0 +1,18 @@
+{
+  "programs": [
+    "adb", "agy", "claude", "codex", "cua-driver", "ego-browser", "gemini", "gh",
+    "herdr", "lark-cli", "lcu", "personad", "persona-link", "persona-node", "tmux"
+  ],
+  "prefixes": [
+    "ANDROID_", "ANTHROPIC_", "ANTIGRAVITY_", "BASH_FUNC_", "CLAUDE", "CODEX_", "DOCKER_",
+    "GEMINI_", "GH_", "GITHUB_", "GIT_", "HERDR_", "LC_", "NVM_", "OPENAI_", "SSH_", "XDG_"
+  ],
+  "variables": [
+    "ALL_PROXY", "APPDATA", "ASDF_DATA_DIR", "BASH_ENV", "DBUS_SESSION_BUS_ADDRESS", "ENV",
+    "HTTPS_PROXY", "HTTP_PROXY", "INVOCATION_ID", "LANGUAGE", "LISTEN_FDNAMES", "LISTEN_FDS",
+    "LISTEN_PID", "LOCALAPPDATA", "MISE_DATA_DIR", "NODE_OPTIONS", "NODE_PATH", "NO_PROXY",
+    "NPM_CONFIG_USERCONFIG", "PRIVACY_CHECK_REQUIRE_WORDLIST", "PRIVACY_CHECK_WORDLIST",
+    "PYENV_ROOT", "PYTHONHOME", "PYTHONPATH", "PYTHONSAFEPATH", "PYTHONUSERBASE", "SYSTEMD_EXEC_PID", "TMUX", "TZDIR",
+    "XPC_SERVICE_NAME", "ZDOTDIR"
+  ]
+}

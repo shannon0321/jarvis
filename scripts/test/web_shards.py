@@ -20,6 +20,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # machine_limits sits beside it; -I leaves it off
+import isolated  # noqa: E402
 import machine_limits  # noqa: E402
 
 WEB = Path(__file__).resolve().parents[2] / "web"
@@ -85,7 +86,7 @@ def summary(found, shards, workers):
     return lines
 
 
-def run(planned, cwd):
+def run(planned, cwd, directory):
     """Run the commands at once, each in its own process group; their exit statuses, in order."""
     lock = threading.Lock()
     started = []
@@ -107,8 +108,11 @@ def run(planned, cwd):
     try:
         for index, command in enumerate(planned):
             out = None if index == 0 else tempfile.TemporaryFile(mode="w+", errors="replace")
-            process = subprocess.Popen(command, cwd=str(cwd), stdout=out or subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       text=True, errors="replace", start_new_session=True)
+            home = directory / str(index)
+            home.mkdir()
+            process = subprocess.Popen(command, cwd=str(cwd), env=isolated.environment(home),
+                                       stdout=out or subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                       errors="replace", start_new_session=True)
             started.append((process, out))
 
         def finish(index, process, out):
@@ -164,7 +168,7 @@ def main(argv=None, web=WEB):
     with tempfile.TemporaryDirectory(prefix="web-shards-") as directory:
         reports = [os.path.join(directory, "shard-%d.json" % index) for index in range(1, shards + 1)]
         print("web: %d shard(s) x %d workers" % (shards, workers), flush=True)
-        statuses = run(commands(shards, workers, args.files, args.extra, reports), web)
+        statuses = run(commands(shards, workers, args.files, args.extra, reports), web, Path(directory).resolve())
         found = totals(reports, web)
     print("\n".join(summary(found, shards, workers)), flush=True)
     if found["missing"]:

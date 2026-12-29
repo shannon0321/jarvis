@@ -86,7 +86,7 @@ func TestDialResumableResendsTheSameAttempt(t *testing.T) {
 }
 
 func TestRunHookWithoutANodePrintsNothing(t *testing.T) {
-	t.Setenv("HOME", t.TempDir()) // no node.sock there
+	t.Setenv("HOME", testhome.ShortDir(t)) // no node.sock there
 	for _, args := range [][]string{nil, {GlobalHookFlag}} {
 		var out bytes.Buffer
 		RunHook(context.Background(), args, strings.NewReader(`{"session_id":"s1","hook_event_name":"Stop"}`), &out)

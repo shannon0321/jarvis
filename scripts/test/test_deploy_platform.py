@@ -141,7 +141,7 @@ class DeployBuildsEveryPlatformTests(unittest.TestCase):
     def test_a_package_is_staged_whole_with_its_version_or_not_at_all(self):
         text = DEPLOY.read_text()
         functions = "".join(re.search(r"^" + name + r"\(\) \{\n.*?^\}\n", text, re.S | re.M).group(0)
-                            for name in ("sha256_of", "take_command", "stage_hub"))
+                            for name in ("sha256_of", "take_command", "run_command", "stage_hub"))
         for arrives in ("cat", "head -c 4"):
             with self.subTest(arrives=arrives), tempfile.TemporaryDirectory() as temporary:
                 home = Path(temporary)
@@ -152,11 +152,14 @@ class DeployBuildsEveryPlatformTests(unittest.TestCase):
                 for name in ("personad", "persona-node", "persona-link"):
                     (home / f"bin/{name}-linux-amd64").write_text(f"new {name}")
                     (nodes / f"{name}-linux-amd64").write_text(f"old {name}")
-                script = ("set -euo pipefail\nPLATFORMS=(linux-amd64) PROGRAMS=() VERSION=v2\n" + functions +
+                # Production always stages the hub. An empty array under nounset fails on Bash 3.2.
+                (home / "bin/persona-hub-linux-amd64").write_text("#!/bin/sh\nexit 0\n")
+                script = ("set -euo pipefail\nPLATFORMS=(linux-amd64) PROGRAMS=(persona-hub) "
+                          "hub_plat=linux-amd64 VERSION=v2\n" + functions +
                           "on_hub() { %s | bash -c \"$1\"; }\nstage_hub\n" % arrives)
-                result = subprocess.run(["bash", "--noprofile", "--norc"], input=script, cwd=home, text=True,
+                result = subprocess.run([BASH, "--noprofile", "--norc"], input=script, cwd=home, text=True,
                                         capture_output=True, timeout=30,
-                                        env={"PATH": "/usr/bin:/bin", "PERSONA_HOME": str(home / "state")})
+                                        env={"PATH": "/usr/bin:/bin", "HOME": str(home), "PERSONA_HOME": str(home / "state")})
                 self.assertEqual({p.name: p.read_text() for p in nodes.iterdir()},
                                  {f"{name}-linux-amd64": f"old {name}" for name in ("personad", "persona-node", "persona-link")})
                 files = {p.name: p.read_text() for p in staged.iterdir()}

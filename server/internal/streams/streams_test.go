@@ -163,8 +163,8 @@ func TestStreamDialFailure(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := hp.Call(ctx, "port.dial", map[string]any{"id": "s1", "addr": "127.0.0.1:1"}, nil); err == nil {
-		t.Fatal("dialing a closed port should fail")
+	if err := hp.Call(ctx, "port.dial", map[string]any{"id": "s1", "addr": "127.0.0.1:65536"}, nil); err == nil {
+		t.Fatal("dialing an invalid port should fail")
 	}
 	hub.Abort("s1", errors.New("dial failed"))
 	if hub.Len() != 0 || node.Len() != 0 {

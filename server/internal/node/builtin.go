@@ -128,11 +128,11 @@ func (ph *pluginHost) callBuiltin(ctx context.Context, id, method string, params
 	return json.Marshal(out)
 }
 
-func newComputerUse(logf func(string, ...any)) *computeruse.Service {
+func newComputerUse(logf func(string, ...any), host computeruse.Host) *computeruse.Service {
 	return computeruse.New(computeruse.Dependencies{
 		CUAOutput: computeruse.CUAOutput{Version: cuadriver.Version, DaemonRunning: cuadriver.DaemonRunning,
 			Permissions: cuadriver.Permissions, Ended: cuadriver.Ended},
-		Now: time.Now, PlistString: plistString, Screen: computerScreenStatus, KeepAwake: awake.operated,
+		Now: time.Now, PlistString: plistString, Host: host, KeepAwake: awake.operated,
 		Screenshot: nodekit.ScreenshotImage, FittedScreenshot: nodekit.FittedScreenshot,
 		PrepareInstaller: killGroupOnCancel, Environment: os.Environ, Logf: logf,
 		BrowserProbe: statusprobe.New[computeruse.BrowserProbe](time.Minute, time.Now),

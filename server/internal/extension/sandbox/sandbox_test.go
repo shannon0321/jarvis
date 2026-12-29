@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/extension/egress"
+	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
 
 // TestMain: this test binary is also the sandbox's first process (RunCommand) and the program it runs (probe).
@@ -219,7 +220,7 @@ func TestLinuxSandboxForReal(t *testing.T) {
 	port := localPort(t)
 	px.Register("probe", egress.Rule{Hosts: []string{"allowed.test", "127.0.0.1"}})
 	self, _ := os.Executable()
-	run, data := t.TempDir(), t.TempDir()
+	run, data := testhome.ShortDir(t), t.TempDir()
 	sock := filepath.Join(run, "proxy.sock")
 	if err := px.ListenUnix("probe", sock); err != nil {
 		t.Fatal(err)

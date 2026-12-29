@@ -4,12 +4,11 @@
 import os
 from pathlib import Path
 import plistlib
-import platform
 import subprocess
 import tempfile
 import unittest
 
-from test_hub_switch_deploy import sent
+from test_hub_switch_deploy import mac_tools, sent
 
 
 def agents(home: Path) -> dict:
@@ -40,7 +39,6 @@ def switch_calls(home: Path) -> set:
     return {f'personad hub switch --binary {p}/bin/personad --timeout 8m' for p in (home / '.persona', (home / '.persona').resolve())}
 
 
-@unittest.skipUnless(platform.system() == 'Darwin', 'the launchd branch runs only on macOS')
 class HubRestartOnMac(unittest.TestCase):
     def personad(self, home: Path, rc: int):
         """The new binary: each call is logged, and `hub switch` exits rc (3: no edge here, 0: switched)."""
@@ -53,13 +51,7 @@ class HubRestartOnMac(unittest.TestCase):
         for name, job in jobs.items():
             with open(home / 'Library/LaunchAgents' / f'{name}.plist', 'wb') as f:
                 plistlib.dump(job, f)
-        fake = home / 'fakebin'
-        fake.mkdir()
-        (fake / 'launchctl').write_text('#!/bin/sh\necho "launchctl $*" >> "$HOME/calls"\n')
-        (fake / 'launchctl').chmod(0o755)
-        env = {**os.environ, 'HOME': str(home), 'PATH': f'{fake}:{os.environ["PATH"]}',
-               'PERSONA_HOME': str(home / '.persona')}  # never this machine's, which a session of Persona's inherits
-        return sent(env, bash='/bin/bash')
+        return sent({'HOME': str(home), 'PATH': mac_tools(home), 'PERSONA_HOME': str(home / '.persona')})
 
     def test_restarts_the_agent_running_this_roots_hub(self):
         with tempfile.TemporaryDirectory() as d:

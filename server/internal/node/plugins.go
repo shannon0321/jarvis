@@ -72,7 +72,7 @@ func (n *Node) residentPlugins() *pluginHost {
 			logger = log.New(io.Discard, "", 0)
 		}
 		ph = &pluginHost{dir: filepath.Join(n.dir, nodePluginsDir), running: map[string]*pluginRun{}, uploads: map[string]*pluginUpload{},
-			logf: logger.Printf, now: time.Now, computer: newComputerUse(logger.Printf)}
+			logf: logger.Printf, now: time.Now, computer: newComputerUse(logger.Printf, computeruse.LocalHost(computerScreenStatus))}
 		pluginHosts.byDir[n.dir] = ph
 		go ph.watchLeases()
 	}

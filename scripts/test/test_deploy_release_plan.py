@@ -258,7 +258,7 @@ class HubSays(unittest.TestCase):
             page.write_bytes(b"<another page>")
             self.assertEqual(self.ask(answers, "web", str(page))[0], (1, "", ""))
             for question, code in ((("commit",), 1), (("web", str(page)), 1), (("report", "0", "0"), 0)):
-                with self.subTest(question=question[0]):  # nobody answers
+                with self.subTest(question=question[0]), patch.object(report, "ask", side_effect=ConnectionRefusedError):
                     self.assertEqual(self.run_report("127.0.0.1:9", *question), (code, "", ""))
 
 

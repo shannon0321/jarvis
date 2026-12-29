@@ -43,8 +43,8 @@ func egoDMG() string {
 }
 
 // findEgoApp finds the installed app, "" when there is none.
-func (d *Service) findEgoApp() string {
-	for _, dir := range []string{"/Applications", filepath.Join(d.home, "Applications")} {
+func findEgoApp(home string) string {
+	for _, dir := range []string{"/Applications", filepath.Join(home, "Applications")} {
 		p := filepath.Join(dir, egoName+".app")
 		if st, err := os.Stat(p); err == nil && st.IsDir() {
 			return p

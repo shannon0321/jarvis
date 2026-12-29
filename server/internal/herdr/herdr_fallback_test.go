@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
 
 // With herdr installed and no server running, the socket is not there and the CLI says so: a node polling twice a
@@ -17,7 +19,7 @@ func TestCLIFallbackBacksOffWithoutAServer(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in herdr is a shell script")
 	}
-	dir := t.TempDir()
+	dir := testhome.ShortDir(t)
 	execs, up := filepath.Join(dir, "execs"), filepath.Join(dir, "up")
 	const noServer = `no herdr server is running at /tmp/h/herdr.sock; run ` + "`herdr`" + ` to start or attach it`
 	script := "#!/bin/sh\necho x >> " + execs + "\nif [ -e " + up + " ]; then echo '{\"result\":{\"agents\":[]}}'; exit 0; fi\n" +

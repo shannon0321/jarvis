@@ -25,6 +25,7 @@ package testhome
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -92,6 +93,8 @@ func runIn(run func() int, stderr io.Writer) int {
 			vars[name] = ""
 		}
 	}
+	vars["TZ"], vars["LC_ALL"], vars["LANG"] = "UTC", "C", "C"
+	vars["GIT_CONFIG_NOSYSTEM"] = "1"
 	for k, v := range goEnv() { // read under the real HOME, before it changes
 		vars[k] = v
 	}
@@ -109,22 +112,32 @@ func runIn(run func() int, stderr io.Writer) int {
 	return code
 }
 
-// programs are the coding CLIs that the product starts (harnesspolicy.Engine; server_test_env.py has the same list). No
-// test finds the machine's own, nor a wrapper named after one (claude-…): it would run on the owner's account. A test
-// gives itself a fake one. live leaves them where they are, for a live test that somebody asks for.
-var programs = []string{"agy", "claude", "codex"}
+// The Go and Python runners share the host profile exclusions. A fixture can still supply its own.
+//
+//go:embed host.json
+var hostProfile []byte
+
+var host struct {
+	Programs, Prefixes, Variables []string
+}
+
+func init() {
+	if err := json.Unmarshal(hostProfile, &host); err != nil {
+		panic(err)
+	}
+}
 
 const live = "PERSONA_LIVE_CLIS"
 
 func isProgram(file fs.DirEntry) bool {
-	name := strings.TrimSuffix(file.Name(), filepath.Ext(file.Name()))
-	return slices.ContainsFunc(programs, func(p string) bool { return name == p || strings.HasPrefix(name, p+"-") })
+	name := strings.ToLower(strings.TrimSuffix(file.Name(), filepath.Ext(file.Name())))
+	return slices.ContainsFunc(host.Programs, func(p string) bool { return name == p || strings.HasPrefix(name, p+"-") })
 }
 
 // withoutPrograms is path without programs: each directory that holds one is replaced by links, made below dir, to
 // everything else in it.
 func withoutPrograms(path, dir string) (string, error) {
-	entries := filepath.SplitList(path)
+	entries := slices.DeleteFunc(filepath.SplitList(path), func(p string) bool { return !filepath.IsAbs(p) })
 	for i, entry := range entries {
 		files, _ := os.ReadDir(entry)
 		if !slices.ContainsFunc(files, isProgram) {
@@ -146,21 +159,19 @@ func withoutPrograms(path, dir string) (string, error) {
 	return strings.Join(entries, string(os.PathListSeparator)), nil
 }
 
-// hostNames and hostPrefixes are the variables of whatever started the test run: a live Persona, the agent session
-// that typed the command, a service manager, a shell's profile, a proxy (which would carry a fixture's loopback calls
-// away). A test that needs one sets it. A test's own switches (PERSONA_TEST_*, PERSONA_LIVE_*, ...) stay.
-var (
-	hostNames = []string{"PERSONA_HOME", "PERSONA_LANG", "PERSONA_SPACE", "PERSONA_GUEST", "PERSONA_SUPERVISED",
-		"PERSONA_CONFIG", "PERSONA_TOKEN", "PERSONA_DATABASE_URL", "BASH_ENV", "ENV", "ZDOTDIR", "INVOCATION_ID",
-		"XPC_SERVICE_NAME", "LISTEN_FDS", "LISTEN_PID", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
-	hostPrefixes = []string{"PERSONA_SESSION_", "PERSONA_NODE_", "PERSONA_HUB_", "PERSONA_ASSISTANT", "PERSONA_AGENT",
-		"PERSONA_EXTENSION_", "CLAUDE", "ANTHROPIC_", "CODEX_", "HERDR_", "XDG_"}
-)
-
+// Unlike the outer launcher, TestMain must keep switches passed to a test binary (PERSONA_TEST_*, PERSONA_LIVE_*).
 func fromHost(name string) bool {
-	name, _ = compat.EnvNames(name) // the former name of a Persona variable too
-	return slices.ContainsFunc(hostNames, func(n string) bool { return strings.EqualFold(n, name) }) ||
-		slices.ContainsFunc(hostPrefixes, func(p string) bool { return strings.HasPrefix(name, p) })
+	name, _ = compat.EnvNames(name)
+	name = strings.ToUpper(name)
+	switch name {
+	case "PERSONA_HOME", "PERSONA_LANG", "PERSONA_SPACE", "PERSONA_GUEST", "PERSONA_SUPERVISED",
+		"PERSONA_CONFIG", "PERSONA_TOKEN", "PERSONA_DATABASE_URL":
+		return true
+	}
+	hasPrefix := func(p string) bool { return strings.HasPrefix(name, p) }
+	return slices.Contains(host.Variables, name) || slices.ContainsFunc(host.Prefixes, hasPrefix) ||
+		slices.ContainsFunc([]string{"PERSONA_SESSION_", "PERSONA_NODE_", "PERSONA_HUB_", "PERSONA_ASSISTANT",
+			"PERSONA_AGENT", "PERSONA_EXTENSION_"}, hasPrefix)
 }
 
 // shortRootMost is the longest root that leaves room for the deepest socket a fixture makes below it: an extension's, in

@@ -1,6 +1,7 @@
 package remoteimage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -122,7 +123,10 @@ func TestFakeOnly(t *testing.T) {
 	}
 	// A DoH service that does not answer at all refuses too (the client's own error).
 	r := newRig(t, map[string]string{"img.test": fakeIP}, serve(pngBytes(t, 4, 4, false), "image/png"))
-	r.f.o.DoH = func() string { return "http://127.0.0.1:1/resolve" }
+	r.f.o.DoH = func() string { return "https://dns.example.com/resolve" }
+	r.f.dohClient.Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return nil, net.ErrClosed
+	}}
 	if _, err := r.f.Get(t.Context(), "phone", "http://img.test/a.png", 256); code(err) != CodeNotAllowed {
 		t.Fatalf("an unreachable DoH: %v, want %s", err, CodeNotAllowed)
 	}

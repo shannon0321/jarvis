@@ -25,12 +25,22 @@ func (immediateProbe) Get(ctx context.Context, bin string, run func(context.Cont
 
 func testService(t *testing.T) *Service {
 	t.Helper()
+	absent := func() string { return "" }
+	return serviceWithHost(t, Host{
+		Home: t.TempDir(), CUABin: absent, LCUBin: absent, EgoApp: absent,
+		Desktop: func(context.Context) string { return "" },
+		Screen:  func(context.Context) ScreenStatus { return ScreenStatus{} },
+	})
+}
+
+func serviceWithHost(t *testing.T, host Host) *Service {
+	t.Helper()
 	return New(Dependencies{
 		CUAOutput: CUAOutput{
 			DaemonRunning: func(out string) bool { return strings.Contains(out, "daemon is running") },
 			Ended:         func(err error) bool { return strings.Contains(err.Error(), "session has ended") },
 		},
-		Now: time.Now, Screen: func(context.Context) ScreenStatus { return ScreenStatus{} },
+		Now: time.Now, Host: host,
 		KeepAwake: func() {}, PlistString: func(context.Context, string, string) string { return "" },
 		Environment: os.Environ, Logf: t.Logf, BrowserProbe: immediateProbe{},
 		Screenshot: func(path string) *proto.Image {

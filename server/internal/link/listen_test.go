@@ -296,7 +296,7 @@ func TestPassivePairingAgainEndsTheOldCredential(t *testing.T) {
 }
 
 func TestPassiveWithoutTheNode(t *testing.T) {
-	target := filepath.Join(t.TempDir(), "no-node.sock")
+	target := filepath.Join(testhome.ShortDir(t), "no-node.sock")
 	c := startConnector(t, target, Options{})
 	fp, code := c.invite(t)
 	h := hubFor(t, c.addr, fp)
@@ -328,7 +328,7 @@ func TestPassiveListenFailsWhenThePortIsTaken(t *testing.T) {
 	if _, err := SetMode(c.path, ModePassive, taken.Addr().String()); err != nil {
 		t.Fatal(err)
 	}
-	c.run(t, filepath.Join(t.TempDir(), "x.sock"), Options{})
+	c.run(t, filepath.Join(testhome.ShortDir(t), "x.sock"), Options{})
 	s := c.waitFor(t, func(s Status) bool { return s.State == "waiting" })
 	if !strings.Contains(s.Error, "端口被占用") || s.Retry == nil {
 		t.Fatalf("status %+v", s)

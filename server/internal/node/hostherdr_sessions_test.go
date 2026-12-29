@@ -912,7 +912,7 @@ func TestReplayedNotifyNamesTheSessionOfAnOwnSessionPane(t *testing.T) {
 
 // The own server's stream ending ends Watch at once, even while herdr's list of sessions is slow to come.
 func TestWatchEndsWithTheOwnStreamWhileTheListIsSlow(t *testing.T) {
-	dead := filepath.Join(t.TempDir(), "none.sock") // nothing listens: the own stream ends at once
+	dead := filepath.Join(testhome.ShortDir(t), "none.sock") // nothing listens: the own stream ends at once
 	c := &herdr.Client{Socket: dead}
 	h := &herdrHost{c: c, named: &herdrSessions{own: c, list: func(ctx context.Context) ([]herdr.SessionInfo, error) {
 		select {

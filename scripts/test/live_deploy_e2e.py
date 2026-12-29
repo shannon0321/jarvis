@@ -184,7 +184,7 @@ def alive(pid):
 
 
 def exercise(builds, one_process):
-    with tempfile.TemporaryDirectory(prefix="persona-live-") as directory:
+    with tempfile.TemporaryDirectory(prefix="persona-live-", dir=Path("/tmp").resolve()) as directory:
         root = Path(directory)
         state, bin_dir = root / "state", root / "bin"
         state.mkdir(mode=0o700)

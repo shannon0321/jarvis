@@ -103,6 +103,9 @@ func TestBuiltinStdioCallCancellationAndIdleReap(t *testing.T) {
 		call.CallID = "cancelled"
 		go doCall(call)
 		receive("tools/call")
+		// The pipe reader can finish before Write returns. Cancel while waiting for the reply,
+		// after the writer has disarmed its interrupt (a cancelled write closes the transport).
+		synctest.Wait()
 		call.Cancel = true
 		if _, err := handle(nodeproto.MCPSourceCall, call); err != nil {
 			t.Fatal(err)

@@ -169,7 +169,7 @@ func TestPluginWithoutAnUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pl := New(cfg, "http://127.0.0.1:1", "hubtoken", log.New(io.Discard, "", 0))
+	pl := New(cfg, "", "hubtoken", log.New(io.Discard, "", 0))
 	srv := httptest.NewServer(pl.Handler())
 	defer srv.Close()
 	get := func(path string) (int, map[string]any) {

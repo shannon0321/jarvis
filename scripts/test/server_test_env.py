@@ -18,46 +18,42 @@ import subprocess
 import sys
 import tempfile
 
-RUNTIME_PREFIXES = ("PERSONA_", "JARVIS_", "PG")
-PROFILE_VARIABLES = {
-    "CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_CONFIG_DIR",
-    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
-    "BASH_ENV", "ENV", "ZDOTDIR",
-}
-# Service routing must not redirect synthetic DNS, loopback Git servers or
-# sandbox assertions. Fixtures may still configure their own proxy after launch.
-PROXY_VARIABLES = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
-# The coding CLIs that the product starts (internal/testhome has the same list, and checks this one). No test finds the
-# machine's own, nor a wrapper named after one (claude-...): it would run on the owner's account.
-PROGRAMS = ("agy", "claude", "codex")
+# Shared with the Go test binaries, including the launchers of every declared engine.
+HOST = json.loads((Path(__file__).resolve().parents[2] / "server/internal/testhome/host.json").read_text())
+RUNTIME_PREFIXES = ("PERSONA_", "JARVIS_", "_PERSONA_", "PG", "TODO_REPOSITORY_QA", *HOST["prefixes"])
+PROFILE_VARIABLES = set(HOST["variables"])
+PROXY_VARIABLES = {key for key in PROFILE_VARIABLES if key.endswith("_PROXY")}
+PROGRAMS = HOST["programs"]
 
 
 def clean_environment(environment):
     cleaned = {key: value for key, value in environment.items()
-               if not key.startswith(RUNTIME_PREFIXES) and key not in PROFILE_VARIABLES
-               and key.upper() not in PROXY_VARIABLES}
+               if not key.upper().startswith(RUNTIME_PREFIXES) and key.upper() not in PROFILE_VARIABLES}
     roots = [Path(value).expanduser().resolve() for key, value in environment.items()
              if key in {"PERSONA_HOME", "JARVIS_HOME"} and value]
-    if roots and "PATH" in cleaned:
+    if home := environment.get("HOME"):
+        roots.extend(Path(home).resolve() / name for name in (".persona", ".claude", ".codex", ".gemini", ".ssh"))
+    if "PATH" in cleaned:
         entries = []
         for entry in cleaned["PATH"].split(os.pathsep):
-            if not entry:
+            if not os.path.isabs(entry):
                 continue
             path = Path(entry).expanduser().resolve()
             if any(path == root or root in path.parents for root in roots):
                 continue
             entries.append(entry)
         cleaned["PATH"] = os.pathsep.join(entries)
+    cleaned.update(TZ="UTC", LC_ALL="C", LANG="C", GIT_CONFIG_NOSYSTEM="1", PYTHONNOUSERSITE="1")
     return cleaned
 
 
 def is_program(name):
-    stem = os.path.splitext(name)[0]
+    stem = os.path.splitext(name)[0].lower()
     return any(stem == program or stem.startswith(program + "-") for program in PROGRAMS)
 
 
 def without_programs(path, directory):
-    """PATH without PROGRAMS: each directory that holds one is replaced by links to everything else in it."""
+    """Replace each directory holding a private CLI with links to the other tools in it."""
     entries = path.split(os.pathsep)
     for index, entry in enumerate(entries):
         try:
@@ -72,6 +68,12 @@ def without_programs(path, directory):
                     (links / name).symlink_to(os.path.join(entry, name))
             entries[index] = str(links)
     return os.pathsep.join(entries)
+
+
+def set_test_home(environment, home):
+    """Give every suite a private profile, including tools that prefer USERPROFILE."""
+    environment.update(HOME=str(home), USERPROFILE=str(home),
+                       PATH=without_programs(environment.get("PATH", ""), home / "path"))
 
 
 def with_trimpath(goflags):
@@ -220,8 +222,7 @@ def run_tests(command, environment=None):
             temporary.mkdir()
             environment.update(TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary), GOTMPDIR=str(temporary))
             set_go_build_environment(parent, environment)
-            environment.update(HOME=str(home),
-                               PATH=without_programs(environment.get("PATH", ""), home / "path"))
+            set_test_home(environment, home)
             try:
                 if interrupted is not None:
                     return 128 + interrupted

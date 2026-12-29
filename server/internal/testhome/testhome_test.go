@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -54,10 +53,13 @@ func TestMainGivesAnEmptyHomeAndRestoresTheEnvironment(t *testing.T) {
 func TestMainShowsNoneOfTheHost(t *testing.T) {
 	_, legacy := compat.EnvNames("PERSONA_SESSION_ID")
 	host := []string{"PERSONA_SESSION_ID", legacy, "CLAUDE_CONFIG_DIR", "CLAUDECODE", "CODEX_HOME", "HERDR_SESSION",
-		"XPC_SERVICE_NAME", "HTTPS_PROXY", "https_proxy", "no_proxy"}
+		"XPC_SERVICE_NAME", "HTTPS_PROXY", "https_proxy", "no_proxy", "SSH_AUTH_SOCK", "GEMINI_CLI_HOME",
+		"GIT_CONFIG_GLOBAL", "ANTIGRAVITY_CLI_CONFIG_DIR", "LC_TIME", "NODE_OPTIONS"}
 	for _, name := range append(host, "PERSONA_TEST_SWITCH", "PERSONA_LIVE_SWITCH") {
 		t.Setenv(name, "from the host")
 	}
+	t.Setenv("TZ", "Pacific/Kiritimati")
+	t.Setenv("LC_ALL", "fr_FR.UTF-8")
 	link := filepath.Join(ShortDir(t), "tmp")
 	if err := os.Symlink(t.TempDir(), link); err != nil {
 		t.Skip("no symlinks here:", err)
@@ -73,6 +75,9 @@ func TestMainShowsNoneOfTheHost(t *testing.T) {
 		}
 		if os.Getenv("PERSONA_TEST_SWITCH") == "" || os.Getenv("PERSONA_LIVE_SWITCH") == "" {
 			t.Error("a test's own switch was taken away")
+		}
+		if os.Getenv("TZ") != "UTC" || os.Getenv("LC_ALL") != "C" || os.Getenv("GIT_CONFIG_NOSYSTEM") != "1" {
+			t.Error("tests inherited the host's time zone, locale or Git configuration")
 		}
 		dir := ShortDir(t)
 		if real, err := filepath.EvalSymlinks(dir); err != nil || real != dir {
@@ -95,7 +100,8 @@ func TestMainShowsNoneOfTheHost(t *testing.T) {
 // the owner's account. Everything else in the same directory still is, and a live test that is asked for gets them back.
 func TestMainHidesTheCodingCLIs(t *testing.T) {
 	bin, plain := t.TempDir(), t.TempDir()
-	for _, name := range []string{"claude", "claude-wrapped", "codex", "agy", "tool", "claudette"} {
+	hidden := append(slices.Clone(host.Programs), "claude-wrapped", "CODEX.EXE")
+	for _, name := range append(hidden, "tool", "claudette") {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +116,7 @@ func TestMainHidesTheCodingCLIs(t *testing.T) {
 		t.Setenv(isolated, "")
 		_ = os.Unsetenv(isolated)
 		quiet(func() int {
-			for _, name := range []string{"claude", "claude-wrapped", "codex", "agy"} {
+			for _, name := range hidden {
 				if _, err := exec.LookPath(name); (err == nil) != asked {
 					t.Errorf("%s found %v, want %v", name, err == nil, asked)
 				}
@@ -120,7 +126,8 @@ func TestMainHidesTheCodingCLIs(t *testing.T) {
 					t.Errorf("%s: %v", name, err)
 				}
 			}
-			if got := filepath.SplitList(os.Getenv("PATH")); len(got) != 4 || got[0] != plain || got[3] != filepath.Join(plain, "missing") {
+			got := filepath.SplitList(os.Getenv("PATH"))
+			if got[0] != plain || got[len(got)-1] != filepath.Join(plain, "missing") || slices.Contains(got, "") != asked {
 				t.Errorf("PATH %q", got)
 			}
 			return 0
@@ -131,31 +138,16 @@ func TestMainHidesTheCodingCLIs(t *testing.T) {
 	}
 }
 
-// Both ways to run the tests hide the programs of every declared engine: this package's and server_test_env.py's.
+// A new engine must be hidden before a test can run it on the developer's account.
 func TestEveryEnginesProgramsAreHidden(t *testing.T) {
-	var want []string
 	for _, family := range []harnesspolicy.Family{harnesspolicy.FamilyStreamJSON, harnesspolicy.FamilyAppServer, harnesspolicy.FamilyACP} {
 		for _, e := range harnesspolicy.EnginesOf(family) {
-			want = append(want, e.ID)
-			if e.AppServer.Executable != "" {
-				want = append(want, e.AppServer.Executable)
+			for _, name := range []string{e.ID, e.AppServer.Executable} {
+				if name != "" && !slices.Contains(host.Programs, name) {
+					t.Errorf("engine program %q is visible on PATH", name)
+				}
 			}
 		}
-	}
-	slices.Sort(want)
-	if want = slices.Compact(want); !slices.Equal(programs, want) {
-		t.Errorf("programs %v, the engines' are %v", programs, want)
-	}
-	wrapper, err := os.ReadFile("../../../scripts/test/server_test_env.py")
-	if err != nil {
-		t.Fatal(err)
-	}
-	list := regexp.MustCompile(`(?m)^PROGRAMS = \((.*)\)$`).FindSubmatch(wrapper)
-	if list == nil {
-		t.Fatal("server_test_env.py has no PROGRAMS")
-	}
-	if got := strings.Split(strings.ReplaceAll(string(list[1]), `"`, ""), ", "); !slices.Equal(got, programs) {
-		t.Errorf("server_test_env.py hides %v, want %v", got, programs)
 	}
 }
 

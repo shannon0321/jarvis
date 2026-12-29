@@ -217,7 +217,7 @@ func TestRestartIsPlanned(t *testing.T) {
 	}
 	addr := ln.Addr().String()
 	_ = ln.Close()
-	cfg := Config{Listen: addr, PublicURL: "http://" + addr, Token: randomHex(24),
+	cfg := Config{Mesh: MeshConfig{Discovery: new(false)}, Listen: addr, PublicURL: "http://" + addr, Token: randomHex(24),
 		DatabaseDir: dbDir, Machines: []MachineConfig{}, ShutdownTimeoutSeconds: 4}
 	raw, _ := json.Marshal(cfg)
 	if err := os.WriteFile(filepath.Join(dir, "hub.json"), raw, 0600); err != nil {

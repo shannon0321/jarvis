@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/node/computeruse"
 )
 
 func TestAnswersRFB(t *testing.T) {
@@ -53,7 +55,7 @@ func TestCuaEndToEnd(t *testing.T) {
 		t.Skip("needs Cua Driver on this Mac: PERSONA_CUA_E2E=1")
 	}
 	ctx := context.Background()
-	svc := newComputerUse(t.Logf)
+	svc := newComputerUse(t.Logf, computeruse.LocalHost(computerScreenStatus))
 	st := svc.ComputerStatus(ctx, nil)
 	t.Logf("status: %+v", st)
 	if !st.Ready {

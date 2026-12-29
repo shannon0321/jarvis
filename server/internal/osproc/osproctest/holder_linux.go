@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
 
 // HomeEnv is an environment for a child of the test: PATH, and HOME and PERSONA_HOME in a new directory of its own
@@ -23,15 +25,11 @@ import (
 // directory is removed.
 func HomeEnv(t testing.TB, more ...string) []string {
 	t.Helper()
-	home, err := os.MkdirTemp("", "pfd")
-	if err != nil {
-		t.Fatal(err)
-	}
+	home := testhome.ShortDir(t)
 	t.Cleanup(func() {
 		if err := killHomeProcs(t, home); err != nil {
 			t.Error(err)
 		}
-		_ = os.RemoveAll(home)
 	})
 	blocker := filepath.Join(home, "no-herdr")
 	if err := os.WriteFile(blocker, nil, 0o600); err != nil {

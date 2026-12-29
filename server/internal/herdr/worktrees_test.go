@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
 
 func TestTerminalDefaultShellIn(t *testing.T) {
@@ -124,7 +126,7 @@ func TestWorktreeCreateSendsWorkspaceBranchAndPath(t *testing.T) {
 
 func TestWorktreeCreateFallsBackToCLI(t *testing.T) {
 	bin, args := cliScript(t, `{"id":"cli:worktree:create","result":{"workspace":{"workspace_id":"w2"},"tab":{"tab_id":"w2:t1"},"root_pane":{"pane_id":"w2:p1"}}}`)
-	c := &Client{Bin: bin, Socket: filepath.Join(t.TempDir(), "missing.sock")}
+	c := &Client{Bin: bin, Socket: filepath.Join(testhome.ShortDir(t), "missing.sock")}
 	if _, err := c.WorktreeCreate(t.Context(), "w1", "feat/x", "/srv/wt/feat-x"); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +156,7 @@ func TestWorktreeCreateFromCwdSendsDirectory(t *testing.T) {
 
 func TestWorktreeCreateFromCwdFallsBackToCLI(t *testing.T) {
 	bin, args := cliScript(t, `{"id":"cli:worktree:create","result":{"workspace":{"workspace_id":"w2"},"tab":{"tab_id":"w2:t1"},"root_pane":{"pane_id":"w2:p1"}}}`)
-	c := &Client{Bin: bin, Socket: filepath.Join(t.TempDir(), "missing.sock")}
+	c := &Client{Bin: bin, Socket: filepath.Join(testhome.ShortDir(t), "missing.sock")}
 	if _, err := c.WorktreeCreateFromCwd(t.Context(), "/srv/proj", "feat/x", "/srv/wt/feat-x", "c2"); err != nil {
 		t.Fatal(err)
 	}

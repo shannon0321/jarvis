@@ -4,8 +4,12 @@ package herdr
 
 import (
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
 
 func TestSocketPathUnix(t *testing.T) {
@@ -28,7 +32,16 @@ func TestSocketPathUnix(t *testing.T) {
 }
 
 func TestSocketUp(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "h.sock")
+	root := filepath.Join(t.TempDir(), strings.Repeat("a", 70))
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", root)
+	t.Setenv("GOTMPDIR", root)
+	p := filepath.Join(testhome.ShortDir(t), "h.sock")
+	if len(p) >= 104 {
+		t.Fatalf("socket path needs %d bytes plus NUL", len(p))
+	}
 	t.Setenv("HERDR_SOCKET_PATH", p)
 	if SocketUp() {
 		t.Fatal("up before anything listens")

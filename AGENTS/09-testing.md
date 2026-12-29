@@ -46,7 +46,7 @@ Test what the diff can break; do not spend minutes re-running untouched packages
 | Docs-only (Markdown or comments with no behaviour, schema or fixture change) | `sh scripts/test/check-fast.sh` (includes `privacy_check.py`) | Go test suites, web tests/builds, unrelated script tests |
 | Routine Go change or fix | `sh scripts/test/check-fast.sh`, affected `go build` / `go vet` (plus cross-platform checks when `node`/`link` or platform files change), and targeted `go test -count=1` (with `-race` and `-run '<TargetedRegex>'`) on only the changed packages and directly affected callers/guards | Untouched Go packages, whole `./...`, multi-directory `-race` runs (`./internal/hub/...`, `./internal/node/...`, `./internal/assistant/...`), web tests/builds, unrelated script suites |
 | Web change (or shared `spec/`/`schema/` wire contract change) | `sh scripts/test/check-fast.sh`, `npx tsc -b`, `npm run check:architecture`, targeted `npx vitest run <affected-files>`, and `npm run build` (plus targeted Go wire/contract tests if shared contracts changed) | Unrelated Go suites or the full `npx vitest run` suite unless shared frontend infrastructure changed |
-| Script, schema or generator change | `sh scripts/test/check-fast.sh` and only the matching `python3 -m unittest test_<name>` modules (plus `python3 scripts/gen/extension_schema.py --check` when `schema/` changed) | Unrelated Go, web or script suites |
+| Script, schema or generator change | `sh scripts/test/check-fast.sh` and only the matching `python3 -I ../test/isolated.py python3 -m unittest test_<name>` modules (plus `python3 scripts/gen/extension_schema.py --check` when `schema/` changed) | Unrelated Go, web or script suites |
 
 **When broad or full-suite regression is allowed:** expand to multi-package or whole-module (`./...`) / full `vitest`
 runs only when (1) shared wire/protocol contracts, core shared infrastructure/interfaces, or repo-wide refactors affect
@@ -64,6 +64,11 @@ across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voi
 | --- | --- | --- | --- |
 | 0 | `sh scripts/test/tier0.sh [base]` | about 30 s with warm build caches | The gates `check-fast.sh` runs first, against the base (`origin/main`, else `main`; what a merge in progress brings in from it is not your change, except to the privacy scan): the static checks, `go build` and `go vet` of the server module, `internal/archguard`, the contract tests (below), and `tsc -b` of the web app (needs `web/node_modules` when `web/`, `spec/` or `schema/` changed); no other tests |
 | 1 | `sh scripts/test/tier1.sh [base]` | 60–90 s on the 64-core build machine | `check-fast.sh`, then what `changed_scope.py` finds in the diff and the working tree: the unittests beside changed scripts, the web tests close to the change (below), `go test` of changed Go packages; `-race` only on concurrent ones outside `go_partitions.PACKAGES` |
+
+In a downstream fork whose `origin/main` predates a sync, use the fetched tip that was merged as the base for
+local checks, for example `sh scripts/test/check-fast.sh upstream/main` or
+`python3 scripts/ci/root_package_growth.py --base upstream/main`. The fork point includes an in-progress merge.
+The guard still rejects growth added by the fork. Hooks and release records keep their normal trunk checks.
 
 `python3 scripts/test/race_packages.py [--exempt | -v]` decides which packages are concurrent: a package is raced when
 its code or tests, under any build tag, have a go statement, a channel, a `sync/atomic`, `os/signal` or
@@ -129,7 +134,7 @@ python3 -I ../scripts/test/server_test_env.py -- \
 npx tsc -b && npm run check:architecture && npx vitest run src/views/<affected-files> && npm run build
 
 # --- scripts: only when scripts/ or covered schemas/configs changed (from the root) ---
-(cd scripts/test && python3 -m unittest test_<name>)
+(cd scripts/test && python3 -I ../test/isolated.py python3 -m unittest test_<name>)
 
 # --- broad/full regression ONLY (shared core/protocol changes, toolchain/dep upgrades, or owner request) ---
 sh scripts/test/release-gate.sh                      # from the root: all of the below, -race on concurrent packages
@@ -137,8 +142,8 @@ sh scripts/test/release-gate.sh                      # from the root: all of the
 GOMAXPROCS=24 python3 -I ../scripts/test/server_test_env.py -- \
   python3 -I ../scripts/test/go_test_partitioned.py go test -count=1 -p 16 -timeout 30m ./...
 # from the root:
-python3 scripts/test/web_shards.py
-for d in ci deploy diag mock test; do (cd scripts/$d && python3 -m unittest discover -p 'test_*.py') || break; done
+python3 -I scripts/test/web_shards.py
+for d in ci deploy diag mock test; do (cd scripts/$d && python3 -I ../test/isolated.py python3 -m unittest discover -p 'test_*.py') || break; done
 ```
 
 | Rule | Why |
@@ -155,8 +160,12 @@ for d in ci deploy diag mock test; do (cd scripts/$d && python3 -m unittest disc
 | `CGO_ENABLED=0` | Tier 0 sets this only for its production build to match deployment. Vet and tests keep their host environment, including CGO for the race detector |
 | `GOFLAGS=-trimpath` | All checkouts share one build cache. A test therefore finds repository files from its working directory (the package directory), never through `runtime.Caller` |
 
+The Go launcher, `isolated.py` for script tests and `web_shards.py` for Vitest set up private homes, UTC and the C
+locale. They exclude host Git, SSH, CLI and proxy settings. Tests set any such inputs inside their own fixtures.
+Use the system Bash on macOS or put Bash 3.2 first on PATH to check deployment fixtures on Linux.
+
 Web tests are in `07`. Script tests are Python `unittest` files beside the scripts
-(`cd scripts/test && python3 -m unittest test_<name>`). A test that needs a git checkout (the privacy check, the SDK
+(`cd scripts/test && python3 -I ../test/isolated.py python3 -m unittest test_<name>`). A test that needs a git checkout (the privacy check, the SDK
 bundle, the generated-copy guard) skips in a copy without one.
 
 Before every commit, run the standalone repository privacy scan and the fast gate as part of the
@@ -225,7 +234,7 @@ something that is still there.
 
 The fast gate checks that tracked Markdown references are reachable from `AGENTS.md` and that their local
 links resolve. Model templates and built-in Skill packages stay with their runtime consumers. Run
-`python3 -m unittest discover -s scripts/ci -p test_documentation.py` when editing this guard.
+`python3 -I scripts/test/isolated.py python3 -m unittest discover -s scripts/ci -p test_documentation.py` when editing this guard.
 
 ## Guards and what "shrink-only" means
 

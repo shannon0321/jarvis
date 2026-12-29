@@ -5,6 +5,7 @@ from pathlib import Path
 import plistlib
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -335,7 +336,11 @@ class PersonaDeploymentScriptTests(unittest.TestCase):
         self.remote = self.base / 'remote'; self.remote.mkdir()
         self.state = self.remote / 'deployed profile with $ " %'
         self.state.mkdir()
-        (self.state / 'hub.json').write_text(json.dumps({'listen': '127.0.0.1:9'}))
+        # Reserve a port without listening. The offline hub must never be another local service.
+        offline = socket.socket()
+        self.addCleanup(offline.close)
+        offline.bind(('127.0.0.1', 0))
+        (self.state / 'hub.json').write_text(json.dumps({'listen': f'127.0.0.1:{offline.getsockname()[1]}'}))
         unit = self.remote / '.config/systemd/user/personad.service'; unit.parent.mkdir(parents=True)
         unit.write_text('[Service]\nEnvironment=' + shlex.quote('PERSONA_HOME=' + str(self.state)) + '\n')
         (unit.parent / 'personad-node.service').write_text(unit.read_text())

@@ -2,6 +2,8 @@ package hub
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -221,6 +223,9 @@ func macSetup(t *testing.T, build string) (e *setupEnv, cmds *fakeCommands, bin 
 	t.Helper()
 	e, cmds, bin = splitSetup(t, build)
 	e.goos, e.uid = "darwin", 501
+	// The first install checks whether another hub already answers at this address.
+	other := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(other.Close)
 	cmds.replies["launchctl print"] = fakeReply{err: true}
 	file := e.plistPath()
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
@@ -235,7 +240,7 @@ func macSetup(t *testing.T, build string) (e *setupEnv, cmds *fakeCommands, bin 
 			}
 		}
 		before := len(out.String())
-		if err := e.launchdService(context.Background(), &Config{Listen: ":1"}, bin); err != nil {
+		if err := e.launchdService(context.Background(), &Config{Listen: other.Listener.Addr().String()}, bin); err != nil {
 			t.Fatalf("%v\n%s", err, out.String())
 		}
 		return strings.TrimSpace(out.String()[before:])

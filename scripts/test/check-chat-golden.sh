@@ -7,4 +7,4 @@ cd "$(dirname "$0")/../.."
     python3 -I ../scripts/test/server_test_env.py -- go test -count=1 -run '^TestChatHistoryGolden$' ./internal/assistant
 )
 cd web
-./node_modules/.bin/vitest run --maxWorkers=1 src/views/chat/chat-history.golden.test.tsx
+python3 -I ../scripts/test/isolated.py ./node_modules/.bin/vitest run --maxWorkers=1 src/views/chat/chat-history.golden.test.tsx

@@ -109,7 +109,7 @@ func TestRPCDecodesResultAndErrors(t *testing.T) {
 
 func TestFallsBackToCLIWithoutSocket(t *testing.T) {
 	bin, args := cliScript(t, `{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","pane_id":"w1:p1"}]}}`)
-	c := &Client{Bin: bin, Socket: filepath.Join(t.TempDir(), "missing.sock")}
+	c := &Client{Bin: bin, Socket: filepath.Join(testhome.ShortDir(t), "missing.sock")}
 	agents, err := c.Agents(context.Background())
 	if err != nil || len(agents) != 1 || agents[0].PaneID != "w1:p1" {
 		t.Fatalf("agents via CLI: %+v %v", agents, err)
@@ -299,7 +299,7 @@ func TestSubscribeEndsWithContext(t *testing.T) {
 
 func TestFailureEpisodesLogOnce(t *testing.T) {
 	var lines []string
-	c := &Client{Socket: filepath.Join(t.TempDir(), "gone.sock"), Log: func(f string, a ...any) { lines = append(lines, f) }}
+	c := &Client{Socket: filepath.Join(testhome.ShortDir(t), "gone.sock"), Log: func(f string, a ...any) { lines = append(lines, f) }}
 	for range 5 {
 		_, _ = c.Agents(context.Background())
 	}

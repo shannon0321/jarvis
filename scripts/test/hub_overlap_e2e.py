@@ -37,6 +37,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "server"
+LOOPBACK = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def free_port():
@@ -86,7 +87,7 @@ def control(path, message, seconds=120):
 def health(port):
     """The hub's health answer, its version (which build answered) and the X-Persona-Build header; None if refused."""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/health", timeout=10) as r:
+        with LOOPBACK.open(f"http://127.0.0.1:{port}/api/v1/health", timeout=10) as r:
             body = json.loads(r.read())
             return {"version": body.get("version"), "build_header": r.headers.get("X-Persona-Build")}
     except (urllib.error.URLError, OSError, ValueError):
@@ -113,7 +114,7 @@ class SlowDownload(threading.Thread):
 
     def run(self):
         try:
-            with urllib.request.urlopen(self.url, timeout=60) as r:
+            with LOOPBACK.open(self.url, timeout=60) as r:
                 began = time.monotonic()
                 while True:
                     chunk = r.read(64 << 10)
@@ -241,7 +242,7 @@ def main():
     parser.add_argument("--keep", action="store_true", help="keep the temporary directory (logs) and print its path")
     args = parser.parse_args()
     # Short: the edge's socket paths must stay under the platform's limit for a Unix socket address.
-    base = Path(tempfile.mkdtemp(prefix="pov-", dir="/tmp"))
+    base = Path(tempfile.mkdtemp(prefix="pov-", dir=Path("/tmp").resolve()))
     try:
         old, new = base / "personad-old", base / "personad-new"
         build(old, "overlap-old", 1)

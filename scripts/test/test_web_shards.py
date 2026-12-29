@@ -14,6 +14,7 @@ import web_shards as ws
 # FAIL_SHARD reports a failure and exits 1; the one named by SILENT_SHARD writes nothing.
 FAKE_VITEST = """#!%s
 import json, os, sys
+print("profile", json.dumps([os.path.expanduser("~"), os.environ["TZ"], os.environ["LC_ALL"], os.getenv("HTTP_PROXY")]))
 args = sys.argv[1:]
 report = next(a.split("=", 1)[1] for a in args if a.startswith("--outputFile="))
 shard = next((a.split("=", 1)[1].split("/")[0] for a in args if a.startswith("--shard=")), "1")
@@ -78,6 +79,18 @@ class RunTests(unittest.TestCase):
             self.assertIn("--shard=" + shard, out)
         self.assertIn("web: 3 shard(s) x 2 workers: 3 files (0 failed), 6 tests: 3 passed, 0 failed, 3 skipped", out)
         self.assertIn("web: skipped: src/x2.test.ts > s > b", out)
+
+    def test_each_shard_gets_a_private_home_and_no_host_settings(self):
+        self.install()
+        status, out, _ = self.run_main(["--shards", "2"], HOME=str(self.web),
+                                      TZ="Pacific/Kiritimati", HTTP_PROXY="http://proxy.invalid")
+        self.assertEqual(status, 0, out)
+        profiles = [json.loads(line.removeprefix("profile ")) for line in out.splitlines() if line.startswith("profile ")]
+        self.assertEqual(len({row[0] for row in profiles}), 2)
+        for home, *settings in profiles:
+            self.assertNotEqual(Path(home), self.web)
+            self.assertFalse(Path(home).exists())
+            self.assertEqual(settings, ["UTC", "C", None])
 
     def test_one_failing_shard_fails_the_run_and_a_shard_without_a_report_does_too(self):
         self.install()

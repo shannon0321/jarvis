@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,8 +12,12 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/testhome"
 	"github.com/shannon0321/jarvis/server/internal/ttyexec"
 )
+
+// The runner's private control socket is created below the process temporary directory.
+func TestMain(m *testing.M) { os.Exit(testhome.Main(m.Run)) }
 
 func TestUnauthorizedSocketRequestNeverUsesItsClaimedSession(t *testing.T) {
 	t.Parallel()
@@ -153,7 +158,11 @@ func TestDomainTracksTemporarySpaceOwnershipAndClassification(t *testing.T) {
 		_, err := d.Run(t.Context(), Request{SessionID: "sess-1", Cwd: t.TempDir(), Command: "echo"})
 		done <- err
 	}()
-	<-closing
+	select {
+	case <-closing:
+	case err := <-done:
+		t.Fatalf("terminal exited before closing its space: %v", err)
+	}
 	if !d.OwnsSpace("w-tmp") {
 		t.Fatal("domain must own the temporary space until Close finishes")
 	}

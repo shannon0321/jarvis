@@ -86,7 +86,7 @@ class Hub(http.server.BaseHTTPRequestHandler):
 
 class DeployReleaseTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(prefix="deploy-release-test-")
+        directory = tempfile.TemporaryDirectory(prefix="deploy-release-test-", dir=Path("/tmp").resolve())
         self.addCleanup(directory.cleanup)
         self.base = Path(directory.name).resolve()
         self.state, self.trunk, self.work = self.base / "hub/.persona", self.base / "trunk", self.base / "work"
@@ -95,7 +95,10 @@ class DeployReleaseTests(unittest.TestCase):
             folder.mkdir(parents=True)
         for part in ("hub", "manager"):
             (self.state / f"db/{part}.sqlite").write_text(f"rows of the {part}\n")
-        for name, body in (("go", GO), ("npm", NPM), ("ssh", SSH), ("systemctl", '#!/bin/sh\necho "$*" >> "$TMPDIR/systemctl"\n')):
+        # Keep the fake hub on Linux so macOS never runs codesign on the fixture's shell scripts.
+        uname = '#!/bin/sh\ncase "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac\n'
+        for name, body in (("uname", uname), ("go", GO), ("npm", NPM), ("ssh", SSH),
+                           ("systemctl", '#!/bin/sh\necho "$*" >> "$TMPDIR/systemctl"\n')):
             (programs / name).write_text(body)
             (programs / name).chmod(0o755)
         (self.base / "tmp/program").write_text(PROGRAM)
@@ -129,7 +132,9 @@ class DeployReleaseTests(unittest.TestCase):
             path.chmod(0o755)
         resident = socket.socket(socket.AF_UNIX)
         self.addCleanup(resident.close)
-        resident.bind(os.path.relpath(self.state / "node-attach.sock"))  # the whole path can be too long for a socket
+        address = os.fsencode(self.state / "node-attach.sock")
+        self.assertLess(len(address), 104)  # macOS sun_path, including its terminating NUL
+        resident.bind(address)
         (self.state / "bin/deployed-commits.txt").write_text(f"# persona deployed commits v1\n{self.old} live\n")
         (self.state / "bin/nodes/persona-node-linux-amd64").write_text("old package\n")
         (self.state / "bin/nodes/persona-node-linux-amd64.version").write_text("v-old\n")

@@ -94,6 +94,17 @@ class AgainstTheBase(unittest.TestCase):
         self.commit("merge")
         self.assertEqual(merging, self.run_gate("--base", "main"))
 
+    def test_a_fork_can_measure_its_own_changes_against_the_synced_upstream(self):
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.main_moves_on()
+        self.git("update-ref", "refs/remotes/upstream/main", "HEAD")
+        self.assertEqual(1, self.run_gate()[0])  # the default still counts every change since origin/main
+        self.assertEqual(0, self.run_gate("--base", "upstream/main")[0])
+        self.write("hub/local.go", "package hub\n")
+        status, output = self.run_gate("--base", "upstream/main")
+        self.assertEqual(1, status)
+        self.assertIn("error: internal/hub", output)
+
     def test_a_merge_of_main_still_fails_on_what_the_branch_adds(self):
         self.main_moves_on()
         self.git("checkout", "-q", "-b", "topic", "main~1")

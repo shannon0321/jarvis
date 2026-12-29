@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
 
 // An Agent's terminal starts with its marker variables: tab.create and workspace.create carry them as herdr's `env`
@@ -46,7 +48,7 @@ func TestCreateCarriesEnv(t *testing.T) {
 // tab's several); without any, no --env.
 func TestCreateCarriesEnvOnTheCLI(t *testing.T) {
 	bin, args := cliScript(t, `{"result":{"tab":{"tab_id":"w1:t2"},"root_pane":{"pane_id":"w1:p2"}}}`)
-	c := &Client{Bin: bin, Socket: filepath.Join(t.TempDir(), "missing.sock")}
+	c := &Client{Bin: bin, Socket: filepath.Join(testhome.ShortDir(t), "missing.sock")}
 	ctx := context.Background()
 	if _, err := c.TabCreate(ctx, "w1", "/tmp", "agent-1", "PERSONA_AGENT=1", "DISABLE_AUTO_UPDATE=true"); err != nil {
 		t.Fatal(err)
