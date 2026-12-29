@@ -84,13 +84,15 @@ rendering the template and parsing the result, with shared cases in `spec/fixtur
 
 ## Agent-to-agent messages
 
-Agents are peers. A message from one to another goes in the canonical `a2a` envelope (`prompts.RenderA2AMessage`,
+For peer messaging, use the canonical `a2a` envelope (`prompts.RenderA2AMessage`,
 `prompts/agents/a2a_message.md`), which names the sending session and tells the recipient how *it* can answer with
 `a2a_send`: the tool, or its node's program from a terminal without Persona's MCP tools (the session's `persona_mcp`
 harness capability decides). Nothing waits for an answer and nothing is a task: the recipient answers when it judges
 it should, and no hook prods it. An `a2a` envelope is the sender's words, never an injected notice. When you add a way
 for agents to talk, reuse this envelope and the `a2a_*` tools (`server/internal/assistant/agents`) instead of adding a
 parallel channel.
+
+For managed work, follow the [supervision and context rules](design/agent-harness.md).
 
 ## Defining a tool
 
@@ -127,11 +129,31 @@ Mounted knowledge tools share the definitions under `prompts/mcp/knowledge` with
 hosts. Preserve the four direct tools under declaration pressure. Only `knowledge_scan` uses
 progressive discovery inside Persona.
 
+## Minimal tool schemas
+
+- **Rule.** Put planner judgment in `prompt` and success criteria in `done_when`. Add a control parameter only when
+  execution needs a distinct machine-readable choice. Omit `agent` to start a new Agent and pass a session ID to reuse
+  one. Give Main and Supervisor the same parameter semantics and advertise only what each can use. At the wire
+  boundary, accept and silently ignore retired fields that have no remaining semantics, while validating current
+  inputs. See the [plan decoder tests](../server/internal/assistant/planwire/plandecode/decode_test.go) for the split
+  between schema validation and planner context.
+- **Reject.** A parameter that repeats a planner instruction, a one-value enum such as `phase` after its paired
+  phase is gone, a magic justification like `new: <why>`, a role schema advertising unusable fields, or a refusal
+  loop such as `Nothing started` that forces retry turns over a reuse choice the planner can make from visible
+  context. Reject breaking an in-flight call solely because it still sends an inert retired field.
+
 ## Size is a cost
 
 Every always-loaded instruction and tool description is paid for in every turn of every conversation. Put what only
 some turns need behind a skill (`server/internal/assistantskills/builtin/`) or a tool the model can call, state a
 rule once, and delete a sentence before you add one.
+
+- **Rule.** Keep standing rules and `done_when` criteria clear and complete, including operative exceptions. Any
+  byte, character or item limit on them needs a demonstrated resource boundary and room for ordinary complete input.
+  Check that standing rules reach the model intact across launchers using the
+  [standing-rule tests](../server/internal/assistant/rules_test.go).
+- **Reject.** An arbitrary low limit that makes a valid rule or criterion fail, lose an exception, or require
+  cryptic shorthand to fit.
 
 Count rounds before bytes. A round sends the whole context again, a few hundred thousand tokens for the main
 conversation, so a message that asks for an action carries all that the action needs. Leave out what its reader does

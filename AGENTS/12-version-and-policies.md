@@ -75,6 +75,26 @@ Write `Rule + Reject`. Say when to choose an approach, name a realistic alternat
 or review that explains why. When an owner override settles a recurring choice, update the guide that owns it.
 Keep one-off exceptions out of general rules.
 
+### Harness design and retirement
+
+- **Rule.** Put mechanical action authorization where the runtime can verify and prevent the action before it
+  happens. Use credential isolation, platform gates or an interceptor on the execution path. The
+  [sandbox boundary test](../server/internal/extension/sandbox/agent_linux_test.go) exercises an actual restriction
+  on execution.
+- **Reject.** Server-side self-declarations, hardcoded action verbs or approval-reference validators in planning
+  payloads (such as `effects`, `acts` or standing-grant tables) for actions the server cannot independently inspect
+  or block. An omitted declaration bypasses the check. Reject a post-hoc closeout detour presented as enforcement
+  of an action that already ran.
+
+- **Rule.** Before redesigning harness behavior, measure real ledger and transcript outcomes and replay the state
+  transitions in isolation against the baseline and a simpler alternative. Follow the
+  [measurement rules](09-testing.md#empirical-spikes-and-outcome-measurements). Delete zero-use abstractions and
+  their call sites outright. Keep unreferenced database tables in the rollback allowlist for one release after
+  their last reader goes and until the Owner approves dropping their data.
+  [Migration policy](04-database.md#migrations) · [Rollback table check](../server/internal/db/unused_tables_test.go)
+- **Reject.** A redesign based on assumed needs, a replacement defensive layer with no measured use, a parallel
+  dead path, or a table drop before the rollback window and Owner approval.
+
 ## Prohibited (the complete list)
 
 | No. | You must not |

@@ -1,0 +1,43 @@
+# Agent harness and collaboration
+
+## Authority follows context
+
+- **Rule.** Use the Owner → Main → Supervisor → Worker hierarchy to reduce demands on the Owner's attention.
+  The Owner decides intent and grants authorization. Main has the broadest Agent context, the lightest structural
+  restrictions, and owns root-goal planning and closure. A Supervisor sees one goal tree and its applicable Owner
+  decisions. It plans and verifies that tree end to end, replaces work within it through `supersedes`, and closes
+  eligible descendants (`Part && !Owner`).
+  Main or the Owner closes the Supervisor's own root goal (`Part == false`). A Worker has the narrowest authority
+  and works within its assignment with the inherited context it needs. Workers and Supervisors escalate one level via
+  [`report_to_supervisor`](../../server/internal/assistant/tooldocs/tool_docs/report_to_supervisor/SKILL.md).
+  [Parent closeout tests](../../server/internal/assistant/todo_parent_closeout_test.go)
+- **Reject.** A rigid planner filter on Main or Supervisors, unrelated cross-project context sent to a Worker, an
+  in-tree subtask bounced to Main for routine closure, a Supervisor closing its own root, or a Worker changing
+  standing rules or bypassing its assigned supervisor.
+
+## The harness owns liveness
+
+- **Rule.** The Manager owns `next_actor` as the single answer to whose move comes next. The board, routing,
+  UI and stall detection consume that answer. Every open task needs active work, a scheduled check, a pending
+  wake, or a visible Owner item. An idle Agent with the next move needs a scheduled check or wake. Queue wakes
+  behind active turns. Treat a review owed as pending work and an intentional Supervisor `interrupt: true` as
+  an expected stop. Cover the transitions in the
+  [stall tests](../../server/internal/assistant/zero_stall_test.go) and
+  [wake recovery tests](../../server/internal/assistant/supervision_wake_recovery_test.go).
+- **Reject.** Recomputing the next actor downstream, leaving an idle Agent with the next move and no trigger,
+  losing a wake on a busy turn, counting a review owed as active work, or classifying an intentional Supervisor
+  interrupt as `worker_fault`.
+
+## Context flows down and escalation goes one hop
+
+- **Rule.** Inherit the root goal's active Owner decisions automatically and without duplicates in subtask
+  `todo_get` and Worker startup and resume context. Deliver them to Workers with standing rules, the L1 knowledge
+  catalog and `done_when`. Route managed notifications and escalations one hop at a time along the assigned
+  supervision chain. A Worker reports to its Supervisor, or directly to Main when Main is its assigned supervisor.
+  Supervisors report to Main, which requests the Owner's decisions. When Main or the Owner externally
+  closes or reopens a supervised task, immediately request a wake for its assigned supervisor. Use the
+  [decision delivery tests](../../server/internal/assistant/todo_decisions_test.go) to check delivery across a
+  continuation.
+- **Reject.** Manual copying of root decisions into Worker prompts, a subtask view or Worker resume missing an
+  applicable decision, an escalation that skips the adjacent role, or an external close or reopen with no
+  Supervisor wake.

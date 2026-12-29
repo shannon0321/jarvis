@@ -26,6 +26,7 @@ For any repository change, use the [workflow](AGENTS/12-version-and-policies.md)
 | --- | --- |
 | Design, research or audit | [Evidence and measurements](AGENTS/09-testing.md#empirical-spikes-and-outcome-measurements) and [design rules](AGENTS/12-version-and-policies.md#falsifiable-design-rules) |
 | Architecture or protocol | [Boundaries](AGENTS/02-server-architecture.md), [contracts](AGENTS/06-wire-contracts-and-extensions.md) and [lifecycle](AGENTS/13-lifecycle.md) |
+| Agent harness, tools or collaboration | [Supervision](AGENTS/design/agent-harness.md), [tool and prompt design](AGENTS/05-prompts-and-agent-tools.md#minimal-tool-schemas) and [harness policy](AGENTS/12-version-and-policies.md#harness-design-and-retirement) |
 | Coding or testing | [Engineering constraints](#engineering--coding-constraints), [guides by change](#index-of-the-detailed-rules) and [testing](AGENTS/09-testing.md) |
 | Release or operations | [Release policy](AGENTS/12-version-and-policies.md), [deployment](AGENTS/10-deployment.md) and [lifecycle](AGENTS/13-lifecycle.md) |
 | Docs or rules | [Documentation ownership](#documentation-ownership), [design rules](AGENTS/12-version-and-policies.md#falsifiable-design-rules) and [checks](AGENTS/09-testing.md#documentation-checks) |
