@@ -176,7 +176,7 @@ are untouched; doc-only changes require `sh scripts/test/check-fast.sh` alone. A
 via `scripts/test/go_test_partitioned.py` with `-p 16`, never plain `go test` on a whole big package) for shared
 core/protocol changes, Go or core dependency upgrades, or explicit owner requests. The tiers bundle these:
 `scripts/test/tier0.sh` (static gates, server build and vet, layering and contract tests and web typecheck) and `tier1.sh` (`check-fast.sh` plus the diff's Go, web and script
-tests, `-race` only on concurrent packages). Every test is a fixed unit test (no
+tests, `-race` on concurrent packages outside `go_partitions.LARGE`). Every test is a fixed unit test (no
 real waiting, no child process, no listener but `httptest`, milliseconds). Compare every failure with the trunk before
 you call it yours or not yours, and report what ran and what it printed.
 

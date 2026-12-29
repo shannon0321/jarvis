@@ -45,12 +45,17 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(cs.go_packages(files, self.root / "server"),
                          ["./cmd/tool", "./internal/db", "./internal/db/dbtest", "./internal/prompts"])
 
-    def test_concurrent_packages_are_raced_but_never_a_partitioned_one(self):
+    def test_concurrent_packages_are_raced_except_the_large_packages(self):
         self.write("server/internal/pure/pure.go", "package pure\n\nimport \"sync\"\n\nvar mu sync.Mutex\n")
         self.write("server/internal/busy/busy.go", "package busy\n\nfunc f() { go f() }\n")
         self.write("server/internal/db/db.go", "package db\n\nfunc f() { go f() }\n")
         race, plain = cs.go_split(["./internal/busy", "./internal/db", "./internal/pure"], self.root / "server")
         self.assertEqual((race, plain), (["./internal/busy"], ["./internal/db", "./internal/pure"]))
+
+    def test_splitting_rooms_preserves_its_tier1_race_check(self):
+        self.write("server/internal/assistant/rooms/clock_test.go", "package rooms\nfunc f() { <-armed }\n")
+        rooms = "./internal/assistant/rooms"
+        self.assertEqual(cs.go_split([rooms], self.root / "server"), ([rooms], []))
 
     def test_web_files_are_traceable_modules_and_shared_configuration_runs_everything(self):
         for relative in ("src/a.ts", "src/b.test.tsx", "src/styles.css", "e2e/smoke.mjs", "src/notes.md"):
@@ -188,6 +193,13 @@ class ReleaseRaceTests(unittest.TestCase):
                      "\tsignal.Notify(ch, os.Interrupt)"):
             with self.subTest(line=line):
                 self.assertTrue(cs.concurrency_change([("a.go", line)]))
+
+    def test_test_concurrency_stays_local_and_cannot_hide_a_production_edit(self):
+        tests = [("server/x/worker_test.go", line) for line in
+                 ("<-ready", "done <- result", "ch := make(chan int)", "go work()", "t.Parallel()", "mu sync.Mutex")]
+        self.assertEqual(cs.concurrency_change(tests), "")
+        self.assertEqual(cs.concurrency_change(tests + [("server/x/worker.go", "done <- result")]),
+                         "server/x/worker.go: done <- result")
 
     def test_comments_strings_and_ordinary_code_are_not(self):
         for line in ("\t// go s.loop() would race, <-ch", '\treturn errors.New("chan <- closed; sync.Mutex")',

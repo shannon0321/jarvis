@@ -213,6 +213,7 @@ func TestTaintedSettingsWriteAsksOnce(t *testing.T) {
 	} {
 		for _, allow := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/allow=%t", tc.name, allow), func(t *testing.T) {
+				t.Parallel()
 				m := newTaintedMain(t)
 				if tc.setup != nil {
 					tc.setup(t, m)

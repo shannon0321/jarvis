@@ -7,10 +7,9 @@
     python3 scripts/test/race_packages.py ./internal/db ./cmd/x # only among these (./ paths relative to server/)
 
 A package is exempt when none of its .go files, tests included and whatever their build tags, has a go statement, a
-channel (`chan`, `<-`, `select`), a sync/atomic, os/signal or golang.org/x/sync import, a time or context AfterFunc,
-or an HTTP test server or listener. Such code starts no goroutine and shares nothing through atomics, so a race in its
-own tests would need a t.Parallel test and a package variable the code writes; a mutex or sync.Once in it guards
-callers elsewhere, whose packages are raced. The rule reads source text with comments and string literals removed, so
+channel (`chan`, `<-`, `select`), parallel tests, a sync/atomic, os/signal or golang.org/x/sync import, a time or context
+AfterFunc, or an HTTP test server or listener. A mutex or sync.Once alone guards callers elsewhere, whose packages
+are raced. The rule reads source text with comments and string literals removed, so
 every machine gets the same answer. The counts go to stderr.
 """
 import argparse
@@ -27,7 +26,7 @@ MARKER = re.compile(r"""(?x)(?<![\w.])(?:
     | (?P<AfterFunc>(?:time|context)\.AfterFunc(?!\w))
     | (?P<signal_handler>signal\.Notify(?!\w))
     | (?P<server>(?:httptest\.New(?:Unstarted|TLS)?Server|http\.(?:ListenAndServe|Serve)(?:TLS)?|net\.Listen\w*)(?!\w))
-    )|(?P<receive_or_send><-)""")
+    )|(?P<receive_or_send><-)|(?P<parallel_test>\.Parallel\(\))""")
 DECLARATION = re.compile(r"^(?:func|type|var|const)\b", re.M)
 CONCURRENT_IMPORTS = ("sync/atomic", "os/signal", "golang.org/x/sync/")
 # Comments and literals, longest first at each position: a quote inside a comment or another literal is not a literal.

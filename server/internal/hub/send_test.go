@@ -9,7 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -65,7 +65,11 @@ func pipeNode(t *testing.T, h *Hub, id string, send func(ctx context.Context) er
 		return map[string]any{"ok": true}, send(ctx)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	t.Cleanup(func() {
+		cancel()
+		hubIn.Close()
+		nodeIn.Close()
+	})
 	go func() { _ = hubPeer.Serve(ctx, hubIn) }()
 	go func() { _ = nodePeer.Serve(ctx, nodeIn) }()
 	m.mu.Lock()
@@ -79,34 +83,42 @@ const sendPath = "/api/v1/sessions/box/s1/messages"
 // A retry with the same client_msg_id — the app resends what got no answer — is not typed again, also when it comes
 // while the first is still being typed.
 func TestSendRetryIsNotTypedTwice(t *testing.T) {
-	h := newTestHub(t)
-	h.store = newSentStore()
-	var typed atomic.Int32
-	pipeNode(t, h, "box", func(context.Context) error {
-		typed.Add(1)
-		time.Sleep(100 * time.Millisecond)
-		return nil
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(t)
+		h.store = newSentStore()
+		release := make(chan struct{})
+		var typed atomic.Int32
+		pipeNode(t, h, "box", func(context.Context) error {
+			typed.Add(1)
+			<-release
+			return nil
+		})
+		mux := h.routes()
+		body := `{"text":"你好","client_msg_id":"m1"}`
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if code, out := call(t, mux, "POST", sendPath, h.cfg.Token, body); code != 200 {
+					t.Errorf("%d %v", code, out)
+				}
+			}()
+		}
+		synctest.Wait()
+		if typed.Load() != 1 {
+			t.Errorf("in flight: typed %d times", typed.Load())
+		}
+		close(release)
+		wg.Wait()
+		if code, _ := call(t, mux, "POST", sendPath, h.cfg.Token, body); code != 200 || typed.Load() != 1 {
+			t.Fatalf("typed %d times (last %d)", typed.Load(), code)
+		}
+		call(t, mux, "POST", sendPath, h.cfg.Token, `{"text":"你好","client_msg_id":"m2"}`)
+		if typed.Load() != 2 {
+			t.Fatal("a new id is a new message")
+		}
 	})
-	mux := h.routes()
-	body := `{"text":"你好","client_msg_id":"m1"}`
-	var wg sync.WaitGroup
-	for range 3 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if code, out := call(t, mux, "POST", sendPath, h.cfg.Token, body); code != 200 {
-				t.Errorf("%d %v", code, out)
-			}
-		}()
-	}
-	wg.Wait()
-	if code, _ := call(t, mux, "POST", sendPath, h.cfg.Token, body); code != 200 || typed.Load() != 1 {
-		t.Fatalf("typed %d times (last %d)", typed.Load(), code)
-	}
-	call(t, mux, "POST", sendPath, h.cfg.Token, `{"text":"你好","client_msg_id":"m2"}`)
-	if typed.Load() != 2 {
-		t.Fatal("a new id is a new message")
-	}
 }
 
 // The connection to the node broke while the message was being typed (2026-10-31: a reconnect during a send — the
@@ -117,16 +129,17 @@ func TestSendCutOffIsUnknownAndNotRetyped(t *testing.T) {
 	h := newTestHub(t)
 	h.store = store
 	var typed atomic.Int32
-	started := make(chan struct{})
+	started, dropped := make(chan struct{}), make(chan struct{})
 	hubSide := pipeNode(t, h, "box", func(context.Context) error {
 		typed.Add(1)
 		close(started)
-		time.Sleep(time.Second)
+		<-dropped
 		return nil
 	})
 	go func() {
 		<-started
 		hubSide.Close(io.ErrUnexpectedEOF)
+		close(dropped)
 	}()
 	mux := h.routes()
 	body := `{"text":"部署一下","client_msg_id":"m1"}`

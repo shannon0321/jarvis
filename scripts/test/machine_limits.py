@@ -75,8 +75,11 @@ def overlap_workers(cpus, memory, plan):
         return 0
     # Each split package occupies one -p slot but runs several test processes.
     jobs = plan["go-jobs"]
-    extra = sorted((min(jobs or n, n) - 1 for n in go_partitions.PACKAGES.values()), reverse=True)
-    go = plan["go-p"] + sum(extra[:plan["go-p"]])
+    extra = sum(min(jobs or n, n) - 1 for n in go_partitions.PACKAGES.values())
+    # Split binaries peak together at startup, then drop out as partitions finish.
+    # Reserve up to a second -p worth of CPUs for them over the whole Web run.
+    slots = plan["go-p"]
+    go = slots + min(slots, extra)
     available = cpus - go - 1  # one script suite at a time
     return max(0, min(plan["web-workers"], available // plan["web-shards"]))
 

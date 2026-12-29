@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
@@ -173,9 +174,12 @@ func TestACardMessageWhoseNewAgentFailsLeavesTheTaskClosed(t *testing.T) {
 				f.failStart = rpc.NotSent(context.DeadlineExceeded)
 			}
 			f.mu.Unlock()
-			if _, err := s.routeToTask(ctx, "conv1", todo.ID, "Please cover the landscape case too"); err == nil {
-				t.Fatal("the new agent started")
-			}
+			// The fake model uses HTTP. Only the launch and its recovery timers live on the virtual clock.
+			synctest.Test(t, func(t *testing.T) {
+				if _, err := s.routeToTask(ctx, "conv1", todo.ID, "Please cover the landscape case too"); err == nil {
+					t.Fatal("the new agent started")
+				}
+			})
 			closedUnchanged(t, s, accepted)
 			nothingToldAfter(t, s, f, todo.ID, before)
 		})

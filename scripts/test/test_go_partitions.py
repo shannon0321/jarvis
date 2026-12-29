@@ -47,7 +47,7 @@ class PartitionTests(unittest.TestCase):
             gp.patterns(["Test%06d%s" % (i, "x" * 40) for i in range(6000)], 2)
 
     def test_only_the_packages_themselves_are_partitioned(self):
-        for name in ("node", "assistant"):
+        for name in ("node", "assistant", "assistant/rooms"):
             self.assertEqual(gp.partitioned("./internal/" + name), "./internal/" + name)
             self.assertEqual(gp.partitioned("./internal/%s/" % name), "./internal/" + name)
             self.assertEqual(gp.partitioned("github.com/example/persona/server/internal/" + name), "./internal/" + name)
@@ -66,8 +66,10 @@ class PartitionTests(unittest.TestCase):
             self.assertFalse(gp.is_partitioned(name), name)
 
     def test_the_packages_that_ended_the_race_run_are_split(self):
-        self.assertEqual({name: gp.PACKAGES[name] for name in ("./internal/transcript", "./internal/hub")},
-                         {"./internal/transcript": 3, "./internal/hub": 5})
+        self.assertEqual({name: gp.PACKAGES[name] for name in
+                          ("./internal/transcript", "./internal/hub", "./internal/assistant", "./internal/assistant/rooms")},
+                         {"./internal/transcript": 3, "./internal/hub": 8,
+                          "./internal/assistant": 16, "./internal/assistant/rooms": 12})
 
     def test_every_package_named_here_has_tests(self):
         self.assertEqual(len(set(gp.LONGEST)), len(gp.LONGEST))

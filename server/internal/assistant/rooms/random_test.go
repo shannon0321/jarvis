@@ -18,6 +18,7 @@ import (
 // Whatever order lines are written, held, taken back and let go in, and whatever calls and answers get lost or come
 // twice and whichever side restarts, both sides end with the same numbered lines, once each, in the same order.
 func TestBothSidesEndTheSame(t *testing.T) {
+	t.Parallel()
 	for seed := range uint64(4) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) { randomDay(t, seed) })
 	}

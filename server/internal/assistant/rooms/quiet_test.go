@@ -26,6 +26,7 @@ func plans(t *testing.T, armed <-chan time.Duration, least, most time.Duration) 
 // A question is over at its time while nothing else happens in its chat: asked by the host's own assistant, or arriving
 // from a member's, it has the host's loop plan its end.
 func TestAQuestionRunsOutInAQuietChat(t *testing.T) {
+	t.Parallel()
 	for name, asker := range map[string]func(*party) *roomstest.Side{
 		"the host's assistant asks": func(p *party) *roomstest.Side { return p.alice },
 		"a member's assistant asks": func(p *party) *roomstest.Side { return p.bob },

@@ -24,6 +24,13 @@ case "$*" in
   *release-race*) echo "$REASON"; exit 0 ;;
   *race_packages.py*) echo ./busy; exit 0 ;;
 esac
+if [ -n "$BARRIER" ]; then
+  case "$*" in
+    *go_test_partitioned.py*) echo ready >"$BARRIER/go"; read -r ready <"$BARRIER/web" ;;
+    *"unittest test_other"*) read -r ready <"$BARRIER/go"; echo ready >"$BARRIER/scripts" ;;
+    *web_shards.py*) read -r ready <"$BARRIER/scripts"; echo ready >"$BARRIER/web" ;;
+  esac
+fi
 case "$*" in *web_shards.py*) eval "${MEANWHILE:-:}" ;; esac
 case "$*" in *"${FAIL:-no such script}"*) exit 1 ;; esac
 echo 1
@@ -112,6 +119,14 @@ class GateRecordTests(Repository):
         self.git("commit", "-q", "-am", "other code", cwd=other)
         self.assertEqual(self.check(cwd=other).returncode, 1)
         self.assertEqual(self.check("main", cwd=other).returncode, 0)
+
+    def test_all_three_lanes_meet_before_go_returns(self):
+        # Go cannot finish until the script suite and Vitest have both started.
+        for lane in ("go", "scripts", "web"):
+            os.mkfifo(self.root / lane)
+        done = self.gate(BARRIER=str(self.root))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.check().returncode, 0)
 
     def test_failed_lanes_leave_no_record_and_run_the_remaining_suites(self):
         trace = self.root / "calls"

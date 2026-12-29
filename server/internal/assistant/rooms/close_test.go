@@ -36,6 +36,7 @@ func refused(t *testing.T, s *roomstest.Side, room string) {
 
 // Either side ends the link; both see who did, the host's hub ends the credential, and the lines stay.
 func TestDisconnecting(t *testing.T) {
+	t.Parallel()
 	t.Run("the host", func(t *testing.T) {
 		n, alice, bob, room := pair(t)
 		say(t, n, alice, bob, room, "Bye.")
@@ -153,6 +154,7 @@ func TestDisconnecting(t *testing.T) {
 
 // Words that differ, or an invitation taken back, leave nothing; the other side hears who ended it.
 func TestRefusingBeforeItOpens(t *testing.T) {
+	t.Parallel()
 	t.Run("taking the invitation back", func(t *testing.T) {
 		t.Parallel()
 		n := roomstest.New(t)
@@ -349,6 +351,7 @@ func TestOnlyTheNewestCallWaits(t *testing.T) {
 
 // Leaving a closed chat removes it, lines and all, once the other side and the hub have what they need.
 func TestRemovingAClosedChat(t *testing.T) {
+	t.Parallel()
 	gone := func(t *testing.T, s *roomstest.Side, room string) {
 		t.Helper()
 		if _, ok := s.Row(room); ok {
@@ -415,6 +418,7 @@ func TestRemovingAClosedChat(t *testing.T) {
 
 // A credential the hub could not end is ended later; nothing is forgotten before.
 func TestEndingACredentialAgain(t *testing.T) {
+	t.Parallel()
 	t.Run("an invitation taken back", func(t *testing.T) {
 		t.Parallel()
 		n := roomstest.New(t)

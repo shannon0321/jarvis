@@ -432,6 +432,7 @@ func (g *groupScene) heard(words string, away ...*installation) {
 func (g *groupScene) write(by *installation, words string, away ...*installation) {
 	g.n.t.Helper()
 	by.say(g.room, words)
+	g.n.clock.Advance(5 * time.Second) // the owner's hold expires before anybody else can read it
 	g.heard(words, away...)
 }
 

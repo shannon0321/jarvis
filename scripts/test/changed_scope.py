@@ -12,7 +12,7 @@ The change is everything between the fork point of REF and the working tree: com
 files. REF defaults to the integration base check-fast.sh uses: origin/main, else the local main. A changed file stands
 for the package of the nearest directory above it that holds Go files (testdata, embedded templates and migrations count
 for their package); server/go.mod and go.sum stand for no package, release-gate.sh covers a dependency change. Go
-packages are ./ paths in server/. The packages go_partitions splits run without -race here (AGENTS.md: never race a
+packages are ./ paths in server/. The large packages in go_partitions.LARGE run without -race here (AGENTS.md: never race a
 whole big package for a routine change); release-gate.sh races them.
 
 The web tests are those close to the change, not everything that reaches it (`vitest related` follows every import and
@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WEB_SHARED = {"package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "tsconfig.app.json",
               "tsconfig.test.json", "src/i18n/test-setup.ts", "src/test-support/setup.ts", "scripts/installed-deps.mjs"}
 WEB_OUTSIDE = ("e2e/", "dist/", "node_modules/", "public/", "vendor/")
-# A changed Go line with one of these (outside comments and strings) is a change to concurrency: the release that holds
+# A changed production Go line with one of these (outside comments and strings) is a change to concurrency: the release that holds
 # it races every package, not only the concurrent ones (release-gate.sh).
 CONCURRENCY = re.compile(r"""(?x)
       (?<![\w.])go\s+[\w(]
@@ -126,10 +126,10 @@ def go_packages(files, server):
 
 
 def go_split(packages, server):
-    """(race, plain): the concurrent packages to race, and the exempt and partitioned ones to test without -race."""
+    """(race, plain): the concurrent packages to race, and the exempt and large ones to test without -race."""
     race, plain = [], []
     for package in packages:
-        concurrent = race_packages.classify(Path(server, package)) and not go_partitions.is_partitioned(package)
+        concurrent = race_packages.classify(Path(server, package)) and go_partitions.partitioned(package) not in go_partitions.LARGE
         (race if concurrent else plain).append(package)
     return race, plain
 
@@ -137,6 +137,9 @@ def go_split(packages, server):
 def concurrency_change(lines):
     """"<file>: <line>" of the first changed Go line that touches concurrency, or "". lines are (file, line) pairs."""
     for name, line in lines:
+        # Test concurrency stays in its own binary, classified by race_packages.
+        if name.endswith("_test.go"):
+            continue
         code = race_packages.strip(line)[0]
         if CONCURRENCY.search(code):
             return "%s: %s" % (name, " ".join(line.split())[:100])

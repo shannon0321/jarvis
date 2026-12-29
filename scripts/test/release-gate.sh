@@ -2,7 +2,7 @@
 # The release gate, run on the build machine before a release: tier0.sh's static gates, every Go package of the server
 # module through go_test_partitioned.py, the whole vitest suite in parallel shards (web_shards.py) and every script
 # unittest. -race runs on the concurrent packages of scripts/test/race_packages.py and not on the exempt ones; it runs on
-# every package when the release changes concurrency (changed_scope.py release-race).
+# every package when the release changes production concurrency (changed_scope.py release-race).
 # One gate runs at a time on a machine (gate_lock.py): a second one waits. Each suite runs even when an earlier one
 # failed; the exit status is non-zero when any did. A pass on committed code is recorded by its tree (gate_record.sh),
 # which pushing main and deploy.sh ask for. Uncommitted changes are tested all the same and never recorded.
@@ -23,6 +23,7 @@ fail() { failed="$failed; $1"; echo "release-gate: $1 failed" >&2; }
 timed() (
     name=$1
     shift
+    echo "release-gate: starting $name"
     started=$(date +%s)
     "$@"
     status=$?
@@ -60,7 +61,7 @@ go_suite() (
     echo "release-gate: -race on every package: $reason"
     step "go test -race (every package)" gotest -race $packages
   else
-    echo "release-gate: -race on the concurrent packages: the release changes no concurrency"
+    echo "release-gate: -race on the concurrent packages: the release changes no production concurrency"
     race=$(cd server && python3 ../scripts/test/race_packages.py $packages) || exit 1
     plain=$(printf '%s\n' "$packages" | awk -v race="$race" 'BEGIN {
       n = split(race, names, "\n"); for (i = 1; i <= n; i++) seen[names[i]] = 1
@@ -100,11 +101,11 @@ workers=$(python3 scripts/test/machine_limits.py overlap-workers) || exit 2
 if [ "$workers" -gt 0 ]; then
   timed "vitest" python3 -I scripts/test/web_shards.py --workers "$workers" & web_pid=$!
   timed "script tests" script_suite & script_pid=$!
-  go_suite || fail "Go"
+  step "Go" go_suite
   wait "$web_pid" || fail "vitest"
   wait "$script_pid" || fail "script tests"
 else
-  go_suite || fail "Go"
+  step "Go" go_suite
   step "vitest" python3 -I scripts/test/web_shards.py
   step "script tests" script_suite
 fi

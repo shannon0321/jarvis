@@ -35,7 +35,9 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(workers(64, 128 * GB, GO_TEST_P="64"), 0)
         self.assertEqual(workers(64, 128 * GB, WEB_TEST_WORKERS="2"), 2)
         self.assertEqual(workers(32, 64 * GB, GO_TEST_JOBS="1"), 7)
-        self.assertGreater(workers(64, 128 * GB), 0)
+        self.assertEqual(workers(64, 128 * GB), 10)
+        self.assertEqual(workers(48, 128 * GB), 5)
+        self.assertEqual(workers(64, 128 * GB, GO_TEST_JOBS="1"), 15)
 
     def test_the_environment_overrides_each_size(self):
         found = ml.limits({"WEB_TEST_SHARDS": "4", "WEB_TEST_WORKERS": "6", "GO_TEST_P": "1"}, cpus=10, memory=16 * GB)

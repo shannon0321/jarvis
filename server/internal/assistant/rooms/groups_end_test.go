@@ -436,6 +436,7 @@ func TestTheSamplesOfRelease2(t *testing.T) {
 // Whatever is said, asked and answered, whichever calls are lost and whichever side restarts, every side ends with the
 // same lines and questions.
 func TestEverybodyEndsTheSame(t *testing.T) {
+	t.Parallel()
 	for seed := range uint64(2) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) { groupDay(t, seed) })
 	}

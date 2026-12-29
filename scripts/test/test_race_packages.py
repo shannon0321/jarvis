@@ -51,6 +51,7 @@ class ReasonTests(unittest.TestCase):
 
     def test_each_marker_makes_a_file_concurrent(self):
         for body, why in (("go worker(ctx)", "go statement"), ("go func() {}()", "go statement"),
+                          ("t.Parallel()", "parallel test"),
                           ("var c chan int", "channel"), ("x := <-c", "receive or send"), ("c <- 1", "receive or send"),
                           ("select {\ncase <-c:\n}", "channel"), ("time.AfterFunc(d, f)", "AfterFunc"),
                           ("context.AfterFunc(ctx, f)", "AfterFunc"), ("signal.Notify(c)", "signal handler"),
@@ -81,6 +82,8 @@ class PackageTests(unittest.TestCase):
         self.write("internal/pure/pure.go", PURE)
         self.write("internal/viatest/a.go", PURE)
         self.write("internal/viatest/a_test.go", "package pure\n\nfunc TestA(t *testing.T) {\n\tgo Words(\"\")\n}\n")
+        self.write("internal/arrow/a_test.go", "package x\n\nfunc TestRead(t *testing.T) { <-ready }\n")
+        self.assertEqual(rp.classify(self.root / "internal/arrow"), "a_test.go: receive or send")
         self.write("internal/viatag/a_windows.go", "//go:build windows\n\npackage x\n\nvar c chan int\n")
         self.assertEqual(rp.classify(self.root / "internal/pure"), "")
         self.assertEqual(rp.classify(self.root / "internal/viatest"), "a_test.go: go statement")

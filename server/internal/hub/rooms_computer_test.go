@@ -22,7 +22,6 @@ import (
 type computer struct {
 	mu         sync.Mutex
 	name       string
-	responses  map[string][]proto.Item
 	received   []message // what was put into conversations, oldest first
 	opened     []string  // conversations and Agents started, for the computer to list
 	listed     int       // of opened, those it has listed
@@ -32,8 +31,8 @@ type computer struct {
 }
 
 type message struct {
-	session, text string
-	taken         bool // a test has read it
+	session, text, reply string
+	taken                bool // a test has read it
 }
 
 // take marks the oldest message a test has not read that pick takes, and answers it.
@@ -56,7 +55,14 @@ func (c *computer) answer(method string, p map[string]any) (any, bool) {
 	switch method {
 	case "session.items":
 		id, _ := p["session_id"].(string)
-		return map[string]any{"items": slices.Clone(c.responses[id])}, true
+		var items []proto.Item
+		for _, m := range c.received {
+			if m.session == id && m.reply != "" {
+				items = append(items, proto.Item{Kind: proto.KindText, Role: "user", Text: m.text},
+					proto.Item{Kind: proto.KindText, Role: "assistant", Text: m.reply})
+			}
+		}
+		return map[string]any{"items": items}, true
 	case "workspace.resolve":
 		path, _ := p["path"].(string)
 		return proto.Workspace{Cwd: path, Available: true}, true
@@ -69,14 +75,7 @@ func (c *computer) answer(method string, p map[string]any) (any, bool) {
 		}
 		text, _ := p["text"].(string)
 		if text != "" {
-			c.received = append(c.received, message{session: session, text: text})
-			if c.responses == nil {
-				c.responses = map[string][]proto.Item{}
-			}
-			// A private follow-up can arrive before the previous public reply is collected.
-			c.responses[session] = append(c.responses[session],
-				proto.Item{Kind: proto.KindText, Role: "user", Text: text},
-				proto.Item{Kind: proto.KindText, Role: "assistant", Text: "I checked."})
+			c.received = append(c.received, message{session: session, text: text, reply: "I checked."})
 		}
 		return map[string]any{"session_id": session}, true
 	case "session.modes":
@@ -351,9 +350,12 @@ func (i *installation) reply(session, text string) {
 	c := i.computer
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	items := c.responses[session]
-	if len(items) == 0 {
-		i.net.t.Fatal("missing call")
+	// A private follow-up can arrive after take and before this turn ends.
+	for k, m := range slices.Backward(c.received) {
+		if m.session == session && m.taken {
+			c.received[k].reply = text
+			return
+		}
 	}
-	items[len(items)-1].Text = text
+	i.net.t.Fatal("missing call")
 }

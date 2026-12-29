@@ -63,7 +63,7 @@ across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voi
 | Tier | From the root | Budget | Runs |
 | --- | --- | --- | --- |
 | 0 | `sh scripts/test/tier0.sh [base]` | about 30 s with warm build caches | The gates `check-fast.sh` runs first, against the base (`origin/main`, else `main`; what a merge in progress brings in from it is not your change, except to the privacy scan): the static checks, `go build` and `go vet` of the server module, `internal/archguard`, the contract tests (below), and `tsc -b` of the web app (needs `web/node_modules` when `web/`, `spec/` or `schema/` changed); no other tests |
-| 1 | `sh scripts/test/tier1.sh [base]` | 60–90 s on the 64-core build machine | `check-fast.sh`, then what `changed_scope.py` finds in the diff and the working tree: the unittests beside changed scripts, the web tests close to the change (below), `go test` of changed Go packages; `-race` only on concurrent ones outside `go_partitions.PACKAGES` |
+| 1 | `sh scripts/test/tier1.sh [base]` | 60–90 s on the 64-core build machine | `check-fast.sh`, then what `changed_scope.py` finds in the diff and the working tree: the unittests beside changed scripts, the web tests close to the change (below), `go test` of changed Go packages; `-race` only on concurrent ones outside `go_partitions.LARGE` |
 
 In a downstream fork whose `origin/main` predates a sync, use the fetched tip that was merged as the base for
 local checks, for example `sh scripts/test/check-fast.sh upstream/main` or
@@ -71,7 +71,7 @@ local checks, for example `sh scripts/test/check-fast.sh upstream/main` or
 The guard still rejects growth added by the fork. Hooks and release records keep their normal trunk checks.
 
 `python3 scripts/test/race_packages.py [--exempt | -v]` decides which packages are concurrent: a package is raced when
-its code or tests, under any build tag, have a go statement, a channel, a `sync/atomic`, `os/signal` or
+its code or tests, under any build tag, have a go statement, a channel, a parallel test, a `sync/atomic`, `os/signal` or
 `golang.org/x/sync` import, an `AfterFunc`, or a test server or listener. The others (pure data, static checks) give
 the detector nothing to compare; the counts go to stderr.
 
@@ -97,8 +97,12 @@ their test binaries: allow it two minutes more. A targeted `go test` of them wit
 through `go_test_partitioned.py`, the whole `vitest` suite in shards and every script unittest; each suite runs even
 after another fails. Tier 0 owns the wire-schema unittest. The script lane runs it again only if Tier 0 failed.
 Keep the release-tagged contract checks and the default-tag Go tests distinct. `-race` runs on the concurrent packages every time, and on every package when the release changes
-concurrency: a changed Go line with a `go` statement, a channel operation, `sync`, `atomic`, `errgroup`, a lock call or
+production concurrency. This includes a changed production Go line with a `go` statement, a channel operation, `sync`, `atomic`, `errgroup`, a lock call or
 `t.Parallel()`, or a change of `go.mod` or `go.sum` (`changed_scope.py release-race` prints why).
+
+Classify test concurrency in the package whose binary runs it. Reject escalating a channel operation in
+`*_test.go` to every package or ignoring that file in `race_packages.py`. The release scope and package tests
+exercise both sides of this boundary.
 
 **A pass is recorded** under the tree of the code it tested: the ref `refs/release-gate/<tree>`, which every worktree of
 the clone shares (`scripts/test/gate_record.sh`). Commit before you run the gate, and leave the checkout alone while it
@@ -112,7 +116,7 @@ build. Each names the command to run.
 | --- | --- |
 | Tier 1 web tests | Those importing a changed module, those of the same name, those naming a changed file or locale key, the whole suite of a changed state machine (sync, outbox, store, feed, transcript) and 8 guard files; not all that `vitest related` reaches, so a release still runs everything. A laptop-class machine leaves more than 100 files, or the whole suite, to the build machine (`tier1.sh` exits 3; `TIER1_WEB_LIMIT=0` runs them) |
 | One gate at a time | `gate_lock.py` holds a per-user lock while a gate runs; a second gate waits (`--no-wait` exits 75). The outer lock reports monotonic wait and execution times separately, with the exit status. Wrap a hand-run gate the same way: `python3 scripts/test/gate_lock.py -- <command>` |
-| Release lanes | After Tier 0, `machine_limits.py overlap-workers` budgets parallel Go, Web and script suites. It accounts for split Go test processes and reserves one script worker. Zero means serial suites, including on small machines. Every lane must finish successfully before recording a pass. |
+| Release lanes | After Tier 0, `machine_limits.py overlap-workers` budgets parallel Go, Web and script suites. It reserves one script worker and up to one extra CPU per Go package slot for split tests. Reject reserving every short-lived partition for the whole run, which starves Web workers as the partition count grows. Zero means serial suites, including on small machines. Every lane must finish successfully before recording a pass. |
 | Web shards | `web_shards.py` runs the suite as parallel vitest processes and prints the totals of all shards, with the failed and skipped tests: 3 shards x 16 workers on the 64-core build machine when running Web alone, 1 x 3 on a 16 GB Mac |
 | Machine sizes | `machine_limits.py` gives the shards, the workers, `go test -p` (2 on a 16 GB Mac, 16 elsewhere) and how many processes of a split package run at once (2 there, else all); `WEB_TEST_SHARDS`, `WEB_TEST_WORKERS`, `GO_TEST_P` and `GO_TEST_JOBS` override |
 
@@ -151,7 +155,7 @@ for d in ci deploy diag mock test; do (cd scripts/$d && python3 -I ../test/isola
 | Always through `server_test_env.py` | It isolates the run from the live profile |
 | Scope tests to the diff (`check-fast.sh` + targeted `-run` / `-race`); run `./...` only when triggered above | Avoids wasting minutes testing untouched packages |
 | Keep `-race` scoped to targeted `-run` tests on changed packages | Running `-race` across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voice`) or `./...` is slow and unnecessary for routine checks |
-| A whole big package (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voice`, and `db` under `-race`) only through `go_test_partitioned.py` | Their thousands of tests run one after another inside a process; the runner has go build and link as always (`go test -exec`) and shares each of these binaries' tests out among several processes. It takes every `go test` flag, and `-timeout` is the package's. A plain `go test ./...` waits almost two minutes for `assistant` alone |
+| A whole split package (`assistant`, `assistant/rooms`, `node`, `hub`, `devices`, `extmgr`, `voice`, and `db` under `-race`) only through `go_test_partitioned.py` | Their thousands of tests run one after another inside a process; the runner has go build and link as always (`go test -exec`) and shares each of these binaries' tests out among several processes. It takes every `go test` flag, and `-timeout` is the package's. A plain `go test ./...` waits almost two minutes for `assistant` alone |
 | `-p 16` for an explicit whole-module run | With `-p 1` the 180 small packages run one at a time |
 | `-count=1` | The test cache does not see inputs outside `server/` (fixtures, schemas, templates) |
 | Several runs at once are fine | Every storage fixture has its own temporary path |

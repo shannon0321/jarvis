@@ -56,6 +56,7 @@ func opens(t *testing.T, alice, bob *roomstest.Side, room string) {
 // A restart at any step of the handshake leaves it either going on by itself or to be done again with the same
 // invitation.
 func TestRestartsDuringTheHandshake(t *testing.T) {
+	t.Parallel()
 	steps := []struct {
 		name string
 		// run takes the invitation with the restarts of the step, and answers Bob's room.
