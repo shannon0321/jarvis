@@ -188,6 +188,7 @@ const REASONS = [
   ["parent_closeout", "the child to-dos are complete", "子任务完成", "Subtasks completed"],
   ["ready_for_main_closeout", "checks passed, still open for Main to decide", "复核通过", "Checks passed"],
   ["todo_ready", "the prerequisites are satisfied", "任务就绪", "Task ready"],
+  ["main_reviewed", "Main closed subtask todo_release. Continue supervising the remaining work", "主对话已复核子任务", "Main reviewed a subtask"],
   ["delivery_update", "(The pull request reports: open.)", "有更新", "Update"],
 ] as const;
 const VERDICTS = [
@@ -314,12 +315,18 @@ it("keeps a queued report separate from an unrelated send, including its status"
 it.each(["main", "supervisor", "agent"] as const)("is the same line wherever the supervising is done, with a reason for each signal the server knows: %s", async (role) => {
   held.todos = [];
   const text = sample("supervisor_message.every_kind"), signals = [...text.matchAll(/signal=(\w+)\)/gu)].map(([, signal]) => signal);
-  expect(signals.length).toBeGreaterThan(8);
+  expect(signals).toHaveLength(10);
+  const example = (why: string) => `done: 督办 · ${why} | Example task | `;
+  const expected = [
+    ...["验收", "异常", "提问", "复查", "任务就绪", "子任务完成", "已结束", "复核通过"].map(example),
+    "done: 督办 · 主对话已复核子任务 | Release | ",
+    example("有更新"),
+  ];
   // as today's hub marks it, as one that gives only the mark, and from a page kept from before either
   for (const wire of [MARKED, { injected: MARKED.injected, client_msg_id: "sent-1" }, {}]) {
     await converse(role, { text, ...wire });
     // the line is drawn by a chunk of its own: on a busy machine its first load ends after dynamicImportSettled
-    await vi.waitFor(() => expect(lines()).toEqual(["验收", "异常", "提问", "复查", "任务就绪", "子任务完成", "已结束", "复核通过", "有更新"].map((why) => `done: 督办 · ${why} | Example task | `)), { timeout: 10_000 });
+    await vi.waitFor(() => expect(lines()).toEqual(expected), { timeout: 10_000 });
     expect(host.querySelector("[data-user-bubble], [data-injected], [data-supervision]")).toBeNull();
   }
 }, 30_000);

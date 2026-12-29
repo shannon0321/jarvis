@@ -17,6 +17,7 @@ const labels: Readonly<Record<string, string>> = {
   assigned: "todos.run_signal_assigned",
   parent_closeout: "todos.run_signal_closeout",
   ready_for_main_closeout: "cockpit.turn_passed",
+  main_reviewed: "todos.run_signal_main_reviewed",
   accepted: "todos.run_signal_ended",
   cancelled: "lib-todos.review_cancelled",
   cannot: "chat-supervisionreport.cannot",

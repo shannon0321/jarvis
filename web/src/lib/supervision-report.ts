@@ -79,6 +79,8 @@ const GRAVEST = ["report_blocked", "worker_fault", "report_question", "worker_in
 
 /** What a signal says of its task, and what there is to read of it. */
 function signalOf(signal: string, text: string): { state: string; words: string } {
+  // The return signal carries routing instructions and internal task IDs for the supervisor.
+  if (signal === "main_reviewed") return { state: signal, words: "" };
   const [, question, blocked] = (signal === "report" || signal === "worker_input") && ASKS.exec(text) || [];
   return (signal === "accepted" ? endingOf(text) : undefined) ??
     { state: question ? "report_question" : blocked ? "report_blocked" : signal, words: withoutReason(text) };

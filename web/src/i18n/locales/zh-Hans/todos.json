@@ -86,6 +86,7 @@
   "run_signal_assigned": "接手",
   "run_signal_change": "有更新",
   "run_signal_closeout": "子任务完成",
+  "run_signal_main_reviewed": "主对话已复核子任务",
   "run_signal_ended": "已结束",
   "delegations": "外部委托",
   "detail_notes": "备注",

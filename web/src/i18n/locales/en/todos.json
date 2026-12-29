@@ -86,6 +86,7 @@
   "run_signal_assigned": "Assigned",
   "run_signal_change": "Update",
   "run_signal_closeout": "Subtasks completed",
+  "run_signal_main_reviewed": "Main reviewed a subtask",
   "run_signal_ended": "Ended",
   "delegations": "Delegated",
   "detail_notes": "Notes",
