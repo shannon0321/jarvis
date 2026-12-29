@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	"github.com/shannon0321/jarvis/server/internal/assistant/workspaces"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/pgjson"
@@ -309,8 +310,8 @@ func TestWorkspacesLateMachineAlias(t *testing.T) {
 	store := newMemoryBoardStore()
 	d := newBoardDevs()
 	s, _ := newBoardService(t, store, d)
-	weather := qualifyWorkspace("alias", proto.Workspace{Source: "herdr", SourceID: "weather", Cwd: "/work/weather", Title: "Weather"})
-	extra := qualifyWorkspace("alias", proto.Workspace{Source: "herdr", SourceID: "empty", Cwd: "/work/empty", Title: "Empty"})
+	weather := workspaces.Qualify("alias", proto.Workspace{Source: "herdr", SourceID: "weather", Cwd: "/work/weather", Title: "Weather"})
+	extra := workspaces.Qualify("alias", proto.Workspace{Source: "herdr", SourceID: "empty", Cwd: "/work/empty", Title: "Empty"})
 	raw, _ := json.Marshal([]proto.Workspace{weather, extra})
 	_ = store.SaveWorkspaceSnapshot(context.Background(), "alias", raw)
 	d.add("canonical", directoryNode)
@@ -338,17 +339,17 @@ func TestWorkspacesLateMachineAlias(t *testing.T) {
 
 func TestCanonicalCwd(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{{`C:\repo\one\..\two\`, `c:/repo/two`}, {`c:/repo/two`, `c:/repo/two`}, {`\\Server\Share\repo\..\two`, `//server/share/two`}, {`/unix/back\slash`, `/unix/back\slash`}, {`C:\`, `c:/`}} {
-		got, err := canonicalCwd(tc.in)
+		got, err := workspaces.CanonicalCwd(tc.in)
 		if err != nil || got != tc.want {
 			t.Fatalf("%q = %q, %v want %q", tc.in, got, err, tc.want)
 		}
 	}
 	for _, p := range []string{`C:repo`, `C:`, `\repo`, `\\server`, `relative`} {
-		if _, err := canonicalCwd(p); !errors.Is(err, errWorkspacePath) {
+		if _, err := workspaces.CanonicalCwd(p); !errors.Is(err, workspaces.ErrPath) {
 			t.Fatalf("accepted relative %q: %v", p, err)
 		}
 	}
-	if cwdKey(`C:\Repo`) != cwdKey(`c:/repo`) || cwdKey("/Repo") == cwdKey("/repo") {
+	if workspaces.CwdKey(`C:\Repo`) != workspaces.CwdKey(`c:/repo`) || workspaces.CwdKey("/Repo") == workspaces.CwdKey("/repo") {
 		t.Fatal("Windows paths compare without case, POSIX paths with it")
 	}
 }
@@ -365,8 +366,8 @@ func TestWorkspacesFailedSourcesKeepQualifiedAliasSnapshot(t *testing.T) {
 		{ID: "legacy", MachineID: "alias", Title: "Legacy", Cwd: "/work/legacy/.", LastSeen: "2026-01-01T00:00:00Z"},
 		{ID: "removed", Source: "herdr", SourceID: "removed", Title: "Removed", Cwd: "/work/removed"},
 	}
-	cached[0] = qualifyWorkspace("alias", cached[0])
-	cached[1] = qualifyWorkspace("alias", cached[1])
+	cached[0] = workspaces.Qualify("alias", cached[0])
+	cached[1] = workspaces.Qualify("alias", cached[1])
 	raw, err := json.Marshal(cached)
 	if err != nil {
 		t.Fatal(err)
@@ -387,8 +388,11 @@ func TestWorkspacesFailedSourcesKeepQualifiedAliasSnapshot(t *testing.T) {
 		t.Helper()
 		w := boardCall(service, "GET", "/api/v1/workspaces", "", roleFull)
 		var response struct {
-			Workspaces []proto.Workspace         `json:"workspaces"`
-			Errors     []workspaceDiscoveryError `json:"errors"`
+			Workspaces []proto.Workspace `json:"workspaces"`
+			Errors     []struct {
+				MachineID string `json:"machine_id"`
+				Error     string `json:"error"`
+			} `json:"errors"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != 200 {
 			t.Fatalf("workspace catalog: HTTP %d, error %v, body %s", w.Code, err, w.Body)
@@ -410,7 +414,7 @@ func TestWorkspacesFailedSourcesKeepQualifiedAliasSnapshot(t *testing.T) {
 	got := read(t, s, 2)
 	want := map[string]proto.Workspace{}
 	for _, item := range []proto.Workspace{current, cached[0], cached[2]} {
-		item = qualifyWorkspace("canonical", item)
+		item = workspaces.Qualify("canonical", item)
 		item.Online = true
 		if item.SourceID == "current" {
 			item.LastSeen = got[item.ID].LastSeen
@@ -482,7 +486,7 @@ func TestWorkspacesUseVerifiedSessionDirectory(t *testing.T) {
 	if len(list.Workspaces) != 1 || list.Workspaces[0].Cwd != "/work/weather" {
 		t.Fatalf("symlink produced duplicate directories: %s", w.Body)
 	}
-	candidate := workspaceForSession("laptop", sessions[0])
+	candidate := workspaces.ForSession("laptop", sessions[0])
 	if candidate.Cwd != "/work/weather" || candidate.SourceID != "/work/weather" {
 		t.Fatalf("session fallback ignored verified path: %+v", candidate)
 	}

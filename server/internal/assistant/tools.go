@@ -23,6 +23,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
+	"github.com/shannon0321/jarvis/server/internal/assistant/waitreport"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
@@ -192,7 +193,7 @@ func (s *Service) assistantCeilings(ctx context.Context, call ToolCall) error {
 	if s.recordedInbox(ctx, call.MachineID, call.SessionID) {
 		return i18n.Err("rpc-errors.retired_inbox")
 	}
-	if err := s.guardRefusal(ctx, call.MachineID, call.SessionID, call.Name); err != nil {
+	if err := s.guard.Refusal(ctx, call.MachineID, call.SessionID, call.Name); err != nil {
 		return err
 	}
 	if call.Name == "task_plan" {
@@ -218,7 +219,7 @@ func (s *Service) appTool(ctx context.Context, app string, call ToolCall, args j
 	var res proto.ToolResult
 	params := map[string]any{"name": compat.LegacyTool(call.Name), "arguments": args, "machine_id": call.MachineID,
 		"session_id": call.SessionID}
-	mcpWaitParams(ctx, params)
+	waitreport.ApplyParams(ctx, params)
 	if err := s.appCall(ctx, app, AppTool, params, &res); err != nil {
 		return proto.TextResult(i18n.English(err), true)
 	}
@@ -348,7 +349,7 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	onlyText := a.Handoff == nil && strings.TrimSpace(a.Model) == "" && strings.TrimSpace(a.Effort) == "" &&
 		len(a.Attachments) == 0 && !setsContext && a.NextCheckIn == ""
 	if cv, cerr := s.ownSpaceConversation(ctx, self, a.SessionID, false); cerr == nil { // an assistant conversation (agents_list kind conversations)
-		if err := s.guardRefusal(ctx, machine, self, "conversation_send"); err != nil { // the guard's name for it, as stored
+		if err := s.guard.Refusal(ctx, machine, self, "conversation_send"); err != nil { // the guard's name for it, as stored
 			return proto.ToolResult{}, err
 		}
 		if !onlyText || a.Interrupt {

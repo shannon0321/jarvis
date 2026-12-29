@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/dispatchguard"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -63,7 +64,7 @@ func noteMCPWatchEvent(event string) {
 }
 
 func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session string, assistant, guest bool, since string) map[string]any {
-	ctx = context.WithValue(ctx, guardDecisionKey{}, &guardDecisionCapture{})
+	ctx, _ = dispatchguard.WithCapture(ctx)
 	asstWatch := assistant && !s.isLeaderSession(machine, session)
 	base, changed := s.mcpChanges.snapshotFor(asstWatch)
 	cursor := s.toolsCursor(ctx, machine, session, assistant, base)
@@ -78,7 +79,7 @@ func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session str
 			noteMCPWatchEvent("heartbeat")
 			// A heartbeat also rechecks filter state: expiry and read recovery do not call notify themselves.
 			base, _ = s.mcpChanges.snapshotFor(asstWatch)
-			ctx = context.WithValue(ctx, guardDecisionKey{}, &guardDecisionCapture{})
+			ctx, _ = dispatchguard.WithCapture(ctx)
 			if next := s.toolsCursor(ctx, machine, session, assistant, base); next == cursor {
 				return map[string]any{"revision": cursor, "unchanged": true}
 			}
@@ -88,8 +89,8 @@ func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session str
 	}
 	// Filter with a fresh capture and return its decision as the revision too. An admission read and a list read may
 	// disagree transiently, but the list and revision a client caches always come from the same effective decision.
-	capture := &guardDecisionCapture{}
-	ctx = context.WithValue(ctx, guardDecisionKey{}, capture)
+	var capture *dispatchguard.Capture
+	ctx, capture = dispatchguard.WithCapture(ctx)
 	tools, verifiedAssistant, err := s.sessionMCPToolsChecked(ctx, machine, session, assistant, guest)
 	if err != nil {
 		return map[string]any{"error": err.Error()}
@@ -99,8 +100,8 @@ func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session str
 	}
 	list := map[string]any{"tools": tools,
 		"assistant": verifiedAssistant, "revision": s.toolsCursor(ctx, machine, session, assistant, base)}
-	if len(capture.disabled) > 0 {
-		list["disabled"] = capture.disabled
+	if len(capture.Disabled) > 0 {
+		list["disabled"] = capture.Disabled
 	}
 	return list
 }
@@ -145,7 +146,7 @@ func (s *Service) extensionToolsDigest(ctx context.Context, assistant bool) stri
 // toolsCursor is the revision of machine's conversation session's tool list: the guard's (guardDiscoveryCursor, on
 // base), the extensions' tools (extensionToolsDigest) and the owner's tool policy's revision.
 func (s *Service) toolsCursor(ctx context.Context, machine, session string, assistant bool, base string) string {
-	cursor := s.guardDiscoveryCursor(ctx, machine, session, assistant, base)
+	cursor := s.guard.DiscoveryCursor(ctx, machine, session, assistant, base)
 	if s.knowledge.Mounted() {
 		cursor += ":knowledge"
 	}

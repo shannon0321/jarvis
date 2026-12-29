@@ -60,7 +60,7 @@ func TestLiveCardsPersistAcrossAssistantRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumed := newServiceOn(t, f, database)
-	views, err := resumed.conversationViews(ctx, conversation)
+	views, err := resumed.viewMemo.ConversationViews(ctx, conversation)
 	var got wire.AssistantView
 	if err == nil {
 		err = json.Unmarshal(views[id], &got)
@@ -101,7 +101,7 @@ func TestViewsSnapshotFollowsAnotherProcess(t *testing.T) {
 	}
 	snapshot := func() wire.AssistantView {
 		t.Helper()
-		views, err := blue.conversationViews(ctx, conversation)
+		views, err := blue.viewMemo.ConversationViews(ctx, conversation)
 		var got wire.AssistantView
 		if err == nil {
 			err = json.Unmarshal(views[id], &got)
@@ -112,8 +112,8 @@ func TestViewsSnapshotFollowsAnotherProcess(t *testing.T) {
 		return got
 	}
 	before := snapshot()
-	if before.Version != 1 || before.View.Fallback != "Before" || len(blue.viewMemo.index) != 1 {
-		t.Fatalf("%+v, memo %d", before, len(blue.viewMemo.index))
+	if convs, _, _ := blue.viewMemo.Stats(); before.Version != 1 || before.View.Fallback != "Before" || convs != 1 {
+		t.Fatalf("%+v, memo %d", before, convs)
 	}
 	if err := bumpLiveCard(ctx, green, conversation, id, json.RawMessage(`{"fallback":"After","sections":[]}`), at.Add(time.Second)); err != nil {
 		t.Fatal(err)

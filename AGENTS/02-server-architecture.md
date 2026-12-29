@@ -69,6 +69,7 @@ one stable package. The root supplies capabilities through interfaces defined by
 | `assistant/rowsync`, `hub/syncrows` | The changed rows of the shared lists: what the manager sends of them, and the hub's bounded in-memory relay to the apps |
 | `assistant/uiprefs` | The extension cards' arrangement and the browser preferences every app follows, their revisions and checks |
 | `assistant/owner` | The owner's name, team, photo and colour, and their checks |
+| `assistant/dispatchguard`, `assistant/viewmemo`, `assistant/waitreport`, `assistant/workspaces` | Opt-in per-conversation dispatch guards, bounded live-view feed memo, MCP wait state reporting and workspace snapshot discovery |
 | `assistant/rooms`, `db/roomstore` | Chats shared with a colleague on another installation: their lines, the exchange between the two hubs, when the assistant is told ([Shared chats](protocol/rooms.md)) |
 | `assistant/roomlink` | A shared chat's call to the colleague's hub: the guarded request, its limits and what a refusal comes to |
 | `assistant/tasks`, `assistant/supervision`, `assistant/conversation` | Placement, brief clocks and launch, supervisor queues and review, conversation relays |

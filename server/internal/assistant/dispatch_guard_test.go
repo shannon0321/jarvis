@@ -9,9 +9,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/dispatchguard"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+const (
+	dispatchGuardSetting     = dispatchguard.SettingKey
+	dispatchGuardRefusalText = dispatchguard.RefusalText
+)
+
+var dispatchGuardToolNames = dispatchguard.ToolNames()
 
 const (
 	guardMachine = "server"
@@ -66,7 +74,7 @@ func TestDispatchGuardRefusalAndToolNarrowing(t *testing.T) {
 	}
 	putGuard(t, s, guardPolicy(t, dispatchGuardToolNames...))
 
-	if err := s.guardRefusal(context.Background(), guardMachine, guardSession, "task_plan"); err == nil || err.Error() != dispatchGuardRefusalText {
+	if err := s.guard.Refusal(context.Background(), guardMachine, guardSession, "task_plan"); err == nil || err.Error() != dispatchGuardRefusalText {
 		t.Fatalf("guarded task_plan: %v", err)
 	}
 	res := s.Tool(context.Background(), ToolCall{
@@ -108,7 +116,7 @@ func TestDispatchGuardDefaultsAndFallback(t *testing.T) {
 
 	checkOff := func(name string) {
 		t.Helper()
-		if err := s.guardRefusal(ctx, guardMachine, guardSession, "task_plan"); err != nil {
+		if err := s.guard.Refusal(ctx, guardMachine, guardSession, "task_plan"); err != nil {
 			t.Fatalf("%s: guard refused: %v", name, err)
 		}
 		if got := guardNamesOf(s.ToolsFor(ctx, guardMachine, guardSession)); !slices.Equal(got, all) {
@@ -130,13 +138,13 @@ func TestDispatchGuardDefaultsAndFallback(t *testing.T) {
 
 	enabled := guardPolicy(t, "task_plan")
 	putGuard(t, s, enabled)
-	if err := s.guardRefusal(ctx, guardMachine, otherSession, "task_plan"); err != nil {
+	if err := s.guard.Refusal(ctx, guardMachine, otherSession, "task_plan"); err != nil {
 		t.Fatalf("another target was guarded: %v", err)
 	}
-	if err := s.guardRefusal(ctx, guardMachine, guardSession, "notify_user"); err != nil {
+	if err := s.guard.Refusal(ctx, guardMachine, guardSession, "notify_user"); err != nil {
 		t.Fatalf("a non-dispatch tool was guarded: %v", err)
 	}
-	if err := s.guardRefusal(ctx, guardMachine, guardSession, "task_plan"); err == nil {
+	if err := s.guard.Refusal(ctx, guardMachine, guardSession, "task_plan"); err == nil {
 		t.Fatal("an enabled target was not refused")
 	}
 }
@@ -147,7 +155,7 @@ func TestDispatchGuardFailsClosedOnReadError(t *testing.T) {
 	s := newServiceOn(t, f, st)
 	st.down = true
 
-	err := s.guardRefusal(context.Background(), guardMachine, guardSession, "conversation_send")
+	err := s.guard.Refusal(context.Background(), guardMachine, guardSession, "conversation_send")
 	if err == nil || err.Error() != dispatchGuardRefusalText {
 		t.Fatalf("read error: %v", err)
 	}
@@ -166,7 +174,7 @@ func TestDispatchGuardInvalidEnabledPolicyFailsClosed(t *testing.T) {
 		Enabled: true,
 		Targets: []DispatchGuardTarget{{MachineID: guardMachine, SessionID: guardSession, Deny: []string{"not-a-tool"}}},
 	})
-	if err := s.guardRefusal(context.Background(), guardMachine, guardSession, "task_plan"); err == nil || err.Error() != dispatchGuardRefusalText {
+	if err := s.guard.Refusal(context.Background(), guardMachine, guardSession, "task_plan"); err == nil || err.Error() != dispatchGuardRefusalText {
 		t.Fatalf("invalid enabled policy: %v", err)
 	}
 	visible := guardNamesOf(s.ToolsFor(context.Background(), guardMachine, guardSession))

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/viewmemo"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
@@ -74,4 +75,4 @@ func (f *fakeViewsStore) Feed(_ context.Context, c string, since time.Time, limi
 	return out, nil
 }
 
-var _ viewStore = (*fakeViewsStore)(nil)
+var _ viewmemo.Store = (*fakeViewsStore)(nil)

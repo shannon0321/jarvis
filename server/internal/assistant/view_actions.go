@@ -19,13 +19,14 @@ import (
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	"github.com/shannon0321/jarvis/server/internal/assistant/viewmemo"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
 type viewActionStore interface {
-	viewStore
+	viewmemo.Store
 	AssistantCard(context.Context, string, string) (*managerstore.AssistantViewRow, error)
 	BeginAssistantViewAction(context.Context, managerstore.AssistantViewActionRow, int64) (*managerstore.AssistantViewActionRow, bool, error)
 	AssistantViewAction(context.Context, string, string) (*managerstore.AssistantViewActionRow, error)

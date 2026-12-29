@@ -21,6 +21,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
+	"github.com/shannon0321/jarvis/server/internal/assistant/dispatchguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
@@ -497,7 +498,7 @@ func (s *Service) sessionMCPToolsForMeta(ctx context.Context, meta toolreg.Model
 	a2a := role == sessioncap.Main || role == sessioncap.Assistant || role == sessioncap.Worker && !meta.Session.WorkNode && s.agents.Discoverable(ctx, agents.Ref{Machine: s.canonical(machine), Session: session})
 	var denied map[string]bool
 	if (ranked || policy.Widens()) && (machine != "" || session != "") {
-		denied = s.guardDeniedForDiscovery(ctx, machine, session)
+		denied = s.guard.DeniedForDiscovery(ctx, machine, session)
 	}
 	registry, err := s.sourceToolRegistry(ctx, shared, own, policy)
 	if err != nil {
@@ -506,8 +507,8 @@ func (s *Service) sessionMCPToolsForMeta(ctx context.Context, meta toolreg.Model
 	tools := registry.Catalog(meta.Session, func(m toolreg.ToolManifest) bool {
 		return !denied[m.Name] && (m.Domain != "a2a" || a2a)
 	})
-	if capture, ok := ctx.Value(guardDecisionKey{}).(*guardDecisionCapture); ok {
-		capture.disabled = registry.DisabledNames(meta.Session)
+	if capture := dispatchguard.CaptureFrom(ctx); capture != nil {
+		capture.Disabled = registry.DisabledNames(meta.Session)
 	}
 	return s.withToolLoading(ctx, registry, tools, policy, s.conversationKind(ctx, machine, session, role)), ranked, nil
 }
@@ -598,7 +599,7 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 			return proto.TextResult(i18n.English(err), true)
 		}
 	} else if offered && scopedPlan {
-		if err := s.guardRefusal(ctx, meta.Call.MachineID, meta.Call.SessionID, "task_plan"); err != nil {
+		if err := s.guard.Refusal(ctx, meta.Call.MachineID, meta.Call.SessionID, "task_plan"); err != nil {
 			return proto.TextResult(i18n.English(err), true)
 		}
 	}
@@ -1172,8 +1173,7 @@ func (s *Service) toolInfoTool(ctx context.Context, call toolreg.CallContext, _ 
 	if err != nil {
 		return proto.TextResult(i18n.English(err), true), nil
 	}
-	capture := &guardDecisionCapture{}
-	lookupCtx := context.WithValue(ctx, guardDecisionKey{}, capture)
+	lookupCtx, capture := dispatchguard.WithCapture(ctx)
 	tools, _, err := s.sessionMCPToolsForMeta(lookupCtx, meta)
 	if err != nil {
 		return proto.TextResult(i18n.English(err), true), nil
@@ -1187,7 +1187,7 @@ func (s *Service) toolInfoTool(ctx context.Context, call toolreg.CallContext, _ 
 	if len(deferred) > 0 {
 		tools = append(slices.Clone(tools), mcpserver.PersonaCallDeclaration(deferred))
 	}
-	text, isErr := s.toolDocsStore().Lookup(tooldocs.Catalog{Tools: tools, Disabled: capture.disabled}, req)
+	text, isErr := s.toolDocsStore().Lookup(tooldocs.Catalog{Tools: tools, Disabled: capture.Disabled}, req)
 	return proto.TextResult(text, isErr), nil
 }
 

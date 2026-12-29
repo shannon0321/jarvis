@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/sdk/go/wire"
+	"github.com/shannon0321/jarvis/server/internal/assistant/viewmemo"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 )
 
@@ -92,7 +93,7 @@ func TestViewsSnapshotSameBytes(t *testing.T) {
 			want := map[string]wire.AssistantView{}
 			var wantErr error
 			for _, row := range tc.cards {
-				v, err := storedView(row)
+				v, err := viewmemo.StoredView(row)
 				if err != nil {
 					wantErr = err
 				}
@@ -108,10 +109,10 @@ func TestViewsSnapshotSameBytes(t *testing.T) {
 			f := newFakeHub().withMachine()
 			for _, s := range []*Service{newServiceOn(t, f, full), newServiceOn(t, f, keyed), newServiceOn(t, f, keyed)} {
 				for round := 0; round < 2; round++ {
-					got, err := s.conversationViews(context.Background(), "conversation-a")
+					got, err := s.viewMemo.ConversationViews(context.Background(), "conversation-a")
 					if tc.bad {
-						if err == nil || err.Error() != wantErr.Error() || len(s.viewMemo.index) != 0 {
-							t.Fatalf("error %v, want %v; memo %d", err, wantErr, len(s.viewMemo.index))
+						if convs, _, _ := s.viewMemo.Stats(); err == nil || err.Error() != wantErr.Error() || convs != 0 {
+							t.Fatalf("error %v, want %v; memo %d", err, wantErr, convs)
 						}
 						continue
 					}
@@ -136,7 +137,7 @@ func TestViewsMemoRereadsChanges(t *testing.T) {
 	}
 	s := newServiceOn(t, newFakeHub().withMachine(), st)
 	ctx := context.Background()
-	if _, err := s.conversationViews(ctx, "conversation-a"); err != nil || st.read != 3 {
+	if _, err := s.viewMemo.ConversationViews(ctx, "conversation-a"); err != nil || st.read != 3 {
 		t.Fatalf("cold read %d, %v", st.read, err)
 	}
 	if _, err := st.UpdateAssistantView(ctx, "conversation-a", "view_a", 1, json.RawMessage(`{"fallback":"Changed","sections":[]}`), at.Add(time.Second)); err != nil {
@@ -149,12 +150,12 @@ func TestViewsMemoRereadsChanges(t *testing.T) {
 	st.lock.Lock()
 	delete(st.views, "view_c")
 	st.lock.Unlock()
-	got, err := s.conversationViews(ctx, "conversation-a")
+	got, err := s.viewMemo.ConversationViews(ctx, "conversation-a")
 	if err != nil || st.read != 5 || len(got) != 2 || !bytes.Contains(got["view_a"], []byte(`"Changed"`)) || !bytes.Contains(got["view_b"], []byte(`"Repaired"`)) {
 		t.Fatalf("read %d, %s, %v", st.read, snapshotJSON(t, got), err)
 	}
-	if cards := s.viewMemo.index["conversation-a"].Value.(*viewMemoConversation).cards; len(cards) != 2 {
-		t.Fatalf("memo kept %d cards", len(cards))
+	if cards, _ := s.viewMemo.CachedCardCount("conversation-a"); cards != 2 {
+		t.Fatalf("memo kept %d cards", cards)
 	}
 }
 
@@ -167,22 +168,22 @@ func TestViewsMemoEvicts(t *testing.T) {
 	}
 	s := newServiceOn(t, newFakeHub().withMachine(), st)
 	ctx := context.Background()
-	one, err := s.conversationViews(ctx, "conversation-0")
+	one, err := s.viewMemo.ConversationViews(ctx, "conversation-0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.viewMemo.most = 2 * (len("view_0") + len(one["view_0"]))
+	s.viewMemo.SetMaxBytes(2 * (len("view_0") + len(one["view_0"])))
 	for _, c := range []string{"conversation-1", "conversation-0", "conversation-2"} {
-		if _, err := s.conversationViews(ctx, c); err != nil {
+		if _, err := s.viewMemo.ConversationViews(ctx, c); err != nil {
 			t.Fatal(err)
 		}
 	}
-	m := &s.viewMemo
-	if _, kept := m.index["conversation-1"]; kept || len(m.index) != 2 || m.bytes > m.most || m.lru.Len() != 2 {
-		t.Fatalf("memo %d conversations, %d of %d bytes, conversation-1 kept %v", len(m.index), m.bytes, m.most, kept)
+	convs, used, limit := s.viewMemo.Stats()
+	if _, kept := s.viewMemo.CachedCardCount("conversation-1"); kept || convs != 2 || used > limit {
+		t.Fatalf("memo %d conversations, %d of %d bytes, conversation-1 kept %v", convs, used, limit, kept)
 	}
 	before := st.read
-	if _, err := s.conversationViews(ctx, "conversation-1"); err != nil || st.read != before+1 {
+	if _, err := s.viewMemo.ConversationViews(ctx, "conversation-1"); err != nil || st.read != before+1 {
 		t.Fatalf("evicted conversation read %d cards, %v", st.read-before, err)
 	}
 }
@@ -201,10 +202,10 @@ func TestViewsMemoHitAllocations(t *testing.T) {
 	}
 	s := newServiceOn(t, newFakeHub().withMachine(), st)
 	ctx := context.Background()
-	if _, err := s.conversationViews(ctx, "conversation-a"); err != nil {
+	if _, err := s.viewMemo.ConversationViews(ctx, "conversation-a"); err != nil {
 		t.Fatal(err)
 	}
-	if n := testing.AllocsPerRun(20, func() { _, _ = s.conversationViews(ctx, "conversation-a") }); n > 13 {
+	if n := testing.AllocsPerRun(20, func() { _, _ = s.viewMemo.ConversationViews(ctx, "conversation-a") }); n > 13 {
 		t.Fatalf("a snapshot of unchanged cards allocates %v times, want at most 13", n)
 	}
 }

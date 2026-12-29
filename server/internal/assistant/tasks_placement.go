@@ -707,7 +707,7 @@ func (s *Service) placeSupervisor(ctx context.Context, task *PlanTask, planned [
 		}
 	}
 	placed := supervision.ObservePlacement(ctx, in, work, placements, supervision.PlacementReader{
-		CanonicalMachine: s.effectiveMachine,
+		CanonicalMachine: s.workspaces.EffectiveMachine,
 		Worktree: func(ctx context.Context, machine, dir string) (proto.WorktreeStatus, error) {
 			var status proto.WorktreeStatus
 			err := s.call(ctx, machine, "worktree.status", map[string]any{"cwd": dir}, &status)

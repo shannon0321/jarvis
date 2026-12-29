@@ -876,7 +876,7 @@ func (s *Service) taskRoutes() {
 		}
 		out := map[string]any{"items": items, "plans": plans, "view_actions": actions, "view_blocks": blocks}
 		if !slim {
-			views, err := s.conversationViews(r.Context(), r.PathValue("id"))
+			views, err := s.viewMemo.ConversationViews(r.Context(), r.PathValue("id"))
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return

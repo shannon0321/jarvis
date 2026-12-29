@@ -291,7 +291,7 @@ func (a agentOutbound) AllowLaunch(ctx context.Context, from agents.Ref) error {
 	if a.s.isLeaderSession(from.Machine, from.Session) {
 		return errLeaderScope
 	}
-	if err := a.s.guardRefusal(ctx, from.Machine, from.Session, "agent_start"); err != nil {
+	if err := a.s.guard.Refusal(ctx, from.Machine, from.Session, "agent_start"); err != nil {
 		return err
 	}
 	return a.s.dispatchToolGuard(ctx, from.Machine, from.Session, "agent_start")
@@ -300,7 +300,7 @@ func (a agentOutbound) AllowSend(ctx context.Context, from agents.Ref) error {
 	if a.s.isLeaderSession(from.Machine, from.Session) {
 		return errLeaderScope
 	}
-	return a.s.guardRefusal(ctx, from.Machine, from.Session, "conversation_send")
+	return a.s.guard.Refusal(ctx, from.Machine, from.Session, "conversation_send")
 }
 
 type agentLaunches struct{ s *Service }

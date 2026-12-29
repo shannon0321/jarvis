@@ -30,6 +30,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
 	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
+	"github.com/shannon0321/jarvis/server/internal/assistant/dispatchguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/execution"
 	"github.com/shannon0321/jarvis/server/internal/assistant/follow"
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
@@ -75,7 +76,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/tooluse"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uiprefs"
+	"github.com/shannon0321/jarvis/server/internal/assistant/viewmemo"
+	"github.com/shannon0321/jarvis/server/internal/assistant/waitreport"
 	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
+	"github.com/shannon0321/jarvis/server/internal/assistant/workspaces"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
@@ -282,18 +286,18 @@ type Service struct {
 	roles        *sessioncap.Assignments
 	toolDocs     *tooldocs.Store
 	policies     sessioncap.Compiled
-	wiringTrace  *wiring.Trace     // what this manager saw since it started, for Settings › Wiring
-	pauses       pauseBook         // the owner's hook pauses as last read (extensions.go)
-	guard        dispatchGuardBook // dispatch_guard.go
-	main         mainBook          // start.go
-	archived     archiveBook       // conversations.go
-	origins      originBook        // origins.go
-	guests       guestBook         // guest.go
-	relays       relayBook         // conversations.go
-	chatReplies  chatReplyBook     // chat_reply.go: what conversations that wrote as the user were told of the chats
-	undelivered  undeliveredBook   // undelivered.go: the owner's messages that could not go in
-	avail        availBook         // availability.go
-	quiet        quietBook         // quiet.go
+	wiringTrace  *wiring.Trace         // what this manager saw since it started, for Settings › Wiring
+	pauses       pauseBook             // the owner's hook pauses as last read (extensions.go)
+	guard        *dispatchguard.Domain // assistant/dispatchguard
+	main         mainBook              // start.go
+	archived     archiveBook           // conversations.go
+	origins      originBook            // origins.go
+	guests       guestBook             // guest.go
+	relays       relayBook             // conversations.go
+	chatReplies  chatReplyBook         // chat_reply.go: what conversations that wrote as the user were told of the chats
+	undelivered  undeliveredBook       // undelivered.go: the owner's messages that could not go in
+	avail        availBook             // availability.go
+	quiet        quietBook             // quiet.go
 	taskWorkflow *tasks.Domain
 	supervise    superviseBook   // supervise_signals.go
 	turns        *quietturn.Book // supervision batches and push holds (supervise_finish.go)
@@ -362,12 +366,11 @@ type Service struct {
 	fleetUp          atomic.Bool       // briefing.go: FleetUp has read the pending cards
 	inbox            *inbox.Domain
 	consumers        *inboxconsumers.Domain // what handles the Inbox's new items (inbox_api.go)
-	workspaces       workspaceBook          // workspaces.go: workspace discovery
-	viewMemo         viewMemo               // views.go: encoded cards for the feed snapshot, checked against the database
+	workspaces       *workspaces.Domain     // assistant/workspaces: workspace discovery
+	viewMemo         *viewmemo.Domain       // assistant/viewmemo: encoded cards for the feed snapshot
 
-	devs          Devices // the computers (devices.go); nil: no fleet
-	mcpWaitMu     sync.Mutex
-	mcpWaits      map[string]*mcpWaitReporter // live opted-in mcp.call requests, by their validated call id
+	devs          Devices            // the computers (devices.go); nil: no fleet
+	mcpWaits      *waitreport.Domain // assistant/waitreport: live opted-in mcp.call wait reporters
 	agentArchives agentArchiveBook
 	orphans       orphanBook      // tasks_orphan.go: the open to-dos nobody works on
 	agentNative   agentNativeBook // the tools' own archives (agent_archive_native.go)
@@ -437,6 +440,32 @@ func New(o Options) *Service {
 		s.logf = func(string, ...any) {}
 	}
 	s.causal = causality.New(causality.Dependencies{Store: storeOf[causality.Store](s), Clock: time.Now})
+	s.guard = dispatchguard.New(dispatchguard.Dependencies{Store: storeOf[dispatchguard.Store](s), Clock: time.Now, Logf: s.logf})
+	s.viewMemo = viewmemo.New(viewmemo.Dependencies{Store: storeOf[viewmemo.Store](s)})
+	s.mcpWaits = waitreport.New(waitreport.Dependencies{Notifier: func() waitreport.Notifier {
+		n, _ := s.physicalDevices().(waitreport.Notifier)
+		return n
+	}})
+	s.workspaces = workspaces.New(workspaces.Dependencies{
+		Store: storeOf[workspaces.SnapshotStore](s),
+		Machines: func() []workspaces.Machine {
+			if s.devs == nil {
+				return nil
+			}
+			list := s.devs.List()
+			out := make([]workspaces.Machine, 0, len(list))
+			for _, d := range list {
+				out = append(out, workspaces.Machine{ID: d.ID, Online: d.Online})
+			}
+			return out
+		},
+		HasMachine:    func(id string) bool { return s.devs != nil && s.devs.Has(id) },
+		Canonical:     func(id string) string { return s.devs.Canonical(id) },
+		NodeCall:      s.nodeCall,
+		SessionsWhere: s.nodeSessionsWhere,
+		RequestLang:   s.requestLang,
+		Clock:         time.Now,
+	})
 	s.consumers = s.newInboxConsumers() // the Inbox takes them
 	s.inbox = s.newInboxDomain(inboxClock{})
 	s.chans.domain = s.newChannelDomain()
@@ -526,7 +555,7 @@ func New(o Options) *Service {
 	s.todoRoutes()
 	s.agentRoutes()
 	s.handle("GET /api/v1/sessions/{mid}/{sid}/overview/background", sessionoverview.New(sessionoverview.Dependencies{Session: s.session, Read: s.call, Available: s.conversationAvailable, Now: time.Now}))
-	s.workspaceRoutes()
+	s.workspaces.RegisterRoutes(s.handle)
 	s.uiPrefs = uiprefs.New(uiprefs.Dependencies{Store: storeOf[uiprefs.Store](s), Event: s.event, Handle: s.handle, Full: fullRole})
 	s.owner = s.newOwnerDomain()
 	s.channelRoutes()
@@ -1507,6 +1536,24 @@ func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
 	s.agentNamesChanged(d)
 	s.terminals.Listed(ctx, d.MachineID, d.Sessions) // the main conversation's banner (assistant/terminalwait)
 	s.roomAgent.Listed(d.Sessions)                   // what the colleague of each shared chat sees its assistant doing
+}
+
+type (
+	DispatchGuard       = dispatchguard.Policy
+	DispatchGuardTarget = dispatchguard.Target
+)
+
+// ToolsFor is the assistant's own tool list for one conversation.
+func (s *Service) ToolsFor(ctx context.Context, machine, session string) []proto.Tool {
+	return s.guard.FilterTools(ctx, machine, session, s.Tools(ctx))
+}
+
+// requestLang is the language the request asked for (the hub's relay passes Accept-Language on), else the user's.
+func (s *Service) requestLang(r *http.Request) i18n.Lang {
+	if l := i18n.From(r.Context()); l != "" {
+		return l
+	}
+	return i18n.FromRequest(r).Or(s.lang(r.Context()))
 }
 
 func randomHex(n int) string {

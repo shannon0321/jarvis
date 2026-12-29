@@ -150,7 +150,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		_ = json.Unmarshal(params, &p)
 		var callID string
 		_ = json.Unmarshal(p.CallID, &callID)
-		ctx = s.mcpWaitElicitContext(ctx, callID)
+		ctx = s.mcpWaits.JoinElicit(ctx, callID)
 		out, err := s.ext.AnswerComputerElicit(ctx, machine, params)
 		return out, true, err
 	case "interaction.create":
@@ -239,8 +239,8 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		}
 		var callID string
 		_ = json.Unmarshal(p.CallID, &callID)
-		ctx = s.mcpWaitContext(ctx, machine, callID, p.WaitUpdates)
-		defer s.endMCPWait(ctx)
+		ctx = s.mcpWaits.Start(ctx, machine, callID, p.WaitUpdates)
+		defer s.mcpWaits.End(ctx)
 		if res, refused := s.guestRefuses(ctx, machine, p.SessionID, p.Name, p.Guest); refused {
 			return res, true, nil
 		}

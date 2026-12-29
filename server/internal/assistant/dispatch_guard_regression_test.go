@@ -62,8 +62,7 @@ func TestDispatchGuardNaturalExpiryUpdatesRevisionAwareList(t *testing.T) {
 	advance := make(chan time.Time, 1)
 	var current atomic.Value
 	current.Store(now)
-	originalNow := dispatchGuardNow
-	dispatchGuardNow = func() time.Time {
+	restoreClock := s.guard.SetClock(func() time.Time {
 		select {
 		case next := <-advance:
 			current.Store(next)
@@ -71,8 +70,8 @@ func TestDispatchGuardNaturalExpiryUpdatesRevisionAwareList(t *testing.T) {
 		default:
 			return current.Load().(time.Time)
 		}
-	}
-	t.Cleanup(func() { dispatchGuardNow = originalNow })
+	})
+	t.Cleanup(restoreClock)
 	expires := now.Add(time.Minute)
 	g := guardPolicy(t, "task_plan")
 	g.ExpiresAt = &expires

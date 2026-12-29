@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
+	"github.com/shannon0321/jarvis/server/internal/assistant/waitreport"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
@@ -522,7 +523,7 @@ func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *
 			return proto.Resolution{}, nil
 		}
 	}
-	resume := pushMCPInteraction(ctx, ix)
+	resume := waitreport.PushInteraction(ctx, ix)
 	defer resume()
 	return s.awaitRelease(ctx, p, release)
 }

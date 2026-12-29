@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/waitreport"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/mcpwait"
@@ -86,7 +87,7 @@ func TestMCPWaitBusHelloCapability(t *testing.T) {
 
 func TestMCPWaitPermissionPublishesApprovalThenComputer(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
-	ctx := ft.s.mcpWaitContext(context.Background(), "mac", "10000000-0000-4000-8000-000000000001", true)
+	ctx := ft.s.mcpWaits.Start(context.Background(), "mac", "10000000-0000-4000-8000-000000000001", true)
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000001", proto.MCPWaitComputer)
 	ix := proto.Interaction{ID: "ix_permission", MachineID: "mac", SessionID: "session", Kind: proto.IxPermission,
 		ToolName: "example", Summary: "permission text must not be relayed", ExpiresAt: time.Now().Add(time.Hour)}
@@ -112,7 +113,7 @@ func TestMCPWaitPermissionPublishesApprovalThenComputer(t *testing.T) {
 
 func TestMCPWaitDirectPermissionPublishesApprovalThenComputer(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
-	ctx := ft.s.mcpWaitContext(context.Background(), "mac", "10000000-0000-4000-8000-000000000002", true)
+	ctx := ft.s.mcpWaits.Start(context.Background(), "mac", "10000000-0000-4000-8000-000000000002", true)
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000002", proto.MCPWaitComputer)
 	ix := proto.Interaction{ID: "ix_direct_permission", MachineID: "mac", SessionID: "session", Kind: proto.IxPermission,
 		ToolName: "todo_update", Summary: "permission text must not be relayed", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
@@ -140,7 +141,7 @@ func TestMCPWaitDirectPermissionPublishesApprovalThenComputer(t *testing.T) {
 
 func TestMCPWaitQuestionPublishesAnswerThenComputer(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
-	ctx := ft.s.mcpWaitContext(context.Background(), "mac", "10000000-0000-4000-8000-000000000003", true)
+	ctx := ft.s.mcpWaits.Start(context.Background(), "mac", "10000000-0000-4000-8000-000000000003", true)
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000003", proto.MCPWaitComputer)
 	ix := proto.Interaction{ID: "ix_question", MachineID: "mac", SessionID: "session", Kind: proto.IxQuestion,
 		ToolName: "computer_run", Questions: []proto.Question{{Question: "question text must not be relayed"}},
@@ -174,15 +175,15 @@ func TestMCPWaitQuestionPublishesAnswerThenComputer(t *testing.T) {
 func TestMCPWaitInteractionKindOverride(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
 	const callID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-	outer := ft.s.mcpWaitContext(context.Background(), "mac", callID, true)
-	defer ft.s.endMCPWait(outer)
+	outer := ft.s.mcpWaits.Start(context.Background(), "mac", callID, true)
+	defer ft.s.mcpWaits.End(outer)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
 	ctx := mcpwait.WithInteractionKind(outer, "ix_native", proto.MCPWaitApproval)
-	resumeNative := pushMCPInteraction(ctx, proto.Interaction{ID: "ix_native", Kind: proto.IxQuestion})
+	resumeNative := waitreport.PushInteraction(ctx, proto.Interaction{ID: "ix_native", Kind: proto.IxQuestion})
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitApproval)
 	resumeNative()
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
-	resumeEnum := pushMCPInteraction(ctx, proto.Interaction{ID: "ix_enum", Kind: proto.IxQuestion})
+	resumeEnum := waitreport.PushInteraction(ctx, proto.Interaction{ID: "ix_enum", Kind: proto.IxQuestion})
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitAnswer)
 	resumeEnum()
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
@@ -190,8 +191,7 @@ func TestMCPWaitInteractionKindOverride(t *testing.T) {
 
 func TestMCPWaitParamsPreserveFunctionalMachine(t *testing.T) {
 	const callID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	r := &mcpWaitReporter{machine: "origin", callID: callID}
-	ctx := withMCPWaitReporter(context.Background(), r)
+	ctx := waitreport.WithOrigin(context.Background(), "origin", callID)
 	for _, tc := range []struct {
 		name     string
 		params   map[string]any
@@ -203,7 +203,7 @@ func TestMCPWaitParamsPreserveFunctionalMachine(t *testing.T) {
 		{name: "phone call without machine", params: map[string]any{}, machine: "origin", wantCall: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mcpWaitParams(ctx, tc.params)
+			waitreport.ApplyParams(ctx, tc.params)
 			if got := tc.params["machine_id"]; got != tc.machine {
 				t.Fatalf("machine_id = %v, want %q", got, tc.machine)
 			}
@@ -222,10 +222,7 @@ func TestMCPWaitNodeRequestRequiresOptIn(t *testing.T) {
 		t.Fatalf("NodeRequest handled = %v, err = %v", handled, err)
 	}
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000004", proto.MCPWaitComputer)
-	ft.s.mcpWaitMu.Lock()
-	_, stillLive := ft.s.mcpWaits["10000000-0000-4000-8000-000000000004"]
-	ft.s.mcpWaitMu.Unlock()
-	if stillLive {
+	if ft.s.mcpWaits.Active("10000000-0000-4000-8000-000000000004") {
 		t.Fatal("the live call registration survived its tool result")
 	}
 	params = json.RawMessage(`{"name":"unknown","args":{},"call_id":"10000000-0000-4000-8000-000000000005"}`)
@@ -257,8 +254,8 @@ func TestMCPWaitNodeRequestRejectsInvalidAndDuplicateIDs(t *testing.T) {
 	}
 
 	const liveID = "33333333-3333-4333-8333-333333333333"
-	registered := ft.s.mcpWaitContext(context.Background(), "mac", liveID, true)
-	defer ft.s.endMCPWait(registered)
+	registered := ft.s.mcpWaits.Start(context.Background(), "mac", liveID, true)
+	defer ft.s.mcpWaits.End(registered)
 	nextMCPWaitEvent(t, events, liveID, proto.MCPWaitComputer)
 	params := json.RawMessage(`{"name":"unknown","args":{},"wait_updates":true,"call_id":"` + liveID + `"}`)
 	if _, handled, err := ft.s.NodeRequest(context.Background(), "other", "mcp.call", params); !handled || err != nil {
@@ -274,7 +271,7 @@ func TestMCPWaitNodeRequestRejectsInvalidAndDuplicateIDs(t *testing.T) {
 func TestMCPWaitComputerElicitRequiresLiveCall(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
 	ft.s.SetExtensions(&mcpWaitElicitExtension{answer: func(ctx context.Context) (map[string]any, error) {
-		if mcpWaitFrom(ctx) != nil {
+		if waitreport.From(ctx) != nil {
 			t.Error("an elicitation without a live registered call received a reporter")
 		}
 		return map[string]any{"action": "cancel"}, nil
@@ -307,13 +304,13 @@ func TestMCPWaitComputerElicitRequiresLiveCall(t *testing.T) {
 func TestMCPWaitComputerElicitUsesRegisteredOrigin(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
 	const callID = "22222222-2222-4222-8222-222222222222"
-	outer := ft.s.mcpWaitContext(context.Background(), "mac", callID, true)
-	defer ft.s.endMCPWait(outer)
+	outer := ft.s.mcpWaits.Start(context.Background(), "mac", callID, true)
+	defer ft.s.mcpWaits.End(outer)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
-	resumeOuter := pushMCPWait(outer, proto.MCPWaitApproval)
+	resumeOuter := waitreport.Push(outer, proto.MCPWaitApproval)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitApproval)
 	ft.s.SetExtensions(&mcpWaitElicitExtension{answer: func(ctx context.Context) (map[string]any, error) {
-		resume := pushMCPWait(ctx, proto.MCPWaitAnswer)
+		resume := waitreport.Push(ctx, proto.MCPWaitAnswer)
 		resume()
 		return map[string]any{"action": "cancel"}, nil
 	}})
@@ -330,12 +327,12 @@ func TestMCPWaitComputerElicitUsesRegisteredOrigin(t *testing.T) {
 func TestMCPWaitRestoreOutOfOrder(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
 	const callID = "88888888-8888-4888-8888-888888888888"
-	ctx := ft.s.mcpWaitContext(context.Background(), "mac", callID, true)
-	defer ft.s.endMCPWait(ctx)
+	ctx := ft.s.mcpWaits.Start(context.Background(), "mac", callID, true)
+	defer ft.s.mcpWaits.End(ctx)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
-	resumeApproval := pushMCPWait(ctx, proto.MCPWaitApproval)
+	resumeApproval := waitreport.Push(ctx, proto.MCPWaitApproval)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitApproval)
-	resumeAnswer := pushMCPWait(ctx, proto.MCPWaitAnswer)
+	resumeAnswer := waitreport.Push(ctx, proto.MCPWaitAnswer)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitAnswer)
 
 	resumeApproval() // the permission closed; only the newer question is still open
@@ -344,12 +341,12 @@ func TestMCPWaitRestoreOutOfOrder(t *testing.T) {
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
 
 	const sameKindID = "88888888-8888-4888-8888-888888888889"
-	sameKindCtx := ft.s.mcpWaitContext(context.Background(), "mac", sameKindID, true)
-	defer ft.s.endMCPWait(sameKindCtx)
+	sameKindCtx := ft.s.mcpWaits.Start(context.Background(), "mac", sameKindID, true)
+	defer ft.s.mcpWaits.End(sameKindCtx)
 	nextMCPWaitEvent(t, events, sameKindID, proto.MCPWaitComputer)
-	first := pushMCPWait(sameKindCtx, proto.MCPWaitApproval)
+	first := waitreport.Push(sameKindCtx, proto.MCPWaitApproval)
 	nextMCPWaitEvent(t, events, sameKindID, proto.MCPWaitApproval)
-	second := pushMCPWait(sameKindCtx, proto.MCPWaitApproval)
+	second := waitreport.Push(sameKindCtx, proto.MCPWaitApproval)
 	nextMCPWaitEvent(t, events, sameKindID, proto.MCPWaitApproval)
 	first()
 	nextMCPWaitEvent(t, events, sameKindID, proto.MCPWaitApproval)
@@ -360,41 +357,38 @@ func TestMCPWaitRestoreOutOfOrder(t *testing.T) {
 func TestMCPWaitEndBlocksHeldElicitReporter(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
 	const callID = "99999999-9999-4999-8999-999999999999"
-	outer := ft.s.mcpWaitContext(context.Background(), "mac", callID, true)
+	outer := ft.s.mcpWaits.Start(context.Background(), "mac", callID, true)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
-	held := ft.s.mcpWaitElicitContext(context.Background(), callID)
-	ft.s.endMCPWait(outer)
-	resume := pushMCPWait(held, proto.MCPWaitApproval)
+	held := ft.s.mcpWaits.JoinElicit(context.Background(), callID)
+	ft.s.mcpWaits.End(outer)
+	resume := waitreport.Push(held, proto.MCPWaitApproval)
 	resume()
 	select {
 	case event := <-events:
 		t.Fatalf("a held elicitation reporter published after its outer call returned: %s", event.Params)
 	default:
 	}
-	ft.s.mcpWaitMu.Lock()
-	_, live := ft.s.mcpWaits[callID]
-	ft.s.mcpWaitMu.Unlock()
-	if live {
+	if ft.s.mcpWaits.Active(callID) {
 		t.Fatal("the completed call stayed registered")
 	}
 }
 
 func TestMCPWaitNestedWaitRestoresPreviousKind(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
-	ctx := ft.s.mcpWaitContext(context.Background(), "mac", "10000000-0000-4000-8000-000000000008", true)
-	defer ft.s.endMCPWait(ctx)
+	ctx := ft.s.mcpWaits.Start(context.Background(), "mac", "10000000-0000-4000-8000-000000000008", true)
+	defer ft.s.mcpWaits.End(ctx)
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000008", proto.MCPWaitComputer)
-	resumeApproval := pushMCPWait(ctx, proto.MCPWaitApproval)
+	resumeApproval := waitreport.Push(ctx, proto.MCPWaitApproval)
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000008", proto.MCPWaitApproval)
-	resumeAnswer := pushMCPWait(ctx, proto.MCPWaitAnswer)
+	resumeAnswer := waitreport.Push(ctx, proto.MCPWaitAnswer)
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000008", proto.MCPWaitAnswer)
 	resumeAnswer()
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000008", proto.MCPWaitApproval)
 	resumeApproval()
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000008", proto.MCPWaitComputer)
 
-	plain := ft.s.mcpWaitContext(context.Background(), "mac", "10000000-0000-4000-8000-000000000005", false)
-	if mcpWaitFrom(plain) != nil {
+	plain := ft.s.mcpWaits.Start(context.Background(), "mac", "10000000-0000-4000-8000-000000000005", false)
+	if waitreport.From(plain) != nil {
 		t.Fatal("a call without wait_updates must not publish live state")
 	}
 }
