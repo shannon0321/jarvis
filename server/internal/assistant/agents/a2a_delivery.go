@@ -159,7 +159,7 @@ func (s *Domain) advanceSend(ctx context.Context, st Store, cfg assistantwire.A2
 	if err != nil || !ok {
 		return s.wait(ctx, st, m, "Persona cannot read that session's state now")
 	}
-	if err := s.a2aReachable(ctx, to, sess); err != nil {
+	if err := s.a2aReachable(ctx, to, sess, m.Owner); err != nil {
 		return s.fail(ctx, st, m, err.Error())
 	}
 	if earlier, err := st.A2AEarlier(ctx, m.Owner, to.Machine, to.Session, m.Created); err != nil || earlier {

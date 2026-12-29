@@ -324,7 +324,7 @@ func TestA2AUnconfirmedSendKeepsTheOriginalRequest(t *testing.T) {
 	}
 }
 
-func checkUnconfirmed(t *testing.T, s *Domain, st Store, m *message) {
+func checkUnconfirmed(t *testing.T, s *Domain, st Store, m *message) *message {
 	t.Helper()
 	for range 2 {
 		if state := deliveryState(t, s, st, m.ID); state != a2aObserved {
@@ -343,6 +343,7 @@ func checkUnconfirmed(t *testing.T, s *Domain, st Store, m *message) {
 		strings.Contains(notice.Text, "No answer will come") || a2aBounceOf(t, st, m.ID) != nil {
 		t.Fatalf("expected one uncertainty notice, got %+v", notice)
 	}
+	return notice
 }
 
 // A message that cannot be delivered any more fails with the reason and Persona tells its sender, once, so that it does
@@ -827,6 +828,13 @@ func TestA2ALostLaunchReplyUsesTheReservedIdentity(t *testing.T) {
 			t.Parallel()
 			s, h, st, cfg, from, _ := a2aFixture(t)
 			ctx := t.Context()
+			h.main = from.Ref
+			h.setSession(from.Ref.Machine, from.Ref.Session, func(row *proto.Session) { row.Assistant = true })
+			var watched []Ref
+			s.watchOpening = func(_ context.Context, _ string, _, peer Ref) error {
+				watched = append(watched, peer)
+				return nil
+			}
 			h.startErr = context.DeadlineExceeded
 			lost := lostLaunchReply{h, make(chan struct{})}
 			s.launches = lost
@@ -856,7 +864,19 @@ func TestA2ALostLaunchReplyUsesTheReservedIdentity(t *testing.T) {
 					t.Fatalf("opening echo: %s", state)
 				}
 			} else {
-				checkUnconfirmed(t, s, st, m)
+				notice := checkUnconfirmed(t, s, st, m)
+				s.nodes = h
+				for range 2 {
+					if state := deliveryState(t, s, st, notice.ID); state != a2aDelivered {
+						t.Errorf("notice to Main: %s", state)
+					}
+				}
+				if sends := h.sends(); len(sends) != 1 || sends[0]["session_id"] != from.Ref.Session {
+					t.Errorf("notice deliveries: %v", sends)
+				}
+			}
+			if scenario != "unavailable" && (len(watched) != 1 || watched[0] != m.target()) {
+				t.Errorf("lost completion watch for the observed session: %v", watched)
 			}
 			retry, err := s.a2aCreate(ctx, st, cfg, from, raw)
 			if err != nil || retry.ID != m.ID || retry.target() != m.target() || len(h.started()) != 1 {
@@ -923,6 +943,53 @@ func TestA2ASessionsListsThePeersAMessageReaches(t *testing.T) {
 		if failed || strings.Contains(text, prefix) != listed {
 			t.Errorf("a2a_sessions prefix %s: %s", prefix, text)
 		}
+	}
+}
+
+type competingDelivery struct {
+	Store
+	afterInsert func(string)
+}
+
+func (st competingDelivery) A2ACreate(ctx context.Context, r db.A2ARow) (*db.A2ARow, error) {
+	row, err := st.Store.A2ACreate(ctx, r)
+	if err == nil && r.Owner != noticeOwner {
+		st.afterInsert(row.ID)
+	}
+	return row, err
+}
+
+func TestA2AToolAndWorkerShareOneReceipt(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"inline refusal", "worker won"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			s, h, st, _, from, to := a2aFixture(t)
+			ctx := t.Context()
+			s.getStore = func() Store {
+				return competingDelivery{st, func(id string) {
+					if scenario == "inline refusal" {
+						if rows, err := st.A2AClaim(ctx, 1); err != nil || len(rows) != 0 {
+							t.Fatalf("worker could take the tool's first attempt: %d rows, %v", len(rows), err)
+						}
+						h.sendErr = &rpc.Error{Code: "read_only", Message: "not writable"}
+						return
+					}
+					// A worker completed this revision before the tool saw the target close.
+					if state := deliveryState(t, s, st, id); state != a2aDelivered {
+						t.Fatalf("worker: %s", state)
+					}
+					h.deleted = to
+				}}
+			}
+			out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Check the build."})
+			if sends := h.sends(); len(sends) != 1 || a2aBounceOf(t, st, a2aMessageID(t, sends[0])) != nil {
+				t.Fatalf("duplicate dispatch or notice: %v", sends)
+			}
+			if scenario == "inline refusal" && out.Delivery != "failed" || scenario == "worker won" && out.Delivery != "delivered" {
+				t.Fatalf("tool returned a stale receipt: %+v", out)
+			}
+		})
 	}
 }
 

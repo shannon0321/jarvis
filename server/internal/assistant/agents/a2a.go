@@ -206,6 +206,9 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 		messageBody: messageBody{Text: text, SourceTitle: c.title, Start: start}}
 	if start != nil {
 		m.AssignedRole = start.Role
+	} else {
+		m.ClaimFor = a2aAttempt
+		m.Permission = devicewire.SourcePermissionFrom(ctx)
 	}
 	cause, err := s.a2aLineage(ctx, st, c)
 	if err != nil {
@@ -214,9 +217,6 @@ func (s *Domain) a2aStore(ctx context.Context, st Store, c Caller, to Ref, text 
 	m.Causal = cause
 	if m.Causal.RootID == "" {
 		m.Causal.RootID = "sys:" + m.ID
-	}
-	if start == nil {
-		m.Permission = devicewire.SourcePermissionFrom(ctx)
 	}
 	if err := m.encode(); err != nil {
 		return nil, false, err
@@ -337,11 +337,11 @@ func a2aResumable(sess proto.Session) bool {
 
 // a2aReachable says whether a message can be delivered to sess as it is listed now: a running session that takes
 // messages, or one that ended without the owner's Stop, which delivery resumes.
-func (s *Domain) a2aReachable(ctx context.Context, ref Ref, sess proto.Session) error {
+func (s *Domain) a2aReachable(ctx context.Context, ref Ref, sess proto.Session, owner string) error {
 	switch {
 	case !s.a2aVisible(sess):
 		return errA2ANotFound
-	case sess.Assistant || s.visibility.Main(ctx, ref):
+	case owner != noticeOwner && (sess.Assistant || s.visibility.Main(ctx, ref)):
 		return errA2AAssistant
 	case a2aEnded(sess) && a2aOwnStopped(sess):
 		return errA2AOwnStop

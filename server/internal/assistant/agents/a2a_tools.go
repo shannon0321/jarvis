@@ -356,7 +356,7 @@ func (s *Domain) a2aSend(ctx context.Context, st Store, cfg assistantwire.A2ACon
 	if !ok {
 		return nil, s.missing(to.Machine, errA2ANotFound)
 	}
-	if err := s.a2aReachable(ctx, to, sess); err != nil {
+	if err := s.a2aReachable(ctx, to, sess, c.Owner); err != nil {
 		return nil, err
 	}
 	if err := s.outbound.AllowSend(ctx, c.Ref); err != nil {
@@ -379,11 +379,21 @@ func (s *Domain) a2aSend(ctx context.Context, st Store, cfg assistantwire.A2ACon
 			attempt, cancel := s.clock.WithTimeout(context.WithoutCancel(ctx), a2aAttempt)
 			err := s.advanceSend(attempt, st, cfg, m)
 			cancel()
-			if err == nil && ctx.Err() != nil {
-				err = s.reportSend(ctx, st, m, proto.InputReceipt{})
-			}
-			if err != nil && !errors.Is(err, errA2AConflict) {
-				s.logf("A2A %s: %v", m.ID, err)
+			if err != nil {
+				// The worker may have finished after the tool's claim expired.
+				// Only a committed revision can answer for this request.
+				if !errors.Is(err, errA2AConflict) {
+					s.logf("A2A %s: %v", m.ID, err)
+				}
+				latest, readErr := decodeMessage(st.A2AGet(ctx, m.ID))
+				if readErr != nil || latest == nil {
+					return a2aengine.Outcome{}, err
+				}
+				m = latest
+			} else if ctx.Err() != nil {
+				if err := s.reportSend(ctx, st, m, proto.InputReceipt{}); err != nil {
+					s.logf("A2A notice %s: %v", m.ID, err)
+				}
 			}
 		}
 		return a2aengine.Outcome{State: m.State, TaskID: m.ID}, nil
@@ -491,6 +501,7 @@ type a2aSession struct {
 // not run, which a message resumes. They are most sessions of a day and hardly ever anybody's peer again.
 func (s *Domain) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, self Ref, machine string, offline bool) []a2aSession {
 	out := []a2aSession{}
+	owner := SessionCaller(self).Owner
 	for _, d := range s.machines.List(ctx) {
 		mid := d.ID
 		if machine != "" && mid != machine {
@@ -498,7 +509,7 @@ func (s *Domain) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, s
 		}
 		for _, sess := range s.a2aSessionsOn(ctx, mid) {
 			ref := Ref{mid, sess.SessionID}
-			if ref != self && (offline || !a2aEnded(sess)) && s.discoverRecent(d, sess) && s.a2aReachable(ctx, ref, sess) == nil && s.a2aAllowed(ctx, cfg, ref) {
+			if ref != self && (offline || !a2aEnded(sess)) && s.discoverRecent(d, sess) && s.a2aReachable(ctx, ref, sess, owner) == nil && s.a2aAllowed(ctx, cfg, ref) {
 				out = append(out, a2aSession{"internal", ref, a2aTitle(sess, ref), sess.Agent, sess.Status, sess.Launcher})
 			}
 		}

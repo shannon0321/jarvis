@@ -23,6 +23,8 @@ type A2ARow struct {
 	// AssignedRole is the derived role the Agent this message starts is born with, "" for none. It is set once, by
 	// A2ACreate.
 	AssignedRole string
+	// ClaimFor reserves the initial attempt for the caller of A2ACreate.
+	ClaimFor time.Duration
 }
 
 const a2aColumns = `id, owner_key, request_id, target_machine, target_session, source_machine, source_session, state, revision, body, created_at, causal_root_id, causal_gen, causal_trust, assigned_role`
@@ -38,14 +40,14 @@ func scanA2A(row Row) (*A2ARow, error) {
 	return r, err
 }
 
-// A2ACreate stores r for delivery now, or returns the message its owner already stored under the same request key.
+// A2ACreate stores r with its initial claim, or returns the receipt for the same request key.
 func (d *DB) A2ACreate(ctx context.Context, r A2ARow) (*A2ARow, error) {
 	row, err := scanA2A(d.pool.writeRow(ctx, `INSERT INTO a2a_messages
 		(id,owner_key,request_id,target_machine,target_session,source_machine,source_session,state,body,next_check,causal_root_id,causal_gen,causal_trust,assigned_role)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,persona_now(),$10,$11,$12,$13)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,persona_shift(persona_now(),$14),$10,$11,$12,$13)
 		ON CONFLICT (owner_key,request_id) DO NOTHING RETURNING `+a2aColumns,
 		r.ID, r.Owner, r.Request, r.TargetMachine, r.TargetSession, r.SourceMachine, r.SourceSession, r.State, r.Body,
-		r.Causal.RootID, r.Causal.DispatchGen, r.Causal.Trust, r.AssignedRole))
+		r.Causal.RootID, r.Causal.DispatchGen, r.Causal.Trust, r.AssignedRole, r.ClaimFor.Seconds()))
 	if row != nil || err != nil {
 		return row, err
 	}

@@ -414,23 +414,11 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 		if s.clock.Now().Sub(m.Attempted) <= s.startTimeout() {
 			return nil
 		}
-		// An inventory entry proves the session exists. Only the opening input's
-		// echo can confirm delivery when the start reply was lost.
 		sess, ok, err := s.nodes.Session(ctx, m.TargetMachine, m.TargetSession)
 		if err != nil || !ok || sess.SessionID != m.TargetSession {
 			sess = proto.Session{}
 		}
-		if sess.StartError != "" || s.a2aEchoed(ctx, m.target(), a2aDeliveryID(m.ID)) {
-			return s.a2aLaunched(ctx, st, m, sess, nil, true)
-		}
-		if s.clock.Now().Sub(m.Attempted) >= s.startTimeout()+time.Minute {
-			m.Start.Pending = false
-			if err := s.saveReceipt(ctx, st, m, proto.InputReceipt{State: proto.InputUnconfirmed}); err != nil {
-				return err
-			}
-			return s.a2aBounce(ctx, st, m)
-		}
-		return nil
+		return s.a2aLaunched(ctx, st, m, sess, nil, true)
 	}
 	dev, ok := s.machines.Resolve(ctx, m.TargetMachine)
 	if !ok || !dev.Online && !dev.Reachable {
@@ -503,10 +491,15 @@ func (s *Domain) deliverLaunch(ctx context.Context, st Store, m *message) error 
 	return nil
 }
 
-// a2aLaunched records a confirmed delivery or an explicit refusal. A caller
-// still waiting reads the refusal directly. Late results arrive as notices.
+// A session found after a lost reply still gets its completion watch. Only
+// the opening input's echo proves delivery in that session.
 func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session proto.Session, cause error, late bool) error {
 	failed := cause != nil || session.StartError != ""
+	unconfirmed := late && !failed && !s.a2aEchoed(ctx, m.target(), a2aDeliveryID(m.ID))
+	if unconfirmed && s.clock.Now().Sub(m.Attempted) < s.startTimeout()+time.Minute {
+		return nil
+	}
+	target := m.target()
 	var why string
 	var refusal *startRefusal
 	if failed {
@@ -518,34 +511,41 @@ func (s *Domain) a2aLaunched(ctx context.Context, st Store, m *message, session 
 		if code, details := contextpolicy.ErrorDetails(cause); code != "" {
 			refusal = &startRefusal{Code: code, Details: details}
 		}
+	} else if session.SessionID != "" || !unconfirmed {
+		target.Session = cmp.Or(session.SessionID, target.Session)
+		if s.watchOpening != nil && !s.alreadyReplied(target, m.source(), m.Created) {
+			if err := s.watchOpening(ctx, m.ID, m.source(), target); err != nil {
+				s.logf("A2A opening watch %s: %v", m.ID, err)
+				why = "completion watch registration failed"
+			}
+		}
 	}
+	// Detaching the caller can change the revision while the launch is in flight.
 	for range 5 {
 		m.Start.Pending = false
 		m.Start.Refusal = refusal
+		m.TargetSession = target.Session
+		m.Start.Title, m.Start.Ran = session.Title, session.Launcher
 		var err error
-		if failed {
+		switch {
+		case failed:
 			err = s.fail(ctx, st, m, why)
-			if err == nil && (late || m.Start.Detached) {
-				return s.a2aBounce(ctx, st, m)
-			}
-		} else {
-			if session.SessionID != "" {
-				m.TargetSession = session.SessionID
-			}
-			m.Start.Title, m.Start.Ran = session.Title, session.Launcher
-			m.State, m.Why = a2aDelivered, ""
-			if s.watchOpening != nil && !s.alreadyReplied(m.target(), m.source(), m.Created) {
-				if watchErr := s.watchOpening(ctx, m.ID, m.source(), m.target()); watchErr != nil {
-					s.logf("A2A opening watch %s: %v", m.ID, watchErr)
-					m.Why = "completion watch registration failed"
-				}
-			}
+		case unconfirmed:
+			err = s.saveReceipt(ctx, st, m, proto.InputReceipt{State: proto.InputUnconfirmed})
+		default:
+			m.State, m.Why = a2aDelivered, why
 			err = s.save(ctx, st, m, 0)
 		}
-		if !errors.Is(err, errA2AConflict) {
-			if err == nil && !failed && session.SessionID != "" && s.launchConfirmed != nil {
+		if err == nil {
+			if !failed && session.SessionID != "" && s.launchConfirmed != nil {
 				s.launchConfirmed(ctx, m.TargetMachine, session)
 			}
+			if unconfirmed || failed && (late || m.Start.Detached) {
+				return s.a2aBounce(ctx, st, m)
+			}
+			return nil
+		}
+		if !errors.Is(err, errA2AConflict) {
 			return err
 		}
 		latest, readErr := decodeMessage(st.A2AGet(ctx, m.ID))
