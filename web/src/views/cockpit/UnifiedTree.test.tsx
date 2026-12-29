@@ -11,6 +11,7 @@ vi.hoisted(() => {
 });
 import { t } from "../../i18n";
 import { getCockpit, setWhole } from "../../lib/cockpit";
+import { setLit } from "../../lib/lit";
 import { getState, putTodo, reset } from "../../lib/store";
 import type { Todo, TodoAgent } from "../../lib/todos";
 import type { Interaction, Session } from "../../lib/types";
@@ -72,6 +73,23 @@ afterEach(async () => {
   reset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("lights the linked task from chat while its subtask title has keyboard focus", async () => {
+  const goal = task("goal");
+  const part = task("part", { part_of: goal.id, agents: [link("worker")] });
+  await open([goal, part], [session("worker")]);
+
+  const title = q<HTMLButtonElement>('[data-rail-task="part"]')!;
+  const node = title.closest(".ut-node")!;
+  await act(async () => title.focus());
+  expect(document.activeElement).toBe(title);
+  expect(node.hasAttribute("data-lit")).toBe(false);
+
+  await act(async () => setLit({ ids: [part.id], from: "chat" }));
+  expect(document.activeElement).toBe(title);
+  expect(node.hasAttribute("data-lit")).toBe(true);
+  await act(async () => setLit(null));
 });
 
 describe("UnifiedGoalTree 30+ concurrency trouble-first folding", () => {

@@ -53,7 +53,7 @@ export function TreeMenu({ onAll }: { onAll: (open: boolean) => void }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuBtn = useRef<HTMLButtonElement>(null);
   return (
-    <span className="ut-root-menu">
+    <span className="ut-accessory">
       <button
         ref={menuBtn}
         type="button"
@@ -149,7 +149,8 @@ export function TreePartRow({ part, parent, tier, now, agent, lookup, freshDone,
   const baton = batonOf(part, state, todos);
   const need = needAt(part.id, needs, tasks);
   const ids = taskAnchorIds(part, tasks);
-  const lit = useIsLit(ids);
+  const anchor = useId();
+  const lit = useIsLit(ids, anchor);
 
   // Restrained single --lit wash when supervision state changes on this subtask (Motion Director §6: 480ms opacity only).
   const verdictSig = `${part.todo?.supervision?.state ?? ""}:${part.todo?.supervision?.round ?? 0}`;
@@ -223,7 +224,7 @@ export function TreePartRow({ part, parent, tier, now, agent, lookup, freshDone,
 
   return (
     <div
-      className="ut-node"
+      className="ut-node ut-part-node"
       data-two-line={showMeta ? "" : undefined}
       data-faint={!freshDone && (tier === "done" || state === "done" || state === "undone") ? "" : undefined}
       data-waiting={tier === "wait" ? "" : undefined}
@@ -239,7 +240,7 @@ export function TreePartRow({ part, parent, tier, now, agent, lookup, freshDone,
         aria-current={isOn(part, agent) && !workerCurrent ? "true" : undefined}
         title={part.title}
         onClick={() => openTask(part.id, part.title)}
-        {...litBy(ids, "rail")}
+        {...litBy(ids, "rail", anchor)}
         className="ut-node-btn"
       >
         <span className="ut-node-head">
@@ -356,7 +357,7 @@ export function TreeGroupRow({ part, checker, parent, open, tier, counts, agent,
   const need = open ? needs.find(({ todo }) => todo?.id === part.id) : needAt(part.id, needs, tasks);
   // open, its parts stand for themselves; shut, it stands for them too, in the chat and under the pointer
   const ids = open ? [part.id] : taskAnchorIds(part, tasks);
-  const lit = useIsLit(ids);
+  const lit = useIsLit(ids, titled);
   const total = counts.done + counts.live + counts.needs + counts.failed + counts.waits;
   const end = over ? closedEnd(part) : total > 0 ? `${counts.done}/${total}` : "";
   const status = state === "needs" || counts.needs ? stateName("needs_you") : counts.failed ? t("cockpit.parts_failed", { count: counts.failed })
@@ -384,7 +385,7 @@ export function TreeGroupRow({ part, checker, parent, open, tier, counts, agent,
         title={[part.title, partWords(counts)].filter(Boolean).join("\n")}
         // what was lit while it stood for its parts goes out: open, they are their own rows
         onClick={() => { setLit(null); onToggle(); }}
-        {...litBy(ids, "rail")}
+        {...litBy(ids, "rail", titled)}
         className="ut-node-btn ut-node-btn-stack"
       >
         <span className="ut-node-head">
@@ -407,17 +408,19 @@ export function TreeGroupRow({ part, checker, parent, open, tier, counts, agent,
         )}
       </button>
       {need && <button type="button" data-ask aria-label={t("decisions.review")} title={t("decisions.review")} onClick={() => revealNeed(need.key)} className="ut-task-ask" />}
-      <button
-        type="button"
-        data-rail-task={part.id}
-        aria-label={t("cockpit.open_group")}
-        aria-describedby={titled}
-        title={t("cockpit.open_group")}
-        onClick={() => openTask(part.id, part.title)}
-        className="ut-node-action touch-hit"
-      >
-        <Icon name="chevronRight" size={12} />
-      </button>
+      <span className="ut-accessory">
+        <button
+          type="button"
+          data-rail-task={part.id}
+          aria-label={t("cockpit.open_group")}
+          aria-describedby={titled}
+          title={t("cockpit.open_group")}
+          onClick={() => openTask(part.id, part.title)}
+          className="ut-node-action touch-hit"
+        >
+          <Icon name="chevronRight" size={12} />
+        </button>
+      </span>
     </div>
   );
 }
@@ -446,20 +449,22 @@ export function FoldDots({ foldKey, marks, open, onToggle }: Fold) {
     if (standing.current) play(dot, [{ opacity: 0, transform: "scale(0.5)" }, { opacity: 1, transform: "scale(1)" }], { duration: 200, delay: HEAD_ANSWER_DELAY_MS, fill: "backwards" });
   };
   return (
-    <button type="button" data-rail-stop data-fold-dots={foldKey} aria-expanded={open} aria-label={words} title={words} onClick={onToggle} className="ut-fold-dots">
-      <span data-head-lit aria-hidden />
-      <span aria-hidden className="ut-fold-face">
-        <span data-dots="">
-          {shown.map((state) => {
-            const i = nth.get(state) ?? 0;
-            nth.set(state, i + 1);
-            return <i key={`${state}:${i}`} data-state={state} ref={arrive} />;
-          })}
-          {more > 0 && <span data-more="">+<RollCount value={more} delay={open ? 0 : HEAD_ANSWER_DELAY_MS} /></span>}
+    <span className="ut-accessory ut-fold-slot">
+      <button type="button" data-rail-stop data-fold-dots={foldKey} aria-expanded={open} aria-label={words} title={words} onClick={onToggle} className="ut-fold-dots touch-hit">
+        <span data-head-lit aria-hidden />
+        <span aria-hidden className="ut-fold-face">
+          <span data-dots="">
+            {shown.map((state) => {
+              const i = nth.get(state) ?? 0;
+              nth.set(state, i + 1);
+              return <i key={`${state}:${i}`} data-state={state} ref={arrive} />;
+            })}
+            {more > 0 && <span data-more="">+<RollCount value={more} delay={open ? 0 : HEAD_ANSWER_DELAY_MS} /></span>}
+          </span>
+          <span className="ut-fold-up"><Chevron open from="down" /></span>
         </span>
-        <span className="ut-fold-up"><Chevron open from="down" /></span>
-      </span>
-    </button>
+      </button>
+    </span>
   );
 }
 

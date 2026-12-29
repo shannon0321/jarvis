@@ -14,6 +14,9 @@
   --ut-x1: 35.5px;
   --ut-x2: 51.5px;
   --ut-x3: 67.5px;
+  --ut-root-padding: 8px;
+  --ut-socket-size: 24px;
+  --ut-mark-height: 22px;
   position: relative;
   isolation: isolate;
 }
@@ -51,11 +54,11 @@
 }
 
 /* Every tree unit sits above the ground so opaque plates (z:3) glide cleanly over rows (z:1) and trunks (z:2).
-   --ut-elbow-top is where its trunk turns into it (Glide reads it for the moving lines), --ut-stem-top where its own
-   children's stem starts: both set the middle of its first line. */
+   --ut-elbow-top is where its trunk turns into it (Glide reads it for the moving lines). The outgoing stem starts at
+   the foot of its mark, whose position comes from the row padding. */
 .ut-u {
   --ut-elbow-top: 10px;
-  --ut-stem-top: 28px;
+  --ut-row-padding: 6px;
   position: relative;
   z-index: 1;
 }
@@ -116,10 +119,10 @@
   pointer-events: none;
 }
 
-/* Root stem from bottom of root socket (34 px) down to the first child. */
+/* Root stem from the bottom of its socket down to the first child. */
 .ut-root-stem {
   position: absolute;
-  top: 34px;
+  top: calc(var(--ut-root-padding) + var(--ut-socket-size));
   bottom: 0;
   left: var(--ut-x0);
   border-left: 1px solid var(--ut-line);
@@ -129,7 +132,7 @@
 /* Stem from under a node's mark down to what it owns, through the free gutter beside its second line. */
 .ut-child-stem {
   position: absolute;
-  top: var(--ut-stem-top);
+  top: calc(var(--ut-row-padding) + var(--ut-mark-height));
   bottom: 0;
   left: var(--ut-stem-x, var(--ut-x1));
   border-left: 1px solid var(--ut-line);
@@ -196,17 +199,18 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  margin-inline: 4px;
+  gap: 4px;
+  margin-inline-end: 4px;
+  --ut-accessory-top: 5px;
 }
 
 .ut-root-row {
   display: flex;
   flex: 1;
   min-width: 0;
-  min-height: 44px;
   align-items: flex-start;
   gap: 10px;
-  padding: 10px 6px 6px 0;
+  padding: var(--ut-root-padding) 8px 8px 4px;
   border-radius: var(--radius-card);
   text-align: start;
   transition: background-color var(--dur-touch) var(--ease-out-strong);
@@ -216,8 +220,8 @@
   color: var(--accent-ink);
 }
 
-@media (hover: hover) {
-  .ut-root-row:is(button, a):hover {
+@media (hover: hover) and (pointer: fine) {
+  .ut-root-row:is(button, a):not([aria-current]):hover {
     background: var(--hover);
   }
 }
@@ -225,6 +229,10 @@
 .ut-root-row[aria-current="true"] {
   background: var(--side-on);
   box-shadow: var(--side-on-edge);
+}
+
+.ut-root-row:not([aria-current]):focus-visible {
+  background: var(--hover);
 }
 
 .ut-root-row:focus-visible {
@@ -235,8 +243,8 @@
   position: relative;
   z-index: 2;
   display: grid;
-  width: 24px;
-  height: 24px;
+  width: var(--ut-socket-size);
+  height: var(--ut-socket-size);
   flex: none;
   place-items: center;
   border: 1px solid var(--line-strong);
@@ -247,13 +255,18 @@
 
 .ut-more-btn {
   display: grid;
-  width: 44px;
-  height: 44px;
+  width: 26px;
+  height: 26px;
   place-items: center;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   color: var(--ink-3);
   opacity: 0.55;
   transition: opacity var(--dur-touch) var(--ease-out-strong), background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
+}
+
+.ut-more-btn:focus-visible {
+  background: var(--hover-2);
+  color: var(--ink);
 }
 
 .ut-more-btn:focus-visible,
@@ -261,7 +274,7 @@
   opacity: 1;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .ut-root-wrap:hover .ut-more-btn {
     opacity: 1;
   }
@@ -303,16 +316,11 @@
   display: block;
   width: 100%;
   min-width: 0;
-  padding: 6px 10px 6px 0;
+  padding: var(--ut-row-padding) 10px var(--ut-row-padding) 0;
   border-radius: 10px;
   text-align: start;
   color: var(--ink);
   transition: background-color var(--dur-touch) var(--ease-out-strong);
-}
-
-/* Room for the second line, which is its own button beside this one: 6 + 20 + 2 + 18 + 6 = 52 px. */
-.ut-node[data-two-line] > .ut-node-btn:not(.ut-node-btn-stack) {
-  padding-bottom: 26px;
 }
 
 .ut-node-btn-stack {
@@ -329,11 +337,14 @@
   color: var(--ink-2);
 }
 
-/* Pointing anywhere at a node lights all of it. */
-@media (hover: hover) {
-  .ut-node:not([data-current]):hover > .ut-node-btn {
+@media (hover: hover) and (pointer: fine) {
+  .ut-node:not([data-current]) > .ut-node-btn:hover {
     background: var(--hover);
   }
+}
+
+.ut-node:not([data-current]) > .ut-node-btn:focus-visible {
+  background: var(--hover);
 }
 
 .ut-node-btn:focus-visible {
@@ -360,7 +371,7 @@
 /* The mark's place, 2 px past the line below it: a child stem starts there, at rest and while Glide moves it. */
 .ut-node-mark {
   display: flex;
-  height: 22px;
+  height: var(--ut-mark-height);
   margin-block-end: -2px;
 }
 
@@ -374,27 +385,25 @@
   line-height: 1;
 }
 
-/* A subtask's second line, its own button for a mouse: it lies 5 px in from the node, its middle where a stacked
-   line's is (37 px). */
+/* The subtask title and its desktop shortcut occupy consecutive lines in normal flow. */
 .ut-node-meta {
-  position: absolute;
-  inset-block-end: 5px;
-  inset-inline: 20px 5px;
   display: flex;
-  height: 20px;
+  width: calc(100% - 16px);
+  min-height: 26px;
   min-width: 0;
   align-items: center;
   gap: 6px;
-  padding: 0 5px 0 4px;
-  border-radius: 6px;
+  margin-inline-start: 16px;
+  padding: 4px 8px;
+  border-radius: var(--radius-chip);
   text-align: start;
   font-size: var(--text-label);
   color: var(--ink-3);
   transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
 }
 
-@media (hover: hover) {
-  .ut-node-meta:hover {
+@media (hover: hover) and (pointer: fine) {
+  button.ut-node-meta:hover {
     background: var(--hover-2);
     color: var(--ink);
   }
@@ -405,6 +414,8 @@
 }
 
 .ut-node-meta:focus-visible {
+  background: var(--hover-2);
+  color: var(--ink);
   --focus-ring-offset: calc(var(--focus-ring-width) * -1);
 }
 
@@ -429,16 +440,6 @@
 .ut-node[data-group-node] > .ut-node-btn {
   flex: 1;
   padding-inline-end: 4px;
-}
-
-@media (hover: hover) {
-  .ut-node[data-group-node]:not([data-current]):hover {
-    background: var(--hover);
-  }
-
-  .ut-node[data-group-node]:not([data-current]):hover > .ut-node-btn {
-    background: none;
-  }
 }
 
 .ut-node[data-group-node] .ck-title {
@@ -469,13 +470,12 @@
   height: 26px;
   flex: none;
   place-items: center;
-  margin: 3px 4px 0 0;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   color: var(--ink-3);
   transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .ut-node-action:hover {
     background: var(--hover-2);
     color: var(--ink);
@@ -483,6 +483,8 @@
 }
 
 .ut-node-action:focus-visible {
+  background: var(--hover-2);
+  color: var(--ink);
   --focus-ring-offset: calc(var(--focus-ring-width) * -1);
 }
 
@@ -506,24 +508,29 @@
   opacity: 0;
 }
 
-@media (hover: hover) {
-  .ut-run-row:has(.ut-node:hover, .ut-fold-dots:hover) > .ut-divider,
-  .ut-run-row:has(.ut-node:hover, .ut-fold-dots:hover) + .ut-run-row > .ut-divider {
+@media (hover: hover) and (pointer: fine) {
+  .ut-run-row:has(.ut-node button:hover, .ut-fold-dots:hover) > .ut-divider,
+  .ut-run-row:has(.ut-node button:hover, .ut-fold-dots:hover) + .ut-run-row > .ut-divider {
     opacity: 0;
   }
 }
 
 .ut-task-ask {
   position: absolute;
-  top: 2px;
-  left: -6px;
+  top: 4px;
+  inset-inline-start: -4px;
   z-index: 2;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
 }
 
-@media (hover: hover) {
+.ut-task-ask:focus-visible {
+  --focus-ring-offset: calc(-1 * var(--focus-ring-width));
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
   .ut-task-ask:hover {
     background: color-mix(in srgb, var(--amber) 14%, transparent);
   }
@@ -550,7 +557,7 @@
   opacity: 0;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .ut-waits > li:has(button:hover)::before,
   .ut-waits > li:has(button:hover) + li::before {
     opacity: 0;
@@ -571,12 +578,6 @@
   }
 }
 
-/* A subtask's waiting line that only names whom it waits for: nothing to press, so no ground under the pointer. */
-div.ut-node-meta:hover {
-  background: none;
-  color: var(--ink-3);
-}
-
 /* ── Collaborating sub-agent (Axis 2 = 52 px under a subtask and in a single task; 68 px under a topic's; deeper with ↳) */
 .ut-collab-btn {
   position: relative;
@@ -586,7 +587,7 @@ div.ut-node-meta:hover {
   margin-inline-start: 60px;
   flex-direction: column;
   gap: 2px;
-  padding: 6px 10px 6px 0;
+  padding: var(--ut-row-padding) 10px var(--ut-row-padding) 0;
   border-radius: 10px;
   text-align: start;
   transition: background-color var(--dur-touch) var(--ease-out-strong);
@@ -602,8 +603,8 @@ div.ut-node-meta:hover {
   margin-inline-start: 44px;
 }
 
-@media (hover: hover) {
-  .ut-collab-btn:hover {
+@media (hover: hover) and (pointer: fine) {
+  .ut-collab-btn:not([aria-current]):hover {
     background: var(--hover);
   }
 }
@@ -611,6 +612,10 @@ div.ut-node-meta:hover {
 .ut-collab-btn[aria-current="true"] {
   background: var(--side-on);
   box-shadow: var(--side-on-edge);
+}
+
+.ut-collab-btn:not([aria-current]):focus-visible {
+  background: var(--hover);
 }
 
 .ut-collab-btn:focus-visible {
@@ -633,7 +638,6 @@ div.ut-node-meta:hover {
 
 .ut-worker {
   --ut-elbow-top: 14px;
-  --ut-stem-top: 32px;
 }
 
 .ut-worker[data-d="0"] > .ut-child-stem {
@@ -646,9 +650,8 @@ div.ut-node-meta:hover {
   column-gap: 8px;
   align-items: start;
   width: calc(100% - 32px);
-  min-height: 44px;
   margin-inline-start: 28px;
-  padding: 10px 8px 10px 0;
+  padding: var(--ut-row-padding) 8px var(--ut-row-padding) 0;
   border-radius: var(--radius-card);
   text-align: start;
   transition: background-color var(--dur-touch) var(--ease-out-strong);
@@ -677,8 +680,8 @@ div.ut-node-meta:hover {
   overflow-wrap: anywhere;
 }
 
-@media (hover: hover) {
-  .ut-member-btn:hover {
+@media (hover: hover) and (pointer: fine) {
+  .ut-member-btn:not([aria-current]):hover {
     background: var(--hover);
   }
 }
@@ -688,29 +691,42 @@ div.ut-node-meta:hover {
   box-shadow: var(--side-on-edge);
 }
 
+.ut-member-btn:not([aria-current]):focus-visible {
+  background: var(--hover);
+}
+
 .ut-member-btn:focus-visible {
   --focus-ring-offset: calc(var(--focus-ring-width) * -1);
 }
 
 /* A fold and the row it controls are separate targets. Only the row shrinks. */
-.ut-u:has(> .ut-fold-dots) {
+.ut-u:has(> .ut-fold-slot) {
   display: flex;
   align-items: flex-start;
+  gap: 4px;
+  --ut-accessory-top: 3px;
 }
 
-.ut-u:has(> .ut-fold-dots) > :is(.ut-node, .ut-member-btn) {
+.ut-u:has(> .ut-fold-slot) > :is(.ut-node, .ut-member-btn) {
   flex: 1;
   min-width: 0;
 }
 
-.ut-fold-dots {
-  position: relative;
+/* The slot reserves room for the coarse-pointer hit area without painting any of it. */
+.ut-accessory {
   display: grid;
   flex: none;
-  min-width: 44px;
-  min-height: 44px;
+  justify-items: center;
+  margin-block-start: var(--ut-accessory-top, 3px);
+}
+
+.ut-fold-dots {
+  display: grid;
+  min-width: 26px;
+  min-height: 26px;
   place-items: center;
-  border-radius: var(--radius-control);
+  padding-inline: 8px;
+  border-radius: 999px;
   color: var(--ink-3);
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
@@ -718,15 +734,13 @@ div.ut-node-meta:hover {
   transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
 }
 
+.ut-fold-dots[aria-expanded="false"] {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
 /* The same track holds the dots and the open chevron, so toggling never shifts the text. */
 .ut-fold-face {
   display: inline-grid;
-  padding-inline: 6px;
-  border-radius: 999px;
-}
-
-.ut-fold-dots[aria-expanded="false"] .ut-fold-face {
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 
 .ut-fold-face > * {
@@ -805,17 +819,15 @@ div.ut-node-meta:hover {
   transform: none;
 }
 
-@media (hover: hover) {
+.ut-fold-dots:focus-visible {
+  background: var(--hover-2);
+  color: var(--ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
   .ut-fold-dots:hover {
     background: var(--hover-2);
     color: var(--ink);
-  }
-
-  /* pointing at its dots lights the node too, as pointing anywhere at it does */
-  .ut-u:has(> .ut-fold-dots:hover) > .ut-node:not([data-current]) > .ut-node-btn,
-  .ut-u:has(> .ut-fold-dots:hover) > .ut-member-btn:not([aria-current]),
-  .ut-root-wrap:has(> .ut-fold-dots:hover) > .ut-root-row:not([aria-current]) {
-    background: var(--hover);
   }
 }
 
@@ -833,40 +845,41 @@ div.ut-node-meta:hover {
   transition-timing-function: var(--spring-settle);
 }
 
-/* Touch targets >= 44 px on coarse pointers: one line 12 + 20 + 12, two 8 + 20 + 2 + 18 + 8 = 56 px. */
-@media (hover: none), (pointer: coarse) {
+/* Full rows provide the touch area. Small controls expand invisibly into their own slots. */
+@media (pointer: coarse) {
+  .ut-accessory {
+    min-width: 44px;
+    margin-block-start: 9px;
+  }
+  .ut-tree {
+    --ut-root-padding: 12px;
+  }
+  .ut-member-btn {
+    min-height: 44px;
+  }
   .ut-u {
     --ut-elbow-top: 16px;
-    --ut-stem-top: 34px;
+    --ut-row-padding: 12px;
   }
   .ut-u:has(> [data-two-line]) {
     --ut-elbow-top: 12px;
-    --ut-stem-top: 30px;
+    --ut-row-padding: 8px;
   }
-  .ut-node:not([data-two-line]) > .ut-node-btn,
-  .ut-collab-btn:not([data-two-line]) {
-    padding-block: 12px;
+  .ut-u:has(> .ut-part-node[data-two-line], > .ut-member-btn) {
+    --ut-row-padding: 6px;
   }
-  .ut-node[data-two-line] > .ut-node-btn:not(.ut-node-btn-stack) {
-    padding-block: 8px 28px;
-  }
-  .ut-node-btn-stack,
-  .ut-collab-btn[data-two-line] {
-    padding-block: 8px;
-  }
-  /* DESIGN_SYSTEM.md 3.3: a finger has the one target, the whole node */
-  .ut-node-meta {
-    inset-block-end: 7px;
-    pointer-events: none;
-  }
+  /* A subtask has one target for a finger. The second line still accepts keyboard focus. */
+  .ut-node-meta,
   .ut-task-ask {
     pointer-events: none;
   }
-  .ut-node-action {
-    margin-top: 9px;
+  .ut-part-node[data-two-line] > .ut-node-btn {
+    position: static;
   }
-  .ut-node[data-two-line] > .ut-node-action {
-    margin-top: 5px;
+  .ut-part-node[data-two-line] > .ut-node-btn::after {
+    content: "";
+    position: absolute;
+    inset: 0;
   }
 }
 
@@ -889,38 +902,16 @@ div.ut-node-meta:hover {
   }
 }
 
-/* The active subtask can take several lines. Its metadata keeps the desktop shortcut. */
-.ut-node[data-two-line]:has(> .ut-node-btn[data-rail-task]) > .ut-node-btn {
-  padding-block-end: 0;
-}
-
-.ut-node[data-two-line]:has(> .ut-node-btn[data-rail-task]) .ut-node-head {
+/* Longer active titles and runtime facts wrap inside their own line. */
+.ut-part-node[data-two-line] .ut-node-head {
   height: auto;
   min-height: 20px;
   align-items: start;
 }
 
-.ut-node[data-two-line]:has(> .ut-node-btn[data-rail-task]) .ck-title,
+.ut-part-node[data-two-line] .ck-title,
 .ut-node-meta .ck-words,
 .ut-node-meta-line:not([data-group-parts]) .ck-words {
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.ut-node:has(> .ut-node-btn[data-rail-task]) > .ut-node-meta {
-  position: static;
-  height: auto;
-  min-height: 44px;
-  margin-inline: 24px 6px;
-  padding: 0;
-  max-width: calc(100% - 30px);
-}
-
-@media (hover: none), (pointer: coarse) {
-  .ut-node:has(> .ut-node-btn[data-rail-task]) > .ut-node-meta {
-    min-height: 26px;
-    padding-block: 2px 6px;
-  }
-  .ut-node[data-two-line] > .ut-node-btn[data-rail-task] { position: static; }
-  .ut-node[data-two-line] > .ut-node-btn[data-rail-task]::after { content: ""; position: absolute; inset: 0; }
 }

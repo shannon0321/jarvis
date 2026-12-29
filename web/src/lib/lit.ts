@@ -3,13 +3,13 @@
 import { useSyncExternalStore, type FocusEvent, type PointerEvent } from "react";
 
 export type LitSource = "chat" | "rail";
-export interface Lit { ids: readonly string[]; from: LitSource }
+export interface Lit { ids: readonly string[]; from: LitSource; anchor?: string }
 
 let lit: Lit | null = null;
 const listeners = new Set<() => void>();
 
 export function setLit(next: Lit | null) {
-  if (next === lit || next && lit && next.from === lit.from && next.ids.join() === lit.ids.join()) return;
+  if (next === lit || next && lit && next.from === lit.from && next.anchor === lit.anchor && next.ids.join() === lit.ids.join()) return;
   lit = next;
   for (const listener of listeners) listener();
 }
@@ -29,17 +29,20 @@ const current = () => lit;
 
 export const useLit = () => useSyncExternalStore(subscribe, current, current);
 
-export function useIsLit(id: string | readonly string[] | undefined): boolean {
-  const read = () => lit !== null && (typeof id === "string" ? lit.ids.includes(id) : Boolean(id?.some((task) => lit?.ids.includes(task))));
+/** A control with its own hover and focus treatment can leave its own highlight to CSS. */
+export function useIsLit(id: string | readonly string[] | undefined, ownAnchor?: string): boolean {
+  const read = () => lit !== null && (ownAnchor === undefined || lit.anchor !== ownAnchor) &&
+    (typeof id === "string" ? lit.ids.includes(id) : Boolean(id?.some((task) => lit?.ids.includes(task))));
   return useSyncExternalStore(subscribe, read, read);
 }
 
 /** The handlers of an element that stands for these tasks. A finger does not hover; the keyboard's focus lights too. */
-export function litBy(ids: readonly string[], from: LitSource) {
+export function litBy(ids: readonly string[], from: LitSource, anchor?: string) {
+  const light = () => setLit(ids.length ? { ids, from, anchor } : null);
   return {
-    onPointerEnter: (e: PointerEvent) => { if (e.pointerType !== "touch") setLit(ids.length ? { ids, from } : null); },
+    onPointerEnter: (e: PointerEvent) => { if (e.pointerType !== "touch") light(); },
     onPointerLeave: () => setLit(null),
-    onFocus: (e: FocusEvent<HTMLElement>) => { if (e.target.matches(":focus-visible")) setLit(ids.length ? { ids, from } : null); },
+    onFocus: (e: FocusEvent<HTMLElement>) => { if (e.target.matches(":focus-visible")) light(); },
     onBlur: () => setLit(null),
   };
 }
