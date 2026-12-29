@@ -155,7 +155,43 @@ describe("本地优先启动", () => {
     await advanceDelivery(0);
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(getState().launches[id]).toMatchObject({ phase: "failed", uncertain: true });
-    expect(getState().launches[id].startOpId).not.toBe(startOpId);
+    expect(getState().launches[id].startOpId).toBe(startOpId);
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    fetcher.mockResolvedValueOnce(response({ session })).mockResolvedValueOnce(response({}));
+    await deliverLaunch(id);
+    expect(fetcher.mock.calls[2][1].headers.get("X-Persona-Op-Id")).not.toBe(startOpId);
+    expect(getState().launches[id].phase).toBe("ready");
+  });
+
+  it.each([{ delivered: "unknown" }, { delivered: "yes" }, { created: true }])("never changes start operations on ambiguous delivery %j", async (data) => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ ...data, error: "ambiguous", code: "codex_needs_prompt" }, 409));
+    vi.stubGlobal("fetch", fetcher);
+    const id = launchAgent(input);
+    const { startOpId, startPromptOpId, messageId } = getState().launches[id];
+    await advanceDelivery(0);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(getState().launches[id]).toMatchObject({ phase: "failed", uncertain: true, startOpId, startPromptOpId, messageId });
+  });
+
+  it("repeats only the inline operation after a legacy refusal and a lost reply", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ code: "codex_needs_prompt", delivered: "none", error: "prompt" }, 409))
+      .mockRejectedValue(new TypeError("network"));
+    vi.stubGlobal("fetch", fetcher);
+    const id = launchAgent({ ...input, effort: "high" });
+    const { startOpId, startPromptOpId, messageId } = getState().launches[id];
+    expect(new Set([startOpId, startPromptOpId, messageId]).size).toBe(3);
+    await advanceDelivery(OP_RETRY_MS + 5000);
+    expect(getState().launches[id]).toMatchObject({ phase: "failed", repeatOnly: true });
+    fetcher.mockResolvedValueOnce(response({ session }));
+    await deliverLaunch(id);
+    expect(getState().launches[id].phase).toBe("ready");
+    expect(fetcher.mock.calls[0][1].headers.get("X-Persona-Op-Id")).toBe(startOpId);
+    for (const [url, request] of fetcher.mock.calls.slice(1)) {
+      expect(url).toBe("/api/v1/sessions");
+      expect(request.headers.get("X-Persona-Op-Id")).toBe(startPromptOpId);
+      expect(request.body).toBe(fetcher.mock.calls[1][1].body);
+      expect(JSON.parse(request.body)).toMatchObject({ prompt: input.text });
+    }
   });
 
   it("clears optimistic images only after matching transcript content arrives", async () => {

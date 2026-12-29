@@ -19,10 +19,12 @@ func (b *BusHub) agentRequest(ctx context.Context, s *Service, method string, de
 		if err != nil {
 			return nil, err
 		}
-		if *note != "" {
-			return map[string]any{"params": params, "launcher_note": *note}, nil
+		ack := assistantwire.StartReady
+		resume, _ := params["resume_session_id"].(string)
+		if pending, _ := params["async"].(bool); pending && resume == "" {
+			ack = assistantwire.StartPending
 		}
-		return map[string]any{"params": params}, nil
+		return assistantwire.AgentStartReply{Params: params, LauncherNote: *note, Ack: ack}, nil
 	default: // MethodAgentResumeParams
 		var p AgentResumeParams
 		if err := decode(&p); err != nil {

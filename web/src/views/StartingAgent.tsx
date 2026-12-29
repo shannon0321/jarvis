@@ -29,7 +29,6 @@ export function StartingAgent({ launch }: { launch: AgentLaunch }) {
     if (launch.phase === "ready" && launch.session) navigate({ name: "session", mid: launch.machineId, sid: launch.session.session_id }, true);
   }, [launch]);
   const retry = () => {
-    if (launch.uncertain && !confirm(launch.session ? t("startingagent.resend_confirm") : t("startingagent.restart_confirm"))) return;
     // the model and effort were picked for the launcher it had: another launcher starts with its own
     const other = launcher.trim() !== launch.launcher;
     if (editable) putLaunch({ ...launch, text: text.trim(), launcher: launcher.trim(), outgoing: undefined,

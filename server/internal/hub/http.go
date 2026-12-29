@@ -1117,15 +1117,6 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 			return
 		}
 	}
-	inferredAgentType := p.AgentType == ""
-	if p.AgentType == "" {
-		for _, launcher := range m.cfg.Launchers {
-			if launcher.Name == p.Launcher {
-				p.AgentType = launcher.AgentType
-				break
-			}
-		}
-	}
 	if p.AgentType != "" && !agentTypeRe.MatchString(p.AgentType) {
 		writeErr(w, http.StatusBadRequest, errors.New("unsupported agent type"))
 		return
@@ -1141,15 +1132,12 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	if strings.TrimSpace(p.Prompt) != "" {
 		p.Images = append(p.Images, handoffImages...)
 	}
-	async := startsAsync(p.Async, p.ResumeSessionID, p.Launcher, p.AgentType, m.announces(nodeproto.RuntimeAsyncStart)) && !desktopStartLauncher(p.Launcher)
 	parent := r.Context()
 	if r.Header.Get("X-Persona-Op-Id") != "" {
 		// Finish an accepted start even if its HTTP response is lost; client_ops records the outcome.
 		parent = context.WithoutCancel(parent)
 	}
 	startedAt := time.Now()
-	ctx, cancel := context.WithDeadline(parent, startedAt.Add(startBudgetForLauncher(async, p.Launcher)))
-	defer cancel()
 	var res struct {
 		Session      proto.Session `json:"session"`
 		LauncherNote string        `json:"launcher_note,omitempty"` // a default it lacks gave way to another (#4661)
@@ -1169,8 +1157,9 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		params["resume_delegated"] = true
 	}
 	// The manager says what it runs on (Models › Agents, a model picked for this start; agents_link.go).
-	note, err := h.agentStartParams(ctx, m, params, "")
-	cancel()
+	resolve, done := context.WithDeadline(parent, startedAt.Add(startResolutionLimit))
+	start, err := h.agentStartParams(resolve, m, params)
+	done()
 	if err != nil {
 		var refused *startRefused
 		if errors.As(err, &refused) {
@@ -1180,34 +1169,18 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		callErr(w, err) // 503 assistant_offline without the manager (the machine is its to reach), else 502
 		return
 	}
-	// Defaults and fallback launchers are resolved by the manager. Use what will actually run for both the node's
-	// acknowledgement mode and the total start budget, without retaining the shorter resolution deadline.
-	resolvedLauncher, _ := params["launcher"].(string)
-	resolvedAgent, _ := params["agent_type"].(string)
-	if inferredAgentType && resolvedLauncher != p.Launcher && resolvedAgent == p.AgentType {
-		resolvedAgent = "" // a fallback must not inherit the originally requested launcher's inferred type
-		delete(params, "agent_type")
-	}
-	if resolvedAgent == "" {
-		for _, configured := range m.cfg.Launchers {
-			if configured.Name == resolvedLauncher && configured.AgentType != "" {
-				resolvedAgent = configured.AgentType
-				params["agent_type"] = resolvedAgent
-				break
-			}
-		}
-	}
+	params = start.Params
 	if handoff {
+		resolvedLauncher, _ := params["launcher"].(string)
 		if resolvedLauncher != p.Launcher {
 			writeErr(w, http.StatusConflict, i18n.Err("hub-context_handoff.launcher_missing"))
 			return
 		}
 		params["require_launcher"] = true
 	}
-	askedAsync, _ := params["async"].(bool)
-	async = startsAsync(askedAsync, p.ResumeSessionID, resolvedLauncher, resolvedAgent, m.announces(nodeproto.RuntimeAsyncStart)) && !desktopStartLauncher(resolvedLauncher)
+	async := start.Ack == assistantwire.StartPending
 	params["async"] = async
-	ctx, cancel = context.WithDeadline(parent, startedAt.Add(startBudgetForLauncher(async, resolvedLauncher)))
+	ctx, cancel := context.WithDeadline(parent, startedAt.Add(startBudget(start.Ack)))
 	defer cancel()
 	// An extension's token resumes a conversation its computer lists outside the health space, or one it does not
 	// list that the computer checks (extensionResume, #10941). Decided last, once every check that holds for any id
@@ -1268,7 +1241,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 			res.Session.Todo = &proto.TodoRef{ID: p.TodoID, Title: linked.Title}
 		}
 	}
-	res.LauncherNote = note
+	res.LauncherNote = start.LauncherNote
 	writeJSON(w, res)
 }
 
@@ -1301,22 +1274,6 @@ func (h *Hub) startEnded(mid, resume string, params map[string]any, err error) {
 		}
 	}
 	h.asstOf(h.machineOwner(mid)).notify(assistantwire.EventStartEnded, r)
-}
-
-// startBudget is how long a start may take: one acknowledged before the session is ready a moment, one answered only
-// after startup (a sync one, Codex, a compatible CLI) as long as a busy machine needs.
-func startBudget(async bool) time.Duration {
-	if async {
-		return 15 * time.Second
-	}
-	return 100 * time.Second
-}
-
-func startBudgetForLauncher(async bool, launcher string) time.Duration {
-	if desktopStartLauncher(launcher) {
-		return 3 * time.Minute // seed (30s), import (15s), and first message (up to 2m)
-	}
-	return startBudget(async)
 }
 
 // ---- WebSocket ----

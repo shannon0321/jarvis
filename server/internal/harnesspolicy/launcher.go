@@ -20,6 +20,18 @@ func NamedCLI(name string) string {
 	return e.ID
 }
 
+// CanStartPending reports whether the node can reserve this launcher's session ID
+// before startup. A terminal can do this for Claude even before runtime_async_start_v1.
+// Older launcher lists identify desktop imports only by their reserved names.
+func CanStartPending(l proto.Launcher, runtimeAsync bool) bool {
+	if AppLauncherSource(l.Source) || l.Source == proto.SourceClaudeDesktop ||
+		l.Name == "claude-desktop" || l.Name == "codex-app" {
+		return false
+	}
+	engine, builtin := EngineOf(LauncherCLI(l))
+	return builtin && (runtimeAsync || engine.ID == "claude" && l.Source != engine.ID)
+}
+
 // DescribeLauncher is what the sessions launcher l starts can do: its engine's declaration (Harness) with what the row
 // itself says of a runtime's launcher. personaMCP: they have Persona's MCP tools of their own.
 func DescribeLauncher(l proto.Launcher, personaMCP bool) *proto.HarnessCapabilities {

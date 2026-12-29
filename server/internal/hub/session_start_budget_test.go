@@ -17,14 +17,17 @@ import (
 )
 
 func TestDesktopCreationBudgetIncludesImportAndFirstMessage(t *testing.T) {
+	m := &Machine{}
 	for _, launcher := range []string{"claude-desktop", "codex-app"} {
 		for _, async := range []bool{true, false} {
-			if budget := startBudgetForLauncher(async, launcher); budget < 165*time.Second {
+			ack := m.legacyStartAck(map[string]any{"launcher": launcher, "async": async})
+			if budget := startBudget(ack); budget-startResolutionLimit <= 165*time.Second {
 				t.Fatalf("%s async=%v: budget %s cannot complete native creation", launcher, async, budget)
 			}
 		}
 	}
-	if got := startBudgetForLauncher(true, "claude"); got != startBudget(true) {
+	ack := m.legacyStartAck(map[string]any{"launcher": "claude", "async": true})
+	if got := startBudget(ack); got != 15*time.Second {
 		t.Fatalf("ordinary async startup budget changed: %s", got)
 	}
 }
@@ -161,7 +164,7 @@ func TestSessionStartResolvedSyncKeepsNameAndCompletion(t *testing.T) {
 					t.Errorf("fallback retained old inferred type: %+v", params)
 				}
 				deadline, ok := ctx.Deadline()
-				if resolved := <-resolvedAt; !ok || deadline.After(resolved.Add(100*time.Second)) || time.Until(deadline) < 85*time.Second {
+				if resolved := <-resolvedAt; !ok || deadline.After(resolved.Add(startBudget(assistantwire.StartReady))) || time.Until(deadline) < 180*time.Second {
 					t.Errorf("deadline %s should use the original start time and resolved synchronous budget", deadline)
 				}
 				return nil
@@ -184,6 +187,7 @@ func TestSessionStartResolvedSyncKeepsNameAndCompletion(t *testing.T) {
 		})
 	}
 }
+
 func TestSessionStartAgyUsesSynchronousBudget(t *testing.T) {
 	for _, tc := range []struct {
 		name, requested, resolved, agent string
@@ -192,7 +196,8 @@ func TestSessionStartAgyUsesSynchronousBudget(t *testing.T) {
 	}{
 		{"named launcher", "agy", "agy", "", 20 * time.Second, true},
 		{"manager resolved launcher", "", "agy-wrapper", "agy", 99 * time.Second, true},
-		{"manager resolved launcher times out", "", "agy-wrapper", "agy", 101 * time.Second, false},
+		{"slow native handshake and cleanup", "", "agy-wrapper", "agy", 149 * time.Second, true},
+		{"manager resolved launcher times out", "", "agy-wrapper", "agy", 196 * time.Second, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -223,6 +228,8 @@ func TestSessionStartAgyUsesSynchronousBudget(t *testing.T) {
 					if err := json.Unmarshal(raw, &p); err != nil {
 						return nil, err
 					}
+					// Time spent resolving counts toward the one deadline.
+					time.Sleep(14 * time.Second)
 					p.Params["launcher"] = tc.resolved
 					if tc.agent != "" {
 						p.Params["agent_type"] = tc.agent
@@ -254,8 +261,8 @@ func TestSessionStartAgyUsesSynchronousBudget(t *testing.T) {
 				if (w.Code == http.StatusOK) != tc.wantOK {
 					t.Fatalf("start after %s = %d %s", time.Since(startedAt), w.Code, w.Body)
 				}
-				if elapsed := time.Since(startedAt); !tc.wantOK && elapsed != 100*time.Second {
-					t.Fatalf("start timed out after %s, want 100s", elapsed)
+				if elapsed := time.Since(startedAt); !tc.wantOK && elapsed != 195*time.Second {
+					t.Fatalf("start timed out after %s, want 195s", elapsed)
 				}
 			})
 		})

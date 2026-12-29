@@ -366,7 +366,7 @@ describe("inline-first-prompt text starts (#1842)", () => {
     await click(t("newagent.start")); await tick();
     expect(starts()).toHaveLength(1);
     expect(starts()[0].body).toMatchObject({ launcher: "work", agent_type: "agy", prompt: "Inspect the project" });
-    expect(starts()[0].body).not.toHaveProperty("async");
+    expect(starts()[0].body).toHaveProperty("async", true);
     expect(messages()).toHaveLength(0);
   });
 });
@@ -431,7 +431,7 @@ it.each([false, true])("creates an inline session with its first attachment (ima
   expect(starts()).toHaveLength(1);
   expect(starts()[0].body).toMatchObject({ launcher: "work", agent_type: "agy" });
   expect(starts()[0].body).not.toHaveProperty("host");
-  expect(starts()[0].body).not.toHaveProperty("async");
+  expect(starts()[0].body).toHaveProperty("async", true);
   if (image) {
     expect(starts()[0].body?.images).toEqual([{ mime: "image/png", data: "AQID" }]);
     expect(starts()[0].body).not.toHaveProperty("prompt");

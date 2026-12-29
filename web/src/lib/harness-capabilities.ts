@@ -177,9 +177,3 @@ export function terminalAliasCandidates(rows: readonly Session[], sid: string): 
 export function companionModelHost(s: Session): "agy" | undefined {
   return s.source_kind === "runtime" && s.source_instance_id === "agy" ? "agy" : undefined;
 }
-
-export function inlineLaunchBehavior(agent: string | undefined, launcher: string) {
-  return {
-    asyncStart: agent === "codex" && launcher !== "codex-app",
-  };
-}

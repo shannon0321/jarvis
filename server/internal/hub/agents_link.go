@@ -86,38 +86,30 @@ func (h *Hub) managerConnected() {
 	}
 }
 
-// agentStartParams has the manager fill in params, an Agent the app starts on m (POST /api/v1/sessions): what it runs
-// on (Models › Agents, the launcher / model / effort picked for this start over it) and, from nameFrom when it is not
-// "", its tab's name. An error is the start's refusal (*startRefused, the app's to see: 400), errManagerOffline (the
-// manager is not connected after waiting for it while the hub starts, and without it nothing reaches the machine:
-// 503), or the manager's failure to answer (502). note is the manager's word that a default the computer lacks gave
-// way to another launcher (#4661), for the app.
-func (h *Hub) agentStartParams(ctx context.Context, m *Machine, params map[string]any, nameFrom string) (note string, err error) {
-	var res struct {
-		Params       map[string]any `json:"params"`
-		LauncherNote string         `json:"launcher_note"`
-	}
-	err = errBusOffline
+// agentStartParams resolves the app's start on the machine's manager before
+// the hub chooses the deadline for session.start.
+func (h *Hub) agentStartParams(ctx context.Context, m *Machine, params map[string]any) (assistantwire.AgentStartReply, error) {
+	var res assistantwire.AgentStartReply
+	err := errBusOffline
 	if owner := h.machineOwner(m.cfg.ID); h.waitManagerOf(ctx, owner) {
 		err = h.asstOf(owner).call(ctx, assistantwire.MethodAgentStartParams, assistantwire.AgentStartParams{MachineID: m.cfg.ID,
-			Params: params, NameFrom: nameFrom, Lang: string(h.contextLang(ctx))}, &res)
+			Params: params, Lang: string(h.contextLang(ctx))}, &res)
 	}
 	var re *rpc.Error
 	switch {
 	case err == nil:
-		if res.Params != nil {
-			clear(params)
-			for k, v := range res.Params {
-				params[k] = v
-			}
+		if res.Params == nil {
+			res.Params = params
 		}
-		return res.LauncherNote, nil
+		if res.Ack == "" {
+			res.Ack = m.legacyStartAck(res.Params)
+		}
 	case errors.As(err, &re) && re.Code == assistantwire.CodeBadRequest:
-		return "", &startRefused{re.Message}
+		err = &startRefused{re.Message}
 	case errors.Is(err, errBusOffline):
-		return "", fmt.Errorf("%s: %w", m.cfg.ID, errManagerOffline)
+		err = fmt.Errorf("%s: %w", m.cfg.ID, errManagerOffline)
 	}
-	return "", err
+	return res, err
 }
 
 // startRefused is the manager's refusal of a start (the request itself is wrong: 400).

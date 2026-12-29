@@ -1,5 +1,3 @@
-import { inlineLaunchBehavior } from "./harness-capabilities";
-import { desktopLauncherSource } from "./desktop-start";
 import { itemHeaders } from "./manager-choice";
 // Loaded only when a launch is delivered, after the local conversation has painted.
 import { t } from "../i18n";
@@ -10,18 +8,22 @@ import { contextError } from "./context-errors";
 import { withFiles } from "./composer-files";
 import type { AttachedFile } from "./timeline-types";
 import { imageLimitsFor, MAX_PICTURE_SOURCE, pictureRoom } from "./image-limits";
-import { uuid } from "./format";
 import { toast } from "./toast";
 import { launchHasFirstTurn } from "./launch-handoff";
 import { apiOp } from "./ops";
 import { href, navigate } from "./router";
 import { getState, putLaunch, upsertSession } from "./store";
 import { ultracodeErrorText, ultracodeRefused } from "./ultracode";
-import type { AgentLaunch } from "./new-agent";
+import { launchOpIds, type AgentLaunch } from "./new-agent";
 import type { Session } from "./types";
 
-function launchOpIds() {
-  return { startOpId: uuid(), startPromptOpId: uuid(), messageId: uuid() };
+// Older nodes could refuse an empty start before allocating a session.
+// A lost or partial creation must never turn into a second creation.
+function promptRefusal(e: unknown) {
+  if (!(e instanceof ApiError) || e.status !== 409 || e.body.created || e.body.session_id ||
+      (e.body.delivered !== undefined && e.body.delivered !== "none")) return;
+  if (e.code === "codex_needs_prompt") return "legacy";
+  if (e.code === "work_prompt_required") return "required";
 }
 
 /** One step of a start under its op id. A repeat can come back 202: the first try still running (ask again; the hub
@@ -41,6 +43,7 @@ async function launchOp<T>(path: string, opId: string, signal: AbortSignal, json
 export async function deliverLaunch(id: string, clearDraft?: string) {
   let launch: AgentLaunch = getState().launches[id];
   if (!launch || (launch.phase !== "failed" && launch.phase !== "creating")) return;
+  if (launch.uncertain && !confirm(launch.session ? t("startingagent.resend_confirm") : t("startingagent.restart_confirm"))) return;
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), 240_000);
   const update = (patch: Partial<AgentLaunch>) => {
@@ -48,7 +51,8 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
     if (getState().launches[id]) putLaunch(launch);
   };
   const hasFirstTurn = launchHasFirstTurn(launch);
-  update({ phase: launch.session ? "uploading" : "creating", error: undefined, uncertain: false, clearable: undefined, draft: undefined });
+  update({ phase: launch.session ? "uploading" : "creating", error: undefined, uncertain: false, clearable: undefined, draft: undefined,
+    ...(launch.uncertain && { ...launchOpIds(), promptSentAt: undefined }) });
   try {
     const imageBytes = launch.attachments.filter((a) => a.mime.startsWith("image/")).reduce((total, a) => total + Math.ceil(a.file.size / 3) * 4, 0);
     if (imageBytes + new TextEncoder().encode(launch.text).byteLength > 31 * 1024 * 1024) throw new Error(t("lib-new-agent.attachments_too_large_start"));
@@ -105,42 +109,37 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
       return outgoing;
     };
     if (!launch.session) {
-      // Some launchers need the first input with creation. A capable Codex can also open a waiting conversation.
-      const startWithPrompt = async () => {
-        const behavior = inlineLaunchBehavior(launch.agentType, launch.launcher);
+      const create = async (): Promise<Session> => {
+        if (!launch.inlinePrompt) {
+          try {
+            const r = await launchOp<{ session: Session }>("/sessions", launch.startOpId, controller.signal, {
+              ...target, effort: launch.effort || undefined, async: true,
+              ultracode: launch.ultracode === true ? true : undefined, name_hint: launch.nameHint ?? (launch.text || undefined),
+            }, headers);
+            return r.session;
+          } catch (e) {
+            if (promptRefusal(e) !== "legacy") throw e;
+            update({ inlinePrompt: "legacy" });
+          }
+        }
         const out = launch.attachments.length ? await prepareOutgoing() : { text: launch.text, images: [] };
         if (!getState().launches[id]) controller.abort();
         controller.signal.throwIfAborted();
         update({ phase: "creating" });
-        let r: { session: Session };
+        const legacy = launch.inlinePrompt === "legacy";
         try {
-          r = await launchOp<{ session: Session }>("/sessions", launch.startPromptOpId, controller.signal, {
+          const r = await launchOp<{ session: Session }>("/sessions", launch.startPromptOpId, controller.signal, {
             ...target, name_hint: launch.nameHint, prompt: out.text || undefined, images: out.images.length ? out.images : undefined,
-            async: behavior.asyncStart || undefined,
-            effort: launch.inlinePrompt && launch.effort || undefined,
+            ...(!legacy && { async: true, effort: launch.effort || undefined }),
           }, headers);
+          update({ outgoing: { text: "", images: [] } });
+          return r.session;
         } catch (e) {
-          if (!out.text && !out.images.length && e instanceof ApiError && (e.code === "codex_needs_prompt" || e.code === "work_prompt_required")) throw new Error(t("lib-new-agent.launcher_needs_text"));
+          if (!out.text && !out.images.length && promptRefusal(e)) throw new Error(t("lib-new-agent.launcher_needs_text"));
           throw e;
         }
-        update({ outgoing: { text: "", images: [] } });
-        return r.session;
       };
-      let session: Session;
-      if (launch.inlinePrompt) {
-        session = await startWithPrompt();
-      } else {
-        try {
-          const r = await launchOp<{ session: Session }>("/sessions", launch.startOpId, controller.signal, {
-            ...target, effort: launch.effort || undefined,
-            ultracode: launch.ultracode === true ? true : undefined, async: !desktopLauncherSource(launch.launcher), name_hint: launch.nameHint ?? (launch.text || undefined),
-          }, headers);
-          session = r.session;
-        } catch (e) {
-          if (!(e instanceof ApiError) || e.code !== "codex_needs_prompt") throw e;
-          session = await startWithPrompt();
-        }
-      }
+      const session = await create();
       if (!getState().launches[id]) return;
       update({ session, ...(hasFirstTurn ? { handoffAt: Date.now() } : {}) });
       upsertSession(session);
@@ -167,8 +166,7 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
     const creating = phase === "creating";
     // Native creation succeeded before import or first-message delivery failed. Keep its identity so Retry can only
     // send to this session; another session.start would create a second native conversation.
-    const partial = creating && e instanceof ApiError && e.body.created === true && typeof e.body.session_id === "string" && e.body.session_id.trim()
-      && desktopLauncherSource(launch.launcher) ? e.body : undefined;
+    const partial = creating && e instanceof ApiError && e.body.created === true && typeof e.body.session_id === "string" && e.body.session_id.trim() ? e.body : undefined;
     if (partial) {
       const recovered = partial.session && typeof partial.session === "object" ? partial.session as Partial<Session> : {};
       update({ session: { title: launch.text.split("\n")[0] || t("startingagent.title"), cwd: launch.cwd, status: "unknown", ...recovered,
@@ -179,11 +177,11 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
     const gap = isTransient(e) || isAbort(e);
     // the hub answered that it doesn't know, and its receipt would say so again: going on takes new ids and the person's word
     const uncertain = partial ? Boolean((launch.text || launch.attachments.length) && partial.first_message_delivered !== "none")
-      : (creating || sending) && !gap && e instanceof ApiError && (e.body.delivered === "unknown" || (e.status >= 500 && e.body.delivered !== "none"));
+      : (creating || sending) && !gap && e instanceof ApiError && (e.body.delivered === "unknown" || e.body.delivered === "yes" || e.body.created === true || (e.status >= 500 && e.body.delivered !== "none"));
     // the hub won't start it with ultracode here (an old node, a CLI or engine that can't take it): asking again would
     // get the same answer, so "Retry" starts it without, and the card says so (#3428)
     const noUltracode = creating && launch.ultracode === true && ultracodeRefused(e);
-    update({ phase: "failed", handoffAt: undefined, uncertain, repeatOnly: creating && gap, ...(gap ? {} : { ...launchOpIds(), promptSentAt: undefined }),
+    update({ phase: "failed", handoffAt: undefined, uncertain, repeatOnly: creating && gap, ...(gap || uncertain ? {} : { ...launchOpIds(), promptSentAt: undefined }),
       ...(noUltracode ? { ultracode: undefined } : {}),
       error: noUltracode ? t("ultracode.start_refused", { error: ultracodeErrorText(e) }) : t(creating ? "lib-new-agent.start_failed" : sending ? "lib-new-agent.first_message_failed" : "lib-new-agent.attachments_failed", { error: creating ? contextError(e) : errorText(e) }),
       clearable: e instanceof ApiError && e.code === "input_draft" && typeof e.body.clearable === "string" ? e.body.clearable : undefined,

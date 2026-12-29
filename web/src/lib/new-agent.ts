@@ -30,8 +30,8 @@ export interface AgentLaunch {
   displayLauncher?: string;
   displayEngine?: string;
   displayModel?: string;
-  /** Start with the first message when this harness takes it as part of creation. */
-  inlinePrompt?: boolean;
+  /** A legacy refusal selects the synchronous inline operation for all repeats of this attempt. */
+  inlinePrompt?: boolean | "legacy";
   /** Picked in "New agent" for this start only (launcher-models.ts startPicks); none: the launcher's own. */
   model?: string;
   effort?: string;
@@ -59,7 +59,7 @@ export interface AgentLaunch {
   /** The body of a shell_waiting refusal it failed with: the question the start's tab stopped on, answered from the
    *  launch's page (lib/start-continue.ts). */
   shellWaiting?: Record<string, unknown>;
-  /** The start's op id (the hub does it once per id); `startPromptOpId` is for the Codex start with a first message. */
+  /** The start's op id (the hub does it once per id); `startPromptOpId` is for creation with a first message. */
   startOpId: string;
   startPromptOpId: string;
   /** The first message's client_msg_id, its op id too. */
@@ -89,7 +89,7 @@ export function launchAgent(input: Pick<AgentLaunch, "todoId" | "todoRevision" |
 }
 
 /** Fresh op ids: the hub keeps its answer to an id, so a try after a refusal needs new ones (a gap keeps the old ones). */
-function launchOpIds() {
+export function launchOpIds() {
   return { startOpId: uuid(), startPromptOpId: uuid(), messageId: uuid() };
 }
 

@@ -93,7 +93,7 @@ it("retries the same valid snapshot inline without an ordinary first message", a
   const body = JSON.parse(fixture.starts()[0][1]!.body as string);
   expect(body).toMatchObject({ launcher: "work", agent_type: "agy", prompt: "Original task" });
   expect(body).not.toHaveProperty("host");
-  expect(body).not.toHaveProperty("async");
+  expect(body).toHaveProperty("async", true);
   expect(fixture.fetcher.mock.calls.filter(([url]) => url.endsWith("/messages"))).toHaveLength(0);
 });
 

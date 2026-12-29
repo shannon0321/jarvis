@@ -29,12 +29,12 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("Codex App creation and recovery", () => {
-  it("requests the synchronous startup budget", async () => {
+  it("lets the manager select synchronous import", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(response({ session: { ...session, machine_id: "desktop" } }));
     vi.stubGlobal("fetch", fetcher);
     launchAgent({ ...input, text: "" });
     await advanceDelivery(0);
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ launcher: "codex-app", async: false });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ launcher: "codex-app", async: true });
   });
 
   it("retains supported start choices and handoff state", async () => {
@@ -42,7 +42,7 @@ describe("Codex App creation and recovery", () => {
     vi.stubGlobal("fetch", fetcher);
     const id = launchAgent({ ...input, model: "selected-model", effort: "high", permissionMode: "plan", nameHint: "Review project" });
     await advanceDelivery(0);
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ launcher: "codex-app", async: false, model: "selected-model", effort: "high", permission_mode: "plan", name_hint: "Review project" });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ launcher: "codex-app", async: true, model: "selected-model", effort: "high", permission_mode: "plan", name_hint: "Review project" });
     expect(getState().launches[id]).toMatchObject({ phase: "ready" });
     expect(getState().launches[id].handoffAt).toEqual(expect.any(Number));
     expect(fetcher.mock.calls[1][0]).toBe("/api/v1/sessions/desktop/native-session/messages");
@@ -77,6 +77,7 @@ describe("Codex App creation and recovery", () => {
     vi.stubGlobal("fetch", fetcher);
     const id = launchAgent({ ...input, model: "selected-model", effort: "high", permissionMode: "plan" });
     await advanceDelivery(0);
+    vi.stubGlobal("confirm", vi.fn(() => true));
     const recovered = { ...session, machine_id: "desktop" };
     expect(getState().launches[id]).toMatchObject({ phase: "failed", session: recovered, uncertain: delivery === "unknown" });
     expect(upsertSession).toHaveBeenCalledWith(recovered);

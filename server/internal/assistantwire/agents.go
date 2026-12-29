@@ -199,9 +199,8 @@ func ProcessBoundTool(name string) bool {
 }
 
 const (
-	// MethodAgentStartParams: AgentStartParams → {params}: an Agent the app starts (POST /api/v1/sessions), with what
-	// it runs on filled in. An error with CodeBadRequest is the app's to see (400); while the manager
-	// is not connected the hub starts it as the app asked.
+	// MethodAgentStartParams: AgentStartParams → AgentStartReply: an Agent the app starts (POST /api/v1/sessions), with
+	// the effective launcher and acknowledgement. CodeBadRequest goes to the app as HTTP 400.
 	MethodAgentStartParams = "agents.start_params"
 	// MethodAgentResumeParams: AgentResumeParams → {params}: a message that resumes an Agent nothing says the launcher
 	// of (started outside Persona), with the launcher and model it is to run on.
@@ -219,6 +218,19 @@ type AgentStartParams struct {
 	NameFrom  string         `json:"name_from,omitempty"`
 	Lang      string         `json:"lang,omitempty"`
 }
+
+// AgentStartReply.Ack classifies the time to the node's reply after launcher
+// resolution. A manager predating this contract omits it.
+type AgentStartReply struct {
+	Params       map[string]any `json:"params"`
+	LauncherNote string         `json:"launcher_note,omitempty"`
+	Ack          string         `json:"ack,omitempty"`
+}
+
+const (
+	StartPending = "pending"
+	StartReady   = "ready"
+)
 
 // AgentResumeParams is agents.resume_params's params: Params are the message's (the node's session.send; the hub
 // sends none and puts the answer's over its own: a message may carry pictures).

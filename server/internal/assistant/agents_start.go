@@ -8,8 +8,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -65,8 +67,10 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 		}
 		// Held to what the computer has (#2640): a launcher picked that it lacks is refused, a default it lacks gives
 		// way to one it has.
+		var agent startAgent
 		if m, ok := s.device(ctx, p.MachineID); ok {
-			note, agent, err := s.fitNewLauncher(ctx, m, own, params)
+			var note string
+			note, agent, err = s.fitNewLauncher(ctx, m, own, params)
 			if err != nil {
 				return nil, badRequest(err, s.appLang(ctx, p.Lang))
 			}
@@ -77,12 +81,24 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 				delete(params, "permission_mode")
 			}
 			leaveLauncherNote(ctx, note) // the app says so (agents_bus.go launcher_note, #4661)
-			// AGY returns a session only after startup, including for a launcher resolved from Model settings.
-			if declared, _ := params["agent_type"].(string); declared == "" && agent.agent == "agy" {
-				params["agent_type"] = agent.agent
-			}
 		}
-		if name, _ := params["launcher"].(string); name != "" {
+		name, _ := params["launcher"].(string)
+		declared, _ := params["agent_type"].(string)
+		if agent.agent == "" {
+			agent.agent = s.namedCLI(ctx, p.MachineID, name)
+		}
+		if agent.agent != "" && (declared == "" || name != own.launcher) {
+			declared = agent.agent
+			params["agent_type"] = declared
+		}
+		if asked, _ := params["async"].(bool); asked {
+			nodes, _ := s.physicalDevices().(nodeAnnouncer)
+			runtimeAsync := nodes != nil && nodes.NodeAnnounced(p.MachineID, nodeproto.RuntimeAsyncStart)
+			// A plug-in runtime supplies its own ID even when it hosts a built-in CLI.
+			params["async"] = (!runtimeSource(agent.source) || agent.source == declared) &&
+				harnesspolicy.CanStartPending(proto.Launcher{Name: name, AgentType: declared, Source: agent.source}, runtimeAsync)
+		}
+		if name != "" {
 			if s.startTakesContext(ctx, p.MachineID, name, params) {
 				model, _ := params["model"].(string)
 				effort, _ := params["effort"].(string)
