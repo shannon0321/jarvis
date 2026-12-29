@@ -192,8 +192,8 @@ func TestASupervisedTodosRoutineSignalsNeverReachMain(t *testing.T) {
 	}
 }
 
-// The main conversation accepts a supervised to-do only once its workers are closed, and cancelling it cancels them.
-func TestASupervisedTodoClosesWithItsWorkers(t *testing.T) {
+// Acceptance requires closed workers. Cancellation returns open workers to Main for a separate decision.
+func TestSupervisedTodoCancellationReturnsOpenWorkersToMain(t *testing.T) {
 	s, f := newQuietService(t)
 	ctx := context.Background()
 	root := startTaskLeader(t, s, f)
@@ -207,11 +207,12 @@ func TestASupervisedTodoClosesWithItsWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.rehomeLeaderlessWorkers(ctx)
-	if cur := todoNow(s, w.ID); cur.DoneAt == nil || cur.Supervision.State != reviewCancelled || !strings.Contains(cur.CancelledReason+cur.DoneReason, "cancelled") {
-		t.Fatalf("the worker of a cancelled to-do: %+v", cur)
+	if !todoNow(s, root.ID).Cancelled() {
+		t.Fatal("the requested cancellation did not close the leader")
 	}
-	if cur := todoNow(s, w.ID); cur.Supervision.Supervisor == "conv1" {
-		t.Fatal("the worker was handed to the main conversation instead of cancelled")
+	cur := todoNow(s, w.ID)
+	if cur.DoneAt != nil || cur.Cancelled() || !todoHasActiveAgent(cur) || cur.Origin != "conv1" || supervisorOf(cur) != "conv1" {
+		t.Fatalf("expected an open worker assigned to Main, got %+v", cur)
 	}
 }
 
