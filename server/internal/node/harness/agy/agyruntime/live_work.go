@@ -357,10 +357,10 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time, owner *turnCursor) t
 	}
 	call := w.calls[u.ToolCallID]
 	if call == nil {
+		// A command that runs while the agent moves on was sent to the background.
+		w.background(now, nil)
 		call = &liveCall{startedAt: now, owner: owner}
 		w.calls[u.ToolCallID] = call
-		// A command that runs while the agent moves on was sent to the background.
-		w.background(now, u.ToolCallID)
 	}
 	call.name = cmp.Or(u.Name, call.name)
 	if u.Title != nil && *u.Title != "" {
@@ -483,9 +483,9 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time, owner *turnCursor) t
 	return res
 }
 
-// background marks the commands still running, other than except, as
-// background tasks and reports whether any was.
-func (w *liveWork) background(now time.Time, except string) bool {
+// A prompt reply detaches only its own commands. A new model step leaves
+// all running commands behind.
+func (w *liveWork) background(now time.Time, owner *turnCursor) bool {
 	before := w.seq
 	for _, id := range slices.Sorted(func(yield func(string) bool) {
 		for id := range w.calls {
@@ -495,7 +495,7 @@ func (w *liveWork) background(now time.Time, except string) bool {
 		}
 	}) {
 		call := w.calls[id]
-		if id == except || call.background || call.name != "run_command" || call.status != acp.ToolInProgress {
+		if owner != nil && call.owner != owner || call.background || call.name != "run_command" || call.status != acp.ToolInProgress {
 			continue
 		}
 		call.background = true
@@ -569,7 +569,7 @@ func (w *liveWork) settle(now time.Time, cancelled bool) bool {
 		}
 		clear(w.calls)
 	} else {
-		w.background(now, "")
+		w.background(now, nil)
 		for id, call := range w.calls {
 			// A finished prompt has no foreground work. Keep terminal calls for late receipts.
 			if !call.background && call.name != "schedule" && call.status != acp.ToolCompleted {

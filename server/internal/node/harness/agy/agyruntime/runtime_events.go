@@ -392,7 +392,22 @@ func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptRespons
 		}
 	}
 	t.closed = true
+	current := r.sessions[id]
+	if finished && r.detachCommandsLocked(&current, t, time.Now().UTC()) {
+		r.sessions[id] = current
+	}
 	return func() { r.finishTurn(id, t, resp, nil) }, nil
+}
+
+// The next ACP frame can finish a command before finishTurn reads history.
+// Its background status must already reflect the end of the prompt.
+func (r *Runtime) detachCommandsLocked(current *row, t *turn, now time.Time) bool {
+	work := r.live[current.SessionID]
+	if work == nil || !work.background(now, t.cursor) {
+		return false
+	}
+	r.applyWorkLocked(current, work)
+	return true
 }
 
 // observeGenerationText follows the model as it writes or thinks: the calls of its step before are behind it now.
@@ -430,10 +445,13 @@ func (r *Runtime) activePromptLocked(id string, n *native) *turn {
 	return nil
 }
 
-// belongsToPromptLocked routes updates before the input export catches up.
-// A call stays with its issuing prompt. Other work of a prior wake cannot
-// acknowledge the newer input.
+// A wake keeps its in-flight calls until the prompt takes it over. Before
+// input export, earlier work also cannot acknowledge the newer input.
 func (r *Runtime) belongsToPromptLocked(id string, t *turn, callID string) bool {
+	w := r.wakes[id]
+	if w != nil && w.calls[callID] {
+		return false
+	}
 	if t.input >= 0 {
 		return true
 	}
@@ -442,7 +460,6 @@ func (r *Runtime) belongsToPromptLocked(id string, t *turn, callID string) bool 
 			return call.owner == t.cursor
 		}
 	}
-	w := r.wakes[id]
 	return w == nil || w.source == t.cursor
 }
 
@@ -543,7 +560,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		live = current.SetTurnPhase(proto.TurnPhaseResponding, "") || live
 		if work := r.liveLocked(id); work != nil {
 			work.clearRunning()
-			if work.background(now, "") {
+			if work.background(now, nil) {
 				r.applyWorkLocked(&current, work)
 				changed = true
 			}
@@ -611,7 +628,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			}
 		}
 		if t != nil {
-			r.observeUsageLocked(id, t)
+			changed = r.observeUsageLocked(&current, t, now)
 		}
 		if u.Used >= 0 && current.ContextTokens != proto.Tokens32(int(u.Used)) {
 			current.ContextTokens = proto.Tokens32(int(u.Used))
@@ -682,17 +699,19 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 
 // observeUsageLocked closes the reported model step. Usage alone does not
 // prove a new step began after a detached result.
-func (r *Runtime) observeUsageLocked(id string, t *turn) {
+func (r *Runtime) observeUsageLocked(current *row, t *turn, now time.Time) bool {
+	id := current.SessionID
 	answered := t.open && !t.holding
 	r.closeSegmentLocked(id, t)
 	if t.generation == awaitingPlanner {
-		return
+		return false
 	}
 	t.generation = usageReported
 	switch {
 	case t.draining:
 		t.draining, t.closed = false, true
 		close(t.drained)
+		return r.detachCommandsLocked(current, t, now)
 	case t.quiet != nil:
 	case t.cursor == nil: // needs no words: the step is over, and what runs on is looked at then
 		quiet := wakeQuiet
@@ -703,6 +722,7 @@ func (r *Runtime) observeUsageLocked(id string, t *turn) {
 	case answered && r.holdsPromptLocked(id):
 		t.quiet = time.AfterFunc(wakeQuiet, func() { r.releaseTurn(id, t) })
 	}
+	return false
 }
 
 // releaseTurn ends a turn whose reply is over while the CLI holds its prompt

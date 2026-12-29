@@ -281,6 +281,10 @@ func pieceLine(t Todo) string {
 	return " (piece of " + t.PartOf + ", after " + strings.Join(t.After, ", ") + ")"
 }
 
+func (s *Service) isRootGoal(t Todo) bool {
+	return requestIDOf(&t) == "" && s.todoHasChildren(t.ID)
+}
+
 func (s *Service) todoHasChildren(id string) bool {
 	todoRead := s.todos.Read()
 	defer todoRead.Close()

@@ -882,7 +882,7 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self string, comple
 			if t.NeedsAcceptance() {
 				return fmt.Errorf("task %s is under supervision: use task_review to accept with proof per criterion, or close with outcome \"cannot\" or \"unwanted\"", t.ID)
 			}
-			if requestIDOf(&t) == "" && !s.isMain(ctx, self) && s.todoHasChildren(t.ID) {
+			if !s.isMain(ctx, self) && s.isRootGoal(t) {
 				return fmt.Errorf("only Main can complete root goal %s", t.ID)
 			}
 			return nil

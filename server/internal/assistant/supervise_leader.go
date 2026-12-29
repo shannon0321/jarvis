@@ -54,7 +54,7 @@ func (s *Service) supervisionOwner(ctx context.Context, id string, scheduledOnly
 		return false
 	}
 	machine := s.conversationMachine(ctx, id, "")
-	// A scheduled run's conversation and a shared chat's may close their own tasks: nobody else follows them.
+	// Scheduled runs and shared chats supervise their own tasks.
 	if !s.isMain(ctx, id) && (s.dispatchConversationClass(ctx, machine, id) == dispatchClassScheduled || s.startedByTask(id) || s.isRoomConversation(ctx, id)) {
 		return true
 	}
@@ -95,12 +95,22 @@ func (s *Service) conversationDeletedOrGone(ctx context.Context, id string) bool
 	return err == nil && supervision.SessionListMissingAssistant(list, id)
 }
 
-func (s *Service) closeoutTarget(ctx context.Context, t Todo) string {
-	return supervision.ResolveCloseoutTarget(s.conversationAbove(ctx, t), s.settings(ctx).Main, func(id string) bool { return s.supervisionOwner(ctx, id, true) }, func(id string) bool { return s.conversationDeletedOrGone(ctx, id) })
+func (s *Service) closeoutOwner(ctx context.Context, id string, t Todo) bool {
+	return s.supervisionOwner(ctx, id, true) && !s.isRootGoal(t)
 }
 
-func (s *Service) ownsTodo(ctx context.Context, self string, t Todo, scheduledOnly bool) bool {
-	return t.Supervision != nil && supervision.OwnsTodo(self, t.Origin, t.Supervision.Supervisor, t.Supervision.Above) && s.supervisionOwner(ctx, self, scheduledOnly)
+func (s *Service) closeoutTarget(ctx context.Context, t Todo) string {
+	return supervision.ResolveCloseoutTarget(s.conversationAbove(ctx, t), s.settings(ctx).Main, func(id string) bool { return s.closeoutOwner(ctx, id, t) }, func(id string) bool { return s.conversationDeletedOrGone(ctx, id) })
+}
+
+func (s *Service) ownsTodo(ctx context.Context, self string, t Todo, final bool) bool {
+	if t.Supervision == nil || !supervision.OwnsTodo(self, t.Origin, t.Supervision.Supervisor, t.Supervision.Above) {
+		return false
+	}
+	if final {
+		return s.closeoutOwner(ctx, self, t)
+	}
+	return s.supervisionOwner(ctx, self, false)
 }
 
 // effectiveSupervisor resolves current plan/transfer ownership, including needs_user.
@@ -268,7 +278,7 @@ func (s *Service) routeInput(ctx context.Context, cfg Settings, g superviseSigna
 	in := supervision.ConversationRoute{
 		Kind: g.Kind, SignalTo: g.To, Main: cfg.Main, SupervisorUp: g.SupervisorUp, HasTodo: found, Recheck: recheck,
 		PreferAssigned: g.descriptor().DefaultRoutePolicy.PreferAssigned, UseLegacyOrigin: g.descriptor().DefaultRoutePolicy.UseLegacyOrigin,
-		OwningLive: func(id string) bool { return s.supervisionOwner(ctx, id, false) }, CloseoutOwner: func(id string) bool { return s.supervisionOwner(ctx, id, true) },
+		OwningLive: func(id string) bool { return s.supervisionOwner(ctx, id, false) }, CloseoutOwner: func(id string) bool { return s.closeoutOwner(ctx, id, t) },
 		DeletedOrMissing: deleted, Available: there, IsLeaderRef: s.isLeaderRef,
 	}
 	if there != nil {

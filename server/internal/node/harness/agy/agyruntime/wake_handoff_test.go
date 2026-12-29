@@ -17,6 +17,7 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 	for _, order := range []string{
 		"held reply after result", "held reply before planner text", "held error before planner text", "result before prompt settles",
 		"prompt stays open", "result during reply", "loss during reply", "result after reply",
+		"command only during settlement", "command only after settlement",
 		"result before usage", "split reply", "repeated result", "no usage",
 	} {
 		t.Run(order, func(t *testing.T) {
@@ -39,7 +40,9 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 				old.stored(t)
 				first := old.prompted(t, agent, id, "Build", "start", 0)
 				agent.update(t, runs("build", "make"))
-				agent.chunk(t, acp.UpdateAgentChunk, "Waiting for the build.")
+				if order != "command only during settlement" && order != "command only after settlement" {
+					agent.chunk(t, acp.UpdateAgentChunk, "Waiting for the build.")
+				}
 				switch order {
 				case "result before usage", "split reply", "repeated result", "no usage":
 				default:
@@ -54,10 +57,10 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 				case "held reply after result", "held reply before planner text", "held error before planner text":
 					time.Sleep(wakeQuiet)
 					old.wantIdle(t, id, "while the build runs")
-				case "result during reply", "loss during reply":
+				case "result during reply", "loss during reply", "command only during settlement":
 					finish = make(chan struct{})
 					reply()
-				case "result after reply":
+				case "result after reply", "command only after settlement":
 					reply()
 				}
 				agent.update(t, call(acp.UpdateToolCallUpdate, "build", acp.ToolFailed))
@@ -90,7 +93,7 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 					old.wantIdle(t, id, "after silence without usage")
 					moveAfterWake(t, old, next, id, agent, turnUnobserved)
 					return
-				case "result during reply":
+				case "result during reply", "command only during settlement":
 					close(finish)
 				case "loss during reply":
 					if err := agent.Stop(); err != nil {
@@ -150,7 +153,7 @@ func moveAfterWake(t *testing.T, old, next *fixture, id string, agent *fakeAgent
 }
 
 func TestBackgroundResultDuringDrain(t *testing.T) {
-	for _, outcome := range []string{"owner", "owner before planner", "refused owner", "cancel", "server loss", "silence", "tool", "another result"} {
+	for _, outcome := range []string{"owner", "owner before planner", "owner during tool", "refused owner", "cancel", "server loss", "silence", "tool", "another result"} {
 		t.Run(outcome, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -160,7 +163,7 @@ func TestBackgroundResultDuringDrain(t *testing.T) {
 				old.stored(t)
 				first := old.prompted(t, agent, id, "Run tests", "start", 0)
 				agent.update(t, runs("test", "make test"))
-				if outcome == "another result" {
+				if outcome == "another result" || outcome == "owner during tool" {
 					agent.update(t, runs("build", "make"))
 				}
 				agent.chunk(t, acp.UpdateAgentChunk, "Waiting for the tests.")
@@ -181,6 +184,26 @@ func TestBackgroundResultDuringDrain(t *testing.T) {
 				}
 				code := ""
 				switch outcome {
+				case "owner during tool":
+					agent.update(t, runs("report", "make report"))
+					agent.update(t, call(acp.UpdateToolCallUpdate, "build", acp.ToolCompleted))
+					second := old.prompted(t, agent, id, "What passed?", "owner", 4)
+					reply()
+					idleFor(wakeSilence)
+					if s := old.session(id); !s.ActiveApplied || s.TurnErrorCode != "" {
+						t.Fatal("lost the applied input or timed out while the report was running")
+					}
+					agent.update(t, call(acp.UpdateToolCallUpdate, "report", acp.ToolCompleted))
+					agent.reply(t, second.ID, map[string]any{"stopReason": acp.StopEndTurn})
+					idleFor(wakeSilence)
+					if s := old.session(id); s.TurnErrorCode != turnUnobserved || s.hasInput() {
+						t.Errorf("after silence: status=%s fault=%q", s.Status, s.TurnErrorCode)
+					}
+					idleFor(wakeSilence + time.Second)
+					if ends := old.host.of(proto.EventTurnEnded); len(ends) != 2 {
+						t.Fatalf("turn ends = %s", ends)
+					}
+					code = turnUnobserved
 				case "owner", "owner before planner":
 					second := old.prompted(t, agent, id, "What passed?", "owner", 4)
 					reply()
