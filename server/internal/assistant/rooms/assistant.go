@@ -286,9 +286,9 @@ func (d *Domain) Free(session string) {
 	d.tell(r.ID)
 }
 
-// Doing is what everybody may know of session's turn (assistantwire.RoomThinking…), "" when it is over.
+// Doing records local activity for the current turn, or "" when it is over.
 func (d *Domain) Doing(session, doing string) {
-	if doing != theirNow(doing) {
+	if doing != "" && !validActivity(doing) {
 		return
 	}
 	r, found, err := d.roomOfSession(d.background(), session)

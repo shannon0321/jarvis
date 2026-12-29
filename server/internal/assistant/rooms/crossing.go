@@ -96,13 +96,18 @@ func photoData(url string) ([]byte, bool) {
 	return data, err == nil && size.Width <= photoSide && size.Height <= photoSide
 }
 
-// theirNow is what a side says its assistant is at, "" for anything this version does not know.
-func theirNow(s string) string {
+func validActivity(s string) bool {
 	doing, line, has := strings.Cut(s, ":")
-	if slices.Contains(doings, doing) && (!has || validID(line, linePrefix)) {
-		return s
+	return slices.Contains(doings, doing) && (!has || validID(line, linePrefix))
+}
+
+// A wait attached to a call names an owner-only approval. Keep it on the local
+// row and off both direct and relayed frames. Legacy room-wide activity remains public.
+func theirNow(s string) string {
+	if !validActivity(s) || strings.HasPrefix(s, assistantwire.RoomAsking+":") {
+		return ""
 	}
-	return ""
+	return s
 }
 
 // theirLine is a line a colleague's side sent, with only what a line carries; false for one that cannot be a line. The

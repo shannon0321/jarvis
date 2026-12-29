@@ -69,12 +69,14 @@ func fold(s string) []rune {
 	return out
 }
 
+func callMark(r rune) bool { return r == '@' || r == '\uFF20' }
+
 // Calls resolves the visible address against full assistant names. A shared
 // name without an owner belongs to the writer, even in an assistant's text.
 func Calls(text, writer string, assistant bool, people []assistantwire.RoomPerson) []Mention {
 	var out []Mention
 	for i, mark := range text {
-		if mark != '@' && mark != '\uFF20' {
+		if !callMark(mark) {
 			continue
 		}
 		prev, _ := utf8.DecodeLastRuneInString(text[:i])

@@ -95,7 +95,7 @@ func (d *Domain) say(ctx context.Context, room string, in assistantwire.RoomSay)
 
 // look lets Judge read a line in its five seconds, once.
 func (d *Domain) look(l roomstore.Line) {
-	if strings.ContainsAny(saidBody(l).Text, "@\uFF20") {
+	if strings.IndexFunc(saidBody(l).Text, callMark) >= 0 {
 		return
 	}
 	seen := false

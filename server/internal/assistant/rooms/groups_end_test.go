@@ -235,6 +235,32 @@ func TestWhatAssistantsDoReachesTheGroup(t *testing.T) {
 	}
 }
 
+func TestACallsApprovalWaitStaysWithItsOwner(t *testing.T) {
+	p := five(t)
+	session := "session-Dan-" + p.group
+	const line = "line_0123456789abcdef01234567"
+	p.dan.Domain.Doing(session, assistantwire.RoomChecking+":"+line)
+	p.n.Sync()
+	for _, s := range p.all() {
+		now := row(t, s, p.group).Now
+		if len(now) != 1 || now[0].Doing != assistantwire.RoomChecking || now[0].Answers != line {
+			t.Fatalf("%s lost the public call: %+v", s.Name, now)
+		}
+	}
+	p.dan.Domain.Doing(session, assistantwire.RoomAsking+":"+line)
+	p.n.Sync()
+	for _, s := range p.all() {
+		now := row(t, s, p.group).Now
+		if s == p.dan {
+			if len(now) != 1 || now[0].Doing != assistantwire.RoomAsking || now[0].Answers != line {
+				t.Fatalf("owner lost the approval: %+v", now)
+			}
+		} else if len(now) != 0 {
+			t.Fatalf("%s sees a private wait: %+v", s.Name, now)
+		}
+	}
+}
+
 // A question works in a chat of two as well: the person answers, and the asker reads the end.
 func TestAQuestionInAChatOfTwo(t *testing.T) {
 	n, alice, bob, room := pair(t)
