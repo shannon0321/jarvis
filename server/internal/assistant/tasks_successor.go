@@ -290,7 +290,7 @@ func (s *Service) seatOccupant(ctx context.Context, t Todo, req taskSeatRequest)
 		}
 		stopped = append(stopped, c)
 		for _, running := range live {
-			if !seatIdle(running) {
+			if !seatReplaceable(running, true) {
 				return proto.Session{}, nil, notReusable(t.ID, "its agent is still working on the previous model or workspace")
 			}
 			for _, a := range t.Agents {
@@ -625,15 +625,17 @@ func (s *Service) sendSeatedPlan(ctx context.Context, c proto.Session, text, inp
 	return s.call(ctx, c.MachineID, DeviceSessionSend, params, nil)
 }
 
-func (s *Service) taskSeatIdle(ctx context.Context, a TodoAgent) bool {
-	c, ok := s.session(ctx, a.MachineID, a.SessionID)
-	return ok && seatIdle(c)
-}
-
-func seatIdle(c proto.Session) bool {
-	// A dormant runtime can resume on send but has no running turn to displace.
-	return (notRunning(c) || c.Status == proto.StatusIdle || c.Status == proto.StatusDone) &&
-		!c.Starting && !c.BackgroundWorking && c.PendingInteractions == 0 && !c.AwaitsReply && !c.OwnerNeedsYou && len(c.Queued) == 0
+// seatReplaceable keeps a worker's seat while input can still reach it.
+// A dormant runtime can resume on send but has no running turn to displace.
+func seatReplaceable(c proto.Session, allowIdle bool) bool {
+	if c.Undelivered != nil && slices.ContainsFunc(*c.Undelivered, func(m proto.UndeliveredMessage) bool {
+		return m.State == proto.UndeliveredWaiting
+	}) {
+		return false
+	}
+	idle := c.Status == proto.StatusIdle || c.Status == proto.StatusDone
+	return (c.Archived || notRunning(c) || allowIdle && idle) && !c.Starting && !c.BackgroundWorking &&
+		c.PendingInteractions == 0 && !c.AwaitsReply && !c.OwnerNeedsYou && len(c.Queued) == 0
 }
 
 // Restore is fenced with reopening so an in-flight native archive cannot leave

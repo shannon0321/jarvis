@@ -1361,6 +1361,31 @@ func TestRuntimeSendSettingsAreIndependentOfSessionModes(t *testing.T) {
 	}
 }
 
+func TestRuntimeEffortChangePreservesTheModelUntilAnExplicitReset(t *testing.T) {
+	n, home := testNode(t)
+	n.runtimes = newRuntimeRegistry()
+	model := "selected-model"
+	h := switchRuntimeFixture(t, n, "fixture", func(method string, p map[string]any) (any, error) {
+		if method == "session.modes" {
+			if value, ok := p["model"].(string); ok {
+				model = value
+			}
+		} else if method != "session.send" || model != "selected-model" {
+			t.Errorf("%s with model %q", method, model)
+		}
+		return nil, nil
+	})
+	h.hello.Caps.Modes, h.hello.Caps.Model = true, true
+	n.runtimes.setSessions(h, []proto.Session{{SessionID: "agent", Cwd: home, Model: model, Status: proto.StatusOffline}})
+	if _, err := request(t, n, "session.send", map[string]any{"session_id": "agent", "text": "Continue",
+		"agent_send_settings": true, "model": "", "effort": "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := request(t, n, "session.modes", map[string]any{"session_id": "agent", "model": ""}); err != nil || model != "" {
+		t.Fatalf("explicit reset = %q, %v", model, err)
+	}
+}
+
 // A message that brings an effort with it passes any well-formed level on, as a change of the running session's effort
 // does: the runtime knows the levels of its models (Antigravity's minimal is none of Claude Code's).
 func TestSendPassesTheRuntimesOwnEffort(t *testing.T) {

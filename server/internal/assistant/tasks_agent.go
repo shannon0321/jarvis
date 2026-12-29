@@ -387,7 +387,7 @@ func (s *Service) joinsWork(ctx context.Context, t PlanTask) bool {
 	}
 	return slices.ContainsFunc(todo.Agents, func(a TodoAgent) bool {
 		return a.Active() && a.Source != sourceLeader && a.StartError == "" && (a.MachineID != t.Agent.Machine || a.SessionID != t.Agent.Session) &&
-			!s.todoAgentStopped(ctx, a) && !s.taskSeatIdle(ctx, a)
+			!s.canReplaceAgent(ctx, a, true)
 	})
 }
 

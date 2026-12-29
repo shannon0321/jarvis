@@ -491,7 +491,7 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id string, tas
 		if task.Agent != nil {
 			otherSeat = task.Agent.Machine != a.MachineID || task.Agent.Session != a.SessionID
 		}
-		if a.StartError == "" && !s.todoAgentStopped(ctx, a) && !((t.DoneAt != nil || otherSeat) && s.taskSeatIdle(ctx, a)) {
+		if a.StartError == "" && !s.canReplaceAgent(ctx, a, t.DoneAt != nil || otherSeat) {
 			return todoReuse{}, notReusable(id, "an agent is already working on it: send it what is new with agent_send, or name another with agent to join it")
 		}
 	}
@@ -524,10 +524,9 @@ func (s *Service) startRemedying(ctx context.Context, t Todo) bool {
 	return r != nil && r.State == remedying && (!r.Until.IsZero() || t.FailedStart())
 }
 
-// todoAgentStopped: nothing runs agent a now, so a new agent may take over its to-do: its session is listed stopped
-// (switchStopped) or archived, or its computer is gone from the hub. Not listed at all, or the computer not reached,
-// is not known to be stopped.
-func (s *Service) todoAgentStopped(ctx context.Context, a TodoAgent) bool {
+// canReplaceAgent checks one observation before taking a to-do. An unreachable
+// computer or an unlisted session does not prove that its Agent stopped.
+func (s *Service) canReplaceAgent(ctx context.Context, a TodoAgent, allowIdle bool) bool {
 	list, err := s.sessions(ctx, a.MachineID)
 	if errors.Is(err, ErrNoDevice) {
 		return true
@@ -537,7 +536,7 @@ func (s *Service) todoAgentStopped(ctx context.Context, a TodoAgent) bool {
 	}
 	for _, c := range list {
 		if c.SessionID == a.SessionID {
-			return c.Archived || notRunning(c)
+			return seatReplaceable(c, allowIdle)
 		}
 	}
 	return false

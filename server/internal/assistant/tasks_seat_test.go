@@ -142,9 +142,26 @@ func TestRestingSeatWithOutstandingWorkCannotBeReplaced(t *testing.T) {
 		{Status: proto.StatusIdle, Starting: true},
 		{Status: proto.StatusWorking},
 	} {
-		if seatIdle(row) {
+		if seatReplaceable(row, true) {
 			t.Errorf("seat is still occupied: %+v", row)
 		}
+	}
+}
+
+func TestHeldOwnerInputKeepsTheRuntimeOnItsTask(t *testing.T) {
+	s, node, task, old := seatedTask(t, todoTestDB(t))
+	// The display row of an unlisted runtime carries its held input outside Queued.
+	old.SourceKind, old.Status, old.State = proto.SourceRuntime, proto.StatusOffline, proto.StateOffline
+	old.Capabilities = &proto.SessionCapabilities{Read: true}
+	old.Undelivered = &[]proto.UndeliveredMessage{{State: proto.UndeliveredWaiting}}
+	node.setSessions("box", old)
+	if _, err := giveTask(t, s, "conv1", "new: use a different model", "Check the build", map[string]any{
+		"todo_id": task.ID, "cwd": old.Cwd, "done_when": []string{"The build is checked"},
+	}); err == nil || !strings.Contains(err.Error(), "already working on it") {
+		t.Fatalf("plan with held input = %v", err)
+	}
+	if len(startsOf(node.fakeHub)) != 0 || s.activeTodoOf("box", old.SessionID) != task.ID {
+		t.Fatal("lost the worker awaiting its input")
 	}
 }
 

@@ -199,7 +199,7 @@ type runtimeCallParams struct {
 	ItemID                string               `json:"item_id"`
 	PermissionMode        string               `json:"permission_mode"`
 	Effort                string               `json:"effort"`
-	Model                 string               `json:"model"`
+	Model                 *string              `json:"model"`
 	AgentSendSettings     bool                 `json:"agent_send_settings"`
 	ToolRole              string               `json:"tool_role"`
 	SupervisorEpoch       *int                 `json:"supervisor_epoch"`
@@ -425,11 +425,18 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 					input["supervision_delivery"] = true
 				}
 				if !steer && p.AgentSendSettings {
+					// An empty model on a send means effort only. Only session.modes can request a reset.
+					if p.Model != nil && *p.Model == "" {
+						p.Model = nil
+					}
 					if destination.sendModelSettings() {
 						if p.Effort != "" && !proto.ValidModelID(p.Effort) {
 							return unknownEffort(p.Effort)
 						}
-						input["model"], input["effort"] = p.Model, p.Effort
+						if p.Model != nil {
+							input["model"] = *p.Model
+						}
+						input["effort"] = p.Effort
 					} else if _, err := destination.setModes(ctx, destinationID, "", p.Model, p.Effort); err != nil {
 						return rpc.NotSent(err)
 					}
@@ -614,11 +621,11 @@ func runtimeSendWait(s proto.Session) time.Duration {
 	return runtimeCallTimeout
 }
 
-func (h *runtimeConn) setModes(ctx context.Context, id, mode, model, effort string) (json.RawMessage, error) {
+func (h *runtimeConn) setModes(ctx context.Context, id, mode string, model *string, effort string) (json.RawMessage, error) {
 	h.mu.Lock()
 	caps := h.hello.Caps
 	h.mu.Unlock()
-	if !caps.Modes || model != "" && !caps.Model || strings.Contains(id, subagentSep) {
+	if !caps.Modes || model != nil && !caps.Model || strings.Contains(id, subagentSep) {
 		return nil, errRuntimeUnsupported(h.label(), "这个操作")
 	}
 	if err := validModes(mode, ""); err != nil {
@@ -627,7 +634,11 @@ func (h *runtimeConn) setModes(ctx context.Context, id, mode, model, effort stri
 	if effort != "" && !proto.ValidModelID(effort) {
 		return nil, unknownEffort(effort)
 	}
-	return runtimePeerCall(ctx, h, "session.modes", map[string]any{"session_id": id, "permission_mode": mode, "effort": effort, "model": model})
+	params := map[string]any{"session_id": id, "permission_mode": mode, "effort": effort}
+	if model != nil {
+		params["model"] = *model
+	}
+	return runtimePeerCall(ctx, h, "session.modes", params)
 }
 
 func runtimePeerCall(ctx context.Context, h *runtimeConn, method string, params any) (json.RawMessage, error) {
