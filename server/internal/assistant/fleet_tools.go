@@ -935,6 +935,7 @@ func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 		return s.rolloverTool
 	case "a2a":
 		return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+			ctx = s.roomAgentScope(ctx, call.SessionID)
 			return s.agents.Tool(ctx, agents.Ref{Machine: s.canonical(call.MachineID), Session: call.SessionID}, name, args), nil
 		}
 	case "supervision":

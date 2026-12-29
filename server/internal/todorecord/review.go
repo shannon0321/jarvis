@@ -284,6 +284,17 @@ type Gate struct {
 	Actor   string `json:"actor,omitempty"`
 	Link    string `json:"link,omitempty"`
 	Watch   string `json:"watch,omitempty"`
+	// A private wait observes the room after this sequence without making the task a room task.
+	RoomID  string `json:"room_id,omitempty"`
+	RoomSeq int64  `json:"room_seq,omitempty"`
+}
+
+// RoomWait returns the private room cursor of a linked wait.
+func (r *TaskReview) RoomWait() *Gate {
+	if r == nil || r.Gate == nil || r.Gate.RoomID == "" {
+		return nil
+	}
+	return r.Gate
 }
 
 // Named reports whether g says anything.

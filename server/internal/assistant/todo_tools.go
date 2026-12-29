@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/responsible"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
+	"github.com/shannon0321/jarvis/server/internal/assistant/todo"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/projection"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/related"
@@ -50,6 +51,16 @@ func (s *Service) toolTodo(ctx context.Context, machine, self, name string, args
 
 // ---- reading ----
 
+func (s *Service) roomTasks(ctx context.Context, self string) todo.RoomTasks {
+	room, ok := s.roomAgent.RoomOf(self)
+	if !ok && (self == "" || !s.isRoomConversation(ctx, self)) {
+		return nil
+	}
+	read := s.todos.Read()
+	defer read.Close()
+	return read.RoomTasks(room, self)
+}
+
 func (s *Service) listToolTodos(ctx context.Context, args json.RawMessage, self string) (string, error) {
 	loc := s.location(ctx)
 	a, err := todoread.DecodeList(args, time.Now(), loc)
@@ -71,10 +82,13 @@ func (s *Service) listToolTodos(ctx context.Context, args json.RawMessage, self 
 	}
 
 	var list []Todo
+	visibleTasks := s.roomTasks(ctx, self)
 	todoRead := s.todos.Read()
 	for _, t := range todoRead.Entries() {
-		if a.MatchesMetadata(t.Project, project, t.DoneAt != nil, t.PinnedAt != nil, t.IsConcern()) {
-			list = append(list, copyTodoLocked(t))
+		if !visibleTasks.Hidden(t.ID) && a.MatchesMetadata(t.Project, project, t.DoneAt != nil, t.PinnedAt != nil, t.IsConcern()) {
+			item := copyTodoLocked(t)
+			visibleTasks.Restrict(&item)
+			list = append(list, item)
 		}
 	}
 	todoRead.Close()
@@ -105,11 +119,11 @@ func (s *Service) listToolTodos(ctx context.Context, args json.RawMessage, self 
 		if a.WithAgents == nil {
 			t = visible(t)
 		}
-		line := todoread.ListLine(s.todoLineData(t), facts[t.ID], loc, toolTimeLayout) + s.taskLinksText(t, views[t.ID])
+		line := todoread.ListLine(s.todoLineData(t), facts[t.ID], loc, toolTimeLayout) + s.taskLinksText(t, views[t.ID], visibleTasks)
 		for _, sub := range orderedSubtasks(children[t.ID]) {
-			line += "\n  - " + s.todoLine(sub, loc) + s.taskLinksText(sub, views[sub.ID])
+			line += "\n  - " + s.todoLine(sub, loc) + s.taskLinksText(sub, views[sub.ID], visibleTasks)
 			for _, leaf := range orderedSubtasks(children[sub.ID]) {
-				line += "\n    - " + s.todoLine(leaf, loc) + s.taskLinksText(leaf, views[leaf.ID])
+				line += "\n    - " + s.todoLine(leaf, loc) + s.taskLinksText(leaf, views[leaf.ID], visibleTasks)
 			}
 		}
 		return line
@@ -250,12 +264,17 @@ func (s *Service) toolTodoGetResult(ctx context.Context, machine, self string, a
 	if err != nil {
 		return proto.TextResult("", false), err
 	}
+	visibleTasks := s.roomTasks(ctx, self)
+	if visibleTasks.Hidden(t.ID) {
+		return proto.TextResult("", false), errors.New("this task is private to another conversation")
+	}
+	visibleTasks.Restrict(&t)
 	var cursor related.Cursor
 	if err := json.Unmarshal(args, &cursor); err != nil {
 		return proto.TextResult("", false), err
 	}
 	loc := s.location(ctx)
-	view, err := s.todoGetSnapshot(ctx, machine, self, t, loc)
+	view, err := s.todoGetSnapshot(ctx, machine, self, t, loc, visibleTasks)
 	if err != nil {
 		return proto.TextResult("", false), err
 	}
@@ -289,7 +308,7 @@ func (s *Service) toolTodoGetResult(ctx context.Context, machine, self string, a
 			return proto.TextResult("", false), err
 		}
 	}
-	ids, total := s.relatedTodoReadIDs(t, cursor.History)
+	ids, total := s.relatedTodoReadIDs(t, cursor.History, visibleTasks)
 	var evidence []assistantwire.CriterionEvidenceView
 	opts.TotalReachable = total
 	if cursor.Brief && !cursor.History {
@@ -303,7 +322,7 @@ func (s *Service) toolTodoGetResult(ctx context.Context, machine, self string, a
 		view.Decisions = nil
 		view.CanonicalRepository = false
 	}
-	if parents := s.ancestorsOf(t); len(parents) > 0 {
+	if parents := slices.DeleteFunc(s.ancestorsOf(t), visibleTasks.Hidden); len(parents) > 0 {
 		var shown []managerstore.TodoDecisionRow
 		for _, d := range view.ShownDecisions() {
 			shown = append(shown, d.Row)
@@ -337,8 +356,8 @@ func (s *Service) toolTodoGetResult(ctx context.Context, machine, self string, a
 	return result, s.rememberSpecRead(ctx, t, reviewer)
 }
 
-func (s *Service) relatedTodoReadIDs(t Todo, history bool) ([]string, int) {
-	ids := s.relatedTodoIDs(t.ID)
+func (s *Service) relatedTodoReadIDs(t Todo, history bool, visible todo.RoomTasks) ([]string, int) {
+	ids := slices.DeleteFunc(s.relatedTodoIDs(t.ID), visible.Hidden)
 	if history {
 		return ids, len(ids)
 	}
@@ -394,10 +413,10 @@ func (s *Service) relatedTodoSummaries(ctx context.Context, ids []string, histor
 	return out
 }
 
-func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t Todo, loc *time.Location) (todoread.Snapshot, error) {
+func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t Todo, loc *time.Location, visible todo.RoomTasks) (todoread.Snapshot, error) {
 	t = s.visibleTodoReferences(t)
 	_, canonical := s.store().(todoRepositoryStore)
-	view := todoread.Snapshot{Zone: loc.String(), Layout: toolTimeLayout, Overview: todoread.Overview{Line: todoread.Line(s.todoLineData(t), loc, toolTimeLayout) + s.taskLinksText(t, s.openTodoViews(ctx, []Todo{t})[t.ID]), Title: t.Title, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, DoneAt: t.DoneAt,
+	view := todoread.Snapshot{Zone: loc.String(), Layout: toolTimeLayout, Overview: todoread.Overview{Line: todoread.Line(s.todoLineData(t), loc, toolTimeLayout) + s.taskLinksText(t, s.openTodoViews(ctx, []Todo{t})[t.ID], visible), Title: t.Title, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, DoneAt: t.DoneAt,
 		DoneBy: t.DoneBy, DoneReason: t.DoneReason, StartError: t.StartError, RemindAt: t.RemindAt, RemindedAt: t.RemindedAt,
 		Concern: t.IsConcern(), StartFailedAt: t.StartFailedAt, Origin: t.Origin, PlanID: t.PlanID,
 		CanonicalRepository: canonical, Stage: t.Stage, PRURL: t.PRURL, Notes: t.Notes, Managed: t.Supervision != nil}}
@@ -414,6 +433,9 @@ func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t T
 		}
 	}
 	for _, asked := range s.openQuestions(ctx, t) {
+		if visible.Hidden(asked.ID) {
+			continue
+		}
 		if e, from := openTodoEscalation(asked); (self != "" && from == self) || from == leaderRef(s.canonical(machine), self) || s.canAnswerEscalation(ctx, self, asked) {
 			view.Escalation += e.ToolLine(asked.ID, from)
 		}
@@ -435,7 +457,7 @@ func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t T
 		}
 		view.Agents = append(view.Agents, todoread.AgentReading{Machine: ag.MachineID, Session: ag.SessionID, Title: clip(oneLine(memberTitle(t, ag.SessionID)), 80), State: state})
 	}
-	view.Subtasks = s.openSubtaskReadings(ctx, t)
+	view.Subtasks = s.openSubtaskReadings(ctx, t, visible)
 	for _, d := range s.decisionsInForce(ctx, t.ID) {
 		_, earlierOutcome := earlierOutcomeSummary(t, d)
 		at, _ := completionOfDecision(d)
@@ -453,11 +475,11 @@ func (s *Service) todoGetSnapshot(ctx context.Context, machine, self string, t T
 }
 
 // openSubtaskReadings builds the compact open-subtask roster attached to non-brief parent todo_get reads.
-func (s *Service) openSubtaskReadings(ctx context.Context, parent Todo) []todoread.SubtaskReading {
+func (s *Service) openSubtaskReadings(ctx context.Context, parent Todo, visible todo.RoomTasks) []todoread.SubtaskReading {
 	todoRead := s.todos.Read()
 	var children []Todo
 	for _, child := range todoRead.Entries() {
-		if child.ID == parent.ID || child.DoneAt != nil || child.Cancelled() {
+		if child.ID == parent.ID || child.DoneAt != nil || child.Cancelled() || visible.Hidden(child.ID) {
 			continue
 		}
 		if workerParentOf(*child, parent.ID) == parent.ID {
@@ -997,7 +1019,7 @@ func (s *Service) todoLineData(t Todo) todoread.LineData {
 		ResponsibleKind: kind, ResponsibleName: name}
 }
 
-func (s *Service) taskLinksText(t Todo, view assistantwire.TodoSummary) string {
+func (s *Service) taskLinksText(t Todo, view assistantwire.TodoSummary, visible todo.RoomTasks) string {
 	if t.PartOf == "" && view.Steps == nil && len(view.WaitingOn) == 0 && len(view.Unblocks) == 0 && view.Reason != assistantwire.TodoReasonQueued {
 		return ""
 	}
@@ -1006,11 +1028,19 @@ func (s *Service) taskLinksText(t Todo, view assistantwire.TodoSummary) string {
 	if steps := view.Steps; steps != nil {
 		out.Steps = prompts.TaskProgress{Done: steps.Done, Total: steps.Total, Running: steps.Running, Queued: steps.Queued}
 	}
-	for _, dep := range view.WaitingOn {
-		out.WaitingOn = append(out.WaitingOn, prompts.TaskLink(dep))
+	links := func(deps []assistantwire.TodoDependency) []prompts.TaskLink {
+		var shown []prompts.TaskLink
+		for _, dep := range deps {
+			if visible.Hidden(dep.ID) {
+				continue
+			}
+			if visible.Hidden(visible[dep.ID]) {
+				dep.Parent = ""
+			}
+			shown = append(shown, prompts.TaskLink(dep))
+		}
+		return shown
 	}
-	for _, dep := range view.Unblocks {
-		out.Unblocks = append(out.Unblocks, prompts.TaskLink(dep))
-	}
+	out.WaitingOn, out.Unblocks = links(view.WaitingOn), links(view.Unblocks)
 	return prompts.RenderTaskLinks(out)
 }

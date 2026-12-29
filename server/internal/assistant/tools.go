@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/fleettext"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/readsize"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
@@ -348,14 +349,31 @@ func (s *Service) sendFromTool(ctx context.Context, machine, self string, args j
 	}
 	onlyText := a.Handoff == nil && strings.TrimSpace(a.Model) == "" && strings.TrimSpace(a.Effort) == "" &&
 		len(a.Attachments) == 0 && !setsContext && a.NextCheckIn == ""
-	if cv, cerr := s.ownSpaceConversation(ctx, self, a.SessionID, false); cerr == nil { // an assistant conversation (agents_list kind conversations)
+	room, chat := s.roomAgent.RoomOf(self)
+	var cv proto.Session
+	if chat && a.SessionID == roomagent.Main {
+		cfg := s.settings(ctx)
+		machine := cfg.mainRouteMachine()
+		main, ok := s.session(ctx, machine, cfg.Main)
+		if !ok || !main.Assistant || main.Archived || spaceOf(main) != "" {
+			return proto.ToolResult{}, errors.New("Main is unavailable")
+		}
+		cv = main
+		cv.MachineID = machine
+	} else {
+		cv, _ = s.ownSpaceConversation(ctx, self, a.SessionID, false)
+		if chat && !s.isMain(ctx, cv.SessionID) {
+			room = ""
+		}
+	}
+	if cv.SessionID != "" {
 		if err := s.guard.Refusal(ctx, machine, self, "conversation_send"); err != nil { // the guard's name for it, as stored
 			return proto.ToolResult{}, err
 		}
 		if !onlyText || a.Interrupt {
 			return proto.ToolResult{}, errors.New("a conversation takes only text. Use an Agent for handoff, model, effort, context_policy, attachments, next_check_in or interrupt")
 		}
-		return s.toolConversationSend(ctx, self, cv, a.Text)
+		return s.toolConversationSend(ctx, self, room, cv, a.Text)
 	}
 	if err := agentguard.CheckSessionArg(a.SessionID); err != nil {
 		return proto.ToolResult{}, fmt.Errorf("%w; nothing was sent", err)
@@ -1026,6 +1044,8 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 	var offline, unresponsive []string
 	hidden := 0
 	todos := s.agentTodos(ctx)
+	reader, _ := ownerfence.ObserverOf(ctx)
+	visible := s.roomTasks(ctx, reader.Session)
 	want, wanted := Device{}, false
 	if machine != "" {
 		want, wanted = s.machineByName(ctx, machine)
@@ -1060,6 +1080,9 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 			group := agentrows.Active
 			key := [2]string{m.ID, c.SessionID}
 			todo := todos[key]
+			if todo.id != "" && visible.Hidden(todo.id) {
+				continue
+			}
 			asOf := cmp.Or(todo.at, c.UpdatedAt)
 			switch state {
 			case "", "all":
@@ -1354,8 +1377,16 @@ func (s *Service) agentTranscript(ctx context.Context, m Device, c proto.Session
 const longRead = 2000
 
 func (s *Service) readAgentPage(ctx context.Context, machine, session string, q readsize.Query, head, observed string, conversation bool) (string, error) {
-	if o, ok := ownerfence.ObserverOf(ctx); ok && !q.Scope.Bound() {
-		q.Scope = s.readViews.Bind(ctx, s.canonical(o.Machine)+"\x00"+o.Session, machine, session, conversation, s.agentCallerSpace(ctx, o.Machine, o.Session))
+	if o, ok := ownerfence.ObserverOf(ctx); ok {
+		if visible := s.roomTasks(ctx, o.Session); visible != nil {
+			task := s.agentTodos(ctx)[[2]string{machine, session}]
+			if s.isMain(ctx, session) || task.id != "" && visible.Hidden(task.id) {
+				return "", errors.New("this transcript is private to another conversation")
+			}
+		}
+		if !q.Scope.Bound() {
+			q.Scope = s.readViews.Bind(ctx, s.canonical(o.Machine)+"\x00"+o.Session, machine, session, conversation, s.agentCallerSpace(ctx, o.Machine, o.Session))
+		}
 	}
 	params, err := q.Params(session)
 	if err != nil {

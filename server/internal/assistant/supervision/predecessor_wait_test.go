@@ -69,7 +69,7 @@ func TestAParkIsBroughtDueOnlyWhenEveryPredecessorClosed(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	later := now.Add(48 * time.Hour)
-	r := &TaskReview{Verdict: "parked", Until: later, After: []string{"a", "b"}}
+	r := &TaskReview{At: now.Add(-time.Hour), Verdict: "parked", Until: later, After: []string{"a", "b"}}
 	closed := map[string]bool{"a": true}
 	if PredecessorsClosed(r, func(id string) bool { return closed[id] }, now) {
 		t.Fatal("one predecessor is still open")
@@ -79,13 +79,13 @@ func TestAParkIsBroughtDueOnlyWhenEveryPredecessorClosed(t *testing.T) {
 		t.Fatal("both predecessors closed")
 	}
 	next := &later
-	if WakeAfterPredecessors(r, &next, []string{"a"}, now) || !r.Until.Equal(later) {
+	if WakePark(r, &next, r.At.Add(-time.Minute), now) || !r.Until.Equal(later) {
 		t.Fatal("a replaced park moved")
 	}
-	if !WakeAfterPredecessors(r, &next, []string{"a", "b"}, now) || !r.Until.Equal(now) || !next.Equal(now) {
+	if !WakePark(r, &next, r.At, now) || !r.Until.Equal(now) || !next.Equal(now) {
 		t.Fatalf("not due: %+v %v", r, next)
 	}
-	if WakeAfterPredecessors(r, &next, []string{"a", "b"}, now) {
+	if WakePark(r, &next, r.At, now) {
 		t.Fatal("a due park moved again")
 	}
 	if PredecessorCheck(nil) != "" || !strings.Contains(PredecessorCheck([]string{"a"}), "a closed") {

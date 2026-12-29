@@ -91,6 +91,24 @@ func RenderRoomTurn(d RoomTurn) string {
 		State: roomEnvelope, Title: d.Title}, render("rooms/turn", d))
 }
 
+// RenderRoomNotice quotes a room assistant's update for Main without opening a reply channel.
+func RenderRoomNotice(room, text string, hop, maxHops int) string {
+	return render("rooms/notice", struct {
+		Room         string
+		Lines        []string
+		Hop, MaxHops int
+	}{room, RoomText(text), hop, maxHops})
+}
+
+// RenderRoomCheck gives Main a read cursor without copying any peer input into supervision.
+func RenderRoomCheck(room string, after int64, note string) string {
+	return render("rooms/check", struct {
+		Room  string
+		After int64
+		Note  string
+	}{room, after, note})
+}
+
 // RoomRead is what room_read answers about one chat.
 type RoomRead struct {
 	RoomPeople

@@ -63,6 +63,7 @@ type Store interface {
 	Line(ctx context.Context, id string) (roomstore.Line, bool, error)
 	// Last is the number of the room's last numbered line, 0 for none.
 	Last(ctx context.Context, room string) (int64, error)
+	PeerMessageAfter(ctx context.Context, room, side string, seq int64) (bool, error)
 	// After is up to limit numbered lines after seq, oldest first.
 	After(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
 	// PageAfter is After without answers, which are no lines of a page.

@@ -36,7 +36,7 @@ var ExternalWaits = []string{WaitPRMerge, WaitCI, WaitUser, WaitPredecessor, Wai
 // it, a link or a watch; a summary alone says what a check looks for), or, from an older caller, an On kind.
 func (w Wait) External() bool {
 	g := w.Gate()
-	return g.Label != "" || g.Actor != "" || g.Link != "" || g.Watch != "" || slices.Contains(ExternalWaits, strings.TrimSpace(w.On))
+	return g.Label != "" || g.Actor != "" || g.Link != "" || g.Watch != "" || g.RoomID != "" || slices.Contains(ExternalWaits, strings.TrimSpace(w.On))
 }
 
 // LiveSession reports whether worker session c is running now as its computer lists it: working, blocked on input,

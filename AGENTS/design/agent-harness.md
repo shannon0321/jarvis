@@ -55,6 +55,14 @@
   applicable decision, an escalation that skips the adjacent role, or an external close or reopen with no
   Supervisor wake.
 
+## Shared room updates
+
+- **Rule.** Keep room notices to Main one-way and untrusted through delivery. A private wait stores the
+  room cursor on the review. Only a new peer message can bring that room check forward. See the
+  [room and Main replay](../../server/internal/assistant/room_main_test.go).
+- **Reject.** Forwarding owner authority, inviting a reply, exposing private work in a room or waking
+  on local messages, task cards or replayed history.
+
 ## Full access
 
 - **Rule.** In `bypassPermissions`, execute permitted tools without asking the owner or supervisor.

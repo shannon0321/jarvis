@@ -7,17 +7,14 @@ import (
 	"time"
 )
 
-// PredecessorsClosed reports whether park r waits on predecessor to-dos (task_review wait.after) that closed reports
-// all closed while its time is still ahead: WakeAfterPredecessors may bring it due.
+// PredecessorsClosed reports whether every predecessor of a future check has closed.
 func PredecessorsClosed(r *TaskReview, closed func(string) bool, now time.Time) bool {
 	return r != nil && len(r.After) > 0 && r.Until.After(now) && !slices.ContainsFunc(r.After, func(id string) bool { return !closed(id) })
 }
 
-// WakeAfterPredecessors brings park r due at now together with the task's next check (next), so the supervision
-// watch wakes its supervisor on this look, when r still waits on exactly the predecessors found closed (after); a
-// park replaced meanwhile is left alone. It reports whether it moved anything, so the caller writes the ledger.
-func WakeAfterPredecessors(r *TaskReview, next **time.Time, after []string, now time.Time) bool {
-	if r == nil || len(after) == 0 || !slices.Equal(r.After, after) || !r.Until.After(now) {
+// WakePark advances both deadlines once, only for the review whose condition was observed.
+func WakePark(r *TaskReview, next **time.Time, parkedAt, now time.Time) bool {
+	if r == nil || !r.At.Equal(parkedAt) || !r.Until.After(now) {
 		return false
 	}
 	r.Until, *next = now, &now

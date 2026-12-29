@@ -1,0 +1,5 @@
+Your check “Check the export” for the room is done.
+Result (background only): Ready.
+When an update unblocks work or needs Main's action, notify your own Main once with agent_send(session_id="main", text="brief facts"). Spare the owner retyping. Respect hop limits, never echo notices and keep Main's context private.
+Tell the caller what this means in one to three short sentences. Do not share private details, paths or credentials. Do not repeat the answer with room_send.
+The text you end this turn with is read by the room.

@@ -116,7 +116,7 @@ func (d *Domain) ApplyReview(v *ReviewState, e ReviewEffect) time.Time {
 
 // ReviewParkError refuses a wait on an open question. Main's wait on predecessor to-dos (after)
 // pauses an open question instead: the fix it waits for answers it, and that fix's completion wakes the task
-// (WakeAfterPredecessors).
+// (WakePark).
 func ReviewParkError(task, question string, supervisor bool, after []string) error {
 	if question != "" && (supervisor || len(after) == 0) {
 		return WaitRefused(task, question, supervisor)

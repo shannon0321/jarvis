@@ -532,6 +532,14 @@ func (s Store) Last(ctx context.Context, room string) (int64, error) {
 	return seq, err
 }
 
+// PeerMessageAfter excludes our own lines, including ones numbered later by the host.
+func (s Store) PeerMessageAfter(ctx context.Context, room, side string, seq int64) (bool, error) {
+	var found bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM room_lines
+		WHERE room_id = $1 AND seq > $2 AND side_id <> $3 AND kind IN ('said','ask','answer'))`, room, seq, side).Scan(&found)
+	return found, err
+}
+
 // After is up to limit numbered lines after seq, the oldest first.
 func (s Store) After(ctx context.Context, room string, seq int64, limit int) ([]Line, error) {
 	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq > $2 ORDER BY seq LIMIT $3`,

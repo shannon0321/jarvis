@@ -224,8 +224,8 @@ func TestSupervisionTextClaimsAreInTheSchemas(t *testing.T) {
 	}
 }
 
-// The supervisor Agent's review tool takes what Main's takes, but for closing a task undone and granting more rework
-// rounds. Its instructions explain the acceptance and owner-choice gates.
+// The supervisor Agent's review tool takes what Main's takes, but for closing a task undone, granting more rework
+// rounds and waiting on a shared room. Its instructions explain the acceptance and owner-choice gates.
 func TestTheSupervisorsTextsAgreeWithItsLimits(t *testing.T) {
 	for _, tool := range leaderToolList() {
 		if tool.Name != "task_review" {
@@ -237,7 +237,7 @@ func TestTheSupervisorsTextsAgreeWithItsLimits(t *testing.T) {
 				lacks = append(lacks, word)
 			}
 		}
-		if slices.Sort(lacks); !slices.Equal(lacks, []string{"approve_question", "cannot", "close", "outcome", "unwanted", "why"}) {
+		if slices.Sort(lacks); !slices.Equal(lacks, []string{"approve_question", "cannot", "close", "outcome", "room_id", "unwanted", "why"}) {
 			t.Errorf("a supervisor's task_review lacks %v of Main's", lacks)
 		}
 	}

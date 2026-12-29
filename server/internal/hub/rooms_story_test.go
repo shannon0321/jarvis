@@ -159,11 +159,11 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 		t.Fatalf("Kira's line woke %s, want %s", got, friday)
 	}
 
-	// 14:27-14:28 Friday looks at Alice's to-dos and starts a check; Bob sees only the word, then the card.
+	// 14:27-14:28 Friday cannot read Alice's private to-dos and starts a check; Bob sees only the word, then the card.
 	const check = "Checking the rollout order"
 	alice.turn(friday, func() {
-		if out := alice.must(friday, "todo_list", map[string]any{}); !strings.Contains(out, "passport") {
-			t.Fatalf("Friday's own to-dos: %s", out)
+		if out := alice.must(friday, "todo_list", map[string]any{}); strings.Contains(out, "passport") {
+			t.Fatalf("room assistant read Alice's private to-do: %s", out)
 		}
 		n.until("Bob sees Friday checking", func() bool { return bob.does(room, aliceSide, assistantwire.RoomChecking) })
 		alice.private["task's title"] = "Read the deploy notes in my folder"
@@ -171,6 +171,9 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 		alice.must(friday, "task_plan", map[string]any{"tasks": []any{map[string]any{
 			"title": alice.private["task's title"], "public_title": check, "prompt": "Say whether the config goes out first.",
 			"machine": alice.node.m.cfg.ID, "cwd": alice.private["task's folder"], "done_when": []string{"the order is known"}, "phase": "verify"}}})
+		if out := alice.must(friday, "todo_list", map[string]any{}); !strings.Contains(out, alice.private["task's title"]) || strings.Contains(out, "passport") {
+			t.Fatalf("Friday's room to-dos: %s", out)
+		}
 	})
 	agent := n.reads(alice, "Say whether the config goes out first.")
 	n.until("both see the card working", func() bool {

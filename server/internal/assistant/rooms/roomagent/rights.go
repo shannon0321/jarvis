@@ -13,6 +13,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
 
+// Main is a room-only agent_send address for one-way notices.
+const Main = "main"
+
 // Right is what a call whose turn a colleague's words caused may do.
 type Right int
 
@@ -49,11 +52,14 @@ func (d *Domain) Rights(session string, cause hookwire.CausalContext, tool strin
 		}) {
 			return AskOwner
 		}
-	case "agent_send", "a2a_send": // steering is for the checks of this chat; any other Agent may be one that acts
+	case "agent_send", "a2a_send": // only the room assistant can notify Main, and steering stays with this room's checks
 		var a struct {
 			SessionID string `json:"session_id"`
 		}
-		if json.Unmarshal(args, &a) == nil && a.SessionID != "" && d.deps.Checks(a.SessionID) == words {
+		if json.Unmarshal(args, &a) != nil || a.SessionID == "" {
+			return AskOwner
+		}
+		if chat && tool == "agent_send" && a.SessionID == Main || d.deps.Checks(a.SessionID) == words {
 			return Pass
 		}
 		return AskOwner

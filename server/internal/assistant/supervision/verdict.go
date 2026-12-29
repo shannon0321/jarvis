@@ -64,13 +64,14 @@ type Wait struct {
 	Source  string   `json:"source"`
 	On      string   `json:"on"`
 	After   []string `json:"after"`
+	RoomID  string   `json:"room_id"`
 }
 
 // Gate is what the wait says of the outside it waits on, each part on one line and clipped; a legacy source is its link.
 func (w Wait) Gate() todorecord.Gate {
 	line := func(s string, n int) string { return textfmt.Clip(textfmt.OneLine(strings.TrimSpace(s)), n) }
 	return todorecord.Gate{Label: line(w.Label, 24), Summary: line(w.Summary, 200), Actor: line(w.Actor, 80),
-		Link: line(cmp.Or(w.Link, w.Source), 500), Watch: line(w.Watch, 80)}
+		Link: line(cmp.Or(w.Link, w.Source), 500), Watch: line(w.Watch, 80), RoomID: w.RoomID}
 }
 
 // Close ends the task undone: it cannot be done, or is not wanted.
@@ -173,6 +174,9 @@ func ReadVerdict(args json.RawMessage) (Verdict, error) {
 		if len(w.After) > 6 {
 			missing = append(missing, "wait.after (up to six predecessor todo_ids)")
 		}
+		if w.RoomID = strings.TrimSpace(w.RoomID); w.RoomID != "" && len(w.After) != 0 {
+			missing = append(missing, "only one of wait.room_id and wait.after")
+		}
 		if strings.TrimSpace(w.In) != "" {
 			break
 		}
@@ -206,7 +210,7 @@ func (v *Verdict) dropStubs() {
 		slices.ContainsFunc(v.Accept.Evidence, func(p Proof) bool { return p.Criterion != 0 || !blank(p.Proof) }))
 	rework := v.Rework != nil && (len(nonBlank(v.Rework.Gaps)) > 0 || len(v.Rework.Criteria) > 0 || !blank(v.Rework.Member, v.Rework.ApproveQuestion))
 	wait := v.Wait != nil && (len(nonBlank(v.Wait.After)) > 0 || !blank(v.Wait.In, v.Wait.Note, v.Wait.For, v.Wait.Until,
-		v.Wait.Label, v.Wait.Summary, v.Wait.Actor, v.Wait.Link, v.Wait.Watch, v.Wait.Source, v.Wait.On))
+		v.Wait.Label, v.Wait.Summary, v.Wait.Actor, v.Wait.Link, v.Wait.Watch, v.Wait.Source, v.Wait.On, v.Wait.RoomID))
 	closing := v.Close != nil && !blank(v.Close.Why) // outcome is an enum: models that fill every property pick one
 	said := 0
 	for _, is := range []bool{accept, rework, wait, closing} {

@@ -202,3 +202,19 @@ func TestReadVerdictDropsBlankStubBranches(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomWaitIsAnExternalGate(t *testing.T) {
+	t.Parallel()
+	v, err := ReadVerdict(json.RawMessage(`{"todo_id":"t","wait":{"in":"1h","room_id":"room_x"}}`))
+	if err != nil || !v.Wait.External() || !v.Wait.Gate().Named() {
+		t.Fatalf("room gate: %+v %v", v.Wait, err)
+	}
+	for _, args := range []string{
+		`{"todo_id":"t","wait":{"in":"1h","room_id":"room_x","after":["todo_x"]}}`,
+		`{"todo_id":"t","accept":{"also_done":["extra"]},"wait":{"room_id":"room_x"}}`,
+	} {
+		if _, err := ReadVerdict(json.RawMessage(args)); err == nil {
+			t.Errorf("accepted ambiguous review %s", args)
+		}
+	}
+}
