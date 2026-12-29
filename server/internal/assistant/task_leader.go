@@ -555,7 +555,7 @@ func (s *Service) canAnswerEscalation(ctx context.Context, self string, t Todo) 
 	if e, _ := openTodoEscalation(t); e != nil && e.ReworkRound != 0 {
 		return supervision.CanAnswerRework(e, self, s.settings(ctx).Main)
 	}
-	return (s.isMain(ctx, self) || s.ownsTodo(ctx, self, t, false)) && s.conversationAbove(ctx, t) == self
+	return self != "" && self == sessioncap.KindSupervisor.Authority().Recipient(s.settings(ctx).Main, "")
 }
 
 // askedBy are the open to-dos Agent ref ("machine/session") has a question open about: the one it sits on, or subtasks

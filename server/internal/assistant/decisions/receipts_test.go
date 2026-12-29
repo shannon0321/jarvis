@@ -2,6 +2,7 @@ package decisions
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -128,5 +129,39 @@ func TestRoomCannotAskAnOwnerDecisionForATask(t *testing.T) {
 	liveTodo(f, "todo_1")
 	if _, err := f.d.Request(ForRoom(t.Context(), "room"), RequestArgs{TodoID: "todo_1", Question: "Ship?", Options: []string{"Yes"}}); codeOf(err) != CodeInvalid {
 		t.Fatalf("room asked for a task: %v", err)
+	}
+}
+
+type unavailableRoute struct {
+	*recordingHost
+	unavailable string
+}
+
+func (h *unavailableRoute) TodoRoute(ctx context.Context, id string) (TodoRoute, error) {
+	if h.unavailable == id {
+		return TodoRoute{}, errors.New("task lookup failed")
+	}
+	return h.recordingHost.TodoRoute(ctx, id)
+}
+
+func TestBoundMainWakeNeverDeliversAPartialRetry(t *testing.T) {
+	t.Parallel()
+	f, rec := newAskFixture(t)
+	h := &unavailableRoute{recordingHost: rec}
+	f.d.d.Host = h
+	for _, id := range []string{"one", "two"} {
+		liveTodo(f, id)
+		f.pick(t, f.ask(t, AskRequest{Key: "main/" + id, Question: id, TodoID: id, Options: []string{"Proceed"}}), "o1")
+	}
+	h.failMain = true
+	f.d.Deliver(t.Context())
+	h.failMain = false
+	h.unavailable = "two"
+	f.d.Deliver(t.Context())
+	h.unavailable = ""
+	f.d.Deliver(t.Context())
+	f.d.Deliver(t.Context())
+	if got := h.messages(); len(got) != 1 || !strings.Contains(got[0].Text, "todo=one") || !strings.Contains(got[0].Text, "todo=two") {
+		t.Fatalf("split an owner wake: %+v", got)
 	}
 }

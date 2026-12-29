@@ -383,8 +383,9 @@ func (s *Service) waitInteractionPrepared(ctx context.Context, ix proto.Interact
 func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *preparedApproval, origin cardOrigin) (proto.Resolution, error) {
 	// A live owner grant cannot be delegated or inferred from a task decision.
 	// Refuse at admission so no supervised caller waits on an unanswerable card.
-	if ix.Kind == proto.IxPermission && prepared == nil && !reservedCard(ix) && routable(ix) &&
-		(hookwire.Action(ix.HookRoute) == hookwire.AskOwner || origin != cardOfAgent && hookwire.Action(ix.HookRoute) != hookwire.AskSupervisor) {
+	route := hookwire.Action(ix.HookRoute)
+	live := route == hookwire.AskOwner || ix.Kind == proto.IxPermission && origin != cardOfAgent && route != hookwire.AskSupervisor
+	if live && prepared == nil && !reservedCard(ix) && routable(ix) {
 		if _, _, managed := s.questionSupervisor(ctx, ix); managed {
 			return proto.Resolution{}, errors.New("this operation requires live owner authorization; use report_to_supervisor to ask that Main handle it")
 		}
@@ -467,7 +468,7 @@ func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *
 		return proto.Resolution{Dismiss: true}, nil
 	}
 	p := &pending{ix: ix, done: make(chan proto.Resolution, 1), prepared: prepared,
-		managerOwned: origin == cardOfManager, agentAsks: origin == cardOfAgent || hookwire.Action(ix.HookRoute) == hookwire.AskSupervisor}
+		managerOwned: origin == cardOfManager, agentAsks: origin == cardOfAgent || route == hookwire.AskSupervisor}
 	var replaced *pending
 	var dropped []*pending
 	s.fleet.mu.Lock()

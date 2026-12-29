@@ -160,13 +160,17 @@ func TestSupervisorDecidesOnlyItsWorkersApproval(t *testing.T) {
 
 func TestManagedToolCannotProxyLiveOwnerConsent(t *testing.T) {
 	ft, ix := quietWorkerPrompt(t)
-	for _, origin := range []cardOrigin{cardOfManager, cardOfAgent} {
-		if origin == cardOfAgent {
-			ix.HookRoute = "ask_owner"
+	for _, kind := range []string{proto.IxQuestion, proto.IxPermission, proto.IxPlan} {
+		card := ix
+		card.Kind, card.HookRoute = kind, "ask_owner"
+		card.Questions = []proto.Question{{Question: "Continue?"}}
+		card.ExpiresAt = time.Now().Add(-time.Second)
+		if _, err := ft.s.waitCard(t.Context(), card, nil, cardOfAgent); err == nil || !strings.Contains(err.Error(), "report_to_supervisor") || len(ft.s.pendingInteractions()) != 0 {
+			t.Errorf("hook-only %s: %v", kind, err)
 		}
-		if _, err := ft.s.waitCard(t.Context(), ix, nil, origin); err == nil || !strings.Contains(err.Error(), "report_to_supervisor") || len(ft.s.pendingInteractions()) != 0 {
-			t.Fatalf("live confirmation for %v: %v", origin, err)
-		}
+	}
+	if _, err := ft.s.waitCard(t.Context(), ix, nil, cardOfManager); err == nil || !strings.Contains(err.Error(), "report_to_supervisor") || len(ft.s.pendingInteractions()) != 0 {
+		t.Fatalf("brokered confirmation: %v", err)
 	}
 }
 
@@ -257,5 +261,28 @@ func TestScheduledAssignmentHoldsItsWorkersQuestion(t *testing.T) {
 	}
 	if ok, err := s.answerQuestion(ctx, "box", "s1", ix.ID, map[string]string{"Push it to beta?": "No"}, ""); !ok || err != nil {
 		t.Fatalf("assigned parent reply: %v %v", ok, err)
+	}
+}
+
+func TestMainSettlesASupervisorReportFromAScheduledOrigin(t *testing.T) {
+	s, f, root, _ := escalatingLeader(t)
+	ctx := t.Context()
+	s.originSet(ctx, "server", "routine", OriginTask, "daily", "")
+	if _, _, err := s.updateSupervision(ctx, root.ID, func(v *Supervision) bool { v.Above = "routine"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	escalate(t, s, "question", "Which service?")
+	s.sendDigest(ctx)
+	if len(f.noticesTo(root.Origin)) != 1 || len(f.noticesTo("routine")) != 0 {
+		t.Fatal("question missed Main")
+	}
+	const reply = "Use staging"
+	sent, err := s.supervisoryAction(withAgentSend(ctx, reply), "server", root.Origin, "box", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.supervisedWriteDelivered(sent, "box", DeviceSessionSend, sendParams("s1", reply, false))
+	if q, _ := todoNow(s, root.ID).OpenQuestion(); q != nil {
+		t.Fatalf("Main's reply did not settle the question: %+v", q)
 	}
 }

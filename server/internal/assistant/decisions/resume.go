@@ -40,9 +40,13 @@ func (d *Domain) resumeBatch(ctx context.Context, st Store, rows []managerstore.
 	const mainAnswers = "main:answer" // the owner's own, apart from automatic outcome notifications
 	var groupKeys []string
 	groups := map[string][]pendingResume{}
+	incomplete := map[string]bool{}
 	for _, r := range rows {
 		item, ok := d.prepareResume(ctx, st, r)
 		if !ok {
+			if r.ResumeTarget == "main" {
+				incomplete[r.ResumeDeliveryID] = true
+			}
 			continue
 		}
 		key := "main"
@@ -74,6 +78,9 @@ func (d *Domain) resumeBatch(ctx context.Context, st Store, rows []managerstore.
 			}
 		} else if group[0].row.ResumeTarget == "main" {
 			onceID = group[0].row.ResumeDeliveryID
+			if incomplete[onceID] {
+				continue // Sending a subset would consume the whole batch's once ID.
+			}
 		}
 		err := d.d.Host.SendResume(ctx, group[0].session, msg, onceID, group[0].internal, details)
 		if err != nil {
