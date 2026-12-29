@@ -295,17 +295,31 @@ func sentToAgent(f *fakeHub) []string {
 	return out
 }
 
-// task_plan shows what looks like work already going on before it starts anyone, and goes on when told why.
-func TestTaskPlanAsksAboutWorkThatLooksAlike(t *testing.T) {
-	s, f := newQuietService(t)
-	f.setSessions("box", proto.Session{SessionID: "busy", MachineID: "box", Cwd: "/code/app", Title: "修登录崩溃的问题", State: proto.StateWorking,
-		Status: proto.StatusWorking})
-	_, err := s.toolTaskPlan(context.Background(), "conv1", planArgs())
-	if err == nil || !strings.Contains(err.Error(), "“修登录崩溃”\n- Agent “修登录崩溃的问题” on box (session_id=busy) is at work under nearly the same title.") || todoCount(s) != 0 {
-		t.Fatalf("result: %v, %d to-dos", err, todoCount(s))
-	}
-	if _, err := s.planTasksIn(context.Background(), "conv1", PlanTask{Title: "修登录崩溃", Prompt: "修好", Machine: "box", Cwd: "/code/app"}); err != nil || todoCount(s) != 1 { // what Persona plans itself asks nobody
-		t.Fatalf("a plan of Persona's own: %v, %d to-dos", err, todoCount(s))
+// A similar title gives neither planning path permission to reuse a busy Agent.
+func TestTaskPlanStartsFreshBesideSimilarWork(t *testing.T) {
+	for _, path := range []string{"tool", "internal"} {
+		t.Run(path, func(t *testing.T) {
+			s, f := newQuietService(t)
+			f.setSessions("box", proto.Session{SessionID: "busy", MachineID: "box", Cwd: "/code/app", Title: "修登录崩溃的问题",
+				State: proto.StateWorking, Status: proto.StatusWorking})
+			var err error
+			if path == "tool" {
+				_, err = s.toolTaskPlan(t.Context(), "conv1", planArgs())
+			} else {
+				_, err = s.planTasksIn(t.Context(), "conv1", PlanTask{Title: "修登录崩溃", Prompt: "修好", Machine: "box", Cwd: "/code/app"})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			requestTestIdle(t, s)
+			if n := todoCount(s); n != 1 {
+				t.Fatalf("got %d tasks, want one", n)
+			}
+			agent, ok := workerAgent(onlyTodo(s))
+			if !ok || !agent.Active() || agent.SessionID == "busy" || len(f.started()) != 1 || len(sentToAgent(f)) != 0 {
+				t.Fatalf("worker = %+v, starts = %d, sends = %d", agent, len(f.started()), len(sentToAgent(f)))
+			}
+		})
 	}
 }
 
