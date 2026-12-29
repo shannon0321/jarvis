@@ -247,17 +247,32 @@ func DescribeTarget(t *assistantwire.AgentTarget, runMachine, runSession string,
 		if t.Cwd != "" {
 			where += " " + t.Cwd
 		}
+		var opts []string
+		if t.Launcher != "" {
+			opts = append(opts, "launcher "+t.Launcher)
+		}
+		if t.Model != "" {
+			opts = append(opts, "model "+t.Model)
+		}
+		if t.Effort != "" {
+			opts = append(opts, "effort "+t.Effort)
+		}
+		if t.Tier != "" {
+			opts = append(opts, "tier "+t.Tier)
+		}
+		opts = append(opts, "if_busy "+busy)
+		suffix := strings.Join(opts, ", ")
 		if freshEachRun {
-			return fmt.Sprintf("new Agent each run on %s, if_busy %s", where, busy)
+			return fmt.Sprintf("new Agent each run on %s, %s", where, suffix)
 		}
 		if runSession != "" && (runMachine == "" || runMachine == t.MachineID) {
 			label := shortID(runSession)
 			if sessionTitle != "" {
 				label = shortID(runSession) + " (" + sessionTitle + ")"
 			}
-			return fmt.Sprintf("new Agent on %s (reusing %s), if_busy %s", where, label, busy)
+			return fmt.Sprintf("new Agent on %s (reusing %s), %s", where, label, suffix)
 		}
-		return fmt.Sprintf("new Agent on %s (creates on first run, then reuses), if_busy %s", where, busy)
+		return fmt.Sprintf("new Agent on %s (creates on first run, then reuses), %s", where, suffix)
 	}
 	return ""
 }

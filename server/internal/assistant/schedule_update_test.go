@@ -67,3 +67,95 @@ func TestScheduleUpdateIsMainsDeferredToolAndNoAgentsTool(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleUpdateReportsLongPromptAndAgentTargetModelEdits(t *testing.T) {
+	s, f, _ := modelService(t)
+	ctx := context.Background()
+	f.zshrc = map[string][]proto.Launcher{
+		"server": {
+			{Name: "alpha", Model: "alpha-1"},
+			{Name: "beta", Model: "beta-1"},
+		},
+	}
+	prefix := strings.Repeat("Review open PRs, check failing checks, and summarize actionable issues concisely. ", 2)
+	createArgs, _ := json.Marshal(map[string]any{
+		"title":  "Repo Patrol",
+		"prompt": prefix + "Use checklist v1.",
+		"every":  "30m",
+		"agent_target": map[string]any{
+			"mode":     "new_agent",
+			"machine":  "server",
+			"cwd":      "/repo/app",
+			"launcher": "alpha",
+			"model":    "alpha-1",
+			"effort":   "low",
+		},
+	})
+	if _, err := s.runTool(ctx, "server", "main", "schedule_followup", createArgs); err != nil {
+		t.Fatal(err)
+	}
+	var task schedule.Task
+	for _, item := range snapshotSchedule(s, ctx).tasks {
+		if item.Title == "Repo Patrol" {
+			task = item
+		}
+	}
+	if task.ID == "" {
+		t.Fatal("scheduled task not created")
+	}
+
+	// Standalone prompt edit past 80 runes persists and reports - prompt:.
+	promptV2 := prefix + "Use checklist v2 with regression notes."
+	args, _ := json.Marshal(map[string]any{"id": task.ID, "prompt": promptV2})
+	out, err := s.runTool(ctx, "server", "main", "schedule_update", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "already had these settings") || !strings.Contains(out, "- prompt: ") || !strings.Contains(out, "checklist v1") || !strings.Contains(out, "checklist v2") {
+		t.Fatalf("standalone long prompt update reply:\n%s", out)
+	}
+	if saved, _ := s.scheduledTask(ctx, task.ID); saved.Prompt != promptV2 {
+		t.Fatalf("saved prompt = %q, want %q", saved.Prompt, promptV2)
+	}
+
+	// Combined title + prompt edit past 80 runes persists and reports both fields.
+	promptV3 := prefix + "Use checklist v3 with release sign-off."
+	args, _ = json.Marshal(map[string]any{"id": task.ID, "title": "Repo Patrol v3", "prompt": promptV3})
+	out, err = s.runTool(ctx, "server", "main", "schedule_update", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`- title: "Repo Patrol" → "Repo Patrol v3"`, "- prompt: ", "checklist v2", "checklist v3"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("combined update reply lacks %q:\n%s", want, out)
+		}
+	}
+	if saved, _ := s.scheduledTask(ctx, task.ID); saved.Title != "Repo Patrol v3" || saved.Prompt != promptV3 {
+		t.Fatalf("saved %+v", saved)
+	}
+
+	// Updating new_agent launcher/model/effort persists and reports - agent_target:.
+	args, _ = json.Marshal(map[string]any{
+		"id": task.ID,
+		"agent_target": map[string]any{
+			"mode":     "new_agent",
+			"machine":  "server",
+			"cwd":      "/repo/app",
+			"launcher": "beta",
+			"model":    "beta-2",
+			"effort":   "high",
+		},
+	})
+	out, err = s.runTool(ctx, "server", "main", "schedule_update", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"- agent_target: ", "launcher alpha", "model alpha-1", "effort low", "launcher beta", "model beta-2", "effort high"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("agent_target update reply lacks %q:\n%s", want, out)
+		}
+	}
+	if saved, _ := s.scheduledTask(ctx, task.ID); saved.AgentTarget == nil || saved.AgentTarget.Launcher != "beta" || saved.AgentTarget.Model != "beta-2" || saved.AgentTarget.Effort != "high" {
+		t.Fatalf("saved agent_target = %+v", saved.AgentTarget)
+	}
+}

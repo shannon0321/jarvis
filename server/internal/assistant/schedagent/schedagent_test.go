@@ -566,3 +566,33 @@ func TestWatchRunPushAskedNeverLeaksPreToolChatterOrStaleLastText(t *testing.T) 
 		t.Fatalf("expected 0 pushes for pre-tool narration + tool-only check, got %+v", h.pushes)
 	}
 }
+
+func TestDescribeTargetIncludesNewAgentExecutionOptions(t *testing.T) {
+	t.Parallel()
+	plain := &assistantwire.AgentTarget{
+		Mode:      assistantwire.TargetModeNewAgent,
+		MachineID: "workbox",
+		Cwd:       "/repo/app",
+		IfBusy:    assistantwire.AgentBusySkip,
+	}
+	if got, want := DescribeTarget(plain, "", "", false, "", ""), "new Agent on workbox /repo/app (creates on first run, then reuses), if_busy skip"; got != want {
+		t.Fatalf("plain new_agent: got %q, want %q", got, want)
+	}
+
+	configured := &assistantwire.AgentTarget{
+		Mode:      assistantwire.TargetModeNewAgent,
+		MachineID: "workbox",
+		Cwd:       "/repo/app",
+		Launcher:  "codex",
+		Model:     "model-a",
+		Effort:    "high",
+		Tier:      "standard",
+		IfBusy:    assistantwire.AgentBusyQueue,
+	}
+	got := DescribeTarget(configured, "", "", true, "", "")
+	for _, want := range []string{"new Agent each run on workbox /repo/app", "launcher codex", "model model-a", "effort high", "tier standard", "if_busy queue"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("configured new_agent description %q missing %q", got, want)
+		}
+	}
+}

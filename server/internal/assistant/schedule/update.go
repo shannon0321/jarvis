@@ -351,49 +351,96 @@ func (s *Domain) ToolScheduleUpdate(ctx context.Context, _, sessionID string, ar
 	return s.updateReply(ctx, old, after, loc, now), nil
 }
 
+const (
+	replyTextRunes   = 80
+	replyDiffContext = 16
+)
+
+func quotedText(text string) string {
+	if text = textfmt.Clip(textfmt.OneLine(text), replyTextRunes); text == "" {
+		return ""
+	}
+	return strconv.Quote(text)
+}
+
+func textChange(before, after string) (string, string, bool) {
+	if before == after {
+		return "", "", false
+	}
+	if b, a := quotedText(before), quotedText(after); b != a {
+		return b, a, true
+	}
+	if bl, al := textfmt.OneLine(before), textfmt.OneLine(after); bl != al {
+		return diffClip(bl, al)
+	}
+	return diffClip(before, after)
+}
+
+func diffClip(before, after string) (string, string, bool) {
+	br, ar := []rune(before), []rune(after)
+	i := 0
+	for i < len(br) && i < len(ar) && br[i] == ar[i] {
+		i++
+	}
+	start := max(0, i-replyDiffContext)
+	clipFrom := func(r []rune) string {
+		s := textfmt.Clip(string(r[start:]), replyTextRunes)
+		if start > 0 {
+			s = "…" + s
+		}
+		return strconv.Quote(s)
+	}
+	return clipFrom(br), clipFrom(ar), true
+}
+
 // updateReply is schedule_update's answer: each argument whose value moved, before → after, then the next runs.
 func (s *Domain) updateReply(ctx context.Context, old, t Task, loc *time.Location, now time.Time) string {
 	stamp := func(at time.Time) string { return at.In(loc).Format("01-02 15:04 Mon") }
-	quoted := func(text string) string {
-		if text = textfmt.Clip(textfmt.OneLine(text), 80); text == "" {
-			return ""
+	fieldDiff := func(of func(Task) string) func(Task, Task) (string, string, bool) {
+		return func(old, cur Task) (string, string, bool) {
+			before, after := of(old), of(cur)
+			return before, after, before != after
 		}
-		return strconv.Quote(text)
+	}
+	textFieldDiff := func(of func(Task) string) func(Task, Task) (string, string, bool) {
+		return func(old, cur Task) (string, string, bool) {
+			return textChange(of(old), of(cur))
+		}
 	}
 	fields := []struct {
 		name string
-		of   func(Task) string
+		diff func(old, cur Task) (before, after string, changed bool)
 	}{
-		{"schedule", func(t Task) string {
+		{"schedule", fieldDiff(func(t Task) string {
 			if t.Repeat == RepeatInterval && !t.At.IsZero() {
 				return ruleText(t, loc) + ", next " + stamp(t.At)
 			}
 			return ruleText(t, loc)
-		}},
-		{"until", func(t Task) string {
+		})},
+		{"until", fieldDiff(func(t Task) string {
 			if t.Repeat == RepeatOnce || t.Until.IsZero() {
 				return ""
 			}
 			return t.Until.In(loc).Format("2006-01-02 15:04")
-		}},
-		{"enabled", func(t Task) string { return strconv.FormatBool(t.Enabled) }},
-		{"title", func(t Task) string { return quoted(t.Title) }},
-		{"icon", func(t Task) string { return t.Icon }},
-		{"prompt", func(t Task) string { return quoted(t.Prompt) }},
-		{"new_conversation", func(t Task) string { return strconv.FormatBool(t.SessionID == "") }},
-		{"fresh_each_run", func(t Task) string { return strconv.FormatBool(t.StartsFresh()) }},
-		{"agent_target", func(t Task) string { return s.deps.Configuration.DescribeAgentTarget(ctx, t) }},
-		{"push", func(t Task) string { return cmp.Or(t.Push, "every") }},
-		{"inbox", func(t Task) string { return cmp.Or(t.Inbox, "off") }},
-		{"todo_id", func(t Task) string { return t.TodoID }},
-		{"launcher", func(t Task) string { return t.Launcher }},
-		{"model", func(t Task) string { return t.Model }},
-		{"effort", func(t Task) string { return t.Effort }},
+		})},
+		{"enabled", fieldDiff(func(t Task) string { return strconv.FormatBool(t.Enabled) })},
+		{"title", textFieldDiff(func(t Task) string { return t.Title })},
+		{"icon", fieldDiff(func(t Task) string { return t.Icon })},
+		{"prompt", textFieldDiff(func(t Task) string { return t.Prompt })},
+		{"new_conversation", fieldDiff(func(t Task) string { return strconv.FormatBool(t.SessionID == "") })},
+		{"fresh_each_run", fieldDiff(func(t Task) string { return strconv.FormatBool(t.StartsFresh()) })},
+		{"agent_target", fieldDiff(func(t Task) string { return s.deps.Configuration.DescribeAgentTarget(ctx, t) })},
+		{"push", fieldDiff(func(t Task) string { return cmp.Or(t.Push, "every") })},
+		{"inbox", fieldDiff(func(t Task) string { return cmp.Or(t.Inbox, "off") })},
+		{"todo_id", fieldDiff(func(t Task) string { return t.TodoID })},
+		{"launcher", fieldDiff(func(t Task) string { return t.Launcher })},
+		{"model", fieldDiff(func(t Task) string { return t.Model })},
+		{"effort", fieldDiff(func(t Task) string { return t.Effort })},
 	}
 	reply := prompts.ScheduleUpdate{ID: t.ID, Label: t.Label(), Off: !t.Enabled, Zone: loc.String(),
 		Repeats: old.Repeat == RepeatOnce && t.Repeat != RepeatOnce}
 	for _, f := range fields {
-		if before, after := f.of(old), f.of(t); before != after {
+		if before, after, changed := f.diff(old, t); changed {
 			reply.Changes = append(reply.Changes, prompts.ScheduleChange{Field: f.name, Before: before, After: after})
 		}
 	}

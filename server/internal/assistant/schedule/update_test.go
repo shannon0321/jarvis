@@ -271,6 +271,106 @@ func TestScheduleUpdateMakesAOneOffRepeat(t *testing.T) {
 	}
 }
 
+func TestScheduleUpdateReportsPromptAndTitleChangesPastPreviewClip(t *testing.T) {
+	t.Parallel()
+	prefix := strings.Repeat("Inspect active build queues and verify every release checklist item carefully. ", 2) // >80 runes
+	cjkPrefix := strings.Repeat("巡检所有在跑任务并核对发布清单与告警状态，确保每个关键步骤都有完整记录。", 3)                                         // >80 runes
+	saved := Task{
+		ID:      "fu_long1",
+		Title:   "Queue patrol",
+		Prompt:  prefix + "Report failures using format v1.",
+		Repeat:  RepeatCron,
+		Cron:    "0 9 * * *",
+		Enabled: true,
+	}
+	f := newUpdateFixture(t, saved)
+
+	// 1. Standalone prompt edit past the 80-rune preview window must persist and be reported.
+	wantV2 := prefix + "Report failures using format v2 and flag blockers."
+	out, err := f.update(t, `{"id":"fu_long1","prompt":`+mustJSONString(wantV2)+`}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "already had these settings") {
+		t.Fatalf("long prompt edit falsely reported unchanged:\n%s", out)
+	}
+	if !strings.Contains(out, "- prompt: ") || !strings.Contains(out, "format v1") || !strings.Contains(out, "format v2") {
+		t.Fatalf("reply did not show changed prompt region:\n%s", out)
+	}
+	if got := f.task(t, "fu_long1"); got.Prompt != wantV2 || f.store.puts.Load() != 1 {
+		t.Fatalf("saved prompt %q (puts=%d), want %q", got.Prompt, f.store.puts.Load(), wantV2)
+	}
+
+	// 2. Combined title + long prompt edit must report both fields, not only title.
+	wantV3 := prefix + "Report failures using format v3 with owner summary."
+	out, err = f.update(t, `{"id":"fu_long1","title":"Queue patrol v3","prompt":`+mustJSONString(wantV3)+`}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`- title: "Queue patrol" → "Queue patrol v3"`, "- prompt: ", "format v2", "format v3"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("combined update reply lacks %q:\n%s", want, out)
+		}
+	}
+	if got := f.task(t, "fu_long1"); got.Title != "Queue patrol v3" || got.Prompt != wantV3 {
+		t.Fatalf("saved %+v", got)
+	}
+
+	// 3. Multi-byte CJK prompt edited past 80 runes must report cleanly without splitting runes.
+	cjkV1 := cjkPrefix + "输出简报版本一。"
+	cjkV2 := cjkPrefix + "输出简报版本二并标注风险。"
+	if _, err := f.update(t, `{"id":"fu_long1","prompt":`+mustJSONString(cjkV1)+`}`); err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.update(t, `{"id":"fu_long1","prompt":`+mustJSONString(cjkV2)+`}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "already had these settings") || !strings.Contains(out, "版本一") || !strings.Contains(out, "版本二") {
+		t.Fatalf("CJK long prompt edit reply wrong:\n%s", out)
+	}
+
+	// 4. Formatting-only (newline) prompt change must still be detected and reported.
+	if _, err := f.update(t, `{"id":"fu_long1","prompt":"Step 1.\nStep 2."}`); err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.update(t, `{"id":"fu_long1","prompt":"Step 1.\n\nStep 2."}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "already had these settings") || !strings.Contains(out, `- prompt: "Step 1.\nStep 2." → "Step 1.\n\nStep 2."`) {
+		t.Fatalf("newline-only prompt edit reply wrong:\n%s", out)
+	}
+
+	// 5. Long title edited past 80 runes must also be detected and reported.
+	longTitleV1 := prefix + "alpha"
+	longTitleV2 := prefix + "beta"
+	if _, err := f.update(t, `{"id":"fu_long1","title":`+mustJSONString(longTitleV1)+`}`); err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.update(t, `{"id":"fu_long1","title":`+mustJSONString(longTitleV2)+`}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "already had these settings") || !strings.Contains(out, "- title: ") || !strings.Contains(out, "alpha") || !strings.Contains(out, "beta") {
+		t.Fatalf("long title edit reply wrong:\n%s", out)
+	}
+
+	// 6. Repeating the exact same prompt still reports nothing changed.
+	out, err = f.update(t, `{"id":"fu_long1","prompt":"Step 1.\n\nStep 2."}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "already had these settings; nothing changed.") {
+		t.Fatalf("no-op prompt edit should report unchanged:\n%s", out)
+	}
+}
+
+func mustJSONString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 type quietNotifications struct{}
 
 func (quietNotifications) ScheduleChanged(context.Context)                         {}
