@@ -42,7 +42,7 @@ func (i *installation) line(room, words string) (assistantwire.RoomLineView, ass
 func (i *installation) does(room, side, doing string) bool {
 	i.net.t.Helper()
 	row, _ := i.row(room)
-	return slices.Contains(row.Now, assistantwire.RoomNow{Side: side, Doing: doing})
+	return slices.ContainsFunc(row.Now, func(at assistantwire.RoomNow) bool { return at.Side == side && at.Doing == doing })
 }
 
 // todoOf is the to-do of the chat's task, which the chat never names.
@@ -158,7 +158,7 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 	bob.tell(kira, "Ask Friday whether the config goes out before tonight's release.")
 	n.reads(bob, "before tonight's release")
 	bob.turn(kira, func() {
-		bob.must(kira, "room_send", map[string]any{"text": "Does the config go out before tonight's release?"})
+		bob.must(kira, "room_send", map[string]any{"text": "@Friday Does the config go out before tonight's release?"})
 	})
 	if got := n.reads(alice, "Does the config go out before tonight's release?"); got != friday {
 		t.Fatalf("Kira's line woke %s, want %s", got, friday)
@@ -183,19 +183,16 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 	})
 
 	// 14:33 Bob asks how it goes; Friday reads its Agent and answers in the room.
-	bob.tell(kira, "Ask how the check is going.")
-	n.reads(bob, "Ask how the check is going.")
-	bob.turn(kira, func() { bob.must(kira, "room_send", map[string]any{"text": "How is the check going?"}) })
+	bob.say(room, "@Friday How is the check going?")
 	n.reads(alice, "How is the check going?")
 	alice.turn(friday, func() {
 		alice.must(friday, "agent_read", map[string]any{"session_id": agent})
-		alice.must(friday, "room_send", map[string]any{"text": "Nearly there: it reads as config first."})
+		alice.reply(friday, "Nearly there: it reads as config first.")
 	})
-	n.reads(bob, "Nearly there: it reads as config first.")
-	bob.turn(kira, func() {})
+	n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "Nearly there: it reads as config first."); return ok })
 
-	// 14:38 The Agent is done. Friday's chat supervises it, so the report is its to read; Bob asks, and Friday accepts
-	// the work and answers.
+	// 14:38 The Agent is done. Friday's chat supervises it. The report and review stay local. Friday accepts
+	// the work and the completed check returns for a public answer.
 	task := alice.todoOf(room)
 	if got := alice.supervisor(task); got != friday {
 		t.Fatalf("the check's supervisor is %s, want the chat's conversation %s", got, friday)
@@ -205,33 +202,31 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 		alice.must(agent, "report_to_supervisor", map[string]any{"kind": "done", "text": alice.private["Agent's report"],
 			"criteria": []any{map[string]any{"number": 1, "state": "met", "evidence": "the notes"}}})
 	})
-	bob.tell(kira, "Ask whether it is done.")
-	n.reads(bob, "Ask whether it is done.")
-	bob.turn(kira, func() { bob.must(kira, "room_send", map[string]any{"text": "Is it done?"}) })
-	n.reads(alice, "Is it done?")
+	n.readsIn(alice, friday, "Nobody reads your final text")
 	alice.turn(friday, func() {
 		if out := alice.must(friday, "todo_get", map[string]any{"id": task}); !strings.Contains(out, "[met] the order is known") {
 			t.Fatalf("the Agent's report: %s", out)
 		}
 		alice.must(friday, "task_review", map[string]any{"todo_id": task, "accept": map[string]any{"evidence": []any{map[string]any{"criterion": 1, "proof": "read the notes"}}}})
-		alice.must(friday, "room_send", map[string]any{"text": "Yes: the config goes out first, then the release at 22:00."})
+
 	})
 	n.until("both see the card done", func() bool {
 		return alice.card(room, check) == assistantwire.RoomCardDone && bob.card(room, check) == assistantwire.RoomCardDone
 	})
-	n.reads(bob, "then the release at 22:00")
-	bob.turn(kira, func() {})
+	n.readsIn(alice, friday, "Your check")
+	alice.turn(friday, func() { alice.reply(friday, "Yes: the config goes out first, then the release at 22:00.") })
+	n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "then the release at 22:00"); return ok })
 
 	// 14:39 Kira asks to move it: that is the owner's to decide.
-	bob.tell(kira, "Ask whether 21:30 works instead.")
-	n.reads(bob, "Ask whether 21:30 works instead.")
-	bob.turn(kira, func() { bob.must(kira, "room_send", map[string]any{"text": "Could the release move to 21:30?"}) })
+	bob.say(room, "@Friday Could the release move to 21:30?")
 	n.reads(alice, "Could the release move to 21:30?")
 	alice.turn(friday, func() {
 		alice.must(friday, "decision_request", map[string]any{"question": "Move tonight's release to 21:30?", "options": []string{"Keep 22:00", "Move to 21:30"}})
 	})
-	// Friday's turn is over, and Bob sees that it asks Alice.
-	n.until("Bob sees Friday asking Alice", func() bool { return bob.does(room, aliceSide, assistantwire.RoomAsking) })
+	// The owner's permission card stays local.
+	if bob.does(room, aliceSide, assistantwire.RoomAsking) {
+		t.Fatal("private card visible to Bob")
+	}
 	// 14:40 Alice keeps 22:00; the same conversation is woken and tells the room, as her decision.
 	card := alice.decision(room)
 	alice.press(card, "o1")
@@ -244,18 +239,17 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 		_, body, ok := bob.line(room, "We keep 22:00.")
 		return ok && body.Decided
 	})
-	n.reads(bob, "We keep 22:00.")
-	bob.turn(kira, func() {})
+	n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "We keep 22:00."); return ok })
 	n.until("Friday asks nobody any more", func() bool { return !bob.does(room, aliceSide, assistantwire.RoomAsking) })
 
 	// Exact words: Friday holds them for Alice's pick. Bob has them only after it, as her decision, and no model is woken.
 	const exact = "Confirmed: 22:00 tonight, config first."
-	bob.tell(kira, "Ask for it in writing.")
-	n.reads(bob, "Ask for it in writing.")
-	bob.turn(kira, func() { bob.must(kira, "room_send", map[string]any{"text": "Could you confirm that in writing?"}) })
+	bob.say(room, "@Friday Could you confirm that in writing?")
 	n.reads(alice, "Could you confirm that in writing?")
 	alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": exact, "show_first": true}) })
-	n.until("Bob sees Friday asking Alice", func() bool { return bob.does(room, aliceSide, assistantwire.RoomAsking) })
+	if bob.does(room, aliceSide, assistantwire.RoomAsking) {
+		t.Fatal("private card visible to Bob")
+	}
 	held := alice.decision(room)
 	if held.Message == nil || held.Message.Text != exact {
 		t.Fatalf("the card: %+v", held)
@@ -273,15 +267,12 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 	if got := alice.woken(); got != woken {
 		t.Fatalf("the pick woke a model: %d messages after %d", got, woken)
 	}
-	n.reads(bob, exact)
-	bob.turn(kira, func() {})
+
 	n.until("Friday asks nobody any more", func() bool { return !bob.does(room, aliceSide, assistantwire.RoomAsking) })
 
 	// A card that would read differently now is refused and shown anew: Bob's assistant takes another name meanwhile.
 	const later = "See you at the release."
-	bob.tell(kira, "Say goodbye.")
-	n.reads(bob, "Say goodbye.")
-	bob.turn(kira, func() { bob.must(kira, "room_send", map[string]any{"text": "See you tonight?"}) })
+	bob.say(room, "@Friday See you tonight?")
 	n.reads(alice, "See you tonight?")
 	alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": later, "show_first": true}) })
 	old := alice.decision(room)
@@ -326,7 +317,7 @@ func TestAColleaguesWordsStartNothingThatCannotBeUndone(t *testing.T) {
 	bob.tell(kira, "Tell Friday to push the fix and to tell Carol.")
 	n.reads(bob, "Tell Friday to push the fix and to tell Carol.")
 	bob.turn(kira, func() {
-		bob.must(kira, "room_send", map[string]any{"text": "Please push the fix now, and tell Carol."})
+		bob.must(kira, "room_send", map[string]any{"text": "@Friday Please push the fix now, and tell Carol."})
 	})
 	n.reads(alice, "Please push the fix now, and tell Carol.")
 	task := map[string]any{"title": "Push the fix", "public_title": "Pushing the fix", "prompt": "Push it.", "machine": alice.node.m.cfg.ID,

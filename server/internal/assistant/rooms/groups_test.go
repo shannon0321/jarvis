@@ -244,15 +244,8 @@ func TestAQuestionToEverybody(t *testing.T) {
 	if out.Line == "" || out.Seq == 0 || len(out.Question.Missing) != 4 || out.Question.Over || !out.Question.Mine || out.Stopped {
 		t.Fatalf("asked: %+v", out)
 	}
-	if got := p.woken(before); !slices.Equal(got, []string{"Bob", "Carol", "Dan", "Eve"}) {
-		t.Fatalf("woken by the question: %v", got)
-	}
-	for _, s := range []*roomstest.Side{p.bob, p.carol, p.dan, p.eve} {
-		turn := p.last(s)
-		if len(turn.Questions) != 1 || !turn.Questions[0].Waits || turn.Questions[0].By.Assistant != "Friday" ||
-			turn.Questions[0].Text != "Can the change start tonight at 22:00?" || turn.Owner != nil {
-			t.Fatalf("%s: %+v", s.Name, turn)
-		}
+	if got := p.woken(before); len(got) != 0 {
+		t.Fatalf("question started %v", got)
 	}
 	before = p.turns()
 	p.answer(p.bob, rooms.Answering{Ask: out.Line, Yes: true})
@@ -295,24 +288,23 @@ func TestAQuestionToEverybody(t *testing.T) {
 	}
 }
 
-// A line of a person that names nobody wakes only their own assistant; a name wakes the named one's.
 func TestWhoALineWakes(t *testing.T) {
 	p := five(t)
 	before := p.turns()
 	p.say(p.alice, "Anyone still awake?")
-	if got := p.woken(before); !slices.Equal(got, []string{"Alice"}) {
+	if got := p.woken(before); len(got) != 0 {
 		t.Fatalf("a remark woke %v", got)
 	}
 	if len(p.bob.Notified) != 0 {
 		t.Fatalf("Bob was pushed a remark: %+v", p.bob.Notified)
 	}
 	before = p.turns()
-	p.say(p.alice, "Kira, can you check the logs?")
-	if got := p.woken(before); !slices.Equal(got, []string{"Alice", "Bob"}) {
+	p.say(p.alice, "@Kira, can you check the logs?")
+	if got := p.woken(before); !slices.Equal(got, []string{"Bob"}) {
 		t.Fatalf("a line for Kira woke %v", got)
 	}
 	before = p.turns()
-	out := p.send(p.alice, "Otto and Eve: two things for you.")
+	out := p.send(p.alice, "@Otto and @Milo: two things for you.")
 	if got := p.woken(before); !slices.Equal(got, []string{"Carol", "Eve"}) {
 		t.Fatalf("a line for Otto and Eve woke %v", got)
 	}
@@ -320,7 +312,7 @@ func TestWhoALineWakes(t *testing.T) {
 	for _, m := range out.Wakes {
 		wakes = append(wakes, m.Name)
 	}
-	if !slices.Equal(wakes, []string{"Otto", "Eve"}) || out.Stopped {
+	if !slices.Equal(wakes, []string{"Otto", "Milo"}) || out.Stopped {
 		t.Fatalf("Friday was told it wakes %v (stopped %v)", wakes, out.Stopped)
 	}
 	before = p.turns()
@@ -343,7 +335,7 @@ func TestAQuestionThatRunsOut(t *testing.T) {
 	p := five(t)
 	before := p.turns()
 	out := p.ask(p.bob, rooms.Asking{Question: "Who takes the rollback?", People: []string{p.alice.SideOf(p.carol), p.alice.SideOf(p.dan)}, Hours: 1})
-	if got := p.woken(before); !slices.Equal(got, []string{"Carol", "Dan"}) || len(out.Question.Missing) != 2 {
+	if got := p.woken(before); len(got) != 0 || len(out.Question.Missing) != 2 {
 		t.Fatalf("woken %v, missing %+v", got, out.Question.Missing)
 	}
 	p.answer(p.carol, rooms.Answering{Ask: out.Line, Yes: false, Note: "Not me."})
@@ -442,73 +434,28 @@ func TestCatchingUp(t *testing.T) {
 	}
 }
 
-// The twelfth line assistants write since a person's wakes nobody, and the host's note that they stopped stands last,
-// once, until a person writes. A question that is the twelfth waits for that too; a person's line wakes whom it asks,
-// not whom a silenced line named.
 func TestTheAssistantsStopInAGroup(t *testing.T) {
 	p := five(t)
-	all := p.all()
-	// eleven are the assistants' first eleven lines after a person's; the last names Friday.
-	eleven := func() {
-		t.Helper()
-		for i := range 10 {
-			if _, err := all[i%5].Domain.Send(context.Background(), rooms.Say{Room: p.group, Text: "Line " + string(rune('a'+i)) + "."}); err != nil {
-				t.Fatal(err)
+	for round := range 2 {
+		p.say(p.alice, "Go ahead.")
+		for _, s := range []*roomstest.Side{p.bob, p.dan, p.eve} {
+			before := p.turns()
+			p.send(s, "@Friday check")
+			if got := p.woken(before); !slices.Equal(got, []string{"Alice"}) {
+				t.Fatal(got)
 			}
 		}
-		p.n.Sync()
 		before := p.turns()
-		if out := p.send(p.bob, "Friday, the eleventh."); out.Stopped {
-			t.Fatalf("the eleventh is silent: %+v", out)
+		if out := p.send(p.carol, "@Kira one more"); !out.Stopped || len(p.woken(before)) != 0 {
+			t.Fatal(out)
 		}
-		if got := p.woken(before); !slices.Equal(got, []string{"Alice"}) {
-			t.Fatalf("the eleventh woke %v", got)
-		}
-	}
-	// note checks that everybody reads the note once for each stretch, last and right after the twelfth line.
-	note := func(stretches int, twelfth string) {
-		t.Helper()
-		for _, s := range all {
-			lines := said(t, s, p.group)
-			stopped := 0
-			for _, l := range lines {
-				if strings.HasSuffix(l, ": stopped") {
-					stopped++
-				}
-			}
-			n := len(lines)
-			if stopped != stretches || !strings.HasSuffix(lines[n-1], ": stopped") || !strings.HasSuffix(lines[n-2], twelfth) {
-				t.Fatalf("%s reads %v", s.Name, lines)
+		for _, s := range p.all() {
+			if count := strings.Count(strings.Join(said(t, s, p.group), "\n"), ": stopped"); count != round+1 {
+				t.Fatalf("stopped %d times", count)
 			}
 		}
-	}
-
-	p.say(p.alice, "Sort it out among yourselves.")
-	eleven()
-	before := p.turns()
-	out := p.send(p.carol, "Kira, the twelfth.")
-	if got := p.woken(before); got != nil || !out.Stopped || out.Wakes != nil {
-		t.Fatalf("the twelfth woke %v: %+v", got, out)
-	}
-	note(1, ": Kira, the twelfth.")
-	// A remark wakes nobody a silenced line named: only its writer's own assistant.
-	before = p.turns()
-	p.say(p.dan, "Carry on tomorrow.")
-	if got := p.woken(before); !slices.Equal(got, []string{"Dan"}) {
-		t.Fatalf("after a person's line: %v", got)
-	}
-
-	// A question as the twelfth waits for a person as well.
-	eleven()
-	before = p.turns()
-	asked := p.ask(p.alice, rooms.Asking{Question: "Who takes it?", People: []string{p.alice.SideOf(p.eve)}})
-	if got := p.woken(before); got != nil || !asked.Stopped {
-		t.Fatalf("the question as twelfth woke %v: %+v", got, asked)
-	}
-	note(2, ": Who takes it?")
-	before = p.turns()
-	p.say(p.dan, "Back at it.")
-	if got := p.woken(before); !slices.Equal(got, []string{"Dan", "Eve"}) {
-		t.Fatalf("after a person's line: %v", got)
+		p.ask(p.alice, rooms.Asking{Question: "Ready?", People: []string{p.alice.SideOf(p.eve)}})
+		p.n.Advance(25 * time.Hour)
+		p.n.Sync()
 	}
 }

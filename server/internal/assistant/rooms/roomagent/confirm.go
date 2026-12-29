@@ -13,13 +13,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
-// room_confirm: our assistant's question to people of a chat, or our side's answer to one that asks us.
-
-// The card slots of held words: a chat has at most one card waiting in each.
-const (
-	askSlot    = "ask"
-	answerSlot = "answer/" // and the question's line
-)
+// room_confirm creates a question. Only an owner can answer it.
+const askSlot = "ask"
 
 type confirmArgs struct {
 	RoomID string `json:"room_id"`
@@ -29,11 +24,6 @@ type confirmArgs struct {
 		People   []string `json:"people"`
 		Hours    int      `json:"hours"`
 	} `json:"ask"`
-	Answer *struct {
-		Ask  string `json:"ask"`
-		Yes  *bool  `json:"yes"`
-		Note string `json:"note"`
-	} `json:"answer"`
 	ShowFirst bool `json:"show_first"`
 }
 
@@ -42,11 +32,8 @@ func (d *Domain) confirm(ctx context.Context, session string, args json.RawMessa
 	if err := decode(assistantwire.RoomConfirmTool, args, &in); err != nil {
 		return "", err
 	}
-	if (in.Ask == nil) == (in.Answer == nil) {
-		return "", errors.New("room_confirm: give exactly one of ask and answer")
-	}
-	if in.Answer != nil && (strings.TrimSpace(in.Answer.Ask) == "" || in.Answer.Yes == nil) {
-		return "", errors.New("room_confirm: answer needs ask, the question's line id, and yes: true or false")
+	if in.Ask == nil {
+		return "", errors.New("room_confirm: give a question in ask")
 	}
 	room, err := d.chat(ctx, assistantwire.RoomConfirmTool, session, in.RoomID)
 	if err != nil {
@@ -58,19 +45,11 @@ func (d *Domain) confirm(ctx context.Context, session string, args json.RawMessa
 	if !room.CanAsk {
 		return "", fmt.Errorf("room_confirm: %s's installation takes no questions yet; ask in words with room_send", other(room).Name)
 	}
-	var people []string
-	if in.Ask != nil {
-		if people, err = sides(room, in.Ask.People); err != nil {
-			return "", err
-		}
+	people, err := sides(room, in.Ask.People)
+	if err != nil {
+		return "", err
 	}
-	// The words leave: each is put to the owner's rules before it does.
-	texts := []*string{}
-	if in.Ask != nil {
-		texts = append(texts, &in.Ask.Question, &in.Ask.IfYes)
-	} else {
-		texts = append(texts, &in.Answer.Note)
-	}
+	texts := []*string{&in.Ask.Question, &in.Ask.IfYes}
 	for _, text := range texts {
 		if *text = strings.TrimSpace(*text); *text != "" {
 			if *text, err = d.deps.Outgoing(ctx, session, room.ID, *text); err != nil {
@@ -79,36 +58,22 @@ func (d *Domain) confirm(ctx context.Context, session string, args json.RawMessa
 		}
 	}
 	chats := d.deps.Rooms()
-	chats.Doing(session, assistantwire.RoomWriting)
-	var c rooms.Confirm
-	slot := askSlot
-	if in.Ask != nil {
-		c, err = chats.Ask(ctx, rooms.Asking{Room: room.ID, Question: in.Ask.Question, IfYes: in.Ask.IfYes, People: people,
-			Hours: in.Ask.Hours, ShowFirst: in.ShowFirst})
-	} else {
-		slot = answerSlot + in.Answer.Ask
-		c, err = chats.Answer(ctx, rooms.Answering{Room: room.ID, Ask: in.Answer.Ask, Yes: *in.Answer.Yes, Note: in.Answer.Note,
-			Person: d.deps.Decided(session), ShowFirst: in.ShowFirst})
-	}
+	d.say(session, assistantwire.RoomWriting)
+	c, err := chats.Ask(ctx, rooms.Asking{Room: room.ID, Question: in.Ask.Question, IfYes: in.Ask.IfYes, People: people,
+		Hours: in.Ask.Hours, ShowFirst: in.ShowFirst})
 	switch rooms.CodeOf(err) {
 	case assistantwire.CodeRoomLineSecret:
 		return "", errors.New("room_confirm: these words hold a password, a key or a private path, which never leave; say it without them")
 	case assistantwire.CodeRoomClosed:
 		return "", fmt.Errorf("room_confirm: %s is not open any more", called(room))
-	case assistantwire.CodeRoomUnknown:
-		if in.Answer != nil {
-			return "", fmt.Errorf("room_confirm: there is no question %q in this chat; room_read shows the open ones", in.Answer.Ask)
-		}
 	}
 	if err != nil {
 		return "", fmt.Errorf("room_confirm: %w", err)
 	}
-	closed := c.Line == ""
-	out := prompts.RoomConfirmed{Asked: in.Ask != nil, Closed: closed, Held: in.ShowFirst && !closed, Away: c.Away,
-		Stopped: c.Stopped, Question: d.question(ctx, room, c.Question)}
+	out := prompts.RoomConfirmed{Held: in.ShowFirst, Away: c.Away, Question: d.question(ctx, room, c.Question)}
 	if out.Held {
-		out.Replaced = d.takeBack(ctx, room.ID, slot)
-		if err := d.ask(ctx, room, c.Line, d.cardWords(ctx, c.Question, in), slot); err != nil {
+		out.Replaced = d.takeBack(ctx, room.ID, askSlot)
+		if err := d.ask(ctx, room, c.Line, d.cardWords(ctx, c.Question), askSlot); err != nil {
 			if drop := chats.Drop(ctx, c.Line); drop != nil {
 				d.deps.Logf("rooms: drop %s: %v", c.Line, drop)
 			}
@@ -118,28 +83,17 @@ func (d *Domain) confirm(ctx context.Context, session string, args json.RawMessa
 	return prompts.RenderRoomConfirmed(out), nil
 }
 
-// cardWords are what a held question or answer reads on its card, in the owner's language.
-func (d *Domain) cardWords(ctx context.Context, q rooms.Question, in confirmArgs) string {
+// cardWords describes the question held for the owner's approval.
+func (d *Domain) cardWords(ctx context.Context, q rooms.Question) string {
 	lang := d.deps.Lang(ctx)
-	if in.Ask != nil {
-		var names []string
-		for _, p := range q.Missing { // nobody has answered a question that has not left
-			names = append(names, p.Name)
-		}
-		out := i18n.T(lang, "assistant-roomagent.release_ask", i18n.Args{
-			"names": i18n.Verbatim(strings.Join(names, i18n.T(lang, "assistant-roomagent.list_separator"))), "question": i18n.Verbatim(q.Text)})
-		if q.IfYes != "" {
-			out += "\n" + i18n.T(lang, "assistant-roomagent.release_if_yes", i18n.Args{"words": i18n.Verbatim(q.IfYes)})
-		}
-		return out
+	var names []string
+	for _, p := range q.Missing { // nobody has answered a question that has not left
+		names = append(names, p.Name)
 	}
-	key := "assistant-roomagent.release_no"
-	if *in.Answer.Yes {
-		key = "assistant-roomagent.release_yes"
-	}
-	out := i18n.T(lang, key, i18n.Args{"question": i18n.Verbatim(q.Text)})
-	if in.Answer.Note != "" {
-		out += "\n" + in.Answer.Note
+	out := i18n.T(lang, "assistant-roomagent.release_ask", i18n.Args{
+		"names": i18n.Verbatim(strings.Join(names, i18n.T(lang, "assistant-roomagent.list_separator"))), "question": i18n.Verbatim(q.Text)})
+	if q.IfYes != "" {
+		out += "\n" + i18n.T(lang, "assistant-roomagent.release_if_yes", i18n.Args{"words": i18n.Verbatim(q.IfYes)})
 	}
 	return out
 }
@@ -149,6 +103,10 @@ func sides(room rooms.Room, names []string) ([]string, error) {
 	var out []string
 	for _, name := range names {
 		name = strings.TrimSpace(name)
+		if strings.EqualFold(name, room.Me.Name) {
+			out = append(out, room.Me.Side)
+			continue
+		}
 		found := exactly(room.Others, name)
 		if len(found) == 0 {
 			for _, m := range rooms.Named(name, room.Others) {

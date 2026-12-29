@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -54,7 +55,7 @@ func (s Store) Side(ctx context.Context, propose string) (string, error) {
 
 // ---- rooms and people ----
 
-const roomColumns = `id, name, host, session_id, rev, heard_seq, seen_seq, muted, permission_mode, created_at, closed_at, closed_by, removed_at`
+const roomColumns = `id, name, host, session_id, rev, pending_call, heard_seq, seen_seq, muted, permission_mode, created_at, closed_at, closed_by, removed_at`
 
 // Rooms is every room with its people, the oldest first.
 func (s Store) Rooms(ctx context.Context) ([]Room, error) { return s.rooms(ctx, "") }
@@ -105,7 +106,7 @@ func (s Store) rooms(ctx context.Context, where string, args ...any) ([]Room, er
 
 func scanRoom(row db.CollectableRow) (Room, error) {
 	var r Room
-	err := row.Scan(&r.ID, &r.Name, &r.Host, &r.Session, &r.Rev, &r.Heard, &r.Seen, &r.Muted, &r.PermissionMode, &r.Created, &r.Closed, &r.ClosedBy, &r.Removed)
+	err := row.Scan(&r.ID, &r.Name, &r.Host, &r.Session, &r.Rev, &r.Pending, &r.Heard, &r.Seen, &r.Muted, &r.PermissionMode, &r.Created, &r.Closed, &r.ClosedBy, &r.Removed)
 	return r, err
 }
 
@@ -263,14 +264,14 @@ func (s Store) SetMuted(ctx context.Context, room string, muted bool) (bool, err
 
 // ---- lines ----
 
-const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at`
+const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at, collected, call_names, task_call`
 
 // next is the number after the last one of room $2.
 const next = `(SELECT coalesce(max(seq), 0) + 1 FROM room_lines WHERE room_id = $2)`
 
 func scanLine(row db.CollectableRow) (Line, error) {
 	var l Line
-	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At)
+	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At, &l.Collected, &l.Names, &l.Call)
 	return l, err
 }
 
@@ -299,16 +300,59 @@ func (s Store) Line(ctx context.Context, id string) (Line, bool, error) {
 	return l, err == nil, err
 }
 
+// Pin the local address book at acceptance. No address or identity supplied
+// by another installation can decide who runs on this one.
+func recordNames(ctx context.Context, tx *db.Tx, l Line) error {
+	if l.Kind != assistantwire.RoomKindSaid || l.Held != "" {
+		return nil
+	}
+	var body assistantwire.RoomSaidBody
+	if err := json.Unmarshal(l.Body, &body); err != nil {
+		return err
+	}
+	if !strings.ContainsAny(body.Text, "@＠") {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE room_lines SET call_names=(
+  SELECT json_group_array(json_object('side',side_id,'name',json_extract(profile,'$.name'),
+   'assistant',json_extract(profile,'$.assistant'),'calls',json(profile -> '$.calls')))
+  FROM room_people WHERE room_id=$2 AND left_at IS NULL
+ ) WHERE id=$1`, l.ID, l.Room)
+	return err
+}
+
 // insert writes a line that is not there yet by its id; numbered takes the next number of its room.
 func insert(ctx context.Context, tx *db.Tx, l Line, numbered bool) (bool, error) {
 	number := "NULL"
 	if numbered {
 		number = next
 	}
-	res, err := tx.Exec(ctx, `INSERT INTO room_lines (id, room_id, seq, kind, side_id, by_assistant, body, held, todo_id, at)
-		VALUES ($1, $2, `+number+`, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING`,
-		l.ID, l.Room, l.Kind, l.Side, l.Assistant, l.Body, l.Held, l.Todo, l.At)
-	return err == nil && res.RowsAffected() > 0, err
+	res, err := tx.Exec(ctx, `INSERT INTO room_lines (id, room_id, seq, kind, side_id, by_assistant, body, held, todo_id, at, task_call)
+		VALUES ($1, $2, `+number+`, $3, $4, $5, $6,  $7, $8, $9,$10) ON CONFLICT (id) DO NOTHING`,
+		l.ID, l.Room, l.Kind, l.Side, l.Assistant, l.Body, l.Held, l.Todo, l.At, l.Call)
+	if err != nil || res.RowsAffected() == 0 {
+		return false, err
+	}
+	return true, recordNames(ctx, tx, l)
+}
+
+// ErrOpenQuestion reports a second question before the previous one was settled.
+var ErrOpenQuestion = errors.New("room_confirm: this assistant already has an open question")
+
+func checkQuestion(ctx context.Context, tx *db.Tx, l Line) error {
+	if l.Kind == assistantwire.RoomKindAsk {
+		var pending bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM room_lines q
+ WHERE q.room_id=$1 AND q.side_id=$2 AND q.kind='ask' AND q.held<>'taken' AND ($4<>'owner' OR q.held<>'owner') AND q.id<>$3
+ AND NOT EXISTS (SELECT 1 FROM room_lines e WHERE e.room_id=q.room_id AND e.kind='event'
+ AND json_extract(e.body,'$.what')='closed' AND json_extract(e.body,'$.ask')=q.id))`, l.Room, l.Side, l.ID, l.Held).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return ErrOpenQuestion
+		}
+	}
+	return nil
 }
 
 // Write adds a line of this side once, by its id, and numbers it when number (the host's, unless it is held). It
@@ -318,6 +362,9 @@ func (s Store) Write(ctx context.Context, l Line, number bool) (Line, bool, erro
 	added := false
 	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
 		var err error
+		if err := checkQuestion(ctx, tx, l); err != nil {
+			return err
+		}
 		if added, err = insert(ctx, tx, l, number && l.Held == ""); err != nil {
 			return err
 		}
@@ -391,6 +438,9 @@ func (s Store) Follow(ctx context.Context, room, side string, lines []Line) ([]L
 				return err
 			}
 			if res.RowsAffected() > 0 {
+				if err := recordNames(ctx, tx, l); err != nil {
+					return err
+				}
 				added = append(added, l)
 				changed = true
 			}
@@ -415,6 +465,9 @@ func (s Store) Release(ctx context.Context, id string, number, decided bool, fro
 		if err != nil || !found || l.Held == "" || !slices.Contains(from, l.Held) {
 			return err
 		}
+		if err := checkQuestion(ctx, tx, l); err != nil {
+			return err
+		}
 		set := `held = ''`
 		if number {
 			set += `, seq = ` + next
@@ -424,6 +477,10 @@ func (s Store) Release(ctx context.Context, id string, number, decided bool, fro
 				WHEN 'answer' THEN json_set(body, '$.person', json('true')) ELSE body END`
 		}
 		if _, err := tx.Exec(ctx, `UPDATE room_lines SET `+set+` WHERE id = $1 AND room_id = $2`, id, l.Room); err != nil {
+			return err
+		}
+		l.Held = ""
+		if err := recordNames(ctx, tx, l); err != nil {
 			return err
 		}
 		released = true
@@ -526,13 +583,43 @@ func (s Store) Page(ctx context.Context, room string, before int64, limit int) (
 	return append(lines, here...), more, nil
 }
 
-// Talk is the newest n said, ask and event lines that are in the room for good (numbered, or ours and let go), the
-// oldest first.
+// Talk reads the dialogue from the last personal line before any undelivered
+// input or pending return. Only ordinary history, never a trigger, is bounded.
 func (s Store) Talk(ctx context.Context, room string, n int) ([]Line, error) {
-	lines, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND kind IN ('said', 'ask', 'event')
-		AND held = '' ORDER BY seq IS NULL DESC, seq DESC, rowid DESC LIMIT $2`, room, n)
-	slices.Reverse(lines)
-	return lines, err
+	query := `SELECT ` + lineColumns + ` FROM room_lines WHERE room_id=$1 AND (kind IN ('said','ask','event','continue') OR task_call<>'') AND held='' `
+	if n > 0 {
+		lines, err := s.lines(ctx, query+`ORDER BY seq IS NULL DESC,seq DESC,rowid DESC LIMIT $2`, room, n)
+		slices.Reverse(lines)
+		return lines, err
+	}
+	return s.lines(ctx, query+`AND (seq IS NULL OR seq >= coalesce((
+    SELECT max(seq) FROM room_lines WHERE room_id=$1 AND kind='said' AND by_assistant=0
+    AND seq <= (SELECT min(cursor) FROM (
+      SELECT heard_seq AS cursor FROM rooms WHERE id=$1
+      UNION ALL SELECT min(seq) FROM room_lines WHERE room_id=$1 AND by_assistant=1 AND collected=0
+        AND call_names<>'[]' AND side_id=(SELECT json_extract(value,'$') FROM settings WHERE key=$2)
+    ))
+  ),0)) ORDER BY seq IS NULL,seq,rowid`, room, sideKey)
+}
+
+// Admit stores the conversation, input cursor, return receipt and pending
+// response together so a crash cannot acknowledge an untracked request.
+func (s Store) Admit(ctx context.Context, room, session string, heard int64, returned, pending string) error {
+	return s.db.Transaction(ctx, func(tx *db.Tx) error {
+		if returned != "" {
+			if _, err := tx.Exec(ctx, `UPDATE room_lines SET collected=1 WHERE room_id=$1 AND id=$2`, room, returned); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `UPDATE rooms SET heard_seq=max(heard_seq,$2),session_id=$3,pending_call=$4 WHERE id=$1`, room, heard, session, pending)
+		return err
+	})
+}
+
+// Published finishes only the matching delivery.
+func (s Store) Published(ctx context.Context, room, id string) error {
+	_, err := s.db.Exec(ctx, `UPDATE rooms SET pending_call='' WHERE id=$1 AND pending_call=$2`, room, id)
+	return err
 }
 
 // Questions are what says how a room's questions stand: its ask and answer lines and the host's closed and left events

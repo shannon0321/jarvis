@@ -174,6 +174,7 @@ func validSessionID(id string) bool { return sessionIDRe.MatchString(id) }
 
 type relayMsg struct {
 	reviewReceipt *digestfmt.Delivery
+
 	// ScheduleRunID comes from the sender's turn and survives delivery retries.
 	ScheduleRunID string `json:"schedule_run_id,omitempty"`
 	// OnceID preserves a supervision relay's delivery identity when its queued text is refreshed.
@@ -613,6 +614,9 @@ func (msg relayMsg) source() *proto.MessageSource {
 func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg relayMsg) error {
 	text := relayDeliveryText(to, msg)
 	source, onceID := msg.source(), relayMsgID(to, msg)
+	if _, ok := s.roomAgent.RoomOf(to); ok {
+		text = prompts.RoomAudience(text, false)
+	}
 	if source != nil {
 		source.TurnID = onceID // every try under one intent id, as under one once_id (relay_once.go)
 	}
@@ -725,6 +729,13 @@ func (c roomConversations) Send(ctx context.Context, session string, m roomagent
 	return s.call(ctx, machine, DeviceAssistantSend, params, nil)
 }
 
+func (s *Service) publicRoomTurn(session string) string {
+	if t, ok := s.turnCtx.Current(session); ok && t.Kind == proto.SourceRoom {
+		return t.TurnID
+	}
+	return ""
+}
+
 // chatModeCalls are the node calls that start a conversation or change how it runs.
 var chatModeCalls = map[string]bool{DeviceAssistantSend: true, DeviceSessionSend: true, DeviceSessionSendOnce: true,
 	proto.MethodSessionSendUnseen: true, proto.MethodSessionSteer: true, assistantwire.DeviceAssistantAnswerAgain: true,
@@ -774,6 +785,9 @@ func (s *Service) chatModeParams(ctx context.Context, method string, raw json.Ra
 	if changed, err := s.applyChatMode(ctx, method, params); !changed || err != nil {
 		return nil, err
 	}
+	if text, ok := params["text"].(string); ok && text != "" {
+		params["text"] = prompts.RoomAudience(text, true)
+	}
 	return json.Marshal(params)
 }
 
@@ -788,6 +802,9 @@ func (s *Service) chatConversation(ctx context.Context, id string) bool {
 
 // roomTurn is ctx as the turn m starts is: the owner's own words, or what a colleague's words caused.
 func (s *Service) roomTurn(ctx context.Context, m roomagent.Message) context.Context {
+	if m.OnceID == "" {
+		return ctx
+	}
 	in := turnctx.Input{ID: m.OnceID, Origin: turnctx.System, Kind: proto.SourceRoom, Title: m.Source.Title}
 	if m.Owner != nil {
 		in.Origin, in.Owner = turnctx.Owner, &turnctx.OwnerInput{MessageID: m.Owner.ID, Text: m.Owner.Text}

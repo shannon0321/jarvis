@@ -883,6 +883,7 @@ export interface ExternalDecision extends DecisionRefWire {
 /** A person of a shared chat and their assistant (assistantwire.RoomPerson). `look` is one of the eight faces ("" and anything else
  *  unknown: the butler). Both photos are hashes for the room's photo route. */
 export interface RoomPerson {
+  away?: boolean;
   side: string;
   name: string;
   assistant: string;
@@ -897,7 +898,12 @@ export interface RoomPerson {
 }
 
 /** A chat shared with a colleague (assistantwire.RoomRow): the row of kind "room". A state a newer version writes is kept. */
+export interface RoomPrompt { line: string; text: string; if_yes?: string; at: string }
+
 export interface RoomRow {
+  calls?: boolean;
+  prompts?: RoomPrompt[];
+  paused?: string;
   id: string;
   state: "invited" | "comparing" | "open" | "closed";
   /** My side. */
@@ -928,7 +934,7 @@ export interface RoomRow {
   /** Lines of others after what I have seen. */
   unread: number;
   /** What an assistant is at: thinking, checking, writing, asking. */
-  now?: { side: string; doing: string }[];
+  now?: { side: string; doing: string; answers?: string }[];
   away_since?: string;
   muted?: boolean;
 }
@@ -972,7 +978,7 @@ export interface RoomLine {
   side: string;
   assistant?: boolean;
   at: string;
-  body: Record<string, unknown>;
+  body: Record<string, unknown> & { answers?: string };
   held?: string;
   leaves_at?: string;
   todo_id?: string;

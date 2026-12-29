@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -38,6 +39,26 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 			return nil, next, err
 		}
 		if row.State == assistantwire.RoomStateOpen {
+			lines, err := st.Questions(ctx, r.ID)
+			if err != nil {
+				return nil, next, err
+			}
+			for _, q := range questions(lines, r.People) {
+				if q.waits(me) {
+					row.Prompts = append(row.Prompts, assistantwire.RoomPrompt{Line: q.line.ID, Text: q.body.Question, IfYes: q.body.IfYes, At: q.line.At})
+				}
+			}
+			talk, err := st.Talk(ctx, r.ID, talkLines)
+			if err != nil {
+				return nil, next, err
+			}
+			row.Calls = true
+			row.Paused = classify(talk).pause
+			for i, p := range row.People {
+				if link, ok := links[p.Side]; ok && p.Side != me {
+					row.People[i].Away = d.away(link, me, links) != nil
+				}
+			}
 			row.PermissionMode, row.DefaultPermissionMode = r.PermissionMode, proto.ModeDefault
 		}
 		raw, err := json.Marshal(row)
@@ -113,7 +134,7 @@ func (d *Domain) row(ctx context.Context, r roomstore.Room, me string, links map
 	}
 	d.with(r.ID, func(l *live) {
 		if l.mine != "" {
-			row.Now = append(row.Now, assistantwire.RoomNow{Side: me, Doing: l.mine})
+			row.Now = append(row.Now, activity(me, l.mine))
 		}
 		for _, p := range r.People {
 			peer := l.peers[p.Side]
@@ -121,7 +142,7 @@ func (d *Domain) row(ctx context.Context, r roomstore.Room, me string, links map
 				continue
 			}
 			if doing := d.doing(peer); doing != "" {
-				row.Now = append(row.Now, assistantwire.RoomNow{Side: p.Side, Doing: doing})
+				row.Now = append(row.Now, activity(p.Side, doing))
 				due(peer.at.Add(nowLife))
 			}
 		}
@@ -319,4 +340,9 @@ func (d *Domain) photo(ctx context.Context, room, hash string) ([]byte, bool, er
 		}
 	}
 	return nil, false, nil
+}
+
+func activity(side, value string) assistantwire.RoomNow {
+	doing, line, _ := strings.Cut(value, ":")
+	return assistantwire.RoomNow{Side: side, Doing: doing, Answers: line}
 }

@@ -18,8 +18,8 @@ func TestATurnThatEndsWhileTellAnswersIsNotLost(t *testing.T) {
 		}
 		return turn.Session, nil
 	}
-	say(t, n, alice, bob, room, "Are you there?")
-	if len(told) != 2 || len(told[1].Lines) != 1 {
+	say(t, n, alice, bob, room, "@Kira Are you there?")
+	if len(told) != 2 || told[1].Call.ID == "" {
 		t.Fatalf("told %d time(s): %+v", len(told), told)
 	}
 }

@@ -151,11 +151,14 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 	if room.State != assistantwire.RoomStateOpen {
 		return "", fmt.Errorf("room_send: %s is %s, so nothing can be sent there", called(room), room.State)
 	}
+	if !in.ShowFirst && d.deps.PublicTurn(session) != "" {
+		return "", errors.New("room_send: your final text is posted to the room automatically; use show_first for owner review")
+	}
 	text := strings.TrimSpace(in.Text)
 	track := strings.TrimSpace(in.Track)
 	switch {
 	case text == "":
-		return "", errors.New("room_send: text is empty; to say nothing, end your turn without calling it")
+		return "", errors.New("room_send: text is empty")
 	case utf8.RuneCountInString(text) > assistantwire.RoomTextMax:
 		return "", fmt.Errorf("room_send: text has at most %d characters; send it shorter", assistantwire.RoomTextMax)
 	case utf8.RuneCountInString(track) > trackMax:
@@ -165,7 +168,7 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 		return "", err
 	}
 	chats := d.deps.Rooms()
-	chats.Doing(session, assistantwire.RoomWriting)
+	d.say(session, assistantwire.RoomWriting)
 	said, err := chats.Send(ctx, rooms.Say{Room: room.ID, Text: text, Decided: d.deps.Decided(session), ShowFirst: in.ShowFirst})
 	switch rooms.CodeOf(err) {
 	case assistantwire.CodeRoomLineSecret:

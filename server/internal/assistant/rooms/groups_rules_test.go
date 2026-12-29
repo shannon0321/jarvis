@@ -78,103 +78,6 @@ func sidesOf(sides ...string) (out []roomstore.Person) {
 	return out
 }
 
-func TestWhoWakesInAGroup(t *testing.T) {
-	me := assistantwire.RoomPerson{Side: us, Name: "Uma", Assistant: "Otto"}
-	twelve := "BBBBBBBBBBBB"
-	for _, c := range []struct {
-		talk  string
-		heard int
-		want  bool
-	}{
-		// Our owner's line, and nothing else of ours.
-		{"a", 0, true},
-		{"A", 0, false},
-		{"Q", 0, false},
-		// Somebody else's, only when it names us.
-		{"b", 0, false},
-		{"B", 0, false},
-		{"n", 0, true},
-		{"N", 0, true},
-		{"t", 0, false}, // a card wakes nobody
-		{"qy", 1, false},
-		// A question that waits for our answer.
-		{"q", 0, true},
-		{"p", 0, false},
-		{"qx", 0, false}, // over: it waits for nobody
-		{"qyx", 1, false},
-		// The end of one ours asked.
-		{"Qx", 1, true},
-		{"qx", 1, false},
-		// What was read before wakes nobody again.
-		{"n", 1, false},
-		{"Qx", 2, false},
-		// From the twelfth assistant line since a person's, theirs wake nobody; the eleventh still does.
-		{twelve[:10] + "N", 10, true},
-		{twelve[:10] + "q", 10, true},
-		{twelve[:11] + "N", 11, false},
-		{twelve[:11] + "q", 11, false},
-		{twelve + "N", 12, false},
-		{twelve + "q", 12, false},
-		// A person's line starts anew.
-		{twelve + "bN", 13, true},
-		{twelve + "a" + "N", 13, true},
-		// The question of the silenced ones wakes once a person writes, the named line does not.
-		{twelve[:11] + "qb", 11, true},
-		{twelve[:11] + "Nb", 11, false},
-		{twelve + "qb", 12, true},
-		{twelve + "Nb", 12, false},
-		{twelve + "Nn", 13, true}, // the person's line names us itself
-		{twelve + "qxb", 12, false},
-		{twelve + "Qx", 13, true}, // the end of ours wakes whatever was written
-	} {
-		lines := groupTalk(c.talk)
-		qs := questions(lines, sidesOf(us, them, third))
-		if got := wakes(lines, qs, me, true, int64(c.heard)); got != c.want {
-			t.Errorf("wakes(%q after %d) = %v", c.talk, c.heard, got)
-		}
-	}
-	// In a chat of two, as before, plus the questions.
-	for _, c := range []struct {
-		talk  string
-		heard int
-		want  bool
-	}{
-		{"b", 0, true},
-		{"B", 0, true},
-		{"q", 0, true},
-		{"Qx", 1, true},
-		{"AAAAAAq", 6, false}, // six of ours since a person: theirs are silent, a question too
-		{"AAAAAAqb", 6, true},
-		{"AAAAAAqx", 6, false},
-		{"AAAAAA" + "Qx", 7, true},
-	} {
-		lines := groupTalk(c.talk)
-		qs := questions(lines, sidesOf(us, them))
-		if got := wakes(lines, qs, me, false, int64(c.heard)); got != c.want {
-			t.Errorf("chat of two: wakes(%q after %d) = %v", c.talk, c.heard, got)
-		}
-	}
-}
-
-func TestWhenAGroupsAssistantsStop(t *testing.T) {
-	for _, c := range []struct {
-		talk string
-		want bool
-	}{
-		{"bBBBBBBBBBBB", false},
-		{"bBBBBBBBBBBBA", true}, // everybody's lines count
-		{"bBBBBBBBBBBBq", true}, // questions too
-		{"bBBBBBBBBBBBy", false},
-		{"bBBBBBBBBBBBAs", false}, // said once
-		{"bBBBBBBBBBBBAsb", false},
-		{"bBBBBBBBBBBBAsbBBBBBBBBBBBB", true},
-	} {
-		if got := stops(groupTalk(c.talk), "", groupStopAfter); got != c.want {
-			t.Errorf("stops(%q) = %v", c.talk, got)
-		}
-	}
-}
-
 // The state of a question: the newest answer of each side asked counts until the host closes it, who left before that is
 // asked no more, and who leaves afterwards changes nothing.
 func TestTheStateOfAQuestion(t *testing.T) {
@@ -206,7 +109,7 @@ func TestTheStateOfAQuestion(t *testing.T) {
 		"nothing to agree":     {[]roomstore.Line{ask("", them), answer(2, "q", them, true), closed(3)}, "/b//true/false"},
 		"after the end":        {[]roomstore.Line{ask("go", them), closed(2), answer(3, "q", them, true)}, "b///true/false"},
 		"not asked":            {[]roomstore.Line{ask("go", them), answer(2, "q", third, false), answer(3, "q", them, true), closed(4)}, "/b//true/true"},
-		"the asker's own":      {[]roomstore.Line{ask("go", us, them), answer(2, "q", us, false)}, "b///false/false"},
+		"the asker's own":      {[]roomstore.Line{ask("go", us, them), answer(2, "q", us, false)}, "b//a/false/false"},
 		"no such question":     {[]roomstore.Line{ask("go", them), answer(2, "other", them, true)}, "b///false/false"},
 		"left before":          {[]roomstore.Line{ask("go", them, third), answer(2, "q", them, true), left(3, third), closed(4)}, "/b//true/true"},
 		"left, then asked":     {[]roomstore.Line{left(1, third), ask("go", them, third), answer(2, "q", them, true), closed(3)}, "/b//true/true"},

@@ -37,22 +37,23 @@ type Domain struct {
 
 // live is what a room has only while the manager runs.
 type live struct {
-	mine    string           // what our assistant is at
-	peers   map[string]*peer // the other sides, by id
-	newer   chan struct{}    // the host: closed when a newer call of the member waits, so that the older one is answered
-	called  time.Time        // the host: the member's last call
-	failing time.Time        // the member: the first failed call since one went through
-	pending *pending         // the host: the handshake between its two calls
-	calls   allowance        // the host: the member's calls
-	telling bool             // a turn is being told,
-	again   bool             // and more came meanwhile
-	busy    bool             // the conversation was busy: Free tells
-	freed   int              // counts Free, so that a turn that ends while Tell answers ErrBusy is not lost
-	retryAt time.Time        // a failed turn is told again then,
-	tries   int              // after this many failed
-	gaveUp  int64            // no more retries until a line after this one
-	looked  map[string]bool
-	link    *loops // the member's
+	mine       string           // what our assistant is at
+	peers      map[string]*peer // the other sides, by id
+	newer      chan struct{}    // the host: closed when a newer call of the member waits, so that the older one is answered
+	called     time.Time        // the host: the member's last call
+	failing    time.Time        // the member: the first failed call since one went through
+	pending    *pending         // the host: the handshake between its two calls
+	calls      allowance        // the host: the member's calls
+	telling    bool             // a turn is being told,
+	again      bool             // and more came meanwhile
+	busy       bool             // the conversation was busy: Free tells
+	freed      int              // counts Free, so that a turn that ends while Tell answers ErrBusy is not lost
+	answersDue time.Time
+	retryAt    time.Time // a failed turn is told again then,
+	tries      int       // after this many failed
+	gaveUp     int64     // no more retries until a line after this one
+	looked     map[string]bool
+	link       *loops // the member's
 
 	modeChanged bool // the owner changed permissions while Tell was opening a conversation
 
@@ -229,6 +230,9 @@ func (d *Domain) Tick(ctx context.Context) (next time.Time) {
 		}
 		d.mu.Lock()
 		retry := d.live(r.ID).retryAt
+		if at := d.live(r.ID).answersDue; at.After(now) {
+			due(at)
+		}
 		d.mu.Unlock()
 		if retry.After(now) {
 			due(retry)

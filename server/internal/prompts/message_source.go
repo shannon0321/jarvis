@@ -228,7 +228,7 @@ func ItemSource(it proto.Item) *proto.MessageSource {
 		switch {
 		case it.ClientMsgID == "":
 			return source
-		case (source.Kind == proto.SourceConversation || source.Kind == proto.SourceSupervision || source.Kind == proto.SourceRollover) &&
+		case (source.Kind == proto.SourceConversation || source.Kind == proto.SourceSupervision || source.Kind == proto.SourceRollover || source.Kind == proto.SourceRoom) &&
 			source.TurnID != "" && it.ClientMsgID == segmentOncePrefix+source.TurnID:
 			return source
 		case source.Kind == proto.SourceConversation && strings.HasPrefix(it.ClientMsgID, proto.A2ADeliveryPrefix) && meta.RelayID == it.ClientMsgID:

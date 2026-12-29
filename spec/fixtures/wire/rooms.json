@@ -93,6 +93,15 @@
     "derived": true,
     "decoder": "room_row",
     "input": {
+      "calls": true,
+      "prompts": [
+        {
+          "line": "line_000000000000000000000007",
+          "text": "Go ahead?",
+          "at": "2026-01-02T03:04:05Z"
+        }
+      ],
+      "paused": "line_000000000000000000000008",
       "permission_mode": "bypassPermissions",
       "default_permission_mode": "default",
       "id": "room_000000000000000000000001",
@@ -128,6 +137,7 @@
       "unread": 2,
       "now": [
         {
+          "answers": "line_000000000000000000000006",
           "side": "side_0000000000000000000000b1",
           "doing": "checking"
         }
@@ -221,6 +231,7 @@
           "assistant": true,
           "at": "2026-01-02T03:04:05Z",
           "body": {
+            "answers": "line_000000000000000000000000",
             "text": "Yes, at 22:00.",
             "decided": true
           }

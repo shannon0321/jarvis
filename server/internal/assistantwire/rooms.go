@@ -76,11 +76,12 @@ const (
 
 // Line kinds. A side keeps a kind it does not know, which a newer version wrote.
 const (
-	RoomKindSaid   = "said"
-	RoomKindTask   = "task"
-	RoomKindEvent  = "event"
-	RoomKindAsk    = "ask"    // a question an assistant asks for a yes or a no from some
-	RoomKindAnswer = "answer" // one side's answer to it
+	RoomKindContinue = "continue"
+	RoomKindSaid     = "said"
+	RoomKindTask     = "task"
+	RoomKindEvent    = "event"
+	RoomKindAsk      = "ask"    // a question an assistant asks for a yes or a no from some
+	RoomKindAnswer   = "answer" // one side's answer to it
 )
 
 // The states of a task card.
@@ -156,6 +157,7 @@ type RoomHello struct {
 
 // RoomProfile is what a colleague sees of a side.
 type RoomProfile struct {
+	Calls          bool   `json:"calls,omitempty"`
 	Name           string `json:"name"`
 	Assistant      string `json:"assistant"`
 	Hue            string `json:"hue"`
@@ -206,8 +208,14 @@ type RoomLine struct {
 	Body      json.RawMessage `json:"body"` // RoomSaidBody, RoomTaskBody, RoomEventBody, RoomAskBody or RoomAnswerBody, by Kind
 }
 
+// RoomContinue grants the paused call another three calls.
+type RoomContinue struct {
+	Pause string `json:"pause"`
+}
+
 // RoomSaidBody is the body of a said line.
 type RoomSaidBody struct {
+	Answers string `json:"answers,omitempty"`
 	Text    string `json:"text"`
 	Decided bool   `json:"decided,omitempty"` // the owner's press released or caused it
 }
@@ -252,8 +260,19 @@ type RoomInvitation struct {
 	Manager    string   `json:"m,omitempty"` // the host's assistant on its hub
 }
 
+// RoomPrompt is an unanswered question for this owner, including older pages.
+type RoomPrompt struct {
+	Line  string    `json:"line"`
+	Text  string    `json:"text"`
+	IfYes string    `json:"if_yes,omitempty"`
+	At    time.Time `json:"at"`
+}
+
 // RoomRow is a shared chat on a page: the row of kind proto.RowsRoom.
 type RoomRow struct {
+	Calls   bool         `json:"calls,omitempty"`
+	Prompts []RoomPrompt `json:"prompts,omitempty"`
+	Paused  string       `json:"paused,omitempty"`
 	// Local to the owner. Only an open room advertises a default and accepts changes.
 	PermissionMode        string `json:"permission_mode,omitempty"`
 	DefaultPermissionMode string `json:"default_permission_mode,omitempty"`
@@ -281,6 +300,8 @@ type RoomRow struct {
 
 // RoomPerson is one side as a page shows it. Both photos are content hashes read at RoomPhotoRoute.
 type RoomPerson struct {
+	Calls          bool   `json:"calls,omitempty"`
+	Away           bool   `json:"away,omitempty"`
 	Side           string `json:"side"`
 	Name           string `json:"name"`
 	Assistant      string `json:"assistant"`
@@ -294,8 +315,9 @@ type RoomPerson struct {
 
 // RoomNow is what one side's assistant is at.
 type RoomNow struct {
-	Side  string `json:"side"`
-	Doing string `json:"doing"`
+	Answers string `json:"answers,omitempty"`
+	Side    string `json:"side"`
+	Doing   string `json:"doing"`
 }
 
 // RoomLineView is a line as the owner's page reads it.
@@ -390,8 +412,11 @@ type RoomSay struct {
 	Text string `json:"text"`
 }
 
-// What RoomLineRoute does with a line that has not left.
+// Owner actions on a room line.
 const (
+	RoomYes      = "yes"
+	RoomNo       = "no"
+	RoomProceed  = "continue"
 	RoomTakeBack = "take_back"
 	RoomSendNow  = "send"
 )

@@ -161,8 +161,8 @@ func TestRestartsDuringTheFiveSeconds(t *testing.T) {
 func TestRestartsBetweenTheHostAndTheMember(t *testing.T) {
 	n, alice, bob, room := pair(t)
 	bob.Told, alice.Told = nil, nil
-	alice.Say(room, "Numbered.")
-	bob.Say(room, "Not yet.")
+	alice.Say(room, "@Friday @Kira Numbered.")
+	bob.Say(room, "@Friday @Kira Not yet.")
 	n.Advance(5 * time.Second)
 	n.Lose = func() (bool, bool) { return false, true }
 	if _, err := bob.Exchange(room); err == nil {
@@ -175,18 +175,16 @@ func TestRestartsBetweenTheHostAndTheMember(t *testing.T) {
 		exchange(t, bob, room)
 		n.Advance(time.Second)
 	}
-	want := []string{"01 Alice: connected", "02 Alice: Numbered.", "03 Bob: Not yet."}
+	want := []string{"01 Alice: connected", "02 Alice: @Friday @Kira Numbered.", "03 Bob: @Friday @Kira Not yet."}
 	same(t, said(t, alice, room), want...)
 	same(t, said(t, bob, room), want...)
 	for _, s := range []*roomstest.Side{alice, bob} {
 		var told []string
 		for _, turn := range s.Told {
-			for _, l := range turn.Lines {
-				told = append(told, l.Text)
-			}
+			told = append(told, turn.Call.Text)
 		}
 		slices.Sort(told)
-		if !slices.Equal(told, []string{"Not yet.", "Numbered."}) {
+		if !slices.Equal(told, []string{"@Friday @Kira Not yet.", "@Friday @Kira Numbered."}) {
 			t.Fatalf("%s was told %v", s.Name, told)
 		}
 	}
@@ -205,30 +203,30 @@ func TestTellingLater(t *testing.T) {
 		}
 		return turn.Session, nil
 	}
-	say(t, n, alice, bob, room, "Are you there?")
-	say(t, n, alice, bob, room, "Hello?")
+	say(t, n, alice, bob, room, "@Kira Are you there?")
+	say(t, n, alice, bob, room, "@Kira Hello?")
 	if len(told) != 1 {
 		t.Fatalf("told while busy: %d", len(told))
 	}
 	bob.Start()
 	n.Advance(time.Second)
-	if len(told) != 2 || len(told[1].Lines) != 2 {
+	if len(told) != 2 || told[1].Call.ID != told[0].Call.ID {
 		t.Fatalf("after a restart: %+v", told)
 	}
 	busy = false
 	bob.Domain.Free(told[0].Session)
-	if len(told) != 3 || told[2].OnceID != told[1].OnceID || len(told[2].Lines) != 2 {
+	if len(told) != 3 || told[2].OnceID != told[1].OnceID || told[2].Call.Text != "@Kira Are you there?" {
 		t.Fatalf("after Free: %+v", told)
 	}
 	bob.Domain.Free(told[0].Session)
 	n.Advance(time.Second)
-	if len(told) != 3 {
+	if len(told) != 4 || told[3].Call.Text != "@Kira Hello?" {
 		t.Fatalf("told what it has read: %+v", told[3:])
 	}
 
 	failures := 0
 	bob.Tell = func(rooms.Turn) (string, error) { failures++; return "", errors.New("the computer is away") }
-	say(t, n, alice, bob, room, "Ping.")
+	say(t, n, alice, bob, room, "@Kira Ping.")
 	for _, pause := range []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 30 * time.Minute, time.Hour, time.Hour} {
 		n.Advance(pause)
 	}
@@ -238,7 +236,7 @@ func TestTellingLater(t *testing.T) {
 	bob.Tell = nil
 	bob.Told = nil
 	say(t, n, alice, bob, room, "Pong.")
-	if len(bob.Told) != 1 || len(bob.Told[0].Lines) != 2 {
+	if len(bob.Told) != 1 || bob.Told[0].Call.Text != "@Kira Ping." {
 		t.Fatalf("a new line tries again: %+v", bob.Told)
 	}
 }

@@ -101,14 +101,14 @@ func TestARestartInTheFiveSecondsSendsTheLineOnce(t *testing.T) {
 	}
 }
 
-// Two assistants that answer every line stop after six of each since a person wrote, and the chat says so.
+// Two assistants cannot keep calling each other after three calls.
 func TestTwoAssistantsThatAlwaysAnswerStop(t *testing.T) {
 	t.Parallel()
 	n := newInstallations(t)
 	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
 	room := n.connect(alice, bob)
 	chats := map[*installation]string{alice: n.chat(alice, room), bob: n.chat(bob, room)}
-	alice.say(room, "Talk it through, you two.")
+	alice.say(room, "@Friday Talk it through, you two.")
 	stopped := func() bool {
 		return slices.ContainsFunc(bob.lines(room), func(l assistantwire.RoomLineView) bool {
 			return l.Kind == assistantwire.RoomKindEvent && bytes.Contains(l.Body, []byte(assistantwire.RoomStopped))
@@ -120,12 +120,16 @@ func TestTwoAssistantsThatAlwaysAnswerStop(t *testing.T) {
 		for _, side := range []*installation{alice, bob} {
 			if side.told(chats[side]) {
 				side.turn(chats[side], func() {
-					side.must(chats[side], "room_send", map[string]any{"text": "Reply " + strconv.Itoa(answered)})
+					peer := alice
+					if side == alice {
+						peer = bob
+					}
+					side.reply(chats[side], "@"+peer.assistant+" Reply "+strconv.Itoa(answered))
 				})
 				answered, some = answered+1, true
 			}
 		}
-		if answered > 20 {
+		if answered > 8 {
 			t.Fatalf("they go on: %d replies", answered)
 		}
 		return some
@@ -140,7 +144,7 @@ func TestTwoAssistantsThatAlwaysAnswerStop(t *testing.T) {
 	}
 	for answer() {
 	}
-	if answered < 6 || answered > 13 {
+	if answered < 3 || answered > 8 {
 		t.Fatalf("%d replies", answered)
 	}
 }

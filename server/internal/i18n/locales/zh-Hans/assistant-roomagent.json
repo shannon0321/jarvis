@@ -1,4 +1,6 @@
 {
+  "private_reply": "回复含有隐私信息，已阻止发送",
+  "failed": "{name} 未能回复。",
   "conversation_title": "与 {name} 的共享聊天",
   "release_title": "把这段话发给 {name}？",
   "release_send": "发送",
@@ -9,7 +11,5 @@
   "release_title_group_other": "把这段话发到「{name}」？{count} 个人和他们的助手会看到",
   "release_ask": "问 {names}：{question}",
   "release_if_yes": "大家都同意的话：{words}",
-  "release_yes": "对「{question}」回答同意",
-  "release_no": "对「{question}」回答不同意",
   "list_separator": "、"
 }

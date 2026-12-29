@@ -2,24 +2,97 @@ package roomagent
 
 import (
 	"context"
+	"errors"
+	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// What the colleague sees of the assistant is one word; the steps are the owner's alone. While it waits for the owner,
-// on a card of its own or a question or held words of the chat, it is asking, a turn or not.
-
-// TurnEnded says that session's turn ended: a chat's conversation is free for what waited.
+// TurnEnded releases the room queue. The queue drains the persisted
+// response before it can admit another call, including after restart.
 func (d *Domain) TurnEnded(session string) {
-	room, ok := d.RoomOf(session)
+	if _, ok := d.RoomOf(session); ok {
+		d.wait(session, false)
+		d.deps.Rooms().Free(session)
+	}
+}
+
+// Finish publishes only the terminal answer of the admitted room input.
+// An idle inventory may precede the transcript on the wire.
+func (d *Domain) Finish(ctx context.Context, session, room, line, answers string) error {
+	row, known := d.deps.Conversations.Row(ctx, session)
+	if !known {
+		return errors.New("room session unavailable")
+	}
+	if row.Status == proto.StatusWorking || row.Starting || row.Status == proto.StatusBlocked {
+		d.wait(session, true)
+		return rooms.ErrBusy
+	}
+	if row.Status == proto.StatusInterrupted || row.TurnErrorKind == proto.TurnErrorStopped {
+		return nil
+	}
+	id := "room:" + room + ":" + line
+	items, ok := d.deps.Reply(ctx, session)
 	if !ok {
-		return
+		return errors.New("room history unavailable")
 	}
-	d.deps.Rooms().Free(session) // which ends what it was at
-	if at := d.at(context.Background(), room, session, nil); at != "" {
-		d.say(session, at)
+	text, matched := finalText(items, id)
+	if !matched || text == "" && row.TurnError == "" {
+		return errors.New("room reply has not arrived")
 	}
+	if row.TurnError != "" {
+		text = ""
+	}
+	return d.publish(ctx, session, room, id, answers, text)
+}
+
+func finalText(items []proto.Item, id string) (string, bool) {
+	matched := false
+	text := ""
+	for _, it := range items {
+		if it.Role == "user" && it.Kind == proto.KindText && !it.Queued && !it.Wake {
+			if matched {
+				break
+			}
+			source := prompts.ItemSource(it)
+			matched = source != nil && source.Kind == proto.SourceRoom && source.TurnID == id
+		}
+		if !matched || it.Role != "assistant" {
+			continue
+		}
+		if it.Kind == proto.KindToolUse {
+			text = ""
+		}
+		if !it.Narration && (it.Kind == proto.KindText || it.Kind == "") {
+			text = strings.TrimSpace(it.Text)
+		}
+	}
+	return text, matched
+}
+
+func (d *Domain) publish(ctx context.Context, session, room, id, line, text string) error {
+	chats := d.deps.Rooms()
+	view, ok := chats.OfSession(session)
+	if !ok || view.State != assistantwire.RoomStateOpen {
+		return nil
+	}
+	if strings.TrimSpace(text) == "" {
+		text = i18n.T(d.deps.Lang(ctx), "assistant-roomagent.failed", i18n.Args{"name": i18n.Verbatim(view.Me.Assistant)})
+	}
+	text, err := d.deps.Outgoing(ctx, session, room, text)
+	if err != nil {
+		return err
+	}
+	held := d.deps.Guard(text) != ""
+	said, err := chats.Send(ctx, rooms.Say{Room: room, Text: text, OnceID: id, Answers: line, ShowFirst: held})
+	if err != nil || !held {
+		return err
+	}
+	return d.ask(ctx, view, said.Line, text, said.Line)
 }
 
 // Listed tells each chat what its conversation on a computer's list is at. A chat that waits for a conversation that is
@@ -34,6 +107,9 @@ func (d *Domain) Listed(list []proto.Session) {
 			continue
 		}
 		at := d.at(ctx, room, c.SessionID, c)
+		if at != "" && working(c) != "" {
+			d.wait(c.SessionID, true)
+		}
 		d.say(c.SessionID, at)
 		if !d.deps.Card(c.SessionID) && working(c) == "" && !c.Starting && d.waits(c.SessionID) {
 			d.wait(c.SessionID, false) // once: Tell notes it again if the conversation is busy
@@ -72,6 +148,17 @@ func (d *Domain) showAll(ctx context.Context) {
 
 // say tells the chat of conversation session what it is at, unless it was told that since the chats last changed.
 func (d *Domain) say(session, doing string) {
+	if doing != "" {
+		id := d.deps.PublicTurn(session)
+		if id == "" {
+			return
+		}
+		_, address, _ := strings.Cut(strings.TrimPrefix(id, "room:"), ":")
+		line, _, _ := strings.Cut(address, ":")
+		if line != "" {
+			doing += ":" + line
+		}
+	}
 	d.telling.Lock()
 	defer d.telling.Unlock()
 	d.mu.Lock()
@@ -91,6 +178,9 @@ func (d *Domain) say(session, doing string) {
 
 // at is what the conversation session of chat room is at, c its row in its computer's list, nil for none.
 func (d *Domain) at(ctx context.Context, room, session string, c *proto.Session) string {
+	if d.deps.PublicTurn(session) == "" {
+		return ""
+	}
 	if d.deps.Card(session) || d.questioned(ctx, room) {
 		return assistantwire.RoomAsking
 	}

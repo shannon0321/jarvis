@@ -19,6 +19,9 @@ func (d *Domain) card(ctx context.Context, room rooms.Room, line, text, slot str
 		title = i18n.T(lang, "assistant-roomagent.release_title_group",
 			i18n.Args{"name": i18n.Verbatim(room.Name), "count": len(room.Others)})
 	}
+	if d.deps.Guard(text) != "" {
+		return Held{Room: room.ID, Line: line, Text: text, Slot: slot, Title: i18n.T(lang, "assistant-roomagent.private_reply"), Keep: i18n.T(lang, "assistant-roomagent.release_keep")}
+	}
 	return Held{Room: room.ID, Line: line, Text: text, Slot: slot, Readers: readers(room), Title: title,
 		Send: i18n.T(lang, "assistant-roomagent.release_send"),
 		Keep: i18n.T(lang, "assistant-roomagent.release_keep")}

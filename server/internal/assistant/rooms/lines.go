@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -94,6 +95,9 @@ func (d *Domain) say(ctx context.Context, room string, in assistantwire.RoomSay)
 
 // look lets Judge read a line in its five seconds, once.
 func (d *Domain) look(l roomstore.Line) {
+	if strings.ContainsAny(saidBody(l).Text, "@\uFF20") {
+		return
+	}
 	seen := false
 	d.with(l.Room, func(s *live) { seen, s.looked[l.ID] = s.looked[l.ID], true })
 	if seen {
@@ -140,12 +144,14 @@ func (d *Domain) draft(ctx context.Context, l roomstore.Line) (Draft, error) {
 	if err != nil {
 		return Draft{}, err
 	}
-	talk, err := d.store().Talk(ctx, l.Room, judgeLines+1)
+	dialogue, err := d.store().Talk(ctx, l.Room, judgeLines+1)
 	if err != nil {
 		return Draft{}, err
 	}
 	// Words only, said or asked: an event would read as somebody who said nothing.
-	talk = slices.DeleteFunc(talk, func(t roomstore.Line) bool { return t.ID == l.ID || t.Kind == assistantwire.RoomKindEvent })
+	talk := slices.DeleteFunc(dialogue, func(t roomstore.Line) bool {
+		return t.ID == l.ID || t.Kind != assistantwire.RoomKindSaid && t.Kind != assistantwire.RoomKindAsk
+	})
 	talk = talk[max(0, len(talk)-judgeLines):]
 	return Draft{Room: room, Text: saidBody(l).Text, Before: linesOf(talk, r, me)}, nil
 }
@@ -161,6 +167,9 @@ func (d *Domain) release(ctx context.Context, id string, decided bool, from ...s
 	if err != nil || state(r) != assistantwire.RoomStateOpen {
 		return err // nothing leaves a room that is not open
 	}
+	if l.Kind == assistantwire.RoomKindSaid && d.deps.Guard(saidBody(l).Text) != "" {
+		return Fail(assistantwire.CodeRoomLineSecret, errors.New("private content cannot leave the room"))
+	}
 	kept, released, err := st.Release(ctx, id, r.Host == me, decided, from...)
 	if err == nil && released {
 		d.looked(r.ID, id)
@@ -175,18 +184,42 @@ func (d *Domain) left(ctx context.Context, r roomstore.Room, me string, l roomst
 	if r.Host != me {
 		return
 	}
-	if assistantsLine(l) {
+	if assistantsLine(l) || l.Kind == assistantwire.RoomKindContinue {
 		d.stopped(ctx, r, me, me)
 	}
 	if l.Kind == assistantwire.RoomKindAsk || l.Kind == assistantwire.RoomKindAnswer {
 		d.settle(ctx, r, me)
 		d.poke() // the loop plans when the next question runs out
 	}
-	d.tell(r.ID) // the owner's own line wakes its assistant
+	d.tell(r.ID)
 }
 
-// lineDo is the owner's choice about a line that has not left.
+// lineDo authenticates the room and applies one owner's action.
 func (d *Domain) lineDo(ctx context.Context, room, id, do string) error {
+	switch do {
+	case assistantwire.RoomYes, assistantwire.RoomNo:
+		_, err := d.Answer(ctx, Answering{Room: room, Ask: id, Person: true, Yes: do == assistantwire.RoomYes})
+		return err
+	case assistantwire.RoomProceed:
+		r, me, err := d.openRoom(ctx, room)
+		if err != nil {
+			return err
+		}
+		talk, err := d.store().Talk(ctx, room, talkLines)
+		if err != nil {
+			return err
+		}
+		if id == "" || id != classify(talk).pause {
+			return Fail(assistantwire.CodeRoomUnknown, errors.New("the pause is over"))
+		}
+		body, _ := json.Marshal(assistantwire.RoomContinue{Pause: id})
+		l, added, err := d.store().Write(ctx, roomstore.Line{ID: eventID(room, "continue:"+me+":"+id), Room: room, Side: me, Kind: assistantwire.RoomKindContinue, Body: body, At: d.now()}, r.Host == me)
+		if err == nil && added {
+			d.left(ctx, r, me, l)
+		}
+		return err
+	}
+
 	r, me, err := d.find(ctx, room)
 	if err != nil {
 		return err
@@ -235,14 +268,18 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 	if err != nil {
 		return Said{}, err
 	}
-	if rule := d.deps.Guard(text); rule != "" {
+	if rule := d.deps.Guard(text); rule != "" && !(in.ShowFirst && in.OnceID != "") {
 		return Said{}, Fail(assistantwire.CodeRoomLineSecret, fmt.Errorf("%s: a password, a key or a private path never leaves", rule))
 	}
-	id, err := d.newID(linePrefix)
-	if err != nil {
-		return Said{}, err
+	id := eventID(r.ID, me+":"+in.OnceID)
+	if in.OnceID == "" {
+		id, err = d.newID(linePrefix)
+		if err != nil {
+			return Said{}, err
+		}
 	}
-	line := saidLine(id, r.ID, me, text, in.Decided)
+	body, _ := json.Marshal(assistantwire.RoomSaidBody{Text: text, Decided: in.Decided, Answers: in.Answers})
+	line := roomstore.Line{ID: id, Room: r.ID, Kind: assistantwire.RoomKindSaid, Side: me, Body: body}
 	line.At, line.Assistant = d.now(), true
 	return d.utter(ctx, r, me, line, in.ShowFirst)
 }
@@ -285,23 +322,14 @@ func (d *Domain) reach(ctx context.Context, r roomstore.Room, me string, l rooms
 	if err != nil {
 		return nil, false, err
 	}
-	i := slices.IndexFunc(talk, func(t roomstore.Line) bool { return t.ID == l.ID })
-	if i < 0 { // held back: as if it had left now
-		talk, i = append(talk, l), len(talk)
+	if !slices.ContainsFunc(talk, func(t roomstore.Line) bool { return t.ID == l.ID }) {
+		talk = append(talk, l)
 	}
-	if silenced(talk, me, true)[i] {
+	c := classify(talk)
+	if c.blocked[l.ID] {
 		return nil, true, nil
 	}
-	if l.Kind != assistantwire.RoomKindSaid {
-		return nil, false, nil
-	}
-	var others []assistantwire.RoomPerson
-	for _, p := range r.People {
-		if p.Side != me && p.Left == nil {
-			others = append(others, personOf(p))
-		}
-	}
-	return Named(saidBody(l).Text, others), false, nil
+	return c.calls[l.ID], false, nil
 }
 
 // Release sends the words the owner released, marked as decided. Releasing a line again does nothing.
@@ -376,7 +404,7 @@ func (d *Domain) Task(ctx context.Context, c Card) error {
 	}
 	body, _ := json.Marshal(assistantwire.RoomTaskBody{Card: card, Title: title, State: c.State})
 	kept, written, err := d.store().WriteCard(ctx, roomstore.Line{ID: id, Room: r.ID, Kind: assistantwire.RoomKindTask,
-		Side: me, Assistant: true, Body: body, Todo: c.Todo, At: d.now()}, r.Host == me)
+		Side: me, Assistant: true, Body: body, Todo: c.Todo, Call: c.Call, At: d.now()}, r.Host == me)
 	if err == nil && written {
 		d.left(ctx, r, me, kept)
 	}

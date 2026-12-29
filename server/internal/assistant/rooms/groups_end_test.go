@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomstest"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 )
 
 // state is a room's state and who ended it, as s reads it.
@@ -233,7 +235,7 @@ func TestWhatAssistantsDoReachesTheGroup(t *testing.T) {
 	}
 }
 
-// A question works in a chat of two as well: the other is woken, answers, and the asker reads the end.
+// A question works in a chat of two as well: the person answers, and the asker reads the end.
 func TestAQuestionInAChatOfTwo(t *testing.T) {
 	n, alice, bob, room := pair(t)
 	say(t, n, alice, bob, room, "Morning.")
@@ -242,9 +244,8 @@ func TestAQuestionInAChatOfTwo(t *testing.T) {
 		t.Fatal(err)
 	}
 	exchange(t, bob, room)
-	turn := bob.Turns(room)[len(bob.Turns(room))-1]
-	if len(turn.Questions) != 1 || !turn.Questions[0].Waits || turn.Owner != nil {
-		t.Fatalf("Bob: %+v", turn)
+	if got := bob.Turns(room); len(got) != 1 || got[0].OnceID != "" {
+		t.Fatalf("question woke Bob: %v", got)
 	}
 	if _, err := bob.Domain.Answer(context.Background(), rooms.Answering{Room: room, Ask: out.Line, Yes: true, Person: true}); err != nil {
 		t.Fatal(err)
@@ -436,6 +437,9 @@ func groupDay(t *testing.T, seed uint64) {
 		case 2:
 			trail = append(trail, s.Name+" asks")
 			out, err := s.Domain.Ask(ctx, rooms.Asking{Room: p.group, Question: fmt.Sprintf("question %d?", step), IfYes: "so", Hours: 1 + rng.IntN(2)})
+			if errors.Is(err, roomstore.ErrOpenQuestion) {
+				break
+			}
 			if err != nil {
 				t.Fatal(err, trail)
 			}

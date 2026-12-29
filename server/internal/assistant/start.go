@@ -368,6 +368,11 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	}
 	params := map[string]any{"cwd": cwd, "launcher": p.Launcher, "text": p.Text, "images": p.Images, "permission_mode": p.PermissionMode,
 		"effort": p.Effort, "is_main": main, "context_policy": p.ContextPolicy}
+	// An empty start reserves the session without admitting a phantom first turn.
+	empty := strings.TrimSpace(p.Text) == "" && len(p.Images) == 0
+	if empty {
+		delete(params, "text")
+	}
 	params["model_source"] = s.startModelSource(ctx, p, main)
 	if p.TaskExecution {
 		params["task_execution"] = true
@@ -520,7 +525,7 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	sess := proto.Session{SessionID: res.SessionID, Cwd: cwd, Status: proto.StatusWorking, Launcher: used, PermissionMode: finalMode,
 		Effort: p.Effort, StartedByPersona: true, UpdatedAt: time.Now().UTC()}
 	sess.MachineID, sess.Assistant, sess.State, sess.Space = machine, true, proto.StateWorking, p.Space
-	if strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 {
+	if empty {
 		sess.Status, sess.State = proto.StatusIdle, proto.StateIdle
 	}
 	if p.Human && (p.Origin == "" || p.Origin == OriginUser) && strings.TrimSpace(p.Text) != "" {

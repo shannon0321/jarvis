@@ -14,7 +14,7 @@ import (
 // Questions: our assistant asks and answers, and the host closes a question once everybody asked has answered or its
 // time has run out.
 
-// Ask is our assistant's question: a line of kind ask that wakes those it asks.
+// Ask posts one question for the people named on the line.
 func (d *Domain) Ask(ctx context.Context, in Asking) (Confirm, error) {
 	r, me, err := d.openRoom(ctx, in.Room)
 	if err != nil {
@@ -37,18 +37,22 @@ func (d *Domain) Ask(ctx context.Context, in Asking) (Confirm, error) {
 	}
 	var here []string
 	for _, p := range r.People {
-		if p.Side != me && p.Left == nil {
+		if p.Left == nil {
 			here = append(here, p.Side)
 		}
 	}
 	asked := in.People
 	if len(asked) == 0 {
-		asked = here
+		for _, side := range here {
+			if side != me {
+				asked = append(asked, side)
+			}
+		}
 	}
 	var people []string
 	for _, side := range asked {
 		if !slices.Contains(here, side) {
-			return Confirm{}, badRequest(errors.New("only the others in the chat can be asked"))
+			return Confirm{}, badRequest(errors.New("only people in the room can be asked"))
 		}
 		if !slices.Contains(people, side) {
 			people = append(people, side)
@@ -86,7 +90,7 @@ func (d *Domain) Answer(ctx context.Context, in Answering) (Confirm, error) {
 	switch {
 	case q == nil:
 		return Confirm{}, Fail(assistantwire.CodeRoomUnknown, errors.New("no such question in this chat"))
-	case q.closed != nil:
+	case q.closed != nil || q.answers[me].ID != "" && answerBody(q.answers[me]).Person:
 		return Confirm{Question: q.view(me, peopleOf(r))}, nil
 	case !slices.Contains(q.asked, me):
 		return Confirm{}, badRequest(errors.New("the question does not ask us"))
@@ -102,6 +106,9 @@ func (d *Domain) confirm(ctx context.Context, r roomstore.Room, me string, line 
 	id, err := d.newID(linePrefix)
 	if err != nil {
 		return Confirm{}, err
+	}
+	if line.Kind == assistantwire.RoomKindAnswer && answerBody(line).Person {
+		id = eventID(r.ID, "answer:"+me+":"+ask)
 	}
 	line.ID, line.At, line.Assistant = id, d.now(), true
 	said, err := d.utter(ctx, r, me, line, showFirst)

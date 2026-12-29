@@ -35,7 +35,7 @@ func questions(lines []roomstore.Line, people []roomstore.Person) []*question {
 		case assistantwire.RoomKindAsk:
 			q := &question{line: l, body: askBody(l), answers: map[string]roomstore.Line{}}
 			for _, side := range q.body.People {
-				if known[side] && !gone[side] && side != l.Side && !slices.Contains(q.asked, side) {
+				if known[side] && !gone[side] && !slices.Contains(q.asked, side) {
 					q.asked = append(q.asked, side)
 				}
 			}

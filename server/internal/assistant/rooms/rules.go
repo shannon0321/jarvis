@@ -25,21 +25,19 @@ const (
 	closeGrace  = 24 * time.Hour   // the host ends a link's credential once the member heard it closed, else after this long
 	tellGiveUp  = 24 * time.Hour   // a member stops telling a host that it closed after this long
 
-	stopAfter      = 6    // lines of our assistant since a person's, after which the other's no longer wake it
-	groupStopAfter = 12   // a group's assistant line that makes this many since a person's wakes nobody, nor do later ones
-	talkLines      = 100  // the lines the rules read back
-	judgeLines     = 10   // the lines before the owner's that the look reads
-	toldRunes      = 3000 // the characters of unread lines a turn tells
-	readLines      = 50
-	readBytes      = 16 << 10
-	pageLines      = 50
-	pageAtMost     = 100
-	roomPrefix     = "room_"
-	sidePrefix     = "side_"
-	linePrefix     = "line_"
-	cardPrefix     = "card_"
-	idHexLength    = 24
-	framesMax      = 2*assistantwire.RoomGroupsMax + 1 // the frames of one half a side reads: the link's and its groups'
+	talkLines   = 0    // all pending inputs
+	judgeLines  = 10   // the lines before the owner's that the look reads
+	toldRunes   = 3000 // the characters of unread lines a turn tells
+	readLines   = 50
+	readBytes   = 16 << 10
+	pageLines   = 50
+	pageAtMost  = 100
+	roomPrefix  = "room_"
+	sidePrefix  = "side_"
+	linePrefix  = "line_"
+	cardPrefix  = "card_"
+	idHexLength = 24
+	framesMax   = 2*assistantwire.RoomGroupsMax + 1 // the frames of one half a side reads: the link's and its groups'
 )
 
 // validID reports that id is prefix and 24 lower-case hex digits.
@@ -96,118 +94,8 @@ func state(r roomstore.Room) string {
 // personsLine reports that a person said l.
 func personsLine(l roomstore.Line) bool { return l.Kind == assistantwire.RoomKindSaid && !l.Assistant }
 
-// assistantsLine reports that an assistant wrote l, and that it counts against the limits: something it said, or asked.
-// An answer counts as none.
 func assistantsLine(l roomstore.Line) bool {
-	return l.Assistant && (l.Kind == assistantwire.RoomKindSaid || l.Kind == assistantwire.RoomKindAsk)
-}
-
-// sinceAPerson is how many lines side's assistant wrote since the last line a person wrote, or with "" every side's.
-// talk is oldest first.
-func sinceAPerson(talk []roomstore.Line, side string) int {
-	n := 0
-	for _, l := range talk {
-		switch {
-		case personsLine(l):
-			n = 0
-		case assistantsLine(l) && (side == "" || l.Side == side):
-			n++
-		}
-	}
-	return n
-}
-
-// silenced says of each line of talk whether it wakes nobody since the assistants have written as much as they may. In a
-// chat of two: the other assistant's lines, once ours has written stopAfter since a person's. In a group: the twelfth
-// line assistants write since a person's and every one after it, so that the host's note that they stopped stays the
-// last word; a question of those only until a person writes.
-func silenced(talk []roomstore.Line, me string, group bool) []bool {
-	out := make([]bool, len(talk))
-	if !group {
-		stopped := sinceAPerson(talk, me) >= stopAfter
-		for i, l := range talk {
-			out[i] = stopped && l.Side != me && assistantsLine(l)
-		}
-		return out
-	}
-	n := 0
-	for i, l := range talk {
-		switch {
-		case personsLine(l):
-			n = 0
-			for j := range i {
-				out[j] = out[j] && talk[j].Kind != assistantwire.RoomKindAsk
-			}
-		case assistantsLine(l):
-			n++
-			out[i] = n >= groupStopAfter
-		}
-	}
-	return out
-}
-
-// wakes reports that a numbered line after heard wakes our assistant, the only rule of that. In a chat of two: a
-// person's line, the other assistant's, and the end of a question ours asked. In a group: our owner's line, a line of
-// somebody else that names our owner or our assistant, a question that waits for our answer, and the end of one ours
-// asked. An assistant's line wakes nobody where it is silenced, and a card never does. me is our side as the room has
-// it, qs the room's questions.
-func wakes(talk []roomstore.Line, qs []*question, me assistantwire.RoomPerson, group bool, heard int64) bool {
-	silent := silenced(talk, me.Side, group)
-	for i, l := range talk {
-		if l.Seq <= heard {
-			continue
-		}
-		switch {
-		case l.Kind == assistantwire.RoomKindEvent:
-			if b := eventBody(l); b.What == assistantwire.RoomAskClosed {
-				if q := find(qs, b.Ask); q != nil && q.line.Side == me.Side {
-					return true
-				}
-			}
-		case l.Kind != assistantwire.RoomKindSaid && l.Kind != assistantwire.RoomKindAsk:
-		case l.Side == me.Side:
-			if personsLine(l) {
-				return true
-			}
-		case silent[i]:
-		case !group:
-			return true
-		case len(Named(lineText(l), []assistantwire.RoomPerson{me})) > 0:
-			return true
-		case l.Kind == assistantwire.RoomKindAsk:
-			if q := find(qs, l.ID); q != nil && q.waits(me.Side) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// stops reports that the host writes that the assistants stopped: side's, or with "" all of them together, have written
-// limit lines since a person's, and that was not written since then.
-func stops(talk []roomstore.Line, side string, limit int) bool {
-	if sinceAPerson(talk, side) < limit {
-		return false
-	}
-	for _, l := range slices.Backward(talk) {
-		switch {
-		case personsLine(l):
-			return true
-		case l.Kind == assistantwire.RoomKindEvent && eventBody(l).What == assistantwire.RoomStopped:
-			return false
-		}
-	}
-	return true
-}
-
-// lastPersonLine is the id of the newest line a person wrote, "" for none.
-func lastPersonLine(talk []roomstore.Line) string {
-	for _, l := range slices.Backward(talk) {
-		if personsLine(l) {
-			return l.ID
-		}
-	}
-	return ""
+	return l.Assistant && l.Kind == assistantwire.RoomKindSaid
 }
 
 // eventID is the id of an event the host writes once for key in a room, so that writing it again writes nothing.
@@ -221,7 +109,7 @@ func eventID(room, key string) string {
 func forTurn(unread []roomstore.Line, me string) (told []roomstore.Line, earlier bool) {
 	left := toldRunes
 	for _, l := range slices.Backward(unread) {
-		if l.Kind == assistantwire.RoomKindEvent || l.Assistant && l.Side == me {
+		if l.Kind != assistantwire.RoomKindSaid || l.Assistant && l.Side == me {
 			continue
 		}
 		n := utf8.RuneCountInString(lineText(l))
@@ -240,18 +128,6 @@ func forTurn(unread []roomstore.Line, me string) (told []roomstore.Line, earlier
 	}
 	slices.Reverse(told)
 	return told, earlier
-}
-
-// ownersTurn is the owner's newest line when every line told is the owner's own, nil otherwise: then a colleague's
-// words caused the turn.
-func ownersTurn(told []roomstore.Line, me string) *OwnerLine {
-	if len(told) == 0 || slices.ContainsFunc(told, func(l roomstore.Line) bool {
-		return l.Kind != assistantwire.RoomKindSaid || l.Side != me || l.Assistant
-	}) {
-		return nil
-	}
-	last := told[len(told)-1]
-	return &OwnerLine{ID: last.ID, Text: saidBody(last).Text}
 }
 
 // lineText is the words of a line: what was said or asked, a card's title or an answer's note.

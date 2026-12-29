@@ -115,6 +115,7 @@
     "session_background_overview_v1",
     "rows_v1",
     "room_permission_mode_v1",
+    "room_calls_v1",
     "session_watching_v1",
     "sessions_list",
     "sessions_lookup",

@@ -74,6 +74,10 @@ func releaseUpsert(c ReleaseCard) UpsertRequest {
 	card := Card{Title: clipRunes(c.Title, maxTitle), Summary: clipRunes(c.Text, maxSummary), Category: "permission",
 		Recommend: releaseSend, Actions: []Action{{ID: releaseSend, Label: c.Send, Style: "primary", OnPick: PickRelease},
 			{ID: releaseKeep, Label: c.Keep, Style: "secondary", OnPick: PickDismiss}}}
+	if c.Send == "" {
+		card.Recommend = releaseKeep
+		card.Actions = card.Actions[1:]
+	}
 	payload, _ := json.Marshal(releasePayload{Release: &c.Release, Readers: c.Readers})
 	raw, _ := json.Marshal(card)
 	sum := sha256.Sum256(append(raw, payload...))

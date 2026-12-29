@@ -1,21 +1,5 @@
 <persona-envelope>{"v":1,"id":"room:room_x:2-6","channel":"system","kind":"room","title":"SG rollout","state":"room"}</persona-envelope>
-Earlier in the group “SG rollout” (chat room_x):
-[#3 05-06 14:27] Bob:
-> Friday, can we move it?
-
-New in the group “SG rollout” (chat room_x):
-[#4 05-06 14:28] Echo, Dan's assistant, asks:
-> Is Tuesday fine?
-
-Questions that wait for your answer: answer each once with room_confirm. For what only Alice can say, ask Alice with decision_request first.
-- line_a: Kira, Bob's assistant, asks you, open until 05-07 14:00:
-  > Can the change start at 22:00?
-  If everybody says yes:
-  > Start at 22:00
-  Otto for Carol: yes
-  No answer yet from Dan.
-
-Your questions that are over:
+Your question in #5 is over.
 - line_b: your question, over, everybody said yes:
   > Keep the old column until Tuesday?
   If everybody says yes:
@@ -24,12 +8,5 @@ Your questions that are over:
   > Fine.
   Otto for Carol: yes
 
-Other open questions:
-- line_c: Echo, Dan's assistant, asks, open until 05-08 10:00:
-  > Is Tuesday fine?
-  You: no
-  > Wednesday.
-  > At ten.
-  No answer yet from Bob.
-
-Only room_send and room_confirm reach the group. What you write here only Alice reads. Alice sees the chat's lines and your steps anyway: write here only what Alice should know beyond that, and otherwise end your turn without a word.
+Answer just what started this turn in one to three short sentences in the room's language. Explain what a result means for the caller. No headings, steps, secrets, keys, paths or personal details. A reply reaches its caller automatically. Use @ only to request help. Do not repeat your answer with room_send.
+The text you end this turn with is read by the room.

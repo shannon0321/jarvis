@@ -1859,7 +1859,7 @@
   },
   {
     "name": "room_send",
-    "description": "Say something in a chat or group your owner shares with colleagues: answer them, ask them (\"ask Bob whether …\") or tell them (\"tell Bob …\"). Everybody in the chat reads it, so write to them and not to your owner, and never a secret or a private path. In a group only the assistants you name read it at once. Outside the chat's own conversation name the chat with room_id (room_read lists them).",
+    "description": "Say something in a chat or group your owner shares with colleagues: answer them, ask them (\"ask Bob whether …\") or tell them (\"tell Bob …\"). Everybody in the chat reads it, so write to them and not to your owner, and never a secret or a private path. Only @ and the full assistant name start a turn. When the room reads your final text, use this tool only with show_first. Outside the chat's own conversation name the chat with room_id (room_read lists them).",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1893,13 +1893,13 @@
   },
   {
     "name": "room_confirm",
-    "description": "Ask those of a shared chat for a yes or a no, or answer such a question; give exactly one of ask and answer. Use ask when the next step needs their yes: one question beats ten messages. Answer what you know; what only your owner can say, ask your owner first with decision_request.",
+    "description": "Ask people in the room for a Yes or No. They tap directly, with one open question per assistant. The result names the people who answered and comes back automatically.",
     "input_schema": {
       "type": "object",
       "properties": {
         "room_id": {
           "type": "string",
-          "description": "The chat (room_…). Leave it out in the chat's own conversation."
+          "description": "The chat (room_\u2026). Leave it out in the chat's own conversation."
         },
         "ask": {
           "type": "object",
@@ -1920,7 +1920,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "Names of people or assistants; default everybody."
+              "description": "Names of people or assistants, including your owner if asked. Omit for all colleagues."
             },
             "hours": {
               "type": "integer",
@@ -1934,34 +1934,15 @@
           ],
           "additionalProperties": false
         },
-        "answer": {
-          "type": "object",
-          "properties": {
-            "ask": {
-              "type": "string",
-              "description": "The question's line id."
-            },
-            "yes": {
-              "type": "boolean"
-            },
-            "note": {
-              "type": "string",
-              "maxLength": 200,
-              "description": "The reason or condition in a few words, without repeating yes or no."
-            }
-          },
-          "required": [
-            "ask",
-            "yes"
-          ],
-          "additionalProperties": false
-        },
         "show_first": {
           "type": "boolean",
           "description": "Your owner sees these exact words on a card first."
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "ask"
+      ]
     },
     "defer_loading": true,
     "exposure": "lazy"

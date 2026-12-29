@@ -10,7 +10,10 @@ const FeatureRows = "rows_v1"
 // FeatureRoomPermissionMode lets the owner set the local assistant's mode on an open room row.
 const FeatureRoomPermissionMode = "room_permission_mode_v1"
 
-func init() { Features = append(Features, FeatureRows, FeatureRoomPermissionMode) }
+// FeatureRoomCalls includes visible @ addresses and direct answers on room lines.
+const FeatureRoomCalls = "room_calls_v1"
+
+func init() { Features = append(Features, FeatureRows, FeatureRoomPermissionMode, FeatureRoomCalls) }
 
 // Row kinds. A kind names what a row is, a set's scope whose rows they are: the manager's id, or for sessions the
 // computer's.

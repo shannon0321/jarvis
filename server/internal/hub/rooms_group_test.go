@@ -47,46 +47,25 @@ func TestFiveInstallationsAskAndAgree(t *testing.T) {
 	g := e.group(room)
 	chats := g.chats
 
-	// Scene: Friday asks everybody. Kira and Otto answer by themselves; Echo and Milo ask their owners, whose picks come
-	// back as a person's word. The host closes the question, and everybody reads the same answers and what was agreed.
-	const settle, question, agreed = "Let us settle the date.", "Can you join the release on Thursday evening?",
+	// The people answer on the original line without involving their assistants.
+	const settle, question, agreed = "@Friday Let us settle the date.", "Can you join the release on Thursday evening?",
 		"The release is on Thursday at 18:00."
 	g.write(alice, settle)
 	g.woken(alice, func() {
 		alice.must(chats[alice], "room_confirm", map[string]any{"ask": map[string]any{"question": question, "if_yes": agreed}})
 	}, settle)
 	ask := g.asked(question)
-	const office = "From the office."
-	for _, i := range []*installation{bob, carol} {
-		note := ""
-		if i == carol {
-			note = office
-		}
-		if m := g.woken(i, func() {
-			i.must(chats[i], "room_confirm", map[string]any{"answer": map[string]any{"ask": ask, "yes": true, "note": note}})
-		}, question); !strings.Contains(m, ask) {
-			t.Fatalf("%s's assistant was not told the question's line:\n%s", i.name, m)
+	for _, i := range []*installation{bob, carol, dan, eve} {
+		n.until("owner gets the question", func() bool { row, _ := i.row(room); return len(row.Prompts) == 1 && row.Prompts[0].Line == ask })
+		before := i.woken()
+		i.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/lines/"+ask, assistantwire.RoomLineDo{Do: assistantwire.RoomYes})
+		n.until("the answer clears Needs you", func() bool { row, _ := i.row(room); return len(row.Prompts) == 0 })
+		if i.woken() != before {
+			t.Fatalf("%s's answer woke an assistant", i.name)
 		}
 	}
-	for _, i := range []*installation{dan, eve} {
-		i.private["question to the owner"] = "Can " + i.name + " be there on Thursday evening?"
-		g.woken(i, func() {
-			i.must(chats[i], "decision_request", map[string]any{"question": i.private["question to the owner"],
-				"options": []string{"Yes, I will be there", "No, I will not"}})
-		}, question)
-	}
-	n.until("Alice sees Dan's assistant asking", func() bool { return alice.does(room, alice.sideOf(dan), assistantwire.RoomAsking) })
-	for _, i := range []*installation{dan, eve} {
-		picked := i.decision(room)
-		i.press(picked, "o1")
-		i.answered(picked)
-		n.readsIn(i, chats[i], "Yes, I will be there")
-		i.turn(chats[i], func() {
-			i.must(chats[i], "room_confirm", map[string]any{"answer": map[string]any{"ask": ask, "yes": true, "note": "From home."}})
-		})
-	}
-	g.woken(alice, nil, question) // the end of her question wakes Friday
-	person := map[string]bool{alice.sideOf(bob): false, alice.sideOf(carol): false, alice.sideOf(dan): true, alice.sideOf(eve): true}
+	g.woken(alice, nil, question)
+	person := map[string]bool{alice.sideOf(bob): true, alice.sideOf(carol): true, alice.sideOf(dan): true, alice.sideOf(eve): true}
 	for _, i := range e.all {
 		n.until(i.name+" reads what was agreed", func() bool {
 			page := i.page(room)
@@ -102,10 +81,10 @@ func TestFiveInstallationsAskAndAgree(t *testing.T) {
 
 	// Scene: a check Friday starts for the group shows everybody its card, under what was agreed, and keeps the to-do, the
 	// Agent's steps and its report at home.
-	const asks, card = "Friday, could you look whether the notes cover a rollback?", "Checking the rollback notes"
+	const asks, card = "@Friday @Milo, could you look whether the notes cover a rollback?", "Checking the rollback notes"
 	g.write(eve, asks)
 	const too = "Milo looks at the runbook too."
-	g.woken(eve, func() { eve.must(chats[eve], "room_send", map[string]any{"text": too}) }, asks)
+	g.woken(eve, func() { eve.reply(chats[eve], too) }, asks)
 	g.heard(too)
 	for _, i := range e.all { // said after the owner's pick, it is the assistant's own word
 		if _, body, ok := i.line(room, too); !ok || body.Decided {
@@ -142,7 +121,7 @@ func TestFiveInstallationsAskAndAgree(t *testing.T) {
 		return top != nil && len(top.Cards) == 0 && top.Done == 1 && top.All == 1
 	})
 
-	e.keptApart(g, office)
+	e.keptApart(g, question)
 }
 
 func TestFiveInstallationsLastAndLeave(t *testing.T) {
@@ -171,7 +150,7 @@ func TestFiveInstallationsLastAndLeave(t *testing.T) {
 	alice.press(alice.decision(room), "keep")
 
 	// Scene: Eve's computer is off for an hour and Alice's manager restarts meanwhile, and everybody gets each line once.
-	const first, second = "Eve, the first thing you missed.", "And a second one."
+	const first, second = "@Friday the first thing you missed.", "@Milo @Otto And a second one."
 	eve.off()
 	g.write(alice, first, eve)
 	n.clock.Advance(time.Hour)
@@ -261,30 +240,26 @@ func TestThreeInstallationsWakeAndStop(t *testing.T) {
 	g := e.group(room)
 	chats := g.chats
 
-	// Scene: a line wakes its writer's own assistant and whom it names, nobody else. What did not wake an assistant is in
+	// Only an explicit call wakes each assistant. Earlier lines are in
 	// the first message that does, so it had not been brought to it before.
 	const morning, notes, takes, list = "Morning: the release goes out this week.", "Could somebody check the deploy notes?",
-		"Kira, could you take the notes?", "Friday, Kira, Otto: the list is ready."
+		"@Kira, could you take the notes?", "@Friday, @Kira, @Otto: the list is ready."
 	g.write(alice, morning)
-	g.woken(alice, nil, morning)
 	g.write(bob, notes)
-	g.woken(bob, nil, morning, notes)
 	g.write(carol, takes)
-	g.woken(carol, nil, morning, notes, takes)
-	g.woken(bob, nil, takes)
+	g.woken(bob, nil, morning, notes, takes)
 	g.write(bob, list)
-	g.woken(alice, nil, notes, takes, list)
+	g.woken(alice, nil, morning, notes, takes, list)
 	g.woken(bob, nil, list)
 	g.woken(carol, nil, list)
 
 	// Scene: a question nobody answers is over when its time is up, and names who did not answer.
-	const who, pager = "Who carries the pager this weekend?", "Will you carry the pager this weekend?"
+	const who, pager = "@Friday Who carries the pager this weekend?", "Will you carry the pager this weekend?"
 	g.write(alice, who)
 	g.woken(alice, func() {
 		alice.must(chats[alice], "room_confirm", map[string]any{"ask": map[string]any{"question": pager, "people": []string{"Carol"}, "hours": 1}})
 	}, who)
 	open := g.asked(pager)
-	g.woken(carol, nil, pager)
 	n.clock.Advance(2 * time.Hour)
 	g.woken(alice, nil, pager)
 	for _, i := range e.all {
@@ -294,31 +269,28 @@ func TestThreeInstallationsWakeAndStop(t *testing.T) {
 		})
 	}
 
-	// Scene: assistants that keep answering each other by name are stopped after twelve lines without a person, which the
-	// host says once and as the last word; none of their lines reads as decided by an owner.
+	// Each call wakes one side. Returns can wait behind the next call.
 	ring := []*installation{bob, carol, alice}
-	const talk = "Talk the release through, one after the other."
+	const talk = "@Kira Talk the release through."
 	g.write(bob, talk)
-	last, written := talk, 0
-	for !slices.ContainsFunc(after(alice.lines(room), talk), func(l assistantwire.RoomLineView) bool {
-		return eventWhat(l).What == assistantwire.RoomStopped
-	}) {
-		if written == 13 {
-			t.Fatal("they go on")
-		}
-		who, next := ring[written%len(ring)], ring[(written+1)%len(ring)]
-		written++
-		words := fmt.Sprintf("%s, point %d is yours.", next.assistant, written)
-		g.woken(who, func() { who.must(chats[who], "room_send", map[string]any{"text": words}) }, last)
+	last := talk
+	for k, who := range ring {
+		next := ring[(k+1)%len(ring)]
+		words := fmt.Sprintf("@%s, point %d is yours.", next.assistant, k+1)
+		g.woken(who, func() { who.reply(chats[who], words) }, last)
 		g.heard(words)
 		last = words
 	}
-	const thanks = "Thanks, Friday, Kira and Otto."
-	g.write(carol, thanks)
-	for _, i := range e.all {
-		n.readsIn(i, chats[i], thanks)
-		i.turn(chats[i], func() {})
-	}
+	n.until("pause reached all sides", func() bool {
+		for _, i := range e.all {
+			row, _ := i.row(room)
+			if row.Paused == "" {
+				return false
+			}
+		}
+		return true
+	})
+	g.write(carol, "Thanks, Friday, Kira and Otto.")
 	for _, i := range e.all {
 		byAssistants, stops := 0, []int{} // the assistants' lines, and how many of them each word that they stopped follows
 		for _, l := range after(i.lines(room), talk) {
@@ -333,7 +305,7 @@ func TestThreeInstallationsWakeAndStop(t *testing.T) {
 				stops = append(stops, byAssistants)
 			}
 		}
-		if byAssistants > 12 || !slices.Equal(stops, []int{byAssistants}) {
+		if byAssistants > 12 || !slices.Equal(stops, []int{3}) {
 			t.Errorf("%s reads %d lines by assistants and that they stopped after %v", i.name, byAssistants, stops)
 		}
 	}

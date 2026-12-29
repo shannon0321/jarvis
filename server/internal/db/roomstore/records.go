@@ -18,6 +18,7 @@ type Room struct {
 	Host           string // the side that numbers the lines
 	Session        string // our assistant's conversation for this chat, "" before there is one
 	Rev            int64  // grows with every change of a line or of a person
+	Pending        string // Call whose answer has yet to be published or held.
 	Heard          int64  // the last line our assistant has read
 	Seen           int64  // the last line the owner has read
 	Muted          bool
@@ -41,6 +42,9 @@ type Person struct {
 
 // Line is one entry of a room.
 type Line struct {
+	Call      string          // The public request behind this side’s completed check.
+	Names     json.RawMessage // Local names at release, only for lines containing an address.
+	Collected bool            // This side delivered the response to its call.
 	ID        string
 	Room      string
 	Seq       int64 // 0: it has no number yet

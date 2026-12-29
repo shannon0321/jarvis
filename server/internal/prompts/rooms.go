@@ -74,18 +74,17 @@ type RoomTodo struct{ ID, Title string }
 // RoomTurn is the message that opens a chat's conversation (Opening) or brings it the chat's new lines.
 type RoomTurn struct {
 	RoomPeople
-	ID      string // the envelope's
-	Title   string // the envelope's: the chat by name, for a person
-	Room    string
-	Opening bool
-	// Before are lines the conversation has read before, given to one that starts anew.
-	Before []RoomLine
-	Lines  []RoomLine
-	Left   bool // older new lines, or the end of a long one, were left out
-	// Asks are the questions that wait for our side, Ended our own that are over, Open the other open ones, given to a
-	// conversation that starts.
-	Asks, Ended, Open []RoomQuestion
-	Waiting           []RoomTodo
+	ID       string // the envelope's
+	Title    string // the envelope's: the chat by name, for a person
+	Room     string
+	Opening  bool
+	Call     RoomLine
+	Returned bool
+	Missing  []string
+	Lines    []RoomLine
+	Left     bool
+	Ended    []RoomQuestion
+	Waiting  []RoomTodo
 }
 
 // RenderRoomTurn is that message.
@@ -145,11 +144,8 @@ func RenderRoomSent(d RoomSent) string { return render("rooms/sent", d) }
 
 // RoomConfirmed is room_confirm's answer: what holds now of the question.
 type RoomConfirmed struct {
-	Asked          bool // this call asked it
-	Held, Replaced bool
-	Closed         bool // it was over before the answer
-	Away, Stopped  bool
-	Question       RoomQuestion
+	Held, Replaced, Away bool
+	Question             RoomQuestion
 }
 
 // RenderRoomConfirmed is that answer.
@@ -166,3 +162,15 @@ func RenderRoomDraft(owner string, before []RoomLine, words string) string {
 		Text   []string
 	}{owner, before, RoomText(words)})
 }
+
+// RoomAudience marks a private owner message or intermediate work.
+func RoomAudience(text string, private bool) string {
+	return render("rooms/audience", struct{ Private bool }{private}) + "\n" + text
+}
+
+// RoomResult is the completion of a check the assistant started on a call.
+type RoomResult struct {
+	Title, Note string
+}
+
+func RenderRoomResult(r RoomResult) string { return render("rooms/result", r) }

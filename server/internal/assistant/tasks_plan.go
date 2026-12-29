@@ -95,6 +95,9 @@ func (s *Service) toolTaskPlanFrom(ctx context.Context, machine, sessionID strin
 	outside := s.roomAgent.Words(sessionID, causality.FromContext(ctx)) != ""
 	for i := range tasks {
 		tasks[i].RoomID = room
+		if room != "" {
+			tasks[i].RoomCall = s.publicRoomTurn(sessionID)
+		}
 		// A task with an irreversible action was just approved by the owner, and runs as usual.
 		tasks[i].Guarded = len(tasks[i].Effects) == 0 && (outside || s.guardedTodo(ctx, tasks[i].ReuseTodo, tasks[i].Supersedes))
 	}

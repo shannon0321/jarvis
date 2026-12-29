@@ -57,6 +57,7 @@ type PlanTask struct {
 	Prompt        string                          `json:"prompt"`
 	// RoomID is the chat shared with a colleague the task is for, "" for none, and PublicTitle what the others in it
 	// read about it (assistant/rooms/roomagent).
+	RoomCall    string `json:"room_call,omitempty"` // Manager-authored address of the call behind a public check.
 	RoomID      string `json:"room_id,omitempty"`
 	PublicTitle string `json:"public_title,omitempty"`
 	// Guarded checks the owner's room policy at each start of work caused by a colleague or replacing such work.

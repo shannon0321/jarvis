@@ -169,3 +169,10 @@ describe("message provenance", () => {
     expect(isOwnMessage(segments([quoted])[0].user!)).toBe(true);
   });
 });
+
+it("binds a room envelope to the matching delivery only", () => {
+  const id = "room:room_example:line_000000000000000000000001";
+  const text = '<persona-context kind="message-source" title="">\n' + JSON.stringify({ kind: "room", turn_id: id }) + '\n</persona-context>\nRequest';
+  expect(sourceOf(item(1, { text, client_msg_id: "segment-once:" + id }), null)?.turn_id).toBe(id);
+  expect(sourceOf(item(2, { text, client_msg_id: "segment-once:other" }), null)).toBeUndefined();
+});

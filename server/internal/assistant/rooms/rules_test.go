@@ -43,48 +43,7 @@ func talk(who string) (out []roomstore.Line) {
 	return out
 }
 
-func TestWhoWakesTheAssistant(t *testing.T) {
-	for _, c := range []struct {
-		talk  string
-		heard int64
-		want  bool
-	}{
-		{"a", 0, true}, // the owner's own words
-		{"b", 0, true}, // the colleague's
-		{"B", 0, true}, // the other assistant's
-		{"A", 0, false},
-		{"bAt", 1, false}, // our own lines and cards after what was read
-		{"s", 0, false},
-		{"b", 1, false},
-		{"bAAAAAA" + "B", 7, false}, // six of ours since a person: the other assistant no longer wakes it
-		{"bAAAAA" + "B", 6, true},   // five do
-		{"AAAAAA" + "b" + "B", 7, true},
-		{"bAAAAAA" + "a", 7, true}, // a person always does
-		{"bAAAAAA" + "B" + "b", 7, true},
-	} {
-		if got := wakes(talk(c.talk), nil, assistantwire.RoomPerson{Side: us}, false, c.heard); got != c.want {
-			t.Errorf("wakes(%q after %d) = %v", c.talk, c.heard, got)
-		}
-	}
-}
-
-func TestWhenTheAssistantsStop(t *testing.T) {
-	for _, c := range []struct {
-		talk string
-		want bool
-	}{
-		{"bAAAAA", false},
-		{"bAAAAAA", true},
-		{"bABABABABABA", true},
-		{"bAAAAAAs", false}, // said once
-		{"bAAAAAAsBA", false},
-		{"bsaAAAAAA", true}, // a person's line starts anew
-		{"AAAAAAb", false},
-	} {
-		if got := stops(talk(c.talk), us, stopAfter); got != c.want {
-			t.Errorf("stops(%q) = %v", c.talk, got)
-		}
-	}
+func TestRoomEventIdentity(t *testing.T) {
 	if id := lastPersonLine(talk("abAB")); id != "b_1" {
 		t.Errorf("last person: %q", id)
 	}
@@ -112,7 +71,7 @@ func TestWhatATurnTells(t *testing.T) {
 	}
 	// Not our own lines, not events.
 	told, earlier := forTurn(talk("abABst"), us)
-	if got := ids(told); earlier || !slices.Equal(got, []string{"a_0", "b_1", "B_3", "t_5"}) {
+	if got := ids(told); earlier || !slices.Equal(got, []string{"a_0", "b_1", "B_3"}) {
 		t.Errorf("told %v %v", got, earlier)
 	}
 	// The newest 3,000 characters.
@@ -130,15 +89,6 @@ func TestWhatATurnTells(t *testing.T) {
 		t.Errorf("cut: %v %v %d", ids(told), earlier, len(saidBody(told[0]).Text))
 	}
 
-	for who, want := range map[string]string{"a": "a_0", "aa": "a_1", "ab": "", "aA": "", "at": "", "b": "", "": ""} {
-		got := ""
-		if o := ownersTurn(talk(who), us); o != nil {
-			got = o.ID
-		}
-		if got != want {
-			t.Errorf("owner's turn of %q: %q, want %q", who, got, want)
-		}
-	}
 }
 
 func TestWhereARoomStands(t *testing.T) {

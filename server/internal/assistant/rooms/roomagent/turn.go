@@ -49,6 +49,9 @@ func (d *Domain) Tell(ctx context.Context, t rooms.Turn) (string, error) {
 		if seen.Busy {
 			return "", rooms.ErrBusy
 		}
+		if m.OnceID == "" {
+			return id, nil
+		}
 		return id, conversations.Send(ctx, id, m)
 	}
 	got, err := conversations.Start(ctx, id, m)
@@ -75,56 +78,32 @@ func (d *Domain) message(ctx context.Context, t rooms.Turn, opening bool) (Messa
 		name = other(t.Room).Name
 		title = i18n.T(d.deps.Lang(ctx), "assistant-roomagent.conversation_title", i18n.Args{"name": i18n.Verbatim(name)})
 	}
-	turn := prompts.RoomTurn{RoomPeople: people(t.Room), ID: t.OnceID, Title: title, Room: t.Room.ID, Opening: opening, Left: t.Earlier}
-	// A colleague's words are in the message: lines, or questions, whose words and answers are theirs.
-	outside := false
-	laidOut := map[string]bool{} // the questions it lays out, whose lines it leaves out
-	for _, q := range t.Questions {
-		outside, laidOut[q.Line] = true, true
-		if q.Waits {
-			turn.Asks = append(turn.Asks, d.question(ctx, t.Room, q))
-		} else {
-			turn.Ended = append(turn.Ended, d.question(ctx, t.Room, q))
-		}
+	if t.OnceID == "" {
+		return Message{Title: title}, nil
 	}
-	if opening {
-		page, err := d.deps.Rooms().Read(ctx, t.Room.ID, 0)
-		if err != nil {
-			return Message{}, err
-		}
-		for _, q := range page.Questions {
-			if !laidOut[q.Line] {
-				outside, laidOut[q.Line] = true, true
-				turn.Open = append(turn.Open, d.question(ctx, t.Room, q))
-			}
-		}
-		turn.Left = turn.Left || page.Earlier // the page leaves out older lines of a long chat
-		for _, l := range page.Lines {
-			if l.Held != "" || l.Kind == assistantwire.RoomKindEvent || laidOut[l.ID] ||
-				slices.ContainsFunc(t.Lines, func(n rooms.LineOf) bool { return n.ID == l.ID }) {
-				continue
-			}
-			turn.Before = append(turn.Before, d.line(ctx, l))
-			outside = outside || !l.Mine
-		}
+	turn := prompts.RoomTurn{RoomPeople: people(t.Room), ID: t.OnceID, Title: title, Room: t.Room.ID, Opening: opening || t.First, Left: t.Earlier}
+
+	turn.Call = d.line(ctx, t.Call)
+	turn.Returned, turn.Missing = t.Returned, t.Missing
+	for _, q := range t.Questions {
+		turn.Ended = append(turn.Ended, d.question(ctx, t.Room, q))
 	}
 	for _, l := range t.Lines {
-		outside = outside || !l.Mine
-		if !laidOut[l.ID] {
-			turn.Lines = append(turn.Lines, d.line(ctx, l))
-		}
+		turn.Lines = append(turn.Lines, d.line(ctx, l))
 	}
 	for _, w := range d.deps.Todos.Waiting(ctx, t.Room.ID) {
 		turn.Waiting = append(turn.Waiting, prompts.RoomTodo{ID: w.ID, Title: w.Title})
 	}
-	m := Message{Text: prompts.RenderRoomTurn(turn), Title: title, OnceID: t.OnceID,
-		Source: proto.MessageSource{Kind: proto.SourceRoom, Title: name, TurnID: t.OnceID,
-			Origin: proto.MessageOrigin{Kind: "room", Transport: "relay", Visibility: "internal", Notify: "silent"}}}
-	switch {
-	case t.Owner != nil && !outside:
+	text := prompts.RenderRoomTurn(turn)
+	if t.Call.Kind == assistantwire.RoomKindTask {
+		text = prompts.RenderRoomResult(prompts.RoomResult{Title: t.Call.Title, Note: t.Result})
+	}
+	m := Message{Text: text, Title: title, OnceID: t.OnceID,
+		Source: *RoomSource(name, t.OnceID)}
+	if t.Owner != nil {
 		m.Owner = t.Owner
-	case outside || len(t.Lines) > 0:
-		m.Cause = hookwire.CausalContext{RootID: causeRoot + t.OnceID, Trust: hookwire.TrustExternalUntrusted}
+	} else {
+		m.Cause = ExternalCause(t.OnceID)
 	}
 	return m, nil
 }
@@ -162,4 +141,14 @@ func (d *Domain) line(ctx context.Context, l rooms.LineOf) prompts.RoomLine {
 	}
 	out.Text = prompts.RoomText(l.Text)
 	return out
+}
+
+// RoomSource binds a public response to the server-issued turn identity.
+func RoomSource(name, id string) *proto.MessageSource {
+	return &proto.MessageSource{Kind: proto.SourceRoom, Title: name, TurnID: id, Origin: proto.MessageOrigin{Kind: "room", Transport: "relay", Visibility: "internal", Notify: "silent"}}
+}
+
+// ExternalCause keeps replies and task results outside the owner's authority.
+func ExternalCause(id string) hookwire.CausalContext {
+	return hookwire.CausalContext{RootID: causeRoot + id, Trust: hookwire.TrustExternalUntrusted}
 }

@@ -1826,7 +1826,8 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateOpen, Me: alice, Host: bob, People: people, Agreed: []string{alice, bob},
 			Session: &assistantwire.SessionRef{MachineID: "m_example", SessionID: "s_example"}, Rev: 9, At: at, Unread: 2,
 			PermissionMode: proto.ModeBypass, DefaultPermissionMode: proto.ModeDefault,
-			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomChecking}}, AwaySince: &at, Muted: true, Groups: true}),
+			Calls: true, Prompts: []assistantwire.RoomPrompt{{Line: "line_000000000000000000000007", Text: "Go ahead?", At: at}}, Paused: "line_000000000000000000000008",
+			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomChecking, Answers: "line_000000000000000000000006"}}, AwaySince: &at, Muted: true, Groups: true}),
 		map[string]any{"/host": bob, "/permission_mode": proto.ModeBypass, "/default_permission_mode": proto.ModeDefault, "/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true, "/groups": true}, types)
 	add("rooms", "room_row_closed", "A chat the other side ended stays readable.", "room_row",
 		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateClosed, Me: alice, Host: alice, People: people, ClosedBy: "them", Rev: 11, At: at}),
@@ -1834,7 +1835,7 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 	add("rooms", "room_lines_page", "A page of lines as the owner reads it: numbered ones, then ours that have not left.", "room_lines",
 		httpJSON(assistantwire.RoomLines{More: true, Lines: []assistantwire.RoomLineView{
 			{ID: "line_000000000000000000000001", Seq: 1, Kind: assistantwire.RoomKindEvent, Side: alice, At: at, Body: event},
-			{ID: "line_000000000000000000000002", Seq: 2, Kind: assistantwire.RoomKindSaid, Side: bob, Assistant: true, At: at, Body: said("Yes, at 22:00.", true)},
+			{ID: "line_000000000000000000000002", Seq: 2, Kind: assistantwire.RoomKindSaid, Side: bob, Assistant: true, At: at, Body: httpJSON(assistantwire.RoomSaidBody{Text: "Yes, at 22:00.", Decided: true, Answers: "line_000000000000000000000000"})},
 			{ID: "line_000000000000000000000003", Seq: 3, Kind: assistantwire.RoomKindTask, Side: alice, Assistant: true, At: at, Body: task, TodoID: "todo_example"},
 			{ID: "line_000000000000000000000004", Seq: 4, Kind: "poll_v2", Side: bob, At: at, Body: json.RawMessage(`{"question":"Lunch?"}`)},
 			{ID: "line_000000000000000000000005", Kind: assistantwire.RoomKindSaid, Side: alice, At: at, Body: said("Fine by me.", false),

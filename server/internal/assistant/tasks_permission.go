@@ -46,3 +46,13 @@ func setPlanThen(params map[string]any, guarded bool) {
 		params["plan_then"] = proto.ModeBypass
 	}
 }
+
+// A running worker keeps its current policy. A room can only reuse a worker
+// that still asks, or one the room owner explicitly granted full access.
+func (s *Service) roomAllowsWorker(ctx context.Context, room string, c proto.Session) bool {
+	if c.PermissionMode == proto.ModeDefault {
+		return true
+	}
+	mode, err := s.rooms.PermissionMode(ctx, room)
+	return err == nil && mode == proto.ModeBypass
+}

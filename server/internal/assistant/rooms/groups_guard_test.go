@@ -85,14 +85,13 @@ func TestLeavingIsToldUntilHeard(t *testing.T) {
 	}
 }
 
-// A question of another member's waiting beside our own owner's line: the turn is not the owner's.
 func TestAQuestionIsNeverTheOwnersWords(t *testing.T) {
 	p := five(t)
 	p.ask(p.alice, rooms.Asking{Question: "Ready?", People: []string{p.alice.SideOf(p.bob)}})
-	p.say(p.bob, "Not yet.")
+	p.say(p.bob, "@Kira check")
 	turn := p.last(p.bob)
-	if len(turn.Questions) != 1 || len(turn.Lines) != 1 || !turn.Lines[0].Mine || turn.Owner != nil {
-		t.Fatalf("Bob: %+v", turn)
+	if len(turn.Questions) != 0 || len(turn.Lines) != 0 || turn.Owner == nil {
+		t.Fatal(turn)
 	}
 }
 

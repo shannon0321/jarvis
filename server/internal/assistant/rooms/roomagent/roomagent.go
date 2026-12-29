@@ -28,7 +28,6 @@ type Rooms interface {
 	Read(ctx context.Context, room string, after int64) (rooms.Page, error)
 	Send(ctx context.Context, in rooms.Say) (rooms.Said, error)
 	Ask(ctx context.Context, in rooms.Asking) (rooms.Confirm, error)
-	Answer(ctx context.Context, in rooms.Answering) (rooms.Confirm, error)
 	// Pending reports that the words of line still wait for the owner and would count when sent.
 	Pending(ctx context.Context, line string) (bool, error)
 	Free(session string)
@@ -119,8 +118,12 @@ type Clock interface {
 type Dependencies struct {
 	Rooms         func() Rooms
 	Conversations Conversations
-	Todos         Todos
-	Decisions     Decisions
+	// PublicTurn is the current room call. Reply reads the completed input and final text together.
+	PublicTurn func(session string) string
+	Reply      func(ctx context.Context, session string) ([]proto.Item, bool)
+
+	Todos     Todos
+	Decisions Decisions
 	// Outgoing puts the words session is about to send into a chat to the owner's rules (A2ASend) and answers what to
 	// send.
 	Outgoing func(ctx context.Context, session, room, text string) (string, error)
@@ -214,6 +217,9 @@ func New(d Dependencies) *Domain {
 	}
 	if d.Lang == nil {
 		d.Lang = func(context.Context) i18n.Lang { return i18n.Default }
+	}
+	if d.PublicTurn == nil {
+		d.PublicTurn = func(string) string { return "" }
 	}
 	if d.Card == nil {
 		d.Card = func(string) bool { return false }

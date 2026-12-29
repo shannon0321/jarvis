@@ -4,7 +4,7 @@ package assistantwire
 const (
 	RoomReadTool = "room_read"
 	RoomSendTool = "room_send"
-	// RoomConfirmTool asks a chat's people for a yes or a no, or answers such a question.
+	// RoomConfirmTool asks people in the room for a direct yes or no.
 	RoomConfirmTool = "room_confirm"
 )
 

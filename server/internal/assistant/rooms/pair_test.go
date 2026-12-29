@@ -156,7 +156,7 @@ func TestConnecting(t *testing.T) {
 func TestLinesBothWays(t *testing.T) {
 	n, alice, bob, room := pair(t)
 	alice.Told, bob.Told = nil, nil
-	line := alice.Say(room, "Are we still on for 22:00?")
+	line := alice.Say(room, "@Friday @Kira Are we still on for 22:00?")
 	held := alice.Lines(room)[1]
 	if held.Held != "five_seconds" || held.LeavesAt == nil || !held.LeavesAt.Equal(held.At.Add(5*time.Second)) {
 		t.Fatalf("held: %+v", held)
@@ -168,16 +168,16 @@ func TestLinesBothWays(t *testing.T) {
 	same(t, said(t, bob, room), "01 Alice: connected")
 	n.Advance(time.Second)
 	exchange(t, bob, room)
-	same(t, said(t, alice, room), "01 Alice: connected", "02 Alice: Are we still on for 22:00?")
-	same(t, said(t, bob, room), "01 Alice: connected", "02 Alice: Are we still on for 22:00?")
+	same(t, said(t, alice, room), "01 Alice: connected", "02 Alice: @Friday @Kira Are we still on for 22:00?")
+	same(t, said(t, bob, room), "01 Alice: connected", "02 Alice: @Friday @Kira Are we still on for 22:00?")
 	if got := bob.Lines(room)[1].ID; got != line {
 		t.Fatalf("another id: %s", got)
 	}
 	// Alice's own words wake her assistant as hers; Bob's are a colleague's.
-	if len(alice.Told) != 1 || alice.Told[0].Owner == nil || alice.Told[0].Owner.ID != line || alice.Told[0].Owner.Text != "Are we still on for 22:00?" {
+	if len(alice.Told) != 1 || alice.Told[0].Owner == nil || alice.Told[0].Owner.ID != line || alice.Told[0].Owner.Text != "@Friday @Kira Are we still on for 22:00?" {
 		t.Fatalf("Alice's turn: %+v", alice.Told)
 	}
-	if len(bob.Told) != 1 || bob.Told[0].Owner != nil || len(bob.Told[0].Lines) != 1 || bob.Told[0].Lines[0].Name != "Alice" || bob.Told[0].Lines[0].Mine {
+	if len(bob.Told) != 1 || bob.Told[0].Owner != nil || bob.Told[0].Call.ID == "" || bob.Told[0].Call.Name != "Alice" || bob.Told[0].Call.Mine {
 		t.Fatalf("Bob's turn: %+v", bob.Told)
 	}
 	if len(bob.Notified) != 1 || bob.Notified[0].ID != line || len(alice.Notified) != 0 {
@@ -185,20 +185,20 @@ func TestLinesBothWays(t *testing.T) {
 	}
 	alice.Told, bob.Told, bob.Notified = nil, nil, nil
 
-	bob.Say(room, "Yes, 22:00.")
+	bob.Say(room, "@Friday @Kira Yes, 22:00.")
 	n.Advance(5 * time.Second)
 	if unsent := bob.Lines(room)[2]; unsent.Seq != 0 || unsent.Held != "" {
 		t.Fatalf("waiting to be sent: %+v", unsent)
 	}
 	exchange(t, bob, room)
-	want := []string{"01 Alice: connected", "02 Alice: Are we still on for 22:00?", "03 Bob: Yes, 22:00."}
+	want := []string{"01 Alice: connected", "02 Alice: @Friday @Kira Are we still on for 22:00?", "03 Bob: @Friday @Kira Yes, 22:00."}
 	same(t, said(t, alice, room), want...)
 	same(t, said(t, bob, room), want...)
 	if len(alice.Notified) != 1 || len(alice.Told) != 1 || alice.Told[0].Owner != nil {
 		t.Fatalf("Alice: %v %+v", alice.Notified, alice.Told)
 	}
 	// Numbered, Bob's own line wakes his own assistant.
-	if len(bob.Told) != 1 || bob.Told[0].Owner == nil || len(bob.Told[0].Lines) != 1 {
+	if len(bob.Told) != 1 || bob.Told[0].Owner == nil || bob.Told[0].Call.ID == "" {
 		t.Fatalf("Bob: %+v", bob.Told)
 	}
 	if a, b := row(t, alice, room), row(t, bob, room); a.Unread != 1 || b.Unread != 1 {
@@ -225,23 +225,23 @@ func TestLinesBothWays(t *testing.T) {
 func TestAssistantLines(t *testing.T) {
 	_, alice, bob, room := pair(t)
 	alice.Told, bob.Told = nil, nil
-	out, err := alice.Domain.Send(context.Background(), rooms.Say{Room: room, Text: "Kira, when does your release go out?"})
+	out, err := alice.Domain.Send(context.Background(), rooms.Say{Room: room, Text: "@Kira, when does your release go out?"})
 	if err != nil || out.Seq != 2 || out.Held != "" || out.Away {
 		t.Fatalf("send: %+v %v", out, err)
 	}
 	exchange(t, bob, room)
-	same(t, said(t, bob, room), "01 Alice: connected", "02 Friday: Kira, when does your release go out?")
-	if len(bob.Told) != 1 || bob.Told[0].Owner != nil || !bob.Told[0].Lines[0].Assistant || bob.Told[0].Lines[0].Name != "Friday" {
+	same(t, said(t, bob, room), "01 Alice: connected", "02 Friday: @Kira, when does your release go out?")
+	if len(bob.Told) != 1 || bob.Told[0].Owner != nil || !bob.Told[0].Call.Assistant || bob.Told[0].Call.Name != "Friday" {
 		t.Fatalf("Bob's turn: %+v", bob.Told)
 	}
 	if len(bob.Notified) != 0 || len(alice.Told) != 0 {
 		t.Fatalf("Bob was notified %v, Alice told %+v", bob.Notified, alice.Told)
 	}
-	if _, err := bob.Domain.Send(context.Background(), rooms.Say{Room: room, Text: "Friday, at 21:30."}); err != nil {
+	if _, err := bob.Domain.Send(context.Background(), rooms.Say{Room: room, Text: "Friday, at 21:30.", Answers: out.Line}); err != nil {
 		t.Fatal(err)
 	}
 	exchange(t, bob, room)
-	want := []string{"01 Alice: connected", "02 Friday: Kira, when does your release go out?", "03 Kira: Friday, at 21:30."}
+	want := []string{"01 Alice: connected", "02 Friday: @Kira, when does your release go out?", "03 Kira: Friday, at 21:30."}
 	same(t, said(t, alice, room), want...)
 	same(t, said(t, bob, room), want...)
 }
@@ -315,81 +315,66 @@ func TestHeardOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	send("First.")
+	send("@Kira First.")
 	during = func() {
-		send("Second.")
+		send("@Kira Second.")
 		exchange(t, bob, room)
 	}
 	exchange(t, bob, room)
 	n.Advance(time.Second)
 	var told []string
 	for _, turn := range bob.Told {
-		for _, l := range turn.Lines {
-			told = append(told, l.Text)
-		}
+		told = append(told, turn.Call.Text)
 	}
-	if !slices.Equal(told, []string{"First.", "Second."}) {
+	if !slices.Equal(told, []string{"@Kira First.", "@Kira Second."}) {
 		t.Fatalf("told: %v", told)
 	}
 }
 
-// Two assistants that always answer stop after six lines each, and the host says so once.
+// A call that would exceed the budget waits for the owner.
 func TestAssistantsStop(t *testing.T) {
 	n, alice, bob, room := pair(t)
-	answer := func(s *roomstest.Side) {
+	for _, s := range []*roomstest.Side{alice, bob} {
 		s.Tell = func(turn rooms.Turn) (string, error) {
-			if len(turn.Lines) > 0 {
-				if _, err := s.Domain.Send(context.Background(), rooms.Say{Room: turn.Room.ID, Text: "And what do you think?"}); err != nil {
+			if !turn.Returned {
+				_, err := s.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "@" + turn.Room.Others[0].Assistant + " help", Answers: turn.Call.ID})
+				if err != nil {
 					t.Fatal(err)
 				}
 			}
-			return "session-" + s.Name, nil
+			return turn.Session, nil
 		}
 	}
-	answer(alice)
-	answer(bob)
-	if _, err := alice.Domain.Send(context.Background(), rooms.Say{Room: room, Text: "Let us talk."}); err != nil {
-		t.Fatal(err)
-	}
-	for range 20 {
-		n.Advance(time.Second)
+	alice.Told, bob.Told = nil, nil
+	say(t, n, alice, bob, room, "@Friday check")
+	for range 8 {
 		exchange(t, bob, room)
 	}
-	count := map[string]int{}
-	for _, l := range alice.Lines(room) {
-		key := l.Kind
-		if l.Assistant {
-			key = l.Side
-		}
-		count[key]++
+	if got := len(alice.Told) + len(bob.Told); got > 8 || got < 4 {
+		t.Fatalf("turns: %d", got)
 	}
-	a, b := row(t, alice, room).Me, row(t, bob, room).Me
-	if count[a] != 6 || count[b] != 6 || count["event"] != 2 { // connected and stopped
-		t.Fatalf("lines: %v\n%s", count, strings.Join(said(t, alice, room), "\n"))
+	var pause string
+	for _, l := range alice.Lines(room) {
+		if l.Kind == "event" && strings.Contains(string(l.Body), "stopped") {
+			if pause != "" {
+				t.Fatal("duplicate pause")
+			}
+			pause = l.ID
+		}
+	}
+	if pause == "" {
+		t.Fatal("no pause")
 	}
 	same(t, said(t, bob, room), said(t, alice, room)...)
-	if last := said(t, alice, room); !strings.HasSuffix(last[len(last)-1], "stopped") {
-		t.Fatalf("no word that they stopped: %v", last)
-	}
-	// A person's line starts it anew.
-	say(t, n, bob, bob, room, "Keep going.")
-	for range 20 {
-		n.Advance(time.Second)
-		exchange(t, bob, room)
-	}
-	after := map[string]int{}
-	for _, l := range alice.Lines(room) {
-		if l.Assistant {
-			after[l.Side]++
-		}
-	}
-	if after[a] != 12 || after[b] != 12 {
-		t.Fatalf("after a person: %v\n%s", after, strings.Join(said(t, alice, room), "\n"))
+	before := len(alice.Told) + len(bob.Told)
+	say(t, n, bob, bob, room, "Thanks.")
+	if len(alice.Told)+len(bob.Told) != before {
+		t.Fatal("thanks woke an assistant")
 	}
 }
 
-// When a colleague's earlier words are left out of a turn, the turn is not the owner's.
-func TestATrimmedTurnIsNotTheOwners(t *testing.T) {
+// An earlier line cannot change who called.
+func TestATrimmedTurnKeepsTheCaller(t *testing.T) {
 	n, alice, bob, room := pair(t)
 	busy := true
 	alice.Tell = func(turn rooms.Turn) (string, error) {
@@ -398,11 +383,67 @@ func TestATrimmedTurnIsNotTheOwners(t *testing.T) {
 		}
 		return turn.Session, nil
 	}
-	say(t, n, bob, bob, room, strings.Repeat("b", 2900))
-	say(t, n, alice, bob, room, strings.Repeat("a", 200))
+	say(t, n, bob, bob, room, strings.Repeat("b", 3100))
+	say(t, n, alice, bob, room, "@Friday "+strings.Repeat("a", 200))
 	busy, alice.Told = false, nil
 	alice.Domain.Free(row(t, alice, room).Session.SessionID)
-	if len(alice.Told) != 1 || !alice.Told[0].Earlier || len(alice.Told[0].Lines) != 1 || alice.Told[0].Owner != nil {
+	if len(alice.Told) != 1 || !alice.Told[0].Earlier || len(alice.Told[0].Lines) != 1 || alice.Told[0].Owner == nil {
 		t.Fatalf("told: %+v", alice.Told)
+	}
+}
+
+func TestMultipleAssistantsReplyOnceEach(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	say(t, n, alice, bob, room, "@Friday @Kira ready?")
+	replies := map[string]bool{}
+	for _, s := range []*roomstest.Side{alice, bob} {
+		turns := s.Turns(room)
+		turn := turns[len(turns)-1]
+		in := rooms.Say{Room: room, OnceID: turn.OnceID, Answers: turn.Call.ID, Text: "Ready."}
+		first, err := s.Domain.Send(t.Context(), in)
+		if err != nil || replies[first.Line] {
+			t.Fatalf("reply %v: %v", first, err)
+		}
+		replies[first.Line] = true
+		again, err := s.Domain.Send(t.Context(), in)
+		if err != nil || first.Line != again.Line {
+			t.Fatalf("replayed reply %v: %v", again, err)
+		}
+	}
+	exchange(t, bob, room)
+	for _, s := range []*roomstest.Side{alice, bob} {
+		if got := s.Lines(room); len(got) != 4 || !replies[got[2].ID] || !replies[got[3].ID] {
+			t.Fatalf("replies on %s: %v", s.Name, got)
+		}
+	}
+}
+
+func TestAnAddressSurvivesRenamingAndLongOfflineHistory(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	alice.Told = nil
+	busy := true
+	alice.Tell = func(turn rooms.Turn) (string, error) {
+		if busy {
+			return "", rooms.ErrBusy
+		}
+		return turn.Session, nil
+	}
+	say(t, n, bob, bob, room, "@Friday please check")
+	s := alice.Store
+	me := row(t, alice, room).Me
+	raw, _ := json.Marshal(assistantwire.RoomProfile{Name: "Alice", Assistant: "River"})
+	if _, err := s.SetProfile(t.Context(), room, me, raw); err != nil {
+		t.Fatal(err)
+	}
+	for range 110 {
+		if _, _, err := s.Write(t.Context(), roomstore.Line{ID: roomstest.ID("line_"), Room: room, Side: me, Kind: "said", At: n.Clock.Now(), Body: json.RawMessage(`{"text":"background"}`)}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	busy = false
+	alice.Told = nil
+	alice.Domain.Free(row(t, alice, room).Session.SessionID)
+	if len(alice.Told) != 1 || alice.Told[0].Call.Text != "@Friday please check" {
+		t.Fatalf("queued call: %v", alice.Told)
 	}
 }

@@ -94,7 +94,7 @@ export function sourceOf(item: Item, injected: Injected | null): MessageSource |
   if (item.client_msg_id) {
     const metadata = sourceMetadata(item.text ?? "");
     const src = metadata.source;
-    if (src?.turn_id && (src.kind === "conversation" || src.kind === "supervision" || src.kind === "rollover") &&
+    if (src?.turn_id && (src.kind === "conversation" || src.kind === "supervision" || src.kind === "rollover" || src.kind === "room") &&
         item.client_msg_id === `segment-once:${src.turn_id}`) {
       return src;
     }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
@@ -33,6 +34,7 @@ func (c *readChats) Conversations(context.Context) (map[string]string, error) {
 }
 
 func (c *readChats) Doing(session, doing string) {
+	doing, _, _ = strings.Cut(doing, ":")
 	c.reads++
 	room := c.stored[session]
 	switch {
@@ -130,7 +132,7 @@ func TestAListOfSessionsReadsNothingWhileNothingChanged(t *testing.T) {
 	start := func() *roomagent.Domain {
 		d := roomagent.New(roomagent.Dependencies{Rooms: func() roomagent.Rooms { return chats }, Conversations: conversations,
 			Decisions: decisions, Todos: noTodos{}, Card: func(session string) bool { return cards[session] },
-			Asked: decisions.asked, Spawn: func(fn func()) { fn() }})
+			PublicTurn: func(string) string { return "room:room3:line_000000000000000000000001" }, Asked: decisions.asked, Spawn: func(fn func()) { fn() }})
 		chats.d = d
 		return d
 	}
@@ -223,7 +225,7 @@ func TestABusyChatIsFreedOnce(t *testing.T) {
 	decisions := &readDecisions{}
 	conversations := &seenConversations{busy: true}
 	d := roomagent.New(roomagent.Dependencies{Rooms: func() roomagent.Rooms { return chats }, Conversations: conversations,
-		Decisions: decisions, Todos: noTodos{}, Asked: decisions.asked, Spawn: func(fn func()) { fn() }})
+		Decisions: decisions, Todos: noTodos{}, PublicTurn: func(string) string { return "room:room3:line_000000000000000000000001" }, Asked: decisions.asked, Spawn: func(fn func()) { fn() }})
 	chats.d = d
 	if _, err := d.Tell(t.Context(), rooms.Turn{Room: rooms.Room{ID: "room1"}, Session: "chat1"}); !errors.Is(err, rooms.ErrBusy) {
 		t.Fatal(err)

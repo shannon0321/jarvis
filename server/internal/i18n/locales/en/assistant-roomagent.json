@@ -1,4 +1,6 @@
 {
+  "private_reply": "Private details kept out of the room",
+  "failed": "{name} could not answer.",
   "conversation_title": "Chat with {name}",
   "release_title": "Send this to {name}?",
   "release_send": "Send",
@@ -9,7 +11,5 @@
   "release_title_group_other": "Send this to {name}? {count} people and their assistants read it",
   "release_ask": "Ask {names}: {question}",
   "release_if_yes": "If everybody says yes: {words}",
-  "release_yes": "Answer yes to “{question}”",
-  "release_no": "Answer no to “{question}”",
   "list_separator": ", "
 }

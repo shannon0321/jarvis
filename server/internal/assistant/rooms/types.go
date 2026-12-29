@@ -42,8 +42,6 @@ type Store interface {
 	// Tasks are the task lines that are in the room for good, in their order.
 	Tasks(ctx context.Context, room string) ([]roomstore.Line, error)
 	SetLink(ctx context.Context, room, side, sealed string) error
-	SetSession(ctx context.Context, room, session string) error
-	SetHeard(ctx context.Context, room string, seq int64) error
 	SetSeen(ctx context.Context, room string, seq int64) (bool, error)
 	SetPermissionMode(ctx context.Context, room, mode string) error
 	SetMuted(ctx context.Context, room string, muted bool) (bool, error)
@@ -74,9 +72,10 @@ type Store interface {
 	// Page is up to limit numbered lines before a number (0: the newest) and, when before is 0, the unnumbered ones, oldest
 	// first, answers left out; more says there are older ones.
 	Page(ctx context.Context, room string, before int64, limit int) (lines []roomstore.Line, more bool, err error)
-	// Talk is the newest n said, ask and event lines that are in the room for good (numbered, or ours and not held),
-	// oldest first.
+	// Talk returns pending dialogue, or the last n lines of context when n is positive.
 	Talk(ctx context.Context, room string, n int) ([]roomstore.Line, error)
+	Admit(ctx context.Context, room, session string, heard int64, returned, pending string) error
+	Published(ctx context.Context, room, id string) error
 	// Waiting are the lines of every room that are in their five seconds.
 	Waiting(ctx context.Context) ([]roomstore.Line, error)
 	// Cards is the newest line of each task card.
@@ -108,7 +107,9 @@ type Dependencies struct {
 	Call func(context.Context, Link, assistantwire.RoomSync) (assistantwire.RoomSync, error)
 	// Tell puts a turn into the room's conversation, making one when the turn has none, and answers its session.
 	// ErrBusy: asked again after Free.
-	Tell func(context.Context, Turn) (session string, err error)
+	Tell        func(context.Context, Turn) (session string, err error)
+	Finish      func(ctx context.Context, session, room, pending, answers string, owner bool) error
+	CheckResult func(todo string) string
 	// Judge is the look at the owner's line before it leaves; its context ends when the line leaves anyway.
 	Judge func(context.Context, Draft) Slip
 	// Guard is the red line over every text that leaves: the rule that refuses it, or "".
@@ -220,19 +221,18 @@ type LineOf struct {
 
 // Turn is what the assistant is told in a room's conversation.
 type Turn struct {
-	Room    Room
-	Session string // our conversation for this chat; "": make one
-	OnceID  string // the same turn keeps it, so that a retry is not typed twice
-	// Lines are the lines it has not read but its own, oldest first; none only when the conversation is being made or
-	// Questions has something. Answers are no lines: their question has them.
-	Lines   []LineOf
-	Earlier bool // older unread lines, or the end of a long one, were left out: Read has them
-	// Questions are those that wait for our side and our own that have ended since the last turn, the oldest first.
-	// Their words are colleagues', so a turn that has one is not the owner's.
+	Room      Room
+	Session   string // our conversation for this chat; "": make one
+	OnceID    string // the same turn keeps it, so that a retry is not typed twice
+	Result    string
+	Call      LineOf // The addressed line, or the question or call whose result has arrived.
+	First     bool
+	Returned  bool
+	Missing   []string
+	Lines     []LineOf // Background on a call, answers on a return.
+	Earlier   bool
 	Questions []Question
-	// Owner is set when every one of Lines is the owner's own words: then the turn is the owner's. Otherwise a
-	// colleague's words caused it.
-	Owner *OwnerLine
+	Owner     *OwnerLine
 }
 
 // OwnerLine is the newest of the owner's own lines of a turn.
@@ -269,9 +269,10 @@ type Page struct {
 
 // Say is the assistant's line.
 type Say struct {
-	Room, Text string
-	Decided    bool // the owner's answer to a decision started this turn
-	ShowFirst  bool // held for the owner until Release or Drop
+	Room, Text      string
+	OnceID, Answers string
+	Decided         bool // the owner's answer to a decision started this turn
+	ShowFirst       bool // held for the owner until Release or Drop
 }
 
 // Said is what came of a Say.
@@ -288,8 +289,9 @@ type Said struct {
 
 // Mention is a side that a text names.
 type Mention struct {
-	Side string
-	Name string // whose name it used, in full: the person's or their assistant's
+	Legacy bool
+	Side   string
+	Name   string // whose name it used, in full: the person's or their assistant's
 }
 
 // Question is a question of a room, an ask line, with what holds of it now.
@@ -350,5 +352,5 @@ type Confirm struct {
 
 // Card is a to-do of a room, as everybody may see it.
 type Card struct {
-	Room, Todo, Title, State string
+	Room, Todo, Title, State, Call string
 }

@@ -65,7 +65,7 @@ func cleanText(s string) string {
 
 // theirProfile bounds what a side says of itself: only what a profile has, in its shape, gets in.
 func theirProfile(p assistantwire.RoomProfile) assistantwire.RoomProfile {
-	out := assistantwire.RoomProfile{Name: clean(p.Name, nameRunes), Assistant: clean(p.Assistant, nameRunes),
+	out := assistantwire.RoomProfile{Calls: p.Calls, Name: clean(p.Name, nameRunes), Assistant: clean(p.Assistant, nameRunes),
 		Team: clean(p.Team, nameRunes), At: max(p.At, 0)}
 	if slices.Contains(hues, p.Hue) {
 		out.Hue = p.Hue
@@ -98,7 +98,8 @@ func photoData(url string) ([]byte, bool) {
 
 // theirNow is what a side says its assistant is at, "" for anything this version does not know.
 func theirNow(s string) string {
-	if slices.Contains(doings, s) {
+	doing, line, has := strings.Cut(s, ":")
+	if slices.Contains(doings, doing) && (!has || validID(line, linePrefix)) {
 		return s
 	}
 	return ""
@@ -137,9 +138,18 @@ func theirBody(kind string, raw json.RawMessage) (json.RawMessage, bool) {
 	}
 	var body any
 	switch kind {
+	case assistantwire.RoomKindContinue:
+		var b assistantwire.RoomContinue
+		if json.Unmarshal(raw, &b) != nil || !validID(b.Pause, linePrefix) {
+			return nil, false
+		}
+		body = b
 	case assistantwire.RoomKindSaid:
 		var b assistantwire.RoomSaidBody
 		if json.Unmarshal(raw, &b) != nil {
+			return nil, false
+		}
+		if b.Answers != "" && !validID(b.Answers, linePrefix) {
 			return nil, false
 		}
 		if b.Text = cleanText(b.Text); b.Text == "" || utf8.RuneCountInString(b.Text) > assistantwire.RoomTextMax {

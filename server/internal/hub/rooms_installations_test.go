@@ -32,6 +32,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
 	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/egressguard"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -676,3 +677,47 @@ func (r *recorded) Write(p []byte) (int, error) {
 }
 
 func (r *recorded) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// Replay the shape of a busy room from the host's log through both managers,
+// the node inputs, the colleague link and both owners' pages.
+func TestRoomCallsAcrossInstallations(t *testing.T) {
+	t.Parallel()
+	n := newInstallations(t)
+	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
+	room := n.connect(alice, bob)
+	n.chat(alice, room)
+	kira := n.chat(bob, room)
+	local, _ := alice.row(room)
+	st, _ := roomstore.Of(alice.db)
+	for i := range 51 {
+		l := roomstore.Line{ID: newRoomID("line_"), Room: room, Side: local.Me, Assistant: i >= 12, At: n.clock.Now(), Kind: assistantwire.RoomKindSaid}
+		if i >= 22 {
+			l.Kind = assistantwire.RoomKindTask
+			l.Body, _ = json.Marshal(assistantwire.RoomTaskBody{Card: "card_000000000000000000000001", Title: "Review the checklist", State: assistantwire.RoomCardWorking})
+		} else {
+			l.Body, _ = json.Marshal(assistantwire.RoomSaidBody{Text: fmt.Sprintf("Kira and Friday, item %d", i)})
+		}
+		if _, _, err := st.Write(t.Context(), l, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alice.say(room, "Thanks, Kira.")
+	n.until("both pages have all 52 lines after connection", func() bool { return len(bob.lines(room)) == 53 && len(alice.lines(room)) == 53 })
+	if alice.woken()+bob.woken() != 0 {
+		t.Fatal("plain conversation started an assistant")
+	}
+	alice.say(room, "@Kira what time is it?")
+	n.readsIn(bob, kira, "@Kira what time is it?")
+	bob.turn(kira, func() { bob.reply(kira, "At noon.") })
+	n.until("one attributed answer on the host", func() bool {
+		call, _, ok := alice.line(room, "@Kira what time is it?")
+		_, answer, posted := alice.line(room, "At noon.")
+		return ok && posted && answer.Answers == call.ID
+	})
+	bob.stop()
+	bob.start()
+	n.until("the restarted member has the answer", func() bool { _, _, ok := bob.line(room, "At noon."); return ok })
+	if alice.woken() != 0 || bob.woken() != 1 || len(alice.lines(room)) != 55 || len(bob.lines(room)) != 55 {
+		t.Fatalf("starts %d/%d, lines %d/%d", alice.woken(), bob.woken(), len(alice.lines(room)), len(bob.lines(room)))
+	}
+}

@@ -84,6 +84,9 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 	case agentguard.ViewOnly(c):
 		return refuse(proto.WorkErrorViewOnly, "%s is view-only: %s", agentLabel(c), c.ReadOnlyReason)
 	}
+	if t.Guarded && !s.roomAllowsWorker(ctx, t.RoomID, c) {
+		return refuse(proto.WorkErrorInvalidArguments, "the room requires command approval; start a new check")
+	}
 	last := s.lastTodoOfAgent(ctx, am.ID, c.SessionID)
 	if s.isLeaderRef(caller) && last == "" {
 		return refuse(proto.WorkErrorInvalidArguments, "%s has worked on no task: only the main conversation gives it one", agentLabel(c))
@@ -648,6 +651,9 @@ func previousWorker(t Todo, except agents.Ref) (TodoAgent, bool) {
 // seatWords is what Agent c, which is there already, is told of plan task t: text and whatever else a new Agent's first
 // message has.
 func (s *Service) seatWords(ctx context.Context, t PlanTask, c proto.Session, text string) (string, error) {
+	if t.Agent != nil && t.Guarded && !s.roomAllowsWorker(ctx, t.RoomID, c) {
+		return "", i18n.Err("assistant-models.err_permission_mode_unsupported")
+	}
 	if len(t.Resources) != 0 {
 		text += "\n\n" + prompts.RenderTaskResources(t.Resources)
 	}

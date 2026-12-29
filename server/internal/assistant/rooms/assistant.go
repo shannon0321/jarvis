@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -277,6 +276,7 @@ func (d *Domain) Free(session string) {
 	changed := false
 	d.with(r.ID, func(l *live) {
 		l.busy = false
+		l.retryAt = time.Time{}
 		l.freed++
 		changed, l.mine = l.mine != "", ""
 	})
@@ -345,8 +345,30 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	}
 	var waiting bool
 	d.with(room, func(l *live) { waiting = l.busy || d.now().Before(l.retryAt) || l.gaveUp > 0 && last <= l.gaveUp })
-	if waiting || r.Session != "" && last <= r.Heard {
+	if waiting {
 		return
+	}
+	if r.Pending != "" {
+		call, _, err := st.Line(ctx, r.Pending)
+		if err == nil {
+			answers := r.Pending
+			if call.Call != "" {
+				answers = call.Call
+			}
+			err = d.deps.Finish(ctx, r.Session, r.ID, r.Pending, answers, call.Side == me && personsLine(call))
+		}
+		if errors.Is(err, ErrBusy) {
+			return
+		}
+		if err == nil {
+			err = st.Published(ctx, room, r.Pending)
+		}
+		if err != nil {
+			d.deps.Logf("rooms: %s: finish: %v", room, err)
+			d.retry(room, last)
+			return
+		}
+		d.with(room, func(l *live) { l.tries, l.retryAt = 0, time.Time{} })
 	}
 	talk, err := st.Talk(ctx, room, talkLines)
 	if err != nil {
@@ -358,40 +380,26 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		d.deps.Logf("rooms: %s: %v", room, err)
 		return
 	}
-	qs := questions(asked, r.People)
-	mine, _ := person(r, me)
-	if r.Session != "" && !wakes(talk, qs, personOf(mine), r.Name != "", r.Heard) {
+	turn, until, due := nextTurn(talk, questions(asked, r.People), r, me, d.now())
+	var changed bool
+	d.with(room, func(l *live) { changed = l.answersDue != due; l.answersDue = due })
+	if changed {
+		d.poke()
+	}
+	if turn.Call.ID == "" && r.Session != "" {
 		return
-	}
-	newest, more, err := st.Page(ctx, room, 0, talkLines)
-	if err != nil {
-		d.deps.Logf("rooms: %s: %v", room, err)
-		return
-	}
-	unread := slices.DeleteFunc(newest, func(l roomstore.Line) bool { return l.Seq <= r.Heard })
-	for _, l := range unread {
-		last = max(last, l.Seq) // a line that came since last was read is told now, not again
-	}
-	told, earlier := forTurn(unread, me)
-	if more && len(unread) > 0 && unread[0].Seq > r.Heard+1 {
-		earlier = true
 	}
 	view, err := d.view(ctx, r, me)
 	if err != nil {
 		d.deps.Logf("rooms: %s: %v", room, err)
 		return
 	}
-	turn := Turn{Room: view, Session: r.Session, OnceID: fmt.Sprintf("room:%s:%d-%d", room, r.Heard, last),
-		Lines: linesOf(told, r, me), Earlier: earlier}
-	people := peopleOf(r)
-	for _, q := range qs {
-		if q.waits(me) || q.line.Side == me && q.closed != nil && q.closed.Seq > r.Heard && q.closed.Seq <= last {
-			turn.Questions = append(turn.Questions, q.view(me, people))
-		}
+	if turn.Result != "" {
+		turn.Result = d.deps.CheckResult(turn.Result)
 	}
-	// What was left out, and what a question says, may be a colleague's words.
-	if !earlier && len(turn.Questions) == 0 {
-		turn.Owner = ownersTurn(told, me)
+	turn.Room, turn.Session, turn.First = view, r.Session, r.Heard == 0
+	if turn.Call.ID != "" {
+		turn.OnceID = "room:" + room + ":" + turn.Call.ID
 	}
 	var freed int
 	d.with(room, func(l *live) { freed, l.modeChanged = l.freed, false })
@@ -409,14 +417,22 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		return
 	}
 	d.with(room, func(l *live) { l.tries, l.gaveUp, l.retryAt = 0, 0, time.Time{} })
-	if err := st.SetHeard(ctx, room, last); err != nil {
-		d.deps.Logf("rooms: %s: %v", room, err)
+	returned, pending := "", ""
+	if turn.Returned {
+		returned = turn.Call.ID
+	}
+	if d.deps.Finish != nil {
+		pending = turn.Call.ID
+	}
+	if err := st.Admit(ctx, room, session, until, returned, pending); err != nil {
+		d.deps.Logf("rooms: %s: admit: %v", room, err)
+		d.retry(room, last)
+		return
+	}
+	if pending != "" {
+		d.with(room, func(l *live) { l.busy = l.freed == freed })
 	}
 	if session != r.Session {
-		if err := st.SetSession(ctx, room, session); err != nil {
-			d.deps.Logf("rooms: %s: %v", room, err)
-			return
-		}
 		var changed bool
 		d.with(room, func(l *live) { changed = l.modeChanged })
 		if changed {

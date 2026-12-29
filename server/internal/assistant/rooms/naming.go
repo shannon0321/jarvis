@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 )
@@ -66,4 +67,69 @@ func fold(s string) []rune {
 		out[i] = unicode.ToLower(r)
 	}
 	return out
+}
+
+// Calls resolves the visible address against full assistant names. A shared
+// name without an owner belongs to the writer, even in an assistant's text.
+func Calls(text, writer string, assistant bool, people []assistantwire.RoomPerson) []Mention {
+	var out []Mention
+	for i, mark := range text {
+		if mark != '@' && mark != '\uFF20' {
+			continue
+		}
+		prev, _ := utf8.DecodeLastRuneInString(text[:i])
+		if word(prev) {
+			continue
+		}
+		tail := text[i+utf8.RuneLen(mark):]
+		var matches []assistantwire.RoomPerson
+		longest := 0
+		for _, p := range people {
+			if p.Assistant == "" || p.Left {
+				continue
+			}
+			end := len(p.Assistant)
+			if end < longest || end > len(tail) || !strings.EqualFold(tail[:end], p.Assistant) {
+				continue
+			}
+			next, _ := utf8.DecodeRuneInString(tail[end:])
+			if word(next) {
+				continue
+			}
+			if end > longest {
+				matches = nil
+				longest = end
+			}
+			matches = append(matches, p)
+		}
+		if len(matches) == 0 {
+			continue
+		}
+		rest := tail[longest:]
+		var pick assistantwire.RoomPerson
+		for _, p := range matches {
+			if strings.HasPrefix(rest, " (") {
+				owner, _, ok := strings.Cut(rest[2:], ")")
+				if !ok || !strings.EqualFold(owner, p.Name) {
+					continue
+				}
+			} else if len(matches) > 1 && p.Side != writer {
+				continue
+			}
+			if pick.Side != "" {
+				pick = assistantwire.RoomPerson{}
+				break
+			}
+			pick = p
+		}
+		if pick.Side == "" || assistant && pick.Side == writer || slices.ContainsFunc(out, func(m Mention) bool { return m.Side == pick.Side }) {
+			continue
+		}
+		out = append(out, Mention{Side: pick.Side, Name: pick.Assistant, Legacy: !pick.Calls})
+	}
+	return out
+}
+
+func word(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || r == '_'
 }

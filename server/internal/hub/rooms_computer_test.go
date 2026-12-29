@@ -20,14 +20,15 @@ import (
 )
 
 type computer struct {
-	mu       sync.Mutex
-	name     string
-	received []message // what was put into conversations, oldest first
-	opened   []string  // conversations and Agents started, for the computer to list
-	listed   int       // of opened, those it has listed
-	chats    int
-	agents   int
-	sessions []proto.Session // what the computer lists, its own truth whatever the hub was told back
+	mu        sync.Mutex
+	name      string
+	responses map[string][]proto.Item
+	received  []message // what was put into conversations, oldest first
+	opened    []string  // conversations and Agents started, for the computer to list
+	listed    int       // of opened, those it has listed
+	chats     int
+	agents    int
+	sessions  []proto.Session // what the computer lists, its own truth whatever the hub was told back
 }
 
 type message struct {
@@ -53,6 +54,9 @@ func (c *computer) answer(method string, p map[string]any) (any, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch method {
+	case "session.items":
+		id, _ := p["session_id"].(string)
+		return map[string]any{"items": c.responses[id]}, true
 	case "workspace.resolve":
 		path, _ := p["path"].(string)
 		return proto.Workspace{Cwd: path, Available: true}, true
@@ -64,7 +68,16 @@ func (c *computer) answer(method string, p map[string]any) (any, bool) {
 			c.opened = append(c.opened, session)
 		}
 		text, _ := p["text"].(string)
-		c.received = append(c.received, message{session: session, text: text})
+		if text != "" {
+			c.received = append(c.received, message{session: session, text: text})
+		}
+		if c.responses == nil {
+			c.responses = map[string][]proto.Item{}
+		}
+		delete(c.responses, session)
+		if text != "" {
+			c.responses[session] = []proto.Item{{Kind: proto.KindText, Role: "user", Text: text}, {Kind: proto.KindText, Role: "assistant", Text: "I checked."}}
+		}
 		return map[string]any{"session_id": session}, true
 	case "session.modes":
 		for i := range c.sessions {
@@ -215,7 +228,7 @@ func lineWords(l assistantwire.RoomLineView, lines []assistantwire.RoomLineView)
 }
 
 // chat is the conversation of i's assistant in the chat, as its row names it once the manager has opened it, with
-// its opening turn taken.
+// no greeting input.
 func (n *installations) chat(i *installation, room string) (session string) {
 	n.t.Helper()
 	n.until(i.name+"'s assistant is in the chat", func() bool {
@@ -226,8 +239,7 @@ func (n *installations) chat(i *installation, room string) (session string) {
 		}
 		return session != ""
 	})
-	n.readsIn(i, session, "You are "+i.assistant)
-	i.turn(session, func() {})
+	i.list()
 	return session
 }
 
@@ -244,19 +256,17 @@ func (i *installation) turn(session string, act func()) {
 	}
 	say(session, proto.StatusWorking)
 	if room != "" {
-		// A computer reports its list again and again. A turn's end is handled on its own, after the list that showed it,
-		// and may clear the word of the turn that began meanwhile until the next report.
-		listed := time.Now()
-		i.net.until(i.name+"'s chat shows its turn", func() bool {
-			if i.atWork(room) {
-				return true
-			}
-			if time.Since(listed) > 500*time.Millisecond {
+		st, _ := roomstore.Of(i.db)
+		chat, _, _ := st.Room(i.net.t.Context(), room)
+		if chat.Pending != "" {
+			i.net.until(i.name+" sees the call in progress", func() bool {
+				if i.atWork(room) {
+					return true
+				}
 				say(session, proto.StatusWorking)
-				listed = time.Now()
-			}
-			return false
-		})
+				return false
+			})
+		}
 	}
 	act()
 	say(session, proto.StatusIdle)
@@ -327,4 +337,18 @@ func (i *installation) tell(session, text string) {
 	i.net.t.Helper()
 	i.private["words in private: "+text] = text
 	i.ok(nil, http.MethodPost, "/api/v1/sessions/"+i.node.m.cfg.ID+"/"+session+"/messages", map[string]any{"text": text})
+}
+
+// reply leaves the native final text on the exact input the manager delivered.
+func (i *installation) reply(session, text string) {
+	c := i.computer
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, m := range slices.Backward(c.received) {
+		if m.session == session {
+			c.responses[session] = []proto.Item{{Kind: proto.KindText, Role: "user", Text: m.text}, {Kind: proto.KindText, Role: "assistant", Text: text}}
+			return
+		}
+	}
+	i.net.t.Fatal("missing call")
 }

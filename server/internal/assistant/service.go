@@ -600,6 +600,18 @@ func (s *Service) newRooms(o Options) *rooms.Domain {
 		},
 		Revoke: s.endRoomCredential,
 		// The assistant's side of a room.
+		CheckResult: func(id string) string {
+			t, _ := s.todoNow(id)
+			return clip(oneLine(t.DoneReason), 1000)
+		},
+		Finish: func(ctx context.Context, session, room, line, answers string, owner bool) error {
+			id := "room:" + room + ":" + line
+			cause := roomagent.ExternalCause(id)
+			if owner {
+				cause = hookwire.CausalContext{RootID: line, Trust: hookwire.TrustOwner}
+			}
+			return s.roomAgent.Finish(causality.WithContext(ctx, cause), session, room, line, answers)
+		},
 		Tell:  func(ctx context.Context, t rooms.Turn) (string, error) { return s.roomAgent.Tell(ctx, t) },
 		Judge: func(ctx context.Context, l rooms.Draft) rooms.Slip { return s.roomAgent.Judge(ctx, l) },
 		Notify: func(ctx context.Context, r rooms.Room, l assistantwire.RoomLine) {
@@ -630,6 +642,10 @@ func (s *Service) newRoomAgent() *roomagent.Domain {
 	return roomagent.New(roomagent.Dependencies{
 		Rooms:         func() roomagent.Rooms { return s.rooms },
 		Conversations: roomConversations{s}, Todos: roomTodos{s}, Decisions: roomCards{s},
+		PublicTurn: s.publicRoomTurn,
+		Reply: func(ctx context.Context, session string) ([]proto.Item, bool) {
+			return s.lastTurnItems(ctx, s.conversationMachine(ctx, session, ""), session)
+		},
 		Outgoing: s.roomOutgoing, Guard: roomGuard, Decided: s.decidedTurn,
 		Card:   func(session string) bool { return s.blockingInteraction("", session) },
 		Asked:  func(ctx context.Context) (map[string]bool, error) { return s.decisions.RoomsWaiting(ctx) },
@@ -657,9 +673,19 @@ func (s *Service) chatCheckOf(agent string) string {
 	}
 	for _, t := range s.openTodos(ctx, on) {
 		p, i, err := s.currentPlanAssignment(ctx, t)
-		if err == nil && len(p.Tasks[i].Effects) == 0 {
-			return t.RoomID
+		if err != nil || len(p.Tasks[i].Effects) != 0 {
+			continue
 		}
+		for _, a := range t.Agents {
+			if !a.Active() || agent != t.ID && a.SessionID != agent {
+				continue
+			}
+			c, known := s.session(ctx, a.MachineID, a.SessionID)
+			if !known || !s.roomAllowsWorker(ctx, t.RoomID, c) {
+				return ""
+			}
+		}
+		return t.RoomID
 	}
 	return ""
 }
@@ -729,7 +755,7 @@ func (m lookModel) Complete(ctx context.Context, system, user string, maxTokens 
 func (s *Service) roomProfile(ctx context.Context) (assistantwire.RoomProfile, error) {
 	o, err := s.owner.Now(ctx)
 	h := s.hello(ctx)
-	return assistantwire.RoomProfile{Name: o.Name, Assistant: h.AssistantName, Hue: o.Hue, Look: h.AssistantLook, Photo: o.Photo,
+	return assistantwire.RoomProfile{Calls: true, Name: o.Name, Assistant: h.AssistantName, Hue: o.Hue, Look: h.AssistantLook, Photo: o.Photo,
 		Team: o.Team, AssistantPhoto: o.AssistantPhoto}, err
 }
 
