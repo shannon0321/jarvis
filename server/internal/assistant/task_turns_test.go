@@ -230,6 +230,7 @@ func TestTaskReceiptReservationIsReleased(t *testing.T) {
 			s.agentReach = agentReachPolicy{2, time.Millisecond, 200 * time.Millisecond}
 			f.judge = `{"verdict":"done","reason":"修好了"}`
 			todo := startedTask(t, s, f)
+			waitFor(t, "dispatch bookkeeping to finish", func() bool { return s.taskStarting.Load() == 0 })
 			if todo.Supervision != nil {
 				t.Fatalf("supervised: %+v", todo.Supervision)
 			}
@@ -238,18 +239,20 @@ func TestTaskReceiptReservationIsReleased(t *testing.T) {
 			f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusDone,
 				State: proto.StateUnread, LastText: "修好了", UpdatedAt: time.Now()})
 			f.mu.Lock()
-			f.onDevicesList = func() { // the node stops answering between the first look and the second
-				f.mu.Lock()
-				f.sessionsFail["box"] = s.agentReach.attempts
-				f.mu.Unlock()
+			// Fail only the recheck after the first successful session read.
+			f.onList = func(f *fakeHub, machine string) {
+				if machine == "box" {
+					f.onList = nil
+					f.sessionsFail[machine] = s.agentReach.attempts
+				}
 			}
 			f.mu.Unlock()
-			s.taskTurnEnded(ctx, "box", "s1")
+			result := s.settleTurn(ctx, "box", "s1", "")
 			f.mu.Lock()
-			fails, hook := f.sessionsFail["box"], f.onDevicesList
+			fails, hook := f.sessionsFail["box"], f.onList
 			f.mu.Unlock()
-			if hook != nil || fails != 0 {
-				t.Fatalf("the second look did not meet the dropped link: hook left %v, %d failures left", hook != nil, fails)
+			if result != settleLater || hook != nil || fails != 0 {
+				t.Fatalf("the second look did not meet the dropped link: result %v, hook left %v, %d failures left", result, hook != nil, fails)
 			}
 			if how == "told again" {
 				if got := len(recoveryReceipts(t, s, todo.ID)); got != 0 {

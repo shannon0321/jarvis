@@ -17,7 +17,7 @@ import (
 )
 
 // The common keywords of structured output are checked: type, enum, const, properties, required,
-// additionalProperties, items, prefixItems, min/maxItems, min/maxLength, minimum/maximum (and the exclusive ones),
+// additionalProperties, dependentSchemas, items, prefixItems, min/maxItems, min/maxLength, minimum/maximum (and the exclusive ones),
 // anyOf / oneOf / allOf, and local $ref (#/$defs/…, #/definitions/…). Others (format, pattern…) are left to the
 // model and the caller. The schema itself is never rewritten.
 
@@ -213,7 +213,16 @@ func validateAt(root, schema map[string]any, v any, at string, depth int, patter
 					}
 				}
 			}
+			deps, _ := schema["dependentSchemas"].(map[string]any)
 			for _, name := range slices.Sorted(maps.Keys(x)) {
+				// A property can constrain the whole object, including its siblings.
+				if dep, ok := deps[name].(map[string]any); ok {
+					for problem := range validateAt(root, dep, x, at, depth+1, patterns) {
+						if !yield0(problem) {
+							return
+						}
+					}
+				}
 				sub, ok := props[name].(map[string]any)
 				if !ok {
 					switch extra := schema["additionalProperties"].(type) {

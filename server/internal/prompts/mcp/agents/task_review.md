@@ -4,10 +4,14 @@ Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned
 {
   "type": "object",
   "required": ["todo_id"],
-  "anyOf": [
-    {"required": ["accept"]},
-    {"type": "object", "properties": {"verification": {"type": "array", "items": {"type": "object", "required": ["policy", "result", "proof"]}}}}
-  ],
+  "dependentSchemas": {
+    "verification": {
+      "anyOf": [
+        {"required": ["accept"]},
+        {"type": "object", "properties": {"verification": {"type": "array", "items": {"type": "object", "required": ["policy", "result", "proof"]}}}}
+      ]
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "todo_id": {

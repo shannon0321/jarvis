@@ -4,10 +4,14 @@ Review todo_get criteria. Accept subtasks. Main closes roots and effects. Rework
 {
   "type": "object",
   "required": ["todo_id"],
-  "anyOf": [
-    {"required": ["accept"]},
-    {"type": "object", "properties": {"verification": {"type": "array", "items": {"type": "object", "required": ["policy", "result", "proof"]}}}}
-  ],
+  "dependentSchemas": {
+    "verification": {
+      "anyOf": [
+        {"required": ["accept"]},
+        {"type": "object", "properties": {"verification": {"type": "array", "items": {"type": "object", "required": ["policy", "result", "proof"]}}}}
+      ]
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "todo_id": {
