@@ -35,15 +35,14 @@ func (f *fakeHub) eventCount(kind string) int {
 func TestInteractiveTerminalsFollowTheFleetAndGoWhenTheNodeLeaves(t *testing.T) {
 	ft := newFleetTest(t)
 	ft.sessions("mac", ttyRow("mac", "s1", proto.StatusBlocked))
-	waitFor(t, "the terminal listed", func() bool { return len(ft.s.terminals.List()) == 1 })
+	waitFor(t, "the terminal list to be published", func() bool {
+		return len(ft.s.terminals.List()) == 1 && ft.f.eventCount("interactive_terminals") > 0
+	})
 	got := ft.s.terminals.List()[0]
 	if got.MachineName != "Mac" || got.SessionID != "s1" || !got.Waiting || got.TerminalURL != "/s/mac/s1?view=term" {
 		t.Fatalf("terminal %+v", got)
 	}
 	sent := ft.f.eventCount("interactive_terminals")
-	if sent == 0 {
-		t.Fatal("no interactive_terminals event")
-	}
 
 	// the node's connection ends: no sessions.changed comes, yet the row must go now
 	ft.s.NodeDetached("mac")

@@ -266,6 +266,9 @@ func (f *fakeHub) agentCount() int {
 // Background refreshes can reach the same node independently of the action under test.
 type deviceCallsForTest struct{}
 
+// listOfflineForTest scopes a simulated outage to one request, independent of background refreshes.
+type listOfflineForTest struct{}
+
 // afterListCall marks the context of the call a test arms afterList for (listHooked).
 type afterListCall struct{}
 
@@ -456,6 +459,9 @@ func (f *fakeHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage
 		}
 		return json.RawMessage(`{}`), nil
 	case DeviceSessionsList:
+		if offline, ok := ctx.Value(listOfflineForTest{}).(func(string) bool); ok && offline(p.Device) {
+			return nil, apierr.ErrOffline
+		}
 		if f.sessionsFail[p.Device] > 0 { // a node that answers offline for a few tries, then recovers
 			f.sessionsFail[p.Device]--
 			return nil, fmt.Errorf("%s: %w", p.Device, apierr.ErrOffline)

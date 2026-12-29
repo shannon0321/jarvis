@@ -230,7 +230,6 @@ func TestTaskReceiptReservationIsReleased(t *testing.T) {
 			s.agentReach = agentReachPolicy{2, time.Millisecond, 200 * time.Millisecond}
 			f.judge = `{"verdict":"done","reason":"修好了"}`
 			todo := startedTask(t, s, f)
-			waitFor(t, "dispatch bookkeeping to finish", func() bool { return s.taskStarting.Load() == 0 })
 			if todo.Supervision != nil {
 				t.Fatalf("supervised: %+v", todo.Supervision)
 			}
@@ -238,21 +237,15 @@ func TestTaskReceiptReservationIsReleased(t *testing.T) {
 			agentTurn(s, f, proto.StatusWorking, "", 0)
 			f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusDone,
 				State: proto.StateUnread, LastText: "修好了", UpdatedAt: time.Now()})
-			f.mu.Lock()
-			// Fail only the recheck after the first successful session read.
-			f.onList = func(f *fakeHub, machine string) {
-				if machine == "box" {
-					f.onList = nil
-					f.sessionsFail[machine] = s.agentReach.attempts
-				}
-			}
-			f.mu.Unlock()
-			result := s.settleTurn(ctx, "box", "s1", "")
-			f.mu.Lock()
-			fails, hook := f.sessionsFail["box"], f.onList
-			f.mu.Unlock()
-			if result != settleLater || hook != nil || fails != 0 {
-				t.Fatalf("the second look did not meet the dropped link: result %v, hook left %v, %d failures left", result, hook != nil, fails)
+			// Only this settlement loses the link after its initial inventory. The
+			// automatic recheck and an independently reported end see a healthy node.
+			var reads atomic.Int32
+			dropped := context.WithValue(ctx, listOfflineForTest{}, func(machine string) bool {
+				return machine == "box" && reads.Add(1) > 1
+			})
+			result, _ := s.taskTurnEndedOutcome(dropped, "box", "s1")
+			if result != settleLater || int(reads.Load()) != 1+s.agentReach.attempts {
+				t.Fatalf("dropped link during recheck: result %v after %d reads", result, reads.Load())
 			}
 			if how == "told again" {
 				if got := len(recoveryReceipts(t, s, todo.ID)); got != 0 {
