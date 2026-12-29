@@ -67,9 +67,23 @@ func (c *connection) answered(ctx context.Context, s *session, launcher string) 
 		w = s.worker
 		s.mu.Unlock()
 	}
-	_, err := w.ask(ctx, handshake, map[string]any{"subtype": "initialize"})
+	raw, err := w.ask(ctx, handshake, map[string]any{"subtype": "initialize"})
+	if err == nil {
+		// A session opened without input gets no system/init until its first turn.
+		var init struct {
+			Version string `json:"claude_code_version"`
+		}
+		_ = json.Unmarshal(raw, &init)
+		s.mu.Lock()
+		if init.Version != "" {
+			s.overviewControl = HasContextUsage(init.Version)
+		}
+		c.askContext(s, w)
+		s.mu.Unlock()
+		return nil
+	}
 	var refusal *rpc.Error
-	if err == nil || errors.As(err, &refusal) {
+	if errors.As(err, &refusal) {
 		return nil
 	}
 	select {

@@ -17,9 +17,19 @@ func TestAGYContextKeepsItsWindowWhenTheFirstExportNamesTheModel(t *testing.T) {
 		var snapshot agy.ContextSnapshot
 		f := newFixture(t, func(cfg *RuntimeConfig) {
 			cfg.ContextHistory = func(string) agy.ContextSnapshot { return snapshot }
+			cfg.Window = func(string, string, string) int { return 410000 }
 		})
 		id, agent := f.started(t, nil)
+		checkOpening := func() {
+			t.Helper()
+			reading := contextpolicy.Project(proto.Session(f.session(id).sessionRow))
+			if reading.ContextWindow != 512000 || reading.UsedTokens != nil || reading.LimitTokens != 0 || reading.AutoCompactAtTokens != 0 {
+				t.Fatalf("opening preset before ACP usage = %+v", reading)
+			}
+		}
+		checkOpening()
 		prompt := f.prompted(t, agent, id, "hello", "", 0)
+		checkOpening()
 		snapshot = agy.ContextSnapshot{Sequence: 1}
 		agent.update(t, map[string]any{"sessionUpdate": "usage_update", "used": 128000, "size": 512000})
 		synctest.Wait()

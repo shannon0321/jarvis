@@ -103,17 +103,35 @@ func (s ThreadContextSource) ReadThreadContext(ctx context.Context, call func(co
 	return ThreadContext{config: cfg, models: s.models(cfg.Catalog), version: s.version()}
 }
 
-func (t ThreadContext) catalogCapability(id string) *proto.ModelContextCapability {
+func (t ThreadContext) window(id string, capability *proto.ModelContextCapability) int {
 	meta := t.models[id]
-	capability := meta.ContextCapability(t.version)
-	if capability != nil && t.config.Window != nil && *t.config.Window > 0 {
+	if t.config != nil && t.config.Window != nil && *t.config.Window > 0 {
 		window := *t.config.Window
 		if meta.MaxContextWindow > 0 {
 			window = min(window, meta.MaxContextWindow)
+		} else if meta.ModelID() == "" && capability != nil && capability.Window != nil {
+			window = min(window, capability.Window.Max)
 		}
-		capability.DefaultWindowTokens = window
+		return window
+	}
+	if capability != nil {
+		return capability.DefaultWindowTokens
+	}
+	return cmp.Or(meta.ContextWindow, meta.MaxContextWindow)
+}
+
+func (t ThreadContext) catalogCapability(id string) *proto.ModelContextCapability {
+	capability := t.models[id].ContextCapability(t.version)
+	if capability != nil {
+		capability.DefaultWindowTokens = t.window(id, capability)
 	}
 	return capability
+}
+
+// Start opens a thread with its configured window. Only a matching usage event confirms the usable share and trigger.
+func (t ThreadContext) Start(row *proto.Session, thread string, binding *proto.LaunchBinding) {
+	harness.StartContext(row, thread, binding)
+	harness.DeclareContextWindow(row, t.window(row.Model, nil))
 }
 
 // ContextSample joins the native counter and usable window with the settings
@@ -132,15 +150,7 @@ func ContextSample(row proto.Session, reading proto.ContextTelemetry, thread Thr
 		capability.UsablePercent <= 0 || reading.ContextWindow <= 0 {
 		return o
 	}
-	window := int64(capability.DefaultWindowTokens)
-	if v := thread.config.Window; v != nil {
-		window = int64(*v)
-		if meta.MaxContextWindow > 0 {
-			window = min(window, int64(meta.MaxContextWindow))
-		} else if meta.ModelID() == "" && capability.Window != nil {
-			window = min(window, int64(capability.Window.Max))
-		}
-	}
+	window := int64(thread.window(row.Model, capability))
 	if window <= 0 || window*int64(capability.UsablePercent)/100 != reading.ContextWindow {
 		return o
 	}

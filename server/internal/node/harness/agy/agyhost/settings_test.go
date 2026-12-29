@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 )
 
 func readSettings(t *testing.T, path string) map[string]any {
@@ -131,7 +132,7 @@ func TestAWindowBecomesTheSmallestCLIPresetThatHoldsIt(t *testing.T) {
 		1_000_000: "900K",
 		1_900_000: "900K",
 	} {
-		if got := ContextWindowPreset(tokens); got != want {
+		if got := agy.ContextWindowPreset(tokens); got != want {
 			t.Errorf("ContextWindowPreset(%d) = %q, want %q", tokens, got, want)
 		}
 	}

@@ -278,6 +278,7 @@ func (r *Runtime) resumeInputThread(ctx context.Context, s *companionSession, th
 		return errors.New("could not verify the original thread is available for a new turn")
 	}
 	s.contextConfig = contextConfig
+	contextConfig.Start(&s.row, thread, contextpolicy.Binding(s.row))
 	return nil
 }
 

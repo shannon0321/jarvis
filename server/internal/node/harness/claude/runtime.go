@@ -699,16 +699,12 @@ func (c *connection) resume(ctx context.Context, p params) (any, error) {
 		}
 	}
 	p.Text = cmp.Or(p.Text, p.Prompt)
-	said := p.Text != "" || len(p.Images) > 0
-	if said {
+	if p.Text != "" || len(p.Images) > 0 {
 		if _, err := c.send(ctx, s, p); err != nil {
 			return nil, err
 		}
 	}
 	s.mu.Lock()
-	if offline && !said {
-		c.askContext(s, s.worker)
-	}
 	row, rec := s.snapshot(), s.record()
 	s.mu.Unlock()
 	c.keepLogged(rec)
@@ -763,9 +759,6 @@ func (c *connection) open(s *session) error {
 		s.launch.Isolated = true
 		s.launch.Model = w.limits.ID
 		s.row.Model = w.limits.ID
-	}
-	if w.limits.ContextWindow > 0 {
-		s.row.ContextWindow = proto.Tokens32(w.limits.ContextWindow)
 	}
 	if s.turn == "" { // the turn of a clean retry goes on, whichever launch it takes
 		s.row.Status = harness.ReopenedStatus(&s.row)

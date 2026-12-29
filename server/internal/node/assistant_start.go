@@ -407,6 +407,7 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume bool, options ...mod
 		toolSearch: toolSearch, endpoint: compaction.endpoint, loaded: []string{}}
 	row := proto.Session{}
 	harness.StartContext(&row, id, execution.ContextBinding)
+	harness.DeclareContextWindow(&row, compaction.capacity)
 	p.liveContext = row.Facets
 	kept := n.keepAssistant(p)
 	go watchAssistantStderr(n.logger, p, pipes.Stderr)

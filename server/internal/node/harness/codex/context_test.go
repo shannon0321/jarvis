@@ -75,7 +75,11 @@ func TestContextPolicyCodexDefaultAndBoundThreadsReadTheirOwnLimits(t *testing.T
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := proto.Session{Model: "fixture"}
-			harness.StartContext(&row, tc.name, tc.binding)
+			tc.state.Start(&row, tc.name, tc.binding)
+			window := int64(*tc.state.config.Window)
+			if got := contextpolicy.Project(row); got.ContextWindow != window || got.LimitTokens != 0 || got.UsedTokens != nil || got.State != contextpolicy.AwaitingConfirmation {
+				t.Fatalf("idle thread before token usage = %+v", got)
+			}
 			usage := proto.ContextTelemetry{UsedTokens: proto.Int64(150000), ContextWindow: tc.usable}
 			sample := ContextSample(row, usage, tc.state)
 			if sample.UsableWindowTokens != tc.usable || sample.SelectedWindowTokens != tc.selected || sample.AutoCompactAtTokens != tc.at {
@@ -84,6 +88,10 @@ func TestContextPolicyCodexDefaultAndBoundThreadsReadTheirOwnLimits(t *testing.T
 			harness.ObserveContext(&row, harness.ContextPositionOf(row), sample)
 			if report := contextpolicy.Project(row); report.State != tc.want {
 				t.Fatalf("projected state = %q, want %q (%+v)", report.State, tc.want, report)
+			}
+			defaultThread.Start(&row, tc.name, nil)
+			if got := contextpolicy.Project(row); got.ContextWindow != 400000 || got.LimitTokens != 0 || got.UsedTokens != nil {
+				t.Fatalf("resumed thread retained the previous reading = %+v", got)
 			}
 		})
 	}

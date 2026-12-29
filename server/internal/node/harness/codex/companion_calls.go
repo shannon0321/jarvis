@@ -524,13 +524,13 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 			return nil, &rpc.Error{Code: "unsupported"}
 		}
 	}
-	harness.StartContext(&s.row, thread.ID, p.ContextBinding)
-	s.contextConfig = contextConfig
 	if s.row.SourceThreadID = thread.ID; !s.nameLocked(thread.Name) {
 		s.promptTitleLocked(cmp.Or(thread.Preview, p.Prompt, p.Text)) // a new thread's first message is the one it starts with
 	}
 	s.threadPermission = threadPermission(result)
 	s.row.Cwd, s.row.Model, s.row.Effort = cmp.Or(thread.Cwd, p.Cwd), cmp.Or(result.Model, thread.Model, p.Model), cmp.Or(result.Effort, p.Effort)
+	s.contextConfig = contextConfig
+	contextConfig.Start(&s.row, thread.ID, p.ContextBinding)
 	// Kept before anything lists it: a restart lists the session again under this id, on this thread.
 	if err := r.saveLocked(s); err != nil {
 		r.mu.Unlock()

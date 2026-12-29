@@ -66,6 +66,31 @@ func (p *childFake) reply(t *testing.T, id, model string, tokens int64) {
 
 const summarizingInit = `{"type":"system","subtype":"init","model":"claude-opus-5-6","claude_code_version":"2.1.358"}`
 
+func TestClaudeIdleStartReadsContextFromInitializeBeforeAnyTurn(t *testing.T) {
+	t.Parallel()
+	f := catalogFixture(t, func(c *Config) {
+		child := c.Spawner.(spawnFake)
+		child.version = "2.1.358"
+		c.Spawner = child
+	})
+	_ = take(t, f.ctx, f.hello)
+	p := f.start(t, "", nil)
+	row := waitRow(t, f, func(row proto.Session) bool { return !row.Starting })
+	if got := contextpolicy.Project(row); got.ContextWindow != 512000 || got.LimitTokens != 0 || got.UsedTokens != nil {
+		t.Fatalf("declared window before the summary = %+v", got)
+	}
+	p.summarize(t, f.ctx, 0, 400000, 367000)
+	f.confirmed(t, proto.StatusIdle, 0, 367000)
+	f.call(t, "session.send", map[string]any{"session_id": sid, "text": "Review"}, nil)
+	_ = take(t, f.ctx, p.received)
+	p.emit(t, summarizingInit)
+	p.summarize(t, f.ctx, 21000, 400000, 367000)
+	f.confirmed(t, proto.StatusWorking, 21000, 367000)
+	p.emit(t, `{"type":"result","subtype":"success","modelUsage":{"claude-opus-5-6":{"contextWindow":1000000}}}`)
+	p.summarize(t, f.ctx, 22000, 400000, 367000)
+	f.confirmed(t, proto.StatusIdle, 22000, 367000)
+}
+
 // confirmed waits until a row in status reads used of limit, as the Manager projects it. A row that asks to wait for
 // the model again, or shows a total the summary only estimated, fails the test.
 func (f fixture) confirmed(t *testing.T, status string, used, limit int64, estimates ...int64) proto.Session {

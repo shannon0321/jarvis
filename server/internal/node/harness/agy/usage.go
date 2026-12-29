@@ -106,6 +106,23 @@ func ParseAutoCompactOverride(raw string, maxWindow int) int {
 	return tokens
 }
 
+// ContextWindowPreset is the CLI's contextWindow setting for a window of
+// tokens: the smallest of its presets that holds the window, at most the
+// largest, 900K. The exact window reaches the CLI in AutoCompactOverrideEnv.
+// 0 keeps the owner's preset ("").
+func ContextWindowPreset(tokens uint32) string {
+	switch {
+	case tokens == 0:
+		return ""
+	case tokens <= 256_000:
+		return "256K"
+	case tokens <= 512_000:
+		return "512K"
+	default:
+		return "900K"
+	}
+}
+
 // ParseContextWindowPreset parses agy settings.json's contextWindow preset ("256K", "512K", "900K", "1M", or tokens).
 func ParseContextWindowPreset(raw string) int {
 	s := strings.TrimSpace(raw)

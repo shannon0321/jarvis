@@ -692,7 +692,6 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 		return row{}, err
 	}
 	s.setConversation(n.conversation)
-	setNativeContext(&s, n)
 	if p.Model != "" || p.Effort != "" {
 		sample, found := r.catalogFor(s.Launcher)
 		if !found { // no server has listed a model yet, this one neither
@@ -704,6 +703,7 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 		}
 		s.Model, s.Effort = selection.ModelID, selection.Effort
 	}
+	setNativeContext(&s, n)
 	r.startPhase(s.SessionID, proto.StartSpawned)
 	inline := !p.Deferred && (p.Prompt != "" || len(p.Images) > 0)
 	if !inline {
@@ -768,7 +768,6 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	}
 	r.mu.Unlock()
 	s.setConversation(n.conversation)
-	setNativeContext(&s, n)
 	if s.StartPhase() != "" {
 		r.startPhase(s.SessionID, proto.StartToolsReady)
 	}

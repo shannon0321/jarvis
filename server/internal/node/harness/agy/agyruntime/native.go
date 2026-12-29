@@ -61,6 +61,7 @@ type native struct {
 	profile           ServerProfile
 	conversation      string
 	contextGeneration string
+	initialWindow     int // model window in the resumed conversation's export
 	contextExport     int // newest exported sequence applied, under Runtime.mu
 	contextCycles     int // checkpoint count in that export
 	a2a               bool
@@ -306,6 +307,7 @@ func (r *Runtime) open(ctx context.Context, n *native, s row) error {
 	n.conversation = state.SessionID
 	if r.cfg.ContextHistory != nil && s.Conversation == n.conversation {
 		baseline := r.cfg.ContextHistory(n.conversation)
+		n.initialWindow = baseline.Window
 		n.contextExport, n.contextCycles = baseline.Sequence, baseline.Cycles
 	}
 	catalog := catalogOf(state.Models)

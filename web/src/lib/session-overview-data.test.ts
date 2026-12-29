@@ -9,9 +9,14 @@ it("fills each missing facet field without overriding a measured zero", () => {
     facets: { context_telemetry: { input_tokens: 0, output_tokens: 802, reasoning_tokens: 308 } },
   } as Session;
   expect(overviewContextReading(session)).toEqual({
-    used_tokens: 195_000, input_tokens: 0, cached_input_tokens: 187_000,
+    context_window: 250_000, used_tokens: 195_000, input_tokens: 0, cached_input_tokens: 187_000,
     cache_write_tokens: 0, output_tokens: 802, reasoning_tokens: 308,
   });
+});
+
+it("keeps an empty native generation separate from the previous session window", () => {
+  const row = { context_window: 250000, facets: { context_telemetry: { state: "awaiting_confirmation" } } } as Session;
+  expect(overviewContextReading(row).context_window).toBeUndefined();
 });
 
 it("keeps legacy shell tasks while native outcomes supersede stale rows", () => {

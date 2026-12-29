@@ -180,6 +180,39 @@ describe("the composer opens Session info", () => {
 });
 
 describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
+  it.each([
+    ["claude", 512000, 400000, 367000],
+    ["codex", 600000, 570000, 480000],
+    ["agy", 900000, 786432, 786432],
+  ] as const)("shows %s's window before usage, then its current limit through idle", async (agent, window, usable, limit) => {
+    const show = async (context_telemetry: ContextTelemetry, status: "working" | "idle") => {
+      await act(async () => {
+        upsertSession(baseSession({ agent, status, state: status, facets: { context_telemetry } }));
+        root.render(<RailHarness agent={{ mid: "m1", sid: "s1" }} />);
+      });
+      await settle();
+    };
+    const facts = () => host.querySelector("[data-context-facts]")?.textContent;
+    const bar = () => host.querySelector("[data-overview-context] [role=progressbar]");
+    history.replaceState(null, "", "/s/m1/s1");
+    await show({ state: "awaiting_confirmation", context_window: window }, "idle");
+    expect(ring().title).toContain(window.toLocaleString("en"));
+    expect(facts()).toContain(window.toLocaleString("en"));
+    expect(bar()).toBeNull();
+    const reading: ContextTelemetry = {
+      state: "effective", usable_window_tokens: usable, context_window: usable, limit_tokens: limit,
+      limit_kind: limit === usable ? "window_capacity" : "regular_compaction",
+      auto_compact_at_tokens: limit === usable ? undefined : limit,
+    };
+    await show({ ...reading, used_tokens: 0 }, "working");
+    expect(bar()?.getAttribute("aria-valuenow")).toBe("0");
+    expect(facts()).toContain(usable.toLocaleString("en"));
+    expect(facts()).toContain(limit.toLocaleString("en"));
+    await show({ ...reading, used_tokens: limit / 2 }, "idle");
+    expect(bar()?.getAttribute("aria-valuenow")).toBe("50");
+    expect(ring().title).toContain(` / ${limit.toLocaleString("en")}`);
+  });
+
   it("renders context meter with Manager limit_tokens and default-collapsed breakdown", async () => {
     const renderContext = async (reading: Partial<ContextTelemetry>) => {
       upsertSession(baseSession({

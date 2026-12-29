@@ -297,6 +297,7 @@ func (r *Runtime) turnAccepted(before, sent row, flight *turnRPC, at time.Time) 
 	}
 	s.Window, s.Main = sent.Window, sent.Main
 	s.setConversation(sent.Conversation)
+	setNativeContext(&s, flight.native)
 	if flight.cursor != nil {
 		s.SetStartPhase(sent.StartPhase())
 		s.MediaNotice = flight.media

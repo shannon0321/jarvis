@@ -169,7 +169,7 @@ export function OverviewContext({ session, progress, lastCompacted, onCompact, c
           </span>
         )}
       </div>
-      {share == null && !awaiting && !mismatch && !compacting && <p className="mt-1.5 text-label text-ink-3">{limit ? status : t("context-policy.no_limit")}</p>}
+      {share == null && !awaiting && !mismatch && !compacting && <p className="mt-1.5 text-label text-ink-3">{limit || reading.context_window ? status : t("context-policy.no_limit")}</p>}
       {(awaiting || mismatch) && (
         <div className="mt-1.5 flex items-start gap-1.5 text-label" data-overview-context-state={mismatch ? "mismatch" : "pending"}>
           <Icon name={mismatch ? "alertCircle" : "clock"} size={13} className={cx("mt-0.5 shrink-0", mismatch ? "text-red" : "text-ink-3")} />

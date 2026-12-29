@@ -11,7 +11,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assetrecovery"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
-	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -262,8 +261,6 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 	delete(app.threads, snap.threadID)
 	app.threads[started.Thread.ID] = s
 	s.row.SourceThreadID = started.Thread.ID
-	harness.StartContext(&s.row, started.Thread.ID, snap.binding)
-	s.contextConfig = contextConfig
 	s.contextEvents, s.usageTotal = ContextEvents{}, 0
 	s.threadPermission = threadPermission(started)
 	if snap.model != "" {
@@ -271,6 +268,8 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 	} else {
 		s.row.Model = cmp.Or(started.Model, started.Thread.Model)
 	}
+	s.contextConfig = contextConfig
+	contextConfig.Start(&s.row, started.Thread.ID, snap.binding)
 	if snap.effort != "" {
 		s.row.Effort = snap.effort
 	} else {

@@ -21,6 +21,7 @@
   "pick_dropped": "{launcher} can't run chats with {assistant}, so this chat is back on the default",
   "context_label": "Session info · Context · {value}",
   "context_tokens": "{value} tokens",
+  "context_window": "Window of {value} tokens",
   "context_wait": "Pending",
   "context_mismatch": "Mismatch",
   "context_compacting": "Compacting",

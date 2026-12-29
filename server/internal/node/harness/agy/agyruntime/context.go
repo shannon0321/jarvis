@@ -73,5 +73,9 @@ func setNativeContext(s *row, n *native) {
 	o := contextpolicy.Native(*row)
 	if o == nil || o.Generation != n.contextGeneration {
 		harness.StartContextGeneration(row, n.conversation, n.contextGeneration, contextpolicy.Binding(*row))
+		// The host applies a preset, independently of the exact checkpoint override.
+		preset := cmp.Or(n.profile.ContextPreset, agy.ContextWindowPreset(n.profile.Window))
+		window := cmp.Or(agy.ParseContextWindowPreset(preset), n.initialWindow)
+		harness.DeclareContextWindow(row, agy.WindowForModel(cmp.Or(s.Model, n.appliedModel()), window))
 	}
 }

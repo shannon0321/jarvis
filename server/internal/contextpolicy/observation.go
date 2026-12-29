@@ -1,6 +1,8 @@
 package contextpolicy
 
 import (
+	"cmp"
+
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -72,7 +74,9 @@ func Project(row proto.Session) proto.ContextTelemetry {
 	}
 	t.Basis, t.UsedTokens = o.Basis, o.UsedTokens
 	t.UsableWindowTokens, t.AutoCompactAtTokens = o.UsableWindowTokens, o.AutoCompactAtTokens
-	t.ContextWindow, t.CompactThresholdTokens = o.UsableWindowTokens, o.AutoCompactAtTokens
+	// The declared window is visible while the usable limit and occupation are still unknown.
+	t.ContextWindow = cmp.Or(o.UsableWindowTokens, o.NominalWindowTokens)
+	t.CompactThresholdTokens = o.AutoCompactAtTokens
 	t.CompactBoundary = o.CompactBoundary
 	t.LimitTokens, t.LimitKind = ConfirmedLimit(*o)
 	confirmed := t.LimitTokens > 0

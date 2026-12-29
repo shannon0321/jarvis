@@ -139,6 +139,14 @@ func StartContextGeneration(row *proto.Session, nativeThread, generation string,
 	})
 }
 
+// DeclareContextWindow records the launcher's window before native usage arrives.
+// A declaration alone cannot confirm a policy or drive compaction.
+func DeclareContextWindow(row *proto.Session, window int) {
+	if window > 0 {
+		ObserveContext(row, ContextPositionOf(*row), proto.NativeObservation{NominalWindowTokens: int64(window)})
+	}
+}
+
 // SwitchContextModel leaves the reading to the model just chosen: the count of the conversation stays, and what was
 // confirmed before goes. asked: the adapter has asked for the new limits, so the old ones stand until the answer.
 func SwitchContextModel(row *proto.Session, asked bool) {

@@ -69,6 +69,39 @@ func contextReplayService(t *testing.T) (*Service, *fakeHub, *fleetDevs, *proto.
 	return s, f, d, capability
 }
 
+func TestNativeContextReplayPublishesTheWindowBeforeTheFirstReading(t *testing.T) {
+	s, _, d, _ := contextReplayService(t)
+	row := proto.Session{SessionID: "worker", Cwd: "/code/worker", Status: proto.StatusIdle}
+	harness.StartContext(&row, "thread", nil)
+	harness.DeclareContextWindow(&row, 512000)
+	publish := func() *proto.ContextTelemetry {
+		t.Helper()
+		raw, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var received proto.Session
+		if err := json.Unmarshal(raw, &received); err != nil {
+			t.Fatal(err)
+		}
+		d.setSessions("box", []proto.Session{received})
+		got, ok := s.decoratedSession("box", row.SessionID)
+		if !ok || got.Facets == nil || got.Facets.ContextTelemetry == nil {
+			t.Fatal("missing context telemetry")
+		}
+		return got.Facets.ContextTelemetry
+	}
+	if got := publish(); got.State != contextpolicy.AwaitingConfirmation || got.ContextWindow != 512000 || got.LimitTokens != 0 || got.UsedTokens != nil {
+		t.Fatalf("idle window = %+v", got)
+	}
+	harness.ObserveContext(&row, harness.ContextPositionOf(row), proto.NativeObservation{
+		Basis: contextpolicy.BasisTotal, UsableWindowTokens: 400000, AutoCompactAtTokens: 367000, UsedTokens: proto.Int64(0),
+	})
+	if got := publish(); got.State != contextpolicy.Effective || got.ContextWindow != 400000 || got.LimitTokens != 367000 || got.UsedTokens == nil || *got.UsedTokens != 0 {
+		t.Fatalf("native summary before a reply = %+v", got)
+	}
+}
+
 func TestNativeContextReplayProjectsCapacityAndMainRolloverSeparately(t *testing.T) {
 	s, _, d, _ := contextReplayService(t)
 	setSettings(t, s, func(v *Settings) { v.MainCompactWindow = new(400000) })

@@ -84,8 +84,8 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	c.contextConfig = contextConfig
 	c.mu.Unlock()
 	c.p.mu.Lock()
-	row := proto.Session{}
-	harness.StartContext(&row, res.Thread.ID, c.p.model.ContextBinding)
+	row := proto.Session{Model: res.Model}
+	contextConfig.Start(&row, res.Thread.ID, c.p.model.ContextBinding)
 	c.p.liveContext = row.Facets
 	c.p.mu.Unlock()
 	n.mu.Lock()

@@ -23,6 +23,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/keylock"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
@@ -412,7 +413,7 @@ func writeSettings(path, owner string, profile Profile) error {
 			return err
 		}
 	}
-	if preset := cmp.Or(profile.ContextPreset, ContextWindowPreset(profile.Window)); preset != "" {
+	if preset := cmp.Or(profile.ContextPreset, agy.ContextWindowPreset(profile.Window)); preset != "" {
 		settings["contextWindow"] = preset
 	}
 	return writeJSON(path, settings)
@@ -442,23 +443,6 @@ func allowPermission(settings map[string]any, grant string) error {
 	permissions["allow"] = allow
 	settings["permissions"] = permissions
 	return nil
-}
-
-// ContextWindowPreset is the CLI's contextWindow setting for a window of
-// tokens: the smallest of its presets that holds the window, at most the
-// largest, 900K. The exact window reaches the CLI in AutoCompactOverrideEnv.
-// 0 keeps the owner's preset ("").
-func ContextWindowPreset(tokens uint32) string {
-	switch {
-	case tokens == 0:
-		return ""
-	case tokens <= 256_000:
-		return "256K"
-	case tokens <= 512_000:
-		return "512K"
-	default:
-		return "900K"
-	}
 }
 
 func prepareProfile(platform, dir string, cfg Config) (string, error) {

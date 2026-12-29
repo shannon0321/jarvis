@@ -868,7 +868,7 @@ func (d *decoder) system(child string, e envelope, line []byte) (bool, string) {
 	case "init":
 		if child == "" && validUUID(e.SessionID) && e.SessionID != s.transcript() {
 			s.launch.NativeID = e.SessionID
-			harness.StartContext(&s.row, e.SessionID, s.launch.Binding)
+			s.startReading()
 			d.saveState = true
 		}
 		if s.overviewControl = HasContextUsage(e.Version); !s.overviewControl {

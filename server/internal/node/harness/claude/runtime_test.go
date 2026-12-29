@@ -173,6 +173,7 @@ func (fakeClock) Now() time.Time { return time.Unix(126, 0).UTC() }
 
 type spawnFake struct {
 	started   chan *childFake
+	version   string
 	readDelay time.Duration
 	waitErr   error
 	banner    string // what the launcher prints before its CLI's first frame
@@ -200,7 +201,7 @@ func (f spawnFake) Spawn(_ context.Context, spec LaunchSpec) (Process, error) {
 		sc := bufio.NewScanner(in)
 		for sc.Scan() {
 			if bytes.Contains(sc.Bytes(), []byte(`"request_id":"`+handshake+`"`)) {
-				_, _ = fmt.Fprintf(out, `{"type":"control_response","response":{"subtype":"success","request_id":%q}}`+"\n", handshake)
+				_, _ = fmt.Fprintf(out, `{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{"claude_code_version":%q}}}`+"\n", handshake, f.version)
 				continue
 			}
 			to := p.received

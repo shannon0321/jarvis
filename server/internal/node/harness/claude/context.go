@@ -227,14 +227,16 @@ func ResultContextSample(row proto.Session, model string, window int64) proto.Na
 	return sample
 }
 
-// startReading opens the reading of the process just put on the session: what stood, the last one had confirmed.
+// startReading starts a fresh observation with the window declared by this launch.
 func (s *session) startReading() {
 	harness.StartContext(&s.row, s.transcript(), s.launch.Binding)
+	window := s.worker.limits.ContextWindow
+	s.row.ContextWindow = proto.Tokens32(window)
+	harness.DeclareContextWindow(&s.row, window)
 	s.setFacets(func(f *proto.SessionFacets) { f.InstructionFiles = []string{} })
 }
 
-// askContext sends a ContextAsk, when Claude Code answers one; contextAnswer applies what comes back. A turn asks for
-// itself (system/init), so a process that opens without one is asked as it opens. The caller holds the session lock.
+// askContext requests a summary at initialization and as the conversation changes. The caller holds the session lock.
 func (c *connection) askContext(s *session, w *worker) bool {
 	if w == nil || !s.overviewControl || s.modelResult != nil {
 		return false

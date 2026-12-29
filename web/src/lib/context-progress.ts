@@ -22,10 +22,12 @@ export function contextProgress(session: Session, main = false, legacyCount?: nu
   return { reading, used, limit, percent, status, compacting, compacts, rollover, rollingOver, pending, mismatch };
 }
 
-export function contextLabel({ percent, status, used, limit }: ReturnType<typeof contextProgress>) {
-  const count = used == null ? undefined : t("chat-modelpill.context_tokens", {
-    value: percent != null && limit ? `${formatNumber(used)} / ${formatNumber(limit)}` : formatNumber(used),
-  });
+export function contextLabel({ reading, percent, status, used, limit }: ReturnType<typeof contextProgress>) {
+  const count = used == null
+    ? reading.context_window && t("chat-modelpill.context_window", { value: formatNumber(reading.context_window) })
+    : t("chat-modelpill.context_tokens", {
+      value: percent != null && limit ? `${formatNumber(used)} / ${formatNumber(limit)}` : formatNumber(used),
+    });
   const value = [count, status].filter(Boolean).join(" · ");
   return t("chat-modelpill.context_label", { value });
 }
