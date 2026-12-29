@@ -430,6 +430,22 @@ func (r *Runtime) activePromptLocked(id string, n *native) *turn {
 	return nil
 }
 
+// belongsToPromptLocked routes updates before the input export catches up.
+// A call stays with its issuing prompt. Other work of a prior wake cannot
+// acknowledge the newer input.
+func (r *Runtime) belongsToPromptLocked(id string, t *turn, callID string) bool {
+	if t.input >= 0 {
+		return true
+	}
+	if work := r.live[id]; work != nil {
+		if call := work.calls[callID]; call != nil {
+			return call.owner == t.cursor
+		}
+	}
+	w := r.wakes[id]
+	return w == nil || w.source == t.cursor
+}
+
 // observe applies one session update. It runs on the connection's reader in
 // arrival order and does not wait on the network.
 func (r *Runtime) observe(n *native, note acp.SessionNotification) {
@@ -475,21 +491,17 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		r.mu.Unlock()
 		return
 	}
-	var res toolUpdateResult
-	if u.Kind == acp.UpdateToolCall || u.Kind == acp.UpdateToolCallUpdate {
-		var owner *turnCursor
-		if t != nil && (t.input >= 0 || r.wakes[id] == nil) {
-			owner = t.cursor
-		}
-		res = r.liveLocked(id).tool(u, now, owner)
-	}
-	// Until the native input appears, updates of an existing wake belong
-	// to that wake. They cannot prove the CLI accepted the new prompt.
-	if t != nil && t.input < 0 && (r.wakes[id] != nil || res.wake != nil) {
+	if t != nil && !r.belongsToPromptLocked(id, t, u.ToolCallID) {
 		t = nil
 	}
+	var owner *turnCursor
 	if t != nil {
 		t.observed.Store(true)
+		owner = t.cursor
+	}
+	var res toolUpdateResult
+	if u.Kind == acp.UpdateToolCall || u.Kind == acp.UpdateToolCallUpdate {
+		res = r.liveLocked(id).tool(u, now, owner)
 	}
 	// A detached completion does not split the reply already streaming.
 	// Only the next model step can consume that result.

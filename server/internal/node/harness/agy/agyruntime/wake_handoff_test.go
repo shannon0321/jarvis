@@ -309,41 +309,61 @@ func TestBackgroundResultCannotAcknowledgeUnappliedInput(t *testing.T) {
 }
 
 func TestResultWithOnlyToolCallsHasBoundedHandoff(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		old := newFixture(t, nil)
-		defer old.close()
-		id, agent := old.started(t, nil)
-		old.stored(t)
-		old.prompted(t, agent, id, "Build", "start", 0)
-		agent.update(t, runs("slow", "make slow"))
-		agent.update(t, runs("fast", "make fast"))
-		agent.update(t, call(acp.UpdateToolCallUpdate, "fast", acp.ToolCompleted))
-		agent.update(t, usageOf(99))
-		synctest.Wait()
-		if s := old.session(id); len(s.Background) != 1 || s.Background[0].ID != "slow" {
-			t.Fatalf("background = %+v", s.Background)
-		}
-		agent.update(t, call(acp.UpdateToolCallUpdate, "slow", acp.ToolCompleted))
-		synctest.Wait()
-		next := old.beside(t)
-		defer next.close()
-		idleFor(wakeSilence - time.Second)
-		if _, err := old.r.Release(id); !errors.Is(err, harness.ErrBusy) || stopped(agent) {
-			t.Fatalf("released before the result was consumed: %v", err)
-		}
-		idleFor(time.Second)
-		if s := old.listed(t, id); s.Status != proto.StatusIdle || s.TurnErrorCode != turnUnobserved ||
-			s.TurnErrorKind != proto.TurnErrorTransient || s.TurnError == "" {
-			t.Errorf("at silence bound: status=%s fault=%q", s.Status, s.TurnErrorCode)
-		}
-		if old.session(id).hasInput() || len(old.host.of(proto.EventTurnEnded)) != 1 {
-			t.Error("the stalled prompt did not end exactly once")
-		}
-		idleFor(wakeSilence + time.Second)
-		old.r.settleQuietInputs()
-		moveAfterWake(t, old, next, id, agent, turnUnobserved)
-	})
+	for _, timing := range []string{"input observed", "input awaiting observation"} {
+		t.Run(timing, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				old := newFixture(t, nil)
+				defer old.close()
+				id, agent := old.started(t, nil)
+				old.stored(t)
+				var send pending
+				if timing == "input observed" {
+					old.prompted(t, agent, id, "Build", "start", 0)
+				} else {
+					send = old.call(t, "session.send", id, map[string]any{"text": "Build", "client_msg_id": "start"})
+					agent.expect(t, acp.MethodSessionPrompt)
+					synctest.Wait() // the input observer is waiting for its next tick
+					old.writeStep(t, 0, "USER_INPUT")
+				}
+				agent.update(t, runs("slow", "make slow"))
+				agent.update(t, runs("fast", "make fast"))
+				agent.update(t, call(acp.UpdateToolCallUpdate, "fast", acp.ToolCompleted))
+				agent.update(t, usageOf(99))
+				synctest.Wait()
+				if s := old.session(id); len(s.Background) != 1 || s.Background[0].ID != "slow" {
+					t.Fatalf("background = %+v", s.Background)
+				}
+				agent.update(t, call(acp.UpdateToolCallUpdate, "slow", acp.ToolCompleted))
+				synctest.Wait()
+				if old.session(id).ActiveApplied != (timing == "input observed") {
+					t.Fatal("unexpected input observation order")
+				}
+				next := old.beside(t)
+				defer next.close()
+				idleFor(wakeSilence - time.Second)
+				if timing == "input awaiting observation" {
+					if err := send.wait(t); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := old.r.Release(id); !errors.Is(err, harness.ErrBusy) || stopped(agent) {
+					t.Fatalf("released before the result was consumed: %v", err)
+				}
+				idleFor(time.Second)
+				if s := old.listed(t, id); s.Status != proto.StatusIdle || s.TurnErrorCode != turnUnobserved ||
+					s.TurnErrorKind != proto.TurnErrorTransient || s.TurnError == "" {
+					t.Errorf("at silence bound: status=%s fault=%q", s.Status, s.TurnErrorCode)
+				}
+				if old.session(id).hasInput() || len(old.host.of(proto.EventTurnEnded)) != 1 {
+					t.Error("the stalled prompt did not end exactly once")
+				}
+				idleFor(wakeSilence + time.Second)
+				old.r.settleQuietInputs()
+				moveAfterWake(t, old, next, id, agent, turnUnobserved)
+			})
+		})
+	}
 }
 
 func TestResultSilencePreservesNewerInput(t *testing.T) {
