@@ -700,6 +700,9 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		Subagents: []proto.Subagent{{ID: "example-child", Status: proto.SubagentStatusCompleted}},
 	}
 	responding := proto.Session{MachineID: "m1", SessionID: "responding", UpdatedAt: now,
+		Agent: "claude", PaneID: "w1:p3", Status: proto.StatusWorking,
+		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Terminal: true, Modes: new(true), Ultracode: new(true)},
+		Ultracode:    new(false), UltracodePending: true, UltracodeLostAt: &now,
 		Facets: &proto.SessionFacets{TurnPhase: proto.TurnPhaseResponding}}
 	window, compact := 1000000, 367000
 	const nativeModel = "example-model[1m]"
@@ -732,6 +735,8 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 			"/sessions/0/facets/context_telemetry/segments/1/allocation": "deferred", "/sessions/0/facets/context_telemetry/segments/1/item_count": 1,
 			"/sessions/0/facets/turn_phase": "thinking", "/sessions/0/facets/turn_thinking_preview": "Reviewing the example",
 			"/sessions/0/facets/background_tasks/items/0/can_stop": true, "/sessions/0/subagents/0/status": "completed",
+			"/sessions/1/capabilities/ultracode": true, "/sessions/1/ultracode": false, "/sessions/1/ultracode_pending": true,
+			"/sessions/1/ultracode_lost_at": now.Format(time.RFC3339),
 			"/sessions/1/facets/turn_phase": "responding", "/sessions/1/facets/context_binding/policy/context_window_tokens": 1000000,
 			"/sessions/1/facets/context_binding/window_choice/native_model": nativeModel,
 			"/sessions/1/facets/native_context/cycle":                       2, "/sessions/1/facets/context_telemetry/state": "effective",
@@ -806,14 +811,15 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	m := newMachine(h, MachineConfig{ID: "m1", Name: "示例电脑", Kind: "ssh", SSHHost: "example.com"})
 	m.online = true
 	m.lastSeen = now
-	m.info = proto.NodeInfo{Hostname: "example.com", OS: "linux", Arch: "arm64", Home: "/home/user", Version: "fixture-version"}
+	m.info = proto.NodeInfo{Hostname: "example.com", OS: "linux", Arch: "arm64", Home: "/home/user", Version: "fixture-version",
+		ClaudeVersion: "2.1.283", UltracodeStart: &proto.UltracodeStart{Agent: "claude", Requires: "2.1.284"}}
 	offline := newMachine(h, MachineConfig{ID: "m2", Name: "离线电脑", Kind: "ssh", SSHHost: "example.com"})
 	machines := []proto.Machine{m.snapshot(), offline.snapshot()}
 	// What the machine is comes with the manager's report (its monitoring, internal/devices metrics.go).
 	machines[0].System = &proto.System{OS: "linux", Distro: "linux", Name: "示例系统", Version: "1", Kernel: "example", Arch: "arm64", Cores: 2, Memory: 1073741824}
 	machines[0].Deploying, machines[0].DeployPhase, machines[0].DeployActiveAgents = true, "pending_reload", new(2)
 	add("machines", "machines_list", "机器列表同时包含在线信息和离线机器的零时间。", "machines", httpJSON(map[string]any{"machines": machines}),
-		map[string]any{"/machines/0/online": true, "/machines/0/system/arch": "arm64", "/machines/0/deploy_phase": "pending_reload", "/machines/0/deploy_active_agents": 2, "/machines/1/online": false},
+		map[string]any{"/machines/0/online": true, "/machines/0/ultracode_start/requires": "2.1.284", "/machines/0/system/arch": "arm64", "/machines/0/deploy_phase": "pending_reload", "/machines/0/deploy_active_agents": 2, "/machines/1/online": false},
 		"server/internal/hub/machine.go: Machine.snapshot")
 	add("machines", "machines_event", "机器事件使用与列表一致的机器类型。", "event", ws(map[string]any{"type": "machines", "machines": machines}),
 		map[string]any{"/type": "machines", "/machines/0/id": "m1", "/machines/1/id": "m2"}, "server/internal/hub/http.go: Hub.serveWS")

@@ -3,6 +3,7 @@ import { storedValue } from "../../lib/compatibility";
 import { desktopLauncherSource, startsInDesktopApp } from "../../lib/desktop-start";
 import { launcherStartBehavior } from "../../lib/harness-capabilities";
 import { initialLauncher } from "../../lib/launcher-health";
+import { runtimeLauncher } from "../../lib/launcher-list";
 import {
   cliEfforts, effortChoices, fitEffort, followedBinding, launcherAgent, pickerLauncher,
 } from "../../lib/launcher-models";
@@ -173,8 +174,11 @@ export function useNewAgentModel(open: boolean, target: ModelTarget, features: s
   const picked = behavior.savesMode ? mode : providerMode;
   const permissionMode = modes.options.some((m) => m.id === picked) ? picked : modes.initial;
 
-  const ultracodeShown = !desktopStart && !catalog.loading && efforts.length > 0 && ultracodeStartOffered(features, agent);
-  const ultracodeBlocked = ultracodeShown ? startBlocked(target.machine?.online ? target.machine.claude_version : undefined) : "";
+  const machine = target.machine?.online ? target.machine : undefined;
+  const workflow = machine?.ultracode_start;
+  const ultracodeShown = !catalog.loading && efforts.length > 0 && !runtimeLauncher({ source: entry?.source ?? "" }) &&
+    ultracodeStartOffered(features, agent, workflow);
+  const ultracodeBlocked = ultracodeShown ? startBlocked(machine?.claude_version, workflow) : "";
 
   return {
     ...selection, models, launcher, entry, agent, desktopStart, behavior, context,

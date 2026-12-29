@@ -407,15 +407,30 @@
         {
           "machine_id": "m1",
           "session_id": "responding",
+          "capabilities": {
+            "read": true,
+            "send": true,
+            "interrupt": false,
+            "approve": false,
+            "terminal": true,
+            "attach": false,
+            "modes": true,
+            "ultracode": true
+          },
           "started_by_persona": false,
           "assistant": false,
           "title": "",
           "cwd": "",
-          "status": "",
+          "status": "working",
+          "pane_id": "w1:p3",
+          "agent": "claude",
+          "ultracode": false,
+          "ultracode_lost_at": "2026-01-02T03:04:05Z",
           "state": "",
           "seen_at": "0001-01-01T00:00:00Z",
           "state_since": "0001-01-01T00:00:00Z",
           "updated_at": "2026-01-02T03:04:05Z",
+          "ultracode_pending": true,
           "pending_interactions": 0,
           "facets": {
             "turn_phase": "responding",
@@ -518,6 +533,7 @@
         "/sessions/0/facets/turn_phase": "thinking",
         "/sessions/0/facets/turn_thinking_preview": "Reviewing the example",
         "/sessions/0/subagents/0/status": "completed",
+        "/sessions/1/capabilities/ultracode": true,
         "/sessions/1/facets/context_binding/policy/context_window_tokens": 1000000,
         "/sessions/1/facets/context_binding/window_choice/native_model": "example-model[1m]",
         "/sessions/1/facets/context_telemetry/compact_boundary/post_tokens": 120000,
@@ -525,7 +541,10 @@
         "/sessions/1/facets/context_telemetry/state": "effective",
         "/sessions/1/facets/context_telemetry/used_tokens": 128450,
         "/sessions/1/facets/native_context/cycle": 2,
-        "/sessions/1/facets/turn_phase": "responding"
+        "/sessions/1/facets/turn_phase": "responding",
+        "/sessions/1/ultracode": false,
+        "/sessions/1/ultracode_lost_at": "2026-01-02T03:04:05Z",
+        "/sessions/1/ultracode_pending": true
       }
     }
   },

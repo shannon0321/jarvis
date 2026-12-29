@@ -6,40 +6,46 @@ import { useEffect, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { api, ApiError, errorText, sessionPath } from "./api";
 import { stateOf } from "./format";
+import { legacyHarness } from "./harness-capabilities";
 import { hasModes } from "./session-actions";
 import { flushPushes, getSession, hubHas, upsertSession } from "./store";
-import type { Session } from "./types";
+import type { Machine, Session } from "./types";
 import { isWarn, liveAccounts, sampleAge, windowMinutes, type UsageAccount } from "./usage-windows";
 
 /** The hub takes the switch (hello `features`): an older hub never shows it. */
 export const ULTRACODE_FEATURE = "ultracode";
-/** The first Claude Code with the independent switch; older ones are refused (the node's version gate). */
-const ULTRACODE_MIN_VERSION: readonly [number, number, number] = [2, 1, 284];
 /** Its name everywhere: a proper name, not translated (AGENTS/protocol/i18n.md). */
 export const ULTRACODE = "ultracode";
 
-const isClaude = (s: Pick<Session, "agent">) => !s.agent || s.agent === "claude";
+type Start = Machine["ultracode_start"];
 
-/** Whether a chat offers the switch: the hub has it, the agent is Claude Code in one of Persona's terminals whose thinking
- *  effort can change now (the composer's mode chips), and it is not a Persona conversation (the main one included). A
- *  runtime's Claude has no terminal for the node to type the switch into. */
+/** Only old peers require inferring the control from the agent and mode chips. */
+function workflowTerminal(s: Session, features: string[]): boolean {
+  if (s.assistant || !hubHas(features, ULTRACODE_FEATURE) || stateOf(s) === "offline") return false;
+  const caps = s.capabilities;
+  if (caps?.ultracode !== undefined) return caps.terminal === true;
+  return !s.source_kind && caps?.terminal !== false && legacyHarness(s.agent).ultracode === true && hasModes(s);
+}
+
+/** Keep a refused switch visible with its reason. */
 export function ultracodeOffered(s: Session | undefined, features: string[]): boolean {
-  if (!s || s.assistant || s.source_kind || !hubHas(features, ULTRACODE_FEATURE)) return false;
-  return isClaude(s) && hasModes(s) && stateOf(s) !== "offline";
+  return !!s && workflowTerminal(s, features) && (s.capabilities?.ultracode !== false || !!s.ultracode_note);
 }
 
-/** The workflow mark on a row and on the thinking chip: the node saw it on (unknown is not on). */
-export function ultracodeOn(s: Pick<Session, "ultracode" | "assistant" | "agent">): boolean {
-  return s.ultracode === true && !s.assistant && isClaude(s);
+/** The workflow mark reports the observation even when the switch is unavailable. */
+export function ultracodeOn(s: Pick<Session, "ultracode" | "assistant">): boolean {
+  return s.ultracode === true && !s.assistant;
 }
 
-/** Whether "New agent" offers it: the hub has it and the agent that starts is Claude Code. */
-export function ultracodeStartOffered(features: string[], agent: string): boolean {
-  return hubHas(features, ULTRACODE_FEATURE) && agent === "claude";
+export function ultracodeStartOffered(features: string[], agent: string, start?: Start): boolean {
+  return hubHas(features, ULTRACODE_FEATURE) && (start ? agent === start.agent : !!agent && legacyHarness(agent).ultracode === true);
 }
 
-/** A known Claude Code version older than the switch's (the node's own rule): an unknown one may be tried. */
-export function versionTooOld(version: string | undefined, min: readonly [number, number, number] = ULTRACODE_MIN_VERSION): boolean {
+/** Machines from before ultracode_start sent only their installed version. */
+const LEGACY_MIN_VERSION = [2, 1, 284];
+
+export function versionTooOld(version: string | undefined): boolean {
+  const min = LEGACY_MIN_VERSION;
   const m = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec((version ?? "").trim());
   if (!m) return false;
   for (let i = 0; i < 3; i++) {
@@ -50,8 +56,9 @@ export function versionTooOld(version: string | undefined, min: readonly [number
 }
 
 /** Why "New agent" can't start with it on this computer, "" when it can. */
-export function startBlocked(claudeVersion: string | undefined): string {
-  return versionTooOld(claudeVersion) ? t("ultracode.version_low", { version: claudeVersion!.trim(), min: ULTRACODE_MIN_VERSION.join(".") }) : "";
+export function startBlocked(version: string | undefined, start?: Start): string {
+  const min = start ? start.requires : versionTooOld(version) ? LEGACY_MIN_VERSION.join(".") : undefined;
+  return min && version ? t("ultracode.version_low", { version: version.trim(), min }) : "";
 }
 
 // ── what this page asked for ─────────────────────────────
@@ -89,17 +96,15 @@ export interface UltracodeSwitch {
   caution: boolean;
 }
 
-/** The switch as drawn. Grayed only while its own request is out. The node's reason (`ultracode_note`) is said in place
- *  of the line but does not gray it: many of them are fixed elsewhere (dynamic workflows turned on in Claude Code's
- *  settings, a draft cleared on the computer, a state it could not confirm) and only clear on new terminal evidence, and
- *  the ones that can't be (an old Claude Code, a model without it) the node refuses again at once, nothing typed. A
+/** Only explicit unavailability or an in-flight request disables the switch. A note alone may describe
+ *  a temporary refusal (for example a draft), so older nodes and recoverable failures remain retryable. A
  *  queued change this page asked for says "Applies next turn" beside the switch it put; one asked elsewhere (another
  *  device, the page reopened) says a change waits, without tying it to where the switch stands. */
 export function ultracodeSwitch(s: Session, ask?: UltracodeAsk): UltracodeSwitch {
   const on = shownOn(s, ask);
   const pending = Boolean(s.ultracode_pending);
   const note = (s.ultracode_note ?? "").trim();
-  const disabled = Boolean(ask?.sending);
+  const disabled = s.capabilities?.ultracode === false || Boolean(ask?.sending);
   if (pending) {
     const queued = t(ask ? "ultracode.pending" : "ultracode.pending_other");
     return { on, disabled, pending, line: note ? `${queued} · ${note}` : queued, caution: false };
@@ -207,7 +212,7 @@ export async function dismissUltracodeLost(s: Session): Promise<{ ok: true } | {
 
 /** The resume notice is up: it was on before the agent resumed, and nothing turned it back on yet. */
 export function lostShown(s: Session | undefined, features: string[]): boolean {
-  return Boolean(s && ultracodeOffered(s, features) && s.ultracode_lost_at && s.ultracode !== true);
+  return Boolean(s && workflowTerminal(s, features) && s.ultracode_lost_at && s.ultracode !== true);
 }
 
 // ── the quota under the switch ───────────────────────────

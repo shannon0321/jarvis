@@ -20,7 +20,12 @@
           "os": "linux",
           "arch": "arm64",
           "home": "/home/user",
+          "claude_version": "2.1.283",
           "last_seen": "2026-01-02T03:04:05Z",
+          "ultracode_start": {
+            "agent": "claude",
+            "requires": "2.1.284"
+          },
           "node_version": "fixture-version",
           "deploying": true,
           "can_deploy": true,
@@ -59,6 +64,7 @@
         "/machines/0/deploy_phase": "pending_reload",
         "/machines/0/online": true,
         "/machines/0/system/arch": "arm64",
+        "/machines/0/ultracode_start/requires": "2.1.284",
         "/machines/1/online": false
       }
     }
@@ -84,7 +90,12 @@
           "os": "linux",
           "arch": "arm64",
           "home": "/home/user",
+          "claude_version": "2.1.283",
           "last_seen": "2026-01-02T03:04:05Z",
+          "ultracode_start": {
+            "agent": "claude",
+            "requires": "2.1.284"
+          },
           "node_version": "fixture-version",
           "deploying": true,
           "can_deploy": true,

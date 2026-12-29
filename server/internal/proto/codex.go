@@ -89,6 +89,9 @@ type SessionCapabilities struct {
 	// (a Claude outside Persona's terminals, a runtime that did not declare caps.modes). A pointer so a hub that decodes
 	// an older node's row and encodes it again keeps it absent.
 	Modes *bool `json:"modes,omitempty"`
+	// Ultracode permits changing the workflow independently of the observed Session.Ultracode.
+	// An older node or hub leaves the capability absent.
+	Ultracode *bool `json:"ultracode,omitempty"`
 	// Model explicitly permits changing the model through session.modes. Absent preserves older clients' heuristics.
 	Model        *bool `json:"model,omitempty"`
 	QueueEdit    *bool `json:"queue_edit,omitempty"`

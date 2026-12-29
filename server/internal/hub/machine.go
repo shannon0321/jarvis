@@ -229,7 +229,7 @@ func (m *Machine) snapshot() proto.Machine {
 		}
 		s = proto.Machine{ID: m.cfg.ID, Name: m.name(), Kind: m.kind(), Icon: icon, SSHHost: m.cfg.SSHHost,
 			Hostname: m.info.Hostname, OS: m.info.OS, Arch: m.info.Arch, Home: m.info.Home, HerdrVersion: m.info.HerdrVersion,
-			ClaudeVersion: m.info.ClaudeVersion, LastSeen: m.lastSeen, NodeVersion: m.info.Version,
+			ClaudeVersion: m.info.ClaudeVersion, UltracodeStart: m.info.UltracodeStart, LastSeen: m.lastSeen, NodeVersion: m.info.Version,
 			Tailcat: m.cfg.TailcatAddr != ""}
 		s.Engines = []proto.Engine{}
 		if m.online || warm {

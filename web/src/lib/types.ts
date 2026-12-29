@@ -50,6 +50,7 @@ export interface Machine {
   hostname?: string;
   os?: string;
   claude_version?: string;
+  ultracode_start?: { agent: string; requires?: string };
   herdr_version?: string;
   node_version?: string;
   node_mismatch?: boolean;

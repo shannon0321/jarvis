@@ -2737,6 +2737,7 @@ func (n *Node) info(ctx context.Context) proto.NodeInfo {
 	hv := n.herdrVersion(ctx)
 	canUpdate, updateReason := n.updater.Capability()
 	running, runningKnown := n.herdrRunning(ctx)
+	version := n.claudeV.peek()
 	return proto.NodeInfo{
 		Protocol:           nodeproto.Version,
 		Program:            n.Program,
@@ -2755,7 +2756,8 @@ func (n *Node) info(ctx context.Context) proto.NodeInfo {
 		HerdrVersion:       hv,
 		HerdrRunning:       running,
 		HerdrRunningKnown:  runningKnown,
-		ClaudeVersion:      n.claudeV.peek(),
+		ClaudeVersion:      version,
+		UltracodeStart:     &proto.UltracodeStart{Agent: terminal.UltracodeAgent, Requires: terminal.UltracodeRequires(version)},
 		Version:            n.Version,
 		System:             n.system(ctx),
 		Engines:            engines(hv),

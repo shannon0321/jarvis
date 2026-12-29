@@ -144,6 +144,18 @@ func TestMachineCallGatesOnCompatibilityNotBuild(t *testing.T) {
 	}
 }
 
+func TestMachineReportsUltracodeStart(t *testing.T) {
+	m := newMachine(newTestDevices(t), MachineConfig{ID: "box"})
+	if m.snapshot().UltracodeStart != nil {
+		t.Fatal("legacy node gained a start declaration")
+	}
+	m.info.ClaudeVersion = "2.1.283"
+	m.info.UltracodeStart = &proto.UltracodeStart{Agent: "claude", Requires: "2.1.284"}
+	if got := m.snapshot(); got.UltracodeStart == nil || *got.UltracodeStart != *m.info.UltracodeStart || got.ClaudeVersion != m.info.ClaudeVersion {
+		t.Fatalf("start declaration: %+v at %q", got.UltracodeStart, got.ClaudeVersion)
+	}
+}
+
 // A start that asks for ultracode goes only to a node that announces it: an older one would start the session and
 // drop the field without a word (#5510). Asking for it off is asking for nothing, and goes anywhere.
 func TestMachineCallGatesUltracodeStarts(t *testing.T) {

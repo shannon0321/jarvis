@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
@@ -10,11 +11,18 @@ import (
 
 var ultracodeVersion = lazyre.New(`^v?\d+\.\d+\.\d+(?:[-+].*)?$`)
 
-// UltracodeVersionTooOld rejects known unsupported native versions.
-func UltracodeVersionTooOld(version string) bool {
+const UltracodeAgent = "claude"
+
+// UltracodeRequires returns the minimum upgrade only for a known old CLI.
+// An unrecognized version may try the command.
+func UltracodeRequires(version string) string {
+	min := [3]int{2, 1, 284}
 	version = strings.TrimSpace(version)
-	return ultracodeVersion.MatchString(version) &&
-		!claudeplugin.VersionAtLeast(strings.TrimPrefix(strings.SplitN(version, "+", 2)[0], "v"), [3]int{2, 1, 284})
+	if ultracodeVersion.MatchString(version) &&
+		!claudeplugin.VersionAtLeast(strings.TrimPrefix(strings.SplitN(version, "+", 2)[0], "v"), min) {
+		return fmt.Sprintf("%d.%d.%d", min[0], min[1], min[2])
+	}
+	return ""
 }
 
 func UltracodeCommand(on bool) string {

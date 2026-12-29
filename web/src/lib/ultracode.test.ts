@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSession, getState, upsertSession } from "./store";
+import machines from "../../../spec/fixtures/wire/machines.json";
+import sessions from "../../../spec/fixtures/wire/sessions.json";
 import type { Session } from "./types";
 import type { UsageAccount } from "./usage-windows";
 import {
@@ -43,6 +45,23 @@ describe("where the switch is offered", () => {
     expect(ultracodeOffered(undefined, FEATURES)).toBe(false);
   });
 
+  it("uses the terminal declaration independently of the workflow observation, name and mode controls", () => {
+    const { input } = sessions.find((sample) => sample.name === "session_turn_facets")!;
+    const [runtime, s] = input.sessions as Session[];
+    expect(ultracodeOffered(runtime, FEATURES)).toBe(false);
+    expect(ultracodeSwitch(s)).toMatchObject({ on: false, pending: true, disabled: false });
+    expect(ultracodeOffered(s, FEATURES)).toBe(true);
+    expect(ultracodeOn(s)).toBe(false);
+    expect(lostShown(s, FEATURES)).toBe(true);
+    expect(lostShown(s, [])).toBe(false);
+    const terminal = { ...s, agent: "example", capabilities: { terminal: true, modes: false, ultracode: true } };
+    expect(ultracodeOffered({ ...terminal, ultracode: undefined }, FEATURES)).toBe(true);
+    expect(ultracodeOn({ ...terminal, ultracode: true })).toBe(true);
+    expect(ultracodeOffered({ ...terminal, source_kind: "runtime", capabilities: { terminal: false, ultracode: true } }, FEATURES)).toBe(false);
+    expect(ultracodeOffered({ ...s, capabilities: { ...s.capabilities, ultracode: false } }, FEATURES)).toBe(false);
+    expect(ultracodeOffered({ ...s, capabilities: { terminal: false, modes: true } }, FEATURES)).toBe(false);
+  });
+
   it("the mark goes on what the node saw on; unknown is not on", () => {
     expect(ultracodeOn(claude({ ultracode: true }))).toBe(true);
     expect(ultracodeOn(claude({ ultracode: false }))).toBe(false);
@@ -68,6 +87,16 @@ describe("version gate", () => {
     expect(versionTooOld("")).toBe(false);
     expect(versionTooOld(undefined)).toBe(false);
     expect(versionTooOld("2.1.250 (Claude Code)")).toBe(false); // not one the node reads either: tried
+  });
+
+  it("uses the advertised agent and upgrade requirement, even if a legacy reader would allow the version", () => {
+    const { input } = machines.find((sample) => sample.name === "machines_list")!;
+    const machine = input.machines[0];
+    const start = machine.ultracode_start!;
+    expect(ultracodeStartOffered(FEATURES, start.agent, start)).toBe(true);
+    expect(ultracodeStartOffered([], start.agent, start)).toBe(false);
+    expect(startBlocked(machine.claude_version, start)).toContain("2.1.284");
+    expect(startBlocked("2.1.320", { ...start, requires: "2.2.0" })).toContain("2.2.0");
   });
 
   it("says why New agent grays it", () => {

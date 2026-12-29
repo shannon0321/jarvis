@@ -576,10 +576,13 @@ ultracode is independent of reasoning effort and adds no level to `EffortLevels`
 This API is for ordinary Claude Code Agent sessions; Persona's headless assistant chats, including the main chat, do not support it.
 A Persona-placed start (a tier or default that resolves to Claude Code) may ask `session.start` for it; a start refused for it (`ultracode_unsupported` or `node_outdated` below: a Codex or other non-Claude launcher, an older Claude Code, a node too old for it) goes again without it, once, since both refusals come before anything starts. A refused start does not count against the launcher's health. The web shows and changes it on to-dos ("Claude Code ultracode").
 
+For a new session the machine advertises `ultracode_start.agent`. Only a known old installation carries `ultracode_start.requires`, the minimum version to show beside `claude_version`. An unknown version may try. Only readers of older machines without this declaration compare versions locally. The Hub's `ultracode` feature is still required.
+
 Optional Session fields:
 
 | Field | Meaning |
 | --- | --- |
+| `capabilities.ultracode: bool` | The terminal can change the switch. A false value with a refusal shows the reason and disables switching. Dismissal of a resume notice remains available. When absent, older peers use the agent, terminal and mode controls. |
 | `ultracode: bool` | The observed state; `false` is sent too. Omitted means unknown (no evidence yet, an old node, a non-Claude session, etc.), not off |
 | `ultracode_note: string` | A node-provided reason, in Chinese, why the toggle is unavailable, was refused, could not be confirmed, or still waits (a draft or a dialog in the computer's terminal). A fixed text: it never quotes what was typed at the computer. Clients show the reason and do not treat request success as proof that ultracode is on |
 | `ultracode_pending: bool` | A request is queued: the agent's turn is still running, or the terminal's input box or a dialog is in the way. Clients can show "Applies next turn"; this is a queue flag, not the requested toggle value |

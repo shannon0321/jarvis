@@ -608,6 +608,12 @@ func TestScreenlessHostRefusesUltracode(t *testing.T) {
 	n.hosts = host.NewRegistry(&screenlessHost{bareHost{kind: host.Herdr}})
 	a := claudeIn("w1:p1", sidA, proto.StatusIdle)
 	n.agents = map[string]host.Agent{sidA: a}
+	row := proto.Session{SessionID: sidA, Agent: a.Agent, PaneID: a.PaneID, Status: proto.StatusIdle}
+	n.nativeHarness(a.Agent).DecorateTerminal(&row, func() {})
+	n.ultracodeRow(&row, nil)
+	if row.Capabilities.Ultracode == nil || *row.Capabilities.Ultracode || row.UltracodeNote != ultracodeScreenlessNote {
+		t.Fatalf("screenless terminal: %+v, note %q", row.Capabilities, row.UltracodeNote)
+	}
 	if err := requestUltra(t, n, true); refusalCode(err) != ultracodeUnsupportedCode {
 		t.Fatalf("refusal: %v", err)
 	}
@@ -635,8 +641,9 @@ func TestUltracodeVersionGateWaitsForThisProcess(t *testing.T) {
 	n.claudeV.set("2.1.318")
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusDone, "w1:p1", "w1:t1", "w1", cwd, ""))
 	n.beginUltracodeProcess(sidA, true, false, time.Now()) // resumed by a CLI that has written nothing yet
-	if s := byID(listSessions(t, n))[sidA]; s.UltracodeNote != "" {
-		t.Fatalf("the old process's version made a note: %q", s.UltracodeNote)
+	s := byID(listSessions(t, n))[sidA]
+	if s.UltracodeNote != "" || s.Capabilities == nil || s.Capabilities.Ultracode == nil || !*s.Capabilities.Ultracode {
+		t.Fatalf("old process blocked a fresh terminal: %+v, note %q", s.Capabilities, s.UltracodeNote)
 	}
 	ultraScreens(t, f, "w1:p1")
 	if err := requestUltra(t, n, true); err != nil {

@@ -223,6 +223,17 @@ describe("after a resume turned it off", () => {
     expect(getState().sessions.mac?.[0]?.ultracode_lost_at).toBeUndefined();
   });
 
+  it("keeps the refusal and allows dismissal when the terminal cannot switch", async () => {
+    const s = { ...lost, capabilities: { terminal: true, ultracode: false }, ultracode_note: "Upgrade required" };
+    upsertSession(s);
+    render(<><UltracodeSwitchRow session={s} /><UltracodeLostNote session={s} /></>);
+    expect(theSwitch()!.disabled).toBe(true);
+    expect(host.querySelector("[data-ultracode-line]")!.textContent).toBe(s.ultracode_note);
+    expect(host.querySelector("[data-testid=ultracode-reopen]")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-testid=ultracode-lost] button")!.click());
+    expect(modes().map((c) => c.body)).toEqual([{ ultracode_dismiss_lost: true }]);
+  });
+
   it("while turning it back on waits for the turn, \"Applies next turn\" takes the button's place", async () => {
     const busy = { ...lost, status: "working", state: "working" as const };
     upsertSession(busy);

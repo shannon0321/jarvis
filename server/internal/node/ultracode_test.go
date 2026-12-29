@@ -34,6 +34,25 @@ func TestUltracodeVersionGate(t *testing.T) {
 	}
 }
 
+func TestUltracodeStartUsesTheAdvertisedVersion(t *testing.T) {
+	n, _ := testNode(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // use the cached version without probing a real terminal
+	for _, tc := range []struct{ version, requires string }{
+		{"2.1.283", "2.1.284"}, {"2.1.284", ""}, {"unknown", ""},
+	} {
+		n.claudeV.set(tc.version)
+		info := n.info(ctx)
+		start := info.UltracodeStart
+		if info.ClaudeVersion != tc.version || start == nil || start.Agent != "claude" || start.Requires != tc.requires {
+			t.Fatalf("version %q advertised %+v", info.ClaudeVersion, start)
+		}
+		if err := n.checkUltracodeStart(ctx, new(true), start.Agent); (err != nil) != (tc.requires != "") {
+			t.Fatalf("version %q start: %v", tc.version, err)
+		}
+	}
+}
+
 func TestUltracodeOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name, output string
@@ -128,8 +147,9 @@ func TestHerdrUltracodeVersionUsesSessionInsteadOfDefault(t *testing.T) {
 	if got := f.trace("agent.prompt"); len(got) != 0 {
 		t.Fatal(got)
 	}
-	if s := byID(listSessions(t, n))[sidA]; !strings.Contains(s.UltracodeNote, "升级") {
-		t.Fatal(s.UltracodeNote)
+	s := byID(listSessions(t, n))[sidA]
+	if !strings.Contains(s.UltracodeNote, "升级") || s.Capabilities == nil || s.Capabilities.Ultracode == nil || *s.Capabilities.Ultracode {
+		t.Fatalf("old terminal: %+v, note %q", s.Capabilities, s.UltracodeNote)
 	}
 }
 

@@ -1513,7 +1513,7 @@ describe("ultracode", () => {
 
   let root: Root;
 
-  let launcher = { name: "claude", agent: "claude" };
+  let launcher: Launcher = { name: "claude", agent: "claude" };
 
   const flush = () => act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
 
@@ -1607,6 +1607,19 @@ describe("ultracode", () => {
       expect(mark()).toBeNull();
       act(() => button("启动").click());
       expect(launched[0].ultracode).toBeUndefined();
+    });
+
+    it("uses the advertised decision even when a legacy version check would disagree", async () => {
+      stateUltracode.machines[0] = { ...stateUltracode.machines[0], claude_version: "2.1.250", ultracode_start: { agent: "claude" } };
+      await open("declared");
+      expect(theSwitch()!.disabled).toBe(false);
+    });
+
+    it("does not offer a terminal workflow to a runtime that starts the same agent", async () => {
+      launcher = { ...launcher, source: "example-runtime" };
+      stateUltracode.machines[0].ultracode_start = { agent: "claude" };
+      await open("runtime");
+      expect(theSwitch()).toBeNull();
     });
 
     it("not there on an older hub, nor for a Codex launcher", async () => {

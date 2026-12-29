@@ -8,6 +8,13 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 )
 
+// UltracodeStart identifies the terminal agent that accepts the switch at launch.
+// Requires is set only when the installed version is known to be too old.
+type UltracodeStart struct {
+	Agent    string `json:"agent"`
+	Requires string `json:"requires,omitempty"`
+}
+
 type Machine struct {
 	ID string `json:"id"`
 	// Manager is the manager it belongs to; the hub stamps it on what it sends the apps.
@@ -30,6 +37,8 @@ type Machine struct {
 	HerdrVersion  string    `json:"herdr_version,omitempty"`
 	ClaudeVersion string    `json:"claude_version,omitempty"`
 	LastSeen      time.Time `json:"last_seen,omitempty"`
+	// The terminal adapter reports its decision alongside ClaudeVersion.
+	UltracodeStart *UltracodeStart `json:"ultracode_start,omitempty"`
 	// NodeVersion is the machine's personad build. NodeMismatch: the hub offers to redeploy the node, because it runs
 	// another build than the hub's (deploy.sh missed it, or it was installed on its own) or because its manager cannot
 	// drive it (NodeIncompatible). Another build alone is an upgrade offer, not a fault: whether the node can be used
@@ -191,6 +200,8 @@ type NodeInfo struct {
 	ClaudeVersion      string   `json:"claude_version"`
 	Version            string   `json:"version"`
 	System             *System  `json:"system,omitempty"`
+	// The terminal adapter reports its decision alongside ClaudeVersion.
+	UltracodeStart *UltracodeStart `json:"ultracode_start,omitempty"`
 	// Program is the program the node runs as (nodeproto.ProgramPersonad / ProgramPersonaNode) and Executable the file
 	// it runs from: an update brings the same kind of program, to that file. Older nodes leave both out (personad, at the
 	// machine's remote_bin).

@@ -115,7 +115,7 @@ export function UltracodeLostNote({ session }: { session: Session }) {
       <span className="min-w-0 flex-1 truncate text-ink-2" title={t("ultracode.lost")}>{t("ultracode.lost")}</span>
       {waiting ? (
         <span className="shrink-0 whitespace-nowrap text-[12px] text-ink-3">{t("ultracode.pending")}</span>
-      ) : (
+      ) : session.capabilities?.ultracode !== false && (
         <button
           type="button"
           data-testid="ultracode-reopen"

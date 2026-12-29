@@ -103,6 +103,9 @@ func capsFmt(c *proto.SessionCapabilities) string {
 		modes = fmt.Sprint(*c.Modes)
 	}
 	key := fmt.Sprintf("&{%v %v %v %v %v %v %s", c.Read, c.Send, c.Interrupt, c.Approve, c.Terminal, c.Attach, modes)
+	if c.Ultracode != nil {
+		key += fmt.Sprintf(" ultracode=%v", *c.Ultracode)
+	}
 	if c.Model != nil {
 		key += fmt.Sprintf(" model=%v", *c.Model)
 	}
@@ -257,6 +260,7 @@ func listKeyVariants() (proto.Session, map[string]proto.Session) {
 		"caps_modes":       func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{Modes: proto.CanModes(false)} },
 		"caps_rewind":      func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{Rewind: proto.CanModes(true)} },
 		"caps_rewind_code": func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{RewindCode: proto.CanModes(true)} },
+		"caps_ultracode":   func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{Ultracode: new(false)} },
 		"caps_model":       func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{Model: proto.CanModes(false)} },
 		"caps_close":       func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{Close: proto.CanModes(true)} },
 		"caps_rename":      func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{Rename: proto.CanModes(true)} },

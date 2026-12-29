@@ -51,12 +51,12 @@ func ultracodeUnsupported(message string) error {
 	return refusal(ultracodeUnsupportedCode, message, nil)
 }
 
-// ultracodeHostRefusal: the pane's host cannot read its screen back or type the command.
-func (n *Node) ultracodeHostRefusal(pane string) error {
+// ultracodeHostNote reports a terminal that cannot accept the command or show its result.
+func (n *Node) ultracodeHostNote(pane string) string {
 	if h, _ := n.hosts.Pane(pane); h != nil && !drivesScreen(h) {
-		return ultracodeUnsupported(ultracodeScreenlessNote)
+		return ultracodeScreenlessNote
 	}
-	return nil
+	return ""
 }
 
 // ultracodeWaitNote says why a queued switch waits on the input box (checkPane's refusal), without its contents.
@@ -74,7 +74,7 @@ func ultracodeWaitNote(err error) string {
 }
 
 func ultracodeVersionNote(version string) string {
-	if terminal.UltracodeVersionTooOld(version) {
+	if terminal.UltracodeRequires(version) != "" {
 		return "请升级到 Claude Code 2.1.284 或更新版本，旧版不支持独立的 ultracode 开关"
 	}
 	return ""
@@ -284,7 +284,7 @@ func (n *Node) ultracodeHook(req sockRequest, in hookInput) {
 // row reads its transcript: an offline one shows what was last seen of its process, and no version of the past. pass
 // is the list's (listPass; nil: each lookup made again).
 func (n *Node) ultracodeRow(s *proto.Session, pass *listPass) {
-	if s.Agent != "claude" || n.isAssistantSessionIn(s.SessionID, pass) {
+	if s.Agent != terminal.UltracodeAgent || n.isAssistantSessionIn(s.SessionID, pass) {
 		return
 	}
 	running := s.PaneID != "" && s.Status != proto.StatusOffline
@@ -308,12 +308,22 @@ func (n *Node) ultracodeRow(s *proto.Session, pass *listPass) {
 	}
 	changed := before != u.UltracodeRecord
 	s.Ultracode, s.UltracodeNote, s.UltracodePending, s.UltracodeLostAt = u.Value, u.note, u.pending != nil, u.LostAt
+	var blocked string
 	if running {
-		if note := u.versionNote(m); note != "" {
-			s.UltracodeNote = note
-		}
+		blocked = u.versionNote(m)
 	}
 	n.mu.Unlock()
+	if running && s.SourceKind == "" && s.Capabilities != nil {
+		if note := n.ultracodeHostNote(s.PaneID); note != "" {
+			blocked = note
+		}
+		caps := *s.Capabilities
+		caps.Ultracode = proto.Bool(caps.Terminal && caps.Send && blocked == "")
+		s.Capabilities = &caps
+	}
+	if blocked != "" {
+		s.UltracodeNote = blocked
+	}
 	if changed {
 		n.persistUltracode(s.SessionID)
 	}
@@ -354,11 +364,11 @@ func (n *Node) setUltracode(ctx context.Context, id string, on *bool, dismiss bo
 	if err != nil {
 		return n.noPaneForModes(id)
 	}
-	if a, ok := n.agent(id); !ok || a.Agent != "claude" {
+	if a, ok := n.agent(id); !ok || a.Agent != terminal.UltracodeAgent {
 		return ultracodeUnsupported("只有 Claude Code Agent 支持 ultracode")
 	}
-	if r := n.ultracodeHostRefusal(pane); r != nil {
-		return r
+	if note := n.ultracodeHostNote(pane); note != "" {
+		return ultracodeUnsupported(note)
 	}
 	m := n.ultracodeMeta(id)
 	n.mu.Lock()
@@ -436,9 +446,9 @@ func (n *Node) applyUltracode(ctx context.Context, id, pane string) (typed bool,
 		}
 		n.mu.Unlock()
 	}
-	if r := n.ultracodeHostRefusal(pane); r != nil {
-		end(ultracodeScreenlessNote)
-		return false, r
+	if note := n.ultracodeHostNote(pane); note != "" {
+		end(note)
+		return false, ultracodeUnsupported(note)
 	}
 	if n.ultracodeBusy(id) {
 		return false, nil
@@ -540,7 +550,7 @@ func (n *Node) checkUltracodeStart(ctx context.Context, on *bool, agent string) 
 	if !wantsUltracode(on) {
 		return nil
 	}
-	if agent != "claude" {
+	if agent != terminal.UltracodeAgent {
 		return ultracodeUnsupported("只有 Claude Code Agent 支持 ultracode")
 	}
 	if note := ultracodeVersionNote(n.claudeV.get(ctx)); note != "" {

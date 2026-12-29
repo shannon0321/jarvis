@@ -837,6 +837,7 @@ export interface SessionCapabilitiesWire {
   stop_cause?: string;
   takeover?: CodexTakeoverWire;
   terminal: boolean;
+  ultracode?: boolean;
 }
 
 export interface SessionChildrenWire {

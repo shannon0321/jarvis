@@ -13,6 +13,7 @@ const STANDARD_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermiss
 // Behaviors still represented by the legacy sources and catalogs in this wire version.
 interface LegacyHarness {
   terminalModel?: boolean;
+  ultracode?: boolean;
   acceptsProjectDocument?: boolean;
   savesStartMode?: boolean;
   atomicModelEffort?: boolean;
@@ -32,7 +33,7 @@ interface LegacyHarness {
 
 const legacyHarnesses: Record<string, LegacyHarness> = {
   claude: {
-    terminalModel: true, acceptsProjectDocument: true, savesStartMode: true, typedModel: true, effort: "any", standardModes: true, resumeWithoutStart: true,
+    ultracode: true, terminalModel: true, acceptsProjectDocument: true, savesStartMode: true, typedModel: true, effort: "any", standardModes: true, resumeWithoutStart: true,
     handoff: "codex", command: "claude -p", headless: "claude -p",
   },
   codex: {

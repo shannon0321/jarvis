@@ -2647,6 +2647,9 @@
         },
         "terminal": {
           "type": "boolean"
+        },
+        "ultracode": {
+          "type": "boolean"
         }
       },
       "required": [
