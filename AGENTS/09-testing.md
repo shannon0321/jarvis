@@ -92,7 +92,7 @@ build. Each names the command to run.
 | Subject | Rule |
 | --- | --- |
 | Tier 1 web tests | Those importing a changed module, those of the same name, those naming a changed file or locale key, the whole suite of a changed state machine (sync, outbox, store, feed, transcript) and 8 guard files; not all that `vitest related` reaches, so a release still runs everything. A laptop-class machine leaves more than 100 files, or the whole suite, to the build machine (`tier1.sh` exits 3; `TIER1_WEB_LIMIT=0` runs them) |
-| One gate at a time | `gate_lock.py` holds a per-user lock while a gate runs; a second gate waits (`--no-wait` exits 75). Wrap a hand-run gate the same way: `python3 scripts/test/gate_lock.py -- <command>` |
+| One gate at a time | `gate_lock.py` holds a per-user lock while a gate runs; a second gate waits (`--no-wait` exits 75). The outer lock reports monotonic wait and execution times separately, with the exit status. Wrap a hand-run gate the same way: `python3 scripts/test/gate_lock.py -- <command>` |
 | Web shards | `web_shards.py` runs the suite as parallel vitest processes and prints the totals of all shards, with the failed and skipped tests: 3 shards x 16 workers on the 64-core build machine, 1 x 3 on a 16 GB Mac |
 | Machine sizes | `machine_limits.py` gives the shards, the workers, `go test -p` (2 on a 16 GB Mac, 16 elsewhere) and how many processes of a split package run at once (2 there, else all); `WEB_TEST_SHARDS`, `WEB_TEST_WORKERS`, `GO_TEST_P` and `GO_TEST_JOBS` override |
 

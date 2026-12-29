@@ -132,14 +132,41 @@ func (r *laneBenchResult) summary(b laneBench, mode string) string {
 
 // benchLog keeps the manager's log lines: the heartbeat's verdicts are read from them.
 type benchLog struct {
-	mu    sync.Mutex
-	lines []string
+	mu      sync.Mutex
+	lines   []string
+	changed chan struct{}
 }
 
 func (l *benchLog) add(line string) {
 	l.mu.Lock()
 	l.lines = append(l.lines, line)
+	if l.changed != nil {
+		close(l.changed)
+		l.changed = nil
+	}
 	l.mu.Unlock()
+}
+
+func (l *benchLog) waitFor(t *testing.T, sub string) {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		l.mu.Lock()
+		if slices.ContainsFunc(l.lines, func(line string) bool { return strings.Contains(line, sub) }) {
+			l.mu.Unlock()
+			return
+		}
+		if l.changed == nil {
+			l.changed = make(chan struct{})
+		}
+		changed := l.changed
+		l.mu.Unlock()
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("missing %q in %q", sub, l.since(0))
+		}
+	}
 }
 
 func (l *benchLog) len() int {

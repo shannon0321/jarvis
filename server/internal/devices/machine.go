@@ -182,7 +182,7 @@ type Machine struct {
 	// hiddenDirs is the machine's hidden Agent folders, cached (agentdirs.go).
 	hiddenDirs hiddenDirsCache
 	// nodeCmd replaces the node command (tests).
-	nodeCmd func(context.Context) *exec.Cmd
+	nodeCmd func(context.Context) nodeCommand
 	// localNote is why the last start of a local node passed a program beside it over (localNode), said once until it
 	// changes.
 	localNote string
@@ -350,10 +350,32 @@ func (m *Machine) reconnect() {
 // defaultRemoteBin is the program an ssh machine's node runs when its entry names none (remote_bin).
 const defaultRemoteBin = "~/.persona/bin/personad"
 
-func (m *Machine) command(ctx context.Context) *exec.Cmd {
+// nodeCommand keeps process creation and OS process-tree operations at the boundary of a node transport.
+type nodeCommand struct {
+	*exec.Cmd
+	start     func() (nodeStdio, error)
+	processes sshProcesses
+}
+
+type nodeStdio struct {
+	stdin          io.Writer
+	stdout, stderr io.Reader
+	wait           func() error
+}
+
+func (m *Machine) command(ctx context.Context) nodeCommand {
 	if m.nodeCmd != nil {
 		return m.nodeCmd(ctx)
 	}
+	cmd := m.execCommand(ctx)
+	return nodeCommand{
+		Cmd:       cmd,
+		start:     func() (nodeStdio, error) { return startNodeCommand(cmd, m.cfg.Kind == "local") },
+		processes: systemSSHProcesses(),
+	}
+}
+
+func (m *Machine) execCommand(ctx context.Context) *exec.Cmd {
 	if m.cfg.Kind == "local" {
 		self, _ := os.Executable()
 		return exec.CommandContext(ctx, m.localNode(ctx, self, nil), "node", "--stdio")
@@ -427,6 +449,34 @@ const shutdownStepTimeout = 2 * time.Second
 // after SIGKILL) and a margin. A variable so tests can shorten it.
 var localNodeStopGrace = 10 * time.Second
 
+func startNodeCommand(cmd *exec.Cmd, local bool) (nodeStdio, error) {
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nodeStdio{}, err
+	}
+	if local {
+		// This machine's node is ended the way a hub that went away ends it, by EOF on its stdin: it stops the
+		// assistant's conversations, whose processes lead their own groups, and exits (node.Serve). Killed straight
+		// away, as the default Cancel does, it left them running beside the ones the next node started for the same
+		// conversations (#4259). A local node's children need this graceful stop. An ssh node's own end instead sees
+		// EOF when its process group is killed; its ProxyCommand cannot outlive it either.
+		cmd.Cancel = stdin.Close
+		cmd.WaitDelay = localNodeStopGrace
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nodeStdio{}, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nodeStdio{}, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nodeStdio{}, err
+	}
+	return nodeStdio{stdin: stdin, stdout: stdout, stderr: stderr, wait: cmd.Wait}, nil
+}
+
 func (m *Machine) open(ctx context.Context, via string) (*nodePipe, error) {
 	if m.dialNode != nil {
 		c, err := m.dialNode(ctx)
@@ -455,35 +505,12 @@ func (m *Machine) open(ctx context.Context, via string) (*nodePipe, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	cmd := m.command(ctx)
 	if via == "ssh" {
-		stopSSHTreeOnCancel(cmd)
+		cmd.processes.stopOnCancel(cmd.Cmd)
 	}
 	// Bound pipe draining if a node descendant inherits stdout or stderr.
 	cmd.WaitDelay = shutdownStepTimeout
-	stdin, err := cmd.StdinPipe()
+	pipes, err := cmd.start()
 	if err != nil {
-		cancel()
-		return nil, err
-	}
-	if m.cfg.Kind == "local" {
-		// This machine's node is ended the way a hub that went away ends it, by EOF on its stdin: it stops the
-		// assistant's conversations, whose processes lead their own groups, and exits (node.Serve). Killed straight
-		// away, as the default Cancel does, it left them running beside the ones the next node started for the same
-		// conversations (#4259). A local node's children need this graceful stop. An ssh node's own end instead sees
-		// EOF when its process group is killed; its ProxyCommand cannot outlive it either.
-		cmd.Cancel = stdin.Close
-		cmd.WaitDelay = localNodeStopGrace
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
 		cancel()
 		return nil, err
 	}
@@ -492,7 +519,7 @@ func (m *Machine) open(ctx context.Context, via string) (*nodePipe, error) {
 	stderrDone := make(chan struct{})
 	go func() {
 		defer close(stderrDone)
-		sc := bufio.NewScanner(stderr)
+		sc := bufio.NewScanner(pipes.stderr)
 		for sc.Scan() {
 			line := sc.Text()
 			m.d.logf("[%s] %s", m.cfg.ID, line)
@@ -502,7 +529,7 @@ func (m *Machine) open(ctx context.Context, via string) (*nodePipe, error) {
 			errMu.Unlock()
 		}
 	}()
-	return &nodePipe{r: stdout, w: stdin,
+	return &nodePipe{r: pipes.stdout, w: pipes.stdin,
 		// Asked once the link has failed: stdout can close before ssh's last stderr line is read, so give the reader a
 		// moment to finish (TestBothWaysFailing lost "ssh: connect to host …" that way on a loaded machine).
 		lastErr: func() string {
@@ -523,9 +550,9 @@ func (m *Machine) open(ctx context.Context, via string) (*nodePipe, error) {
 			case <-stderrDone:
 			case <-time.After(shutdownStepTimeout):
 			}
-			_ = cmd.Wait()
+			_ = pipes.wait()
 			if via == "ssh" {
-				sweepSSHProcessTree(cmd.Process.Pid)
+				cmd.processes.sweep(cmd.Process.Pid)
 			}
 		},
 	}, nil

@@ -985,16 +985,16 @@ func TestWorktreeReclaimRPCLeavesUnsafeCheckouts(t *testing.T) {
 	space := add(herdrRoot, "space")
 	outside := add(filepath.Join(w.home, "elsewhere"), "outside")
 	release := add(filepath.Join(w.home, "swarm-release", ".worktrees"), "release")
-	temporary, err := os.MkdirTemp("/tmp", "persona-worktree-test-")
+	temporaryRoot, err := os.MkdirTemp("/tmp", "persona-worktree-test-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(temporary); err != nil {
+		if err := os.RemoveAll(temporaryRoot); err != nil {
 			t.Error(err)
 		}
 	})
-	temporary = add(temporary, "temporary")
+	temporary := add(temporaryRoot, "temporary")
 
 	pullFixture{}.commit(t, replayed, "feature.txt", "replay me\n")
 	pullFixture{}.commit(t, unmerged, "unique.txt", "unmerged\n")

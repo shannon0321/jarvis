@@ -35,7 +35,7 @@ func (n *residentNode) overLink(t *testing.T, d *Devices, machine string) func(*
 	t.Cleanup(srv.Close)
 	return func(_ *testLinkClient, id string) {
 		ctx := context.Background()
-		node, err := n.dial(ctx)
+		node, err := n.dial(t.Context())
 		if err != nil {
 			return
 		}

@@ -75,13 +75,18 @@ def main(argv=None, environ=None):
     path = lock_path(environ)
     if environ.get(HELD) == path:
         return run(command, environ)
+    queued = time.monotonic()
     descriptor, holder = acquire(path, not args.no_wait, lambda line: print(line, flush=True))
     if descriptor is None:
         print("operation lock busy: test gate, held by %s" % holder, flush=True)
         return BUSY
     try:
+        started = time.monotonic()
+        print("release-gate: lock wait=%.3fs" % (started - queued), flush=True)
         environ[HELD] = path
-        return run(command, environ)
+        status = run(command, environ)
+        print("release-gate: execution=%.3fs exit=%d" % (time.monotonic() - started, status), flush=True)
+        return status
     finally:
         os.close(descriptor)
 

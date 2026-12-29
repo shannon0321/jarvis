@@ -6,13 +6,13 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 )
 
-// stopSSHTreeOnCancel makes cancellation end ProxyCommand and ssh's other descendants too, not just ssh itself.
-func stopSSHTreeOnCancel(cmd *exec.Cmd) {
+// stopOnCancel makes cancellation end ssh and its descendants, including ProxyCommand.
+func (p sshProcesses) stopOnCancel(cmd *exec.Cmd) {
 	cmd.SysProcAttr = osproc.GroupAttr()
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
 		}
-		return stopSSHProcessTree(cmd.Process.Pid)
+		return p.stop(cmd.Process.Pid)
 	}
 }

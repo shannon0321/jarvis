@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -37,7 +36,7 @@ type residentNode struct {
 	slowOnce  sync.Once
 }
 
-func (n *residentNode) dial(context.Context) (net.Conn, error) {
+func (n *residentNode) dial(ctx context.Context) (net.Conn, error) {
 	var a, b net.Conn
 	if n.link == (netshape.Config{}) {
 		a, b = net.Pipe()
@@ -59,10 +58,8 @@ func (n *residentNode) dial(context.Context) (net.Conn, error) {
 		if req, ok := rpc.ParseResume(line); ok {
 			if p != nil && !restarted && p.AcceptResume(req, rest, nodeSide) == nil {
 				n.mu.Lock()
-				old := n.conn
 				n.conn = nodeSide
 				n.mu.Unlock()
-				old.Close()
 				return
 			}
 			_ = rpc.RefuseResume(nodeSide, req)
@@ -76,7 +73,7 @@ func (n *residentNode) dial(context.Context) (net.Conn, error) {
 			p.EnableResume(resumeWindow)
 			caps = append(caps, nodeproto.NodeResume)
 		}
-		p.OnLost = func(error) { n.cut() }
+		// RPC closes the writer of the lost generation. An asynchronous cut here could close its replacement.
 		p.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 			switch method {
 			case "node.info":
@@ -111,7 +108,10 @@ func (n *residentNode) dial(context.Context) (net.Conn, error) {
 		n.peer, n.conn, n.restarted = p, nodeSide, false
 		n.fresh++
 		n.mu.Unlock()
-		go func() { _ = p.Serve(context.Background(), io.MultiReader(bytes.NewReader(line), rest)) }()
+		// A disconnected peer otherwise waits out the whole resume window after the fixture ends.
+		stop := context.AfterFunc(ctx, func() { p.Close(ctx.Err()) })
+		defer stop()
+		_ = p.Serve(ctx, io.MultiReader(bytes.NewReader(line), rest))
 	}()
 	return managerSide, nil
 }
@@ -180,22 +180,29 @@ func (n *residentNode) counts() (transports, fresh int) {
 	return n.transport, n.fresh
 }
 
+// waitForResumable waits for the initial configuration and session list before the test drops the transport.
+func waitForResumable(t *testing.T, m *Machine, logs *benchLog) {
+	t.Helper()
+	select {
+	case <-m.first:
+	case <-time.After(10 * time.Second):
+		t.Fatal("initial connection did not finish")
+	}
+	if !m.reachable() || logs.count("lanes=on resume=on") == 0 {
+		t.Fatalf("initial connection is not resumable: %q", logs.since(0))
+	}
+}
+
 // resumingMachine runs a machine on a resident node and waits until it is connected, resumable.
 func resumingMachine(t *testing.T) (*Machine, *residentNode, *benchLog) {
 	t.Helper()
-	d := newTestDevices(t)
-	logs := &benchLog{}
-	quiet := d.logf
-	d.logf = func(format string, args ...any) {
-		logs.add(fmt.Sprintf(format, args...))
-		quiet(format, args...)
-	}
+	d, logs := loggedDevices(t)
 	n := &residentNode{release: make(chan struct{}), slowSeen: make(chan struct{})}
 	m := newMachine(d, MachineConfig{ID: "box", Name: "box", Kind: "ssh"})
 	m.dialNode = n.dial
 	d.addEntry(m)
 	runMachine(t, m)
-	eventually(t, 10*time.Second, "box connected, resumable", func() bool { return logs.count("lanes=on resume=on") > 0 })
+	waitForResumable(t, m, logs)
 	return m, n, logs
 }
 
@@ -215,7 +222,7 @@ func TestMachineResumesADroppedConnection(t *testing.T) {
 		t.Fatal("the call did not reach the node")
 	}
 	n.cut()
-	eventually(t, 10*time.Second, "resumed", func() bool { return logs.count("] connection over ") > 0 && logs.count("resumed after") > 0 })
+	logs.waitFor(t, "] connection over ssh resumed after")
 	close(n.release)
 	if err := <-call; err != nil {
 		t.Fatalf("the call in flight: %v", err)
@@ -250,7 +257,7 @@ func TestPingMissesCutAResumableConnection(t *testing.T) {
 	for range pingMissLimit {
 		m.pingAnswered(peer, context.DeadlineExceeded)
 	}
-	eventually(t, 10*time.Second, "resumed", func() bool { return logs.count("resumed after") > 0 })
+	logs.waitFor(t, "resumed after")
 	if logs.count("pings in a row over ssh") != 1 || logs.count("resuming on a new transport") != 1 {
 		t.Fatalf("not cut: %q", logs.since(0))
 	}

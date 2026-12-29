@@ -152,7 +152,7 @@ func TestCarriedScanRevalidated(t *testing.T) {
 
 // A resident node's next connection goes on with what the last one read: the transcript's meta is not read again, its
 // first use has the background task, and the scan is the one the last connection made. A read from the start
-// of this transcript (8 KiB, bgSyncLimit 1 KiB here) runs off the list's path and initially returns pending.
+// of this transcript (8 KiB, sync limit 1 KiB here) runs off the list's path and initially returns pending.
 func TestAttachCarriesWhatItRead(t *testing.T) {
 	home := shortHome(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
@@ -161,8 +161,7 @@ func TestAttachCarriesWhatItRead(t *testing.T) {
 	t.Setenv("HERDR_CONFIG_PATH", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("PATH", os.Getenv("PATH")) // New puts ~/.local/bin and the like in front
-	defer func(v int64) { bgSyncLimit = v }(bgSyncLimit)
-	bgSyncLimit = 1 << 10
+	scan, finish := queuedScan(t)
 	const id = "c0ffee00-0000-4000-8000-000000000001"
 	dir := filepath.Join(home, ".claude", "projects", "-work-carry")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -188,6 +187,9 @@ func TestAttachCarriesWhatItRead(t *testing.T) {
 				n.codices.scan = func() []codexProcess { return nil }
 				n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
 				mu.Lock()
+				if len(nodes) == 0 {
+					n.bgScans[path] = scan
+				}
 				nodes = append(nodes, n)
 				mu.Unlock()
 			}
@@ -271,7 +273,10 @@ func TestAttachCarriesWhatItRead(t *testing.T) {
 	if listed(hub, 0) {
 		t.Fatal("first connection: the first list has the task before any read of the transcript")
 	}
-	waitFor(t, "the first connection's read of the transcript", func() bool { return listed(hub, 0) })
+	finish()
+	if !listed(hub, 0) {
+		t.Fatal("first connection: completed scan did not publish the task")
+	}
 	first, firstRead := scanOf(0), readOf(0)
 	conn.Close()
 

@@ -244,15 +244,13 @@ func TestWorkflowLongLaunchLine(t *testing.T) {
 			}
 
 			// A node that starts after the run ended reads the whole transcript, in the background when it is big.
-			defer func(v int64) { bgSyncLimit = v }(bgSyncLimit)
-			bgSyncLimit = 1 << 10
-			fresh := &Node{home: n.home, paths: n.paths, bgScans: map[string]*bgScan{}}
-			deadline := time.Now().Add(5 * time.Second)
-			poll := time.NewTicker(10 * time.Millisecond)
-			defer poll.Stop()
-			for s = list(fresh); len(s.Workflows) == 0 && time.Now().Before(deadline); s = list(fresh) {
-				<-poll.C
+			sc, finish := queuedScan(t)
+			fresh := &Node{home: n.home, paths: n.paths, bgScans: map[string]*bgScan{tp: sc}}
+			if s = list(fresh); len(s.Workflows) != 0 {
+				t.Fatalf("workflow visible before the background read: %+v", s.Workflows)
 			}
+			finish()
+			s = list(fresh)
 			if len(s.Workflows) != 1 || s.Workflows[0].Running || s.Workflows[0].Status != proto.WorkflowCompleted || s.Workflows[0].Name != "area-audit" {
 				t.Fatalf("first read after the end: %+v", s.Workflows)
 			}

@@ -37,6 +37,7 @@ elif ! tree=$(sh scripts/test/gate_record.sh tree); then
     unrecorded="the checkout had uncommitted changes"
 fi
 [ -z "$unrecorded" ] || echo "release-gate: a pass will not be recorded: $unrecorded" >&2
+echo "release-gate: tree=${tree:-unrecorded} base=${base:-$trunk}"
 export GO_TEST_JOBS GO_TEST_P="$go_p" GOMAXPROCS="${GOMAXPROCS:-$go_p}"
 gotest() {
   (cd server && python3 -I ../scripts/test/server_test_env.py -- \
