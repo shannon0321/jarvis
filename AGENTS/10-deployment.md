@@ -73,8 +73,10 @@ pull, or `rollback` to restore the verified predecessor. See the [quick start](.
 The builder pins the checkout's commit, builds one local program with the embedded client in a disposable clone
 and delegates first installation to `personad hub setup`. Local switches share the publication lock, snapshot SQLite,
 keep the previous executable, use the existing edge and verify the serving version. A rollback checks the digests
-of both programs and leaves database contents in place. The operator workflow has no Git publication, release record
-or developer test dependency. Never use it to publish the project, replace a split installation or update a fleet.
+of both programs and leaves database contents in place. The source installer owns its verified pair under
+`releases/source/`. A pending first setup resumes the same build. An interrupted switch restores the last confirmed
+build before the next operation. Only hashed assets are retained on disk for open tabs. The operator workflow has
+no Git publication, release-gate record or developer test dependency. Never use it to publish the project, replace a split installation or update a fleet.
 
 ## The command
 

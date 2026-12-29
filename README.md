@@ -40,7 +40,8 @@ before reaching it from another computer. See [Configuration](AGENTS/operations/
 
 ### Upgrade a source installation
 
-From the same checkout, pull the version you trust and run the local upgrade.
+For hubs installed with this command, pull the version you trust and run the local upgrade.
+If first-time setup was interrupted, repeat `python3 scripts/source.py install` to finish with the same build.
 
 ```sh
 git pull --ff-only
