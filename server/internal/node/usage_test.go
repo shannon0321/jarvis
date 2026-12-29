@@ -508,9 +508,9 @@ func TestCodexUsageMapsNativeThreadsToLaunchers(t *testing.T) {
 		t.Fatal(err)
 	}
 	const companion = `[
-		{"session_id":"codex-retired","thread":"native-ferry","launcher":"codex-old","archived":true,"updated_at":"2026-01-01T00:00:00Z"},
+		{"session_id":"codex-retired","thread":"native-gateway","launcher":"codex-old","archived":true,"updated_at":"2026-01-01T00:00:00Z"},
 		{"session_id":"codex-personal","thread":"native-personal","launcher":"codex"},
-		{"session_id":"codex-work","thread":"native-ferry","launcher":"codex-ferry"},
+		{"session_id":"codex-work","thread":"native-gateway","launcher":"codex-gateway"},
 		{"session_id":"","thread":"native-unmanaged"}
 	]`
 	if err := os.WriteFile(path, []byte(companion), 0o600); err != nil {
@@ -523,7 +523,7 @@ func TestCodexUsageMapsNativeThreadsToLaunchers(t *testing.T) {
 
 	at := time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
 	for _, tc := range []struct{ thread, launcher string }{
-		{"native-personal", "codex"}, {"native-ferry", "codex-ferry"}, {"native-unmanaged", ""}, {"native-terminal", "terminal-codex"},
+		{"native-personal", "codex"}, {"native-gateway", "codex-gateway"}, {"native-unmanaged", ""}, {"native-terminal", "terminal-codex"},
 	} {
 		m.add(&usageFile{session: tc.thread}, tokenuse.Record{Agent: tokenuse.Codex, Time: at, Model: "gpt-test",
 			Tokens: tokenuse.Tokens{Input: 2}}, at)

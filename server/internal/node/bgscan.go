@@ -21,17 +21,19 @@ import (
 // of screenshots (base64 lines of a megabyte) holds just the last few items; this reads the whole file once and then
 // only what was appended, parsing just the lines that can start or finish a background task.
 type bgScan struct {
-	mu      sync.Mutex
-	off     int64
-	meta    transcript.Meta
-	pending bool   // the first read of a big transcript is running in the background
-	seen    bgSeen // the file read, for the next connection of a resident node (carry.go)
+	syncLimit int64
+	run       func(func())
+	mu        sync.Mutex
+	off       int64
+	meta      transcript.Meta
+	pending   bool   // the first read of a big transcript is running in the background
+	seen      bgSeen // the file read, for the next connection of a resident node (carry.go)
 }
 
 // bgSyncLimit: up to this much unread transcript is scanned for background tasks right away. More than that (the
 // first look at a big transcript, every busy one after a node restart) is read in the background, one file at a
 // time: building the session list waited on reading gigabytes, and a machine showed no sessions for minutes.
-var bgSyncLimit int64 = 4 << 20
+const bgSyncLimit int64 = 4 << 20
 
 // bgSlot lets one big first read run at a time.
 var bgSlot = make(chan struct{}, 1)
@@ -47,7 +49,7 @@ func (n *Node) backgroundTasks(path string) (tasks []proto.BackgroundTask, loop 
 	n.mu.Lock()
 	sc := n.bgScans[path]
 	if sc == nil {
-		sc = &bgScan{}
+		sc = &bgScan{syncLimit: bgSyncLimit, run: runBackgroundScan}
 		n.bgScans[path] = sc
 	}
 	n.mu.Unlock()
@@ -74,9 +76,9 @@ func (n *Node) backgroundTasks(path string) (tasks []proto.BackgroundTask, loop 
 	if sc.pending {
 		return nil, nil, nil, true
 	}
-	if st.Size()-sc.off > bgSyncLimit {
+	if st.Size()-sc.off > sc.syncLimit {
 		sc.pending = true
-		go n.scanBackgroundLater(path, sc, st.Size())
+		go sc.run(func() { sc.scanBackgroundLater(path, st.Size()) })
 		return nil, nil, nil, true
 	}
 	scanBackground(f, &sc.off, &sc.meta, st.Size())
@@ -226,10 +228,14 @@ func scanBackground(f *os.File, off *int64, m *transcript.Meta, size int64) {
 	}
 }
 
-// scanBackgroundLater does a big first read off the list's path, then hands the result to the next caller.
-func (n *Node) scanBackgroundLater(path string, sc *bgScan, size int64) {
+func runBackgroundScan(scan func()) {
 	bgSlot <- struct{}{}
 	defer func() { <-bgSlot }()
+	scan()
+}
+
+// scanBackgroundLater does a big first read off the list's path, then hands the result to the next caller.
+func (sc *bgScan) scanBackgroundLater(path string, size int64) {
 	var off int64
 	var m transcript.Meta
 	var seen bgSeen

@@ -115,6 +115,18 @@ func TestP01TodoGetFoldsRepeatedNotesPreservesSpecGuardAndDeduplicatesProofs(t *
 		t.Fatalf("include_evidence=true did not return the proof and records: %v\n%s", err, evidenceText)
 	}
 
+	var receipt struct {
+		Version string `json:"state_version"`
+	}
+	if err := json.Unmarshal(evidenceRes.StructuredContent, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	repeat, err := s.toolTodoGet(ctx, "server", "conv1", mustJSON(map[string]any{"id": todo.ID, "state_version": receipt.Version}))
+	t.Logf("todo_get repeat: evidence %d bytes, version check %d bytes", len(resultText(evidenceRes)), len(repeat))
+	if err != nil || !strings.Contains(repeat, "unchanged: true") || len(repeat) >= len(resultText(evidenceRes)) {
+		t.Fatalf("repeat: %s, %v", repeat, err)
+	}
+
 	// 3. Explicit include_notes=true re-sends full notes.
 	rereadText, err := s.toolTodoGet(ctx, "server", "conv1", mustJSON(map[string]any{"id": todo.ID, "include_notes": true}))
 	if err != nil || !strings.Contains(rereadText, "Detailed architectural background") {
@@ -144,7 +156,7 @@ func TestP01TodoGetFoldsRepeatedNotesPreservesSpecGuardAndDeduplicatesProofs(t *
 	if _, err := runJSON(t, s, "conv1", "task_review", acceptByNumbers(todo.ID, 1)); err == nil || !strings.Contains(err.Error(), "Call todo_get") {
 		t.Fatalf("specReviewGuard did not refuse stale review after spec_rev bump: %v", err)
 	}
-	afterSpecText, err := s.toolTodoGet(ctx, "server", "conv1", mustJSON(map[string]any{"id": todo.ID}))
+	afterSpecText, err := s.toolTodoGet(ctx, "server", "conv1", mustJSON(map[string]any{"id": todo.ID, "state_version": receipt.Version}))
 	if err != nil || strings.Contains(afterSpecText, updatedNotes) || !strings.Contains(afterSpecText, "notes: (unchanged") ||
 		!strings.Contains(afterSpecText, "Updated criterion passes") {
 		t.Fatalf("todo_get right after the supervisor's own spec update resent its notes or lost done_when: %v\n%s", err, afterSpecText)

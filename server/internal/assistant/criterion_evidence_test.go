@@ -30,6 +30,17 @@ func TestTodoReviewReusesIndependentEvidenceAfterReload(t *testing.T) {
 		t.Fatalf("verifier spoof was not rejected: %v", err)
 	}
 	delete(probe, "verifier_id")
+	for _, field := range []string{"policy", "result", "proof"} {
+		value := probe[field]
+		delete(probe, field)
+		if _, err := runJSON(t, s, "conv1", "task_review", args); err == nil || !strings.Contains(err.Error(), field) {
+			t.Fatalf("missing %s: %v", field, err)
+		}
+		probe[field] = value
+	}
+	if len(todoNow(s, todo.ID).Supervision.CriterionEvidence) != 0 {
+		t.Fatal("incomplete probe persisted")
+	}
 	if result, err := runJSON(t, s, "conv1", "task_review", args); err != nil || !strings.Contains(result, "Recorded verification") {
 		t.Fatalf("record: %s, %v", result, err)
 	}

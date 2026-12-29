@@ -1,8 +1,6 @@
 package agyruntime
 
 import (
-	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -10,12 +8,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// The CLI also works on its own: a timer it armed fires, a command it left in the background ends, another
-// conversation writes to it. That work is a turn of the session like any other (turn.woke): it has a phase and calls
-// that run, and its row says that no message started it (Session.WokeByTask). It has no prompt, so no reply ends it:
-// the usage of its last model step does, once nothing runs in front of the agent and it stays quiet (releaseWake), and
-// silence does when that usage never comes (silentWake). A message sent meanwhile takes the work into its own turn
-// (prompt).
+// A wake is a turn without an input cursor. A detached result starts it
+// before the CLI writes or calls anything. It ends with its last model step,
+// cancellation, or a fault if the server never follows up.
 
 // wakeSilence ends such a turn once nothing of it has arrived for this long and nothing runs in front of the agent.
 const wakeSilence = 10 * time.Minute
@@ -24,38 +19,54 @@ const wakeSilence = 10 * time.Minute
 // agy goes on seconds later (5 s seen) from one that only thought.
 const wakeThinking = 10 * time.Second
 
-// wakeLocked is the turn the CLI is at on its own on server n: the open one, or a new one that update u begins
-// (opened), else nil. Work begins with what the model writes or calls, or with the end of a call that ran behind the
-// agent; after a Stop, what the CLI still says belongs to the work that was stopped. r.mu is held.
-func (r *Runtime) wakeLocked(id string, n *native, u acp.SessionUpdate) (t *turn, opened bool) {
-	if t = r.wakes[id]; t != nil {
-		if t.n != n {
-			return nil, false
-		}
-		return t, false
+// wakeLocked keeps a detached result on its server across the prompt boundary.
+// A prompt can still be settling when the result arrives. The first model step
+// consumes it, in that prompt, a new owner's prompt, or the wake itself.
+func (r *Runtime) wakeLocked(s *row, n *native, prompt *turn, result *liveCall, planner bool) *turn {
+	id := s.SessionID
+	if r.natives[id] != n || r.stopped[id] {
+		return prompt
 	}
-	// Only the session's own server begins work, never one released or replaced that still says something.
-	if r.natives[id] != n || r.stopped[id] || r.sessions[id].ActiveTurn != nil {
-		return nil, false
+	w := r.wakes[id]
+	if prompt != nil && planner {
+		r.dropWakeLocked(id)
+		return prompt
 	}
-	switch u.Kind {
-	case acp.UpdateAgentChunk, acp.UpdateThoughtChunk:
-	case acp.UpdateToolCall:
-		if childConversation(u.ToolCallID) != "" {
-			return nil, false // a subagent's own work: the row lists the subagent as running
+	if w == nil {
+		if result == nil && (!planner || s.ActiveTurn != nil) {
+			return prompt
 		}
-	case acp.UpdateToolCallUpdate:
-		if u.Status != acp.ToolCompleted && u.Status != acp.ToolFailed || !r.liveLocked(id).behind(u.ToolCallID) {
-			return nil, false
+		w = newTurn(n, nil)
+		w.silent = time.AfterFunc(wakeSilence, func() { r.silentWake(id, w) })
+		r.wakes[id] = w
+		if s.ActiveTurn == nil {
+			s.WokeByTask, s.TurnErrorCode, s.TurnError, s.TurnErrorKind = true, "", "", ""
 		}
-	default:
-		return nil, false
+	} else if result != nil || planner || w.generation != awaitingPlanner {
+		w.silent.Reset(wakeSilence)
 	}
-	t = newTurn(n, nil)
-	t.woke = true
-	t.silent = time.AfterFunc(wakeSilence, func() { r.silentWake(id, t) })
-	r.wakes[id] = t
-	return t, true
+	if result != nil {
+		w.generation = awaitingPlanner
+		// Results can coalesce. A call from an earlier input cannot
+		// replace the active prompt's claim on this wake.
+		if result.owner == s.ActiveTurn {
+			w.source = result.owner
+		}
+	} else if planner && w.generation == awaitingPlanner {
+		w.generation, w.source = awaitingUsage, nil
+	}
+	if prompt != nil {
+		return prompt
+	}
+	return w
+}
+
+// wakeDoneLocked requires evidence from the wake's own model step. The
+// CLI can answer a held prompt before its last text has a usage report.
+func (r *Runtime) wakeDoneLocked(id string, w *turn) bool {
+	work := r.liveLocked(id)
+	return (w.generation == usageReported || w.open && w.generation != awaitingPlanner) &&
+		!work.runsInFront(w.calls) && len(work.children) == 0 && !r.hasPendingInteractionLocked(id)
 }
 
 // releaseWake ends a turn of the CLI's own that stayed quiet after the usage of its last model step, or after a
@@ -67,8 +78,7 @@ func (r *Runtime) releaseWake(id string, t *turn) {
 		return
 	}
 	t.quiet = nil
-	work := r.liveLocked(id)
-	if t.generation != usageReported && !t.holding || work.runsInFront(t.calls) || len(work.children) != 0 || r.hasPendingInteractionLocked(id) {
+	if !r.wakeDoneLocked(id, t) {
 		r.mu.Unlock()
 		return
 	}
@@ -77,22 +87,40 @@ func (r *Runtime) releaseWake(id string, t *turn) {
 	after()
 }
 
-// silentWake ends a turn of the CLI's own that has said nothing for wakeSilence while nothing runs in front of the
-// agent: the usage that would have ended it never came.
+// silentWake distinguishes a missing usage report from a result the model
+// never acted on. Only the latter leaves an unobserved turn.
 func (r *Runtime) silentWake(id string, t *turn) {
 	r.mu.Lock()
 	if r.wakes[id] != t {
 		r.mu.Unlock()
 		return
 	}
-	if r.liveLocked(id).runsInFront(t.calls) || r.hasPendingInteractionLocked(id) {
+	// Only the input that launched the detached work shares its timeout.
+	var held *turn
+	if p := r.activePromptLocked(id, t.n); p != nil && p.cursor == t.source {
+		held = p
+	}
+	work := r.liveLocked(id)
+	if work.runsInFront(t.calls) || r.hasPendingInteractionLocked(id) ||
+		held != nil && (work.runsInFront(held.calls) || len(work.children) != 0) {
 		t.silent.Reset(wakeSilence)
 		r.mu.Unlock()
 		return
 	}
-	after := r.endWakeLocked(id, false, nil)
+	var failure *turnFailure
+	if t.generation == awaitingPlanner {
+		failure = unobservedTurn()
+	}
+	if held != nil {
+		held.closed = true
+	}
+	after := r.endWakeLocked(id, false, failure)
 	r.mu.Unlock()
 	r.cfg.Logf("agy: %s: ended the turn the CLI started, which said nothing for %s", id, wakeSilence)
+	if held != nil {
+		r.finishTurn(id, held, acp.PromptResponse{StopReason: agyEngine.Lifecycle.FinishSignal}, nil)
+		return
+	}
 	after()
 }
 
@@ -107,11 +135,10 @@ func (r *Runtime) endWakeLocked(id string, cancelled bool, failure *turnFailure)
 	r.dropWakeLocked(id)
 	now := time.Now().UTC()
 	current := r.sessions[id]
-	work := r.liveLocked(id)
-	if work.settle(now, cancelled) {
-		r.applyWorkLocked(&current, work)
-	}
 	if current.ActiveTurn == nil {
+		if work := r.liveLocked(id); work.settle(now, cancelled) {
+			r.applyWorkLocked(&current, work)
+		}
 		if running(current) {
 			current.Status = proto.StatusIdle
 		}
@@ -132,7 +159,9 @@ func (r *Runtime) endWakeLocked(id string, cancelled bool, failure *turnFailure)
 		r.sessions[id] = current
 	}
 	return func() {
-		r.closeTurnInteractions(id)
+		if current.ActiveTurn == nil {
+			r.closeTurnInteractions(id)
+		}
 		r.publish()
 		if r.cfg.OnTurnCompleted != nil && !cancelled && (failure == nil || failure.Kind == proto.TurnErrorUsageLimit) {
 			r.cfg.OnTurnCompleted(r.ctx, current.Launcher)
@@ -140,12 +169,11 @@ func (r *Runtime) endWakeLocked(id string, cancelled bool, failure *turnFailure)
 	}
 }
 
-// answeredWakeLocked ends the turn the CLI is at on its own when it answers a prompt whose turn was released: it held
-// that prompt open for all it still ran, so all of it is over. A newer prompt of the server holds that instead, and a
-// connection that closed is watchNative's to settle.
+// answeredWakeLocked accepts only the answer of the prompt still held for
+// this work. A closed connection belongs to watchNative.
 func (r *Runtime) answeredWakeLocked(id string, t *turn, resp acp.PromptResponse, err error) (after func()) {
 	w := r.wakes[id]
-	if w == nil || w.n != t.n || errors.Is(err, acp.ErrClosed) || slices.ContainsFunc(r.turns[id], func(other *turn) bool { return other.n == t.n }) {
+	if w == nil || w.n != t.n || t.n.held != t.cursor || !r.wakeDoneLocked(id, w) {
 		return func() {}
 	}
 	var failure *turnFailure
@@ -156,16 +184,12 @@ func (r *Runtime) answeredWakeLocked(id string, t *turn, resp acp.PromptResponse
 	return r.endWakeLocked(id, resp.StopReason == acp.StopCancelled, failure)
 }
 
-// resumeWakeLocked gives the work a refused prompt's turn had taken over back to the turn of the CLI's own, which
-// goes on: the CLI did not take the message. s is the session's row with that input retired.
-func (r *Runtime) resumeWakeLocked(s *row, refused *turn) {
-	wake := refused.took
-	wake.calls, wake.generation = refused.calls, refused.generation
-	wake.silent.Reset(wakeSilence)
-	r.wakes[s.SessionID] = wake
+func (s *row) showWake(wake *turn) {
 	s.Status, s.WokeByTask = proto.StatusWorking, true
 	phase := proto.TurnPhaseThinking
-	if len(wake.calls) != 0 {
+	if wake.open {
+		phase = proto.TurnPhaseResponding
+	} else if len(wake.calls) != 0 {
 		phase = proto.TurnPhaseExecuting
 	}
 	s.SetTurnPhase(phase, "")

@@ -43,15 +43,21 @@ func Transcript(head string, items []proto.Item, linkToItem func(string) string,
 
 // JoinTranscript is head and blocks, keeping the newest TranscriptMaxBytes.
 func JoinTranscript(head string, blocks []string) string {
+	text, _ := JoinTranscriptWithCut(head, blocks)
+	return text
+}
+
+// JoinTranscriptWithCut also reports whether the transcript lost its beginning.
+func JoinTranscriptWithCut(head string, blocks []string) (string, bool) {
 	out := head + "\n\n" + strings.Join(blocks, "")
 	if len(out) > TranscriptMaxBytes {
 		start := len(out) - TranscriptMaxBytes
 		for start < len(out) && !utf8.RuneStart(out[start]) {
 			start++
 		}
-		out = "…(earlier part cut)\n" + out[start:]
+		return "…(earlier part cut)\n" + out[start:], true
 	}
-	return out
+	return out, false
 }
 
 // formatTextBlock is one message, cut to maxRunes (0: whole); cut reports whether it was.
@@ -134,14 +140,14 @@ func FinalReply(items []proto.Item, preview string) (text, id string) {
 	return StripInputControls(all), ""
 }
 
-// TranscriptFinalReplyBlocks returns the text of the newest assistant reply, each message cut to maxRunes (0: whole),
-// and how many were cut.
+// TranscriptFinalReplyBlocks returns the newest assistant reply and counts blocks
+// clipped by the source or the local rune limit (0 for no local limit).
 func TranscriptFinalReplyBlocks(items []proto.Item, linkToItem func(string) string, maxRunes int) (blocks []string, cut int) {
 	reply, _ := newestReply(items)
 	for _, it := range reply {
 		block, clipped := formatTextBlock(it, linkToItem, maxRunes)
 		blocks = append(blocks, block)
-		cut += btoi(clipped)
+		cut += btoi(clipped || it.FullSize > 0)
 	}
 	return blocks, cut
 }

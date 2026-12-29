@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import feedSamples from "../../../spec/fixtures/wire/feed.json";
 import { setPairedToken } from "./api";
-import { getFeedState, loadFeed, type FeedItem, type TaskPlan } from "./feed";
-import { resetManagerChoice } from "./manager-choice";
+import { FEED_WINDOW_FEATURE, getFeedState, loadFeed, loadFeedNotices, loadOlderFeed, lookupDispatchFeed, type FeedItem, type TaskPlan } from "./feed";
+import { noteConversation, resetManagerChoice } from "./manager-choice";
 import { READ_RETRIES } from "./read-retry";
-import { connect, flushPushes, markConversationDeleted, reset } from "./store";
+import { connect, flushPushes, getState, markConversationDeleted, reset } from "./store";
 
 const conversation = "feed-event-chat";
 const at = "2026-11-11T08:00:00Z";
@@ -58,6 +59,7 @@ beforeEach(() => {
 
 afterEach(() => {
   reset();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -118,6 +120,225 @@ it("keeps newer WebSocket rows and plans through snapshot continuation and takes
   expect(queries.map((query) => query.get("cursor"))).toEqual([null, "next-page", null]);
   expect(new Date(queries[2].get("since") ?? "").getTime()).toBe(Date.parse(at) - 1);
   expect(getFeedState().feeds[conversation]?.map((row) => row.id)).toEqual(["progress", "same-time-followup", "clock-ahead"]);
+});
+
+async function openWindow() {
+  Object.assign(getState(), { features: [FEED_WINDOW_FEATURE] });
+  const requests: { query: URLSearchParams; signal?: AbortSignal | null; reply: (response: Response) => void }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const path = new URL(url, "http://example.test");
+    if (!path.pathname.endsWith("/feed")) return Response.json({});
+    const pending = deferred<Response>();
+    requests.push({ query: path.searchParams, signal: init?.signal, reply: pending.resolve });
+    return pending.promise;
+  }));
+  const opening = loadFeed(conversation);
+  requests.shift()!.reply(Response.json({ items: [{ ...item, id: "head" }], order: "desc", next_cursor: "older" }));
+  await opening;
+  return requests;
+}
+
+const saved = { ...item, kind: "plan", ref: plan.id, after_seq: 9, body: { plan } };
+const live = { ...saved, after_seq: undefined, body: { text: "Live revision" } };
+const stalePage = { items: [saved], plans: { [plan.id]: plan }, next_cursor: "" };
+
+function pushRevision() {
+  FeedSocket.latest.push({ type: "assistant_feed", item: live });
+  FeedSocket.latest.push({ type: "task_plan", plan: { ...plan, state: "dismissed" } });
+}
+
+it("keeps a push over a standalone older page and takes only its missing anchor", async () => {
+  const requests = await openWindow();
+  const reading = loadOlderFeed(conversation, Date.parse(at));
+  pushRevision();
+  requests[0].reply(Response.json({ ...stalePage, order: "desc" }));
+  await reading;
+  expect(getFeedState().plans[plan.id].state).toBe("dismissed");
+  expect(getFeedState().feeds[conversation]).toContainEqual({ ...live, after_seq: 9 });
+});
+
+it("keeps each overlapping reader's pushes after catch-up finishes, without borrowing lookup coverage", async () => {
+  const requests = await openWindow();
+  const older = loadOlderFeed(conversation, Date.parse(at));
+  const catchUp = loadFeed(conversation);
+  const dispatch = lookupDispatchFeed(conversation, { planId: plan.id });
+  const notices = loadFeedNotices(conversation);
+  pushRevision();
+  const notice = { ...item, id: "notice", body: { text: "Live notice" }, after_seq: 0 };
+  FeedSocket.latest.push({ type: "assistant_feed", item: notice });
+
+  requests[1].reply(Response.json(stalePage));
+  await catchUp;
+  requests[3].reply(Response.json({ items: [{ ...notice, body: {}, after_seq: 4 }], next_cursor: "ignored" }));
+  await notices;
+  expect(getFeedState().feeds[conversation]).toContainEqual(notice);
+  requests[2].reply(Response.json({ items: [saved, { ...item, id: "future", at: "2027-01-01T00:00:00Z" }], plans: stalePage.plans }));
+  expect(await dispatch).toEqual({ ...live, after_seq: 9 });
+  expect(getFeedState().plans[plan.id].state).toBe("dismissed");
+  requests[0].reply(Response.json({ ...stalePage, order: "desc" }));
+  await older;
+  expect(getFeedState().feeds[conversation]).toContainEqual({ ...live, after_seq: 9 });
+  expect(getFeedState().plans[plan.id].state).toBe("dismissed");
+
+  const next = loadFeed(conversation);
+  expect(Date.parse(requests[4].query.get("since")!)).toBe(Date.parse(at) - 1);
+  requests[4].reply(Response.json(stalePage));
+  await next;
+  expect(getFeedState().plans[plan.id].state).toBe("started");
+});
+
+it("drops a previous manager's readers and starts the replacement without its cursor", async () => {
+  noteConversation(conversation, "first");
+  const requests = await openWindow();
+  const reads = [loadOlderFeed(conversation, Date.parse(at)), loadFeed(conversation), lookupDispatchFeed(conversation, { planId: plan.id })];
+  noteConversation(conversation, "second");
+  const next = loadFeed(conversation);
+  expect(requests.slice(0, 3).map((r) => r.signal?.aborted)).toEqual([true, true, true]);
+  expect(requests[3]?.query.get("order")).toBe("desc");
+  requests[3].reply(Response.json({ order: "desc", ...stalePage, items: [item] }));
+  await next;
+  for (const request of requests.slice(0, 3)) request.reply(Response.json(stalePage));
+  expect(await Promise.all(reads)).toEqual([undefined, undefined, undefined]);
+  expect(getFeedState().plans[plan.id].manager).toBe("second");
+  expect(getFeedState().feeds[conversation]).toContainEqual(item);
+});
+
+it("discards a dispatch reply when a push identifies a different manager", async () => {
+  const requests = await openWindow();
+  const dispatch = lookupDispatchFeed(conversation, { planId: plan.id });
+  FeedSocket.latest.push({ type: "task_plan", manager: "second", plan: { ...plan, state: "dismissed" } });
+  requests[0].reply(Response.json(stalePage));
+  expect(await dispatch).toBeUndefined();
+  expect(getFeedState().plans[plan.id]).toMatchObject({ state: "dismissed", manager: "second" });
+  expect(getFeedState().feeds[conversation].map((it) => it.id)).toEqual(["head"]);
+});
+
+it("keeps a push from the conversation's own manager before the roster has identified it", async () => {
+  const delayed = deferred<Response>();
+  vi.stubGlobal("fetch", vi.fn(() => delayed.promise));
+  const reading = loadFeed(conversation);
+  FeedSocket.latest.push({ type: "assistant_feed", manager: "remote", item: live });
+  delayed.resolve(Response.json({ items: [saved], next_cursor: "" }));
+  await reading;
+  expect(getFeedState().feeds[conversation]).toEqual([{ ...live, after_seq: 9 }]);
+});
+
+it.each(["push", "transcript"])("finishes the initial load under the manager learned during the read (%s)", async (source) => {
+  const delayed = deferred<Response>();
+  const owners: (string | null)[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    owners.push(new Headers(init?.headers).get("X-Persona-Manager"));
+    return owners.length === 1 ? delayed.promise : Response.json({ items: [item], next_cursor: "" });
+  }));
+  const reading = loadFeed(conversation);
+  FeedSocket.latest.push({ type: "task_plan", manager: "remote", plan: { ...plan, state: "dismissed" } });
+  if (source === "transcript") await loadOlderFeed(conversation, Date.parse(at));
+  delayed.resolve(Response.json(stalePage));
+  await reading;
+  expect(owners).toEqual([null, "remote"]);
+  expect(getFeedState().feeds[conversation]).toEqual([item]);
+  expect(getFeedState().plans[plan.id]).toMatchObject({ manager: "remote", state: "dismissed" });
+});
+
+it("protects each destination in a mixed legacy page, including matching ids in different conversations", async () => {
+  const mixed = deferred<Response>();
+  const own = deferred<Response>();
+  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(mixed.promise).mockReturnValueOnce(own.promise));
+  const other = { ...item, conversation: "other" };
+  const first = loadFeed(other.conversation);
+  const second = loadFeed(conversation);
+  pushRevision();
+  mixed.resolve(Response.json({ items: [other, saved], plans: stalePage.plans }));
+  await first;
+  expect(getFeedState().feeds[other.conversation]).toEqual([other]);
+  expect(getFeedState().feeds[conversation]).toEqual([{ ...live, after_seq: 9 }]);
+  expect(getFeedState().plans[plan.id].state).toBe("dismissed");
+  own.resolve(Response.json(stalePage));
+  await second;
+  expect(getFeedState().feeds[conversation]).toEqual([{ ...live, after_seq: 9 }]);
+});
+
+it("resolves the owner again when a scheduled retry starts", async () => {
+  vi.useFakeTimers();
+  const owners: (string | null)[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (!url.includes("/feed")) return Response.json({});
+    owners.push(new Headers(init?.headers).get("X-Persona-Manager"));
+    return owners.length === 1 ? Response.json({ error: "offline" }, { status: 503 }) : Response.json({ items: [item] });
+  }));
+  await loadFeed(conversation);
+  FeedSocket.latest.push({ type: "task_plan", manager: "remote", plan });
+  await vi.runAllTimersAsync();
+  expect(owners).toEqual([null, "remote"]);
+  expect(getFeedState().feeds[conversation]).toEqual([item]);
+});
+
+it.each(["before", "during"])("reopens the window when ownership changes %s a standalone older read", async (when) => {
+  vi.useFakeTimers();
+  const requests = await openWindow();
+  const replies = [
+    { items: [{ ...item, id: "new-head" }], order: "desc", next_cursor: "remote-page" },
+    { items: [item], order: "desc", next_cursor: "" },
+  ];
+  const urls: URLSearchParams[] = [];
+  const changeOwner = () => {
+    noteConversation(conversation, "remote");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("X-Persona-Manager")).toBe("remote");
+      urls.push(new URL(url, "http://example.test").searchParams);
+      return Response.json(replies.shift());
+    }));
+  };
+  if (when === "before") changeOwner();
+  const reading = loadOlderFeed(conversation, Date.parse(at));
+  if (when === "during") {
+    changeOwner();
+    requests[0].reply(Response.json(stalePage));
+  }
+  await reading;
+  // Opening the replacement window starts its first older page in the background.
+  await vi.advanceTimersByTimeAsync(0);
+  expect(urls.map((q) => q.get("cursor") ?? q.get("order"))).toEqual(["desc", "remote-page"]);
+  expect(getFeedState().plans[plan.id]).toBeUndefined();
+  expect(getFeedState().feeds[conversation]).toContainEqual(item);
+});
+
+it("keeps the newest body when an older request settles after a fresh lookup", async () => {
+  const requests = await openWindow();
+  const older = loadOlderFeed(conversation, Date.parse(at));
+  pushRevision();
+  const dispatch = lookupDispatchFeed(conversation, { planId: plan.id });
+  const current = { ...saved, after_seq: 0, body: { text: "Revision after the push" } };
+  requests[1].reply(Response.json({ items: [current] }));
+  expect(await dispatch).toEqual(current);
+  requests[0].reply(Response.json(stalePage));
+  await older;
+  expect(getFeedState().feeds[conversation]).toContainEqual(current);
+});
+
+it.each(["credential switch", "deletion"])("cancels older and targeted reads on %s", async (operation) => {
+  const requests = await openWindow();
+  const reads = [loadOlderFeed(conversation, Date.parse(at)), lookupDispatchFeed(conversation, { planId: plan.id }), loadFeedNotices(conversation)];
+  if (operation === "credential switch") setPairedToken("another-credential");
+  else markConversationDeleted("example", conversation);
+  for (const request of requests) request.reply(Response.json(stalePage));
+  expect(await Promise.all(reads)).toEqual([undefined, undefined, undefined]);
+  expect(requests.map((r) => r.signal?.aborted)).toEqual([true, true, true]);
+  expect(getFeedState().feeds[conversation]).toBeUndefined();
+  expect(getFeedState().plans[plan.id]).toBeUndefined();
+});
+
+it("replays a legacy server feed behind an updated socket receipt", async () => {
+  const { input } = feedSamples.find((s) => s.name === "feed_answered_items")!;
+  const row = input.items[0];
+  const delayed = deferred<Response>();
+  vi.stubGlobal("fetch", vi.fn(() => delayed.promise));
+  const reading = loadFeed(row.conversation);
+  const revised = { ...row, body: { answer: "Updated" } };
+  FeedSocket.latest.push({ type: "assistant_feed", item: revised });
+  delayed.resolve(Response.json(input));
+  await reading;
+  expect(getFeedState().feeds[row.conversation]).toEqual([revised, ...input.items.slice(1)]);
 });
 
 it("resumes a bounded read from the same cursor and retains pushes while that snapshot is paused", async () => {

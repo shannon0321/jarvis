@@ -78,6 +78,7 @@ type liveCall struct {
 	status     string
 	startedAt  time.Time
 	background bool
+	owner      *turnCursor // input that launched this call, nil for autonomous work
 	receipt    turnmodel.MCPReceipt
 	outputSeen bool
 	timer      string // the timer this schedule call armed
@@ -184,6 +185,7 @@ func (w *liveWork) compact() {
 }
 
 type toolUpdateResult struct {
+	wake        *liveCall
 	changed     bool
 	liveChanged bool
 	receipt     proto.Item
@@ -346,7 +348,7 @@ func (w *liveWork) bindSubagentOutput(spawn *subagentSpawn, u acp.SessionUpdate,
 }
 
 // tool applies a tool call update and reports whether the session's work changed.
-func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
+func (w *liveWork) tool(u acp.SessionUpdate, now time.Time, owner *turnCursor) toolUpdateResult {
 	before := w.seq
 	// A subagent's calls show that it runs; its commands and tools are its own.
 	if child := childConversation(u.ToolCallID); child != "" {
@@ -355,10 +357,10 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 	}
 	call := w.calls[u.ToolCallID]
 	if call == nil {
-		call = &liveCall{startedAt: now}
-		w.calls[u.ToolCallID] = call
 		// A command that runs while the agent moves on was sent to the background.
-		w.background(now, u.ToolCallID)
+		w.background(now, nil)
+		call = &liveCall{startedAt: now, owner: owner}
+		w.calls[u.ToolCallID] = call
 	}
 	call.name = cmp.Or(u.Name, call.name)
 	if u.Title != nil && *u.Title != "" {
@@ -392,7 +394,7 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 	}
 	_ = json.Unmarshal(call.input, &input)
 	finished := call.status == acp.ToolCompleted || call.status == acp.ToolFailed
-	liveChanged := false
+	var res toolUpdateResult
 	switch call.name {
 	case "invoke_subagent":
 		spawn := w.subagentCalls[u.ToolCallID]
@@ -403,16 +405,15 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 		}
 		spawn.name = cmp.Or(input.Role, input.ToolSummary, spawn.name)
 		spawn.agentType = cmp.Or(input.TypeName, spawn.agentType)
-		if w.bindSubagentOutput(spawn, u, finished && call.status == acp.ToolCompleted, now) {
-			liveChanged = true
-		}
+		res.liveChanged = w.bindSubagentOutput(spawn, u, finished && call.status == acp.ToolCompleted, now)
 	case "schedule":
 		// The call runs for as long as its timer does: it ends when the timer fires or is cancelled.
 		switch handle := agy.BackgroundResult(toolText(u)); {
 		case call.timer == "" && len(call.input) != 0 && (handle != "" || call.status == acp.ToolInProgress):
 			call.timer = cmp.Or(handle, u.ToolCallID)
 			w.schedule(call.timer, call.input, now, now)
-		case finished && handle == "":
+		case finished && handle == "" && call.timer != "":
+			res.wake = call
 			w.endTimer(call.timer, proto.TaskStatusCompleted, now)
 		}
 	case "send_message":
@@ -432,6 +433,7 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 		}
 	case "run_command":
 		if finished && call.background {
+			res.wake = call
 			task := w.command(u.ToolCallID, call)
 			task.Status, task.ExitCode = proto.TaskStatusCompleted, commandExit(u.RawOutput)
 			if call.status == acp.ToolFailed || task.ExitCode != nil && *task.ExitCode != 0 {
@@ -440,7 +442,6 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 			w.record(workEvent{item: proto.Item{TS: now, Text: strings.Clone(textfmt.Clip(toolText(u), 4096))}, task: &task})
 		}
 	}
-	res := toolUpdateResult{liveChanged: liveChanged}
 	if !call.background && call.name != "schedule" {
 		doing := agy.ToolActivity(call.name, call.input, call.title, call.kind)
 		if !finished {
@@ -482,9 +483,9 @@ func (w *liveWork) tool(u acp.SessionUpdate, now time.Time) toolUpdateResult {
 	return res
 }
 
-// background marks the commands still running, other than except, as
-// background tasks and reports whether any was.
-func (w *liveWork) background(now time.Time, except string) bool {
+// A prompt reply detaches only its own commands. A new model step leaves
+// all running commands behind.
+func (w *liveWork) background(now time.Time, owner *turnCursor) bool {
 	before := w.seq
 	for _, id := range slices.Sorted(func(yield func(string) bool) {
 		for id := range w.calls {
@@ -494,7 +495,7 @@ func (w *liveWork) background(now time.Time, except string) bool {
 		}
 	}) {
 		call := w.calls[id]
-		if id == except || call.background || call.name != "run_command" || call.status != acp.ToolInProgress {
+		if owner != nil && call.owner != owner || call.background || call.name != "run_command" || call.status != acp.ToolInProgress {
 			continue
 		}
 		call.background = true
@@ -517,17 +518,11 @@ func (w *liveWork) runsInFront(calls map[string]bool) bool {
 	return false
 }
 
-// behind reports a call that runs behind the agent, whose end starts work of the CLI's own: a timer, or a command
-// sent to the background.
-func (w *liveWork) behind(id string) bool {
-	call := w.calls[id]
-	return call != nil && (call.name == "schedule" || call.background)
-}
-
-// holdsPrompt reports that all the CLI still runs is behind the agent: timers
-// and background commands. It keeps a prompt open for them after its reply.
-func (w *liveWork) holdsPrompt() bool {
-	held := false
+// holdsPromptLocked reports that only detached work or its result is
+// keeping the prompt open after the model's reply.
+func (r *Runtime) holdsPromptLocked(id string) bool {
+	w := r.liveLocked(id)
+	held := r.wakes[id] != nil
 	for _, call := range w.calls {
 		if call.status == acp.ToolCompleted || call.status == acp.ToolFailed {
 			continue
@@ -574,7 +569,7 @@ func (w *liveWork) settle(now time.Time, cancelled bool) bool {
 		}
 		clear(w.calls)
 	} else {
-		w.background(now, "")
+		w.background(now, nil)
 		for id, call := range w.calls {
 			// A finished prompt has no foreground work. Keep terminal calls for late receipts.
 			if !call.background && call.name != "schedule" && call.status != acp.ToolCompleted {

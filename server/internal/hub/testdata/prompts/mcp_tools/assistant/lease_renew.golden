@@ -1,6 +1,6 @@
 {
   "name": "lease_renew",
-  "description": "Extend this session's held lease by its original TTL. If it has expired, acquire a fresh lease before using the resource again.",
+  "description": "Pass only lease_id (the returned id) to renew your held lease for its original TTL. Acquire again after expiry.",
   "input_schema": {
     "type": "object",
     "properties": {

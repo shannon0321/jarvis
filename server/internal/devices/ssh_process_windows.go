@@ -9,15 +9,24 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// stopSSHProcessTree also works after ssh exited, when taskkill /T can no longer find its descendants from the root.
+type sshProcesses struct {
+	kill        func(int) error
+	descendants func(int) ([]int, error)
+}
+
+func systemSSHProcesses() sshProcesses {
+	return sshProcesses{kill: osproc.Kill, descendants: sshDescendants}
+}
+
+// stop also works after ssh exited, when taskkill /T can no longer find its descendants from the root.
 // Parent ids remain in the Windows process snapshot, so kill ssh first and then walk what it left behind. Repeating
 // the snapshot catches a descendant forked during the first pass.
-func stopSSHProcessTree(pid int) error {
-	if err := osproc.Kill(pid); err != nil {
+func (p sshProcesses) stop(pid int) error {
+	if err := p.kill(pid); err != nil {
 		return err
 	}
 	for round := 0; ; round++ {
-		descendants, err := sshDescendants(pid)
+		descendants, err := p.descendants(pid)
 		if err != nil {
 			return err
 		}
@@ -28,16 +37,16 @@ func stopSSHProcessTree(pid int) error {
 			return fmt.Errorf("ssh descendants of process %d are still running", pid)
 		}
 		for _, child := range descendants {
-			if err := osproc.Kill(child); err != nil {
+			if err := p.kill(child); err != nil {
 				return err
 			}
 		}
 	}
 }
 
-// sweepSSHProcessTree checks once more after Wait, including any child created while cancellation was in progress.
-func sweepSSHProcessTree(pid int) {
-	_ = stopSSHProcessTree(pid)
+// sweep checks once more after Wait, including any child created while cancellation was in progress.
+func (p sshProcesses) sweep(pid int) {
+	_ = p.stop(pid)
 }
 
 func sshDescendants(root int) ([]int, error) {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -178,6 +179,20 @@ func TestStallWatchWakesTheSupervisorPastItsCheckForALostWorkerAndEscalatesToMai
 	s.superviseWatch(ctx, now.Add(supervision.StallRecoverWithin+2*time.Minute))
 	if _, ok := s.supervise.stalls.Of(todo.ID); ok {
 		t.Fatal("a recovered task is still stalled")
+	}
+}
+
+func TestParentCloseoutDoesNotHideALostWorker(t *testing.T) {
+	s, f, parent, worker := zeroStallTask(t)
+	child := createRequestAndPiece(t, s, "conv1", "Review", "", parent.ID, nil)
+	if _, err := s.editTodo(t.Context(), child.ID, dbTodoDoneEdit(true)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	f.setSessions(worker.MachineID, workerRow(worker, proto.StatusOffline, now.Add(-time.Minute)))
+	s.superviseWatch(t.Context(), now)
+	if _, ok := pendingFaults(s, parent.ID)[supervision.StallWorkerOffline]; !ok {
+		t.Fatalf("finished parts hid the missing worker: %+v", pendingFaults(s, parent.ID))
 	}
 }
 
@@ -594,7 +609,7 @@ func TestAStallTellsTheAppsWhenItsCardChanges(t *testing.T) {
 		current, _ := s.todoNow(todo.ID)
 		clearPending(s)
 		before, told := card(), pushes
-		s.stallWatch(t.Context(), current, []proto.Session{row}, machineSessions{}, at, func() time.Duration { return 0 }, nil)
+		s.stallWatch(t.Context(), current, []proto.Session{row}, machineSessions{}, at, func() time.Duration { return 0 }, false, false)
 		want := 0
 		if card() != before {
 			want, changes = 1, changes+1
@@ -840,9 +855,7 @@ func TestWorkingSupervisorSuppressesFalseTaskStalledAfterHotSwap(t *testing.T) {
 	}
 }
 
-// A parent goal that seats a supervisor Agent and tracks its work in open child parts has no direct workers of its own,
-// and its supervisor cannot call task_review on its own seat ("not one of your workers"). While open parts exist,
-// stallWatch must not flag the parent goal task_stalled (each open part is watched individually).
+// A parent without a direct worker is accounted for by its open parts, then by the review of those parts.
 func TestParentGoalWithOpenPartsIsNotFlaggedTaskStalled(t *testing.T) {
 	s, f := newQuietServiceOn(t, todoTestDB(t))
 	ctx := t.Context()
@@ -884,15 +897,86 @@ func TestParentGoalWithOpenPartsIsNotFlaggedTaskStalled(t *testing.T) {
 			t.Fatalf("at +%s with open child part running: parent goal marked stalled %+v", after, st)
 		}
 	}
-	// Once all child parts close, an unclosed parent goal without a check is watched normally again.
-	doneAt := now.Add(11 * time.Minute)
 	if _, err := s.editTodo(ctx, part.ID, managerstore.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
-	s.superviseWatch(ctx, doneAt)
-	s.superviseWatch(ctx, doneAt.Add(supervision.StallGrace+time.Second))
+	done := now.Add(11 * time.Minute)
+	at := done
+	s.todos.closeoutNow = func() time.Time { return at }
+	check := func(after time.Duration, wake bool) {
+		t.Helper()
+		at = done.Add(after)
+		s.superviseWatch(ctx, at)
+		if st, stalled := s.supervise.stalls.Of(parent.ID); stalled || len(pendingFaults(s, parent.ID)) != 0 {
+			t.Fatalf("at +%s closeout competed with a stall: %+v", after, st)
+		}
+		if g, ok := pendingParentCloseout(s, parent.ID); ok != wake {
+			t.Fatalf("at +%s want parent wake %v, got %+v", after, wake, g)
+		}
+	}
+	after := time.Duration(0)
+	for attempt := range parentcloseout.MaxWakes {
+		check(after, true)
+		g, _ := pendingParentCloseout(s, parent.ID)
+		clearPending(s)
+		s.wakesTold(ctx, []superviseSignal{g})
+		if attempt+1 < parentcloseout.MaxWakes {
+			check(after+60*time.Second, false)
+			check(after+90*time.Second, false)
+		}
+		after += parentcloseout.ReraiseAfter
+	}
+
+	// The final wake is still being reviewed. Only an unattended parent starts the stall grace.
+	edit := s.todos.Edit()
+	edit.Item(parent.ID).Supervision.RunStartedAt = new(at)
+	edit.Close()
+	check(after, false)
+	edit = s.todos.Edit()
+	edit.Item(parent.ID).Supervision.RunStartedAt = nil
+	edit.Close()
+	s.superviseWatch(ctx, at)
+	s.superviseWatch(ctx, at.Add(supervision.StallGrace-time.Nanosecond))
+	if got := pendingFaults(s, parent.ID); len(got) != 0 {
+		t.Fatalf("before the unattended grace elapsed: %+v", got)
+	}
+	s.superviseWatch(ctx, at.Add(supervision.StallGrace))
 	if got := pendingFaults(s, parent.ID)[supervision.FaultTaskStalled]; got.Todo != parent.ID {
-		t.Fatalf("after last child part closed with parent left open: want task_stalled, got %+v", pendingFaults(s, parent.ID))
+		t.Fatalf("unattended parent: want task_stalled, got %+v", pendingFaults(s, parent.ID))
+	}
+}
+
+func TestUnansweredParentCloseoutEscalatesWithoutAReviewLedger(t *testing.T) {
+	s, f, parent, parts := seatRequest(t, todoTestDB(t), "Check")
+	_, lead := attach(t, s, f, parent.ID)
+	ctx := t.Context()
+	freezeDigestTimers(ctx, s)
+	leadAccepts(t, s, lead, parts[0].ID)
+	if todoNow(s, parent.ID).Supervision != nil {
+		t.Fatal("the parent must have a supervisor without a ledger")
+	}
+	at := time.Now()
+	s.todos.closeoutNow = func() time.Time { return at }
+	for range parentcloseout.MaxWakes {
+		s.sweepParentCloseout(ctx)
+		g, ok := pendingParentCloseout(s, parent.ID)
+		if !ok {
+			t.Fatal("expected a parent review request")
+		}
+		clearPending(s)
+		s.wakesTold(ctx, []superviseSignal{g})
+		at = at.Add(parentcloseout.ReraiseAfter)
+	}
+	f.setSessions(lead.MachineID, workerRow(lead, proto.StatusIdle, at))
+	s.superviseWatch(ctx, at)
+	s.superviseWatch(ctx, at.Add(supervision.StallGrace))
+	if _, ok := pendingFaults(s, parent.ID)[supervision.FaultTaskStalled]; !ok {
+		t.Fatal("unanswered review did not reach the stall watch")
+	}
+	clearPending(s)
+	s.superviseWatch(ctx, at.Add(supervision.StallRecoverWithin))
+	if g := pendingFaults(s, parent.ID)[supervision.FaultTaskStalled]; !g.SupervisorUp || g.To != "conv1" || todoNow(s, parent.ID).DoneAt != nil {
+		t.Fatalf("expected an open parent escalated to Main: %+v", g)
 	}
 }
 

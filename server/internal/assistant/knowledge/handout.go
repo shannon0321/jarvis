@@ -175,21 +175,18 @@ func (h Handout) CatalogIDs() []string {
 	return ids
 }
 
-// Receipt says which rules and L1 catalog pages went along with a task, for task_plan's answer; "" when none apply.
-func (h Handout) Receipt() string {
+// RulesReceipt identifies the rules shared by tasks independently of their catalog pages.
+func (h Handout) RulesReceipt() string {
 	if h.Unread {
 		return prompts.RenderRulesReceipt(prompts.RulesReceipt{Unread: true})
 	}
-	if len(h.Rules) == 0 && len(h.Catalog) == 0 {
+	if len(h.Rules) == 0 {
 		return ""
 	}
 	return prompts.RenderRulesReceipt(prompts.RulesReceipt{
-		Count:        len(h.Rules),
-		Left:         h.Left,
-		Scope:        h.scope(),
-		Names:        h.Names(),
-		CatalogCount: len(h.Catalog),
-		Catalog:      h.CatalogIDs(),
+		Left:  h.Left,
+		Scope: h.scope(),
+		Names: h.Names(),
 	})
 }
 

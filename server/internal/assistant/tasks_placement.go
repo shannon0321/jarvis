@@ -761,7 +761,7 @@ func (s *Service) planRules(ctx context.Context, tasks []PlanTask) {
 	for i := range tasks {
 		if t := &tasks[i]; !s.isWorkMachine(t.Machine) {
 			h := s.knowledge.Handout(ctx, s.taskPlace(*t))
-			t.StandingRepos, t.Rules, t.Catalog, t.rulesReceipt = h.Repos, h.Names(), h.CatalogIDs(), h.Receipt()
+			t.StandingRepos, t.Rules, t.Catalog, t.rulesReceipt = h.Repos, h.Names(), h.CatalogIDs(), h.RulesReceipt()
 		}
 	}
 }

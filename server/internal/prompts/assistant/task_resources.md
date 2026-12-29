@@ -1,4 +1,4 @@
-Obtain these named resource leases before using the resources. Use lease_acquire and stop the turn if queued. Persona resumes the session on a grant or timeout. Renew leases while needed and release them when finished. Acquire multiple leases in key order.
+Acquire in key order with lease_acquire(key, mode). If state is waiting, end the turn until grant or timeout. Use only when held. Use the returned id as lease_id in lease_renew(lease_id) and lease_release(lease_id). Set ttl_seconds only at acquisition. Renew while needed and release when done.
 {{range .}}
 - {{ctx .Key}} ({{.Mode}})
 {{- end}}

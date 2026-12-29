@@ -114,6 +114,7 @@ func TestEachTaskIsHandedTheOwnersRulesOfItsRepository(t *testing.T) {
 	raw := mustMarshalJSON(t, map[string]any{"tasks": []map[string]any{
 		{"title": "Fix the crash", "prompt": "Fix the sidebar crash.", "machine": "box", "cwd": "/work/persona", "done_when": []string{"Tests pass"}},
 		{"title": "Handler", "prompt": "Change the handler in billing_server.", "machine": "box", "cwd": "/work", "done_when": []string{"PR open"}},
+		{"title": "Audit layout", "prompt": "Inspect the navigation.", "machine": "box", "cwd": "/work/persona", "done_when": []string{"Findings reported"}},
 	}})
 	res, err := s.toolTaskPlanFrom(t.Context(), "server", "conv1", raw)
 	if err != nil {
@@ -126,10 +127,15 @@ func TestEachTaskIsHandedTheOwnersRulesOfItsRepository(t *testing.T) {
 			t.Errorf("receipt lacks %q:\n%s", want, receipt)
 		}
 	}
-	waitFor(t, "both starts", func() bool { return len(f.started()) == 2 })
+	ids := workReceipt(t, "task_plan", res).TodoIDs
+	if len(ids) != 3 || !strings.Contains(receipt, "For "+ids[0]+", "+ids[2]+", ") || strings.Count(receipt, "simplicity-first, sidebar") != 1 {
+		t.Fatalf("missing shared rule membership: %s", receipt)
+	}
+	waitFor(t, "all starts", func() bool { return len(f.started()) == 3 })
 	for _, start := range f.started() {
 		prompt, _ := start["prompt"].(string)
 		cwd, _ := start["cwd"].(string)
+		t.Logf("assembled worker message: %d bytes", len(prompt))
 		role, _, found := strings.Cut(prompt, "</persona-context>")
 		if !found || !strings.HasPrefix(role, `<persona-context kind="conversation-role">`) || !strings.Contains(role, standing) {
 			t.Fatalf("%s: no rules in the role block:\n%s", cwd, prompt)

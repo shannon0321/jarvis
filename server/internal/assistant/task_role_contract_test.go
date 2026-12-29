@@ -127,9 +127,9 @@ func TestTaskPlanRoleContractLegacyStoredPlanStartAndRetry(t *testing.T) {
 	s, f, st := roleContractStoredService(t)
 	now := time.Now().UTC()
 	legacyJSON := json.RawMessage(`[{"title":"Legacy worker","prompt":"Start and retry the old stored task","machine":"box","cwd":"/code/app","readonly":false,"permission":"bypassPermissions","done_when":["old plan starts and retries"]}]`)
-	if err := st.CreateTaskPlan(ctx, managerstore.TaskPlanRow{
+	if err := st.CreateTaskPlanWithTodos(ctx, managerstore.TaskPlanRow{
 		ID: "plan_legacy_without_role", Conversation: "conv1", Tasks: legacyJSON, State: planOpen, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
+	}, managerstore.TaskPlanTree{}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := s.loadPlan(ctx, "plan_legacy_without_role")

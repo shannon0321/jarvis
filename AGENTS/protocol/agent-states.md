@@ -215,7 +215,7 @@ A long-running process started in the background (such as a dev server) keeps th
 ### Background workflows and Monitor
 
 Claude Code's Workflow tool runs a multi-agent script in the background; the turn ends right away and is woken again by the notification that it finished (`<task-notification>`). Monitor works the same way, waking it when an event arrives.
-They count as background work just like background commands: the Agent is Working, the "done" push is held back, and to-do receipts, completion judgment and auto-close all wait for them to end. Once a notification wakes the main session, the end of that turn is judged as usual.
+They count as background work just like background commands: the Agent is Working, the "done" push is held back, and to-do receipts and completion checks wait for them to end. Once a notification wakes the main session, the end of that turn is judged as usual.
 
 - **Where it's read from**: the Workflow tool result in the transcript, "Workflow launched in background. Task ID: … Run ID: wf_…" (`turn_duration`'s `pendingWorkflowCount` also says some are running),
   and Monitor's "Monitor started (task …, expires in 30m …)". The end is the notification for the same task id (with `<status>`) or `TaskStop`. node's background scan reads the whole transcript, so nothing is missed by only reading the tail.

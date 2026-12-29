@@ -1,6 +1,6 @@
 Queued {{len .Tasks}} task(s) for dispatch:
 {{- $agent := false}}
-{{range .Tasks}}- {{.Title}}{{if .Error}} on {{.Machine}}: dispatch failed: {{.Error}}{{else}} → todo {{.TodoID}} on {{.Machine}} ({{if .WaitingOn}}waiting_on: {{join .WaitingOn ", "}}{{else if .Away}}queued: {{.Away}} is offline, it goes by itself once that is back{{else}}dispatching{{end}}){{.Parent}}{{with .Phase}} [phase {{.}}]{{end}}{{with .Unenforced}} (not held by capability: {{join . ", "}}){{end}}{{if .PreviousLaunchUnconfirmed}}. The previous launch was unconfirmed. Check the computer for a late agent. Persona will not repeat the previous launch automatically.{{end}}{{with .Rules}}. {{.}}{{end}}
+{{range .Tasks}}- {{.Title}}{{if .Error}} on {{.Machine}}: dispatch failed: {{.Error}}{{else}} → todo {{.TodoID}} on {{.Machine}} ({{if .WaitingOn}}waiting_on: {{join .WaitingOn ", "}}{{else if .Away}}queued: {{.Away}} is offline, it goes by itself once that is back{{else}}dispatching{{end}}){{.Parent}}{{with .Phase}} [phase {{.}}]{{end}}{{with .Unenforced}} (not held by capability: {{join . ", "}}){{end}}{{if .PreviousLaunchUnconfirmed}}. The previous launch was unconfirmed. Check the computer for a late agent. Persona will not repeat the previous launch automatically.{{end}}{{with .Catalog}}. {{len .}} catalog page{{if ne (len .) 1}}s{{end}} ({{join . ", "}}){{end}}
 {{- if .Agent}} Agent {{.Agent}} {{if .Joins}}joins the Agents at work on it{{else if .WaitingOn}}takes it after that{{else if .Resumed}}is resumed for it{{else}}takes it{{end}}.
 {{- else if .Follows}} Its brief points to {{.Follows}}, on the same subject.
 {{- end}}
@@ -11,5 +11,6 @@ Queued {{len .Tasks}} task(s) for dispatch:
 {{- end}}
 {{- if .Pending}} The request's supervisor Agent is pending.{{ $agent = true }}{{end}}
 {{- end}}
+{{end}}{{range $rules, $ids := .RuleSets}}For {{join $ids ", "}}, {{$rules}}.
 {{end}}{{template "tools/dispatch_receipt" .Plan}}
 {{- if $agent}} A supervisor Agent checks and closes ordinary subtasks assigned to it. You close the request and subtasks that declared an irreversible action or wait for the user.{{end}}{{.Parents}}

@@ -1,6 +1,6 @@
 {
   "name": "watch_register",
-  "description": "Register a condition, then finish the turn unless state is already matched. Persona wakes once on match, change, or timeout. Keep webhook URLs private.",
+  "description": "Register a condition. To cancel, pass the returned id as watch_id. Unless already matched, end the turn until Persona wakes you on match, change or timeout. Keep webhook URLs private.",
   "input_schema": {
     "type": "object",
     "properties": {

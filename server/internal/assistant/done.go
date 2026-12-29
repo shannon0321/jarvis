@@ -20,15 +20,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
 
-// Closing a finished task (#1092). When a task's agents have all stopped and its receipt
-// went out, the judge model reads the task's title, the prompt it was handed out with and what its agents said last,
-// and only "done" closes the todo (done_by auto, with why). Anything else — not finished, waiting on someone,
-// needing the user, unsure, no model, a model error, an agent whose turn the model service cut off (#1516) — leaves
-// it open. A todo the user reopened is not closed again by the same stretch of work. A supervised task (supervise.go)
-// is not closed at all: finished, it waits for its supervisor's review. While assistant.done_needs_delivery is on (off
-// by default), done also needs the work live and checked (or nothing to ship): one its Agent reported held at a PR,
-// merged or off by default stays open as undelivered (delivery.go). Every verdict is kept on the todo as its
-// check (task_check.go), so an open task can say why it is not done.
+// Completion checks record what the agents delivered and any remaining work. An explicit decision
+// by a reviewer or owner closes the task.
 
 const (
 	verdictDone      = "done"
@@ -431,38 +424,9 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 	}
 	if t.Supervision == nil {
 		if _, reporting := s.reporterOf(ctx, t.Origin); reporting {
-			// An active reporting conversation deliberately keeps its task unsupervised (#12152): preserve its ordinary
-			// quiet completion instead of attaching main here. Other legacy unsupervised tasks join main below (#5732).
-			// judgeTaskDoneWith suppresses WouldClose for universal review; this legacy route alone restores main's verdict.
-			c.WouldClose = c.Verdict == verdictDone
+			// A reporting conversation already receives its worker's results. Keep the check without
+			// taking ownership away from that conversation.
 			s.turnJudged(ctx, t.ID, c, err, "")
-			if err != nil {
-				if !ai.IsPaused(err) {
-					s.logf("task %s: done judge: %v (left open)", t.ID, err)
-				}
-				return
-			}
-			if !c.WouldClose {
-				s.logf("task %s: not closed: %s (%s)", t.ID, c.Verdict, c.Reason)
-				return
-			}
-			reason := c.Reason
-			if reason == "" {
-				reason = mc(s.lang(ctx), doneReasonFallback)
-			}
-			if !worked {
-				work = t.CreatedAt
-			}
-			ok, err := s.finishCurrentTask(ctx, t.ID, reason, work)
-			switch {
-			case err != nil:
-				s.logf("task %s: auto done: %v", t.ID, err)
-			case ok:
-				s.logf("task %s: done (auto): %s", t.ID, reason)
-				s.taskClosedReport(t, reason)
-			default:
-				s.logf("task %s: changed while judged: left as it is", t.ID)
-			}
 			return
 		}
 		// Tasks created before universal supervision still join the main conversation instead of being closed (#5732).
@@ -533,9 +497,6 @@ func (s *Service) doneCheckRoute() {
 			return
 		}
 		c.Skip = cmp.Or(c.Skip, s.doneSkip(t, work, worked))
-		if c.Skip != "" {
-			c.WouldClose = false
-		}
 		applied := false
 		if apply && c.Skip == "" {
 			since := work

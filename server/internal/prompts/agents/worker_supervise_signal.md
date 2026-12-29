@@ -7,7 +7,7 @@
 {{- else if eq .Kind "check_due"}}
 - `check_due`: follow up on the reason you set this check. For ongoing work only, schedule the next check with `task_review(wait: {in, summary})` or `agent_send` with `next_check_in`. The owner reads the summary as your conclusion: one sentence in their language, what you found and what comes next.
 {{- else if eq .Kind "parent_closeout"}}
-- `parent_closeout`: verify the closed pieces against the parent criteria and record your review with `task_review`.
+- `parent_closeout`: plan remaining work or submit the finished goal to Main with `task_review`.
 {{- else if eq .Kind "accepted"}}
 - `accepted`: the to-do ended. Stop. Persona handles closeout.
 {{- end}}

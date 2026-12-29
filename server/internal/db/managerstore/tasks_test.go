@@ -296,3 +296,36 @@ func TestCompareTaskQueueStartsFromNone(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskPlanTreeRollsBackWhenLastChildFails(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	now := time.Now().UTC()
+	p := TaskPlanRow{ID: "plan", Conversation: "chat", State: "started", Tasks: json.RawMessage("[]"), CreatedAt: now, UpdatedAt: now}
+	tree := TaskPlanTree{}
+	for _, link := range [][2]string{{"goal", ""}, {"topic", "goal"}, {"first", "topic"}, {"second", "topic"}} {
+		tree.Rows = append(tree.Rows, TodoRow{ID: link[0], Title: link[0], PartOf: link[1], CreatedAt: now, UpdatedAt: now})
+	}
+	last := &tree.Rows[3]
+	last.ID = "first"
+	if err := d.CreateTaskPlanWithTodos(ctx, p, tree); err == nil {
+		t.Fatal("duplicate last child was accepted")
+	}
+	if _, err := d.TaskPlan(ctx, p.ID); !errors.Is(err, ErrTaskPlanNotFound) {
+		t.Fatalf("partially committed plan: %v", err)
+	}
+	if rows, err := d.ListTodos(ctx); err != nil || len(rows) != 0 {
+		t.Fatalf("partially committed tree: %v, %v", rows, err)
+	}
+	last.ID = "second"
+	tree.Moves = []TaskPlanMove{{ID: "missing", PartOf: "topic"}}
+	if err := d.CreateTaskPlanWithTodos(ctx, p, tree); !errors.Is(err, ErrTodoChanged) {
+		t.Fatalf("missing reused child: %v", err)
+	}
+	tree.Moves = nil
+	if err := d.CreateTaskPlanWithTodos(ctx, p, tree); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := d.ListTodos(ctx); err != nil || len(rows) != 4 {
+		t.Fatalf("committed tree: %v, %v", rows, err)
+	}
+}

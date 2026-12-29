@@ -458,8 +458,8 @@ func (h supervisionLeaderReports) ReportRoute(ctx context.Context, machine, sess
 		return supervision.LeaderReportRoute{}, errors.New("your task has no available conversation above it for review")
 	}
 	r := supervision.LeaderReportRoute{Task: t.ID, Conversation: to, Machine: lead.MachineID, Session: lead.SessionID, LinkedAt: lead.LinkedAt}
-	if p := t.Supervision.Parking(); p != nil {
-		r.ParkReviewer = p.Reviewer
+	if p := t.Supervision.Parking(); p != nil && p.Reviewer == to {
+		r.ParkReason = p.Reason
 	}
 	return r, nil
 }
@@ -528,8 +528,9 @@ func (h supervisionLeaderReports) OpenEscalation(ctx context.Context, r supervis
 	return nil
 }
 
-func (h supervisionLeaderReports) QueueReport(g supervision.Signal) {
-	h.s.signal(superviseSignal(g))
+func (h supervisionLeaderReports) QueueReport(g supervision.Signal) error {
+	h.s.restoreSupervisePending(context.Background())
+	return h.s.queueSignal(superviseSignal(g))
 }
 
 // openTodoEscalation is the open question t's supervisor Agent raised about it, and who asked (Todo.OpenQuestion).
@@ -625,9 +626,6 @@ func (s *Service) supervisorRoute(g superviseSignal) (lead TodoAgent, dest taskl
 		return TodoAgent{}, "", false
 	}
 	dest = signalRoute(g)
-	if g.Kind == sigParentCloseout && !s.agentSupervised(t) { // a request with nothing of its own to check
-		dest = taskleader.ToMain
-	}
 	lead, attached := todoSupervisorAgent(t)
 	if !attached && s.agentSupervised(t) {
 		lead, _, ok = s.leaderSupervisor(t)
@@ -1095,7 +1093,7 @@ func (s *Service) supervisorMayContinue(t Todo, root, caller string) bool {
 }
 
 func (s *Service) resolveSupervisorPlanGroup(ctx context.Context, scoped *supervisorPlan, root, group string) (taskParent, error) {
-	parent, err := s.resolveTaskGroup(ctx, scoped.origin, root, group)
+	parent, err := s.resolveTaskGroup(ctx, scoped.origin, taskParent{id: root}, group)
 	if err == nil && parent.title == "" {
 		if t, _ := s.todoNow(parent.id); !s.supervisorMayWrite(t, scoped.root, scoped.caller) {
 			return taskParent{}, fmt.Errorf("group %s is outside your supervision seat: %w", parent.id, errLeaderScope)

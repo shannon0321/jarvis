@@ -141,18 +141,26 @@ func (p Page) Render(q Query, head, observed string, link func(id string) string
 	if p.Partial {
 		prefix = fmt.Sprintf("partial: true\nhistory: %s\n", p.History)
 	}
-	if q.Since == nil && q.Mode == textfmt.ModeFinalReply && q.Scope.Bound() && !q.Full && !p.Partial && !p.MoreAfter && p.History != "" {
-		blocks, _ := BlocksWithOptions(p.Items, Options{Mode: q.Mode, Full: true, IncludeToolOutput: q.IncludeToolOutput}, link)
-		version := q.Scope.Sign("reply", p.History, Turns(q.Turns), blocks)
-		if len(blocks) > 0 && version != "" {
+	var whole string
+	if q.Since == nil && q.Mode == textfmt.ModeFinalReply && q.Scope.Bound() && !q.windowed() && !p.Partial && !p.MoreAfter && p.History != "" {
+		blocks, sourceCuts := BlocksWithOptions(p.Items, Options{Mode: q.Mode, Full: true, IncludeToolOutput: q.IncludeToolOutput}, link)
+		var cut bool
+		if q.Full {
+			whole, cut = textfmt.JoinTranscriptWithCut(head, blocks)
+		}
+		if len(blocks) > 0 && sourceCuts == 0 && !cut {
+			version := q.Scope.Sign("reply", p.History, Turns(q.Turns), blocks)
 			prefix += "reply_version: " + version + "\n"
-			if q.ReplyVersion == version {
+			if !q.Full && q.ReplyVersion == version {
 				return "unchanged: true\n" + prefix + head + "\n" + observed
 			}
 		}
 	}
 	if q.ReplyVersion != "" {
 		prefix += "refresh: reply or read scope changed, incomplete page or full read\n"
+	}
+	if whole != "" {
+		return prefix + whole + observed
 	}
 	if q.windowed() {
 		blocks, _ := BlocksWithOptions(p.Items, Options{Mode: q.Mode, Full: true, IncludeToolOutput: q.IncludeToolOutput}, link)

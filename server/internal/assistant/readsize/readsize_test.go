@@ -7,6 +7,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/readview"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 func TestFitTailKeepsNewestWholeBlocks(t *testing.T) {
@@ -338,5 +339,71 @@ func TestBriefReadsTheLastReplyAlone(t *testing.T) {
 		if asked, whole := render(c.q); asked != c.asked || whole != c.whole {
 			t.Errorf("%+v: question shown %v, reply whole %v", c.q, asked, whole)
 		}
+	}
+}
+
+func TestWholeReplyVersionReducesRepeatBytes(t *testing.T) {
+	t.Parallel()
+	var book readview.Book
+	q := Query{Brief: true, Full: true, Scope: book.Bind(t.Context(), "reader", "agent")}
+	reply := strings.Repeat("Verified the output.\n", 200)
+	page := Page{History: "h", ToSeq: new(1), Items: []proto.Item{{Kind: proto.KindText, Role: "assistant", Text: reply, Seq: 1}}}
+	first := page.Render(q, "head", "", nil)
+	_, tail, ok := strings.Cut(first, "reply_version: ")
+	version, _, _ := strings.Cut(tail, "\n")
+	if !ok || version == "" || !strings.Contains(first, strings.TrimSpace(reply)) {
+		t.Fatalf("missing version or incomplete reply (%d bytes): %.130s", len(first), first)
+	}
+	check := Query{Scope: q.Scope, ReplyVersion: version}
+	repeat := page.Render(check, "head", "", nil)
+	before := len(first) - len("reply_version: "+version+"\n")
+	t.Logf("agent_read repeat: full %d bytes, version check %d bytes", before, len(repeat))
+	if !strings.HasPrefix(repeat, "unchanged: true") || len(repeat) >= before {
+		t.Fatal(repeat)
+	}
+	q.ReplyVersion = version
+	if full := page.Render(q, "head", "", nil); !strings.Contains(full, strings.TrimSpace(reply)) || !strings.Contains(full, "reply_version: "+version) {
+		t.Fatal("version suppressed explicit full read")
+	}
+	check.Scope = book.Bind(t.Context(), "other", "agent")
+	if strings.Contains(page.Render(check, "head", "", nil), "unchanged: true") {
+		t.Fatal("receipt escaped its reader")
+	}
+	for _, window := range []Query{{MaxChars: 80}, {Offset: new(1)}, {Since: new(0)}} {
+		window.Scope, window.Brief, window.Full = q.Scope, true, true
+		if strings.Contains(page.Render(window, "head", "", nil), "reply_version:") {
+			t.Fatal("paged read issued a reply version")
+		}
+	}
+	page.Items[0].Text = strings.Repeat("x", textfmt.TranscriptMaxBytes)
+	if got := page.Render(q, "head", "", nil); !strings.Contains(got, "earlier part cut") || strings.Contains(got, "reply_version:") {
+		t.Fatal("a clipped full read cannot acknowledge the whole reply")
+	}
+	page.Items[0].Text = reply
+	page.MoreAfter = true
+	if strings.Contains(page.Render(q, "head", "", nil), "reply_version:") {
+		t.Fatal("unfinished page issued a reply version")
+	}
+}
+
+func TestWholeReplyVersionRequiresCompleteSelectedItems(t *testing.T) {
+	t.Parallel()
+	var book readview.Book
+	q := Query{Scope: book.Bind(t.Context(), "reader", "agent"), Brief: true, Full: true}
+	page := Page{History: "h", ToSeq: new(1), Items: []proto.Item{{Kind: proto.KindText, Role: "assistant", Seq: 1, Text: strings.Repeat("x", 24<<10)}}}
+	_, tail, _ := strings.Cut(page.Render(q, "head", "", nil), "reply_version: ")
+	q.ReplyVersion, _, _ = strings.Cut(tail, "\n")
+	page.Items[0].FullSize = 30 << 10
+	for _, full := range []bool{true, false} {
+		q.Full = full
+		if got := page.Render(q, "head", "", nil); strings.Contains(got, "reply_version:") || strings.Contains(got, "unchanged: true") {
+			t.Fatalf("source-truncated reply acknowledged (full=%t): %.150s", full, got)
+		}
+	}
+	page.Items = append(page.Items, proto.Item{Kind: proto.KindText, Role: "assistant", Seq: 2, Text: "Finished"})
+	page.ToSeq = new(2)
+	q.Full = true
+	if got := page.Render(q, "head", "", nil); !strings.Contains(got, "reply_version:") || !strings.Contains(got, "Finished") {
+		t.Fatalf("earlier truncation suppressed a whole reply: %s", got)
 	}
 }

@@ -43,12 +43,6 @@ func parseFeedCursor(raw, conversation string) (feedCursor, error) {
 	return c, nil
 }
 
-// feedPageStore is optional so legacy Store implementations retain their original
-// Feed behavior. Explicit pagination needs a store with this bounded query.
-type feedPageStore interface {
-	FeedPage(context.Context, string, time.Time, time.Time, time.Time, string, int) ([]managerstore.FeedRow, error)
-}
-
 type feedPageFilteredStore interface {
 	FeedPageFiltered(context.Context, string, managerstore.FeedPageOptions) ([]managerstore.FeedRow, error)
 }
@@ -73,50 +67,35 @@ func feedRowItem(row managerstore.FeedRow) FeedItem {
 	return FeedItem{ID: row.ID, Conversation: row.Conversation, At: row.At, Kind: row.Kind, Ref: row.Ref, Body: row.Body, AfterSeq: row.AfterSeq}
 }
 
-// pagedFeed preserves since and until across every page. The cursor advances by
+// pagedFeedWith preserves since and until across every page. The cursor advances by
 // (at,id), never by since: old updates may fill an entire first page.
-func (s *Service) pagedFeed(ctx context.Context, conversation string, since time.Time, cursor string) ([]FeedItem, string, error) {
-	items, next, _, err := s.pagedFeedWith(ctx, conversation, feedPageQuery{Since: since, Cursor: cursor})
-	return items, next, err
-}
-
 func (s *Service) pagedFeedWith(ctx context.Context, conversation string, q feedPageQuery) ([]FeedItem, string, bool, error) {
-	limit := q.Limit
-	if limit <= 0 || limit > feedPage {
-		limit = feedPage
-	}
-	c := feedCursor{Version: 1, Conversation: conversation, Since: q.Since, Until: decisionNow(), Desc: q.Desc, Kinds: q.Kinds, Limit: limit}
+	c := feedCursor{Version: 1, Conversation: conversation, Since: q.Since, Until: decisionNow(), Desc: q.Desc, Kinds: q.Kinds, Limit: q.Limit}
 	if q.Cursor != "" {
 		var err error
 		c, err = parseFeedCursor(q.Cursor, conversation)
 		if err != nil {
 			return nil, "", false, err
 		}
-		if c.Limit > 0 {
-			limit = c.Limit
-		} else {
-			limit = feedPage
-		}
+	}
+	if c.Limit <= 0 || c.Limit > feedPage {
+		c.Limit = feedPage
 	}
 	var items []FeedItem
 	if st := s.store(); st != nil {
-		var rows []managerstore.FeedRow
-		var err error
-		if fs, ok := st.(feedPageFilteredStore); ok {
-			rows, err = fs.FeedPageFiltered(ctx, conversation, managerstore.FeedPageOptions{
-				Since:    c.Since,
-				Until:    c.Until,
-				CursorAt: c.AfterAt,
-				CursorID: c.AfterID,
-				Kinds:    c.Kinds,
-				Desc:     c.Desc,
-				Limit:    limit + 1,
-			})
-		} else if ps, ok := st.(feedPageStore); ok && !c.Desc && len(c.Kinds) == 0 {
-			rows, err = ps.FeedPage(ctx, conversation, c.Since, c.Until, c.AfterAt, c.AfterID, limit+1)
-		} else {
+		fs, ok := st.(feedPageFilteredStore)
+		if !ok {
 			return nil, "", false, errors.New("feed pagination requires a compatible store")
 		}
+		rows, err := fs.FeedPageFiltered(ctx, conversation, managerstore.FeedPageOptions{
+			Since:    c.Since,
+			Until:    c.Until,
+			CursorAt: c.AfterAt,
+			CursorID: c.AfterID,
+			Kinds:    c.Kinds,
+			Desc:     c.Desc,
+			Limit:    c.Limit + 1,
+		})
 		if err != nil {
 			return nil, "", false, err
 		}
@@ -152,8 +131,8 @@ func (s *Service) pagedFeedWith(ctx context.Context, conversation string, q feed
 		})
 	}
 	next := ""
-	if len(items) > limit {
-		items = items[:limit]
+	if len(items) > c.Limit {
+		items = items[:c.Limit]
 		last := items[len(items)-1]
 		c.AfterAt, c.AfterID = last.At, last.ID
 		raw, _ := json.Marshal(c)

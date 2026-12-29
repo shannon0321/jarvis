@@ -36,9 +36,46 @@ type FeedRow struct {
 	Body         json.RawMessage `json:"body"`
 }
 
+// TaskPlanTree contains every row and link change admitted with a grouped plan.
+type TaskPlanTree struct {
+	Rows  []TodoRow
+	Moves []TaskPlanMove
+}
+
+// TaskPlanMove links an existing task from its checked parent to its place in the plan.
+type TaskPlanMove struct {
+	ID, From, PartOf string
+	After            []string
+}
+
 func (d *Store) CreateTaskPlan(ctx context.Context, p TaskPlanRow) error {
-	_, err := d.Exec(ctx, `INSERT INTO task_plans (id, conversation, tasks, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-		p.ID, p.Conversation, p.Tasks, p.State, p.CreatedAt, p.UpdatedAt)
+	return d.CreateTaskPlanWithTodos(ctx, p, TaskPlanTree{})
+}
+
+// CreateTaskPlanWithTodos commits the plan and its complete initial tree before dispatch.
+func (d *Store) CreateTaskPlanWithTodos(ctx context.Context, p TaskPlanRow, tree TaskPlanTree) error {
+	err := d.Transaction(ctx, func(tx *db.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO task_plans (id, conversation, tasks, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`,
+			p.ID, p.Conversation, p.Tasks, p.State, p.CreatedAt, p.UpdatedAt); err != nil {
+			return err
+		}
+		for _, row := range tree.Rows {
+			if err := CreateTodoTx(ctx, tx, row); err != nil {
+				return err
+			}
+		}
+		for _, move := range tree.Moves {
+			result, err := tx.Exec(ctx, `UPDATE todos SET part_of = $2, after_ids = $3, updated_at = $4 WHERE id = $1 AND part_of = $5`,
+				move.ID, move.PartOf, nonNilIDs(move.After), p.UpdatedAt, move.From)
+			if err != nil {
+				return err
+			}
+			if result.RowsAffected() == 0 {
+				return ErrTodoChanged
+			}
+		}
+		return nil
+	})
 	if err == nil {
 		d.planGen.Add(1)
 	}

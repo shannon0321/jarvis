@@ -8,10 +8,76 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
+	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func TestScheduledAndRoomReviewsLeaveRootDecisionsToMain(t *testing.T) {
+	for _, origin := range []string{OriginTask, OriginRoom} {
+		for _, shape := range []string{"leaf", "root", "child added during review"} {
+			t.Run(origin+"/"+shape, func(t *testing.T) {
+				ctx := t.Context()
+				st := newMemRepoStore()
+				s, f := newQuietServiceOn(t, st)
+				const owner = "side"
+				f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+					proto.Session{SessionID: owner, MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+				s.originSet(ctx, "server", owner, origin, "routine", "")
+				root := createRequestAndPiece(t, s, owner, "Verify release", "", "", nil)
+				if err := s.superviseTodo(ctx, root.ID, owner, []string{"Tests passed"}, 0, "plan"); err != nil {
+					t.Fatal(err)
+				}
+				addChild := func() {
+					child := createRequestAndPiece(t, s, owner, "Run tests", "", root.ID, nil)
+					if _, err := s.editTodo(ctx, child.ID, dbTodoDoneEdit(true)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				switch shape {
+				case "root":
+					addChild()
+				case "child added during review":
+					// Delivery is checked between admission and the ledger write.
+					bindRepos(st, root.ID, "o/r")
+					if _, err := st.SetTodoRepositoryLinks(ctx, root.ID, "repo_o_r", repository.LinksInput{Links: []repository.LinkInput{{URL: "https://github.com/o/r/issues/9"}}}); err != nil {
+						t.Fatal(err)
+					}
+					s.issueForge = testIssueState(func(context.Context, string, int) (string, error) {
+						addChild()
+						return "closed", nil
+					})
+				}
+				args := acceptEveryCriterion(todoNow(s, root.ID))
+				_, err := runJSON(t, s, owner, "task_review", args)
+				got := todoNow(s, root.ID)
+				switch shape {
+				case "leaf":
+					if err != nil || got.DoneAt == nil {
+						t.Fatalf("owner could not accept its leaf: %v", err)
+					}
+				case "child added during review":
+					if err == nil || !strings.Contains(err.Error(), "review authority changed") || got.DoneAt != nil || len(got.Supervision.Reviews) != 0 {
+						t.Fatalf("stale acceptance: closed=%v reviews=%d err=%v", got.DoneAt != nil, len(got.Supervision.Reviews), err)
+					}
+				case "root":
+					if err != nil || got.DoneAt != nil || !got.AwaitingMain() {
+						t.Fatalf("root: closed=%v awaiting Main=%v err=%v", got.DoneAt != nil, got.AwaitingMain(), err)
+					}
+					cfg := s.settings(ctx)
+					signal := s.mainCloseoutSignal(ctx, got, *got.Supervision.LastReview())
+					if s.closeoutTarget(ctx, got) != cfg.Main || s.routeTo(ctx, cfg, signal, nil) != cfg.Main || s.recheckDigestTo(ctx, cfg, signal) != cfg.Main {
+						t.Fatal("the displayed reviewer, initial delivery and queued delivery must all point to Main")
+					}
+					if _, err := runJSON(t, s, "conv1", "task_review", args); err != nil || todoNow(s, root.ID).DoneAt == nil {
+						t.Fatalf("Main could not accept the root: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
 
 func TestScheduledConversationAgentSendAndTaskPlanKeepSupervisionOutOfMain(t *testing.T) {
 	ctx := context.Background()

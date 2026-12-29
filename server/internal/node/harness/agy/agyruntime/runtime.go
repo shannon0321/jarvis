@@ -856,18 +856,9 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 // turnRefused withdraws an input the CLI did not take.
 func (r *Runtime) turnRefused(id string, cursor *turnCursor) {
 	r.mu.Lock()
-	var refused *turn
-	r.turns[id] = slices.DeleteFunc(r.turns[id], func(t *turn) bool {
-		if t.cursor == cursor {
-			refused = t
-		}
-		return t.cursor == cursor
-	})
+	r.turns[id] = slices.DeleteFunc(r.turns[id], func(t *turn) bool { return t.cursor == cursor })
 	s := r.sessions[id]
 	r.retireInputLocked(&s, cursor)
-	if refused != nil && refused.took != nil && s.ActiveTurn == nil && r.wakes[id] == nil {
-		r.resumeWakeLocked(&s, refused)
-	}
 	if err := r.persistLocked(s); err != nil {
 		r.cfg.Logf("agy: save refused turn: %v", err)
 		r.sessions[id] = s

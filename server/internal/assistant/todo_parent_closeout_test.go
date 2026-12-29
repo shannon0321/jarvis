@@ -31,44 +31,32 @@ func closeoutClock(s *Service) *time.Duration {
 	return off
 }
 
-// withOwnCriteria gives to-do id a supervision ledger, so that it is no request container.
+// withOwnCriteria gives to-do id its own acceptance criteria.
 func withOwnCriteria(s *Service, id string) {
 	todoEdit := s.todos.Edit()
 	todoEdit.Item(id).Supervision = &Supervision{Supervisor: "conv1", DoneWhen: []string{"the whole request works"}}
 	todoEdit.Close()
 }
 
-func TestGoldenParentCloseoutWakeLanguages(t *testing.T) {
-	children := []prompts.ParentCloseoutChild{
-		{ID: "todo_child_1", Title: "Implement API", PRs: []string{"https://github.com/example/app/pull/101"}},
-		{ID: "todo_child_2", Title: "Add UI tests", PRs: []string{"https://github.com/example/app/pull/102"}},
-	}
-	for _, locale := range []string{"zh-Hans", "en"} {
-		container := prompts.RenderParentCloseoutWake(prompts.ParentCloseoutWake{
-			Language: answerLanguage(locale),
-			Children: children,
-			Notes:    "Track API + UI rollout",
-		})
-		for _, want := range []string{"todo_child_1", "todo_child_2", "pull/101", "pull/102", "todo_update state done"} {
-			if !strings.Contains(container, want) {
-				t.Fatalf("%s container wake missing %q:\n%s", locale, want, container)
-			}
-		}
-		if locale == "en" {
-			golden(t, "parent_closeout_wake.container.en", container)
-		}
-	}
+func TestGoldenParentCloseoutWake(t *testing.T) {
+	golden(t, "parent_closeout_wake.container.en", prompts.RenderParentCloseoutWake(prompts.ParentCloseoutWake{
+		Children: []prompts.ParentCloseoutChild{
+			{ID: "todo_child_1", Title: "Implement API", PRs: []string{"https://github.com/example/app/pull/101"}},
+			{ID: "todo_child_2", Title: "Add UI tests", PRs: []string{"https://github.com/example/app/pull/102"}},
+			{ID: "todo_child_3", Title: "Publish preview", Cancelled: true},
+		},
+		Notes: "Track API + UI rollout",
+	}))
 }
 
 func TestParentCloseoutHooksAndPartialCompletion(t *testing.T) {
-	for _, hook := range []string{"todo_done", "task_review_accepted", "auto_done"} {
+	for _, hook := range []string{"todo_done", "task_review_accepted"} {
 		t.Run(hook, func(t *testing.T) {
 			st := &memStore{}
 			s, f := newTodoReadyService(t, st)
 			s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 			ctx := context.Background()
 
-			off := closeoutClock(s)
 			parent := createRequestAndPiece(t, s, "conv1", "Ship auth refresh", "Parent container", "", nil)
 			withOwnCriteria(s, parent.ID)
 			child1 := createRequestAndPiece(t, s, "conv1", "Backend token refresh", "", parent.ID, nil)
@@ -89,10 +77,7 @@ func TestParentCloseoutHooksAndPartialCompletion(t *testing.T) {
 					if closed, err := s.closeTodo(ctx, id, reviewClose(true, "Verified"), nil); err != nil || !closed {
 						t.Fatalf("close %s: closed=%v err=%v", id, closed, err)
 					}
-				case "auto_done":
-					if ok, err := s.autoDoneTodo(ctx, id, "Done", time.Now().Add(-time.Minute)); err != nil || !ok {
-						t.Fatalf("autoDoneTodo(%s): ok=%v err=%v", id, ok, err)
-					}
+
 				}
 			}
 
@@ -102,13 +87,7 @@ func TestParentCloseoutHooksAndPartialCompletion(t *testing.T) {
 				t.Fatal("partial completion woke the parent prematurely")
 			}
 
-			// Completing child 2 completes all part_of children -> queues exactly one parent_closeout wake.
 			complete(child2.ID)
-			if _, ok := pendingParentCloseout(s, parent.ID); ok {
-				t.Fatal("the wake went out inside the settle window")
-			}
-			*off = 2 * time.Minute
-			s.sweepParentCloseout(ctx)
 			g, ok := pendingParentCloseout(s, parent.ID)
 			if !ok {
 				t.Fatal("completing last part_of child did not queue sigParentCloseout")
@@ -136,8 +115,8 @@ func TestParentCloseoutHooksAndPartialCompletion(t *testing.T) {
 	}
 }
 
-func TestParentCloseoutSkipsActiveAgentAndCancelledOrFailedChildren(t *testing.T) {
-	t.Run("parent with active agent is skipped", func(t *testing.T) {
+func TestParentCloseoutUsesTheStateOfThePieces(t *testing.T) {
+	t.Run("the parent may have work of its own", func(t *testing.T) {
 		s, _ := newTodoReadyService(t, &memStore{})
 		s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 		ctx := context.Background()
@@ -152,8 +131,8 @@ func TestParentCloseoutSkipsActiveAgentAndCancelledOrFailedChildren(t *testing.T
 		if _, err := s.editTodo(ctx, child.ID, dbTodoDoneEdit(true)); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := pendingParentCloseout(s, parent.ID); ok {
-			t.Fatal("parent with an active Agent unexpectedly queued sigParentCloseout")
+		if _, ok := pendingParentCloseout(s, parent.ID); !ok || todoNow(s, parent.ID).DoneAt != nil {
+			t.Fatal("finishing the pieces must request review and leave the parent open")
 		}
 	})
 
@@ -270,6 +249,18 @@ func TestParentCloseoutIdempotentAcrossSweepsAndRestart(t *testing.T) {
 		t.Fatalf("new completed child set did not trigger fresh parent_closeout wake: %q", got)
 	}
 
+	// Completing the same child after reopening it starts a fresh review of the same IDs.
+	for _, done := range []bool{false, true} {
+		if _, err := s2.editTodo(ctx, c2.ID, dbTodoDoneEdit(done)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s2.sweepParentCloseout(ctx)
+	flushParentCloseoutDigest(s2)
+	if got := sendsToConversation(f2, "conv1"); len(got) != 2 || !strings.Contains(got[1], c2.Title) {
+		t.Fatalf("a prior receipt hid the reopened child's completion: %q", got)
+	}
+
 	// Closing and reopening parent resets the persisted marker so a subsequent sweep can wake if needed.
 	if _, err := s2.editTodo(ctx, parent.ID, dbTodoDoneEdit(true)); err != nil {
 		t.Fatal(err)
@@ -293,63 +284,62 @@ func closeoutFeed(t *testing.T, s *Service, conversation string) []FeedItem {
 	return items
 }
 
-func TestParentCloseoutContainerClosesItselfWithRollUp(t *testing.T) {
-	s, f := newTodoReadyService(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}})
-	f.hello.Locale = "en"
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	ctx := context.Background()
+func TestParentCloseoutWakesMainUntilExplicitCompletion(t *testing.T) {
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	ctx := t.Context()
+	holdDigests(s)
 	off := closeoutClock(s)
-
-	parent := createRequestAndPiece(t, s, "conv1", "Ship the release", "", "", nil)
-	var pieces []Todo
-	for _, title := range []string{"Backend", "Client", "Docs", "Rollback plan"} {
-		pieces = append(pieces, createRequestAndPiece(t, s, "conv1", title, "", parent.ID, nil))
+	runtimeChats(f, "conv1", "side")
+	parent := createRequestAndPiece(t, s, "side", "Ship the release", "", "", nil)
+	child := createRequestAndPiece(t, s, "conv1", "Build", "", parent.ID, nil)
+	if _, err := s.editTodo(ctx, child.ID, dbTodoDoneEdit(true)); err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range pieces[:3] {
-		if _, err := s.editTodo(ctx, c.ID, dbTodoDoneEdit(true)); err != nil {
-			t.Fatal(err)
+	if _, ok := pendingParentCloseout(s, parent.ID); !ok {
+		t.Fatal("the last child did not request immediate review")
+	}
+	for _, after := range []time.Duration{time.Minute, 90 * time.Second, 24 * time.Hour} {
+		*off = after
+		s.sweepParentCloseout(ctx)
+		if todoNow(s, parent.ID).DoneAt != nil {
+			t.Fatalf("closed automatically after %s", after)
 		}
-	}
-	// the 4/4 case: the last piece was cancelled, which no longer blocks the parent
-	if closed, err := s.closeTodo(ctx, pieces[3].ID, reviewClose(false, "not needed any more"), nil); err != nil || !closed {
-		t.Fatalf("cancel piece: closed=%v err=%v", closed, err)
-	}
-
-	s.sweepParentCloseout(ctx)
-	if got := todoNow(s, parent.ID); got.DoneAt != nil {
-		t.Fatal("the container was closed inside the settle window")
-	}
-	*off = 2 * time.Minute
-	s.sweepParentCloseout(ctx)
-	s.sweepParentCloseout(ctx)
-	got := todoNow(s, parent.ID)
-	if got.DoneAt == nil || got.DoneBy != managerstore.DoneByAuto {
-		t.Fatalf("container not closed by the hub: %+v", got)
-	}
-	for _, want := range []string{"Backend: accepted", "Docs: accepted", "Rollback plan: cancelled (not needed any more)", "3 accepted, 1 cancelled"} {
-		if !strings.Contains(got.DoneReason, want) {
-			t.Errorf("roll-up lacks %q:\n%s", want, got.DoneReason)
-		}
-	}
-	if _, ok := pendingParentCloseout(s, parent.ID); ok {
-		t.Fatal("a container raised a parent_closeout wake")
-	}
-	var receipts int
-	for _, it := range closeoutFeed(t, s, "conv1") {
-		if it.Kind == feedReceipt && it.Ref == parent.ID && strings.Contains(string(it.Body), "Ship the release") {
-			receipts++
-		}
-	}
-	if receipts != 1 {
-		t.Fatalf("owner conversation got %d closed-to-do receipts, want 1", receipts)
 	}
 	flushParentCloseoutDigest(s)
-	if got := sendsToConversation(f, "conv1"); len(got) != 0 {
-		t.Fatalf("closing a container started a model turn: %q", got)
+	if notices := supervisionTo(f, "conv1", sigParentCloseout); len(notices) != 1 || !strings.Contains(notices[0], child.Title) || len(supervisionTo(f, "side", sigParentCloseout)) != 0 {
+		t.Fatalf("expected a review only in Main: main=%q side=%q", notices, f.noticesTo("side"))
+	}
+	complete := map[string]any{"id": parent.ID, "state": "done"}
+	if _, err := runJSON(t, s, "side", "todo_update", complete); err == nil || !strings.Contains(err.Error(), "Main") || todoNow(s, parent.ID).DoneAt != nil {
+		t.Fatalf("the originating side conversation must leave root closure to Main: %v", err)
+	}
+	if _, err := runJSON(t, s, "conv1", "todo_update", complete); err != nil {
+		t.Fatal(err)
+	}
+	if cur := todoNow(s, parent.ID); cur.DoneAt == nil || cur.DoneBy != "" {
+		t.Fatalf("explicit completion: closed=%v by=%q", cur.DoneAt, cur.DoneBy)
 	}
 }
 
-func TestParentCloseoutCascadesAfterTopicDelivery(t *testing.T) {
+func TestParentCloseoutAsksAboutCancelledPiecesWithoutReleasingDependents(t *testing.T) {
+	s, f := newTodoReadyService(t, &memStore{})
+	holdDigests(s)
+	ctx := t.Context()
+	root := createRequestAndPiece(t, s, "conv1", "Release", "", "", nil)
+	child := createRequestAndPiece(t, s, "conv1", "Preview", "", root.ID, nil)
+	if closed, err := s.closeTodo(ctx, child.ID, reviewClose(false, "No longer needed"), nil); err != nil || !closed {
+		t.Fatalf("cancel piece: closed=%v err=%v", closed, err)
+	}
+	flushParentCloseoutDigest(s)
+	if notices := supervisionTo(f, "conv1", sigParentCloseout); len(notices) != 1 || !strings.Contains(notices[0], child.ID+", cancelled") {
+		t.Fatalf("expected the cancellation in the review request: %q", notices)
+	}
+	if todoNow(s, root.ID).DoneAt != nil || len(s.unaccepted(ctx, []string{root.ID}, false)) == 0 {
+		t.Fatal("a cancelled piece completed the request")
+	}
+}
+
+func TestParentCloseoutWaitsForExplicitTopicCompletion(t *testing.T) {
 	s, _ := newTodoReadyService(t, &memStore{})
 	ctx := t.Context()
 	off := closeoutClock(s)
@@ -381,6 +371,9 @@ func TestParentCloseoutCascadesAfterTopicDelivery(t *testing.T) {
 	if _, err := s.editTodo(ctx, draft.ID, dbTodoDoneEdit(true)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.editTodo(ctx, sibling.ID, dbTodoDoneEdit(true)); err != nil {
+		t.Fatal(err)
+	}
 	s.sweepParentCloseout(ctx)
 	if got := states(); got[group.ID] != parentcloseout.StateHolding || got[root.ID] != parentcloseout.StateHolding {
 		t.Fatalf("a held topic and a finished topic: %v", got)
@@ -390,88 +383,121 @@ func TestParentCloseoutCascadesAfterTopicDelivery(t *testing.T) {
 	}
 	setDelivery("live")
 	s.sweepParentCloseout(ctx)
-	g, r := todoNow(s, group.ID), todoNow(s, root.ID)
-	if g.DoneBy != managerstore.DoneByAuto || r.DoneBy != managerstore.DoneByAuto || g.DoneAt.After(*r.DoneAt) {
-		t.Fatalf("closeout order: group %v (%s), root %v (%s)", g.DoneAt, g.DoneBy, r.DoneAt, r.DoneBy)
+	if got := states(); got[group.ID] != parentcloseout.StateAwaiting || got[root.ID] != "" {
+		t.Fatalf("live delivery still needs a topic decision: %v", got)
 	}
-	if askOf(s, group.ID) != nil || askOf(s, sibling.ID) != nil || askOf(s, root.ID) == nil {
-		t.Fatal("expected one owner conclusion for the root")
+	if _, err := s.editTodo(ctx, group.ID, dbTodoDoneEdit(true)); err != nil {
+		t.Fatal(err)
+	}
+	if got := states(); got[root.ID] != parentcloseout.StateAwaiting || todoNow(s, root.ID).DoneAt != nil {
+		t.Fatalf("explicit topic completion should request root review: %v", got)
 	}
 }
 
-// P0-C1a: a supervisor Agent's row on the request is no work of the request's own (closeoutParentOf): with no ledger and
-// no working Agent besides it, the parent is still a container and closes by the hub's roll-up, with no wake.
-func TestParentCloseoutContainerWithASupervisorAgentRowStillClosesItself(t *testing.T) {
-	s, f := newTodoReadyService(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]managerstore.TaskPlanRow{}}})
-	f.hello.Locale = "en"
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	ctx := context.Background()
+func TestParentCloseoutSupervisedRootKeepsItsNextPhase(t *testing.T) {
+	s, f, settings := policyMain(t)
+	ctx := t.Context()
+	enableSupervisorDispatch(t, s, settings)
+	root := createRequestAndPiece(t, s, "conv1", "Ship the release", "", "", nil)
+	first := planWithTool(t, s, f, part(root.ID, "Audit", nil))
+	_, lead := attach(t, s, f, root.ID)
+	holdDigests(s)
 	off := closeoutClock(s)
-
-	parent := createRequestAndPiece(t, s, "conv1", "Ship the release", "", "", nil)
-	for _, title := range []string{"Backend", "Client", "Docs"} {
-		c := createRequestAndPiece(t, s, "conv1", title, "", parent.ID, nil)
-		if _, err := s.editTodo(ctx, c.ID, dbTodoDoneEdit(true)); err != nil {
-			t.Fatal(err)
-		}
+	if res := leadCall(s, lead, "task_review", acceptEveryCriterion(root)); !res.IsError {
+		t.Fatal("the supervisor submitted a goal with work still open")
 	}
-	todoEdit := s.todos.Edit()
-	todoEdit.Item(parent.ID).Agents = append(todoEdit.Item(parent.ID).Agents,
-		TodoAgent{MachineID: "box", SessionID: "supervisor-1", Source: sourceLeader, LinkedAt: time.Now(), Agent: "claude", Title: "supervisor"})
-	todoEdit.Close()
-	if p := closeoutParentOf(todoNow(s, parent.ID)); p.HasLedger || p.OwnAgent || p.HasAgent {
-		t.Fatalf("the supervisor Agent's row counts as the parent's own: %+v", p)
+	leadAccepts(t, s, lead, first.ID)
+	if todoNow(s, first.ID).DoneAt == nil {
+		t.Fatal("the supervisor did not close the last audit")
 	}
-
 	*off = 2 * time.Minute
 	s.sweepParentCloseout(ctx)
+	if cur := todoNow(s, root.ID); cur.DoneAt != nil || cur.Supervision != nil && len(cur.Supervision.DoneWhen) > 0 {
+		t.Fatalf("the root without its own criteria must stay open, closed by %q", cur.DoneBy)
+	}
+
+	flushParentCloseoutDigest(s)
+	if got := toldTo(f, lead)[root.ID+" "+sigParentCloseout]; got != 1 || len(supervisionTo(f, "conv1", sigParentCloseout)) != 0 {
+		t.Fatalf("expected one parent wake for its supervisor, got %d, Main %q", got, f.noticesTo("conv1"))
+	}
+
+	const question = "Should I dispatch the implementation phase?"
+	res := leadCall(s, lead, "report_to_supervisor", map[string]any{"kind": "question", "text": question})
+	if res.IsError {
+		t.Fatal(resultText(res))
+	}
+	flushParentCloseoutDigest(s)
+	if notices := strings.Join(f.noticesTo("conv1"), "\n"); strings.Count(notices, question) != 1 {
+		t.Fatalf("the supervisor's question must reach Main once: %q", notices)
+	}
+	if q, _ := todoNow(s, root.ID).OpenQuestion(); q == nil || q.Body != question {
+		t.Fatalf("the root lost its question: %+v", q)
+	}
+	const answer = "Proceed with implementation."
+	sent, err := s.supervisoryAction(withAgentSend(ctx, answer), "server", "conv1", lead.MachineID, lead.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.call(sent, lead.MachineID, DeviceSessionSend, sendParams(lead.SessionID, answer, false), nil); err != nil {
+		t.Fatal(err)
+	}
+	next := leadCall(s, lead, "task_plan", supervisorPlanArgs("Implementation"))
+	second := scopedDispatchChild(t, s, next, root, lead, root.ID)
+	waitFor(t, "the second phase worker", func() bool { return len(todoNow(s, second.ID).Agents) == 1 })
+	leadAccepts(t, s, lead, second.ID)
 	s.sweepParentCloseout(ctx)
-	got := todoNow(s, parent.ID)
-	if got.DoneAt == nil || got.DoneBy != managerstore.DoneByAuto || !strings.Contains(got.DoneReason, "3 accepted") {
-		t.Fatalf("container with a supervisor Agent's row not closed by the hub: %+v", got)
+	if todoNow(s, second.ID).DoneAt == nil || todoNow(s, root.ID).DoneAt != nil {
+		t.Fatal("only the second phase should be closed")
 	}
-	if _, ok := pendingParentCloseout(s, parent.ID); ok {
-		t.Fatal("it raised a parent_closeout wake instead of closing")
+	leadAccepts(t, s, lead, root.ID)
+	s.sweepParentCloseout(ctx)
+	flushParentCloseoutDigest(s)
+	if got := supervisionTo(f, "conv1", sigMainCloseout); len(got) != 1 {
+		t.Fatalf("expected one closeout request in Main: %q", got)
 	}
+	mainAcceptsVerified(t, s, root.ID)
 }
 
-func TestParentCloseoutSecondPieceInsideSettleWindow(t *testing.T) {
-	s, _ := newTodoReadyService(t, &memStore{})
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	ctx := context.Background()
-	off := closeoutClock(s)
+func TestParentCloseoutSupervisorSubmitsAnOwnerCreatedParent(t *testing.T) {
+	s, f, root, parts := seatRequest(t, todoTestDB(t), "Audit")
+	_, lead := attach(t, s, f, root.ID)
+	holdDigests(s)
+	leadAccepts(t, s, lead, parts[0].ID)
+	if todoNow(s, root.ID).Supervision != nil {
+		t.Fatal("the grouping parent already has a ledger")
+	}
+	runtimeChats(f, "conv1", "side")
+	if _, err := runJSON(t, s, "side", "todo_update", map[string]any{"id": root.ID, "state": "done"}); err == nil || !strings.Contains(err.Error(), "task_review") {
+		t.Fatalf("a side conversation could bypass the supervisor: %v", err)
+	}
+	leadAccepts(t, s, lead, root.ID)
+	mainAcceptsVerified(t, s, root.ID)
+}
 
+func TestParentCloseoutRevalidatesBeforeDelivery(t *testing.T) {
+	s, f := newTodoReadyService(t, &memStore{})
+	holdDigests(s)
+	ctx := t.Context()
 	parent := createRequestAndPiece(t, s, "conv1", "Request", "", "", nil)
-	p1 := createRequestAndPiece(t, s, "conv1", "First piece", "", parent.ID, nil)
-	if _, err := s.editTodo(ctx, p1.ID, dbTodoDoneEdit(true)); err != nil {
+	first := createRequestAndPiece(t, s, "conv1", "First piece", "", parent.ID, nil)
+	if _, err := s.editTodo(ctx, first.ID, dbTodoDoneEdit(true)); err != nil {
 		t.Fatal(err)
 	}
-	s.sweepParentCloseout(ctx) // "All 1 child to-dos are done" used to fire here
-	p2 := createRequestAndPiece(t, s, "conv1", "Second piece", "", parent.ID, nil)
-	*off = 10 * time.Minute
-	s.sweepParentCloseout(ctx)
-	if got := todoNow(s, parent.ID); got.DoneAt != nil {
-		t.Fatal("closed with a piece still open")
+	second := createRequestAndPiece(t, s, "conv1", "Second piece", "", parent.ID, nil)
+	flushParentCloseoutDigest(s)
+	if notices := sendsToConversation(f, "conv1"); len(notices) != 0 {
+		t.Fatalf("stale wake while a second piece is open: %q", notices)
 	}
-	if _, ok := pendingParentCloseout(s, parent.ID); ok {
-		t.Fatal("a wake fired with a piece still open")
-	}
-	*off = 0
-	if _, err := s.editTodo(ctx, p2.ID, dbTodoDoneEdit(true)); err != nil {
+	if _, err := s.editTodo(ctx, second.ID, dbTodoDoneEdit(true)); err != nil {
 		t.Fatal(err)
 	}
-	s.sweepParentCloseout(ctx)
-	if got := todoNow(s, parent.ID); got.DoneAt != nil {
-		t.Fatal("closed inside the settle window")
-	}
-	*off = 2 * time.Minute
-	s.sweepParentCloseout(ctx)
-	if got := todoNow(s, parent.ID); got.DoneAt == nil || !strings.Contains(got.DoneReason, "Second piece") {
-		t.Fatalf("both pieces done: parent not closed with both in its roll-up: %+v", got)
+	flushParentCloseoutDigest(s)
+	if notices := sendsToConversation(f, "conv1"); len(notices) != 1 || !strings.Contains(notices[0], second.Title) {
+		t.Fatalf("expected a wake for both pieces: %q", notices)
 	}
 }
 
-func TestParentCloseoutNonContainerWakeIsRaisedAgain(t *testing.T) {
+func TestParentCloseoutWakeIsRaisedAgain(t *testing.T) {
 	s, _ := newTodoReadyService(t, &memStore{})
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
@@ -539,7 +565,7 @@ func TestCloseoutStatesForTheView(t *testing.T) {
 		list = append(list, listedTodo{Todo: td})
 	}
 	got := s.closeoutStates(ctx, list)
-	if got[container.ID] != parentcloseout.StateClosing || got[own.ID] != parentcloseout.StateAwaiting || got[open.ID] != "" {
+	if got[container.ID] != parentcloseout.StateAwaiting || got[own.ID] != parentcloseout.StateAwaiting || got[open.ID] != "" {
 		t.Fatalf("states %v", got)
 	}
 	// Once the wakes are used up nobody is told again: the parent is unattended, no longer awaiting.
@@ -554,25 +580,6 @@ func TestCloseoutStatesForTheView(t *testing.T) {
 	s.wakesTold(ctx, []superviseSignal{{Todo: own.ID, Kind: sigParentCloseout, Key: key + "#3", To: "conv1"}})
 	if got := s.closeoutStates(ctx, list); got[own.ID] != "" {
 		t.Fatalf("every wake used up, yet still awaiting: %v", got)
-	}
-}
-
-// A piece reopened between the decision to close a container and the close leaves the parent open.
-func TestCloseContainerAbortsWhenAPieceChangedAfterTheDecision(t *testing.T) {
-	s, _ := newTodoReadyService(t, &memStore{})
-	ctx := context.Background()
-	parent := createRequestAndPiece(t, s, "conv1", "Container", "", "", nil)
-	piece := createRequestAndPiece(t, s, "conv1", "Piece", "", parent.ID, nil)
-	if _, err := s.editTodo(ctx, piece.ID, dbTodoDoneEdit(true)); err != nil {
-		t.Fatal(err)
-	}
-	children, pieces := s.closeoutPieces(parent.ID) // the decision is taken on these
-	if _, err := s.editTodo(ctx, piece.ID, dbTodoDoneEdit(false)); err != nil {
-		t.Fatal(err)
-	}
-	s.closeContainer(ctx, todoNow(s, parent.ID), children, pieces)
-	if todoNow(s, parent.ID).DoneAt != nil {
-		t.Fatal("the container was closed with a piece reopened")
 	}
 }
 

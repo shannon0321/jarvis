@@ -2,16 +2,15 @@ package prompts
 
 // ParentCloseoutChild summarizes one completed child for a parent closeout wake.
 type ParentCloseoutChild struct {
-	ID    string
-	Title string
-	PRs   []string
-	Held  string // how far its work went out when that is short of live ("" when live or nothing to ship)
+	ID        string
+	Title     string
+	Cancelled bool
+	PRs       []string
+	Held      string // how far its work went out when that is short of live ("" when live or nothing to ship)
 }
 
-// ParentCloseoutWake is the localized event-driven closeout guidance emitted when every part_of child
-// of an open parent to-do (with no active Agent) has completed (#13100).
+// ParentCloseoutWake describes the finished pieces for the parent owner.
 type ParentCloseoutWake struct {
-	Language string
 	Children []ParentCloseoutChild
 	Notes    string
 	Concern  bool // the parent is a concern: only reporting its outcome to the owner closes it

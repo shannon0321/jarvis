@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -269,16 +268,21 @@ func TestReportFromAReportingTodoRechecksReporterRegistration(t *testing.T) {
 	}
 }
 
-// The reporting exception keeps main's ordinary auto-close, while other legacy unsupervised tasks attach to main (#12152, #5732).
-func TestReportingTaskCompletionKeepsLegacyAutoClose(t *testing.T) {
-	s, _ := reportingWithTask(t)
-	todo := onlyTodo(s)
-	if todo.Supervision != nil {
-		t.Fatalf("reporting fixture gained a ledger: %+v", todo.Supervision)
+func TestReportingTaskCompletionKeepsTheCheckUntilExplicitClose(t *testing.T) {
+	s, f := reportingWithTask(t)
+	task := onlyTodo(s)
+	check := taskDoneCheck{Verdict: verdictDone, Reason: "verified", Delivery: &TodoDelivery{State: deliveryLive}}
+	s.applyTaskDone(t.Context(), task, time.Now(), true, check, nil)
+	got := todoNow(s, task.ID)
+	if got.DoneAt != nil || got.Supervision != nil || got.Check == nil || got.Check.Verdict != verdictDone ||
+		got.Delivery == nil || got.Delivery.State != deliveryLive {
+		t.Fatalf("reporting completion: closed=%v check=%+v delivery=%+v", got.DoneAt, got.Check, got.Delivery)
 	}
-	s.applyTaskDone(context.Background(), todo, time.Now(), true, taskDoneCheck{Verdict: verdictDone, Reason: "finished"}, nil)
-	got := todoNow(s, todo.ID)
-	if got.DoneAt == nil || got.DoneBy != managerstore.DoneByAuto || got.Supervision != nil {
-		t.Fatalf("reporting completion did not keep its ordinary auto-close: %+v", got)
+
+	agentStopped(f, "All checks passed.")
+	answer := doneCheck(t, s, task.ID, `{"apply":true}`)
+	got = todoNow(s, task.ID)
+	if answer.Applied == nil || !*answer.Applied || answer.WouldClose || got.DoneAt != nil || got.Supervision != nil || got.Check == nil {
+		t.Fatalf("applied check: %+v, closed=%v check=%+v", answer, got.DoneAt, got.Check)
 	}
 }

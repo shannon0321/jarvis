@@ -7,7 +7,7 @@ Hand out subtasks of your supervised request. part_of: an open parent in your tr
   "required": ["tasks"],
   "properties": {
     "part_of": {"type": "string", "description": "Open parent todo_ in your tree."},
-    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Create or reuse a root topic."},
+    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Create or reuse a topic only under your supervised top-level root."},
     "tasks": {
       "type": "array", "minItems": 1, "maxItems": 8,
       "items": {

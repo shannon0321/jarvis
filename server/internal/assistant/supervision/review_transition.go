@@ -15,9 +15,9 @@ import (
 // Manager authenticates the reviewer and takes the task's review lock. Closes: this acceptance of a supervisor Agent's
 // closes the task itself (taskleader.Acceptance).
 type ReviewAdmission struct {
-	Task, Verdict, Reviewer        string
-	Final, Hub, OpenLedger, Closes bool
-	PendingCloseout                *TaskReview
+	Task, Verdict, Reviewer            string
+	Final, Hub, OpenSupervised, Closes bool
+	PendingCloseout                    *TaskReview
 }
 
 // AdmitReview returns the delegated closeout disposition and, for a repeated
@@ -30,7 +30,7 @@ func AdmitReview(a ReviewAdmission) (submit bool, acknowledgement string, err er
 		return false, "", errors.New("only Main can close a task; report the reason to Main")
 	}
 	submit = a.Verdict == "accepted"
-	if submit && !a.OpenLedger {
+	if submit && !a.OpenSupervised {
 		return false, "", errors.New("verification needs an open supervised task")
 	}
 	if a.PendingCloseout != nil {

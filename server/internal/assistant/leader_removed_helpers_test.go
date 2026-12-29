@@ -19,7 +19,7 @@ type planMemStore struct {
 	feed  []managerstore.FeedRow
 }
 
-func (m *planMemStore) CreateTaskPlan(_ context.Context, p managerstore.TaskPlanRow) error {
+func (m *planMemStore) CreateTaskPlanWithTodos(_ context.Context, p managerstore.TaskPlanRow, _ managerstore.TaskPlanTree) error {
 	m.pmu.Lock()
 	defer m.pmu.Unlock()
 	m.plans[p.ID] = p

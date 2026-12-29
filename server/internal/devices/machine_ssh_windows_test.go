@@ -1,11 +1,22 @@
 package devices
 
-import "github.com/shannon0321/jarvis/server/internal/osproc"
-
-func proxyProcessAlive(pid int) bool {
-	return osproc.Alive(pid)
-}
-
-func killProxyProcess(pid int) {
-	_ = osproc.Kill(pid)
+func (g *fakeSSHGroup) processes() sshProcesses {
+	const proxyPID = sshPID + 1
+	return sshProcesses{
+		kill: func(pid int) error {
+			switch pid {
+			case sshPID:
+				g.parent = false
+			case proxyPID:
+				g.proxy = false
+			}
+			return nil
+		},
+		descendants: func(pid int) ([]int, error) {
+			if pid == sshPID && g.proxy {
+				return []int{proxyPID}, nil
+			}
+			return nil, nil
+		},
+	}
 }

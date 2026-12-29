@@ -594,9 +594,8 @@ type TaskEstimateEvidence = todorecord.TaskEstimateEvidence
 
 // ---- superseding ----
 
-// supersedeProblems checks each task's supersedes when a plan is made (supersedeRefusal), and that no two tasks of the
-// plan replace the same to-do.
-func (s *Service) supersedeProblems(ctx context.Context, conversation string, tasks []PlanTask) (problems []error) {
+// supersedeProblems refuses duplicate replacements and tasks that a batch both replaces and runs on.
+func (s *Service) supersedeProblems(ctx context.Context, conversation string, tasks []PlanTask, reused map[string]bool) (problems []error) {
 	seen := map[string]bool{}
 	for i, t := range tasks {
 		if t.Supersedes == "" {
@@ -605,6 +604,8 @@ func (s *Service) supersedeProblems(ctx context.Context, conversation string, ta
 		err := s.supersedeRefusal(ctx, conversation, t)
 		if seen[t.Supersedes] {
 			err = fmt.Errorf("supersedes %s: another task of this plan replaces it already", t.Supersedes)
+		} else if err == nil && reused[t.Supersedes] {
+			err = fmt.Errorf("supersedes %s: the same plan uses it as a todo_id", t.Supersedes)
 		}
 		seen[t.Supersedes] = true
 		problems = appendTaskError(problems, i, err)

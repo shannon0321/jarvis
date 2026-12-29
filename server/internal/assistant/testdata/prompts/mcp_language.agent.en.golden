@@ -122,7 +122,7 @@
   },
   {
     "name": "watch_register",
-    "description": "Register a condition, then finish the turn unless state is already matched. Persona wakes once on match, change, or timeout. Keep webhook URLs private.",
+    "description": "Register a condition. To cancel, pass the returned id as watch_id. Unless already matched, end the turn until Persona wakes you on match, change or timeout. Keep webhook URLs private.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -236,7 +236,7 @@
   },
   {
     "name": "watch_cancel",
-    "description": "Cancel one of this session's pending conditions without waking it.",
+    "description": "Pass only watch_id (the id from watch_register or watch_list) to cancel your pending watch without a wake.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -254,7 +254,7 @@
   },
   {
     "name": "lease_acquire",
-    "description": "Request a named resource for concurrent reading or exclusive writing. Use it once held. If queued, finish the turn so Persona can resume this session after the grant or deadline. Renew a held lease before its TTL expires.",
+    "description": "Acquire a named key for shared reading or exclusive writing. Use it only when held. If state is waiting, end the turn until grant or timeout. Use the returned id as lease_id for renewal or release.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -291,7 +291,7 @@
   },
   {
     "name": "lease_renew",
-    "description": "Extend this session's held lease by its original TTL. If it has expired, acquire a fresh lease before using the resource again.",
+    "description": "Pass only lease_id (the returned id) to renew your held lease for its original TTL. Acquire again after expiry.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -309,7 +309,7 @@
   },
   {
     "name": "lease_release",
-    "description": "Give up this session's grant or queue entry. The control plane attends to the next requests.",
+    "description": "Pass only lease_id (the returned id) to release your grant or queue entry.",
     "input_schema": {
       "type": "object",
       "properties": {

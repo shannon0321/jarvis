@@ -11,7 +11,7 @@ summary: Reading domains/keys, risk levels (normal/sensitive/self/secret), recei
 - `get` + `key`: reads the full current value (reading is free).
 - `set`, `add`, `remove`: apply immediately for non-secret settings and return a `receipt:` line with `key`, `before`, `after`, `applies`, and `revert_token`.
 - `revert` + `value: "<revert_token>"`: restores the prior value through the same validation checks.
-- `dry_run: true`: validates a change (including card text and role diffs) without saving; hub-owned or extension-owned settings take no dry run and return `before → after` directly.
+- `dry_run: true`: use only if `describe` offers it for the key. For `launchers` and `connections.a2a`, wait for the owner to preview the change on a card.
 
 ## Risk levels
 

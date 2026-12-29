@@ -1,6 +1,6 @@
 {
   "name": "lease_release",
-  "description": "Give up this session's grant or queue entry. The control plane attends to the next requests.",
+  "description": "Pass only lease_id (the returned id) to release your grant or queue entry.",
   "input_schema": {
     "type": "object",
     "properties": {

@@ -208,10 +208,6 @@ func TestEveryCloseEndsWhereTheTodoStood(t *testing.T) {
 			_, err := s.editTodo(t.Context(), id, managerstore.TodoEdit{Done: &done})
 			return err
 		}},
-		"by the hub": {"", func(t *testing.T, s *Service, id string) error {
-			_, err := s.autoDoneTodo(t.Context(), id, "Every piece is done", time.Now())
-			return err
-		}},
 		"accepted": {reviewAccepted, func(t *testing.T, s *Service, id string) error {
 			_, err := runJSON(t, s, "conv1", "task_review", acceptEveryCriterion(todoNow(s, id)))
 			return err

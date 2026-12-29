@@ -59,6 +59,11 @@ one transaction (`db.Close`): the row, the verdict, the ledger without a positio
 superseded to-do and the decisions nobody could act on any more. A reply says closed only when that transaction closed
 it. Reopening always starts at work. An acceptance is needed only when there is work to accept; a ledger alone is none.
 
+Finishing a turn, passing checks and finishing the last child never close a to-do. The Manager records the result
+and requests a decision from the assigned supervisor or Main. A supervisor can dispatch another phase or submit the
+parent for Main to review. Only an explicit decision closes work. The stall watch shares the parent review verdict
+and resumes once the bounded reminders end without a response.
+
 Read a hold (a question, card, watch, lease wait or pause) from the one place that owns it. It counts only while the
 to-do is open, its Agent is still assigned, and it began after that assignment and the last reopen. Never copy one into
 the ledger (`assistant/todo/holds.go`).

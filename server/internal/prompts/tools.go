@@ -90,6 +90,7 @@ type PlanReceiptTask struct {
 	Title, Machine, TodoID, Error, Phase, Parent string
 	Away                                         string // the computer of the Agent named for it, while that is away
 	Unenforced, WaitingOn                        []string
+	Catalog                                      []string
 	Rules                                        string // the owner's rules it was handed (RenderRulesReceipt)
 	PreviousLaunchUnconfirmed                    bool
 	Supervisor                                   string // current owner: self, main, agent or a conversation ID
@@ -97,6 +98,17 @@ type PlanReceiptTask struct {
 	Agent                                        string // the Agent named for it, which joins others there or is resumed for it
 	Joins, Resumed                               bool
 	Follows                                      string // the earlier to-do a new Agent's brief points to
+}
+
+// RuleSets lists the to-dos that received each set, leaving catalogs on their own rows.
+func (r PlanReceipt) RuleSets() map[string][]string {
+	sets := make(map[string][]string)
+	for _, task := range r.Tasks {
+		if task.Error == "" && task.Rules != "" {
+			sets[task.Rules] = append(sets[task.Rules], task.TodoID)
+		}
+	}
+	return sets
 }
 
 // RenderPlanReceipt is task_plan's answer once its plan is queued.

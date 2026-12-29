@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -16,6 +17,7 @@ PUBLIC_ROOT = "4aafe82d92435bf2756f73f43196d13c24a00fb7"  # the only root commit
 # Every suite is "python3 <script>": this one passes, unless FAIL names the script, and runs MEANWHILE while the web suite
 # would.
 PYTHON = """#!/bin/sh
+if [ "$1" = scripts/test/gate_lock.py ]; then exec "$PYTHON" "$@"; fi
 [ -z "$TRACE" ] || echo "$*" >>"$TRACE"
 case "$*" in
   *overlap-workers*) echo "$WORKERS"; exit 0 ;;
@@ -48,7 +50,9 @@ class Repository(unittest.TestCase):
             (programs / name).write_text(body)
             (programs / name).chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.update(WORKERS="2", REASON="concurrency", TRACE="", PATH=f"{programs}:{self.env['PATH']}", PERSONA_TEST_GATE_HELD="here", HOME=str(self.root),
+        self.env.pop("PERSONA_TEST_GATE_HELD", None)
+        self.env.update(WORKERS="2", REASON="concurrency", TRACE="", PATH=f"{programs}:{self.env['PATH']}", PYTHON=sys.executable, HOME=str(self.root),
+                        PERSONA_TEST_GATE_LOCK=str(self.root / "gate.lock"),
                         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_AUTHOR_NAME="Test User", GIT_AUTHOR_EMAIL="test@example.com",
                         GIT_COMMITTER_NAME="Test User", GIT_COMMITTER_EMAIL="test@example.com")
@@ -59,7 +63,7 @@ class Repository(unittest.TestCase):
         (self.repo / "server").mkdir()
         (self.repo / "server/code.txt").write_text("one\n")
         (self.repo / "scripts/test/tier0.sh").write_text("exit 0\n")
-        for name in ("release-gate.sh", "gate_record.sh"):
+        for name in ("release-gate.sh", "gate_record.sh", "gate_lock.py"):
             shutil.copy2(TESTS / name, self.repo / "scripts/test" / name)
         self.git("init", "-q", "-b", "main")
         self.commit("first")
@@ -95,6 +99,9 @@ class GateRecordTests(Repository):
         passed = self.gate()
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
         self.assertIn("release-gate: passed, and recorded", passed.stdout)
+        self.assertRegex(passed.stdout, r"release-gate: lock wait=[0-9.]+s")
+        self.assertIn("tree=%s base=%s" % (self.git("rev-parse", "HEAD^{tree}"), self.git("rev-parse", "main")), passed.stdout)
+        self.assertRegex(passed.stdout, r"release-gate: execution=[0-9.]+s exit=0")
         self.assertEqual(self.records(), ["refs/release-gate/" + self.git("rev-parse", "HEAD^{tree}")])
 
         self.commit("the same files under another message")
@@ -114,6 +121,7 @@ class GateRecordTests(Repository):
                     trace.write_text("")
                     done = self.gate(FAIL=suite, TRACE=str(trace), WORKERS=workers)
                     self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    self.assertRegex(done.stdout, r"release-gate: execution=[0-9.]+s exit=1")
                     self.assertEqual(self.records(), [])
                     calls = trace.read_text()
                     self.assertIn("-race ./busy ./pure", calls)

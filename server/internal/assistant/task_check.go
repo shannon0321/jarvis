@@ -25,7 +25,6 @@ const (
 	checkReasonAgyUnlinked = "assistant-tasks.check_agy_unlinked" // agy_unlinked.go
 	checkReasonSideTurn    = "assistant-tasks.check_side_turn"
 	checkReasonInterrupted = "assistant-tasks.interrupted"
-	doneReasonFallback     = "assistant-tasks.done" // a done verdict with no reason
 )
 
 // reasonAgyUnlinked is the judgment's reason when an agy pane's conversation could not be read (agy_unlinked.go); the

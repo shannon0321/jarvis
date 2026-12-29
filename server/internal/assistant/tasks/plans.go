@@ -14,7 +14,7 @@ import (
 )
 
 type PlanStore interface {
-	CreateTaskPlan(context.Context, managerstore.TaskPlanRow) error
+	CreateTaskPlanWithTodos(context.Context, managerstore.TaskPlanRow, managerstore.TaskPlanTree) error
 	TaskPlan(context.Context, string) (*managerstore.TaskPlanRow, error)
 	TaskPlans(context.Context, string) ([]managerstore.TaskPlanRow, error)
 	UpdateTaskPlan(context.Context, string, string, string, json.RawMessage, time.Time) (bool, error)
@@ -26,8 +26,8 @@ type PlanTaskEditor interface {
 
 var ErrPlanNotFound = errors.New("plan not found")
 
-func (d *Domain) SavePlan(ctx context.Context, row managerstore.TaskPlanRow) error {
-	return d.plans().CreateTaskPlan(ctx, row)
+func (d *Domain) SavePlan(ctx context.Context, row managerstore.TaskPlanRow, tree managerstore.TaskPlanTree) error {
+	return d.plans().CreateTaskPlanWithTodos(ctx, row, tree)
 }
 
 func (d *Domain) LoadPlan(ctx context.Context, id string) (*managerstore.TaskPlanRow, error) {

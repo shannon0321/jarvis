@@ -286,41 +286,64 @@ func TestA2AMessageWaitsWhileItsTargetCannotTakeIt(t *testing.T) {
 	}
 }
 
-// A send whose outcome the node could not tell is settled by its echo in the target's conversation: the node's echo
-// ledger or the delivery id in a recent item. Without one ten minutes later it fails, and the sender is told to send
-// it again if no answer comes.
 func TestA2AUnknownOutcomeIsSettledByItsEcho(t *testing.T) {
 	t.Parallel()
 	s, h, st, _, from, to := a2aFixture(t)
 	h.sendErr = errors.New("connection reset")
-	for i, settle := range []func(id string){
-		func(id string) { h.mu.Lock(); h.echoes[id] = true; h.mu.Unlock() },
-		func(id string) {
-			h.setItems(proto.Item{Role: "user", Kind: proto.KindText, ClientMsgID: id, Text: "…"})
-		},
-		func(string) { h.clock.now = h.clock.now.Add(a2aConfirmFor + time.Minute) },
+	for i, echo := range []func(id string){
+		func(id string) { h.echoes[id] = true },
+		func(id string) { h.setItems(proto.Item{Role: "user", Kind: proto.KindText, ClientMsgID: id}) },
 	} {
-		text := fmt.Sprintf("Message %d.", i)
-		if out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": text}); out.Delivery != "delivering" {
-			t.Fatalf("%d: %+v", i, out)
+		args := map[string]any{"session_id": to.Session, "text": fmt.Sprintf("Message %d.", i)}
+		out := a2aSendOK(t, s, from.Ref, args)
+		id := strings.TrimPrefix(out.InputID, proto.A2ADeliveryPrefix)
+		if out.Delivery != "delivering" || deliveryState(t, s, st, id) != a2aUncertain {
+			t.Fatalf("lost reply: %+v", out)
 		}
-		m := a2aStored(t, s, st, from, to, text)
-		if m.State != a2aUncertain {
-			t.Fatalf("%d: %+v", i, m)
+		if retry := a2aSendOK(t, s, from.Ref, args); retry.InputID != out.InputID {
+			t.Fatalf("retry: %+v, want %s", retry, out.InputID)
 		}
-		settle(a2aDeliveryID(m.ID))
-		if err := s.ProcessMessage(t.Context(), m.ID); err != nil {
-			t.Fatal(err)
-		}
-		m = a2aReload(t, st, m.ID)
-		want := a2aDelivered
-		if i == 2 {
-			want = a2aFailed
-		}
-		if m.State != want || (want == a2aFailed) != (a2aBounceOf(t, st, m.ID) != nil) {
-			t.Fatalf("%d: %+v", i, m)
+		echo(out.InputID)
+		if state := deliveryState(t, s, st, id); state != a2aDelivered || a2aBounceOf(t, st, id) != nil || len(h.sends()) != i+1 {
+			t.Fatalf("delayed echo: state=%s sends=%d", state, len(h.sends()))
 		}
 	}
+}
+
+func TestA2AUnconfirmedSendKeepsTheOriginalRequest(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.sendErr = context.DeadlineExceeded
+	out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Review the build."})
+	id := strings.TrimPrefix(out.InputID, proto.A2ADeliveryPrefix)
+	m := a2aReload(t, st, id)
+	h.clock.now = m.Attempted.Add(a2aConfirmFor + time.Second)
+	checkUnconfirmed(t, s, st, m)
+	if len(h.sends()) != 1 {
+		t.Fatalf("sent %d times", len(h.sends()))
+	}
+}
+
+func checkUnconfirmed(t *testing.T, s *Domain, st Store, m *message) *message {
+	t.Helper()
+	for range 2 {
+		if state := deliveryState(t, s, st, m.ID); state != a2aObserved {
+			t.Fatalf("unconfirmed %s became %s", m.ID, state)
+		}
+	}
+	got, old, err := s.a2aStore(t.Context(), st, SessionCaller(m.source()), m.target(), m.Text, m.Start, m.Request)
+	if err != nil || !old || got.ID != m.ID || got.State != a2aObserved {
+		t.Fatalf("repeated request lost its receipt: old=%t, error=%v", old, err)
+	}
+	if got.Input.State != proto.InputUnconfirmed || got.target() != m.target() || got.Start != nil && got.Start.Pending {
+		t.Fatalf("receipt=%+v target=%v start=%+v", got.Input, got.target(), got.Start)
+	}
+	notice := a2aBounceOf(t, st, m.ID+"-"+proto.InputUnconfirmed)
+	if notice == nil || !strings.Contains(notice.Text, m.TargetSession) || !strings.Contains(notice.Text, "could not confirm") ||
+		strings.Contains(notice.Text, "No answer will come") || a2aBounceOf(t, st, m.ID) != nil {
+		t.Fatalf("expected one uncertainty notice, got %+v", notice)
+	}
+	return notice
 }
 
 // A message that cannot be delivered any more fails with the reason and Persona tells its sender, once, so that it does
@@ -743,8 +766,7 @@ func TestA2ACreateNeedsAWorkingDirectoryOnAnotherComputer(t *testing.T) {
 	}
 }
 
-// A start the node refused answers a2a_create with why, and the caller, which saw it, gets no notice besides. A start
-// whose outcome stayed unknown is settled by the worker once its time is up, and then the caller is told.
+// A direct refusal reaches the caller in the tool response. A launch error discovered later needs a notice.
 func TestA2ACreateSaysWhyAnAgentDidNotStart(t *testing.T) {
 	t.Parallel()
 	s, h, st, cfg, from, _ := a2aFixture(t)
@@ -764,34 +786,115 @@ func TestA2ACreateSaysWhyAnAgentDidNotStart(t *testing.T) {
 		t.Fatalf("refused start: %v", err)
 	}
 
-	for _, tc := range []struct{ prompt, startError, want string }{
-		{"Edit the other one.", "", "Persona could not confirm the Agent started."},
-		{"Edit the last one.", "the launcher crashed", "The Agent did not start: the launcher crashed"},
-	} {
-		raw, _ := json.Marshal(map[string]any{"prompt": tc.prompt, "launcher": "codex"})
-		pending, err := s.a2aCreate(t.Context(), st, cfg, from, raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pending.State, pending.Attempted = a2aSending, h.clock.Now()
-		if err := s.save(t.Context(), st, pending, time.Minute); err != nil {
-			t.Fatal(err)
-		}
-		if tc.startError != "" {
-			h.mu.Lock()
-			h.sessions[pending.TargetMachine] = append(h.sessions[pending.TargetMachine], proto.Session{
-				SessionID: pending.TargetSession, StartError: tc.startError,
-			})
-			h.mu.Unlock()
-		}
-		h.clock.now = h.clock.now.Add(s.startTimeout() + 2*time.Minute)
-		if err := s.ProcessMessage(t.Context(), pending.ID); err != nil {
-			t.Fatal(err)
-		}
-		if got := a2aReload(t, st, pending.ID); got.State != a2aFailed || got.Why != tc.want || got.Start.Refusal != nil ||
-			a2aBounceOf(t, st, pending.ID) == nil {
-			t.Fatalf("reconciled start: %+v", got)
-		}
+	pending, err := s.a2aCreate(t.Context(), st, cfg, from, json.RawMessage(`{"prompt":"Edit the other one."}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending.State, pending.Attempted = a2aSending, h.clock.Now()
+	if err := s.save(t.Context(), st, pending, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	h.sessions[pending.TargetMachine] = append(h.sessions[pending.TargetMachine], proto.Session{
+		SessionID: pending.TargetSession, StartError: "the launcher crashed",
+	})
+	h.clock.now = h.clock.now.Add(s.startTimeout() + 2*time.Minute)
+	if err := s.ProcessMessage(t.Context(), pending.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := a2aReload(t, st, pending.ID); got.State != a2aFailed || got.Why != "The Agent did not start: the launcher crashed" ||
+		got.Start.Refusal != nil || a2aBounceOf(t, st, pending.ID) == nil {
+		t.Fatalf("reconciled start: %+v", got)
+	}
+}
+
+type lostLaunchReply struct {
+	*a2aTestHub
+	lost chan struct{}
+}
+
+func (h lostLaunchReply) StartUnknown(error) bool {
+	close(h.lost)
+	return true
+}
+
+func (h lostLaunchReply) Session(context.Context, string, string) (proto.Session, bool, error) {
+	return proto.Session{}, false, errors.New("lookup unavailable")
+}
+
+func TestA2ALostLaunchReplyUsesTheReservedIdentity(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"unavailable", "inventory only", "delayed echo"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			s, h, st, cfg, from, _ := a2aFixture(t)
+			ctx := t.Context()
+			h.main = from.Ref
+			h.setSession(from.Ref.Machine, from.Ref.Session, func(row *proto.Session) { row.Assistant = true })
+			var watched []Ref
+			s.watchOpening = func(_ context.Context, _ string, _, peer Ref) error {
+				watched = append(watched, peer)
+				return nil
+			}
+			h.startErr = context.DeadlineExceeded
+			lost := lostLaunchReply{h, make(chan struct{})}
+			s.launches = lost
+			raw := json.RawMessage(`{"prompt":"Check the parser.","title":"Parser review"}`)
+			m, err := s.a2aCreate(ctx, st, cfg, from, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m = s.a2aDetach(ctx, st, m)
+			if err := s.ProcessMessage(ctx, m.ID); err != nil {
+				t.Fatal(err)
+			}
+			<-lost.lost
+			h.clock.now = h.clock.now.Add(s.startTimeout() + time.Second)
+			if scenario == "unavailable" {
+				s.nodes = lost
+			} else {
+				h.sessions[m.TargetMachine] = append(h.sessions[m.TargetMachine], proto.Session{SessionID: m.TargetSession})
+			}
+			if state := deliveryState(t, s, st, m.ID); state != a2aSending {
+				t.Fatalf("no opening echo yet: %s", state)
+			}
+			h.clock.now = h.clock.now.Add(time.Minute)
+			if scenario == "delayed echo" {
+				h.echoes[a2aDeliveryID(m.ID)] = true
+				if state := deliveryState(t, s, st, m.ID); state != a2aDelivered || a2aBounceOf(t, st, m.ID) != nil {
+					t.Fatalf("opening echo: %s", state)
+				}
+			} else {
+				notice := checkUnconfirmed(t, s, st, m)
+				s.nodes = h
+				for range 2 {
+					if state := deliveryState(t, s, st, notice.ID); state != a2aDelivered {
+						t.Errorf("notice to Main: %s", state)
+					}
+				}
+				if sends := h.sends(); len(sends) != 1 || sends[0]["session_id"] != from.Ref.Session {
+					t.Errorf("notice deliveries: %v", sends)
+				}
+			}
+			if scenario != "unavailable" && (len(watched) != 1 || watched[0] != m.target()) {
+				t.Errorf("lost completion watch for the observed session: %v", watched)
+			}
+			retry, err := s.a2aCreate(ctx, st, cfg, from, raw)
+			if err != nil || retry.ID != m.ID || retry.target() != m.target() || len(h.started()) != 1 {
+				t.Fatalf("retried launch: %+v, %v, starts=%d", retry, err, len(h.started()))
+			}
+			reply, err := s.a2aCreateResult(ctx, st, retry)
+			if err != nil || reply.InputID != a2aDeliveryID(m.ID) || reply.Ref != m.target() || reply.Note == "" {
+				t.Fatalf("launch receipt: %+v, %v", reply, err)
+			}
+			if name, given := s.StartedName(ctx, m.target()); !given || name != "Parser review" {
+				t.Fatalf("lost reserved name: %q", name)
+			}
+			// The session can first appear after observation has stopped.
+			origins, err := st.A2ALaunchOrigins(ctx, m.TargetMachine, []string{m.TargetSession})
+			if err != nil || len(origins) != 1 || origins[0].ParentSession != from.Ref.Session {
+				t.Fatalf("missing launch origin: %+v, %v", origins, err)
+			}
+		})
 	}
 }
 
@@ -840,6 +943,53 @@ func TestA2ASessionsListsThePeersAMessageReaches(t *testing.T) {
 		if failed || strings.Contains(text, prefix) != listed {
 			t.Errorf("a2a_sessions prefix %s: %s", prefix, text)
 		}
+	}
+}
+
+type competingDelivery struct {
+	Store
+	afterInsert func(string)
+}
+
+func (st competingDelivery) A2ACreate(ctx context.Context, r managerstore.A2ARow) (*managerstore.A2ARow, error) {
+	row, err := st.Store.A2ACreate(ctx, r)
+	if err == nil && r.Owner != noticeOwner {
+		st.afterInsert(row.ID)
+	}
+	return row, err
+}
+
+func TestA2AToolAndWorkerShareOneReceipt(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"inline refusal", "worker won"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			s, h, st, _, from, to := a2aFixture(t)
+			ctx := t.Context()
+			s.getStore = func() Store {
+				return competingDelivery{st, func(id string) {
+					if scenario == "inline refusal" {
+						if rows, err := st.A2AClaim(ctx, 1); err != nil || len(rows) != 0 {
+							t.Fatalf("worker could take the tool's first attempt: %d rows, %v", len(rows), err)
+						}
+						h.sendErr = &rpc.Error{Code: "read_only", Message: "not writable"}
+						return
+					}
+					// A worker completed this revision before the tool saw the target close.
+					if state := deliveryState(t, s, st, id); state != a2aDelivered {
+						t.Fatalf("worker: %s", state)
+					}
+					h.deleted = to
+				}}
+			}
+			out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Check the build."})
+			if sends := h.sends(); len(sends) != 1 || a2aBounceOf(t, st, a2aMessageID(t, sends[0])) != nil {
+				t.Fatalf("duplicate dispatch or notice: %v", sends)
+			}
+			if scenario == "inline refusal" && out.Delivery != "failed" || scenario == "worker won" && out.Delivery != "delivered" {
+				t.Fatalf("tool returned a stale receipt: %+v", out)
+			}
+		})
 	}
 }
 
@@ -1007,19 +1157,26 @@ func TestA2AResumeSettlesMissingWorkdirsAndRetriesUnsentCalls(t *testing.T) {
 		{"transport closed", rpc.NotSent(rpc.ErrClosed), a2aQueued, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, err := s.a2aStore(t.Context(), st, from, to, "Resume the session.", nil, tc.name)
+			m, _, err := s.a2aStore(t.Context(), st, from, to, "Resume the session.", nil, tc.name)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.a2aAnswered(t.Context(), st, m.ID, true, tc.err); err != nil {
+			h.resumeErr = tc.err
+			if err := s.a2aResume(t.Context(), st, m, proto.Session{}); err != nil {
 				t.Fatal(err)
 			}
+			<-h.resumed
+			st.waitForUpdate(t, "the resume receipt", func() bool {
+				return a2aReload(t, st, m.ID).State != a2aSending
+			})
 			m = a2aReload(t, st, m.ID)
 			if m.State != tc.state || m.Tries != tc.tries {
 				t.Fatalf("state = %q, tries = %d; want %q, %d", m.State, m.Tries, tc.state, tc.tries)
 			}
-			if bounced := a2aBounceOf(t, st, m.ID) != nil; bounced != (tc.state == a2aFailed) {
-				t.Fatalf("sender notice = %t for state %q", bounced, m.State)
+			if m.State == a2aFailed {
+				st.waitForUpdate(t, "the refusal notice", func() bool { return a2aBounceOf(t, st, m.ID) != nil })
+			} else if a2aBounceOf(t, st, m.ID) != nil {
+				t.Fatal("a queued resume reported failure")
 			}
 		})
 	}
@@ -1039,8 +1196,8 @@ func TestA2ASendFailsImmediatelyWhenWorkdirIsGone(t *testing.T) {
 			}
 			id := a2aMessageID(t, sends[0])
 			m := a2aReload(t, st, id)
-			if out.Delivery != "failed" || m.State != a2aFailed || m.Tries != 0 || a2aBounceOf(t, st, id) == nil {
-				t.Fatalf("first send: delivery=%q state=%q tries=%d", out.Delivery, m.State, m.Tries)
+			if out.Delivery != "failed" || m.State != a2aFailed || m.Tries != 0 || out.Note != m.Why || a2aBounceOf(t, st, id) != nil {
+				t.Fatalf("first send: delivery=%q state=%q tries=%d duplicate=%v", out.Delivery, m.State, m.Tries, a2aBounceOf(t, st, id) != nil)
 			}
 			if err := s.ProcessMessage(t.Context(), id); err != nil {
 				t.Fatal(err)
@@ -1049,6 +1206,23 @@ func TestA2ASendFailsImmediatelyWhenWorkdirIsGone(t *testing.T) {
 				t.Fatalf("send attempts after reprocessing = %d, want 1", sends)
 			}
 		})
+	}
+}
+
+func TestA2ASendReportsARefusalAfterTheCallerDetached(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h.sendOutcome = func(context.Context, json.RawMessage, any) error {
+		cancel()
+		return &rpc.Error{Code: "read_only", Message: "not writable"}
+	}
+	args, _ := json.Marshal(map[string]any{"session_id": to.Session, "text": "Check the docs."})
+	s.Tool(ctx, from.Ref, "a2a_send", args)
+	id := a2aMessageID(t, h.sends()[0])
+	if n := a2aBounceOf(t, st, id); n == nil || n.target() != from.Ref || !strings.Contains(n.Text, "not writable") {
+		t.Fatalf("missing detached refusal: %+v", n)
 	}
 }
 
@@ -1071,7 +1245,7 @@ func TestA2ARefusalsStopAtTheirLimit(t *testing.T) {
 	out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Read only?"})
 	sends := h.sends()
 	m := a2aReload(t, st, a2aMessageID(t, sends[len(sends)-1]))
-	if out.Delivery != "failed" || m.State != a2aFailed || !strings.Contains(m.Why, "does not take messages from Agents") || a2aBounceOf(t, st, m.ID) == nil {
+	if out.Delivery != "failed" || m.State != a2aFailed || !strings.Contains(m.Why, "does not take messages from Agents") || a2aBounceOf(t, st, m.ID) != nil {
 		t.Fatalf("a send refused for good: %+v, %+v", out, m)
 	}
 
@@ -1180,7 +1354,7 @@ func TestA2ADetachedStartFailureReachesTheCaller(t *testing.T) {
 	if !m.Start.Detached {
 		t.Fatalf("not detached: %+v", m.Start)
 	}
-	if err := s.a2aLaunched(t.Context(), st, m, proto.Session{}, true, errors.New("the launcher crashed"), false); err != nil {
+	if err := s.a2aLaunched(t.Context(), st, m, proto.Session{}, errors.New("the launcher crashed"), false); err != nil {
 		t.Fatal(err)
 	}
 	if got := a2aReload(t, st, m.ID); got.State != a2aFailed || a2aBounceOf(t, st, m.ID) == nil {
@@ -1191,7 +1365,7 @@ func TestA2ADetachedStartFailureReachesTheCaller(t *testing.T) {
 
 func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
 	t.Parallel()
-	for _, state := range []string{managerstore.HeldDelivered, managerstore.HeldFailed, managerstore.HeldCancelled} {
+	for _, state := range []string{managerstore.HeldDelivered, managerstore.HeldFailed, managerstore.HeldCancelled, managerstore.HeldUnconfirmed} {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
 			s, h, st, _, from, to := a2aFixture(t)
@@ -1238,9 +1412,12 @@ func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
 				if err != nil || !ok {
 					t.Fatalf("claim: %v, %v", ok, err)
 				}
-				if state == managerstore.HeldFailed {
+				switch state {
+				case managerstore.HeldFailed:
 					ok, err = st.SettleHeldTry(ctx, op.Seq, claimed.Attempts, managerstore.HeldFailed, managerstore.HeldRefused, "The target refused the input")
-				} else {
+				case managerstore.HeldUnconfirmed:
+					ok, err = st.DiscardHeldTry(ctx, op.Seq, claimed.Attempts)
+				default:
 					ok, err = st.DeleteHeldTry(ctx, op.Seq, claimed.Attempts)
 				}
 				if err != nil || !ok {
@@ -1255,17 +1432,23 @@ func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
 				}
 			}
 			got := a2aReload(t, st, a)
-			if state == managerstore.HeldDelivered {
+			switch state {
+			case managerstore.HeldUnconfirmed:
+				h.clock.now = got.Attempted.Add(a2aConfirmFor)
+				checkUnconfirmed(t, s, st, got)
+			case managerstore.HeldDelivered:
 				if got.State != a2aDelivered || got.Why != "" || a2aBounceOf(t, st, a) != nil {
 					t.Fatalf("delivery without native echo failed to settle: %+v", got)
 				}
-			} else if got.State != a2aFailed || got.Why == "" || a2aBounceOf(t, st, a) == nil {
-				t.Fatalf("outbox %s did not fail with a reason: %+v", state, got)
+			default:
+				if got.State != a2aFailed || got.Why == "" || a2aBounceOf(t, st, a) == nil {
+					t.Fatalf("outbox %s did not fail with a reason: %+v", state, got)
+				}
 			}
 			if actual := a2aReload(t, st, b); actual.State != a2aDelivered || len(h.sends()) != 2 {
 				t.Fatalf("second input or duplicate delivery: %+v, sends=%d", actual, len(h.sends()))
 			}
-			if state != managerstore.HeldDelivered {
+			if got.State == a2aFailed {
 				retried := send(text)
 				if retried.Delivery != "waiting" || retried.InputID == first.InputID || len(h.sends()) != 3 {
 					t.Fatalf("explicit retry failed to get a new input: %+v", retried)
@@ -1292,7 +1475,7 @@ func TestA2ASendReportsDesktopEvidenceWithoutClaimingDelivery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s, h, _, _, from, to := a2aFixture(t)
+			s, h, st, _, from, to := a2aFixture(t)
 			h.setSession(to.Machine, to.Session, func(row *proto.Session) { row.SourceKind = proto.SourceClaudeDesktop })
 			h.sendOutcome = func(_ context.Context, _ json.RawMessage, out any) error {
 				if tc.code == "" {
@@ -1307,6 +1490,9 @@ func TestA2ASendReportsDesktopEvidenceWithoutClaimingDelivery(t *testing.T) {
 			}
 			if tc.want == proto.InputHeld && out.Reason != proto.InputReasonBypass {
 				t.Fatalf("hold reason lost: %+v", out)
+			}
+			if n := a2aBounceOf(t, st, strings.TrimPrefix(out.InputID, proto.A2ADeliveryPrefix)+"-"+tc.want); n != nil {
+				t.Fatalf("duplicate immediate receipt: %s", n.Text)
 			}
 		})
 	}
@@ -1363,7 +1549,8 @@ func TestA2AHeldReceiptExpiresUnderTheSameInputAndPreservesProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := a2aReload(t, st, id)
-	if row.Input.State != proto.InputExpired || !row.settled() || len(h.sends()) != 1 || out.InputID != a2aDeliveryID(row.ID) {
+	if row.Input.State != proto.InputExpired || !row.settled() || len(h.sends()) != 1 || out.InputID != a2aDeliveryID(row.ID) ||
+		a2aBounceOf(t, st, id+"-"+proto.InputExpired) == nil {
 		t.Fatalf("expired receipt: %+v, %d writes", row, len(h.sends()))
 	}
 }

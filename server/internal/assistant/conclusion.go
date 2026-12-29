@@ -106,13 +106,12 @@ func (s *Service) askConclusionOutcome(ctx context.Context, t Todo, in conclusio
 }
 
 // completionUplink sends one conclusion above for an explicit wake, a stranded request or an undelivered root card.
-func (s *Service) completionUplink(ctx context.Context, id string, card bool, remaining []Todo) {
+func (s *Service) completionUplink(ctx context.Context, id string, remaining []Todo) {
 	t, ok := s.todoNow(id)
 	if !ok || t.DoneAt == nil {
 		return
 	}
-	root := card && s.requestRoot(t)
-	presented := !root || s.completionCard(ctx, t)
+	presented := !s.requestRoot(t) || s.completionCard(ctx, t)
 	if !presented || t.Supervision != nil && t.Supervision.OnDone == uplink.OnDoneWake || s.onlyWaitsRemain(ctx, remaining) {
 		s.wakeAbove(ctx, t)
 	}
@@ -179,7 +178,7 @@ func (s *Service) completionCard(ctx context.Context, t Todo) bool {
 	return presented
 }
 
-// rolledUp: request container t was closed by the hub's roll-up of its pieces, with no review of its own.
+// rolledUp identifies a legacy automatic completion with no review of its own.
 func rolledUp(t Todo) bool {
 	return t.DoneBy == managerstore.DoneByAuto && (t.Supervision == nil || len(t.Supervision.Reviews) == 0)
 }
@@ -191,20 +190,6 @@ func rolledReason(t Todo, rolled bool) string {
 	}
 	lines := strings.Split(strings.TrimSpace(t.DoneReason), "\n")
 	return lines[len(lines)-1]
-}
-
-// piecesCarded: every piece of a request the hub's roll-up closed that was accepted already gave the owner a card of its
-// own (the main conversation's acceptance), so the roll-up gives none.
-func (s *Service) piecesCarded(children []Todo) bool {
-	for _, c := range children {
-		if c.DoneAt == nil || c.Cancelled() {
-			continue
-		}
-		if a, ok := s.askCopy(c.ID); !ok || !a.Conclusion {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *Service) requestRoot(t Todo) bool {

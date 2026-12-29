@@ -1,4 +1,4 @@
-List settings by prefix. Describe a key before editing it, including `launchers` and `connections.a2a`. A new name for you or the owner is `assistant.name` or `assistant.owner_name`. Writes return a revert token. Self changes probe first and roll back if the next turn fails. Use native owner cards for gateways, connections and secrets. Keep secrets out of chat and preserve the owner's scope and authorization quotes. See tool_info("persona_settings") for context_policy, model uses and rollback.
+Use list(prefix="<domain>.") → describe(key) → get/set(key). Only list takes max_bytes, view or cursor. Names use `assistant.name` or `assistant.owner_name`. Describe `launchers` and `connections.a2a` first. Gateways, connections and secrets need native owner cards. Keep secrets out of chat and preserve authorization quotes and scope. Writes return a revert token. Self changes probe first and roll back on next-turn failure. See tool_info("persona_settings") for model uses, context_policy and rollback.
 
 ```json
 {
@@ -12,7 +12,7 @@ List settings by prefix. Describe a key before editing it, including `launchers`
       "description": "set: the new value; add: the item; test: what describe says; revert: the revert_token"
     },
     "id": {"type": "string", "description": "Item ID from get"},
-    "dry_run": {"type": "boolean", "description": "Validate without saving"}
+    "dry_run": {"type": "boolean", "description": "Only where describe offers a dry run."}
   },
   "additionalProperties": false
 }

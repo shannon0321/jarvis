@@ -878,7 +878,15 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self string, comple
 	}
 	var guard func(Todo) error
 	if complete {
-		guard = todoToolCompletion
+		guard = func(t Todo) error {
+			if t.NeedsAcceptance() {
+				return fmt.Errorf("task %s is under supervision: use task_review to accept with proof per criterion, or close with outcome \"cannot\" or \"unwanted\"", t.ID)
+			}
+			if !s.isMain(ctx, self) && s.isRootGoal(t) {
+				return fmt.Errorf("only Main can complete root goal %s", t.ID)
+			}
+			return nil
+		}
 		if err := guard(t); err != nil {
 			return "", err
 		}
@@ -894,13 +902,6 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self string, comple
 		return "Completed: " + s.todoLine(out, loc), nil
 	}
 	return "Reopened: " + s.todoLine(out, loc), nil
-}
-
-func todoToolCompletion(t Todo) error {
-	if t.NeedsAcceptance() {
-		return fmt.Errorf("task %s is under supervision: use task_review to accept with proof per criterion, or close with outcome \"cannot\" or \"unwanted\"", t.ID)
-	}
-	return nil
 }
 
 func (s *Service) toolTodoDelete(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {

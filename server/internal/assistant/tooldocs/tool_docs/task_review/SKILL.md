@@ -7,7 +7,7 @@ shared_topics:
 
 # `task_review`
 
-Use `task_review` to advance, send back, park, verify, or close a supervised to-do. Pass `todo_id` plus ONE verdict (`accept`, `rework`, `wait`, or `close`) and/or `verification` probes.
+Use `task_review` to advance, send back, park, verify, or close a supervised to-do. Pass `todo_id` plus ONE verdict (`accept`, `rework`, `wait`, or `close`) or record `verification` alone. Only `accept` can include `verification`. Each new probe needs a criterion, `subject_fingerprint`, `policy`, `result` and `proof`. With `accept`, a criterion and exact fingerprint alone reuse a current eligible pass.
 
 ## When to use
 

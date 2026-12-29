@@ -136,34 +136,25 @@ func declareEffect(t *testing.T, s *Service, id, action string) {
 	}
 }
 
-// A root whose pieces each already recorded a conclusion ask (the main conversation accepted them) gets none from the roll-up.
-func TestARootWhoseAcceptedPiecesEachHadACardGetsNoneFromTheRollUp(t *testing.T) {
-	s, f, root, pieces, _ := requestOfPieces(t)
-	off := closeoutClock(s)
-	n := len(f.notices())
+// A conclusion on each part does not decide its parent's outcome.
+func TestParentCloseoutStillNeedsReviewWhenEveryChildHadACard(t *testing.T) {
+	s, f, root, pieces, lead := requestOfPieces(t)
+	holdDigests(s)
 	for _, p := range pieces {
-		if res, err := runJSON(t, s, "conv1", "task_review", acceptEveryCriterion(todoNow(s, p.ID))); err != nil {
-			t.Fatalf("%s %v", res, err)
+		if _, err := runJSON(t, s, "conv1", "task_review", acceptEveryCriterion(todoNow(s, p.ID))); err != nil {
+			t.Fatal(err)
 		}
-	}
-	settled(s)
-	for _, p := range pieces {
 		if a := askOf(s, p.ID); a == nil || !a.Conclusion {
-			t.Fatalf("piece %s lacks its conclusion ask: %+v", p.ID, a)
+			t.Fatalf("piece %s lacks its conclusion: %+v", p.ID, a)
 		}
 	}
-	*off = 2 * time.Minute
-	s.sweepParentCloseout(context.Background())
-	s.sweepParentCloseout(context.Background())
-	if todoNow(s, root.ID).DoneAt == nil {
-		t.Fatal("the root did not close")
+	s.sweepParentCloseout(t.Context())
+	flushParentCloseoutDigest(s)
+	if todoNow(s, root.ID).DoneAt != nil || askOf(s, root.ID) != nil {
+		t.Fatal("the children's conclusions decided the parent's outcome")
 	}
-	settled(s)
-	if a := askOf(s, root.ID); a != nil {
-		t.Fatalf("the roll-up created a root conclusion ask although every piece had one: %+v", a)
-	}
-	if got := f.notices()[n:]; len(got) != 0 {
-		t.Fatalf("the roll-up woke the conversation above although every piece had a conclusion: %q", got)
+	if got := toldTo(f, lead)[root.ID+" "+sigParentCloseout]; got != 1 || len(supervisionTo(f, "conv1", sigParentCloseout)) != 0 {
+		t.Fatalf("expected one parent review for the supervisor, got %d, Main %q", got, f.noticesTo("conv1"))
 	}
 }
 

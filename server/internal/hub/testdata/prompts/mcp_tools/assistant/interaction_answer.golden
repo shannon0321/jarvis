@@ -1,6 +1,6 @@
 {
   "name": "interaction_answer",
-  "description": "Answer your direct report's card by session_id and interaction_id. Use exact labels, Allow or Deny for permissions and plans. Only act within authorization. For missing authority a Supervisor asks Main, and Main uses decision_request. The card stays with you.",
+  "description": "Answer your direct report's card by session_id and interaction_id with exact labels and a short reason. Use Allow or Deny for permissions and plans within your authority. For missing authority a Supervisor asks Main, and Main uses decision_request. The card stays with you. The answer delivers the decision. Use agent_read before further instructions.",
   "input_schema": {
     "type": "object",
     "required": [

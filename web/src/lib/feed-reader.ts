@@ -58,7 +58,7 @@ export async function* readFeedPages(endpoint: string, since: string | undefined
       position = next !== undefined && (after === undefined || Date.parse(next) > Date.parse(after))
         ? { mode: "legacy", since: next } : undefined;
     }
-    yield { page, snapshot, complete: !position, resume: n === maxPages - 1 ? position : undefined };
+    yield { page, snapshot, next: position, limited: n === maxPages - 1 };
     if (!position) return;
   }
 }

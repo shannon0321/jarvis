@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
+	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
@@ -118,6 +119,12 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	}
 	allowed := func(cur Todo) bool {
 		if a.lead != nil {
+			// The supervisor can submit its finished parent for Main's decision, including a
+			// grouping task that has no review ledger of its own.
+			if a.Verdict == reviewAccepted && isTodoSupervisorTurn(cur, a.lead.MachineID, a.lead.SessionID) && !hasOwnWork(cur) {
+				_, pieces := s.closeoutPieces(cur.ID)
+				return parentcloseout.Ready(pieces)
+			}
 			_, err := s.leaderWorker(ctx, *a.lead, cur.ID)
 			return err == nil
 		}
@@ -125,7 +132,8 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		if cur.Origin == "" {
 			// An owner's task can have a supervision assignment without a dispatch origin.
 			assigned := cur.Supervision != nil && (supervision.AssignedToConversation(cur.Supervision.Supervisor, self) || cur.Supervision.Above == self)
-			return main && (assigned || a.Verdict == reviewParked)
+			_, seated := todoSupervisorAgent(cur)
+			return main && (assigned || seated || a.Verdict == reviewParked)
 		}
 		return s.mayReview(ctx, self, cur, main)
 	}
@@ -150,7 +158,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	}
 	submit, acknowledgement, err := supervision.AdmitReview(supervision.ReviewAdmission{
 		Task: t.ID, Verdict: a.Verdict, Reviewer: reviewer, Final: final, Hub: hubActing(ctx), Closes: byAgent,
-		OpenLedger: t.Supervision != nil && t.DoneAt == nil, PendingCloseout: closeout,
+		OpenSupervised: t.DoneAt == nil && (t.Supervision != nil || a.lead != nil), PendingCloseout: closeout,
 	})
 	if err != nil || acknowledgement != "" {
 		return acknowledgement, err
@@ -279,11 +287,8 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		map[string]any{"verdict": verdict, "outcome": a.Outcome, "checks": checks, "note": note}).Err(); err != nil {
 		return "", err
 	}
-	// An explicit main acceptance also records a receipt for legacy tasks without a review ledger, and a wait starts
-	// a park-only ledger on a to-do without one (a request's own to-do, a personal one): the conversation that parks
-	// it follows it up, and the hub no longer closes such a request by itself. Dispatch-time topology is decided where
-	// the task is created; a rework still needs a supervised task. Cancellation needs no such receipt ledger.
-	ledger := t.Supervision != nil || isMain && verdict == reviewAccepted || verdict == reviewParked
+	// A parent can receive its first ledger when a supervisor submits it or Main reviews it.
+	ledger := t.Supervision != nil || submit || isMain && verdict == reviewAccepted || verdict == reviewParked
 	if t.Supervision == nil && verdict == reviewRework {
 		return "", fmt.Errorf("task %s is not supervised: send what is missing to its agent with agent_send, or ask the user in your answer", t.ID)
 	}
@@ -423,7 +428,10 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			if final && !approvedAbove && !s.isLeaderRef(v.Supervisor) {
 				v.Supervisor = self // the main conversation takes over an old main conversation's task, not a task leader's
 			} else if v.Supervisor == "" {
-				v.Supervisor = cmp.Or(t.Origin, self) // a to-do nobody handed out is followed up by whoever parked it
+				v.Supervisor = cmp.Or(t.Origin, self)
+				if submit {
+					v.Supervisor = cfg.Main
+				}
 			}
 			state := supervision.ReviewState{State: v.State, CheckNote: v.CheckNote, NextCheckAt: v.NextCheckAt,
 				Supervisor: v.Supervisor, Round: v.Round, Reviews: v.Reviews, Control: v.Control}
@@ -536,7 +544,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			}
 			if byAgent {
 				s.dropTaskReport(t.ID)
-				s.completionUplink(ctx, t.ID, true, remaining)
+				s.completionUplink(ctx, t.ID, remaining)
 			} else if cannot || ledger && acceptedHere {
 				// The conclusion is the one push about it: its card, not a line in the task report (#1226).
 				s.dropTaskReport(t.ID)

@@ -60,6 +60,8 @@ func (r *Runtime) retireInputLocked(s *row, ended *turnCursor) bool {
 	if len(pending) != 0 {
 		s.Status, s.ActiveTurn, s.PendingInputs = proto.StatusWorking, pending[0], pending[1:]
 		s.SetTurnPhase(proto.TurnPhaseSubmitting, "")
+	} else if wake := r.wakes[s.SessionID]; wake != nil {
+		s.showWake(wake)
 	}
 	return true
 }

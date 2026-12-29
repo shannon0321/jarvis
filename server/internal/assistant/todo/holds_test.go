@@ -63,14 +63,16 @@ func TestNeedsAcceptance(t *testing.T) {
 		t    Todo
 		want bool
 	}{
-		"no ledger":              {Todo{Origin: "conv"}, false},
-		"a personal wait":        {Todo{Supervision: ledger}, false},
-		"handed out":             {Todo{Supervision: ledger, Origin: "conv"}, true},
-		"planned":                {Todo{Supervision: ledger, PlanID: "plan"}, true},
-		"criteria":               {Todo{Supervision: &Supervision{DoneWhen: []string{"shipped"}}}, true},
-		"an Agent on it":         {Todo{Supervision: ledger, Agents: []TodoAgent{{SessionID: "s"}}}, true},
-		"only a dismissed Agent": {Todo{Supervision: ledger, Agents: []TodoAgent{{SessionID: "s", DismissedAt: &dismissed}}}, false},
-		"closed":                 {Todo{Supervision: ledger, Origin: "conv", DoneAt: &done}, false},
+		"supervisor without a ledger": {Todo{Agents: []TodoAgent{{Source: SourceLeader, SessionID: "lead"}}}, true},
+		"released supervisor":         {Todo{Agents: []TodoAgent{{Source: SourceLeader, SessionID: "lead", ReleasedAt: &done}}}, false},
+		"no ledger":                   {Todo{Origin: "conv"}, false},
+		"a personal wait":             {Todo{Supervision: ledger}, false},
+		"handed out":                  {Todo{Supervision: ledger, Origin: "conv"}, true},
+		"planned":                     {Todo{Supervision: ledger, PlanID: "plan"}, true},
+		"criteria":                    {Todo{Supervision: &Supervision{DoneWhen: []string{"shipped"}}}, true},
+		"an Agent on it":              {Todo{Supervision: ledger, Agents: []TodoAgent{{SessionID: "s"}}}, true},
+		"only a dismissed Agent":      {Todo{Supervision: ledger, Agents: []TodoAgent{{SessionID: "s", DismissedAt: &dismissed}}}, false},
+		"closed":                      {Todo{Supervision: ledger, Origin: "conv", DoneAt: &done}, false},
 	} {
 		if got := c.t.NeedsAcceptance(); got != c.want {
 			t.Errorf("%s: %v", name, got)
