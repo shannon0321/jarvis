@@ -230,10 +230,12 @@ func TestUnreachableLeaderWithNobodyAboveWaitsWithoutAMainConversation(t *testin
 // runtimeChats lists idle conversations a runtime hosts on the assistant's machine, as the owner's main one is.
 func runtimeChats(f *fakeHub, ids ...string) []proto.Session {
 	list := make([]proto.Session, 0, len(ids))
+	f.mu.Lock()
 	for _, id := range ids {
 		f.known[id] = true
 		list = append(list, proto.Session{SessionID: id, MachineID: "server", Assistant: true, SourceKind: proto.SourceRuntime, Status: proto.StatusIdle})
 	}
+	f.mu.Unlock()
 	f.setSessions("server", list...)
 	return list
 }
