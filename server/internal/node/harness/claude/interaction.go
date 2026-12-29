@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -29,6 +30,7 @@ func (d *decoder) interact(child string, e envelope) {
 		PopulateQuestion(req.Input, &ix)
 	}
 	if ix.Kind == proto.IxPermission {
+		ix.AlwaysScope = proto.AlwaysNone // permissionAnswer grants this call only.
 		ix.AgentPrompt, ix.Summary, ix.Reason = true, ToolSummary(req.ToolName, req.Input), strings.TrimSpace(req.DecisionReason)
 	}
 	d.mark(child, "control_request", req.Subtype)
@@ -91,4 +93,54 @@ func permissionAnswer(ix proto.Interaction, answer proto.Resolution) map[string]
 		}
 	}
 	return map[string]any{"behavior": "deny", "message": cmp.Or(answer.Message, prompts.RenderQuestionCancelled())}
+}
+
+// HookPermission pairs the scope of a PermissionRequest with the exact key the Manager can revoke.
+// Terminal hooks install their own whole-tool session rule instead.
+func HookPermission(ix *proto.Interaction, assistant bool) {
+	ix.Kind, ix.AgentPrompt, ix.Summary = proto.IxPermission, true, ToolSummary(ix.ToolName, ix.ToolInput)
+	ix.AlwaysScope = proto.AlwaysTool
+	if ix.ToolName == "Bash" {
+		ix.AlwaysScope = proto.AlwaysCommands
+	}
+	if !assistant {
+		return
+	}
+	tool := ix.ToolName
+	if scope := fileRuleScope(tool, ix.ToolInput); scope != "" {
+		// Claude matches all file writes under Edit, including Write and NotebookEdit.
+		if tool != "Read" {
+			tool = "Edit"
+		}
+		tool += "(" + scope + ")"
+		ix.AlwaysScope = proto.AlwaysDirectory
+	}
+	ix.AlwaysKeys = []string{"tool:" + tool}
+}
+
+// fileRuleScope is the permission rule content for a file tool's call: its file's directory and below
+// ("//abs/dir/**"), or "" for another tool or a path that is not absolute.
+func fileRuleScope(name string, input json.RawMessage) string {
+	switch name {
+	case "Read", "Edit", "Write", "MultiEdit", "NotebookEdit":
+	default:
+		return ""
+	}
+	var a struct {
+		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
+	}
+	_ = json.Unmarshal(input, &a)
+	p := a.FilePath
+	if p == "" {
+		p = a.NotebookPath
+	}
+	if p == "" || !filepath.IsAbs(p) {
+		return ""
+	}
+	dir := filepath.ToSlash(filepath.Dir(p))
+	if !strings.HasPrefix(dir, "/") {
+		dir = "/" + dir // a Windows drive path
+	}
+	return "/" + strings.TrimSuffix(dir, "/") + "/**"
 }

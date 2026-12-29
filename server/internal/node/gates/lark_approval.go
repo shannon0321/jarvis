@@ -286,6 +286,7 @@ func (g *Gate) confirmLark(ctx context.Context, session string, ix proto.Interac
 	if ix.ID == "" { // a gated tool's card has none yet: the ledger names the card by it
 		ix.ID = deps.NewInteractionID()
 	}
+	ix.AlwaysScope = proto.AlwaysSaved
 	ix.Detachable = deps.CanDetach(session)
 	res, ok, err := deps.Ask(ctx, ix)
 	if err != nil {

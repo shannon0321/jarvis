@@ -46,7 +46,7 @@ const interactionFields = {
   folded_side: string, deadline: string, assistant_question: string, can_cancel: boolean,
   session_title: string, cwd: string, interactive_terminal_id: string, tool_name: string, tool_input: record,
   plan: string, summary: string, screen: string, secret: boolean, delegating: boolean,
-  push_level: string, always_keys: strings,
+  push_level: string, always_keys: strings, always_scope: string, always_honored: boolean, always_label: string,
   questions: (v: unknown) => Array.isArray(v) && v.every(question),
   dialog, connection, delegate: record,
   elicitation: (v: unknown) => record(v) && string(v.mode) && optionalFields(v, { requested_schema: record, url: string }),

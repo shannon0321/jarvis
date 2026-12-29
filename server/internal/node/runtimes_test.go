@@ -1206,8 +1206,16 @@ func TestRuntimeAskAlwaysKeys(t *testing.T) {
 			"always_keys": []string{"runtime:dsh:tool:Bash"},
 			"questions":   []map[string]any{{"question": "Which?", "options": []map[string]any{{"label": "A"}}}}}, nil},
 	} {
-		if got := ask(c.ix); !slices.Equal(got.AlwaysKeys, c.want) {
+		got := ask(c.ix)
+		if !slices.Equal(got.AlwaysKeys, c.want) {
 			t.Errorf("%s: always keys %q, want %q", c.name, got.AlwaysKeys, c.want)
+		}
+		scope := proto.AlwaysNone
+		if len(c.want) != 0 {
+			scope = proto.AlwaysTool
+		}
+		if got.Kind == proto.IxPermission && got.AlwaysScope != scope {
+			t.Errorf("%s: scope %q, want %q", c.name, got.AlwaysScope, scope)
 		}
 	}
 }
@@ -1246,7 +1254,7 @@ func TestRuntimeAskAlwaysKeysOnlyWhenAsked(t *testing.T) {
 			if len(got.AlwaysKeys) != 0 {
 				t.Fatalf("always keys %q, want none", got.AlwaysKeys)
 			}
-			if got.AlwaysLabel != c.label {
+			if got.AlwaysLabel != c.label || got.AlwaysScope != proto.AlwaysNamed {
 				t.Fatalf("the runtime's own always offer was changed: %q", got.AlwaysLabel)
 			}
 		})

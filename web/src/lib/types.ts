@@ -582,6 +582,7 @@ interface InteractionView extends Omit<InteractionRefWire, "kind" | "created_at"
   elicitation?: Elicitation;
   /** What a permission card needs filled in before it is approved (a password): such a card is never approved in one tap. */
   fields?: { key: string; label: string; secret?: boolean }[];
+  always_scope?: "none" | "named" | "tool" | "directory" | "commands" | "saved" | (string & {});
   hook_route?: "ask_owner" | "ask_supervisor" | (string & {});
   /** Hub push-grading urgency ("P0" | "P1" | "P2"): absent defaults to P0. */
   push_level?: "P0" | "P1" | "P2" | (string & {});

@@ -52,6 +52,16 @@ describe("always permission scope", () => {
     expect(offersAlways({ agent: "pi", tool_name: "Bash", always_honored: true })).toBe(true);
     expect(offersAlways({ agent: "codex", tool_name: "Bash", always_label: "npm test", always_honored: false })).toBe(false);
   });
+  it("never reinterprets an explicit scope from the tool name, raw keys or a runtime label", () => {
+    const card = { always_honored: true, tool_name: "Bash", always_label: "example", always_keys: ["tool:Bash"] };
+    expect(alwaysScope({ ...card, always_scope: "saved" })).toBe(t("chat-interactions.always_scope_saved"));
+    expect(alwaysScope({ ...card, always_scope: "tool" })).toBe(t("chat-interactions.always_scope_tool", { tool: "Bash" }));
+    expect(alwaysScope({ ...card, always_scope: "named" })).toBe(t("chat-interactions.always_scope_named", { scope: "example" }));
+    expect(alwaysScope({ ...card, always_scope: "future" })).toBe(t("chat-interactions.always_scope_saved"));
+    expect(alwaysScope({ ...card, always_scope: "named", always_honored: false })).toBe("");
+    expect(alwaysScope({ always_scope: "none" })).toBe("");
+    expect(alwaysScope({ agent: "example", always_honored: true, tool_name: "Bash" })).toBe(t("chat-interactions.always_scope_saved"));
+  });
   it("titles the manager's own tools by their name for people", () => {
     expect(cardToolName({ tool_name: "computer_run", tool_title: "Run on computer" })).toBe("Run on computer");
     expect(cardToolName({ tool_name: "Bash" })).toBe("Bash");

@@ -1197,8 +1197,9 @@ Provider responses carry only the description and `has_key`, never secrets.
  "agent_prompt":true,          // node → manager, permission only: Claude Code asked by itself (can_use_tool / PermissionRequest), not a gate of Persona's; "reason" is its decision_reason. In a session running in bypassPermissions the manager allows it at once, with no card, and keeps a permission_auto_allowed work event; absent from older nodes, not used by clients
  "editable_text":"the current outgoing text",                    // permission, node → clients only on an eligible Claude Code Lark send/reply; absent everywhere else
  "screen":"visible terminal text",                                // screen (TUI dialogs hooks can't cover)
- "always_keys":["tool:Bash"],  // node → hub: what "Always Allow" on an assistant chat's permission card lets through; the hub records it and answers the same card itself; not used by clients
- "always_honored":false,       // manager → clients: whether answering Always is kept; see "Always allow" below
+ "always_keys":["tool:Bash"],  // node → manager, opaque keys for revocable grants
+ "always_scope":"commands",    // adapter → manager → clients, the meaning of a supported Always choice
+ "always_honored":true,        // manager → clients, whether answering Always is kept
  "can_clarify":true,           // manager → clients: this prepared assistant approval accepts owner questions; additive, absent on older managers
  "detachable":true,            // node → manager, assistant command gates only: release the initial hook after 75s and continue with a one-time exact-call grant; ignored elsewhere
  "execution_cwd":"/absolute/work/dir", // node → manager, required beside detachable: where this command actually runs; included in the exact-call grant, unlike display-only cwd
@@ -1246,25 +1247,22 @@ Only the Claude Code Bash `PreToolUse` gate declares `editable_text`, and only f
 
 ### Always allow
 
-A permission card offers **Always allow** only where the answer is kept. The manager says so in
-`always_honored`, a tri-state:
+**Rule** The Manager publishes `always_honored` on permission cards and uses the same decision for
+answer validation. An explicit `false` rules out both the choice and a remembered answer. A stale
+client's Allow with `always` then allows once. A node cannot enable the choice with `true`.
 
-- `true`: it is kept. The manager sets it on a node's card in an assistant chat whose `always_keys` it remembers
-  (a store, at most 32 keys, no `fields`), and on a card of its own that says in `always_label` what it keeps (the apps
-  a computer may use, LCU's own scopes).
-- `false`: nothing would keep it. The manager sets it on every other card it asks itself: the extensions' tools
-  (`computer_*`, `browser_run`, connector writes, `extension.ui`), `persona_settings`, its to-do, agent
-  and confirmations in a track; and on a node's card in an assistant chat it will not remember (keys but no store, more
-  than 32 keys, `fields`, no keys at all, as a gated command confirmed whole names none, or a track
-  conversation's card, confirmed each time). Clients show only Allow and Deny, and
-  no scope line. An `always` answered on such a card anyway is dropped: the card is allowed once.
-- absent: clients keep their own rule: on the web and in Lark a card
-  from Claude (no `agent`, or `claude`) or one with an `always_label`. Agents sessions' cards never carry the field: their
-  agent keeps Always itself (Claude Code's session rule).
+The adapter describes what it can keep in `always_scope`. A terminal permission hook can keep
+`tool` or `commands`, while a stream request that accepts only one call declares `none`.
+For assistant conversations the Manager requires a store and 1–32 revocable keys. It can keep
+a `directory` rule or a specific `saved` set such as a command or gate route. A native choice with
+its own description uses `named` and `always_label`. Runtime `keep_always` grants cover the tool.
+Hook routes, secrets, fields, shared chats and tracks requiring individual confirmation cannot
+use remembered node grants. The scope does not change who may answer.
 
-The field is a tri-state rather than a plain "kept" flag because absence cannot mean "not kept": an Agents session's
-Claude card and a manager card look the same otherwise (a session, no `agent`, no `always_keys`). A client therefore hides the choice only on an explicit `false`. The value is the manager's: whatever a node sends in
-the field (or in `tool_title`) is dropped.
+**Reject** Inferring a grant from the CLI name or parsing storage keys on a card with a scope.
+The same agent can have a terminal hook and a one-call stream request. Only legacy cards without
+a decision use the original native default (absent agent, Claude, or an explicit label).
+When scope is absent, readers preserve the directory and tool distinctions of earlier keys.
 
 `tool_title` is the tool's name for people in the user's language (`assistant-tool_titles` in the hub's catalog), set by the manager on its own tools' cards and on a node's card for one of
 Persona's own MCP tools (`mcp__persona__…` under either namespace: "Report to supervisor · Done", any other "Persona · agent read"). Clients title the card with it, and otherwise

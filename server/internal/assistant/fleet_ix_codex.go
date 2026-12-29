@@ -54,6 +54,13 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		ix = cleanTitle(ix)
 		if input {
 			ix = commandinput.Card(lang, ix)
+		} else {
+			// A listed dialog can only select a native option. It supplies no storage keys.
+			ix.AlwaysKeys = nil
+			if ix.Kind == proto.IxPermission && ix.AlwaysLabel == "" {
+				ix.AlwaysScope = proto.AlwaysNone
+			}
+			ix = s.projectNodeCard(context.Background(), ix, false)
 		}
 		listed[ix.ID] = ix
 	}
@@ -76,9 +83,11 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		if m[ix.ID] != nil || s.fleet.localQuestionAnswers[ix.ID] != nil {
 			continue
 		}
-		pd := s.codexPending(machine, ix)
+		var pd *pending
 		if proto.IsCommandInputCard(ix) {
 			pd = s.commandInputPending(machine, ix)
+		} else {
+			pd = s.codexPending(machine, ix)
 		}
 		// A screen card for the same session read the terminal without knowing Codex: an approval or an overlay
 		// question card is that dialog read properly. An async question is not on the terminal's keyboard at all.
@@ -146,7 +155,6 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 // answer (a draft in the box, the TUI elsewhere) the card comes back, still open on the computer; when the node says
 // Codex no longer asks it (prompt_changed), the node's next list has what is there now.
 func (s *Service) codexPending(machine string, ix proto.Interaction) *pending {
-	ix.AlwaysHonored, ix.ToolTitle, ix.ToolNameTitle = nil, "", "" // the manager's word, never a node's (nodeCard)
 	p := &pending{ix: ix, codex: true, agentAsks: true}
 	p.local = func(answerCtx context.Context, r proto.Resolution) error {
 		if r.Dismiss { // handed back to the computer: the same question asked again later is announced (#3766)

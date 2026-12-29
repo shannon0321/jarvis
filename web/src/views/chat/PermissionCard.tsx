@@ -2,7 +2,7 @@
 // as CommandScreenCard does.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatList, t } from "../../i18n";
-import { alwaysScope, offersAlways } from "../../lib/always-scope";
+import { alwaysScope } from "../../lib/always-scope";
 import { missingPermissions, screenPath, showsScreen } from "../../lib/computer";
 import type { DraftImage } from "../../lib/drafts";
 import { useInspectorChat } from "../../lib/inspector-chat";
@@ -106,6 +106,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
   const [overlayOpen, setOverlayOpen] = useState(false);
   const redirecting = useRef(false);
   const launcher = isLauncherApproval(ix);
+  const scope = launcher ? "" : alwaysScope(ix);
   // The key, a header's or variable's value, a computer's key: each in its own protected input.
   const secretFields = launcher ? (ix.fields ?? []).filter((f) => f.secret) : [];
   // Credentials stay in their inputs until an explicit approval.
@@ -191,7 +192,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
       title={launcher && ix.tool_title ? t("chat-interactions.confirm_title", { tool: ix.tool_title }) : t("chat-interactions.permission_title", { tool: cardToolName(ix) })}
       cardKeys={keys}
       tapGuard={tapGuard}
-      note={launcher ? "" : alwaysScope(ix)}
+      note={scope}
       onDismiss={handBack && !ofChat && !launcher && !isGate(ix) ? () => go({ dismiss: true }) : undefined}
       busy={busy}
       footer={
@@ -202,8 +203,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
             </Button>
           </span>
           <span className="flex gap-1.5">
-            {/* Only where an Always is kept (offersAlways): never on the manager's own cards. */}
-            {!launcher && offersAlways(ix) && (
+            {scope && (
               <Button size="sm" tone="secondary" disabled={busy} onClick={() => go({ allow: true, always: true })}>
                 {t("chat-interactions.always_allow")}
               </Button>

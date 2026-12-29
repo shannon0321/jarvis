@@ -254,11 +254,8 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 		sum := sha256.Sum256([]byte(rt + "\x00" + ix.SessionID + "\x00" + ix.Kind + "\x00" + key))
 		ix.ID = "ix_" + hex.EncodeToString(sum[:])[:16]
 	}
-	// Who asks, as on a Codex card (proto.Interaction.Agent): the apps draw a runtime's card as its own agent's
-	// ("Allow" / "Deny", its reason, "Always allow" only with an always_label it gives), not as Claude's, whose "Always allow for this session" a
-	// runtime cannot keep. A runtime hosting Claude Code (agent "claude") gets Claude's card.
 	h.mu.Lock()
-	agent, label := h.hello.Agent, h.hello.Name
+	agent, label, keepAlways := h.hello.Agent, h.hello.Name, h.hello.Caps.KeepAlways
 	h.mu.Unlock()
 	if agent == "" {
 		agent = rt
@@ -287,18 +284,19 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	}
 	now := time.Now().UTC()
 	ix.MachineID, ix.Screen, ix.Dialog, ix.Secret = "", "", nil, false
-	// "Always allow for this session" kept by the hub for a runtime's permission card (#3974): what it grants is the node's word, never
-	// the runtime's — one key for this runtime's tool, which the manager keeps under this session id, so it never
-	// reaches another session or another tool. Only for a runtime that asked for it in its hello (caps.keep_always: it
-	// keeps no rule itself; a runtime whose always is a narrower rule of its own must not get the whole tool), only
-	// when the card offers it (an always_label), and never in a space or on a card with fields.
-	h.mu.Lock()
-	keepAlways := h.hello.Caps.KeepAlways
-	h.mu.Unlock()
+	// Runtimes name their own choice. Only keep_always requests a Manager grant
+	// for the whole tool. Never accept a runtime's storage keys or widen its rule.
 	ix.AlwaysKeys = nil
-	if keepAlways && ix.Kind == proto.IxPermission && strings.TrimSpace(ix.AlwaysLabel) != "" && strings.TrimSpace(ix.ToolName) != "" &&
-		len(ix.Fields) == 0 && !runtimeInSpace(h, ix) {
-		ix.AlwaysKeys = []string{"runtime:" + rt + ":tool:" + ix.ToolName}
+	if ix.Kind == proto.IxPermission {
+		offered := ix.AlwaysScope != proto.AlwaysNone && strings.TrimSpace(ix.AlwaysLabel) != ""
+		ix.AlwaysScope = proto.AlwaysNone
+		switch {
+		case offered && !keepAlways:
+			ix.AlwaysScope = proto.AlwaysNamed
+		case offered && strings.TrimSpace(ix.ToolName) != "" && len(ix.Fields) == 0 && !runtimeInSpace(h, ix):
+			ix.AlwaysKeys = []string{"runtime:" + rt + ":tool:" + ix.ToolName}
+			ix.AlwaysScope = proto.AlwaysTool
+		}
 	}
 	ix.CreatedAt = now
 	timeout := nodeclient.HookTimeout

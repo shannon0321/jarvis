@@ -54,7 +54,7 @@ func (s *Service) answerApproval(ctx context.Context, machine, session, id, deci
 	if !agentAsks || reservedCard(ix) || !askroute.MayDecide(ix) {
 		return false, fmt.Errorf("interaction %s is a confirmation only the user can give in the app", id)
 	}
-	if ownerfence.ApprovalLabel(decision) == "" {
+	if ownerfence.ApprovalLabel(decision) == "" || decision == assistantwire.ApprovalAlways && !ownerfence.OffersAlways(ix) {
 		return false, fmt.Errorf("unknown decision %q", decision)
 	}
 	allow := decision != assistantwire.ApprovalDeny

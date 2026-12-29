@@ -1364,6 +1364,9 @@
         "always_label": {
           "type": "string"
         },
+        "always_scope": {
+          "type": "string"
+        },
         "assistant_question": {
           "type": "string"
         },

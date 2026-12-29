@@ -19,6 +19,18 @@ const (
 	IxElicitation = "elicitation"
 )
 
+// AlwaysScope describes what a supported Always answer covers. It never grants access.
+type AlwaysScope string
+
+const (
+	AlwaysNone      AlwaysScope = "none"
+	AlwaysTool      AlwaysScope = "tool"
+	AlwaysCommands  AlwaysScope = "commands"
+	AlwaysDirectory AlwaysScope = "directory"
+	AlwaysSaved     AlwaysScope = "saved"
+	AlwaysNamed     AlwaysScope = "named"
+)
+
 // AnsweredByAssistant marks a resolution the assistant gave for the user (Resolution.AnsweredBy).
 const AnsweredByAssistant = "assistant"
 
@@ -185,8 +197,7 @@ type Interaction struct {
 	// gate of Persona's own on the same tool call. Set by the Claude adapter and the node's hooks; an older node leaves it
 	// out.
 	AgentPrompt bool `json:"agent_prompt,omitempty"`
-	// AlwaysLabel names what "always allow" does for this request ("don't ask about this command again in this session", in Chinese); a permission card offers it
-	// only when set or for Claude.
+	// AlwaysLabel describes a native choice in the adapter's words.
 	AlwaysLabel string `json:"always_label,omitempty"`
 	// AgentLabel is what to call Agent when the apps do not know it (a runtime's own name, "DSH"; AGENTS/integrations/runtimes.md),
 	// as proto.Session.AgentLabel.
@@ -196,11 +207,11 @@ type Interaction struct {
 	// answers a later card whose keys are all kept by itself: the agent's own session rule dies with its process.
 	// Absent on Agents sessions' cards.
 	AlwaysKeys []string `json:"always_keys,omitempty"`
-	// AlwaysHonored is the manager's word on whether an answer of "Always allow" on this permission card is kept
-	// (AGENTS/protocol/protocol.md "Always allow"): true when it is (a node's card with AlwaysKeys the manager remembers,
-	// a card of its own that says what it keeps in AlwaysLabel), false when nothing would keep it (the manager's other
-	// cards: the extensions' tools, persona_settings…), so the apps offer only Allow and Deny. Absent (an older manager,
-	// and Agents sessions' cards, whose agent keeps it itself) the apps keep their own rule.
+	// AlwaysScope is the adapter's scope and, after Manager policy, the scope to display.
+	// Older cards omit it. AlwaysKeys remain opaque to clients with this projection.
+	AlwaysScope AlwaysScope `json:"always_scope,omitempty"`
+	// AlwaysHonored is the Manager's decision. A node can rule out Always but cannot enable it.
+	// Older managers may omit the decision on agent cards.
 	AlwaysHonored *bool `json:"always_honored,omitempty"`
 	// ToolTitle is the tool's name for people in the user's language ("Computer control"), set by the
 	// manager on its own tools' cards and on a node's card for one of Persona's own MCP tools ("Report to supervisor ·

@@ -648,25 +648,8 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (out any, err er
 		return permissionDecision(map[string]any{"behavior": "allow", "updatedInput": claude.QuestionWithAnswers(in.ToolInput, res.Answers)}), nil
 
 	case in.HookEventName == "PermissionRequest":
-		ix.Kind, ix.AgentPrompt, ix.Summary = proto.IxPermission, true, claude.ToolSummary(in.ToolName, in.ToolInput)
-		// Assistant grants live at the hub so revocation applies to the next request. File grants cover
-		// only the file's directory; terminal Agents retain Claude's own whole-tool session rules.
 		assistant := n.isAssistantSession(in.SessionID)
-		rule := map[string]any{"toolName": in.ToolName}
-		if assistant {
-			alwaysKey := "tool:" + in.ToolName
-			if scope := fileRuleScope(in.ToolName, in.ToolInput); scope != "" {
-				// Claude Code matches path rules on Read and Edit only; Edit(path) covers every file-editing tool,
-				// a Write(path) rule is never matched.
-				tool := "Edit"
-				if in.ToolName == "Read" {
-					tool = "Read"
-				}
-				alwaysKey = "tool:" + tool + "(" + scope + ")"
-			}
-			// Keep the existing keys compatible with grants made by earlier nodes.
-			ix.AlwaysKeys = []string{alwaysKey}
-		}
+		claude.HookPermission(&ix, assistant)
 		// Another hook may answer it first (hookdecided.go): then nothing is shown, or what was is withdrawn.
 		ctx, answered, stop := n.decided.watch(ctx, permissionKey(in))
 		defer stop()
@@ -692,7 +675,7 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (out any, err er
 		d := map[string]any{"behavior": "allow", "updatedInput": input}
 		if res.Always && !assistant {
 			d["updatedPermissions"] = []any{map[string]any{
-				"type": "addRules", "rules": []any{rule},
+				"type": "addRules", "rules": []any{map[string]any{"toolName": in.ToolName}},
 				"behavior": "allow", "destination": "session",
 			}}
 		}
@@ -910,33 +893,6 @@ func (n *Node) askOnce(ctx context.Context, ix proto.Interaction) (proto.Resolut
 		n.editedAnswers.Store(ix.ID, res.EditedText)
 	}
 	return res, true, nil
-}
-
-// fileRuleScope is the permission rule content for a file tool's call: its file's directory and below
-// ("//abs/dir/**"), or "" for another tool or a path that is not absolute.
-func fileRuleScope(name string, input json.RawMessage) string {
-	switch name {
-	case "Read", "Edit", "Write", "MultiEdit", "NotebookEdit":
-	default:
-		return ""
-	}
-	var a struct {
-		FilePath     string `json:"file_path"`
-		NotebookPath string `json:"notebook_path"`
-	}
-	_ = json.Unmarshal(input, &a)
-	p := a.FilePath
-	if p == "" {
-		p = a.NotebookPath
-	}
-	if p == "" || !filepath.IsAbs(p) {
-		return ""
-	}
-	dir := filepath.ToSlash(filepath.Dir(p))
-	if !strings.HasPrefix(dir, "/") {
-		dir = "/" + dir // a Windows drive path
-	}
-	return "/" + strings.TrimSuffix(dir, "/") + "/**"
 }
 
 // mcpCaller is the session an MCP call of tool name goes to the hub with: the one it names, else, for an agent's

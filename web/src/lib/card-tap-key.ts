@@ -29,6 +29,6 @@ export function cardTapKey(ix: Interaction): string {
       return JSON.stringify(["plan", ix.plan ?? ""]);
     case "permission":
     default:
-      return JSON.stringify(["permission", ix.tool_name ?? "", ix.tool_input ?? null, offersAlways(ix), ix.always_label ?? ""]);
+      return JSON.stringify(["permission", ix.tool_name ?? "", ix.tool_input ?? null, offersAlways(ix), ix.always_scope, ix.always_label ?? ""]);
   }
 }

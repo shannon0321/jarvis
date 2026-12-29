@@ -610,7 +610,7 @@ func TestPermissionPromptCarriesItsSummaryAndReason(t *testing.T) {
 		id := fmt.Sprintf("ask-%d", i)
 		p.emit(t, `{"type":"control_request","request_id":"`+id+`","request":{"subtype":"can_use_tool","tool_use_id":"tool-`+id+`",`+tc.request+`}}`)
 		ix := take(t, f.ctx, f.interactions)
-		if ix.Kind != proto.IxPermission || !ix.AgentPrompt || ix.Summary != tc.summary || ix.Reason != tc.reason || ix.ID != sid+"-"+id {
+		if ix.Kind != proto.IxPermission || !ix.AgentPrompt || ix.AlwaysScope != proto.AlwaysNone || ix.Summary != tc.summary || ix.Reason != tc.reason || ix.ID != sid+"-"+id {
 			t.Fatalf("prompt %d = %+v", i, ix)
 		}
 		yes := true

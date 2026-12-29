@@ -249,10 +249,6 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 	}
 	ix.SupervisorPending = false
 	ix.AssistantQuestion = ""
-	// A shared chat's permissions come from the owner's room setting, never a remembered card answer.
-	if s.chatConversation(ctx, ix.SessionID) {
-		ix.AlwaysKeys, ix.AlwaysLabel = nil, ""
-	}
 	if reservedCard(ix) {
 		return proto.Resolution{}, errReservedCard
 	}
@@ -295,7 +291,7 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 		}
 	}
 	inAssistant := s.ixInAssistant(ctx, ix)
-	ix = nodeCard(ix, s.fleetStore() != nil, s.ixPolicy(ctx, ix).ConfirmOutbound, inAssistant)
+	ix = s.projectNodeCard(ctx, ix, inAssistant)
 	if inAssistant && ix.Kind == proto.IxQuestion && ix.HookRoute == "" {
 		return s.nativeQuestion(ctx, ix)
 	}
@@ -1357,24 +1353,33 @@ func (s *Service) bypassAutoAllow(ctx context.Context, ix proto.Interaction) (pr
 // maxAlwaysKeys bounds what one card may name (a file change's paths, a gated command's calls).
 const maxAlwaysKeys = 32
 
-// Whether a card's "Always allow" is kept is the manager's word (proto.Interaction.AlwaysHonored, #3590), never a
-// node's: the apps offer it only where it is.
+// projectNodeCard applies the same restrictions to requested and listed cards before publication.
+func (s *Service) projectNodeCard(ctx context.Context, ix proto.Interaction, assistant bool) proto.Interaction {
+	confirms := ix.Kind == proto.IxPermission && (s.chatConversation(ctx, ix.SessionID) || s.ixPolicy(ctx, ix).ConfirmOutbound)
+	return nodeCard(ix, s.fleetStore() != nil, confirms, assistant)
+}
 
-// nodeCard is a node's card as the apps get it. On an assistant conversation (assistant) only the manager keeps
-// Always (its agent is given no session rule): honored when the manager will remember the keys the card names
-// (remembering is a conversation's store), not when it names keys it will not (too many, a card with fields, no store),
-// names none (a gated command confirmed whole: nothing narrower to keep, #9075) or is a card of a space that confirms
-// (confirms: confirmed each time). A card a hook rule routes (HookRoute) keeps none on any conversation: the node takes its
-// keys, so nobody holds an Always. Any other node card keeps the apps' own rule (an Agents session's agent keeps it itself).
-// A node names no tool for people, and has no say in either: only the manager does, on its own cards and on a node's
-// card for one of Persona's own MCP tools (personaToolTitle).
+// nodeCard keeps native choices only on standalone agents. Assistant grants require revocable keys.
 func nodeCard(ix proto.Interaction, remembers, confirms, assistant bool) proto.Interaction {
-	ix.AlwaysHonored, ix.ToolTitle, ix.ToolNameTitle = nil, "", ""
-	if ix.Kind != proto.IxPermission || ix.SessionID == "" || (len(ix.AlwaysKeys) == 0 && !confirms && !assistant && ix.HookRoute == "") {
+	ix.ToolTitle, ix.ToolNameTitle = "", ""
+	if ix.Kind != proto.IxPermission {
+		ix.AlwaysHonored, ix.AlwaysScope = nil, ""
 		return ix
 	}
-	kept := remembers && !confirms && alwaysCard(ix)
-	ix.AlwaysHonored = &kept
+	scope := ownerfence.NodeScope(ix)
+	if confirms || ix.SessionID == "" || (assistant || len(ix.AlwaysKeys) > 0) && (!remembers || !validAlwaysKeys(ix)) {
+		scope = proto.AlwaysNone
+	}
+	return projectAlways(ix, scope)
+}
+
+// projectAlways publishes one decision. A refusal also removes any keys that could match an earlier grant.
+func projectAlways(ix proto.Interaction, scope proto.AlwaysScope) proto.Interaction {
+	kept := scope != proto.AlwaysNone && mayKeepAlways(ix)
+	if !kept {
+		scope, ix.AlwaysKeys, ix.AlwaysLabel = "", nil, ""
+	}
+	ix.AlwaysHonored, ix.AlwaysScope = &kept, scope
 	return ix
 }
 
@@ -1405,7 +1410,7 @@ func honest(ix proto.Interaction, r proto.Resolution) proto.Resolution {
 			r.Mode = mode
 		}
 	}
-	if ix.AlwaysHonored != nil && !*ix.AlwaysHonored {
+	if r.Always && (!r.Allowed() || !ownerfence.OffersAlways(ix)) {
 		r.Always = false
 	}
 	return r
@@ -1418,12 +1423,14 @@ func (s *Service) ownCard(ctx context.Context, ix proto.Interaction) proto.Inter
 	if ix.Kind != proto.IxPermission {
 		return ix
 	}
-	kept := strings.TrimSpace(ix.AlwaysLabel) != ""
-	ix.AlwaysHonored = &kept
 	if ix.ToolTitle == "" {
 		ix.ToolTitle = toolTitle(s.lang(ctx), ix.ToolName)
 	}
-	return ix
+	scope := proto.AlwaysNone
+	if strings.TrimSpace(ix.AlwaysLabel) != "" {
+		scope = proto.AlwaysNamed
+	}
+	return projectAlways(ix, scope)
 }
 
 // toolTitle is one of the manager's own tools by its name for people ("Computer control"), "" for any other.
@@ -1469,9 +1476,17 @@ func personaToolTitle(l i18n.Lang, name string, input json.RawMessage) string {
 	return "Persona · " + words(tool)
 }
 
+func mayKeepAlways(ix proto.Interaction) bool {
+	return ix.Kind == proto.IxPermission && ix.HookRoute == "" && !ix.Secret && len(ix.Fields) == 0 &&
+		(ix.AlwaysHonored == nil || *ix.AlwaysHonored)
+}
+
+func validAlwaysKeys(ix proto.Interaction) bool {
+	return len(ix.AlwaysKeys) > 0 && len(ix.AlwaysKeys) <= maxAlwaysKeys
+}
+
 func alwaysCard(ix proto.Interaction) bool {
-	return ix.HookRoute == "" && ix.Kind == proto.IxPermission && ix.SessionID != "" && len(ix.AlwaysKeys) > 0 &&
-		len(ix.AlwaysKeys) <= maxAlwaysKeys && len(ix.Fields) == 0
+	return mayKeepAlways(ix) && ix.SessionID != "" && validAlwaysKeys(ix)
 }
 
 // alwaysAllowed: every key ix names was granted with "Always allow in this session" in its conversation.

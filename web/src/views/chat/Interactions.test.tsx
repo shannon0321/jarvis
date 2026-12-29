@@ -8,7 +8,9 @@ import { getState, reset, upsertSession, useStore } from "../../lib/store";
 import type { Interaction, Session } from "../../lib/types";
 import { loadPages } from "../../lib/lazy-page";
 import wireInteractions from "../../../../spec/fixtures/wire/interactions.json";
-import { t } from "../../i18n";
+import { initI18n, t } from "../../i18n";
+import { isInteraction } from "../../lib/store-frame-values";
+import { cardTapKey } from "../../lib/card-tap-key";
 import { apiOp } from "../../lib/ops";
 import { routeAt } from "../../lib/router";
 import { dropElicitationDraft } from "../../lib/elicitation";
@@ -1051,6 +1053,34 @@ describe("permission", () => {
     expect(receipt.textContent).toBe(t("chat-interactions.handed_back") + "Run the tests");
     expect(receipt.querySelector("[data-answered-about]")?.textContent).toBe("Run the tests");
     expect(getState().answered.p_1).toMatchObject({ handedBack: true });
+  });
+
+  it.each(["en", "zh-Hans"])("renders the published permission scope and sends only an explicit choice in %s", async (lang) => {
+    await initI18n(lang);
+    try {
+      const sample = wireInteractions.find(({ name }) => name === "interaction_permission")!.input.interaction;
+      if (!isInteraction(sample)) throw new Error("missing permission sample");
+      const card = { ...permission, always_scope: sample.always_scope, always_honored: sample.always_honored };
+      const show = (ix: Interaction) => {
+        getState().interactions = [ix];
+        act(() => root.render(<InteractionCard ix={ix} />));
+        return host.querySelector("[data-card-note]")?.textContent;
+      };
+      const always = t("chat-interactions.always_allow");
+      expect(show(card)).toBe(t("chat-interactions.always_scope_commands"));
+      const file = { ...card, agent: "example", tool_name: "Write", always_scope: "directory" };
+      expect(show(file)).toBe(t("chat-interactions.always_scope_directory"));
+      const tool = { ...file, always_scope: "tool", tool_name_title: "Example" };
+      expect(cardTapKey(tool)).not.toBe(cardTapKey(file));
+      expect(show({ ...tool, always_honored: false, always_label: "Example" })).toBeUndefined();
+      expect(button(always)).toBeUndefined();
+      expect(show(tool)).toBe(t("chat-interactions.always_scope_tool", { tool: "Example" }));
+      expect(request).not.toHaveBeenCalled();
+      await act(async () => button(always).click());
+      expect(request).toHaveBeenCalledExactlyOnceWith("/interactions/p_1/resolve", expect.objectContaining({ json: { allow: true, always: true } }));
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 
   it("updates Always allow as support changes and preserves the default for legacy cards", () => {

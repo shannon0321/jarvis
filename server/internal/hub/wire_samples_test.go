@@ -1049,6 +1049,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		case proto.IxPermission:
 			ix.ToolName = "Bash"
 			ix.ToolUseID = "call_permission"
+			ix.AlwaysHonored, ix.AlwaysScope = new(true), proto.AlwaysCommands
 			ix.Summary = "查看当前目录"
 			ix.ToolInput = json.RawMessage(`{"command":"pwd"}`)
 		case proto.IxScreen:
@@ -1073,7 +1074,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	add("interactions", "interaction_supervisor_pending", "A worker question is visible in its chat while its supervisor decides.", "event",
 		ws(map[string]any{"type": "interaction", "interaction": supervisedQuestion}),
 		map[string]any{"/interaction/supervisor_pending": true}, "server/internal/proto/interaction.go: Interaction")
-	hookApproval := proto.Interaction{ID: "ix_hook_approval", MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission,
+	hookApproval := proto.Interaction{ID: "ix_hook_approval", AlwaysHonored: new(false), MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission,
 		CreatedAt: now, ExpiresAt: now.Add(time.Hour), Delegating: true, SupervisorPending: true, HookRoute: "ask_supervisor"}
 	add("interactions", "interaction_hook_approval", "A hook approval waits with the worker's supervisor before escalating to the owner.", "event",
 		ws(map[string]any{"type": "interaction", "interaction": hookApproval}),

@@ -419,6 +419,7 @@ export interface InteractionWire {
   always_honored?: boolean;
   always_keys?: string[];
   always_label?: string;
+  always_scope?: string;
   assistant_question?: string;
   can_cancel?: boolean;
   connection?: ConnectionApprovalWire;

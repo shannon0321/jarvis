@@ -97,7 +97,7 @@ func Card(l i18n.Lang, ix proto.Interaction) proto.Interaction {
 		Placeholder: i18n.T(l, "command-input.placeholder"),
 		Secret:      true,
 	}}
-	ix.AlwaysKeys, ix.AlwaysLabel, ix.AlwaysHonored = nil, "", nil
+	ix.AlwaysKeys, ix.AlwaysLabel, ix.AlwaysHonored, ix.AlwaysScope = nil, "", nil, ""
 	return ix
 }
 

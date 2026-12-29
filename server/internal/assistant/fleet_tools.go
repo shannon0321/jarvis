@@ -302,9 +302,9 @@ func (s *Service) confirmMCPSource(ctx context.Context, call mcpsources.Call) er
 			return nil
 		}
 	}
-	ix = s.ownCard(ctx, ix)
-	kept := s.fleetStore() != nil && alwaysCard(ix)
-	ix.AlwaysHonored = &kept
+	ix.AlwaysScope = proto.AlwaysSaved
+	ix = nodeCard(ix, s.fleetStore() != nil, false, true)
+	ix.ToolTitle = toolTitle(s.lang(ctx), ix.ToolName)
 	asked := time.Now()
 	r, err := s.waitCard(ctx, ix, nil, cardOfManager)
 	outcome := assistantwire.WiringOutcomeAllowed

@@ -2,12 +2,16 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/claude"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -22,9 +26,7 @@ func honored(ix proto.Interaction) string {
 	return "false"
 }
 
-// Whether "Always allow" is kept is the manager's word (#3590), from its two sources: a node's card says true only
-// when the manager remembers its keys, and a node's own say is dropped; the manager's own cards say false unless they
-// name what they keep, and carry their tool's name for people.
+// A node can rule out Always. Only the Manager can say that a grant will be kept.
 func TestAlwaysHonoredIsTheManagersWord(t *testing.T) {
 	yes, no := true, false
 
@@ -46,7 +48,11 @@ func TestAlwaysHonoredIsTheManagersWord(t *testing.T) {
 		bare := alwaysIx(id, "agent") // no keys: an Agents session's card, its agent keeps Always itself
 		bare.AlwaysHonored = said
 		go func() { _, _ = s.nodeInteraction(context.Background(), bare) }()
-		if got := ft.waitPending(1)[0]; honored(got) != "absent" {
+		want := "true"
+		if said != nil && !*said {
+			want = "false"
+		}
+		if got := ft.waitPending(1)[0]; honored(got) != want {
 			t.Fatalf("a node's card without keys (it said %v): always_honored %s", said, honored(got))
 		}
 		_ = s.resolve(id, proto.Resolution{Allow: &no})
@@ -54,7 +60,7 @@ func TestAlwaysHonoredIsTheManagersWord(t *testing.T) {
 	}
 
 	// A card a hook rule routes has had its keys taken by the node, so nobody keeps its Always, a worker's included: it
-	// says false, and an Always answered anyway allows once. Unrouted, the same card stays unset, as above.
+	// says false, and an Always answered anyway allows once. The unrouted legacy card keeps its native choice.
 	for i, route := range []hookwire.Action{hookwire.AskOwner, hookwire.AskSupervisor} {
 		routed := alwaysIx(fmt.Sprintf("ix_r%d", i), "agent")
 		routed.HookRoute = string(route)
@@ -189,4 +195,72 @@ func TestAlwaysHonoredIsTheManagersWord(t *testing.T) {
 	}
 	_ = s.resolve("ix_todo", proto.Resolution{Allow: &no})
 	<-done
+}
+
+func TestPermissionScopeFromHookToPublishedCardAndAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool string
+		assistant  bool
+		want       proto.AlwaysScope
+	}{
+		{"directory", "Write", true, proto.AlwaysDirectory},
+		{"tool", "Write", false, proto.AlwaysTool},
+		{"commands", "Bash", false, proto.AlwaysCommands},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ft := newFleetTest(t)
+			ix := alwaysIx("ix_hook", "agent")
+			ix.ToolName, ix.ToolInput = tc.tool, json.RawMessage(`{"file_path":"/project/docs/example.md"}`)
+			if tc.assistant {
+				m, _ := ft.s.fleetMachine(ix.MachineID)
+				ix.Cwd = m.assistantCwd()
+			}
+			claude.HookPermission(&ix, tc.assistant)
+			reply := startSupervisorQuestion(t, ft, ix)
+			var event assistantwire.FleetInteraction
+			if err := json.Unmarshal(ft.toldOf(assistantwire.EventFleetInteraction)[0], &event); err != nil {
+				t.Fatal(err)
+			}
+			card := event.Interaction
+			if card.AlwaysScope != tc.want || honored(card) != "true" {
+				t.Fatalf("published grant = %s %q", honored(card), card.AlwaysScope)
+			}
+			if decision, err := ownerfence.ApprovalDecision(card, json.RawMessage(`{"1":"Always allow"}`)); err != nil || decision != assistantwire.ApprovalAlways {
+				t.Fatalf("choice = %q, %v", decision, err)
+			}
+			if err := ft.s.resolve(ix.ID, proto.Resolution{Allow: new(true), Always: true}); err != nil {
+				t.Fatal(err)
+			}
+			if r := <-reply; !r.Allowed() || !r.Always || r.Remembered {
+				t.Fatalf("reply = %+v", r)
+			}
+		})
+	}
+}
+
+func TestRestrictedPermissionCannotReuseASavedGrant(t *testing.T) {
+	ft := newFleetTest(t)
+	old := alwaysIx("ix_old", "agent", "tool:Bash")
+	ft.s.keepAlways(old, proto.Resolution{Allow: new(true), Always: true})
+	if _, ok := ft.s.alwaysAllowed(t.Context(), old); !ok {
+		t.Fatal("missing initial grant")
+	}
+	for _, tc := range []struct {
+		name string
+		ix   proto.Interaction
+	}{
+		{"confirm each time", nodeCard(old, true, true, false)},
+		{"explicit refusal", nodeCard(proto.Interaction{Kind: proto.IxPermission, SessionID: old.SessionID, AlwaysKeys: old.AlwaysKeys, AlwaysHonored: new(false)}, true, false, true)},
+		{"unsupported", nodeCard(proto.Interaction{Kind: proto.IxPermission, SessionID: old.SessionID, Agent: "example", AlwaysHonored: new(true)}, true, false, false)},
+		{"no session rule", nodeCard(proto.Interaction{Kind: proto.IxPermission, SessionID: old.SessionID, AgentPrompt: true, AlwaysScope: proto.AlwaysNone}, true, false, false)},
+	} {
+		ix := tc.ix
+		_, err := ownerfence.ApprovalDecision(ix, json.RawMessage(`{"1":"Always allow"}`))
+		if _, ok := ft.s.alwaysAllowed(t.Context(), ix); ok || honored(ix) != "false" || ix.AlwaysScope != "" || err == nil {
+			t.Errorf("%s: remembered=%v validation=%v card=%+v", tc.name, ok, err, ix)
+		}
+		if r := honest(ix, proto.Resolution{Allow: new(true), Always: true}); !r.Allowed() || r.Always {
+			t.Errorf("%s: stale client answer = %+v", tc.name, r)
+		}
+	}
 }

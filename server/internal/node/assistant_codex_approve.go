@@ -264,6 +264,9 @@ func (c *codexConn) toolHooks(ctx context.Context, ix proto.Interaction, cwd, na
 // askCard raises an app-server request's card past the InteractionRequested rules; a rule's refusal answers it as a
 // denial that says why.
 func (c *codexConn) askCard(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool, error) {
+	if ix.Kind == proto.IxPermission {
+		ix.AlwaysScope = proto.AlwaysSaved
+	}
 	why, refused, err := c.p.ownerOr(c.n).interactionHooks(ctx, &ix, "codex")
 	switch {
 	case err != nil:

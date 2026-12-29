@@ -1,39 +1,42 @@
-// Keep the card's promise tied to the node's actual permission keys, including older cards without keys.
 import { t } from "../i18n";
 import { toolDisplayName } from "./turn-labels";
 import type { Interaction } from "./types";
 
 type AlwaysCard = Pick<
   Interaction,
-  "agent" | "tool_name" | "tool_title" | "tool_name_title" | "always_label" | "always_keys" | "always_honored"
+  "agent" | "tool_name" | "tool_title" | "tool_name_title" | "always_label" | "always_keys" | "always_honored" | "always_scope"
 >;
 
-/** Whether a permission card offers "Always allow": as the manager says when it does (always_honored, #3590: its own
- *  cards keep nothing), else Claude's, and another agent's (Codex, an agent runtime) only when it says what always
- *  allows. */
+/** Only older Managers leave the decision or display scope off a permission card. */
 export function offersAlways(ix: AlwaysCard): boolean {
-  if (ix.always_honored !== undefined) return ix.always_honored;
+  return ix.always_honored ?? (ix.always_scope !== "none" && legacyOffer(ix));
+}
+
+function legacyOffer(ix: AlwaysCard): boolean {
   return !ix.agent || ix.agent === "claude" || !!ix.always_label;
 }
 
-/** The tool every call of which Always allows, by the manager's name for it without what this call does (#4966:
- *  "Report to supervisor", not "· Done"), else in words (an MCP tool never as mcp__…). */
-function alwaysToolName(ix: AlwaysCard): string {
-  return ix.tool_name_title || ix.tool_title || toolDisplayName(ix.tool_name);
+function legacyScope(ix: AlwaysCard): Interaction["always_scope"] {
+  if (!legacyOffer(ix)) return "saved";
+  const keys = ix.always_keys ?? [];
+  if (keys.length && keys.every((key) => /^tool:(Read|Edit)\(\/\/.*\/\*\*\)$/.test(key))) return "directory";
+  if (keys.every((key) => key === `tool:${ix.tool_name}`)) return ix.tool_name === "Bash" ? "commands" : "tool";
+  return "saved";
 }
 
 export function alwaysScope(ix: AlwaysCard): string {
   if (!offersAlways(ix)) return "";
-  if (ix.always_label) return t("chat-interactions.always_scope_named", { scope: ix.always_label });
-  if (ix.agent && ix.agent !== "claude") return "";
-  const keys = ix.always_keys ?? [];
-  if (keys.length && keys.every((key) => /^tool:(Read|Edit)\(\/\/.*\/\*\*\)$/.test(key))) {
-    return t("chat-interactions.always_scope_directory");
+  if (ix.always_label && (!ix.always_scope || ix.always_scope === "named")) {
+    return t("chat-interactions.always_scope_named", { scope: ix.always_label });
   }
-  if (!keys.length || keys.every((key) => key === `tool:${ix.tool_name}`)) {
-    return ix.tool_name === "Bash"
-      ? t("chat-interactions.always_scope_commands")
-      : t("chat-interactions.always_scope_tool", { tool: alwaysToolName(ix) });
+  switch (ix.always_scope ?? legacyScope(ix)) {
+    case "directory":
+      return t("chat-interactions.always_scope_directory");
+    case "commands":
+      return t("chat-interactions.always_scope_commands");
+    case "tool":
+      return t("chat-interactions.always_scope_tool", { tool: ix.tool_name_title || ix.tool_title || toolDisplayName(ix.tool_name) });
+    default:
+      return t("chat-interactions.always_scope_saved");
   }
-  return t("chat-interactions.always_scope_saved");
 }

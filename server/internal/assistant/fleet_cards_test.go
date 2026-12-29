@@ -640,7 +640,7 @@ func TestCodexCardsFollowTheNodesList(t *testing.T) {
 	ended := endedCards(s)
 	q := proto.Interaction{ID: "cxq_1", SessionID: "s1", Kind: proto.IxQuestion, Agent: "codex", ExpiresAt: time.Now().Add(time.Hour),
 		Questions: []proto.Question{{Question: "Which color?", Options: []proto.QuestionOption{{Label: "Red"}}}}}
-	a := proto.Interaction{ID: "cxa_1", SessionID: "s2", Kind: proto.IxPermission, Agent: "codex", Summary: "curl -sI https://example.com",
+	a := proto.Interaction{ID: "cxa_1", SessionID: "s2", Kind: proto.IxPermission, Agent: "codex", Summary: "curl -sI https://example.com", AlwaysLabel: "This command",
 		ExpiresAt: time.Now().Add(time.Hour)}
 	listCodex(s, q, a)
 	if got := pendingIDs(s); len(got) != 2 || got["cxq_1"] != proto.IxQuestion || got["cxa_1"] != proto.IxPermission {
@@ -667,6 +667,28 @@ func TestCodexCardsFollowTheNodesList(t *testing.T) {
 	}
 	if len(pendingIDs(s)) != 0 {
 		t.Fatalf("still pending after the answer: %v", pendingIDs(s))
+	}
+}
+
+func TestCodexCardWithoutNativeChoiceCannotKeepAlways(t *testing.T) {
+	ft, n := newCardFleet(t, true)
+	ix := alwaysIx("cxa_once", "agent", "tool:Bash")
+	ix.Agent, ix.AlwaysHonored = "codex", new(true)
+	listCodex(ft.s, ix)
+	var event assistantwire.FleetInteraction
+	if err := json.Unmarshal(ft.toldOf(assistantwire.EventFleetInteraction)[0], &event); err != nil {
+		t.Fatal(err)
+	}
+	if published, pending := event.Interaction, ft.waitPending(1)[0]; honored(published) != "false" || honored(pending) != "false" {
+		t.Fatalf("published = %+v, pending = %+v", published, pending)
+	}
+	if err := ft.s.resolve(ix.ID, proto.Resolution{Allow: new(true), Always: true}); err != nil {
+		t.Fatal(err)
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.answers) != 1 || n.answers[0]["resolution"].(map[string]any)["always"] == true {
+		t.Fatalf("unexpected native answer: %v", n.answers)
 	}
 }
 

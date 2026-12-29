@@ -26,7 +26,6 @@ func (s *Service) commandInputs() *commandinput.Tracker {
 
 func (s *Service) commandInputPending(machine string, ix proto.Interaction) *pending {
 	p := s.codexPending(machine, ix)
-	p.ix.ToolTitle = ix.ToolTitle
 	answer := p.local
 	p.local = func(ctx context.Context, r proto.Resolution) error {
 		err := commandinput.Error(answer(ctx, r))
