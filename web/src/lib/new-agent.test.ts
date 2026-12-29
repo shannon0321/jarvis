@@ -173,6 +173,20 @@ describe("本地优先启动", () => {
     expect(getState().launches[id]).toMatchObject({ phase: "failed", uncertain: true, startOpId, startPromptOpId, messageId });
   });
 
+  it("keeps a declared inline start after a definite refusal", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ code: "launcher_missing", delivered: "none", error: "refused" }, 409))
+      .mockResolvedValueOnce(response({ session }));
+    vi.stubGlobal("fetch", fetcher);
+    const id = launchAgent({ ...input, inlinePrompt: true, effort: "high" });
+    await advanceDelivery(0);
+    await deliverLaunch(id);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const [first, second] = fetcher.mock.calls;
+    expect(second[1].headers.get("X-Persona-Op-Id")).not.toBe(first[1].headers.get("X-Persona-Op-Id"));
+    expect(JSON.parse(second[1].body)).toMatchObject({ prompt: input.text, async: true, effort: "high" });
+    expect(getState().launches[id].phase).toBe("ready");
+  });
+
   it("repeats only the inline operation after a legacy refusal and a lost reply", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(response({ code: "codex_needs_prompt", delivered: "none", error: "prompt" }, 409))
       .mockRejectedValue(new TypeError("network"));

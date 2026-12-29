@@ -83,20 +83,23 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 			leaveLauncherNote(ctx, note) // the app says so (agents_bus.go launcher_note, #4661)
 		}
 		name, _ := params["launcher"].(string)
-		declared, _ := params["agent_type"].(string)
-		if agent.agent == "" {
-			agent.agent = s.namedCLI(ctx, p.MachineID, name)
+		launcher := proto.Launcher{Name: name, AgentType: agent.agent, Source: agent.source}
+		if launcher.AgentType == "" {
+			launcher.AgentType = s.namedCLI(ctx, p.MachineID, name)
 		}
-		if agent.agent != "" && (declared == "" || name != own.launcher) {
-			declared = agent.agent
-			params["agent_type"] = declared
+		// A plug-in's hosted CLI describes the session. Sending it as an
+		// agent_type override would route the start to the built-in companion.
+		_, builtin := harnesspolicy.EngineOf(launcher.AgentType)
+		hosted := builtin && runtimeLauncher(launcher) && launcher.Source != launcher.AgentType
+		if declared, _ := params["agent_type"].(string); declared != "" && name == own.launcher {
+			launcher.AgentType = declared
+		} else if !hosted && launcher.AgentType != "" {
+			params["agent_type"] = launcher.AgentType
 		}
 		if asked, _ := params["async"].(bool); asked {
 			nodes, _ := s.physicalDevices().(nodeAnnouncer)
 			runtimeAsync := nodes != nil && nodes.NodeAnnounced(p.MachineID, nodeproto.RuntimeAsyncStart)
-			// A plug-in runtime supplies its own ID even when it hosts a built-in CLI.
-			params["async"] = (!runtimeSource(agent.source) || agent.source == declared) &&
-				harnesspolicy.CanStartPending(proto.Launcher{Name: name, AgentType: declared, Source: agent.source}, runtimeAsync)
+			params["async"] = !hosted && harnesspolicy.CanStartPending(launcher, runtimeAsync)
 		}
 		if name != "" {
 			if s.startTakesContext(ctx, p.MachineID, name, params) {

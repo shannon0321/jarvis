@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
 import { setToken } from "../lib/api";
 import { getState } from "../lib/store";
-import type { AgentLaunch } from "../lib/new-agent";
+import { deliverLaunch, type AgentLaunch } from "../lib/new-agent";
 
 vi.mock("../lib/store", async (original) => ({
   ...(await original<typeof import("../lib/store")>()),
@@ -135,4 +135,46 @@ it("replays an inline attempt with the same operation and payload after a gap", 
   expect(new Headers(starts[0][1]!.headers).get("X-Persona-Op-Id")).toBe("00000000-1111-4000-8000-000000000002");
   expect(new Headers(starts[1][1]!.headers).get("X-Persona-Op-Id")).toBe("00000000-1111-4000-8000-000000000002");
   expect(fixture.fetcher.mock.calls.filter(([url]) => url.endsWith("/messages"))).toHaveLength(0);
+});
+
+it("starts an edited terminal target normally after two blank legacy prompt refusals", async () => {
+  setToken("synthetic-retry-owner");
+  const item = launch({ launcher: "old", phase: "creating" });
+  getState().launches[item.id] = item;
+  const starts: Record<string, unknown>[] = [];
+  const inputs: { url: string; text: string }[] = [];
+  const session = { machine_id: "mac", session_id: "early-id", starting: true, status: "idle" };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+    if (url.endsWith("/sessions")) {
+      starts.push(JSON.parse(String(init.body)));
+      if (starts.length <= 2) return Response.json({ code: "codex_needs_prompt", delivered: "none", error: "prompt" }, { status: 409 });
+      return Response.json({ session });
+    }
+    if (url.endsWith("/messages")) {
+      expect(getState().launches[item.id].session).toMatchObject(session);
+      inputs.push({ url, text: JSON.parse(String(init.body)).text });
+    }
+    return Response.json({ providers: [] });
+  });
+  await deliverLaunch(item.id);
+  const failed = getState().launches[item.id];
+  expect(failed.phase).toBe("failed");
+  expect(starts).toHaveLength(2);
+  act(() => root.render(<StartingAgent launch={failed} />));
+  await flush();
+  function edit(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+    const prototype = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  act(() => {
+    edit(host.querySelector("input")!, "claude");
+    edit(host.querySelector("textarea")!, "Inspect this project");
+  });
+  await retry();
+  expect(starts).toHaveLength(3);
+  expect(starts[2]).toMatchObject({ launcher: "claude", async: true });
+  expect(starts[2]).not.toHaveProperty("prompt");
+  expect(inputs).toEqual([{ url: "/api/v1/sessions/mac/early-id/messages", text: "Inspect this project" }]);
+  expect(getState().launches[item.id].phase).toBe("ready");
 });

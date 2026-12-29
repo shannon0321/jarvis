@@ -26,6 +26,12 @@ function promptRefusal(e: unknown) {
   if (e.code === "work_prompt_required") return "required";
 }
 
+// The legacy refusal belongs to the previous operation. Preserve a launcher's
+// own inline choice when a refusal or a confirmed restart begins a fresh one.
+function nextAttempt(launch: AgentLaunch) {
+  return { ...launchOpIds(), promptSentAt: undefined, inlinePrompt: launch.inlinePrompt === "legacy" ? undefined : launch.inlinePrompt };
+}
+
 /** One step of a start under its op id. A repeat can come back 202: the first try still running (ask again; the hub
  *  waits about 10 s each time), or lost to a hub restart (nobody knows how it went). */
 async function launchOp<T>(path: string, opId: string, signal: AbortSignal, json: unknown, headers?: Record<string, string>): Promise<T> {
@@ -52,7 +58,7 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
   };
   const hasFirstTurn = launchHasFirstTurn(launch);
   update({ phase: launch.session ? "uploading" : "creating", error: undefined, uncertain: false, clearable: undefined, draft: undefined,
-    ...(launch.uncertain && { ...launchOpIds(), promptSentAt: undefined }) });
+    ...(launch.uncertain && nextAttempt(launch)) });
   try {
     const imageBytes = launch.attachments.filter((a) => a.mime.startsWith("image/")).reduce((total, a) => total + Math.ceil(a.file.size / 3) * 4, 0);
     if (imageBytes + new TextEncoder().encode(launch.text).byteLength > 31 * 1024 * 1024) throw new Error(t("lib-new-agent.attachments_too_large_start"));
@@ -181,7 +187,7 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
     // the hub won't start it with ultracode here (an old node, a CLI or engine that can't take it): asking again would
     // get the same answer, so "Retry" starts it without, and the card says so (#3428)
     const noUltracode = creating && launch.ultracode === true && ultracodeRefused(e);
-    update({ phase: "failed", handoffAt: undefined, uncertain, repeatOnly: creating && gap, ...(gap || uncertain ? {} : { ...launchOpIds(), promptSentAt: undefined }),
+    update({ phase: "failed", handoffAt: undefined, uncertain, repeatOnly: creating && gap, ...(gap || uncertain ? {} : nextAttempt(launch)),
       ...(noUltracode ? { ultracode: undefined } : {}),
       error: noUltracode ? t("ultracode.start_refused", { error: ultracodeErrorText(e) }) : t(creating ? "lib-new-agent.start_failed" : sending ? "lib-new-agent.first_message_failed" : "lib-new-agent.attachments_failed", { error: creating ? contextError(e) : errorText(e) }),
       clearable: e instanceof ApiError && e.code === "input_draft" && typeof e.body.clearable === "string" ? e.body.clearable : undefined,
