@@ -114,7 +114,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const team = taskTeam(task, todos, { asking: asks, live: state === "live" || state === "handed" && Boolean(row.goesOn), lookup });
   const names = useTeamNames(everyone(team), todo.title), named = calledIn(team, names);
   const wait = gated && taskWait(todo, now);
-  const waitUntil = gated ? wait ? wait.until : timeMs(place.gate?.until) : undefined;
+  const waitUntil = wait ? (wait.overdue ? undefined : wait.until) : gated ? timeMs(place.gate?.until) : undefined;
   const supervisor = useTaskSupervisor(task, todos, !!group, team, now, waitUntil);
   const checked = !!(supervisor.agent || supervisor.conversation || todo.supervision?.supervisor);
   const checking = supervisor.shared && supervisor.checking && online && !asks && !team.rows.some((r) => r.at === "works");
@@ -174,7 +174,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
           {end && <span className="min-w-0 truncate">{end}</span>}
         </span>}
       </div>
-      <div className={branch ? "pl-8" : undefined}>
+      <div className={branch ? "flow-root pl-8" : undefined}>
         <WaitChain chain={chain} now={now} />
         {gated && <div data-task-evidence className="mx-4.5 mb-3">{wait ? <TaskWaitInfo todo={todo} /> : <GateCard place={place} now={now} />}</div>}
         {asked.length > 0 && hasTreeRoot && <div className="mx-4.5 mb-2"><TaskQuestion asks={asked} named={named} /></div>}

@@ -516,3 +516,16 @@ it("keeps helpers of a released peer separate and follows a released intermediar
   await open(task({ agents: [agent("work", { released_at: at(1) }), ...peers.slice(1)] }), [session("other"), session("leaf")]);
   expect(parentOfLeaf()).toBe("root");
 });
+
+it("keeps a scheduled check visible when an overdue contact takes the wait line", async () => {
+  const until = at(-15);
+  const contact = { channel: "Email", sender: "Riley", sent_at: at(26 * 60), request: "Confirm the date", status: "sent", url: "https://example.test/thread/7" };
+  await open(task({ view: todoView("parked", { gate: { label: "Approval", until } }),
+    supervision: { supervisor: "main", state: "parked", next_check_at: until, parked: {
+      reason: "Waiting on a reply", until, waiting_on: "someone_else", count: 1,
+      evidence: { kind: "person_reply", target: "Design", wake: "Date confirmed", contact },
+    } } }));
+  expect(q("[data-wait-due]")).not.toBeNull();
+  expect(q("[data-wait-recheck]")).toBeNull();
+  expect(first()[1]).toContain(clock(until));
+});
