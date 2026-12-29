@@ -1,16 +1,20 @@
 """Run a script or web test without inheriting the invoking user's profile."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from server_test_env import clean_environment, set_test_home  # noqa: E402
+from server_test_env import clean_environment, set_go_build_environment, set_test_home  # noqa: E402
 
 
-def environment(home):
-    child = clean_environment(os.environ)
+def environment(home, parent=None):
+    source = os.environ if parent is None else parent
+    child = clean_environment(source)
+    if shutil.which("go", path=child.get("PATH")):
+        set_go_build_environment(source, child)
     set_test_home(child, home)
     return child
 

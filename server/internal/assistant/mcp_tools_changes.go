@@ -20,6 +20,9 @@ type mcpToolChanges struct {
 	mu      sync.Mutex
 	cursor  [2]string
 	changed [2]chan struct{}
+	// Test-only hooks; nil in production.
+	watchEvent func(string)
+	heartbeat  func(time.Duration) (<-chan time.Time, func())
 }
 
 func (c *mcpToolChanges) snapshot() (string, <-chan struct{}) { return c.snapshotFor(false) }
@@ -52,15 +55,33 @@ func (c *mcpToolChanges) wake(slots ...int) {
 }
 
 // mcpToolsHeartbeat bounds a revision-aware discovery subscription.
-var mcpToolsHeartbeat = 30 * time.Second
+const mcpToolsHeartbeat = 30 * time.Second
 
-// mcpToolsWatchEvent is a test-only observation hook. Production leaves it nil.
-var mcpToolsWatchEvent func(string)
+func (c *mcpToolChanges) setWatchHooks(event func(string), heartbeat func(time.Duration) (<-chan time.Time, func())) {
+	c.mu.Lock()
+	c.watchEvent = event
+	c.heartbeat = heartbeat
+	c.mu.Unlock()
+}
 
-func noteMCPWatchEvent(event string) {
-	if mcpToolsWatchEvent != nil {
-		mcpToolsWatchEvent(event)
+func (c *mcpToolChanges) noteWatchEvent(event string) {
+	c.mu.Lock()
+	fn := c.watchEvent
+	c.mu.Unlock()
+	if fn != nil {
+		fn(event)
 	}
+}
+
+func (c *mcpToolChanges) startHeartbeat() (<-chan time.Time, func()) {
+	c.mu.Lock()
+	fn := c.heartbeat
+	c.mu.Unlock()
+	if fn != nil {
+		return fn(mcpToolsHeartbeat)
+	}
+	timer := time.NewTimer(mcpToolsHeartbeat)
+	return timer.C, func() { timer.Stop() }
 }
 
 func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session string, assistant, guest bool, since string) map[string]any {
@@ -69,14 +90,14 @@ func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session str
 	base, changed := s.mcpChanges.snapshotFor(asstWatch)
 	cursor := s.toolsCursor(ctx, machine, session, assistant, base)
 	if since == cursor {
-		noteMCPWatchEvent("wait")
-		timer := time.NewTimer(mcpToolsHeartbeat)
-		defer timer.Stop()
+		tick, stop := s.mcpChanges.startHeartbeat()
+		defer stop()
+		s.mcpChanges.noteWatchEvent("wait")
 		select {
 		case <-ctx.Done():
 			return map[string]any{"revision": cursor, "unchanged": true}
-		case <-timer.C:
-			noteMCPWatchEvent("heartbeat")
+		case <-tick:
+			s.mcpChanges.noteWatchEvent("heartbeat")
 			// A heartbeat also rechecks filter state: expiry and read recovery do not call notify themselves.
 			base, _ = s.mcpChanges.snapshotFor(asstWatch)
 			ctx, _ = dispatchguard.WithCapture(ctx)

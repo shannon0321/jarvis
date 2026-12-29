@@ -363,6 +363,58 @@ sys.exit(subprocess.call(sys.argv[1:]))
                         self.assertEqual(run.call_args.args[0][:2], ["go", "env"])
                         self.assertNotIn("PERSONA_TOKEN", run.call_args.kwargs["env"])
 
+    def test_isolated_preserves_go_build_caches_and_toolchain_before_replacing_home(self):
+        spec = importlib.util.spec_from_file_location("isolated", ROOT / "scripts/test/isolated.py")
+        isolated_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(isolated_mod)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            real_home = root / "real-home"
+            temp_home = root / "temp-home"
+            temp_home.mkdir()
+            parent = {
+                "HOME": str(real_home),
+                "PATH": "/usr/bin",
+                "HTTPS_PROXY": "http://proxy.example.invalid:8080",
+                "PERSONA_TOKEN": "synthetic-token",
+            }
+            caches = {
+                "GOCACHE": str(root / "gocache"),
+                "GOMODCACHE": str(root / "gomodcache"),
+                "GOPATH": str(root / "gopath"),
+                "GOFLAGS": "",
+                "GOTOOLCHAIN": "auto",
+            }
+            seen = {}
+
+            def run(command, **kwargs):
+                seen["command"] = command
+                seen["env"] = dict(kwargs["env"])
+                return subprocess.CompletedProcess(command, 0, json.dumps(caches))
+
+            with mock.patch.object(isolated_mod.shutil, "which", return_value="/usr/bin/go"), \
+                 mock.patch.object(isolated_mod.set_go_build_environment.__globals__["subprocess"], "run", side_effect=run):
+                child = isolated_mod.environment(temp_home, parent)
+
+            self.assertEqual(seen["command"][:2], ["go", "env"])
+            self.assertEqual(seen["env"]["HOME"], str(real_home))
+            self.assertEqual(seen["env"]["HTTPS_PROXY"], parent["HTTPS_PROXY"])
+            self.assertNotIn("PERSONA_TOKEN", seen["env"])
+            self.assertEqual(child["HOME"], str(temp_home))
+            self.assertEqual(child["USERPROFILE"], str(temp_home))
+            self.assertNotIn("HTTPS_PROXY", child)
+            self.assertNotIn("PERSONA_TOKEN", child)
+            for key in ("GOCACHE", "GOMODCACHE", "GOPATH", "GOTOOLCHAIN"):
+                self.assertEqual(child[key], caches[key])
+            self.assertEqual(child["GOFLAGS"], "-trimpath")
+
+            with mock.patch.object(isolated_mod.shutil, "which", return_value=None), \
+                 mock.patch.object(isolated_mod, "set_go_build_environment") as set_go:
+                no_go = isolated_mod.environment(temp_home, parent)
+            set_go.assert_not_called()
+            self.assertEqual(no_go["HOME"], str(temp_home))
+            self.assertNotIn("HTTPS_PROXY", no_go)
+
 
 if __name__ == "__main__":
     unittest.main()
