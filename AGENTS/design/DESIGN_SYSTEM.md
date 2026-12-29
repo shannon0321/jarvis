@@ -965,7 +965,8 @@ tests read and a preview can serve.
   - *One supervisor root per assignment*. A goal keeps its supervisor, icon, trunk and branches. So does a standalone task or one
     with a different supervisor. A worker page skips that root only when its direct parent has the same current supervisor session
     (computer and session for Agents). Its sole worker starts on the first axis. Peers branch from the task mark and helpers stay
-    under their worker. Task-wide folds and the menu move to the heading. Back covers the parent, Details any distinct supervising task.
+    under their worker. Task-wide folds and the menu move to the heading. If Back leads elsewhere, Details keeps the parent link.
+    **Reject** a flat parent list or a repeated root on a shared worker page. The owner wants the branch lines preserved.
   - *One node each, and a branch only to what it owns* (`TreeRows.tsx`): a subtask or an Agent is one state mark on the trunk's axis and its
     name, and flush under the name its maker's logo and what it runs on, or what holds it. The one Agent of a subtask is never a branch of it;
     only the Agents it brought in are.
@@ -975,8 +976,8 @@ tests read and a preview can serve.
     dots. By itself it is open while work is under way in a small goal (two topics and eight parts at work at most), and in a larger
     one only where it asks, failed or has the Agent in the middle; a press stands.
   - *No row is there only to be pressed* (`FoldDots`): what waits and what is over folds behind a dot each at the end of its owner's
-    first line, the helpers of a subtask or of a task's one worker behind theirs, else behind the root's with the closed workers; in a
-    goal its waiting and finished subtasks and topics behind the root's. An Agent standing by after a turn has a solid green dot
+    first line. Each worker holds its helpers. The task holds unassigned helpers and closed workers. In a
+    goal the root holds waiting and finished subtasks and topics. An Agent standing by after a turn has a solid green dot
     (`--green`) in both the row and the fold. A completed task or released worker has a green check in its row. An empty session
     stays grey, an unreachable Agent has a hollow ring and a cancelled task a dash. The most urgent come first, one each up to five.
     Past five, four stand for the most urgent states, followed by `+N`. A press opens them where they hang, and the dots give way
@@ -986,8 +987,11 @@ tests read and a preview can serve.
     that name. A subtask with a shared supervisor shows an active check beside its title and the next check on the Supervision
     disclosure below the checklist. It opens to the chat link and history. With a root, the disclosure holds history alone.
     Answers and verdicts, including earlier reviewers, belong in that record. An owner question always stays visible.
+    **Reject** a log excerpt as a title or a historical reviewer as evidence of the current assignment.
   - *Who does the work*. A worker row opens its session. Show its canonical title when distinct, then computer · folder and
     maker's logo · model · thinking effort on separate lines. Both wrap at the column width. Show only known facts.
+    Fold controls take their own space beside the text. **Reject** fixed width estimates and overlays that let the dots
+    cover the effort or let a long model name run outside the column.
   - *A helper goes by its name*, and under that by what it runs on that the one above it does not. A second line is there only for news: that it
     waits, that it handed in, that it is out of reach, why it did not start (never execution progress).
 - **One mark turns of the two: whoever has the baton** (`agentNodes`). The worker while it builds, its supervisor or Main while they check, and
