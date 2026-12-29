@@ -518,7 +518,16 @@ func TestTwoInstallationsConnectAndTalk(t *testing.T) {
 		}
 	}
 
+	session := n.chat(alice, room)
 	alice.ok(nil, http.MethodPatch, "/api/v1/rooms/"+room, map[string]string{"permission_mode": proto.ModeBypass})
+	alice.computer.mu.Lock()
+	applied := slices.ContainsFunc(alice.computer.sessions, func(s proto.Session) bool {
+		return s.SessionID == session && s.PermissionMode == proto.ModeBypass
+	})
+	alice.computer.mu.Unlock()
+	if !applied {
+		t.Fatal("the room change did not reach Alice's active assistant")
+	}
 	n.until("only Alice sees her permission mode", func() bool {
 		mine, _ := alice.row(room)
 		return mine.PermissionMode == proto.ModeBypass && mine.DefaultPermissionMode == proto.ModeDefault

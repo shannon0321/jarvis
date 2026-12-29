@@ -66,6 +66,13 @@ func (c *computer) answer(method string, p map[string]any) (any, bool) {
 		text, _ := p["text"].(string)
 		c.received = append(c.received, message{session: session, text: text})
 		return map[string]any{"session_id": session}, true
+	case "session.modes":
+		for i := range c.sessions {
+			if c.sessions[i].SessionID == p["session_id"] {
+				c.sessions[i].PermissionMode = p["permission_mode"].(string)
+				return map[string]bool{"ok": true}, true
+			}
+		}
 	case "session.start":
 		c.agents++
 		session := fmt.Sprintf("agent-private-%s-%d", c.name, c.agents)
