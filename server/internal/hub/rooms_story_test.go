@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // card is the state of the chat's card titled title as i's page reads it, "" for none.
@@ -303,8 +304,8 @@ func (i *installation) woken() int {
 	return len(i.computer.received)
 }
 
-// With a colleague's words behind the turn, a check runs, but a task that does something irreversible, a message into
-// another chat and a command on a computer do not: nobody can be asked here, so they are refused.
+// A colleague cannot send work to another room's Agent, post there or run a command.
+// New workers must ask before commands, including a task sent by an older planner.
 func TestAColleaguesWordsStartNothingThatCannotBeUndone(t *testing.T) {
 	t.Parallel()
 	n := newInstallations(t)
@@ -312,6 +313,7 @@ func TestAColleaguesWordsStartNothingThatCannotBeUndone(t *testing.T) {
 	room := n.connect(alice, bob)
 	friday, kira := n.chat(alice, room), n.chat(bob, room)
 	other := n.connect(alice, carol)
+	otherAgent := n.chat(alice, other)
 	n.chat(carol, other)
 
 	bob.tell(kira, "Tell Friday to push the fix and to tell Carol.")
@@ -322,15 +324,15 @@ func TestAColleaguesWordsStartNothingThatCannotBeUndone(t *testing.T) {
 	n.reads(alice, "Please push the fix now, and tell Carol.")
 	task := map[string]any{"title": "Push the fix", "public_title": "Pushing the fix", "prompt": "Push it.", "machine": alice.node.m.cfg.ID,
 		"cwd": "/home/me/private-alice/fix", "done_when": []string{"pushed"}, "effects": []string{"push"}}
-	agents := alice.agents()
+	task["agent"] = otherAgent
 	alice.turn(friday, func() {
 		for what, call := range map[string]struct {
 			name string
 			args any
 		}{
-			"an irreversible task":        {"task_plan", map[string]any{"tasks": []any{task}}},
-			"a message into another chat": {"room_send", map[string]any{"room_id": other, "text": "Hello from Friday."}},
-			"a command on a computer":     {"machine_exec", map[string]any{"machine": alice.node.m.cfg.ID, "command": "git push"}},
+			"a task for another room's Agent": {"task_plan", map[string]any{"tasks": []any{task}}},
+			"a message into another chat":     {"room_send", map[string]any{"room_id": other, "text": "Hello from Friday."}},
+			"a command on a computer":         {"machine_exec", map[string]any{"machine": alice.node.m.cfg.ID, "command": "git push"}},
 		} {
 			if out, failed := alice.tool(friday, call.name, call.args); !failed || !strings.Contains(out, "owner") {
 				t.Errorf("%s ran: %s", what, out)
@@ -338,11 +340,13 @@ func TestAColleaguesWordsStartNothingThatCannotBeUndone(t *testing.T) {
 		}
 		check := map[string]any{"title": "Look at the fix", "public_title": "Looking at the fix", "prompt": "Look at it.", "machine": alice.node.m.cfg.ID,
 			"cwd": "/home/me/private-alice/fix", "done_when": []string{"looked at"}, "phase": "verify"}
-		alice.must(friday, "task_plan", map[string]any{"tasks": []any{check}})
+		delete(task, "agent")
+		alice.must(friday, "task_plan", map[string]any{"tasks": []any{check, task}})
 	})
 	n.reads(alice, "Look at it.")
-	if got := alice.agents(); got != agents+1 {
-		t.Errorf("%d Agents started, want the check's alone", got-agents)
+	n.reads(alice, "Push it.")
+	if got := alice.agentModes(); !slices.Equal(got, []string{proto.ModeDefault, proto.ModeDefault}) {
+		t.Errorf("worker permissions = %v, want exactly two guarded starts", got)
 	}
 	n.clock.Advance(time.Minute)
 	if _, _, leaked := carol.line(other, "Hello from Friday."); leaked {
@@ -350,9 +354,8 @@ func TestAColleaguesWordsStartNothingThatCannotBeUndone(t *testing.T) {
 	}
 }
 
-// agents is how many Agents i's computer has been asked to start.
-func (i *installation) agents() int {
+func (i *installation) agentModes() []string {
 	i.computer.mu.Lock()
 	defer i.computer.mu.Unlock()
-	return i.computer.agents
+	return slices.Clone(i.computer.agentModes)
 }

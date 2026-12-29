@@ -20,15 +20,15 @@ import (
 )
 
 type computer struct {
-	mu        sync.Mutex
-	name      string
-	responses map[string][]proto.Item
-	received  []message // what was put into conversations, oldest first
-	opened    []string  // conversations and Agents started, for the computer to list
-	listed    int       // of opened, those it has listed
-	chats     int
-	agents    int
-	sessions  []proto.Session // what the computer lists, its own truth whatever the hub was told back
+	mu         sync.Mutex
+	name       string
+	responses  map[string][]proto.Item
+	received   []message // what was put into conversations, oldest first
+	opened     []string  // conversations and Agents started, for the computer to list
+	listed     int       // of opened, those it has listed
+	chats      int
+	agentModes []string        // permission modes received on session.start, in order
+	sessions   []proto.Session // what the computer lists, its own truth whatever the hub was told back
 }
 
 type message struct {
@@ -87,8 +87,9 @@ func (c *computer) answer(method string, p map[string]any) (any, bool) {
 			}
 		}
 	case "session.start":
-		c.agents++
-		session := fmt.Sprintf("agent-private-%s-%d", c.name, c.agents)
+		mode, _ := p["permission_mode"].(string)
+		c.agentModes = append(c.agentModes, mode)
+		session := fmt.Sprintf("agent-private-%s-%d", c.name, len(c.agentModes))
 		c.opened = append(c.opened, session)
 		text, _ := p["prompt"].(string)
 		c.received = append(c.received, message{session: session, text: text})
