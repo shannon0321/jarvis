@@ -275,9 +275,10 @@ func TestSubscribeEndsWithContext(t *testing.T) {
 		if err != nil {
 			return
 		}
+		// Keep the peer alive until cancellation, even if a GC runs after the acknowledgement.
+		t.Cleanup(func() { conn.Close() })
 		_, _ = bufio.NewReader(conn).ReadBytes('\n')
 		_, _ = conn.Write([]byte(`{"id":"persona:events","result":{"type":"subscription_started"}}` + "\n"))
-		// then silence, connection left open
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan struct{})
