@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isMainSession } from "../../lib/conversation-role";
+import type { ChatLine } from "../../lib/timeline-types";
 import type { Item } from "../../lib/types";
 import { toast } from "../../ui/atoms";
 import { openFoldRange } from "./expanded";
@@ -10,7 +11,7 @@ import type { LoadOutcome } from "./ChatSearch";
 import { forgetReveals, revealItem, undoReveals, clearReveal } from "./search-reveal";
 import { jumpWhenOpen, peekJump, takeJump } from "../../lib/forward";
 import { foldHolding, untilStill, type ChatSearchHit, type SearchLoadOutcome } from "../../lib/chat-search";
-import { consumeDispatchMessageJump, findDispatchTarget, useDispatchMessageJump, type DispatchMessageTarget } from "../../lib/handoff";
+import { consumeMainMessageJump, refreshDispatchTarget, useMainMessageJump, type DispatchMessageTarget } from "../../lib/handoff";
 import { FEED_WINDOW_FEATURE, lookupDispatchFeed } from "../../lib/feed";
 import { getState, useStore } from "../../lib/store";
 import { t } from "../../i18n";
@@ -38,6 +39,7 @@ type SearchOptions = {
   sid: string;
   scope: string;
   landAt?: string;
+  lines: readonly ChatLine[];
   liveItems: Item[];
   tr: Transcript;
   trNow: React.RefObject<Transcript>;
@@ -46,13 +48,15 @@ type SearchOptions = {
 };
 
 /** Search and deep links share the visible-row locator and the committed paging cursor. */
-export function useChatSearch({ mid, sid, scope, landAt, liveItems, tr, trNow, scroll, navigation }: SearchOptions) {
-  const { scroller, follow, mountLine, land, here, goBack } = scroll;
+export function useChatSearch({ mid, sid, scope, landAt, lines, liveItems, tr, trNow, scroll, navigation }: SearchOptions) {
+  const { scroller, follow, mountLine, land, here, goBack, beginJump } = scroll;
   const { locateItem, openMessage, searchEarlier } = navigation;
   const [search, setSearch] = useState<{ open: boolean; query: string }>({ open: false, query: "" });
   const origin = useRef<Place | null>(null);
   const [picked, setPicked] = useState(false);
   const going = useRef(0);
+  const drawnLines = useRef(lines);
+  useEffect(() => { drawnLines.current = lines; }, [lines]);
   // the ring on the hit gone to: one timer, restarted when another (or the same) row lights
   const lit = useRef<{ el: HTMLElement; timer: number } | null>(null);
   const unlight = useCallback(() => {
@@ -78,7 +82,7 @@ export function useChatSearch({ mid, sid, scope, landAt, liveItems, tr, trNow, s
     if (!picked) origin.current = null;
   }, [picked]);
   // brings an item into view, opening what holds it, and lights it: a search hit, or a forward's original (#3899)
-  const seekItem = useCallback((itemId: string, quiet = false) => {
+  const seekItem = useCallback((itemId: string, quiet = false, todoId?: string) => {
     const sc = scroller.current;
     if (!sc) return;
     follow(false);
@@ -93,14 +97,17 @@ export function useChatSearch({ mid, sid, scope, landAt, liveItems, tr, trNow, s
       giveUpMs: GIVE_UP_MS,
       // the rows that hold it take a few frames to open: the line it is on only once they had the time
       locate: (waited) => {
-        const exact = mountedChatItem(sc, itemId);
+        const mounted = mountedChatItem(sc, itemId);
+        const exact = todoId
+          ? mounted?.querySelector<HTMLElement>(`:scope > [data-work-group] > [data-task-anchor="${escapeChatLine(todoId)}"]`)
+          : mounted;
         if (!exact && itemsForLine !== trNow.current.items) {
           itemsForLine = trNow.current.items;
           owner = locateItem(itemsForLine, itemId);
         }
         const row = !exact && owner ? mountedChatRow(sc, owner) : null;
         if (!exact && !row) mountLine(owner);
-        const el = exact ?? (waited > FIND_MS ? row : null);
+        const el = exact ?? (!todoId && waited > FIND_MS ? row : null);
         return el instanceof HTMLElement ? { y: el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop, value: el } : null;
       },
     }).then((r) => {
@@ -190,32 +197,26 @@ export function useChatSearch({ mid, sid, scope, landAt, liveItems, tr, trNow, s
   }, [mid, sid, tr.loading, unread, landAt, seekItem, openMessage, loadForSearch]);
   useEffect(() => () => void msgLanding.current++, [mid, sid, landAt]); // a different destination ends a pending landing
 
-  // Sidebar → Main Chat "Jump to dispatch message" (P1-4): locates the dispatch handoff/work card or transcript item
-  // that started a worker session, paging back if needed, scrolls it into view, and briefly highlights it.
+  // Supervision links search back from Main's live tail. Explicit dispatch links go straight to their dispatch anchor.
   const isMainConversation = useStore((s) => isMainSession(s.assistant, sid));
-  const dispatchJump = useDispatchMessageJump();
-  const dispatchLanding = useRef(0);
+  const mainJump = useMainMessageJump();
+  const mainLanding = useRef(0);
+  const supervisionRead = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!dispatchJump || !isMainConversation || tr.loading) return;
-    const target: DispatchMessageTarget = dispatchJump;
-    consumeDispatchMessageJump(target.seq);
-    const run = ++dispatchLanding.current;
-    const current = () => run === dispatchLanding.current;
-
-    const resolveTarget = (): DispatchMessageTarget => {
-      if (target.feedItemId && target.planId) return target;
-      const refreshed = findDispatchTarget({
-        machine_id: target.mid,
-        session_id: target.sid,
-        ...(target.todoId ? { todo: { id: target.todoId, title: "" } } : {}),
-        started_by_persona: true,
-      });
-      return refreshed ? { ...target, ...refreshed } : target;
-    };
+    if (!mainJump || !isMainConversation || tr.loading) return;
+    const { supervisionTodo } = mainJump;
+    if (supervisionTodo && (!tr.authoritative || tr.loadingEarlier || supervisionRead.current === mainJump.seq)) return;
+    const run = ++mainLanding.current;
+    going.current++;
+    if (supervisionTodo && tr.hasLater) {
+      follow(true); // Release an indexed history window before resolving "latest".
+      return;
+    }
+    const current = () => run === mainLanding.current;
 
     const findCardDom = (sc: HTMLElement, cur: DispatchMessageTarget): HTMLElement | null => {
       const selectors = [
-        `[data-handoff-card="${escapeChatLine(`${cur.mid}/${cur.sid}`)}"]`,
+        ...(cur.worker ? [`[data-handoff-card="${escapeChatLine(`${cur.worker.machine_id}/${cur.worker.session_id}`)}"]`] : []),
         ...(cur.todoId ? [
           `[data-handoff-card="${escapeChatLine(`todo:${cur.todoId}`)}"]`,
           `[data-work-todo="${escapeChatLine(cur.todoId)}"]`,
@@ -233,7 +234,7 @@ export function useChatSearch({ mid, sid, scope, landAt, liveItems, tr, trNow, s
       cur.feedItemId ? sc.querySelector<HTMLElement>(`[data-line="${escapeChatLine(`feed-${cur.feedItemId}`)}"]`) : null;
 
     const findTranscriptItem = (items: readonly Item[], cur: DispatchMessageTarget): string | undefined => {
-      const needles = [cur.todoId, cur.planId, cur.sid].filter((v): v is string => Boolean(v));
+      const needles = [cur.todoId, cur.planId, cur.worker?.session_id].filter((v): v is string => Boolean(v));
       if (!needles.length) return undefined;
       const matches = (item: Item) => {
         const text = item.text ?? "";
@@ -259,15 +260,44 @@ export function useChatSearch({ mid, sid, scope, landAt, liveItems, tr, trNow, s
     void (async () => {
       const sc = scroller.current;
       if (!sc || !current()) return;
+      if (supervisionTodo) {
+        const { supervisionAnchor } = await import("../../lib/supervision-report");
+        if (!current() || !trNow.current.authoritative || trNow.current.loadingEarlier) return;
+        const find = () => supervisionAnchor(drawnLines.current, supervisionTodo, trNow.current.previewInput);
+        supervisionRead.current = mainJump.seq;
+        try {
+          beginJump();
+          if (!find() && trNow.current.hasMore) {
+            await searchEarlier(() => {}, () => !current() || !trNow.current.authoritative || Boolean(find()));
+          }
+        } finally {
+          if (supervisionRead.current === mainJump.seq) supervisionRead.current = undefined;
+        }
+        // Keep the request pending if the live tail lost coverage during this read.
+        if (!current() || !trNow.current.authoritative || trNow.current.loadingEarlier) return;
+        consumeMainMessageJump(mainJump.seq);
+        const input = find();
+        if (input) {
+          void seekItem(input, false, supervisionTodo);
+          return;
+        }
+        // Incomplete history cannot establish that Main has never supervised this task.
+        if (trNow.current.hasMore) {
+          toast(t("chat-chatview.message_not_found"), "info");
+          return;
+        }
+      } else consumeMainMessageJump(mainJump.seq);
+      let target = mainJump.dispatch;
+      const resolveTarget = () => target.feedItemId && target.planId ? target : refreshDispatchTarget(sid, target);
       // Under feed_window_v1 Main loads only the newest feed window; ask the hub for the dispatch item on demand.
       const initial = resolveTarget();
       if (!initial.feedItemId && getState().features.includes(FEED_WINDOW_FEATURE)) {
-        const fetched = await lookupDispatchFeed(sid, { todoId: initial.todoId, planId: initial.planId, sessionId: initial.sid });
+        const fetched = await lookupDispatchFeed(sid, { todoId: initial.todoId, planId: initial.planId, sessionId: initial.worker?.session_id });
         if (!current()) return;
         if (fetched) {
-          target.feedItemId = fetched.id;
-          if (fetched.kind === "plan" && fetched.ref && !target.planId) target.planId = fetched.ref;
-          if ((fetched.kind === "task" || fetched.kind === "routed") && fetched.ref && !target.todoId) target.todoId = fetched.ref;
+          target = { ...initial, feedItemId: fetched.id };
+          if (fetched.kind === "plan") target.planId ??= fetched.ref;
+          if (fetched.kind === "task" || fetched.kind === "routed") target.todoId ??= fetched.ref;
           // Jump straight around an older anchored dispatch (seq-only seek, tolerating folded work ranges).
           if (fetched.after_seq !== undefined && fetched.after_seq < (trNow.current.items[0]?.seq ?? Number.POSITIVE_INFINITY)) {
             await openMessage({ id: "", seq: fetched.after_seq } as Item);
@@ -318,7 +348,7 @@ export function useChatSearch({ mid, sid, scope, landAt, liveItems, tr, trNow, s
           return;
         }
         if (!trNow.current.hasMore) break;
-        await loadForSearch(() => {}, () => {
+        await searchEarlier(() => {}, () => {
           if (!current()) return true;
           const next = resolveTarget();
           return Boolean(findCardDom(sc, next))
@@ -326,11 +356,11 @@ export function useChatSearch({ mid, sid, scope, landAt, liveItems, tr, trNow, s
             || Boolean(findTranscriptItem(trNow.current.items, next));
         });
       }
-      if (current()) toast(t("chat-chatview.dispatch_message_not_found"), "info");
+      if (current()) toast(t(supervisionTodo ? "chat-chatview.message_not_found" : "chat-chatview.dispatch_message_not_found"), "info");
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatchJump, isMainConversation, tr.loading, scope, seekItem, loadForSearch, locateItem, mountLine, follow, land, unlight]);
-  useEffect(() => () => void dispatchLanding.current++, [mid, sid]);
+  }, [mainJump, isMainConversation, tr.loading, tr.authoritative, tr.loadingEarlier, tr.hasLater, scope, seekItem, searchEarlier, locateItem, mountLine, follow, land, unlight, beginJump]);
+  useEffect(() => () => void mainLanding.current++, [mid, sid]);
 
   return { landing: landing && !unread, search, setSearch, picked, openSearch, closeSearch, folds, searchItems, goTo, backToOrigin, loadForSearch };
 }

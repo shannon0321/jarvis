@@ -2,7 +2,7 @@ import { lazyDialog } from "../../ui/LazyOverlay";
 import { GIVE_UP_MS, nextFrame } from "./chat-line-element";
 import type { useChatHistory } from "./use-chat-history";
 import { useChatNavigation } from "./use-chat-navigation";
-import type { TranscriptRow } from "./use-chat-rows";
+import type { useChatRows } from "./use-chat-rows";
 import { useChatSearch } from "./use-chat-search";
 import type { Transcript } from "./useTranscript";
 
@@ -10,11 +10,11 @@ const ChatSearch = lazyDialog(() => import("./ChatSearch").then((m) => m.ChatSea
 export function useChatSearchControls(mid: string, sid: string, input: {
   tr: Transcript;
   history: ReturnType<typeof useChatHistory>;
-  rows: TranscriptRow[];
+  projection: Pick<ReturnType<typeof useChatRows>, "lines" | "rows">;
   landAt?: string;
   fine: boolean;
 }) {
-  const { tr, history: { earlier, scroll, revealedSeq, trNow, historyWindow }, rows, landAt, fine } = input;
+  const { tr, history: { earlier, scroll, revealedSeq, trNow, historyWindow }, projection: { lines, rows }, landAt, fine } = input;
   const { scroller, mountLine, beginJump, landInput } = scroll;
   const navigationScope = `${mid}/${sid}/${tr.history ?? ""}/${historyWindow}/${tr.replaceEpoch ?? 0}/${earlier.host?.scope ?? ""}`;
   const navigation = useChatNavigation({
@@ -28,7 +28,7 @@ export function useChatSearchControls(mid: string, sid: string, input: {
     land: landInput, frame: nextFrame, giveUpMs: GIVE_UP_MS,
   });
   const { source: railSource, locateItem } = navigation;
-  const searchControls = useChatSearch({ mid, sid, scope: `${mid}/${sid}:`, landAt, liveItems: earlier.liveItems, tr, trNow, scroll, navigation });
+  const searchControls = useChatSearch({ mid, sid, scope: `${mid}/${sid}:`, landAt, lines, liveItems: earlier.liveItems, tr, trNow, scroll, navigation });
   return { ...searchControls, railSource, locateItem, navigationScope };
 }
 

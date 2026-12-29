@@ -68,13 +68,22 @@ div.ck-wait:hover, div.ck-wait:active { background: none; color: var(--ink-3); }
 /* its ring stays clear of the row edge */
 .ck-ask:focus-visible { z-index: 1; }
 @media (hover: hover) { .ck-ask:hover { background: color-mix(in srgb, var(--amber) 14%, transparent); } }
-/* a finger has the one target, and the room of one */
+/* On touch, the task title and Main supervision each have a full hit area. */
 @media (hover: none), (pointer: coarse) {
   .ck-open { min-height: 44px; }
   .ck-row[data-held] > .ck-open { padding-block: 10px 32px; }
   .ck-holder, .ck-row > .ck-parts, .ck-row > .ck-checks, .ck-foot { inset-block-end: 9px; }
   .ck-holder, .ck-foot > :is(.ck-holder, .ck-badge), .ck-ask { pointer-events: none; }
   .ck-wait-go { display: none; }
+  .ck-row:has(.ck-holder[data-main-supervision]) { display: grid; }
+  .ck-row[data-held]:has(.ck-holder[data-main-supervision]) > .ck-open { padding-block: 10px; }
+  .ck-row > :is(.ck-holder[data-main-supervision], .ck-foot:has(> .ck-holder[data-main-supervision])) {
+    position: relative;
+    inset: auto;
+    margin-inline: 30px 4px;
+  }
+  .ck-row .ck-holder[data-main-supervision] { height: 44px; pointer-events: auto; }
+  .ck-holder[data-main-supervision] .ck-turns { inset-block-start: 17px; }
 }
 
 /* ── What is under way stands on a ground of its own, flat, with a hairline between two of its rows; what waits and what is over stand on

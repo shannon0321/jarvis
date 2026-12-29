@@ -2,7 +2,7 @@ import { memo, type ReactNode, useMemo } from "react";
 import { formatList, t } from "../../i18n";
 import { openTask } from "../../lib/handoff";
 import { useStore } from "../../lib/store";
-import { supervisionReport, supervisionReportSessions, type ReportCriterion, type SupervisionReportEntry } from "../../lib/supervision-report";
+import { supervisionInputText, supervisionReport, supervisionReportSessions, type ReportCriterion, type SupervisionReportEntry } from "../../lib/supervision-report";
 import { supervisionSignals } from "../../lib/supervision-signals";
 import type { Segment, Step, UserMessage } from "../../lib/timeline-types";
 import { personaCall, personaCallTarget } from "../../lib/turn-labels";
@@ -25,7 +25,7 @@ const DECIDED: Readonly<Record<string, string>> = { accepted: "verified", rework
  *  (`work`, the turn's first stretch): one line that says so and why, then names the task, and opens to what its Agent said and
  *  then to the steps. With several, a step is on the line of the task it names. */
 export default memo(function SupervisionReportCard({ msg, segment, work, p }: { msg: UserMessage; segment?: Segment; work?: WorkGroupNode; p: WorkProps }) {
-  const rawText = msg.rawInput?.find((item) => item.kind === "text")?.text ?? msg.text;
+  const rawText = supervisionInputText(msg);
   const entries = useMemo(() => {
     const reported = supervisionReport(rawText, msg.source);
     // a wake always has its line, also one whose text reads as no report

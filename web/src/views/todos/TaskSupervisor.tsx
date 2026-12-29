@@ -4,7 +4,7 @@ import { agentKey } from "../../lib/agent-role";
 import { useAgentTitle } from "../../lib/agent-title";
 import { useAssistantName } from "../../lib/assistant-identity";
 import { assignedChecker, goalCheck, sameChecker, type Checker } from "../../lib/goal-check";
-import { openAgentBeside, showMain } from "../../lib/handoff";
+import { jumpToSupervisionMessage, openAgentBeside } from "../../lib/handoff";
 import { href, onLinkClick } from "../../lib/router";
 import { useStore } from "../../lib/store";
 import type { TaskTeam } from "../../lib/task-tree";
@@ -45,8 +45,9 @@ export function useTaskSupervisor(todo: Todo, todos: readonly Todo[], group: boo
   const scope = goal?.count ? t("todos.verdict_parts", { count: goal.count })
     : todo.part_of ? t("todos.supervises_subtask") : t("cockpit.role_supervisor");
   const meta = dots(status || (name !== scope && scope), next);
-  const canOpen = !!(agent || conversation?.is_main || sideConversationRoute(conversation));
-  return { agent, conversation, name, shared, checking, next, status, meta, closing, canOpen };
+  const openMain = conversation?.is_main ? () => jumpToSupervisionMessage(todo) : undefined;
+  const canOpen = !!(agent || openMain || sideConversationRoute(conversation));
+  return { agent, conversation, name, shared, checking, next, status, meta, closing, canOpen, openMain };
 }
 
 export type TaskSupervisor = ReturnType<typeof useTaskSupervisor>;
@@ -54,9 +55,9 @@ export type TaskSupervisor = ReturnType<typeof useTaskSupervisor>;
 export function SupervisorLink({ supervisor, children, className, current, title }: {
   supervisor: TaskSupervisor; children: ReactNode; className: string; current?: boolean; title?: string;
 }) {
-  const { agent, conversation } = supervisor;
+  const { agent, conversation, openMain } = supervisor;
   const to = !agent && sideConversationRoute(conversation);
-  const onOpen = agent ? () => openAgentBeside(agent.machine_id, agent.session_id) : conversation?.is_main ? showMain : undefined;
+  const onOpen = agent ? () => openAgentBeside(agent.machine_id, agent.session_id) : openMain;
   const attrs = {
     className, title, "aria-current": current || undefined,
     "data-supervisor": agent ? agentKey(agent) : conversation?.is_main ? "main" : conversation?.conversation_id ?? "",

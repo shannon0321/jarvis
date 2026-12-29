@@ -5,6 +5,8 @@ import { t } from "../i18n";
 import { isLegacySupervisionReport, isSupervisionEnvelope, isSupervisorBrief } from "./injected-compat";
 import { parsePersonaEnvelope, stripLeadingContexts } from "./injected-envelope";
 import { blocksSyntheticInput, isRolloverBriefSource, sourceMetadata } from "./message-source";
+import type { ChatLine, UserMessage } from "./timeline-types";
+import { isSupervisionWake } from "./turn-input";
 import type { MessageSource } from "./types";
 
 export interface ReportCriterion {
@@ -207,4 +209,27 @@ export function supervisionReport(raw: string, source?: MessageSource): Supervis
     text.split("\n").filter((line) => !PROTOCOL.test(line.trim())).join("\n").trim();
   return (meta?.todo_ids?.length ? meta.todo_ids : [undefined]).map((todo) => ({ todo, title: meta?.title, state: meta?.state,
     ...(plain ? { summary: clip(plain) } : {}) }));
+}
+
+export const supervisionInputText = (msg: UserMessage) =>
+  msg.rawInput?.find((item) => item.kind === "text")?.text ?? msg.text;
+
+/** Finds the task in Main's projected turn rows, preferring its active review to its last finished one. */
+export function supervisionAnchor(lines: readonly ChatLine[], todoId: string, liveInput?: string): string | undefined {
+  let latest: string | undefined;
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index];
+    if (line.kind !== "segment") continue;
+    const { user, end, answer, steps, cut } = line.seg;
+    if (!user || !isSupervisionWake(user)) continue;
+    const queued = user.rawInput?.[0]?.queued;
+    const worked = Boolean(end || answer || steps.length || cut);
+    const working = line.live && (!queued || worked || liveInput === user.id);
+    if (queued && !working && !worked) continue;
+    if ((!latest || working) && supervisionReport(supervisionInputText(user), user.source).some((entry) => entry.todo === todoId)) {
+      if (working) return user.id;
+      latest = user.id;
+    }
+  }
+  return latest;
 }

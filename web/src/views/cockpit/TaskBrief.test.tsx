@@ -13,7 +13,7 @@ import { t } from "../../i18n";
 import { clock, shortDuration } from "../../lib/format";
 import { getCockpit, setWhole } from "../../lib/cockpit";
 import { column } from "../../lib/entry";
-import { openTask, useDispatchMessageJump } from "../../lib/handoff";
+import { consumeMainMessageJump, openTask, useMainMessageJump } from "../../lib/handoff";
 import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
 import { setRoster } from "../../lib/managers";
 import { missionOf } from "../../lib/mission";
@@ -186,9 +186,24 @@ describe("a task without parts", () => {
     expect([q('[data-blocker="agent:Release bot"]')!.tagName, q('[data-blocker="agent:Release bot"]')!.textContent]).toEqual(["DIV", "Release bot"]);
   });
 
+  it.each([false, true])("opens the task's Main supervision turn from the detail link (shared supervisor: %s)", async (shared) => {
+    const supervision = { supervisor: "main", state: "pending_review", done_when: ["It ships"] } as const;
+    const parent = task("parent", { supervision: { ...supervision, done_when: ["All parts ship"] } });
+    const todo = task("t", { supervision: { ...supervision, done_when: ["It ships"] }, part_of: shared ? parent.id : undefined });
+    let request: ReturnType<typeof useMainMessageJump> = null;
+    const Asked = () => { request = useMainMessageJump(); return null; };
+    load(shared ? [todo, parent] : [todo], []);
+    await act(async () => root.render(<MissionProvider><TaskPage id={todo.id} title="" /><Asked /></MissionProvider>));
+    await settle();
+    if (shared) await click(fold("todo-supervision-log"));
+    await click(q('button[data-supervisor="main"]'));
+    expect(request).toMatchObject({ supervisionTodo: todo.id });
+    await act(async () => { if (request) consumeMainMessageJump(request.seq); });
+  });
+
   it("leads from when it was given out to the place in Main where that was said, beside an Agent and beside Main, and stays where it is", async () => {
     let asked: string | undefined;
-    const Asked = () => { asked = useDispatchMessageJump()?.todoId; return null; };
+    const Asked = () => { asked = useMainMessageJump()?.dispatch.todoId; return null; };
     for (const from of ["/s/mac/work", "/"]) {
       await open([building], [session("work", "working"), session("lead", "idle")]);
       history.pushState(null, "", from);

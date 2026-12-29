@@ -11,6 +11,8 @@ import { leaveColumn, panelHeld, turnColumn } from "./panel";
 import { navigate, routeAt, routePath, type Route } from "./router";
 import { getState, type State } from "./store";
 import { followSubagentLink } from "./subagent-link";
+import { ownerAgent } from "./todo-members";
+import type { Todo } from "./todos";
 import type { Session } from "./types";
 
 /** The state of an entry whose link leads to this very session, not to the conversation its row is listed under. */
@@ -78,20 +80,40 @@ export function showSidebar(): void {
 }
 
 export interface DispatchMessageTarget {
-  mid: string;
-  sid: string;
+  worker?: Pick<Session, "machine_id" | "session_id">;
   todoId?: string;
   planId?: string;
   feedItemId?: string;
-  seq: number;
 }
 
-let pendingDispatchJump: DispatchMessageTarget | null = null;
-let dispatchJumpSeq = 0;
-const dispatchJumpListeners = new Set<() => void>();
+type MainMessageJump = { dispatch: DispatchMessageTarget; supervisionTodo?: string; seq: number };
 
-function notifyDispatchJump() {
-  dispatchJumpListeners.forEach((listener) => listener());
+let pendingMainJump: MainMessageJump | null = null;
+let mainJumpSeq = 0;
+const mainJumpListeners = new Set<() => void>();
+
+function notifyMainJump() {
+  mainJumpListeners.forEach((listener) => listener());
+}
+
+function dispatchAnchor(main: string, feedState: ReturnType<typeof getFeedState>, target: DispatchMessageTarget): DispatchMessageTarget {
+  const { worker, todoId } = target;
+  const planId = target.planId ?? (todoId
+    ? Object.values(feedState.plans).find((p) =>
+        p.conversation === main && p.tasks.some((task) => task.todo_id === todoId || task.reuse_todo === todoId),
+      )?.id
+    : undefined);
+  const feed = feedState.feeds[main] ?? [];
+  const feedItem =
+    (worker ? feed.find((item) => item.kind === "routed" && item.body?.new_agent === worker.session_id) : undefined)
+    ?? (planId ? feed.find((item) => item.kind === "plan" && item.ref === planId) : undefined)
+    ?? (todoId ? feed.find((item) => item.kind === "task" && item.ref === todoId) : undefined);
+  return { worker, todoId, planId, feedItemId: target.feedItemId ?? feedItem?.id };
+}
+
+export function refreshDispatchTarget(main: string, target: DispatchMessageTarget): DispatchMessageTarget {
+  const todo = target.todoId ? getState().todos.find((todo) => todo.id === target.todoId) : undefined;
+  return dispatchAnchor(main, getFeedState(), { ...target, planId: target.planId ?? todo?.plan_id });
 }
 
 /** Resolves the main-chat dispatch target for a sidebar agent session, or null if it has no known dispatch origin. */
@@ -99,7 +121,7 @@ export function findDispatchTarget(
   s: Pick<Session, "machine_id" | "session_id" | "todo" | "completed_todo" | "started_by_persona">,
   state: State = getState(),
   feedState = getFeedState(),
-): Omit<DispatchMessageTarget, "seq"> | null {
+): DispatchMessageTarget | null {
   const main = state.assistant?.main;
   if (!main) return null;
   const linkedTodo =
@@ -109,50 +131,43 @@ export function findDispatchTarget(
   const todoId = linkedTodo?.id ?? s.todo?.id ?? s.completed_todo?.id;
   if (!todoId && !s.started_by_persona) return null;
 
-  const planId = linkedTodo?.plan_id
-    ?? (todoId
-      ? Object.values(feedState.plans).find((p) =>
-          p.conversation === main && p.tasks.some((task) => task.todo_id === todoId || task.reuse_todo === todoId),
-        )?.id
-      : undefined);
-  const feed = feedState.feeds[main] ?? [];
-  const feedItem =
-    feed.find((item) => item.kind === "routed" && item.body?.new_agent === s.session_id)
-    ?? (planId ? feed.find((item) => item.kind === "plan" && item.ref === planId) : undefined)
-    ?? (todoId ? feed.find((item) => item.kind === "task" && item.ref === todoId) : undefined);
-
-  return {
-    mid: s.machine_id,
-    sid: s.session_id,
-    ...(todoId ? { todoId } : {}),
-    ...(planId ? { planId } : {}),
-    ...(feedItem ? { feedItemId: feedItem.id } : {}),
-  };
+  return dispatchAnchor(main, feedState, {
+    worker: { machine_id: s.machine_id, session_id: s.session_id }, todoId, planId: linkedTodo?.plan_id,
+  });
 }
 
-/** Navigates back to Main Chat and signals ChatView to scroll to and highlight the message/card that dispatched `s`. */
+function jumpInMain(dispatch: DispatchMessageTarget, supervisionTodo?: string) {
+  pendingMainJump = { dispatch, supervisionTodo, seq: ++mainJumpSeq };
+  notifyMainJump();
+  showMain();
+}
+
+/** Scrolls to the message or card that dispatched the Agent. */
 export function jumpToDispatchMessage(s: Pick<Session, "machine_id" | "session_id" | "todo" | "completed_todo" | "started_by_persona">): boolean {
   const found = findDispatchTarget(s);
   if (!found) return false;
-  pendingDispatchJump = { ...found, seq: ++dispatchJumpSeq };
-  notifyDispatchJump();
-  showMain();
+  jumpInMain(found);
   return true;
 }
 
-export function useDispatchMessageJump(): DispatchMessageTarget | null {
+/** Scrolls to Main's supervision turn for the task, or to its dispatch if Main has yet to supervise it. */
+export function jumpToSupervisionMessage(todo: Todo) {
+  jumpInMain({ worker: ownerAgent(todo), todoId: todo.id, planId: todo.plan_id }, todo.id);
+}
+
+export function useMainMessageJump(): MainMessageJump | null {
   return useSyncExternalStore(
     (listener) => {
-      dispatchJumpListeners.add(listener);
-      return () => { dispatchJumpListeners.delete(listener); };
+      mainJumpListeners.add(listener);
+      return () => { mainJumpListeners.delete(listener); };
     },
-    () => pendingDispatchJump,
-    () => pendingDispatchJump,
+    () => pendingMainJump,
+    () => pendingMainJump,
   );
 }
 
-export function consumeDispatchMessageJump(seq: number) {
-  if (pendingDispatchJump?.seq !== seq) return;
-  pendingDispatchJump = null;
-  notifyDispatchJump();
+export function consumeMainMessageJump(seq: number) {
+  if (pendingMainJump?.seq !== seq) return;
+  pendingMainJump = null;
+  notifyMainJump();
 }

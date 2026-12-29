@@ -106,7 +106,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
   const projection = useChatRows({
     mid, sid, role, session, tr, earlier, turn, outgoing, inputs: messages.inputs,
   });
-  const search = useChatSearchControls(mid, sid, { tr, history, rows: projection.rows, landAt, fine });
+  const search = useChatSearchControls(mid, sid, { tr, history, projection, landAt, fine });
   const handedOn = useStore((s) => !isMain && !away && session?.todo ? ["processing", "main"].includes(workerSupervision(session, s.todos, s.interactions, s.assistant?.main)?.state ?? "") : false);
   const { ctx, jump } = useChatRowLinks({
     mid, sid, role, embedded, session, handedOn, detailLoading: detail.loading,
