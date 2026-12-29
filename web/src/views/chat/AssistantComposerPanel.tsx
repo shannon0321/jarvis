@@ -1,8 +1,10 @@
-// Assistant composer's @ / + panel wrapper (#12531): loads assistant-only mention sources
-// (hub workspaces and bound repositories) on demand when the panel opens, keeping them off
-// both the first-screen and idle tiers.
+// Main's picker reads tasks from the mission and loads workspaces and repositories on demand.
 import { useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
+import { taskLook } from "../../lib/mission";
+import { useMissionPart } from "../../lib/mission-store";
+import { matchPaletteWords } from "../../lib/palette-search";
+import { byTime } from "../../lib/times";
 import { workspaceDetail, workspaceMatches, workspaceTitle } from "../../lib/mentions";
 import { loadMentionRepositories, repositoryMentionRows, type MentionRepository } from "../../lib/mentions-repositories";
 import { machineWithHub } from "../../lib/mesh";
@@ -60,7 +62,18 @@ export function AssistantComposerPanel(props: PanelProps) {
   const workspaces = useWorkspaces(wantWorkspaces);
   const repositories = useRepositories(props.source?.repositories);
 
+  const tasks = useMissionPart((m) => props.from === "at" ? m.tasks : undefined);
+  const online = useMissionPart((m) => m.online);
   const assistant = useMemo<AssistantMentions>(() => ({
+    tasks: tasks && ((query, limit) => {
+      const q = query.trim().toLowerCase();
+      return [...tasks.values()].map(row => ({ row, score: matchPaletteWords(row.title, q, "") }))
+        .filter(({ row, score }) => score && row.title.trim() && row.title !== row.id)
+        .sort((a, b) => b.score - a.score || Number(a.row.place?.zone === "done") - Number(b.row.place?.zone === "done")
+          || byTime(b.row.todo!.updated_at, a.row.todo!.updated_at))
+        .slice(0, limit)
+        .map(({ row }) => ({ kind: "task", id: `task:${row.id}`, name: row.title, detail: taskLook(row, online).word, todo: row.todo! }));
+    }),
     rows: (query: string) => {
       const out: MentionRow[] = [];
       if (wantWorkspaces) {
@@ -77,7 +90,7 @@ export function AssistantComposerPanel(props: PanelProps) {
     },
     browsingRows: wantRepositories ? (query: string) => repositoryMentionRows(repositories ?? [], query) : undefined,
     loading: Boolean((wantWorkspaces && workspaces === null) || (wantRepositories && repositories === null)),
-  }), [wantWorkspaces, wantRepositories, machines, workspaces, repositories]);
+  }), [tasks, online, wantWorkspaces, wantRepositories, machines, workspaces, repositories]);
 
   return <ComposerPanel {...props} assistant={assistant} />;
 }

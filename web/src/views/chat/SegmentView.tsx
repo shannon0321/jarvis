@@ -35,7 +35,7 @@ import { FileCards } from "./FileCards";
 import { Answer } from "./Answer";
 import { MessageActions } from "./MessageActions";
 import { composerEditText } from "../../lib/skill-mentions";
-import { inlineMentionAt, sessionMentionRanges } from "../../lib/inline-mentions";
+import { inlineMentionAt, linkedMentionRanges } from "../../lib/inline-mentions";
 import { clickLink, linkHref } from "../../lib/links";
 import { useIsLatestMessage } from "./latest-message-time";
 import { QuoteStack } from "./Quote";
@@ -171,7 +171,7 @@ function BubbleText({ id, text: full, blocks, about, continued, ts, mid, sid, ow
   const fill = own ? "bg-user-bubble" : "bg-neutral-bubble";
   const split = useMemo(() => splitQuotes(full), [full]);
   const text = split ? split.rest : full;
-  const mentions = useMemo(() => sessionMentionRanges(blocks, text, full.length - text.length), [blocks, text, full]);
+  const mentions = useMemo(() => linkedMentionRanges(blocks, text, full.length - text.length), [blocks, text, full]);
   const cwd = getSession(mid, sid)?.cwd;
   const ref = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(() => bubbleLines(text) > BUBBLE_MAX_LINES);
@@ -198,10 +198,10 @@ function BubbleText({ id, text: full, blocks, about, continued, ts, mid, sid, ow
       data-folded={folded || undefined}
       data-bubble-text
     >
-      {mentions.map(({ start, end, url }, i) => (
+      {mentions.map(({ start, end, url, task }, i) => (
         <Fragment key={start}>
           <PathText text={text.slice(mentions[i - 1]?.end ?? 0, start)} mid={mid} cwd={cwd} />
-          <a href={linkHref(url)} onClick={(event) => clickLink(event, url)} data-session-mention
+          <a href={linkHref(url)} onClick={(event) => clickLink(event, url)} data-session-mention={!task || undefined} data-task-mention={!!task || undefined}
             className="rounded-chip bg-accent/14 px-1 font-medium text-accent-ink [box-decoration-break:clone] hover:underline dark:bg-accent/22">
             {text.slice(start, end)}
           </a>

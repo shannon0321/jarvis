@@ -12,14 +12,12 @@ import { foldTray, needShown, questionOf, setOpenNeed, shownQuestion, useCockpit
 import { clearChoice, isChosen } from "../../lib/decision-batch";
 import { supportsCustom } from "../../lib/decision-drafts";
 import { onMoves, useAway } from "../../lib/decision-echo";
-import { uuid } from "../../lib/format";
-import { addContext } from "../../lib/links";
+import { addContext, taskContext } from "../../lib/links";
 import type { MissionNeed } from "../../lib/mission";
 import { MissionContext } from "../../lib/mission-store";
 import { prefillPersona } from "../../lib/outbox";
 import type { OwnerAction } from "../../lib/owner-actions";
 import { hasProof } from "../../lib/proof";
-import { href } from "../../lib/router";
 import { composing } from "../../lib/send-history";
 import { EDITABLE } from "../../lib/shortcuts";
 import { TAP_GUARD_MS } from "../../lib/tap-guard";
@@ -137,7 +135,7 @@ async function batchDraftToMain(entries: readonly BatchHandEntry[]) {
   for (const { todo } of entries) {
     if (seen.has(todo.id)) continue;
     seen.add(todo.id);
-    addContext(key, { id: uuid(), kind: "context", title: todo.title, url: href({ name: "todos", id: todo.id }), text: "", attrs: { todo_id: todo.id } });
+    addContext(key, taskContext(todo));
   }
 }
 

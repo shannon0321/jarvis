@@ -4,7 +4,7 @@ import { transferFiles, releaseAttachments } from "../../lib/attachments";
 import { useComposition } from "../../lib/ime";
 import { lazyPage } from "../../lib/lazy-page";
 import { activateComposer, getContexts, registerComposer, removeContext, type ComposerHandle } from "../../lib/links";
-import { isInlineMention, sessionMentionRanges } from "../../lib/inline-mentions";
+import { isInlineMention, linkedMentionRanges } from "../../lib/inline-mentions";
 import { removeQuote, setQuotes, useQuotes, type DraftImage } from "../../lib/drafts";
 import { composerDraft } from "../../lib/skill-mentions";
 import type { ComposerCommand as Command } from "../../lib/extension-prompts";
@@ -21,7 +21,7 @@ import { ContextChips, ContextChipList } from "../link/ContextChips";
 import { ComposerActions, ComposerPlus } from "./ComposerActions";
 import { ComposerMenus, useComposerMenus } from "./ComposerMenus";
 import type { EditingLast, Outgoing } from "./composer-types";
-import { DraftSessionMentions } from "./DraftSessionMentions";
+import { DraftMentions } from "./DraftMentions";
 import { FileTiles } from "./FileTiles";
 import { ForwardBars } from "./ForwardCard";
 import { QuoteBars } from "./Quote";
@@ -183,7 +183,7 @@ export const Composer = memo(function Composer({
   const quotes = useQuotes(draftKey).list;
   const quote = quotes.length > 0;
   const detachedContexts = contexts.filter((ref) => !isInlineMention(ref));
-  const sessionMentions = useMemo(() => sessionMentionRanges(contexts, draft), [contexts, draft]);
+  const mentions = useMemo(() => linkedMentionRanges(contexts, draft), [contexts, draft]);
   const field = useComposerField(input, { draft, draftKey, disabled, autoFocus, editingPrompt, composing: ime.composing });
   const menus = useComposerMenus({
     draft, draftKey, contexts, input, fileInput, within: box, focusAfter, editor, disabled, machineId,
@@ -410,7 +410,7 @@ export const Composer = memo(function Composer({
             {!textOnly && <ComposerPlus open={menus.plusOpen} disabled={Boolean(disabled || (editor && !mention))} uploading={uploading} onClick={menus.togglePlus} />}
             <div data-composer-fields className="relative flex min-w-0 flex-1 flex-col justify-center py-[3px]">
               <div className="relative min-w-0">
-                <DraftSessionMentions input={input} text={draft} ranges={sessionMentions} metrics={field.fieldMetrics} imeComposing={ime.composing} />
+                <DraftMentions input={input} text={draft} ranges={mentions} metrics={field.fieldMetrics} imeComposing={ime.composing} />
                 <textarea
                   ref={input}
                   data-composer-input
@@ -443,7 +443,7 @@ export const Composer = memo(function Composer({
                   className={cx(
                     field.fieldMetrics,
                     "relative block min-h-[24px] w-full resize-none bg-transparent outline-none placeholder:truncate placeholder:text-ink-3 placeholder-shown:text-ellipsis disabled:opacity-50",
-                    sessionMentions.length > 0 && !ime.composing ? "text-transparent caret-ink" : "text-ink",
+                    mentions.length > 0 && !ime.composing ? "text-transparent caret-ink" : "text-ink",
                   )}
                 />
                 {field.showExpand && (
@@ -477,7 +477,7 @@ export const Composer = memo(function Composer({
           <ComposerOverlay
             editLabel={editor?.label}
             value={draft}
-            sessionMentions={sessionMentions}
+            mentions={mentions}
             contexts={contexts}
             placeholder={placeholder}
             selection={[input.current?.selectionStart ?? draft.length, input.current?.selectionEnd ?? draft.length]}

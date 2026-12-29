@@ -4,6 +4,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import taskMention from "../../../../spec/fixtures/cockpit/task_mention.txt?raw";
 import { t } from "../../i18n";
 import { chatLines } from "../../lib/chat-lines";
 import { withContexts } from "../../lib/context-xml";
@@ -47,6 +48,17 @@ afterEach(async () => {
 });
 
 describe("a message about a task", () => {
+  it("opens a picked task inline without a second address or a link on typed words", async () => {
+    await draw(messages(said(taskMention), said("Compare @Weather & maps")));
+    expect(refs()).toHaveLength(0);
+    const links = host.querySelectorAll<HTMLAnchorElement>("[data-bubble-text] a");
+    expect(links).toHaveLength(1);
+    expect(links[0].textContent).toBe("@Weather & maps");
+    expect(host.textContent).not.toContain("todo_map");
+    act(() => links[0].click());
+    expect(column().task?.id).toBe("todo_map");
+  });
+
   it("names the task as it stands now, in the bubble itself, and turns the column to it", async () => {
     await draw(messages(said(about("t1", "Hold the release"))));
     const [ref] = refs();

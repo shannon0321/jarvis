@@ -6,7 +6,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { t } from "../../i18n";
+import taskMention from "../../../../spec/fixtures/cockpit/task_mention.txt?raw";
+import { initI18n, t } from "../../i18n";
+import { MissionProvider } from "../cockpit/mission-context";
+import { getContexts } from "../../lib/links";
 import { loadPages } from "../../lib/lazy-page";
 import { runtimeSessions } from "../../lib/runtime-list";
 import { applyCompleteSessions, getState, reset } from "../../lib/store";
@@ -236,5 +239,77 @@ describe("@ other sessions on a paging hub (#12983)", () => {
     key("Delete");
     expect(box().value).toBe("look");
     expect(host.querySelector("[data-draft-session-mention]")).toBeNull();
+  });
+});
+
+describe("Main task mentions", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("fine"), media: query, addEventListener() {}, removeEventListener() {} }));
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    await initI18n("zh-Hans");
+  });
+
+  const show = async (lang: "en" | "zh-Hans") => {
+    await initI18n(lang);
+    const at = "2026-11-20T12:00:00Z";
+    const base = { origin: "main" as const, created_at: at, updated_at: at };
+    Object.assign(getState(), { todosLoaded: true, conn: "online", todos: [
+      { ...base, id: "todo_old", title: "Weather / archive", done_at: at },
+      { ...base, id: "todo_map", title: "Weather & maps" },
+      { ...base, id: "todo_hidden", title: "todo_hidden" },
+    ] });
+    const catalog = async () => ({ catalog_version: 1, complete: true, skills: [{ id: "forecast", name: "weather", source: "project" }] });
+    const mention = { ...SOURCE, skills: { manager: "helper", environment: "main", catalog } };
+    const send = vi.fn(async (_m: Outgoing) => true);
+    await act(async () => root.render(<MissionProvider>
+      <Composer draftKey="persona-new" placeholder="" machineId="laptop" mention={mention} onSend={send} />
+    </MissionProvider>));
+    return send;
+  };
+
+  it("searches open and finished titles alongside skills and Agents, keeping each keyboard selection distinct", async () => {
+    await show("zh-Hans");
+    await type("@");
+    expect(host.textContent).not.toContain("todo_");
+    await type("@WEATHER");
+    expect([...host.querySelectorAll("[data-picker-group]")].map(el => el.textContent)).toEqual(["任务", "技能", "Agent"]);
+    expect(options()).toMatchObject([expect.stringContaining("Weather & maps"), expect.stringContaining("Weather / archive"),
+      expect.stringContaining("weather"), expect.stringContaining("Weather app redesign")]);
+    key("ArrowDown");
+    key("Tab");
+    expect(box().value).toBe("@Weather / archive ");
+    act(() => { vi.advanceTimersToNextFrame(); });
+    await type(box().value + "@weather");
+    expect(options()).toHaveLength(4);
+    key("ArrowUp");
+    expect(host.querySelector('[aria-selected="true"]')?.textContent).toContain("Weather app redesign");
+    key("Enter");
+    expect(box().value).toBe("@Weather / archive @Weather app redesign ");
+    act(() => { vi.advanceTimersToNextFrame(); });
+    await type(box().value + "@weather");
+    expect(options()).toHaveLength(4);
+    await act(async () => host.querySelectorAll<HTMLButtonElement>('[role="option"]')[2].click());
+    expect(getContexts("persona-new")).toMatchObject([
+      { attrs: { todo_id: "todo_old" } }, { url: "persona://session/laptop/weather" }, { kind: "skill", attrs: { ref: "forecast" } },
+    ]);
+  });
+
+  it("sends the exact task pointer selected by mouse and drops it on editing the title", async () => {
+    const send = await show("en");
+    await type("Compare @maps weather");
+    expect(host.querySelector("[data-picker-group]")?.textContent).toBe("Tasks");
+    expect(options()).toHaveLength(1);
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="option"]')!.click());
+    expect(host.querySelector("[data-draft-task-mention]")?.textContent).toBe("@Weather & maps");
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-composer.send")}"]`)!.click());
+    expect(send.mock.calls[0][0].text).toBe(taskMention.trim());
+    key("ArrowUp");
+    expect(host.querySelector("[data-draft-task-mention]")?.textContent).toBe("@Weather & maps");
+    await type("Compare @Weather & apps");
+    expect(getContexts("persona-new")).toHaveLength(0);
   });
 });

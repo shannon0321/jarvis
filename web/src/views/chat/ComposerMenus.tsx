@@ -8,7 +8,7 @@ import { composerEntryDrop, droppedEntry } from "../../lib/entry-drag";
 import { uuid } from "../../lib/format";
 import { lazyPage } from "../../lib/lazy-page";
 import { hasFinePointer } from "../../lib/viewport";
-import { addContext, newContext, type ContextRef } from "../../lib/links";
+import { addContext, newContext, taskContext, type ContextRef } from "../../lib/links";
 import { inlineMention, inlineMentionRanges } from "../../lib/inline-mentions";
 import { mentionAt, replaceToken, sessionQuote, workspaceContext, type MentionToken } from "../../lib/mentions";
 import { machineWithHub } from "../../lib/mesh";
@@ -142,6 +142,8 @@ export function useComposerMenus({
     if (r.kind === "session") {
       const q = sessionQuote(r.session);
       ref = newContext("context", q.title, q.url, q.text);
+    } else if (r.kind === "task") {
+      ref = taskContext(r.todo);
     } else if (r.kind === "skill") {
       ref = skillContext(r.skill);
     } else if (r.kind === "workspace") {

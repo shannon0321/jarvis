@@ -15,14 +15,16 @@
   "skills_loading": "Loading skills for this assistant and execution environment…",
   "skills_error": "Skills unavailable here. Ordinary chat and other references still work.",
   "skills_partial": "Verified local skills only. This runtime may have additional skills.",
+  "tasks": "Tasks",
   "skills": "Skills",
   "files": "Files and folders",
-  "sessions": "Sessions",
+  "sessions": "Agents",
   "workspaces": "Workspaces",
   "repositories": "Repositories",
   "repo_context_title": "Repository: {title}",
   "repo_context_path": "Path: {path}",
   "repo_context_url": "URL: {url}",
   "repo_context_purpose": "Purpose: {purpose}",
+  "search_main": "Search tasks, Agents, skills and files",
   "search_skills": "Search skills, files and sessions"
 }

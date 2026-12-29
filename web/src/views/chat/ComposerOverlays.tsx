@@ -6,14 +6,14 @@ import { useComposition } from "../../lib/ime";
 import { EASE } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { useModalFocus } from "../../ui/overlay";
-import { DraftSessionMentions } from "./DraftSessionMentions";
-import { deleteInlineMentionOnKey, type sessionMentionRanges } from "../../lib/inline-mentions";
+import { DraftMentions } from "./DraftMentions";
+import { deleteInlineMentionOnKey, type linkedMentionRanges } from "../../lib/inline-mentions";
 import type { ContextRef } from "../../lib/links";
 
 type ExpandedProps = {
   editLabel?: string;
   value: string;
-  sessionMentions: ReturnType<typeof sessionMentionRanges>;
+  mentions: ReturnType<typeof linkedMentionRanges>;
   contexts?: readonly ContextRef[];
   placeholder: string;
   selection: [number, number];
@@ -33,7 +33,7 @@ export function ComposerOverlay(props: ExpandedProps | SuggestionProps) {
 
 /** The draft full screen on a phone (#5688): collapse at the top right, the text filling the visible height, send at the
  *  bottom right. It edits the box's own draft; closing hands back the caret so the box picks up where this left off. */
-function ExpandedComposer({ editLabel, value, sessionMentions, contexts = [], placeholder, selection, onChange, onCollapse, canSend, blocked, onSend }: ExpandedProps) {
+function ExpandedComposer({ editLabel, value, mentions, contexts = [], placeholder, selection, onChange, onCollapse, canSend, blocked, onSend }: ExpandedProps) {
   const panel = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const start = useRef(selection);
@@ -79,7 +79,7 @@ function ExpandedComposer({ editLabel, value, sessionMentions, contexts = [], pl
         </button>
       </div>
       <div className="relative min-h-0 flex-1">
-      <DraftSessionMentions input={field} text={value} ranges={sessionMentions} metrics="composer-text px-5 py-1" imeComposing={ime.composing} />
+      <DraftMentions input={field} text={value} ranges={mentions} metrics="composer-text px-5 py-1" imeComposing={ime.composing} />
       <textarea
         ref={field}
         value={value}
@@ -106,7 +106,7 @@ function ExpandedComposer({ editLabel, value, sessionMentions, contexts = [], pl
         aria-label={editLabel ?? t("chat-composer.message")}
         className={
           "composer-text relative block h-full min-h-0 w-full resize-none bg-transparent px-5 py-1 outline-none placeholder:text-ink-3 " +
-          (sessionMentions.length > 0 && !ime.composing ? "text-transparent caret-ink" : "text-ink")
+          (mentions.length > 0 && !ime.composing ? "text-transparent caret-ink" : "text-ink")
         }
       />
       </div>

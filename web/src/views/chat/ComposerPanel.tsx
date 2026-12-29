@@ -20,6 +20,7 @@ import { otherSessions, pageSessions, sessionDetail } from "../../lib/mention-se
 import { sessionTitle } from "../../lib/format";
 import type { RepositoryMentionRow } from "../../lib/mentions-repositories";
 import { modeTitle } from "../../lib/session-actions";
+import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { runtimeIdentity, runtimeOrder, runtimeRemoval, SESSIONS_LOOKUP_FEATURE } from "../../lib/runtime-list";
 import { SessionList, SESSIONS_LIST_FEATURE } from "../../lib/session-list";
@@ -61,6 +62,7 @@ export type MentionRow =
   | { kind: "skill"; id: string; skill: MentionSkill }
   | { kind: "file"; id: string; name: string; detail: string; insert: string; dir: boolean }
   | { kind: "workspace"; id: string; name: string; detail: string; workspace: Workspace }
+  | { kind: "task"; id: string; name: string; detail: string; todo: Todo }
   | RepositoryMentionRow
   | { kind: "session"; id: string; name: string; detail: string; session: Session };
 
@@ -105,6 +107,7 @@ function useSessionCatalog(enabled: boolean) {
 }
 
 export interface AssistantMentions {
+  tasks?: (query: string, limit: number) => MentionRow[];
   rows: (query: string) => MentionRow[];
   browsingRows?: (query: string) => MentionRow[];
   loading: boolean;
@@ -171,6 +174,7 @@ export function useMentionRows(query: string, source: MentionSource | undefined,
   const listing = cacheKey ? cache.current.get(cacheKey) : undefined;
   const rows = useMemo<MentionRow[]>(() => {
     if (!source) return [];
+    const tasks = assistant?.tasks?.(query, query.trim() ? MAX_ROWS : EMPTY_PER_GROUP) ?? [];
     if (target) {
       const entries = (listing?.entries ?? []).filter((e) => nameMatches(e.name, target.filter));
       const ordered = [...byPrefix(entries.filter((e) => e.dir), (e) => e.name, target.filter), ...byPrefix(entries.filter((e) => !e.dir), (e) => e.name, target.filter)];
@@ -183,7 +187,7 @@ export function useMentionRows(query: string, source: MentionSource | undefined,
         dir: e.dir,
       }));
       const repoRows = assistant?.browsingRows ? assistant.browsingRows(query) : [];
-      return [...[...fileRows, ...repoRows].slice(0, MAX_ROWS), ...sessionRows];
+      return [...tasks, ...[...fileRows, ...repoRows].slice(0, MAX_ROWS), ...sessionRows];
     }
     const q = query.toLowerCase();
     const out: MentionRow[] = [];
@@ -204,7 +208,7 @@ export function useMentionRows(query: string, source: MentionSource | undefined,
     }
     // A large skill inventory must not crowd the existing resource groups out of the empty panel.
     const matches: MentionRow[] = matchingSkills(skills ?? [], q).map(skill => ({ kind: "skill", id: `skill:${skill.id}`, skill }));
-    return [...matches, ...(q.trim() ? out : firstOfEach(out)).slice(0, MAX_ROWS), ...sessionRows];
+    return [...tasks, ...matches, ...(q.trim() ? out : firstOfEach(out)).slice(0, MAX_ROWS), ...sessionRows];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, source, listing, cwd, files, assistant, skills, sessionRows]);
 
@@ -253,7 +257,7 @@ export function ComposerPanel({
 }) {
   const [search, setSearch] = useState("");
   const q = from === "plus" ? search : query;
-  const searchLabel = t(source?.skills ? "chat-composerpanel.search_skills" : "chat-composerpanel.search");
+  const searchLabel = t(assistant?.tasks ? "chat-composerpanel.search_main" : source?.skills ? "chat-composerpanel.search_skills" : "chat-composerpanel.search");
   const browsing = Boolean(source && browseTarget(q, source.cwd));
   const empty = !q.trim();
   const catalog = useSkillCatalog(source?.skills, machineId, source?.cwd, memory);
@@ -333,12 +337,12 @@ export function ComposerPanel({
 
   const group = (e: Entry) => {
     if (e.kind === "action") return t("chat-composerpanel.add");
-    return t(({ skill: "chat-composerpanel.skills", file: "chat-composerpanel.files",
+    return t(({ task: "chat-composerpanel.tasks", skill: "chat-composerpanel.skills", file: "chat-composerpanel.files",
       session: "chat-composerpanel.sessions", workspace: "chat-composerpanel.workspaces",
       repository: "chat-composerpanel.repositories" } as const)[e.row.kind]);
   };
   const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const sessionName = (name: string) => {
+  const highlightedName = (name: string) => {
     const title = name.toLowerCase();
     const match = terms.find((term) => title.includes(term));
     if (!match) return name;
@@ -358,12 +362,12 @@ export function ComposerPanel({
     }
     const r = e.row;
     if (r.kind === "skill") return <SkillRow skill={r.skill} common={common} />;
-    if (r.kind === "session") {
+    if (r.kind === "session" || r.kind === "task") {
       return (
-        <button key={r.id} {...common} aria-label={`${r.name} · ${r.detail}`} className="relative flex min-h-10 w-full items-center gap-2 rounded-control px-2.5 py-1 text-left text-sm text-ink [@media(pointer:coarse)]:min-h-11">
-          <Icon name="chat" size={16} className="shrink-0 text-ink-3" />
+        <button key={r.id} {...common} aria-label={`${r.name} · ${r.detail}`} className="relative flex min-h-11 w-full items-center gap-2 rounded-control px-2.5 py-1 text-left text-sm text-ink">
+          <Icon name={r.kind === "task" ? "todo" : "chat"} size={16} className="shrink-0 text-ink-3" />
           <span className="grid min-w-0 gap-px">
-            <span className="truncate">{sessionName(r.name)}</span>
+            <span className="truncate">{highlightedName(r.name)}</span>
             <span className="truncate text-xs text-ink-3">{r.detail}</span>
           </span>
         </button>

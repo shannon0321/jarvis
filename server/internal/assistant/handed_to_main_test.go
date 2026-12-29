@@ -270,3 +270,30 @@ func todosEvents(f *fakeHub) int {
 	}
 	return n
 }
+
+// The Main composer sends this same message in MentionSessions.test.tsx. The exact pointer
+// reaches the model, but only the separate task address gives Main a pending question.
+func TestMainReceivesTaskMentionWithoutTakingOver(t *testing.T) {
+	s, _ := newQuietService(t)
+	raw, err := os.ReadFile("../../../spec/fixtures/cockpit/task_mention.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const address = `<persona-context kind="context" todo_id="todo_report"></persona-context>`
+	message := address + "\n" + strings.TrimSpace(string(raw))
+	out, err := s.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: "conv1", Params: map[string]any{"text": message}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["is_main"] != true || !strings.HasSuffix(out["text"].(string), message) {
+		t.Fatalf("Main lost the task context: %v", out)
+	}
+	s.recordDirectOwnerInput(assistantwire.UserSpokeParams{SessionRef: SessionRef{MachineID: "server", SessionID: "conv1"}, ClientMsgID: "compare", Text: message})
+	if turn, ok := s.turnCtx.Current("conv1"); !ok || !strings.HasSuffix(turn.OwnerText(), message) {
+		t.Fatalf("Main's turn lost the task mention: %q", turn.OwnerText())
+	}
+	handed := s.handedTo("conv1")
+	if _, ok := handed["todo_report"]; !ok || len(handed) != 1 {
+		t.Fatalf("only the attached task belongs to Main: %v", handed)
+	}
+}

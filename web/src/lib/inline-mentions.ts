@@ -20,13 +20,13 @@ export function inlineMentionAt(ref: MentionAttrs, text: string): boolean {
 }
 
 /** All intact inline mentions with valid UTF-16 ranges in `text`. */
-export function inlineMentionRanges(refs: readonly MentionAttrs[], text: string, offset = 0) {
+export function inlineMentionRanges<T extends MentionAttrs>(refs: readonly T[], text: string, offset = 0) {
   const ranges = refs.flatMap((ref) => {
     const a = anchor(ref);
     if (!a) return [];
     const start = a.start - offset;
     const end = a.end - offset;
-    return start >= 0 && text.slice(start, end) === a.label ? [{ start, end }] : [];
+    return start >= 0 && text.slice(start, end) === a.label ? [{ start, end, ref }] : [];
   }).sort((a, b) => a.start - b.start);
   let end = 0;
   return ranges.filter((range) => {
@@ -59,20 +59,12 @@ export function deleteInlineMentionOnKey(
   return { text: text.slice(0, hit.start) + text.slice(delEnd), caret: hit.start };
 }
 
-/** Only picked session references with intact UTF-16 ranges get a highlight. */
-export function sessionMentionRanges(refs: readonly (MentionAttrs & { url?: string })[], text: string, offset = 0) {
-  const ranges = refs.flatMap((ref) => {
-    const a = anchor(ref);
-    if (!a || !ref.url?.startsWith("persona://session/")) return [];
-    const start = a.start - offset;
-    const end = a.end - offset;
-    return start >= 0 && text.slice(start, end) === a.label ? [{ start, end, url: ref.url }] : [];
-  }).sort((a, b) => a.start - b.start);
-  let end = 0;
-  return ranges.filter((range) => {
-    if (range.start < end) return false;
-    end = range.end;
-    return true;
+/** A picked task or session links to its own address. Never infer a target from the visible label. */
+export function linkedMentionRanges(refs: readonly (MentionAttrs & { kind: string; url?: string })[], text: string, offset = 0) {
+  return inlineMentionRanges(refs, text, offset).flatMap(({ start, end, ref }) => {
+    const task = ref.kind === "context" ? ref.attrs?.todo_id : undefined;
+    const url = task ? `/todos/${encodeURIComponent(task)}` : ref.url;
+    return url && (task || url.startsWith("persona://session/")) ? [{ start, end, url, task }] : [];
   });
 }
 

@@ -1,3 +1,4 @@
+import { inlineMentionAt } from "./inline-mentions";
 import { CONTEXT_RE, FILE_RE } from "./compatibility";
 import { isHiddenSystemContext, tagAttrs } from "./hidden-context";
 import { injectedOf, withoutA2AHead } from "./injected";
@@ -73,12 +74,12 @@ export function parseUserText(raw: string): { text: string; contexts: Context[];
 /** The task a context names and nothing more, as the task window writes it. One with words of its own is a quote. */
 export const taskOf = (c: Context) => c.kind === "context" && !c.text ? c.attrs?.todo_id : undefined;
 
-/** The tasks a message is about, each once. */
+/** Detached task addresses above a message. Inline references already appear in the sentence. */
 export function aboutTasks(msg: UserMessage): { id: string; title?: string }[] {
   const tasks = new Map<string, { id: string; title?: string }>();
   for (const c of msg.contexts) {
     const id = taskOf(c);
-    if (id && !tasks.has(id)) tasks.set(id, { id, title: c.title });
+    if (id && !inlineMentionAt(c, msg.text) && !tasks.has(id)) tasks.set(id, { id, title: c.title });
   }
   return [...tasks.values()];
 }

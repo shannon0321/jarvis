@@ -1,12 +1,12 @@
 import { Fragment, useLayoutEffect, useRef, type RefObject } from "react";
 import { cx } from "../../ui/atoms";
-import { sessionMentionRanges } from "../../lib/inline-mentions";
+import { linkedMentionRanges } from "../../lib/inline-mentions";
 
 /** Paints the highlight beneath the native textarea, which keeps its text, caret, selection and IME. */
-export function DraftSessionMentions({ input, text, ranges, metrics, imeComposing = false }: {
+export function DraftMentions({ input, text, ranges, metrics, imeComposing = false }: {
   input: RefObject<HTMLTextAreaElement | null>;
   text: string;
-  ranges: ReturnType<typeof sessionMentionRanges>;
+  ranges: ReturnType<typeof linkedMentionRanges>;
   metrics: string;
   imeComposing?: boolean;
 }) {
@@ -32,11 +32,12 @@ export function DraftSessionMentions({ input, text, ranges, metrics, imeComposin
       data-composer-mirror
       className={cx(metrics, "composer-mirror pointer-events-none absolute inset-0", imeComposing ? "text-transparent" : "text-ink")}
     >
-      {ranges.map(({ start, end }, i) => (
+      {ranges.map(({ start, end, task }, i) => (
         <Fragment key={start}>
           {text.slice(ranges[i - 1]?.end ?? 0, start)}
           <span
-            data-draft-session-mention
+            data-draft-session-mention={!task || undefined}
+            data-draft-task-mention={!!task || undefined}
             className={
               "composer-mention rounded-chip [box-decoration-break:clone] " +
               (imeComposing ? "text-transparent" : "text-accent-ink")

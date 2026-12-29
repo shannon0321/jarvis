@@ -17,7 +17,7 @@ import { useSyncExternalStore } from "react";
 import { uuid } from "./format";
 import { openPanel } from "./panel";
 import { openTask } from "./handoff";
-import { navigate, parse as parseRoute } from "./router";
+import { href, navigate, parse as parseRoute } from "./router";
 import { BASE, isPagePath, stripBase } from "./base";
 import { contextXML } from "./context-xml";
 import { isInlineMention } from "./inline-mentions";
@@ -346,6 +346,11 @@ export { contextXML, withContexts } from "./context-xml";
 export function editMessage(r: Pick<ContextRef, "title" | "url" | "text">, ask: string): string {
   const a = ask.trim();
   return `${contextXML({ ...r, kind: "edit" })}\n\n${a ? t("lib-links.edit_with_ask", { ask: a }) : t("lib-links.edit_plain")}`;
+}
+
+/** The same task pointer goes to Main from its @ menu and from the task panel. */
+export function taskContext({ id, title }: { id: string; title: string }): ContextRef {
+  return { id: `task:${id}`, kind: "context", title, url: href({ name: "todos", id }), text: "", attrs: { todo_id: id } };
 }
 
 export function newContext(kind: ContextRef["kind"], title: string, url: string, text: string): ContextRef {
