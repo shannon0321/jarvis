@@ -413,7 +413,13 @@ func (h *Hub) rowsManagers() {
 		}
 	}
 	relay := h.rowRelay()
-	relay.Managers(older)
+	// Drop unsupported sets before inspecting the cache. When the last such
+	// manager leaves, install the socket projection before clearing legacy.
+	if len(older) > 0 {
+		relay.Managers(older)
+	} else {
+		defer relay.Managers(nil)
+	}
 	// Neither disconnect nor a replacement's hello changes a cached set's coverage.
 	for id := range h.rows.windowedManagers {
 		if !windowed[id] && relay.HasSet(syncrows.Key{Kind: proto.RowsTodo, Scope: id}) {
@@ -480,6 +486,9 @@ func (h *Hub) rowTransitionLocked(view rowProjection) [][]byte {
 	var rows proto.HelloRows
 	if view.legacyTodo {
 		rows.Legacy = relay.Legacy()
+		if slices.Contains(rows.Legacy, proto.RowsTodo) {
+			return [][]byte{} // The relay already requires the full GET.
+		}
 	} else {
 		rows, _ = relay.Hello(-1)
 	}
@@ -506,36 +515,34 @@ func (h *Hub) rowsHold(owner string) {
 	h.rowRelay().Hold(ids)
 }
 
-// putManagerRows retires a cached window only after a complete replacement
-// has committed, even when the relay had no changed rows to publish.
-func (h *Hub) putManagerRows(c *busConn, p assistantwire.RowsPut) (assistantwire.RowsPutResult, error) {
-	owner := c.managerID()
-	relay := h.rowRelay()
-	if p.Kind != proto.RowsTodo || !p.Full || p.More {
-		return relay.Put(owner, p)
-	}
-	h.rows.syncMu.Lock()
-	defer h.rows.syncMu.Unlock()
-	out, err := relay.Put(owner, p)
-	if active, held := h.rows.windowedManagers[owner]; held && !active && out.Digest != "" && h.busCurrent(c) {
-		h.releaseTodoWindowLocked(owner)
-	}
-	return out, err
-}
-
 func init() {
 	handleBus(assistantwire.MethodRowsPut, func(h *Hub, _ context.Context, c *busConn, params json.RawMessage) (any, error) {
 		var p assistantwire.RowsPut
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, &rpc.Error{Code: bus.CodeInvalidParams, Message: assistantwire.MethodRowsPut + ": " + err.Error()}
 		}
-		out, err := h.putManagerRows(c, p)
+		owner := c.managerID()
+		if p.Kind == proto.RowsTodo {
+			// A call admitted by busRequest may have waited behind a replacement.
+			// Fence every part and delta before it can change the relay.
+			h.rows.syncMu.Lock()
+			defer h.rows.syncMu.Unlock()
+			if !h.busCurrent(c) {
+				return nil, &rpc.Error{Code: bus.CodeStaleConnection, Message: "a newer connection took over"}
+			}
+		}
+		out, err := h.rowRelay().Put(owner, p)
 		if err != nil {
 			return nil, &rpc.Error{Code: bus.CodeInvalidParams, Message: err.Error()}
 		}
-		if p.Kind == proto.RowsTodo { // a request about a to-do goes to the manager that has it (byTodo)
+		if p.Kind == proto.RowsTodo {
+			// Only a committed whole set can retire a cached window, even
+			// when its digest is unchanged and the relay sent no delta.
+			if active, held := h.rows.windowedManagers[owner]; held && !active && p.Full && out.Digest != "" {
+				h.releaseTodoWindowLocked(owner)
+			}
 			for _, row := range p.Rows {
-				h.noteTodoOwner(row.ID, c.managerID())
+				h.noteTodoOwner(row.ID, owner)
 			}
 		}
 		return out, nil

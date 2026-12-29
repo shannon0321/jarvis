@@ -665,3 +665,48 @@ func checkRestoredTodos(t *testing.T, c *client, owner, digest string) {
 		t.Fatalf("restored rows: %+v %+v", mode, ready)
 	}
 }
+
+func TestRowsRejectAReplacedWriterBeforeItCanOverwriteFullCoverage(t *testing.T) {
+	h := newTestHub(t)
+	manager := busPresence{ID: busAssistant, Role: bus.RoleManager, Capabilities: []string{assistantwire.CapabilityRows, assistantwire.CapabilityTodosRecent}}
+	rowsRoster(h, manager)
+	previous := h.busConnOf(manager.ID)
+	put := func(c *busConn, raw string) error {
+		_, err := busMethods[assistantwire.MethodRowsPut](h, t.Context(), c, json.RawMessage(raw))
+		return err
+	}
+	const window = `{"kind":"todo","full":true,"rows":[{"id":"a","row":{}}]}`
+	if err := put(previous, window); err != nil {
+		t.Fatal(err)
+	}
+	manager.Capabilities = []string{assistantwire.CapabilityRows}
+	rowsRoster(h, manager)
+	if err := put(h.busConnOf(manager.ID), `{"kind":"todo","full":true,"rows":[{"id":"a","row":{}},{"id":"b","row":{}}]}`); err != nil {
+		t.Fatal(err)
+	}
+	c := rowsApp(h, true)
+	hello, _ := rowsHello(t, h, c, "", 0)
+	// The earlier call passed busRequest's identity check before replacement.
+	err := put(previous, window)
+	page := h.rowRelay().Page(nil)
+	if rpcCode(err) != bus.CodeStaleConnection || len(c.out) != 0 || len(page) != 1 || len(page[0].Rows) != 2 ||
+		len(hello.Rows.Sets) != 1 || hello.Rows.Sets[0].Digest != page[0].Digest {
+		t.Fatalf("late upload: %v, %d frames, sets %+v", err, len(c.out), page)
+	}
+}
+
+func TestRowsUpgradeKeepsFullGetUntilTheSocketNegotiatesAWindow(t *testing.T) {
+	h := newTestHub(t)
+	manager := busPresence{ID: busAssistant, Role: bus.RoleManager}
+	rowsRoster(h, manager)
+	c := rowsApp(h, true)
+	rowsHello(t, h, c, "", 0)
+	manager.Capabilities = []string{assistantwire.CapabilityRows, assistantwire.CapabilityTodosRecent}
+	rowsRoster(h, manager)
+	if len(c.out) != 1 {
+		t.Fatalf("got %d frames, want one legacy update", len(c.out))
+	}
+	if f := rowsFrame(t, <-c.out); f.Legacy == nil || !slices.Equal(*f.Legacy, []string{proto.RowsTodo}) {
+		t.Fatalf("full GET interrupted by %+v, legacy %v", f, f.Legacy)
+	}
+}
