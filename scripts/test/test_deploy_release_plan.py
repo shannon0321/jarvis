@@ -62,7 +62,7 @@ class PlanOrder(unittest.TestCase):
 
 
 class StageThenActivate(unittest.TestCase):
-    def run_plan(self, mode, new_build_runs=True, resident="resident node activated v2", ssh=""):
+    def run_plan(self, mode, new_build_runs=True, resident="resident node activated v2", ssh="", platform="linux-amd64"):
         source = DEPLOY.read_text()
         functions = "".join(function(source, n) for n in (
             "sha256_of", "take_command", "run_command", "on_node", "stage_node", "activate_node", "controller_line"))
@@ -76,8 +76,9 @@ class StageThenActivate(unittest.TestCase):
             state = home / "state"
             (state / "bin").mkdir(parents=True)
             executable(state / "bin/personad", "#!/bin/sh\necho old\n")
-            executable(work / "bin/personad-linux-amd64",
-                       "#!/bin/sh\n[ \"$1\" = version ] && exit %d\necho new\n" % (0 if new_build_runs else 1))
+            executable(work / f"bin/personad-{platform}",
+                       "#!/bin/sh\n[ \"$1\" = version ] && exit %d\n" % (0 if new_build_runs else 1) +
+                       'if [ "$*" = "node sign-install $PERSONA_HOME/bin/personad" ]; then exit 7; fi\necho new\n')
             script = r'''set -eu
 field() { :; }
 is_here() { [ "$MODE" = local ]; }
@@ -93,13 +94,13 @@ remote_state() {
   esac
 }
 ''' + functions + r'''REPORT=()
-if stage_node m bin/personad-linux-amd64; then echo "staged"; else echo "not staged $?"; exit 0; fi
+if stage_node m "bin/personad-$PLATFORM"; then echo "staged"; else echo "not staged $?"; exit 0; fi
 [ "$(cat "$PERSONA_HOME/bin/personad")" = "$(printf '#!/bin/sh\necho old')" ] && echo "running build untouched"
 activate_node m
 printf 'report: %s\n' "${REPORT[@]}"
 '''
             env = {"PATH": f"{stubs}:/usr/bin:/bin", "HOME": str(home), "PERSONA_HOME": str(state), "MODE": mode,
-                   "RESIDENT": resident, "SSH": ssh}
+                   "RESIDENT": resident, "SSH": ssh, "PLATFORM": platform}
             result = subprocess.run([BASH, "--noprofile", "--norc"], input=script, cwd=work, env=env, text=True,
                                     capture_output=True, timeout=30)
             files = {p.name: p.read_text() for p in (state / "bin").iterdir()}
@@ -116,6 +117,14 @@ printf 'report: %s\n' "${REPORT[@]}"
                 self.assertNotIn("personad.staged", files)
                 self.assertIn("m: resident node activated v2", result.stdout)
                 self.assertIn("report: m: controller current", result.stdout)
+
+    def test_failed_mac_signing_preserves_the_installed_program(self):
+        for mode in ("local", "remote"):
+            with self.subTest(mode=mode):
+                result, files = self.run_plan(mode, platform="darwin-arm64")
+                self.assertIn("not staged", result.stdout, result.stderr)
+                self.assertEqual(sorted(files), ["personad"])
+                self.assertIn("echo old", files["personad"])
 
     def test_a_build_that_does_not_run_there_is_not_staged(self):
         for mode in ("local", "remote"):

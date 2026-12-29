@@ -97,7 +97,9 @@ func makeLocal(dataDir, home string) error {
 	if err := os.WriteFile(filepath.Join(tmp, localCertFile), cert, 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, home); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Rename(tmp, home); err == nil {
+		log.Print("node signing: created this Mac's signing certificate. Allow the signed node once in Privacy & Security. Updates reuse this certificate.")
+	} else if !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	return nil

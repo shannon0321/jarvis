@@ -300,9 +300,13 @@ take_command() {
       mv "$stage" "$target"'
 }
 
-# run_command <sha256> <path>: take_command for a program that machine runs: it has to start there.
+# run_command <sha256> <path> [node OS] checks the staged program before publishing it.
 run_command() {
-  take_command "$1" "$2" '"$stage" version >/dev/null'
+  local check='"$stage" version >/dev/null'
+  if [ "${3:-}" = darwin ]; then
+    check+=' && "$stage" node sign-install "$PERSONA_HOME/bin/personad"'
+  fi
+  take_command "$1" "$2" "$check"
 }
 
 # on_node <machine-id> <command>: command in the node's state root on that machine, over ssh (through its via machine
@@ -341,8 +345,14 @@ stage_node() {
       echo "$id: the $plat build does not run there: $out" >&2
       return 1
     fi
+    if [[ "$plat" = darwin-* ]]; then
+      PERSONA_HOME="$root" "$root/bin/personad.staged" node sign-install "$root/bin/personad" || {
+        rm -f "$root/bin/personad.staged"
+        return 1
+      }
+    fi
   else
-    out=$(on_node "$id" "$(run_command "$digest" bin/personad.staged)" < "$bin" 2>&1) || status=$?
+    out=$(on_node "$id" "$(run_command "$digest" bin/personad.staged "${plat%%-*}")" < "$bin" 2>&1) || status=$?
     [ "$status" != 255 ] || return 3 # ssh's own failure, the way through another machine included
     if [ "$status" != 0 ]; then
       echo "$id: the $plat build is not installed or does not run there: $out" >&2

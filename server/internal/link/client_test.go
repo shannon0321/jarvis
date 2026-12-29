@@ -112,6 +112,15 @@ func TestAddresses(t *testing.T) {
 	}
 }
 
+func TestActiveLinkDoesNotSleepThroughAHeartbeatBetweenDials(t *testing.T) {
+	b := activeRedial()
+	for i, ceiling := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, PingEvery, PingEvery, PingEvery} {
+		if d := b.After(0); d < ceiling/2 || d > ceiling {
+			t.Fatalf("attempt %d waits %s, want within [%s, %s]", i, d, ceiling/2, ceiling)
+		}
+	}
+}
+
 func TestBackoffStaysWithinItsBounds(t *testing.T) {
 	b := Redial()
 	for i, ceiling := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,

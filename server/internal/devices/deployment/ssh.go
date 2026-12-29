@@ -62,6 +62,9 @@ func Script(bin, digest string, personaNode bool) string {
 		`if ! "$stage" version >/dev/null; then echo "$b failed its staged version check: keeping the current binary and node" >&2; exit 4; fi; ` +
 		`if [ -f "$b" ] && [ "$(head -c 2 "$b")" = '#!' ]; then ` +
 		`echo "$b is a script, not personad: not replacing it (update the personad it runs instead)" >&2; exit ` + strconv.Itoa(ExitWrapper) + `; fi; ` +
+		`if [ "$(uname -s)" = Darwin ]; then info=$("$stage" node-update-check); ` +
+		`sign=$(printf %s "$info" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sign_install",False))'); ` +
+		`if [ "$sign" = True ]; then "$stage" node sign-install "$b"; fi; fi; ` +
 		`if [ -f "$b" ]; then ln -f "$b" "$b.prev" 2>/dev/null || cp -p "$b" "$b.prev"; fi; ` +
 		`mv "$stage" "$b"`)
 }

@@ -206,6 +206,12 @@ func Redial() backoff.Backoff {
 	return backoff.Backoff{First: time.Second, Max: time.Minute, Spread: true}
 }
 
+// activeRedial bounds ordinary outages to one heartbeat interval between dials.
+// Authentication failures and server-directed waits keep their own deadlines.
+func activeRedial() backoff.Backoff {
+	return backoff.Backoff{First: time.Second, Max: PingEvery, Spread: true}
+}
+
 // reporter keeps the status and hands every change to Options.Status, saying which mode it is about.
 type reporter struct {
 	mu   sync.Mutex
@@ -259,7 +265,7 @@ func Run(ctx context.Context, o Options) error {
 		if mode == ModePassive {
 			runPassive(mctx, o, rep)
 		} else {
-			runActive(mctx, o, rep, Redial())
+			runActive(mctx, o, rep, activeRedial())
 		}
 		cancel()
 		if ctx.Err() == nil {
@@ -339,13 +345,12 @@ func runActive(ctx context.Context, o Options, rep *reporter, b backoff.Backoff)
 			end = err
 		} else {
 			for {
-				start := time.Now()
 				rep.links++
 				l.gen = rep.links
 				var handoff *directHandoff
 				handoff, end = l.serve(ctx, c, o, rep, &memory)
-				if time.Since(start) > time.Minute {
-					b = Redial()
+				if l.ponged {
+					b.Reset()
 				}
 				if handoff == nil {
 					break
@@ -360,7 +365,7 @@ func runActive(ctx context.Context, o Options, rep *reporter, b backoff.Backoff)
 				// here would both lose that ownership and reintroduce the gap that dropped working SSH links.
 				l, c = handoff.candidate, handoff.config
 				memory.clear()
-				b = Redial()
+				b.Reset()
 			}
 			// The link writes link.json itself (the hub's addresses and names): from here only a new credential or tunnel
 			// change, written while the link was up, counts as a change since it was read. The stamp is taken before the
@@ -380,9 +385,11 @@ func runActive(ctx context.Context, o Options, rep *reporter, b backoff.Backoff)
 		switch {
 		case errors.Is(end, errDirectReady):
 			memory.clear()
-			b, wait = Redial(), 0
+			b.Reset()
+			wait = 0
 		case errors.Is(end, errRedial), errors.Is(end, errRepaired):
-			b, wait = Redial(), 0
+			b.Reset()
+			wait = 0
 		case errors.Is(end, errCredentialRefused):
 			state, wait = "refused", refusedWait
 			end = newTextError("link-errors.credential_refused", nil)

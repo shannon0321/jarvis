@@ -30,7 +30,7 @@ func TestRealCertificateSigning(t *testing.T) {
 	signer := nodesign.New(nodesign.Config{Identity: identity}, "personad")
 	m, data, _ := testManager(t)
 	logs := &signLog{}
-	m.signer, m.logf = signer, logs.logf
+	m.signing, m.logf = func() (Signer, error) { return signer, nil }, logs.logf
 	codesign := func(args ...string) string {
 		t.Helper()
 		b, err := exec.Command("/usr/bin/codesign", args...).CombinedOutput()
@@ -42,7 +42,7 @@ func TestRealCertificateSigning(t *testing.T) {
 	if signer.Meets(ctx, m.exe) {
 		t.Fatal("the linker-signed fixture meets the requirement")
 	}
-	if !m.SignInstalled(ctx) {
+	if signed, err := m.SignInstalled(ctx); err != nil || !signed {
 		t.Fatalf("the installed build was not signed: %q", logs.lines)
 	}
 	installed := codesign("-d", "-r-", m.exe)

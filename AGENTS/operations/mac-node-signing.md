@@ -18,7 +18,7 @@ designated => identifier "com.shannon0321.jarvis.persona-node" and certificate l
 
 ## What the node does
 
-- At its first start it makes a **certificate of its own**: self-signed, valid 30 years, with its key in
+- During installation it makes a **certificate of its own**: self-signed, valid 30 years, with its key in
   `~/.persona/node-signing/` (`key.pem`, `cert.pem`, mode 0600; the data directory, `PERSONA_HOME` moves it). It imports
   both into a keychain there (`signing.keychain-db`), opened with a password made from the key. Nobody is asked anything:
   no password and no trust setting, and the login keychain is not touched. `codesign` finds the key only in a keychain on
@@ -63,20 +63,24 @@ grep 'node signing' ~/.persona/node-attach.log
   up: `cp /usr/bin/true /tmp/sign-check && codesign -f -s "<certificate name>" /tmp/sign-check`.
 - `{"off": true}` signs nothing: builds run with the signature they come with.
 
-Restart the node after a change: `launchctl kickstart -k gui/$(id -u)/com.persona.node`. A change of certificate is a new
-program to macOS. With `off`, the program stays signed until the next update replaces it.
+The node reads the setting on each install. A certificate or identifier change needs a fresh launch from the signed
+file. With `off`, the program stays signed until the next update replaces it.
 
 ## When the node signs
 
-Only the resident node launchd runs (`com.persona.node`) signs; a named certificate needs its login keychain, so from an
-ssh session `codesign` fails with `errSecInternalComponent`.
+A named certificate needs the login keychain. Install it in the login session. Over SSH, `codesign` can fail with
+`errSecInternalComponent`.
+
+- **Before first launch.** Persona Link and the launchd installer ask a supporting node to sign itself before
+  bootstrap. macOS may retain the original responsible process identity across an in-place exec. The host signs
+  external installs. The supervisor only launches runners from an image that satisfies the signing policy.
 
 - **An update over the node RPC** (Redeploy of a computer connected through Persona Link): once the upload's size,
-  sha256, build info and self-check pass, the node signs a copy of it, runs the signed copy's `node-update-check`, and
-  swaps in that copy. The transaction records the signed file's sha256, so confirmation and rollback compare the
-  installed program with what was actually installed. The upload stays as it came until the swap, so a retried commit
+  sha256, build info and self-check pass, the node signs a copy, checks it and verifies the installed program's
+  designated requirement against it. Confirmation and rollback use the signed file's sha256. The upload stays as it came until the swap, so a retried commit
   checks it against the hub's sha256 again.
-- **Any other path** (the hub's ssh deploy script, tailcat, `scripts/deploy/deploy.sh`, a copy by hand): the resident
+- **External deployment.** The SSH installer and `scripts/deploy/deploy.sh` ask a supporting Mac node to sign and
+  check the staged file against its predecessor before replacement. For a manual copy or older installer the resident
   node signs its program at start and before a reload when the file does not meet the setting. A signed, checked copy
   replaces the file only while the file is still the build it was copied from, and the node then runs the signed file
   (an exec: same process). An update awaiting confirmation is left alone, and signed once the hub confirms it when the node
@@ -84,9 +88,21 @@ ssh session `codesign` fails with `errSecInternalComponent`.
 - **Nothing else compares the program's bytes.** The hub, its deploy scripts and Redeploy compare versions
   (`personad version`, `node.info`), which signing does not change; persona-link copies a program only where there is
   none.
-- **A failure never stops the node.** It is logged (`node signing: …` in `node-attach.log`). An update then installs
-  signed ad hoc under the identifier (a new build has a new cdhash anyway), or as it came when even that fails. At start
-  the program keeps the signature it has, which may still match the permissions given to it.
+- **A signing failure stops the update before the swap.** The installed program stays in place. Check the update error
+  and `node signing` in the attach log. Correct the certificate or Keychain access and retry the update.
+  A reload hint (`SIGHUP`) asks the service to recheck the same signed file after a repair.
+
+## Diagnosing repeated requests
+
+Check the program named by `launchctl print gui/$(id -u)/com.persona.node`. A spare `personad` can have a different
+version and signature. Zero valid identities in `security find-identity -v -p codesigning` is normal with the private
+keychain. The node does not need a new certificate or a system trust change.
+
+When the responsible identifier in the macOS privacy log differs from the signed program's, compare the service's
+`lsof -a -p <pid> -d txt` inode with `stat -f %i <program>`. Matching inodes show the service already runs that file.
+A hot update preserves the PID and can retain the earlier attribution. After an intentional identity change, arrange
+one controlled fresh launch of the signed agent with the owner's approval. Allow only the requested resources.
+Routine updates with the same requirement need no service restart.
 
 The node of the hub's own Mac runs under the hub's or the manager's agent, and macOS holds it to that agent's program;
 this does not sign those programs, nor the Persona Link app.

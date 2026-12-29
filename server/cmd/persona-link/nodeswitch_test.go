@@ -833,3 +833,45 @@ func TestNodeBinIsWhatItSays(t *testing.T) {
 		t.Fatalf("persona-node %v personad %v\n%s\n%s", fileExists(g.personaNodeBin()), fileExists(g.personadBin()), mustRead(t, g.nodeUnitPath()), g.out)
 	}
 }
+
+func TestMacNodeInstallSignsBeforeLaunchdSeesTheExecutable(t *testing.T) {
+	f := newFakeEnv(t)
+	f.goos = "darwin"
+	deviceFiles(t, f, true, false)
+	bin := f.personadBin()
+	var signed, bootstrapped bool
+	locked, readable := true, false
+	f.onCommand = func(call string) (string, error) {
+		switch {
+		case call == bin+" node-update-check":
+			if !readable {
+				return "broken", nil
+			}
+			return `{"program":"personad","resident_service":true,"sign_install":true}`, nil
+		case call == bin+" node sign-install":
+			if locked {
+				return "", errors.New("keychain locked")
+			}
+			signed = true
+		case strings.HasPrefix(call, "launchctl print"):
+			return "", os.ErrNotExist
+		case strings.HasPrefix(call, "launchctl bootstrap"):
+			if !signed {
+				t.Fatal("bootstrap before signing")
+			}
+			bootstrapped = true
+		}
+		return "", nil
+	}
+	if err := nodeInstall(f.env, ""); err == nil || fileExists(f.nodePlistPath()) {
+		t.Fatalf("invalid probe left an installed node: %v", err)
+	}
+	readable = true
+	if err := nodeInstall(f.env, ""); err == nil || !strings.Contains(err.Error(), "keychain locked") || fileExists(f.nodePlistPath()) {
+		t.Fatalf("failed signing left an installed node: %v", err)
+	}
+	locked = false
+	if err := nodeInstall(f.env, ""); err != nil || !bootstrapped {
+		t.Fatalf("install after setup: %v, calls %v", err, f.calls)
+	}
+}

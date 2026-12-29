@@ -10,10 +10,8 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/backoff"
@@ -47,10 +45,7 @@ func legacyService(goos string, getenv func(string) string, pid, ppid int) bool 
 // The service process supervises the holder of node-attach.sock. It never owns
 // the runtime RPC peer, CLI pipes, MCP endpoint or session state. A replacement
 // therefore adopts the listener owner without moving any in-flight RPCs.
-func runResidentService(ctx context.Context, build Build) error {
-	// The host observes the installed image itself. An idle-reload hint
-	// addressed to the supervisor leaves that independent watcher in control.
-	signal.Ignore(syscall.SIGHUP)
+func runResidentService(ctx context.Context, build Build, hup <-chan os.Signal) error {
 	noderunner.DefaultOn() // the service, its host and its runners run every driver in a runner unless told "off"
 	socket := node.AttachSocketPath()
 	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
@@ -76,7 +71,9 @@ func runResidentService(ctx context.Context, build Build) error {
 	runners := noderunner.Dir(dir)
 	logPath := filepath.Join(dir, "node-attach.log")
 	var nextLogCheck time.Time
-	checked := serving
+	signing := residentSigning(build.Program)
+	var checked os.FileInfo
+	var ready bool
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -88,8 +85,12 @@ func runResidentService(ctx context.Context, build Build) error {
 			}
 		}
 		current, err := os.Stat(exe)
-		if err == nil && !os.SameFile(current, checked) {
-			if !os.SameFile(current, serving) {
+		if err == nil && (checked == nil || !os.SameFile(current, checked)) {
+			ready = signing.Ready(ctx, exe)
+			if !ready {
+				log.Print("node signing: runners paused until a signed replacement or a reload after signing setup")
+			}
+			if ready && !os.SameFile(current, serving) {
 				// A verified successor selects the kinds its own executable can start.
 				info, err := residentReplacementInfo(ctx, exe, build.Program)
 				if err == nil && info.ResidentService {
@@ -101,7 +102,9 @@ func runResidentService(ctx context.Context, build Build) error {
 			}
 			checked = current
 		}
-		ensureRunners(exe, runners, checked)
+		if ready {
+			ensureRunners(exe, runners, checked)
+		}
 		if child == nil {
 			owned, err := residentlock.Held(socket)
 			if err != nil {
@@ -121,6 +124,9 @@ func runResidentService(ctx context.Context, build Build) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-hup:
+			// A repaired keychain can now admit the same file.
+			checked = nil
 		case <-child:
 			child = nil
 			// A failed host start is retried at the fixed supervisor cadence.

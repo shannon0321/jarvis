@@ -114,8 +114,7 @@ type Signer struct {
 }
 
 const (
-	// signTimeout bounds one signing: a keychain dialog nobody answers holds codesign, and then the build goes on ad
-	// hoc rather than keep the node waiting.
+	// signTimeout bounds a codesign invocation waiting for a keychain dialog.
 	signTimeout = 15 * time.Second
 	// verifyTimeout bounds one check of a signature (it hashes the whole file).
 	verifyTimeout = 20 * time.Second
@@ -176,11 +175,15 @@ func (s *Signer) Identifier() string { return s.identifier }
 // Requirement is what a file signed as configured meets: the identifier, and the certificate by its name or SHA-1.
 // It names no anchor, so a certificate of any issuer can be configured.
 func (s *Signer) Requirement() string {
+	return `identifier "` + s.identifier + `" and ` + s.leaf()
+}
+
+func (s *Signer) leaf() string {
 	leaf := `certificate leaf[subject.CN] = "` + s.identity + `"`
 	if sha1Shape.MatchString(s.identity) {
 		leaf = `certificate leaf = H"` + strings.ToLower(s.identity) + `"`
 	}
-	return `identifier "` + s.identifier + `" and ` + leaf
+	return leaf
 }
 
 // Meets says whether path has a valid signature that meets Requirement.
@@ -210,34 +213,55 @@ func (s *Signer) Sign(ctx context.Context, path string) error {
 	return nil
 }
 
-// AdHoc signs path ad hoc under the identifier: what an update installs when Sign fails. Only the name changes against
-// the linker's signature; TCC still keys it by its cdhash.
-func (s *Signer) AdHoc(ctx context.Context, path string) error {
-	if out, err := s.codesign(ctx, signTimeout, "--force", "--sign", "-", "--identifier", s.identifier, path); err != nil {
-		return explain("codesign ad hoc", out, err)
-	}
-	return s.satisfies(ctx, path, `identifier "`+s.identifier+`"`)
+// Keeps preserves a verified release signature when no named identity overrides it.
+func (s *Signer) Keeps(ctx context.Context, path string) bool {
+	return s.keychain != "" && s.certificateSigned(ctx, path)
 }
 
-// Keeps says path has a signature this signer leaves as it is. Under the Mac's own certificate that is any other
-// certificate's, such as a release's Developer ID, whose permissions the owner already gave; a certificate the owner
-// named signs whatever does not meet it.
-func (s *Signer) Keeps(ctx context.Context, path string) bool {
-	if s.keychain == "" {
-		return false
-	}
-	out, err := s.codesign(ctx, verifyTimeout, "-d", "-r-", path)
-	if err != nil || !CertificateRequirement(string(out)) {
+// Accepts keeps a verified publisher signature. A node signed by this
+// certificate under a different identifier still needs the configured name.
+func (s *Signer) Accepts(ctx context.Context, path string) bool {
+	return s.Meets(ctx, path) || s.certificateSigned(ctx, path) && s.satisfies(ctx, path, s.leaf()) != nil
+}
+
+// certificateSigned checks a publisher's signature before preserving it.
+func (s *Signer) certificateSigned(ctx context.Context, path string) bool {
+	req, err := s.designated(ctx, path)
+	if err != nil || req == "" {
 		return false
 	}
 	_, err = s.codesign(ctx, verifyTimeout, "--verify", "--strict", path)
 	return err == nil
 }
 
-// CertificateRequirement says whether what codesign -d -r- printed is a designated requirement made of a certificate,
-// not of one build's cdhash.
-func CertificateRequirement(text string) bool {
-	return strings.Contains(text, "designated => identifier ") && strings.Contains(text, "certificate") && !strings.Contains(text, "cdhash")
+// CheckUpdate checks the candidate against the identity macOS saw at launch.
+// A same-PID exec can keep the predecessor's TCC attribution.
+func (s *Signer) CheckUpdate(ctx context.Context, installed, candidate string) error {
+	req, err := s.designated(ctx, installed)
+	if err != nil || req == "" {
+		return err
+	}
+	if err := s.satisfies(ctx, candidate, req); err != nil {
+		return fmt.Errorf("the update changes the node's signing identity and needs a fresh launch: %w", err)
+	}
+	return nil
+}
+
+// designated returns a certificate-backed requirement. Linker signatures have
+// only a per-build hash, so the first certificate must establish an identity.
+func (s *Signer) designated(ctx context.Context, path string) (string, error) {
+	out, err := s.codesign(ctx, verifyTimeout, "-d", "-r-", path)
+	if err != nil {
+		return "", explain("read the designated requirement", out, err)
+	}
+	for line := range strings.Lines(string(out)) {
+		if req, ok := strings.CutPrefix(line, "designated => "); ok {
+			if strings.HasPrefix(req, "identifier ") && strings.Contains(req, "certificate") && !strings.Contains(req, "cdhash") {
+				return strings.TrimSpace(req), nil
+			}
+		}
+	}
+	return "", nil
 }
 
 func (s *Signer) satisfies(ctx context.Context, path, requirement string) error {

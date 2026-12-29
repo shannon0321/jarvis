@@ -201,7 +201,7 @@ func TestSSHDeployTargetAndGuard(t *testing.T) {
 		err := m.deploy(ctx, bin)
 		cancel()
 		got := strings.Join(sshCalls(t, calls), "\n")
-		if err == nil || !strings.Contains(got, tc.target) || strings.Contains(got, "node-update-check") != tc.guard {
+		if err == nil || !strings.Contains(got, tc.target) || strings.Contains(got, `"$b" node-update-check`) != tc.guard {
 			t.Errorf("%s from %s: err %v, want %s guard %v in %q", tc.build, tc.executable, err, tc.target, tc.guard, got)
 		}
 	}

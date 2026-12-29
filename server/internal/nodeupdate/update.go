@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/update"
@@ -44,6 +45,7 @@ type Check struct {
 	// ResidentHandover says this image can consume a same-PID listener/run-lock descriptor ticket after exec.
 	ResidentHandover bool `json:"resident_handover,omitempty"`
 	ResidentService  bool `json:"resident_service,omitempty"`
+	SignInstall      bool `json:"sign_install,omitempty"`
 }
 
 type upload struct {
@@ -74,24 +76,18 @@ type Options struct {
 	// RequestReload asks the resident to drain and validate an already installed
 	// executable after a concurrent deployment supersedes this transaction.
 	RequestReload func()
-	// Signer signs each build before it runs here (nodesign: a Mac whose node has a code signing certificate set up,
-	// AGENTS/operations/mac-node-signing.md); nil installs builds as they come.
-	Signer Signer
-	// Logf is where signing says what it did, and why a build went on ad hoc; nil is the standard logger (the node's
-	// stderr, node-attach.log).
+	// Signing resolves the local signing identity for each installation.
+	Signing Signing
+	// Logf defaults to the resident node's standard logger.
 	Logf func(format string, args ...any)
 }
 
 // Signer signs builds with this computer's certificate (nodesign.Signer).
 type Signer interface {
-	// Meets says whether path is signed as configured.
-	Meets(ctx context.Context, path string) bool
-	// Keeps says path has a signature the signer leaves as it is (another certificate's, under the Mac's own).
-	Keeps(ctx context.Context, path string) bool
+	Accepts(ctx context.Context, path string) bool
+	CheckUpdate(ctx context.Context, installed, candidate string) error
 	// Sign signs path, a file nothing has run yet, with the certificate, and checks the result meets the setting.
 	Sign(ctx context.Context, path string) error
-	// AdHoc signs path ad hoc under the configured identifier: what an update installs when Sign fails.
-	AdHoc(ctx context.Context, path string) error
 }
 
 // psNoStart is the reason a declared supervisor's node gives when ps cannot report a process's start time (BusyBox's
@@ -119,7 +115,7 @@ type Manager struct {
 	sweep                   *time.Timer
 	closed                  bool
 	requireResidentHandover bool
-	signer                  Signer
+	signing                 Signing
 	logf                    func(format string, args ...any)
 	// Tests can shorten deadlines without modifying the production environment.
 	timeout    time.Duration
@@ -129,7 +125,7 @@ type Manager struct {
 // New locates the running image and retains the entry path for subsequent updates. The executable is never inferred
 // from HOME, PATH, an attach socket, or the spelling of argv[0]. The restart callback receives the accepted upload ID.
 func New(version string, restart func(string), opts Options) *Manager {
-	m := &Manager{version: version, restart: restart, requestReload: opts.RequestReload, timeout: ConfirmTimeout, startWatch: startWatchdog, requireResidentHandover: opts.RequireResidentHandover, signer: opts.Signer, logf: opts.Logf}
+	m := &Manager{version: version, restart: restart, requestReload: opts.RequestReload, timeout: ConfirmTimeout, startWatch: startWatchdog, requireResidentHandover: opts.RequireResidentHandover, signing: opts.Signing, logf: opts.Logf}
 	xpc := os.Getenv("XPC_SERVICE_NAME")
 	systemd := runtime.GOOS == "linux" && os.Getenv("INVOCATION_ID") != ""
 	launchd := runtime.GOOS == "darwin" && xpc != "" && xpc != "0"
@@ -341,12 +337,16 @@ func (m *Manager) Commit(ctx context.Context, id string, idle func() error) (pro
 	}
 	// What is installed: with a Signer, a signed copy of the upload. From here on the transaction's confirmation and
 	// rollback compare the installed program with that file's sha256, not the upload's (the hub compares versions).
-	stage, newHash := m.signedStage(ctx, u)
+	stage, newHash, err := m.signedStage(ctx, u)
+	if err != nil {
+		m.logSign("node signing: update %s refused: %v", u.Spec.Version, err)
+		return proto.NodeUpdateCommitResult{}, i18n.ErrEnglish("node-cli.signing_failed", i18n.Args{"err": err})
+	}
+	defer dropCopy(stage, u.Path)
 	if err := ctx.Err(); err != nil {
-		dropCopy(stage, u.Path)
 		return proto.NodeUpdateCommitResult{}, err
 	}
-	err := locked(exe, func() error {
+	err = locked(exe, func() error {
 		if _, err := os.Stat(markerPath(exe)); err == nil {
 			return errors.New("a node update is awaiting confirmation")
 		} else if !os.IsNotExist(err) {
@@ -414,7 +414,6 @@ func (m *Manager) Commit(ctx context.Context, id string, idle func() error) (pro
 		return syncDir(filepath.Dir(exe))
 	})
 	if err != nil {
-		dropCopy(stage, u.Path)
 		if errors.Is(err, errSuperseded) {
 			m.clearLocked()
 			if m.requestReload != nil {
@@ -423,7 +422,6 @@ func (m *Manager) Commit(ctx context.Context, id string, idle func() error) (pro
 		}
 		return proto.NodeUpdateCommitResult{}, err
 	}
-	dropCopy(stage, u.Path)
 	_ = os.Remove(u.Path)
 	u.Accepted = true
 	if m.timer != nil {
@@ -526,7 +524,7 @@ func (m *Manager) Confirm(version string) error {
 		removeRetired(filepath.Dir(m.exe)) // the old program's file, moved aside on Windows: nothing runs it now
 		return syncDir(filepath.Dir(m.exe))
 	})
-	if err == nil && confirmed && m.signer != nil {
+	if err == nil && confirmed && m.signing != nil {
 		// An update the node before this one installed without this signer (an older build, or none then): SignInstalled
 		// left it alone while it awaited this. The resident sees the signed file and reloads. Not waited for: codesign
 		// takes seconds, and this call takes m.mu.

@@ -98,7 +98,7 @@ func (f *fakeCodesign) run(_ context.Context, _ time.Duration, args ...string) (
 	f.calls = append(f.calls, args)
 	key := args[0]
 	if key == "--force" {
-		key = args[2] // the identity: "-" for ad hoc
+		key = args[2] // the certificate identity
 	}
 	if r, ok := f.fail[key]; ok {
 		return []byte(r.out), r.err
@@ -112,17 +112,12 @@ func TestSignRunsCodesign(t *testing.T) {
 	if err := s.Sign(context.Background(), "/tmp/stage"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AdHoc(context.Background(), "/tmp/stage"); err != nil {
-		t.Fatal(err)
-	}
 	if !s.Meets(context.Background(), "/tmp/stage") {
 		t.Fatal("does not meet")
 	}
 	want := [][]string{
 		{"--force", "--sign", "Apple Development: Someone (TEAMID1234)", "--identifier", "com.shannon0321.jarvis.personad", "--timestamp=none", "/tmp/stage"},
 		{"--verify", "--strict", "-R", "=" + s.Requirement(), "/tmp/stage"},
-		{"--force", "--sign", "-", "--identifier", "com.shannon0321.jarvis.personad", "/tmp/stage"},
-		{"--verify", "--strict", "-R", `=identifier "com.shannon0321.jarvis.personad"`, "/tmp/stage"},
 		{"--verify", "--strict", "-R", "=" + s.Requirement(), "/tmp/stage"},
 	}
 	if fmt.Sprint(f.calls) != fmt.Sprint(want) {
@@ -224,9 +219,8 @@ func designated(t *testing.T, path string) string {
 	return strings.TrimSpace(text[i+len("designated => "):])
 }
 
-// What the linker signs and what AdHoc does keep TCC's grants keyed to the build: the designated requirement is the
-// cdhash either way. Only the identifier changes.
-func TestAdHocChangesOnlyTheName(t *testing.T) {
+// A linker signature cannot preserve permissions across builds.
+func TestLinkerSignatureDoesNotMeetCertificateRequirement(t *testing.T) {
 	codesignTool(t)
 	dir := t.TempDir()
 	path := build(t, dir, "personad", "1")
@@ -237,21 +231,8 @@ func TestAdHocChangesOnlyTheName(t *testing.T) {
 		t.Fatalf("linker-signed: %s", dr)
 	}
 	s := newSigner(Config{Identity: "unused"}, "personad", runCodesign)
-	if err := s.AdHoc(context.Background(), path); err != nil {
-		t.Fatal(err)
-	}
-	info := describe(t, "-dv", path)
-	if field(info, "Identifier") != "com.shannon0321.jarvis.personad" || field(info, "Signature") != "adhoc" {
-		t.Fatalf("after AdHoc: %s", info)
-	}
-	if dr := designated(t, path); !strings.HasPrefix(dr, "cdhash H\"") {
-		t.Fatalf("ad hoc under a fixed identifier: %s", dr)
-	}
 	if s.Meets(context.Background(), path) {
 		t.Fatal("an ad-hoc signature meets the certificate's requirement")
-	}
-	if out, err := exec.Command(path).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "build 1" {
-		t.Fatalf("the re-signed build does not run: %v %s", err, out)
 	}
 }
 
@@ -334,5 +315,59 @@ func copyTo(t *testing.T, from, to string) {
 	}
 	if err := out.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNodeSignaturePolicyAcrossInstalls(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		requirement string
+		sameLeaf    bool
+		valid       bool
+		accept      bool
+	}{
+		{"legacy local identifier", `identifier "org.example.old" and certificate leaf = H"0123456789abcdef0123456789abcdef01234567"`, true, true, false},
+		{"release with named local signer", `identifier "org.example.release" and anchor apple generic and certificate leaf[subject.OU] = "TEAM"`, false, true, true},
+		{"invalid release", `identifier "org.example.release" and certificate leaf[subject.OU] = "TEAM"`, false, false, false},
+		{"linker", `cdhash H"1234"`, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSigner(Config{Identity: "Example"}, "persona-node", nil)
+			s.codesign = func(_ context.Context, _ time.Duration, args ...string) ([]byte, error) {
+				if args[0] == "-d" {
+					return []byte("designated => " + tc.requirement), nil
+				}
+				if tc.valid && (len(args) == 3 || args[3] == "="+s.leaf() && tc.sameLeaf) {
+					return nil, nil
+				}
+				return nil, errors.New("signature mismatch")
+			}
+			if s.Accepts(t.Context(), "node") != tc.accept {
+				t.Fatal("wrong signing decision")
+			}
+		})
+	}
+}
+
+func TestUpdateMustSatisfyThePredecessorsRequirement(t *testing.T) {
+	const old = `identifier "org.example.node" and certificate leaf = H"0123456789abcdef0123456789abcdef01234567"`
+	s := newSigner(Config{Identity: "Example"}, "persona-node", func(_ context.Context, _ time.Duration, args ...string) ([]byte, error) {
+		switch strings.Join(args, " ") {
+		case "-d -r- current":
+			return []byte("Executable=current\ndesignated => " + old + "\n"), nil
+		case "--verify --strict -R =" + old + " compatible":
+			return nil, nil
+		case "--verify --strict -R =" + old + " renamed":
+			return nil, errors.New("requirement failed")
+		default:
+			t.Fatalf("unexpected codesign call %q", args)
+			return nil, nil
+		}
+	})
+	if err := s.CheckUpdate(t.Context(), "current", "compatible"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckUpdate(t.Context(), "current", "renamed"); err == nil || !strings.Contains(err.Error(), "fresh launch") {
+		t.Fatalf("incompatible launch identity: %v", err)
 	}
 }

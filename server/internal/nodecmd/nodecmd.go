@@ -195,7 +195,7 @@ func Run(ctx context.Context, stop func(), args []string, b Build) (handled bool
 		}
 		runSysmon(ctx, n)
 	case "node-update-check":
-		return true, json.NewEncoder(os.Stdout).Encode(nodeupdate.Check{Version: b.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Program: b.Program, ResidentHandover: node.ResidentHandoverSupported, ResidentService: residentServiceSupported})
+		return true, json.NewEncoder(os.Stdout).Encode(nodeupdate.Check{Version: b.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Program: b.Program, ResidentHandover: node.ResidentHandoverSupported, ResidentService: residentServiceSupported, SignInstall: runtime.GOOS == "darwin"})
 	case "node-update-watch":
 		return true, runNodeUpdateWatch(ctx, rest)
 	default:
@@ -227,29 +227,27 @@ func runNode(ctx context.Context, args []string, b Build) error {
 				return err
 			}
 			return printResidentVersion(ctx, os.Stdout)
-		case "--attach", "--service", "--retire":
+		case "--attach", "--service", "--retire", "sign-install":
 			osproc.SealInherited()
 			osproc.ReapInherited()
+			if args[0] == "sign-install" {
+				exe, err := os.Executable()
+				if err != nil {
+					return err
+				}
+				var previous string
+				if len(args) > 1 {
+					if _, err := os.Stat(args[1]); !os.IsNotExist(err) {
+						previous = args[1]
+					}
+				}
+				_, err = residentSigning(b.Program).Install(ctx, exe, previous)
+				return err
+			}
 			if args[0] == "--retire" {
 				return retireResident(ctx, args[1:])
 			}
-			if args[0] == "--service" {
-				if err := noExtraArgs("node --service", args[1:]); err != nil {
-					return err
-				}
-				return runResidentService(ctx, b)
-			}
-			supervised, err := residentArgs(args[1:])
-			if err != nil {
-				exitNodeUsage(err)
-			}
-			if !supervised && legacyService(runtime.GOOS, os.Getenv, os.Getpid(), os.Getppid()) {
-				log.Printf("node --attach: started by the service manager, runs as its service (node --service)")
-				node.DropResidentHandover()
-				return runResidentService(ctx, b)
-			}
-			procs.AtStart()
-			return runResident(ctx, b, supervised)
+			return runResident(ctx, b, args)
 		case "runner":
 			procs.AtStart()
 			return runNodeRunner(ctx, args[1:], b)

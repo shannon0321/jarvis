@@ -160,7 +160,10 @@ func nodeInstall(e *env, from string, fromAny ...bool) error {
 		if why := e.systemdMissing(); why != "" {
 			return link.NewTextError("link-cli.node_no_systemd", nil, i18n.Args{"error": systemdReason(why), "binary": shellQuote(bin), "log": shellQuote(e.nodeLog())})
 		}
-		unit := e.useResidentSupervisor(bin, nodeUnitFile(bin, e.nodeLog()))
+		unit, err := e.prepareNodeService(bin, nodeUnitFile(bin, e.nodeLog()))
+		if err != nil {
+			return err
+		}
 		if err := os.WriteFile(file, []byte(unit), 0o644); err != nil {
 			return err
 		}
@@ -170,7 +173,10 @@ func nodeInstall(e *env, from string, fromAny ...bool) error {
 			}
 		}
 	case "darwin":
-		plist := e.useResidentSupervisor(bin, nodePlist(bin, e.nodeLog()))
+		plist, err := e.prepareNodeService(bin, nodePlist(bin, e.nodeLog()))
+		if err != nil {
+			return err
+		}
 		if err := os.WriteFile(file, []byte(plist), 0o644); err != nil {
 			return err
 		}

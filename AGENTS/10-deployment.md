@@ -40,6 +40,11 @@ the computers by itself, with a brake (`server/internal/devices/rollout`):
 | The first fault stops it | A refused update, a rollback, a computer that does not run the build within 20 minutes or does not answer within 2: nothing more is sent, one "Needs you" row in the Inbox says which computer and why, and it holds across releases and restarts |
 | Putting it right | Once that computer runs the build and answers again (a Redeploy, or by itself; looked at every 10 minutes), or is removed, the others follow |
 
+Persona Link has its own executable and service. Node rollout leaves both alone. To upgrade a separately installed
+Mac connector, run the verified new `persona-link install --no-node` in the login session with the owner's approval.
+This reloads Link. Active Link waits at most one default heartbeat interval between ordinary retries, resets its delay
+after a pong and honors credential refusals and rate limits separately.
+
 Redeploy and `machine_redeploy` work as before, at any time. The state is one record in the manager's settings,
 `node.rollout`, beside each computer's `node.deploy.<id>`. A manager rolls out the computers it carries; one from
 before the rollout is told "on" only where somebody chose it (capability `node.rollout`).

@@ -17,7 +17,8 @@ class ResidentInstallTest(unittest.TestCase):
         self.bin = self.root / "personad"
         self.bin.write_text("""#!/bin/sh
 case "$*" in
-  node-update-check) echo '{"version":"candidate"}' ;;
+  node-update-check) echo '{"version":"candidate","sign_install":true}' ;;
+  "node sign-install") echo sign >> "$FIXTURE_ROOT/calls"; exit "${FIXTURE_SIGN_RESULT:-0}" ;;
   "node --serving-version") cat "$FIXTURE_ROOT/version" ;;
   *) exit 2 ;;
 esac
@@ -32,7 +33,10 @@ call() {
   esac
 }
 systemctl() { call systemctl "$@"; }
-launchctl() { call launchctl "$@"; }
+launchctl() {
+  call launchctl "$@"
+  [ "$1" != print ] || [ "${FIXTURE_NEW_INSTALL:-}" != yes ]
+}
 loginctl() { echo Linger=yes; }
 sleep() { SECONDS=$((SECONDS + 10)); }
 """)
@@ -84,6 +88,22 @@ sleep() { SECONDS=$((SECONDS + 10)); }
         self.assertIn("launchctl kill SIGHUP", calls)
         self.assertNotIn("kickstart", calls)
         self.assertNotIn("bootout", calls)
+
+    def test_mac_first_launch_uses_the_signed_node(self):
+        self.env["FIXTURE_NEW_INSTALL"] = "yes"
+        self.run_script("Darwin", "install")
+        calls = (self.root / "calls").read_text().splitlines()
+        self.assertEqual(calls[-2], "sign")
+        self.assertTrue(calls[-1].startswith("launchctl bootstrap "))
+
+    def test_signing_failure_leaves_no_launch_agent(self):
+        result = subprocess.run(
+            ["bash", str(SCRIPT), "install"],
+            env=self.env | {"FIXTURE_OS": "Darwin", "FIXTURE_NEW_INSTALL": "yes", "FIXTURE_SIGN_RESULT": "3"},
+            capture_output=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 3)
+        self.assertFalse((self.root / "Library/LaunchAgents/example.fixture.node.plist").exists())
 
     def test_verifier_reports_pending_on_both_platforms(self):
         for system in ("Linux", "Darwin"):

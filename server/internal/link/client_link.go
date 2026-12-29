@@ -40,7 +40,8 @@ type link struct {
 	// named: the hub said what it calls this computer (endpoints), so it renames computers (rename.go).
 	named atomic.Bool
 	// gen counts this run's links, this one included (Status.Conn): the app's confirmations say which link's they are.
-	gen uint64
+	gen    uint64
+	ponged bool // written by the heartbeat, read after serve joins it
 	// again: link.json turned out to hold another pairing while writing to it (errPairedAgain); serve ends the link.
 	again chan struct{}
 }
@@ -294,7 +295,9 @@ func (l *link) serve(ctx context.Context, c *Config, o Options, rep *reporter, m
 				} else {
 					beating = false
 				}
-				if p.err != nil && ctx.Err() == nil {
+				if p.err == nil {
+					l.ponged = true
+				} else if ctx.Err() == nil {
 					drop(newTextError(why, p.err))
 					return
 				}

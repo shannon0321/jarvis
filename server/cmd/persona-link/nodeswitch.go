@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/residentlock"
@@ -58,7 +59,7 @@ func (e *env) programOf(path string) string {
 	if !fileExists(path) {
 		return ""
 	}
-	out, err := e.command(path, "node-update-check")
+	out, _, err := e.output(path, "node-update-check")
 	if err != nil {
 		return ""
 	}
@@ -71,15 +72,33 @@ func (e *env) programOf(path string) string {
 	return nodeProgramName(check.Program)
 }
 
-func (e *env) useResidentSupervisor(path, definition string) string {
-	out, err := e.command(path, "node-update-check")
+// prepareNodeService must precede launchd bootstrap. The first executable
+// launched is the responsible process for the permissions of its children.
+func (e *env) prepareNodeService(path, definition string) (string, error) {
+	out, _, err := e.output(path, "node-update-check")
 	var check struct {
 		ResidentService bool `json:"resident_service"`
+		SignInstall     bool `json:"sign_install"`
 	}
-	if err == nil && json.Unmarshal([]byte(strings.TrimSpace(out)), &check) == nil && check.ResidentService {
-		return strings.Replace(definition, "--attach", "--service", 1)
+	if err != nil || json.Unmarshal([]byte(out), &check) != nil {
+		if e.goos == "darwin" {
+			return "", link.NewTextError("link-cli.node_program_unknown", err, i18n.Args{"path": path})
+		}
+		return definition, nil
 	}
-	return definition
+	if check.SignInstall {
+		out, err := e.command(path, "node", "sign-install")
+		if err != nil {
+			return "", link.NewTextError("node-cli.signing_failed", err, i18n.Args{"err": orErr(out, err)})
+		}
+		if out != "" {
+			fmt.Fprintln(e.stdout, out)
+		}
+	}
+	if check.ResidentService {
+		definition = strings.Replace(definition, "--attach", "--service", 1)
+	}
+	return definition, nil
 }
 
 // Older nodes omit their program or report the exact legacy daemon identifier.
@@ -357,6 +376,12 @@ func nodeSwitch(parent context.Context, e *env, to string) error {
 	}
 	if err := e.macOutsideDesktop(); err != nil {
 		return err
+	}
+	if e.goos == "darwin" {
+		next, err = e.prepareNodeService(target, next)
+		if err != nil {
+			return err
+		}
 	}
 	if err := writeDurable(e.switchBackup(), old); err != nil {
 		return fmt.Errorf("could not keep the service as it is: %w", err)

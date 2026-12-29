@@ -2,7 +2,11 @@ package nodeupdate
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,11 +34,11 @@ func TestAConfirmedUpdateIsSignedByItsOwnNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := &keptSigner{}
-	running := &Manager{exe: m.exe, version: "next", signer: k, logf: (&signLog{}).logf, startWatch: func(string, string, string) error { return nil }}
+	running := &Manager{exe: m.exe, version: "next", signing: k.resolve, logf: (&signLog{}).logf, startWatch: func(string, string, string) error { return nil }}
 	if err := running.recover(); err != nil {
 		t.Fatal(err)
 	}
-	if running.SignInstalled(context.Background()) || k.signed.Load() != 0 {
+	if signed, err := running.SignInstalled(t.Context()); err != nil || signed || k.signed.Load() != 0 {
 		t.Fatalf("signed %d times while the update awaits confirmation", k.signed.Load())
 	}
 	if err := running.Confirm("next"); err != nil {
@@ -54,28 +58,95 @@ func TestAConfirmedUpdateIsSignedByItsOwnNode(t *testing.T) {
 
 // keptSigner meets nothing; keeps says it leaves the installed program's signature alone.
 type keptSigner struct {
-	keeps  bool
-	signed atomic.Int32
+	keeps             bool
+	signed            atomic.Int32
+	signErr, checkErr error
 }
 
-func (k *keptSigner) Meets(context.Context, string) bool { return false }
-func (k *keptSigner) Keeps(context.Context, string) bool { return k.keeps }
+func (k *keptSigner) Accepts(context.Context, string) bool              { return k.keeps }
+func (k *keptSigner) CheckUpdate(context.Context, string, string) error { return k.checkErr }
 func (k *keptSigner) Sign(context.Context, string) error {
 	k.signed.Add(1)
-	return nil
+	return k.signErr
 }
-func (k *keptSigner) AdHoc(context.Context, string) error { return nil }
+func (k *keptSigner) resolve() (Signer, error) { return k, nil }
 
 // A signature the signer keeps (a release's, under the Mac's own certificate) is never replaced at start.
 func TestSignInstalledLeavesAKeptSignature(t *testing.T) {
 	m, _, _ := testManager(t)
 	k := &keptSigner{keeps: true}
-	m.signer, m.logf = k, (&signLog{}).logf
-	if m.SignInstalled(context.Background()) || k.signed.Load() != 0 {
+	m.signing, m.logf = k.resolve, (&signLog{}).logf
+	if signed, err := m.SignInstalled(t.Context()); err != nil || signed || k.signed.Load() != 0 {
 		t.Fatalf("signed %d times a build that keeps its signature", k.signed.Load())
 	}
 	k.keeps = false
-	if !m.SignInstalled(context.Background()) || k.signed.Load() != 1 {
+	if signed, err := m.SignInstalled(t.Context()); err != nil || !signed || k.signed.Load() != 1 {
 		t.Fatalf("signed %d times a build that does not meet the setting, want once", k.signed.Load())
+	}
+}
+
+// A failed commit must not reach the watchdog, alter the upload, or schedule
+// activation. Repairing the identity lets the same upload proceed.
+func TestSigningFailureKeepsTheInstalledNodeAndRetryableUpload(t *testing.T) {
+	m, data, restarts := testManager(t)
+	before := hash(t, m.exe)
+	id := receive(t, m, data, spec(data, "next"))
+	blocked := errors.New("certificate unavailable")
+	k := &keptSigner{}
+	for _, failure := range []string{"setup", "keychain", "changed requirement", "changed publisher"} {
+		m.signing = k.resolve
+		switch failure {
+		case "setup":
+			m.signing = func() (Signer, error) { return nil, blocked }
+		case "keychain":
+			k.signErr = blocked
+		case "changed requirement":
+			k.signErr, k.checkErr = nil, blocked
+		case "changed publisher":
+			k.keeps = true
+		}
+		if res, err := m.Commit(t.Context(), id, nil); err == nil || res.Accepted || !strings.Contains(err.Error(), blocked.Error()) {
+			t.Fatalf("%s: got %+v, %v", failure, res, err)
+		}
+		m.ResponseWritten(id)
+		if hash(t, m.exe) != before || updatePending(m.exe) || restarts.Load() != 0 || hash(t, m.upload.Path) != m.upload.Spec.SHA256 {
+			t.Fatalf("%s: failed signing changed the installation or upload", failure)
+		}
+		stages, err := filepath.Glob(filepath.Join(filepath.Dir(m.exe), ".node-update-stage-*"))
+		if err != nil || len(stages) != 1 || stages[0] != m.upload.Path {
+			t.Fatalf("%s: unexpected stages %v, %v", failure, stages, err)
+		}
+	}
+	k.keeps, k.checkErr = false, nil
+	if res, err := m.Commit(t.Context(), id, nil); err != nil || !res.Accepted {
+		t.Fatalf("retry: %+v, %v", res, err)
+	}
+	if k.signed.Load() != 3 {
+		t.Fatalf("expected one signing per unsigned attempt, got %d", k.signed.Load())
+	}
+}
+
+func TestSupervisorWaitsForTheSignedInstallation(t *testing.T) {
+	k := &keptSigner{}
+	var signing Signing = k.resolve
+	if signing.Ready(t.Context(), "node") {
+		t.Fatal("runner admitted before signing")
+	}
+	k.keeps = true
+	if !signing.Ready(t.Context(), "node") || k.signed.Load() != 0 {
+		t.Fatal("supervisor must accept the verified signature without signing again")
+	}
+	var setupErr error = os.ErrPermission
+	signing = func() (Signer, error) { return k, setupErr }
+	if signing.Ready(t.Context(), "node") {
+		t.Fatal("broken setup treated as opt-out")
+	}
+	setupErr = nil
+	if !signing.Ready(t.Context(), "node") {
+		t.Fatal("a repaired keychain left the same signed installation blocked")
+	}
+	signing = func() (Signer, error) { return nil, nil }
+	if !signing.Ready(t.Context(), "node") {
+		t.Fatal("explicit opt-out blocked the service")
 	}
 }

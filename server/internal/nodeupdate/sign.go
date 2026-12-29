@@ -9,116 +9,126 @@ import (
 	"path/filepath"
 )
 
-// Signing a build before it runs (Options.Signer; AGENTS/operations/mac-node-signing.md). macOS privacy permissions
-// follow a certificate's signature from build to build, never an ad-hoc one, so every build this node runs should be
-// signed first. An update signs its staged copy before the swap and its transaction records that file's sha256
-// (signedStage); any other path that puts a build here (the hub's ssh deploy script, tailcat, deploy.sh, install.sh, a
-// copy by hand) leaves one the resident node signs before it runs it (SignInstalled). Signing never keeps a build from
-// running: what fails is logged, and the build goes on ad hoc.
+// Signing resolves this Mac's certificate. Only an explicit opt-out or another
+// platform has no signer. A setup error must reach the update caller.
+type Signing func() (Signer, error)
 
-// signedStage is the file Commit installs and its sha256: with a Signer, a copy of the upload signed with the
-// certificate; when that fails, one signed ad hoc under the configured identifier (the build is new either way, so
-// that costs no permission that still applied); when that fails too, the upload as it came.
-func (m *Manager) signedStage(ctx context.Context, u *upload) (string, string) {
-	if preserveOfficial(ctx, u.Path) {
-		m.logSign("node signing: update %s keeps its official release signature", u.Spec.Version)
-		return u.Path, u.Spec.SHA256
+// Ready lets the supervisor wait for the host to sign an external install.
+func (resolve Signing) Ready(ctx context.Context, path string) bool {
+	if resolve == nil {
+		return true
 	}
-	if m.signer == nil {
-		return u.Path, u.Spec.SHA256
-	}
-	check := func(path string) error { return selfCheck(ctx, path, u.Spec, m.requireResidentHandover) }
-	for _, adhoc := range []bool{false, true} {
-		path, err := m.signedCopy(ctx, u.Path, adhoc, check)
-		var sum string
-		if err == nil {
-			if sum, err = fileHash(path); err != nil {
-				_ = os.Remove(path)
-			}
-		}
-		switch {
-		case err == nil && adhoc:
-			m.logSign("node signing: update %s installs signed ad hoc", u.Spec.Version)
-			return path, sum
-		case err == nil:
-			m.logSign("node signing: update %s installs signed with the certificate", u.Spec.Version)
-			return path, sum
-		case !adhoc:
-			m.logSign("node signing: update %s could not be signed with the certificate: %v; signing it ad hoc", u.Spec.Version, err)
-		default:
-			m.logSign("node signing: update %s installs with the signature it came with: %v", u.Spec.Version, err)
-		}
-	}
-	return u.Path, u.Spec.SHA256
+	signer, err := resolve()
+	return err == nil && (signer == nil || signer.Accepts(ctx, path))
 }
 
-// SignInstalled signs the installed program when a Signer is set up and the file does not meet it: a build another
-// path put there, or one installed before the setting. A checked, signed copy replaces the file only while the file is
-// still the build it was copied from (renameStill); then it says true, and the caller runs the file again before it
-// serves (at start) or as its reload, so the code running is the signed one. An update awaiting confirmation is left
-// alone: its commit signed what it installed, and its transaction compares the file with that sha256. A failure is
-// logged and leaves the file as it is, with the signature it has: one that may still match the permissions given to it.
-func (m *Manager) SignInstalled(ctx context.Context) bool {
+// signedStage keeps the upload intact for retries. The watchdog and the
+// confirming node must compare the installed bytes, including the signature.
+func (m *Manager) signedStage(ctx context.Context, u *upload) (string, string, error) {
+	path, err := m.signing.prepare(ctx, u.Path, u.InstalledPath, func(path string) error {
+		return selfCheck(ctx, path, u.Spec, m.requireResidentHandover)
+	})
+	if err != nil || path == u.Path {
+		return path, u.Spec.SHA256, err
+	}
+	sum, err := fileHash(path)
+	if err != nil {
+		_ = os.Remove(path)
+		return "", "", err
+	}
+	m.logSign("node signing: update %s signed with the certificate", u.Spec.Version)
+	return path, sum, nil
+}
+
+// prepare returns either the original file or a verified signed copy. Both
+// RPC and external installers check it against the predecessor before swapping.
+func (resolve Signing) prepare(ctx context.Context, src, previous string, check func(string) error) (string, error) {
+	if resolve == nil {
+		return src, nil
+	}
+	signer, err := resolve()
+	if err != nil || signer == nil {
+		return src, err
+	}
+	path := src
+	if !signer.Accepts(ctx, src) {
+		path, err = signedCopy(ctx, signer, src, check)
+		if err != nil {
+			return "", err
+		}
+	}
+	if previous != "" {
+		if err := signer.CheckUpdate(ctx, previous, path); err != nil {
+			dropCopy(path, src)
+			return "", err
+		}
+	}
+	return path, nil
+}
+
+// SignInstalled signs an external install before reload. A pending transaction
+// owns its bytes until confirmation, including updates staged by older nodes.
+func (m *Manager) SignInstalled(ctx context.Context) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.signer == nil || m.exe == "" || m.closed {
-		return false
+	if m.signing == nil || m.exe == "" || m.closed {
+		return false, nil
 	}
-	exe, err := filepath.EvalSymlinks(m.Executable())
-	if err != nil || updatePending(exe) || m.signer.Meets(ctx, exe) || m.signer.Keeps(ctx, exe) {
-		return false
+	if updatePending(m.exe) {
+		return false, nil
 	}
-	signed, err := m.signInstalledLocked(ctx, exe)
+	signed, err := m.signing.Install(ctx, m.Executable(), "")
 	if err != nil {
-		m.logSign("node signing: %s keeps its signature: %v", exe, err)
-		return false
+		m.logSign("node signing: %s keeps its signature: %v", m.Executable(), err)
+	} else if signed {
+		m.logSign("node signing: %s signed with the certificate", m.Executable())
 	}
-	m.logSign("node signing: %s signed with the certificate (%s)", exe, signed)
-	return true
+	return signed, err
 }
 
-func (m *Manager) signInstalledLocked(ctx context.Context, exe string) (string, error) {
+// Install prepares the executable before launchd can attribute a child to it.
+// A same-PID exec cannot refresh an identity already recorded by macOS.
+func (resolve Signing) Install(ctx context.Context, path, previous string) (bool, error) {
+	exe, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false, err
+	}
 	sum, err := fileHash(exe)
 	if err != nil {
-		return "", err
+		return false, err
 	}
-	want, err := runCheck(ctx, exe)
-	if err != nil {
-		return "", err
-	}
-	signed, err := m.signedCopy(ctx, exe, false, func(path string) error {
+	signed, err := resolve.prepare(ctx, exe, previous, func(path string) error {
+		want, err := runCheck(ctx, exe)
+		if err != nil {
+			return err
+		}
 		got, err := runCheck(ctx, path)
 		if err == nil && got != want {
 			err = errors.New("the signed copy's node-update-check differs from the installed file's")
 		}
 		return err
 	})
-	if err != nil {
-		return "", err
+	if err != nil || signed == exe {
+		return false, err
 	}
-	newSum, err := fileHash(signed)
-	if err == nil {
-		err = locked(exe, func() error {
-			if updatePending(exe) {
-				return errors.New("a node update began meanwhile")
-			}
-			if err := renameStill(signed, exe, sum); err != nil {
-				return err
-			}
-			return syncDir(filepath.Dir(exe))
-		})
-	}
+	err = locked(exe, func() error {
+		if updatePending(exe) {
+			return errors.New("a node update began meanwhile")
+		}
+		if err := renameStill(signed, exe, sum); err != nil {
+			return err
+		}
+		return syncDir(filepath.Dir(exe))
+	})
 	if err != nil {
 		_ = os.Remove(signed)
-		return "", err
+		return false, err
 	}
-	return "sha256 " + newSum, nil
+	return true, nil
 }
 
-// signedCopy copies src to a new staged file beside the program, signs it (ad hoc under the identifier with adhoc) and
-// has check run it. A copy: what codesign rewrites is a file nothing has run yet, and the file src stays as it was;
-// named like an upload, so one a crash leaves is swept with stale uploads. Removed when a step fails.
-func (m *Manager) signedCopy(ctx context.Context, src string, adhoc bool, check func(string) error) (string, error) {
+// signedCopy signs a fresh inode because macOS caches running code signatures.
+func signedCopy(ctx context.Context, signer Signer, src string, check func(string) error) (string, error) {
 	f, err := os.CreateTemp(filepath.Dir(src), ".node-update-stage-*")
 	if err != nil {
 		return "", err
@@ -129,11 +139,7 @@ func (m *Manager) signedCopy(ctx context.Context, src string, adhoc bool, check 
 		err = os.Chmod(path, 0o755)
 	}
 	if err == nil {
-		if adhoc {
-			err = m.signer.AdHoc(ctx, path)
-		} else {
-			err = m.signer.Sign(ctx, path)
-		}
+		err = signer.Sign(ctx, path)
 	}
 	if err == nil {
 		err = check(path)

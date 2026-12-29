@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,6 +25,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/nodesign"
 	"github.com/shannon0321/jarvis/server/internal/nodeupdate"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
+	"github.com/shannon0321/jarvis/server/internal/procs"
 	"github.com/shannon0321/jarvis/server/internal/residentlock"
 	"github.com/shannon0321/jarvis/server/internal/sysmon"
 	"github.com/shannon0321/jarvis/server/internal/tunnel"
@@ -106,25 +108,43 @@ func residentArgs(args []string) (supervised bool, err error) {
 	return supervised, nil
 }
 
-// residentSigner is this Mac's node signing (nodesign): nil off a Mac, when the setting says off, or when it cannot be
-// set up (logged).
-func residentSigner(program string) nodeupdate.Signer {
-	s, err := nodesign.Resident(program)
-	if err != nil {
-		log.Printf("node signing: %v; builds run with the signature they come with", err)
+// residentSigning reads the setting for each install so fixing a certificate
+// never requires restarting the running node.
+func residentSigning(program string) nodeupdate.Signing {
+	if runtime.GOOS != "darwin" {
+		return nil
 	}
-	if s == nil {
-		return nil // a nil *Signer in the interface would be a Signer
+	return func() (nodeupdate.Signer, error) {
+		s, err := nodesign.Resident(program)
+		if s == nil {
+			return nil, err
+		}
+		return s, nil
 	}
-	return s
 }
 
-// runResident is `personad node --attach`: it serves local/SSH relays and optional tailcat connections.
-// Deployment and update requests drain idle work before exec retains the Unix listener and run lock.
-// supervised describes an external supervisor other than systemd or launchd (nodeupdate.Options): a container's entry
-// script, or persona-link's scheduled-task supervisor on Windows, where there is no exec and the supervisor starts the
-// new program instead.
-func runResident(ctx context.Context, b Build, supervised bool) error {
+// runResident owns the reload signal for both the service and its host.
+// Only the host coordinates the drain and listener handover.
+func runResident(ctx context.Context, b Build, args []string) error {
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	if args[0] == "--service" {
+		if err := noExtraArgs("node --service", args[1:]); err != nil {
+			return err
+		}
+		return runResidentService(ctx, b, hup)
+	}
+	supervised, err := residentArgs(args[1:])
+	if err != nil {
+		exitNodeUsage(err)
+	}
+	if !supervised && legacyService(runtime.GOOS, os.Getenv, os.Getpid(), os.Getppid()) {
+		log.Printf("node --attach: started by the service manager, runs as its service (node --service)")
+		node.DropResidentHandover()
+		return runResidentService(ctx, b, hup)
+	}
+	procs.AtStart()
 	stop := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -144,12 +164,15 @@ func runResident(ctx context.Context, b Build, supervised bool) error {
 	}
 	updater := nodeupdate.New(b.Version, func(id string) { updates <- id }, nodeupdate.Options{
 		Supervised: supervised, RequireResidentHandover: node.ResidentHandoverSupported,
-		Signer: residentSigner(b.Program), RequestReload: requestReload,
+		Signing: residentSigning(b.Program), RequestReload: requestReload,
 	})
 	defer updater.Close()
 	// A build another path put here (the hub's ssh deploy script, deploy.sh, install.sh) on a Mac: signed now, and run
 	// again before serving, as a rollback is (AGENTS/operations/mac-node-signing.md).
-	signed := !updater.RestartRequired() && updater.SignInstalled(ctx)
+	var signed bool
+	if !updater.RestartRequired() {
+		signed, _ = updater.SignInstalled(ctx)
+	}
 	if updater.RestartRequired() || signed {
 		check, err := residentReplacementInfo(ctx, updater.Executable(), b.Program)
 		if err != nil {
@@ -193,9 +216,6 @@ func runResident(ctx context.Context, b Build, supervised bool) error {
 	if err != nil {
 		return fmt.Errorf("inspect installed node image: %w", err)
 	}
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	defer signal.Stop(hup)
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
@@ -248,7 +268,10 @@ func runResident(ctx context.Context, b Build, supervised bool) error {
 			}
 			if installed.Digest != checked {
 				// A locally installed image may need the platform signature before preflight.
-				updater.SignInstalled(ctx)
+				if _, err := updater.SignInstalled(ctx); err != nil {
+					rejected = installed.Digest
+					continue
+				}
 				installed, err = updater.InstalledImage(installed)
 				if err != nil {
 					continue

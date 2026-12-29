@@ -272,6 +272,9 @@ func TestNodeServiceMac(t *testing.T) {
 	personad := filepath.Join(t.TempDir(), "personad")
 	_ = os.WriteFile(personad, []byte("x"), 0o755)
 	f.onCommand = func(call string) (string, error) {
+		if strings.HasSuffix(call, " node-update-check") {
+			return `{"version":"legacy"}`, nil
+		}
 		if strings.HasPrefix(call, "launchctl print") {
 			return "", exec.ErrNotFound
 		}

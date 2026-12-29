@@ -118,9 +118,22 @@ signal_resident() {
     launchctl kill SIGHUP "$DOMAIN/$LABEL"
   fi
 }
+prepare_node_install() {
+  local sign
+  sign=$("$BIN" node-update-check | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sign_install", False))')
+  if [ "$sign" = True ]; then
+    PERSONA_HOME="$ROOT" "$BIN" node sign-install
+  fi
+}
 case "${1:-install}" in
   install)
     [ -x "$BIN" ] || { echo "no $BIN: deploy this machine first (scripts/deploy/deploy.sh)" >&2; exit 1; }
+    loaded=
+    if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+      loaded=1
+    else
+      prepare_node_install
+    fi
     mkdir -p "$HOME/Library/LaunchAgents" "$ROOT"
     cat > "$PLIST.new" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
@@ -158,7 +171,7 @@ with open(path + '.new', 'wb') as target:
     plistlib.dump(updated, target)
 os.replace(path + '.new', path)
 PY
-    if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+    if [ -n "$loaded" ]; then
       signal_resident
       echo "$LABEL definition staged for the next service start"
       exit 0
@@ -170,6 +183,7 @@ PY
   restart-verify)
     verify_resident_reload ;;
   activate-service)
+    prepare_node_install
     "$BIN" node --retire bash -ec '
       if launchctl print "$1/$2" >/dev/null 2>&1; then launchctl bootout "$1/$2"; fi
       exec launchctl bootstrap "$1" "$3"

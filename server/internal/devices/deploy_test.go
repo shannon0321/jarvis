@@ -462,3 +462,51 @@ func TestDeployChecksumMismatchKeepsExistingExecutable(t *testing.T) {
 		t.Fatalf("old executable lost: %s %v", data, err)
 	}
 }
+
+func TestDeployScriptChecksMacSigningBeforeSwap(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		exit        int
+	}{
+		{"legacy", `{"version":"old"}`, 0},
+		{"malformed", "broken", 1},
+		{"signing refused", `{"sign_install":true}`, 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "persona-node")
+			if err := os.WriteFile(bin, []byte("original"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "uname"), []byte("#!/bin/sh\necho Darwin\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			const candidate = `#!/bin/sh
+case "$*" in
+  version) exit 0 ;;
+  node-update-check) echo "$REPLY" ;;
+  "node sign-install $HOME/persona-node") exit 7 ;;
+  *) exit 9 ;;
+esac
+`
+			var gz bytes.Buffer
+			writer := gzip.NewWriter(&gz)
+			_, _ = writer.Write([]byte(candidate))
+			_ = writer.Close()
+			cmd := exec.Command("sh", "-c", deployment.Script(bin, deployDigest(t, &gz), false))
+			cmd.Env = append(shellEnv(dir, dir), "REPLY="+tc.reply)
+			cmd.Stdin = &gz
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState.ExitCode() != tc.exit {
+				t.Fatalf("exit %v, want %d: %s", err, tc.exit, out)
+			}
+			want := "original"
+			if tc.exit == 0 {
+				want = candidate
+			}
+			if got, err := os.ReadFile(bin); err != nil || string(got) != want {
+				t.Fatalf("installed %q: %v", got, err)
+			}
+		})
+	}
+}

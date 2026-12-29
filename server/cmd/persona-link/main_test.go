@@ -62,6 +62,10 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 		}
 		return "", nil
 	}
+	f.output = func(name string, args ...string) (string, string, error) {
+		out, err := f.command(name, args...)
+		return out, "diagnostic on stderr", err
+	}
 	f.passthrough = func(name string, args ...string) error {
 		f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 		return nil
