@@ -688,7 +688,8 @@ func TestRoomSendWaitsForAnActualAnswer(t *testing.T) {
 	alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": call}) })
 	n.readsIn(bob, kira, call)
 	n.clock.Advance(10 * time.Minute)
-	bob.turn(kira, func() { bob.reply(kira, reply) })
+	bob.reply(kira, reply)
+	turnEnded(t, bob.hub, bob.node.m.cfg.ID, kira)
 
 	var next message
 	n.until("Friday receives the first turn after the call", func() bool {
