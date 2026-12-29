@@ -387,6 +387,8 @@ a new screen reuses the one beside it.
   narrow box. A clock stands before what waits for the next message.
 - Bubbles: the user's own message is `--user-bubble`; a relayed message and a tool's inline detail stay
   `--neutral-bubble`. Replies are unboxed.
+- In a shared chat, adjacent private messages, work and owner cards share one dashed frame and one privacy header.
+  A shared line ends the private run.
 - Reply bar (`ReplyBar.tsx`): only under a finished turn's last words, never under its earlier words or a reply still
   streaming; after the time it says how long the turn worked. The pointer over the reply or keyboard focus shows it, and it lingers
   250 ms. A reply cut short by an error carries a line saying so.

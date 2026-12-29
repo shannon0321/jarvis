@@ -1,5 +1,5 @@
-// A quick look into a shared chat, in the right column beside Main or an Agent: the chat's own lines, the questions of it that
-// wait, its message box, and the way into the middle. The page under the column stays as it is.
+// A quick look into a shared chat, in the right column beside Main or an Agent: the chat's own lines, its message box,
+// and the way into the middle. The page under the column stays as it is.
 import { t } from "../../i18n";
 import { isGroup, partnerOf, readersOf, useRoom } from "../../lib/rooms";
 import { navigate } from "../../lib/router";
@@ -7,7 +7,6 @@ import { IconButton, Loading } from "../../ui/atoms";
 import { PageHead } from "../../ui/PageHead";
 import { GroupMark } from "./GroupMark";
 import { RoomPair } from "./parts";
-import { RoomQuestions } from "./RoomQuestions";
 import { RoomTranscript } from "./RoomTranscript";
 import { SharedComposer } from "./SharedComposer";
 
@@ -25,7 +24,6 @@ export function ChatPeek({ room: id }: { room: string }) {
       {room ? <>
         <RoomTranscript id={id} narrow />
         <div className="flex max-h-[60%] shrink-0 flex-col gap-1.5 px-2 pb-2">
-          <RoomQuestions room={id} aside />
           <SharedComposer room={id} narrow />
         </div>
       </> : here ? <p className="px-4 py-3 text-meta text-ink-3">{t("rooms-tasks.gone")}</p> : <div className="flex flex-1 items-center justify-center"><Loading /></div>}

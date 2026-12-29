@@ -145,25 +145,30 @@ async function batchDraftToMain(entries: readonly BatchHandEntry[]) {
 const cardOf = (gone: (need: MissionNeed) => boolean, { needs, open }: { needs: readonly MissionNeed[]; open?: MissionNeed }, tray: HTMLElement | null) =>
   needs.every(gone) ? tray : open && gone(open) ? tray?.querySelector<HTMLElement>("[data-open-need]") : null;
 
-/** `late`: nothing waited as the chat was opened. `only`: one shared chat's questions (views/people/RoomQuestions.tsx); such a tray keeps
- *  what it shows and whether it is folded to itself, so that it moves nothing of Main's, and leaves no question to Main. `aside`: that
- *  chat is looked at beside the page, whose keys it takes only while the keyboard is in it. */
-export function DecisionDock({ late, keyboard, onDismissKeyboard, only, aside }: {
+/** A scoped tray keeps its own open card and takes keys only within the tray when `aside` is set.
+ *  A shared chat stages answers from all its private runs and submits them from the newest deck. */
+export function DecisionDock({ late, keyboard, onDismissKeyboard, only, aside, batch }: {
   late?: boolean; keyboard: boolean; onDismissKeyboard: () => void; only?: (need: MissionNeed) => boolean; aside?: boolean;
+  batch?: { includes: (need: MissionNeed) => boolean; footer: boolean };
 }) {
   // what stands in the dock: the open tray, or its one folded line
   const box = useRef<HTMLElement>(null);
   const every = useMissionPart((mission) => mission.needs), away = useAway();
-  const all = useMemo(() => only ? every.filter(only) : every, [every, only]);
+  const scope = batch?.includes ?? only;
+  const inRun = batch ? only : undefined;
+  const queue = useMemo(() => scope ? every.filter(scope) : every, [every, scope]);
+  const all = useMemo(() => inRun ? queue.filter(inRun) : queue, [queue, inRun]);
   // a question that comes while the card of the answer before it is on its way waits until that one has landed
   const waits = useDockMoves() && !box.current;
-  const needs = useMemo(() => waits ? [] : all.filter(({ action }) => !away(action)), [all, away, waits]);
+  const waiting = useMemo(() => waits ? [] : queue.filter(({ action }) => !away(action)), [queue, away, waits]);
+  const needs = useMemo(() => inRun ? waiting.filter(inRun) : waiting, [waiting, inRun]);
   const { openTerminal } = useRailControls();
   const cockpit = useCockpit();
   const [openHere, setOpenHere] = useState<string>(), [foldedHere, setFoldedHere] = useState(false);
   const openNeed = only ? openHere : cockpit.openNeed, setOpen = only ? setOpenHere : setOpenNeed, setFolded = only ? setFoldedHere : foldTray;
   const summoned = !only && cockpit.summoned;
-  const items = useTrayItems(needs);
+  const batchItems = useTrayItems(waiting);
+  const items = inRun ? batchItems.filter(({ need }) => inRun(need)) : batchItems;
   /** The open tray. */
   const root = useRef<HTMLElement>(null);
   /** The tray's height shape as last reported, and how to measure it again when a child (ProofStrip) loads asynchronously. */
@@ -218,8 +223,9 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard, only, aside }:
   }, [opened]); // eslint-disable-line react-hooks/exhaustive-deps -- where it is said stays the same
 
   const many = items.length > 1;
-  const cards = items.flatMap(({ card }) => card ?? []);
-  const chosen = items.flatMap((item) => item.chosen ? item.card! : []);
+  const stages = batchItems.length > 1;
+  const cards = batchItems.flatMap(({ card }) => card ?? []);
+  const chosen = batchItems.flatMap((item) => item.chosen ? item.card! : []);
   const ready = cards.length > 0 && chosen.length === cards.length;
   const folded = (only ? foldedHere : cockpit.trayFolded) || keyboard;
 
@@ -261,7 +267,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard, only, aside }:
   useEffect(() => () => clearTimeout(next.current?.timer), []);
   // the card that just left, and whether the run goes back; what no card has taken over by now belongs to none (a fold)
   const gone = useRef<Gone>({ back: false });
-  const foot = many && chosen.length > 0, sendsAll = chosen.length === items.length;
+  const foot = stages && chosen.length > 0 && (batch?.footer ?? true), sendsAll = chosen.length === batchItems.length;
   useLayoutEffect(() => {
     gone.current = { back: false };
     dock.current = box.current?.closest<HTMLElement>("[data-chat-dock]") ?? dock.current;
@@ -337,7 +343,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard, only, aside }:
     if (!box.contains(at) && (aside || at.closest("[data-decision-dock]"))) return;
     const near = at === document.body || at === document.documentElement || box.contains(at);
     if (e.key === "Escape" && near) fold();
-    else if (e.key === "Enter" && near && many && ready && !at.closest(PRESSED)) send();
+    else if (e.key === "Enter" && near && foot && ready && !at.closest(PRESSED)) send();
     else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && near && many) step(e.key === "ArrowRight" ? 1 : -1);
     else if (/^[1-9]$/.test(e.key) && (next.current || performance.now() - cameUp.current >= TAP_GUARD_MS)) {
       // pressed while the last choice is still seen, it is for the question after it
@@ -396,7 +402,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard, only, aside }:
         <span aria-hidden data-lead className="ck-dot" data-s="needs" />
         <h3 className="shrink-0 text-meta font-semibold text-ink">{t("decisions.title")}
           {/* where one stands in the run its button says; how many are chosen is heard here */}
-          {many && chosen.length > 0 && <span data-tray-count className="sr-only">{t("decisions.chosen_of", { chosen: chosen.length, total: items.length })}</span>}
+          {foot && <span data-tray-count className="sr-only">{t("decisions.chosen_of", { chosen: chosen.length, total: batchItems.length })}</span>}
         </h3>
         {/* a chat's own tray stands in that chat, which the source would name again */}
         {!only && <NeedSource key={opened} need={open} className="ck-swap" />}
@@ -409,7 +415,7 @@ export function DecisionDock({ late, keyboard, onDismissKeyboard, only, aside }:
       <div className="ck-deck" {...many && swipe}>
         <DeckCard key={opened} gone={gone} data-open-need data-need={open.action.kind} tabIndex={-1} onFocusCapture={() => setOpen(opened)}
           className="ck-need ck-card min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-ring pb-3 outline-none">
-          <TrayCard.Provider value={{ sends: !many ? "click" : card ? "foot" : "card", onChosen: many && card ? onChosen : undefined }}><NeedBody need={open} onTerminal={openTerminal} /></TrayCard.Provider>
+          <TrayCard.Provider value={{ sends: !stages ? "click" : card ? "foot" : "card", onChosen: stages && card ? onChosen : undefined }}><NeedBody need={open} onTerminal={openTerminal} /></TrayCard.Provider>
         </DeckCard>
       </div>
       {/* on the card's own left edge: the clearing word, not its button's padding, stands under the title and the options' marks */}

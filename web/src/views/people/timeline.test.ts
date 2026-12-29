@@ -13,11 +13,11 @@ let seq = 0;
 const line = (minute: number, side: string, patch: Partial<TalkLine> = {}): TalkLine =>
   ({ id: `line_${++seq}`, seq, kind: "said", side, at: at(minute), body: { text: `t${seq}` }, ...patch });
 const bot = (minute: number, side: string, patch: Partial<TalkLine> = {}) => line(minute, side, { assistant: true, ...patch });
-const words = (minute: number, text: string): Block => ({ kind: "words", words: { id: text, by: "owner", text, ts: at(minute) } });
+const words = (minute: number, text: string): Block => ({ kind: "words", id: text, ts: at(minute), words: { by: "owner", text } });
 
 const shape = (rows: Row[]): string[] => rows.map((row) =>
   row.kind === "said" ? `${row.card ? "card" : row.line.body.text}${row.joins ? "+" : ""}`
-  : row.kind === "private" ? `private(${row.words.map((one) => one.text).join(",")})`
+  : row.kind === "private" ? `private(${row.blocks.map((block) => block.kind === "words" ? block.words.text : block.kind).join(",")})`
   : row.kind === "fold" ? `fold(${shape(row.rows).join(",")};${row.count})`
   : row.kind);
 
@@ -37,7 +37,7 @@ describe("the owner's private conversation", () => {
       item(8, "assistant", "text", { text: "I have seen to it." }),
     ];
     const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
-    expect(blocks.map((block) => block.kind === "work" ? "work" : `${block.words.by}:${block.words.text}`)).toEqual(["work", "assistant:Looked it up.", "owner:Can we promise it?", "assistant:Yes.", "assistant:I have seen to it."]);
+    expect(blocks.map((block) => block.kind === "words" ? `${block.words.by}:${block.words.text}` : block.kind)).toEqual(["work", "assistant:Looked it up.", "owner:Can we promise it?", "assistant:Yes.", "assistant:I have seen to it."]);
   });
 
   it("does not say again as a step what the assistant wrote into the chat; what it read and what failed stay", () => {
@@ -54,6 +54,19 @@ describe("the owner's private conversation", () => {
     const names = (node: WorkNode): string[] => node.kind === "group" ? node.children.flatMap(names) : node.step.kind === "tool" ? [node.step.use.tool_use_id!] : [];
     const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
     expect(blocks.flatMap((block) => block.kind === "work" ? names(block.group) : [])).toEqual(["r1", "s1"]);
+  });
+
+  it("puts a saved decision receipt between the private question and follow-up", () => {
+    const receipt = { kind: "system", state: "decision_resumed", line: "Decision resolved",
+      decisions: [{ id: "odc_example", question: "Keep the draft?", answer: "Yes" }] } as const;
+    const items = [
+      item(1, "assistant", "text", { text: "Keep the draft?" }),
+      item(2, "user", "text", { text: "Internal continuation", injected: { ...receipt, decisions: [...receipt.decisions] } }),
+      item(3, "assistant", "text", { text: "I kept it." }),
+    ];
+    expect(shape(timeline([], privateBlocks(chatLines(items, { role: "assistant" })), ME, false))).toEqual([
+      "private(Keep the draft?,decision,I kept it.)",
+    ]);
   });
 });
 
@@ -118,7 +131,7 @@ describe("the chat's rows", () => {
     const lines = [bot(1, ME, { kind: "task", body: { card: "c", title: "Check", state: "working" } }), line(2, BOB, { kind: "poll_v2" }),
       line(3, ME, { seq: undefined, held: "for_assistant" }), bot(4, ME, { kind: "task", body: { card: "c", title: "Check", state: "done" } })];
     const rows = timeline(lines, [], ME, false);
-    expect(rows.map((row) => row.kind)).toEqual(["said", "newer", "kept"]);
+    expect(shape(rows)).toEqual(["card", "newer", "private(kept)"]);
     expect(rows[0].kind === "said" && rows[0].card?.state).toBe("done");
   });
 });

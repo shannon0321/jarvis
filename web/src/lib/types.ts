@@ -874,7 +874,7 @@ export interface ExternalDecision extends DecisionRefWire {
   resumed_at?: string;
   created_at: string;
   updated_at: string;
-  /** The shared chat it is about (lib/rooms.ts): it stands over that chat's box too. */
+  /** The shared chat this decision belongs to (lib/rooms.ts). */
   room_id?: string;
   /** A card that releases exact words: what they are. */
   message?: { text: string };

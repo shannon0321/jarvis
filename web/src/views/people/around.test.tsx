@@ -30,7 +30,7 @@ import { todoView } from "../../test-support/todo-view";
 import { Toasts } from "../../ui/atoms";
 import { DecisionCard } from "../assistant/TaskDecision";
 import { ChatDockCards } from "../chat/ChatDock";
-import { MissionProvider } from "../cockpit/mission-context";
+import { MissionProvider, useMissionPart } from "../cockpit/mission-context";
 import { ColumnPage } from "../cockpit/RailHost";
 import "../cockpit/DecisionDock";
 import { useRail } from "../cockpit/use-rail";
@@ -42,6 +42,11 @@ import "./ChatPeek";
 import "./ChatTasks";
 import { DisconnectChat } from "./DisconnectChat";
 import { RoomQuestions } from "./RoomQuestions";
+
+function Questions() {
+  const keys = useMissionPart((mission) => mission.needs.filter((need) => need.chat === ROOM).map((need) => need.key));
+  return <RoomQuestions room={ROOM} needs={new Set(keys)} batchFooter />;
+}
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -275,7 +280,7 @@ describe("a chat's questions", () => {
     decisions = [decision("d_other", "Reset the phone?"), decision("d_words", "Send this to Bob?", { room_id: ROOM, message: { text: "Our 8 tickets run tonight." } })];
     await draw(<>
       <div data-chat-dock id="main-dock"><ChatDockCards mid="mac" sid="main" isMain cards={{ pending: [], dockAnswered: [] }} focus={{ compactDock: false, short: false, keyboard: false, cardField: false, dismissKeyboard: () => {} }} /></div>
-      <div id="look"><RoomQuestions room={ROOM} aside /></div>
+      <div id="look"><Questions /></div>
     </>);
     expect(host.querySelector("#look [data-decision-dock]")).not.toBeNull();
     // long after both cards came up
@@ -293,7 +298,7 @@ describe("a chat's questions", () => {
     const focus = { compactDock: false, short: false, keyboard: false, cardField: false, dismissKeyboard: () => {} };
     await draw(<>
       <div data-chat-dock id="main-dock"><ChatDockCards mid="mac" sid="main" isMain cards={{ pending: [], dockAnswered: [] }} focus={focus} /></div>
-      <div data-chat-dock id="chat-dock"><RoomQuestions room={ROOM} /></div>
+      <div data-chat-dock id="chat-dock"><Questions /></div>
     </>);
     const main = () => host.querySelector("#main-dock [data-decision-dock]")!, chat = () => host.querySelector("#chat-dock [data-decision-dock]");
     expect(chat()!.getAttribute("data-decision-dock")).toBe("one");
@@ -366,7 +371,7 @@ describe("what the assistant's conversation of a chat asks", () => {
     waits();
     await draw(<>
       <div data-chat-dock id="main-dock"><ChatDockCards mid="mac" sid="main" isMain cards={{ pending: [], dockAnswered: [] }} focus={focus} /></div>
-      <div data-chat-dock id="chat-dock"><RoomQuestions room={ROOM} /></div>
+      <div data-chat-dock id="chat-dock"><Questions /></div>
       <Count />
     </>);
     const main = () => host.querySelector("#main-dock [data-decision-dock]"), over = () => host.querySelector("#chat-dock [data-decision-dock]");

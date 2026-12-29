@@ -1,5 +1,5 @@
-// A chat shared with a colleague and both assistants, at /chat/{id}: its lines, what waits for the owner about it over the box,
-// and the box. A chat that ended stays readable until it is removed; one that has not opened yet is a way to connect.
+// A chat shared with a colleague and both assistants, at /chat/{id}: its lines and the message box.
+// A chat that ended stays readable; one that has not opened yet is a way to connect.
 import { useState } from "react";
 import { formatList, t } from "../../i18n";
 import { openChatBeside } from "../../lib/panel";
@@ -14,7 +14,6 @@ import { useChatColumn } from "../chat/ChatColumn";
 import { TITLE } from "../chat/ConversationTitle";
 import { GroupFaces, RoomPair } from "./parts";
 import { RoomPermission } from "./RoomPermission";
-import { RoomQuestions } from "./RoomQuestions";
 import { RoomTranscript } from "./RoomTranscript";
 import { SharedComposer } from "./SharedComposer";
 
@@ -43,7 +42,7 @@ export function SharedChat({ id }: { id: string }) {
       {unopened && room ? <Unopened room={room} /> : <RoomTranscript id={id} />}
       {room && !unopened && (
         <div data-chat-dock className="chat-column flex flex-col gap-1.5 pb-3 sm:pb-4">
-          {room.state === "closed" ? <Ended room={room} /> : <><RoomQuestions room={id} /><SharedComposer room={id} /></>}
+          {room.state === "closed" ? <Ended room={room} /> : <SharedComposer room={id} />}
         </div>
       )}
     </div>

@@ -13,10 +13,6 @@ import { privateBlocks, type Block } from "./timeline";
 
 export interface PrivateChat {
   blocks: Block[];
-  /** What did not go, to try again or to drop. */
-  failed: OutboxEntry[];
-  /** The assistant's steps now, when it is at work there. */
-  working: boolean;
   more: boolean;
   older: () => void;
   expandFold: Transcript["expandFold"];
@@ -30,6 +26,7 @@ export function PrivateFeed({ mid, sid, report }: { mid: string; sid: string; re
   const row = useStore(() => getSession(mid, sid));
   const tr = useTranscript(mid, sid, { rev: row?.rev });
   const outbox = useStore((s) => s.outbox[outboxKey(mid, sid)] ?? NO_OUTBOX);
+  const answered = useStore((s) => Object.values(s.answered).filter(({ ix }) => ix.machine_id === mid && ix.session_id === sid));
   const working = row?.state === "working";
   const lines = useMemo(() => {
     const inputs: LocalInput[] = outbox.flatMap((entry) => entry.state === "failed" ? [] : [{ clientMessageID: entry.id, localOrder: entry.at, delivery: entry.state, msg: { ...outboxMessage(entry), ts: new Date(entry.at).toISOString() } }]);
@@ -43,9 +40,13 @@ export function PrivateFeed({ mid, sid, report }: { mid: string; sid: string; re
     settleOutbox(mid, sid, [...seen(lines), ...taggedSeen(tr.items)]);
   }, [mid, sid, tr.items, tr.authoritative, lines]);
   const chat = useMemo((): PrivateChat => ({
-    blocks: privateBlocks(lines), failed: outbox.filter((entry) => entry.state === "failed"), working,
+    blocks: [
+      ...privateBlocks(lines),
+      ...outbox.flatMap((entry): Block[] => entry.state === "failed" ? [{ kind: "unsent", id: entry.id, ts: new Date(entry.at).toISOString(), entry }] : []),
+      ...answered.map((card): Block => ({ kind: "answered", id: card.ix.id, ts: card.ix.created_at, card })),
+    ],
     more: tr.hasMore, older: () => void tr.loadEarlier(), expandFold: tr.expandFold,
-  }), [lines, outbox, working, tr.hasMore, tr.loadEarlier, tr.expandFold]);
+  }), [lines, outbox, answered, tr.hasMore, tr.loadEarlier, tr.expandFold]);
   useEffect(() => report(chat), [chat, report]);
   return null;
 }

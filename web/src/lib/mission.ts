@@ -42,7 +42,7 @@ export interface MissionNeed {
   todo?: Todo;
   parent?: Todo;
   session?: { mid: string; sid: string };
-  /** The chat with a colleague it is about (lib/rooms.ts): it stands over that chat's box too, under its name. */
+  /** The shared chat this request belongs to (lib/rooms.ts). */
   chat?: string;
 }
 

@@ -3,20 +3,24 @@
 // marks what is on screen as read.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
+import { useAway, useEchoes } from "../../lib/decision-echo";
+import { useDecisions } from "../../lib/decisions";
 import { clock } from "../../lib/format";
+import { useShownManager } from "../../lib/manager-choice";
+import { useMissionPart } from "../../lib/mission-store";
 import { markSeen, useRoomTalk, type TalkLine } from "../../lib/room-talk";
-import { isGroup, partnerOf, personOf, roomName, useRoom } from "../../lib/rooms";
+import { isGroup, partnerOf, personOf, useRoom } from "../../lib/rooms";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { RoomRow } from "../../lib/types";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
 import { cx, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
-import { eventWords, Fold, Kept, Note, Now, PrivateBox, Said, Unsent, Work, type PrivateHandles } from "./ChatRows";
+import { eventWords, Fold, Note, Now, PrivateBox, Said, type PrivateHandles } from "./ChatRows";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
 import { RollCall } from "./RollCall";
 import { Strip } from "./Strip";
-import { timeline, type Block, type Row } from "./timeline";
+import { releaseReceipts, timeline, type Block, type Row } from "./timeline";
 import { useFollow } from "./use-follow";
 import "./people.css";
 
@@ -49,23 +53,35 @@ const useVisible = () => useSyncExternalStore(onVisibility, () => document.visib
 function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow?: boolean }) {
   const talk = useRoomTalk(room);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
-  const them = partnerOf(room), me = room.people[0];
+  const them = partnerOf(room);
   // who keeps the chat moving, when it is not this side: the colleague of a chat of two, a group's host
   const keeper = them ?? (room.host && room.host !== room.me ? personOf(room, room.host) : undefined);
   const session = room.session;
   const handles = useMemo((): PrivateHandles | undefined => own && session ? { mid: session.machine_id, sid: session.session_id, expandFold: own.expandFold } : undefined, [own?.expandFold, session?.machine_id, session?.session_id, Boolean(own)]);
-  // my assistant's steps now are said by the line that says it is at work
-  const last = own?.working ? own.blocks.at(-1) : undefined;
-  const doing = room.now?.some((one) => one.side === room.me);
-  const live = doing && last?.kind === "work" && last.group.live ? last : undefined;
-  const blocks = own ? live ? own.blocks.slice(0, -1) : own.blocks : NO_BLOCKS;
+  const awayFromTray = useAway();
+  const echoes = useEchoes();
+  const { list: decisions } = useDecisions(useShownManager());
+  const needs = useMissionPart((mission) => mission.needs.filter((need) => room.state === "open" && need.chat === room.id && !awayFromTray(need.action)));
+  const blocks = own?.blocks ?? NO_BLOCKS;
   const group = isGroup(room);
-  const rows = useMemo(() => timeline(talk.lines, blocks, room.me, talk.more, group), [talk.lines, own?.blocks, live, room.me, talk.more, group]);
+  const rows = useMemo(() => {
+    const cards = new Map(needs.map((need): [string, Block] => {
+      const id = `question:${need.action.id}`;
+      return [id, { kind: "question", id, need: need.key, ts: need.at ? new Date(need.at).toISOString() : undefined }];
+    }));
+    for (const receipt of releaseReceipts(room.id, decisions, echoes, awayFromTray)) cards.set(receipt.id, receipt);
+    return timeline(talk.lines, [...blocks, ...cards.values()], room.me, talk.more, group);
+  }, [talk.lines, blocks, needs, room.id, room.me, talk.more, group, decisions, echoes, awayFromTray]);
   // what an open question's card already says of those it waits for is not said again under the lines: that they ask their
   // person, and while the question is the latest thing said, whatever else they are at
   const waited = new Set(rows.flatMap((row) => row.kind === "ask" && row.line.ask && !row.line.ask.over ? row.line.ask.missing : []));
   const latest = rows.findLast((row) => row.kind === "ask" || row.kind === "said");
-  const shownByCard = (one: { side: string; doing: string }) => waited.has(one.side) && (one.doing === "asking" || latest?.kind === "ask") && !(one.side === room.me && live);
+  const latestQuestions = rows.findLast((row) => row.kind === "private" && row.blocks.some((block) => block.kind === "question"));
+  const tail = rows.at(-1);
+  const tailBlocks = tail?.kind === "private" ? tail.blocks : NO_BLOCKS;
+  const shownInTimeline = (one: { side: string; doing: string }) =>
+    (one.side === room.me && tailBlocks.some((block) => block.kind === "work" && block.group.live || block.kind === "question" && one.doing === "asking"))
+    || waited.has(one.side) && (one.doing === "asking" || latest?.kind === "ask");
 
   // what of others is on screen is read, once the reader is at the end and looking
   const newest = useMemo(() => talk.lines.reduce((seq, line) => line.side !== room.me && line.seq ? Math.max(seq, line.seq) : seq, 0), [talk.lines, room.me]);
@@ -83,7 +99,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const oldest = talk.lines[0]?.at, oldestOwn = own?.blocks[0];
   useEffect(() => {
     if (!own?.more || !oldest) return;
-    const at = oldestOwn && (oldestOwn.kind === "words" ? oldestOwn.words.ts : oldestOwn.ts);
+    const at = oldestOwn?.ts;
     if (!at || Date.parse(at) > Date.parse(oldest)) own.older();
   }, [own?.more, oldest, oldestOwn]);
 
@@ -104,10 +120,8 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
         const person = personOf(room, row.line.side);
         return <Note key={row.key}>{t("rooms.newer", { name: (row.line.assistant ? person?.assistant : person?.name) ?? "" })}</Note>;
       }
-      case "kept": return <Kept key={row.key} room={room.id} line={row.line} me={me} name={roomName(room)} own={handles} />;
       case "fold": return <Fold key={row.key} row={row} room={room} own={handles} />;
-      case "private": return handles && <PrivateBox key={row.key} room={room.id} me={me} words={row.words} own={handles} />;
-      case "work": return handles && <Work key={row.key} group={row.group} room={room.id} own={handles} />;
+      case "private": return <PrivateBox key={row.key} room={room} row={row} own={handles} batchFooter={row === latestQuestions} />;
     }
   };
 
@@ -131,8 +145,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
             )}
             {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
             {rows.map(draw)}
-            {handles && own?.failed.map((entry) => <Unsent key={entry.id} room={room.id} me={me} entry={entry} own={handles} />)}
-            {room.now?.filter((one) => !shownByCard(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} live={one.side === room.me ? live?.group : undefined} own={handles} />)}
+            {room.now?.filter((one) => !shownInTimeline(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}
           </div>
         </div>
       </ChatContext.Provider>
