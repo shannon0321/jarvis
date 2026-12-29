@@ -317,6 +317,15 @@ describe("a line of ours", () => {
     expect(box().value).toBe("Nearly");
   });
 
+  it("stops counting down once the hold expires without claiming delivery", async () => {
+    lines = [said(undefined, ME, "Nearly", { id: "line_mine", held: "five_seconds", leaves_at: "2030-01-01T12:00:05Z" })];
+    await show();
+    expect(host.querySelector("[data-leaves]")).toBeTruthy();
+    await settle(5_000);
+    expect(host.querySelector("[data-leaves]")).toBeNull();
+    expect(host.querySelector("[data-sending]")?.textContent).toBe(t("rooms.sending"));
+  });
+
   it("that the assistant kept asks its one question; one with a secret never leaves", async () => {
     lines = [
       said(undefined, ME, "remind me at 22:15", { id: "line_a", held: "for_assistant" }),
@@ -343,6 +352,21 @@ describe("what stands beside the chat", () => {
 });
 
 describe("what the owner has read", () => {
+  it("acknowledges the tail only after the phone uncovers the mounted chat", async () => {
+    host.setAttribute("inert", "");
+    lines = [said(24, BOB, "First")];
+    await show(open({ unread: 1 }));
+    lines.push(said(25, BOB, "Second"));
+    Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2",
+      rows: [{ id: ID, row: { ...room, rev: 2, unread: 2 } }] });
+    await settle();
+    expect(host.querySelector('[data-line="line_25"]')).toBeTruthy();
+    expect(sent("PATCH", `/rooms/${ID}`)).toEqual([]);
+    host.removeAttribute("inert");
+    await act(async () => root.render(createElement(MissionContext.Provider, { value: mission }, createElement(SharedChat, { id: ID }))));
+    expect(sent("PATCH", `/rooms/${ID}`).map((call) => call.body)).toEqual([{ seen: 25 }]);
+  });
+
   it("is told the newest line of the others once it is on screen", async () => {
     lines = [said(3, BOB, "one"), said(4, ME, "mine"), said(5, BOB, "two")];
     await show(open({ unread: 2 }));

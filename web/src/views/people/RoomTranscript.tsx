@@ -12,8 +12,10 @@ import { questionOf, saidText, markSeen, useRoomTalk } from "../../lib/room-talk
 import { isGroup, partnerOf, personOf, useRoom } from "../../lib/rooms";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { RoomRow } from "../../lib/types";
+import { documentPage } from "../../lib/visible-poll";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
-import { cx, Spinner } from "../../ui/atoms";
+import { Button, cx, Spinner } from "../../ui/atoms";
+import { ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { WorkGroup } from "../chat/WorkGroup";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
@@ -46,12 +48,6 @@ export function RoomTranscript({ id, narrow }: RoomTranscriptProps) {
 }
 
 const NO_BLOCKS: Block[] = [];
-const onVisibility = (listener: () => void) => {
-  document.addEventListener("visibilitychange", listener);
-  return () => document.removeEventListener("visibilitychange", listener);
-};
-const useVisible = () => useSyncExternalStore(onVisibility, () => document.visibilityState === "visible");
-
 function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow?: boolean }) {
   const talk = useRoomTalk(room);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
@@ -87,15 +83,13 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
 
   // what of others is on screen is read, once the reader is at the end and looking
   const newest = useMemo(() => talk.lines.reduce((seq, line) => line.side !== room.me && line.seq ? Math.max(seq, line.seq) : seq, 0), [talk.lines, room.me]);
-  const visible = useVisible();
-  const seen = useRef({ room, newest, visible });
-  seen.current = { room, newest, visible };
+  const visible = useSyncExternalStore(documentPage.subscribe, documentPage.visible);
   const onEnd = useCallback(() => {
-    const { room, newest, visible } = seen.current;
-    if (visible && newest && room.unread > 0) markSeen(room.id, newest);
-  }, []);
+    if (visible && newest && room.unread > 0 && !scroller.current?.closest("[inert]")) markSeen(room.id, newest);
+  }, [visible, newest, room.id, room.unread]);
   const { onScroll, atEnd } = useFollow({ scroller, content, first: rows[0]?.key ?? "", older: talk.older, more: talk.more, onEnd });
-  useEffect(() => { if (atEnd.current) onEnd(); }, [newest, visible, room.unread, onEnd, atEnd]);
+  // The shell can uncover a mounted conversation without changing the room.
+  useEffect(() => { if (atEnd.current) onEnd(); });
 
   // the private side goes back as far as the lines on screen do
   const oldest = talk.lines[0]?.at, oldestOwn = own?.blocks[0];
@@ -156,19 +150,16 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
       <ChatContext.Provider value={context}>
         <div ref={scroller} onScroll={onScroll} data-room-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]">
           <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3.5" : "chat-column", "relative flex min-h-full flex-col justify-end gap-4 pt-5 pb-4")}>
-            {/* over the content: taking room of its own would push what is read down */}
-            {talk.loadingOlder && <span className="pointer-events-none absolute inset-x-0 top-0.5 flex justify-center"><Spinner size={14} /></span>}
-            {talk.error && (
-              <p role="alert" className="flex flex-wrap items-center justify-center gap-2 text-label text-ink-2">
-                {talk.error}<button type="button" onClick={talk.retry} className="touch-hit font-medium text-ink hover:underline">{t("rooms.try_again")}</button>
-              </p>
-            )}
             {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
             {rows.map(draw)}
             {room.now?.filter((one) => !one.answers && !shownInTimeline(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}
+            {/* over the content: taking room of its own would push what is read down */}
+            {talk.loadingOlder && <span className="pointer-events-none absolute inset-x-0 top-0.5 flex justify-center"><Spinner size={14} /></span>}
           </div>
         </div>
       </ChatContext.Provider>
+      {talk.error && <ErrorNotice compact role="alert" className="mx-3 mb-2 shrink-0" message={talk.error}
+        actions={<Button tone="quiet" size="sm" onClick={talk.retry}>{t("rooms.try_again")}</Button>} />}
     </>
   );
 }

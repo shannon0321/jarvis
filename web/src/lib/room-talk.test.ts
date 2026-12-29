@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import samples from "../../../spec/fixtures/wire/rooms.json";
 import * as talkOf from "./room-talk";
 import * as store from "./store-state";
+import * as socket from "./store-socket";
 import { setPairedToken } from "./credentials";
+import { renewCredentialEpoch } from "./credential-epoch";
 import type { RoomLine, RoomRow } from "./types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,6 +30,12 @@ const posted = (path: string) => calls.filter((call) => call.method === "POST" &
 const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms + 50));
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const refused = (code: string, status = 409) => json({ error: "no", code }, status);
+
+function deferred() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 /** A page loaded anew: the one before is gone, its timers with it. */
 async function load() {
@@ -68,6 +76,7 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
   host?.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -135,21 +144,68 @@ describe("a chat's lines", () => {
     expect([texts(), talk.more]).toEqual([["sixty"], true]);
   });
 
-  it("reads again by itself once the connection is back after a failed read", async () => {
-    answer = () => { throw new TypeError("Failed to fetch"); };
-    await act(async () => store.set({ conn: "offline" }));
+  const page = (start: number, end: number) => json({
+    lines: Array.from({ length: end - start + 1 }, (_, i) => said(start + i, String(start + i))), more: start > 1,
+  });
+
+  it.each([61, 29])("keeps a pending prepend across a tail starting at %i", async (start) => {
+    const older = deferred();
+    answer = (call) => call.url.includes("before=11") ? older.promise : page(11, 60);
+    await show(ROOM);
+    await act(async () => talk.older());
+    answer = () => page(start, start + 49);
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    older.resolve(page(1, 10));
+    await settle();
+    expect(texts()).toEqual(Array.from({ length: start + 49 }, (_, i) => String(i + 1)));
+    expect([talk.more, talk.loadingOlder, calls.length]).toEqual([false, false, 3]);
+  });
+
+  it("cannot finish a replacement window with the previous prepend", async () => {
+    const late = deferred(), bridge = deferred();
+    answer = (call) => call.url.includes("before=51") ? late.promise : page(51, 100);
+    await show(ROOM);
+    await act(async () => talk.older());
+    answer = (call) => call.url.includes("before=151") ? bridge.promise : page(151, 200);
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    await act(async () => talk.older());
+    late.resolve(page(1, 50));
+    await settle();
+    expect([texts()[0], talk.more, talk.loadingOlder]).toEqual(["151", true, true]);
+    bridge.resolve(page(101, 150));
+    await settle();
+    expect([texts()[0], texts().length, talk.more, talk.loadingOlder]).toEqual(["101", 100, true, false]);
+  });
+
+  it("retries a failed prepend at its own boundary after a successful refresh", async () => {
+    answer = (call) => call.url.includes("before=") ? refused("offline", 503) : page(11, 60);
+    await show(ROOM);
+    await act(async () => talk.older());
+    await settle();
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    expect(talk.error).toBeTruthy();
+    answer = () => page(1, 10);
+    await act(async () => talk.retry());
+    await settle();
+    expect(calls.at(-1)?.url).toContain("before=11");
+    expect([talk.error, texts().length]).toEqual([undefined, 60]);
+  });
+
+  it("retries just the failed revision on authenticated hello, even inside the online grace period", async () => {
+    let notify: (connected: boolean) => void;
+    vi.spyOn(socket, "onAppSocket").mockImplementation((listener) => { notify = listener; return () => {}; });
+    store.set({ conn: "online" });
+    answer = () => refused("offline", 503);
     await show(ROOM);
     expect(talk.error).toBeTruthy();
-    answer = () => json({ lines: [said(1, "one")], more: false });
-    await act(async () => store.set({ conn: "online" }));
+    answer = () => page(1, 1);
+    await act(async () => notify(false));
+    expect(calls).toHaveLength(1);
+    await act(async () => notify(true));
     await settle();
-    expect([talk.error, texts()]).toEqual([undefined, ["one"]]);
-    // a read that worked is not made again by a reconnect
-    calls = [];
-    await act(async () => store.set({ conn: "offline" }));
-    await act(async () => store.set({ conn: "online" }));
-    await settle();
-    expect(calls).toEqual([]);
+    expect([talk.error, texts()]).toEqual([undefined, ["1"]]);
+    await act(async () => notify(true));
+    expect(calls).toHaveLength(2);
   });
 
   it("says what went wrong and reads again when asked", async () => {
@@ -186,6 +242,82 @@ describe("the owner's own line", () => {
     await settle();
     expect(posted("/lines").at(-1)!.body!.id).toBe(tries[0].body!.id);
     expect([talk.lines.length, talk.lines[0].held, talk.lines[0].sending]).toEqual([1, "five_seconds", undefined]);
+  });
+
+  it("retires a scheduled retry while take-back waits, including across reload", async () => {
+    const taking = deferred();
+    answer = (call) => call.method === "GET" ? json({ lines: [], more: false }) : call.body?.do ? taking.promise : offline();
+    await show(ROOM);
+    await act(async () => talkOf.say(ROOM.id, "Wait"));
+    const id = talk.lines[0].id;
+    let result: Promise<boolean>;
+    await act(async () => { result = talkOf.takeBack(ROOM.id, id); });
+    await settle(15_000);
+    await load();
+    await settle();
+    expect(posted("/lines")).toHaveLength(1);
+    taking.resolve(refused("room_unknown", 404));
+    await act(async () => { expect(await result).toBe(true); });
+    expect(texts()).toEqual([]);
+  });
+
+  it("retains the words with an explicit failure when withdrawal is refused", async () => {
+    answer = (call) => call.method === "GET" ? json({ lines: [], more: false }) : call.body?.do ? refused("room_line_sent") : offline();
+    await show(ROOM);
+    await act(async () => talkOf.say(ROOM.id, "Wait"));
+    await act(async () => { await expect(talkOf.takeBack(ROOM.id, talk.lines[0].id)).rejects.toMatchObject({ code: "room_line_sent" }); });
+    await settle(15_000);
+    expect([texts(), posted("/lines").length]).toEqual([["Wait"], 1]);
+    expect(talk.lines[0].sending?.failed).toBeTruthy();
+  });
+
+  it("does not place a late send after the page confirmed it and the owner took it back", async () => {
+    const ack = deferred();
+    answer = (call) => call.method === "GET" ? json({ lines: [], more: false }) : ack.promise;
+    await show(ROOM);
+    await act(async () => talkOf.say(ROOM.id, "Wait"));
+    const line = said(undefined, "Wait", ME, { id: talk.lines[0].id, held: "five_seconds" });
+    answer = () => json({ lines: [line], more: false });
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    expect(talk.lines[0].sending).toBeUndefined();
+    await act(async () => { await talkOf.takeBack(ROOM.id, line.id); });
+    ack.resolve(json(line));
+    await settle(6_000);
+    expect(texts()).toEqual([]);
+  });
+
+  it("keeps sends, older reads and withdrawal effects out of the next login", async () => {
+    const ack = deferred(), taking = deferred(), older = deferred();
+    const current = said(3, "Current");
+    answer = (call) => call.method === "POST" ? call.body?.do ? taking.promise : ack.promise
+      : call.url.includes("before=") ? older.promise : json({ lines: [current], more: true });
+    await show(ROOM);
+    await act(async () => { talk.older(); talkOf.say(ROOM.id, "Previous"); });
+    const pending = talk.lines.at(-1)!;
+    const taken = talkOf.takeBack(ROOM.id, current.id);
+    await act(async () => setPairedToken("owner"));
+    const next = deferred();
+    answer = (call) => call.url.includes("before=") ? next.promise : json({ lines: [current], more: true });
+    await show(ROOM);
+    await act(async () => talk.older());
+    ack.resolve(json(pending));
+    taking.resolve(json({}));
+    older.resolve(json({ lines: [said(1, "Previous")], more: false }));
+    await settle();
+    expect([await taken, texts(), talk.loadingOlder]).toEqual([false, ["Current"], true]);
+    next.resolve(json({ lines: [said(2, "Older")], more: false }));
+    await settle();
+    expect(texts()).toEqual(["Older", "Current"]);
+  });
+
+  it("does not restore a previous login's send on a fresh page", async () => {
+    answer = offline;
+    talkOf.say(ROOM.id, "Previous");
+    await settle();
+    renewCredentialEpoch();
+    await load();
+    await settle(15_000);
+    expect(posted("/lines")).toHaveLength(1);
   });
 
   it("is kept across a reload until the server has it", async () => {

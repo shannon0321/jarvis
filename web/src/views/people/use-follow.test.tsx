@@ -7,11 +7,17 @@ import { useFollow } from "./use-follow";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-afterEach(() => { document.body.innerHTML = ""; });
+afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = ""; });
 
 describe("following a chat", () => {
   it("keeps what is read in place when older lines come above or something takes room over the lines", () => {
-    let scrollTop = 0, height = 1000, above = 0;
+    let scrollTop = 0, height = 1000, above = 0, rowBottom = 200;
+    let resize!: () => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
     let follow: ReturnType<typeof useFollow> | undefined;
     function Probe({ first }: { first: string }) {
       const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
@@ -21,9 +27,12 @@ describe("following a chat", () => {
         if (element) Object.defineProperties(element, {
           scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
           scrollHeight: { configurable: true, get: () => height }, clientHeight: { configurable: true, get: () => 500 },
-          offsetTop: { configurable: true, get: () => above },
         });
-      } }, createElement("div", { ref: content }));
+      } }, createElement("div", { ref: content },
+        createElement("div", { "data-private": "", key: first }),
+        createElement("div", { "data-line": "kept", ref: (row: HTMLDivElement | null) => {
+          if (row) row.getBoundingClientRect = () => new DOMRect(0, above + rowBottom - scrollTop - 40, 100, 40);
+        } })));
     }
     const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
     act(() => root.render(createElement(Probe, { first: "a" })));
@@ -35,10 +44,16 @@ describe("following a chat", () => {
     act(() => root.render(createElement(Probe, { first: "a" })));
     expect(scrollTop).toBe(140);
     // and older lines come above at the same time as it goes
-    height = 1300;
+    rowBottom += 300;
+    height += 300;
     above = 0;
     act(() => root.render(createElement(Probe, { first: "b" })));
     expect(scrollTop).toBe(400);
+    // A private block above finishes laying out while more lines arrive below.
+    rowBottom -= 10;
+    height += 120;
+    resize();
+    expect(scrollTop).toBe(390);
     act(() => root.unmount());
   });
 });

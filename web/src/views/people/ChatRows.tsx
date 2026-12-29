@@ -52,12 +52,14 @@ const Press = ({ onClick, children, ...data }: { onClick: () => void; children: 
 /** Takes a line of ours back, and puts its words in front of what the box has. */
 function withdraw(room: string, line: TalkLine) {
   const words = saidText(line);
-  takeBack(room, line.id).then(() => { if (words) sendDraft(sharedDraft(room), { type: "unsent", text: words }); }, (e) => toast(errorText(e), "error"));
+  takeBack(room, line.id).then((taken) => { if (taken && words) sendDraft(sharedDraft(room), { type: "unsent", text: words }); }, (e) => toast(errorText(e), "error"));
 }
 
 /** The five seconds in which a line of ours can still be taken back. */
 function Leaving({ at, onTake }: { at: string; onTake: () => void }) {
-  const seconds = Math.min(5, Math.max(1, Math.ceil((Date.parse(at) - useNow(250)) / 1000)));
+  const deadline = Date.parse(at);
+  const seconds = Math.min(5, Math.ceil((deadline - useNow(250, Date.now() < deadline)) / 1000));
+  if (seconds <= 0) return <Under data-sending="">{t("rooms.sending")}</Under>;
   return (
     <Under data-leaves="">
       <span className="flex items-center gap-1 tabular-nums"><Icon name="clock" size={11} /><span aria-hidden>{t("rooms.goes_out", { seconds })}</span><span className="sr-only">{t("rooms.goes_out_soon")}</span></span>
@@ -193,7 +195,8 @@ export function PrivateBox({ room, row, own, batchFooter = false }: { room: Room
 function Kept({ room, line, me, name, own, at }: { room: string; line: TalkLine; me: RoomPerson; name: string; own?: PrivateHandles; at?: string }) {
   const why = line.held === "for_assistant" ? t("rooms.kept_for_assistant") : line.held === "private" ? t("rooms.kept_private") : t("rooms.kept_secret");
   const words = saidText(line);
-  const forAssistant = () => takeBack(room, line.id).then(() => {
+  const forAssistant = () => takeBack(room, line.id).then((taken) => {
+    if (!taken) return;
     // it was meant for the assistant: it goes there as any private message
     if (own) void sendToSession(own.mid, own.sid, { text: words });
     else sendDraft(sharedDraft(room), { type: "unsent", text: words });

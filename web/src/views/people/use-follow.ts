@@ -16,33 +16,30 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
   onEnd: () => void;
 }) {
   const stick = useRef(true);
-  const was = useRef<{ first: string; height: number; top: number }>(undefined);
+  const anchor = useRef<{ row: Element; bottom: number }>(undefined);
   const latest = useRef({ older, more, onEnd });
   useLayoutEffect(() => { latest.current = { older, more, onEnd }; });
-  useLayoutEffect(() => {
-    const el = scroller.current;
+  // An earlier row can settle after layout, and a burst below can arrive with a prepend.
+  // Follow a row's bottom edge: its heading may disappear when it joins the preceding speaker.
+  const align = useCallback(() => {
+    const el = scroller.current, held = anchor.current;
     if (!el) return;
     if (stick.current) el.scrollTop = el.scrollHeight;
-    else if (was.current) {
-      if (was.current.first !== first) el.scrollTop += el.scrollHeight - was.current.height;
-      // something came above the lines (a group's strip, the away line): what is read stays where it is on screen
-      el.scrollTop += el.offsetTop - was.current.top;
+    else if (held?.row.isConnected) {
+      const bottom = held.row.getBoundingClientRect().bottom + el.scrollTop;
+      el.scrollTop += bottom - held.bottom;
+      held.bottom = bottom;
     }
-    was.current = { first, height: el.scrollHeight, top: el.offsetTop };
-  });
-  // what grows after it is drawn (a picture, work that opens) keeps the end in sight
+  }, [scroller]);
+  useLayoutEffect(align);
   useEffect(() => {
     const el = scroller.current, inside = content.current;
     if (!el || !inside || typeof ResizeObserver === "undefined") return;
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => { if (stick.current) el.scrollTop = el.scrollHeight; });
-    });
+    const observer = new ResizeObserver(align);
     observer.observe(el);
     observer.observe(inside);
-    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
-  }, [scroller, content]);
+    return () => observer.disconnect();
+  }, [scroller, content, align]);
   // a chat too short to scroll shows its older lines at once
   useEffect(() => {
     const el = scroller.current;
@@ -52,8 +49,15 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
     const el = scroller.current;
     if (!el) return;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END;
-    if (stick.current) latest.current.onEnd();
+    if (stick.current) {
+      anchor.current = undefined;
+      latest.current.onEnd();
+    } else if (el.scrollTop < NEAR_TOP || !anchor.current?.row.isConnected) {
+      // Private blocks regroup when earlier history arrives. Use a public row that keeps its identity.
+      const row = content.current?.querySelector(":scope > :is([data-line], [data-ask], [data-note])");
+      if (row) anchor.current = { row, bottom: row.getBoundingClientRect().bottom + el.scrollTop };
+    }
     if (latest.current.more && el.scrollTop < NEAR_TOP) latest.current.older();
-  }, [scroller]);
+  }, [scroller, content]);
   return { onScroll, atEnd: stick };
 }
