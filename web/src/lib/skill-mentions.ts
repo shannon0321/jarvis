@@ -1,22 +1,12 @@
 import { CONTEXT_RE } from "./compatibility";
 import { contextXML } from "./context-xml";
 import { inlineMentionAt, isInlineMention, shiftInlineMentions } from "./inline-mentions";
+import type { MentionSkill, SkillCatalog } from "./types";
 import type { ContextRef } from "./links";
 import { isHiddenSystemContext, tagAttrs } from "./hidden-context";
 import { type Context } from "./timeline-types";
 
-export interface MentionSkill {
-  id: string;
-  name: string;
-  description?: string;
-  source: string;
-}
-
-export interface SkillCatalog {
-  catalog_version: number;
-  skills: MentionSkill[];
-  complete: boolean;
-}
+export type { MentionSkill, SkillCatalog } from "./types";
 
 /** Execution environment for a picker's catalog. Ordinary Agents use session-owned facts. */
 export interface SkillSource {
@@ -25,6 +15,7 @@ export interface SkillSource {
   launcher?: string;
   environment: string;
   agent?: boolean;
+  commands?: boolean;
   /** Scheduled tasks resolve discovery against their unsaved execution settings. */
   catalog?: (signal: AbortSignal) => Promise<SkillCatalog>;
 }

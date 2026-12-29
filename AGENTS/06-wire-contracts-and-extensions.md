@@ -88,6 +88,10 @@ Hub relays those channels using the same wire types as every other client. Comma
 hint come from the command catalog. Busy delivery policy distinguishes immediate steering, native queuing,
 Persona queuing and refusal. Native steering fails when there is no active turn to accept it.
 
+The command catalog and skill picker share an execution scope. Runtime drivers publish the inventory of their
+own connection through the command bridge. The node binds opaque skill references and rechecks them at send
+time. Only a driver advertising the catalog contract receives resolved skills. Keep paths inside the node.
+
 The adapter owns its native protocol, and it translates the actions it is asked for. Register transformations of
 its events and catalogs on its Bridge Hooks at the Persona ↔ CLI boundary under `server/internal/node/harness/`:
 they operate on canonical turn, subagent, context and catalog values before publication. Keep provider aliases,

@@ -188,7 +188,7 @@ func startAsAgent(t *testing.T, n *Node, launcher, cwd, id string, resume bool) 
 	t.Helper()
 	host := &RuntimeHost{node: n, path: n.runtimePath()}
 	driver := claude.NewRuntime(claude.Config{State: filepath.Join(n.dir, "companions", "claude.json"),
-		Launchers: func(named string) []claude.LauncherSpec { return host.launchersOf("claude", named) }})
+		Launchers: func(named, cwd string) []claude.LauncherSpec { return host.launchersOf("claude", named, cwd) }})
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	here, there := net.Pipe()

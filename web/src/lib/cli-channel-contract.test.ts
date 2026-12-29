@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import samples from "../../../spec/fixtures/wire/sessions.json";
 import { sessionContextCompacting } from "./context-usage";
+import { sessionOffersSlash } from "./harness-capabilities";
 import { overviewContextReading } from "./session-overview-data";
 import type { Session, SlashCommandCatalog } from "./types";
 
@@ -11,6 +12,8 @@ describe("standard CLI channel wire samples", () => {
     for (const agent of ["claude", "codex", "agy", "future-adapter"]) {
       const row = { ...session, agent };
       const reading = overviewContextReading(row);
+      expect(sessionOffersSlash(row)).toBe(true);
+      expect(row.capabilities?.harness?.session_catalog).toBe(true);
       expect(reading.used_tokens).toBe(250);
       expect(reading.context_window).toBe(1000);
       expect(sessionContextCompacting(row)).toBe(true);

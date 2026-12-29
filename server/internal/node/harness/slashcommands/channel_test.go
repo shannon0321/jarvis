@@ -19,7 +19,12 @@ func TestAdapterCatalogDeclaresExecutionForEachSurface(t *testing.T) {
 		{"codex", "/compact", proto.SlashExecutionPrompt, true},
 		{"agy", "/teamwork", proto.SlashExecutionPrompt, true},
 	} {
-		rows := Project(normalize(builtins(scenario.agent)), scenario.headless, TerminalClassifier(scenario.agent))
+		a := map[string]Adapter{"codex": Codex(), "claude": Claude(), "agy": Agy()}[scenario.agent]
+		base, err := a.Builtins(t.Context(), true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := Project(normalize(base), scenario.headless, a.Terminal)
 		index := slices.IndexFunc(rows, func(row proto.SlashCommand) bool { return row.Name == scenario.name })
 		if (index < 0) != (scenario.execution == "") || index >= 0 && rows[index].Execution != scenario.execution {
 			t.Errorf("%+v gives command index %d and catalog %+v", scenario, index, rows)

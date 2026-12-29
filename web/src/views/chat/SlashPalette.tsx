@@ -21,9 +21,9 @@ export type SlashProps = {
   rows: Command[]; active: number; onHover: (i: number) => void; onPick: (row: Command) => void;
   onClose: () => void; within: RefObject<HTMLElement | null>;
 };
-export function SlashPalette({ rows, active, onHover, onPick, onClose, within, groups, renderRow, renderDetail, status, loading, cliLoading }: SlashProps & {
+export function SlashPalette({ rows, active, onHover, onPick, onClose, within, groups, renderRow, renderDetail, status, loading, cliLoading, failed }: SlashProps & {
   groups?: (row: Command) => string; renderRow?: (row: Command, common: PickerButton) => ReactNode;
-  renderDetail?: (row: Command) => ReactNode; status?: ReactNode; loading?: boolean; cliLoading?: boolean;
+  renderDetail?: (row: Command) => ReactNode; status?: ReactNode; loading?: boolean; cliLoading?: boolean; failed?: boolean;
 }) {
   const id = useId();
   useEffect(() => {
@@ -40,8 +40,8 @@ export function SlashPalette({ rows, active, onHover, onPick, onClose, within, g
       label={t(groups ? "chat-slashpalette.label_with_skills" : "chat-slashpalette.label")} moveOnly={Boolean(groups)}
       title={focused && name(focused)} detail={focused && detail(focused)} onHover={onHover} onPick={onPick}
       describedBy={(c, i) => !("skill" in c) && (c.desc || typed(c)) ? `${id}-${i}` : undefined}
-      empty={!rows.length && !loading && <div role="status" className="flex h-10 items-center justify-center text-meta text-ink-3">{t(groups ? "chat-slashpalette.no_match_skills" : "chat-slashpalette.no_match")}</div>}
-      footer={<>{cliLoading && <div role="status" className="px-2.5 py-2 text-meta text-ink-3">{t("chat-slashpalette.loading_cli")}</div>}{status}<div hidden>{rows.map((c, i) => !("skill" in c) && <div key={key(c)} id={`${id}-${i}`}>{detail(c)}</div>)}</div></>}
+      empty={!rows.length && !loading && !failed && <div role="status" className="flex h-10 items-center justify-center text-meta text-ink-3">{t(groups ? "chat-slashpalette.no_match_skills" : "chat-slashpalette.no_match")}</div>}
+      footer={<>{failed && <div role="status" className="px-2.5 py-2 text-meta text-ink-3">{t("chat-slashpalette.load_failed")}</div>}{cliLoading && <div role="status" className="px-2.5 py-2 text-meta text-ink-3">{t("chat-slashpalette.loading_cli")}</div>}{status}<div hidden>{rows.map((c, i) => !("skill" in c) && <div key={key(c)} id={`${id}-${i}`}>{detail(c)}</div>)}</div></>}
       renderRow={(c, common) => renderRow?.(c, common) || (
         <button {...common} className={`relative flex h-9 w-full items-center justify-between gap-3 rounded-control px-2.5 text-left text-sm text-ink [@media(pointer:coarse)]:h-11 ${common["aria-selected"] ? "font-medium" : "font-normal"}`}>
           {c.native && c.desc ? (

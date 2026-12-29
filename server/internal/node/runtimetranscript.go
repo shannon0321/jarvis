@@ -15,7 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime"
-	"github.com/shannon0321/jarvis/server/internal/node/harness/slashcommands"
+
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -389,7 +389,7 @@ func (n *Node) runtimeAgyCall(ctx context.Context, h *runtimeConn, method string
 	call func(string, any) (json.RawMessage, error)) (any, error, bool) {
 	switch method {
 	case "session.send":
-		if len(p.Images) == 0 && agyTerminalWord(p.Text) != "" {
+		if len(p.Images) == 0 && !h.supportsCatalog() && harness.TerminalOnlyCommand(agyAgent, p.Text, nil) {
 			return nil, i18n.Err("node-agy.terminal_only_command"), true
 		}
 	case "session.items", "session.item", "session.image":
@@ -571,17 +571,4 @@ func (n *Node) agyEchoBase(id string) echoAfter {
 	}
 	n.agyEchoed(id, ref.Conversation, h)
 	return echoAfter{seq: h.Seq(), in: echoInTranscript, history: h.History()}
-}
-
-func agyTerminalWord(text string) string {
-	text = strings.TrimSpace(text)
-	if strings.HasPrefix(text, "/") && !strings.ContainsAny(text, "\r\n") {
-		for word := range strings.FieldsSeq(text) {
-			if slashcommands.AgyTerminalCommand(word) {
-				return word
-			}
-			break
-		}
-	}
-	return ""
 }

@@ -1,4 +1,5 @@
 {
+  "load_failed": "Couldn’t load commands. Type / again to retry.",
   "label": "Commands",
   "label_with_skills": "Commands and skills",
   "no_match": "No matching commands",

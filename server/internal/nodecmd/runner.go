@@ -135,10 +135,13 @@ func claudeRunnerConfig(ctx context.Context, rec noderunner.Record, dir, exe str
 		Instance: rec.Instance,
 		State:    filepath.Join(dir, "companions", "claude.json"),
 		IdleTTL:  idlereap.TTL(os.Getenv(idlereap.EnvTTL)),
-		Launchers: func(named string) []claude.LauncherSpec { // the host's, the last it gave while it is away
+		Launchers: func(named, cwd string) []claude.LauncherSpec { // the host's, the last it gave while it is away
 			var out []claude.LauncherSpec
 			err := call(ctx, "runner.launchers", map[string]string{ // before its hello the host knows it by its kind and instance
-				"kind": rec.Kind, "instance": rec.Instance, "launcher": named}, &out)
+				"kind": rec.Kind, "instance": rec.Instance, "launcher": named, "cwd": cwd}, &out)
+			if cwd != "" && err == nil {
+				return out
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if err == nil {

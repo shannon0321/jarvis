@@ -1,4 +1,5 @@
 {
+  "load_failed": "命令加载失败。重新输入 / 以重试。",
   "label": "命令",
   "label_with_skills": "命令和技能",
   "no_match": "没有匹配的命令",

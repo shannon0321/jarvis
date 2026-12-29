@@ -37,7 +37,9 @@ var LauncherSwitchPolicies = []string{"resume", "handoff"}
 type HarnessCapabilities struct {
 	SendWhileBusy string `json:"send_while_busy"`
 	// This target offers a CLI command catalog on the standard slash command channel.
-	SlashCommands            bool     `json:"slash_commands,omitempty"`
+	SlashCommands bool `json:"slash_commands,omitempty"`
+	// The session skills endpoint carries the execution catalog for both commands and typed skills.
+	SessionCatalog           bool     `json:"session_catalog,omitempty"`
 	SupportedPermissionModes []string `json:"supported_permission_modes,omitempty"`
 	DefaultPermissionMode    string   `json:"default_permission_mode,omitempty"`
 	LivePermissionSwitch     *bool    `json:"live_permission_switch,omitempty"`

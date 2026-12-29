@@ -38,6 +38,7 @@ var claudeEngine, _ = harnesspolicy.EngineOf("claude")
 func (wallClock) Now() time.Time { return time.Now().UTC() }
 
 type LauncherSpec struct {
+	SkillFiles                       map[string]string `json:"skill_files,omitempty"`
 	CatalogOnly                      bool
 	Catalog                          []proto.ProviderModel
 	Name, DisplayName, Binary, Model string
@@ -56,7 +57,7 @@ type Config struct {
 	Logf             func(string, ...any)
 	OnUnhandledEvent func(UnhandledEvent)
 	TicketIssuer     func(sessionID string) (ticket string, mcpConfigPath string, err error)
-	Launchers        func(named string) []LauncherSpec // those the host lists, with named when it knows it
+	Launchers        func(named, cwd string) []LauncherSpec // those the host lists, with named when it knows it
 	Transcript       func(string) string
 	Instance         string
 	ControlTimeout   time.Duration
@@ -200,13 +201,13 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	closed := make(chan error, 1)
 	go func() { closed <- peer.Serve(ctx, conn) }()
 	caps := map[string]any{
-		"tool_preparation": c.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{ResumeExisting: true}),
+		"session_catalog": true, "tool_preparation": c.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{ResumeExisting: true}),
 	}
 	for _, cap := range []string{"start", "send", "interrupt", "interrupt_queue", "rename", "close", "fork", "rewind", "archive", "readonly", "modes", "model", "models", "history", "check"} {
 		caps[cap] = true
 	}
 	var launchers []map[string]any
-	for _, l := range r.launchers("") {
+	for _, l := range r.launchers("", "") {
 		launchers = append(launchers, map[string]any{"name": l.Name, "display_name": l.DisplayName,
 			"agent": "claude", "model": l.Model, "models": l.Models, "prompt_optional": true})
 	}
@@ -223,15 +224,16 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	}
 }
 
-func (r *Runtime) launchers(named string) []LauncherSpec {
+func (r *Runtime) launchers(named, cwd string) []LauncherSpec {
 	if r.cfg.Launchers != nil {
-		return r.cfg.Launchers(named)
+		return r.cfg.Launchers(named, cwd)
 	}
 	return []LauncherSpec{{Name: "claude", Binary: "claude"}}
 }
 
-func (r *Runtime) launcher(name string) (LauncherSpec, error) {
-	for _, l := range r.launchers(name) {
+func (r *Runtime) launcher(name string) (LauncherSpec, error) { return r.launcherFor(name, "") }
+func (r *Runtime) launcherFor(name, cwd string) (LauncherSpec, error) {
+	for _, l := range r.launchers(name, cwd) {
 		if name == "" || l.Name == name {
 			l.Binary = cmp.Or(l.Binary, "claude")
 			return l, nil
@@ -330,6 +332,8 @@ func (c *connection) publish() {
 }
 
 type params struct {
+	Skills []proto.RuntimeSkill `json:"selected_skills"`
+
 	ContextBinding   *proto.LaunchBinding `json:"context_binding"`
 	CancelQueued     bool                 `json:"cancel_queued"`
 	WaitForIdle      bool                 `json:"wait_for_idle"`
@@ -415,6 +419,15 @@ func (c *connection) request(ctx context.Context, method string, raw json.RawMes
 		return nil, refuse("not_found")
 	}
 	switch method {
+	case proto.MethodSessionCatalog:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		var menu proto.RuntimeCatalog
+		if s.worker != nil {
+			menu.Commands = s.worker.commands
+			return menu, s.worker.catalogErr
+		}
+		return menu, nil
 	case proto.MethodRuntimeInputPermission:
 		s.mu.Lock()
 		defer s.mu.Unlock()

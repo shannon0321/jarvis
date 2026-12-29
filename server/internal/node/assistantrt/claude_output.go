@@ -16,7 +16,7 @@ type ClaudeOutput interface {
 	ShellReady()
 	Started()
 	InvalidInventory()
-	Init(version string, tools []string)
+	Init(version string, tools, commands []string)
 	Compacted(proto.ContextBoundary)
 	Tasks(json.RawMessage)
 	Control(ControlResponse)
@@ -40,6 +40,7 @@ type claudeEvent struct {
 	Type     string          `json:"type"`
 	Subtype  string          `json:"subtype"`
 	Tasks    json.RawMessage `json:"tasks"`
+	Commands []string        `json:"slash_commands"`
 	Tools    []string        `json:"tools"`
 	Version  string          `json:"claude_code_version"`
 	Response ControlResponse `json:"response"`
@@ -104,7 +105,7 @@ func ReadClaudeOutput(r io.Reader, shellReady string, out ClaudeOutput) error {
 		case "system":
 			switch ev.Subtype {
 			case "init":
-				out.Init(ev.Version, ev.Tools)
+				out.Init(ev.Version, ev.Tools, ev.Commands)
 			case "compact_boundary":
 				if ev.ParentToolUseID == nil && !ev.Replay {
 					out.Compacted(proto.ContextBoundary{Source: "system.compact_boundary", Trigger: ev.Compact.Trigger, PreTokens: ev.Compact.Pre, PostTokens: ev.Compact.Post})

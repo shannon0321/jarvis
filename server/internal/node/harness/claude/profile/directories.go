@@ -127,3 +127,18 @@ func PrivateDirectory(root, dir string, userDirs ...string) bool {
 	}
 	return true
 }
+
+// SkillDirectory follows the observed terminal or the launcher's own environment.
+// Only the built-in launcher inherits the node's configured start directory.
+func SkillDirectory(home, launcher, observed string, env map[string]string, start *string, defaultDir string) string {
+	if observed != "" {
+		return Directory(home, observed)
+	}
+	if dir := proto.ExpandHome(env["CLAUDE_CONFIG_DIR"], home); dir != "" {
+		return dir
+	}
+	if launcher == "claude" && start != nil && *start != "" {
+		return proto.ExpandHome(*start, home)
+	}
+	return defaultDir
+}

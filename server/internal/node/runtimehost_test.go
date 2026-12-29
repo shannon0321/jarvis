@@ -235,7 +235,7 @@ func TestClaudeCompanionUsesConfiguredLaunchers(t *testing.T) {
 	n.setManaged([]proto.ManagedLauncher{{Name: "claude-managed", Model: "configured-model"}})
 
 	specs := map[string]claude.LauncherSpec{}
-	for _, spec := range host.launchersOf("claude", "") {
+	for _, spec := range host.launchersOf("claude", "", "") {
 		specs[spec.Name] = spec
 	}
 	managed := specs["claude-managed"]

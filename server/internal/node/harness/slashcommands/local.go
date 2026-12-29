@@ -21,13 +21,12 @@ func ClaudeCommands(cwd, profile, home string) []proto.SlashCommand {
 	return append(rows, markdownCommands(filepath.Join(profile, "commands"))...)
 }
 
-func ClaudeSkills(cwd, profile, home string) ([]assistantskills.Entry, error) {
+func ClaudeProjectRoots(cwd, home string) []assistantskills.Root {
 	var roots []assistantskills.Root
 	for dir := range projectParents(cwd, home) {
 		roots = append(roots, assistantskills.Root{Path: filepath.Join(dir, ".claude", "skills"), Source: "project"})
 	}
-	roots = append(roots, assistantskills.Root{Path: filepath.Join(profile, "skills"), Source: "user"})
-	return assistantskills.LocalCatalog(roots)
+	return roots
 }
 
 func projectParents(cwd, home string) iter.Seq[string] {

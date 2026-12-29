@@ -179,7 +179,7 @@ func launchedBy(t *testing.T, launcher *launcherFake, configure ...func(*Config)
 		}
 	}
 	cfg := Config{Spawner: launcher, ControlTimeout: time.Second,
-		Launchers: func(string) []LauncherSpec { return []LauncherSpec{{Name: "wrapped", Binary: "launcher"}} },
+		Launchers: func(string, string) []LauncherSpec { return []LauncherSpec{{Name: "wrapped", Binary: "launcher"}} },
 		Logf: func(format string, args ...any) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -473,7 +473,7 @@ func TestACleanRetryStartsAFailedLauncherAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := launchedBy(t, &launcherFake{}, func(cfg *Config) {
 			cfg.State = filepath.Join(root, "companions", "claude.json")
-			cfg.Launchers = func(string) []LauncherSpec {
+			cfg.Launchers = func(string, string) []LauncherSpec {
 				return []LauncherSpec{{Name: "wrapped", Binary: "launcher", Model: "example", CatalogOnly: true, Catalog: []proto.ProviderModel{{ID: "example"}}}}
 			}
 		})
@@ -497,7 +497,7 @@ func TestAFailedResumeKeepsTheLauncherItHad(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := launchedBy(t, &launcherFake{}, func(cfg *Config) {
 			cfg.State = state
-			cfg.Launchers = func(string) []LauncherSpec {
+			cfg.Launchers = func(string, string) []LauncherSpec {
 				return []LauncherSpec{{Name: "wrapped", Binary: "launcher"}, {Name: "other", Binary: "launcher"}}
 			}
 		})

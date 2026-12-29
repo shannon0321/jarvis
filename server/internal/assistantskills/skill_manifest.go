@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
-
 	"gopkg.in/yaml.v3"
 )
 
@@ -38,12 +37,12 @@ func windowsReserved(s string) bool {
 	return suffix != base && strings.Contains("0123456789¹²³", suffix) && len([]rune(suffix)) == 1
 }
 
-func safeImportName(s string) bool {
+// ValidName says whether the importer takes name as a skill's name (and so its directory's): lowercase letters and
+// digits in words joined by single hyphens, at most 64 bytes, and no name Windows reserves.
+func ValidName(s string) bool {
 	return len(s) <= 64 && importName.MatchString(s) && !windowsReserved(s)
 }
 
-// ValidName says whether the importer takes name as a skill's name (and so its directory's): lowercase letters and
-// digits in words joined by single hyphens, at most 64 bytes, and no name Windows reserves.
 type importContextReader struct {
 	ctx context.Context
 	r   io.Reader
@@ -106,7 +105,7 @@ func importMetadata(b []byte) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if !safeImportName(name) {
+	if !ValidName(name) {
 		return "", "", importErr("skill_name_unsafe")
 	}
 	if len(desc) > 4096 {

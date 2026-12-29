@@ -572,3 +572,36 @@ it("keeps the selected local file when skills arrive after several @ edits", asy
   key("Enter");
   expect(box().value).toBe("@review.txt ");
 });
+
+it.each(["agy", "codex", "claude-wrapped"])("loads one %s session catalog and sends the selected skill reference", async (launcher) => {
+  const skill = { id: "bound", name: "design-principles", description: "Review a design", source: "user" };
+  const target = { machine: "computer", session: "chat", launcher };
+  const mention = { ...source, skills: { ...source.skills!, commands: true, agent: true, environment: launcher } };
+  api.mockResolvedValueOnce({ catalog_version: 1, skills: [skill], complete: true, commands: [
+    { name: "/compact", description: "Compact context", source: "builtin", execution: "prompt" },
+  ] });
+  act(() => root.render(<Composer draftKey="skill-test" mention={mention} machineId="computer" slashTarget={{ ...target, source: mention.skills }} placeholder="" commands={[]} onSend={onSend} />));
+  await type("/");
+  expect(options().map((o) => o.textContent)).toEqual([expect.stringContaining("/compact")]);
+  await type("/design");
+  expect(options().map((o) => o.textContent)).toEqual([expect.stringContaining(skill.name)]);
+  expect(api.mock.calls.map(([path]) => path)).toEqual(["/sessions/computer/chat/skills"]);
+  key("Enter");
+  expect(getContexts("skill-test")[0].attrs?.ref).toBe(skill.id);
+  await type("Review");
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!.click());
+  expect(onSend.mock.calls[0][0].text).toContain('ref="bound"');
+});
+
+it("keeps a failed session catalog visible and retries on reopening", async () => {
+  const target = { machine: "computer", session: "chat" };
+  const mention = { ...source, skills: { ...source.skills!, commands: true, agent: true } };
+  api.mockRejectedValueOnce(new Error("offline"));
+  act(() => root.render(<Composer draftKey="skill-test" mention={mention} machineId="computer" slashTarget={{ ...target, source: mention.skills }} placeholder="" commands={[]} onSend={onSend} />));
+  await type("/");
+  expect(host.textContent).toContain(t("chat-slashpalette.load_failed"));
+  await type("");
+  await type("/review");
+  expect(options()).toHaveLength(2);
+  expect(api).toHaveBeenCalledTimes(2);
+});

@@ -673,7 +673,8 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 		map[string]any{"/type": "interactive_terminals", "/terminals/0/machine_id": "m1", "/terminals/0/waiting": true,
 			"/terminals/0/terminal_url": "/s/m1/s1?view=term", "/terminals/0/hint": "one-time code"},
 		"server/internal/assistant/terminalwait/terminalwait.go: Terminal", "server/internal/assistantwire/interactive_terminals.go")
-	typed := proto.Session{MachineID: "m1", SessionID: "typed", UpdatedAt: now,
+	typed := proto.Session{MachineID: "m1", SessionID: "typed", UpdatedAt: now, SourceKind: proto.SourceRuntime,
+		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Harness: &proto.HarnessCapabilities{SendWhileBusy: proto.SendWhileBusyNativeSteer, SlashCommands: true, SessionCatalog: true, ModelSwitchPolicy: proto.ModelSwitchPolicyNextTurn}},
 		Facets: &proto.SessionFacets{
 			TurnPhase: proto.TurnPhaseThinking, TurnThinkingPreview: "Reviewing the example",
 			Plan: &proto.SessionPlan{At: now, Entries: []proto.PlanEntry{{ID: "check", Title: "Review the example", Status: proto.PlanEntryStatusCompleted}}},
@@ -719,7 +720,8 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	responding.Facets.ContextTelemetry = &reading
 	add("sessions", "session_turn_facets", "Sessions relay their foreground turn phases, typed checklist, context meter, and subagent state.",
 		"sessions", httpJSON(map[string]any{"sessions": []proto.Session{typed, responding}}),
-		map[string]any{"/sessions/0/facets/plan/entries/0/status": "completed", "/sessions/0/facets/context/used": 250,
+		map[string]any{"/sessions/0/capabilities/harness/session_catalog": true,
+			"/sessions/0/facets/plan/entries/0/status": "completed", "/sessions/0/facets/context/used": 250,
 			"/sessions/0/facets/context/compacting": true, "/sessions/0/facets/context/cache_read_tokens": 40,
 			"/sessions/0/facets/context_telemetry/reasoning_tokens": 0, "/sessions/0/facets/context_telemetry/segments/0/exact": true,
 			"/sessions/0/facets/context_telemetry/segments/1/allocation": "deferred", "/sessions/0/facets/context_telemetry/segments/1/item_count": 1,

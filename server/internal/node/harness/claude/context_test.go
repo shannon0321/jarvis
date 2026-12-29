@@ -69,7 +69,7 @@ const summarizingInit = `{"type":"system","subtype":"init","model":"claude-opus-
 func TestClaudeIdleManagedWindowWithoutSummarySupport(t *testing.T) {
 	t.Parallel()
 	f := connect(t, func(c *Config) {
-		c.Launchers = func(string) []LauncherSpec {
+		c.Launchers = func(string, string) []LauncherSpec {
 			return []LauncherSpec{{Name: "wrapped", Binary: "launcher", Catalog: []proto.ProviderModel{{ID: "fixture", ContextWindow: 512000}}}}
 		}
 	})
@@ -90,10 +90,16 @@ func TestClaudeIdleStartReadsContextFromInitializeBeforeAnyTurn(t *testing.T) {
 	f := catalogFixture(t, func(c *Config) {
 		child := c.Spawner.(spawnFake)
 		child.version = "2.1.358"
+		child.menu = `,"commands":[{"name":"review"}]`
 		c.Spawner = child
 	})
 	_ = take(t, f.ctx, f.hello)
 	p := f.start(t, "", nil)
+	var catalog proto.RuntimeCatalog
+	f.call(t, proto.MethodSessionCatalog, map[string]string{"session_id": sid}, &catalog)
+	if len(catalog.Commands) != 1 || catalog.Commands[0].Name != "review" {
+		t.Fatalf("commands before the first turn: %+v", catalog.Commands)
+	}
 	row := waitRow(t, f, func(row proto.Session) bool { return !row.Starting })
 	if got := contextpolicy.Project(row); got.ContextWindow != 512000 || got.LimitTokens != 0 || got.UsedTokens != nil {
 		t.Fatalf("declared window before the summary = %+v", got)

@@ -99,6 +99,7 @@ type assistantProc struct {
 	settingsMu sync.Mutex // serializes settings until their control responses arrive
 
 	mu          sync.Mutex
+	commands    []proto.SlashCommand
 	mode        string // permission mode / effort level acknowledged by Claude (modes.go)
 	effort      string
 	model       modelExecution
@@ -856,6 +857,13 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		turnPrefix, commit = n.turnContext(id, <-contextReady)
 	}
 	if p.agent == "codex" {
+		if execution.IsMain && len(selected) == 0 && codexCompactCommand(text, images) {
+			if err := assistantCanCompact(p); err != nil {
+				return "", err
+			}
+			handedOver = true
+			return id, n.compactAssistantProc(ctx, p)
+		}
 		p.mu.Lock()
 		wasBusy := p.busy
 		p.busy = true
@@ -979,7 +987,7 @@ func (o claudeAssistantOutput) ShellReady() {
 	n.logf("assistant %s: shell initialization completed elapsed_ms=%d", short(p.id), time.Since(p.born).Milliseconds())
 }
 
-func (o claudeAssistantOutput) Init(version string, tools []string) {
+func (o claudeAssistantOutput) Init(version string, tools, commands []string) {
 	n, p := o.process.ownerOr(o.startedBy), o.process
 	// Claude Code prints its init as each turn starts (measured on 2.1.322), before the model is asked: the
 	// first one in the turn of the message that started the process, which made it busy already. A later one
@@ -988,6 +996,9 @@ func (o claudeAssistantOutput) Init(version string, tools []string) {
 	// token seconds later: a restart in between would kill the turn. A compaction's init comes right before its
 	// end (the compaction is work of its own: workingLocked).
 	p.mu.Lock()
+	if commands != nil {
+		p.commands = claudecontext.CommandMenu{Names: commands}.Rows()
+	}
 	if version != "" {
 		p.claudeVersion = version
 		if !claudecontext.HasContextUsage(version) {

@@ -21,7 +21,7 @@ func TestClaudeIdleRetiresAndResumesAfterTheOldWorkerExits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		processes := make(chan *childFake, 4)
 		r := NewRuntime(Config{State: state, Clock: fakeClock{}, Spawner: spawnFake{started: processes},
-			Launchers: func(string) []LauncherSpec { return []LauncherSpec{{Name: "fixture", Binary: "claude"}} }})
+			Launchers: func(string, string) []LauncherSpec { return []LauncherSpec{{Name: "fixture", Binary: "claude"}} }})
 		c := r.newConnection(t.Context())
 		s := r.newSession(launch{ID: sid, ResumeID: sid, Launcher: "fixture", Cwd: "/fixture"})
 		r.sessions[sid] = s
@@ -269,7 +269,7 @@ func TestClaudeIdleUsesLiveTimerReceipts(t *testing.T) {
 				clock := &idleTestClock{}
 				clock.Set(start)
 				r := NewRuntime(Config{Clock: clock, Spawner: spawnFake{started: processes},
-					Launchers: func(string) []LauncherSpec { return []LauncherSpec{{Name: "fixture", Binary: "claude"}} }})
+					Launchers: func(string, string) []LauncherSpec { return []LauncherSpec{{Name: "fixture", Binary: "claude"}} }})
 				c := r.newConnection(t.Context())
 				s := r.newSession(launch{ID: sid, ResumeID: sid, Launcher: "fixture", Cwd: "/fixture"})
 				r.sessions[sid] = s
@@ -367,7 +367,7 @@ func TestASessionWithoutItsProcessHasNoWorkLeft(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				processes := make(chan *childFake, 1)
 				r := NewRuntime(Config{Clock: fakeClock{}, Spawner: spawnFake{started: processes},
-					Launchers: func(string) []LauncherSpec { return []LauncherSpec{{Name: "fixture", Binary: "claude"}} }})
+					Launchers: func(string, string) []LauncherSpec { return []LauncherSpec{{Name: "fixture", Binary: "claude"}} }})
 				c := r.newConnection(t.Context())
 				s := r.newSession(launch{ID: sid, ResumeID: sid, Launcher: "fixture", Cwd: "/fixture"})
 				r.sessions[sid] = s

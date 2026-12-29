@@ -276,9 +276,9 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 // its hello by its instance and its process.
 func (rh *RuntimeHost) runnerRequest(ctx context.Context, h *runtimeConn, method string, params json.RawMessage) (any, error) {
 	var p struct {
-		Kind, Instance, Op, Launcher, Model, DB, Query string
-		SessionID                                      string `json:"session_id"`
-		Name                                           string `json:"name"`
+		Kind, Instance, Op, Launcher, Model, DB, Query, Cwd string
+		SessionID                                           string `json:"session_id"`
+		Name                                                string `json:"name"`
 	}
 	rec := h.runnerRecord()
 	if json.Unmarshal(params, &p) == nil && rec == nil {
@@ -291,7 +291,7 @@ func (rh *RuntimeHost) runnerRequest(ctx context.Context, h *runtimeConn, method
 		profile, ok := rh.appServerProfile(rec.Kind, p.Name)
 		return map[string]any{"profile": profile, "ok": ok}, nil
 	case method == "runner.launchers":
-		return rh.launchersOf(rec.Kind, p.Launcher), nil
+		return rh.launchersOf(rec.Kind, p.Launcher, p.Cwd), nil
 	case method == "runner.transcript" && rh.current() != nil:
 		return rh.current().claudeTranscript(p.SessionID, true), nil
 	case method == "runner.agy":

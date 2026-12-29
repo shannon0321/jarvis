@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -55,6 +56,9 @@ func (execSpawner) Spawn(ctx context.Context, spec LaunchSpec) (Process, error) 
 }
 
 type worker struct {
+	catalogErr error
+
+	commands  []proto.SlashCommand // guarded by the session mutex
 	used      idlereap.Stamp
 	wakeAt    time.Time // guarded by the session mutex
 	cron      bool      // guarded by the session mutex
@@ -170,7 +174,11 @@ func (w *worker) acknowledge(res controlResponse) {
 }
 
 func (r *Runtime) launch(ctx context.Context, row launch, persistent bool) (*worker, error) {
-	l, err := r.launcher(row.Launcher)
+	var workspace string
+	if persistent && !row.Isolated {
+		workspace = row.Cwd
+	}
+	l, err := r.launcherFor(row.Launcher, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -255,14 +263,33 @@ func (r *Runtime) launch(ctx context.Context, row launch, persistent bool) (*wor
 		}
 		spec.Env = append(spec.Env, "PERSONA_SESSION_TOOL_TICKET="+ticket, "PERSONA_SESSION_ID="+row.ID)
 	}
+	plugin, pluginErr := userSkillPlugin(r.policyRoot(), l.SkillFiles)
+	if pluginErr != nil {
+		r.cfg.Logf("claude: user skill catalog: %v", pluginErr)
+	}
+	if plugin != "" {
+		spec.Args = append(spec.Args, "--plugin-dir", plugin)
+	}
 	processCtx, cancel := context.WithCancel(ctx)
 	proc, err := r.cfg.Spawner.Spawn(processCtx, spec)
 	if err != nil {
 		cancel()
+		if plugin != "" {
+			_ = os.RemoveAll(plugin)
+		}
 		return nil, err
 	}
-	w := &worker{matcher: matcher, limits: limits, proc: proc, stderr: stderr, ctx: processCtx, cancel: cancel, forget: r.recordWorker(row.ID, proc), born: r.cfg.Clock.Now(), done: make(chan struct{}),
-		writeGate: make(chan struct{}, 1), acks: make(map[string]chan controlResponse)}
+	forget := r.recordWorker(row.ID, proc)
+	w := &worker{
+		catalogErr: pluginErr, matcher: matcher, limits: limits, proc: proc, stderr: stderr, ctx: processCtx, cancel: cancel,
+		forget: func() {
+			forget()
+			if plugin != "" {
+				_ = os.RemoveAll(plugin)
+			}
+		},
+		born: r.cfg.Clock.Now(), done: make(chan struct{}), writeGate: make(chan struct{}, 1), acks: make(map[string]chan controlResponse),
+	}
 	w.used.Touch(r.cfg.Clock.Now())
 	return w, nil
 }

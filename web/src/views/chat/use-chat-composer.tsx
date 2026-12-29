@@ -31,14 +31,15 @@ export function useChatComposer(mid: string, sid: string, options: {
   const skillLauncher = usePickedLauncher(conversationKey(mid, sid));
   const assistantLauncher = useStore((s) => isMain ? s.assistant?.launcher : undefined);
   const skillManager = useStore((s) => session?.manager ?? s.machines.find((m) => m.id === mid)?.manager) ?? shownManager;
-  const skillEnvironment = JSON.stringify([session?.launcher, session?.model_pick, session?.pending_switch, session?.source_kind, assistantLauncher]);
+  const catalog = isMain || session?.capabilities?.harness?.session_catalog === true;
+  const skillEnvironment = JSON.stringify([catalog, session?.launcher, session?.model_pick, session?.pending_switch, session?.source_kind, assistantLauncher]);
   const mention = useMemo(() => ({ cwd: session?.cwd, self: draftKey, files: () => chatFiles(items.current), workspaces: isMain,
     repositories: isMain ? skillManager : undefined,
-    skills: { manager: skillManager, session: sid, launcher: isMain ? skillLauncher : undefined, environment: skillEnvironment, agent: !isMain },
-  }), [session?.cwd, skillManager, draftKey, isMain, sid, skillLauncher, skillEnvironment]);
+    skills: { commands: catalog, manager: skillManager, session: sid, launcher: isMain ? skillLauncher : undefined, environment: skillEnvironment, agent: !isMain },
+  }), [session?.cwd, skillManager, draftKey, isMain, sid, skillLauncher, skillEnvironment, catalog]);
   const steerWhileBusy = maySteerSession(session);
   const slashTarget = !isMain && sessionOffersSlash(session) && mid && sid
-    ? { machine: mid, session: sid, cwd: session?.cwd, launcher: session?.launcher } : undefined;
+    ? { machine: mid, session: sid, source: mention.skills, cwd: session?.cwd, launcher: session?.launcher } : undefined;
   // the main conversation's /clear (#5095, lib/main-clear.ts) and every Persona conversation's /permissions
   // /workflows opens this page's side panel: a chat drawn inside a panel (the Team panel's worker) does not offer it
   const commands = useMemo(

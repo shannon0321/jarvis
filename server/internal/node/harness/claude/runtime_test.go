@@ -82,7 +82,7 @@ func testWrappedCatalog(t *testing.T) {
 func TestModelCatalogUsesTheConfiguredDefaultWhenTheCLIStalls(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		started := make(chan *childFake, 1)
-		r := NewRuntime(Config{Spawner: spawnFake{started: started}, Launchers: func(string) []LauncherSpec {
+		r := NewRuntime(Config{Spawner: spawnFake{started: started}, Launchers: func(string, string) []LauncherSpec {
 			return []LauncherSpec{{Name: "configured", Model: "example-model"}}
 		}})
 		c := &connection{Runtime: r, ctx: t.Context()}
@@ -172,6 +172,7 @@ func testSlowSupervisorInitialize(t *testing.T) {
 func (fakeClock) Now() time.Time { return time.Unix(126, 0).UTC() }
 
 type spawnFake struct {
+	menu      string
 	started   chan *childFake
 	version   string
 	readDelay time.Duration
@@ -201,7 +202,7 @@ func (f spawnFake) Spawn(_ context.Context, spec LaunchSpec) (Process, error) {
 		sc := bufio.NewScanner(in)
 		for sc.Scan() {
 			if bytes.Contains(sc.Bytes(), []byte(`"request_id":"`+handshake+`"`)) {
-				_, _ = fmt.Fprintf(out, `{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{"claude_code_version":%q}}}`+"\n", handshake, f.version)
+				_, _ = fmt.Fprintf(out, `{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{"claude_code_version":%q%s}}}`+"\n", handshake, f.version, f.menu)
 				continue
 			}
 			to := p.received
@@ -282,7 +283,7 @@ func connect(t *testing.T, configure ...func(*Config)) fixture {
 	}
 	f.peer.OnEvent = func(kind string, raw json.RawMessage) { f.events <- pushEvent{kind, bytes.Clone(raw)} }
 	cfg := Config{Spawner: spawnFake{started: f.process}, Clock: fakeClock{}, ControlTimeout: time.Second,
-		Launchers: func(string) []LauncherSpec {
+		Launchers: func(string, string) []LauncherSpec {
 			return []LauncherSpec{{Name: "wrapped", Binary: "launcher", Args: []string{"--", "claude"}, Env: []string{"EXAMPLE_MODE=test"}}}
 		},
 		TicketIssuer:     func(id string) (string, string, error) { return "fixture-ticket", "mcp/" + id + ".json", nil },

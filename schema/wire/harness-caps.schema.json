@@ -46,6 +46,10 @@
           "type": "boolean",
           "description": "This target offers a CLI command catalog on the standard slash command channel."
         },
+        "session_catalog": {
+          "type": "boolean",
+          "description": "The session skills endpoint carries the execution catalog for both commands and typed skills."
+        },
         "supported_permission_modes": {
           "type": "array",
           "items": {

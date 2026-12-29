@@ -21,6 +21,7 @@ import (
 )
 
 type envelope struct {
+	CommandMenu
 	Type                   string          `json:"type"`
 	Subtype                string          `json:"subtype"`
 	UUID                   string          `json:"uuid"`
@@ -866,6 +867,9 @@ func (d *decoder) system(child string, e envelope, line []byte) (bool, string) {
 	s := d.s
 	switch e.Subtype {
 	case "init":
+		if child == "" && d.w != nil && (e.Names != nil || e.Commands != nil) {
+			d.w.commands = e.CommandMenu.Rows()
+		}
 		if child == "" && validUUID(e.SessionID) && e.SessionID != s.transcript() {
 			s.launch.NativeID = e.SessionID
 			s.startReading()

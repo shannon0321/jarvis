@@ -16,7 +16,7 @@ import (
 
 func catalogFixture(t *testing.T, config func(*Config)) fixture {
 	return connect(t, func(c *Config) {
-		c.Launchers = func(string) []LauncherSpec {
+		c.Launchers = func(string, string) []LauncherSpec {
 			return []LauncherSpec{{Name: "wrapped", Binary: "launcher", Model: "sonnet", CatalogOnly: true, Catalog: []proto.ProviderModel{
 				{ID: "sonnet", ContextWindow: 512000, MaxOutputTokens: 32000, Efforts: []string{"high"}},
 				{ID: "example-long", ContextWindow: 936000, MaxOutputTokens: 32000, NoEffort: true},

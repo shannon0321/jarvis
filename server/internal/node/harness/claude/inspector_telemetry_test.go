@@ -132,7 +132,7 @@ func TestClaudeLiveActivityParallelToolsAndSubagentLastToolSummary(t *testing.T)
 func TestClaudeSetContextPreservesSegmentsAndCompactThresholdAcrossTurns(t *testing.T) {
 	t.Parallel()
 	f := connect(t, func(cfg *Config) {
-		cfg.Launchers = func(string) []LauncherSpec {
+		cfg.Launchers = func(string, string) []LauncherSpec {
 			return []LauncherSpec{{Name: "wrapped", Binary: "launcher", CatalogOnly: true,
 				Catalog: []proto.ProviderModel{{ID: "sonnet", ContextWindow: 900000, Efforts: []string{"high"}}}}}
 		}

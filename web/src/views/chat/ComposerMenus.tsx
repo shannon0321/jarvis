@@ -2,7 +2,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type Keybo
 import { useQuickPrompts } from "../../lib/extension-declared";
 import { promptCommands, type ComposerCommand as Command } from "../../lib/extension-prompts";
 import { useSavedPromptRows } from "../../lib/saved-prompt-rows";
-import { cliSlashRows, slashQuery, useCLISlashCommands, type SlashTarget } from "../../lib/cli-slash-commands";
+import { cliSlashRows, commandSource, rememberCommands, slashQuery, type SlashTarget } from "../../lib/cli-slash-commands";
 import { LOOP_TEXT, loopHint } from "../../lib/loop-command";
 import { composerEntryDrop, droppedEntry } from "../../lib/entry-drag";
 import { uuid } from "../../lib/format";
@@ -22,7 +22,7 @@ import type { ImeState } from "../../lib/ime";
 import type { ComposerPanelHandle, MentionRow, MentionSource, PanelPick } from "./ComposerPanel";
 import type { PlanMode } from "./conversation-permission";
 import type { ComposerPrompt } from "./use-composer-draft";
-import type { CatalogMemory } from "./useSkillCatalog";
+import { useSkillCatalog, type CatalogMemory } from "./useSkillCatalog";
 import type { SlashPaletteInput } from "./SlashSkillView";
 import { OverlayBoundary } from "../../ui/LazyOverlay";
 
@@ -85,11 +85,18 @@ export function useComposerMenus({
   // your saved prompts (#7329) after the chat's own commands, read once a box has the focus or a "/"
   const savedPrompts = useSavedPromptRows(focused || draft.startsWith("/"));
   const query = dismissed ? null : slashQuery(draft);
+  const source = slashTarget ? commandSource(slashTarget) : mention?.skills;
   const nativeTarget = Boolean(slashTarget);
-  const { rows: native, loading: slashLoading } = useCLISlashCommands(slashTarget, !disabled && query !== null && !composing);
+  const slashSkillActive = Boolean(mention?.skills) && hasSlashSkillQuery(query);
+  const readCatalog = !disabled && !composing && query !== null && (source?.commands || slashSkillActive);
+  const { catalog, status } = useSkillCatalog(source, machineId ?? slashTarget?.machine, mention?.cwd, catalogMemory, readCatalog);
+  const native = catalog?.commands;
+  useEffect(() => {
+    if (slashTarget && readCatalog) rememberCommands(slashTarget, native);
+  }, [slashTarget, readCatalog, native]);
   const allCommands = useMemo(() => {
     const existing = new Map(commands.map((row) => [row.word, row]));
-    const cli = cliSlashRows(native).map((row) => {
+    const cli = cliSlashRows(native ?? []).map((row) => {
       const action = existing.get(row.word);
       existing.delete(row.word);
       return { ...row, confirm: action?.confirm ?? (row.word === "/clear" ? t("chat-composer.cmd_clear_confirm") : undefined) };
@@ -97,10 +104,8 @@ export function useComposerMenus({
     const actions = Array.from(existing.values()).filter((row) => !nativeTarget || !row.agent || row.word === "/model");
     return [...cli, ...actions, ...savedPrompts, ...promptCommands(quickPrompts)];
   }, [commands, native, savedPrompts, quickPrompts, nativeTarget]);
-  // A /loop draft gets a line under the box saying what it will do (only where the menu offers /loop: Claude agents).
+  // Describe a loop only where the session supports it.
   const loop = allCommands.some((c) => c.text === LOOP_TEXT) ? loopHint(draft) : null;
-  // Keep bare "/" focused on commands; a non-empty "/<keyword>" also matches against the active skill catalog.
-  const slashSkillActive = !slashTarget && Boolean(mention?.skills) && hasSlashSkillQuery(query);
   // Keep an open menu through composition without opening one over the IME candidates.
   const menusShown = useRef({ slash: false, at: false });
   const slashOpen = !disabled && query !== null && (allCommands.length > 0 || slashSkillActive || nativeTarget) && (!composing || menusShown.current.slash);
@@ -297,7 +302,7 @@ export function useComposerMenus({
   };
   const slash: SlashPaletteInput | null = slashOpen ? {
     rows, active, onHover: setActive, onPick: pick, onClose: closeSlash,
-    query, source: mention, machineId, within, memory: catalogMemory, ime: tracker,
+    query, source: mention, skills: catalog?.skills, within, status, ime: tracker,
   } : null;
   return {
     loop, menuOpen: slashOpen || mOpen, plusOpen, togglePlus, trackCaret, setCaret,
@@ -305,7 +310,7 @@ export function useComposerMenus({
     dismiss: () => setDismissed(true),
     reopen: () => setDismissed(false),
     panels: {
-      slash, slashSkillActive, slashLoading,
+      slash, slashSkillActive,
       mention, machineId, planMode, skillEnvironment, catalogMemory, panel, token, closePlus, pickPanel,
       plusOpen: plusOpen && !disabled,
       attach: disabled || editor ? undefined : machineId ? "files" as const : "images" as const,
@@ -314,12 +319,12 @@ export function useComposerMenus({
 }
 
 export function ComposerMenus({
-  slash, slashSkillActive, slashLoading, mention, machineId, planMode, skillEnvironment, catalogMemory,
+  slash, slashSkillActive, mention, machineId, planMode, skillEnvironment, catalogMemory,
   panel, token, closePlus, pickPanel, plusOpen, attach,
 }: ReturnType<typeof useComposerMenus>["panels"]) {
   const MentionPanel = mention?.workspaces || mention?.repositories ? AssistantComposerPanel : ComposerPanel;
   const commandPalette = (props: SlashPaletteInput) => (
-    <SlashPalette {...props} loading={slashLoading} cliLoading={slashLoading} active={Math.min(props.active, Math.max(props.rows.length - 1, 0))} />
+    <SlashPalette {...props} loading={props.status === "loading"} cliLoading={props.status === "loading"} failed={props.status === "error"} active={Math.min(props.active, Math.max(props.rows.length - 1, 0))} />
   );
   return (
     <>

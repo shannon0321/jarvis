@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,8 +16,12 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/claudeplugin"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
+	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/skillscope"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/slashcommands"
+	"github.com/shannon0321/jarvis/server/internal/pathutil"
 )
 
 // The agents Persona starts get Persona's skills (persona-office, #1300) as a plugin in the node's own directory,
@@ -215,4 +220,68 @@ func (c *claudeVersionCache) clearLocked() {
 		_ = os.Remove(c.file)
 	}
 	c.v, c.at = "", time.Now()
+}
+
+// claudeSkillProfile resolves the same launcher boundary for plugin creation,
+// discovery and delivery. A private launch policy takes precedence over shell defaults.
+func (n *Node) claudeSkillProfile(ctx context.Context, launcher, profile string) (string, error) {
+	dir, err := launchpolicy.ClaudeDirectory(n.dir, launcher)
+	if err != nil || dir != "" {
+		return dir, err
+	}
+	probe, err := n.keptProbe(ctx, launcher)
+	if err != nil && !errors.Is(err, errProbeUnseen) {
+		return "", err
+	}
+	return claudeprofile.SkillDirectory(n.home, launcher, profile, probe.Env, n.claudeStartDir.Load(), n.defaultClaudeDir()), nil
+}
+
+// claudeAgentSkills is shared by the picker and the worker. Only personal
+// profiles share user skills. Main's own files stay private through links.
+func (n *Node) claudeAgentSkills(ctx context.Context, t slashcommands.Target, plugin bool) ([]assistantskills.Entry, error) {
+	settings, err := n.launcherSkillSettings(ctx, t.Launcher, t.Profile, t.Cwd)
+	if err != nil {
+		return nil, err
+	}
+	switches, err := claudeSkillSwitches(t.Profile, t.Cwd, settings...)
+	if err != nil {
+		return nil, err
+	}
+	roots := []assistantskills.Root{{Path: filepath.Join(t.Profile, "skills"), Source: "user"}}
+	if pathutil.Real(t.Profile) == pathutil.Real(n.userClaudeDir()) {
+		roots = append(roots, assistantskills.Root{Path: assistantskills.UserDir(), Source: "user"})
+	}
+	if !plugin {
+		roots = append(slashcommands.ClaudeProjectRoots(t.Cwd, n.home), roots...)
+	}
+	entries, err := assistantskills.LocalCatalog(roots)
+	if err != nil {
+		return nil, err
+	}
+	main := pathutil.Real(identity.AssistantDir(n.home))
+	entries = slices.DeleteFunc(entries, func(e assistantskills.Entry) bool {
+		mode := cmp.Or(switches[e.Name], "on")
+		return pathutil.Within(main, e.Path) || mode == "off" || plugin && (mode != "on" || !assistantskills.ValidName(e.Name))
+	})
+	return dedupeSkillsByName(entries), nil
+}
+
+func (n *Node) agentPluginSkills(ctx context.Context, launcher, cwd string) map[string]string {
+	profile, err := n.claudeSkillProfile(ctx, launcher, "")
+	if err != nil || pathutil.Real(profile) != pathutil.Real(n.userClaudeDir()) {
+		return nil
+	}
+	probe, _ := n.keptProbe(ctx, launcher)
+	if slices.Contains(probe.Args, "--disable-slash-commands") {
+		return nil
+	}
+	entries, err := n.claudeAgentSkills(ctx, slashcommands.Target{Launcher: launcher, Cwd: cwd, Profile: profile}, true)
+	if err != nil {
+		return nil
+	}
+	files := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		files[entry.Name] = entry.Path
+	}
+	return files
 }

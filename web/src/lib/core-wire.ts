@@ -353,6 +353,7 @@ export interface HarnessCapabilitiesWire {
   prompt_optional?: boolean;
   resumable_when_started?: boolean;
   send_while_busy: string;
+  session_catalog?: boolean;
   slash_commands?: boolean;
   supported_efforts?: string[];
   supported_permission_modes?: string[];

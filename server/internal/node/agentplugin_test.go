@@ -316,3 +316,62 @@ func TestAssistantSkillsPlugin(t *testing.T) {
 		t.Errorf("a folder without the manifest is given as the plugin %s", got)
 	}
 }
+
+func TestClaudeAgentPluginSkillsRespectWorkspaceAndUserScope(t *testing.T) {
+	fakeClaudeManagedSettings(t)
+	n, home := readingClaudeHome(t)
+	cwd := mkdir(t, filepath.Join(home, "project"))
+	shared := filepath.Join(home, "shared")
+	t.Setenv("PERSONA_SKILLS_DIR", shared)
+	personal := filepath.Join(home, ".claude", "skills")
+	for _, entry := range []struct{ base, name string }{{personal, "design"}, {shared, "research"}, {personal, "hidden"}, {filepath.Join(cwd, ".claude", "skills"), "project-only"}} {
+		writeFile(t, filepath.Join(entry.base, entry.name, "SKILL.md"), "---\nname: "+entry.name+"\n---\nCheck")
+	}
+	private := filepath.Join(identity.AssistantDir(home), ".agents", "skills", "private")
+	writeFile(t, filepath.Join(private, "SKILL.md"), "---\nname: private\n---\nMain")
+	if err := os.Symlink(private, filepath.Join(shared, "private")); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(cwd, ".claude", "settings.json")
+	writeFile(t, settings, `{"skillOverrides":{"hidden":"off"}}`)
+	files := n.agentPluginSkills(t.Context(), "user-settings-only", cwd)
+	if len(files) != 2 || files["design"] == "" || files["research"] == "" {
+		t.Fatalf("wrong scope: %v", files)
+	}
+	writeFile(t, settings, `{"permissions":{"deny":["Skill"]}}`)
+	if files := n.agentPluginSkills(t.Context(), "user-settings-only", cwd); len(files) > 0 {
+		t.Fatalf("privileged plugin: %v", files)
+	}
+}
+
+func TestClaudeAgentPluginIndirectWrapperAndPrivateHome(t *testing.T) {
+	fakeClaudeManagedSettings(t)
+	n, home := readingClaudeHome(t)
+	cwd := mkdir(t, filepath.Join(home, "workspace"))
+	shared := filepath.Join(home, "shared")
+	t.Setenv("PERSONA_SKILLS_DIR", shared)
+	writeFile(t, filepath.Join(shared, "shared-skill", "SKILL.md"), "---\nname: shared-skill\n---\nReview")
+	launcher := "wrapped-agent"
+	wrapper := filepath.Join(home, "bin", launcher)
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec /example/managed-launcher run -- \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scriptProbe(wrapper, nil); err != errProbeUnseen {
+		t.Fatalf("fixture is not an indirect wrapper: %v", err)
+	}
+	if files := n.agentPluginSkills(t.Context(), launcher, cwd); len(files) != 1 || files["shared-skill"] == "" {
+		t.Fatalf("indirect wrapper: %v", files)
+	}
+	private := filepath.Join(n.dir, "harness-homes", "isolated")
+	if err := os.MkdirAll(filepath.Join(private, "projects"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{launcher: map[string]any{"env": map[string]string{"CLAUDE_CONFIG_DIR": private}}})
+	writeFile(t, filepath.Join(n.dir, "launcher-environment.json"), string(raw))
+	if files := n.agentPluginSkills(t.Context(), launcher, cwd); len(files) != 0 {
+		t.Fatalf("shared plugin entered private home: %v", files)
+	}
+	if dir, err := n.claudeSkillProfile(t.Context(), launcher, ""); err != nil || dir != private {
+		t.Fatalf("wrong catalog home %q, %v", dir, err)
+	}
+}

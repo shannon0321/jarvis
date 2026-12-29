@@ -345,3 +345,21 @@ func TestCodexSkillCatalogToTypedTurnAndSteer(t *testing.T) {
 		t.Fatal("Codex selected a deleted instruction file")
 	}
 }
+
+func TestMainCodexCatalogCommandRunsCompaction(t *testing.T) {
+	probedLaunchers(t, map[string]string{"cx_test": "codex"})
+	n := codexTestNode(t)
+	withFakeHub(t, n)
+	p, c, f := newFakeCodex(t, n, t.TempDir())
+	p.id, c.threadID = testThread, testThread
+	p.model = modelExecution{IsMain: true, OriginKnown: true}
+	p.fingerprint = n.executionFingerprint(p.launcher, p.model)
+	n.procs[testThread] = p
+	f.results["thread/compact/start"] = map[string]any{}
+	if _, err := n.assistantSend(t.Context(), testThread, p.cwd, p.launcher, "/compact", nil, "", "", p.model); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent("thread/compact/start")) != 1 || len(f.sent("turn/start")) != 0 {
+		t.Fatal("compaction was delivered as chat text")
+	}
+}

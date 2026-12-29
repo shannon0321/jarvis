@@ -71,10 +71,12 @@ func (c *connection) answered(ctx context.Context, s *session, launcher string) 
 	if err == nil {
 		// A session opened without input gets no system/init until its first turn.
 		var init struct {
+			CommandMenu
 			Version string `json:"claude_code_version"`
 		}
 		_ = json.Unmarshal(raw, &init)
 		s.mu.Lock()
+		w.commands = init.CommandMenu.Rows()
 		if init.Version != "" {
 			s.overviewControl = HasContextUsage(init.Version)
 		}

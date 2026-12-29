@@ -1,5 +1,5 @@
 import type * as Core from "./core-wire";
-import type { HarnessCapabilities } from "./harness-caps-wire";
+import type { HarnessCapabilities, SlashCommand } from "./harness-caps-wire";
 import type { DecisionRefWire, InteractionRefWire } from "./request-state-wire";
 import type { SessionSummaryStateWire, WorkflowProgressWire } from "./session-state-wire";
 import type { UsageCard } from "./tokens";
@@ -152,6 +152,20 @@ type PendingSwitch = WebView<Core.PendingSwitchWire, PendingSwitchView>;
 export type EngineLeg = Core.EngineLegWire;
 
 export type { SlashCommand, SlashCommandCatalog } from "./harness-caps-wire";
+
+export interface MentionSkill {
+  id: string;
+  name: string;
+  description?: string;
+  source: string;
+}
+
+export interface SkillCatalog {
+  catalog_version: number;
+  commands?: SlashCommand[];
+  skills: MentionSkill[];
+  complete: boolean;
+}
 
 interface SessionCapabilitiesView {
   harness?: HarnessCapabilities;

@@ -1,14 +1,12 @@
 package slashcommands
 
 import (
-	"bytes"
 	"context"
 	"os/exec"
 	"slices"
-	"strings"
 	"testing"
-	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -18,31 +16,22 @@ func TestAgyCatalogUsesLocalSkillsAndSeparatesTerminalCommands(t *testing.T) {
 		t.Fatal("Agy catalog started a subprocess")
 		return nil, ErrTarget
 	}
-	local := func(context.Context) []proto.SlashCommand {
-		return []proto.SlashCommand{{Name: "project-skill", Source: proto.SlashSkill}}
+	local := func(string) ([]assistantskills.Entry, error) {
+		return []assistantskills.Entry{{Name: "project-skill"}}, nil
 	}
+	adapter := Agy()
 	for _, headless := range []bool{false, true} {
-		rows := discover(context.Background(), Target{Agent: "agy", Headless: headless}, probe, local)
+		catalog, err := adapter.Discover(t.Context(), Target{Headless: headless}, proto.RuntimeCatalog{}, Sources{Workspace: local, Command: probe})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := Project(Legacy(catalog), headless, adapter.Terminal)
 		has := func(word string) bool {
 			return slices.ContainsFunc(rows, func(row proto.SlashCommand) bool { return row.Name == word })
 		}
 		if !has("/plan") || !has("/swarm") || !has("/project-skill") || has("/artifact") == headless || has("/compact") == headless {
 			t.Fatalf("headless=%v catalog = %v", headless, rows)
 		}
-	}
-}
-
-func TestClaudeMatchesItsInitializeResponse(t *testing.T) {
-	t.Parallel()
-	var sent bytes.Buffer
-	wire := strings.NewReader(`{"type":"control_response","response":{"request_id":"someone-else","response":{"commands":[{"name":"wrong"}]}}}
-{"type":"control_response","response":{"request_id":"persona-slash","response":{"commands":[{"name":"test-skill","description":"A test action"}],"slash_commands":["status"]}}}`)
-	rows, err := claudeCommands(&sent, wire)
-	if err != nil || len(rows) != 2 || rows[0].Name != "test-skill" || rows[1].Name != "status" {
-		t.Fatalf("command catalog = %v, %v", rows, err)
-	}
-	if !strings.Contains(sent.String(), `"subtype":"initialize"`) {
-		t.Fatalf("initialize not sent: %q", sent.String())
 	}
 }
 
@@ -57,29 +46,28 @@ func TestCodexFiltersTheFeaturesDisabledByItsCLI(t *testing.T) {
 	}
 }
 
-func TestCacheIsolatesTargetsAndExpires(t *testing.T) {
-	t.Parallel()
-	now := time.Unix(100, 0)
-	catalog := New(func() time.Time { return now })
-	seen := 0
-	fail := func(context.Context, ...string) (*exec.Cmd, error) {
-		seen++
-		return nil, ErrTarget
-	}
-	list := func(cwd string) []proto.SlashCommand {
-		return catalog.List(context.Background(), Target{Agent: "codex", Launcher: "example", Cwd: cwd}, fail, nil)
-	}
-	for _, cwd := range []string{"/example/a", "/example/a", "/example/b"} {
-		if rows := list(cwd); len(rows) != 0 {
-			t.Fatalf("failed probe gave %v", rows)
+func TestCatalogIsScopedAndPropagatesErrors(t *testing.T) {
+	adapter := Codex()
+	for _, cwd := range []string{"/one", "/two"} {
+		_, err := adapter.Discover(t.Context(), Target{Cwd: cwd}, proto.RuntimeCatalog{}, Sources{Command: func(context.Context, ...string) (*exec.Cmd, error) { return nil, ErrTarget }})
+		if err != ErrTarget {
+			t.Fatalf("discovery error: %v", err)
+		}
+		catalog, err := adapter.Discover(t.Context(), Target{Headless: true, Cwd: cwd}, proto.RuntimeCatalog{Skills: []proto.RuntimeSkill{{Name: "sample", Path: cwd + "/SKILL.md"}}}, Sources{})
+		if err != nil || len(catalog.Skills) != 1 || catalog.Skills[0].Path != cwd+"/SKILL.md" {
+			t.Fatalf("wrong inventory: %+v %v", catalog, err)
 		}
 	}
-	if seen != 2 {
-		t.Fatalf("same directory started %d probes across two targets", seen)
-	}
-	now = now.Add(retryIn)
-	_ = list("/example/a")
-	if seen != 3 {
-		t.Fatalf("expired cache did not refresh: %d probes", seen)
+}
+
+func TestCommandCatalogUsesAuthoritativeUpdates(t *testing.T) {
+	adapter := Agy()
+	src := Sources{Workspace: func(string) ([]assistantskills.Entry, error) { return nil, nil }}
+	for _, commands := range [][]proto.SlashCommand{{{Name: "compact", Execution: proto.SlashExecutionPrompt}}, {}} {
+		catalog, err := adapter.Discover(t.Context(), Target{Headless: true}, proto.RuntimeCatalog{Commands: commands}, src)
+		rows := Project(catalog.Commands, true, adapter.Terminal)
+		if err != nil || len(rows) != len(commands) {
+			t.Fatalf("inventory %+v became %+v: %v", commands, rows, err)
+		}
 	}
 }

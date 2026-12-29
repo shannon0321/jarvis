@@ -13,7 +13,6 @@ const STANDARD_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermiss
 // Behaviors still represented by the legacy sources and catalogs in this wire version.
 interface LegacyHarness {
   terminalModel?: boolean;
-  nativeSlashCatalog?: boolean;
   acceptsProjectDocument?: boolean;
   savesStartMode?: boolean;
   atomicModelEffort?: boolean;
@@ -33,14 +32,14 @@ interface LegacyHarness {
 
 const legacyHarnesses: Record<string, LegacyHarness> = {
   claude: {
-    terminalModel: true, nativeSlashCatalog: true, acceptsProjectDocument: true, savesStartMode: true, typedModel: true, effort: "any", standardModes: true, resumeWithoutStart: true,
+    terminalModel: true, acceptsProjectDocument: true, savesStartMode: true, typedModel: true, effort: "any", standardModes: true, resumeWithoutStart: true,
     handoff: "codex", command: "claude -p", headless: "claude -p",
   },
   codex: {
-    atomicModelEffort: true, nativeSlashCatalog: true, acceptsProjectDocument: true, typedModel: true, effort: "listed", handoff: "claude", supportsTakeover: true,
+    atomicModelEffort: true, acceptsProjectDocument: true, typedModel: true, effort: "listed", handoff: "claude", supportsTakeover: true,
     command: "codex exec", headless: "codex app-server",
   },
-  agy: { nativeSlashCatalog: true, modelVariants: true, typedModel: true, effort: "any", backgroundOnly: true, switchBypassWithoutConfirmation: true, runtimeModes: true, command: "agy -p" },
+  agy: { modelVariants: true, typedModel: true, effort: "any", backgroundOnly: true, switchBypassWithoutConfirmation: true, runtimeModes: true, command: "agy -p" },
 };
 
 export function legacyHarness(agent?: string): LegacyHarness {
@@ -68,9 +67,7 @@ export function sessionOffersSlash(session?: Session): boolean {
       (session.awaiting_first_message && session.source_kind !== "runtime") ||
       session.agent_surface === "desktop" || session.state === "offline" || session.status === "offline") return false;
   const caps = session.capabilities;
-  if (caps?.harness?.slash_commands !== undefined) return caps.send === true && caps.harness.slash_commands;
-  if (caps?.native_slash_commands) return caps.send === true;
-  return legacyHarness(session.agent).nativeSlashCatalog === true && (caps?.send ?? Boolean(session.pane_id));
+  return caps?.send === true && (caps.harness?.slash_commands ?? caps.native_slash_commands ?? false);
 }
 
 export function maySteerSession(session: Session | undefined): boolean {

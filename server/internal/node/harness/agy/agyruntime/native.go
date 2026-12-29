@@ -56,6 +56,7 @@ func (p ServerProfile) grantsBeyond(want ServerProfile) bool { return p.Bypass &
 
 // native is the protocol connection a session's turns run on.
 type native struct {
+	commands          []proto.SlashCommand // guarded by Runtime.mu
 	id                string
 	server            Server
 	conn              *acp.Conn
@@ -292,20 +293,29 @@ func (r *Runtime) open(ctx context.Context, n *native, s row) error {
 		meta, _ = json.Marshal(map[string]any{"antigravity": map[string]any{"systemPrompt": map[string]string{"append": strings.Join(rules, "\n\n")}}})
 	}
 	var state acp.SessionState
+	resume := s.Conversation != "" && hasNativeStore(r.dataFor(s.Conversation), s.Conversation)
+	opened := func(raw json.RawMessage) error {
+		if err := json.Unmarshal(raw, &state); err != nil {
+			return err
+		}
+		n.conversation = state.SessionID
+		if resume && n.conversation == "" {
+			n.conversation = s.Conversation
+		}
+		return nil
+	}
 	var err error
-	if s.Conversation != "" && hasNativeStore(r.dataFor(s.Conversation), s.Conversation) {
-		err = r.authed(ctx, n, acp.MethodSessionResume, acp.SessionRequest{SessionID: s.Conversation, Cwd: s.Cwd, McpServers: []acp.McpServer{}, Meta: meta}, &state)
-		state.SessionID = cmp.Or(state.SessionID, s.Conversation)
+	if resume {
+		err = r.authed(ctx, n, acp.MethodSessionResume, acp.SessionRequest{SessionID: s.Conversation, Cwd: s.Cwd, McpServers: []acp.McpServer{}, Meta: meta}, opened)
 	} else {
-		err = r.authed(ctx, n, acp.MethodSessionNew, acp.NewSessionRequest{Cwd: s.Cwd, McpServers: []acp.McpServer{}, Meta: meta}, &state)
+		err = r.authed(ctx, n, acp.MethodSessionNew, acp.NewSessionRequest{Cwd: s.Cwd, McpServers: []acp.McpServer{}, Meta: meta}, opened)
 	}
 	if err != nil {
 		return nativeStartFailure(err)
 	}
-	if !isUUID(state.SessionID) {
+	if !isUUID(n.conversation) {
 		return errors.New("Antigravity returned an invalid conversation ID")
 	}
-	n.conversation = state.SessionID
 	if r.cfg.ContextHistory != nil && s.Conversation == n.conversation {
 		baseline := r.cfg.ContextHistory(n.conversation)
 		n.initialContext = baseline
@@ -333,14 +343,14 @@ func (r *Runtime) open(ctx context.Context, n *native, s row) error {
 // authed calls method and, when the CLI has no usable login, signs in once
 // with a method that needs no browser: an API key or cloud credentials from
 // the launcher's environment.
-func (r *Runtime) authed(ctx context.Context, n *native, method string, params, out any) error {
-	err := n.conn.Call(ctx, method, params, out)
+func (r *Runtime) authed(ctx context.Context, n *native, method string, params any, observed func(json.RawMessage) error) error {
+	err := n.conn.CallObserved(ctx, method, params, observed)
 	if !acp.IsCode(err, acp.CodeAuthRequired) {
 		return err
 	}
 	for _, id := range n.signIns {
 		if n.conn.Call(ctx, acp.MethodAuthenticate, acp.AuthenticateRequest{MethodID: id}, nil) == nil {
-			return n.conn.Call(ctx, method, params, out)
+			return n.conn.CallObserved(ctx, method, params, observed)
 		}
 	}
 	return err

@@ -9,14 +9,11 @@ import (
 	"slices"
 	"time"
 
-	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
-
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/slashcommands"
-	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 )
@@ -30,7 +27,7 @@ func (n *Node) sessionSkillCatalog(ctx context.Context, owner, id string) (assis
 	if owner == "" || id == "" || n.isAssistantSession(id) || n.runtimeAssistant(id) || n.guestOf(id) != nil {
 		return unavailable()
 	}
-	if c, t, err := n.codexOwner(id); err == nil {
+	if c, t, err := n.codexOwner(id); err == nil && n.runtimes.ownerOf(id) == nil {
 		if !filepath.IsAbs(t.cwd) {
 			return unavailable()
 		}
@@ -48,24 +45,7 @@ func (n *Node) sessionSkillCatalog(ctx context.Context, owner, id string) (assis
 		scope, _ := json.Marshal([]string{owner, n.machineID, id, t.cwd, c.spec.Home, c.generation})
 		return assistantskills.Catalog{Version: 1, Complete: complete, Skills: assistantskills.Bind(string(scope), entries)}, nil
 	}
-	a, live := n.agent(id)
-	if !live || a.Agent != "claude" || !filepath.IsAbs(a.Cwd) || n.pendingSwitch(id) != nil {
-		return unavailable()
-	}
-	h, _, err := n.paneHost(a.PaneID)
-	if err != nil || h.Kind() != host.Herdr {
-		return unavailable() // an external runtime needs its own catalog and delivery contract
-	}
-	st, _ := n.state.Get(id)
-	launcher := st.Launcher
-	if launcher == "" {
-		launcher = n.inferLauncher(id)
-	}
-	if launcher == "" {
-		return unavailable()
-	}
-	catalog, err := n.skillCatalog(ctx, skillCatalogRequest{Owner: owner, Machine: n.machineID, SessionID: id,
-		Cwd: a.Cwd, Launcher: launcher, Scope: id})
+	catalog, err := n.commandCatalog(ctx, owner, proto.SlashCommandQuery{SessionID: id})
 	if err != nil {
 		return unavailable()
 	}
@@ -92,35 +72,100 @@ func (n *Node) sessionSelectedSkills(ctx context.Context, id, text string) ([]as
 	return selected, nil
 }
 
-func selectedSkillInstructions(entries []assistantskills.Entry) string {
-	skills := make([]prompts.AssistantSelectedSkill, len(entries))
+func skillSelection(entries []assistantskills.Entry) []proto.RuntimeSkill {
+	selected := make([]proto.RuntimeSkill, len(entries))
 	for i, e := range entries {
-		skills[i] = prompts.AssistantSelectedSkill{Name: e.Name, Path: e.Path, Ref: e.ID}
+		selected[i] = proto.RuntimeSkill{Name: e.Name, Path: e.Path, Ref: e.ID}
 	}
-	return prompts.RenderAssistantSelectedSkills(skills)
+	return selected
+}
+
+func selectedSkillInstructions(entries []assistantskills.Entry) string {
+	return harness.SkillContext(skillSelection(entries))
 }
 
 func init() { nodeRPC(devicewire.SlashCommandsMethod, (*Node).listSlashCommands) }
 
+// listSlashCommands is the text-only projection for launch drafts, inspectors and older clients.
 func (n *Node) listSlashCommands(ctx context.Context, q proto.SlashCommandQuery) (proto.SlashCommandCatalog, error) {
-	out := proto.SlashCommandCatalog{Commands: []proto.SlashCommand{}}
-	target, err := n.slashTarget(ctx, q)
+	catalog, err := n.commandCatalog(ctx, "", q)
+	return proto.SlashCommandCatalog{Commands: slashcommands.Legacy(catalog)}, err
+}
+
+func (h *runtimeConn) supportsCatalog() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hello.Caps.SessionCatalog
+}
+
+func (n *Node) runtimeInventory(ctx context.Context, h *runtimeConn, id string) (proto.RuntimeCatalog, error) {
+	var out proto.RuntimeCatalog
+	err := h.peer.Call(ctx, proto.MethodSessionCatalog, map[string]string{"session_id": id}, &out)
 	if err != nil {
 		return out, err
+	}
+	if n.runtimes.ownerOf(id) != h {
+		return out, slashcommands.ErrTarget
+	}
+	return out, nil
+}
+
+func (n *Node) commandCatalog(ctx context.Context, owner string, q proto.SlashCommandQuery) (assistantskills.Catalog, error) {
+	target, err := n.slashTarget(ctx, q)
+	empty := assistantskills.Catalog{Version: 1, Skills: []assistantskills.Entry{}}
+	if err != nil {
+		return empty, err
 	}
 	adapter := n.nativeHarness(target.Agent)
 	if flag := adapter.SlashDisableArgument(); flag != "" {
 		probe, err := n.keptProbe(ctx, target.Launcher)
 		if err == nil && slices.Contains(probe.Args, flag) {
-			return adapter.Bridge().Slash(ctx, harness.SlashProjection{Catalog: out, Disabled: true})
+			return empty, nil
 		}
 	}
-	out.Commands = n.slashCatalog.List(ctx, target, func(ctx context.Context, args ...string) (*exec.Cmd, error) {
-		return n.slashProbeCommand(ctx, target, args)
-	}, func(ctx context.Context) []proto.SlashCommand {
-		return n.slashLocalCommands(ctx, target)
-	})
-	return adapter.Bridge().Slash(ctx, harness.SlashProjection{Catalog: out, Headless: target.Headless})
+	var inventory proto.RuntimeCatalog
+	var serial int
+	if q.SessionID != "" && target.Headless {
+		h := n.runtimes.ownerOf(q.SessionID)
+		if h == nil {
+			return empty, slashcommands.ErrTarget
+		}
+		if h.supportsCatalog() {
+			serial = h.serial
+			inventory, err = n.runtimeInventory(ctx, h, q.SessionID)
+			if err != nil {
+				return empty, err
+			}
+		} else if owner != "" {
+			return empty, slashcommands.ErrTarget
+		}
+	}
+	sources := slashcommands.Sources{
+		Workspace: func(cwd string) ([]assistantskills.Entry, error) { return n.workspaceSkills(cwd, false) },
+		Profile: func(t slashcommands.Target) ([]assistantskills.Entry, []proto.SlashCommand, error) {
+			skills, err := n.claudeAgentSkills(ctx, t, false)
+			if err != nil || t.Headless {
+				return skills, nil, err
+			}
+			return skills, slashcommands.ClaudeCommands(t.Cwd, t.Profile, n.home), nil
+		},
+		Command: func(ctx context.Context, args ...string) (*exec.Cmd, error) {
+			cmd, err := n.launcherCmd(ctx, target.Launcher, "", args...)
+			if err != nil {
+				return nil, err
+			}
+			cmd.Dir = target.Cwd
+			cmd.Env = shellcmd.WithoutEnv(cmd.Environ(), []string{"CODEX_THREAD_ID", "PERSONA_AGENT"})
+			return cmd, nil
+		},
+	}
+	out, err := adapter.Bridge().Catalog(ctx, target, inventory, sources)
+	if err != nil {
+		return empty, err
+	}
+	scope, _ := json.Marshal([]any{owner, n.machineID, q.SessionID, target, serial, n.executionFingerprint(target.Launcher, modelExecution{})})
+	out.Skills = assistantskills.Bind(string(scope), out.Skills)
+	return out, nil
 }
 
 func (n *Node) slashTarget(ctx context.Context, q proto.SlashCommandQuery) (slashcommands.Target, error) {
@@ -148,9 +193,12 @@ func (n *Node) slashTarget(ctx context.Context, q proto.SlashCommandQuery) (slas
 		}
 		agent = cmp.Or(agent, "claude")
 		if n.nativeHarness(agent).SlashProfileEnvironment() != "" {
-			agent = "claude"
-			if run, ok := n.sessionEnv(id); ok && run.ConfigDir != "" {
-				profile = run.ConfigDir
+			// A managed runtime uses the launcher's policy and scoped skill plugin.
+			// Only an attached terminal discovers its profile from the process.
+			if !headless {
+				if run, ok := n.sessionEnv(id); ok && run.ConfigDir != "" {
+					profile = run.ConfigDir
+				}
 			}
 			if launcher == "" {
 				launcher = n.inferLauncher(id)
@@ -173,7 +221,7 @@ func (n *Node) slashTarget(ctx context.Context, q proto.SlashCommandQuery) (slas
 			}
 			agent = n.agentKindOf(launcher, "")
 		}
-		headless = agent == agyAgent // a launch's first prompt has no terminal to open yet
+		headless = harness.BuiltinStartRoute(agent) == harness.StartRuntime
 	}
 	if !n.nativeHarness(agent).HasSlashCommands() {
 		return bad, slashcommands.ErrTarget
@@ -185,70 +233,12 @@ func (n *Node) slashTarget(ctx context.Context, q proto.SlashCommandQuery) (slas
 	if err != nil || !info.IsDir() || n.cwdBlocked(cwd) {
 		return bad, slashcommands.ErrTarget
 	}
-	if environment := n.nativeHarness(agent).SlashProfileEnvironment(); environment != "" {
-		switch profile {
-		case "default":
-			profile = filepath.Join(n.home, ".claude")
-		case "":
-			if probe, err := n.keptProbe(ctx, launcher); err == nil {
-				profile = proto.ExpandHome(probe.Env[environment], n.home)
-			}
-			if profile == "" {
-				if start := n.claudeStartDir.Load(); launcher == "claude" && start != nil {
-					profile = proto.ExpandHome(*start, n.home)
-				}
-			}
-			if profile == "" {
-				profile = n.defaultClaudeDir()
-			}
+	if n.nativeHarness(agent).SlashProfileEnvironment() != "" {
+		profile, err = n.claudeSkillProfile(ctx, launcher, profile)
+		if err != nil {
+			return bad, err
 		}
-	}
-	if agent == agyAgent {
-		profile = n.agyDataRoot()
 	}
 	return slashcommands.Target{Agent: agent, Launcher: launcher, Cwd: cwd, Profile: profile,
-		Fingerprint: n.executionFingerprint(launcher, modelExecution{}), Headless: headless}, nil
-}
-
-func (n *Node) slashProbeCommand(ctx context.Context, target slashcommands.Target, args []string) (*exec.Cmd, error) {
-	profile := ""
-	if n.nativeHarness(target.Agent).SlashProfileEnvironment() != "" && target.Profile != "" {
-		profile = claudeprofile.ShellSetup(target.Profile, scriptPath)
-	}
-	cmd, err := n.launcherCmd(ctx, target.Launcher, profile, args...)
-	if err != nil {
-		return nil, err
-	}
-	cmd.Dir = target.Cwd
-	cmd.Env = shellcmd.WithoutEnv(cmd.Environ(), []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "PERSONA_AGENT"})
-	return cmd, nil
-}
-
-func (n *Node) slashLocalCommands(ctx context.Context, target slashcommands.Target) []proto.SlashCommand {
-	if target.Agent == agyAgent {
-		skills, err := assistantskills.LocalCatalog(n.agySkillRoots(target.Cwd))
-		if err != nil {
-			return nil
-		}
-		rows := make([]proto.SlashCommand, 0, len(skills))
-		for _, skill := range skills {
-			rows = append(rows, proto.SlashCommand{Name: skill.Name, Description: skill.Description, Source: proto.SlashSkill})
-		}
-		return rows
-	}
-	if target.Agent != "claude" {
-		return nil
-	}
-	skills, err := slashcommands.ClaudeSkills(target.Cwd, target.Profile, n.home)
-	if err != nil {
-		return nil
-	}
-	if skills, err = n.launcherSkills(ctx, target.Launcher, target.Profile, target.Cwd, skills); err != nil {
-		return nil
-	}
-	rows := make([]proto.SlashCommand, 0, len(skills))
-	for _, skill := range skills {
-		rows = append(rows, proto.SlashCommand{Name: skill.Name, Description: skill.Description, Source: proto.SlashSkill})
-	}
-	return append(rows, slashcommands.ClaudeCommands(target.Cwd, target.Profile, n.home)...)
+		Headless: headless}, nil
 }

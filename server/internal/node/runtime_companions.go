@@ -14,8 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/sqlitecli"
-
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/idlereap"
@@ -32,6 +30,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
+	"github.com/shannon0321/jarvis/server/internal/sqlitecli"
 )
 
 const agyRuntimeID = "agy"
@@ -258,7 +257,7 @@ func (rh *RuntimeHost) startStructuredCompanions(ctx context.Context) {
 		driver := claude.NewRuntime(claude.Config{
 			IdleTTL: idlereap.TTL(os.Getenv(idlereap.EnvTTL)),
 			Logf:    rh.logger.Printf, State: filepath.Join(filepath.Dir(rh.path), "companions", "claude.json"),
-			Launchers: func(named string) []claude.LauncherSpec { return rh.launchersOf("claude", named) },
+			Launchers: func(named, cwd string) []claude.LauncherSpec { return rh.launchersOf("claude", named, cwd) },
 			Transcript: func(id string) string {
 				if n := rh.current(); n != nil {
 					return n.claudeTranscript(id, true)
@@ -298,7 +297,7 @@ func (rh *RuntimeHost) startStructuredCompanions(ctx context.Context) {
 // launchersOf are the launchers that the stream-json driver of the CLI kind starts, the CLI's own name first (a start that
 // names none): the login shell's, those kept in Persona, and named, which the shell may know without listing it (one that
 // hub.json names).
-func (rh *RuntimeHost) launchersOf(kind, named string) []claude.LauncherSpec {
+func (rh *RuntimeHost) launchersOf(kind, named, cwd string) []claude.LauncherSpec {
 	n := rh.current()
 	shell := loginShellProgram()
 	env, own := rh.companionEnvironment(nil), []string{"--append-system-prompt", prompts.RenderInteractiveTTY()}
@@ -344,6 +343,15 @@ func (rh *RuntimeHost) launchersOf(kind, named string) []claude.LauncherSpec {
 		}
 		spec.CatalogOnly, spec.Catalog = l.CatalogOnly, l.Models
 		byName[l.Name] = spec
+	}
+	if plugins && cwd != "" {
+		name := cmp.Or(named, kind)
+		if spec, ok := byName[name]; ok && !spec.CatalogOnly {
+			if _, managed := n.managedLauncher(name); !managed {
+				spec.SkillFiles = n.agentPluginSkills(context.Background(), name, cwd)
+				byName[name] = spec
+			}
+		}
 	}
 	launchers := make([]claude.LauncherSpec, 0, len(byName))
 	if first, ok := byName[kind]; ok {

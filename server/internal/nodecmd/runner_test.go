@@ -121,7 +121,9 @@ func TestClaudeRunnerLogsUnhandledEvents(t *testing.T) {
 	proc := newFakeClaudeProc()
 	t.Cleanup(proc.Stop)
 	cfg.Spawner = fakeClaudeSpawner{proc: proc}
-	cfg.Launchers = func(string) []claude.LauncherSpec { return []claude.LauncherSpec{{Name: "claude", Binary: "claude"}} }
+	cfg.Launchers = func(string, string) []claude.LauncherSpec {
+		return []claude.LauncherSpec{{Name: "claude", Binary: "claude"}}
+	}
 	cfg.TicketIssuer = nil
 
 	rt := claude.NewRuntime(cfg)

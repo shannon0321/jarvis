@@ -421,6 +421,10 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		return
 	}
 	u := note.Update
+	if u.Kind == acp.UpdateCommands {
+		r.updateCommands(n, u.AvailableCommands)
+		return
+	}
 	var snapshot agy.ContextSnapshot
 	if u.Kind == acp.UpdateUsage && r.cfg.ContextHistory != nil {
 		snapshot = r.cfg.ContextHistory(n.conversation)
@@ -610,8 +614,8 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		n.mu.Lock()
 		n.mode = u.CurrentModeID
 		n.mu.Unlock()
-	case acp.UpdateConfigOptions, acp.UpdateCommands, acp.UpdatePlan, acp.UpdateUserChunk:
-		// Options and commands are Persona's own; plans and replayed input are in the transcript.
+	case acp.UpdateConfigOptions, acp.UpdatePlan, acp.UpdateUserChunk:
+		// Plans and replayed input are in the transcript.
 	default:
 		unhandled = append(unhandled, UnhandledEvent{Event: acp.MethodSessionUpdate, StepType: u.Kind, Reason: "unknown_update"})
 	}
@@ -852,4 +856,31 @@ func exportedInputAfter(data, conversation string, floor int64) (int64, time.Tim
 		}
 	}
 	return best, at, best >= 0
+}
+
+// An available command update replaces the menu without marking the conversation active.
+func (r *Runtime) updateCommands(n *native, raw json.RawMessage) {
+	var commands []struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Input       *struct {
+			Hint string `json:"hint"`
+		} `json:"input"`
+	}
+	if json.Unmarshal(raw, &commands) != nil || commands == nil {
+		r.reportUnhandled(n.id, []UnhandledEvent{{Event: acp.MethodSessionUpdate, Reason: "malformed_commands"}})
+		return
+	}
+	rows := make([]proto.SlashCommand, 0, len(commands))
+	for _, cmd := range commands {
+		row := proto.SlashCommand{Name: cmd.Name, Description: cmd.Description, Source: proto.SlashCustom, Execution: proto.SlashExecutionPrompt}
+		if cmd.Input != nil {
+			row.ArgumentHint = cmd.Input.Hint
+		}
+		rows = append(rows, row)
+	}
+
+	r.mu.Lock()
+	n.commands = rows
+	r.mu.Unlock()
 }

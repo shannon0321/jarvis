@@ -8,11 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
-
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/slashcommands"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type skillCatalogRequest struct {
@@ -22,7 +23,6 @@ type skillCatalogRequest struct {
 	Cwd       string `json:"cwd"`
 	Launcher  string `json:"launcher"`
 	ConfigDir string `json:"config_dir"`
-	Scope     string `json:"-"` // additional node-derived ordinary session identity
 }
 
 type skillOwnerKey struct{}
@@ -41,79 +41,100 @@ func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assist
 	if n.guestOf(in.SessionID) != nil {
 		return out, errors.New("skill selection is unavailable for this runtime")
 	}
-	var (
-		entries []assistantskills.Entry
-		err     error
-	)
-	if agyLauncher, isRuntime, rerr := n.agySkillRuntime(in); isRuntime {
-		if rerr != nil {
-			return out, rerr
-		}
-		if in.ConfigDir != "" {
-			return out, errors.New(assistantwire.ConfigDirClaudeOnly)
-		}
-		in.Launcher = agyLauncher
-		entries, err = n.agySkillCatalog(in)
-	} else {
-		if in.Launcher == "" && in.SessionID != "" && n.state != nil {
-			if st, ok := n.state.Get(in.SessionID); ok && st.Launcher != "" &&
-				n.assistantRuntime(st.Launcher) == nil && n.runtimeOf(st.Launcher) == nil {
-				if m, ok := n.managedLauncher(st.Launcher); !ok || m.AgentType() != agyAgent {
-					in.Launcher = st.Launcher
-				}
-			}
-		}
-		if in.Launcher == "" {
-			in.Launcher = "claude"
-		}
-		agent, agentErr := n.assistantAgent(ctx, in.Launcher)
-		if agentErr != nil {
-			return out, agentErr
-		}
-		switch agent {
-		case "codex":
-			entries, out.Complete, err = n.codexSkillCatalog(ctx, in)
-		case "claude":
-			in.ConfigDir, err = n.assistantProfileSelection(ctx, in.SessionID, in.Launcher, in.ConfigDir, in.SessionID != "")
-			if err != nil {
-				return out, err
-			}
-			profile := n.assistantConfigDir(in.Launcher, in.ConfigDir)
-			if profile == "" {
-				profile = filepath.Join(n.home, ".claude")
-			}
-			roots := []assistantskills.Root{{Path: filepath.Join(profile, "skills"), Source: "user"}}
-			for dir, depth := filepath.Clean(in.Cwd), 0; depth < 64; depth++ {
-				rel, _ := filepath.Rel(in.Cwd, dir)
-				roots = append(roots, assistantskills.Root{Path: filepath.Join(dir, ".claude", "skills"), Source: "project · " + rel})
-				parent := filepath.Dir(dir)
-				if parent == dir {
-					break
-				}
-				dir = parent
-			}
-			// Bounded local roots, not a claim to enumerate bundled, remote or plugin-only commands.
-			entries, err = assistantskills.LocalCatalog(roots)
-			if err == nil {
-				entries, err = n.launcherSkills(ctx, in.Launcher, profile, in.Cwd, entries)
-			}
-		default:
-			err = errors.New("skill selection is unavailable for this runtime")
-		}
-	}
+	agent, err := n.assistantCatalogTarget(ctx, &in)
 	if err != nil {
 		return out, err
 	}
-	// The empty fifth word keeps a CLI conversation's scope, and so each skill's id, what an older node gave: a skill
-	// picked from its catalog still resolves here.
-	identity := []string{in.Owner, in.Machine, in.Cwd, in.Launcher, "", in.ConfigDir,
-		n.executionFingerprint(in.Launcher, modelExecution{})}
-	if in.Scope != "" {
-		identity = append(identity, in.Scope)
+	target := slashcommands.Target{Agent: agent, Launcher: in.Launcher, Cwd: in.Cwd, Headless: true, Assistant: true}
+	var live proto.RuntimeCatalog
+	if h := n.runtimes.ownerOf(in.SessionID); h != nil && h.supportsCatalog() {
+		live, err = n.runtimeInventory(ctx, h, in.SessionID)
+		if err != nil {
+			return out, err
+		}
+	} else {
+		n.mu.Lock()
+		proc := n.procs[in.SessionID]
+		n.mu.Unlock()
+		if proc != nil && proc.launcher == in.Launcher && proc.cwd == in.Cwd {
+			proc.mu.Lock()
+			live.Commands = proc.commands
+			proc.mu.Unlock()
+		}
 	}
-	scope, _ := json.Marshal(identity)
-	out.Skills = assistantskills.Bind(string(scope), entries)
+	sources := slashcommands.Sources{
+		Workspace: func(cwd string) ([]assistantskills.Entry, error) {
+			if n.assistantDirectoryPrepared(cwd) {
+				n.assistantRuntimeSkills(cwd)
+			}
+			return n.workspaceSkills(cwd, true)
+		},
+		AppServer: func() ([]assistantskills.Entry, bool, error) { return n.codexSkillCatalog(ctx, in) },
+		Profile: func(slashcommands.Target) ([]assistantskills.Entry, []proto.SlashCommand, error) {
+			return n.assistantProfileSkills(ctx, &in)
+		},
+	}
+	out, err = n.nativeHarness(agent).Bridge().Catalog(ctx, target, live, sources)
+	if err != nil {
+		return out, err
+	}
+	// Keep the existing reference format so a saved owner selection still resolves.
+	scope, _ := json.Marshal([]string{in.Owner, in.Machine, in.Cwd, in.Launcher, "", in.ConfigDir, n.executionFingerprint(in.Launcher, modelExecution{})})
+	out.Skills = assistantskills.Bind(string(scope), out.Skills)
 	return out, nil
+}
+
+func (n *Node) assistantCatalogTarget(ctx context.Context, in *skillCatalogRequest) (string, error) {
+	if launcher, runtime, err := n.agySkillRuntime(*in); runtime {
+		if err != nil {
+			return "", err
+		}
+		if in.ConfigDir != "" {
+			return "", errors.New(assistantwire.ConfigDirClaudeOnly)
+		}
+		in.Launcher = launcher
+		return agyAgent, nil
+	}
+	if in.Launcher == "" && in.SessionID != "" && n.state != nil {
+		if st, ok := n.state.Get(in.SessionID); ok && st.Launcher != "" &&
+			n.assistantRuntime(st.Launcher) == nil && n.runtimeOf(st.Launcher) == nil {
+			if m, ok := n.managedLauncher(st.Launcher); !ok || m.AgentType() != agyAgent {
+				in.Launcher = st.Launcher
+			}
+		}
+	}
+	if in.Launcher == "" {
+		in.Launcher = "claude"
+	}
+	return n.assistantAgent(ctx, in.Launcher)
+}
+
+func (n *Node) assistantProfileSkills(ctx context.Context, in *skillCatalogRequest) ([]assistantskills.Entry, []proto.SlashCommand, error) {
+	var err error
+	in.ConfigDir, err = n.assistantProfileSelection(ctx, in.SessionID, in.Launcher, in.ConfigDir, in.SessionID != "")
+	if err != nil {
+		return nil, nil, err
+	}
+	profile := n.assistantConfigDir(in.Launcher, in.ConfigDir)
+	if profile == "" {
+		profile = filepath.Join(n.home, ".claude")
+	}
+	roots := []assistantskills.Root{{Path: filepath.Join(profile, "skills"), Source: "user"}}
+	for dir, depth := filepath.Clean(in.Cwd), 0; depth < 64; depth++ {
+		rel, _ := filepath.Rel(in.Cwd, dir)
+		roots = append(roots, assistantskills.Root{Path: filepath.Join(dir, ".claude", "skills"), Source: "project · " + rel})
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	// Bounded local roots, not a claim to enumerate bundled, remote or plugin-only commands.
+	entries, err := assistantskills.LocalCatalog(roots)
+	if err == nil {
+		entries, err = n.launcherSkills(ctx, in.Launcher, profile, in.Cwd, entries)
+	}
+	return entries, nil, err
 }
 
 // claudeLinuxManagedSettings and claudeLinuxManagedSettingsDirs are claudeManagedSettings and claudeManagedSettingsDirs

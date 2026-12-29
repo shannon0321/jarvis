@@ -10,6 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // Entry is an executable environment's inventory entry. Paths stay on the node.
@@ -23,9 +24,10 @@ type Entry struct {
 
 // Catalog deliberately distinguishes a bounded local inventory from a runtime's complete answer.
 type Catalog struct {
-	Version  int     `json:"catalog_version"`
-	Skills   []Entry `json:"skills"`
-	Complete bool    `json:"complete"`
+	Commands []proto.SlashCommand `json:"commands,omitempty"`
+	Version  int                  `json:"catalog_version"`
+	Skills   []Entry              `json:"skills"`
+	Complete bool                 `json:"complete"`
 }
 
 // Bind makes a skill's identity specific to its assistant, machine, launcher and profile.

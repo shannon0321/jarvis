@@ -11,7 +11,8 @@ import { formatList, formatNumber, t } from "../../i18n";
 import { api, credentialOwner, errorText, sessionPath } from "../../lib/api";
 import { inspectorBackgroundItems, inspectorSubagents, type InspectorBackgroundItem, type InspectorSubagentItem } from "../../lib/agent-inspector";
 import { useBackgroundChat } from "../../lib/background-panel";
-import { useCLISlashCommands } from "../../lib/cli-slash-commands";
+import { useSkillCatalog } from "../chat/useSkillCatalog";
+import { commandSource } from "../../lib/cli-slash-commands";
 import { isCompaction } from "../../lib/compaction";
 import { missingPermissions, screenPath, showsScreen } from "../../lib/computer";
 import { contextProgress } from "../../lib/context-progress";
@@ -276,7 +277,9 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
   const presence = usePathLinks(session ? mid : undefined, cwd, rules);
   const presentRules = loadedRules ?? rules.filter((rule) => presence.stat(rule)?.kind === "file");
 
-  const { rows: commands } = useCLISlashCommands(chat?.slashTarget, Boolean(session));
+  const target = chat?.slashTarget;
+  const { catalog } = useSkillCatalog(target && commandSource(target), target?.machine, target?.cwd, undefined, Boolean(session));
+  const commands = catalog?.commands ?? [];
   const compactAvailable = commands.some((command) => command.name === "/compact" && command.execution !== "unavailable");
 
   useEffect(() => {

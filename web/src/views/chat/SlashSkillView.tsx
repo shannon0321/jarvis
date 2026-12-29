@@ -8,7 +8,7 @@ import { OverlayBoundary } from "../../ui/LazyOverlay";
 import type { MentionRow, MentionSource } from "./ComposerPanel";
 import { SlashPalette } from "./SlashPalette";
 import { SkillCatalogStatus } from "./SkillCatalogStatus";
-import type { CatalogMemory } from "./useSkillCatalog";
+import type { MentionSkill } from "../../lib/skill-mentions";
 
 const SlashSkillPalette = lazyPage(() => import("./SlashSkillPalette").then((m) => m.SlashSkillPalette));
 
@@ -23,8 +23,7 @@ export type SlashPaletteInput = {
   /** What follows the slash; the catalog is read once for this opening, not for each query. */
   query?: string | null;
   source?: MentionSource;
-  machineId?: string;
-  memory?: CatalogMemory;
+  skills?: MentionSkill[];
   within: React.RefObject<HTMLElement | null>;
   /** The composer's own input-method state (`useComposition().tracker`, lib/ime.ts). The palette mounts just after a
    *  composition ends, so a state of its own would miss that end and take Safari's committing Enter as a pick. */

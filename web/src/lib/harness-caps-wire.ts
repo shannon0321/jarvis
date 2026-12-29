@@ -14,6 +14,8 @@ export interface HarnessCapabilities {
   send_while_busy: SendWhileBusy;
   /** This target offers a CLI command catalog on the standard slash command channel. */
   slash_commands?: boolean;
+  /** The session skills endpoint carries the execution catalog for both commands and typed skills. */
+  session_catalog?: boolean;
   supported_permission_modes?: string[];
   default_permission_mode?: string;
   live_permission_switch?: boolean;

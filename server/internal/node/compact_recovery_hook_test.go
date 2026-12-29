@@ -396,7 +396,7 @@ func TestRuntimeClaudeStartsLoadTheCompactionHook(t *testing.T) {
 	host := &RuntimeHost{node: n, path: n.runtimePath()}
 	plugin := func(kind string) string {
 		t.Helper()
-		for _, spec := range host.launchersOf(kind, "") {
+		for _, spec := range host.launchersOf(kind, "", "") {
 			if i := slices.Index(spec.Args, "--plugin-dir"); spec.Name == kind && i >= 0 {
 				return spec.Args[i+1]
 			}

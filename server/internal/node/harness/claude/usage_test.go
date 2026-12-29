@@ -19,7 +19,7 @@ func TestRuntimeReportsSubscriptionWindowsUnderTheWrapperLauncher(t *testing.T) 
 	t.Parallel()
 	const proxy = "HTTPS_PROXY=http://127.0.0.1:9"
 	f := connect(t, func(c *Config) {
-		c.Launchers = func(string) []LauncherSpec {
+		c.Launchers = func(string, string) []LauncherSpec {
 			return []LauncherSpec{{Name: "wrapped", Binary: "launcher", Args: []string{"--", "claude"}, Env: []string{proxy}}}
 		}
 	})
@@ -66,7 +66,7 @@ func TestRuntimeReportsSubscriptionWindowsUnderTheWrapperLauncher(t *testing.T) 
 func TestRuntimeForwardsStructuredUsageFromAnActiveLauncher(t *testing.T) {
 	t.Parallel()
 	f := connect(t, func(c *Config) {
-		c.Launchers = func(string) []LauncherSpec {
+		c.Launchers = func(string, string) []LauncherSpec {
 			return []LauncherSpec{{Name: "wrapped", Binary: "wrapper"}}
 		}
 	})

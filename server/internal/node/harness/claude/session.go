@@ -105,6 +105,9 @@ func (c *connection) send(ctx context.Context, s *session, p params) (any, error
 	if err != nil {
 		return nil, err
 	}
+	if len(p.Skills) > 0 {
+		p.Context = strings.TrimSpace(p.Context + "\n\n" + harness.SkillContext(p.Skills))
+	}
 	in := &input{id: uuid(), client: p.ClientMsgID, text: p.Text, context: p.Context, images: p.Images}
 	s.mu.Lock()
 	if err := ctx.Err(); err != nil {

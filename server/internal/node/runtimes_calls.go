@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -421,6 +422,18 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 					}
 				}
 				input := map[string]any{"session_id": destinationID, "text": sendText, "images": p.Images, "client_msg_id": opts.ClientMsgID}
+				if !row.Assistant {
+					selected, err := n.sessionSelectedSkills(ctx, destinationID, p.Text)
+					if err != nil {
+						return rpc.NotSent(err)
+					}
+					if len(selected) > 0 {
+						if destination != n.runtimes.ownerOf(destinationID) {
+							return rpc.NotSent(skillSelectionError(assistantskills.ErrReference))
+						}
+						input["selected_skills"] = skillSelection(selected)
+					}
+				}
 				if caps.PriorityInput && p.MessageSource != nil && p.MessageSource.Kind == proto.SourceSupervision {
 					input["supervision_delivery"] = true
 				}

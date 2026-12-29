@@ -73,6 +73,7 @@ type runtimeHello struct {
 		Start            bool `json:"start"`
 		Send             bool `json:"send"`
 		Steer            bool `json:"steer"`
+		SessionCatalog   bool `json:"session_catalog"`
 		PriorityInput    bool `json:"priority_input"`
 		ChildSessionRefs bool `json:"child_session_refs"`
 		Interrupt        bool `json:"interrupt"`

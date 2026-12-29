@@ -20,6 +20,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/imagefit"
 	"github.com/shannon0321/jarvis/server/internal/keylock"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
@@ -107,6 +108,8 @@ type Runtime struct {
 }
 
 type parameters struct {
+	Skills []proto.RuntimeSkill `json:"selected_skills"`
+
 	ContextBinding *proto.LaunchBinding `json:"context_binding"`
 	ID             string               `json:"session_id"`
 	Name           string               `json:"name"`
@@ -213,7 +216,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	caps := map[string]any{
 		"start": true, "send": true, "interrupt": true, "interrupt_queue": true, "assistant": true, "rename": true, "close": true, "priority_input": r.bridge.AcceptsPriorityInput(),
 		"fork": true, "archive": true, "readonly": true, "modes": true, "model": true, "models": true,
-		"history": true, "check": true, "tool_preparation": r.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{
+		"history": true, "check": true, "session_catalog": true, "tool_preparation": r.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{
 			SeparateFirstInput: true, NativeCatalog: true, PrivateCache: true, ModelReadback: true, ResumeExisting: true,
 		}),
 	}
@@ -763,6 +766,10 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 		return err
 	}
 	r.mu.Lock()
+	if !p.Assistant && len(p.Images) == 0 && harness.TerminalOnlyCommand(agyEngine.ID, p.Text, n.commands) {
+		r.mu.Unlock()
+		return rpc.NotSent(i18n.Err("node-agy.terminal_only_command"))
+	}
 	if r.pending[s.SessionID] == flight {
 		flight.native = n
 	}
@@ -927,6 +934,14 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		return nil, err
 	}
 	switch method {
+	case proto.MethodSessionCatalog:
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		var menu proto.RuntimeCatalog
+		if n := r.natives[s.SessionID]; n != nil {
+			menu.Commands = n.commands
+		}
+		return menu, nil
 	case "session.watch", "session.items":
 		items := r.LiveItems(s.SessionID)
 		history, end := "agy-node", len(items)
@@ -938,6 +953,9 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 	case "session.unwatch":
 		return nil, nil
 	case "session.send":
+		if len(p.Skills) > 0 {
+			p.Context = strings.TrimSpace(p.Context + "\n\n" + harness.SkillContext(p.Skills))
+		}
 		if err := r.send(ctx, s.SessionID, p); err != nil {
 			return nil, err
 		}

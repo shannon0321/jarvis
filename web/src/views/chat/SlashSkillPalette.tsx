@@ -5,22 +5,19 @@ import { imeKey, type ImeState } from "../../lib/ime";
 import type { ComposerCommand as Command } from "../../lib/extension-prompts";
 import type { MentionSkill } from "../../lib/skill-mentions";
 import { SkillDetail, SkillRow } from "./SkillRow";
-import { useSkillCatalog } from "./useSkillCatalog";
 import { SlashSkillView, type SlashPaletteInput } from "./SlashSkillView";
 
 type SkillCommand = Command & { skill: MentionSkill };
 const attached = (row: Command | undefined) => row && (row as SkillCommand).skill;
 
 export function SlashSkillPalette(input: SlashPaletteInput) {
-  const { source, machineId } = input;
   const query = input.query ?? "";
   const searchingSkills = hasSlashSkillQuery(query);
-  const catalog = useSkillCatalog(source?.skills, machineId, source?.cwd, input.memory, searchingSkills);
   const skillRows = useMemo<SkillCommand[]>(
-    () => rankSlashSkills(catalog.catalog?.skills ?? [], query).map((skill) => ({
+    () => rankSlashSkills(input.skills ?? [], query).map((skill) => ({
       key: `skill:${skill.id}`, word: skill.name, desc: skill.description ?? "", text: skill.name, source: skill.source, skill,
     })),
-    [catalog.catalog, query],
+    [input.skills, query],
   );
   const entries = useMemo<Command[]>(() => [...input.rows, ...skillRows], [input.rows, skillRows]);
   const [selection, setSelection] = useState<{ query: string; key: string }>();
@@ -96,7 +93,7 @@ export function SlashSkillPalette(input: SlashPaletteInput) {
       active={current}
       onHover={select}
       onPick={pick}
-      status={searchingSkills ? catalog.status : undefined}
+      status={searchingSkills ? input.status : undefined}
       renderDetail={(row) => { const skill = attached(row); return skill && <SkillDetail skill={skill} />; }}
       renderRow={(row, common) => {
         const skill = attached(row);

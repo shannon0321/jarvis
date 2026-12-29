@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/skillscope"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 )
 
@@ -72,21 +73,16 @@ func (n *Node) agySkillRuntime(in skillCatalogRequest) (launcher string, isRunti
 	return in.Launcher, true, nil
 }
 
-// agySkillCatalog discovers bounded local skill roots for an Antigravity (agy) assistant runtime
-// in deterministic precedence order (workspace ancestors -> user -> builtin) and deduplicates by
-// canonical path and skill name.
-func (n *Node) agySkillCatalog(in skillCatalogRequest) ([]assistantskills.Entry, error) {
-	if n.assistantDirectoryPrepared(in.Cwd) {
-		n.assistantRuntimeSkills(in.Cwd)
-	}
-	entries, err := assistantskills.LocalCatalog(n.agySkillRoots(in.Cwd))
+// workspaceSkills uses the same precedence for Main and coding Agents.
+func (n *Node) workspaceSkills(cwd string, assistant bool) ([]assistantskills.Entry, error) {
+	entries, err := assistantskills.LocalCatalog(n.agySkillRoots(cwd, assistant))
 	if err != nil {
 		return nil, err
 	}
 	return dedupeSkillsByName(entries), nil
 }
 
-func (n *Node) agySkillRoots(cwd string) []assistantskills.Root {
+func (n *Node) agySkillRoots(cwd string, assistant bool) []assistantskills.Root {
 	roots := []assistantskills.Root{}
 	seen := map[string]bool{}
 	addRoot := func(path, source string) {
@@ -148,7 +144,7 @@ func (n *Node) agySkillRoots(cwd string) []assistantskills.Root {
 		dir = parent
 	}
 
-	if home != "" {
+	if home != "" && (!assistant || skillscope.FromEnv(os.Getenv) != skillscope.Project) {
 		addRoot(filepath.Join(home, ".agents", "skills"), "user")
 		addRoot(filepath.Join(home, ".gemini", "config", "skills"), "user")
 	}

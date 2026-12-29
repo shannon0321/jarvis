@@ -451,6 +451,11 @@ func (a *sessionInventory) DecorateKeptRow(s *proto.Session) {
 		harnesscaps.Decorate(s)
 	}
 	n.nativeHarness(s.Agent).DecorateChannels(s)
+	if s.SourceKind == proto.SourceRuntime && s.Capabilities != nil && s.Capabilities.Harness != nil && s.Capabilities.Harness.SlashCommands {
+		if h := n.runtimes.ownerOf(s.SessionID); h != nil && h.supportsCatalog() {
+			s.Capabilities.Harness.SessionCatalog = true
+		}
+	}
 }
 
 func (a *sessionInventory) FinalizeRows(ctx context.Context, out []proto.Session, now time.Time) []proto.Session {

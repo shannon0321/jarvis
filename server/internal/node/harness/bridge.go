@@ -11,9 +11,12 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/slashcommands"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -27,6 +30,7 @@ type SlashProjection struct {
 }
 
 type BridgeHooks struct {
+	Commands      slashcommands.Adapter
 	PriorityInput bool
 	Models        []CatalogHook[proto.LauncherModels]
 	Slash         []CatalogHook[SlashProjection]
@@ -105,6 +109,26 @@ func SendMethod(method string, raw json.RawMessage) (string, error) {
 
 func (b Bridge) Models(ctx context.Context, catalog proto.LauncherModels) (proto.LauncherModels, error) {
 	return applyHooks(ctx, catalog, b.hooks.Models)
+}
+
+// SkillContext renders only verified selections for a runtime that takes text blocks.
+func SkillContext(items []proto.RuntimeSkill) string {
+	entries := make([]prompts.AssistantSelectedSkill, len(items))
+	for i, s := range items {
+		entries[i] = prompts.AssistantSelectedSkill{Name: s.Name, Path: s.Path, Ref: s.Ref}
+	}
+	return prompts.RenderAssistantSelectedSkills(entries)
+}
+
+// Catalog reads the adapter inventory once, then applies its delivery constraints.
+func (b Bridge) Catalog(ctx context.Context, target slashcommands.Target, live proto.RuntimeCatalog, sources slashcommands.Sources) (assistantskills.Catalog, error) {
+	out, err := b.hooks.Commands.Discover(ctx, target, live, sources)
+	if err != nil {
+		return out, err
+	}
+	menu, err := b.Slash(ctx, SlashProjection{Catalog: proto.SlashCommandCatalog{Commands: out.Commands}, Headless: target.Headless})
+	out.Commands = menu.Commands
+	return out, err
 }
 
 func (b Bridge) Slash(ctx context.Context, input SlashProjection) (proto.SlashCommandCatalog, error) {

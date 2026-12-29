@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
-import { cliSlashRows, slashQuery, useCLISlashCommands, type SlashTarget } from "../../lib/cli-slash-commands";
+import { cliSlashRows, slashQuery, commandSource, type SlashTarget } from "../../lib/cli-slash-commands";
+import { useSkillCatalog } from "./useSkillCatalog";
 import { rankCommands } from "../../lib/composer-commands";
 import type { ComposerCommand } from "../../lib/extension-prompts";
 import { useSavedPromptRows } from "../../lib/saved-prompt-rows";
@@ -17,7 +18,9 @@ export function NewAgentSlashField({ target, input, value, onValue, onKeyDown, .
   const [composing, setComposing] = useState(false);
   const [active, setActive] = useState(0);
   const query = dismissed || composing || !target ? null : slashQuery(value);
-  const { rows: native, loading } = useCLISlashCommands(target, query !== null);
+  const { catalog, status } = useSkillCatalog(target && commandSource(target), target?.machine, target?.cwd, undefined, query !== null);
+  const native = catalog?.commands ?? [];
+  const loading = status === "loading";
   const saved = useSavedPromptRows(query !== null);
   const rows = query === null ? [] : rankCommands([...cliSlashRows(native), ...saved], query, native.length + saved.length);
   const index = Math.min(active, Math.max(0, rows.length - 1));
@@ -33,7 +36,7 @@ export function NewAgentSlashField({ target, input, value, onValue, onKeyDown, .
       {query !== null && (
         <Suspense fallback={null}>
           <SlashPalette rows={rows} active={index} onHover={setActive} onPick={pick}
-            onClose={() => setDismissed(true)} within={anchor} loading={loading} cliLoading={loading} />
+            onClose={() => setDismissed(true)} within={anchor} loading={loading} cliLoading={loading} failed={status === "error"} />
         </Suspense>
       )}
       <textarea

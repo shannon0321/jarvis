@@ -1139,6 +1139,9 @@
         "send_while_busy": {
           "type": "string"
         },
+        "session_catalog": {
+          "type": "boolean"
+        },
         "slash_commands": {
           "type": "boolean"
         },

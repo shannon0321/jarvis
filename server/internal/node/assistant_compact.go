@@ -46,14 +46,8 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 	p := n.procs[id]
 	n.mu.Unlock()
 	if p != nil && p.alive() {
-		p.mu.Lock()
-		busy, compacting := p.busy, p.compacting
-		p.mu.Unlock()
-		switch {
-		case compacting:
-			return refusal("compacting", "正在压缩", nil)
-		case busy:
-			return refusal("busy", "正在回答，等这一轮结束再压缩", nil)
+		if err := assistantCanCompact(p); err != nil {
+			return err
 		}
 	} else {
 		if onlyRunning {
@@ -143,6 +137,19 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		return err
 	}
 	return finishExternalStartup(ctx)
+}
+
+func assistantCanCompact(p *assistantProc) error {
+	p.mu.Lock()
+	busy, compacting := p.busy, p.compacting
+	p.mu.Unlock()
+	switch {
+	case compacting:
+		return refusal("compacting", "正在压缩", nil)
+	case busy:
+		return refusal("busy", "正在回答，等这一轮结束再压缩", nil)
+	}
+	return nil
 }
 
 // compactAssistantProc starts an in-place compaction while assistantLife is held.

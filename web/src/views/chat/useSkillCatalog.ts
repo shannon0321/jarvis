@@ -1,4 +1,4 @@
-// Execution-catalog I/O shared by the @ panel and / palette. Both callers are lazy and mount only on picker intent.
+// One catalog read per picker opening, shared by slash commands and skill mentions.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, enc, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
@@ -16,6 +16,7 @@ export function useSkillCatalog(source: SkillSource | undefined, machine: string
   const [state, setState] = useState<SkillCatalogState & { key: string }>({ key: "" });
   useEffect(() => {
     if (!enabled || !source || !machine) return;
+    setState({ key: "" });
     const ac = new AbortController();
     const query = new URLSearchParams({ machine_id: machine });
     if (source.session) query.set("session_id", source.session);
@@ -27,7 +28,7 @@ export function useSkillCatalog(source: SkillSource | undefined, machine: string
     fetchCatalog
       .then((catalog) => {
         if (ac.signal.aborted) return;
-        if (catalog.catalog_version !== 1) throw new Error("Unsupported skill catalog");
+        if (catalog.catalog_version !== 1 || !Array.isArray(catalog.skills)) throw new Error("Unsupported skill catalog");
         if (memory) memory.current = { key, catalog };
         setState({ key, catalog, status: catalog.complete ? undefined : "partial" });
       })

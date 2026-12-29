@@ -286,6 +286,21 @@
         {
           "machine_id": "m1",
           "session_id": "typed",
+          "source_kind": "runtime",
+          "capabilities": {
+            "read": true,
+            "send": true,
+            "interrupt": false,
+            "approve": false,
+            "terminal": false,
+            "attach": false,
+            "harness": {
+              "send_while_busy": "native_steer",
+              "slash_commands": true,
+              "session_catalog": true,
+              "model_switch_policy": "next_turn"
+            }
+          },
           "started_by_persona": false,
           "assistant": false,
           "title": "",
@@ -479,6 +494,7 @@
     "expected": {
       "accepted": true,
       "fields": {
+        "/sessions/0/capabilities/harness/session_catalog": true,
         "/sessions/0/facets/background_tasks/items/0/can_stop": true,
         "/sessions/0/facets/context/cache_read_tokens": 40,
         "/sessions/0/facets/context/compacting": true,

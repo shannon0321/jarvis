@@ -20,8 +20,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/node/harness/claude/peer"
-
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/backoff"
@@ -51,10 +49,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/folderaccess"
 	"github.com/shannon0321/jarvis/server/internal/node/gates"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/claude/peer"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/claude/terminal"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
 	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
-	"github.com/shannon0321/jarvis/server/internal/node/harness/slashcommands"
 	"github.com/shannon0321/jarvis/server/internal/node/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/node/interactivetty"
 	"github.com/shannon0321/jarvis/server/internal/node/inventory"
@@ -111,12 +109,12 @@ type Node struct {
 	memoryMerged     map[string]map[string]bool
 	memoryMergeRetry map[string]time.Time
 
-	memoryMu     sync.Mutex
-	Version      string
-	catalogs     launcherCatalogs
-	slashCatalog *slashcommands.Catalog
-	updater      *nodeupdate.Manager // resident-owned, shared across attach connections
-	reload       *ResidentReload     // admission/draining while the attach transport stays available
+	memoryMu sync.Mutex
+	Version  string
+	catalogs launcherCatalogs
+
+	updater *nodeupdate.Manager // resident-owned, shared across attach connections
+	reload  *ResidentReload     // admission/draining while the attach transport stays available
 
 	// decided: calls another PermissionRequest hook answered (hookdecided.go).
 	decided decisions
@@ -450,7 +448,7 @@ func New(version string) (*Node, error) {
 	n := &Node{
 		conditions:   conditions.New(conditions.Dependencies{}),
 		doctorChecks: newDoctor(),
-		slashCatalog: slashcommands.New(time.Now),
+
 		Version:      version,
 		bootAt:       time.Now().UTC(), // sessions started before this were the previous herdr server's (interrupted.go)
 		home:         home,
@@ -1136,7 +1134,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	} else if h, err := n.runtimeFor(ctx, method, p.SessionID); err != nil {
 		return nil, err
 	} else if h != nil {
-		if hasSelectedSkills {
+		if hasSelectedSkills && (!h.supportsCatalog() || n.pendingSwitch(p.SessionID) != nil) {
 			return nil, skillSelectionError(assistantskills.ErrReference)
 		}
 		if method == "session.send" && h.id() == agyRuntimeID && !h.builtinAgy && n.agyPresence(p.SessionID) != 0 {

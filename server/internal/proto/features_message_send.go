@@ -139,6 +139,23 @@ const (
 	SlashCustom  = "command"
 )
 
+const MethodSessionCatalog = "session.catalog"
+
+// RuntimeCatalog is private to the node and its driver. Only bound references leave the node.
+type RuntimeCatalog struct {
+	Commands []SlashCommand `json:"commands"`
+	Skills   []RuntimeSkill `json:"skills,omitempty"`
+	Complete bool           `json:"complete"`
+}
+
+type RuntimeSkill struct {
+	Ref         string `json:"ref,omitempty"`
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	Description string `json:"description,omitempty"`
+	Source      string `json:"source,omitempty"`
+}
+
 type SlashCommandQuery struct {
 	SessionID string `json:"session_id,omitempty"`
 	Launcher  string `json:"launcher,omitempty"`

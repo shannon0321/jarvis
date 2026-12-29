@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
@@ -50,9 +52,9 @@ type Profile struct {
 
 func Profiles() []Profile {
 	profiles := []Profile{
-		{ID: "claude", Hooks: BridgeHooks{Session: turnmodel.ApplyOverview, Context: MessagesContext()}, Route: StartClaude, HerdrIntegration: true, SidechainFiles: true, SkillScope: skillscope.Claude, CompactionHook: true},
-		{ID: "codex", Hooks: BridgeHooks{Session: turnmodel.ApplyOverview, Context: AppServerContext()}, Route: StartCodex, HerdrIntegration: true, NativeTitle: true, TerminalTurn: true, TerminalExitConfirmation: true, SkillScope: skillscope.Codex},
-		{ID: "agy", Hooks: BridgeHooks{Session: turnmodel.ApplyOverview, Context: ACPContext()}, Route: StartRuntime, HerdrIntegration: true, SkillScope: skillscope.Agy},
+		{ID: "claude", SlashDisableArgument: "--disable-slash-commands", SlashProfileEnvironment: "CLAUDE_CONFIG_DIR", Hooks: BridgeHooks{Commands: slashcommands.Claude(), Session: turnmodel.ApplyOverview, Context: MessagesContext()}, Route: StartClaude, HerdrIntegration: true, SidechainFiles: true, SkillScope: skillscope.Claude, CompactionHook: true},
+		{ID: "codex", Hooks: BridgeHooks{Commands: slashcommands.Codex(), Session: turnmodel.ApplyOverview, Context: AppServerContext()}, Route: StartCodex, HerdrIntegration: true, NativeTitle: true, TerminalTurn: true, TerminalExitConfirmation: true, SkillScope: skillscope.Codex},
+		{ID: "agy", Hooks: BridgeHooks{Commands: slashcommands.Agy(), Session: turnmodel.ApplyOverview, Context: ACPContext()}, Route: StartRuntime, HerdrIntegration: true, SkillScope: skillscope.Agy},
 		{ID: "runtime", Route: StartRuntime},
 	}
 	for i := range profiles {
@@ -64,11 +66,9 @@ func Profiles() []Profile {
 			return modelcatalog.Project(id, catalog), nil
 		}}
 		if p.SlashCommands {
-			p.Hooks.Slash = []CatalogHook[SlashProjection]{nativeSlashProjector(p.ID)}
+			p.Hooks.Slash = []CatalogHook[SlashProjection]{nativeSlashProjector(p.Hooks.Commands.Terminal)}
 		}
 	}
-	profiles[0].SlashDisableArgument = "--disable-slash-commands"
-	profiles[0].SlashProfileEnvironment = "CLAUDE_CONFIG_DIR"
 	return profiles
 }
 
@@ -93,8 +93,7 @@ func builtinProfile(id string) Profile {
 // builtinProfiles is Profiles, built once for the lookups above.
 var builtinProfiles = sync.OnceValue(Profiles)
 
-func nativeSlashProjector(id string) CatalogHook[SlashProjection] {
-	terminal := slashcommands.TerminalClassifier(id)
+func nativeSlashProjector(terminal func(string) bool) CatalogHook[SlashProjection] {
 	return func(_ context.Context, input SlashProjection) (SlashProjection, error) {
 		if input.Disabled {
 			input.Catalog.Commands = []proto.SlashCommand{}
@@ -200,4 +199,18 @@ func (a *Native) SubmitTerminal(p TerminalSubmission) error {
 		return p.Verify()
 	}
 	return nil
+}
+
+// TerminalOnlyCommand protects manual input as well as picker selections.
+// Only the current driver can make a terminal command invocable as a prompt.
+func TerminalOnlyCommand(agent, text string, commands []proto.SlashCommand) bool {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "/") || strings.ContainsAny(text, "\r\n") {
+		return false
+	}
+	word := strings.Fields(text)[0]
+	terminal := builtinProfile(agent).Hooks.Commands.Terminal
+	return terminal != nil && terminal(word) && !slices.ContainsFunc(commands, func(c proto.SlashCommand) bool {
+		return c.Execution == proto.SlashExecutionPrompt && strings.TrimPrefix(c.Name, "/") == word[1:]
+	})
 }

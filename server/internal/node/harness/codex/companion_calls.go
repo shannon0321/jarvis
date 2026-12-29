@@ -20,6 +20,8 @@ import (
 )
 
 type runtimeParams struct {
+	Skills []proto.RuntimeSkill `json:"selected_skills"`
+
 	ContextBinding   *proto.LaunchBinding `json:"context_binding"`
 	answer           bool                 // internal reply to an async question, never decoded from the wire
 	OwnerInput       bool                 `json:"owner_input"`
@@ -139,6 +141,8 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		return nil, &rpc.Error{Code: proto.CodeNotFound}
 	}
 	switch method {
+	case proto.MethodSessionCatalog:
+		return r.catalog(ctx, s)
 	case proto.MethodRuntimeInputPermission:
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -715,10 +719,13 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 		}
 	}
 	text := cmp.Or(p.Text, p.Prompt)
-	if text == "/compact" && len(p.Images) == 0 && method != proto.MethodSessionSteer {
+	if len(p.Skills) == 0 && text == "/compact" && len(p.Images) == 0 && method != proto.MethodSessionSteer {
 		return nil, r.compact(inputCtx, s, thread)
 	}
-	input := make([]map[string]any, 0, 1+len(p.Images))
+	input := make([]map[string]any, 0, 1+len(p.Images)+len(p.Skills))
+	for _, skill := range p.Skills {
+		input = append(input, map[string]any{"type": "skill", "name": skill.Name, "path": skill.Path})
+	}
 	if text != "" {
 		input = append(input, map[string]any{"type": "text", "text": text, "text_elements": []any{}})
 	}
