@@ -98,15 +98,15 @@ func (r *Runtime) prompt(ctx context.Context, id string, n *native, cursor *turn
 	replied := make(chan error, 1)
 	go func() {
 		defer n.used.Touch(time.Now()) // the turn's end, however it ends
-		var resp acp.PromptResponse
 		var finish func()
 		err := r.promptAgain(id, n, t, func() error {
-			return n.conn.CallObserved(r.ctx, acp.MethodSessionPrompt, acp.PromptRequest{SessionID: n.conversation, Prompt: blocks}, func(raw json.RawMessage) error {
-				if err := json.Unmarshal(raw, &resp); err != nil {
-					return err
+			return n.conn.CallObserved(r.ctx, acp.MethodSessionPrompt, acp.PromptRequest{SessionID: n.conversation, Prompt: blocks}, func(raw json.RawMessage, err error) error {
+				var resp acp.PromptResponse
+				if err == nil {
+					err = json.Unmarshal(raw, &resp)
 				}
-				finish = r.observePromptResult(id, t, resp)
-				return nil
+				finish, err = r.observePromptResult(id, t, resp, err)
+				return err
 			})
 		})
 		replied <- err
@@ -361,17 +361,19 @@ func (r *Runtime) olderTurnLocked(id string, t *turn) bool {
 
 // observePromptResult transfers ownership of the notification stream in ACP
 // frame order. An early result can include usage from previous model steps.
-func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptResponse) func() {
+func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptResponse, err error) (func(), error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if t.closed {
+		// A later chunk cannot make this frame the end of a reply that had not started.
+		return r.answeredWakeLocked(id, t, resp, err), nil
+	}
+	if err != nil {
+		return nil, err // promptAgain owns refusals until the send is decided
+	}
 	finished := r.bridge.IsFinishSignal(resp.StopReason)
 	if finished { // a cancelled prompt's answer says nothing of the one after it
 		close(t.answered)
-	}
-	if t.closed {
-		// Decide against the wake visible at this frame. A later chunk
-		// cannot make this answer the end of a reply that had not started.
-		return r.answeredWakeLocked(id, t, resp, nil)
 	}
 	unsettled := t.generation == awaitingUsage || (t.generation == initialGeneration && resp.Usage == nil)
 	if unsettled && finished && !t.holding {
@@ -385,11 +387,11 @@ func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptRespons
 				case <-time.After(drainWait):
 				}
 				r.finishTurn(id, t, resp, nil)
-			}
+			}, nil
 		}
 	}
 	t.closed = true
-	return func() { r.finishTurn(id, t, resp, nil) }
+	return func() { r.finishTurn(id, t, resp, nil) }, nil
 }
 
 // observeGenerationText follows the model as it writes or thinks: the calls of its step before are behind it now.
@@ -416,6 +418,15 @@ func (t *turn) callPhase(u acp.SessionUpdate) string {
 		return proto.TurnPhaseExecuting
 	}
 	return proto.TurnPhaseThinking
+}
+
+func (r *Runtime) activePromptLocked(id string, n *native) *turn {
+	for _, t := range r.turns[id] {
+		if t.n == n && !t.closed {
+			return t
+		}
+	}
+	return nil
 }
 
 // observe applies one session update. It runs on the connection's reader in
@@ -452,13 +463,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		r.mu.Unlock()
 		return
 	}
-	var t *turn
-	for _, candidate := range r.turns[id] {
-		if candidate.n == n && !candidate.closed {
-			t = candidate
-			break
-		}
-	}
+	t := r.activePromptLocked(id, n)
 	current := r.sessions[id]
 	before := current
 	changed, live := false, false
@@ -489,9 +494,6 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 	if t != nil && t.quiet != nil && (planner || res.wake && t.cursor == nil) {
 		t.quiet.Stop()
 		t.quiet = nil
-	}
-	if t != nil && t.cursor != nil && (u.Kind == acp.UpdateUsage || r.wakes[id] != nil) {
-		r.awaitPromptQuietLocked(id, t)
 	}
 	switch u.Kind {
 	case acp.UpdateAgentChunk:
@@ -550,7 +552,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		live = current.SetTurnPhase(proto.TurnPhaseThinking, textfmt.Clip(textfmt.OneLine(lastParagraph(t.thought.String())), 180)) || live
 	case acp.UpdateToolCall, acp.UpdateToolCallUpdate:
 		if t != nil {
-			if !res.wake {
+			if w := r.wakes[id]; w == nil || w.generation != awaitingPlanner {
 				r.closeSegmentLocked(id, t)
 			}
 			t.hadTools = true
@@ -678,12 +680,7 @@ func (r *Runtime) observeUsageLocked(id string, t *turn) {
 			quiet = wakeThinking
 		}
 		t.quiet = time.AfterFunc(quiet, func() { r.releaseWake(id, t) })
-	}
-}
-
-// awaitPromptQuietLocked releases a completed reply while the CLI holds its prompt.
-func (r *Runtime) awaitPromptQuietLocked(id string, t *turn) {
-	if t.open && !t.holding && !t.draining && t.quiet == nil && r.holdsPromptLocked(id) {
+	case answered && r.holdsPromptLocked(id):
 		t.quiet = time.AfterFunc(wakeQuiet, func() { r.releaseTurn(id, t) })
 	}
 }
@@ -720,9 +717,7 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	now := time.Now().UTC()
 	r.mu.Lock()
 	if !slices.Contains(r.turns[id], t) { // released before the prompt's reply
-		after := r.answeredWakeLocked(id, t, resp, err)
 		r.mu.Unlock()
-		after()
 		return
 	}
 	defer close(t.done)

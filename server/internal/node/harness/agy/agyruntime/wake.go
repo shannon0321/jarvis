@@ -1,7 +1,6 @@
 package agyruntime
 
 import (
-	"errors"
 	"strings"
 	"time"
 
@@ -97,12 +96,23 @@ func (r *Runtime) silentWake(id string, t *turn) {
 		return
 	}
 	var failure *turnFailure
+	var held *turn
 	if t.generation == awaitingPlanner {
 		failure = unobservedTurn()
+		// The result can arrive mid-reply. If neither usage nor a reply
+		// followed, the same silence bound ends that unfinished segment.
+		if p := r.activePromptLocked(id, t.n); p != nil && p.open && r.holdsPromptLocked(id) {
+			p.closed = true
+			held = p
+		}
 	}
 	after := r.endWakeLocked(id, false, failure)
 	r.mu.Unlock()
 	r.cfg.Logf("agy: %s: ended the turn the CLI started, which said nothing for %s", id, wakeSilence)
+	if held != nil {
+		r.finishTurn(id, held, acp.PromptResponse{StopReason: agyEngine.Lifecycle.FinishSignal}, nil)
+		return
+	}
 	after()
 }
 
@@ -155,7 +165,7 @@ func (r *Runtime) endWakeLocked(id string, cancelled bool, failure *turnFailure)
 // this work. A closed connection belongs to watchNative.
 func (r *Runtime) answeredWakeLocked(id string, t *turn, resp acp.PromptResponse, err error) (after func()) {
 	w := r.wakes[id]
-	if w == nil || w.n != t.n || t.n.held != t.cursor || errors.Is(err, acp.ErrClosed) || !r.wakeDoneLocked(id, w) {
+	if w == nil || w.n != t.n || t.n.held != t.cursor || !r.wakeDoneLocked(id, w) {
 		return func() {}
 	}
 	var failure *turnFailure

@@ -15,8 +15,9 @@ import (
 
 func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 	for _, order := range []string{
-		"held reply after result", "held reply before planner text", "result before prompt settles",
-		"prompt stays open", "result before usage", "split reply", "no usage", "result during reply", "loss during reply", "result after reply",
+		"held reply after result", "held reply before planner text", "held error before planner text", "result before prompt settles",
+		"prompt stays open", "result during reply", "loss during reply", "result after reply",
+		"result before usage", "split reply", "repeated result", "no usage",
 	} {
 		t.Run(order, func(t *testing.T) {
 			t.Parallel()
@@ -39,7 +40,9 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 				first := old.prompted(t, agent, id, "Build", "start", 0)
 				agent.update(t, runs("build", "make"))
 				agent.chunk(t, acp.UpdateAgentChunk, "Waiting for the build.")
-				if order != "result before usage" && order != "split reply" && order != "no usage" {
+				switch order {
+				case "result before usage", "split reply", "repeated result", "no usage":
+				default:
 					agent.update(t, usageOf(100))
 				}
 				synctest.Wait()
@@ -48,7 +51,7 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 					synctest.Wait()
 				}
 				switch order {
-				case "held reply after result", "held reply before planner text":
+				case "held reply after result", "held reply before planner text", "held error before planner text":
 					time.Sleep(wakeQuiet)
 					old.wantIdle(t, id, "while the build runs")
 				case "result during reply", "loss during reply":
@@ -67,9 +70,18 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 				case "held reply before planner text":
 					finish = make(chan struct{})
 					reply()
+				case "held error before planner text":
+					finish = make(chan struct{})
+					agent.fail(t, first.ID, acp.CodeInternal, "earlier prompt failed")
+					synctest.Wait()
 				case "result before usage":
 					agent.update(t, usageOf(100))
-				case "split reply":
+				case "split reply", "repeated result":
+					if order == "split reply" {
+						idleFor(wakeQuiet + time.Second)
+					} else {
+						agent.update(t, call(acp.UpdateToolCallUpdate, "build", acp.ToolFailed))
+					}
 					agent.chunk(t, acp.UpdateAgentChunk, " I will report back.")
 					agent.update(t, usageOf(100))
 					reply()
@@ -96,7 +108,7 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 					t.Fatalf("handoff before planner: release=%v, stopped=%v", err, stopped(agent))
 				}
 				old.wantWorking(t, id, "waiting for the planner", proto.TurnPhaseThinking)
-				if order == "held reply before planner text" {
+				if order == "held reply before planner text" || order == "held error before planner text" {
 					agent.chunk(t, acp.UpdateAgentChunk, "Result: ")
 					synctest.Wait()
 					close(finish)

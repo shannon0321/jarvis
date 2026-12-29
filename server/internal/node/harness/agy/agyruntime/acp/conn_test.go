@@ -134,9 +134,9 @@ func TestObservedResultPrecedesTheNextNotification(t *testing.T) {
 	c, a := pair(t, h)
 	done := make(chan error, 1)
 	go func() {
-		done <- c.CallObserved(t.Context(), MethodSessionPrompt, PromptRequest{SessionID: "s"}, func(result json.RawMessage) error {
+		done <- c.CallObserved(t.Context(), MethodSessionPrompt, PromptRequest{SessionID: "s"}, func(result json.RawMessage, err error) error {
 			h.Notification("prompt result", result)
-			return nil
+			return err
 		})
 	}()
 	req := a.next(t)
