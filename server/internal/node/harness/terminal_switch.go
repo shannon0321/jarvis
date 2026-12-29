@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"fmt"
+
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -29,6 +31,20 @@ func terminalSwitch(e harnesspolicy.Engine, route StartRoute) TerminalSwitch {
 		s.LauncherPolicy = e.LauncherSwitch
 	}
 	return s
+}
+
+// CheckPick checks native argument syntax before the node probes the selected launcher's catalog.
+func (s TerminalSwitch) CheckPick(pick proto.PendingSwitch) error {
+	if pick.Agent == "" || s.Agent == "" {
+		return fmt.Errorf("unknown engine %q", pick.Agent)
+	}
+	if pick.Model != "" && !proto.ValidModelID(pick.Model) {
+		return fmt.Errorf("invalid model %q", pick.Model)
+	}
+	if s.Route == StartCodex && pick.Effort != "" && !proto.ValidModelID(pick.Effort) {
+		return fmt.Errorf("unknown effort level %q", pick.Effort)
+	}
+	return nil
 }
 
 // SwitchStart separates the terminal's mode from an effort supplied on the command line.

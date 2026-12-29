@@ -193,3 +193,33 @@ func TestResumeReconcilesAnAdoptedPaneWithAnUncertainPrompt(t *testing.T) {
 		t.Fatalf("error=%v, events=%v, want %v", err, f.events, want)
 	}
 }
+
+func TestSwitchCommandKeepsLauncherRestrictionsAndEffort(t *testing.T) {
+	t.Parallel()
+	conflict := errors.New("launcher pins its sandbox")
+	command := SwitchCommand{
+		ReadOnly: func(_ string, args []string, mode string) ([]string, error) {
+			if mode == "plan" {
+				return nil, conflict
+			}
+			return args, nil
+		},
+		InheritsEffort: func(args []string) bool { return slices.Equal(args, []string{"configured"}) },
+		Bypass:         func(_ string, args []string) []string { return append(args, "bypass") },
+		Execution: func(args []string, effort string) []string {
+			if effort == "" {
+				return args
+			}
+			return append(args, effort)
+		},
+	}
+	if args, err := command.Args("work", []string{"configured"}, "plan", "high"); !errors.Is(err, conflict) || args != nil {
+		t.Fatalf("read-only conflict returned %q, %v", args, err)
+	}
+	if args, err := command.Args("work", []string{"configured"}, proto.ModeBypass, "high"); err != nil || !slices.Equal(args, []string{"configured", "bypass"}) {
+		t.Fatalf("inherited effort returned %q, %v", args, err)
+	}
+	if args, err := command.Args("work", []string{"plain"}, "", "high"); err != nil || !slices.Equal(args, []string{"plain", "high"}) {
+		t.Fatalf("explicit effort returned %q, %v", args, err)
+	}
+}

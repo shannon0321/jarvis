@@ -16,6 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/handoffnote"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/terminal"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -133,14 +134,8 @@ type enginePlan struct {
 // session to resume, when there is one that can be.
 func (n *Node) planEngineSwitch(ctx context.Context, id string, ps proto.PendingSwitch) (*enginePlan, error) {
 	to := n.nativeHarness(ps.Agent).TerminalSwitch()
-	if ps.Agent == "" || to.Agent == "" {
-		return nil, fmt.Errorf("unknown engine %q", ps.Agent)
-	}
-	if ps.Model != "" && !proto.ValidModelID(ps.Model) {
-		return nil, fmt.Errorf("invalid model %q", ps.Model)
-	}
-	if to.Route == harness.StartCodex && ps.Effort != "" && !proto.ValidModelID(ps.Effort) {
-		return nil, fmt.Errorf("unknown effort level %q", ps.Effort)
+	if err := to.CheckPick(ps); err != nil {
+		return nil, err
 	}
 	a, h, ref, err := n.switchSession(ctx, id, true)
 	if err != nil {
@@ -976,14 +971,19 @@ func (n *Node) codexResumeArgv(ctx context.Context, launcher, mode, cwd string, 
 	if !ok {
 		return nil, nil, fmt.Errorf("launcher %s does not run Codex", launcher)
 	}
-	if argv, err = n.codexReadonlyArgs(launcher, argv, mode); err != nil {
-		return nil, nil, err
+	command := terminal.SwitchCommand{
+		ReadOnly: n.codexReadonlyArgs,
+		Bypass:   n.codexBypassArgv,
+		InheritsEffort: func(args []string) bool {
+			return n.codexEffortInherited(ctx, args, codexPaneEnv(launch), cwd, e.Effort)
+		},
+		Execution: func(args []string, effort string) []string {
+			e.Effort = effort
+			return codexExecutionArgs(args, e)
+		},
 	}
-	e = n.codexOwnEffort(ctx, argv, codexPaneEnv(launch), cwd, e)
-	if mode == proto.ModeBypass {
-		argv = n.codexBypassArgv(launcher, argv)
-	}
-	return launch, codexExecutionArgs(argv, e), nil
+	argv, err = command.Args(launcher, argv, mode, e.Effort)
+	return launch, argv, err
 }
 
 // forgetCodexJoin: Persona no longer joins Codex thread id again when its app-server comes back (config.Joined), once
