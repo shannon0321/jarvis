@@ -39,7 +39,9 @@ and say why. Never lower a threshold, weaken a test or narrow the dataset to tur
 
 ## Changed-scope testing first
 
-Test what the diff can break; do not spend minutes re-running untouched packages or full suites.
+Apply [Single-Pass Test Ownership](design/agent-harness.md#single-pass-test-ownership) across the checks below.
+The scope tables describe coverage across the worker, commit hook and release gate. Each role runs only its
+share. Count checks already performed by the hook or gate once.
 
 | Change scope | Mandatory verification | Do not run |
 | --- | --- | --- |

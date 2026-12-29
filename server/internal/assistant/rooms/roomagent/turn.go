@@ -29,10 +29,8 @@ func (d *Domain) Tell(ctx context.Context, t rooms.Turn) (string, error) {
 		case seen.Gone && !d.justOpened(session):
 			session = ""
 		case seen.Busy:
-			d.wait(session, true)
 			return "", rooms.ErrBusy
 		}
-		d.wait(t.Session, false)
 	}
 	opening := session == ""
 	m, err := d.message(ctx, t, opening)

@@ -46,8 +46,7 @@ type live struct {
 	calls   allowance        // the host: the member's calls
 	telling bool             // a turn is being told,
 	again   bool             // and more came meanwhile
-	busy    bool             // the conversation was busy: Free tells
-	freed   int              // counts Free, so that a turn that ends while Tell answers ErrBusy is not lost
+	busy    string           // session whose next idle observation resumes delivery
 	retryAt time.Time        // a failed turn is told again then,
 	tries   int              // after this many failed
 	gaveUp  int64            // no more retries until a line after this one

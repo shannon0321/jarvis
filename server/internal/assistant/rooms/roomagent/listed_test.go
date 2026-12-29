@@ -14,8 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// readChats are the rooms as a list of sessions meets them: every call reads the store, and, as the real ones do, they
-// say when what a chat reads changed.
+// readChats counts store reads separately from in-memory idle observations.
 type readChats struct {
 	roomagent.Rooms
 	d             *roomagent.Domain
@@ -23,6 +22,8 @@ type readChats struct {
 	stored        map[string]string // conversation → chat
 	closed        map[string]bool
 	mine          map[string]string // chat → what its assistant is at
+	idleRoom      string
+	idleSession   string
 	// names is run when a conversation no chat names yet is told of: the chat may name it just then.
 	names func(session string)
 }
@@ -48,12 +49,8 @@ func (c *readChats) Doing(session, doing string) {
 	}
 }
 
-func (c *readChats) Free(session string) {
-	c.reads++
-	if room := c.stored[session]; room != "" && c.mine[room] != "" {
-		c.mine[room] = ""
-		c.d.Changed()
-	}
+func (c *readChats) Idle(room, session string) {
+	c.idleRoom, c.idleSession = room, session
 }
 
 func (c *readChats) List(context.Context) ([]rooms.Room, error) {
@@ -213,7 +210,6 @@ func TestAListOfSessionsReadsNothingWhileNothingChanged(t *testing.T) {
 	check("after a restart", "room3", assistantwire.RoomThinking)
 }
 
-// A chat that waited for its busy conversation is freed once when that is at nothing, not at every list.
 func TestABusyChatIsFreedOnce(t *testing.T) {
 	chats := &readChats{stored: map[string]string{"chat1": "room1"}, closed: map[string]bool{}, mine: map[string]string{}}
 	decisions := &readDecisions{}
@@ -227,7 +223,9 @@ func TestABusyChatIsFreedOnce(t *testing.T) {
 	conversations.busy = false
 	list := []proto.Session{{SessionID: "chat1", Status: proto.StatusIdle}}
 	d.Listed(list)
-	d.Listed(list)
+	if chats.idleRoom != "room1" || chats.idleSession != "chat1" {
+		t.Fatalf("idle room=%q session=%q", chats.idleRoom, chats.idleSession)
+	}
 	before := chats.reads
 	for range 100 {
 		d.Listed(list)

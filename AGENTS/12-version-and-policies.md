@@ -12,8 +12,8 @@
 | --- | --- |
 | Trunk | `main`, the only long-lived branch. The repository configured as `origin` is the shared remote. The project this one was forked from (`NOTICE`) is not tracked |
 | Your branch | `task/<short-slug>` cut from local `refs/heads/main`, in a worktree of its own. One task per branch |
-| While working | Commit often on your branch. Integrate local `main` when the trunk moves and rerun `check-fast.sh` plus changed-scope verification on the resulting commit (targeted smoke + build/vet on zero-conflict merges; broader verification only when conflict resolution or shared-core changes expand the blast radius) |
-| Verify | Run changed-scope verification on the build machine (`09`): `check-fast.sh` plus targeted tests and affected build/vet, skipping untouched modules and doc-only code suites |
+| While working | Keep commits on your task branch. Hand off the revision and test evidence to the integrator |
+| Verify | Follow [Single-Pass Test Ownership](design/agent-harness.md#single-pass-test-ownership) on the build machine (`09`). The integrated commit goes straight to the release gate, with an optional quick build only for an edited conflict |
 | Publish | Push only to `origin`, and only when the owner asks. Releasing, which is fast-forwarding `main`, pushing it and deploying, also requires the owner's request and is one command (`10`). So does deleting branches |
 | Afterwards | Once merged, remove the worktree and the branch. Leftover branches and worktrees are clutter the owner has to clean |
 
@@ -54,7 +54,8 @@ The privacy check carries no names of its own. Keep yours (employer, internal pr
 
 1. Review the complete `git diff --cached`, including filenames, and read the entire proposed commit message.
    Check for every kind of coupling and private data listed above, even when automation reports a clean result.
-2. Run `python3 scripts/privacy_check.py` and `scripts/test/check-fast.sh` from the repository root. Both must pass.
+2. Let the [pre-commit hook](../scripts/hooks/pre-commit) run `scripts/privacy_check.py` and
+   `scripts/test/check-fast.sh` once for the commit. Both must pass.
 3. Resolve every violation before committing. Generalize the implementation, move environment-specific values to
    untracked local configuration, or remove them. Stage the correction and repeat the self-check. Repeat it whenever
    the staged content or proposed message changes, including for amendments.
@@ -134,7 +135,7 @@ Keep one-off exceptions out of general rules.
 | M9 | name a migration by its UTC second and make its DDL idempotent and backward compatible |
 | M10 | change the Go type, the wire sample and `web/src/lib/types.ts` together when a client-visible shape changes |
 | M11 | make new pages and dialogs lazy, use tokens and the components of `src/ui/`, and look at the change in light and dark on a phone and a desktop width |
-| M12 | run `check-fast.sh` and changed-scope verification on the build machine before handing over: targeted tests plus affected `go build`/`go vet` (and `tsc -b`, targeted `vitest`, `npm run build` only when web/shared files change; `check-fast.sh` alone for doc-only edits; fast smoke + build/vet on verified zero-conflict integrations) |
+| M12 | run only the checks assigned to your role under [Single-Pass Test Ownership](design/agent-harness.md#single-pass-test-ownership) |
 | M13 | compare every failure with the trunk before calling it yours or not yours, and report results exactly |
 | M14 | write code comments, documents, prompts and commit messages in English |
 | M15 | update the rule file that owns a pattern when your change alters that pattern (the tables in `AGENTS.md` say which) |

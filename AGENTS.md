@@ -162,21 +162,24 @@ ownership, permissions, payload integrity and once-only delivery.
 
 Details → [AGENTS/07-frontend-development.md](AGENTS/07-frontend-development.md)
 
-### 10. Verify by changed scope, through the runner
+### 10. Single-Pass Test Ownership
 
-**Changed-Scope Testing First: run `sh scripts/test/check-fast.sh` plus targeted tests for the packages and paths your
-diff touches — never test untouched modules or run broad `-race` suites across whole big packages or `server/...`.**
+- **Rule.** [Each check has one owner](AGENTS/design/agent-harness.md#single-pass-test-ownership).
+  Coding workers run only the narrowest tests for changed files or functions, one red-to-green pass and one
+  targeted rerun only if review leads to a code fix. Use Chromium only for visual UI changes. Independent
+  reviewers are read-only and run zero tests. One authorized Merge-Test-Deploy agent takes the integrated
+  commit straight to one authoritative `sh scripts/test/release-gate.sh` pass, then pushes and deploys through
+  `scripts/deploy/deploy.sh`. Only an edited merge conflict warrants a quick build before the gate.
+- **Reject.** Overlapping reruns, worker full-repository suites or release gates, repeated `check-fast.sh`
+  loops, reviewer test runs, and any pre-gate `check-fast.sh`, focused Vitest, Chromium or Go `-race` reruns
+  by Merge-Test-Deploy.
+
 **Run builds, type checks, tests and headless browsers on a Linux build machine when you have one; on a small
 computer run them one at a time (`09`).**
 Use `scripts/test/isolated.py` for script tests and `scripts/test/web_shards.py` for Vitest.
 Server tests go through `scripts/test/server_test_env.py` with `-count=1` and targeted
 `-run` patterns (add `-race` only on targeted tests). Skip web checks and builds when `web/` and shared wire/spec files
-are untouched; doc-only changes require `sh scripts/test/check-fast.sh` alone. A release runs everything under one lock, with bounded parallel suites on large hosts. It passes
-`sh scripts/test/release-gate.sh`, whatever its branches passed before. Reserve other multi-package or whole-module runs (always
-via `scripts/test/go_test_partitioned.py` with `-p 16`, never plain `go test` on a whole big package) for shared
-core/protocol changes, Go or core dependency upgrades, or explicit owner requests. The tiers bundle these:
-`scripts/test/tier0.sh` (static gates, server build and vet, layering and contract tests and web typecheck) and `tier1.sh` (`check-fast.sh` plus the diff's Go, web and script
-tests, `-race` on concurrent packages outside `go_partitions.LARGE`). Every test is a fixed unit test (no
+are untouched. Every test is a fixed unit test (no
 real waiting, no child process, no listener but `httptest`, milliseconds). Compare every failure with the trunk before
 you call it yours or not yours, and report what ran and what it printed.
 
@@ -221,8 +224,8 @@ Details → [AGENTS/06-wire-contracts-and-extensions.md](AGENTS/06-wire-contract
 ### 14. Keep the repository independent and check every commit
 
 **Before every `git commit`, review the complete `git diff --cached` and the proposed commit message for
-coupling and private data. Run both `python3 scripts/privacy_check.py` and `scripts/test/check-fast.sh` and
-require both to pass.** Fix any violation and repeat the check before committing. Keep the Git hooks enabled
+coupling and private data. The [pre-commit hook](scripts/hooks/pre-commit) owns the required privacy scan
+and `check-fast.sh` for that commit. Both must pass.** Fix any violation before retrying. Keep the Git hooks enabled
 and never bypass them with `--no-verify` or any other mechanism.
 
 Details → [AGENTS/12-version-and-policies.md](AGENTS/12-version-and-policies.md#pre-commit-self-check)

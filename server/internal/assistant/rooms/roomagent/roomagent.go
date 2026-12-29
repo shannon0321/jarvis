@@ -29,6 +29,7 @@ type Rooms interface {
 	Send(ctx context.Context, in rooms.Say) (rooms.Said, error)
 	Ask(ctx context.Context, in rooms.Asking) (rooms.Confirm, error)
 	Free(session string)
+	Idle(room, session string)
 	Doing(session, doing string)
 	Task(ctx context.Context, c rooms.Card) error
 }
@@ -152,11 +153,9 @@ type Domain struct {
 	telling sync.Mutex
 	// opened are the conversations opened since the start, noted before they are stored.
 	opened map[string]openedChat
-	// waiting are the conversations that were busy when their chat had lines for them.
-	waiting map[string]bool
-	cards   work
-	nows    work
-	gone    []rooms.Card // cards to take out
+	cards  work
+	nows   work
+	gone   []rooms.Card // cards to take out
 	// written are the cards as last written, by to-do; the cards' writer alone touches it.
 	written map[string]rooms.Card
 }
@@ -216,7 +215,7 @@ func New(d Dependencies) *Domain {
 	if d.Guard == nil {
 		d.Guard = func(string) string { return "" }
 	}
-	return &Domain{deps: d, opened: map[string]openedChat{}, waiting: map[string]bool{}, written: map[string]rooms.Card{},
+	return &Domain{deps: d, opened: map[string]openedChat{}, written: map[string]rooms.Card{},
 		told: map[string]string{}}
 }
 
@@ -283,23 +282,6 @@ func (d *Domain) remember(session, room string) {
 	if session != "" {
 		d.opened[session] = openedChat{room, d.deps.Clock.Now()}
 	}
-}
-
-// wait notes whether session's chat waits for it to be free.
-func (d *Domain) wait(session string, on bool) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if on {
-		d.waiting[session] = true
-	} else {
-		delete(d.waiting, session)
-	}
-}
-
-func (d *Domain) waits(session string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.waiting[session]
 }
 
 // justOpened: session was opened moments ago.

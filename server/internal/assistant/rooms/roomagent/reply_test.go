@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -72,6 +73,34 @@ type replyConversation struct {
 }
 
 func (c replyConversation) Row(context.Context, string) (proto.Session, bool) { return c.row, true }
+
+func TestIdleBeforeRoomReplyDoesNotPublishFailure(t *testing.T) {
+	t.Parallel()
+	const room, line = "room_x", "line_000000000000000000000001"
+	id := rooms.DeliveryID(room, line, line)
+	items := []proto.Item{{Role: "user", Kind: proto.KindText, Source: RoomSource("room", id)}}
+	listed := time.Unix(100, 0)
+	captured := &captureReply{}
+	d := New(Dependencies{
+		Rooms:         func() Rooms { return captured },
+		Conversations: replyConversation{row: proto.Session{Status: proto.StatusIdle, UpdatedAt: listed}},
+		Page: func(context.Context, string, int) ([]proto.Item, bool, error) {
+			return items, false, nil
+		},
+		Outgoing: func(_ context.Context, _, _, text string) (string, error) { return text, nil },
+	})
+	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
+		t.Fatalf("input alone: sent=%v err=%v", captured.sent, err)
+	}
+	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindToolUse, TS: listed.Add(time.Second)})
+	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
+		t.Fatalf("in-flight tool: sent=%v err=%v", captured.sent, err)
+	}
+	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready."})
+	if err := d.Finish(t.Context(), "session", room, line, line, false); err != nil || len(captured.sent) != 1 || captured.sent[0].Text != "Ready." {
+		t.Fatalf("final reply: sent=%v err=%v", captured.sent, err)
+	}
+}
 
 func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 	t.Parallel()

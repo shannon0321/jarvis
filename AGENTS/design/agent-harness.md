@@ -15,6 +15,19 @@
   in-tree subtask bounced to Main for routine closure, a Supervisor closing its own root, or a Worker changing
   standing rules or bypassing its assigned supervisor.
 
+## Single-Pass Test Ownership
+
+- **Rule.** Assign each check once. Pass the candidate revision, test filters, exit codes and failure evidence
+  along with the change. Coding workers run one red-to-green pass on the narrowest tests for changed files
+  or functions, with one targeted rerun only for code fixed after review. Use Chromium only for visual UI
+  changes. Independent reviewers inspect the diff and existing evidence read-only, with zero test runs.
+  One authorized Merge-Test-Deploy agent goes directly to one [release gate](../../scripts/test/release-gate.sh)
+  on the integrated commit, then [pushes and deploys](../../scripts/deploy/deploy.sh) on success. Only a
+  hand-edited merge conflict permits a quick build first.
+- **Reject.** Workers running full suites, `release-gate.sh` or repeated `check-fast.sh` loops, reviewers
+  running tests, or Merge-Test-Deploy repeating `check-fast.sh`, focused Vitest, Chromium or Go `-race`
+  checks before the gate. A handoff never justifies a second run.
+
 ## The harness owns liveness
 
 - **Rule.** The Manager owns `next_actor` as the single answer to whose move comes next. The board, routing,

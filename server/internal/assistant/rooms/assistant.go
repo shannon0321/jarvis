@@ -275,15 +275,27 @@ func (d *Domain) Free(session string) {
 	}
 	changed := false
 	d.with(r.ID, func(l *live) {
-		l.busy = false
+		l.busy = ""
 		l.retryAt = time.Time{}
-		l.freed++
 		changed, l.mine = l.mine != "", ""
 	})
 	if changed {
 		d.touched()
 	}
 	d.tell(r.ID)
+}
+
+// Idle consumes only the current session's wait. Unchanged inventories never touch the store.
+func (d *Domain) Idle(room, session string) {
+	d.mu.Lock()
+	l := d.rooms[room]
+	if l == nil || l.busy != session {
+		d.mu.Unlock()
+		return
+	}
+	l.busy = ""
+	d.mu.Unlock()
+	d.tell(room)
 }
 
 // Doing records local activity for the current turn, or "" when it is over.
@@ -319,7 +331,7 @@ func (d *Domain) tell(room string) {
 		for again := true; again; {
 			d.turn(d.background(), room)
 			d.with(room, func(l *live) {
-				again, l.again = l.again && !l.busy, false
+				again, l.again = l.again && l.busy == "", false
 				l.telling = again
 			})
 		}
@@ -344,7 +356,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		return
 	}
 	var waiting bool
-	d.with(room, func(l *live) { waiting = l.busy || d.now().Before(l.retryAt) || l.gaveUp > 0 && last <= l.gaveUp })
+	d.with(room, func(l *live) { waiting = l.busy != "" || d.now().Before(l.retryAt) || l.gaveUp > 0 && last <= l.gaveUp })
 	if waiting {
 		return
 	}
@@ -356,6 +368,8 @@ func (d *Domain) turn(ctx context.Context, room string) {
 			var posted bool
 			_, posted, err = st.Line(ctx, eventID(r.ID, me+":"+id))
 			if err == nil {
+				// A persisted call can still be running when the manager starts.
+				d.with(room, func(l *live) { l.busy = r.Session })
 				err = d.deps.Finish(ctx, r.Session, r.ID, r.Pending, answers, call.Side == me && personsLine(call), posted)
 			}
 		}
@@ -370,7 +384,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 			d.retry(room, last)
 			return
 		}
-		d.with(room, func(l *live) { l.tries, l.retryAt = 0, time.Time{} })
+		d.with(room, func(l *live) { l.busy, l.tries, l.retryAt = "", 0, time.Time{} })
 	}
 	talk, err := st.Talk(ctx, room, talkLines)
 	if err != nil {
@@ -398,11 +412,10 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	if turn.Call.ID != "" {
 		turn.OnceID = DeliveryID(room, turn.Call.ID, turn.Answers)
 	}
-	var freed int
-	d.with(room, func(l *live) { freed, l.modeChanged = l.freed, false })
+	// Arm the wait before Tell. Idle or Free can consume it even before Tell returns.
+	d.with(room, func(l *live) { l.busy, l.modeChanged = r.Session, false })
 	session, err := d.deps.Tell(ctx, turn)
 	if errors.Is(err, ErrBusy) && r.Session != "" {
-		d.with(room, func(l *live) { l.busy = l.freed == freed })
 		return
 	}
 	if err == nil && session == "" {
@@ -413,7 +426,6 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		d.deps.Logf("rooms: %s: tell: %v", room, err)
 		return
 	}
-	d.with(room, func(l *live) { l.tries, l.gaveUp, l.retryAt = 0, 0, time.Time{} })
 	returned, pending := "", ""
 	if turn.Returned || turn.Resumed {
 		returned = turn.Call.ID
@@ -421,13 +433,20 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	if d.deps.Finish != nil {
 		pending = turn.Call.ID
 	}
+	d.with(room, func(l *live) {
+		l.tries, l.gaveUp, l.retryAt = 0, 0, time.Time{}
+		if pending == "" {
+			l.busy = ""
+		} else if session != r.Session {
+			// The new session could already have ended before Tell returned its ID.
+			// Reconcile once after Admit. Finish will wait if it is still running.
+			l.busy, l.again = "", true
+		}
+	})
 	if err := st.Admit(ctx, room, session, until, returned, pending); err != nil {
 		d.deps.Logf("rooms: %s: admit: %v", room, err)
 		d.retry(room, last)
 		return
-	}
-	if pending != "" {
-		d.with(room, func(l *live) { l.busy = l.freed == freed })
 	}
 	if session != r.Session {
 		var changed bool
@@ -444,6 +463,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 // retry plans a failed turn's next try, or gives up until a line after last.
 func (d *Domain) retry(room string, last int64) {
 	d.with(room, func(l *live) {
+		l.busy = ""
 		if l.tries == len(retries) {
 			l.tries, l.gaveUp, l.retryAt = 0, max(last, 1), time.Time{}
 			return

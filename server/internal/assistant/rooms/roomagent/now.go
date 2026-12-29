@@ -19,7 +19,6 @@ import (
 // response before it can admit another call, including after restart.
 func (d *Domain) TurnEnded(session string) {
 	if _, ok := d.RoomOf(session); ok {
-		d.wait(session, false)
 		d.deps.Rooms().Free(session)
 	}
 }
@@ -40,13 +39,16 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 		if row.Status == proto.StatusInterrupted || row.TurnErrorKind == proto.TurnErrorStopped {
 			return nil
 		}
-		if row.Status == proto.StatusWorking || row.Starting || row.Status == proto.StatusBlocked {
+		if !d.idle(&row) {
 			d.deps.Rebind(session, id)
-			d.wait(session, true)
 			return rooms.ErrBusy
 		}
 		if row.TurnError != "" {
 			reply.failed = true
+		} else if !posted && !reply.stopped && (reply.awaiting || reply.toolAt.After(row.UpdatedAt)) {
+			// An idle list can predate the send. It cannot settle an input alone
+			// or a tool call newer than the inventory.
+			return rooms.ErrBusy
 		}
 	}
 	if posted || reply.stopped {
@@ -59,8 +61,9 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 }
 
 type reply struct {
-	text                    string
-	latest, stopped, failed bool
+	text                              string
+	toolAt                            time.Time
+	latest, stopped, failed, awaiting bool
 }
 
 // readReply walks toward older input until it finds the admitted delivery.
@@ -95,6 +98,7 @@ func finalText(items []proto.Item, id string) (reply, bool) {
 			}
 			source := prompts.ItemSource(it)
 			matched = source != nil && source.Kind == proto.SourceRoom && source.TurnID == id
+			out.awaiting = matched && it.TurnEndedAt == nil
 			continue
 		}
 		if !matched {
@@ -103,12 +107,14 @@ func finalText(items []proto.Item, id string) (reply, bool) {
 		switch {
 		case it.Kind == proto.KindNotice && it.Text == transcript.InterruptedNotice:
 			out.stopped = true
-		case it.Role != "assistant":
-			continue
-		case it.Kind == proto.KindToolUse:
-			out.text = ""
-		case !it.Narration && (it.Kind == proto.KindText || it.Kind == ""):
+		case it.Role == "assistant" && it.Kind == proto.KindToolUse:
+			out.text, out.awaiting, out.toolAt = "", false, it.TS
+		case it.Role == "assistant" && !it.Narration && (it.Kind == proto.KindText || it.Kind == ""):
 			out.text, out.failed = strings.TrimSpace(it.Text), it.IsError
+			out.awaiting, out.toolAt = false, time.Time{}
+		}
+		if it.TurnEndedAt != nil || it.Kind == proto.KindTurnDuration {
+			out.awaiting, out.toolAt = false, time.Time{}
 		}
 	}
 	out.latest = true
@@ -156,17 +162,15 @@ func (d *Domain) Listed(list []proto.Session) {
 		if !ok {
 			continue
 		}
-		at := d.at(ctx, room, c.SessionID, c)
-		if at != "" && working(c) != "" {
-			d.wait(c.SessionID, true)
-		}
-		d.say(c.SessionID, at)
-		if !d.deps.Card(c.SessionID) && working(c) == "" && !c.Starting && d.waits(c.SessionID) {
-			d.wait(c.SessionID, false) // once: Tell notes it again if the conversation is busy
-			d.deps.Rooms().Free(c.SessionID)
-			d.say(c.SessionID, at)
+		d.say(c.SessionID, d.at(ctx, room, c.SessionID, c))
+		if d.idle(c) {
+			d.deps.Rooms().Idle(room, c.SessionID)
 		}
 	}
+}
+
+func (d *Domain) idle(c *proto.Session) bool {
+	return working(c) == "" && !c.Starting && !d.deps.Card(c.SessionID)
 }
 
 // WaitsChanged says that a card opened or closed, or a question did: every chat is told anew.
