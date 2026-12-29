@@ -9,11 +9,16 @@ import { getState, reset, upsertSession } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { CloseAgentDialog } from "./CloseAgentDialog";
 import { RenameDialog, RenameSpaceDialog } from "./SessionMenuDialogs";
-import { afterBack, onOverlayEntry } from "../../lib/back-close";
+import { onOverlayEntry } from "../../lib/back-close";
 import { isolateBlock } from "../../test-support/shared-suite";
 
 const mediaStub = await vi.hoisted(async () => (await import("../../test-support/shared-suite")).installMediaStub());
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// Unmount schedules Back. Finish that navigation before another dialog opens on the same history.
+afterEach(async () => {
+  if (onOverlayEntry()) await new Promise((resolve) => addEventListener("popstate", resolve, { once: true }));
+});
 
 describe("close", () => {
   isolateBlock({ language: true });
@@ -313,8 +318,6 @@ describe("rename", () => {
       history.back();
       await popped;
     });
-    // the last test's dialog takes its history entry off a moment after it
-    if (onOverlayEntry()) await act(() => new Promise<void>((done) => afterBack(() => done())));
     await act(async () => root.render(<RenameDialog session={session} open onClose={closed} />));
     await type("New name");
     await back();

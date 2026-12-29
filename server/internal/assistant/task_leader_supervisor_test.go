@@ -433,6 +433,7 @@ func TestSupervisorUsesItsRootTitleFromStart(t *testing.T) {
 func TestSupervisorTitleRepairRequiresOpenAutomaticOwnershipAndNamingProvenance(t *testing.T) {
 	s, f := newQuietService(t)
 	root := startTaskLeader(t, s, f)
+	waitFor(t, "the supervisor's dispatch to finish", func() bool { return s.taskStarting.Load() == 0 })
 	ctx := t.Context()
 	legacy := "Persona 工作报告格式规范"
 	rec := agentNameRecord{Machine: "box", Session: "s1", Title: legacy, NamedAt: time.Now().UTC()}
