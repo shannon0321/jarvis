@@ -39,6 +39,8 @@ import { refresh, reset } from "./lib/store";
 import { dropToast, getToasts } from "./lib/toast";
 import { SpaceMenu } from "./views/AgentMenus";
 import { ChatDockCards } from "./views/chat/ChatDock";
+// Resolve the mock’s real dependencies before navigation. TaskPage still throws on render.
+import "./views/cockpit/TaskBrief";
 import { todoView } from "./test-support/todo-view";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

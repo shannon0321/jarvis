@@ -94,9 +94,11 @@ func TestMuteFromAnItem(t *testing.T) {
 
 	// Kept: the manager started again has it, and a later mail of the sender is filed at the next collection.
 	h2 := newTestInbox(testOptions{Hub: h.in, Store: func() Store { return h.st }, Logf: testLogf(t)})
-	h2.Ready(ctx)
-	h2.items["d"] = mailItem("d", "shop@example.com", "示例商城")
+	if err := h2.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
 	h2.mu.Lock()
+	h2.items["d"] = mailItem("d", "shop@example.com", "示例商城")
 	h2.applyMutes(time.Now()) // as each collection does
 	h2.mu.Unlock()
 	if h2.items["d"].open() {
