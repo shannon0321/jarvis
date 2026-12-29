@@ -18,6 +18,7 @@ import {
 import { isResumed } from "../../lib/reconnect";
 import { switchSchedule } from "../../lib/schedule-switch";
 import { reloadScheduleTasks, updateScheduleTasks, useScheduleTasks } from "../../lib/schedule-tasks";
+import { useStableValue } from "../../lib/stable-lines";
 import { appSocketReady, onHubEvent, useStore } from "../../lib/store";
 import { Button, cx, IconButton, Loading, Menu, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { PageHead } from "../../ui/PageHead";
@@ -30,6 +31,7 @@ import { RunLine, TaskEditor } from "./TaskEditor";
 import { t } from "../../i18n";
 
 const RUNS_SHOWN = 30;
+const TASK_LIST = "grid grid-cols-1 gap-px overflow-hidden rounded-card bg-line shadow-card *:bg-surface";
 
 let routinesScope = 0;
 const currentRoutinesScope = () => routinesScope;
@@ -59,6 +61,8 @@ function RoutinesPage({ scope }: { scope: number }) {
   const assistant = useStore((s) => s.assistant);
   const timezone = (assistant as { timezone?: string } | null)?.timezone;
   const { tasks, error, active } = useScheduleTasks();
+  const machines = useStableValue(new Set(tasks?.map((task) => task.execution?.machine_id).filter((id): id is string => !!id)));
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
   const [launcherNames, setLauncherNames] = useState<Record<string, MachineLaunchers["launchers"]>>({});
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [runsError, setRunsError] = useState("");
@@ -77,9 +81,7 @@ function RoutinesPage({ scope }: { scope: number }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const machines = [...new Set((tasks ?? []).map((task) => task.execution?.machine_id).filter((id): id is string => !!id))];
-    setLauncherNames({});
-    // Each computer's catalog is authoritative as soon as it answers.
+    // Keep each computer's names visible until its catalog answers.
     for (const id of machines) {
       void machineLaunchers(id, { purpose: "task", manager: origin.chosen ?? undefined, signal: controller.signal }).then(
         ({ launchers }) => {
@@ -89,7 +91,7 @@ function RoutinesPage({ scope }: { scope: number }) {
       );
     }
     return () => controller.abort();
-  }, [tasks, origin]);
+  }, [machines, origin, catalogRefresh]);
 
   const loadRuns = useCallback(async () => {
     if (!current()) return;
@@ -138,7 +140,6 @@ function RoutinesPage({ scope }: { scope: number }) {
   };
   const deleted = (task: Task) => {
     updateScheduleTasks((list) => list?.filter((x) => x.id !== task.id) ?? list);
-    void load();
   };
 
   // A row's right click (iOS / Mac contextMenu): "Run now" opens the run's conversation, as the editor's does.
@@ -237,6 +238,13 @@ function RoutinesPage({ scope }: { scope: number }) {
     return (sid: string) => own.has(sid);
   }, [assistant?.conversations, assistant?.main]);
   const chatsOf = (task: Task) => (task.agent_target ? [] : taskConversations(task, runs ?? [], 3, mine).map((c) => ({ ...c, title: titles.get(c.sid) })));
+  const taskRows = (group: Task[]) => (
+    <div className={TASK_LIST}>
+      {group.map((task) => (
+        <TaskRow key={task.id} task={task} launchers={launcherNames[task.execution?.machine_id ?? ""]} now={now} noHover={noHover} chats={chatsOf(task)} onOpen={() => setEditing(task)} onMenu={openRowMenu(task)} onToggle={(on) => void toggle(task, on)} />
+      ))}
+    </div>
+  );
   const next = upcoming(tasks ?? []);
   const browserTZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -247,7 +255,7 @@ function RoutinesPage({ scope }: { scope: number }) {
           {t("assistant-routines.title")}
           {active !== null && <span className="ml-2 text-meta font-normal text-ink-3 tabular-nums">{t("sidebar.routines_active_count", { count: active })}</span>}
         </h1>
-        <IconButton icon="retry" label={t("assistant-routines.refresh")} onClick={() => void load()} />
+        <IconButton icon="retry" label={t("assistant-routines.refresh")} onClick={() => { setCatalogRefresh((n) => n + 1); load(); }} />
         <span className="inline-flex" onClick={menu.open}>
           <Button tone="primary" icon="plus">{t("assistant-routines.new")}</Button>
         </span>
@@ -279,11 +287,7 @@ function RoutinesPage({ scope }: { scope: number }) {
             {repeating.length > 0 && (
               <section className="mb-6">
                 <SectionTitle>{t("assistant-routines.section_scheduled")}</SectionTitle>
-                <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
-                  {repeating.map((task) => (
-                    <TaskRow key={task.id} task={task} launchers={launcherNames[task.execution?.machine_id ?? ""]} now={now} noHover={noHover} chats={chatsOf(task)} onOpen={() => setEditing(task)} onMenu={openRowMenu(task)} onToggle={(on) => void toggle(task, on)} />
-                  ))}
-                </div>
+                {taskRows(repeating)}
                 <p className="mt-1.5 px-1 text-[11.5px] leading-relaxed text-ink-3">
                   {timezone && browserTZ && timezone !== browserTZ
                     ? t("assistant-routines.scheduled_footer_browser", { zone: timezone, browser: browserTZ })
@@ -296,11 +300,7 @@ function RoutinesPage({ scope }: { scope: number }) {
             {oneOff.length > 0 && (
               <section className="mb-6">
                 <SectionTitle>{t("assistant-routines.section_follow_ups")}</SectionTitle>
-                <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
-                  {oneOff.map((task) => (
-                    <TaskRow key={task.id} task={task} launchers={launcherNames[task.execution?.machine_id ?? ""]} now={now} noHover={noHover} chats={chatsOf(task)} onOpen={() => setEditing(task)} onMenu={openRowMenu(task)} onToggle={(on) => void toggle(task, on)} />
-                  ))}
-                </div>
+                {taskRows(oneOff)}
                 <p className="mt-1.5 px-1 text-[11.5px] leading-relaxed text-ink-3">{noHover ? t("assistant-routines.follow_ups_footer") : t("assistant-routines.follow_ups_footer_pointer")}</p>
               </section>
             )}
@@ -310,7 +310,7 @@ function RoutinesPage({ scope }: { scope: number }) {
             {next.length > 0 && (
               <section className="mb-6">
                 <SectionTitle>{t("assistant-routines.section_upcoming")}</SectionTitle>
-                <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
+                <div className={TASK_LIST}>
                   {next.map((u) => (
                     <div key={u.id} className="flex items-center gap-3 px-3.5 py-2.5">
                       <div className="w-[52px] shrink-0">

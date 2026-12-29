@@ -7,6 +7,7 @@ import { setPairedToken, setToken } from "../../lib/api";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { forgetProviderNames } from "../../lib/provider-names";
 import type { Run, Task } from "../../lib/routines";
+import { reloadScheduleTasks } from "../../lib/schedule-tasks";
 import { Routines } from "./Routines";
 
 const media = vi.hoisted(() => {
@@ -27,7 +28,7 @@ const failedText = /读不到运行记录：.*run history unavailable/;
 
 let runsReply: () => Response | Promise<Response>;
 let tasksReply: () => Response;
-let taskUpdate: ((init?: RequestInit) => Response) | undefined;
+let taskUpdate: ((init?: RequestInit) => Response | Promise<Response>) | undefined;
 let runNowReply: (() => Response) | undefined;
 let providers: unknown[];
 let catalogReplies: Record<string, () => Response | Promise<Response>>;
@@ -69,6 +70,7 @@ beforeEach(() => {
     if (path === `/api/v1/assistant/tasks/${task.id}` && taskUpdate) return Promise.resolve(taskUpdate(init));
     if (path === `/api/v1/assistant/tasks/${task.id}/run` && runNowReply) return Promise.resolve(runNowReply());
     if (path === "/api/v1/assistant/runs") return Promise.resolve(runsReply());
+    if (path === `/api/v1/assistant/runs?ref=${task.id}`) return Promise.resolve(json({ runs: [] }));
     if (path === "/api/v1/model-config") return Promise.resolve(json({ providers }));
     const machine = /^\/api\/v1\/machines\/([^/]+)\/launchers/.exec(path)?.[1];
     if (machine && catalogReplies[machine]) return Promise.resolve(catalogReplies[machine]());
@@ -342,6 +344,61 @@ describe("a change the hub refuses while the list cannot be read again", () => {
     expect(history().textContent).toContain("读不到运行记录");
     expect(rowOf(once.title)).toBeDefined();
   });
+});
+
+it.each(["editor", "menu"])("keeps sibling rows and expanded history steady through %s deletion and schedule reconciliation", async (from) => {
+  const sibling = { ...task, id: "other", title: "Weekly digest", execution: { machine_id: "box", launcher: "shared" } };
+  const followUp = { ...task, id: "once", title: "Check delivery", repeat: "once" as const, at: "2099-01-01T09:00:00Z" };
+  tasksReply = () => json({ tasks: [sibling, task, followUp] });
+  runsReply = () => json({ runs: [{ ...run, ref_id: sibling.id, execution: sibling.execution }] });
+  catalogReplies.box = () => json({ launchers: [{ name: "shared", display_name: "Daily checks" }] });
+  let finish!: (response: Response) => void;
+  taskUpdate = (init) => {
+    expect(init?.method).toBe("DELETE");
+    return new Promise<Response>((resolve) => { finish = resolve; });
+  };
+  await render();
+  const click = (selector: string, text: string) => act(async () => {
+    [...document.querySelectorAll<HTMLButtonElement>(selector)].find((el) => el.textContent?.startsWith(text))!.click();
+  });
+  const details = history().querySelector("details")!;
+  details.open = true;
+  const row = rowOf(sibling.title)!;
+  const once = rowOf(followUp.title)!;
+  const steady = () => {
+    expect(rowOf(sibling.title)).toBe(row);
+    expect(rowOf(followUp.title)).toBe(once);
+    expect(row.textContent).toContain("Daily checks");
+    expect(history().querySelector("details")).toBe(details);
+    expect(details.open).toBe(true);
+    expect(host.querySelector('[role="status"] [data-spinner]')).toBeNull();
+  };
+  catalogReplies.box = () => new Promise<Response>(() => {});
+  const target = rowOf(task.title)!;
+  if (from === "editor") {
+    await act(async () => target.click());
+    await click("[data-dialog-footer] button", t("assistant-taskeditor.delete"));
+    await click("[data-dialog-footer] button", t("assistant-taskeditor.delete"));
+  } else {
+    await act(async () => { target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await click('[role="menuitem"]', t("assistant-routines.menu_delete"));
+    await click('[role="menuitem"]', t("assistant-routines.menu_delete_confirm"));
+  }
+  expect(rowOf(task.title)).toBe(target);
+  steady();
+  tasksReply = () => json({ tasks: [sibling, followUp] });
+  await act(async () => finish(json({ ok: true })));
+  expect(rowOf(task.title)).toBeUndefined();
+  steady();
+  expect(calls.filter((path) => path === "/api/v1/assistant/tasks" || path === "/api/v1/assistant/runs")).toHaveLength(2);
+  await act(reloadScheduleTasks);
+  steady();
+  expect(calls.filter((path) => path.startsWith("/api/v1/machines/box/launchers"))).toHaveLength(1);
+
+  catalogReplies.box = () => json({ launchers: [{ name: "shared", display_name: "Renamed checks" }] });
+  await refresh();
+  expect(row.textContent).toContain("Renamed checks");
+  expect(details.open).toBe(true);
 });
 
 describe("what a task runs with (#5029)", () => {
