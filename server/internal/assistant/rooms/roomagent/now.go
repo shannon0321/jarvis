@@ -112,16 +112,15 @@ func finalText(items []proto.Item, id string) (reply, bool) {
 		switch {
 		case turnmodel.IsInterruptedNotice(it):
 			out.stopped = true
-		case it.Kind == proto.KindNotice:
-			switch turnmodel.NoticeCode(it) {
-			case proto.NoticeCodeRuntimeError, proto.NoticeCodeAPIError, proto.NoticeCodeUsageLimit:
-				out.failed, out.awaiting, out.toolAt = true, false, time.Time{}
-			}
+		// API and quota notices can precede a retry. Only a runtime failure
+		// ends the turn on its own, regardless of the notice's display severity.
+		case it.Kind == proto.KindNotice && turnmodel.HasNoticeCode(it, proto.NoticeCodeRuntimeError) && !turnmodel.IsTranscriptUnlinked(it):
+			out.failed, out.awaiting, out.toolAt = true, false, time.Time{}
 		case it.Role == "assistant" && it.Kind == proto.KindToolUse:
-			out.text, out.awaiting, out.toolAt = "", false, it.TS
+			out.text, out.awaiting, out.toolAt = "", true, it.TS
 		case it.Role == "assistant" && !it.Narration && (it.Kind == proto.KindText || it.Kind == ""):
 			out.text, out.failed = strings.TrimSpace(it.Text), it.IsError
-			out.awaiting, out.toolAt = false, time.Time{}
+			out.awaiting, out.toolAt = out.text == "", time.Time{}
 		}
 		if it.TurnEndedAt != nil || it.Kind == proto.KindTurnDuration {
 			out.awaiting, out.toolAt = false, time.Time{}

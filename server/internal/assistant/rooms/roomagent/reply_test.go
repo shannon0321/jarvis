@@ -87,12 +87,23 @@ func TestIdleBeforeRoomReplyDoesNotPublishFailure(t *testing.T) {
 		{"previous error", proto.Session{Status: proto.StatusIdle, TurnError: "failed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkRoomReplyAfterStaleInventory(t, tc.row)
+			unlinked := roomNotice(proto.NoticeCodeRuntimeError)
+			unlinked.Facets.Notice.Args = map[string]string{"reason": "transcript_unlinked"}
+			checkRoomReplyAfterStaleInventory(t, tc.row, unlinked,
+				roomNotice(proto.NoticeCodeUsageLimitWarning), roomNotice(proto.NoticeCodeUsageLimit),
+				proto.Item{Role: "assistant", Kind: proto.KindText, Text: " "},
+				proto.Item{Role: "assistant", Kind: proto.KindToolUse})
 		})
 	}
 }
 
-func checkRoomReplyAfterStaleInventory(t *testing.T, row proto.Session) {
+func TestRoomRetryAfterAPIErrorPublishesOnlyFinalAnswer(t *testing.T) {
+	t.Parallel()
+	checkRoomReplyAfterStaleInventory(t, proto.Session{Status: proto.StatusIdle},
+		roomNotice(proto.NoticeCodeAPIError), roomNotice(proto.NoticeCodeRetrying))
+}
+
+func checkRoomReplyAfterStaleInventory(t *testing.T, row proto.Session, progress ...proto.Item) {
 	t.Helper()
 	const room, line = "room_x", "line_000000000000000000000001"
 	id := rooms.DeliveryID(room, line, line)
@@ -113,16 +124,16 @@ func checkRoomReplyAfterStaleInventory(t *testing.T, row proto.Session) {
 	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
 		t.Fatalf("input alone: sent=%v err=%v", captured.sent, err)
 	}
-	items = append(items, roomNotice(proto.NoticeCodeRetrying), roomNotice(proto.NoticeCodeUsageLimitWarning))
-	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
-		t.Fatalf("nonterminal notices: sent=%v err=%v", captured.sent, err)
+	for i, item := range progress {
+		item.TS = items[len(items)-1].TS.Add(time.Second)
+		items = append(items, item)
+		if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
+			t.Fatalf("step %d (%s): sent=%v err=%v", i, item.Kind, captured.sent, err)
+		}
 	}
-	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindToolUse, TS: row.UpdatedAt.Add(2 * time.Second)})
-	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
-		t.Fatalf("in-flight tool: sent=%v err=%v", captured.sent, err)
-	}
-	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready.", TS: row.UpdatedAt.Add(3 * time.Second)})
-	if err := d.Finish(t.Context(), "session", room, line, line, false); err != nil || len(captured.sent) != 1 || captured.sent[0].Text != "Ready." {
+	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready.", TS: items[len(items)-1].TS.Add(time.Second)})
+	if err := d.Finish(t.Context(), "session", room, line, line, false); err != nil || len(captured.sent) != 1 ||
+		captured.sent[0].OnceID != id || captured.sent[0].Text != "Ready." {
 		t.Fatalf("final reply: sent=%v err=%v", captured.sent, err)
 	}
 }
@@ -157,6 +168,7 @@ func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 			captured := &captureReply{}
 			calls := 0
 			rebound := ""
+			closed := false
 			d := New(Dependencies{Rooms: func() Rooms { return captured },
 				Conversations: replyConversation{row: proto.Session{Status: tc.latestStatus}},
 				Rebind:        func(session, got string) { rebound = got },
@@ -176,7 +188,11 @@ func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 					case proto.NoticeCodeRuntimeError, proto.NoticeCodeAPIError, proto.NoticeCodeUsageLimit, proto.NoticeCodeInterrupted:
 						answer = roomNotice(tc.name)
 					}
-					return []proto.Item{{Seq: 1, Kind: proto.KindText, Role: "user", Text: "called", Source: RoomSource("room", id)}, answer}, false, nil
+					items := []proto.Item{{Seq: 1, Kind: proto.KindText, Role: "user", Text: "called", Source: RoomSource("room", id)}, answer}
+					if closed {
+						items = append(items, proto.Item{Role: "system", Kind: proto.KindTurnDuration})
+					}
+					return items, false, nil
 				},
 				Outgoing: func(_ context.Context, session, room, text string) (string, error) {
 					calls++
@@ -185,6 +201,13 @@ func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 					}
 					return text, nil
 				}})
+			switch tc.name {
+			case "tool only", proto.NoticeCodeAPIError, proto.NoticeCodeUsageLimit:
+				if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || calls != 0 {
+					t.Fatalf("before completion: outgoing=%d err=%v", calls, err)
+				}
+				closed = true
+			}
 			err := d.Finish(t.Context(), "session", room, line, line, false)
 			if tc.name == "running" {
 				if !errors.Is(err, rooms.ErrBusy) || rebound != id {
