@@ -54,7 +54,9 @@ func QuietWorkerKey(items []proto.Item, entry prompts.SuperviseEntry, epoch uint
 // link and state its key names) and its stretch.
 func FingerprintKey(g Signal) (string, string) {
 	fields := []string{g.Todo, g.Kind}
-	if g.Kind == "delivery_update" {
+	if g.Kind == "main_reviewed" {
+		fields = append(fields, g.ReviewedTodo)
+	} else if g.Kind == "delivery_update" {
 		fields = append(fields, g.Key) // the link and the state it reports: a state is told once
 	} else if g.Kind != "todo_ready" && g.Kind != "parent_closeout" && g.Kind != "accepted" {
 		fields = append(fields, g.Machine, g.Session, g.Report)

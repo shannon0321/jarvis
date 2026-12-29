@@ -1,8 +1,8 @@
 <persona-context kind="message-source" title="">
 {"kind":"system","author":"persona"}
 </persona-context>
-<persona-envelope>{"v":1,"id":"env_0090aca5c46ca6bdc4f330e757ba6b36","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_worker_stopped","todo_worker_fault","todo_worker_input","todo_check_due","todo_todo_ready","todo_parent_closeout","todo_accepted","todo_ready_for_main_closeout","todo_delivery_update"],"args":{"count":"9"}}</persona-envelope>
-Persona · supervision: 9 of your to-do's tasks need you. This message is not from the user.
+<persona-envelope>{"v":1,"id":"env_4133c0427ef997ee2cb11ac15c4dae34","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_worker_stopped","todo_worker_fault","todo_worker_input","todo_check_due","todo_todo_ready","todo_parent_closeout","todo_accepted","todo_ready_for_main_closeout","todo_goal","todo_delivery_update"],"args":{"count":"10"}}</persona-envelope>
+Persona · supervision: 10 of your to-do's tasks need you. This message is not from the user.
 
 1. Task “Example task” (todo_worker_stopped, signal=worker_stopped): the worker ended its turn; on box session_id=s1
 
@@ -23,7 +23,9 @@ Persona · supervision: 9 of your to-do's tasks need you. This message is not fr
 8. Worker to-do “Example task” (todo_ready_for_main_closeout, signal=ready_for_main_closeout): ; on box session_id=s1
    Review criteria: not written down: judge by what the task asked for
 
-9. Worker to-do “Example task” (todo_delivery_update, signal=delivery_update): ; on box session_id=s1
+9. Task “Release” (todo_goal, signal=main_reviewed): Main accepted and closed subtask todo_release. Continue supervising the remaining work (todo_verify)
+
+10. Worker to-do “Example task” (todo_delivery_update, signal=delivery_update): ; on box session_id=s1
    Review criteria: not written down: judge by what the task asked for
 
 How to handle these signals:

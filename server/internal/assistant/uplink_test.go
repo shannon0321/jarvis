@@ -12,8 +12,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // uplinkRequest is a request of the main conversation whose supervisor Agent s2 the hub attached.
@@ -389,6 +391,259 @@ func TestMainTakesOverTheCloseoutSupervisorsFreshProbeOnlyInTime(t *testing.T) {
 			if out, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "accept": map[string]any{},
 				"verification": []any{probe}}); err != nil || !strings.Contains(out, "accepted and closed") {
 				t.Fatalf("Main's new probe: %s %v", out, err)
+			}
+		})
+	}
+}
+
+func TestMainReviewReturnsOpenWorkToSupervisor(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, sibling string
+		want                  int
+	}{
+		{"accept", "accept", "pending", 1},
+		{"close", "close", "pending", 1},
+		{"repeated close", "twice", "pending", 1},
+		{"held question", "accept", "question", 1},
+		{"unlinked blocker", "direct", "pending", 1},
+		{"rework with pending review", "rework", "pending", 1},
+		{"rework alone", "rework", "", 0},
+		{"other work", "accept", "running", 1},
+		{"external wait", "accept", "parked", 0},
+		{"last piece", "accept", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, f, root, _ := seatRequest(t, nil)
+			if err := s.superviseTodo(ctx, root.ID, "conv1", []string{"Release checked"}, 0); err != nil {
+				t.Fatal(err)
+			}
+			piece := planWithTool(t, s, f, part(root.ID, "release", map[string]any{"effects": []string{"deploy-production"}}))
+			var sibling Todo
+			if tc.sibling != "" {
+				sibling = planWithTool(t, s, f, part(root.ID, "verify", nil))
+			}
+			_, lead := attach(t, s, f, root.ID)
+			freezeDigestTimers(ctx, s)
+			switch tc.sibling {
+			case "question":
+				ix := proto.Interaction{ID: "question", Kind: proto.IxQuestion, MachineID: "box", SessionID: sibling.Agents[0].SessionID,
+					CreatedAt: time.Now(), SupervisorPending: true, Questions: []proto.Question{{Question: "Which build?"}}}
+				putPending(s, &pending{ix: ix, told: true, route: &askRoute{todo: sibling.ID, to: leaderRef(lead.MachineID, lead.SessionID)}})
+			case "parked":
+				wait := map[string]any{"in": "1h", "label": "Release window"}
+				if res := leadCall(s, lead, "task_review", map[string]any{"todo_id": sibling.ID, "wait": wait}); res.IsError {
+					t.Fatal(resultText(res))
+				}
+			case "pending":
+				// The supervisor has seen this delivery and left it pending without a timer or an explicit dependency.
+				if _, _, err := s.updateSupervision(ctx, sibling.ID, func(v *Supervision) bool {
+					v.State, v.NextCheckAt, v.CheckNote = reviewPending, nil, ""
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.action != "direct" {
+				leadAccepts(t, s, lead, piece.ID)
+				s.sendDigest(ctx)
+				if !todoNow(s, piece.ID).AwaitingMain() || len(supervisionTo(f, "conv1", sigMainCloseout)) != 1 {
+					t.Fatal("effect did not reach Main for closeout")
+				}
+			}
+			now := time.Now()
+			rows := []proto.Session{workerRow(lead, proto.StatusIdle, now), workerRow(piece.Agents[0], proto.StatusIdle, now)}
+			if tc.sibling != "" {
+				rows = append(rows, workerRow(sibling.Agents[0], proto.StatusIdle, now))
+			}
+			f.setSessions("box", rows...)
+			before := len(sendsTo(f, lead.MachineID, lead.SessionID))
+			switch tc.action {
+			case "rework":
+				if _, err := runJSON(t, s, "conv1", "task_review", reworkOneGap(piece.ID, "Verify the result")); err != nil {
+					t.Fatal(err)
+				}
+				if todoNow(s, piece.ID).ReviewState() != reviewRework || len(sendsTo(f, "box", piece.Agents[0].SessionID)) != 1 {
+					t.Fatal("rework did not go to the worker")
+				}
+			case "accept":
+				mainAcceptsVerified(t, s, piece.ID)
+			default:
+				closePiece := func() {
+					t.Helper()
+					if _, err := runJSON(t, s, "conv1", "task_review", closeTaskArgsFor(piece.ID, "unwanted", "Window ended")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				closePiece()
+				if tc.action == "twice" {
+					closePiece()
+				}
+			}
+			if tc.action != "rework" && todoNow(s, piece.ID).DoneAt == nil {
+				t.Fatal("Main did not close the piece")
+			}
+			s.sendDigest(ctx)
+			s.sendDigest(ctx)
+			if tc.sibling == "pending" {
+				other := todoNow(s, sibling.ID)
+				if other.Supervision.ControlPhaseFor(other) != supervision.ReadyForReview || other.Supervision.NextCheckAt != nil || todoNow(s, root.ID).Supervision.NextCheckAt != nil {
+					t.Fatal("expected a pending sibling and no scheduled check")
+				}
+			}
+			got := sendsTo(f, lead.MachineID, lead.SessionID)[before:]
+			if tc.sibling == "" && tc.action == "accept" {
+				// The parent itself still needs one decision. No sibling handoff belongs in it.
+				if len(got) != 1 || !hasSignal(got[0], sigParentCloseout) || hasSignal(got[0], "main_reviewed") {
+					t.Fatalf("want only the parent decision, got %q", got)
+				}
+				return
+			}
+			if len(got) != tc.want || tc.want == 1 && (!hasSignal(got[0], "main_reviewed") || !strings.Contains(got[0], piece.ID) || !strings.Contains(got[0], sibling.ID) || !strings.Contains(got[0], "Main")) {
+				t.Fatalf("supervisor wakes = %d, want %d with Main's closeout for %s: %q", len(got), tc.want, piece.ID, got)
+			}
+		})
+	}
+}
+
+func TestMainReviewDeliveryStallBelongsToOpenParent(t *testing.T) {
+	ctx := t.Context()
+	s, f, root, parts := seatRequest(t, nil, "first", "second")
+	_, lead := attach(t, s, f, root.ID)
+	freezeDigestTimers(ctx, s)
+	f.setSessions("box", workerRow(lead, proto.StatusIdle, time.Now()))
+	failSends(f, fmt.Errorf("delivery refused"))
+	if _, err := runJSON(t, s, "conv1", "task_review", closeTaskArgsFor(parts[0].ID, "unwanted", "Window ended")); err != nil {
+		t.Fatal(err)
+	}
+	s.sendDigest(ctx)
+	g, ok := s.waitsForSupervisor(root.ID)
+	if !ok || g.Kind != "main_reviewed" {
+		t.Fatal("the parent stall watch cannot see the failed handoff")
+	}
+	failSends(f, nil)
+	now := g.Delivery.Since.Add(supervision.StallRecoverWithin)
+	s.stallWatch(ctx, todoNow(s, root.ID), nil, machineSessions{}, now, func() time.Duration { return 0 }, false, false)
+	if st, _ := s.supervise.stalls.Of(root.ID); st.Reason != supervision.StallSupervisorGone || !st.Escalated {
+		t.Fatalf("delivery failure was silent: %+v", st)
+	}
+	if _, waiting := s.waitsForSupervisor(root.ID); waiting {
+		t.Fatal("the failed handoff kept retrying after escalation")
+	}
+}
+
+func TestMainReviewHandoffsKeepDistinctDecisionsAndRecheckTheRecipient(t *testing.T) {
+	for _, scenario := range []string{"accept then rework", "parent awaiting an answer"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			s, f, root, parts := seatRequest(t, nil, "other")
+			release := func(name string) Todo {
+				return planWithTool(t, s, f, part(root.ID, name, map[string]any{"effects": []string{"deploy-production"}}))
+			}
+			first, second := release("first"), release("second")
+			_, lead := attach(t, s, f, root.ID)
+			freezeDigestTimers(ctx, s)
+			leadAccepts(t, s, lead, first.ID)
+			leadAccepts(t, s, lead, second.ID)
+			s.sendDigest(ctx)
+			now := time.Now()
+			f.setSessions("box", workerRow(lead, proto.StatusIdle, now), workerRow(second.Agents[0], proto.StatusIdle, now),
+				workerRow(parts[0].Agents[0], proto.StatusWorking, now))
+			mainAcceptsVerified(t, s, first.ID)
+			switch scenario {
+			case "accept then rework":
+				if _, err := runJSON(t, s, "conv1", "task_review", reworkOneGap(second.ID, "Check again")); err != nil {
+					t.Fatal(err)
+				}
+			case "parent awaiting an answer":
+				if res := leadCall(s, lead, "report_to_supervisor", map[string]any{"todo_id": root.ID, "kind": "question", "text": "Which release window?"}); res.IsError {
+					t.Fatal(resultText(res))
+				}
+				failSends(f, fmt.Errorf("delivery refused"))
+			}
+			s.sendDigest(ctx)
+			got := sendsTo(f, lead.MachineID, lead.SessionID)
+			if scenario == "accept then rework" {
+				if len(got) != 1 || !strings.Contains(got[0], first.ID) {
+					t.Fatalf("the later rework displaced the closeout: %q", got)
+				}
+			} else if len(got) != 0 {
+				t.Fatalf("unexpected handoff: %q", got)
+			}
+		})
+	}
+}
+
+func TestMainReviewWakesSupervisorOnceAfterOpenTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		nodeQueues   bool
+	}{
+		{"queued by node", proto.StatusWorking, true},
+		{"busy until turn ends", proto.StatusWorking, false},
+		{"blocked until answered", proto.StatusBlocked, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, f, root, parts := seatRequest(t, nil, "verify")
+			piece := planWithTool(t, s, f, part(root.ID, "release", map[string]any{"effects": []string{"deploy-production"}}))
+			_, lead := attach(t, s, f, root.ID)
+			freezeDigestTimers(ctx, s)
+			s.reviewStoppedWorkers(ctx, todoNow(s, parts[0].ID))
+			leadAccepts(t, s, lead, piece.ID)
+			s.sendDigest(ctx)
+
+			now := time.Now()
+			turn := workerRow(lead, tc.status, now)
+			turn.Facets = &proto.SessionFacets{Turn: &proto.TurnState{ID: "checking", Open: true, StartedAt: now}}
+			sibling := workerRow(parts[0].Agents[0], proto.StatusIdle, now)
+			f.setSessions("box", turn, sibling)
+			// A node can queue session.send behind its turn or explicitly refuse it as busy.
+			f.answerNode(DeviceSessionSend, func(machine string, raw json.RawMessage) (any, error) {
+				var in struct {
+					ID   string `json:"session_id"`
+					Text string `json:"text"`
+				}
+				if err := json.Unmarshal(raw, &in); err != nil {
+					return nil, err
+				}
+				if machine != lead.MachineID || in.ID != lead.SessionID {
+					t.Errorf("unexpected recipient %s/%s", machine, in.ID)
+				}
+				if !tc.nodeQueues {
+					return nil, &rpc.Error{Code: assistantwire.CodeConversationBusy, Data: json.RawMessage(`{"delivered":"none"}`)}
+				}
+				row := &f.sessions[machine][0]
+				row.Queued = append(row.Queued, in.Text)
+				return map[string]bool{"ok": true, "queued": true}, nil
+			})
+			mainAcceptsVerified(t, s, piece.ID)
+			s.sendDigest(ctx)
+			open, _ := s.session(ctx, lead.MachineID, lead.SessionID)
+			handoff := superviseSignal{Todo: root.ID, Kind: sigMainReviewed, Key: mainReviewKey(todoNow(s, piece.ID))}
+			s.supervise.mu.Lock()
+			pending := s.supervise.HasPending(handoff.id(), handoff.Key)
+			s.supervise.mu.Unlock()
+			if (len(open.Queued) == 1) != tc.nodeQueues || pending == tc.nodeQueues {
+				t.Fatalf("open turn: node queued %d, outbox pending %v", len(open.Queued), pending)
+			}
+
+			// A long native turn is not a failed delivery. A sweep must leave the wake intact.
+			later := now.Add(supervision.StallRecoverWithin + time.Minute)
+			s.stallWatch(ctx, todoNow(s, root.ID), nil, machineSessions{}, later, func() time.Duration { return 0 }, false, false)
+			if st, _ := s.supervise.stalls.Of(root.ID); st.Escalated {
+				t.Fatalf("busy supervisor was declared unreachable: %+v", st)
+			}
+
+			// Finish the native turn. Only the side still holding the message may deliver it.
+			f.answerNode(DeviceSessionSend, nil)
+			f.setSessions("box", workerRow(lead, proto.StatusIdle, now), sibling)
+			before := len(sendsTo(f, lead.MachineID, lead.SessionID))
+			s.sendDigest(ctx)
+			s.sendDigest(ctx)
+			got := append(open.Queued, sendsTo(f, lead.MachineID, lead.SessionID)[before:]...)
+			if len(got) != 1 || !hasSignal(got[0], "main_reviewed") || !strings.Contains(got[0], piece.ID) || !strings.Contains(got[0], parts[0].ID) {
+				t.Fatalf("after turn: want one handoff, got %q", got)
 			}
 		})
 	}

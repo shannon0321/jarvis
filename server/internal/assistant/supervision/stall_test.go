@@ -367,9 +367,13 @@ func TestSupervisorAliveReadsItsListedSession(t *testing.T) {
 
 func TestPendingParentCloseoutDoesNotReviewDirectWorkers(t *testing.T) {
 	t.Parallel()
-	pending := map[string]Signal{"a": {Todo: "t1", Kind: "check_due"}, "b": {Todo: "t2", Kind: "parent_closeout"}}
+	pending := map[string]Signal{
+		"a": {Todo: "t1", Kind: "check_due"},
+		"b": {Todo: "t2", Kind: "parent_closeout"},
+		"c": {Todo: "t3", Kind: "main_reviewed"},
+	}
 	match := func(g Signal) (string, string) { return g.Todo, g.Kind }
-	if !HasPendingReview(pending, match, "t1") || HasPendingReview(pending, match, "t2") {
+	if !HasPendingReview(pending, match, "t1") || HasPendingReview(pending, match, "t2") || HasPendingReview(pending, match, "t3") {
 		t.Fatal("only the pending check accounts for the worker")
 	}
 }

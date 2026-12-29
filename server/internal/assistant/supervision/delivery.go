@@ -45,7 +45,7 @@ func Receipt(signal Signal, binding string, revision int) DeliveryReceipt {
 type Delivery struct {
 	ID    string    `json:"id,omitempty"` // "" while nothing was sent: it waits behind another message to To
 	To    string    `json:"to"`
-	Since time.Time `json:"since"` // when To first could not be told
+	Since time.Time `json:"since"` // when delivery first failed, zero while waiting for an active turn
 	Tries int       `json:"tries,omitempty"`
 	Next  time.Time `json:"next,omitzero"` // when To may be tried again
 }

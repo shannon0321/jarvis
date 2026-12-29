@@ -13,7 +13,7 @@ import (
 // autoJudgment: signal g is for the supervisor Agent of its to-do to judge, so it waits for one that is starting. A
 // request whose parts are all closed needs none started for it.
 func (s *Service) autoJudgment(g superviseSignal) bool {
-	return !g.SupervisorUp && g.Kind != sigParentCloseout && signalRoute(g) == taskleader.ToSupervisor
+	return !g.SupervisorUp && g.Kind != sigParentCloseout && g.Kind != sigMainReviewed && signalRoute(g) == taskleader.ToSupervisor
 }
 
 func signalRoute(g superviseSignal) taskleader.Destination {
@@ -50,7 +50,7 @@ func (s *Service) currentSupervisorSignal(g superviseSignal) superviseSignal {
 		g.To = cmp.Or(cfg.mainNow(g.To), g.To)
 		return g
 	}
-	if g.SupervisorUp || g.Unreachable || g.Kind == taskleader.KindMainCloseout || g.Kind == sigAccepted || g.Kind == sigTodoReady || g.Kind == sigParentCloseout || g.Kind == sigDeliveryUpdate {
+	if g.SupervisorUp || g.Unreachable || g.Kind == taskleader.KindMainCloseout || g.Kind == sigAccepted || g.Kind == sigTodoReady || g.Kind == sigParentCloseout || g.Kind == sigMainReviewed || g.Kind == sigDeliveryUpdate {
 		return g
 	}
 	if nativeWorkerQuestion(g) {

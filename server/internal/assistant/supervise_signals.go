@@ -40,6 +40,7 @@ const (
 	// sigAccepted announces a terminal result. sigMainCloseout requests a decision on an open task.
 	sigAccepted     = "accepted"
 	sigMainCloseout = supervision.MainCloseout
+	sigMainReviewed = taskleader.KindMainReviewed
 
 	// sigDeliveryUpdate: a pull or merge request an accepted to-do delivered changed (artifactwatch).
 	sigDeliveryUpdate = "delivery_update"
@@ -984,6 +985,12 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 	case act == supervision.StallEscalateMain:
 		g.To, g.SupervisorUp, g.Key = s.closeoutTarget(ctx, t), true, "task-"+g.Key // high-priority line to owner or Main
 		s.signal(g)
+	}
+	if waiting.Kind == sigMainReviewed && st.Escalated {
+		// Main has the stalled parent. Stop retrying this handoff.
+		s.supervise.dedupMu.Lock()
+		s.retractSuperviseSignalLocked(waiting)
+		s.supervise.dedupMu.Unlock()
 	}
 }
 

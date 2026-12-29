@@ -11,7 +11,7 @@ func TestEverySignalKindOfASupervisedTodoHasItsRoute(t *testing.T) {
 	t.Parallel()
 	want := map[string]Destination{
 		KindWorkerStopped: ToSupervisor, KindWorkerFault: ToSupervisor, KindWorkerInput: ToSupervisor,
-		KindCheckDue: ToSupervisor, KindParentCloseout: ToSupervisor, KindTodoReady: ToMain, KindAccepted: ToMain, KindMainCloseout: ToMain, KindDeliveryUpdate: ToMain,
+		KindCheckDue: ToSupervisor, KindParentCloseout: ToSupervisor, KindTodoReady: ToMain, KindAccepted: ToMain, KindMainCloseout: ToMain, KindMainReviewed: ToSupervisor, KindDeliveryUpdate: ToMain,
 	}
 	for _, kind := range Kinds {
 		if got := Route(kind, "", ""); got != want[kind] {
@@ -40,6 +40,7 @@ func TestBatchImmediateSeparatesUrgentSignalsFromRoutineCheckDue(t *testing.T) {
 		{KindWorkerInput, ReportProgress, false},
 		{KindWorkerFault, "", true},
 		{KindMainCloseout, "", true},
+		{KindMainReviewed, "", true},
 		{KindParentCloseout, "", true},
 		{KindTodoReady, "", true},
 		{KindAccepted, "", true},

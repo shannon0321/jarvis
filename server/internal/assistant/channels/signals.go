@@ -92,7 +92,10 @@ func NewSignalRegistry() SignalRegistry {
 	add("parent_closeout", true, true, nil)
 	add("accepted", true, true, nil)
 	add("ready_for_main_closeout", true, true, nil)
-	add("delivery_update", false, false, func(s Signal) string { return "@" + s.Key }) // each link and state of its own
+	// Different child decisions and different delivery updates can be pending together.
+	byOccurrence := func(s Signal) string { return "@" + s.Key }
+	add("main_reviewed", true, true, byOccurrence)
+	add("delivery_update", false, false, byOccurrence)
 	return r
 }
 
@@ -120,7 +123,7 @@ func (d SignalDescriptor) TaskKey(s Signal) string {
 // recipient's own (its batch or cooldown, held in batchUntil), never one shared by every recipient.
 func (d SignalDescriptor) DueAt(at, notBefore, batchUntil time.Time, gather time.Duration) time.Time {
 	due := at.Add(gather)
-	if d.Kind == "ready_for_main_closeout" || d.Kind == "worker_input" || d.Kind == "worker_fault" {
+	if d.Kind == "ready_for_main_closeout" || d.Kind == "main_reviewed" || d.Kind == "worker_input" || d.Kind == "worker_fault" {
 		due = at
 	}
 	if notBefore.After(due) {

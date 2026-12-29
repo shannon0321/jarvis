@@ -64,6 +64,10 @@ and requests a decision from the assigned supervisor or Main. A supervisor can d
 parent for Main to review. Only an explicit decision closes work. The stall watch shares the parent review verdict
 and resumes once the bounded reminders end without a response.
 
+Main's decision on a child returns outstanding work through the open parent's outbox. An active turn can
+queue the message. Reject dropping it on a busy observation or waking again when only the parent decision
+remains. Rework resumes its worker and calls for a handoff only for another pending review or question.
+
 Read a hold (a question, card, watch, lease wait or pause) from the one place that owns it. It counts only while the
 to-do is open, its Agent is still assigned, and it began after that assignment and the last reopen. Never copy one into
 the ledger (`assistant/todo/holds.go`).

@@ -530,6 +530,10 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		return prompts.RenderTaskReviewCloseout(prompts.TaskReviewCloseout{ID: t.ID, Effects: settles.Effects, Releases: settles.Releases,
 			Unread: settles.Unread, Owner: settles.Owner}) + deliveryNote, nil
 	}
+	// Only Main returns work to a supervisor. A repeated close or the supervisor's own verdict never does.
+	if isMain && final && (closes || closeout != nil && verdict == reviewRework) {
+		s.returnReviewToSupervisor(ctx, t.ID)
+	}
 	conclusion := conclusionInput{Outcome: cmp.Or(a.Outcome, outcomeDone), Reason: a.Reason, Note: note, Checks: checks, Member: a.Member}
 	switch verdict {
 	case reviewAccepted, reviewCancelled:
@@ -612,6 +616,26 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		return "", fmt.Errorf("recorded rework round %d, but sending it to the agent failed: %v (send it with agent_send)%s", v.Round, err, hint)
 	}
 	return fmt.Sprintf("Rework round %d of task %s (%q) is %s. When the agent stops again you get a supervision message to review it again.", v.Round, t.ID, t.Title, sent) + hint, nil
+}
+
+// The open parent owns delivery and its stall watch. Repeating a close does not
+// change the piece's epoch, but reopening it invalidates the handoff.
+func mainReviewKey(piece Todo) string {
+	return fmt.Sprintf("%s@%d", piece.ID, piece.Supervision.Epoch(piece))
+}
+
+func (s *Service) returnReviewToSupervisor(ctx context.Context, id string) {
+	piece, _ := s.todoNow(id)
+	ref := supervisorOf(piece)
+	machine, session, agent := parseLeaderRef(ref)
+	if !agent {
+		return
+	}
+	root, _, ok := s.leaderTask(ctx, machine, session)
+	if !ok || root.ID == piece.ID {
+		return
+	}
+	s.signal(superviseSignal{Todo: root.ID, To: ref, Kind: sigMainReviewed, ReviewedTodo: id, Key: mainReviewKey(piece)})
 }
 
 func (s *Service) newReworkQuestion(cfg Settings, t Todo, self, gaps string, round int, previous *supervision.Escalation) *supervision.Escalation {

@@ -30,6 +30,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/uplink"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -696,7 +697,7 @@ func (s *Service) deliverSupervisorMessage(ctx context.Context, lead TodoAgent, 
 	held := s.supervise.HeldUntilLocked(ref)
 	s.supervise.mu.Unlock()
 	if held.After(now) { // a message to it failed a moment ago: this one waits with it
-		s.returnToOutbox(list, ref, now, held)
+		s.returnToOutbox(list, ref, now, held, nil)
 		return false
 	}
 	own := ""
@@ -729,7 +730,7 @@ func (s *Service) deliverSupervisorMessage(ctx context.Context, lead TodoAgent, 
 	}
 	if err != nil || !listed || session.Archived {
 		s.logf("supervise: task leader %s is not listed; trying again", short(lead.SessionID))
-		s.returnToOutbox(kept, ref, now, now.Add(urgent))
+		s.returnToOutbox(kept, ref, now, now.Add(urgent), err)
 		return false
 	}
 	s.identifyQuietTurns(ctx, entries, kept)
@@ -753,7 +754,7 @@ func (s *Service) deliverSupervisorMessage(ctx context.Context, lead TodoAgent, 
 	if kept, err = s.nameMessage(ctx, lead, kept, now); err != nil {
 		release()
 		s.logf("supervise: %d signal(s) for task leader %s are not saved under their message; trying again: %v", len(kept), short(lead.SessionID), err)
-		s.returnToOutbox(kept, ref, now, now.Add(urgent))
+		s.returnToOutbox(kept, ref, now, now.Add(urgent), err)
 		return false
 	}
 	ordered := s.withSpecNotices(digestfmt.Sorted(slices.Clone(entries)), ref)
@@ -784,7 +785,7 @@ func (s *Service) deliverSupervisorMessage(ctx context.Context, lead TodoAgent, 
 			wait = urgent
 		}
 		at := time.Now()
-		s.returnToOutbox(kept, ref, at, at.Add(wait))
+		s.returnToOutbox(kept, ref, at, at.Add(wait), err)
 		return false
 	}
 	if session.Status == proto.StatusOffline {
@@ -801,10 +802,17 @@ func (s *Service) deliverSupervisorMessage(ctx context.Context, lead TodoAgent, 
 }
 
 // returnToOutbox puts signals back to be told supervisor Agent ref from at on, as a part of the message they were in.
-func (s *Service) returnToOutbox(signals []superviseSignal, ref string, now, at time.Time) {
+func (s *Service) returnToOutbox(signals []superviseSignal, ref string, now, at time.Time, cause error) {
 	back := slices.Clone(signals)
 	for i, g := range back {
 		waits := supervision.DeliveryTo(supervision.Signal(g), ref, now)
+		// Refusing a handoff until the native turn ends is not a delivery outage.
+		// Preserve its message ID and start the stall clock on a real failure.
+		if g.Kind == sigMainReviewed && refusedWith(cause, assistantwire.CodeConversationBusy) {
+			waits.Since = time.Time{}
+		} else if waits.Since.IsZero() {
+			waits.Since = now
+		}
 		waits.Next = at
 		back[i].Delivery, back[i].NotBefore = &waits, at
 	}

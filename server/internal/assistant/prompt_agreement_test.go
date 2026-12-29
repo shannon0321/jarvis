@@ -251,8 +251,12 @@ func TestGoldenSupervisionTexts(t *testing.T) {
 	var entries []prompts.SuperviseEntry
 	for _, kind := range taskleader.Kinds {
 		entries = append(entries, prompts.SuperviseEntry{ID: "todo_" + kind, Title: "Example task", Kind: kind, Own: kind == sigWorkerStopped, Machine: "box", Session: "s1"})
-		if kind == sigCheckDue {
+		switch kind {
+		case sigCheckDue:
 			entries[len(entries)-1].Look = &prompts.SuperviseLook{Since: "30m", Active: "12m"}
+		case sigMainReviewed:
+			entries[len(entries)-1] = prompts.SuperviseEntry{ID: "todo_goal", Title: "Release", Kind: kind, Own: true,
+				MainVerdict: reviewAccepted, ReviewedTodo: "todo_release", Detail: "todo_verify", SpecFromTodo: true}
 		}
 	}
 	golden(t, "supervisor_message.every_kind", prompts.RenderWorkerSupervise(new(Service).withSpecNotices(entries, "")))

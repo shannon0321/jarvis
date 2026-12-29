@@ -37,13 +37,14 @@ const (
 	KindParentCloseout = "parent_closeout"
 	KindAccepted       = "accepted"
 	KindMainCloseout   = "ready_for_main_closeout"
+	KindMainReviewed   = "main_reviewed"
 	KindDeliveryUpdate = "delivery_update"
 	ReportProgress     = "progress"
 	FaultStartFailed   = "start_failed"
 	FaultStartUnknown  = "start_unknown"
 )
 
-var Kinds = []string{KindWorkerStopped, KindWorkerFault, KindWorkerInput, KindCheckDue, KindTodoReady, KindParentCloseout, KindAccepted, KindMainCloseout, KindDeliveryUpdate}
+var Kinds = []string{KindWorkerStopped, KindWorkerFault, KindWorkerInput, KindCheckDue, KindTodoReady, KindParentCloseout, KindAccepted, KindMainCloseout, KindMainReviewed, KindDeliveryUpdate}
 
 // Route is where a signal of kind goes, with the report of a worker's input and the fault of a worker's failure: an Agent
 // that did not start is Main's to start again.
@@ -57,7 +58,7 @@ func Route(kind, report, fault string) Destination {
 		if fault == FaultStartFailed || fault == FaultStartUnknown {
 			return ToMain
 		}
-	case KindWorkerStopped, KindCheckDue, KindParentCloseout:
+	case KindWorkerStopped, KindCheckDue, KindParentCloseout, KindMainReviewed:
 	case KindTodoReady, KindAccepted, KindMainCloseout, KindDeliveryUpdate:
 		return ToMain
 	default:
@@ -161,7 +162,7 @@ func BatchImmediate(kind, report string) bool {
 	switch kind {
 	case KindWorkerInput:
 		return report != ReportProgress
-	case KindWorkerFault, KindTodoReady, KindParentCloseout, KindAccepted, KindMainCloseout:
+	case KindWorkerFault, KindTodoReady, KindParentCloseout, KindAccepted, KindMainCloseout, KindMainReviewed:
 		return true
 	}
 	return false

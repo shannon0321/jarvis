@@ -233,7 +233,7 @@ func (b *Queue[S]) HasPending(id, key string) bool {
 func (b *Queue[S]) UndeliveredLocked(todo string) (oldest S, ok bool) {
 	for _, g := range b.Pending {
 		signal := g.SignalValue()
-		if signal.Todo == todo && signal.Delivery != nil && (!ok || signal.Delivery.Since.Before(oldest.SignalValue().Delivery.Since)) {
+		if signal.Todo == todo && signal.Delivery != nil && !signal.Delivery.Since.IsZero() && (!ok || signal.Delivery.Since.Before(oldest.SignalValue().Delivery.Since)) {
 			oldest, ok = g, true
 		}
 	}
