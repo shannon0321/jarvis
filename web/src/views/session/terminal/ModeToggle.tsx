@@ -23,7 +23,7 @@ export function ModeToggle({ mode, onChange }: { mode: TerminalMode; onChange: (
           title={t("terminal-full.mode_tooltip", { label: MODE_LABEL[o.mode], title: MODE_TITLE[o.mode] })}
           onClick={() => onChange(o.mode)}
           className={cx(
-            "touch-hit relative z-[1] flex h-6 min-w-7 items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-1.5 text-[12px] leading-tight font-medium transition-colors duration-150 @md:px-2",
+            "touch-hit relative z-[1] flex h-6 min-w-7 items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-1.5 text-[12px] leading-tight font-medium transition-colors duration-150 pointer-coarse:min-w-11 pointer-coarse:before:right-0 pointer-coarse:before:left-0 @md:px-2",
             mode === o.mode ? "text-ink" : "text-ink-3 hover:text-ink",
           )}
         >

@@ -68,7 +68,7 @@ export function AgentArchives() {
   }, [supported, load]);
 
   const hits = useMemo(() => filterArchived(rows ?? [], query, machines), [rows, query, machines]);
-  useEffect(() => setLimit(ARCHIVE_PAGE_SIZE), [query, rows]);
+  useEffect(() => setLimit(ARCHIVE_PAGE_SIZE), [query]);
   const visible = useMemo(() => hits.slice(0, limit), [hits, limit]);
   const hasMore = limit < hits.length;
   useEffect(() => {

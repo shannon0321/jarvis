@@ -497,6 +497,9 @@ func New(o Options) *Service {
 	s.transcriptHistory = s.newHistoryDomain(o.Hub, o.Devices)
 	s.prefix = prefixobs.New(time.Now, s.logf)
 	s.ruleFiles = rulefiles.New(rulefiles.Dependencies{Store: func() rulefiles.Store { return s.store() }, Logf: s.logf, Alive: func(ctx context.Context, machine, session string) (exists, cached bool) {
+		if s.isArchived(session) {
+			return false, false
+		}
 		c, ok, err := s.sessionNow(ctx, machine, session) // a node that cannot answer leaves it alive
 		return err != nil || ok && !c.Archived, (err != nil || rulefiles.Cached(c, time.Now())) && s.switchPhase(machine, session) != "preparing"
 	}, Fresh: func(machine, session string) bool { return s.switchPhase(machine, session) == "active" }})

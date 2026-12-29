@@ -152,6 +152,12 @@ describe("Archived agents", () => {
     Object.defineProperty(scroller, "scrollTop", { value: 150, configurable: true });
     act(() => scroller.dispatchEvent(new Event("scroll")));
     expect(titles()).toHaveLength(160);
+    // Restoring a row past #80 keeps the expanded window instead of collapsing back to 80.
+    const restoreBtn = [...el.querySelectorAll<HTMLButtonElement>("[data-agent-archives] button")][100];
+    await act(async () => restoreBtn.click());
+    await flush();
+    expect(titles()).toHaveLength(160);
+    expect(hub.posted).toHaveLength(1);
   });
 
   it("gives its search box a 44 px touch target", async () => {

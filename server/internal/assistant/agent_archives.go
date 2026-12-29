@@ -638,6 +638,7 @@ func (svc *Service) listArchivedSessions(w http.ResponseWriter, r *http.Request)
 		for _, row := range list {
 			if row.Archived && !row.Assistant && (!row.HiddenByDirectory() || r.URL.Query().Get("include_hidden") == "1") && !(ext && svc.extensionHides(ctx, runSpace(row))) {
 				slim := agentguard.ArchiveSnapshot(row)
+				slim.Space = row.Space
 				slim.Archived = true
 				slim.ArchiveChangedAt = row.ArchiveChangedAt
 				slim.Manager = svc.id

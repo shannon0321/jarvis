@@ -833,6 +833,9 @@ func (s *Service) putAwayMain(ctx context.Context, machine, old string, now time
 	}); err != nil {
 		return err
 	}
+	if s.ruleFiles != nil && old != "" {
+		s.ruleFiles.ReleaseSession(ctx, old)
+	}
 	local := now.In(s.location(ctx))
 	s.titleSet(machine, old, fmt.Sprintf("旧主对话 · 至 %d月%d日", local.Month(), local.Day()), titleByUser)
 	if _, err := s.setArchived(ctx, machine, old, true, titleByUser); err != nil {

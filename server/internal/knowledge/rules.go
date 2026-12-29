@@ -535,6 +535,7 @@ func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan ruleP
 	inForce := slices.DeleteFunc(rulesOf(pages), func(r Rule) bool { return !r.InForce(now) })
 	// The rules handed out together with the new one.
 	var beside []Rule
+	var sameRule, replacedRule Rule
 	if scopeOK {
 		for _, r := range inForce {
 			if next.AppliesTo == ScopeGlobal || r.Scope == ScopeGlobal || r.Scope == next.AppliesTo {
@@ -543,11 +544,13 @@ func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan ruleP
 		}
 		slices.SortFunc(beside, func(a, b Rule) int { return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Page, b.Page)) })
 		if again {
-			if _, ok := findRule(inForce, same); !ok {
+			var ok bool
+			if sameRule, ok = findRule(inForce, same); !ok {
 				problems = append(problems, fmt.Sprintf("same: names no rule in force; in force: %s", ruleList(beside)))
 			}
 		} else if w.Replaces != "" && w.Replaces != "none" {
-			if _, ok := findRule(beside, w.Replaces); !ok {
+			var ok bool
+			if replacedRule, ok = findRule(beside, w.Replaces); !ok {
 				problems = append(problems, fmt.Sprintf("replaces names no rule in force in this scope; give a page of these, same:<page>, or none: %s", ruleList(beside)))
 			}
 		}
@@ -560,10 +563,7 @@ func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan ruleP
 	}
 
 	if again { // said again as another page has it: only its proof is added there
-		rule, ok := findRule(inForce, same)
-		if !ok {
-			return plan, fmt.Errorf("same: names no rule in force; in force: %s", ruleList(beside))
-		}
+		rule := sameRule
 		if c.Operation == "patch" && (len(c.Edits) > 0 || len(c.Set) > 0 || len(c.Add) > 0) {
 			return plan, fmt.Errorf("same:%s only adds the owner's words to that page; send the other edits without rule", same)
 		}
@@ -589,10 +589,7 @@ func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan ruleP
 		return plan, nil
 	}
 	if w.Replaces != "" && w.Replaces != "none" {
-		replaced, ok := findRule(beside, w.Replaces)
-		if !ok {
-			return plan, fmt.Errorf("replaces names no rule in force in this scope; give a page of these, same:<page>, or none: %s", ruleList(beside))
-		}
+		replaced := replacedRule
 		if replaced.Page != target {
 			id := page.Metadata.EntityID
 			if id == "" {

@@ -377,6 +377,7 @@ func TestArchiveUnderAnAliasIsTheListedRow(t *testing.T) {
 
 func TestArchivedListProjectsSlimRowsWithoutRuntimeFacets(t *testing.T) {
 	ft, rows := archiveTestService(t)
+	rows[0].Space = "private-space"
 	rows[0].LastText = "prefix-" + string(slices.Repeat([]byte("a"), 400))
 	rows[0].Facets = &proto.SessionFacets{TurnPhase: "done"}
 	rows[0].Capabilities = &proto.SessionCapabilities{Read: true, Send: true, Terminal: true, Modes: proto.CanModes(true)}
@@ -388,7 +389,7 @@ func TestArchivedListProjectsSlimRowsWithoutRuntimeFacets(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("archived rows = %d, want 1", len(got))
 	}
-	if got[0].Facets != nil || got[0].Capabilities == nil || got[0].Capabilities.Send || len([]rune(got[0].LastText)) > 180 {
-		t.Fatalf("archived list did not trim live row fields: %+v", got[0])
+	if got[0].Space != "private-space" || got[0].Facets != nil || got[0].Capabilities == nil || got[0].Capabilities.Send || len([]rune(got[0].LastText)) > 180 {
+		t.Fatalf("archived list did not preserve Space or trim live row fields: %+v", got[0])
 	}
 }
