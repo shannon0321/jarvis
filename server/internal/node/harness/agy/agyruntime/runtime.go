@@ -217,7 +217,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	go func() { closed <- peer.Serve(ctx, conn) }()
 	caps := map[string]any{
 		"start": true, "send": true, "interrupt": true, "interrupt_queue": true, "assistant": true, "rename": true, "close": true, "priority_input": r.bridge.AcceptsPriorityInput(),
-		"fork": true, "archive": true, "readonly": true, "modes": true, "model": true, "models": true,
+		"fork": true, "archive": true, "readonly": true, "modes": true, "model": true, "models": true, "send_model_settings": true,
 		"history": true, "check": true, "session_catalog": true, "tool_preparation": r.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{
 			SeparateFirstInput: true, NativeCatalog: true, PrivateCache: true, ModelReadback: true, ResumeExisting: true,
 		}),

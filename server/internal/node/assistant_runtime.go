@@ -216,7 +216,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	row, hasRow := h.row(id)
 	wait := runtimeSendWait(row)
 	h.mu.Lock()
-	priority := h.hello.Caps.PriorityInput && interject && !supervisioninput.Is(ctx) && (!hasRow || wait == runtimeCallTimeout)
+	priority := h.hello.Caps.PriorityInput && interject && !supervisioninput.Is(ctx) && !runtimeCold(row)
 	h.mu.Unlock()
 	// The runtime's native echo carries the original client message ID to reconcile delivery.
 	input := assistantrt.CompanionInput{

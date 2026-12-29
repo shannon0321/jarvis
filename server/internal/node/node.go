@@ -791,6 +791,22 @@ func (n *Node) handle(ctx context.Context, method string, params json.RawMessage
 			defer done()
 		}
 	}
+	// Resolve delivery aliases before admission so a repeat waits through the
+	// entire session mutation, including a handover to another runtime.
+	switch method {
+	case nodeproto.SourceSend:
+		if !n.sourceSend.Load() {
+			return nil, refusal("source_permissions_not_negotiated", "The connected manager did not negotiate source permissions", nil)
+		}
+		method = "session.send"
+		ctx = withSourceDelivery(ctx, params)
+	case nodeproto.OwnerInterrupt:
+		method = "session.interrupt"
+		ctx, _ = withOwnerDelivery(ctx)
+	case nodeproto.OwnerCardAnswer:
+		method = "codex.answer"
+		ctx, _ = withOwnerDelivery(ctx)
+	}
 	if n.runtimeHost != nil {
 		release, err := n.runtimeHost.mutations.Admit(ctx, method, params)
 		if err != nil {
@@ -812,20 +828,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	}
 	if strings.HasPrefix(method, "node.update.") {
 		return n.handleUpdate(ctx, method, params)
-	}
-	switch method {
-	case nodeproto.SourceSend:
-		if !n.sourceSend.Load() {
-			return nil, refusal("source_permissions_not_negotiated", "The connected manager did not negotiate source permissions", nil)
-		}
-		method = "session.send"
-		ctx = withSourceDelivery(ctx, params)
-	case nodeproto.OwnerInterrupt:
-		method = "session.interrupt"
-		ctx, _ = withOwnerDelivery(ctx)
-	case nodeproto.OwnerCardAnswer:
-		method = "codex.answer"
-		ctx, _ = withOwnerDelivery(ctx)
 	}
 	if method, resultErr = harness.SendMethod(method, params); resultErr != nil {
 		return nil, resultErr
@@ -968,6 +970,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		MessageSource  *proto.MessageSource `json:"message_source"`
 		MidTurn        bool                 `json:"supervision_mid_turn"` // assistant.send: a supervision message may go into a running turn (supervisioninput)
 		ClientMsgID    string               `json:"client_msg_id"`
+		OnceID         string               `json:"once_id"`
 		AtItemID       string               `json:"at_item_id"`     // session.fork: the reply to branch off at
 		Refresh        bool                 `json:"refresh"`        // launchers.models/list: ask again, not the kept list
 		CacheOnly      bool                 `json:"cache_only"`     // launchers.list: read the last completed shell discovery without waiting
@@ -1133,6 +1136,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	}
 	if method == "session.ultracode" {
 		return ok(n.setUltracode(ctx, p.SessionID, p.Ultracode, p.DismissLost))
+	}
+	if method == "session.send" || method == proto.MethodSessionSteer {
+		if prior := n.sends.runtimeAttempt(p.SessionID, cmp.Or(p.ClientMsgID, p.OnceID)); prior != nil {
+			return prior.result.runtimeReply(prior.err)
+		}
 	}
 	// The assistant handles its own controls. Other runtime sessions keep their owning runtime, including historical rows.
 	if assistantCall[method] && n.runtimeAssistant(p.SessionID) {
@@ -1727,17 +1735,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			}
 			return map[string]any{"session_id": id}, err
 		}
-		var once struct {
-			OnceID string `json:"once_id"`
-		}
-		_ = json.Unmarshal(params, &once)
-		if p.NewSessionID == "" && p.SessionID != "" && once.OnceID != "" {
+		if p.NewSessionID == "" && p.SessionID != "" && p.OnceID != "" {
 			// A message its sender may try again under the same once_id (the manager's relays between conversations,
 			// relay_once.go): sent once. The sender waits a bounded time and asks again when no answer came in it; the
 			// first send may have written the line already, and a second one made the conversation read it twice. The
 			// id is no client_msg_id: a line that carries one reads as the owner's own message.
 			var id string
-			err := n.sends.once(once.OnceID, func() (err error) {
+			err := n.sends.once(p.OnceID, func() (err error) {
 				id, err = send()
 				return err
 			})
@@ -1862,13 +1866,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		ctx = context.WithValue(ctx, sendTraceKey{}, opts.ClientMsgID)
 		ctx = supervisioninput.With(ctx, p.MessageSource, false)
 		ctx, waits := withComputerWait(ctx)    // claudebg.go: an outside Claude took it behind a dialog
-		ctx, queued := withSendQueued(ctx)     // Native or legacy delivery can report a pending turn.
 		ctx, compacted := withCompactNote(ctx) // compact_before_send.go: compacted first, or held for it (#11137)
 		var owner *ownerDelivery
 		if opts.OwnerInput && ownerInputExact(params) {
 			ctx, owner = withOwnerDelivery(ctx) // ccplugin.go: which way the owner's message went in
 		}
-		err := n.sends.onceReplacing(cmp.Or(opts.ClientMsgID, opts.OnceID), previous, func() error {
+		outcome, err := n.sends.onceReplacing(cmp.Or(opts.ClientMsgID, opts.OnceID), "", previous, func(result *sendResult) error {
+			ctx := withSendQueued(ctx, &result.queued)
 			if retry != nil {
 				return n.sendUnseen(ctx, p.SessionID, p.Text, p.Images, opts, *retry)
 			}
@@ -1897,7 +1901,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if *waits {
 			res["waits_on_computer"] = true
 		}
-		if *queued {
+		if outcome.queued {
 			res["queued"] = true
 		}
 		if compacted.held {

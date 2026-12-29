@@ -32,19 +32,14 @@ func IsRPCError(err error) bool {
 	return errors.As(err, &coded)
 }
 
-// WithFlag carries the runtime's boolean flag (session.send's queued, session.interrupt's settled) from its answer
-// into the node's ok result, when it is set.
+// WithFlag carries an explicit acknowledgement into the node's ok result.
 func WithFlag(res any, answer json.RawMessage, flag string) any {
 	m, ok := res.(map[string]any)
-	if ok && AnswerFlag(answer, flag) {
+	var fields map[string]json.RawMessage
+	if ok && json.Unmarshal(answer, &fields) == nil && string(fields[flag]) == "true" {
 		m[flag] = true
 	}
 	return res
-}
-
-func AnswerFlag(answer json.RawMessage, flag string) bool {
-	var a map[string]json.RawMessage
-	return len(answer) != 0 && json.Unmarshal(answer, &a) == nil && string(a[flag]) == "true"
 }
 
 // Interrupt forwards queue cancellation only to a runtime that implements it.

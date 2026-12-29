@@ -189,6 +189,7 @@ type fakeHost struct {
 func (h *fakeHost) serve(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	switch method {
 	case "runtime.hello":
+		h.record(method, raw)
 		return map[string]any{}, nil
 	case "runtime.session_mcp":
 		return map[string]string{"token": "fixture"}, nil
@@ -1133,6 +1134,10 @@ func TestAServerThatExitsMidTurnLeavesTheTurnUnobserved(t *testing.T) {
 func TestModelChoicesReachTheConversationBeforeItsPrompt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, nil)
+		hello := decode[struct{ Caps map[string]any }](t, f.host.of("runtime.hello")[0])
+		if hello.Caps["send_model_settings"] != true {
+			t.Error("missing send_model_settings")
+		}
 		id, agent := f.started(t, nil)
 		send := f.call(t, "session.send", id, map[string]any{"text": "think hard", "model": "example-neon-high", "effort": "xhigh"})
 		set := agent.expect(t, acp.MethodSessionSetModel)

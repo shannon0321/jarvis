@@ -45,6 +45,7 @@ func TestOnlyAMessageToAnAgentThatRunsHasTheShorterWait(t *testing.T) {
 		row  proto.Session
 		want time.Duration
 	}{
+		{proto.Session{}, runtimeCallTimeout},
 		{proto.Session{Status: proto.StatusOffline}, runtimeStartTimeout},
 		{proto.Session{Status: proto.StatusIdle, Starting: true}, runtimeStartTimeout},
 		{proto.Session{Status: proto.StatusIdle}, runtimeCallTimeout},

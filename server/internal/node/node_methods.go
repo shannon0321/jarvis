@@ -193,8 +193,8 @@ var (
 	sessionMethodPrefixes = []string{"session.", "terminal."}
 	sessionMethods        = []methodName{"assistant.send", assistantwire.DeviceAssistantAnswerAgain, "assistant.permissions.reset", "codex.answer"}
 
-	// deliveryAliases are rewritten by handleMethod, before the table, to the session method each delivers (session.send,
-	// session.interrupt, codex.answer), with the context marked by who delivered it.
+	// handle translates delivery aliases to their session methods before mutation
+	// admission and marks the context with who delivered them.
 	deliveryAliases = []methodName{nodeproto.SourceSend, nodeproto.OwnerInterrupt, nodeproto.OwnerCardAnswer}
 
 	// reservedMethodPrefixes are the namespaces handleMethod hands to a dispatcher of their own (assistantSegment,

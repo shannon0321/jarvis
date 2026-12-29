@@ -418,9 +418,18 @@ type sentLog struct {
 }
 
 type sendRecord struct {
-	at   time.Time
-	done chan struct{}
-	err  error
+	runtimeSession string
+	at             time.Time
+	done           chan struct{}
+	result         sendResult
+	err            error
+}
+
+// sendResult keeps the disposition and switch destination with the attempt.
+// A duplicate waits for that same result, even if the session has since moved.
+type sendResult struct {
+	switchedTo   string
+	queued, sent bool
 }
 
 const sentTTL = 10 * time.Minute
@@ -428,7 +437,8 @@ const sentTTL = 10 * time.Minute
 // once runs send for a client_msg_id at most once: a retry waits for a send in flight and returns its outcome, or
 // succeeds at once after a delivered one. Refused sends (nothing typed) are forgotten, so their retry runs again.
 func (l *sentLog) once(id string, send func() error) error {
-	return l.onceReplacing(id, nil, send)
+	_, err := l.onceReplacing(id, "", nil, func(*sendResult) error { return send() })
+	return err
 }
 
 // completed returns the cached attempt and whether it can be replaced after an echo check. An in-flight or
@@ -440,41 +450,60 @@ func (l *sentLog) completed(id string) (*sendRecord, bool) {
 	if r == nil {
 		return nil, true
 	}
+	return r, r.finished() && maybeDelivered(r.err)
+}
+
+func (r *sendRecord) finished() bool {
 	select {
 	case <-r.done:
-		return r, maybeDelivered(r.err)
+		return true
 	default:
-		return r, false
+		return false
 	}
 }
 
+func (r *sendRecord) expired() bool {
+	return time.Since(r.at) > sentTTL && r.finished()
+}
+
+// runtimeAttempt finds the original send before routing a repeat. The driver
+// need not still be connected for its receipt or its lost reply to stand.
+func (l *sentLog) runtimeAttempt(session, id string) *sendRecord {
+	l.mu.Lock()
+	r := l.sent[id]
+	l.mu.Unlock()
+	if r == nil || r.runtimeSession == "" || r.runtimeSession != session || r.expired() {
+		return nil
+	}
+	<-r.done
+	return r
+}
+
 // onceReplacing allows an echo-checked retry to supersede only the specific ambiguous attempt it checked.
-func (l *sentLog) onceReplacing(id string, previous *sendRecord, send func() error) error {
+func (l *sentLog) onceReplacing(id, runtimeSession string, previous *sendRecord, send func(*sendResult) error) (sendResult, error) {
 	if id == "" {
-		return send()
+		var result sendResult
+		err := send(&result)
+		return result, err
 	}
 	l.mu.Lock()
 	if l.sent == nil {
 		l.sent = map[string]*sendRecord{}
 	}
 	for k, r := range l.sent {
-		if time.Since(r.at) > sentTTL && (k != id || previous == nil) {
-			select {
-			case <-r.done:
-				delete(l.sent, k)
-			default:
-			}
+		if (k != id || previous == nil) && r.expired() {
+			delete(l.sent, k)
 		}
 	}
 	if r := l.sent[id]; r != nil && r != previous {
 		l.mu.Unlock()
 		<-r.done
-		return r.err
+		return r.result, r.err
 	}
-	r := &sendRecord{at: time.Now(), done: make(chan struct{})}
+	r := &sendRecord{runtimeSession: runtimeSession, at: time.Now(), done: make(chan struct{})}
 	l.sent[id] = r
 	l.mu.Unlock()
-	r.err = send()
+	r.err = send(&r.result)
 	if r.err != nil && !maybeDelivered(r.err) {
 		l.mu.Lock()
 		if l.sent[id] == r {
@@ -487,7 +516,7 @@ func (l *sentLog) onceReplacing(id string, previous *sendRecord, send func() err
 		l.mu.Unlock()
 	}
 	close(r.done)
-	return r.err
+	return r.result, r.err
 }
 
 // uncertain marks a failure while typing into the pane: the message may have arrived. A refusal (nothing delivered)

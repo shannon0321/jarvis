@@ -15,9 +15,8 @@ import (
 type sendQueuedKey struct{}
 
 // withSendQueued lets a send say the message only waits behind the running turn (the session.send answer's `queued`).
-func withSendQueued(ctx context.Context) (context.Context, *bool) {
-	q := new(bool)
-	return context.WithValue(ctx, sendQueuedKey{}, q), q
+func withSendQueued(ctx context.Context, queued *bool) context.Context {
+	return context.WithValue(ctx, sendQueuedKey{}, queued)
 }
 
 func markSendQueued(ctx context.Context) {

@@ -25,7 +25,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
 	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
-	"github.com/shannon0321/jarvis/server/internal/node/taskinput"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -224,19 +223,20 @@ func (h *runtimeConn) isDaemon() bool {
 	return h.daemon != ""
 }
 
-// id is the runtime's id ("" before hello).
 func (h *runtimeConn) toolPreparation() assistantwire.DriverCapabilities {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.hello.Caps.ToolPreparation
 }
 
-func (h *runtimeConn) sendModelSettings() bool {
+// declaration snapshots the negotiated capabilities without holding a lock over a peer call.
+func (h *runtimeConn) declaration() runtimeHello {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return taskinput.SendModelSettings(h.hello.Caps.SendModelSettings, h.hello.Runtime == agyRuntimeID)
+	return h.hello
 }
 
+// id is the runtime's id ("" before hello).
 func (h *runtimeConn) id() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -274,10 +274,14 @@ func (h *runtimeConn) assistant() bool {
 func (h *runtimeConn) label() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.hello.Name != "" {
-		return h.hello.Name
+	return h.hello.label()
+}
+
+func (r runtimeHello) label() string {
+	if r.Name != "" {
+		return r.Name
 	}
-	return h.hello.Runtime
+	return r.Runtime
 }
 
 // splitRuntimeChild splits the id of a runtime session's subagent, "<parent>@<child>" (the id Claude's subagents have

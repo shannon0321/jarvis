@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/harnesswire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -74,12 +75,8 @@ func (in CompanionInput) Arguments() map[string]any {
 	return args
 }
 
-type CompanionReceipt struct {
-	Accepted, Queued bool
-}
-
 // DeliverCompanion applies the priority-input deadline and separates native acceptance from queued delivery.
-func DeliverCompanion(ctx context.Context, budget time.Duration, input CompanionInput, send func(context.Context, CompanionInput) (json.RawMessage, error)) (CompanionReceipt, error) {
+func DeliverCompanion(ctx context.Context, budget time.Duration, input CompanionInput, send func(context.Context, CompanionInput) (json.RawMessage, error)) (harnesswire.SendReceipt, error) {
 	if input.Priority {
 		budget = min(budget, 3*time.Second)
 	}
@@ -87,16 +84,9 @@ func DeliverCompanion(ctx context.Context, budget time.Duration, input Companion
 	defer cancel()
 	response, err := send(ctx, input)
 	if err != nil {
-		return CompanionReceipt{}, err
+		return harnesswire.SendReceipt{}, err
 	}
-	var fields map[string]json.RawMessage
-	if len(response) == 0 || json.Unmarshal(response, &fields) != nil {
-		return CompanionReceipt{}, nil
-	}
-	return CompanionReceipt{
-		Accepted: string(fields["accepted"]) == "true",
-		Queued:   string(fields["queued"]) == "true",
-	}, nil
+	return harnesswire.ReadSendReceipt(response), nil
 }
 
 // CommandOnly: text is one line that is a slash command, with or without arguments ("/compact", "/model opus"),

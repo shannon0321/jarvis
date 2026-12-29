@@ -11,6 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
+	"github.com/shannon0321/jarvis/server/internal/node/taskinput"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -205,6 +206,7 @@ func (b *runtimeRegistry) hello(h *runtimeConn, hello runtimeHello, reserved fun
 		}
 		stale = append(stale, o)
 	}
+	hello.Caps.SendModelSettings = new(taskinput.SendModelSettings(hello.Caps.SendModelSettings, hello.Runtime == agyRuntimeID))
 	h.mu.Lock()
 	h.hello, h.ready = hello, true
 	h.assistantPIDs = nil

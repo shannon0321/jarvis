@@ -28,10 +28,13 @@ func switchRuntimeFixture(t *testing.T, n *Node, engine string, handle func(stri
 	})
 	client, server := rpc.New("node", node), rpc.New(engine, runtime)
 	h := n.runtimes.add(client)
-	h.builtin, h.ready = engine, true
+	h.builtin = engine
 	h.hello.Runtime, h.hello.Agent, h.hello.Launcher = engine, engine, engine
 	h.hello.Caps.Start, h.hello.Caps.Close, h.hello.Caps.Send = true, true, true
 	h.hello.Caps.ToolPreparation.ResumeExisting = true
+	if _, err := n.runtimes.hello(h, h.hello, nil); err != nil {
+		t.Fatal(err)
+	}
 	server.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
 		var request map[string]any
 		if err := json.Unmarshal(raw, &request); err != nil {
@@ -88,7 +91,7 @@ func TestRuntimeLauncherSwitchResumesTheSameConversation(t *testing.T) {
 			n.runtimes.setSessions(h, []proto.Session{row})
 			n.state.Put(id, runtimeSwitchState(row))
 			n.putPendingSwitch(id, &proto.PendingSwitch{Launcher: "codex-relay", At: time.Now()})
-			target, destination, message, err := n.runtimeSwitch(t.Context(), h, row, "continue")
+			target, destination, message, err := n.runtimeSwitch(t.Context(), h, row, "continue", runtimeCallParams{}.checkDestination)
 			nextCall := func() string {
 				t.Helper()
 				select {

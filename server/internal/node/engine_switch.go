@@ -399,7 +399,7 @@ func engineMode(to, mode string) string {
 // runtimeSwitch holds the source's input turn while handing the conversation to
 // another companion. The first message is sent by the normal runtime send path
 // only after the destination has acknowledged its start or resume.
-func (n *Node) runtimeSwitch(ctx context.Context, source *runtimeConn, row proto.Session, text string) (*runtimeConn, string, string, error) {
+func (n *Node) runtimeSwitch(ctx context.Context, source *runtimeConn, row proto.Session, text string, check func(*runtimeConn) error) (*runtimeConn, string, string, error) {
 	id := row.SessionID
 	originalText := text
 	pick := n.pendingSwitch(id)
@@ -425,6 +425,9 @@ func (n *Node) runtimeSwitch(ctx context.Context, source *runtimeConn, row proto
 	if pick.Agent != to {
 		n.putPendingSwitch(id, nil)
 		return nil, "", "", refusal(proto.CodeSwitchStale, "the selected launcher's engine changed", nil)
+	}
+	if err := check(target); err != nil {
+		return nil, "", "", err
 	}
 	st, _ := n.state.Get(id)
 	legs := slices.Clone(st.EngineHistory)

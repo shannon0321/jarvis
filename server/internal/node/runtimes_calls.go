@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
+	"github.com/shannon0321/jarvis/server/internal/harnesswire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -207,13 +208,30 @@ type runtimeCallParams struct {
 	InteractiveTerminalID string               `json:"interactive_terminal_id"`
 }
 
+func (r runtimeHello) checkSend(steer bool) error {
+	if !r.Caps.Send || steer && !r.Caps.Steer {
+		return errRuntimeUnsupported(r.label(), "从手机发消息")
+	}
+	return nil
+}
+
+// checkDestination refuses an unsupported send before closing the source session.
+func (p runtimeCallParams) checkDestination(target *runtimeConn) error {
+	r := target.declaration()
+	if err := r.checkSend(false); err != nil {
+		return err
+	}
+	if p.AgentSendSettings && !*r.Caps.SendModelSettings {
+		return r.checkModes(p.SessionID, p.Model)
+	}
+	return nil
+}
+
 // runtimeHandle serves a hub call for a session a runtime lists; handled is false for methods that are not about one
 // session (the node answers those itself).
 func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string, params json.RawMessage) (res any, err error, handled bool) {
-	label := h.label()
-	h.mu.Lock()
-	caps := h.hello.Caps
-	h.mu.Unlock()
+	hello := h.declaration()
+	label, caps := hello.label(), hello.Caps
 	call := func(m string, p any) (json.RawMessage, error) { return runtimePeerCall(ctx, h, m, p) }
 	var p runtimeCallParams
 	_ = json.Unmarshal(params, &p)
@@ -318,8 +336,17 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		return okResult(err), err, true
 	case "session.send", proto.MethodSessionSendUnseen, proto.MethodSessionSteer:
 		steer := method == proto.MethodSessionSteer
-		if !caps.Send || steer && !caps.Steer {
-			return nil, errRuntimeUnsupported(label, "从手机发消息"), true
+		if err := hello.checkSend(steer); err != nil {
+			return nil, err, true
+		}
+		if !steer && p.AgentSendSettings {
+			// Only session.modes can request a reset. An empty model here means effort only.
+			if p.Model != nil && *p.Model == "" {
+				p.Model = nil
+			}
+			if p.Effort != "" && !proto.ValidModelID(p.Effort) {
+				return nil, unknownEffort(p.Effort), true
+			}
 		}
 		var opts sendOpts
 		_ = json.Unmarshal(params, &opts)
@@ -347,9 +374,8 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if err := n.folderReadable(ctx, listedRow.Cwd); err != nil {
 			return nil, err, true
 		}
-		var said json.RawMessage // what the runtime answered: it may say the message only queued behind the turn
-		destinationID := p.SessionID
-		err := n.sends.onceReplacing(cmp.Or(opts.ClientMsgID, opts.OnceID), previous, func() error {
+		outcome, err := n.sends.onceReplacing(cmp.Or(opts.ClientMsgID, opts.OnceID), p.SessionID, previous, func(result *sendResult) error {
+			destinationID := p.SessionID
 			row, _ := h.row(p.SessionID)
 			switchable := runtimeSwitchSession(h, row)
 			if switchable || retry != nil || opts.ContextBindingFingerprint != "" {
@@ -391,11 +417,12 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			}
 			destination := h
 			if !steer && switchable && runtimeSwitchSession(h, row) && opts.ApplySwitch && retry == nil {
-				destination, destinationID, text, err = n.runtimeSwitch(ctx, h, row, text)
+				destination, destinationID, text, err = n.runtimeSwitch(ctx, h, row, text, p.checkDestination)
 				if err != nil {
 					return rpc.NotSent(err)
 				}
 				if destinationID != p.SessionID {
+					result.switchedTo = destinationID
 					after = echoAfter{seq: n.runtimes.lastPushed(destinationID), in: echoInRuntime}
 				}
 			}
@@ -434,18 +461,12 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 						input["selected_skills"] = skillSelection(selected)
 					}
 				}
-				if caps.PriorityInput && p.MessageSource != nil && p.MessageSource.Kind == proto.SourceSupervision {
+				sendCaps := destination.declaration().Caps
+				if sendCaps.PriorityInput && p.MessageSource != nil && p.MessageSource.Kind == proto.SourceSupervision {
 					input["supervision_delivery"] = true
 				}
 				if !steer && p.AgentSendSettings {
-					// An empty model on a send means effort only. Only session.modes can request a reset.
-					if p.Model != nil && *p.Model == "" {
-						p.Model = nil
-					}
-					if destination.sendModelSettings() {
-						if p.Effort != "" && !proto.ValidModelID(p.Effort) {
-							return unknownEffort(p.Effort)
-						}
+					if *sendCaps.SendModelSettings {
 						if p.Model != nil {
 							input["model"] = *p.Model
 						}
@@ -454,19 +475,26 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 						return rpc.NotSent(err)
 					}
 				}
-				sessiontools.SetRuntimeRole(input, p.ToolRole, destination.toolPreparation())
+				sessiontools.SetRuntimeRole(input, p.ToolRole, sendCaps.ToolPreparation)
 				sentAt := time.Now()
 				n.ttft.arm(destinationID, sentAt, "")
 				out, err := runtimePeerCallTimeout(ctx, destination, runtimeSendWait(row), method, input)
-				said, err = out, unanswered(err)
-				if err == nil && recoveryID != "" {
+				if err = unanswered(err); err != nil {
+					if !maybeDelivered(err) {
+						n.ttft.disarm(destinationID, sentAt)
+					}
+					return err
+				}
+				receipt := harnesswire.ReadSendReceipt(out)
+				result.queued, result.sent = receipt.Queued, receipt.Sent
+				if recoveryID != "" {
 					n.prefixObserver().Recovery(destinationID, recoveryID, len(sendText)-len(text))
 					n.recoverySettled(destinationID, recoveryID)
 				}
-				if (err != nil && !maybeDelivered(err)) || (err == nil && runtimeAnswerFlag(out, "queued")) {
+				if receipt.Queued {
 					n.ttft.disarm(destinationID, sentAt)
 				}
-				return err
+				return nil
 			})
 		})
 		if !steer && rpcCode(err) == runtimeHandover && ctx.Value(handingOver{}) == nil {
@@ -474,15 +502,10 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			return res, err, true
 		}
 		if err == nil && (offline || n.stopCause(p.SessionID) == proto.StopUser) {
-			n.observedRunning(p.SessionID) // the message brought it back: the stop it had no longer stands
+			n.observedRunning(p.SessionID)
 		}
-		if h.builtinAgy && err == nil && !runtimeAnswerFlag(said, "queued") {
-			return map[string]any{"ok": true, "delivered": "sent"}, nil, true
-		}
-		if err == nil && destinationID != p.SessionID {
-			return map[string]any{"ok": true, "session_id": destinationID}, nil, true
-		}
-		return withFlag(okResult(err), said, "queued"), err, true
+		reply, err := outcome.runtimeReply(err)
+		return reply, err, true
 	case "session.interrupt":
 		if !caps.Interrupt {
 			return nil, errRuntimeUnsupported(label, "中断"), true
@@ -625,21 +648,44 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 	return nil, nil, false
 }
 
-// runtimeSendWait is how long a runtime may take over a message to s: for one whose Agent does not run, or is only
-// starting, as long as over a start.
+func (s sendResult) runtimeReply(err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	reply := map[string]any{"ok": true}
+	if s.switchedTo != "" {
+		reply["session_id"] = s.switchedTo
+	}
+	if s.queued {
+		reply["queued"] = true
+	} else if s.sent {
+		reply["delivered"] = "sent"
+	}
+	return reply, nil
+}
+
+// A cold send must allow time for startup and cannot interject into a running turn.
+func runtimeCold(s proto.Session) bool {
+	return s.Starting || s.Status == proto.StatusOffline
+}
+
 func runtimeSendWait(s proto.Session) time.Duration {
-	if s.Starting || s.Status == proto.StatusOffline {
+	if runtimeCold(s) {
 		return runtimeStartTimeout
 	}
 	return runtimeCallTimeout
 }
 
+func (r runtimeHello) checkModes(id string, model *string) error {
+	if !r.Caps.Modes || model != nil && !r.Caps.Model || strings.Contains(id, subagentSep) {
+		return errRuntimeUnsupported(r.label(), "这个操作")
+	}
+	return nil
+}
+
 func (h *runtimeConn) setModes(ctx context.Context, id, mode string, model *string, effort string) (json.RawMessage, error) {
-	h.mu.Lock()
-	caps := h.hello.Caps
-	h.mu.Unlock()
-	if !caps.Modes || model != nil && !caps.Model || strings.Contains(id, subagentSep) {
-		return nil, errRuntimeUnsupported(h.label(), "这个操作")
+	if err := h.declaration().checkModes(id, model); err != nil {
+		return nil, err
 	}
 	if err := validModes(mode, ""); err != nil {
 		return nil, err
@@ -728,7 +774,6 @@ func okResult(err error) any {
 }
 
 var withFlag = runtime.WithFlag
-var runtimeAnswerFlag = runtime.AnswerFlag
 var isRPCError = runtime.IsRPCError
 
 // runtimeToolLifecycle wraps a verified runtime's call before arguments reach the MCP tool and after it returns.

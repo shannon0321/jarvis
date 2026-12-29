@@ -504,10 +504,15 @@ func TestASendItsRuntimeLeftUnansweredMayHaveArrived(t *testing.T) {
 	n, hub := runtimeNode(t)
 	const id = "01a1b2c3-0000-7000-8000-000000000009"
 	connect := func(answer func(r *fakeRuntime)) *fakeRuntime {
-		r := dialRuntime(t, n, map[string]any{"runtime": "codex-fixture", "name": "Codex", "agent": "codex", "caps": map[string]any{"send": true}})
+		r := dialRuntime(t, n, map[string]any{"runtime": "codex-fixture", "name": "Codex", "agent": "codex",
+			"caps": map[string]any{"send": true, "send_model_settings": true}})
 		r.mu.Lock()
-		r.answer = func(method string, _ json.RawMessage) (any, error) {
+		r.answer = func(method string, raw json.RawMessage) (any, error) {
 			if method == "session.send" {
+				var input map[string]any
+				if json.Unmarshal(raw, &input) != nil || input["client_msg_id"] != "m-1" || input["model"] != "selected" || input["effort"] != "high" {
+					t.Errorf("input before reply loss = %s", raw)
+				}
 				answer(r)
 			}
 			return map[string]bool{"ok": true}, nil
@@ -519,7 +524,8 @@ func TestASendItsRuntimeLeftUnansweredMayHaveArrived(t *testing.T) {
 	}
 	send := func() {
 		t.Helper()
-		err := hub.nodePeer.Call(t.Context(), "session.send", map[string]any{"session_id": id, "text": "Deploy", "client_msg_id": "m-1"}, nil)
+		err := hub.nodePeer.Call(t.Context(), "session.send", map[string]any{"session_id": id, "text": "Deploy", "client_msg_id": "m-1",
+			"agent_send_settings": true, "model": "selected", "effort": "high"}, nil)
 		var re *rpc.Error
 		if !errors.As(err, &re) || string(re.Data) != `{"delivered":"unknown"}` {
 			t.Fatalf("the node answered %v, want a delivery that is not known", err)
@@ -531,6 +537,7 @@ func TestASendItsRuntimeLeftUnansweredMayHaveArrived(t *testing.T) {
 	})
 	send()
 	waitFor(t, "the runtime gone", func() bool { return n.runtimes.ownerOf(id) == nil })
+	send()
 	again := connect(func(*fakeRuntime) {})
 	send()
 	if len(first.got("session.send")) != 1 || len(again.got("session.send")) != 0 {
