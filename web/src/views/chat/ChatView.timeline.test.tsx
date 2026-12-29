@@ -176,9 +176,10 @@ describe("children", () => {
       upsertSession(child("unrelated", 150, { folded_under: "another", agent, source_thread_id: "native" }));
       await act(async () => root.render(<ChatView mid="m" sid="p" />));
       await openWork();
+      const head = () => host.querySelector<HTMLButtonElement>('[data-tool-use="launch"] button');
+      await until(() => head() !== null);
       expect(cardCount()).toBe(0);
-      const head = host.querySelector<HTMLButtonElement>('[data-tool-use="launch"] button')!;
-      await act(async () => head.click());
+      await act(async () => head()!.click());
       const link = host.querySelector<HTMLAnchorElement>("[data-subagent-session]")!;
       expect(decodeURIComponent(link.pathname)).toBe(`/s/m/${address}`);
       await act(async () => upsertSession(child(address, 150, { agent, source_thread_id: "different" })));

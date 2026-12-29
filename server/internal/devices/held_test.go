@@ -39,6 +39,7 @@ type heldMem struct {
 	loads     int
 	retryGate chan struct{}
 	retrying  chan struct{}
+	lastRetry managerstore.HeldOperation // committed state before a delivery can claim or delete the row
 	// holdErr fails a hold, nothing kept; committedErr fails one that was kept (its answer lost after the commit);
 	// lookupErr fails every look-up by key.
 	holdErr, committedErr, lookupErr error
@@ -312,6 +313,7 @@ func (s *heldMem) RetryHeldOperation(_ context.Context, seq int64, at time.Time)
 		r.Failure = managerstore.HeldUnclear
 	}
 	s.rows[seq] = r
+	s.lastRetry = r
 	return true, check, nil
 }
 
@@ -2183,7 +2185,11 @@ func TestHeldRetriedUnclearNotFoundIsLeftToTheOwner(t *testing.T) {
 	if found, err := d.HeldRetry(context.Background(), "s1", "a"); !found || err != nil {
 		t.Fatalf("retry anyway: %v %v", found, err)
 	}
-	if r := st.all()[0]; r.State != managerstore.HeldWaiting || r.Failure != "" {
+	// HeldRetry wakes delivery before returning. Inspect the write even if a and b already left.
+	st.mu.Lock()
+	r := st.lastRetry
+	st.mu.Unlock()
+	if r.OpID != "a" || r.State != managerstore.HeldWaiting || r.Failure != "" {
 		t.Fatalf("retried anyway %+v", r)
 	}
 	eventually(t, 5*time.Second, "a and b sent", func() bool { return slices.Equal(n.sent(), []string{"a", "b"}) && len(st.all()) == 0 })
