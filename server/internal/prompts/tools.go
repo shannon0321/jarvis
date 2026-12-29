@@ -87,17 +87,17 @@ type PlanReceipt struct {
 // PlanReceiptTask is one queued task: its start error, or its to-do and the queue it waits in, with its phase, whether
 // it is read-only, and the limits its launcher or node does not hold by capability.
 type PlanReceiptTask struct {
-	Title, Machine, TodoID, Error, Phase, Parent string
-	Away                                         string // the computer of the Agent named for it, while that is away
-	WaitingOn                                    []string
-	Catalog                                      []string
-	Rules                                        string // the owner's rules it was handed (RenderRulesReceipt)
-	PreviousLaunchUnconfirmed                    bool
-	Supervisor                                   string // current owner: self, main, agent or a conversation ID
-	Pending                                      bool   // the request's supervisor is pending
-	Agent                                        string // the Agent named for it, which joins others there or is resumed for it
-	Joins, Resumed                               bool
-	Follows                                      string // the earlier to-do a new Agent's brief points to
+	Title, Machine, TodoID, Error, Parent string
+	Away                                  string // the computer of the Agent named for it, while that is away
+	WaitingOn                             []string
+	Catalog                               []string
+	Rules                                 string // the owner's rules it was handed (RenderRulesReceipt)
+	PreviousLaunchUnconfirmed             bool
+	Supervisor                            string // current owner: self, main, agent or a conversation ID
+	Pending                               bool   // the request's supervisor is pending
+	Agent                                 string // the Agent named for it, which joins others there or is resumed for it
+	Joins, Resumed                        bool
+	Follows                               string // the earlier to-do a new Agent's brief points to
 }
 
 // RuleSets lists the to-dos that received each set, leaving catalogs on their own rows.

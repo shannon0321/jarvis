@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -23,15 +22,6 @@ func SeatSession(launch managerstore.TaskSeatLaunch, c proto.Session) bool {
 	created := c.CreationID()
 	return c.SessionID == launch.Agent.SessionID ||
 		created != "" && (created == launch.Agent.SessionID || created == launch.LaunchID)
-}
-
-// SeatCheckout is the folder an Agent works in. One that sits in the repository's main checkout (root, as its computer
-// resolved the requested folder) works in the linked worktree its seat was given, which only the seat's link records.
-func SeatCheckout(root, linked string, c proto.Session) string {
-	if root != "" && c.Cwd == root {
-		return cmp.Or(linked, c.Cwd)
-	}
-	return c.Cwd
 }
 
 func (d *Domain) seatLedger() SeatStore {

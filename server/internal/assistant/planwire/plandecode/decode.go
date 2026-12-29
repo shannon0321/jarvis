@@ -58,7 +58,7 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 		itemProperties[field] = map[string]any{}
 	}
 	itemProperties["effects"] = map[string]any{}
-	itemProperties["phase"] = map[string]any{"type": "string", "enum": []any{"verify", "effect"}}
+	itemProperties["phase"] = map[string]any{}
 	itemProperties["role"] = map[string]any{"type": "string"}
 	// Policy validation supplies a context-specific refusal for both tasks and workers.
 	itemProperties["context_policy"] = map[string]any{}
@@ -105,9 +105,6 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 		err := jsonv2.Unmarshal(input.Tasks[i], &tasks[i], jsonv2.RejectUnknownMembers(true),
 			json.ReportErrorsWithLegacySemantics(true), // Keep decoding fields for contextual validation.
 			jsonv2.WithUnmarshalers(jsonv2.JoinUnmarshalers(readPolicy, jsonv2.UnmarshalFunc(attachmentIndex))))
-		if tasks[i].Phase == "effect" {
-			tasks[i].Phase = ""
-		}
 		tasks[i].PartOf = "" // The legacy value was consumed as the plan's parent.
 		if err != nil && schemaOK {
 			problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("%s: %w", at, err)))

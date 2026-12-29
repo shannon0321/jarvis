@@ -10,8 +10,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-const PhaseVerify = "verify"
-
 // Parent identifies a plan's parent. A legacy per-task ID names the parent
 // itself, while a top-level reference can group follow-up work.
 type Parent struct {
@@ -39,11 +37,11 @@ type Task struct {
 	Model         string                          `json:"model"`
 	Effort        string                          `json:"effort"`
 	TodoID        string                          `json:"todo_id"` // the existing to-do this task is for
-	Agent         string                          `json:"agent"`   // who does it: a to-do ID (its Agent), a session ID, or "new: <why>"
+	Agent         string                          `json:"agent"`   // an optional session or single-worker to-do ID
 	PartOf        string                          `json:"part_of"`
 	Supersedes    string                          `json:"supersedes"` // the open to-do this task replaces
 	After         []string                        `json:"after"`
-	Phase         string                          `json:"phase"`
+	LegacyPhase   json.RawMessage                 `json:"phase"`   // Accepted from running sessions and ignored.
 	LegacyEffects json.RawMessage                 `json:"effects"` // Accepted from running sessions and ignored.
 	RelatedTo     []string                        `json:"related_to"`
 	OnDone        string                          `json:"on_done"`

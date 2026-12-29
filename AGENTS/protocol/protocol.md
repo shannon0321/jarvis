@@ -4626,14 +4626,12 @@ satisfied. The optional `launch_state` describes a dependent to-do before it has
 Manager has a live attempt, and `unconfirmed` means a persisted claim has no live attempt or linked worker.
 Clients resolve prerequisite titles from the to-dos they can read and tolerate the field being absent.
 
-**Who does a planned task.** Without `agent`, a task starts a new Agent. When a free Agent on the same computer,
-launcher and model finished work on the same subject, or an open to-do or an Agent at work looks like the same work,
-nothing of the batch starts and nothing is written: the refusal (`error_code: agent_offered`) lists them, and the caller
-plans again with `agent`: a to-do ID (the Agent that did it) or a session ID to go on with that Agent, or `new: <why>`.
-The manager never picks one itself, and starts of its own never ask. A named Agent keeps its computer, launcher, model
-and conversation. While it is on another to-do the task waits as behind a prerequisite, which `prerequisite_blockers`
-names. One that cannot come back leaves the task to a new Agent. With `todo_id`, the named Agent joins the Agents at work
-on that to-do, or takes it over when they rest. The author of a piece of work cannot be named to verify it.
+**Who does a planned task.** Omit `agent` to start a new Agent, or pass a session ID or single-worker to-do ID to reuse
+one. A named Agent keeps its computer, launcher, model and conversation. While it is on another to-do the task waits
+behind it, which `prerequisite_blockers` names. One that cannot come back leaves the task to a new Agent. With `todo_id`,
+the named Agent joins the Agents at work on that to-do or takes it over when they rest. An unnamed plan can replace a
+resting Agent on the same to-do. Reject using subject matches to select an Agent or hold a plan. Calls from running sessions may
+still carry `phase` or the former `new:` spelling for a new Agent. The manager ignores the legacy phase and reason.
 
 **Explicit to-do relations.** Main can populate `related_to` on a `task_plan` entry, `todo_create`, or `todo_update`.
 A plan accepts existing to-do IDs and one-based references to its own entries such as `"#1"`. Plan links are recorded
@@ -4690,13 +4688,12 @@ in plan order (a task without `todo_id` did not start and has no link); no extra
 {"id":"plan_…","conversation":"<assistant chat id>","state":"open|started|dismissed","created_at":"...","updated_at":"...",
  "tasks":[{"title":"Fix the login crash","prompt":"The first message to the Agent","machine":"<machine id>","cwd":"/abs/path",
            "launcher":"","model":"",
-           "phase":"verify",           // optional independent check
            "done_when":["PR merged into master"],   // the criteria; clients display them and don't send them back on start
            "brief":{…},                 // the hub's: the brief as it will be kept (the to-do's `brief` above), for the card to show before Start; never sent back
            "reuse_todo":"todo_…",       // optional: the to-do the task runs on instead of a new one (task_plan's per-task `todo_id`); the web app neither sends it back nor changes it
            "agent":{"machine_id":"…","session_id":"…"},"wake":"active|resumed",   // optional: the Agent named for the task, and whether it ran already or is resumed for it
            "planned_by":{"machine_id":"…","session_id":"…"}, // with agent: the conversation or supervisor Agent that named it
-           "new_agent":"final review",  // optional: why the planner wanted a new Agent although it could name one
+           "new_agent":"The agent chosen for it could not come back.",  // optional replacement reason
            "follows":"todo_…",          // optional: the finished to-do on the same subject, whose record a new Agent is pointed to
            "todo_id":"todo_…",          // assigned on dispatch; absent on a task whose Agent joined `reuse_todo`
            "error":"",                   // why the Agent didn't start
@@ -5262,7 +5259,7 @@ A `task_plan` receipt identifies the plan with `plan_id`. Its `count` includes a
 A refused call's error result carries `v`, `tool`, a stable `error_code` when available (`proto.WorkRefusal`) and
 an optional localized `reason`. It has no delivery or input ID. Readers use the code and reason to explain the
 refusal and use the recorded text for legacy results. A success receipt never carries `error_code`.
-`agent_offered` is no failure: the caller chooses who does the work ("Tasks and the chat feed").
+Historical `agent_offered` receipts show the offer as a choice step.
 The separate `a2a_send` tool retains its JSON response.
 
 Bind output to the original call in its history segment using the parent item or an unambiguous native
@@ -5560,7 +5557,7 @@ Workers report through `report_to_supervisor`. Who supervises a to-do is its own
 
 The supervisor can dispatch workers with `task_plan` and replace an open piece in its tree. Respect the owner's tool policy. Work that becomes ready, fails to start or has an uncertain launch goes to the responsible planner. The supervisor reviews the finished pieces and decides what follows. Reject waking any seat for progress alone.
 
-`todo_get` includes current owner decisions from the parent chain. Take reversible steps and tell the owner. Check existing permission before an external or irreversible action. Ask one level up if it is missing. Reject treating a worker decision or a completed prerequisite as permission. `phase: "verify"` keeps the author out of the reviewer seat. Older plan arguments are accepted without changing dispatch. Older nodes receive an empty list for `effect.commands` and an allow response to `effect.check`.
+`todo_get` includes current owner decisions from the parent chain. Take reversible steps and tell the owner. Check existing permission before an external or irreversible action. Ask one level up if it is missing. Reject treating a worker decision or a completed prerequisite as permission. Older plan arguments are accepted without changing dispatch. Older nodes receive an empty list for `effect.commands` and an allow response to `effect.check`.
 
 ## Agents display settings
 

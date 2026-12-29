@@ -96,8 +96,7 @@ func TestFiveInstallationsAskAndAgree(t *testing.T) {
 	g.woken(alice, func() {
 		alice.must(chats[alice], "task_plan", map[string]any{"tasks": []any{map[string]any{
 			"title": alice.private["task's title"], "public_title": card, "prompt": "Say whether the notes cover a rollback.",
-			"machine": alice.node.m.cfg.ID, "cwd": alice.private["task's folder"], "done_when": []string{"the rollback is found or not"},
-			"phase": "verify"}}})
+			"machine": alice.node.m.cfg.ID, "cwd": alice.private["task's folder"], "done_when": []string{"the rollback is found or not"}}}})
 	}, asks)
 	agent := n.reads(alice, "Say whether the notes cover a rollback.")
 	g.cards(card, assistantwire.RoomCardWorking)

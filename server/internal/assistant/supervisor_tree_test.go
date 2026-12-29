@@ -171,7 +171,7 @@ func TestRunningSessionsIgnoreRetiredPlanFieldsAndOldNodesGetEmptyCommands(t *te
 	requestTestIdle(t, s)
 	p := dispatchedFeedPlan(t, s, "conv1")
 	data, err := json.Marshal(p.Tasks[0])
-	if err != nil || strings.Contains(string(data), `"effects"`) || p.Tasks[0].Phase != "" {
+	if err != nil || strings.Contains(string(data), `"effects"`) || strings.Contains(string(data), `"phase"`) {
 		t.Fatalf("old declaration affected new plan: %s %v", data, err)
 	}
 	fleet := newFleetTest(t)
@@ -313,7 +313,7 @@ func TestSupervisorReopeningItsPieceDoesNotNotifyItself(t *testing.T) {
 	id := workReceipt(t, "task_plan", res).TodoIDs[0]
 	leadAccepts(t, s, lead, id)
 	f.setSessions("box", workerRow(lead, proto.StatusIdle, time.Now()), workerRow(todoNow(s, id).Agents[0], proto.StatusDone, time.Now()))
-	res = leadCall(s, lead, "task_plan", briefTask(map[string]any{"todo_id": id, "title": "Follow-up", "agent": "new: next round"}))
+	res = leadCall(s, lead, "task_plan", briefTask(map[string]any{"todo_id": id, "title": "Follow-up"}))
 	if res.IsError {
 		t.Fatal(resultText(res))
 	}

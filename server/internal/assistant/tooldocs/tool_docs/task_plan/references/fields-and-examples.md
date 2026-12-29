@@ -17,8 +17,8 @@ summary: Detailed field rules, brief construction, hierarchy (part_of/group), co
 - `title`: short label in the owner's language (narrow screens truncate long titles). Never include model names, machine names, or reply text.
 - `prompt`: complete assignment (goal, owner bounds, facts the Agent cannot discover itself). Persona appends `done_when` and framework rules once.
 - `done_when`: 1–6 checkable outcomes in the owner's language. For read-only tasks, state read-only bounds in `prompt` and what evidence the answer must include. For continuous/standing roles, word `done_when` as continuous ("Iterate in rounds until the owner ends this; each round delivers only what changed, verified, and a round with nothing new is one line saying so").
-- `todo_id`: continue a to-do owned or supervised by this conversation, including accepted tasks and failed starts. The task keeps its ID and record. Persona reuses its Agent when possible and hands the record to a replacement when needed.
-- `agent`: who does it. A `todo_` ID names the Agent that did that to-do, a session ID any Agent, and `new: <why>` a new one. Leave it out for a new subject: Persona starts a new Agent, unless a free one knows the subject, and then you choose. With `todo_id`, the Agent joins that to-do while its own Agent works (`done_when` then names the criteria it answers for, such as `"#2"`), and takes it over when that one rests. See the `dispatch-shapes` topic for review rounds.
+- `todo_id`: continue a to-do owned or supervised by this conversation, including accepted tasks and failed starts. The task keeps its ID and record.
+- `agent`: Omit to start a new Agent, or pass a session_id or single-worker todo_id to reuse one.
 - `after`: prerequisite `todo_` IDs or 1-based batch slots (`"#1"`–`"#8"`). Persona queues dependent tasks in FIFO order until prerequisites finish.
 - `related_to` (Main only): link tasks sharing business scope, code, or rollout coordination using existing `todo_` IDs or `"#1"`–`"#8"`, and explain the coordination boundary in each prompt.
 - `supersedes`: existing `todo_` ID that this replacement closes.

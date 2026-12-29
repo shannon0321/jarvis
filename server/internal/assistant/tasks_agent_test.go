@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
-
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -51,7 +49,7 @@ func didTask(s *Service, id, title, notes, sid string, ago time.Duration) Todo {
 	return todo
 }
 
-func offered(t *testing.T, s *Service, task map[string]any) (string, proto.ToolResult) {
+func planTaskCall(t *testing.T, s *Service, task map[string]any) (string, proto.ToolResult) {
 	t.Helper()
 	res, err := runResult(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{task}})
 	if err == nil {
@@ -61,127 +59,74 @@ func offered(t *testing.T, s *Service, task map[string]any) (string, proto.ToolR
 	return err.Error(), res
 }
 
-const alarmTodo, reviewTodo = "todo_00000000000000a1", "todo_00000000000000b1"
+const alarmTodo = "todo_00000000000000a1"
 
 func liveCheck() map[string]any {
 	return map[string]any{"title": "Check the live gateway", "prompt": "Is alarm 442278051 quiet?", "machine": "box", "cwd": "/code/app"}
 }
 
-// A task whose subject a free Agent knows starts nobody: the caller is shown that Agent and chooses. Nothing is written.
-func TestTaskPlanShowsWhoKnowsTheSubjectBeforeItStartsAnyone(t *testing.T) {
-	s, f := newQuietService(t)
-	f.setSessions("box", boxAgent("know0001"), boxAgent("other001"))
-	didTask(s, alarmTodo, "Remove the noisy alarm", "Alarm 442278051 fires every hour.", "know0001", time.Hour)
-	didTask(s, "todo_00000000000000a2", "Sort the photos", "By year.", "other001", time.Hour)
-
-	text, res := offered(t, s, liveCheck())
-	for _, want := range []string{"Nothing started.", "“Check the live gateway”", "free Agent know0001 on box", "It did “Remove the noisy alarm” (" + alarmTodo + "); both name 442278051.",
-		`"new: <why>"`} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("offer lacks %q:\n%s", want, text)
-		}
-	}
-	if strings.Contains(text, "other001") || len(f.starts) != 0 || len(sentToAgent(f)) != 0 || todoCount(s) != 2 || len(s.tasks.plans) != 0 {
-		t.Fatalf("something started or was written:\n%s", text)
-	}
-	if r := workReceipt(t, "task_plan", res); r.ErrorCode != proto.WorkErrorAgentOffered || r.Reason == "" || r.PlanID != "" {
-		t.Fatalf("receipt: %+v", r)
-	}
-
-	// The Agent that did the to-do goes on: told that this is a new task, and nobody starts.
-	named := liveCheck()
-	named["agent"], named["done_when"] = alarmTodo, []string{"The alarm is quiet"}
-	text, res = offered(t, s, named)
-	sent := sentToAgent(f)
-	if text != "" || len(f.starts) != 0 || len(sent) != 1 {
-		t.Fatalf("named Agent: %q, starts %d, sent %q", text, len(f.starts), sent)
-	}
-	todo := mustTodo(t, s, "Check the live gateway")
-	for _, want := range []string{"(Persona: new task " + todo.ID + ". " + alarmTodo + " is closed.", "read again what you rely on. Work in /code/app.)", "\n\nIs alarm 442278051 quiet?\n\n",
-		prompts.RenderTaskDoneWhen([]string{"The alarm is quiet"})} {
-		if !strings.Contains(sent[0], want) {
-			t.Fatalf("the Agent was not told %q:\n%s", want, sent[0])
-		}
-	}
-	if a, ok := workerAgent(todo); !ok || a.SessionID != "know0001" || !a.Active() || a.Cwd != "/code/app" || supervisorOf(todo) != "conv1" {
-		t.Fatalf("to-do: %+v", todo)
-	}
-	if out := resultText(res); !strings.Contains(out, "Agent know0001 takes it.") {
-		t.Fatalf("receipt:\n%s", out)
-	}
-}
-
-// The caller may want a new Agent all the same, and says why: the reason stays with the task, and the new Agent is
-// pointed to the earlier to-do.
-func TestANewAgentOnAKnownSubjectCarriesTheReasonAndTheRecord(t *testing.T) {
-	s, f := newQuietService(t)
-	f.setSessions("box", boxAgent("know0001"))
-	didTask(s, alarmTodo, "Remove the noisy alarm", "Alarm 442278051 fires every hour.", "know0001", time.Hour)
-	task := liveCheck()
-	for _, blank := range []string{"new", "new:", "new:  "} {
-		task["agent"] = blank
-		if text, _ := offered(t, s, task); !strings.Contains(text, "say why it takes a new Agent") {
-			t.Fatalf("agent %q: %q", blank, text)
-		}
-	}
-	task["agent"] = "new: parallel"
-	if text, res := offered(t, s, task); text != "" || !strings.Contains(resultText(res), "Its brief points to "+alarmTodo) {
-		t.Fatalf("refused: %q %s", text, resultText(res))
-	}
-	if len(f.starts) != 1 || len(sentToAgent(f)) != 0 {
-		t.Fatalf("starts %d", len(f.starts))
-	}
-	if prompt, _ := f.starts[0]["prompt"].(string); !strings.Contains(prompt, alarmTodo+" “Remove the noisy alarm” was about the same subject") {
-		t.Fatalf("brief:\n%s", prompt)
-	}
-	for _, p := range s.tasks.plans {
-		if got := p.Tasks[0]; got.NewAgent != "parallel" || got.Follows != alarmTodo || got.Agent != nil {
-			t.Fatalf("plan task: %+v", got)
-		}
-	}
-}
-
-// Who is not free, or is not what the task would run on, is not offered; a new Agent then starts at once, pointed to the
-// record where the subject is known.
-func TestOnlyAFreeAgentOnTheSameComputerAndModelIsOffered(t *testing.T) {
-	for name, tc := range map[string]struct {
-		change  func(c *proto.Session)
-		ago     time.Duration
-		busy    bool
-		follows bool
+func TestTaskPlanAgentSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name, agent, phase, worker string
 	}{
-		"on another model":        {change: func(c *proto.Session) { c.Launcher, c.Model = "other", "other-1" }, follows: true},
-		"at work on another task": {busy: true, follows: true},
-		"stopped by the owner":    {change: func(c *proto.Session) { *c = endedBoxAgent(c.SessionID, proto.StopUser, true) }, follows: true},
-		"asking the owner":        {change: func(c *proto.Session) { c.AwaitsReply = true }, follows: true},
-		"free for over a day":     {ago: 25 * time.Hour},
+		{name: "omitted"},
+		{name: "legacy new", agent: "new: parallel"},
+		{name: "legacy new without a reason", agent: "new:"},
+		{name: "legacy phase and new", agent: "new: final review", phase: "verify"},
+		{name: "session", agent: "know0001", worker: "know0001"},
+		{name: "single-worker todo", agent: alarmTodo, worker: "know0001"},
+		{name: "session with legacy phase", agent: "know0001", phase: "verify", worker: "know0001"},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			s, f := newQuietService(t)
-			c := boxAgent("know0001")
-			c.Launcher = "claude"
-			if tc.change != nil {
-				tc.change(&c)
+			f.setSessions("box", boxAgent("know0001"))
+			didTask(s, alarmTodo, "Remove the noisy alarm", "Alarm 442278051 fires every hour.", "know0001", time.Hour)
+
+			task := liveCheck()
+			if tc.agent != "" {
+				task["agent"] = tc.agent
 			}
-			f.setSessions("box", c)
-			didTask(s, alarmTodo, "Remove the noisy alarm", "Alarm 442278051 fires every hour.", c.SessionID, max(tc.ago, time.Hour))
-			if tc.busy {
-				putTodo(s, Todo{ID: "todo_00000000000000c1", Title: "Sort the photos", Origin: "conv1", Agents: []TodoAgent{{MachineID: "box", SessionID: c.SessionID}}})
+			if tc.phase != "" {
+				task["phase"] = tc.phase
 			}
-			text, res := offered(t, s, liveCheck())
-			if text != "" || len(f.starts) != 1 {
-				t.Fatalf("offered or not started: %q", text)
+			task["done_when"] = []string{"The alarm is quiet"}
+			text, res := planTaskCall(t, s, task)
+			if text != "" {
+				t.Fatal(text)
 			}
-			if got := strings.Contains(resultText(res), "Its brief points to "+alarmTodo); got != tc.follows {
-				t.Fatalf("points to the record: %v\n%s", got, resultText(res))
+			out := resultText(res)
+			todo := mustTodo(t, s, "Check the live gateway")
+			agent, ok := workerAgent(todo)
+			if !ok || !agent.Active() || agent.Cwd != "/code/app" || supervisorOf(todo) != "conv1" {
+				t.Fatalf("to-do: %+v", todo)
+			}
+			sent := sentToAgent(f)
+			if tc.worker == "" {
+				if agent.SessionID == "know0001" || len(f.starts) != 1 || len(sent) != 0 {
+					t.Fatalf("fresh Agent: %+v, starts %d, sent %q", agent, len(f.starts), sent)
+				}
+				if tc.phase == "" && !strings.Contains(out, "Its brief points to "+alarmTodo) {
+					t.Fatalf("earlier work missing from receipt: %s", out)
+				}
+				return
+			}
+			if agent.SessionID != tc.worker || len(f.starts) != 0 || len(sent) != 1 {
+				t.Fatalf("reused Agent: %+v, starts %d, sent %q", agent, len(f.starts), sent)
+			}
+			for _, want := range []string{"(Persona: new task " + todo.ID + ". " + alarmTodo + " is closed.", "Is alarm 442278051 quiet?", prompts.RenderTaskDoneWhen([]string{"The alarm is quiet"})} {
+				if !strings.Contains(sent[0], want) {
+					t.Fatalf("the Agent was not told %q:\n%s", want, sent[0])
+				}
+			}
+			if !strings.Contains(out, "Agent "+tc.worker+" takes it.") {
+				t.Fatalf("receipt: %s", out)
 			}
 		})
 	}
 }
 
-// An offer names a to-do by whose ID the planner gets that very Agent: of two that worked on one after the other, the one
-// that finished it.
-func TestAnOfferLeadsToTheAgentItShows(t *testing.T) {
+// A to-do ID names the worker that finished it.
+func TestTaskPlanTodoIDNamesTheLastWorker(t *testing.T) {
 	s, f := newQuietService(t)
 	f.setSessions("box", boxAgent("first001"), boxAgent("last0001"))
 	todo := didTask(s, alarmTodo, "Remove the noisy alarm", "Alarm 442278051 fires every hour.", "first001", time.Hour)
@@ -189,82 +134,13 @@ func TestAnOfferLeadsToTheAgentItShows(t *testing.T) {
 	todo.Agents[0].ReleasedAt = &released
 	todo.Agents = append(todo.Agents, TodoAgent{MachineID: "box", SessionID: "last0001", Title: todo.Title, Agent: "claude", Source: "manual", LinkedAt: released})
 	putTodo(s, todo)
-	text, _ := offered(t, s, liveCheck())
-	if !strings.Contains(text, "free Agent last0001") || strings.Contains(text, "first001") {
-		t.Fatalf("offered:\n%s", text)
-	}
 	task := liveCheck()
 	task["agent"] = alarmTodo
-	if text, _ := offered(t, s, task); text != "" || onlyPlanOf(t, s, "Check the live gateway").Agent.Session != "last0001" {
-		t.Fatalf("%s, %+v", text, onlyPlanOf(t, s, "Check the live gateway").Agent)
+	if text, _ := planTaskCall(t, s, task); text != "" {
+		t.Fatal(text)
 	}
-	verify := liveCheck()
-	verify["title"], verify["phase"], verify["agent"] = "Verify the fix of alarm 442278051", planwire.PhaseVerify, "first001"
-	if text, _ := offered(t, s, verify); !strings.Contains(text, "which this task verifies") {
-		t.Fatalf("one that worked on it first may verify it: %q", text)
-	}
-}
-
-// One task of a batch that somebody knows holds the whole batch; with the choice made it goes, the other task to a new Agent.
-func TestOneKnownSubjectHoldsTheWholeBatch(t *testing.T) {
-	s, f := newQuietService(t)
-	f.setSessions("box", boxAgent("know0001"))
-	didTask(s, alarmTodo, "Remove the noisy alarm", "Alarm 442278051 fires every hour.", "know0001", time.Hour)
-	other := map[string]any{"title": "Write the release notes", "prompt": "For version 12.", "machine": "box", "cwd": "/code/app"}
-	known := liveCheck()
-	args := map[string]any{"tasks": []map[string]any{other, known}}
-	if _, err := runJSON(t, s, "conv1", "task_plan", args); err == nil || strings.Contains(err.Error(), "release notes") || len(f.starts) != 0 {
-		t.Fatalf("the batch: %v, %d starts", err, len(f.starts))
-	}
-	known["agent"] = alarmTodo
-	if _, err := runJSON(t, s, "conv1", "task_plan", args); err != nil {
-		t.Fatal(err)
-	}
-	requestTestIdle(t, s)
-	if len(f.starts) != 1 || len(sentToAgent(f)) != 1 {
-		t.Fatalf("%d starts, sent %q", len(f.starts), sentToAgent(f))
-	}
-}
-
-// A review marked verify never goes to the author: it is not offered and refused by name. The reviewer of the last round
-// is offered for the next one, and a new Agent for the final commit starts with no word of the earlier rounds.
-func TestReviewRoundsGoToTheSameReviewerNeverToTheAuthor(t *testing.T) {
-	s, f := newQuietService(t)
-	f.setSessions("box", boxAgent("author01"), boxAgent("review01"))
-	didTask(s, alarmTodo, "Repair the parser", "See !391.", "author01", 2*time.Hour)
-	round := didTask(s, reviewTodo, "Review of the parser, round 1", "Review !391.", "review01", time.Hour)
-	round.PlanID = saveStoredPlan(t, s, "conv1", PlanTask{Title: round.Title, TodoID: round.ID, Machine: "box", Phase: planwire.PhaseVerify})
-	putTodo(s, round)
-
-	next := map[string]any{"title": "Check the fixes", "prompt": "Round 2 of !391: " + alarmTodo, "machine": "box", "cwd": "/code/app", "phase": "verify"}
-	text, _ := offered(t, s, next)
-	if !strings.Contains(text, "free Agent review01") || strings.Contains(text, "author01") {
-		t.Fatalf("the next round:\n%s", text)
-	}
-	next["agent"] = alarmTodo
-	if text, _ := offered(t, s, next); !strings.Contains(text, "author01 is the author of "+alarmTodo) || !strings.Contains(text, "the reviewer of the last round") {
-		t.Fatalf("the author by name: %q", text)
-	}
-	open := onBoxTask(t, s, "author01", "conv1", false, "It is done") // work that is still open has an author too
-	next["agent"], next["prompt"] = "author01", "Check "+open.ID
-	if text, _ := offered(t, s, next); !strings.Contains(text, "author01 is the author of "+open.ID) {
-		t.Fatalf("the author of open work: %q", text)
-	}
-	closeTodoNow(t, s, open.ID)
-	both := []map[string]any{{"title": "Rename the package", "prompt": "Rename it.", "machine": "box", "agent": "author01"},
-		{"title": "Look at the rename", "prompt": "Is it whole?", "machine": "box", "agent": "author01", "phase": "verify", "after": []string{"#1"}}}
-	if _, err := runJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": both}); err == nil || !strings.Contains(err.Error(), "author01 is the author of #1") || len(sentToAgent(f)) != 0 {
-		t.Fatalf("the author in the same plan: %v", err)
-	}
-	next["agent"], next["prompt"] = reviewTodo, "Round 2 of !391: "+alarmTodo
-	if text, _ := offered(t, s, next); text != "" || len(sentToAgent(f)) != 1 || len(f.starts) != 0 {
-		t.Fatalf("the reviewer by name: %q, sent %q", text, sentToAgent(f))
-	}
-	closeTodoNow(t, s, mustTodo(t, s, "Check the fixes").ID)
-	last := map[string]any{"title": "Final review", "prompt": "The merged state of !391", "machine": "box", "cwd": "/code/app", "phase": "verify", "agent": "new: final review"}
-	if text, res := offered(t, s, last); text != "" || len(f.starts) != 1 || strings.Contains(f.starts[0]["prompt"].(string), "was about the same subject") ||
-		strings.Contains(resultText(res), "points to") {
-		t.Fatalf("the final review: %q %s", text, resultText(res))
+	if got := onlyPlanOf(t, s, "Check the live gateway").Agent; got == nil || got.Session != "last0001" {
+		t.Fatalf("assignment: %+v", got)
 	}
 }
 
@@ -464,7 +340,7 @@ func TestATaskForANamedAgentSaysThatItsPrerequisiteFailed(t *testing.T) {
 	s, f := newQuietServiceOn(t, todoTestDB(t))
 	f.setSessions("box", boxAgent("work0001"))
 	first := onBoxTask(t, s, "other001", "conv1", false, "It is done")
-	for title, agent := range map[string]string{"Named": "work0001", "Fresh": "new: parallel"} {
+	for title, agent := range map[string]string{"Named": "work0001", "Fresh": ""} {
 		if _, err := giveTask(t, s, "conv1", agent, "build", map[string]any{"title": title, "cwd": "/code/app", "after": []string{first.ID}}); err != nil {
 			t.Fatal(err)
 		}
@@ -696,7 +572,7 @@ func TestMainGivesAnAgentTheOwnersOwnTodo(t *testing.T) {
 	for _, tc := range []struct {
 		name, conversation, agent string
 		todo                      Todo
-	}{{"another conversation", "conv2", "work0001", mine}, {"a new Agent", "conv1", "new: parallel", mine}, {"an Agent is on it", "conv1", "work0001", busy}} {
+	}{{"another conversation", "conv2", "work0001", mine}, {"a new Agent", "conv1", "", mine}, {"an Agent is on it", "conv1", "work0001", busy}} {
 		_, err := giveTask(t, s, tc.conversation, tc.agent, "carry it through", map[string]any{"todo_id": tc.todo.ID, "cwd": "/code"})
 		if err == nil || !strings.Contains(err.Error(), "supervised") {
 			t.Fatalf("%s: %v", tc.name, err)
@@ -760,7 +636,7 @@ func TestANewAgentTakesTheTaskOfOneThatCannotComeBack(t *testing.T) {
 			didTask(s, alarmTodo, "Remove the noisy alarm", "Alarm 442278051 fires every hour.", "know0001", time.Hour)
 			task := liveCheck()
 			task["agent"] = alarmTodo
-			if text, _ := offered(t, s, task); text != "" {
+			if text, _ := planTaskCall(t, s, task); text != "" {
 				t.Fatal(text)
 			}
 			starts := startCalls(f)
@@ -870,7 +746,7 @@ func TestANearlyFullAgentHasTimeToCompactBeforeItsTask(t *testing.T) {
 	}
 }
 
-// "new: <why>" with todo_id brings a new Agent with the record in place of one that rests, finished or not. One at work is
+// Omitting agent with todo_id brings a new Agent with the record in place of one that rests, finished or not. One at work is
 // not pushed aside.
 func TestANewAgentAskedForTakesAToDoOver(t *testing.T) {
 	for name, tc := range map[string]struct{ closed, working bool }{"finished": {closed: true}, "open": {}, "at work": {working: true}} {
@@ -886,7 +762,7 @@ func TestANewAgentAskedForTakesAToDoOver(t *testing.T) {
 			if tc.closed {
 				acceptTodo(t, s, todo.ID)
 			}
-			_, err := giveTask(t, s, "conv1", "new: final review", "Look with fresh eyes", map[string]any{"todo_id": todo.ID, "cwd": "/code/before01"})
+			_, err := giveTask(t, s, "conv1", "", "Look with fresh eyes", map[string]any{"todo_id": todo.ID, "cwd": "/code/before01"})
 			if tc.working {
 				if err == nil || len(startCalls(f)) != 0 {
 					t.Fatalf("%v, %d starts", err, len(startCalls(f)))
@@ -1145,7 +1021,7 @@ func TestTheOwnersOwnWordToAnAgentComesFirst(t *testing.T) {
 			t.Fatalf("%s: %v", agent, err)
 		}
 	}
-	if text, _ := offered(t, s, liveCheck()); text != "" {
+	if text, _ := planTaskCall(t, s, liveCheck()); text != "" {
 		t.Fatalf("offered all the same: %s", text)
 	}
 	read()
@@ -1361,8 +1237,8 @@ func closeTodoNow(t *testing.T, s *Service, id string) {
 	}
 }
 
-// Taking over a to-do clears the earlier plan's queue binding, and authorProblem ignores retired queued tasks without panicking.
-func TestRetiredQueuedPlanClearsQueueAndNeverPanicsAuthorCheck(t *testing.T) {
+// Taking over a to-do clears the earlier plan's queue binding.
+func TestRetiredQueuedPlanClearsQueue(t *testing.T) {
 	todoStores(t, func(t *testing.T, env *todoEnv, _ *managerstore.Store) {
 		requestTestSetup(t, env)
 		s, f := env.s, env.f
@@ -1392,15 +1268,6 @@ func TestRetiredQueuedPlanClearsQueueAndNeverPanicsAuthorCheck(t *testing.T) {
 		}
 		if retired.Tasks[idx].TodoID != "" || retired.Tasks[idx].Queue != nil {
 			t.Fatalf("retired plan kept binding or queue: todo=%q queue=%+v", retired.Tasks[idx].TodoID, retired.Tasks[idx].Queue)
-		}
-		// Even a persisted legacy retired plan with TodoID=="" and Queue!=nil must not panic authorProblem.
-		if err := s.patchPlanTask(t.Context(), p1.ID, idx, func(pt *PlanTask) {
-			pt.Queue = &TaskQueue{Key: requestGateKey, Claimed: true, QueuedAt: time.Now().UTC()}
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := giveTask(t, s, "conv1", "work0001", "Review unrelated PR !888", map[string]any{"title": "Review !888", "phase": "verify"}); err != nil {
-			t.Fatalf("verify plan with legacy retired queue failed: %v", err)
 		}
 	})
 }
@@ -1450,7 +1317,7 @@ func TestGoneNamedTodoCarriesRecordedCwdWhenOmitted(t *testing.T) {
 		"agent":     alarmTodo,
 		"done_when": []string{"Alarm state reported"},
 	}
-	if text, _ := offered(t, s, task); text != "" {
+	if text, _ := planTaskCall(t, s, task); text != "" {
 		t.Fatalf("gone agent with omitted cwd failed: %s", text)
 	}
 	starts := startCalls(f)
@@ -1474,28 +1341,9 @@ func TestNameAgentUsesAgentWhenLauncherIsEmpty(t *testing.T) {
 	}
 }
 
-// An Agent that earlier authored an implementation to-do (even if released) is not offered to verify it, even if it also finished a review to-do.
-func TestOfferPlanExcludesReleasedAuthorAndMultiMemberTodoID(t *testing.T) {
+func TestTaskPlanRejectsAmbiguousAgentTodoID(t *testing.T) {
 	s, f := newQuietService(t)
-	f.setSessions("box", boxAgent("auth0001"), boxAgent("pair0001"), boxAgent("pair0002"))
-	// auth0001 was released from implTodo after authoring it, and finished a separate verify todo mentioning !444.
-	impl, err := s.createTodo(t.Context(), "Implement !444", "Change !444", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.linkTodoAgent(t.Context(), impl.ID, "box", "auth0001", "author", "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.releaseStoppedAgents(t.Context(), impl.ID, todoNow(s, impl.ID).Agents); err != nil {
-		t.Fatal(err)
-	}
-	closeTodoNow(t, s, impl.ID)
-	rev := didTask(s, "todo_4444444444444444", "Review !444 round 1", "Check !444", "auth0001", time.Hour)
-	if err := s.savePlan(t.Context(), &TaskPlan{ID: "plan_rev444", Conversation: "conv1", State: planStarted,
-		Tasks: []PlanTask{{Title: rev.Title, TodoID: rev.ID, Phase: planwire.PhaseVerify}}}); err != nil {
-		t.Fatal(err)
-	}
-	// Multi-member closed to-do mentioning !555 must not be offered by ambiguous to-do ID.
+	f.setSessions("box", boxAgent("pair0001"), boxAgent("pair0002"))
 	multi, err := s.createTodo(t.Context(), "Pair on !555", "Work on !555", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -1508,13 +1356,13 @@ func TestOfferPlanExcludesReleasedAuthorAndMultiMemberTodoID(t *testing.T) {
 	}
 	closeTodoNow(t, s, multi.ID)
 
-	verify444 := map[string]any{"title": "Verify !444 round 2", "prompt": "Check !444 fixes", "machine": "box", "cwd": "/code/app", "phase": "verify", "done_when": []string{"Checked"}}
-	if text, _ := offered(t, s, verify444); strings.Contains(text, "auth0001") {
-		t.Fatalf("released author was offered to verify its own work:\n%s", text)
+	follow := liveCheck()
+	follow["agent"] = multi.ID
+	if text, _ := planTaskCall(t, s, follow); !strings.Contains(text, "several Agents work on "+multi.ID) {
+		t.Fatalf("the ambiguous worker reference was accepted: %s", text)
 	}
-	follow555 := map[string]any{"title": "Follow up on !555", "prompt": "Ship !555", "machine": "box", "cwd": "/code/app", "done_when": []string{"Shipped"}}
-	if text, _ := offered(t, s, follow555); strings.Contains(text, multi.ID) {
-		t.Fatalf("multi-member to-do was offered by ambiguous to-do ID:\n%s", text)
+	if len(startCalls(f)) != 0 || len(sentToAgent(f)) != 0 {
+		t.Fatal("an ambiguous worker reference dispatched work")
 	}
 }
 

@@ -1,6 +1,4 @@
-// Package reuse finds who already knows what a planned task is about: the Agents that finished work on the same subject,
-// and the open work the task looks like. It compares plain values, keeps no state and reads nothing by itself; what it
-// finds is shown to whoever plans the task, never acted on.
+// Package reuse finds earlier work on the same subject as a planned task.
 package reuse
 
 import (
@@ -26,9 +24,6 @@ const (
 type Task struct {
 	Title, Text string // Text: the assignment with its criteria
 	Links       []string
-	// Checks, of a task that is to verify other Agents' work, reports whether a finished to-do was such a check as well.
-	// nil: the task verifies nothing.
-	Checks func(todo string) bool
 }
 
 func (t Task) words() string { return t.Title + "\n" + t.Text }
@@ -56,18 +51,13 @@ type Match struct {
 }
 
 // Knows are the Agents that know what t is about, the best match first: t names one of their to-dos or the Agent itself,
-// both name the same specific thing (Refs) that few of the recent to-dos name, or their titles are nearly the same. An
-// Agent whose own work t is to verify is left out: it is no second opinion. recent yields the words of recent to-dos.
+// both name the same specific thing (Refs) that few of the recent to-dos name, or their titles are nearly the same.
 func Knows(t Task, agents []Agent, recent iter.Seq[string]) []Match {
 	q := ask(t, recent)
 	var out []Match
 	for _, a := range agents {
 		best, found := Match{}, false
 		for m := range q.about(a) {
-			if t.Checks != nil && !t.Checks(m.Work.ID) {
-				found = false
-				break
-			}
 			if !found || !best.Named && (m.Named || len(m.Both) > len(best.Both)) {
 				best, found = m, true
 			}
@@ -86,18 +76,6 @@ func Knows(t Task, agents []Agent, recent iter.Seq[string]) []Match {
 		return cmp.Or(cmp.Compare(len(b.Both), len(a.Both)), b.Work.ClosedAt.Compare(a.Work.ClosedAt))
 	})
 	return out
-}
-
-// Authored is the work of a that t is to verify, by the same signs: a is then no second opinion.
-func Authored(t Task, a Agent, recent iter.Seq[string]) (Work, bool) {
-	if t.Checks != nil {
-		for m := range ask(t, recent).about(a) {
-			if !t.Checks(m.Work.ID) {
-				return m.Work, true
-			}
-		}
-	}
-	return Work{}, false
 }
 
 // question is a task ready to be compared: its words in lower case and the rare things it names.

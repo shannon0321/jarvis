@@ -251,8 +251,7 @@ func TestAgentTaskWorkerCannotHandOutTasks(t *testing.T) {
 		return false
 	})
 	started := onlyTodo(s)
-	again := json.RawMessage(strings.Replace(string(args), `"title"`, `"agent":"new: parallel","title"`, 1))
-	if _, err := s.runTool(ctx, "server", "conv1", "task_plan", again); err != nil {
+	if _, err := s.runTool(ctx, "server", "conv1", "task_plan", args); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "second task's linked agent", func() bool {

@@ -3,14 +3,11 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/assistant/planwire"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentrows"
@@ -28,18 +25,10 @@ import (
 
 // ---- who does a planned task ----
 
-// nameAgent reads whom task_plan's agent names for planned task t: the Agent that did a to-do, a session, or a new Agent
-// and why. caller is who plans t, a conversation or a supervisor Agent. A named Agent keeps its computer and model, so
-// the task takes them on.
+// nameAgent resolves the Agent named by a session or a to-do. A named Agent keeps its computer and model.
 func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller string, t *PlanTask) error {
 	refuse := func(code, format string, args ...any) error {
 		return proto.RefuseWork(code, fmt.Errorf("agent: "+format, args...))
-	}
-	if why, fresh := strings.CutPrefix(t.who, "new"); fresh && (why == "" || why[0] == ':') {
-		if t.NewAgent = clip(oneLine(strings.TrimPrefix(why, ":")), 200); t.NewAgent == "" {
-			return refuse(proto.WorkErrorInvalidArguments, `say why it takes a new Agent, such as "new: parallel"`)
-		}
-		return nil
 	}
 	if t.who == "" {
 		return nil
@@ -101,7 +90,7 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 		return err
 	}
 	if at, ok := s.machineByName(ctx, t.Machine); t.Machine != "" && (!ok || at.ID != am.ID) {
-		return refuse(proto.WorkErrorComputer, `%s is on %s, not %s; plan the task there, or a new Agent here with "new: <why>"`, agentLabel(c), am.ID, t.Machine)
+		return refuse(proto.WorkErrorComputer, `%s is on %s, not %s; plan the task there, or omit agent to start a new one here`, agentLabel(c), am.ID, t.Machine)
 	}
 	launcher := cmp.Or(c.Launcher, c.Agent)
 	if t.Tier != "" || t.Model != "" || t.Effort != "" || !contextpolicy.Empty(t.ContextPolicy) {
@@ -110,7 +99,7 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 			return err
 		}
 		if !contextpolicy.Empty(t.ContextPolicy) || asked.Launcher != "" && asked.Launcher != launcher || !reuse.SameModel(asked.Model, agentrows.Model(c)) || asked.Effort != "" && c.Effort != "" && asked.Effort != c.Effort {
-			return refuse(proto.WorkErrorInvalidArguments, `%s runs on %s %s %s and keeps it; omit tier, model, effort and context_policy, or plan a new Agent with "new: <why>"`,
+			return refuse(proto.WorkErrorInvalidArguments, `%s runs on %s %s %s and keeps it; omit tier, model, effort and context_policy, or omit agent to start a new one`,
 				agentLabel(c), launcher, agentrows.Model(c), c.Effort)
 		}
 	}
@@ -119,7 +108,7 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 		return err
 	}
 	if t.AssignedRole != "" && t.AssignedRole != role {
-		return refuse(proto.WorkErrorInvalidArguments, `%s does not have the role %s, and keeps its own; leave role out, or plan a new Agent with "new: <why>"`, agentLabel(c), t.AssignedRole)
+		return refuse(proto.WorkErrorInvalidArguments, `%s does not have the role %s, and keeps its own; leave role out, or omit agent to start a new one`, agentLabel(c), t.AssignedRole)
 	}
 	t.AssignedRole = role // what the planner may hand on goes by it (planRole)
 	t.Follows = cmp.Or(t.Follows, last)
@@ -133,251 +122,74 @@ func (s *Service) nameAgent(ctx context.Context, machine, sessionID, caller stri
 	return nil
 }
 
-// authorProblem refuses the i-th of tasks, a plan's with their to-dos in slots, when it is to verify work by the Agent that
-// did it, is on it, or is named for it in a plan.
-func (s *Service) authorProblem(ctx context.Context, tasks []PlanTask, slots []string, i int) error {
-	t := tasks[i]
-	if t.Agent == nil || t.Phase != planwire.PhaseVerify {
-		return nil
-	}
-	who := reuse.Agent{Machine: t.Agent.Machine, Session: t.Agent.Session}
-	named := func(id string, other PlanTask) {
-		if id != slots[i] && other.Agent != nil && *other.Agent == *t.Agent {
-			who.Work = append(who.Work, reuse.Work{ID: id, Title: other.Title, Text: other.Prompt + "\n" + strings.Join(other.DoneWhen, "\n")})
-		}
-	}
-	for j, other := range tasks {
-		named(slots[j], other)
-	}
-	for _, p := range s.queueCandidatePlans(ctx) {
-		if p.State != planStarted {
-			continue
-		}
-		for _, other := range p.Tasks {
-			if other.Queue != nil && other.TodoID != "" {
-				if todo, ok := s.todoNow(other.TodoID); ok && todo.InPlay() {
-					named(other.TodoID, other)
-				}
-			}
-		}
-	}
-	history := s.agentWork(ctx)
-	who.Work = append(who.Work, history.by[[2]string{who.Machine, who.Session}]...)
-	task := s.reuseTask(ctx, t)
-	planned := task.Checks
-	task.Checks = func(id string) bool {
-		if j := slices.Index(slots, id); j >= 0 {
-			return tasks[j].Phase == planwire.PhaseVerify
-		}
-		return planned(id)
-	}
-	own, authored := reuse.Authored(task, who, slices.Values(history.recent))
-	if !authored {
-		return nil
-	}
-	work := own.ID
-	if j := slices.Index(slots, own.ID); j >= 0 {
-		work = fmt.Sprintf("#%d", j+1)
-	}
-	return proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf(`agent: %s is the author of %s, which this task verifies; name the reviewer of the last round, or "new: <why>"`, short(who.Session), work))
-}
-
-// workHistory is what Agents worked on, by Agent and the latest first: by, all of it, open work before what is closed, and
-// named, the closed to-dos whose ID names that Agent (nameAgent). recent are the words of recent to-dos.
-type workHistory struct {
-	by, named map[[2]string][]reuse.Work
-	recent    []string
-}
-
-// recentWork is how far back to-dos count when a planned task is compared with them.
-const recentWork = 14 * 24 * time.Hour
-
-func (s *Service) agentWork(ctx context.Context) workHistory {
-	out := workHistory{by: map[[2]string][]reuse.Work{}, named: map[[2]string][]reuse.Work{}}
-	if s.ensureTodosLoaded(ctx) != nil {
-		return out
+// linkPriorWork points a new Agent to recent finished work on the same subject.
+func (s *Service) linkPriorWork(ctx context.Context, machine, sessionID string, tasks []PlanTask, parentFirst string) {
+	if !slices.ContainsFunc(tasks, PlanTask.canLinkPriorWork) {
+		return
 	}
 	now := time.Now()
-	since := now.Add(-recentWork)
-	todoRead := s.todos.Read()
-	for _, t := range todoRead.Entries() {
-		words := t.Notes + "\n" + t.PRURL
-		if t.Supervision != nil {
-			words += "\n" + strings.Join(t.Supervision.DoneWhen, "\n")
-		}
-		if t.CreatedAt.After(since) {
-			out.recent = append(out.recent, t.Title+"\n"+words)
-		}
-		if t.DoneAt == nil && !t.InPlay() {
-			continue
-		}
-		did, _ := workerAgent(*t)
-		several := len(todoWorkingMembers(*t)) > 1
-		for _, a := range t.Agents {
-			if key := [2]string{a.MachineID, a.SessionID}; a.SessionID != "" && a.Source != sourceLeader && a.StartError == "" {
-				w := reuse.Work{ID: t.ID, Title: t.Title, Text: words, ClosedAt: *cmp.Or(t.DoneAt, &now)}
-				out.by[key] = append(out.by[key], w)
-				if t.DoneAt != nil && !several && a.MachineID == did.MachineID && a.SessionID == did.SessionID {
-					out.named[key] = append(out.named[key], w)
-				}
-			}
-		}
-	}
-	todoRead.Close()
-	for _, by := range []map[[2]string][]reuse.Work{out.by, out.named} {
-		for _, works := range by {
-			slices.SortFunc(works, func(a, b reuse.Work) int { return cmp.Or(b.ClosedAt.Compare(a.ClosedAt), cmp.Compare(a.ID, b.ID)) })
-		}
-	}
-	return out
-}
-
-// reuseTask is planned task t as it is compared with finished work.
-func (s *Service) reuseTask(ctx context.Context, t PlanTask, links ...string) reuse.Task {
-	task := reuse.Task{Title: t.Title, Text: t.Prompt + "\n" + strings.Join(t.DoneWhen, "\n"),
-		Links: slices.Concat([]string{t.PartOf, t.Supersedes}, t.After, t.RelatedTo, links)}
-	if t.Phase == planwire.PhaseVerify {
-		task.Checks = func(id string) bool {
-			done, _ := s.todoNow(id)
-			plan, i, err := s.currentPlanAssignment(ctx, done)
-			return err == nil && plan.Tasks[i].Phase == planwire.PhaseVerify
-		}
-	}
-	return task
-}
-
-// offersMost is how many Agents, and open pieces of work, one planned task is shown.
-const offersMost = 3
-
-// offerPlan holds a plan back when somebody already knows the subject of one of its tasks: the caller is shown the free
-// Agents that do, on the computer and model the task would run on, and the open work it looks like, and chooses. nil:
-// every task says who does it, or nobody knows it. A new Agent on a subject somebody knew gets that to-do as t.Follows. A
-// supervisor Agent (scoped) is shown open work of its own tree only.
-func (s *Service) offerPlan(ctx context.Context, machine, sessionID string, scoped *supervisorPlan, tasks []PlanTask, parentFirst string) error {
-	if !slices.ContainsFunc(tasks, PlanTask.wantsNew) {
-		return nil
-	}
-	type knower struct {
-		row  proto.Session
-		free bool
-	}
-	history, now, loc := s.agentWork(ctx), time.Now(), s.location(ctx)
-	space, forOwner, on := s.agentCallerSpace(ctx, machine, sessionID), s.isMain(ctx, sessionID), s.agentTodos(ctx)
-	reader := s.ownerInputRef(machine, sessionID)
-	word := s.mainOwnerInput(ctx, reader)
-	unread := func(mid, sid string) bool { // what the owner told that Agent themselves
-		a := s.ownerInputs.Action(reader, s.ownerInputRef(mid, sid))
-		a.Owner = word
-		return s.ownerInputs.Check(a).Seq != 0
-	}
-	knowers, names := map[[2]string]knower{}, map[string]string{}
+	work, recent := s.priorWork(now)
+	space := s.agentCallerSpace(ctx, machine, sessionID)
 	var pool []reuse.Agent
-	var sessions []proto.Session
 	for _, m := range s.devices(ctx) {
-		names[m.ID] = cmp.Or(m.Name, m.ID)
-		list, muted, _ := s.sessionsMuted(ctx, m.ID)
+		list, _, _ := s.sessionsMuted(ctx, m.ID)
 		for _, c := range list {
-			key := [2]string{m.ID, c.SessionID}
-			if c.MachineID = m.ID; !agentguard.SessionVisible(c) || runSpace(c) != space {
+			c.MachineID = m.ID
+			if !agentguard.SessionVisible(c) || runSpace(c) != space {
 				continue
 			}
-			if m.Reachable {
-				sessions = append(sessions, c)
-			}
-			if works := history.named[key]; len(works) > 0 && now.Sub(works[0].ClosedAt) < agentsEndedWindow {
-				knowers[key] = knower{c, m.Reachable && !muted[c.SessionID] && freeAgent(c, on[key], now, forOwner) && !unread(m.ID, c.SessionID)}
+			works := work[[2]string{m.ID, c.SessionID}]
+			if len(works) > 0 && now.Sub(works[0].ClosedAt) < agentsEndedWindow {
 				pool = append(pool, reuse.Agent{Machine: m.ID, Session: c.SessionID, Work: works})
 			}
 		}
 	}
-	open := s.openWork(ctx, tasks, parentFirst)
-	if scoped != nil {
-		root, lead, _ := s.leaderTask(ctx, machine, sessionID)
-		tree := s.leaderSubtree(ctx, root, lead)
-		open, sessions = slices.DeleteFunc(open, func(o reuse.OpenTodo) bool { return !tree[o.ID] }), nil
-	}
-	var held []prompts.PlanOffer
 	for i := range tasks {
 		t := &tasks[i]
-		if !t.wantsNew() {
+		if !t.canLinkPriorWork() {
 			continue
 		}
-		task := s.reuseTask(ctx, *t, parentFirst)
-		offer := prompts.PlanOffer{Title: t.Title}
-		for _, m := range reuse.Knows(task, pool, slices.Values(history.recent)) {
-			key := [2]string{m.Agent.Machine, m.Agent.Session}
-			if _, authored := reuse.Authored(task, reuse.Agent{Machine: m.Agent.Machine, Session: m.Agent.Session, Work: history.by[key]}, slices.Values(history.recent)); authored {
-				continue
-			}
-			who := knowers[key]
-			if t.NewAgent == "" && who.free && m.Agent.Machine == t.Machine && t.runsAs(who.row) && len(offer.Agents) < offersMost {
-				since, layout := m.Agent.Work[0].ClosedAt.In(loc), "15:04"
-				if since.Format(time.DateOnly) != now.In(loc).Format(time.DateOnly) {
-					layout = toolTimeLayout
-				}
-				a := prompts.PlanOfferAgent{Agent: short(m.Agent.Session), Machine: names[m.Agent.Machine], Runs: strings.TrimSpace(cmp.Or(who.row.Launcher, who.row.Agent) + " " + agentrows.Model(who.row)),
-					Since: since.Format(layout), Todo: m.Work.ID, Did: clip(oneLine(m.Work.Title), 100), Both: m.Both[:min(offersMost, len(m.Both))]}
-				if last := m.Agent.Work[0]; last.ID != m.Work.ID {
-					a.Last = clip(oneLine(last.Title), 100)
-				}
-				offer.Agents = append(offer.Agents, a)
-			}
-			if t.Follows == "" && task.Checks == nil && !strings.Contains(t.Prompt, m.Work.ID) { // a fresh reviewer is not led by the last one's record
-				t.Follows = m.Work.ID
+		subject := reuse.Task{Title: t.Title, Text: t.Prompt + "\n" + strings.Join(t.DoneWhen, "\n"),
+			Links: slices.Concat([]string{t.PartOf, t.Supersedes, parentFirst}, t.After, t.RelatedTo)}
+		for _, match := range reuse.Knows(subject, pool, slices.Values(recent)) {
+			if !strings.Contains(t.Prompt, match.Work.ID) {
+				t.Follows = match.Work.ID
+				break
 			}
 		}
-		if t.NewAgent == "" {
-			alike := reuse.Alike(task, open, sessions)
-			offer.Open = alike[:min(offersMost, len(alike))]
+	}
+}
+
+func (t PlanTask) canLinkPriorWork() bool {
+	return t.asked && t.ReuseTodo == "" && t.Agent == nil && t.Follows == "" && len(t.Workers) == 0
+}
+
+// priorWork groups closed single-worker to-dos by Agent, latest first, and collects recent subject text.
+func (s *Service) priorWork(now time.Time) (map[[2]string][]reuse.Work, []string) {
+	work := map[[2]string][]reuse.Work{}
+	var recent []string
+	todos := s.todos.Read()
+	defer todos.Close()
+	for _, t := range todos.Entries() {
+		words := t.Notes + "\n" + t.PRURL
+		if t.Supervision != nil {
+			words += "\n" + strings.Join(t.Supervision.DoneWhen, "\n")
 		}
-		if len(offer.Agents)+len(offer.Open) > 0 {
-			held = append(held, offer)
+		if t.CreatedAt.After(now.Add(-14 * 24 * time.Hour)) {
+			recent = append(recent, t.Title+"\n"+words)
 		}
-	}
-	if len(held) == 0 {
-		return nil
-	}
-	return proto.RefuseWork(proto.WorkErrorAgentOffered, errors.New(prompts.RenderPlanOffers(held)))
-}
-
-// wantsNew: t came from a model's task_plan and would start an Agent on a to-do of its own.
-func (t PlanTask) wantsNew() bool {
-	return t.asked && t.ReuseTodo == "" && t.Agent == nil && len(t.Workers) == 0
-}
-
-// runsAs reports whether t would start on the launcher and model that Agent c runs on.
-func (t PlanTask) runsAs(c proto.Session) bool {
-	return (t.runs.launcher == "" || t.runs.launcher == cmp.Or(c.Launcher, c.Agent)) && reuse.SameModel(t.runs.model, agentrows.Model(c))
-}
-
-// openWork is the open to-dos a plan's tasks are compared with; what a task runs on, belongs to, waits for, replaces or
-// relates to is marked: neither it nor its Agents are a copy.
-func (s *Service) openWork(ctx context.Context, tasks []PlanTask, parentFirst string) []reuse.OpenTodo {
-	if s.ensureTodosLoaded(ctx) != nil {
-		return nil
-	}
-	links := make([]reuse.PlanLinks, len(tasks))
-	for i, t := range tasks {
-		links[i] = reuse.PlanLinks{Reuse: t.ReuseTodo, Reserved: t.ReservedTodoID, PartOf: t.PartOf, After: t.After,
-			Related: append(slices.Clone(t.RelatedTo), t.Supersedes, parentFirst)}
-	}
-	own := reuse.LinkedTodos(links)
-	var open []reuse.OpenTodo
-	todoRead := s.todos.Read()
-	defer todoRead.Close()
-	for _, t := range todoRead.Entries() {
-		if t.DoneAt != nil && !own[t.ID] {
+		if t.DoneAt == nil || len(todoWorkingMembers(*t)) > 1 {
 			continue
 		}
-		o := reuse.OpenTodo{ID: t.ID, Title: t.Title, Text: t.Notes + " " + t.PRURL, Linked: own[t.ID]}
-		for _, a := range t.Agents {
-			if a.ReleasedAt == nil && a.DismissedAt == nil {
-				o.Agents = append(o.Agents, [2]string{a.MachineID, a.SessionID})
-			}
+		if did, ok := workerAgent(*t); ok && did.StartError == "" {
+			key := [2]string{did.MachineID, did.SessionID}
+			work[key] = append(work[key], reuse.Work{ID: t.ID, Title: t.Title, Text: words, ClosedAt: *t.DoneAt})
 		}
-		open = append(open, o)
 	}
-	return open
+	for _, works := range work {
+		slices.SortFunc(works, func(a, b reuse.Work) int { return cmp.Or(b.ClosedAt.Compare(a.ClosedAt), cmp.Compare(a.ID, b.ID)) })
+	}
+	return work, recent
 }
 
 // ---- the named Agent takes its seat ----
@@ -403,8 +215,8 @@ func (s *Service) checkJoin(ctx context.Context, sessionID, caller string, t Pla
 	if supervisor != caller && (supervisor == "" || !s.isMain(ctx, sessionID)) {
 		return notReusable(todo.ID, "it is not supervised from here")
 	}
-	if len(t.After)+len(t.RelatedTo) != 0 || t.Supersedes+t.OnDone+t.Phase != "" || t.AutoSupervisor {
-		return proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("agent: it joins the Agents at work on %s at once and as that to-do is supervised; leave out after, supersedes, related_to, on_done, supervisor and phase, or plan a task of its own", todo.ID))
+	if len(t.After)+len(t.RelatedTo) != 0 || t.Supersedes+t.OnDone != "" || t.AutoSupervisor {
+		return proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("agent: it joins the Agents at work on %s at once and as that to-do is supervised; leave out after, supersedes, related_to, on_done and supervisor, or plan a task of its own", todo.ID))
 	}
 	if on, busy := s.openTodoOfAgent(t.Agent.Machine, t.Agent.Session); busy {
 		return proto.RefuseWork(proto.WorkErrorAgentBusy, fmt.Errorf("agent: it works on %s (%q) and joins %s once that is closed; name another Agent, or plan this then", on.ID, on.Title, todo.ID))

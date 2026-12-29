@@ -91,8 +91,7 @@ type PlanTask struct {
 	// turn it off, and one from a client that does not know it keeps the assistant's choice.
 	Ultracode *bool  `json:"ultracode,omitempty"`
 	Why       string `json:"why,omitempty"` // placement's own reason (a health detour, a note), never what a tool call says
-	// Verify keeps the author out of the reviewer seat. Old plans retain their original fields.
-	Phase         string   `json:"phase,omitempty"`
+	// Old plans retain their original effect fields.
 	LegacyEffects []string `json:"effects,omitempty"`
 	Unenforced    []string `json:"unenforced,omitempty"`
 	// CloseTabOnAccept is kept for historical plans that opted into terminal cleanup on acceptance.
@@ -132,7 +131,7 @@ type PlanTask struct {
 	ReuseTodo string `json:"reuse_todo,omitempty"`
 	// Agent: the Agent the planner named for the task (task_plan's agent), which takes its seat; Wake, whether it ran
 	// already or is resumed for it; PlannedBy, whose word it gets: the owner's own to that Agent comes first (ownerfence).
-	// NewAgent: why the planner wants a new one instead. Follows: the finished to-do on the same subject, whose record a
+	// NewAgent: why a named Agent had to be replaced. Follows: the finished to-do on the same subject, whose record a
 	// new Agent is pointed to.
 	Agent     *agents.Ref `json:"agent,omitempty"`
 	Wake      string      `json:"wake,omitempty"`
@@ -140,9 +139,8 @@ type PlanTask struct {
 	NewAgent  string      `json:"new_agent,omitempty"`
 	Follows   string      `json:"follows,omitempty"`
 	who       string      // task_plan's agent as the call gave it
-	asked     bool        // planned by a model's call, which chooses before somebody new starts on a known subject
+	asked     bool        // planned through task_plan
 	joins     bool        // the named Agent joins the Agents at work on ReuseTodo (startJoin)
-	runs      startPick   // the launcher and model the task would start on
 	// Supersedes: the open to-do this task replaces (task_plan's supersedes), closed when its to-do starts (task_brief.go supersedeOnStart).
 	Supersedes string `json:"supersedes,omitempty"`
 	// Role distinguishes workers from internally attached supervisors and supervisors in legacy stored plans.

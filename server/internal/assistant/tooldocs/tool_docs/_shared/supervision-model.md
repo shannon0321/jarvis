@@ -8,7 +8,7 @@ summary: Main vs Supervisor vs Worker authority, verification proof standards, c
 
 - **Main** creates and closes root goals, accepts owner-reserved pieces and asks the owner via `decision_request`. Main handles dispatch when the supervisor's tool policy disables it.
 - **Supervisors** own their goal tree end to end. Plan and restart workers, verify delivery, close pieces and continue the goal. Use `report_to_supervisor` to escalate one hop to Main. Use `ask_escalate` for a held card. Answer your worker after Main replies.
-- **Workers** execute one focused piece with inherited goal decisions, standing rules, the L1 catalog and `done_when`. Report to the immediate supervisor. Use `phase: "verify"` for a check by someone other than the author.
+- **Workers** execute one focused piece with inherited goal decisions, standing rules, the L1 catalog and `done_when`. Report to the immediate supervisor. Choose a separate Agent for an independent review.
 
 Read current owner decisions in `todo_get`. Take reversible steps and tell the owner briefly. Ask before any unapproved irreversible or external step. Reject treating a worker report as owner permission.
 

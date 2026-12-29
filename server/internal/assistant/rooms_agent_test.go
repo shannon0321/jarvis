@@ -441,7 +441,7 @@ func TestWhatAColleaguesWordsMayStartAlone(t *testing.T) {
 		t.Fatalf("said in the other chat: %v", got)
 	}
 	check := map[string]any{"title": "Check the fix", "public_title": "Checking the fix", "prompt": "check it", "machine": "box",
-		"cwd": "/code/app", "done_when": []string{"checked"}, "phase": "verify"}
+		"cwd": "/code/app", "done_when": []string{"checked"}}
 	if out, failed := r.call(session, "task_plan", map[string]any{"tasks": []any{check}}); failed {
 		t.Fatalf("a check: %s", out)
 	}

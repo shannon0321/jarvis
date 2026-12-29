@@ -125,11 +125,7 @@ func (s *Service) seat(ctx context.Context, t Todo, req taskSeatRequest) (result
 	if err != nil {
 		return seated{}, err
 	}
-	usable, err := s.seatMatches(ctx, t, req.plan, c)
-	if err != nil {
-		return seated{}, err
-	}
-	if c.SessionID != "" && usable {
+	if c.SessionID != "" && req.usesSeat(c) {
 		if req.hint.SessionID != "" {
 			current, _ := s.todoNow(t.ID)
 			if !taskSeatLinked(current, c) {
@@ -284,14 +280,13 @@ func (s *Service) seatOccupant(ctx context.Context, t Todo, req taskSeatRequest)
 	}
 	if len(live) > 0 {
 		c := pickTaskAgent(live)
-		matches, err := s.seatMatches(ctx, t, req.plan, c)
-		if err != nil || matches {
-			return c, nil, err
+		if req.usesSeat(c) {
+			return c, nil, nil
 		}
 		stopped = append(stopped, c)
 		for _, running := range live {
 			if !seatReplaceable(running, true) {
-				return proto.Session{}, nil, notReusable(t.ID, "its agent is still working on the previous model or workspace")
+				return proto.Session{}, nil, notReusable(t.ID, "its agent is still working")
 			}
 			for _, a := range t.Agents {
 				if a.Active() && a.MachineID == running.MachineID && a.SessionID == running.SessionID {
@@ -308,33 +303,9 @@ func (s *Service) seatOccupant(ctx context.Context, t Todo, req taskSeatRequest)
 	return proto.Session{}, previous, nil
 }
 
-// seatMatches reports whether c, an Agent of task t, can take plan as it is. The workspace is the same when its seat's link
-// recorded the requested folder and it sits there or in that folder's main checkout.
-func (s *Service) seatMatches(ctx context.Context, t Todo, plan *PlanTask, c proto.Session) (bool, error) {
-	if plan == nil || c.SessionID == "" || plan.Agent != nil && plan.Agent.Machine == c.MachineID && plan.Agent.Session == c.SessionID {
-		return true, nil // the Agent the planner named does it as it is
-	}
-	if plan.NewAgent != "" {
-		return false, nil // the planner wants a new one
-	}
-	linked := ""
-	for _, a := range t.Agents {
-		if a.Active() && a.MachineID == c.MachineID && a.SessionID == c.SessionID {
-			linked = a.Cwd
-		}
-	}
-	if plan.AssignedRole != "" {
-		role, err := s.roles.Of(ctx, s.canonical(c.MachineID), c.SessionID)
-		if err != nil || role != plan.AssignedRole {
-			return false, err
-		}
-	}
-	return plan.Machine == c.MachineID && plan.Cwd == tasks.SeatCheckout(plan.Repo, linked, c) &&
-		(plan.Launcher == "" || plan.Launcher == c.Launcher) &&
-		(plan.Model == "" || plan.Model == c.Model || c.RequestedModel != nil && plan.Model == *c.RequestedModel) &&
-		(plan.Effort == "" || plan.Effort == c.Effort) && (plan.Permission == "" || plan.Permission == c.PermissionMode) &&
-		plan.Tier == "" && plan.ContextPolicy == nil && plan.Speed == "" && plan.Ultracode == nil &&
-		len(plan.Workers) == 0, nil
+// usesSeat allows direct sends and resumes to use the existing seat. A plan must name its Agent.
+func (req taskSeatRequest) usesSeat(c proto.Session) bool {
+	return req.plan == nil || req.plan.Agent != nil && req.plan.Agent.Machine == c.MachineID && req.plan.Agent.Session == c.SessionID
 }
 
 func (s *Service) resumeTaskSeat(ctx context.Context, t Todo, c proto.Session, req taskSeatRequest) (proto.ToolResult, bool, error) {
@@ -404,7 +375,6 @@ func (s *Service) taskSeatPlan(ctx context.Context, t Todo, c proto.Session, pri
 		if known && (c.RepoRoot == "" || c.Cwd == before.Repo) {
 			task.Cwd, task.Repo = before.Cwd, before.Repo
 		}
-		task.Phase = before.Phase
 	}
 	if prior.Source == sourceLeader {
 		task.Role = roleLeader

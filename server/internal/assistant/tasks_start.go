@@ -584,10 +584,7 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id string, tas
 		if a.ReleasedAt != nil || a.DismissedAt != nil || a.Source == sourceLeader && task.Role != roleLeader {
 			continue
 		}
-		otherSeat := task.NewAgent != "" || task.Model != "" || task.Launcher != "" || task.Tier != "" || task.AssignedRole != ""
-		if task.Agent != nil {
-			otherSeat = task.Agent.Machine != a.MachineID || task.Agent.Session != a.SessionID
-		}
+		otherSeat := task.Agent == nil || task.Agent.Machine != a.MachineID || task.Agent.Session != a.SessionID
 		if a.StartError == "" && !s.canReplaceAgent(ctx, a, t.DoneAt != nil || otherSeat) {
 			return todoReuse{}, notReusable(id, "an agent is already working on it: send it what is new with agent_send, or name another with agent to join it")
 		}

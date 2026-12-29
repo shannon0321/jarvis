@@ -213,7 +213,6 @@ func TestTaskPlanGroupsCreateReuseAndFollowUp(t *testing.T) {
 		task := func(title string) map[string]any {
 			out := part("", title, nil)
 			delete(out, "part_of")
-			out["agent"] = "new: parallel" // their titles are alike
 			return out
 		}
 		plan := func(parent, group string, titles ...string) {

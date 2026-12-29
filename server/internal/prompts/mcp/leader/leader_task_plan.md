@@ -34,9 +34,8 @@ Own your supervised request end to end. Plan, verify and close subtasks. Escalat
           },
           "done_when": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string", "pattern": "\\S"}, "description": "Checkable results."},
           "todo_id": {"type": "string", "description": "Go on with this to-do in your tree, open or finished. With agent, that Agent joins it, or takes over if its own rests."},
-          "agent": {"type": "string", "maxLength": 256, "description": "Who does it: a to-do ID (its Agent), a session ID, or `new: <why>`. Omit for a new one; if a free Agent knows the subject, you choose first."},
+          "agent": {"type": "string", "maxLength": 256, "description": "Omit to start a new Agent, or pass a session_id or single-worker todo_id to reuse one."},
           "supersedes": {"type": "string", "description": "Open piece in your tree."},
-          "phase": {"type": "string", "enum": ["verify"], "description": "Independent verification. The author cannot review their work."},
           "after": {"type": "array", "items": {"type": "string"}, "description": "Prerequisite todo_ IDs in your tree or #1–#8 here."},
           "resources": {
             "type": "array", "maxItems": 8,

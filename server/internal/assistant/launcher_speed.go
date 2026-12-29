@@ -148,9 +148,6 @@ func (s *Service) fitPlanTask(ctx context.Context, t *PlanTask) (startAgent, str
 		return startAgent{}, configuredMode, nil // the ordinary machine check reports this
 	}
 	configuredMode, _ := params["permission_mode"].(string)
-	launcher, _ := params["launcher"].(string)
-	t.runs = startPick{launcher: s.startLauncher(ctx, launcher)}
-	t.runs.model, _ = params["model"].(string)
 	return fit, configuredMode, checkStartSpeed(params, fit, "")
 }
 

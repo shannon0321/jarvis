@@ -697,7 +697,6 @@ const (
 	WorkErrorComputer         = "computer_unavailable" // the named computer is not one the assistant can use
 	WorkErrorInvalidArguments = "invalid_arguments"    // an argument is missing, of the wrong kind or not allowed
 	WorkErrorAgentBusy        = "agent_busy"           // the Agent is on another task it cannot take this one beside
-	WorkErrorAgentOffered     = "agent_offered"        // somebody already knows a task's subject: the caller chooses who does it
 	WorkErrorViewOnly         = "view_only"            // Persona cannot send to the Agent
 	WorkErrorResumeRefused    = "resume_refused"       // the stopped Agent is not the caller's to resume
 	// WorkErrorRoleEscalation: the derived role would give the new Agent more than the caller holds.

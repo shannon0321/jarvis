@@ -33,11 +33,15 @@ import (
 // planTaskOf is a task as task_plan's arguments have it (planwire), as the plan keeps it. Its todo_id is the todo to
 // run on (PlanTask.ReuseTodo); the plan's own todo_id, the todo a started task became, is the hub's to set.
 func planTaskOf(w planwire.Task) PlanTask {
+	who := strings.TrimSpace(w.Agent)
+	if who == "new" || strings.HasPrefix(who, "new:") {
+		who = "" // Running sessions may still send the former spelling for an unnamed Agent.
+	}
 	t := PlanTask{ContextPolicy: w.ContextPolicy, Title: w.Title, PublicTitle: strings.TrimSpace(w.PublicTitle), Prompt: w.Prompt, Machine: w.Machine, MachinePolicy: strings.TrimSpace(w.MachinePolicy), Cwd: w.Cwd, CreateDir: w.CreateDir, DoneWhen: w.DoneWhen,
 		Role: w.Role, Tier: w.Tier, Model: w.Model, Effort: w.Effort, ReuseTodo: strings.TrimSpace(w.TodoID), Supersedes: strings.TrimSpace(w.Supersedes),
 		PartOf: w.PartOf, After: w.After, OnDone: w.OnDone, Resources: w.Resources,
-		AutoSupervisor: w.Supervisor, Phase: w.Phase,
-		Workers: slices.Clone(w.Workers), RepoHint: strings.TrimSpace(w.Repo), who: strings.TrimSpace(w.Agent), asked: true}
+		AutoSupervisor: w.Supervisor,
+		Workers:        slices.Clone(w.Workers), RepoHint: strings.TrimSpace(w.Repo), who: who, asked: true}
 	for i := range t.Workers {
 		worker := &t.Workers[i]
 		if strings.TrimSpace(worker.Tier) == "" || strings.TrimSpace(worker.Tier) == strings.TrimSpace(w.Tier) {
@@ -237,9 +241,6 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	if len(linkErrors) == 0 {
 		i, err := s.waitProblem(ctx, tasks, slots)
 		problems = appendTaskError(problems, i, err)
-		for i := range tasks {
-			problems = appendTaskError(problems, i, s.authorProblem(ctx, tasks, slots, i))
-		}
 	}
 	var batch probes.Batch
 	for i := range tasks {
@@ -279,9 +280,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	if err := planwire.Rejected(problems); err != nil {
 		return proto.ToolResult{}, err
 	}
-	if err := s.offerPlan(ctx, machine, sessionID, scoped, tasks, parent.first); err != nil {
-		return proto.ToolResult{}, err
-	}
+	s.linkPriorWork(ctx, machine, sessionID, tasks, parent.first)
 	now := time.Now().UTC()
 	p := &TaskPlan{ID: "plan_" + randomHex(6), Conversation: sessionID, Tasks: tasks, State: planStarted, CreatedAt: now, UpdatedAt: now}
 	if err := s.hookPlan(ctx, machine, p); err != nil {
@@ -321,7 +320,7 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 			t.TodoID = t.ReuseTodo
 		}
 		row := prompts.PlanReceiptTask{
-			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, Phase: t.Phase, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID],
+			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID],
 			Rules: t.rulesReceipt, Catalog: t.Catalog, Joins: t.joins, Resumed: t.Wake == wakeResumed, Follows: t.Follows}
 		if t.Agent != nil {
 			row.Agent, row.Follows = short(t.Agent.Session), ""

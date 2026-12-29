@@ -121,43 +121,11 @@ func TestAThingThatManyToDosNameTellsNothing(t *testing.T) {
 	}
 }
 
-func TestAVerifyTaskGoesToAReviewerNeverToTheAuthor(t *testing.T) {
-	t.Parallel()
-	author := agent("aaaa1111-0", work("todo_00000000000000a1", "Repair the parser", "!391"))
-	review := work("todo_00000000000000b1", "Review of the parser, round 1", "!391, after todo_00000000000000a1")
-	reviewer := agent("bbbb2222-0", review)
-	both := agent("cccc3333-0", review, author.Work[0]) // it repaired a part of it as well
-	next := Task{Title: "Review of the parser, round 2", Text: "Check the fixes of !391, todo_00000000000000a1",
-		Checks: func(todo string) bool { return todo == review.ID }}
-	recent := slices.Values([]string(nil))
-	if got := sessions(Knows(next, []Agent{author, reviewer, both}, recent)); !slices.Equal(got, []string{"bbbb2222-0"}) {
-		t.Fatalf("offered for the next round: %q", got)
-	}
-	if w, own := Authored(next, author, recent); !own || w.ID != "todo_00000000000000a1" {
-		t.Fatalf("the author may verify its own work: %+v", w)
-	}
-	if _, own := Authored(next, reviewer, recent); own {
-		t.Fatal("the reviewer of the last round was taken for the author")
-	}
-	byRequest := next
-	byRequest.Text = "Check !391 once more" // no to-do is named: the merge request both name tells
-	if w, own := Authored(byRequest, author, recent); !own || w.ID != "todo_00000000000000a1" {
-		t.Fatalf("the author of the merge request may verify it: %+v", w)
-	}
-	next.Checks = nil // a review nobody marked: the author is shown with what it did, for the caller to see
-	if got := sessions(Knows(next, []Agent{author, reviewer}, recent)); !slices.Contains(got, "aaaa1111-0") || !slices.Contains(got, "bbbb2222-0") {
-		t.Fatalf("an unmarked review: %q", got)
-	}
-}
-
 func TestEmptyWorkIDNeverPanicsOrMatchesBlankLinks(t *testing.T) {
 	t.Parallel()
 	a := Agent{Machine: "box", Session: "aaaa1111-0", Work: []Work{{ID: "", Title: "Unbound work", Text: "nothing specific", ClosedAt: time.Now()}}}
-	task := Task{Title: "Something else", Text: "verify it", Links: []string{""}, Checks: func(string) bool { return false }}
+	task := Task{Title: "Something else", Text: "verify it", Links: []string{""}}
 	if got := Knows(task, []Agent{a}, slices.Values([]string(nil))); len(got) != 0 {
 		t.Fatalf("empty work ID matched: %+v", got)
-	}
-	if w, own := Authored(task, a, slices.Values([]string(nil))); own {
-		t.Fatalf("empty work ID counted as authored: %+v", w)
 	}
 }

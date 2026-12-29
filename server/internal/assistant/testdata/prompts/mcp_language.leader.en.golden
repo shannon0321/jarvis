@@ -104,18 +104,11 @@
               "agent": {
                 "type": "string",
                 "maxLength": 256,
-                "description": "Who does it: a to-do ID (its Agent), a session ID, or `new: \u003cwhy\u003e`. Omit for a new one; if a free Agent knows the subject, you choose first."
+                "description": "Omit to start a new Agent, or pass a session_id or single-worker todo_id to reuse one."
               },
               "supersedes": {
                 "type": "string",
                 "description": "Open piece in your tree."
-              },
-              "phase": {
-                "type": "string",
-                "enum": [
-                  "verify"
-                ],
-                "description": "Independent verification. The author cannot review their work."
               },
               "after": {
                 "type": "array",

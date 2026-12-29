@@ -98,7 +98,7 @@ func TestPlanHistoryIndexesOnlyExecutionBindings(t *testing.T) {
 	for _, plan := range []*TaskPlan{
 		{ID: "prior", Conversation: "previous", State: planDismissed, Tasks: []PlanTask{
 			{TodoID: "work"},
-			{ReuseTodo: "work", Phase: "effect"},
+			{ReuseTodo: "work"},
 		}},
 		{ID: "next", Conversation: "owner", State: planStarted, CreatedAt: time.Unix(1, 0), Tasks: []PlanTask{
 			{TodoID: "other", ReuseTodo: "work"},

@@ -23,7 +23,6 @@ Use `agents_list` to discover coding Agents (`kind: "agents"`, default) or Perso
 ## Common pitfalls
 
 - **Default `state: "active"`** shows active work and waiting cards, then up to ten Free Agents, including recent finished Agents that can take follow-up work. A query without an explicit state also searches archived Agents.
-- **No need to look here before every plan**: `task_plan` shows you the free Agents that know a task's subject.
 - **`reuse=yes`** can go on in its own context: name it in `task_plan`'s `agent`. `stop=user` requires the owner's Resume button. Never reuse an Agent on a retired model.
 - **Respect `ultracode=on`**: let multi-agent workflows finish without nudging.
 - **Faster and cleaner than SSH/herdr**: always prefer `agents_list` over shelling into a machine to hunt for sessions.

@@ -389,7 +389,7 @@ func TestANamedAgentJoinsTheAgentsAtWorkAsAMember(t *testing.T) {
 		t.Fatalf("something went: %q", got)
 	}
 	// It joins at once and under the to-do's own plan, so what only a task of its own can have is not taken.
-	for field, value := range map[string]any{"after": []string{todo.ID}, "supersedes": todo.ID, "on_done": "wake", "related_to": []string{todo.ID}, "phase": "verify", "supervisor": true} {
+	for field, value := range map[string]any{"after": []string{todo.ID}, "supersedes": todo.ID, "on_done": "wake", "related_to": []string{todo.ID}, "supervisor": true} {
 		task := map[string]any{"title": "more", "machine": "mac", "todo_id": todo.ID, field: value}
 		if _, err := giveTask(t, s, "conv1", "helper-00002", "x", task); err == nil || !strings.Contains(err.Error(), "joins the Agents at work") || len(deliveredTo(f, "helper-00002")) != 0 {
 			t.Fatalf("%s: %v", field, err)

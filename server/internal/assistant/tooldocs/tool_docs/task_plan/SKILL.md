@@ -29,7 +29,6 @@ Use `task_plan` to dispatch one or more coding Agents on tracked deliverables (i
 - **Always pass explicit `machine` and `cwd`**: verify availability and `machine_policy` with `machines_list` first; never infer a checkout path from a repository URL alone.
 - **Set `part_of` on batch 1 for 2+ tasks of one goal**: pass a new goal title or an existing open parent `todo_` ID. For `goal → group → task`, add `group` under an open root ID or, from Main, a goal title. A supervisor stays under its own root.
 - **No auto-worktree**: `task_plan` starts directly in `cwd`. Only ask the Agent to create a git worktree when parallel write tasks edit the same repository concurrently.
-- **"Nothing started" is a question to you**: a free Agent knows a task's subject, or open work looks the same. Send the plan again with an `agent` for each task it names.
 - **Receipt means queued, not running**: check the resulting to-do state before reporting startup, and never retry an identical refused plan unchanged.
 - **Owner model overrides**: pass `<launcher>/<model>` (or `<launcher>/` to pin only the launcher) in `model` only when the owner named one; otherwise pick a `tier` from `machines_list`.
 - Use `tasks[].context_policy` for an approved window or automatic compaction trigger. Omit either count to inherit it. The supervisor uses its own tier.

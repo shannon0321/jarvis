@@ -52,7 +52,7 @@ Main creates and closes root goals and asks the owner via decision_request. Supe
           },
           "agent": {
             "type": "string", "maxLength": 256,
-            "description": "Who does it: a to-do ID (its Agent), a session ID, or `new: <why>`. Omit for a new one; if a free Agent knows the subject, you choose first."
+            "description": "Omit to start a new Agent, or pass a session_id or single-worker todo_id to reuse one."
           },
           "related_to": {
             "type": "array",
@@ -69,7 +69,6 @@ Main creates and closes root goals and asks the owner via decision_request. Supe
             "items": {"type": "string", "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"},
             "description": "Wait on todo_/#1-#8."
           },
-          "phase": {"type": "string", "enum": ["verify"], "description": "Independent verification. The author cannot review their work."},
           "resources": {
             "type": "array",
             "maxItems": 8,

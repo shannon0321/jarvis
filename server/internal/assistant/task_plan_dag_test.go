@@ -364,7 +364,6 @@ func TestTaskPlanFirstTopicAdmission(t *testing.T) {
 		count := todoCount(s)
 		args := func(title string) map[string]any {
 			task := batchTask(title)
-			task["agent"] = "new: parallel"
 			return map[string]any{"part_of": "Release", "group": "Packaging", "tasks": []map[string]any{task}}
 		}
 		pieceRefused(t, s, "conv2", "task_plan", args("Foreign"), "Main")

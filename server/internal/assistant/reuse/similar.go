@@ -1,50 +1,9 @@
 package reuse
 
 import (
-	"slices"
 	"strings"
 	"unicode/utf8"
 )
-
-// Text rules that tell whether two pieces of work are the same work.
-
-// IssueRefs are the issue / PR numbers s names: #123, issues/123, pull/123 (three digits or more: not a list's #1).
-func IssueRefs(s string) []string {
-	var out []string
-	for i := 0; i < len(s); i++ {
-		var rest string
-		switch {
-		case s[i] == '#':
-			rest = s[i+1:]
-		case strings.HasPrefix(s[i:], "issues/"):
-			rest = s[i+len("issues/"):]
-		case strings.HasPrefix(s[i:], "pull/"):
-			rest = s[i+len("pull/"):]
-		default:
-			continue
-		}
-		n := 0
-		for n < len(rest) && rest[n] >= '0' && rest[n] <= '9' {
-			n++
-		}
-		if n >= 3 && n <= 7 {
-			ref := "#" + rest[:n]
-			if !slices.Contains(out, ref) {
-				out = append(out, ref)
-			}
-		}
-	}
-	return out
-}
-
-func SharedRef(a, b []string) string {
-	for _, x := range a {
-		if slices.Contains(b, x) {
-			return x
-		}
-	}
-	return ""
-}
 
 // TitleSimilarity is how alike two short titles are: the Dice coefficient of their character bigrams (spaces and
 // punctuation dropped, letters folded), 0 to 1.

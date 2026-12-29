@@ -122,7 +122,7 @@ func TestTodoIDPlanCanReplaceARestingRuntime(t *testing.T) {
 	node.start = func(args map[string]any) (proto.Session, error) {
 		return proto.Session{MachineID: "box", SessionID: args["session_id"].(string), Cwd: old.Cwd, Agent: old.Agent}, nil
 	}
-	if _, err := giveTask(t, s, "conv1", "new: use a different model", "Check the build", map[string]any{
+	if _, err := giveTask(t, s, "conv1", "", "Check the build", map[string]any{
 		"todo_id": task.ID, "cwd": old.Cwd, "done_when": []string{"The build is checked"},
 	}); err != nil {
 		t.Fatal(err)
@@ -155,7 +155,7 @@ func TestHeldOwnerInputKeepsTheRuntimeOnItsTask(t *testing.T) {
 	old.Capabilities = &proto.SessionCapabilities{Read: true}
 	old.Undelivered = &[]proto.UndeliveredMessage{{State: proto.UndeliveredWaiting}}
 	node.setSessions("box", old)
-	if _, err := giveTask(t, s, "conv1", "new: use a different model", "Check the build", map[string]any{
+	if _, err := giveTask(t, s, "conv1", "", "Check the build", map[string]any{
 		"todo_id": task.ID, "cwd": old.Cwd, "done_when": []string{"The build is checked"},
 	}); err == nil || !strings.Contains(err.Error(), "already working on it") {
 		t.Fatalf("plan with held input = %v", err)
@@ -217,7 +217,7 @@ func TestTodoIDPlanKeepsItsLineageOnTheAgentThatGoesOn(t *testing.T) {
 				reached(args)
 				return old, nil
 			}
-			plan := mustJSON(map[string]any{"tasks": []map[string]any{{"title": task.Title, "todo_id": task.ID, "prompt": "Check the new evidence.",
+			plan := mustJSON(map[string]any{"tasks": []map[string]any{{"title": task.Title, "todo_id": task.ID, "agent": old.SessionID, "prompt": "Check the new evidence.",
 				"machine": "box", "cwd": "/code/app", "done_when": []string{"The evidence is checked"}}}})
 			if res := s.mcpCall(ctx, "server", "conv1", "task_plan", plan, true); res.IsError {
 				t.Fatal(resultText(res))
@@ -240,15 +240,16 @@ func TestTodoIDPlanKeepsItsLineageOnTheAgentThatGoesOn(t *testing.T) {
 	}
 }
 
-// A seat in a linked worktree opens in the repository's main checkout, so only its link says which worktree it has. The
-// same worktree goes on with the same Agent. A sibling worktree, the main checkout and another model take a new one.
-func TestTodoIDPlanReusesTheAgentOfAnUnchangedWorktree(t *testing.T) {
+// A seat in a linked worktree opens in the repository's main checkout. A follow-up on the same to-do can keep
+// that worker by naming it, or launch a new one by omitting agent.
+func TestTodoIDPlanSelectsTheWorkerExplicitly(t *testing.T) {
 	const main, blue, green = "/code/main", "/code/.worktrees/blue", "/code/.worktrees/green"
 	for _, tc := range []struct {
 		name, cwd, model string
 		stopped, reused  bool
 	}{
-		{name: "unchanged worktree", cwd: blue, reused: true},
+		{name: "named on the unchanged worktree", cwd: blue, reused: true},
+		{name: "unnamed on the unchanged worktree", cwd: blue},
 		{name: "unchanged worktree of a stopped Agent", cwd: blue, stopped: true, reused: true},
 		{name: "sibling worktree", cwd: green},
 		{name: "main checkout", cwd: main},
@@ -277,16 +278,16 @@ func TestTodoIDPlanReusesTheAgentOfAnUnchangedWorktree(t *testing.T) {
 				id, _ := args["session_id"].(string)
 				return proto.Session{MachineID: "box", SessionID: id, Cwd: cwd, RepoRoot: main, Agent: "codex"}, nil
 			}
-			plan := func(cwd, model, prompt string) {
+			plan := func(cwd, model, prompt, worker string) {
 				t.Helper()
 				next := otherModel(task)
-				next.Cwd, next.Model, next.Prompt = cwd, model, prompt
+				next.Cwd, next.Model, next.Prompt, next.who = cwd, model, prompt, worker
 				if _, err := s.planTasksIn(ctx, "conv1", next); err != nil {
 					t.Fatal(err)
 				}
 				requestTestIdle(t, s)
 			}
-			plan(blue, "first-model", "Build it in the worktree.")
+			plan(blue, "first-model", "Build it in the worktree.", "")
 			starts := startsOf(node.fakeHub)
 			if len(starts) != 1 || starts[0]["cwd"] != main || !strings.Contains(starts[0]["prompt"].(string), blue) {
 				t.Fatalf("the seat did not open in the main checkout for its worktree: %v", starts)
@@ -302,7 +303,11 @@ func TestTodoIDPlanReusesTheAgentOfAnUnchangedWorktree(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			plan(tc.cwd, tc.model, "Check the figures again.")
+			var worker string
+			if tc.reused {
+				worker = seat
+			}
+			plan(tc.cwd, tc.model, "Check the figures again.", worker)
 			starts = startsOf(node.fakeHub)[1:]
 			fresh := slices.DeleteFunc(slices.Clone(starts), func(args map[string]any) bool { return args["resume_session_id"] == seat })
 			if !tc.reused {
