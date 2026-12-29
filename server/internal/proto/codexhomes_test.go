@@ -44,6 +44,17 @@ func TestCodexHomePatternsMatchHomesAsTheNodeNamesThem(t *testing.T) {
 	}
 }
 
+func TestInventoryWildcardAliases(t *testing.T) {
+	for _, pattern := range []string{"/data/*/bots/*", "/home/*/bots/*"} {
+		for _, dir := range []string{"/data/me/bots/one", "/home/me/bots/one", "~/bots/one"} {
+			c := CodexConfig{LegacyHome: "/data/me/own", BlockedHomes: []string{pattern}, Homes: []string{dir}}
+			if got := c.WithoutBlockedHomesOn("/home/me", "/data/me"); len(got.Homes) != 0 {
+				t.Errorf("%s exposed %s", pattern, dir)
+			}
+		}
+	}
+}
+
 func TestWithoutBlockedHomesKeepsTheRestAndCloneShares(t *testing.T) {
 	c := CodexConfig{BlockedHomes: []string{"/srv/bots/*"}, LegacyHome: "/home/me/.codex",
 		Homes:   []string{"/home/me/.codex", "/srv/bots/a"},

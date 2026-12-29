@@ -39,6 +39,23 @@ func TestConfigureNodeFiltersLegacyInventoryBeforeHandoff(t *testing.T) {
 // A node may report from inside node.configure, before its reply is read.
 // A refused call releases nothing, and an accepted one releases the report once.
 func TestInventoryRequiresConfiguredPeer(t *testing.T) {
+	const joined = `{"joined":{"aaaaaaaa":"one"}}`
+	for _, tc := range []struct {
+		name, sent, report string
+		forwarded          bool
+	}{
+		{"empty startup report", joined, `{}`, false},
+		{"empty report over retained homes", `{"homes":["/work"]}`, `{}`, false},
+		{"default home before merge", joined, `{"homes":["/default"]}`, false},
+		{"synchronous merged report", joined, joined, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			replayInventoryCall(t, tc.sent, tc.report, tc.forwarded)
+		})
+	}
+}
+
+func replayInventoryCall(t *testing.T, sent, report string, forwarded bool) {
 	d, _, m, _ := dirsHub(t)
 	ctx := context.Background()
 	m.dialNode = func(context.Context) (net.Conn, error) {
@@ -54,7 +71,7 @@ func TestInventoryRequiresConfiguredPeer(t *testing.T) {
 			if err := json.Unmarshal(params, &cfg); err != nil {
 				return nil, err
 			}
-			if err := node.Notify("codex.inventory", cfg.Codex); err != nil {
+			if err := node.Notify("codex.inventory", json.RawMessage(report)); err != nil {
 				return nil, err
 			}
 			if string(cfg.Codex) == "{}" {
@@ -81,11 +98,16 @@ func TestInventoryRequiresConfiguredPeer(t *testing.T) {
 	c.peer.OnEvent("codex.inventory", json.RawMessage(`{}`))
 	configure("{}")
 	c.peer.OnEvent("codex.inventory", json.RawMessage(`{}`))
-	const joined = `{"joined":{"aaaaaaaa":"one"}}`
-	configure(joined)
+	configure(sent)
 	c.peer.OnEvent("codex.inventory", json.RawMessage(`{"homes":["/work"]}`))
 	events := d.host().eventsOf(m.cfg.ID, "codex.inventory")
-	if len(events) != 2 || string(events[0]) != joined || string(events[1]) != `{"homes":["/work"]}` {
+	if forwarded {
+		if len(events) == 0 || string(events[0]) != report {
+			t.Fatalf("missing synchronous report: %q", events)
+		}
+		events = events[1:]
+	}
+	if len(events) != 1 || string(events[0]) != `{"homes":["/work"]}` {
 		t.Fatalf("inventories reaching hub=%q", events)
 	}
 }

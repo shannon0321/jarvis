@@ -155,7 +155,15 @@ func (c CodexConfig) homeBlockedOn(dir, home, real string) bool {
 		return false
 	}
 	named := func(p string) string { return HomeNamed(ExpandHome(p, home), home, real) }
-	return named(dir) != named(c.LegacyHome) && DirPatternMatchedOn(dir, home, real, c.BlockedHomes) != ""
+	d := named(dir)
+	if d == named(c.LegacyHome) {
+		return false
+	}
+	// A glob can start above the home. Match both directory spellings
+	// against the original patterns instead of rewriting a glob's prefix.
+	physical := HomeNamed(d, real, home)
+	return DirPatternMatchedBy(d, home, c.BlockedHomes) != "" ||
+		physical != d && DirPatternMatchedBy(physical, real, c.BlockedHomes) != ""
 }
 
 // WithoutBlockedHomes is c without the homes its BlockedHomes block and without the app-servers in them.

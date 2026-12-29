@@ -5466,8 +5466,9 @@ again when they change; when it cannot read them it leaves the field out, which 
 On reconnect, the hub hands over the last accepted report, including one awaiting a deferred write. An unreadable
 record leaves `codex` absent. The adapter applies configured discovery and server IDs over retained values, then
 filters blocked paths, including known home aliases. Devices applies its current exclusions before sending
-`node.configure`, even for an older node. It forwards inventory only for a peer that accepted the handoff, keeping
-the latest report made inside the call until it succeeds. A late connection cannot acknowledge a newer one.
+`node.configure`, even for an older node. It forwards inventory only for a peer that accepted the handoff. A report
+inside the call must preserve the handed joins and cannot replace a nonempty inventory with an empty one. Devices
+keeps the latest qualifying report until the call succeeds. A late connection cannot acknowledge a newer one.
 
 A node that takes `codex_homes_blocked` applies them before the `codex` inventory handed in the same call. It drops
 the matching homes, their app-servers and their threads, closes those connections, and from then on neither reads such

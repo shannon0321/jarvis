@@ -30,11 +30,13 @@ func Merge(base, incoming proto.CodexConfig) proto.CodexConfig {
 		}
 	}
 	base.Homes = homes
-	base.Servers = servers(base.Servers, incoming.Servers)
+	base.Servers = Servers(base.Servers, incoming.Servers)
 	return base
 }
 
-func servers(lists ...[]proto.CodexServer) []proto.CodexServer {
+// Servers selects the last definition for each ID before path validation.
+// Dropping a blocked winner first would revive its superseded endpoint.
+func Servers(lists ...[]proto.CodexServer) []proto.CodexServer {
 	var out []proto.CodexServer
 	for _, list := range lists {
 		for _, s := range list {
@@ -51,13 +53,19 @@ func servers(lists ...[]proto.CodexServer) []proto.CodexServer {
 // Configure applies the machine's explicit inputs before filtering. A blocked
 // replacement must not uncover an older endpoint with the same ID.
 func Configure(kept, inputs proto.CodexConfig, home, real string) proto.CodexConfig {
-	return Merge(kept, inputs).WithUsageHomes(inputs.Homes, servers(inputs.Servers)).WithoutBlockedHomesOn(home, real)
+	return Merge(kept, inputs).WithUsageHomes(inputs.Homes, Servers(inputs.Servers)).WithoutBlockedHomesOn(home, real)
+}
+
+// Report normalizes a snapshot from a peer that may still send duplicate IDs.
+func Report(cfg proto.CodexConfig, home, real string) proto.CodexConfig {
+	cfg.Servers = Servers(cfg.Servers)
+	return cfg.WithoutBlockedHomesOn(home, real)
 }
 
 // ForNode applies the manager's current exclusions before disclosing the record
 // to a peer that may not enforce them. Keep the reported patterns distinct so
 // the node can acknowledge a change made while it was away.
-func ForNode(fields map[string]json.RawMessage, home, real string) (any, error) {
+func ForNode(fields map[string]json.RawMessage, home, real string) (*proto.CodexConfig, error) {
 	raw := fields[Config]
 	var cfg *proto.CodexConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil || cfg == nil {
@@ -69,12 +77,25 @@ func ForNode(fields map[string]json.RawMessage, home, real string) (any, error) 
 			return nil, err
 		}
 	}
-	if len(patterns) == 0 && len(cfg.BlockedHomes) == 0 {
-		return raw, nil
-	}
 	reported := cfg.BlockedHomes
 	cfg.BlockedHomes = slices.Concat(reported, patterns)
-	filtered := cfg.WithoutBlockedHomesOn(home, real)
+	filtered := Report(*cfg, home, real)
 	filtered.BlockedHomes = reported
-	return filtered, nil
+	return &filtered, nil
+}
+
+// IncludesHandoff checks only reports sent before node.configure replies.
+// A successful reply cannot vouch for a startup snapshot already in transit.
+// Joined IDs survive the merge even when the node resolves or excludes paths.
+func IncludesHandoff(sent *proto.CodexConfig, raw json.RawMessage) bool {
+	var report *proto.CodexConfig
+	if json.Unmarshal(raw, &report) != nil || report == nil {
+		return false
+	}
+	for id, instance := range sent.Joined {
+		if got, ok := report.Joined[id]; !ok || got != instance {
+			return false
+		}
+	}
+	return len(sent.Homes)+len(sent.Servers) == 0 || len(report.Homes)+len(report.Servers) > 0
 }

@@ -85,7 +85,7 @@ func (m *Machine) rememberCodexInventory(raw json.RawMessage) {
 	if json.Unmarshal(raw, &cfg) != nil {
 		return
 	}
-	cfg = cfg.WithoutBlockedHomesOn(home, real)
+	cfg = codexinventory.Report(cfg, home, real)
 
 	// Pin admission to the connection that sent the report. The store write
 	// itself is serialized separately and runs without the machine lock.

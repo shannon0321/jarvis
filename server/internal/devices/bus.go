@@ -178,19 +178,22 @@ func (d *Devices) withOwn(ctx context.Context, machine string, hub *devicewire.C
 // snapshot until the call succeeds. No report from an unconfigured peer
 // (including an incoming replacement) can overwrite the saved inventory.
 type inventoryHandoff struct {
-	peer    *rpc.Peer
-	ready   bool
-	pending json.RawMessage
+	peer     *rpc.Peer
+	awaiting *proto.CodexConfig
+	pending  json.RawMessage
 }
 
 func (h *inventoryHandoff) admit(peer *rpc.Peer, raw json.RawMessage) bool {
 	if h == nil || h.peer != peer {
 		return false
 	}
-	if !h.ready {
+	if h.awaiting == nil {
+		return true
+	}
+	if codexinventory.IncludesHandoff(h.awaiting, raw) {
 		h.pending = raw
 	}
-	return h.ready
+	return false
 }
 
 func (m *Machine) prepareInventory(peer *rpc.Peer, fields map[string]json.RawMessage, params map[string]any) *inventoryHandoff {
@@ -212,7 +215,7 @@ func (m *Machine) prepareInventory(peer *rpc.Peer, fields map[string]json.RawMes
 	if m.inventory != nil || !m.nodeConnected(peer) {
 		return nil
 	}
-	m.inventory = &inventoryHandoff{peer: peer}
+	m.inventory = &inventoryHandoff{peer: peer, awaiting: cfg}
 	return m.inventory
 }
 
@@ -226,7 +229,7 @@ func (m *Machine) finishInventory(handoff *inventoryHandoff, err error) {
 		m.inventory = nil
 		return
 	}
-	handoff.ready = true
+	handoff.awaiting = nil
 	if handoff.pending != nil {
 		m.onEvent(codexinventory.Event, handoff.pending)
 		handoff.pending = nil

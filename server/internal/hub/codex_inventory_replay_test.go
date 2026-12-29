@@ -119,3 +119,27 @@ func TestCodexInventoryUnreadableRecordIsNotEmpty(t *testing.T) {
 		t.Error("an unconfigured node replaced unreadable inventory")
 	}
 }
+
+func TestCodexInventoryBlockedWinnerAcrossIngress(t *testing.T) {
+	ctx := context.Background()
+	event := json.RawMessage(`{"blocked_homes":["/blocked"],"servers":[
+ {"id":"one","home":"/allowed","endpoint":"unix:///superseded"},
+ {"id":"one","home":"/blocked","endpoint":"unix:///hidden"}]}`)
+	h := newTestHub(t)
+	h.store = &settingsStore{vals: map[string][]byte{}}
+	m := newMachine(h, MachineConfig{ID: "box"})
+	m.onEvent("codex.inventory", event)
+	var saved proto.CodexConfig
+	if ok, err := h.store.Setting(ctx, codexInventoryKey("box"), &saved); err != nil || !ok || len(saved.Servers) != 0 {
+		t.Errorf("event restored a superseded server: %v %v", saved.Servers, err)
+	}
+	var cfg proto.CodexConfig
+	if err := json.Unmarshal(event, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	registry := proto.CodexConfig{BlockedHomes: cfg.BlockedHomes}
+	codex.MergeInventory(&registry, cfg, "/home/me", "/home/me/.codex", false)
+	if len(registry.Servers) != 0 {
+		t.Errorf("node restored a superseded server: %v", registry.Servers)
+	}
+}

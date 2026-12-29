@@ -32,7 +32,7 @@ func MergeInventory(cfg *proto.CodexConfig, c proto.CodexConfig, ownerHome, defa
 			inputs.Homes = append(inputs.Homes, p)
 		}
 	}
-	for _, s := range c.Servers {
+	for _, s := range codexinventory.Servers(c.Servers) {
 		s.Home = CanonicalHome(s.Home, ownerHome)
 		if s.ID == "" || s.Home == "" || s.Endpoint == "" || cfg.HomeBlocked(s.Home) {
 			continue
