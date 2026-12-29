@@ -191,11 +191,17 @@ func (f *File) UserInputs(ctx context.Context) (proto.UserInputIndex, error) {
 			}
 			return result, nil
 		}
+		var startFlight bool
+		var history string
+		var items []proto.Item
+		var tree *branchTree
+		var sources Sources
+		var checkIndexed func() string
 		flight := f.inputFlight
 		if flight == nil || flight.gen != source.gen || flight.rewind != rewind {
 			flight = &userInputFlight{done: make(chan struct{}), gen: source.gen, rewind: rewind}
 			f.inputFlight = flight
-			history := f.history()
+			history = f.history()
 			start := 0
 			if cached != nil && source.extends(cached.source) &&
 				cached.rewind == rewind && cached.result.History == history {
@@ -204,14 +210,19 @@ func (f *File) UserInputs(ctx context.Context) (proto.UserInputIndex, error) {
 				cached = nil
 			}
 			f.inputIndex = nil // the flight has exclusive ownership of the mutable groups
-			cold := cached == nil && f.base > 0
-			var tree *branchTree
-			if cold {
+			if cached == nil && f.base > 0 {
 				tree = f.freshTree()
+			} else {
+				items = slices.Clone(f.items[start:])
 			}
-			go f.buildUserInputs(flight, source, rewind, cached, f.items[start:], history, tree, f.sources, f.indexedRevisionCheck())
+			sources = f.sources
+			checkIndexed = f.indexedRevisionCheck()
+			startFlight = true
 		}
 		f.mu.Unlock()
+		if startFlight {
+			go f.buildUserInputs(flight, source, rewind, cached, items, history, tree, sources, checkIndexed)
+		}
 		select {
 		case <-ctx.Done():
 			return proto.UserInputIndex{}, ctx.Err()

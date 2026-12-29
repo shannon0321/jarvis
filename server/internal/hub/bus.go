@@ -87,6 +87,7 @@ type busState struct {
 	mu       sync.Mutex
 	live     map[*busConn]struct{} // every open connection, handshake or not
 	current  map[string]*busConn   // the roster: identity id -> the connection whose handshake went through last
+	detached map[string]*busConn   // revoked current connections still draining serveBus; busEnded finishes cleanup unless replaced
 	stopping bool
 	stopped  chan struct{} // closed by stopBus (busPause)
 	// Tests shorten these; zero is the protocol's (internal/bus).
@@ -142,7 +143,7 @@ type busConn struct {
 
 	// guarded by busState.mu
 	presence busPresence
-	replaced bool // a newer connection of the identity took over
+	replaced bool // a newer connection of the identity took over, or its token was revoked
 	ended    bool
 	// inboxNeedsYou is the inbox's "Needs you" count it reported on this connection (inbox.needs_you, managers.go);
 	// nil: none yet. It goes with the connection, so the roster never shows the count of a manager that is away.
@@ -465,6 +466,7 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 	}
 	old := h.bus.current[c.ident.ID]
 	h.bus.current[c.ident.ID] = c
+	delete(h.bus.detached, c.ident.ID)
 	c.presence = p
 	if old != nil && old != c {
 		old.replaced = true
@@ -515,6 +517,9 @@ func (h *Hub) busEnded(c *busConn) {
 	current := h.bus.current[c.ident.ID] == c
 	if current {
 		delete(h.bus.current, c.ident.ID)
+	} else if h.bus.detached[c.ident.ID] == c {
+		delete(h.bus.detached, c.ident.ID)
+		current = true
 	}
 	h.bus.mu.Unlock()
 	// Each of its connections, a replaced one too: a token its manager dropped while this one went could not be told.
@@ -671,19 +676,45 @@ func (h *Hub) notifyBus(id, event string, params any) error {
 
 // busHangUp closes every open connection of identity id, with code and reason, and the relays it took
 // (devices_relay.go cutRelays: a revoked or replaced manager keeps no Persona Link or stream).
+// Revocation and token replacement (bus.CloseRevoked) detach id's connections synchronously so its proof key,
+// RPC routing and extension authorization stop before busHangUp returns.
 func (h *Hub) busHangUp(id string, code websocket.StatusCode, reason string) {
 	defer h.cutRelays(id, "")
-	if code == bus.CloseRevoked {
+	revoked := code == bus.CloseRevoked
+	if revoked {
 		h.bus.tokenEpoch.Add(1)
 	}
 	h.bus.mu.Lock()
 	var cut []*busConn
+	var detached *busConn
 	for c := range h.bus.live {
 		if c.ident.ID == id {
+			if revoked {
+				c.replaced = true
+			}
 			cut = append(cut, c)
 		}
 	}
+	if revoked {
+		if cur := h.bus.current[id]; cur != nil {
+			delete(h.bus.current, id)
+			cur.replaced = true
+			if _, live := h.bus.live[cur]; live {
+				if h.bus.detached == nil {
+					h.bus.detached = map[string]*busConn{}
+				}
+				h.bus.detached[id] = cur
+			}
+			detached = cur
+		}
+	}
 	h.bus.mu.Unlock()
+	if revoked && (len(cut) > 0 || detached != nil) {
+		h.dropLeftManager(id)
+		if detached != nil {
+			h.retireRelays(id, detached)
+		}
+	}
 	for _, c := range cut {
 		c.close(code, reason)
 	}
