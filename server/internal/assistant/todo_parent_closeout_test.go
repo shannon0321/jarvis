@@ -309,7 +309,11 @@ func TestParentCloseoutWakesMainUntilExplicitCompletion(t *testing.T) {
 	if notices := supervisionTo(f, "conv1", sigParentCloseout); len(notices) != 1 || !strings.Contains(notices[0], child.Title) || len(supervisionTo(f, "side", sigParentCloseout)) != 0 {
 		t.Fatalf("expected a review only in Main: main=%q side=%q", notices, f.noticesTo("side"))
 	}
-	if _, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": parent.ID, "state": "done"}); err != nil {
+	complete := map[string]any{"id": parent.ID, "state": "done"}
+	if _, err := runJSON(t, s, "side", "todo_update", complete); err == nil || !strings.Contains(err.Error(), "Main") || todoNow(s, parent.ID).DoneAt != nil {
+		t.Fatalf("the originating side conversation must leave root closure to Main: %v", err)
+	}
+	if _, err := runJSON(t, s, "conv1", "todo_update", complete); err != nil {
 		t.Fatal(err)
 	}
 	if cur := todoNow(s, parent.ID); cur.DoneAt == nil || cur.DoneBy != "" {
