@@ -1,12 +1,32 @@
-{{range .State}}
-[state | {{.Source}}] {{.Text}}{{end}}{{range .Finished}}
-[finished work | {{.Source}}] {{.Text}}{{end}}{{if .Finished}}
-A follow-up goes to the Agent of finished work with task_plan and agent: its to-do ID.{{end}}{{range .Rules}}
-[rule | {{.Source}}] {{.Text}}{{end}}{{range .Decisions}}
-[owner decision | {{.Source}}] {{.Text}}{{end}}{{with .FoldedDecisions}}
-[owner decision | closed to-dos] {{.}} older on closed to-dos, left out (todo_get reads them){{end}}{{range .Pins}}
-[owner quote | {{.Source}}] {{.Text}}{{end}}{{if .Knowledge}}
-Knowledge pages to re-read if needed (knowledge_read accepts entity IDs):{{end}}{{range .Knowledge}}
-[knowledge | {{.Source}}] {{.Text}}{{end}}{{if .Images}}
-Pictures from recent owner turns are not carried over; these lines only index them. Ask for one again if it is still needed.{{end}}{{range .Images}}
-[owner image | {{.Source}}] {{.Text}}{{end}}
+{{- range .}}
+{{- if eq .Kind "state"}}
+{{- range .Entries}}
+[state | {{.Source}}] {{.Text}}{{end}}
+{{- else if eq .Kind "finished"}}
+{{- with .Entries}}{{range .}}
+[finished work | {{.Source}}] {{.Text}}{{end}}
+A follow-up goes to the Agent of finished work with task_plan and agent: its to-do ID.{{end}}
+{{- else if eq .Kind "rules"}}
+{{- range .Entries}}
+[rule | {{.Source}}] {{.Text}}{{end}}
+{{- else if eq .Kind "decisions"}}
+{{- range $i, $e := .Entries}}
+[{{if not $i}}owner decision | {{end}}{{.Source}}] {{.Text}}{{end}}
+{{- else if eq .Kind "folded"}}
+{{- range .Entries}}
+[owner decision | closed to-dos] {{.Text}}{{end}}
+{{- else if eq .Kind "quotes"}}
+{{- range .Entries}}
+[owner quote | {{.Source}}] {{.Text}}{{end}}
+{{- else if eq .Kind "knowledge"}}
+{{- with .Entries}}
+Knowledge pages to re-read if needed (knowledge_read accepts entity IDs):
+{{- range .}}
+[knowledge | {{.Source}}] {{.Text}}{{end}}{{end}}
+{{- else if eq .Kind "images"}}
+{{- with .Entries}}
+Pictures from recent owner turns are not carried over; these lines only index them. Ask for one again if it is still needed.
+{{- range .}}
+[owner image | {{.Source}}] {{.Text}}{{end}}{{end}}
+{{- end}}
+{{- end}}

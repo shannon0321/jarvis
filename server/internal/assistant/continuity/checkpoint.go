@@ -157,7 +157,7 @@ func (d *Domain) Handoff(ctx context.Context, r Reader, h Handoff) (Seed, error)
 	}
 	records = records.Within(MainBytes)
 	data := prompts.SessionRolloverHandoff{RolloverID: h.ID, PreviousSessionID: r.Session, TranscriptRef: transcriptRef(r, t.History),
-		RolloverAt: d.now().UTC().Format(time.RFC3339), Reason: h.Reason, Brief: clean(h.Brief), Records: records, Recent: excerpts(t.Items, records.Pins, r)}
+		RolloverAt: d.now().UTC().Format(time.RFC3339), Reason: h.Reason, Brief: clean(h.Brief), Records: records.Sections(), Recent: excerpts(t.Items, records.Pins, r)}
 	for _, it := range t.Items {
 		data.WatermarkSeq = max(data.WatermarkSeq, it.Seq)
 	}
@@ -169,33 +169,49 @@ func snapshot(d prompts.SessionRolloverHandoff, percent int) *proto.SessionHando
 	h := &proto.SessionHandoff{Checkpoint: d.RolloverID, At: d.RolloverAt, Reason: d.Reason, ContextPercent: percent,
 		Watermark: d.WatermarkSeq, Sections: []proto.HandoffSection{}}
 	add := func(key string, lines ...string) {
-		if text := strings.TrimSpace(strings.Join(lines, "\n")); text != "" {
+		if text := strings.Join(lines, "\n"); strings.TrimSpace(text) != "" {
 			h.Sections = append(h.Sections, proto.HandoffSection{Key: key, Text: text})
 		}
-	}
-	cited := func(entries []prompts.RecoveryEntry) (out []string) {
-		for _, e := range entries {
-			out = append(out, e.Text+" · "+e.Source)
-		}
-		return out
-	}
-	state := map[string][]string{}
-	for _, e := range d.Records.State {
-		kind, _, _ := strings.Cut(e.Source, "/")
-		state[kind] = append(state[kind], e.Text)
 	}
 	add("summary", d.Brief.ActiveTasksSummary)
 	add("choices", d.Brief.UserDecisionsVerbatim...)
 	add("constraints", d.Brief.NonNegotiableRules...)
 	add("waiting", d.Brief.WaitingForUser...)
 	add("notes", d.Brief.Notes)
-	add("rules", cited(d.Records.Rules)...)
-	add("decisions", cited(d.Records.Decisions)...)
-	add("quotes", append(cited(d.Records.Pins), cited(d.Records.Images)...)...)
-	add("tasks", strings.Join(append(state["todo"], cited(d.Records.Finished)...), "\n\n"))
-	add("agents", state["agent"]...)
-	add("pending", state["decision"]...)
-	add("followups", state["followup"]...)
+	var keys []string
+	lines := map[string][]string{}
+	stateKeys := map[string]string{"todo": "tasks", "agent": "agents", "decision": "pending", "followup": "followups"}
+	for _, group := range d.Records {
+		for _, e := range group.Entries {
+			key := group.Kind
+			switch key {
+			case "state":
+				kind, _, _ := strings.Cut(e.Source, "/")
+				key = stateKeys[kind]
+			case "finished":
+				key = "tasks"
+			case "folded":
+				key = "decisions"
+			case "images":
+				key = "quotes"
+			}
+			if len(lines[key]) == 0 {
+				keys = append(keys, key)
+			}
+			line := e.Text
+			if e.Source != "" {
+				line += " · " + e.Source
+			}
+			lines[key] = append(lines[key], line)
+		}
+	}
+	for _, key := range keys {
+		sep := "\n"
+		if key == "tasks" {
+			sep = "\n\n"
+		}
+		add(key, strings.Join(lines[key], sep))
+	}
 	add("excerpts", d.Recent...)
 	add("pointer", d.TranscriptRef)
 	return h

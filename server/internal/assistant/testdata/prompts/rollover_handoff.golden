@@ -13,9 +13,12 @@ title: Fix the retry queue
 done_when (1): Tests pass
 [state | followup/example] daily · Nightly check
 [rule | rule] Keep data private.
-[owner decision | decision] Use staging.
+[owner decision | todo/todo_example/decision/d1] Use staging.
+[decision/d2] Keep the old route.
 [owner decision | closed to-dos] 2 older on closed to-dos, left out (todo_get reads them)
 [owner quote | item] Read only.
+Knowledge pages to re-read if needed (knowledge_read accepts entity IDs):
+[knowledge | runbook:verify] Check staging
 Pictures from recent owner turns are not carried over; these lines only index them. Ask for one again if it is still needed.
 [owner image | item] image/png 30x20
 ### Recent Plain-Text Excerpts (Binary/Image Payloads Stripped)

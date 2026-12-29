@@ -231,6 +231,9 @@ func TestGoldenFreshHandoff(t *testing.T) {
 	golden(t, "rollover_handoff", prompts.RenderSessionRolloverHandoff(prompts.SessionRolloverHandoff{RolloverID: "example", PreviousSessionID: "main", RolloverAt: "2026-12-15T10:05:00Z", WatermarkSeq: 42, Brief: prompts.SessionRolloverBrief{Notes: "Verify again."}, Recent: []string{"Assistant: Verified once."}, Records: prompts.CompactRecovery{
 		State: []prompts.RecoveryEntry{prompts.RecoveryTodoEntry(prompts.RecoveryTodo{ID: "todo_example", Title: "Fix the retry queue", Stage: "develop", OwnerWait: true, DoneWhen: []string{"Tests pass"}, Agents: []string{"box/example (worker, idle)"}}),
 			{Source: "followup/example", Text: "daily · Nightly check"}},
-		Rules: []prompts.RecoveryEntry{{Source: "rule", Text: "Keep data private."}}, Decisions: []prompts.RecoveryEntry{{Source: "decision", Text: "Use staging."}}, FoldedDecisions: 2, Pins: []prompts.RecoveryEntry{{Source: "item", Text: "Read only."}},
-		Images: []prompts.RecoveryEntry{{Source: "item", Text: "image/png 30x20"}}}.Within(4096)}))
+		Rules: []prompts.RecoveryEntry{{Source: "rule", Text: "Keep data private."}}, Decisions: []prompts.RecoveryEntry{
+			{DecisionTask: "todo_example", Source: "decision/d1", Text: "Use staging."},
+			{DecisionTask: "todo_example", Source: "decision/d2", Text: "Keep the old route."},
+		}, FoldedDecisions: 2, Knowledge: []prompts.RecoveryEntry{{Source: "runbook:verify", Text: "Check staging"}}, Pins: []prompts.RecoveryEntry{{Source: "item", Text: "Read only."}},
+		Images: []prompts.RecoveryEntry{{Source: "item", Text: "image/png 30x20"}}}.Within(4096).Sections()}))
 }

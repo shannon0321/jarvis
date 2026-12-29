@@ -359,8 +359,23 @@ func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 	}}}); err != nil {
 		t.Fatal(err)
 	}
-	const choice = "Keep production unchanged."
-	if _, err := store.InsertTodoDecision(ctx, managerstore.TodoDecisionRow{ID: "decision", TodoID: "task", Question: "Rollout?", Choice: choice, Source: managerstore.DecisionManual, CreatedAt: now}); err != nil {
+	const choice = "Keep  production unchanged.\nPreserve <flags> & whitespace."
+	current := managerstore.TodoDecisionRow{ID: "decision", TodoID: "task", Question: "Rollout?", Choice: choice,
+		Source: managerstore.DecisionManual, SourceMachine: "desk", SourceSession: "origin", SourceMessage: "message-1", CreatedAt: now}
+	if _, err := store.InsertTodoDecision(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.insertTodo(ctx, managerstore.TodoRow{ID: "finished", Title: "Earlier work", Origin: row.SessionID, CreatedAt: now.Add(-48 * time.Hour), UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.InsertTodoDecision(ctx, managerstore.TodoDecisionRow{ID: "earlier", TodoID: "finished", Choice: "Historical choice.", Source: managerstore.DecisionManual, CreatedAt: now.Add(-36 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.editTodo(ctx, "finished", managerstore.TodoEdit{Done: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	rulesKnowledge(t, s)
+	if err := store.PutKnowledgeRead(ctx, "server", row.SessionID, "knowledge/entities/repos/billing_server.md", now); err != nil {
 		t.Fatal(err)
 	}
 	old := managerstore.ExternalDecision{ID: "odc_example", Source: decisions.InternalSource, DedupeKey: "example", StateHash: "example", State: "completed", Epoch: 1, ResumePolicy: "wake_main", ResumeStatus: "delivered", ResumeDeliveryID: "dcr_odc_example_1", ResumeTarget: "main", ResumedAt: &now, CreatedAt: now, UpdatedAt: now}
@@ -444,6 +459,28 @@ func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 	snapshot := replay[1].Receipt.Handoff
 	if snapshot == nil || snapshot.Checkpoint != op || snapshot.ContextPercent != 100 || snapshot.FromSegment != c.Segments[0].ID || snapshot.ToSegment != c.Segments[1].ID || len(snapshot.Sections) == 0 {
 		t.Fatalf("snapshot=%+v", snapshot)
+	}
+	sections := map[string]string{}
+	for _, section := range snapshot.Sections {
+		sections[section.Key] = section.Text
+	}
+	for key, wanted := range map[string][]string{
+		"decisions": {choice, "todo/task/decision/decision", "1 older on closed to-dos"},
+		"knowledge": {"repo:billing_server"},
+	} {
+		for _, want := range wanted {
+			if strings.Count(first, want) != 1 || strings.Count(sections[key], want) != 1 {
+				t.Errorf("expected %q once in prompt and %s receipt, got %q", want, key, sections[key])
+			}
+		}
+	}
+	if strings.Contains(first+sections["decisions"], "Historical choice.") || strings.Contains(first+sections["decisions"], "desk/origin/message-1") {
+		t.Fatal("handoff copied history or decision provenance")
+	}
+	rows, err := store.ListTodoDecisions(ctx, current.TodoID, true)
+	if err != nil || len(rows) != 1 || rows[0].ID != current.ID || rows[0].Choice != choice || rows[0].Source != current.Source ||
+		rows[0].SourceMachine != current.SourceMachine || rows[0].SourceSession != current.SourceSession || rows[0].SourceMessage != current.SourceMessage || !rows[0].CreatedAt.Equal(now) {
+		t.Fatalf("decision no longer resolves to its original row: %+v err=%v", rows, err)
 	}
 	if strings.Contains(first, old.ID) || strings.Contains(first, "Already done") {
 		t.Fatal("quoted a control message in the handoff")
@@ -812,6 +849,9 @@ func replayMainRollover(t *testing.T, blocked bool) {
 	const main = "main-chat"
 	row := proto.Session{SessionID: main, Assistant: true, Status: proto.StatusIdle, Agent: "agy", Launcher: "agy",
 		Cwd: "/home/me/.persona/assistant", ContextWindow: 1_048_576, ContextTokens: 700_000}
+	if !blocked {
+		row.ContextTokens = 700_231
+	}
 	setSettings(t, s, func(v *Settings) { v.MainCompactWindow = proto.Int(900_000) })
 	nodes := rolloverNodes{newFleetDevs()}
 	nodes.add("server", "server").call = func(method string, params json.RawMessage) (any, error) {
@@ -910,7 +950,12 @@ func replayMainRollover(t *testing.T, blocked bool) {
 		t.Fatalf("epoch=%d switch=%+v starts=%d retires=%d sends=%d err=%v", c.Epoch, c.Switch, starts, retires, len(f.sends), err)
 	}
 	first := f.sends[1]["text"].(string)
-	if !strings.Contains(first, "Check the result.") || !strings.Contains(first, "Review the worker result.") {
-		t.Fatal("the checkpoint and supervision did not travel together")
+	for _, want := range []string{"automatic rollover at 100% (700231/700000 tokens)", `checkpoint="` + id + `"`, "Check the result.", "Review the worker result."} {
+		if strings.Count(first, want) != 1 {
+			t.Errorf("expected %q once on the new segment", want)
+		}
+	}
+	if err := s.call(ctx, "server", DeviceAssistantSend, map[string]any{"session_id": main, "once_id": "another-result", "text": "Read the second result."}, nil); err != nil || len(f.sends) != 3 || f.sends[2]["text"] != "Read the second result." {
+		t.Fatalf("next input must be delivered alone: sends=%d err=%v", len(f.sends), err)
 	}
 }

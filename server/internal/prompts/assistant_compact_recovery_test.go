@@ -75,7 +75,7 @@ func TestEveryOpenTodoOfABusyBoardKeepsItsTitle(t *testing.T) {
 	for i := range 20 {
 		data.State = append(data.State, RecoveryTodoEntry(RecoveryTodo{ID: fmt.Sprintf("todo_%016x", i), Title: fmt.Sprintf("%s第%d项", strings.Repeat("开发机任务迁移与验收", 3), i),
 			Stage: "develop", CriterionStates: []string{"pending", "pending", "met"}, Agents: []string{"build-machine/00000000-0000-4000-8000-000000000000 (worker, working, model-a)"}}))
-		data.Decisions = append(data.Decisions, RecoveryEntry{Source: fmt.Sprintf("todo/todo_%016x/decision/dec_%016x", i, i), Text: strings.Repeat("按推荐方案执行，先核实再发布。", 4)})
+		data.Decisions = append(data.Decisions, RecoveryEntry{DecisionTask: fmt.Sprintf("todo_%016x", i), Source: fmt.Sprintf("decision/dec_%016x", i), Text: strings.Repeat("按推荐方案执行，先核实再发布。", 4)})
 	}
 	got := data.Within(16 * 1024)
 	for i, e := range got.State {
@@ -153,7 +153,7 @@ func TestRecoveryPrioritizesNonNegotiableRulesUnder16KiBBudgetAndRuneClips(t *te
 			RecoveryTodoEntry(RecoveryTodo{ID: "t1", Stage: "working", Title: strings.Repeat("状态", 50), Notes: strings.Repeat("背景", 100)}),
 		},
 		Decisions: []RecoveryEntry{
-			{Source: "todo/t1/decision/d1", Text: strings.Repeat("已确认的方案决策内容。", 150)},
+			{DecisionTask: "t1", Source: "decision/d1", Text: strings.Repeat("已确认的方案决策内容。", 150)},
 		},
 		Pins: []RecoveryEntry{
 			{Source: "session/box/main/item/u1", Text: strings.Repeat("用户原始指令。", 120)},

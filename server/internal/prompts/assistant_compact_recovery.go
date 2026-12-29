@@ -15,6 +15,8 @@ func RenderCompactInstructions(language string) string {
 // RecoveryEntry keeps a source reference and its exact text together under one byte budget.
 type RecoveryEntry struct {
 	Source, Text string
+	DecisionTask string // decisions share their task reference after selection
+	Closed       bool   // a recent choice on a closed task only uses spare room
 	todo         *recoveryTodo
 }
 
@@ -33,6 +35,33 @@ type CompactRecovery struct {
 	Images []RecoveryEntry
 }
 
+// RecoverySection is one group of selected records shared by the prompt and the handoff receipt.
+type RecoverySection struct {
+	Kind    string
+	Entries []RecoveryEntry
+}
+
+// Sections groups only the choices that fit. Each task starts with its full reference even when a larger
+// choice from that task had to be skipped. The individual decisions stay in recency order within each task.
+func (d CompactRecovery) Sections() []RecoverySection {
+	sections := []RecoverySection{{"state", d.State}, {"finished", d.Finished}, {"rules", d.Rules}}
+	tasks := make(map[string]int)
+	for _, e := range d.Decisions {
+		i, seen := tasks[e.DecisionTask]
+		if !seen {
+			i = len(sections)
+			tasks[e.DecisionTask] = i
+			sections = append(sections, RecoverySection{Kind: "decisions"})
+			e.Source = "todo/" + e.DecisionTask + "/" + e.Source
+		}
+		sections[i].Entries = append(sections[i].Entries, e)
+	}
+	if d.FoldedDecisions > 0 {
+		sections = append(sections, RecoverySection{"folded", []RecoveryEntry{{Text: render("assistant/recovery_folded", d.FoldedDecisions)}}})
+	}
+	return append(sections, RecoverySection{"quotes", d.Pins}, RecoverySection{"knowledge", d.Knowledge}, RecoverySection{"images", d.Images})
+}
+
 func RenderCompactRecovery(d CompactRecovery) string { return render("assistant/compact_recovery", d) }
 
 // RenderBoundedCompactRecovery is the recovery message within budget bytes; "" when not even its frame fits.
@@ -46,7 +75,7 @@ func RenderBoundedCompactRecovery(data CompactRecovery, budget int) string {
 
 // Within is the part of the records that takes at most budget bytes, as a message carries it.
 func (data CompactRecovery) Within(budget int) CompactRecovery {
-	d, _ := data.within(budget, func(r CompactRecovery) string { return render("assistant/recovery_records", r) })
+	d, _ := data.within(budget, func(r CompactRecovery) string { return render("assistant/recovery_records", r.Sections()) })
 	return d
 }
 
@@ -55,8 +84,10 @@ func (data CompactRecovery) Within(budget int) CompactRecovery {
 func (data CompactRecovery) within(budget int, render func(CompactRecovery) string) (CompactRecovery, bool) {
 	d := data
 	d.State, d.Finished, d.Rules, d.Decisions, d.Pins, d.Knowledge, d.Images = nil, nil, nil, nil, nil, nil, nil
-	size := func() int { return len(render(d)) }
-	available := budget - size()
+	// Charge each entry its rendered frame plus its exact body. Reordering choices within a task
+	// leaves one task reference and one decision ID per choice, so it cannot change the total.
+	used := len(render(d))
+	available := budget - used
 	if available < 0 {
 		return d, false
 	}
@@ -90,17 +121,17 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 			s.chosen = map[int]RecoveryEntry{}
 		}
 		for i, e := range s.in {
-			if room <= 0 {
+			if room <= 0 || first && e.Closed {
 				break
 			}
 			allowClip := s.clip && !first
 			if _, ok := s.chosen[i]; ok || len(e.Source) > room || !s.state && !allowClip && len(e.Text) > room {
 				continue
 			}
-			before := size()
-			entry := RecoveryEntry{Source: ContextBody(e.Source), todo: e.todo}
+			entry := e
+			entry.Source, entry.DecisionTask, entry.Text = ContextBody(e.Source), ContextBody(e.DecisionTask), ""
 			*s.out = append(*s.out, entry)
-			overhead := size() - before
+			overhead := len(render(d)) - used
 			limit := room - overhead
 			text := ContextBody(e.Text)
 			if s.state {
@@ -126,14 +157,16 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 			}
 			(*s.out)[len(*s.out)-1] = entry
 			s.chosen[i] = entry
-			room -= overhead + len(entry.Text)
+			cost := overhead + len(entry.Text)
+			used += cost
+			room -= cost
 		}
 	}
 	for _, s := range []*section{&rules, &state, &finished, &choices, &pins, &knowledge} {
 		add(s, available*s.share/100, true)
 	}
 	for _, s := range []*section{&rules, &finished, &state, &knowledge, &pins, &choices, &images} {
-		add(s, budget-size(), false)
+		add(s, budget-used, false)
 		*s.out = (*s.out)[:0]
 		for i := range s.in {
 			if e, ok := s.chosen[i]; ok {
@@ -147,9 +180,10 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 		if e.todo == nil {
 			continue
 		}
-		room := min(1200, len(e.Text)+budget-size())
+		room := min(1200, len(e.Text)+budget-used)
 		if room > len(e.Text) {
 			d.State[i].Text = e.todo.fit(room)
+			used += len(d.State[i].Text) - len(e.Text)
 		}
 	}
 	return d, true

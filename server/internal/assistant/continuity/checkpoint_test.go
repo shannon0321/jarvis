@@ -71,7 +71,7 @@ func domain(s *records) *Domain { return New(s, func() time.Time { return readAt
 func openRecords(todos int) *records {
 	s := &records{role: Main,
 		rules:     []prompts.RecoveryEntry{{Source: "standing_authorization/sa_1", Text: "actions=deploy conditions=Staging only."}},
-		decisions: []prompts.RecoveryEntry{{Source: "todo/todo_000/decision/d1", Text: "Keep the old path & its <flag>."}},
+		decisions: []prompts.RecoveryEntry{{DecisionTask: "todo_000", Source: "decision/d1", Text: "Keep the old path & its <flag>."}},
 		ledger: Ledger{Decisions: []Decision{{ID: "odc_1", State: "pending", Source: "ci", Title: "Approve the rollout?", TodoID: "todo_000"}, {ID: "odc_0", State: "completed", Title: "Settled"}},
 			Followups: []Followup{{ID: "f_later", Label: "Weekly look"}, {ID: "f_1", Label: "Nightly check", Schedule: "daily", Next: readAt.Add(time.Hour)}},
 			Agents:    []proto.Session{{MachineID: "box", SessionID: "loose", Status: proto.StatusWorking, Title: "Sweep the logs"}, {MachineID: "box", SessionID: "rest", Status: proto.StatusIdle}}},
@@ -149,6 +149,51 @@ func TestARecoveryAndAHandoffCarryTheSameRecords(t *testing.T) {
 	}
 }
 
+// Oversized entries are skipped whole. Neither representation may cite a skipped entry or rely on it for a task ID.
+func TestHandoffSharesOnlyTheSelectedChoicesAndPages(t *testing.T) {
+	t.Parallel()
+	s := openRecords(1)
+	huge := strings.Repeat("x", MainBytes)
+	s.decisions = []prompts.RecoveryEntry{{DecisionTask: "a", Source: "decision/too-big", Text: huge}}
+	s.knowledge = []prompts.RecoveryEntry{{Source: "page:too-big", Text: huge}}
+	for i := range 48 {
+		s.decisions = append(s.decisions, prompts.RecoveryEntry{
+			DecisionTask: string(rune('a' + i%6)), Source: fmt.Sprintf("decision/d%03d", i), Text: fmt.Sprintf("  Choice %03d: <exact> &  spaced\nélan  ", i),
+		})
+	}
+	for i := range 5 {
+		s.knowledge = append(s.knowledge, prompts.RecoveryEntry{Source: fmt.Sprintf("runbook:p%d", i), Text: fmt.Sprintf("Reference %d", i)})
+	}
+	seed, err := domain(s).Handoff(t.Context(), reader, Handoff{ID: "rollover"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := map[string]string{}
+	for _, section := range seed.Snapshot.Sections {
+		if _, ok := shown[section.Key]; ok {
+			t.Fatalf("duplicate section %q", section.Key)
+		}
+		shown[section.Key] = section.Text
+	}
+	for key, entries := range map[string][]prompts.RecoveryEntry{"decisions": s.decisions, "knowledge": s.knowledge} {
+		for _, body := range []string{seed.Text, shown[key]} {
+			if strings.Contains(body, entries[0].Source) {
+				t.Errorf("oversized %s carried", key)
+			}
+			for _, entry := range entries[1:] {
+				if strings.Count(body, entry.Source) != 1 || strings.Count(body, entry.Text) != 1 {
+					t.Errorf("missing or repeated %s in %s", entry.Source, key)
+				}
+			}
+		}
+	}
+	for _, body := range []string{seed.Text, shown["decisions"]} {
+		if strings.Count(body, "todo/a/decision/") != 1 || !strings.Contains(body, "todo/a/decision/d000") || strings.Count(body, "2 older on closed to-dos") != 1 {
+			t.Fatal("missing task reference or folded count")
+		}
+	}
+}
+
 // However much work is open, a checkpoint stays within its budget, and neither the brief nor the records can crowd out
 // the other: the rules, the owner's words and the most urgent to-dos are always there.
 func TestACheckpointIsBoundedAndABriefCannotCrowdOutTheRecords(t *testing.T) {
@@ -157,7 +202,7 @@ func TestACheckpointIsBoundedAndABriefCannotCrowdOutTheRecords(t *testing.T) {
 	for _, todos := range []int{1, 40, 400} {
 		s := openRecords(todos)
 		for i := range todos {
-			s.decisions = append(s.decisions, prompts.RecoveryEntry{Source: fmt.Sprintf("todo/todo_%03d/decision/d2", i), Text: strings.Repeat("Garder l’API à l’identique ✅ ", 20)})
+			s.decisions = append(s.decisions, prompts.RecoveryEntry{DecisionTask: fmt.Sprintf("todo_%03d", i), Source: "decision/d2", Text: strings.Repeat("Garder l’API à l’identique ✅ ", 20)})
 		}
 		recovery, _ := domain(s).Recover(t.Context(), reader, "checkpoint", 500)
 		seed, err := domain(s).Handoff(t.Context(), reader, Handoff{ID: "rov_1", Brief: prompts.SessionRolloverBrief{Notes: strings.Repeat("n", brief)}})

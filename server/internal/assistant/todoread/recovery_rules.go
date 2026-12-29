@@ -49,6 +49,12 @@ func RecoveryRules(now time.Time, policy *launchpolicy.Rules, homes map[string]s
 // turn-recovery card buttons. folded counts the older decisions of closed to-dos it leaves out (StaleDecision).
 func RecoveryDecisionEntries(decisions []managerstore.TodoDecisionRow, scope map[string]*time.Time, now time.Time, turnButton func(string) bool) (out []prompts.RecoveryEntry, folded int) {
 	slices.SortFunc(decisions, func(a, b managerstore.TodoDecisionRow) int {
+		if openA, openB := scope[a.TodoID] == nil, scope[b.TodoID] == nil; openA != openB {
+			if openA {
+				return -1
+			}
+			return 1
+		}
 		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
 			return c
 		}
@@ -63,9 +69,10 @@ func RecoveryDecisionEntries(decisions []managerstore.TodoDecisionRow, scope map
 			folded++
 			continue
 		}
+		// The ledger owns provenance. The task and decision IDs resolve the original row.
 		out = append(out, prompts.RecoveryEntry{
-			Source: fmt.Sprintf("todo/%s/decision/%s source=%s %s/%s/%s at=%s", r.TodoID, r.ID, r.Source, r.SourceMachine, r.SourceSession, r.SourceMessage, r.CreatedAt.Format(time.RFC3339)),
-			Text:   r.Choice,
+			DecisionTask: r.TodoID, Closed: scope[r.TodoID] != nil,
+			Source: "decision/" + r.ID, Text: r.Choice,
 		})
 	}
 	return out, folded

@@ -64,7 +64,7 @@ type SessionRolloverHandoff struct {
 	Reason            string
 	Brief             SessionRolloverBrief
 	WatermarkSeq      int
-	Records           CompactRecovery // within its own budget (CompactRecovery.Within), so the brief cannot crowd it out
+	Records           []RecoverySection // within its own budget (CompactRecovery.Within), so the brief cannot crowd it out
 	Recent            []string
 }
 
