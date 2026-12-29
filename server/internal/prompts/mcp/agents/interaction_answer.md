@@ -1,4 +1,4 @@
-Answer a waiting coding Agent's question card using session_id and interaction_id (from agents_list or a supervision message) with exact option labels and a short reason. Only Main answers permission prompts (Allow, Always allow, or Deny); forward owner-only choices, approvals, plans, and terminal dialogs via ask_escalate. Call tool_info("interaction_answer") for answer formats and boundaries.
+Answer your direct report's card by session_id and interaction_id. Use exact labels, Allow or Deny for permissions and plans. Only act within authorization. For missing authority a Supervisor asks Main, and Main uses decision_request. The card stays with you.
 
 ```json
 {

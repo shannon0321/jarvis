@@ -19,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/mcpwait"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -39,7 +40,6 @@ type pending struct {
 	ix           proto.Interaction
 	done         chan proto.Resolution
 	managerOwned bool
-	mcpWorker    bool
 	// agentAsks: a node raised it for its agent's own call (nodeInteraction, a Codex dialog). The manager's own
 	// confirmations do not set it: they take no yes but the owner's (proto.Resolution.UserAllowed).
 	agentAsks bool
@@ -90,8 +90,7 @@ type pending struct {
 	told bool
 	// route: on its way up to the user through its task's supervisors (ask_route.go); nil once it is the user's.
 	route     *askRoute
-	ownerMain SessionRef // owner-facing home of a transferred card
-	ownerTodo string     // sole to-do of the Main supervision round that raised this card
+	ownerTodo string // sole to-do of the Main supervision round that raised this card
 }
 
 // resumeGrace is how long a resumable interaction outlives its node: a little longer than hooks keep reconnecting
@@ -124,9 +123,7 @@ func (s *Service) elicitationReachable() bool {
 
 // ---- telling ----
 
-// announce puts a new card on the apps (through the hub), pushes it, and gives it to the channels. A supervised task's
-// question goes to the supervising conversation first (ask_route.go), which can answer it; its approvals, plans and
-// terminal dialogs are the user's at once.
+// announce routes a managed card before publishing any owner action.
 func (s *Service) announce(ix proto.Interaction) {
 	if ix.IsConnection() {
 		s.tellApps(ix)
@@ -174,7 +171,7 @@ func (s *Service) tellApps(ix proto.Interaction) proto.Interaction {
 	return ix
 }
 
-// tellUser rings card ix, already on the apps: the push (push false: one of several going out as one push, ask_route.go)
+// tellUser rings card ix, already on the apps, with a push when requested
 // and the topic of the agent's todo unless the agent is muted, and the Feishu bot and the channels.
 func (s *Service) tellUser(ix proto.Interaction, push bool) {
 	if s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
@@ -201,7 +198,7 @@ func (s *Service) show(ix proto.Interaction) {
 // tellCard gives the hub card ix (fleet.interaction), as tellApps and show do. A card can end while it is on its way:
 // its node withdraws it at once (interaction.cancel: OpenCode's TUI in auto accept answers a permission the moment it
 // is asked, and the plugin cancels the card it was raising), or it ends between a caller's check and this tell
-// (escalate, ringAsks). finished() then told the hub its end before the card itself reached it, and the hub would keep
+// during publication. finished() then told the hub its end before the card itself reached it, and the hub would keep
 // it pending for good ("needs you", and 410 when answered). So once the hub has the card, a card no longer held under
 // its id is told ended again, after it. One that ends after the check is told ended by finished(), which then comes
 // after the card too. A newer card held under the id (another CreatedAt) is left alone: its own tell settles it, and
@@ -213,7 +210,7 @@ func (s *Service) tellCard(ix proto.Interaction) {
 	}
 	s.fleet.cardTell.Lock()
 	defer s.fleet.cardTell.Unlock()
-	if err := s.hub.Tell(assistantwire.EventFleetInteraction, assistantwire.FleetInteraction{Interaction: s.ownerCard(ix)}); err != nil {
+	if err := s.hub.Tell(assistantwire.EventFleetInteraction, assistantwire.FleetInteraction{Interaction: ix}); err != nil {
 		return // the hub did not get it: nothing of it to take back (its handshake gets the pending cards again)
 	}
 	s.fleet.mu.Lock()
@@ -315,9 +312,11 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 		return r, nil
 	}
 	if ix.Kind == proto.IxPlan {
-		// Retired web plan-approval cards: read-only tasks were already denied above;
-		// pass non-readonly ExitPlanMode through to the terminal without emitting a card.
-		return proto.Resolution{}, nil
+		// Standalone sessions handle plan exits in their terminal. A managed
+		// plan follows the same direct assignment as other Agent requests.
+		if _, _, managed := s.questionSupervisor(ctx, ix); !managed {
+			return proto.Resolution{}, nil
+		}
 	}
 	if ix.Kind == proto.IxPermission {
 		l := s.lang(ctx)
@@ -364,10 +363,9 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 type cardOrigin int
 
 const (
-	cardOfHub       cardOrigin = iota // a feature of the hub, an extension, a prepared approval
-	cardOfManager                     // pending.managerOwned
-	cardOfAgent                       // pending.agentAsks
-	cardOfMCPWorker                   // manager-owned; the worker's supervisor can escalate it
+	cardOfHub     cardOrigin = iota // a feature of the hub, an extension, a prepared approval
+	cardOfManager                   // pending.managerOwned
+	cardOfAgent                     // pending.agentAsks
 )
 
 // waitInteraction registers a hook interaction and blocks until it is resolved, cancelled or expires.
@@ -383,6 +381,14 @@ func (s *Service) waitInteractionPrepared(ctx context.Context, ix proto.Interact
 }
 
 func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *preparedApproval, origin cardOrigin) (proto.Resolution, error) {
+	// A live owner grant cannot be delegated or inferred from a task decision.
+	// Refuse at admission so no supervised caller waits on an unanswerable card.
+	if ix.Kind == proto.IxPermission && prepared == nil && !reservedCard(ix) && routable(ix) &&
+		(hookwire.Action(ix.HookRoute) == hookwire.AskOwner || origin != cardOfAgent && hookwire.Action(ix.HookRoute) != hookwire.AskSupervisor) {
+		if _, _, managed := s.questionSupervisor(ctx, ix); managed {
+			return proto.Resolution{}, errors.New("this operation requires live owner authorization; use report_to_supervisor to ask that Main handle it")
+		}
+	}
 	ix = cleanTitle(ix)
 	if ix.ExpiresAt.IsZero() {
 		ix.ExpiresAt = time.Now().Add(s.notifyTimings().hookTimeout()).UTC()
@@ -461,8 +467,7 @@ func (s *Service) waitCard(ctx context.Context, ix proto.Interaction, prepared *
 		return proto.Resolution{Dismiss: true}, nil
 	}
 	p := &pending{ix: ix, done: make(chan proto.Resolution, 1), prepared: prepared,
-		managerOwned: origin == cardOfManager || origin == cardOfMCPWorker, agentAsks: origin == cardOfAgent,
-		mcpWorker: origin == cardOfMCPWorker}
+		managerOwned: origin == cardOfManager, agentAsks: origin == cardOfAgent || hookwire.Action(ix.HookRoute) == hookwire.AskSupervisor}
 	var replaced *pending
 	var dropped []*pending
 	s.fleet.mu.Lock()
@@ -903,25 +908,25 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		s.fleet.mu.Unlock()
 		return first
 	}
+	// Check the live holder at the same lock boundary as the claim. A stale
+	// browser card, an owner quote or a concurrent reassign cannot skip a hop.
+	if p != nil && p.route != nil && (!r.Dismiss || devicewire.IsOwnerAnswer(ctx)) {
+		a, ok := ownerfence.ActionOf(ctx)
+		authorized := ok && p.route.heldBy(a.Supervisor)
+		if authorization != nil {
+			authorized = p.route.to == mainSession && mainSession != ""
+		}
+		if r.AnsweredBy != proto.AnsweredByAssistant || !authorized {
+			main := p.route.to == mainSession
+			s.fleet.mu.Unlock()
+			return ownerfence.RoutedQuestionError(main)
+		}
+	}
 	if p != nil && p.ix.Kind == proto.IxQuestion && r.AnsweredBy == proto.AnsweredByAssistant {
 		var latest ownerfence.Input
 		if a, ok := ownerfence.ActionOf(ctx); ok {
 			latest = s.ownerInputs.Check(a)
-			if latest.Seq == 0 && a.Owner.Seq == 0 {
-				if p.ownerMain.SessionID != "" {
-					s.fleet.mu.Unlock()
-					return ownerfence.WorkerQuestionError(true, true, false)
-				}
-				if to := p.route.at(); to != "" && to != a.Supervisor.Session && to != leaderRef(a.Supervisor.Machine, a.Supervisor.Session) {
-					s.fleet.mu.Unlock()
-					return ownerfence.RoutedQuestionError(to == mainSession)
-				}
-			}
 		} else {
-			if p.route != nil || p.ownerMain.SessionID != "" {
-				s.fleet.mu.Unlock()
-				return ownerfence.WorkerQuestionError(false, false, true)
-			}
 			current := s.ownerInputs.Latest(s.ownerInputRef(p.ix.MachineID, p.ix.SessionID))
 			if current.At.After(p.ix.CreatedAt) {
 				latest = current
@@ -1124,9 +1129,7 @@ func (s *Service) finished(p *pending) {
 	if !p.ix.AskedWithoutWaiting() && p.ix.SessionID != "" && s.queuedFor(p.ix.SessionID) > 0 {
 		s.drainAfter(cmp.Or(p.ix.MachineID, s.settings(context.Background()).MachineID), p.ix.SessionID, 0)
 	}
-	if p.ownerMain.MachineID != "" && p.ownerMain.MachineID != p.ix.MachineID {
-		s.publishSessions(p.ownerMain.MachineID)
-	}
+
 }
 
 // pendingInteractions includes hidden cards for reconnect and lifecycle operations.
@@ -1172,9 +1175,6 @@ func (s *Service) visiblePendingCards() ([]proto.Interaction, map[string]bool) {
 		delete(told, ix.ID)
 		return true
 	})
-	for i := range out {
-		out[i] = s.ownerCard(out[i])
-	}
 	return out, told
 }
 

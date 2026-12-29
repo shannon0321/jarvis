@@ -58,12 +58,11 @@ export function workerSupervision(
     return { todo, state: "owner" };
   }
   const own = interactions.filter((ix) => ref(ix) === ref(session));
-  // An approval, a plan or a terminal dialog is the owner's to answer on its card here: no supervision line may say that
-  // someone else has it, or that there is nothing to do.
+  // A standalone or protected confirmation still waits for the owner.
   if (own.some((ix) => ["permission", "plan", "screen"].includes(ix.kind) && !ix.supervisor_pending)) return undefined;
   if (sup.state === "ready_for_main_closeout" || sup.escalation || todo.view?.reason === "persona_working") return { todo, state: "main" };
   if (member.source === "leader" || ref(session) === sup.supervisor) return undefined;
-  const supervisorPending = own.some((ix) => ix.supervisor_pending && ix.kind === "question"); // the one kind it can answer
+  const supervisorPending = own.some((ix) => ix.supervisor_pending);
   // whoever leads what it is part of: the goal it works for, and a topic or goal over it with a supervisor Agent of its own
   const leading = [root, ...over.filter((item) => item.id !== root?.id && supervisorOf(item))];
   if (main && (

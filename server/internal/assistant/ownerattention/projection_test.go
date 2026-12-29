@@ -26,7 +26,7 @@ func TestProjectQuestionsAndApprovals(t *testing.T) {
 			if tc.owner {
 				row.State = proto.StateIdle
 			}
-			Project(&row, tc.managed, tc.cards, 0, tc.owner)
+			Project(&row, tc.managed, tc.cards, tc.owner)
 			if row.State != tc.wantState || row.OwnerNeedsYou != tc.wantFlag {
 				t.Fatalf("attention = %q, owner flag = %v", row.State, row.OwnerNeedsYou)
 			}
@@ -49,7 +49,7 @@ func TestAManagedTurnErrorIsTheOwnersOnlyWhenOnlyTheOwnerCanRecoverIt(t *testing
 		{"sign-in failure stays the owner's", true, proto.StateNeedsYou},
 	} {
 		row := proto.Session{State: proto.StateNeedsYou, TurnError: "API Error"}
-		Project(&row, true, Cards{OwnerError: tc.ownerError}, 0, false)
+		Project(&row, true, Cards{OwnerError: tc.ownerError}, false)
 		if row.State != tc.want {
 			t.Errorf("%s: state %q, want %q", tc.name, row.State, tc.want)
 		}

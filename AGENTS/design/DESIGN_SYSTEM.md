@@ -770,9 +770,9 @@ Edit diffs open in the Changes panel at that file, not in a modal.
 
 Kinds: questions, plan approvals, tool approvals, secret entry, MCP forms, a terminal prompt, waiting for a reply.
 
-- The main conversation's questions, its own and its Agents' alike, stand in one tray over its message box (4.8) and nowhere
+- Main's own decisions stand in one tray over its message box (4.8) and nowhere
   else. A draft survives moving between cards (`lib/decision-drafts.ts`).
-- An Agent's own chat stacks its cards above the composer, which stays usable. A request that blocks the Agent stays
+- Supervised cards stay with the direct supervisor. A standalone Agent's chat stacks its cards above the composer, which stays usable. A request that blocks the Agent stays
   visible until it is answered or folded, and says why the Agent waits. Cards stack while they fit in half the page, then
   scroll under "N pending". Each folds to one line; any can be folded to answer later.
 - A decision never answers itself on a timer. To answer later, or to ask first, the owner folds the tray and writes.

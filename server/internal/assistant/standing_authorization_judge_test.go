@@ -38,7 +38,7 @@ func TestStandingGrantCoversEveryNamedAction(t *testing.T) {
 	}
 }
 
-// Only Main gives standing, only for cards its call hands to the owner, and only in the vocabulary; a field outside the
+// Only Main gives standing, only for directly held cards, and only in the vocabulary; a field outside the
 // intent is refused rather than ignored.
 func TestStandingIntentsAreMainsAndStructured(t *testing.T) {
 	ids := []string{"ix_a", "ix_b"}

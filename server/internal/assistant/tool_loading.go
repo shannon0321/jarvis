@@ -172,7 +172,7 @@ func (c toolPolicyCompiler) compile(ctx context.Context, kind sessioncap.Kind, o
 	if !work && (role != sessioncap.Supervisor || owner != nil && len(owner.Allow) > 0) {
 		shared, own = c.s.extensionCatalog(ctx, role == sessioncap.Main || role == sessioncap.Assistant || role == sessioncap.Guest)
 	}
-	builtin := sessioncap.Builtin(role, nil)
+	builtin := sessioncap.Builtin(role, nil).ForKind(kind)
 	// An owner view covers every configured computer. Resolve each source's
 	// placement before projecting its declarations into that view.
 	pins := owner.RemoteSources()

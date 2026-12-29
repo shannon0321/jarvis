@@ -1,6 +1,6 @@
-Report to your task's supervisor: question for a decision, blocked if stuck, done with evidence for final delivery, or progress. Hard rule: text is at most 300 characters of points; long proof goes in criteria evidence or your session.
+Report only to your direct supervisor. Use question for a decision, blocked for a blocker, done with evidence for delivery. Progress only updates the task. Hard rule: text is at most 300 characters of points; long proof goes in criteria evidence or your session.
 
-For choices or approvals use a native question or kind="question". Never wait on prose alone. Stop for a required answer.
+Stop for a required reply. Never ask the owner directly on a managed task.
 
 criteria: omitted entries keep their state, pending resets one. decisions are for your supervisor and later Agents; what only the owner may decide is a question.
 

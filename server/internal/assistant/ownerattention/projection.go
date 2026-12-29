@@ -15,11 +15,10 @@ func InteractiveBlocked(row proto.Session) bool {
 	return row.Status == proto.StatusBlocked && row.Facets != nil && row.Facets.InteractiveTerminal != nil
 }
 
-func Project(row *proto.Session, managed bool, cards Cards, ownerQuestions int, mainDecisions bool) bool {
-	if ownerQuestions > 0 || mainDecisions {
+func Project(row *proto.Session, managed bool, cards Cards, mainDecisions bool) bool {
+	if mainDecisions {
 		row.OwnerNeedsYou = true
 		row.State = proto.StateNeedsYou
-		row.PendingInteractions += ownerQuestions
 		return true
 	}
 	if cards.OwnerOnly == 0 && InteractiveBlocked(*row) {

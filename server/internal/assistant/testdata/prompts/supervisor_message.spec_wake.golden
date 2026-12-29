@@ -1,7 +1,7 @@
 <persona-context kind="message-source" title="">
 {"kind":"system","author":"persona"}
 </persona-context>
-<persona-envelope>{"v":1,"id":"env_ffbd2a5562d1683533e8503fe398e9c5","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_example"],"args":{"count":"1"}}</persona-envelope>
+<persona-envelope>{"v":1,"id":"env_d1b59322bf07fe57b3a7265cabcde1cd","channel":"supervision","kind":"worker_supervise","level":"triage","todo_ids":["todo_example"],"args":{"count":"1"}}</persona-envelope>
 Persona · supervision: 1 of your to-do's tasks need you. This message is not from the user.
 
 1. Worker to-do “Check the staging read” (todo_example, signals=worker_stopped, worker_input)
@@ -11,7 +11,7 @@ Persona · supervision: 1 of your to-do's tasks need you. This message is not fr
 
 How to handle these signals:
 - `worker_stopped`: Answer in-scope questions now via agent_send. Escalate owner decisions via report_to_supervisor. Otherwise verify with task_review: open the delivered page if people will look at it, find the root cause behind a fix, and send back a feature dropped unasked. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
-- `worker_input`: Answer ordinary questions within scope. Use interaction_answer for options or agent_send for reports. Escalate owner-only cards via ask_escalate, other decisions via report_to_supervisor. Only the owner decides approvals, plans, terminal dialogs, production writes, deletion, spending, outreach or major design changes.
+- `worker_input`: Answer your worker via interaction_answer (card) or agent_send (report). For decisions beyond your authority, ask Main via ask_escalate or report_to_supervisor. Wait, then answer your worker yourself. Never ask the owner.
 
 Reply and write task_review summaries in Simplified Chinese.
 Stop on close. Await Main after escalation. Only ongoing work needs task_review(wait) or agent_send(next_check_in).

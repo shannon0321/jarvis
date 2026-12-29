@@ -1,6 +1,5 @@
-// Package askroute keeps the ask routes that must outlive a manager restart: which cards reached the owner through an
-// escalation, so that the owner's answer to one becomes its to-do's decision. The rest of a card's route is made again
-// from its to-do's supervisor when the card is restored (the assistant's restoreRoute).
+// Package askroute classifies task cards and reads the legacy escalation
+// records still needed to settle answers across a manager upgrade.
 package askroute
 
 import (
@@ -8,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"slices"
 	"sync"
 	"time"
 )
@@ -16,12 +14,8 @@ import (
 // StoreKey is the settings key the escalated cards are kept under.
 const StoreKey = "assistant.ask_routes"
 
-const (
-	// Keep bounds how long an escalated card is remembered unanswered (it expired, was cancelled or its node went).
-	Keep = 48 * time.Hour
-	// MaxKept bounds how many are kept: the newest stay.
-	MaxKept = 256
-)
+// Keep is the lifetime of an entry in the legacy book.
+const Keep = 48 * time.Hour
 
 // Store is the settings store the book is kept in.
 type Store interface {
@@ -111,26 +105,6 @@ func (b *Book) load(now time.Time) {
 	b.loaded = true
 }
 
-// prune drops the cards past Keep and those over MaxKept (the oldest). Under mu.
-func (b *Book) prune(now time.Time) {
-	for id, c := range b.cards {
-		if now.Sub(c.At) > Keep {
-			delete(b.cards, id)
-		}
-	}
-	if len(b.cards) <= MaxKept {
-		return
-	}
-	ids := make([]string, 0, len(b.cards))
-	for id := range b.cards {
-		ids = append(ids, id)
-	}
-	slices.SortFunc(ids, func(x, y string) int { return b.cards[y].At.Compare(b.cards[x].At) })
-	for _, id := range ids[MaxKept:] {
-		delete(b.cards, id)
-	}
-}
-
 // save writes the cards; called with mu not held, after a change.
 func (b *Book) save(doc state, ver uint64) {
 	b.wmu.Lock()
@@ -161,28 +135,6 @@ func maps(m map[string]Card) map[string]Card {
 	return out
 }
 
-// Escalate notes that the cards ids of to-do todo reached the owner at now.
-func (b *Book) Escalate(todo string, ids []string, now time.Time) {
-	if len(ids) == 0 {
-		return
-	}
-	b.mu.Lock()
-	b.load(now)
-	if b.cards == nil {
-		b.cards = map[string]Card{}
-	}
-	for _, id := range ids {
-		b.cards[id] = Card{Todo: todo, At: now}
-	}
-	b.prune(now)
-	doc, ver := b.snapshot()
-	loaded := b.loaded
-	b.mu.Unlock()
-	if loaded { // after a failed load the stored document is not known: writing now would replace it with the new entries alone
-		b.save(doc, ver)
-	}
-}
-
 // Take removes card id from the book and returns it; false when it was not escalated (or is forgotten).
 func (b *Book) Take(id string) (Card, bool) {
 	b.mu.Lock()
@@ -200,12 +152,4 @@ func (b *Book) Take(id string) (Card, bool) {
 		b.save(doc, ver)
 	}
 	return c, true
-}
-
-// Len is how many cards the book holds.
-func (b *Book) Len() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.load(time.Now())
-	return len(b.cards)
 }

@@ -381,10 +381,10 @@ func TestReworkDoesNotDisplaceAnOrdinaryQuestionWaitingOnTheOwner(t *testing.T) 
 	if report.IsError {
 		t.Fatal(resultText(report))
 	}
-	if _, err := runJSON(t, s, root.Origin, "ask_escalate", map[string]any{
-		"todo_id": task.ID, "reason": "Choose a release window", "recommend": "Friday", "options": []string{"Friday", "Monday"},
-	}); err != nil {
-		t.Fatal(err)
+	if res := s.mcpCall(ctx, "server", root.Origin, "decision_request", mustJSON(map[string]any{
+		"todo_id": task.ID, "question": "Choose a release window", "recommend": "Friday", "options": []string{"Friday", "Monday"},
+	}), true); res.IsError {
+		t.Fatal(resultText(res))
 	}
 	cards, err := s.decisions.List(ctx)
 	if err != nil || len(cards) != 1 || cards[0].Card.Title != "Choose a release window" {

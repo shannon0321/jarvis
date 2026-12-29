@@ -366,8 +366,7 @@ func (s *Service) agentTool(ctx context.Context, machine, session, name string, 
 }
 
 // reportToSupervisor turns agent machine/session's report into a signal for the supervisor of the task it works
-// for: in the next Supervision message (a block or a finish soon: they are urgent). A question is held while its Agent
-// goes on and raised at once when the Agent stops with it unanswered (later.go heldQuestions).
+// for: in the next Supervision message (a block or a finish soon: they are urgent). Questions and blocks are urgent. Progress only updates the task.
 func (s *Service) reportToSupervisor(ctx context.Context, machine, session string, args json.RawMessage, now time.Time) (res string, err error) {
 	var a struct {
 		Kind      string            `json:"kind"`
@@ -539,6 +538,7 @@ func (s *Service) reportNow(ctx context.Context, t Todo, machine, session, kind,
 				s.recordBriefCompletion(ctx, t, briefCompletionReport, now)
 			}
 		} else {
+			g.To = s.taskParent(t, s.canonical(machine), session, s.settings(ctx))
 			s.keepWorkerInput(ctx, g)
 			s.signal(g)
 		}

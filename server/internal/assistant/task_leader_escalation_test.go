@@ -274,41 +274,32 @@ func TestASupervisorsSendDoesNotRecordTheInstruction(t *testing.T) {
 	}
 }
 
-// Nobody above a worker can answer its approval, plan or terminal dialog, so its session needs the owner at once.
-func TestWorkerApprovalNeedsTheOwnerAtOnce(t *testing.T) {
+// Every managed card waits with the direct supervisor, including on replay.
+func TestManagedCardsNeverEnterOwnerAttention(t *testing.T) {
+	s, f, root, worker := escalatingLeader(t)
+	a, _ := workerAgent(worker)
 	for _, kind := range []string{proto.IxPermission, proto.IxPlan, proto.IxScreen} {
-		t.Run(kind, func(t *testing.T) {
-			s, f, root, worker := escalatingLeader(t)
-			a, ok := workerAgent(worker)
-			if !ok {
-				t.Fatal("missing worker")
-			}
-			ix := proto.Interaction{ID: "ix_worker_owner", Kind: kind, ToolName: "Bash",
-				MachineID: a.MachineID, SessionID: a.SessionID, CreatedAt: time.Now()}
-			if kind == proto.IxScreen {
-				ix.Dialog = &dialogwire.Dialog{Question: "Choose a profile?", Options: []dialogwire.Option{{Label: "Local"}, {Label: "Remote"}}}
-			}
-			s.fleet.mu.Lock()
-			s.ixMapLocked()[ix.ID] = &pending{ix: ix, done: make(chan proto.Resolution, 1)}
-			s.fleet.mu.Unlock()
-			s.announce(ix)
-			rows := []proto.Session{{MachineID: a.MachineID, SessionID: a.SessionID, State: proto.StateNeedsYou, PendingInteractions: 1}}
-			s.projectOwnerAttention(a.MachineID, rows, true)
-			if rows[0].State != proto.StateNeedsYou || rows[0].PendingInteractions != 1 {
-				t.Fatalf("the worker does not need the owner: %+v", rows[0])
-			}
-			waitFor(t, "the owner's push", func() bool { return len(f.pushed()) == 1 })
-			if got := f.pushed()[0]; got.Interaction == nil || got.Interaction.ID != ix.ID {
-				t.Fatalf("wrong card: %+v", got)
-			}
-			if len(s.waitingCards(worker.ID, "")) != 0 || len(s.heldAsks(worker.ID, root.Origin)) != 0 {
-				t.Fatal("a conversation holds a card it cannot answer")
-			}
-		})
+		ix := proto.Interaction{ID: "ix_" + kind, Kind: kind, ToolName: "Bash",
+			MachineID: a.MachineID, SessionID: a.SessionID, CreatedAt: time.Now()}
+		if kind == proto.IxScreen {
+			ix.Dialog = &dialogwire.Dialog{Question: "Choose a profile?", Options: []dialogwire.Option{{Label: "Local"}, {Label: "Remote"}}}
+		}
+		s.fleet.mu.Lock()
+		s.ixMapLocked()[ix.ID] = &pending{ix: ix, done: make(chan proto.Resolution, 1)}
+		s.fleet.mu.Unlock()
+		s.announce(ix)
+		rows := []proto.Session{{MachineID: a.MachineID, SessionID: a.SessionID, State: proto.StateNeedsYou, PendingInteractions: 1}}
+		s.projectOwnerAttention(a.MachineID, rows, true)
+		if rows[0].State == proto.StateNeedsYou || rows[0].PendingInteractions != 0 || len(f.pushed()) != 0 {
+			t.Fatalf("%s reached the owner: %+v", kind, rows[0])
+		}
+		if _, ok := s.routedTo(ix.ID, worker.Supervision.Supervisor); !ok || len(s.heldAsks(worker.ID, root.Origin)) != 0 {
+			t.Fatalf("%s has the wrong holder", kind)
+		}
 	}
 }
 
-func TestWorkerQuestionStaysWithAIUntilMainHandsItToTheOwner(t *testing.T) {
+func TestEscalationLeavesTheWorkerCardWithItsSupervisor(t *testing.T) {
 	s, f, root, worker := escalatingLeader(t)
 	a, ok := workerAgent(worker)
 	if !ok {
@@ -335,31 +326,27 @@ func TestWorkerQuestionStaysWithAIUntilMainHandsItToTheOwner(t *testing.T) {
 	if r := row(); r.State == proto.StateNeedsYou || len(f.pushed()) != 0 {
 		t.Fatalf("an out-of-order release reached the owner: %+v", r)
 	}
-	res := leaderCall(s, "ask_escalate", args)
-	if res.IsError || !strings.Contains(resultText(res), "main conversation") {
-		t.Fatalf("forward: %s", resultText(res))
+	if res := leaderCall(s, "ask_escalate", args); res.IsError {
+		t.Fatal(resultText(res))
 	}
-	if asks := s.heldAsks(worker.ID, root.Origin); len(asks) != 1 || asks[0].ID != ix.ID {
-		t.Fatalf("held at Main: %+v", asks)
+	if _, err := runJSON(t, s, root.Origin, "ask_escalate", args); err == nil {
+		t.Fatal("Main transferred a worker card")
 	}
-	if r := row(); r.State == proto.StateNeedsYou || len(f.pushed()) != 0 {
-		t.Fatalf("forwarding reached the owner: %+v", r)
-	}
-	if _, err := runJSON(t, s, root.Origin, "ask_escalate", args); err != nil {
-		t.Fatal(err)
+	if _, ok := s.routedTo(ix.ID, worker.Supervision.Supervisor); !ok || len(s.heldAsks(worker.ID, root.Origin)) != 0 {
+		t.Fatal("escalation transferred authority")
 	}
 	main := []proto.Session{{MachineID: "server", SessionID: root.Origin, State: proto.StateIdle, Assistant: true}}
 	s.projectOwnerAttention("server", main, true)
-	if !main[0].OwnerNeedsYou || main[0].PendingInteractions != 1 {
-		t.Fatalf("Main did not acquire the owner's card: %+v", main[0])
+	if main[0].OwnerNeedsYou || main[0].PendingInteractions != 0 || len(f.pushed()) != 0 {
+		t.Fatalf("escalation leaked the card: %+v", main[0])
 	}
-	waitFor(t, "the explicit owner notification", func() bool { return len(f.pushed()) == 1 })
-	if pushed := f.pushed()[0]; pushed.Interaction == nil || pushed.Interaction.ID != ix.ID || pushed.SessionID != root.Origin {
-		t.Fatalf("wrong card or recipient: %+v", pushed)
+	s.sendDigest(t.Context())
+	if got := f.noticesTo(root.Origin); len(got) != 1 || !strings.Contains(got[0], "Pick the rollout order") || strings.Contains(got[0], ix.ID) {
+		t.Fatalf("Main should receive the report alone: %q", got)
 	}
 }
 
-func TestMainNativeQuestionCreatesAndClearsOwnerAttentionForTheReportedTask(t *testing.T) {
+func TestMainUsesADecisionForTheReportedTask(t *testing.T) {
 	s, f, root, _ := escalatingLeader(t)
 	escalate(t, s, "question", "Choose a rollout")
 	s.sendDigest(t.Context())
@@ -367,33 +354,8 @@ func TestMainNativeQuestionCreatesAndClearsOwnerAttentionForTheReportedTask(t *t
 		t.Fatalf("Main has not received the reported task: %q", got)
 	}
 	ix := testNativeQuestion(t, "server", root.Origin, "", askUserArgs)
-	done := make(chan proto.Resolution, 1)
-	go func() {
-		answer, err := s.nativeQuestion(t.Context(), ix)
-		if err != nil {
-			t.Error(err)
-		}
-		done <- answer
-	}()
-	waitFor(t, "Main's native question", func() bool { return len(f.pushed()) == 1 })
-	mainNeedsYou := func() bool {
-		main := []proto.Session{{MachineID: "server", SessionID: root.Origin, State: proto.StateIdle, Assistant: true}}
-		s.projectOwnerAttention("server", main, true)
-		return main[0].OwnerNeedsYou
-	}
-	taskSection := func() any { return listedTodos(t, s)[root.ID]["view"].(map[string]any)["section"] }
-	if !mainNeedsYou() || taskSection() != assistantwire.TodoListSectionNeedsYou {
-		t.Fatalf("Main's question did not reach owner attention: Main=%v section=%v", mainNeedsYou(), taskSection())
-	}
-	q := ix.Questions[0]
-	if err := s.resolveAnswer(t.Context(), ix.ID, proto.Resolution{Answers: map[string]string{q.Question: q.Options[0].Label}}, true, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if answer := nativeQuestionResult(t, done); answer.Answers[q.Question] != q.Options[0].Label {
-		t.Fatalf("incorrect runtime answer: %+v", answer)
-	}
-	if mainNeedsYou() || taskSection() == assistantwire.TodoListSectionNeedsYou {
-		t.Fatalf("answered question still has owner attention: Main=%v section=%v", mainNeedsYou(), taskSection())
+	if _, err := s.nativeQuestion(t.Context(), ix); err == nil || !strings.Contains(err.Error(), "decision_request") || len(f.pushed()) != 0 {
+		t.Fatalf("native bypass: %v", err)
 	}
 }
 

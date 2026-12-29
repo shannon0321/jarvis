@@ -266,9 +266,6 @@ func (s *Service) FleetUp(ctx context.Context) {
 	s.fleet.sent, s.fleet.archived = nil, nil
 	s.fleet.sentMu.Unlock()
 	cards := s.pendingInteractions()
-	for i := range cards {
-		cards[i] = s.ownerCard(cards[i])
-	}
 	s.hub.Tell(assistantwire.EventFleetInteractions, assistantwire.FleetInteractions{Interactions: cards})
 	for _, m := range s.fleetMachines() {
 		s.publishSessions(m.ID)

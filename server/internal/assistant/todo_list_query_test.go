@@ -152,90 +152,55 @@ func TestTodoListAnswersWhatIsUnfinishedFromLastWeek(t *testing.T) {
 	}
 }
 
-// A supervisor's open question reaches Main as a report, which no card carries. Main's ask_escalate puts it in the
-// owner's queue with its options instead of refusing; the owner's answer is kept on the task, ends the question and
-// wakes the supervisor with it, and the task lists as waiting on the owner meanwhile.
-func TestAskEscalateQueuesAnOpenQuestionThatNoCardCarries(t *testing.T) {
+// A supervisor's report remains internal. Only a separate question from Main
+// enters the owner's queue and only Main receives its answer.
+func TestMainOwnsDecisionsAboutSupervisorReports(t *testing.T) {
 	s, f, root, _ := escalatingLeader(t)
 	ctx := t.Context()
-	question := "Ship the release on Friday, or wait for the security audit?"
+	question := "Which release window?"
 	escalate(t, s, "question", question)
-	args := map[string]any{"todo_id": root.ID, "reason": "The release date is the owner's call", "recommend": "2",
-		"options": []string{"Ship on Friday", "Wait for the audit"}}
-	out, err := runJSON(t, s, "conv1", "ask_escalate", args)
-	if err != nil || !strings.Contains(out, "went to the owner's Needs you list as odc_") || !strings.Contains(out, "Don't wait for it") {
-		t.Fatalf("ask_escalate: %q %v", out, err)
+	escalate(t, s, "progress", "Continuing tests")
+	s.sendDigest(ctx)
+	if got := f.noticesTo(root.Origin); len(got) != 1 || !strings.Contains(got[0], question) {
+		t.Fatalf("the question was lost: %q", got)
 	}
-	list, err := s.decisions.List(ctx)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("queue: %+v %v", list, err)
+	args := map[string]any{"todo_id": root.ID, "reason": question, "recommend": "Friday"}
+	if _, err := runJSON(t, s, root.Origin, "ask_escalate", args); err == nil {
+		t.Fatal("Main forwarded the supervisor's report")
 	}
-	d := list[0]
-	if d.Source != decisions.InternalSource || d.TodoID != root.ID || d.State != decisions.StatePending || d.Card.Title != "The release date is the owner's call" ||
-		d.Card.Summary != question || d.Card.Recommend != "o2" || len(d.Card.Actions) != 2 {
-		t.Fatalf("queued: %+v", d)
+	if res := leaderCall(s, "ask_escalate", args); !res.IsError {
+		t.Fatal("a supervisor escalated a nonexistent worker card")
 	}
-	if again, err := runJSON(t, s, "conv1", "ask_escalate", args); err != nil || !strings.Contains(again, "is refreshed") {
-		t.Fatalf("asking again: %q %v", again, err)
+	if list, _ := s.decisions.List(ctx); len(list) != 0 {
+		t.Fatalf("unexpected owner cards: %+v", list)
+	}
+	request := decisions.RequestArgs{TodoID: root.ID, Question: "Ship on Friday or after the audit?", Context: question, Options: []string{"Friday", "After the audit"}, Recommend: "2"}
+	result, err := s.decisions.Request(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := result.Decision
+	if again, err := s.decisions.Request(ctx, request); err != nil || again.Decision.ID != d.ID || d.Card.Recommend != "o2" || d.Card.Summary != question {
+		t.Fatalf("question refresh: %+v %v", again, err)
 	}
 	if waiting, _ := s.listToolTodos(ctx, json.RawMessage(`{"needs_owner":true}`), ""); !strings.Contains(waiting, root.ID) ||
 		!strings.Contains(waiting, "needs owner: decision, question") {
 		t.Fatalf("the task does not list as waiting on the owner: %s", waiting)
 	}
-
-	if _, err := s.decisions.Resolve(ctx, decisions.ResolveRequest{ID: d.ID, ActionID: "o2", Note: "the audit ends Tuesday", ExpectedStateHash: d.StateHash}); err != nil {
+	if _, err := s.decisions.Resolve(ctx, decisions.ResolveRequest{ID: d.ID, ActionID: "o2", Note: "on Tuesday", ExpectedStateHash: d.StateHash}); err != nil {
 		t.Fatal(err)
 	}
 	s.decisions.Deliver(ctx)
-	waitFor(t, "the supervisor's wake", func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		for _, a := range f.sentOnce {
-			text, _ := a["text"].(string)
-			if a["session_id"] == "s1" && strings.Contains(text, "answer=Wait for the audit note=the audit ends Tuesday") &&
-				strings.Contains(text, "kept as a decision of "+root.ID) {
-				return true
-			}
-		}
-		return false
-	})
-	kept, err := s.todoDB().ListTodoDecisions(ctx, root.ID, false)
-	if err != nil || len(kept) != 1 || kept[0].Source != managerstore.DecisionManual || kept[0].SourceMessage != d.ID ||
-		kept[0].Choice != "Wait for the audit (the audit ends Tuesday)" || kept[0].Question != "The release date is the owner's call" {
-		t.Fatalf("kept: %+v %v", kept, err)
+	s.decisions.Deliver(ctx)
+	kept, err := s.todoDB().ListTodoDecisions(ctx, root.ID, true)
+	if err != nil || len(kept) != 1 || kept[0].Source != managerstore.DecisionManual || kept[0].SourceMessage != d.ID || kept[0].Choice != "After the audit (on Tuesday)" || kept[0].Question != request.Question {
+		t.Fatalf("decision record: %+v %v", kept, err)
 	}
 	if e := todoNow(s, root.ID).Supervision.Escalation; e != nil {
-		t.Fatalf("the owner's answer left the question open: %+v", e)
+		t.Fatalf("question still open: %+v", e)
 	}
-	for _, text := range f.noticesTo("conv1") {
-		if strings.Contains(text, "<persona-decision />") {
-			t.Fatalf("the answer was relayed through the main conversation: %q", text)
-		}
-	}
-	s.decisions.Deliver(ctx)
-	if kept, _ := s.todoDB().ListTodoDecisions(ctx, root.ID, true); len(kept) != 1 {
-		t.Fatalf("a second delivery kept the answer again: %+v", kept)
-	}
-}
-
-// Without a card and without an open question, ask_escalate refuses as before; and only Main hands a question to the
-// owner's queue: the supervisor's own call still refuses.
-func TestAskEscalateWithNothingToHandOverRefusesAsBefore(t *testing.T) {
-	s, _, root, _ := escalatingLeader(t)
-	args := map[string]any{"todo_id": root.ID, "reason": "Owner approval required", "recommend": "Approve"}
-	if _, err := runJSON(t, s, "conv1", "ask_escalate", args); err == nil || !strings.Contains(err.Error(), "has no card waiting that the user has not been told of") {
-		t.Fatalf("no card, no question: %v", err)
-	}
-	escalate(t, s, "question", "Approve the scope?")
-	if res := leaderCall(s, "ask_escalate", args); !res.IsError || !strings.Contains(resultText(res), "has no card waiting") {
-		t.Fatalf("the supervisor's own call: %s", resultText(res))
-	}
-	if list, _ := s.decisions.List(t.Context()); len(list) != 0 {
-		t.Fatalf("queued without Main: %+v", list)
-	}
-	if _, err := runJSON(t, s, "conv1", "ask_escalate", map[string]any{"todo_id": root.ID, "reason": "Approve the scope?"}); err == nil ||
-		!strings.Contains(err.Error(), "options must hold 1 to 4 answers") {
-		t.Fatalf("no options and no recommendation: %v", err)
+	if got := f.noticesTo(root.Origin); len(got) != 2 || !strings.Contains(got[1], "answer=After the audit note=on Tuesday") {
+		t.Fatalf("Main got %q", got)
 	}
 }
 

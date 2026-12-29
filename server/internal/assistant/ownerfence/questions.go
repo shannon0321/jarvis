@@ -41,7 +41,7 @@ func QuestionAnswerText(r proto.Resolution) string {
 // optionLabel). A multi-select takes several labels and becomes the app's own form, "A, B".
 // A question without options takes a nonempty string.
 func InteractionAnswers(ix proto.Interaction, args json.RawMessage) (map[string]string, error) {
-	if ix.Kind != proto.IxQuestion || ix.Secret || len(ix.Fields) != 0 || ix.Elicitation != nil || ix.Reversible != nil && !*ix.Reversible {
+	if ix.Kind != proto.IxQuestion || ix.Secret || len(ix.Fields) != 0 || ix.Elicitation != nil || ix.Reversible != nil && !*ix.Reversible && !ix.SupervisorPending {
 		return nil, errors.New("only the owner can answer this card")
 	}
 	var raw map[string]json.RawMessage

@@ -49,7 +49,7 @@ func TestAWaitOnMainOrTheOwnerIsRefusedWithWhatToDo(t *testing.T) {
 		why      string
 	}{{"", "its source is a Persona page"}, {"todo_root", "your open question to Main or the owner; see open_question in todo_get todo_root"}} {
 		msg := WaitRefused("todo_1", tc.question, true).Error()
-		for _, want := range []string{"task todo_1", tc.why, "not an outside wait", "arrives as a message", "native question tool", "a PR, CI, a third party or a date"} {
+		for _, want := range []string{"task todo_1", tc.why, "not an outside wait", "arrives as a message", "decision_request", "a PR, CI, a third party or a date"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("the supervisor's refusal %q lacks %q", msg, want)
 			}
@@ -87,7 +87,7 @@ func TestOnlyTheCloseoutSupervisorsQuestionIsFencedWhileMainDecides(t *testing.T
 		t.Fatal("the closeout supervisor's question was admitted while Main decides")
 	}
 	for _, want := range []string{"question is refused", "task todo_1 awaits Main's closeout", "would block that acceptance",
-		"report_to_supervisor kind progress", "submit again", "native question tool"} {
+		"report_to_supervisor kind progress", "submit again", "decision_request"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q lacks %q", err, want)
 		}

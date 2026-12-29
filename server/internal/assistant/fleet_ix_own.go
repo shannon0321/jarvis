@@ -36,7 +36,7 @@ func (s *Service) answerQuestion(ctx context.Context, machine, session, id strin
 	return true, nil
 }
 
-// answerApproval resolves permission request id of machine's session as the main conversation decided for the user
+// answerApproval applies the direct supervisor’s decision on an Agent permission or plan
 // (assistantwire.ApprovalAllow…), with why; false when it is no longer pending. Only a card a node raised for its agent's
 // own call: the manager's own confirmations count no yes but the user's, and would end as if nobody had answered.
 func (s *Service) answerApproval(ctx context.Context, machine, session, id, decision, reason string) (bool, error) {
@@ -51,7 +51,7 @@ func (s *Service) answerApproval(ctx context.Context, machine, session, id, deci
 	if ix.MachineID != machine || ix.SessionID != session {
 		return false, fmt.Errorf("interaction %s is not machine=%s session_id=%s's", id, machine, session)
 	}
-	if !agentAsks || reservedCard(ix) || !askroute.MainMayAnswer(ix) {
+	if !agentAsks || reservedCard(ix) || !askroute.MayDecide(ix) {
 		return false, fmt.Errorf("interaction %s is a confirmation only the user can give in the app", id)
 	}
 	if ownerfence.ApprovalLabel(decision) == "" {
@@ -59,7 +59,12 @@ func (s *Service) answerApproval(ctx context.Context, machine, session, id, deci
 	}
 	allow := decision != assistantwire.ApprovalDeny
 	r := proto.Resolution{Allow: &allow, Always: decision == assistantwire.ApprovalAlways, AnsweredBy: proto.AnsweredByAssistant, Reason: reason}
-	if !allow {
+	if ix.Kind == proto.IxPlan {
+		r.Allow, r.Approve = nil, &allow
+		if !allow {
+			r.Feedback = reason
+		}
+	} else if !allow {
 		r.Message = reason // the agent hears why
 	}
 	if err := s.resolveAnswer(ctx, id, r, true, nil, nil); err != nil {

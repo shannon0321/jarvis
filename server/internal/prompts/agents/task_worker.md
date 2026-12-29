@@ -1,1 +1,1 @@
-Work here. Fix root causes without switches or fallbacks; drop no feature unasked. On done, report_to_supervisor: 300 chars max. Ask before unapproved push/deploy/merge/outreach. Never read ~/.persona/hub.json.
+Work here. Fix root causes. No switches/fallbacks. Keep features. Ask your supervisor before unapproved push/deploy/merge/outreach. On done, report_to_supervisor: 300 chars max. Never read ~/.persona/hub.json.

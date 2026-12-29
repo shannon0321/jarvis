@@ -43,6 +43,15 @@ Keep the local MCP endpoint stable across controller replacement. Authenticate t
 
 Persist the supervision event identity separately from its presentation envelope. Allocate one delivery ID for the event and target binding. A retry preserves this ID. A review commits its effect, processed-event records, and next check atomically. A repeated observation of the same native occurrence preserves its time and event identity. Only authoritative terminal evidence can release or reassign a supervisor. A supervisor keeps its role when the last worker leaves. Worker stops and faults cannot target their sender. Suppress a repeated quiet turn only after confirmed delivery to the same binding with unchanged input and review facts.
 
+### Decision authority
+
+The verified session kind and current task assignment determine one parent (`assistant/sessioncap`).
+Workers, reviewers and collaborators answer to their assigned Supervisor, or to Main on a directly supervised task.
+Supervisors answer to Main. Only Main asks the owner about supervised work. The decision resumes Main and each
+parent answers its own child. Reject a different caller at claim, even on timeout, replay or a quoted owner message.
+Standalone interactive sessions keep direct owner cards. Secret entry and authenticated system confirmations
+remain owner operations.
+
 ### To-do lifecycle
 
 A to-do is open or closed. Accepted and cancelled are ways to be closed, never positions of an open one. Every close is

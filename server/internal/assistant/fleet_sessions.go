@@ -663,8 +663,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	s.settleClosedTaskGoals(machine, list)
 	for i := range list {
 		if list[i].IsSupervisor() && ownerQuestions[list[i].SessionID] || ownerCards[list[i].SessionID] {
-			// The owner receives the supervisor's question even on a quiet task, and an approval, which waits on nobody
-			// else: every "Needs you" leaves a quiet row out.
+			// Keep protected owner actions visible on quiet tasks.
 			list[i].Quiet = false
 		}
 		// The todos' alone, stripped before push to client (#762).

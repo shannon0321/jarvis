@@ -46,7 +46,7 @@ func attached(m *memory) *Book {
 func TestEscalatedCardsSurviveARestartAndAreTakenOnce(t *testing.T) {
 	m := &memory{}
 	now := time.Now()
-	attached(m).Escalate("todo1", []string{"ix1", "ix2"}, now)
+	_ = m.PutSetting(t.Context(), StoreKey, state{Cards: map[string]Card{"ix1": {Todo: "todo1", At: now}, "ix2": {Todo: "todo1", At: now}}})
 	b := attached(m)
 	if c, ok := b.Take("ix1"); !ok || c.Todo != "todo1" {
 		t.Fatalf("the escalation was forgotten: %+v %v", c, ok)
@@ -62,19 +62,12 @@ func TestEscalatedCardsSurviveARestartAndAreTakenOnce(t *testing.T) {
 	}
 }
 
-func TestOldCardsAreDroppedAtLoadAndTheBookIsBounded(t *testing.T) {
+func TestOldCardsAreDroppedAtLoad(t *testing.T) {
 	m := &memory{}
 	_ = m.PutSetting(context.Background(), StoreKey, state{Cards: map[string]Card{"old": {Todo: "t", At: time.Now().Add(-Keep - time.Hour)}}})
 	b := attached(m)
 	if _, ok := b.Take("old"); ok {
 		t.Fatal("a card past its window was loaded")
-	}
-	now := time.Now()
-	for i := range MaxKept + 10 {
-		b.Escalate("t", []string{string(rune('a'+i%26)) + string(rune('a'+i/26%26)) + string(rune('a'+i/676))}, now.Add(time.Duration(i)*time.Second))
-	}
-	if n := b.Len(); n > MaxKept {
-		t.Fatalf("%d cards kept", n)
 	}
 }
 
@@ -102,15 +95,15 @@ func (f *flaky) PutSetting(ctx context.Context, key string, v any) error {
 	return f.memory.PutSetting(ctx, key, v)
 }
 
-// A load that failed leaves the stored document alone: a save then would replace it with the new entries only.
+// A failed read leaves the stored document intact for recovery.
 func TestASaveAfterAFailedLoadDoesNotReplaceTheStoredDocument(t *testing.T) {
 	f := &flaky{}
 	now := time.Now()
-	attached(&f.memory).Escalate("todo1", []string{"old"}, now)
+	_ = f.memory.PutSetting(t.Context(), StoreKey, state{Cards: map[string]Card{"old": {Todo: "todo1", At: now}}})
 	f.failGet = errors.New("store away")
 	var b Book
 	b.Attach(func() Store { return f }, nil)
-	b.Escalate("todo2", []string{"new"}, now)
+	b.Take("old")
 	if f.puts != 0 {
 		t.Fatalf("%d writes: the second book saved after its load failed", f.puts)
 	}
@@ -121,18 +114,15 @@ func TestASaveAfterAFailedLoadDoesNotReplaceTheStoredDocument(t *testing.T) {
 	if c, ok := b.Take("old"); !ok || c.Todo != "todo1" {
 		t.Fatalf("the stored card was lost: %+v %v", c, ok)
 	}
-	if c, ok := b.Take("new"); !ok || c.Todo != "todo2" {
-		t.Fatalf("the card made meanwhile was lost: %+v %v", c, ok)
-	}
 }
 
-func TestACorruptDocumentIsTreatedAsAbsentAndOverwritten(t *testing.T) {
+func TestACorruptLegacyDocumentIsReportedOnce(t *testing.T) {
 	m := &memory{vals: map[string][]byte{StoreKey: []byte("{not json")}}
 	var logged int
 	var b Book
 	b.Attach(func() Store { return m }, func(string, ...any) { logged++ })
-	b.Escalate("todo1", []string{"ix1"}, time.Now())
-	if c, ok := attached(m).Take("ix1"); !ok || c.Todo != "todo1" || logged != 1 {
-		t.Fatalf("the corrupt document was not replaced: %+v %v, logged %d", c, ok, logged)
+	b.Take("ix1")
+	if _, ok := b.Take("ix1"); ok || logged != 1 {
+		t.Fatalf("corrupt legacy record: ok=%t logs=%d", ok, logged)
 	}
 }

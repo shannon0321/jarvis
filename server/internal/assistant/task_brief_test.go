@@ -352,7 +352,7 @@ func TestTaskScopeIsLogged(t *testing.T) {
 		t.Fatalf("new criteria without their effects: %s", got)
 	}
 	risky["effects"] = []string{"deploy-production"}
-	if got, isErr := tool(t, s, "todo_update", risky); !isErr || !strings.Contains(got, "only the owner may allow (deploy-production)") || !strings.Contains(got, "native question tool") {
+	if got, isErr := tool(t, s, "todo_update", risky); !isErr || !strings.Contains(got, "only the owner may allow (deploy-production)") || !strings.Contains(got, "decision_request") {
 		t.Fatalf("a risky change after a supervision message: %s", got)
 	}
 	if b, _ := s.briefOfTodo(todo.ID); len(b.Log) != 2 || len(b.Criteria) != 1 {

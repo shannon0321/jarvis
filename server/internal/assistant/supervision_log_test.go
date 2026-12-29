@@ -473,7 +473,7 @@ func TestATaskOpenedAgainDoesNotRestOnAnOldGap(t *testing.T) {
 	}
 }
 
-// Main hands a worker's question to the owner and sets its next look in the same turn. What is told is the question.
+// Main asks its own question and sets its next look in the same turn. What is told is the question.
 func TestAQuestionKeepsItsWordsBesideALook(t *testing.T) {
 	s, f, todo, w := zeroStallTask(t)
 	f.setSessions(w.MachineID, workerRow(w, proto.StatusBlocked, time.Now()))
@@ -484,12 +484,12 @@ func TestAQuestionKeepsItsWordsBesideALook(t *testing.T) {
 	s.fleet.mu.Unlock()
 	s.announce(ix)
 	supervisionTurn(t, s, todo.ID, time.Now().UTC(), func() {
-		if _, err := runJSON(t, s, "conv1", "ask_escalate", map[string]any{"todo_id": todo.ID, "reason": "先上哪个地区要你定", "recommend": "East"}); err != nil {
-			t.Fatal(err)
+		if res := s.mcpCall(t.Context(), "server", "conv1", "decision_request", mustJSON(map[string]any{"todo_id": todo.ID, "question": "Which region first?", "options": []string{"East", "West"}, "recommend": "East"}), true); res.IsError {
+			t.Fatal(resultText(res))
 		}
 		look(t, s, todo.ID, "在等答复，45 分钟后再看")
 	}, sigWorkerInput)
-	if log := itemLog(t, s, todo.ID).Log; len(log) != 1 || log[0].Kind != assistantwire.TodoVerdictKindEscalated || log[0].Says != "先上哪个地区要你定" {
+	if log := itemLog(t, s, todo.ID).Log; len(log) != 1 || log[0].Kind != assistantwire.TodoVerdictKindEscalated || log[0].Says != "Which region first?" {
 		t.Fatalf("log = %+v", log)
 	}
 }

@@ -135,7 +135,7 @@ func (s *Service) projectOwnerAttention(machine string, list []proto.Session, in
 		mainID, mainMachine = cfg.Main, s.canonical(cfg.mainRouteMachine())
 	}
 	var managed map[string]bool
-	mainDecision, decidedAt := "", time.Time{}
+
 	todoRead := s.todos.Read()
 	for _, t := range todoRead.Entries() {
 		if t.Supervision == nil || t.DoneAt != nil {
@@ -155,20 +155,16 @@ func (s *Service) projectOwnerAttention(machine string, list []proto.Session, in
 		return
 	}
 	cards := make(map[string]ownerattention.Cards)
-	mainCards, transferred := 0, 0
+	mainCards := 0
 	s.fleet.mu.Lock()
 	for _, p := range s.fleet.interactions {
 		if p.claimed {
 			continue
 		}
-		if machine == mainMachine && mainID != "" && p.ownerMain.SessionID == mainID && p.ownerMain.MachineID == machine {
-			mainCards++
-			transferred++
-		}
 		if p.ix.MachineID == machine {
 			sid := p.ix.SessionID
 			c := cards[sid]
-			if p.route != nil || !p.told && routable(p.ix) || p.ownerMain.SessionID != "" {
+			if p.route != nil || !p.told && routable(p.ix) {
 				c.Questions++
 			} else {
 				c.OwnerOnly++
@@ -184,28 +180,14 @@ func (s *Service) projectOwnerAttention(machine string, list []proto.Session, in
 	for i := range list {
 		row := &list[i]
 		if machine == mainMachine && row.SessionID == mainID {
-			changed = ownerattention.Project(row, false, cards[row.SessionID], transferred, mainDecision != "" || mainCards > 0) || changed
-			if mainDecision != "" && mainCards == 0 {
-				row.AttentionReason, row.StateSince = mainDecision, decidedAt
-			}
+			changed = ownerattention.Project(row, false, cards[row.SessionID], mainCards > 0) || changed
 		} else {
 			c := cards[row.SessionID]
 			c.OwnerError = workerror.RecoverableBy(row.TurnErrorKind, row.TurnError) == workerror.RecoverOwner
-			changed = ownerattention.Project(row, managed[row.SessionID], c, 0, false) || changed
+			changed = ownerattention.Project(row, managed[row.SessionID], c, false) || changed
 		}
 	}
 	if changed {
 		foldSessions(list, nil).Apply(list)
 	}
-}
-
-func (s *Service) ownerCard(ix proto.Interaction) proto.Interaction {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	if p := s.fleet.interactions[ix.ID]; p != nil && p.ownerMain.SessionID != "" {
-		ix.MachineID, ix.SessionID = p.ownerMain.MachineID, p.ownerMain.SessionID
-		ix.SessionTitle = "Persona"
-		ix.FoldedUnder, ix.FoldedAs, ix.FoldedSide = "", "", ""
-	}
-	return ix
 }

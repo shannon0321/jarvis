@@ -43,24 +43,11 @@ Sort priority of a folded row or tab (which agent it speaks for and which pane i
 
 #### Supervised questions
 
-A worker's ordinary question first goes to the supervisor assigned to its open task. A
-`supervisor_pending` question is still answerable in the worker's chat. It stays out of
-the owner's attention list, its counts and reply reminders. A slow supervisor hands the
-question to the main conversation for supervision. The owner sees it only after an
-explicit escalation.
-
-An escalated card appears in the main conversation and keeps its original interaction ID.
-The answer still goes to the worker that is waiting for it. The main conversation
-carries `owner_needs_you` while it has an actionable question or an escalated task decision.
-A manually run Agent's questions and approvals that require the owner remain actionable.
-
-#### Permission requests
-
-An agent's permission request goes to the owner at once, whoever supervises it: Needs you and the agent's own chat both
-draw it. The main conversation may allow or deny it for the owner with `interaction_answer`; a supervisor or a worker may
-not. Left to the owner alone: a request of the main conversation itself or of another assistant conversation, a hook
-rule's `ask_owner`, a card that takes a password or a form, connections, credentials, and the confirmations Persona's own
-tools ask for.
+A managed question, permission, plan or safe terminal choice belongs to the direct supervisor.
+Reject an answer from another level. A supervisor asks Main for a ruling and keeps the card.
+Main asks the owner a separate decision, then answers its direct report. Held cards stay out
+of owner counts, trays and reminders. Standalone interactive sessions keep their owner cards.
+Secret fields, credentials and protected system confirmations require their own trusted UI.
 
 ## Awaiting your reply
 

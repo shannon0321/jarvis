@@ -370,12 +370,12 @@ func TestTaskLeaderListRefreshesAfterItsLink(t *testing.T) {
 
 // The messages the leader and its workers are given.
 func TestTaskLeaderMessages(t *testing.T) {
-	for _, want := range []string{"Supervise this to-do", "Main assigns work", "agent_read", "agent_send", "todo_get", "task_review", "Owner-only goes to Main via ask_escalate"} {
+	for _, want := range []string{"Supervise this to-do", "Main assigns work", "agent_read", "agent_send", "todo_get", "task_review", "Ask Main alone via ask_escalate"} {
 		if !strings.Contains(prompts.RenderTaskLeader(prompts.TaskLeader{Language: "English"}), want) {
 			t.Errorf("the leader's brief lacks %q", want)
 		}
 	}
-	for _, want := range []string{"Work here", "report_to_supervisor", "Fix root causes", "drop no feature unasked", "Ask before unapproved push/deploy/merge/outreach"} {
+	for _, want := range []string{"Work here", "report_to_supervisor", "Fix root causes", "Keep features", "Ask your supervisor before unapproved push/deploy/merge/outreach"} {
 		if !strings.Contains(prompts.RenderTaskWorker(), want) {
 			t.Errorf("the worker's brief lacks %q", want)
 		}
@@ -1206,8 +1206,8 @@ func TestLeaderSendRequiresFreshObservationAfterDirectOwnerInput(t *testing.T) {
 	}
 }
 
-// A worker's approval is the owner's at once: no conversation above it can answer one, so none may hold it.
-func TestManagedApprovalReachesTheOwnerAtOnce(t *testing.T) {
+// A hook cannot send an assigned worker's approval around its supervisor.
+func TestManagedApprovalStaysWithItsSupervisor(t *testing.T) {
 	for _, route := range []string{"", "ask_supervisor", "ask_owner"} {
 		t.Run(route, func(t *testing.T) {
 			s, f, id := leaderDecisionFixture(t)
@@ -1222,10 +1222,9 @@ func TestManagedApprovalReachesTheOwnerAtOnce(t *testing.T) {
 			s.fleet.mu.Unlock()
 			s.announce(ix)
 			card, ok := s.pendingIx(ix.ID)
-			if !ok || card.SupervisorPending || card.Delegating || len(s.heldAsks(id, "box/s1")) != 0 {
+			if !ok || !card.SupervisorPending || !card.Delegating || len(s.heldAsks(id, "box/s1")) != 1 || len(f.pushed()) != 0 {
 				t.Fatalf("approval route %q produced %+v", route, card)
 			}
-			waitFor(t, "the owner's push", func() bool { return len(f.pushed()) == 1 })
 		})
 	}
 }

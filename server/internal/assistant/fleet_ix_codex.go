@@ -133,7 +133,9 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 	for _, ix := range added {
 		s.record(ix)
 		if quiet[ix.ID] {
-			s.show(ix)
+			if !s.routeAsk(context.Background(), ix) {
+				s.show(ix)
+			}
 		} else {
 			s.announce(ix)
 		}
@@ -182,7 +184,7 @@ func (s *Service) codexPending(machine string, ix proto.Interaction) *pending {
 				m[ix.ID] = p
 			}
 			s.fleet.mu.Unlock()
-			s.show(ix)
+			s.show(p.ix)
 		}
 		return err
 	}

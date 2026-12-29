@@ -10,13 +10,12 @@ Use `decision_request` (Main only) to place a non-blocking decision card on the 
 
 ## When to use
 
-- When only the owner can decide (irreversible action, trade-off, subjective choice) AND you can keep making progress on other tasks while they answer.
+- When only the owner can decide (irreversible action, trade-off, subjective choice). Link the task by `todo_id`. Acknowledge their answer in Main and coordinate any other machines before relaying to your direct report.
 - Updating an already-open card with fresh context using the same `key`.
 
 ## When NOT to use
 
-- **Not when the answer blocks your immediate turn**: use your runtime's native question tool instead.
-- **Not for a coding Agent's waiting card**: handle Agent cards via `interaction_answer` or `ask_escalate`, never `decision_request`.
+- Reject requests to pass through a worker card. Give your own context and ask in the owner's language.
 - **Not for reversible steps you can do as recommended**: do reversible work and report it in one line.
 - **Not for secrets**: use `persona_settings` secret cards.
 

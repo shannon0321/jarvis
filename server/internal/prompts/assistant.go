@@ -871,8 +871,8 @@ func RenderInteractionAlreadyAnswered(d OwnerInputFence) string {
 	return render("assistant/interaction_already_answered", d)
 }
 
-func RenderWorkerQuestionAuthority(waitingOnOwner, forwardedToMain bool) string {
-	return render("assistant/worker_question_authority", struct{ Owner, ForwardedToMain bool }{waitingOnOwner, forwardedToMain})
+func RenderWorkerQuestionAuthority(main bool) string {
+	return render("assistant/worker_question_authority", main)
 }
 
 // RenderNameSetting says what a name's persona_settings key is: the owner's (assistant.owner_name), else the

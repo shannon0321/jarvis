@@ -178,7 +178,9 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 	s.fleet.mu.Unlock()
 	s.record(ix)
 	if d == nil || back && told {
-		s.show(ix) // back: pushed before the node's connection ended (#4252); no dialog: the real card rings later (#4450)
+		if !s.routeAsk(context.Background(), ix) {
+			s.show(ix)
+		}
 	} else {
 		s.announce(ix)
 	}

@@ -52,7 +52,7 @@ func SupervisorProfile() RoleToolProfile {
 		AllowTools:  slices.Concat(assistantwire.ManagedSupervisorTools(), []string{prompts.ToolInfo, "machine_exec", "machines_list"}, assistantwire.ConditionTools, assistantwire.DecisionTools),
 		SchemaOverrides: map[string]json.RawMessage{
 			"agent_read":           json.RawMessage(`"leader_agent_read"`),
-			"ask_escalate":         json.RawMessage(`"leader_ask_escalate"`), // Main's queueing of open questions is not theirs
+			"ask_escalate":         json.RawMessage(`"leader_ask_escalate"`), // A supervisor reports to Main and retains the card.
 			"task_review":          json.RawMessage(`"leader_task_review"`),  // nor is closing a task unmet, or granting more rework rounds
 			"agent_send":           json.RawMessage(`"leader_agent_send"`),
 			"report_to_supervisor": json.RawMessage(`"leader_report_to_supervisor"`),
@@ -111,6 +111,7 @@ func (p RoleCapabilityProfile) Tools() []proto.Tool {
 // The built-in profile and the owner's policy are the authority ceiling, and restrictions inherited from any parent
 // still apply.
 type Policy struct {
+	kind    Kind
 	base    RoleCapabilityProfile
 	layers  []RoleCapabilityProfile
 	guest   []string
@@ -121,7 +122,9 @@ type Policy struct {
 // Skipped says which role profiles could not be applied and so were left out, nil when all were.
 func (p Policy) Skipped() error { return p.skipped }
 
-func Builtin(role Role, guest []string) Policy { return Policy{base: builtin(role), guest: guest} }
+func Builtin(role Role, guest []string) Policy {
+	return Policy{kind: Kind(role), base: builtin(role), guest: guest}
+}
 
 // Under lays the owner's tool policy for the conversation's kind over the profile.
 func (p Policy) Under(owner *KindPolicy) Policy { p.owner = owner; return p }
@@ -192,9 +195,15 @@ func (p Policy) QuestionRoute() string {
 	return p.base.InteractionRoute.OwnQuestions
 }
 
+// ForKind distinguishes a shared chat from another assistant conversation.
+func (p Policy) ForKind(k Kind) Policy { p.kind = k; return p }
+
 // Select is base + the owner's allow − deny ∪ floor, then the custom layers, under the ceilings: a guest's grant and
 // a work computer hold whatever the owner allows.
 func (p Policy) Select(name string, tags []string, workNode bool) (template string, schema json.RawMessage, allowed bool) {
+	if !p.kind.Allows(name) {
+		return "", nil, false
+	}
 	own := p.base.selected(name, tags, workNode)
 	verdict := p.owner.eligible(name, tags)
 	if slices.Contains(tags, "mcp") {

@@ -242,7 +242,7 @@ func TestTheSupervisorsTextsAgreeWithItsLimits(t *testing.T) {
 		}
 	}
 	if text := promptTexts()["task_leader"]; !strings.Contains(text, "task_review gates delivery") ||
-		!strings.Contains(text, "Owner-only goes to Main via ask_escalate") {
+		!strings.Contains(text, "Ask Main alone via ask_escalate") {
 		t.Errorf("supervisor role omits its delivery or decision workflow: %s", text)
 	}
 }
@@ -319,7 +319,7 @@ func TestReferencesAgreeWithTheToolSchemas(t *testing.T) {
 func TestSupervisorMessagesSeparateEscalationFromActiveChecks(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
 		role := prompts.RenderTaskLeader(prompts.TaskLeader{Language: lang})
-		for _, want := range []string{"Independently verify", "Fill gaps", "delivery_gate=live", "task_review(rework)", "Owner-only", "report_to_supervisor", "ask_escalate"} {
+		for _, want := range []string{"Independently verify", "Fill gaps", "delivery_gate=live", "task_review(rework)", "Ask Main alone", "report_to_supervisor", "ask_escalate"} {
 			if !strings.Contains(role, want) {
 				t.Errorf("missing %q in %s", want, role)
 			}

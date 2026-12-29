@@ -453,7 +453,7 @@ func (h supervisionLeaderReports) ReportRoute(ctx context.Context, machine, sess
 			return supervision.LeaderReportRoute{}, err
 		}
 	}
-	to := s.conversationAbove(ctx, t)
+	to := sessioncap.KindSupervisor.Authority().Recipient(s.settings(ctx).Main, "")
 	if !ok || to == "" || s.reporterStopped(ctx, to) {
 		return supervision.LeaderReportRoute{}, errors.New("your task has no available conversation above it for review")
 	}
@@ -1151,7 +1151,6 @@ func (s *Service) currentLeaderWorker(ctx context.Context, lead TodoAgent, worke
 }
 
 func (s *Service) leaderSubtreeTool(ctx context.Context, root Todo, lead TodoAgent, name string, args json.RawMessage) (string, error) {
-	self := leaderRef(lead.MachineID, lead.SessionID)
 	fields, err := toolFields(name, args)
 	if err != nil {
 		return "", err
@@ -1163,12 +1162,7 @@ func (s *Service) leaderSubtreeTool(ctx context.Context, root Todo, lead TodoAge
 		if !ok || id != root.ID && !s.leaderOwnsWorker(s.leaderSubtree(ctx, root, lead), lead, t) {
 			return "", errLeaderScope
 		}
-		return s.escalateToolAsk(ctx, self, args, func(mid, sid string) bool {
-			return slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-				return a.Active() && a.Source != sourceLeader && a.SessionID == sid &&
-					s.sameMachine(mid, a.MachineID) && s.currentLeaderWorker(ctx, lead, t, a)
-			})
-		})
+		return s.escalateWorkerAsk(ctx, lead, t, args)
 	case "interaction_answer":
 		return s.leaderWorkerTool(ctx, root, lead, fields)
 	default:

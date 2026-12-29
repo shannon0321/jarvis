@@ -215,7 +215,7 @@ func TestSmallPrompts(t *testing.T) {
 		RenderRefused("他说不行"):           "(Not executed) 他说不行",
 		RenderLauncherCheck():           "Reply with exactly one word: ok",
 		RenderJSONOnly("system"):        "system\n\nReply with a single JSON object only, no prose, no code fences.",
-		RenderCodexInstructions("mem"):  "Read or update shared memory on demand in `mem`, starting with `MEMORY.md`.\nUse the native question tool for confirmations and choices.",
+		RenderCodexInstructions("mem"):  "Read or update shared memory on demand in `mem`, starting with `MEMORY.md`.\nUse decision_request with todo_id for owner choices on managed tasks.",
 	} {
 		if got != want {
 			t.Errorf("got %q, want %q", got, want)

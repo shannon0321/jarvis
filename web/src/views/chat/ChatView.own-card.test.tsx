@@ -95,21 +95,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// What a manager from before the owner got every approval at once sends for a quiet task's agent: the card marked as held,
-// without a summary, and the agent's row still quiet.
-describe("a supervised agent's approval, as an older manager sends it", () => {
-  it("is drawn in the agent's own chat and in the tray of the main one", async () => {
+describe("a supervised Agent's pending approval", () => {
+  it("stays out of the Agent's own chat and Main's tray", async () => {
     const { receiveInteraction } = await import("../../lib/store-interactions");
     upsertSession({ machine_id: "hub", session_id: "w9", title: "Supervised", status: "blocked", state: "needs_you", agent: "claude", quiet: true } as Session);
     Object.assign(getState(), { interactions: [], answered: {} });
     receiveInteraction({ ...bash, id: "w9-req-1", session_id: "w9", session_title: "Supervised", tool_input: { command: "make test" },
       created_at: new Date().toISOString(), supervisor_pending: true, delegating: true } as Interaction);
     await draw("w9");
-    expect(host.querySelector('[data-column] [data-card="w9-req-1"]')?.textContent).toContain("make test");
+    expect(host.querySelector('[data-card="w9-req-1"]')).toBeNull();
     await draw();
     expect(onRail()).toBe(0);
-    expect(asks()).toBe(1);
-    expect(tray()!.textContent).toContain("make test");
+    expect(asks()).toBe(0);
+    expect(host.textContent).not.toContain("make test");
   });
 });
 

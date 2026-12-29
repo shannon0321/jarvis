@@ -61,26 +61,16 @@ function online() {
   return s;
 }
 
-// Only a question is held for a supervising conversation. An approval marked so (a manager from before that rule) was
-// drawn neither in Needs you nor in its agent's own chat, and nobody could answer it.
-describe("a hold mark on a card that cannot be held", () => {
-  const held = { supervisor_pending: true, delegating: true };
-
-  it("is dropped from an approval, a plan and a terminal dialog, pushed or read in the full list", async () => {
+describe("supervised cards", () => {
+  it("preserves the holder through live events and full snapshots", async () => {
     const socket = online();
     await vi.advanceTimersByTimeAsync(0);
-    const cards = (["permission", "plan", "screen"] as const).map((kind) => ({ ...card, id: `held-${kind}`, kind }));
-    for (const ix of cards) socket.push({ type: "interaction", interaction: { ...ix, ...held } });
+    const cards = (["question", "permission", "plan", "screen"] as const).map((kind) => ({
+      ...card, id: `held-${kind}`, kind, supervisor_pending: true, delegating: true,
+    }));
+    for (const ix of cards) socket.push({ type: "interaction", interaction: ix });
     expect(getState().interactions).toEqual([card, ...cards]);
-    expect(mergeInteractions(cards.map((ix) => ({ ...ix, ...held })), Number.MAX_SAFE_INTEGER)).toEqual(cards);
-  });
-
-  it("stays on a question, which its supervisor still answers first", async () => {
-    const socket = online();
-    await vi.advanceTimersByTimeAsync(0);
-    const question: Interaction = { ...card, id: "held-question", kind: "question", questions: [{ question: "Which branch?" }], ...held };
-    socket.push({ type: "interaction", interaction: question });
-    expect(getState().interactions).toContainEqual(question);
+    expect(mergeInteractions(cards, Number.MAX_SAFE_INTEGER)).toEqual(cards);
   });
 });
 

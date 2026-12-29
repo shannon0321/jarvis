@@ -248,6 +248,14 @@ func (b *RunBook) Ended(key string, at time.Time) []RunUpdate {
 	return updates
 }
 
+// Supervising includes deliveries joining an owner turn without a push hold.
+func (b *RunBook) Supervising(key string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.sessions[key]
+	return s != nil && (len(s.running) != 0 || len(s.waiting) != 0)
+}
+
 // AppliedReceipts returns the receipts that belong to the currently observed run.
 func (b *RunBook) AppliedReceipts(key, todo string) []DeliveryReceipt {
 	b.mu.Lock()

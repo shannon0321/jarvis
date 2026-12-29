@@ -199,41 +199,39 @@ func (s *Service) admitSupervisedWrite(ctx context.Context, machine, method stri
 	return nil
 }
 
-// On an assigned worker question the leader gets the ordinary wake. Once it escalates the decision, the upper
-// conversation owns the answer. An authenticated instruction from the owner always takes precedence.
+func (r *askRoute) heldBy(caller ownerfence.Ref) bool {
+	return r.to != "" && (r.to == caller.Session || r.to == leaderRef(caller.Machine, caller.Session))
+}
+
+// A message carrying the owner's words follows the same edge as a card answer.
 func (s *Service) workerQuestionAuthority(ctx context.Context, a ownerfence.Action) error {
-	if a.Owner.Seq != 0 || a.Supervisor.Session == "" {
+	if a.Supervisor.Session == "" {
 		return nil
 	}
 	s.fleet.mu.Lock()
 	for _, p := range s.fleet.interactions {
-		if p.claimed || p.ix.Kind != proto.IxQuestion || p.ix.MachineID != a.Target.Machine || p.ix.SessionID != a.Target.Session {
-			continue
-		}
-		if p.ownerMain.SessionID != "" {
+		if !p.claimed && p.route != nil && p.ix.MachineID == a.Target.Machine && p.ix.SessionID == a.Target.Session && !p.route.heldBy(a.Supervisor) {
 			s.fleet.mu.Unlock()
-			return ownerfence.WorkerQuestionError(true, true, false)
-		}
-		if to := p.route.at(); to != "" && to != a.Supervisor.Session && to != leaderRef(a.Supervisor.Machine, a.Supervisor.Session) {
-			s.fleet.mu.Unlock()
-			return ownerfence.WorkerQuestionError(false, false, true)
+			return ownerfence.RoutedQuestionError(false)
 		}
 	}
 	s.fleet.mu.Unlock()
 	t, ok := s.taskOf(ctx, a.Target.Machine, a.Target.Session)
-	if !ok {
+	if !ok || t.Supervision == nil {
 		return nil
 	}
-	lead, _, reachable := s.leaderSupervisor(t)
-	if !reachable {
+	// Review and lifecycle operations have their own authority. An unrelated
+	// side conversation cannot settle a report that waits for the parent.
+	_, sending := ctx.Value(agentSendTextKey{}).(string)
+	_, asked := t.Supervision.Control.Inputs[s.sessionKey(a.Target.Machine, a.Target.Session)]
+	if !sending || !asked && !s.agentSupervised(t) && !isTodoSupervisorTurn(t, a.Target.Machine, a.Target.Session) {
 		return nil
 	}
-	isLeader := a.Supervisor == s.ownerInputRef(lead.MachineID, lead.SessionID)
-	waitingOnLeader := false
-	if row, ok := s.decoratedSession(a.Target.Machine, a.Target.Session); ok {
-		waitingOnLeader = row.State == proto.StateNeedsYou || row.PendingInteractions > 0
+	parent := askRoute{to: s.taskParent(t, a.Target.Machine, a.Target.Session, s.settings(ctx))}
+	if !parent.heldBy(a.Supervisor) {
+		return ownerfence.RoutedQuestionError(false)
 	}
-	return ownerfence.WorkerQuestionError(isLeader, false, waitingOnLeader)
+	return nil
 }
 
 type agentSendTextKey struct{}

@@ -51,14 +51,6 @@ const (
 // Kinds are the kinds of conversation a policy names.
 var Kinds = []Kind{KindMain, KindAssistant, KindScheduled, KindSupervisor, KindWorker, KindGuest}
 
-// Role is the built-in role a conversation of kind k has.
-func (k Kind) Role() Role {
-	if k == KindScheduled || k == KindRoom {
-		return Assistant
-	}
-	return Role(k)
-}
-
 // Policy is the kind whose entry of the owner's tool policy holds for k. A shared chat's conversation is under the
 // assistant's, so that what the owner keeps from their assistant is kept from a chat with a colleague too.
 func (k Kind) Policy() Kind {

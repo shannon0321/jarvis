@@ -11,13 +11,13 @@ Use `interaction_answer` to answer a waiting coding Agent's pending question car
 ## When to use
 
 - Answering a worker Agent's clarifying question (`session_id` + `interaction_id` from `agents_list` or a supervision message) that does not require the owner's decision.
-- In Main only: answering an Agent's permission prompt (`Allow`, `Always allow`, or `Deny`) when covered by the owner's explicit request or standing authorization.
+- Decide only for a direct report. Honor existing authorization limits for permissions and plans.
 
 ## When NOT to use
 
-- **Not for choices only the owner can make** (production writes, spending, outreach, deletions, subjective UX picks): forward the card via `ask_escalate` instead.
-- **Not for Supervisors answering permission prompts, plan approvals, or terminal dialogs**: those belong to Main / the Owner — forward them with `ask_escalate`.
-- **Not for your own questions to the owner**: use your runtime's native question tool or `decision_request` (Main) / `report_to_supervisor` (Supervisor).
+- Reject attempts to answer across a level. Main sends a ruling to the Supervisor with `agent_send`. The Supervisor answers the worker.
+- Ask Main via `ask_escalate` for missing authority. Main asks the owner via `decision_request` with `todo_id`.
+- Never use this tool for protected confirmations, access prompts or secret fields.
 
 ## Common pitfalls
 

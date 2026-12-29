@@ -154,7 +154,7 @@ func TestMainEscalationWithStandingIntent(t *testing.T) {
 			told := len(ft.toldOf(assistantwire.EventFleetInteraction))
 			out, err := runTool(ft.s, supervisorQuestionMain, "ask_escalate", map[string]any{"todo_id": todo.ID, "reason": "Push to beta?", "recommend": "Yes",
 				"standing": map[string]any{ix.ID: map[string]any{"proceed": "Yes", "actions": []string{"push"}}}})
-			if err != nil {
+			if covered && err != nil || !covered && (err == nil || !strings.Contains(err.Error(), "decision_request")) {
 				t.Fatal(err)
 			}
 			decisions, err := st.ListTodoDecisions(t.Context(), todo.ID, false)
@@ -162,11 +162,11 @@ func TestMainEscalationWithStandingIntent(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !covered {
-				if !strings.Contains(out, "The user is asked now: 1 card(s)") || len(done) != 0 || len(decisions) != 0 {
+				if len(done) != 0 || len(decisions) != 0 {
 					t.Fatalf("an uncovered card was answered: %q, decisions %+v", out, decisions)
 				}
-				if card, ok := ft.s.pendingIx(ix.ID); !ok || card.SupervisorPending || len(ft.toldOf(assistantwire.EventFleetInteraction)) <= told {
-					t.Fatalf("the uncovered card did not go to the owner: %+v", card)
+				if card, ok := ft.s.pendingIx(ix.ID); !ok || !card.SupervisorPending || len(ft.toldOf(assistantwire.EventFleetInteraction)) != told {
+					t.Fatalf("the uncovered card left its supervisor: %+v", card)
 				}
 				return
 			}

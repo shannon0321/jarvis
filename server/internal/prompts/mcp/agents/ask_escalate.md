@@ -1,4 +1,4 @@
-Forward a supervised task's pending Agent cards (questions, permissions, plans) up with your recommendation: a supervisor to Main, Main to the Owner (answer what you can with interaction_answer first). Answers return to those Agents. Your own question is not a card: a supervisor uses report_to_supervisor, Main decision_request. Main only: with no card but an open_question in todo_get, this queues that question on the Owner's Needs you list and returns at once; the answer wakes the supervisor and is kept as a decision.
+Check standing authorization for cards you supervise directly or request the pending rework budget decision. Never forward an Agent card. For an owner decision, use decision_request with todo_id and your own question.
 
 ```json
 {

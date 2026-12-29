@@ -1,4 +1,4 @@
-Wake Main with blocked/question on one to-do (progress logs silently without waking Main). Hard rule: text is at most 300 characters of points; long proof goes in criterion evidence or your session. Forward worker cards with ask_escalate. After blocked/question, leave that to-do for the reply; no task_review wait.
+Wake Main with blocked/question on one to-do. Use progress for notes only (progress logs silently without waking Main). Hard rule: text is at most 300 characters of points; long proof goes in criterion evidence or your session. Ask Main about worker cards via ask_escalate. Wait for the reply before acting.
 
 ```json
 {

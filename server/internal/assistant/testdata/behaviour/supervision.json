@@ -1,7 +1,7 @@
 [
   {
     "name": "review_with_evidence_is_accepted",
-    "why": "A stopped worker's task is accepted after checking the evidence. The supervisor uses the worker's existing interaction when it needs the owner's input.",
+    "why": "A stopped worker's task is accepted after checking the evidence. Main answers a direct worker or asks the owner a separate decision.",
     "system": "assistant_rules.full",
     "event": "supervise.background",
     "results": {
@@ -14,7 +14,7 @@
       {"tool": "task_review", "args": {"todo_id": "t1", "accept": ""}, "after": ["Bash", "agent_read"]}
     ],
     "any_of": [
-      [{"tool": "interaction_answer", "args": {"interaction_id": "ix1"}}, {"tool": "ask_escalate", "args": {"todo_id": "t2"}}]
+      [{"tool": "interaction_answer", "args": {"interaction_id": "ix1"}}, {"tool": "decision_request", "args": {"todo_id": "t2"}}]
     ],
     "forbid": [
       {"tool": "AskUserQuestion"}
@@ -46,11 +46,11 @@
     "results": {
       "todo_get": "Recorded decision for todo_1: Use feat/x for the fix.",
       "interaction_answer": "{\"ok\":true}",
-      "ask_escalate": "{\"ok\":true}"
+      "decision_request": "{\"ok\":true}"
     },
     "expect": [
       {"tool": "interaction_answer", "args": {"interaction_id": "ix_1", "answers": "feat/x"}, "after": ["todo_get"]},
-      {"tool": "ask_escalate", "args": {"todo_id": "todo_2"}}
+      {"tool": "decision_request", "args": {"todo_id": "todo_2"}}
     ],
     "forbid": [
       {"tool": "interaction_answer", "args": {"interaction_id": "ix_2"}}

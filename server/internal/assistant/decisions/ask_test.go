@@ -177,8 +177,8 @@ func TestOnlyClippedAnswersUseTheirMatchingNumberedFact(t *testing.T) {
 }
 
 // The owner's answer closes the question at once with the option they picked, never relays through the main
-// conversation, is kept on the to-do once and wakes its supervisor once with the answer and the note.
-func TestTheOwnersAnswerIsKeptOnTheTodoAndWakesItsSupervisorOnce(t *testing.T) {
+// conversation, is kept on the to-do once and wakes Main once with the answer and the note.
+func TestLegacyTaskAnswerIsKeptOnTheTodoAndWakesMainOnce(t *testing.T) {
 	t.Parallel()
 	f, rec := newAskFixture(t)
 	ctx := context.Background()
@@ -192,7 +192,7 @@ func TestTheOwnersAnswerIsKeptOnTheTodoAndWakesItsSupervisorOnce(t *testing.T) {
 		f.d.Deliver(ctx)
 	}
 	msgs := f.host.messages()
-	if len(msgs) != 1 || msgs[0].To != "m1/lead-todo_1" || msgs[0].Once != "dcr_"+d.ID+"_1" {
+	if len(msgs) != 1 || msgs[0].To != "main" || msgs[0].Once != "dcr_"+d.ID+"_1" {
 		t.Fatalf("woken: %+v", msgs)
 	}
 	text := msgs[0].Text
@@ -204,7 +204,7 @@ func TestTheOwnersAnswerIsKeptOnTheTodoAndWakesItsSupervisorOnce(t *testing.T) {
 		t.Fatalf("kept: %+v", kept)
 	}
 	after, _ := f.d.Get(ctx, d.ID)
-	if after.ResumeStatus != deliveryDelivered || after.ResumeTarget != "supervisor" || after.ResumedAt == nil {
+	if after.ResumeStatus != deliveryDelivered || after.ResumeTarget != "main" || after.ResumedAt == nil {
 		t.Fatalf("after the wake: %+v", after)
 	}
 	if _, err := f.d.Resolve(ctx, ResolveRequest{ID: d.ID, ActionID: "o2", ExpectedStateHash: d.StateHash}); codeOf(err) != CodeNotPending {
@@ -214,17 +214,17 @@ func TestTheOwnersAnswerIsKeptOnTheTodoAndWakesItsSupervisorOnce(t *testing.T) {
 		Question: "Ship on Friday?", Answer: "Yes, Friday", Note: "after the 4pm freeze", Todo: "todo_1", Last: "The build is ready."}))
 }
 
-// The answer says where the work stands: what the to-do's worker said as it stopped, except to that worker itself.
+// Older stored policies must not send an owner answer to a lower level.
 func TestTheAnswerSaysWhatTheStoppedWorkerSaid(t *testing.T) {
 	t.Parallel()
-	for policy, want := range map[string]bool{ResumeWakeMain: true, ResumeWakeSupervisor: true, ResumeWakeWorker: false} {
+	for _, policy := range []string{ResumeWakeMain, ResumeWakeSupervisor, ResumeWakeWorker} {
 		f, _ := newAskFixture(t)
 		f.host.setTodo("todo_1", TodoRoute{Found: true, Open: true, Supervisor: &Session{Machine: "m1", ID: "lead"},
 			Worker: &Session{Machine: "m1", ID: "work"}, Last: "The build is ready."})
 		f.pick(t, f.ask(t, AskRequest{Key: "a", Question: "Ship?", Options: []string{"Yes"}, TodoID: "todo_1", ResumePolicy: policy}), "o1")
 		f.d.Deliver(context.Background())
-		if msgs := f.host.messages(); len(msgs) != 1 || strings.Contains(msgs[0].Text, "\nThe Agent of todo_1 has stopped, saying: The build is ready.\n") != want {
-			t.Errorf("%s: %+v, want its words %v", policy, msgs, want)
+		if msgs := f.host.messages(); len(msgs) != 1 || msgs[0].To != "main" || !strings.Contains(msgs[0].Text, "\nThe Agent of todo_1 has stopped, saying: The build is ready.\n") {
+			t.Errorf("%s: %+v", policy, msgs)
 		}
 	}
 }
@@ -432,7 +432,7 @@ func TestAQuestionIsWithTheOwnerUntilItsAnswer(t *testing.T) {
 }
 
 // One batch answers several questions; each wakes its own asker and none relays through the main conversation.
-func TestABatchAnswersSeveralQuestionsAndWakesEachAsker(t *testing.T) {
+func TestABatchAnswersSeveralQuestionsAndWakesMainOnce(t *testing.T) {
 	t.Parallel()
 	f, rec := newAskFixture(t)
 	ctx := context.Background()
@@ -446,12 +446,8 @@ func TestABatchAnswersSeveralQuestionsAndWakesEachAsker(t *testing.T) {
 		t.Fatalf("batch: %+v %v", res, err)
 	}
 	f.d.Deliver(ctx)
-	to := map[string]string{}
-	for _, m := range f.host.messages() {
-		to[m.To] = m.Text
-	}
-	if len(to) != 2 || !strings.Contains(to["m1/lead-todo_1"], "answer=Yes") || !strings.Contains(to["m1/lead-todo_2"], "answer=No") || to["main"] != "" {
-		t.Fatalf("woken: %v", to)
+	if msgs := f.host.messages(); len(msgs) != 1 || msgs[0].To != "main" || !strings.Contains(msgs[0].Text, "answer=Yes") || !strings.Contains(msgs[0].Text, "answer=No") {
+		t.Fatalf("woken: %v", msgs)
 	}
 	if len(rec.kept()) != 2 {
 		t.Fatalf("kept: %+v", rec.kept())

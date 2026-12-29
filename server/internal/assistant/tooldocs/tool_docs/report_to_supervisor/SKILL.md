@@ -15,8 +15,8 @@ Use `report_to_supervisor` to deliver structured status to your supervisor: Work
 
 ## When NOT to use
 
-- **Not to forward a worker's waiting card**: Supervisors use `ask_escalate` for worker cards.
-- **Not to wait on prose alone for a decision**: always use a native question tool or `kind: "question"`, then stop and wait for the answer.
+- **Not to forward a worker's waiting card**: Supervisors can ask Main about a held card via `ask_escalate` and still own its answer.
+- **Not to wait on prose alone for a decision**: use `kind: "question"` for your direct supervisor, then stop and wait for the answer.
 - **Not to put long logs in `text`**: `text` has a hard 300-character limit — put command outputs, commit SHAs, links, and paths in `criteria[].evidence` and `evidence[]`.
 
 ## Common pitfalls

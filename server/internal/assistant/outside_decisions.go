@@ -499,8 +499,7 @@ func (s *Service) newDecisionsDomain() *decisions.Domain {
 	return d
 }
 
-// decisionTool runs a tool of the owner's queue. A question about a to-do that the owner has not seen is what the run
-// that asked it came to, as one passed on with ask_escalate is (toolAskEscalate).
+// decisionTool records a newly queued decision as the effect of the supervision turn.
 func (s *Service) decisionTool(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
 	if room, ok := s.roomAgent.RoomOf(call.SessionID); ok {
 		ctx = decisions.ForRoom(ctx, room)

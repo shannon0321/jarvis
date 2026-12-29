@@ -72,10 +72,11 @@ describe("a worker conversation's supervision status", () => {
     for (const kind of ["permission", "plan", "screen"] as const) expect(line({ kind, supervisor_pending: false })).toBeUndefined();
     expect(line({})?.state).toBe("main"); // a question Main holds
     expect(line({ kind: "permission", supervisor_pending: false, session_id: "another" })?.state).toBe("main");
-    // an older manager may still hold an approval: that is not Main answering it
     const quiet: Todo = { ...working, view: undefined };
-    expect(workerSupervision(worker, [quiet], [card], "main")?.state).toBe("main");
-    expect(workerSupervision(worker, [quiet], [{ ...card, kind: "permission" }], "main")?.state).not.toBe("main");
+    for (const kind of ["question", "permission", "plan", "screen"] as const) {
+      expect(workerSupervision(worker, [quiet], [{ ...card, kind }], "main")?.state).toBe("main");
+      expect(read({ next_check_at: at(28, 12) }, [{ ...card, kind }])).toBe("processing");
+    }
   });
 
   it("clears supervision for detached, closed and supervisor sessions", () => {

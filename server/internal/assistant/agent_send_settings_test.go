@@ -179,9 +179,9 @@ func TestSupervisedModelRecoveryCardKeepsOneAdjudicator(t *testing.T) {
 		forward, owner, resume bool
 	}{
 		{name: "supervisor pauses before escalation"},
-		{name: "main pauses after escalation", forward: true},
-		{name: "main continues after changing settings", forward: true, resume: true},
-		{name: "owner continues after Main escalates", forward: true, owner: true, resume: true},
+		{name: "supervisor pauses after escalation", forward: true},
+		{name: "supervisor continues after settings change", forward: true, resume: true},
+		{name: "only supervisor continues after blocked direct replies", forward: true, owner: true, resume: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ft := newFleetTest(t)
@@ -258,23 +258,19 @@ func TestSupervisedModelRecoveryCardKeepsOneAdjudicator(t *testing.T) {
 				if got := leaderCall("ask_escalate", escalation); got.IsError {
 					t.Fatalf("forward: %s", resultText(got))
 				}
-				if got := leaderCall("interaction_answer", answer); !got.IsError || !strings.Contains(resultText(got), "Main holds this question") {
-					t.Fatalf("former adjudicator did not receive Main's route: %s", resultText(got))
+				if _, err := mainCall("interaction_answer", answer); err == nil {
+					t.Fatal("Main answered through the supervisor")
 				}
 				if tc.owner {
-					if _, err := mainCall("ask_escalate", escalation); err != nil {
-						t.Fatal(err)
+					if _, err := mainCall("ask_escalate", escalation); err == nil {
+						t.Fatal("Main exposed the worker card")
 					}
-					if _, err := mainCall("interaction_answer", answer); err == nil || !strings.Contains(err.Error(), "waiting for the owner") {
-						t.Fatalf("Main answered the owner's card: %v", err)
+					if err := s.resolveAnswer(devicewire.WithOwnerAnswer(ctx), id, proto.Resolution{Answers: answers}, true, nil, nil); err == nil {
+						t.Fatal("owner answered the original worker card")
 					}
-					if err := s.resolveAnswer(devicewire.WithOwnerAnswer(ctx), id, proto.Resolution{Answers: answers}, true, nil, nil); err != nil {
-						t.Fatal(err)
-					}
-				} else if _, err := mainCall("interaction_answer", answer); err != nil {
-					t.Fatal(err)
 				}
-			} else if got := leaderCall("interaction_answer", answer); got.IsError {
+			}
+			if got := leaderCall("interaction_answer", answer); got.IsError {
 				t.Fatalf("supervisor could not pause its card: %s", resultText(got))
 			}
 			waitFor(t, "the work-card action", func() bool {

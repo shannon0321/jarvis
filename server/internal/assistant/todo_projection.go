@@ -176,9 +176,6 @@ func (s *Service) todoRunCards(want map[string]map[string]bool, main string) (ma
 			mainPending[r.todo] = ix.CreatedAt
 		}
 		if p.told && p.ownerTodo != "" && projection.AdjudicationCard(ix.Kind) {
-			if p.ownerMain.SessionID != "" {
-				ix.MachineID, ix.SessionID, ix.SessionTitle = p.ownerMain.MachineID, p.ownerMain.SessionID, "Persona"
-			}
 			ownerCards[p.ownerTodo] = append(ownerCards[p.ownerTodo], ix)
 		} else if want[ix.MachineID][ix.SessionID] {
 			k := [2]string{ix.MachineID, ix.SessionID}

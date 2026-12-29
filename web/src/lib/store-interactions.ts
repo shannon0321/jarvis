@@ -51,16 +51,6 @@ function changeInteraction(id: string, ix: Interaction | null) {
   if (index >= 0) return state.interactions.filter((item) => item.id !== id);
 }
 
-/** A card as every view reads it. Only a question is held for a supervising conversation; a manager from before that rule
- *  still marks an approval, a plan or a terminal dialog so, and it would be drawn nowhere, its own chat included. */
-function unheld(ix: Interaction): Interaction {
-  if (ix.kind === "question" || (!ix.supervisor_pending && !ix.delegating)) return ix;
-  const card = { ...ix };
-  delete card.supervisor_pending;
-  delete card.delegating;
-  return card;
-}
-
 function publish(interactions: Interaction[] | undefined, answered?: Record<string, AnsweredCard>) {
   if (interactions && answered) set({ interactions, answered });
   else if (interactions) set({ interactions });
@@ -69,7 +59,6 @@ function publish(interactions: Interaction[] | undefined, answered?: Record<stri
 
 /** The pending interactions from a snapshot asked for at revision `before`, with what changed since. */
 export function mergeInteractions(snapshot: Interaction[], before: number): Interaction[] {
-  snapshot = snapshot.map(unheld);
   const seen = new Set(snapshot.map((i) => i.id));
   for (const id of [...endedHere.keys()]) {
     if (!seen.has(id) && (ixChanges.get(id)?.rev ?? 0) <= before) endedHere.delete(id);
@@ -172,7 +161,6 @@ export function dropAnswered(id: string, only?: AnsweredCard) {
 export const interactionRevision = () => ixRev;
 
 export function receiveInteraction(ix: Interaction) {
-  ix = unheld(ix);
   const prev = state.interactions.find((i) => i.id === ix.id);
   if (isEndedHere(ix)) return;
   publish(changeInteraction(ix.id, ix));

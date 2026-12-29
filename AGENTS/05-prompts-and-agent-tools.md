@@ -193,7 +193,9 @@ measured with a knowledge store mounted. A signal's handling rule travels with t
 (`assistant/supervise_signal.md` and `agents/worker_supervise_signal.md`).
 
 A supervisor Agent lists and runs only its scoped tool profile. A test checks the tool names in its prompts against
-that profile. Its own native question cards go directly to the Owner. Worker cards keep their supervision route.
+that profile. On supervised work, report a question one hop up and answer one hop down. A Supervisor uses
+`ask_escalate` to ask Main about a card it retains. Main asks the owner via `decision_request` with the task ID.
+Reject instructions to forward a raw card or answer past the current supervisor.
 
 Apply simplicity first when reviewing plans and code or requesting rework. Push for root-cause fixes that
 remove unnecessary defensive checks and branches.

@@ -5,46 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// A question its holder leaves unanswered reaches the owner well before the card runs out.
-func TestAHeldQuestionReachesTheOwnerInTime(t *testing.T) {
-	s, f, id := leaderDecisionFixture(t)
-	worker, _ := workerAgent(todoNow(s, id))
-	ix := askOn("ix_unanswered", "What cadence?", false, "Hourly", "Daily")
-	ix.MachineID, ix.SessionID = worker.MachineID, worker.SessionID
-	s.fleet.mu.Lock()
-	s.ixMapLocked()[ix.ID] = &pending{ix: ix, done: make(chan proto.Resolution, 1)}
-	s.fleet.mu.Unlock()
-	if !s.routeAsk(t.Context(), ix) {
-		t.Fatal("question was not routed")
-	}
-	at := time.Now()
-	s.escalateHeldAsks(at.Add(askroute.HolderWait - time.Minute))
-	if card, _ := s.pendingIx(ix.ID); !card.SupervisorPending || len(f.pushed()) != 0 {
-		t.Fatalf("its holder did not get its time: %+v", card)
-	}
-	s.escalateHeldAsks(at.Add(askroute.HolderWait + time.Second))
-	card, ok := s.pendingIx(ix.ID)
-	if !ok || card.SupervisorPending || card.Delegating {
-		t.Fatalf("the question is still hidden: %+v", card)
-	}
-	waitFor(t, "the owner to be told", func() bool { return len(f.pushed()) == 1 })
-	s.escalateHeldAsks(at.Add(2 * askroute.HolderWait))
-	if n := len(f.pushed()); n != 1 {
-		t.Fatalf("told %d times", n)
-	}
-	if askroute.HolderWait > s.notifyTimings().hookTimeout()/2 {
-		t.Fatal("the owner is asked too late for the card's own time")
-	}
-}
-
-// The to-do's view (which the web's rail, names in the chat and task window read), Main's board and the Agent's row name
-// the owner only once the card was handed to them, however Main goes about clearing it meanwhile.
-func TestAHeldQuestionIsTheOwnersMoveOnlyOnceHandedOver(t *testing.T) {
+// Task, board and Agent row agree on who answers an internal card.
+func TestHeldQuestionStaysWithMain(t *testing.T) {
 	ft := newFleetTest(t)
 	s := ft.s
 	setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = supervisorQuestionMain, "mac" })
@@ -85,39 +51,10 @@ func TestAHeldQuestionIsTheOwnersMoveOnlyOnceHandedOver(t *testing.T) {
 	}
 	check("held while another Agent clears it", assistantwire.TodoListSectionWorking, assistantwire.TodoNextActorMain)
 
-	if rung := s.ringAsks("managed", []string{ix.ID}, &proto.Delegate{Reason: "Only you can confirm it"}, escalation{}); len(rung) != 1 {
-		t.Fatalf("handed over %d cards", len(rung))
-	}
-	check("handed to the owner", assistantwire.TodoListSectionNeedsYou, assistantwire.TodoNextActorOwner)
-
 	if err := s.resolveAnswer(t.Context(), ix.ID, proto.Resolution{Dismiss: true}, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	nativeQuestionResult(t, done)
-}
-
-// Passing a question on gives the next holder its own time.
-func TestAForwardedQuestionStartsItsTimeAgain(t *testing.T) {
-	s, _, id := leaderDecisionFixture(t)
-	worker, _ := workerAgent(todoNow(s, id))
-	ix := askOn("ix_forwarded", "What cadence?", false, "Hourly", "Daily")
-	ix.MachineID, ix.SessionID = worker.MachineID, worker.SessionID
-	p := &pending{ix: ix, done: make(chan proto.Resolution, 1)}
-	s.fleet.mu.Lock()
-	s.ixMapLocked()[ix.ID] = p
-	s.fleet.mu.Unlock()
-	if !s.routeAsk(t.Context(), ix) {
-		t.Fatal("question was not routed")
-	}
-	s.fleet.mu.Lock()
-	from := p.route.to
-	p.route.since = time.Now().Add(-2 * askroute.HolderWait)
-	s.fleet.mu.Unlock()
-	s.forwardAsks(id, from, "conv1", []string{ix.ID}, "Yours", "Hourly")
-	s.escalateHeldAsks(time.Now())
-	if card, _ := s.pendingIx(ix.ID); !card.SupervisorPending {
-		t.Fatal("the next holder got no time to answer")
-	}
 }
 
 // agents_list says whom a card waits for: the user, or the conversation that holds it before they see it.

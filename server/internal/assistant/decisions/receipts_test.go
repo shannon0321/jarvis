@@ -28,9 +28,8 @@ func said(answers []proto.ResumedDecision) []string {
 	return out
 }
 
-// Three answered at once, one for Main, one for an Agent, one refused: one record of the two that were taken, in the order they were given and
-// before anybody hears of them. Main's own message then tells the same two, so the chat shows one card for them however it is read.
-func TestWhatIsAnsweredInOneGoIsKeptOnceAndTellsTheAgentsShareInMain(t *testing.T) {
+// A batch keeps both accepted choices before sending one receipt to Main.
+func TestLegacyAndNewDecisionsShareOneMainReceipt(t *testing.T) {
 	t.Parallel()
 	f, _ := newAskFixture(t)
 	f.d.clock = tickingClock{f.clock}
@@ -58,24 +57,13 @@ func TestWhatIsAnsweredInOneGoIsKeptOnceAndTellsTheAgentsShareInMain(t *testing.
 		t.Fatalf("kept in full: %+v", k)
 	}
 	f.d.Deliver(ctx)
-	var toMain, toAgent int
-	for _, m := range f.host.messages() {
-		if m.To == "main" {
-			toMain++
-			if strings.Contains(m.Text, "Which port?") {
-				t.Fatalf("Main's model was told an Agent's answer: %s", m.Text)
-			}
-		} else {
-			toAgent++
-		}
-	}
-	if toMain != 1 || toAgent != 1 || len(f.host.kept) != 1 {
-		t.Fatalf("messages: %+v kept %d", f.host.messages(), len(f.host.kept))
+	if msgs := f.host.messages(); len(msgs) != 1 || msgs[0].To != "main" || !strings.Contains(msgs[0].Text, "Which port?") || len(f.host.kept) != 1 {
+		t.Fatalf("messages: %+v kept %d", msgs, len(f.host.kept))
 	}
 	if got := said(f.host.shown["main"]); !slices.Equal(got, want) {
 		t.Fatalf("Main's message shows %v, want %v", got, want)
 	}
-	if got := said(f.host.shown["m1/lead-todo_a"]); !slices.Equal(got, want[:1]) {
+	if got := said(f.host.shown["m1/lead-todo_a"]); len(got) != 0 {
 		t.Fatalf("the Agent's message shows %v", got)
 	}
 }
@@ -96,5 +84,49 @@ func TestAnApprovalSentOnForMainIsShownWithItsQuestionAndChoice(t *testing.T) {
 	}
 	if len(f.host.kept) != 1 || !slices.Equal(said(f.host.kept[0].answers), []string{"Release rel-1: Approve"}) {
 		t.Fatalf("kept: %+v", f.host.kept)
+	}
+}
+
+// A transport success followed by a cancelled settlement leaves the original
+// delivery due. The next answer must neither join that wake nor replay it.
+type lostSettlement struct {
+	*fakeHost
+	cancel context.CancelFunc
+}
+
+func (h lostSettlement) SendResume(ctx context.Context, agent *Session, text, id string, owner bool, details []proto.ResumedDecision) error {
+	err := h.fakeHost.SendResume(ctx, agent, text, id, owner, details)
+	h.cancel()
+	return err
+}
+
+func TestMainWakeKeepsItsIDAfterLostSettlementAndAnotherAnswer(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	first, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.d.d.Host = lostSettlement{f.host, cancel}
+	ask := func(key string) {
+		f.pick(t, f.ask(t, AskRequest{Key: key, Question: key, Options: []string{"Yes"}}), "o1")
+	}
+	ask("question/legacy")
+	ask("main/first")
+	f.d.Deliver(first)
+	f.clock.Advance(time.Second)
+	ask("main/later")
+	f.d.Deliver(t.Context())
+	f.d.Deliver(t.Context())
+	msgs := f.host.messages()
+	if len(msgs) != 3 || msgs[0].Once != msgs[1].Once || msgs[1].Text != msgs[0].Text || msgs[2].Once == msgs[0].Once || strings.Contains(msgs[2].Text, "legacy") {
+		t.Fatalf("retry changed a delivery: %+v", msgs)
+	}
+}
+
+func TestRoomCannotAskAnOwnerDecisionForATask(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	liveTodo(f, "todo_1")
+	if _, err := f.d.Request(ForRoom(t.Context(), "room"), RequestArgs{TodoID: "todo_1", Question: "Ship?", Options: []string{"Yes"}}); codeOf(err) != CodeInvalid {
+		t.Fatalf("room asked for a task: %v", err)
 	}
 }

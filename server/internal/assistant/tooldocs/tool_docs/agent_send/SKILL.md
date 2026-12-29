@@ -24,7 +24,7 @@ Use `agent_send` to talk to a coding Agent on your open task, or to an assistant
 - **Not to hand out work**, new or follow-up: use `task_plan` with `agent`.
 - **Not to have another Agent join a to-do or take it over**: use `task_plan` with `todo_id` and `agent`.
 - **Not to change existing `done_when` criteria**: use `todo_update(id, done_when, why)`.
-- **Not to answer an Agent's waiting card**: use `interaction_answer` or `ask_escalate`.
+- **Not to answer an Agent's waiting card**: use `interaction_answer` for your own card. Send decisions to your direct report only.
 
 ## Common pitfalls
 

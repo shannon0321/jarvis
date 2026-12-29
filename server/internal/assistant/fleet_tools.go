@@ -305,12 +305,8 @@ func (s *Service) confirmMCPSource(ctx context.Context, call mcpsources.Call) er
 	ix = s.ownCard(ctx, ix)
 	kept := s.fleetStore() != nil && alwaysCard(ix)
 	ix.AlwaysHonored = &kept
-	origin := cardOfManager
-	if call.Role == string(sessioncap.Worker) {
-		origin = cardOfMCPWorker
-	}
 	asked := time.Now()
-	r, err := s.waitCard(ctx, ix, nil, origin)
+	r, err := s.waitCard(ctx, ix, nil, cardOfManager)
 	outcome := assistantwire.WiringOutcomeAllowed
 	if err != nil || !r.UserAllowed() {
 		outcome = assistantwire.WiringOutcomeDenied
@@ -422,7 +418,9 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 		s.logf("roles: left out: %v", skipped)
 	}
 	if role != "" {
-		switch kind := s.conversationKind(ctx, machine, session, role); {
+		kind := s.conversationKind(ctx, machine, session, role)
+		access.Policy = access.Policy.ForKind(kind)
+		switch {
 		case born == "":
 			if policy != nil {
 				access.Policy = access.Policy.Under(policy.For(kind.Policy()))

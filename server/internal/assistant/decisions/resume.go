@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -30,7 +31,7 @@ type pendingResume struct {
 	summary    string
 }
 
-// resumeBatch routes every pending resume decision to its target conversation (supervisor, worker or main) and
+// resumeBatch groups owner answers separately from external task notifications and
 // aggregates multiple decisions targeting the same conversation into one <persona-decision-resumed /> wake.
 // A to-do that is done or cancelled, or none bound for an external decision, is skipped without reviving anything.
 // A question queued by the main conversation via decision_request always returns to the main conversation and keeps
@@ -38,7 +39,6 @@ type pendingResume struct {
 func (d *Domain) resumeBatch(ctx context.Context, st Store, rows []managerstore.ExternalDecision) {
 	const mainAnswers = "main:answer" // the owner's own, apart from automatic outcome notifications
 	var groupKeys []string
-	var answered []proto.ResumedDecision
 	groups := map[string][]pendingResume{}
 	for _, r := range rows {
 		item, ok := d.prepareResume(ctx, st, r)
@@ -50,9 +50,9 @@ func (d *Domain) resumeBatch(ctx context.Context, st Store, rows []managerstore.
 			key = "agent:" + item.session.Machine + "/" + item.session.ID
 		} else if item.internal {
 			key = mainAnswers
-		}
-		if item.internal {
-			answered = append(answered, item.detail)
+			if r.ResumeTarget == "main" {
+				key += "/" + r.ResumeDeliveryID
+			}
 		}
 		if _, exists := groups[key]; !exists {
 			groupKeys = append(groupKeys, key)
@@ -67,8 +67,13 @@ func (d *Domain) resumeBatch(ctx context.Context, st Store, rows []managerstore.
 		for _, it := range group {
 			details = append(details, it.detail)
 		}
-		if key == mainAnswers { // what was answered in one go is shown as one, with the agents' share, which nothing else of Main's tells
-			details = answered
+		if key == mainAnswers {
+			if err := bindMainWake(ctx, st, group, onceID); err != nil {
+				d.d.Logf("decisions: reserve Main wake: %v", err)
+				continue
+			}
+		} else if group[0].row.ResumeTarget == "main" {
+			onceID = group[0].row.ResumeDeliveryID
 		}
 		err := d.d.Host.SendResume(ctx, group[0].session, msg, onceID, group[0].internal, details)
 		if err != nil {
@@ -77,6 +82,28 @@ func (d *Domain) resumeBatch(ctx context.Context, st Store, rows []managerstore.
 		}
 		d.settleBatch(ctx, st, group)
 	}
+}
+
+// bindMainWake freezes the delivery identity before the first send. A lost
+// settlement must retry the same wake even if more answers arrived meanwhile.
+func bindMainWake(ctx context.Context, st Store, group []pendingResume, id string) error {
+	return st.DecisionTransaction(ctx, func(tx *managerstore.DecisionTx) error {
+		for i, it := range group {
+			r, ok, err := tx.Decision(it.row.ID)
+			if err != nil {
+				return err
+			}
+			if !ok || r.ResumeStatus != deliveryPending || r.ResumeDeliveryID != it.row.ResumeDeliveryID {
+				return errors.New("decision changed before delivery")
+			}
+			r.ResumeDeliveryID, r.ResumeTarget = id, "main"
+			if err := tx.UpdateDecision(r); err != nil {
+				return err
+			}
+			group[i].row = r
+		}
+		return nil
+	})
 }
 
 // answerTo is r's question and what the owner chose on it, for the chat.
@@ -117,10 +144,12 @@ func (d *Domain) prepareResume(ctx context.Context, st Store, r managerstore.Ext
 	}
 	target, s := "main", (*Session)(nil)
 	policy := r.ResumePolicy
-	if mainRequest && policy == ResumeAuto {
+	// A stored task question may still name an automatic or Agent target.
+	// An owner answer always returns to Main before any task instruction.
+	if internal {
 		policy = ResumeWakeMain
 	}
-	if chats, ok := d.d.Host.(RoomHost); ok && mainRequest && roomRef(r.Source, r.ExternalRef) {
+	if chats, ok := d.d.Host.(RoomHost); ok && mainRequest && todo == "" && roomRef(r.Source, r.ExternalRef) {
 		if chat, found := chats.RoomSession(ctx, r.ExternalRef); found {
 			target, s = "room", &chat
 		}
@@ -177,7 +206,7 @@ func (d *Domain) prepareResume(ctx context.Context, st Store, r managerstore.Ext
 		if r.Note != "" {
 			recorded += " (" + r.Note + ")"
 		}
-		if rec, ok := d.d.Host.(Recorder); ok && recordTodo != "" {
+		if rec, ok := d.d.Host.(Recorder); ok && recordTodo != "" && r.ResumeTarget == "" {
 			reply := QuestionAnswer{ID: r.ID, Key: r.DedupeKey, Question: card.Title, Text: recorded,
 				Recommended: card.Recommend != "" && r.ActionID == card.Recommend}
 			if err := rec.RecordDecision(ctx, recordTodo, reply); err != nil {

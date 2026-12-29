@@ -1,2 +1,2 @@
 Read or update shared memory on demand in `<dir>`, starting with `MEMORY.md`.
-Use the native question tool for confirmations and choices.
+Use decision_request with todo_id for owner choices on managed tasks.

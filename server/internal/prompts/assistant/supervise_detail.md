@@ -12,7 +12,7 @@ Original request ({{$e.AskedAt}}, the user's own words): {{.}}{{end}}{{with $e.S
 Why this exists (the user did not ask for it directly): started by {{if eq . "routine"}}a routine{{else if eq . "hub"}}Persona itself{{else}}the assistant{{end}}{{with $e.StartedWhy}}; reason: {{.}}{{end}}{{end}}{{with $e.Inbox}}
 Inbox event {{.Item}} “{{.Title}}”{{with .Sender}}, newest message sent by {{.}}{{end}}{{with .Preview}}: “{{.}}”{{end}}{{with .URL}} ({{.}}){{end}}{{if .AfterAcceptance}}. The to-do was accepted but the PR is not closed yet. Read this feedback and keep the original acceptance record{{end}}{{if eq .ToAgent "sent"}}; the hub already sent the gist and the link straight to its Agent (it received them); this is a copy{{end}}{{end}}{{with $e.Recommend}}
 {{if eq $e.Kind "decide"}}Its supervisor Agent recommends{{else}}Recommended{{end}}: {{.}}{{end}}{{range $e.Asks}}
-- Card interaction_id={{.ID}} (machine={{.Machine}}, {{if eq .Kind "permission"}}permission{{else if eq .Kind "plan"}}plan{{else if eq .Kind "screen"}}terminal choice, only the user can act; use ask_escalate when the user needs to choose{{else}}question{{end}}, session_id={{.Session}}{{if .Reminded}}, not handled in time; the user turned on push grading, so it was not sent to the user and is handed to you once more{{else if .Raised}}, the next level did not handle it in time and it was raised to you{{end}}):
+- Card interaction_id={{.ID}} (machine={{.Machine}}, {{if eq .Kind "permission"}}permission{{else if eq .Kind "plan"}}plan{{else if eq .Kind "screen"}}terminal choice{{else}}question{{end}}, session_id={{.Session}}):
 {{chomp (indent "  " .Text)}}{{end}}{{with $e.Decisions}}
 Already settled for this task:
 {{chomp (indent "  " .)}}{{end}}{{with $e.Ask}}

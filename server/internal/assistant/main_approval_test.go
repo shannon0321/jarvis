@@ -38,35 +38,31 @@ func approvalArgs(t *testing.T, ix proto.Interaction, answer, reason string) jso
 		"answers": map[string]string{"1": answer}, "reason": reason})
 }
 
-// The owner sees a worker's approval wherever they look, also when a Supervisor Agent watches it on a quiet task: it was
-// held for a conversation that could not answer it, and a quiet row is left out of every "Needs you".
-func TestAnApprovalOfAQuietSupervisedWorkerReachesTheOwner(t *testing.T) {
+// A quiet task stays quiet while its approval waits with the assigned conversation.
+func TestAQuietSupervisedApprovalStaysInternal(t *testing.T) {
 	ft, ix := quietWorkerPrompt(t)
 	done := startSupervisorQuestion(t, ft, ix)
 	var told assistantwire.FleetInteraction
 	if err := json.Unmarshal(ft.toldOf(assistantwire.EventFleetInteraction)[0], &told); err != nil {
 		t.Fatal(err)
 	}
-	if told.Interaction.ID != ix.ID || told.Interaction.SupervisorPending || told.Interaction.Delegating {
-		t.Fatalf("the apps got a card they do not draw: %+v", told.Interaction)
-	}
-	if got := ft.pushesOf(assistantwire.NotifyInput, 1, 5*time.Second); len(got) != 1 || got[0].Interaction.ID != ix.ID {
-		t.Fatalf("the owner was not told: %+v", got)
+	if told.Interaction.ID != ix.ID || !told.Interaction.SupervisorPending || !told.Interaction.Delegating {
+		t.Fatalf("approval lost its holder: %+v", told.Interaction)
 	}
 	row, _ := ft.s.decoratedSession("mac", ix.SessionID)
-	if row.Quiet || row.State != proto.StateNeedsYou {
-		t.Fatalf("the row keeps the card out of Needs you: quiet=%v state=%s", row.Quiet, row.State)
+	projected := []proto.Session{row}
+	ft.s.projectOwnerAttention("mac", projected, true)
+	if !row.Quiet || projected[0].State == proto.StateNeedsYou {
+		t.Fatalf("managed approval reached Needs you: %+v", projected[0])
 	}
-	yes := true
-	if err := ft.s.resolve(ix.ID, proto.Resolution{Allow: &yes}); err != nil {
-		t.Fatal(err)
+	if err := ft.s.resolve(ix.ID, proto.Resolution{Allow: new(true)}); err == nil || len(done) != 0 {
+		t.Fatal("direct answer bypassed the holder")
 	}
-	if r := <-done; r.Allow == nil || !*r.Allow || r.AnsweredBy != "" {
-		t.Fatalf("the owner's answer = %+v", r)
+	if _, ok := answerAs(t, ft, supervisorQuestionMain, ix, "Deny", "Outside scope"); !ok {
+		t.Fatal("the direct parent could not answer")
 	}
-	ft.waitPending(0)
-	if row, _ := ft.s.decoratedSession("mac", ix.SessionID); !row.Quiet {
-		t.Fatal("the quiet task stays loud after its approval was answered")
+	if r := <-done; r.Allow == nil || *r.Allow || r.AnsweredBy != proto.AnsweredByAssistant {
+		t.Fatalf("answer = %+v", r)
 	}
 }
 
@@ -139,7 +135,7 @@ func TestOnlyMainAnswersAPermissionRequest(t *testing.T) {
 	ft.f.setSessions("mac", rows...)
 	done := startSupervisorQuestion(t, ft, ix)
 	for self, refusal := range map[string]string{
-		other.SessionID:          "only the user can answer it in the app",
+		other.SessionID:          "supervisor",
 		supervisorQuestionWorker: "only the owner", // its own request
 	} {
 		if out, ok := answerAs(t, ft, self, ix, "Allow", ""); ok || !strings.Contains(out, refusal) {
@@ -149,7 +145,7 @@ func TestOnlyMainAnswersAPermissionRequest(t *testing.T) {
 	if r := ft.s.mcpCall(t.Context(), "mac", supervisorQuestionWorker, "interaction_answer", approvalArgs(t, ix, "Allow", ""), false); !r.IsError {
 		t.Fatalf("a worker has the tool: %s", resultText(r))
 	}
-	if card, ok := ft.s.pendingIx(ix.ID); !ok || card.SupervisorPending || len(done) != 0 {
+	if card, ok := ft.s.pendingIx(ix.ID); !ok || !card.SupervisorPending || len(done) != 0 {
 		t.Fatalf("a refused answer changed the card: %v %+v", ok, card)
 	}
 	if err := ft.s.resolve(ix.ID, proto.Resolution{Dismiss: true}); err != nil {
@@ -158,8 +154,8 @@ func TestOnlyMainAnswersAPermissionRequest(t *testing.T) {
 	<-done
 }
 
-// A Supervisor Agent answers its own worker's question with the tool, never its permission request.
-func TestASupervisorAgentCannotApproveItsWorkersRequest(t *testing.T) {
+// An unassigned permission cannot be approved by an Agent.
+func TestSupervisorCannotApproveAnUnroutedPermission(t *testing.T) {
 	s, f, id := leaderDecisionFixture(t)
 	worker, _ := workerAgent(todoNow(s, id))
 	question := askOn("ix_question", "What cadence?", false, "Hourly", "Daily")

@@ -37,18 +37,17 @@ func PersonaLink(source, web string) bool {
 // WaitRefused is the refusal of a wait on to-do id that waits on Main or the owner: question names the to-do whose
 // supervisor Agent's question is open; without one the wait's source is a page of Persona's own. asker says the caller is the supervisor Agent that would wait; anyone else is the one to act.
 func WaitRefused(id, question string, asker bool) error {
-	why, act := "its source is a Persona page", "act on that page yourself, or ask the owner"
+	why, act := "its source is a Persona page", "act on that page yourself, or ask the owner via decision_request"
 	switch {
 	case question != "" && asker:
 		why = "waits on your open question to Main or the owner; see open_question in todo_get " + question
 	case question != "":
 		why, act = "waits on its supervisor Agent's open question; see open_question in todo_get "+question,
-			"answer it with agent_send to the supervisor, or ask the owner and send them their choice"
+			"answer it with agent_send to the supervisor, or use decision_request then send the decision to the supervisor"
 	}
 	if asker {
 		return fmt.Errorf("wait is refused: task %s %s. A question to Main or the owner is not an outside wait: its answer "+
-			"arrives as a message, so stop now and wait for it; for a choice only the owner can make, use your runtime's native "+
-			"question tool. wait is only for a PR, CI, a third party or a date", id, why)
+			"arrives as a message. Stop and wait for Main. Only Main uses decision_request. wait is only for a PR, CI, a third party or a date", id, why)
 	}
 	return fmt.Errorf("wait is refused: task %s %s. That is not an outside wait: %s. wait is only for a PR, CI, a third party or a date", id, why, act)
 }
@@ -62,7 +61,7 @@ func FenceQuestion(id string, e *Escalation, awaiting bool, closeout *TaskReview
 	}
 	return fmt.Errorf("question is refused: your review of task %s awaits Main's closeout, and an open question would block "+
 		"that acceptance. Report what Main should know with report_to_supervisor kind progress; if Main sends the task back "+
-		"for rework, review it and submit again. For a choice only the owner can make, use your runtime's native question tool", id)
+		"for rework, review it and submit again. Main uses decision_request for owner choices", id)
 }
 
 // EscalationLevel keeps urgent or irreversible owner decisions at the highest push level.

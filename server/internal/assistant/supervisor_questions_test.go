@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
@@ -24,7 +23,7 @@ func supervisorQuestionTodo(t *testing.T, ft *fleetTest, source string, inAssist
 	t.Helper()
 	ctx := t.Context()
 	setSettings(t, ft.s, func(v *Settings) {
-		v.MachineID, v.Main = "mac", supervisorQuestionMain
+		v.MachineID, v.MainMachineID, v.Main = "mac", "mac", supervisorQuestionMain
 		v.MainTasksQuiet = new(true)
 	})
 	ft.f.mu.Lock()
@@ -272,17 +271,17 @@ func TestSupervisorAnswersWorkerChoicesAndEscalatesReservedCards(t *testing.T) {
 				reply := make(chan proto.Resolution, 1)
 				done = reply
 				s.fleet.mu.Lock()
-				s.ixMapLocked()[ix.ID] = &pending{ix: ix, done: reply}
+				s.ixMapLocked()[ix.ID] = &pending{ix: ix, done: reply, agentAsks: true}
 				s.fleet.mu.Unlock()
-				if held := s.routeAsk(t.Context(), ix); held != (kind == "irreversible") {
-					t.Fatalf("held for the supervisor = %v", held) // only a question: nobody but the owner answers the others
+				if !s.routeAsk(t.Context(), ix) {
+					t.Fatal("managed card did not reach the supervisor")
 				}
 			}
 			call := func(name string, args map[string]any) proto.ToolResult {
 				return s.mcpCall(t.Context(), "mac", supervisorQuestionAgent, name, mustMarshalJSON(t, args), false)
 			}
 			result := call("interaction_answer", map[string]any{"interaction_id": ix.ID, "session_id": ix.SessionID, "answers": map[string]string{"Which format?": "CSV, UTF-8"}})
-			if kind == proto.IxQuestion || kind == "free-text" {
+			if kind == proto.IxQuestion || kind == "free-text" || kind == "irreversible" {
 				if result.IsError {
 					t.Fatal(resultText(result))
 				}
@@ -291,20 +290,24 @@ func TestSupervisorAnswersWorkerChoicesAndEscalatesReservedCards(t *testing.T) {
 				}
 				return
 			}
-			if !result.IsError || !strings.Contains(resultText(result), "only the") || len(done) != 0 {
+			if !result.IsError || len(done) != 0 {
 				t.Fatalf("reserved answer: %s", resultText(result))
-			}
-			if kind != "irreversible" {
-				if card, ok := s.pendingIx(ix.ID); !ok || card.SupervisorPending || card.Delegating {
-					t.Fatalf("the owner's card is hidden: %+v", card)
-				}
-				return
 			}
 			if res := call("ask_escalate", map[string]any{"todo_id": td.ID, "reason": "Owner approval required", "recommend": "Review the scope"}); res.IsError {
 				t.Fatal(resultText(res))
 			}
-			if len(s.heldAsks(td.ID, supervisorQuestionMain)) != 1 || len(done) != 0 {
-				t.Fatal("escalation must move the pending card to Main without answering")
+			if len(s.heldAsks(td.ID, supervisorQuestionMain)) != 0 || len(s.heldAsks(td.ID, td.Supervision.Supervisor)) != 1 || len(done) != 0 {
+				t.Fatal("escalation moved or answered a pending card")
+			}
+			choice := "Deny"
+			if kind == proto.IxScreen {
+				choice = "Local"
+			}
+			if res := call("interaction_answer", map[string]any{"session_id": ix.SessionID, "interaction_id": ix.ID, "answers": map[string]string{"1": choice}}); res.IsError {
+				t.Fatal(resultText(res))
+			}
+			if res := nativeQuestionResult(t, done); res.AnsweredBy != proto.AnsweredByAssistant {
+				t.Fatalf("settlement: %+v", res)
 			}
 		})
 	}

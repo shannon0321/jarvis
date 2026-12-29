@@ -18,12 +18,11 @@ func TestTheAskRoutesOfEscalatedCardsSurviveAManagerRestart(t *testing.T) {
 		s := New(Options{Hub: h, Logf: testLogf(t), Devices: d, Store: func() Store { return st }})
 		return &fleetTest{t: t, s: s, d: d, f: h.fakeHub}
 	}
-	first := newFleetOn()
 	ix := proto.Interaction{ID: "ix_up", MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash",
 		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
-	first.hold(ix)
-	if rung := first.s.ringAsks("todo_1", []string{ix.ID}, nil, escalation{}); len(rung) != 1 {
-		t.Fatalf("rung %+v", rung)
+	// A manager from before direct supervision persisted this escalation.
+	if err := st.PutSetting(t.Context(), "assistant.ask_routes", map[string]any{"cards": map[string]any{ix.ID: map[string]any{"todo": "todo_1", "at": ix.CreatedAt}}}); err != nil {
+		t.Fatal(err)
 	}
 	second := newFleetOn()
 	if card, ok := second.s.askUp.Take(ix.ID); !ok || card.Todo != "todo_1" {

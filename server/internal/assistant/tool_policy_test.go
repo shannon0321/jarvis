@@ -149,7 +149,7 @@ func TestToolPolicyCardsAndCalls(t *testing.T) {
 		if want != "" && !strings.Contains(ix.Summary, want) {
 			t.Fatalf("card %q does not say %q", ix.Summary, want)
 		}
-		if askroute.MainMayAnswer(ix) && ix.ToolName != "persona_settings" {
+		if askroute.MayDecide(ix) && ix.ToolName != "persona_settings" {
 			t.Fatalf("the main conversation may answer for the owner: %+v", ix)
 		}
 		if err := s.resolveApproved(owner, ix.ID, proto.Resolution{Allow: allow}, nil); err != nil {

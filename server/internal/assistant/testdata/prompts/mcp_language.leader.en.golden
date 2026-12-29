@@ -287,7 +287,7 @@
   },
   {
     "name": "interaction_answer",
-    "description": "Answer a waiting coding Agent's question card using session_id and interaction_id (from agents_list or a supervision message) with exact option labels and a short reason. Only Main answers permission prompts (Allow, Always allow, or Deny); forward owner-only choices, approvals, plans, and terminal dialogs via ask_escalate. Call tool_info(\"interaction_answer\") for answer formats and boundaries.",
+    "description": "Answer your direct report's card by session_id and interaction_id. Use exact labels, Allow or Deny for permissions and plans. Only act within authorization. For missing authority a Supervisor asks Main, and Main uses decision_request. The card stays with you.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -332,7 +332,7 @@
   },
   {
     "name": "ask_escalate",
-    "description": "Forward a supervised task's pending Agent cards to Main with your recommendation; answers return to those Agents. Your own question is not a card: use report_to_supervisor.",
+    "description": "Ask Main about a worker card with your recommendation. Keep the card and answer it yourself after Main replies. For other questions use report_to_supervisor.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -354,7 +354,7 @@
         },
         "urgent": {
           "type": "boolean",
-          "description": "true: only the user can, and now: it pushes even in push grading"
+          "description": "Urgency for the escalation hook."
         }
       }
     },
@@ -363,7 +363,7 @@
   },
   {
     "name": "report_to_supervisor",
-    "description": "Wake Main with blocked/question on one to-do (progress logs silently without waking Main). Hard rule: text is at most 300 characters of points; long proof goes in criterion evidence or your session. Forward worker cards with ask_escalate. After blocked/question, leave that to-do for the reply; no task_review wait.",
+    "description": "Wake Main with blocked/question on one to-do. Use progress for notes only (progress logs silently without waking Main). Hard rule: text is at most 300 characters of points; long proof goes in criterion evidence or your session. Ask Main about worker cards via ask_escalate. Wait for the reply before acting.",
     "input_schema": {
       "type": "object",
       "required": [

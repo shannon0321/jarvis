@@ -11,9 +11,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// StandingIntent is what going ahead on a question card does, as Main named it when it handed the card to the owner
-// (ask_escalate's standing). An owner's standing authorization answers a card on this alone: the card's own words are
-// never read for it, and a card without an intent stays the owner's.
+// StandingIntent declares the effects Main wants to check against a grant.
+// The words of the card cannot supply or change that declaration.
 type StandingIntent struct {
 	// Proceed is the label of the option that goes ahead; empty for a question without options.
 	Proceed string `json:"proceed,omitempty"`

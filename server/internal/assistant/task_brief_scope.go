@@ -113,8 +113,8 @@ func (s *Service) applyScope(ctx context.Context, t Todo, c scopeChange) (TaskBr
 		risk = slices.DeleteFunc(slices.Clone(c.Effects), func(a string) bool { return slices.Contains(declared, a) })
 	}
 	if len(risk) > 0 && c.Approval == nil {
-		return TaskBrief{}, fmt.Errorf("this change adds a step only the owner may allow (%s): it was not applied. Ask the owner "+
-			"(use the runtime's native question tool in the owner's conversation, or report the question to your supervisor), and call todo_update again in the turn their answer starts",
+		return TaskBrief{}, fmt.Errorf("this change adds a step only the owner may allow (%s): it was not applied. Ask your supervisor "+
+			"(Main uses decision_request with todo_id), and call todo_update again in the turn their answer starts",
 			strings.Join(risk, ", "))
 	}
 	scopes := 0

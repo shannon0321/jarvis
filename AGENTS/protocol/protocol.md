@@ -2176,14 +2176,11 @@ Server → client:
 | `error` | `machine_id`, `session_id`, `error`; e.g. a subscription replay failed, and the client checks the session against it |
 | `pong` | `id` (a string, echoing the client's application-level ping) |
 
-An interaction with `supervisor_pending: true` is held for an AI supervisor. These cards are excluded from owner
-attention. Only a question is held, the one kind a supervising conversation can answer: a worker's approval, plan or
-terminal dialog is the owner's at once. A question its holder leaves unanswered for five minutes goes to the owner.
-A Supervisor Agent's `ask_escalate` forwards the existing card to Main for review. Main can release it
-to the owner, leaving the original interaction ID and answer destination intact, or raise its own native question.
-When Main's `ask_escalate` names what going ahead on a question card does (`standing`: the option, its actions, pull
-request and directories), an owner's standing authorization that covers all of it answers the card instead; nothing
-else, and never the card's own words, lets a standing authorization answer a card.
+An interaction with `supervisor_pending: true` belongs only to its immediate supervisor. Reject direct owner
+answers and exclude it from owner attention on live updates and replay. A Supervisor's `ask_escalate` sends
+its question to Main and leaves the original card in place. Main uses `decision_request` with the task ID for
+the owner's decision and receives the answer, including answers on legacy escalations. A standing grant
+can settle only a card Main holds and only for the declared actions and scope.
 A supervision digest can cover multiple to-dos. The presence of an owner card in that turn alone gives no individual
 to-do an owner decision.
 

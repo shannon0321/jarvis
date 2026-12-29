@@ -94,6 +94,9 @@ func (s *Service) nativeQuestion(ctx context.Context, ix proto.Interaction) (pro
 			return s.waitInteraction(ctx, ix)
 		}
 	}
+	if s.isMain(ctx, ix.SessionID) && (s.supervising(ix.SessionID) || s.supervise.runs.Supervising(s.sessionKey(ix.MachineID, ix.SessionID))) {
+		return proto.Resolution{}, errors.New("ask the owner via decision_request with the relevant todo_id")
+	}
 	s.promoteSupervision(ix.SessionID)
 	if ix.ToolName == proto.CodexAsyncQuestion ||
 		!s.isMain(ctx, ix.SessionID) && !s.ownerTurn(withToolCaller(ctx, ix.MachineID, ix.SessionID), ix.SessionID) {

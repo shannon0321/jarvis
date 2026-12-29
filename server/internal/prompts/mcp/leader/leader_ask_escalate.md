@@ -1,4 +1,4 @@
-Forward a supervised task's pending Agent cards to Main with your recommendation; answers return to those Agents. Your own question is not a card: use report_to_supervisor.
+Ask Main about a worker card with your recommendation. Keep the card and answer it yourself after Main replies. For other questions use report_to_supervisor.
 
 ```json
 {
@@ -19,7 +19,7 @@ Forward a supervised task's pending Agent cards to Main with your recommendation
     },
     "urgent": {
       "type": "boolean",
-      "description": "true: only the user can, and now: it pushes even in push grading"
+      "description": "Urgency for the escalation hook."
     }
   }
 }

@@ -18,14 +18,13 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
-	"github.com/shannon0321/jarvis/server/internal/mcptoolgolden"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
 // Behaviour cases for supervision events (#6879). Each
 // case hands a model the text a supervising conversation reads, taken from the goldens so a prompt change is tested
 // as soon as its goldens are regenerated: the instructions (a rules golden) as the system prompt, the assistant's
-// tool list (rebuilt from hub's mcp_tools goldens, plus a Bash tool standing in for the shell) and a supervision event
+// tool list (Main's catalog plus a Bash tool standing in for the shell) and a supervision event
 // golden as the message. Tool calls get the case's canned results, and the calls are checked, not the wording.
 //
 // TestSupervisionBehaviourCasesAreWellFormed runs with the other tests and needs no model. TestSupervisionBehaviourLive
@@ -109,10 +108,15 @@ func behaviourGolden(t *testing.T, name string) string {
 	return string(b)
 }
 
-// behaviourTools adds the native question and shell tools to the hub's tool list.
+// behaviourTools uses the catalog Main actually receives.
 func behaviourTools(t *testing.T) []map[string]any {
 	t.Helper()
-	b, err := mcptoolgolden.Load(filepath.Join("..", "hub", mcptoolgolden.Dir), "assistant")
+	s, _ := newQuietService(t)
+	catalog, _, err := s.sessionMCPToolsChecked(t.Context(), "server", "conv1", true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +221,7 @@ func TestSupervisionBehaviourCasesAreWellFormed(t *testing.T) {
 func TestSupervisionBehaviourChecks(t *testing.T) {
 	c := behaviourCase{
 		Expect: []behaviourMatch{{Tool: "task_review", Args: map[string]string{"accept": "evidence"}, After: []string{"agent_read"}}},
-		AnyOf:  [][]behaviourMatch{{{Tool: "interaction_answer"}, {Tool: "ask_escalate"}}},
+		AnyOf:  [][]behaviourMatch{{{Tool: "interaction_answer"}, {Tool: "decision_request"}}},
 		Forbid: []behaviourMatch{{Tool: "AskUserQuestion"}},
 	}
 	read := behaviourCall{Tool: "agent_read"}

@@ -595,16 +595,14 @@ func cancelBeforeTold(ft *fleetTest, h *hookedHub, id string) {
 	}
 }
 
-// A card a supervisor passes up (ringAsks) and its node withdraws as it is told leaves no card on the hub.
+// Withdrawal during publication must leave no actionable card at the hub.
 func TestRungCardCancelledAsItIsToldLeavesNoCardOnTheHub(t *testing.T) {
 	ft, h := newHookedFleet(t)
 	ix := proto.Interaction{ID: "ix_up", MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash",
 		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
 	ft.hold(ix)
 	cancelBeforeTold(ft, h, ix.ID)
-	if rung := ft.s.ringAsks("todo_1", []string{ix.ID}, nil, escalation{}); len(rung) != 1 {
-		t.Fatalf("rung %+v", rung)
-	}
+	ft.s.tellApps(ix)
 	if len(ft.toldOf(assistantwire.EventFleetInteraction)) == 0 || len(ft.s.pendingInteractions()) != 0 {
 		t.Fatalf("the card was not told and withdrawn: told %s", ft.toldText())
 	}

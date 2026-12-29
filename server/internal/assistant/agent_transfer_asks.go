@@ -20,8 +20,7 @@ func signalRoute(g superviseSignal) taskleader.Destination {
 	return taskleader.Route(g.Kind, g.Report, g.FaultKind)
 }
 
-// moveWorkerQuestions hands the questions about to-do id that from holds to supervisor to, who is told of each. The time
-// they have waited stays, and one from passed on already stays where it is.
+// moveWorkerQuestions changes the holder when the task changes supervisor.
 func (s *Service) moveWorkerQuestions(ctx context.Context, id, from, to string) {
 	var cards []proto.Interaction
 	s.supervise.routingMu.Lock()
@@ -35,12 +34,12 @@ func (s *Service) moveWorkerQuestions(ctx context.Context, id, from, to string) 
 	s.fleet.mu.Unlock()
 	s.supervise.routingMu.Unlock()
 	for _, ix := range cards {
-		g := superviseSignal{Todo: id, Kind: sigWorkerInput, To: to, Machine: ix.MachineID, Session: ix.SessionID, Key: ix.ID}
+		g := s.askSignal(id, to, ix)
 		s.clearSent([]superviseSignal{g})
 		s.supervise.dedupMu.Lock()
 		_ = s.forgetSupervision(ctx, []superviseSignal{g}, "") // told to the one before, not to this one
 		s.supervise.dedupMu.Unlock()
-		s.signalAsk(id, to, ix)
+		s.signal(g)
 	}
 }
 

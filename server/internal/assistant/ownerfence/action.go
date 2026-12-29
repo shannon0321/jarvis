@@ -124,16 +124,6 @@ func WriteTarget(method string, params any) (session, text string) {
 	return session, text
 }
 
-func RoutedQuestionError(forwardedToMain bool) error {
-	return errors.New(prompts.RenderWorkerQuestionAuthority(false, forwardedToMain))
-}
-
-func WorkerQuestionError(isLeader, waitingOnOwner, waitingOnLeader bool) error {
-	switch {
-	case isLeader && waitingOnOwner:
-		return errors.New(prompts.RenderWorkerQuestionAuthority(true, false))
-	case !isLeader && !waitingOnOwner && waitingOnLeader:
-		return RoutedQuestionError(false)
-	}
-	return nil
+func RoutedQuestionError(main bool) error {
+	return errors.New(prompts.RenderWorkerQuestionAuthority(main))
 }

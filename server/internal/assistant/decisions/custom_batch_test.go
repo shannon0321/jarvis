@@ -229,7 +229,7 @@ func TestBatchResolveAggregatesMultipleMainDecisionsIntoSingleWakeWithNotesAndCu
 	if err != nil {
 		t.Fatalf("r3: %v", err)
 	}
-	// Two supervisor-targeted ask_escalate cards on the same to-do (should also aggregate into 1 supervisor wake).
+	// Two legacy task questions share the same owner delivery.
 	s1 := f.ask(t, AskRequest{Key: "question/todo_2/1", Question: "Run backfill?", Options: []string{"Run", "Skip"}, TodoID: "todo_2"})
 	s2 := f.ask(t, AskRequest{Key: "question/todo_2/2", Question: "Freeze schema?", Options: []string{"Freeze", "Allow"}, TodoID: "todo_2"})
 
@@ -263,32 +263,21 @@ func TestBatchResolveAggregatesMultipleMainDecisionsIntoSingleWakeWithNotesAndCu
 	f.host.mu.Unlock()
 	f.d.Deliver(ctx)
 
-	// Supervisor wake succeeded (1 aggregated message for s1+s2), main wake failed and remains pending.
-	msgs := f.host.messages()
-	if len(msgs) != 1 || msgs[0].To != "m1/lead-todo_2" {
-		t.Fatalf("expected 1 supervisor batch wake while main failed, got: %+v", msgs)
-	}
-	if !msgs[0].isDecision("decision_resumed") ||
-		!strings.Contains(msgs[0].Text, "decision="+s1.ID) ||
-		!strings.Contains(msgs[0].Text, "note=off-peak only") ||
-		!strings.Contains(msgs[0].Text, "decision="+s2.ID) ||
-		!strings.Contains(msgs[0].Text, "kind=owner_custom_decision") ||
-		!strings.Contains(msgs[0].Text, "answer=Freeze until Friday") {
-		t.Fatalf("supervisor batch wake content:\n%s", msgs[0].Text)
+	if msgs := f.host.messages(); len(msgs) != 0 {
+		t.Fatalf("failed Main delivery bypassed Main: %+v", msgs)
 	}
 
-	// Restore main and deliver twice: exactly 1 aggregated wake for r1+r2, zero duplicates.
 	f.host.mu.Lock()
 	f.host.failMain = false
 	f.host.mu.Unlock()
 	f.d.Deliver(ctx)
 	f.d.Deliver(ctx)
 
-	msgs = f.host.messages()
-	if len(msgs) != 2 {
-		t.Fatalf("expected exactly 2 wakes total (1 supervisor batch + 1 main batch), got %d: %+v", len(msgs), msgs)
+	msgs := f.host.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("expected one batch wake, got %+v", msgs)
 	}
-	mainMsg := msgs[1]
+	mainMsg := msgs[0]
 	if mainMsg.To != "main" || !strings.HasPrefix(mainMsg.Once, "dcrb_") {
 		t.Fatalf("main batch wake metadata: %+v", mainMsg)
 	}
@@ -303,7 +292,8 @@ func TestBatchResolveAggregatesMultipleMainDecisionsIntoSingleWakeWithNotesAndCu
 		"kind=owner_custom_decision",
 		"answer=Use adaptive 2m-10m TTL",
 		"note=avoid cold spike",
-		"resolved 2 decisions in one batch",
+		"decision=" + s1.ID, "note=off-peak only", "decision=" + s2.ID, "answer=Freeze until Friday",
+		"resolved 4 decisions in one batch",
 	} {
 		if !strings.Contains(mainMsg.Text, want) {
 			t.Fatalf("main batch wake missing %q:\n%s", want, mainMsg.Text)
@@ -317,7 +307,7 @@ func TestBatchResolveAggregatesMultipleMainDecisionsIntoSingleWakeWithNotesAndCu
 	}
 
 	// Check DB settlement state for delivered vs untouched stale decision.
-	for _, id := range []string{r1.Decision.ID, r2.Decision.ID} {
+	for _, id := range []string{r1.Decision.ID, r2.Decision.ID, s1.ID, s2.ID} {
 		after, _ := f.d.Get(ctx, id)
 		if after.ResumeStatus != deliveryDelivered || after.ResumeTarget != "main" || after.ResumedAt == nil {
 			t.Fatalf("%s after batch wake: %+v", id, after)

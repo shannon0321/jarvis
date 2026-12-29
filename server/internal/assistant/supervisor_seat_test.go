@@ -472,8 +472,8 @@ func TestARequestAskedAboutDoesNotCloseByItself(t *testing.T) {
 	if closedByItself() {
 		t.Fatal("closed over the supervisor's question")
 	}
-	if _, err := runJSON(t, s, "conv1", "ask_escalate", map[string]any{"todo_id": root.ID, "reason": "release order is the owner's call", "recommend": "one by one", "options": []string{"together", "one by one"}}); err != nil {
-		t.Fatal(err)
+	if res := s.mcpCall(t.Context(), "server", "conv1", "decision_request", mustJSON(map[string]any{"todo_id": root.ID, "question": "Ship together?", "recommend": "one by one", "options": []string{"together", "one by one"}}), true); res.IsError {
+		t.Fatal(resultText(res))
 	}
 	if open, _ := s.decisions.OpenFor(t.Context(), root.ID); !open || closedByItself() {
 		t.Fatalf("closed over the owner's question (open %v)", open)
@@ -575,9 +575,8 @@ func TestASupervisorsMachinesListIsDeferredReadOnlyAndExcludesWorkMachines(t *te
 }
 
 // A subtask supervised by a goal's supervisor Agent carries no SourceLeader row of its own in t.Agents, only
-// t.Supervision.Supervisor = leaderRef. TodoRoute must still resolve that supervisor Agent so owner answers go
-// to the supervisor rather than directly to the worker.
-func TestOwnerAnswerToSubtaskSupervisorsQuestionGoesToSupervisorNotWorker(t *testing.T) {
+// t.Supervision.Supervisor = leaderRef. External task notifications still use that supervisor.
+func TestSubtaskRouteResolvesItsAssignedSupervisor(t *testing.T) {
 	s, f, root, parts := seatRequest(t, todoTestDB(t), "backend")
 	_, lead := attach(t, s, f, root.ID)
 	sub := todoNow(s, parts[0].ID)

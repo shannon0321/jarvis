@@ -28,10 +28,7 @@ type interactionAnswer struct {
 	Reason        string          `json:"reason"`
 }
 
-// toolInteractionAnswer answers another agent's question for the user. The main conversation may also allow or deny
-// another agent's permission request (answerToolApproval). A plan, a terminal dialog and, from any other conversation, a
-// permission are the user's to decide, and an assistant conversation (this one among them) is never answered by the
-// assistant.
+// toolInteractionAnswer answers a card within the caller's assignment.
 func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	var a interactionAnswer
 	_ = json.Unmarshal(args, &a)
@@ -52,7 +49,7 @@ func (s *Service) answerToolInteraction(ctx context.Context, self string, a inte
 	id := strings.TrimSpace(a.InteractionID)
 	leader := c.IsSupervisor() || s.isLeaderSession(am.ID, c.SessionID)
 	main := inScope == nil && s.isMain(ctx, self)
-	todo, routed := s.routedTo(id, self, !leader && main)
+	todo, routed := s.routedTo(id, self)
 	errNotAssigned := errors.New("only the owner or the assigned adjudicator can answer that assistant conversation's interaction")
 	if (leader && !main || c.Assistant) && !routed || c.SessionID == self {
 		return "", errNotAssigned
@@ -71,17 +68,16 @@ func (s *Service) answerToolInteraction(ctx context.Context, self string, a inte
 		return "", got.ToolError(id)
 	}
 	ix := got.Interaction
-	if ix.Kind == proto.IxScreen {
-		// A terminal dialog (Claude's Bypass Permissions confirmation, a safety check): its card offers the user its
-		// choices; it is never answered for them.
-		return "", fmt.Errorf("interaction %s is a screen (a terminal dialog), only the user can answer it in the app, where its card offers its choices", ix.ID)
+	if ix.SupervisorPending && !routed {
+		return "", ownerfence.RoutedQuestionError(false)
 	}
-	approval := ix.Kind != proto.IxQuestion
-	if approval && (!main || reservedCard(ix) || !askroute.MainMayAnswer(ix)) {
-		return "", fmt.Errorf("interaction %s is a %s (approval), only the user can answer it in the app", ix.ID, ix.Kind)
-	}
-	if leader && !routed && !approval {
-		return "", errNotAssigned // a supervisor's own question is the owner's, whoever asks to answer it
+	if ix.Kind != proto.IxQuestion {
+		canDecide := askroute.MayDecide(ix) && (routed || main && ix.Kind == proto.IxPermission)
+		if reservedCard(ix) || !canDecide && !(routed && askroute.TerminalQuestion(ix)) {
+			return "", fmt.Errorf("interaction %s is a %s, only the user can answer it in the app", ix.ID, ix.Kind)
+		}
+	} else if leader && !routed {
+		return "", errNotAssigned
 	}
 	if ix.MachineID != am.ID || ix.SessionID != c.SessionID {
 		return "", fmt.Errorf("interaction %s belongs to another agent: machine=%s session_id=%s", ix.ID, ix.MachineID, ix.SessionID)
@@ -95,15 +91,22 @@ func (s *Service) answerToolInteraction(ctx context.Context, self string, a inte
 			return "", err
 		}
 	}
-	if approval {
+	if inScope != nil && !inScope() {
+		return "", errLeaderScope
+	}
+	if ix.Kind == proto.IxScreen {
+		r, err := askroute.TerminalChoice(ix, a.Answers)
+		if err != nil {
+			return "", err
+		}
+		return "Answered the terminal question.", s.resolveAnswer(ctx, id, r, false, nil, nil)
+	}
+	if ix.Kind != proto.IxQuestion {
 		return s.answerToolApproval(ctx, c, ix, a)
 	}
 	answers, err := ownerfence.InteractionAnswers(ix, a.Answers)
 	if err != nil {
 		return "", err
-	}
-	if inScope != nil && !inScope() {
-		return "", errLeaderScope
 	}
 	var res ownerfence.QuestionEnd
 	if err := s.appCall(ctx, AppInteractions, assistantwire.InteractionsAnswer, map[string]any{"machine_id": ix.MachineID,
@@ -119,7 +122,7 @@ func (s *Service) answerToolInteraction(ctx context.Context, self string, a inte
 	return agents.AnswerReceipt(c, am.ID, ix.Questions, answers), nil
 }
 
-// answerToolApproval allows or denies permission request ix of agent c for the user, as the main conversation decided.
+// answerToolApproval conveys a decision on a permission or plan to its requesting Agent.
 func (s *Service) answerToolApproval(ctx context.Context, c proto.Session, ix proto.Interaction, a interactionAnswer) (string, error) {
 	decision, err := ownerfence.ApprovalDecision(ix, a.Answers)
 	if err != nil {
@@ -133,6 +136,9 @@ func (s *Service) answerToolApproval(ctx context.Context, c proto.Session, ix pr
 	if !res.OK {
 		return "", res.ToolError(ix.ID)
 	}
-	asked := clip(oneLine(permissionSummary(ix)), 400)
+	asked := clip(oneLine(noticeAsk(ix)), 400)
+	if ix.Kind == proto.IxPermission {
+		asked = clip(oneLine(permissionSummary(ix)), 400)
+	}
 	return agents.AnswerReceipt(c, ix.MachineID, []proto.Question{{Question: asked}}, map[string]string{asked: ownerfence.ApprovalLabel(decision)}), nil
 }

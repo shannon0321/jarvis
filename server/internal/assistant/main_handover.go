@@ -195,6 +195,7 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, hel
 		}
 	}
 	if supervised && from != to {
+		s.moveWorkerQuestions(ctx, t.ID, from, to)
 		s.taskCard(ctx, to, t.ID, wakeActive) // its card follows it (the old conversation keeps its history)
 	}
 	if moved {

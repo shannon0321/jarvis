@@ -11,7 +11,8 @@ summary: Structuring answers keys/values, permission responses, and deciding bet
   - array of exact option labels for multi-select,
   - free-form string only when the question has no predefined options.
 - `reason`: one-sentence explanation recorded on the to-do's decision log.
-- **Permission cards (Main only)**: answer with `{"1": "Allow"}`, `{"1": "Always allow"}`, or `{"1": "Deny"}` only when authorized; otherwise call `ask_escalate`.
+- Answer a direct report's ordinary permission or plan with `{"1": "Allow"}` or `{"1": "Deny"}` within scope. Only use `Always allow` on a permission offering it when explicitly authorized.
+- A safe terminal choice requires one exact listed label. Never enter keys or secrets.
 
 ## Example
 

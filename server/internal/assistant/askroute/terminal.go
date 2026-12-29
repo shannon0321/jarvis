@@ -1,6 +1,7 @@
 package askroute
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -49,27 +50,21 @@ func TerminalText(ix proto.Interaction) string {
 	return question + " · " + strings.Join(choices, " / ")
 }
 
-// HolderWait is how long a conversation above a worker may hold its question before the owner is asked: well inside
-// the half hour a hook's card lives, so none runs out unseen.
-const HolderWait = 5 * time.Minute
-
-// Routable reports whether a card may be held for a supervising conversation before the owner sees it: only a question,
-// the one kind such a conversation can answer (interaction_answer). An approval, a plan or a terminal dialog held there
-// would wait on someone who cannot act on it.
+// Routable keeps a managed Agent's questions and approvals with its parent.
+// Sensitive fields and terminal access prompts require their own trusted UI.
 func Routable(ix proto.Interaction, asksForInput func(proto.Interaction) bool) bool {
-	return ix.Kind == proto.IxQuestion && Gates(ix, asksForInput)
+	return Gates(ix, asksForInput)
 }
 
-// OwnerAtOnce reports whether a worker's card is told to the owner as soon as it is raised, on a quiet task too: an
-// approval, a plan and a terminal dialog have no conversation that is told of them instead.
+// OwnerAtOnce identifies standalone cards that always need an owner action.
 func OwnerAtOnce(ix proto.Interaction) bool {
 	return ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan || ix.Kind == proto.IxScreen
 }
 
-// MainMayAnswer reports whether the main conversation may answer card ix for the owner: a plain yes or no to a
+// MayDecide reports whether the direct supervisor may answer a
 // permission. Not where the owner's own hook rule asks for the owner, nor a card that takes a password or a form.
-func MainMayAnswer(ix proto.Interaction) bool {
-	return ix.Kind == proto.IxPermission && hookwire.Action(ix.HookRoute) != hookwire.AskOwner &&
+func MayDecide(ix proto.Interaction) bool {
+	return (ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan) && hookwire.Action(ix.HookRoute) != hookwire.AskOwner &&
 		!ix.IsConnection() && !ix.Secret && len(ix.Fields) == 0 && ix.Elicitation == nil
 }
 
@@ -102,9 +97,23 @@ func Gates(ix proto.Interaction, asksForInput func(proto.Interaction) bool) bool
 	return false
 }
 
-// ScreenAnswer turns an answer to a screen card into session.keys parameters. With a dialog the node checks its
-// revision before pressing anything; an option's keys come from the node's fresh reading of the screen, and the
-// ones worked out here are for nodes that predate that.
+// TerminalChoice accepts only a displayed option on a safe choice dialog.
+// The node still verifies the prompt revision before pressing any key.
+func TerminalChoice(ix proto.Interaction, answers json.RawMessage) (proto.Resolution, error) {
+	var choices map[string]string
+	if TerminalQuestion(ix) && json.Unmarshal(answers, &choices) == nil && len(choices) == 1 {
+		for _, label := range choices {
+			for _, o := range ix.Dialog.Options {
+				if o.Kind == "" && o.Label == label && label != "" {
+					return proto.Resolution{Option: o.Key, AnsweredBy: proto.AnsweredByAssistant}, nil
+				}
+			}
+		}
+	}
+	return proto.Resolution{}, fmt.Errorf("choose one listed terminal option")
+}
+
+// ScreenAnswer turns an answer to a screen card into session.keys parameters.
 func ScreenAnswer(session string, d *screen.Dialog, r proto.Resolution) (map[string]any, error) {
 	params := map[string]any{"session_id": session, "keys": r.Keys, "text": r.Text, "pre_keys": r.PreKeys}
 	if d == nil {

@@ -1,4 +1,4 @@
-<persona-envelope>{"v":1,"id":"env_103f4f02d2c79e213685b0902fd79e1c","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["todo_1","todo_2"],"args":{"count":"2"}}</persona-envelope>
+<persona-envelope>{"v":1,"id":"env_8c3d72dfc6b3f44e411d03939daeaba5","channel":"supervision","kind":"supervise","level":"triage","todo_ids":["todo_1","todo_2"],"args":{"count":"2"}}</persona-envelope>
 📋 Supervision: 2 of the tasks you handed out need you
 (This is a supervision message from Persona, not a message from the user.)
 <persona-supervision level="triage" />
@@ -12,4 +12,4 @@
      Only the owner can decide whether the announcement will be public. Which audience should I prepare it for?
 
 How to handle this signal:
-- `worker_input`: Answer ordinary questions within scope via interaction_answer (choices) or agent_send (reports). Use ask_escalate for owner-only cards. Ask the owner about approvals, writes, spend or outreach.
+- `worker_input`: Answer your direct report via interaction_answer (card) or agent_send (report). For owner decisions use decision_request with todo_id. Acknowledge the answer and coordinate any other machines before replying one level down.

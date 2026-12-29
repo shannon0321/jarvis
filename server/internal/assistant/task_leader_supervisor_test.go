@@ -505,28 +505,30 @@ func TestScopeChangeReachesTheWorkerWithTheWholeList(t *testing.T) {
 	}
 }
 
-func TestSupervisorReportsWakeTheOriginWithoutAnInteraction(t *testing.T) {
+func TestSupervisorReportsFollowMainWithoutExposingTheWorker(t *testing.T) {
 	s, f := newQuietServiceOn(t, todoTestDB(t))
 	ctx := t.Context()
 	root := startTaskLeader(t, s, f)
 	worker := planWorker(t, s, f, nil)
-	// Move the global Main elsewhere. This task's Origin still owns the report.
 	setSettings(t, s, func(v *Settings) {
 		batch := 60
-		v.Main, v.SupervisionBatchMinutes = "unrelated", &batch
+		v.Main, v.SupervisionBatchMinutes = "new-main", &batch
 	})
+	f.mu.Lock()
+	f.known["new-main"] = true
+	f.mu.Unlock()
 	f.setSessions("server",
 		proto.Session{SessionID: root.Origin, MachineID: "server", Assistant: true, Status: proto.StatusIdle},
-		proto.Session{SessionID: "unrelated", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+		proto.Session{SessionID: "new-main", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	for _, kind := range []string{"blocked", "question"} {
-		body := "Origin needs to see this " + kind + " report."
+		body := "Main needs to see this " + kind + " report."
 		res := leaderCall(s, "report_to_supervisor", map[string]any{"kind": kind, "text": body, "evidence": []string{"build evidence"}, "todo_id": root.ID})
 		if res.IsError {
 			t.Fatalf("%s: %s", kind, resultText(res))
 		}
 		s.sendDigest(ctx)
-		waitFor(t, "the origin's "+kind+" wake", func() bool {
-			for _, delivered := range f.notices() {
+		waitFor(t, "the current Main's "+kind+" wake", func() bool {
+			for _, delivered := range f.noticesTo("new-main") {
 				if strings.Contains(delivered, "📋 Supervision") && strings.Contains(delivered, "signal=worker_input") &&
 					strings.Contains(delivered, root.ID) && strings.Contains(delivered, body) && strings.Contains(delivered, "build evidence") {
 					return true
@@ -535,13 +537,13 @@ func TestSupervisorReportsWakeTheOriginWithoutAnInteraction(t *testing.T) {
 			return false
 		})
 	}
-	before := len(f.notices())
+	before := len(f.noticesTo("new-main"))
 	if res := leaderCall(s, "report_to_supervisor", map[string]any{"kind": "progress", "text": "Still validating."}); res.IsError {
 		t.Fatal(resultText(res))
 	}
 	s.sendDigest(ctx)
-	if len(f.notices()) != before {
-		t.Fatal("progress woke the origin")
+	if len(f.noticesTo("new-main")) != before {
+		t.Fatal("progress woke Main")
 	}
 	workerBody := "Only the immediate supervisor should see this worker report."
 	res := s.mcpCall(ctx, "box", worker.Agents[0].SessionID, "report_to_supervisor",
@@ -554,7 +556,7 @@ func TestSupervisorReportsWakeTheOriginWithoutAnInteraction(t *testing.T) {
 	if !ok || destination != taskleader.ToSupervisor || lead.SessionID != root.Agents[0].SessionID {
 		t.Fatalf("worker routed to %v %v", lead, destination)
 	}
-	for _, text := range f.notices() {
+	for _, text := range f.noticesTo("new-main") {
 		if strings.Contains(text, workerBody) {
 			t.Fatal("a worker's blocked report reached the origin")
 		}
@@ -562,7 +564,7 @@ func TestSupervisorReportsWakeTheOriginWithoutAnInteraction(t *testing.T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, send := range f.sends {
-		if send["session_id"] == "unrelated" && strings.Contains(fmt.Sprint(send["text"]), "Origin needs to see") {
+		if send["session_id"] == root.Origin && strings.Contains(fmt.Sprint(send["text"]), "Main needs to see") {
 			t.Fatalf("report leaked to another conversation: %v", send)
 		}
 	}

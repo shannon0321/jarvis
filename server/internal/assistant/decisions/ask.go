@@ -17,13 +17,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
-// The questions Persona itself queues for the owner (InternalSource): the open question a to-do's supervisor reported
-// when no card carries it (ask_escalate, OpenQuestion), and a question the main conversation asks without waiting
-// (decision_request). Each is one card of the owner's queue, its options as PickAnswer actions and the recommended one
-// primary, answered whenever the owner likes, alone or in a batch. The answer closes it at once, is kept as a decision
-// of its open to-do (Recorder) and wakes the asker: for ask_escalate, the to-do's live supervisor, else its live
-// worker, else the main conversation; for decision_request, always the main conversation that asked. The card offers
-// only its answers (the owner may add a note to the one they pick); unanswered, it simply waits in the queue.
+// Internal questions belong to Main. A linked task records the answer but
+// does not consume the wake. A shared chat keeps its own private decisions.
 
 // mainRequestKeyPrefix namespaces questions queued by the main conversation via decision_request.
 const mainRequestKeyPrefix = "main/"
@@ -64,8 +59,7 @@ type RequestArgs struct {
 	Key       string   `json:"key,omitempty"`
 }
 
-// OpenQuestion is the question a to-do's supervisor reported at at (body: what it asked), put to the owner by the
-// main conversation with reason and its recommendation, under one key per question.
+// OpenQuestion identifies Main's decision about one rework budget.
 func OpenQuestion(todo string, at time.Time, body, reason, recommend string, options []string) AskRequest {
 	if len(options) == 0 && strings.TrimSpace(recommend) != "" {
 		options = []string{recommend}
@@ -92,6 +86,10 @@ func (d *Domain) Ask(ctx context.Context, in AskRequest) (UpsertResult, error) {
 // shared chat's conversation asks the same way (ForRoom), and its answer returns to it.
 func (d *Domain) Request(ctx context.Context, in RequestArgs) (UpsertResult, error) {
 	in.TodoID, in.Key = strings.TrimSpace(in.TodoID), strings.TrimSpace(in.Key)
+	room, _ := ctx.Value(roomKey{}).(string)
+	if room != "" && in.TodoID != "" {
+		return UpsertResult{}, invalid("only Main can request a decision about a task")
+	}
 	if in.TodoID != "" {
 		if d.d.Host == nil {
 			return UpsertResult{}, newError(http.StatusServiceUnavailable, CodeUnavailable, "the to-dos are unavailable")
@@ -109,7 +107,6 @@ func (d *Domain) Request(ctx context.Context, in RequestArgs) (UpsertResult, err
 		sum := sha256.Sum256([]byte(in.TodoID + "\x00" + in.Question + "\x00" + strings.Join(in.Options, "\x00")))
 		key = hex.EncodeToString(sum[:12])
 	}
-	room, _ := ctx.Value(roomKey{}).(string)
 	if room != "" { // two chats may ask the same
 		key = room + "/" + key
 	}
@@ -204,10 +201,10 @@ func (d *Domain) OpenFor(ctx context.Context, todo string) (bool, error) {
 	return d.openFor(ctx, todo, nil)
 }
 
-// OpenQuestionFor reports whether the owner still holds a forwarded task question.
+// OpenQuestionFor includes Main's task decisions and legacy escalations.
 func (d *Domain) OpenQuestionFor(ctx context.Context, todo string) (bool, error) {
 	return d.openFor(ctx, todo, func(r managerstore.ExternalDecision) bool {
-		return r.Source == InternalSource && strings.HasPrefix(r.DedupeKey, todorecord.TaskQuestionPrefix)
+		return r.Source == InternalSource && (strings.HasPrefix(r.DedupeKey, todorecord.TaskQuestionPrefix) || strings.HasPrefix(r.DedupeKey, mainRequestKeyPrefix))
 	})
 }
 

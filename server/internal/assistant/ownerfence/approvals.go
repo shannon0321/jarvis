@@ -20,7 +20,7 @@ func ApprovalLabel(decision string) string { return approvalLabels[decision] }
 // ApprovalDecision reads interaction_answer's answers to permission request ix: one entry, whatever its key, whose value
 // is Allow, Always allow or Deny in any case. Always allow is only for a card that offers it.
 func ApprovalDecision(ix proto.Interaction, args json.RawMessage) (string, error) {
-	always := offersAlways(ix)
+	always := ix.Kind == proto.IxPermission && offersAlways(ix)
 	choices := "Allow or Deny"
 	if always {
 		choices = "Allow, Always allow or Deny"
