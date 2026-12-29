@@ -19,6 +19,11 @@ import (
 // The todos (todos.go, todo_decisions.go, todo_sessions.go) as the apps reach them: their routes as the hub relays
 // them, the machines' session lists as sessions.changed, what the hub shows as the snapshot's report.
 
+// autoDoneTodo seeds a legacy completion so readers can be exercised against records from older installations.
+func (s *Service) autoDoneTodo(ctx context.Context, id, reason string, work time.Time) (bool, error) {
+	return s.closeTodo(ctx, id, db.Close{By: db.DoneByAuto, Reason: reason, WorkSince: &work}, nil)
+}
+
 // todoTestDB opens a private SQLite database with the default track.
 func todoTestDB(t testing.TB) *db.DB {
 	t.Helper()

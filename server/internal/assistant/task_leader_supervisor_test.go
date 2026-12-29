@@ -565,3 +565,14 @@ func TestSupervisorReportsWakeTheOriginWithoutAnInteraction(t *testing.T) {
 		}
 	}
 }
+
+func TestSupervisorQuestionReportsOutboxFailure(t *testing.T) {
+	s, f, store, _ := boundService(t)
+	root := startTaskLeader(t, s, f)
+	freezeDigestTimers(t.Context(), s)
+	store.failRelays.Store(true)
+	res := leaderCall(s, "report_to_supervisor", map[string]any{"kind": "question", "todo_id": root.ID, "text": "Continue?"})
+	if !res.IsError || !strings.Contains(resultText(res), "relay queue write failed") {
+		t.Fatalf("question with a failed outbox write: %s", resultText(res))
+	}
+}

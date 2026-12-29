@@ -176,6 +176,15 @@ func (s *Service) resolvePrerequisite(dep string) string {
 	return dep
 }
 
+// groupOnly identifies a grouping prerequisite whose review evidence lives entirely on its dispatched pieces.
+func groupOnly(t Todo, children []*Todo) bool {
+	v := t.Supervision
+	return !t.IsConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) &&
+		(v == nil || len(v.DoneWhen) == 0 && len(v.Reviews) == 0 && v.Escalation == nil) &&
+		!slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Source != sourceLeader && a.DismissedAt == nil }) &&
+		!slices.ContainsFunc(children, func(c *Todo) bool { return c.Origin == "" && c.Supervision == nil || closeoutPieceOf(*c).Held })
+}
+
 // unaccepted checks live completion, including all subtasks of a parent.
 func (s *Service) unaccepted(ctx context.Context, after []string, reviewed bool) []string {
 	if len(after) == 0 {
@@ -225,7 +234,7 @@ func (s *Service) unaccepted(ctx context.Context, after []string, reviewed bool)
 		for _, child := range subtasks {
 			parts = append(parts, closeoutPieceOf(*child))
 		}
-		if reviewed && !parentcloseout.IsContainer(closeoutParentOf(*dep), parts) && !accepted(dep, id) ||
+		if reviewed && !groupOnly(*dep, subtasks) && !accepted(dep, id) ||
 			!reviewed && !parentcloseout.Ready(parts) {
 			return false
 		}

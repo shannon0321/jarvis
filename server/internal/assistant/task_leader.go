@@ -528,8 +528,9 @@ func (h supervisionLeaderReports) OpenEscalation(ctx context.Context, r supervis
 	return nil
 }
 
-func (h supervisionLeaderReports) QueueReport(g supervision.Signal) {
-	h.s.signal(superviseSignal(g))
+func (h supervisionLeaderReports) QueueReport(g supervision.Signal) error {
+	h.s.restoreSupervisePending(context.Background())
+	return h.s.queueSignal(superviseSignal(g))
 }
 
 // openTodoEscalation is the open question t's supervisor Agent raised about it, and who asked (Todo.OpenQuestion).
@@ -625,9 +626,6 @@ func (s *Service) supervisorRoute(g superviseSignal) (lead TodoAgent, dest taskl
 		return TodoAgent{}, "", false
 	}
 	dest = signalRoute(g)
-	if g.Kind == sigParentCloseout && !s.agentSupervised(t) { // a request with nothing of its own to check
-		dest = taskleader.ToMain
-	}
 	lead, attached := todoSupervisorAgent(t)
 	if !attached && s.agentSupervised(t) {
 		lead, _, ok = s.leaderSupervisor(t)

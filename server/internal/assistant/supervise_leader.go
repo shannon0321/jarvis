@@ -16,7 +16,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/autosupervise"
 	"github.com/shannon0321/jarvis/server/internal/assistant/effectgate"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
-	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
@@ -879,11 +878,10 @@ func (s *Service) unseatAgent(ctx context.Context, seat Todo, lead TodoAgent) {
 }
 
 // acceptance is what decides who closes t, which its supervisor Agent lead found done, with the to-dos that wait for t
-// or its request (waitersOf). The plans are read only when nothing else has Main close it.
+// (waitersOf). The plans are read only when nothing else has Main close it.
 func (s *Service) acceptance(ctx context.Context, lead TodoAgent, t Todo) (a taskleader.Acceptance, waiters []string) {
 	seat, _, sits := s.leaderTask(ctx, lead.MachineID, lead.SessionID)
-	ancestors := s.ancestorsOf(t)
-	a.Part = sits && slices.Contains(ancestors, seat.ID)
+	a.Part = sits && slices.Contains(s.ancestorsOf(t), seat.ID)
 	decision, err := s.decisions.OpenFor(ctx, t.ID)
 	a.Owner = t.Origin == "" || s.ownerWaits(t) || s.cardsWaitForOwner(t) || s.outsideBackingPending(t.ID) || decision || err != nil // one made by hand is the owner's
 	if !a.Part || a.Owner {
@@ -895,19 +893,11 @@ func (s *Service) acceptance(ctx context.Context, lead TodoAgent, t Todo) (a tas
 		a.Unread = true
 		return a, nil
 	}
-	ends := []string{t.ID}
-	for _, id := range ancestors {
-		parent, _ := s.todoNow(id)
-		if _, parts := s.closeoutPieces(id); !s.endsWith(parent, parts, ends[len(ends)-1]) {
-			break
-		}
-		ends = append(ends, id)
-	}
 	var read bool
 	a.Effects, read = s.everDeclared(t, plans)
 	a.Unread = !read
 	for id, x := range book {
-		if x.DoneAt != nil || id == t.ID || !slices.ContainsFunc(after(id, pieces.Links{PartOf: x.PartOf, After: x.After}), func(dep string) bool { return slices.Contains(ends, dep) }) {
+		if x.DoneAt != nil || id == t.ID || !slices.Contains(after(id, pieces.Links{PartOf: x.PartOf, After: x.After}), t.ID) {
 			continue
 		}
 		effects, read := s.everDeclared(*x, plans)
@@ -942,26 +932,17 @@ func (s *Service) cardsWaitForOwner(t Todo) bool {
 	})
 }
 
-// waitersOf are the open to-dos that name t or its request in their after, sorted.
+// waitersOf are the open to-dos that name t in their after, sorted.
 func (s *Service) waitersOf(t Todo) (ids []string) {
-	targets := append([]string{t.ID}, s.ancestorsOf(t)...)
 	read := s.todos.Read()
 	defer read.Close()
 	for id, x := range read.Entries() {
-		if x.DoneAt == nil && slices.ContainsFunc(x.After, func(id string) bool { return slices.Contains(targets, id) }) {
+		if x.DoneAt == nil && slices.Contains(x.After, t.ID) {
 			ids = append(ids, id)
 		}
 	}
 	slices.Sort(ids)
 	return ids
-}
-
-// endsWith: request r, whose parts are parts, closes by itself once part id is closed.
-func (s *Service) endsWith(r Todo, parts []parentcloseout.Piece, id string) bool {
-	for i := range parts {
-		parts[i].Done = parts[i].Done || parts[i].ID == id
-	}
-	return parentcloseout.IsContainer(closeoutParentOf(r), parts) && parentcloseout.Ready(parts)
 }
 
 // everDeclared are the irreversible actions to-do t declared in any round one of plans gave it and in any change of its

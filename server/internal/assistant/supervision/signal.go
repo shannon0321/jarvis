@@ -198,10 +198,11 @@ func HasPendingUrgent[S any](pending map[string]S, match func(S) (todo, kind str
 	return false
 }
 
-// HasPending reports whether pending holds any signal for todoID: its supervisor is about to hear of it.
-func HasPending[S any](pending map[string]S, match func(S) (todo, kind string), todoID string) bool {
+// HasPendingReview reports whether a signal already calls for attention to the task's own work.
+// A review of its pieces cannot account for a missing worker on the parent.
+func HasPendingReview[S any](pending map[string]S, match func(S) (todo, kind string), todoID string) bool {
 	for _, g := range pending {
-		if todo, _ := match(g); todo == todoID {
+		if todo, kind := match(g); todo == todoID && kind != "parent_closeout" {
 			return true
 		}
 	}

@@ -1,7 +1,8 @@
-All 2 part_of child to-dos are now done.
+All 3 part_of child to-dos have finished. The parent stays open for your decision.
    Completed children:
    - "Implement API" (todo_child_1; PRs: https://github.com/example/app/pull/101)
    - "Add UI tests" (todo_child_2; PRs: https://github.com/example/app/pull/102)
+   - "Publish preview" (todo_child_3, cancelled)
    Parent notes:
    Track API + UI rollout
-   Check the parent's own criteria. Accept supervised work with task_review and evidence for each criterion, or finish an unsupervised grouping item with todo_update state done. Summarize the result for the owner. Plan any missing work.
+   Check the whole goal. If work remains, dispatch the next phase within your scope or ask Main to plan it. Otherwise use task_review with evidence. A supervisor submits a root goal to Main for final acceptance. Main can finish an unsupervised grouping item with todo_update state done.

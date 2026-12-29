@@ -23,7 +23,7 @@ type LeaderReports interface {
 	AllowReport(machine, session string, at time.Time) bool
 	RecordProgress(context.Context, string, string, string, time.Time)
 	OpenEscalation(context.Context, LeaderReportRoute, Escalation, string) error
-	QueueReport(Signal)
+	QueueReport(Signal) error
 }
 
 // ReportToOrigin sends a supervisor's report about to-do todo ("" for its only one) above its current assignment. A
@@ -45,9 +45,12 @@ func (d *Domain) ReportToOrigin(ctx context.Context, machine, session, todo, kin
 			return "", err
 		}
 	}
-	d.reports.QueueReport(Signal{Todo: r.Task, Kind: "worker_input", To: r.Conversation, SupervisorUp: true,
+	err = d.reports.QueueReport(Signal{Todo: r.Task, Kind: "worker_input", To: r.Conversation, SupervisorUp: true,
 		Key: now.UTC().Format(time.RFC3339Nano), At: now, Machine: r.Machine, Session: r.Session,
 		Report: kind, Detail: body, Evidence: evidence, SourcePermission: devicewire.SourcePermissionFrom(ctx)})
+	if err != nil {
+		return "", fmt.Errorf("recorded the %s for task %s but could not persist its delivery: %w", kind, r.Task, err)
+	}
 	return "Queued for the originating conversation.", nil
 }
 

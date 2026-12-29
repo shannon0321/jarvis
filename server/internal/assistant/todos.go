@@ -1996,19 +1996,6 @@ func (s *Service) closed(ctx context.Context, before Todo, row db.TodoRow) {
 	}
 }
 
-// autoDoneTodo closes to-do id by the hub when it is still open and was not reopened after work began; false when the
-// owner got there first (done it, reopened it), it is gone, or it is a concern. A still check, given, runs with the
-// writers held and closes nothing when it says no.
-func (s *Service) autoDoneTodo(ctx context.Context, id, reason string, work time.Time, still ...func() bool) (bool, error) {
-	done, err := s.closeTodo(ctx, id, db.Close{By: db.DoneByAuto, Reason: reason, WorkSince: &work}, func(Todo) bool {
-		return len(still) == 0 || still[0]()
-	})
-	if errors.Is(err, db.ErrTodoNotFound) {
-		return false, nil
-	}
-	return done, err
-}
-
 // reopenTodo reopens done todo id as the user's PATCH {done: false} does (reopened_at set: the stretch of work before
 // does not close it again).
 func (s *Service) reopenTodo(ctx context.Context, id string) error {
