@@ -276,6 +276,13 @@ func TestRestartIsPlanned(t *testing.T) {
 			}
 		}
 	}()
+	// Hello can arrive while the hub is still sending the initial snapshot.
+	// A round trip confirms that both WebSocket readers are running.
+	if err := conn.Ping(ctx); err != nil {
+		cancel()
+		<-done
+		t.Fatalf("restart connection not ready: %v", err)
+	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("Run: %v", err)
