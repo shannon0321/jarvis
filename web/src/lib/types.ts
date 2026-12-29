@@ -639,6 +639,8 @@ interface LauncherHealth {
  *  `chosen` says whether one was ever saved in the app; `hue` is one they share with their assistant on every screen. */
 export interface AssistantOwner {
   name: string;
+  /** Where the person works, "" when they said none; a manager from before it sends none. */
+  team?: string;
   /** A data URL; left out when there is none. */
   photo?: string;
   hue: string;
@@ -868,6 +870,10 @@ export interface RoomPerson {
   hue: string;
   look?: string;
   photo?: string;
+  /** Their team, in their own words. */
+  team?: string;
+  /** Out of the group: they stay here, because the lines they wrote show who wrote them. */
+  left?: boolean;
 }
 
 /** A chat shared with a colleague (assistantwire.RoomRow): the row of kind "room". A state a newer version writes is kept. */
@@ -876,7 +882,13 @@ export interface RoomRow {
   state: "invited" | "comparing" | "open" | "closed";
   /** My side. */
   me: string;
-  /** The room's sides, me first. */
+  /** A group's name; a chat of two has none. */
+  name?: string;
+  /** The side that keeps the room; a manager from before groups says none. */
+  host?: string;
+  /** A chat of two: the other side's version knows groups. */
+  groups?: boolean;
+  /** The room's sides, me first and then in the host's order; who left a group stays. */
   people: RoomPerson[];
   /** The four words, while comparing. */
   words?: string[];
@@ -898,8 +910,38 @@ export interface RoomRow {
   muted?: boolean;
 }
 
-/** One line of a shared chat as its owner reads it (assistantwire.RoomLineView). `kind` is said, task or event, or one a newer version
- *  writes. `held` says why a line of ours has not left: five_seconds, for_assistant, private, secret or owner. */
+/** One side's answer to a question (assistantwire.RoomAskAnswer); `person`: its owner said so. */
+export interface RoomAnswer {
+  side: string;
+  yes: boolean;
+  note?: string;
+  person?: boolean;
+  at: string;
+}
+
+/** What holds of a question (assistantwire.RoomAskState): the newest answer of each side asked that has answered, the sides
+ *  that have not, whether it is over, and whether everybody said yes to something that then holds. */
+export interface RoomAskState {
+  answers: RoomAnswer[];
+  missing: string[];
+  over: boolean;
+  agreed: boolean;
+}
+
+/** What was agreed last in a group, with the cards that came of it (assistantwire.RoomTop). */
+export interface RoomTop {
+  /** The line that asked. */
+  ask: string;
+  text: string;
+  at: string;
+  /** Those still open, oldest first. */
+  cards: { card: string; title: string; state: string; side: string }[];
+  done: number;
+  all: number;
+}
+
+/** One line of a shared chat as its owner reads it (assistantwire.RoomLineView). `kind` is said, task, event or ask, or one a
+ *  newer version writes. `held` says why a line of ours has not left: five_seconds, for_assistant, private, secret or owner. */
 export interface RoomLine {
   id: string;
   seq?: number;
@@ -911,6 +953,8 @@ export interface RoomLine {
   held?: string;
   leaves_at?: string;
   todo_id?: string;
+  /** On a line that asks: what holds of its question. */
+  ask?: RoomAskState;
 }
 
 /** The hub supplies one ordered cursor per answering manager. */

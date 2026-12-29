@@ -22,7 +22,7 @@ import type { EvidenceSnippet } from "../lib/agent-chatlist-filter";
 import { SESSIONS_LIST_FEATURE } from "../lib/session-list";
 import { AGENT_ARCHIVES_FEATURE } from "../lib/agent-archives";
 import { openTask } from "../lib/handoff";
-import { partnerOf, roomName, useRooms } from "../lib/rooms";
+import { isGroup, partnerOf, readersOf, roomName, useRooms } from "../lib/rooms";
 import { scoped, useScope } from "../lib/current-assistant";
 import { rowAlone, type MissionRow } from "../lib/mission";
 import { TODOS_RECENT_FEATURE } from "../lib/rows/wire";
@@ -47,6 +47,7 @@ import { useOpenTurn } from "../ui/page-turn";
 import { BackButton, CLEAR_OF_EDGE, PHONE_PAGE, usePhonePage } from "../ui/PageHead";
 import { copyFileMention, FilesHeading, FilesNotice, FileResultRow, openFileHit, usePaletteFiles, type FileRow } from "./palette/FilesSection";
 import { AgentConditions } from "./palette/AgentConditions";
+import { GroupMark } from "./people/GroupMark";
 import { RoomAvatar } from "./people/parts";
 import { useSavedSearches, type SavedSearchPanel } from "./palette/SavedSearches";
 import type { SavedAgentSearch } from "../lib/saved-agent-searches";
@@ -218,6 +219,8 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
   const panesOn = useStore((s) => s.features.includes("terminal_panes")), archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
   // "Go to" (the Mac's quick open): Persona and every page
   const { pages } = useNavPages();
+  // the chats with colleagues and the groups, and with them the page of all of them, once the server has any
+  const { rooms, here: roomsHere } = useRooms();
   // the pages come anew each render: kept by what they are, so the list (and the highlight under it) stays put
   const hasAssistant = Boolean(assistant), assistantName = useAssistantName();
   const pagesKey = pages.map((p) => [p.k, p.label, p.icon, href(p.to)].join("\u0001")).join("\n");
@@ -226,9 +229,10 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
       ...(hasAssistant ? [{ key: "persona", title: t("palette.place_persona"), icon: "main" as const, to: { name: "persona" } as Route }] : []),
       ...pages.map((p) => ({ key: p.k, title: p.label, icon: p.icon, to: p.to })),
       ...(archives ? [{ key: "archives", title: t("agentmenus.archived_agents"), icon: "archive" as const, to: { name: "agent-archives" } as Route }] : []),
+      ...(roomsHere ? [{ key: "people", title: t("rooms-people.all_of_them"), icon: "users" as const, to: { name: "people" } as Route }] : []),
     ].map((p) => ({ ...p, words: agentSearch?.placeWords(p.key) ?? "" })),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `pages` is new each render; pagesKey says what it holds
-    [hasAssistant, assistantName, pagesKey, archives, agentSearch],
+    [hasAssistant, assistantName, pagesKey, archives, roomsHere, agentSearch],
   );
   // Settings' own pages, found by name once something is typed: Capabilities only where the server serves it
   const wired = useStore((s) => s.features.includes(WIRING_FEATURE)), phone = useMedia(PHONE);
@@ -238,12 +242,13 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
     () => TABS.filter((k) => (wired || k !== "wiring") && (named || k !== "names")).map((k) => ({ key: `settings:${k}`, title: TAB_INFO[k].label, icon: TAB_INFO[k].icon, to: settingsHref(k, null, phone), within: t("sidebar.nav_settings"), ...SETTINGS_WORDS[k] })),
     [wired, named, phone],
   );
-  // the chats with colleagues, found by either name once something is typed
-  const { rooms } = useRooms();
+  // each chat found by the names, the assistants and the teams in it, a group by its own name too, once something is typed
   const chatPlaces = useMemo<PlaceInput[]>(() => rooms.flatMap((room) => {
-    const them = partnerOf(room);
-    return them ? [{ key: `chat:${room.id}`, title: roomName(room), icon: "users" as const, picture: <RoomAvatar room={room.id} person={them} size={18} />,
-      to: { name: "chat", id: room.id } as Route, words: `${them.name} ${them.assistant}`, within: t("rooms-tasks.chat") }] : [];
+    const them = partnerOf(room), people = isGroup(room) ? readersOf(room) : them ? [them] : [];
+    // an invitation nobody took has nobody to find it by
+    return isGroup(room) || them ? [{ key: `chat:${room.id}`, title: roomName(room), icon: "users" as const,
+      picture: them ? <RoomAvatar room={room.id} person={them} size={18} /> : <GroupMark room={room.id} people={people} size={18} />,
+      to: { name: "chat", id: room.id } as Route, words: people.map((one) => [one.name, one.assistant, one.team].join(" ")).join(" "), within: t("rooms-tasks.chat") }] : [];
   }), [rooms]);
   const rows = useRef<(HTMLButtonElement | null)[]>([]);
   const list = useRef<HTMLDivElement>(null);

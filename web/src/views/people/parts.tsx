@@ -3,6 +3,7 @@ import { t } from "../../i18n";
 import { hueOf } from "../../lib/owner";
 import { isFacePersona } from "../../lib/persona";
 import { useRoomPhoto } from "../../lib/rooms";
+import { cx } from "../../ui/atoms";
 import type { RoomPerson } from "../../lib/types";
 import { AssistantFace, PairName, PersonAvatar } from "../../ui/Faces";
 
@@ -15,6 +16,15 @@ export function RoomAvatar({ room, person, size }: { room: string; person: RoomP
 /** Their assistant's face: one of the eight, and the butler for anything else. */
 export function RoomFace({ person, size, asleep }: { person: RoomPerson; size: number; asleep?: boolean }) {
   return <AssistantFace face={person.look && isFacePersona(person.look) ? person.look : "persona"} hue={hueOf(person.hue)} size={size} asleep={asleep} />;
+}
+
+/** A group's people over each other: what stands for them on the header and the box's tab. */
+export function GroupFaces({ room, people, size, asleep }: { room: string; people: RoomPerson[]; size: number; asleep?: boolean }) {
+  return (
+    <span aria-hidden className={cx("flex shrink-0 -space-x-1.5", asleep && "opacity-60 grayscale")}>
+      {people.map((person) => <span key={person.side} className="flex rounded-full ring-[1.5px] ring-page"><RoomAvatar room={room} person={person} size={size} /></span>)}
+    </span>
+  );
 }
 
 /** "Bob & Kira", each behind its own mark. */

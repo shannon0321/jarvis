@@ -24,6 +24,8 @@ describe("normalizeHubURL", () => {
     const noPath = "只填 hub 的地址（可以带反向代理的子路径），不要带 ? 或 # 之后的部分";
     expect(normalizeHubURL("https://hub.example.com/settings")).toEqual({ error: noPath });
     expect(normalizeHubURL("https://hub.example.com/persona/s/laptop/abc")).toEqual({ error: noPath });
+    expect(normalizeHubURL("https://hub.example.com/chat/room_a")).toEqual({ error: noPath });
+    expect(normalizeHubURL("https://hub.example.com/persona/people")).toEqual({ error: noPath });
     expect(normalizeHubURL("https://hub.example.com/?token=x")).toEqual({ error: noPath });
     expect(normalizeHubURL("https://hub.example.com/#token=x")).toEqual({ error: noPath });
     expect(normalizeHubURL("https://hub.example.com/a%20b")).toEqual({ error: noPath });

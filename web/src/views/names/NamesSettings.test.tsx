@@ -65,13 +65,13 @@ async function open() {
   await act(async () => loadPages());
   await flush();
 }
-const field = (which: "you" | "assistant") => host.querySelector<HTMLInputElement>(`input[data-name="${which}"]`)!;
-const note = (which: "you" | "assistant") => document.getElementById(field(which).getAttribute("aria-describedby")!)!.textContent;
+const field = (which: "you" | "team" | "assistant") => host.querySelector<HTMLInputElement>(`input[data-name="${which}"]`)!;
+const note = (which: "you" | "team" | "assistant") => document.getElementById(field(which).getAttribute("aria-describedby")!)!.textContent;
 const save = () => host.querySelector<HTMLButtonElement>('[data-testid="names-save"]')!;
 /** The row with Save is folded away until something changes. */
 const offered = () => save().closest<HTMLElement>(".grid")!.style.gridTemplateRows === "1fr";
 const writes = () => hub.calls.filter((c) => c.method !== "GET").map((c) => [c.method, c.path, c.json]);
-async function type(which: "you" | "assistant", text: string) {
+async function type(which: "you" | "team" | "assistant", text: string) {
   const input = field(which);
   const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
   await act(async () => {
@@ -108,6 +108,31 @@ describe("Settings › Names", () => {
     await type("you", "Alice ");
     // back to what it was: nothing to save
     expect(offered()).toBe(false);
+  });
+
+  it("keeps the optional team, only where the manager sends one, and says a refusal under it", async () => {
+    await open();
+    // a manager from before teams sends none: there is no field
+    expect(field("team")).toBeNull();
+    await act(async () => root.unmount());
+    hub.owner.team = "";
+    await open();
+    expect([field("team").value, note("team"), offered()]).toEqual(["", t("names.team_hint"), false]);
+    await type("team", "x".repeat(41));
+    expect([note("team"), save().disabled]).toEqual([t("names.team_long"), true]);
+    await type("team", "  Billing ");
+    hub.refuse["PUT /assistant/owner"] = { status: 400, code: "bad_team" };
+    await press(save());
+    expect([note("team"), field("team").value, save().disabled]).toEqual([t("names.bad_team"), "  Billing ", true]);
+    hub.refuse = {};
+    await type("team", "Billing");
+    await press(save());
+    expect(writes().at(-1)).toEqual(["PUT", "/assistant/owner", { team: "Billing" }]);
+    expect(offered()).toBe(false);
+    // "" takes it away
+    await type("team", "");
+    await press(save());
+    expect(writes().at(-1)).toEqual(["PUT", "/assistant/owner", { team: "" }]);
   });
 
   it("sends only what changed, each part to its own place", async () => {

@@ -12,7 +12,7 @@ export type AgentTime = (typeof AGENT_TIMES)[number];
 export interface TimeStand { time: AgentTime; asks: boolean; at: number }
 
 /** The first moment of the day `back` days ago, by this computer's calendar. */
-function dayStart(now: number, back: number): number {
+export function dayStart(now: number, back: number): number {
   const day = new Date(now);
   day.setHours(0, 0, 0, 0);
   return day.setDate(day.getDate() - back);

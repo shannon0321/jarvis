@@ -8,7 +8,9 @@ four words. Bob's side answers what the owner writes: it thinks, checks, writes.
 that only this computer reaches: it can make no invitation (room_address), the others get an example address. A line with
 "password" never leaves, one that starts with the assistant's name is held for it, one with "private" as private.
 
-Controls: GET /mock/rooms; POST /mock/rooms/away?on=0|1, /say?text=&by=person|assistant, /now?doing=&side=them|me,
+MOCK_GROUPS=1 adds groups and the colleagues in them (rooms_groups.py, with its own controls).
+
+Controls: GET /mock/rooms; POST /mock/rooms/away?on=0|1, /say?text=&by=person|assistant&side=, /now?doing=&side=them|me,
 /burst?n=, /long?n= (older lines), /names (names of 40 characters), /close (Bob's side ends it), /take (a colleague takes
 my invitation).
 """
@@ -17,13 +19,18 @@ import copy
 import hashlib
 import json
 import os
+import sys
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
+import rooms_groups
+import rooms_people_mock
+
 HELP = ("MOCK_ROOMS=1|local  shared chats (rows of kind room): Bob and Kira with every kind of line, Carol waiting to connect; "
-        "local: a hub only this computer reaches; POST /mock/rooms/away|say|now|burst|long|close|take drive the other side")
+        "local: a hub only this computer reaches; POST /mock/rooms/away|say|now|burst|long|close|take drive the other side; "
+        "MOCK_GROUPS=1: groups, driven by /mock/rooms/evening|play|ask|answer|expire|card|depart|end|crowd|question")
 
 ME, BOB, CAROL = "side_" + "a" * 24, "side_" + "b" * 24, "side_" + "c" * 24
 PHOTO = base64.b64decode("/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCABAAEADASIAAhEBAxEB/8QAGgABAQEAAwEAAAAAAAAAAAAAAAcGAwQIBf/EAC8QAAEDAwIEBAUFAQAAAAAAAAEAAgMEBREGEgchYXExQlGBExcyQVSSk7HB05H/xAAXAQADAQAAAAAAAAAAAAAAAAAABAYF/8QAIBEAAQQCAQUAAAAAAAAAAAAAAAECAwQRIQUSIjFBYf/aAAwDAQACEQMRAD8AzaIiqSdCLoXm4tt1LvwHSu5Mb6n17LE1ddU1by6eVzumcAeyUsW2wr0+VGYKrpUz4QoqKdUldU0jw6CVzcfbOQfZbazXFtxpd+NsjeT2+h9eyK9tsy9PhQnquiTPlDvoiJsWCIiAEWg7vrGV0ttmo4oadoa41D3Ny458MNP2AXN8kNSfm2f92T/NU/hG9hstawEfEFRuPYtGP4K3akeQsPbZeiFTRrsdXaqnnX5Iak/Ns/7sn+a4ZdB3fR0rZblNRyw1DS1pp3udhwx45aPsSvSCwnF17BZqKM4+I6o3DsGnP8hHH2HussRQvV2NruVCVIiKuJYIiAEnA5lAH3NI36SwXQT4L6eQbZox4lvqOoVktl5t90iD6KrikyPp3YcO48Qp7pfhtX3ONlRdHmhpncwwtzK4dvL78+i3NLw205CwNlp56gjzSTOBP6cLA5KOrM7PV3fNm1QlsQtxjLfujs3O82+1xF9bVxR4Gdu7Lj2aOZUb1dfpL/dDPgsp4xshjPiG+p6lVuq4bacmYWxU89OT5o5nEj9WVhdUcNq+2RvqLW811M3mWBuJWjt5vb/iONjqwuz1d33QX5bEzcYw35swSIQQcHkUW+YoVI4Q6birp5bvWsD4qd+yBjhyL/Eu9sjHU9FN1euFAYNEUZZ9RfIX995/rCR5CRWQ9vvQ1SYj5d+jXoiKdNsIiIAj3F7TcVDURXeiYGRVD9kzGjkJPEO98HPUdVN1euLAYdE1m/6g+PZ33j+sqCqi4+RZIe71oxLrEZLr2f/Z")
@@ -32,7 +39,7 @@ INVITE = "Paste this whole message into your Persona to connect our assistants:\
 REFUSED = {"expired": ("room_expired", 410), "taken": ("room_taken", 409), "unreachable": ("room_unreachable", 502),
            "connected": ("room_connected", 409)}
 # the server's own sentences (server/internal/i18n/locales/en/assistant-rooms.json)
-WORDS = {"room_invitation": "This is not an invitation that can be used here. Paste the whole message your colleague sent.", "room_address": "Nobody else can reach the address in this invitation.", "room_expired": "This invitation has expired. Ask for a new one.", "room_taken": "This invitation has already been used.", "room_unreachable": "Your colleague cannot be reached right now. Try again in a moment.", "room_connected": "You are already connected with this colleague.", "room_closed": "This shared chat is not open.", "room_unknown": "This shared chat is not here any more.", "room_line_sent": "This message has already gone out.", "room_line_secret": "A message with a password, a key or a private path is not sent.", "room_names": "Give yourself and your assistant a name first."}
+WORDS = {"room_invitation": "This is not an invitation that can be used here. Paste the whole message your colleague sent.", "room_address": "Nobody else can reach the address in this invitation.", "room_expired": "This invitation has expired. Ask for a new one.", "room_taken": "This invitation has already been used.", "room_unreachable": "Your colleague cannot be reached right now. Try again in a moment.", "room_connected": "You are already connected with this colleague.", "room_closed": "This shared chat is not open.", "room_unknown": "This shared chat is not here any more.", "room_line_sent": "This message has already gone out.", "room_line_secret": "A message with a password, a key or a private path is not sent.", "room_names": "Give yourself and your assistant a name first.", "room_name": "Give the group a name of at most 80 characters.", "room_people": "Choose 2 to 19 people you are connected with whose Persona has groups."}
 FACES = {"persona", "persona-bob", "persona-beard", "persona-headphones", "persona-hood", "persona-glasses",
          "persona-robot", "persona-cap"}
 
@@ -56,6 +63,7 @@ class Rooms:
         self.timers = []
         self.sent = ("", {})  # digest and rows as last pushed
         self.long_names = False
+        self.groups = rooms_groups.Groups(self, sys.modules[__name__]) if os.environ.get("MOCK_GROUPS") else None
         self.reset()
 
     # ---- the made-up chats ----
@@ -70,6 +78,10 @@ class Rooms:
             self._bob()
             self._carol()
             self._private()
+            if self.groups:
+                self.groups.reset()
+                if os.environ.get("MOCK_PEOPLE"):  # twenty-six people and twelve groups (rooms_people_mock.py)
+                    rooms_people_mock.populate(self, sys.modules[__name__])
             if not self.sent[0]:
                 self.sent = self._set()
         self.push()  # after /mock/reset, to the pages still open
@@ -79,13 +91,16 @@ class Rooms:
             owner = self.hub.OWNER
             look = self.hub.LOOK_CHOICE.get("id") or "persona"
             return {"side": ME, "name": owner["name"], "assistant": self.hub.BUILTIN_ASSISTANT, "hue": owner["hue"],
-                    **({"look": look} if look in FACES and look != "persona" else {})}
+                    "team": "Order storage", **({"look": look} if look in FACES and look != "persona" else {})}
+        if self.groups and side in self.groups.people:
+            return {"side": side, **self.groups.people[side]}
         if side == BOB and self.long_names:
             return {"side": BOB, "name": "Bartholomew Alexander Montgomery-Smythe",
                     "assistant": "Kira the Extraordinarily Patient Helper", "hue": "teal", "look": "persona-glasses"}
         if side == BOB:
-            return {"side": BOB, "name": "Bob", "assistant": "Kira", "hue": "teal", "look": "persona-glasses", "photo": PHOTO_HASH}
-        return {"side": CAROL, "name": "Carol", "assistant": "Otto", "hue": "purple", "look": "persona-robot"}
+            return {"side": BOB, "name": "Bob", "assistant": "Kira", "hue": "teal", "look": "persona-glasses", "photo": PHOTO_HASH,
+                    "team": "Billing"}
+        return {"side": CAROL, "name": "Carol", "assistant": "Otto", "hue": "purple", "look": "persona-robot", "team": "Traffic"}
 
     def _room(self, room_id, state, others, **more):
         room = {"id": room_id, "state": state, "others": others, "lines": [], "seen": 0, "muted": False, "rev": 1,
@@ -175,10 +190,15 @@ class Rooms:
 
     def _row(self, room):
         me = self._person(ME)
-        lines = [l for l in room["lines"] if l.get("held") != "taken"]
-        row = {"id": room["id"], "state": room["state"], "me": ME, "people": [me] + [self._person(s) for s in room["others"]],
+        lines = [l for l in room["lines"] if l.get("held") != "taken" and l["kind"] != "answer"]
+        others = [{**self._person(s), "left": True} if s in room.get("left", []) else self._person(s) for s in room["others"]]
+        row = {"id": room["id"], "state": room["state"], "me": ME, "host": room.get("host", ME), "people": [me] + others,
                "rev": room["rev"], "at": lines[-1]["at"] if lines else iso(room["created"]),
-               "unread": sum(1 for l in lines if l["kind"] == "said" and l["side"] != ME and l.get("seq", 0) > room["seen"])}
+               "unread": sum(1 for l in lines if l["kind"] in ("said", "ask") and l["side"] != ME and l.get("seq", 0) > room["seen"])}
+        if room.get("name"):
+            row["name"] = room["name"]
+        elif room["state"] == "open" and room.get("groups"):
+            row["groups"] = True
         if room["state"] == "comparing":
             row["words"] = room["words"]
         if room["state"] == "invited":
@@ -279,6 +299,26 @@ class Rooms:
         self.push()
         return h.send_json({"id": room_id})
 
+    def create_group(self, h, req):
+        body = req.json()
+        if not self._named():
+            return self._refuse(h, "room_names", 409)
+        name = str(body.get("name") or "").strip()
+        if not 1 <= len(name) <= 80:
+            return self._refuse(h, "room_name", 400)
+        people = list(dict.fromkeys(body.get("people") or []))
+        with self.lock:
+            room = self.rooms.get(body.get("id"))
+            if room is not None:
+                return h.send_json({"id": room["id"]}) if room.get("name") and room["host"] == ME else self._refuse(h, "room_taken", 409)
+            known = {r["others"][0] for r in self.rooms.values() if not r.get("name") and r["state"] == "open" and r.get("groups")}
+            if not 2 <= len(people) <= 19 or not set(people) <= known:
+                return self._refuse(h, "room_people", 409)
+            room = self._room(body.get("id"), "open", people, name=name, host=ME, left=[], created=now())
+            self._write(room, ME, "event", {"what": "started"})
+        self.push()
+        return h.send_json({"id": room["id"]})
+
     def agree(self, h, req):
         with self.lock:
             room = self._find(h, req)
@@ -323,11 +363,21 @@ class Rooms:
             room = self._find(h, req)
             if room is None:
                 return True
-            numbered = [l for l in room["lines"] if "seq" in l and (not before or l["seq"] < before)]
+            # answers are never lines of a page: their question carries them
+            lines = [l for l in room["lines"] if l["kind"] != "answer"]
+            numbered = [l for l in lines if "seq" in l and (not before or l["seq"] < before)]
             page = numbered[-limit:]
             if not before:
-                page = page + [l for l in room["lines"] if "seq" not in l and l.get("held") != "taken"]
-            return h.send_json({"lines": copy.deepcopy(page), "more": len(numbered) > limit})
+                page = page + [l for l in lines if "seq" not in l and l.get("held") != "taken"]
+            sides = [ME] + room["others"]
+            states = {q["line"]["id"]: rooms_groups.state(q) for q in rooms_groups.questions(room["lines"], sides)}
+            answer = {"lines": [{**copy.deepcopy(l), "ask": states[l["id"]]} if l["id"] in states else copy.deepcopy(l) for l in page],
+                      "more": len(numbered) > limit}
+            if not before and room.get("name"):
+                agreed = rooms_groups.top(room["lines"], sides, iso(now() - timedelta(days=1)))
+                if agreed:
+                    answer["top"] = agreed
+            return h.send_json(answer)
 
     def say(self, h, req):
         body = req.json()
@@ -380,7 +430,15 @@ class Rooms:
         room["rev"] += 1
 
     def _answer(self, room, asked):
-        """Bob's side: Kira thinks, checks and writes."""
+        """Bob's side: Kira thinks, checks and writes. In a group only whom the words name does."""
+        if room.get("name"):
+            named = [p for p in (self._person(s) for s in room["others"] if s not in room["left"])
+                     if p["name"].lower() in asked.lower() or p["assistant"].lower() in asked.lower()]
+            for person in named:
+                self._later(0.8, lambda side=person["side"]: room["now"].update({side: "writing"}))
+                self._later(3.0, lambda side=person["side"]: (room["now"].pop(side, None),
+                                                              self._write(room, side, "said", {"text": "Noted."}, assistant=True)))
+            return
         if BOB not in room["others"] or room.get("away_since"):
             return
         for delay, doing in ((0.8, "thinking"), (2.2, "checking"), (4.0, "writing")):
@@ -462,8 +520,11 @@ class Rooms:
         what = req.match["what"]
         q = {k: v[0] for k, v in parse_qs(urlparse(h.path).query).items()}
         with self.lock:
-            room = self.rooms.get(q.get("room") or "room_" + "1" * 24)
-            if what == "take":
+            default = rooms_groups.ROLLOUT if what in ("evening", "play", "ask", "answer", "expire", "card", "depart", "end", "crowd", "question") else "room_" + "1" * 24
+            room = self.rooms.get(q.get("room") or default)
+            if self.groups and room is not None and self.groups.control(what, q, room):
+                pass
+            elif what == "take":
                 for each in self.rooms.values():
                     if each["state"] == "invited":
                         each.update(state="comparing", others=[CAROL], agreed=[CAROL],
@@ -479,9 +540,10 @@ class Rooms:
                 self.long_names = True
                 room["rev"] += 1
             elif what == "say":
-                self._write(room, BOB, "said", {"text": q.get("text", "One more thing.")}, assistant=q.get("by") == "assistant")
+                side = self.groups.sides.get(q.get("side", "them"), BOB) if self.groups else BOB
+                self._write(room, side, "said", {"text": q.get("text", "One more thing.")}, assistant=q.get("by") == "assistant")
             elif what == "now":
-                side = ME if q.get("side") == "me" else BOB
+                side = ME if q.get("side") == "me" else self.groups.sides.get(q.get("side"), BOB) if self.groups else BOB
                 room["now"][side] = q.get("doing", "")
             elif what == "burst":
                 for i in range(int(q.get("n", "10"))):
@@ -520,6 +582,7 @@ def register(d):
     d.route("GET", "/api/v1/endpoints", rooms.endpoints)
     d.route("POST", "/api/v1/rooms", rooms.create)
     d.route("POST", "/api/v1/rooms/join", rooms.join)
+    d.route("POST", "/api/v1/rooms/groups", rooms.create_group)
     d.route("POST", one + "/agree", rooms.agree)
     d.route("POST", one + "/leave", rooms.leave)
     d.route("GET", one + "/lines", rooms.lines)
@@ -528,5 +591,9 @@ def register(d):
     d.route("PATCH", one, rooms.patch)
     d.route("GET", one + "/photos/(?P<hash>[0-9a-f]+)", rooms.photo)
     d.route("GET", "/mock/rooms", rooms.state)
-    d.route("POST", "/mock/rooms/(?P<what>away|say|now|burst|long|names|close|take)", rooms.control)
+    d.route("POST", "/mock/rooms/(?P<what>away|say|now|burst|long|names|close|take|evening|play|ask|answer|expire|card|depart|end|crowd|question)",
+            rooms.control)
+    if rooms.groups:
+        d.route("GET", "/api/v1/decisions", rooms.groups.decisions)
+        d.route("POST", r"/api/v1/decisions/(?P<id>dec_group_[a-z]+)/resolve", rooms.groups.resolve)
     d.on_reset(rooms.reset)

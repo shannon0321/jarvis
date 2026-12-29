@@ -12,13 +12,14 @@ import { compareListIds, newerFirst, rowTime } from "./session-identity";
 import type { RoomPerson, RoomRow } from "./types";
 import { boolean, id, list, record, sequence, shape, string } from "./wire-guards";
 
-const person = shape<RoomPerson>({ side: id, name: string, assistant: string, hue: string }, { look: string, photo: string });
+const person = shape<RoomPerson>({ side: id, name: string, assistant: string, hue: string }, { look: string, photo: string, team: string, left: boolean });
 const row = shape<RoomRow>(
   { id, state: (value): value is RoomRow["state"] => id(value), me: id, people: list(person), rev: sequence, at: string, unread: sequence },
   {
     words: list(string), agreed: list(string), closed_by: (value): value is "me" | "them" => string(value), expires_at: string,
     session: shape<{ machine_id: string; session_id: string }>({ machine_id: string, session_id: string }),
     now: list(shape<{ side: string; doing: string }>({ side: id, doing: string })), away_since: string, muted: boolean,
+    name: string, host: id, groups: boolean,
   },
 );
 
@@ -63,13 +64,20 @@ export const subscribeRooms = (manager: string, listener: () => void): (() => vo
 
 // ---- who is who ----
 
-/** The colleague, once somebody took the invitation. */
-export const partnerOf = (room: RoomRow): RoomPerson | undefined => room.people.find((one) => one.side !== room.me);
+/** A group has a name, however few are left in it; a chat of two has none. */
+export const isGroup = (room: RoomRow): boolean => Boolean(room.name);
+/** The colleague of a chat of two, once somebody took the invitation. A group has no one of them. */
+export const partnerOf = (room: RoomRow): RoomPerson | undefined => isGroup(room) ? undefined : room.people.find((one) => one.side !== room.me);
+/** Whom a line to everybody reaches, the owner aside: the colleague of a chat of two, those still in a group. */
+export const readersOf = (room: RoomRow): RoomPerson[] => room.people.filter((one) => one.side !== room.me && !one.left);
 export const personOf = (room: RoomRow, side: string): RoomPerson | undefined => room.people.find((one) => one.side === side);
+/** Whether the assistant's server knows groups: it then says each chat's host. */
+export const groupsHere = (rooms: readonly RoomRow[]): boolean => rooms.some((room) => room.host);
 /** "Bob's assistant": an assistant always says whose it is. */
 export const whoseAssistant = (of: RoomPerson): string => t("sidebar.owner_assistant", { person: of.name });
-/** "Bob & Kira": what the chat is called, and whom a line to everybody reaches; an invitation nobody took has no name yet. */
+/** What the chat is called: a group by its name, a chat of two "Bob & Kira"; an invitation nobody took has no name yet. */
 export function roomName(room: RoomRow): string {
+  if (room.name) return room.name;
   const them = partnerOf(room);
   return them ? t("rooms.pair", { person: them.name, assistant: them.assistant }) : t("rooms.invitation");
 }

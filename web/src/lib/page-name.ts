@@ -19,6 +19,7 @@ export function pageTitle(route: Route, extension?: string): string {
     case "inbox": return t("app.title_inbox");
     case "request": return t("app.title_request");
     case "routines": return t("app.title_routines");
+    case "people": return t("app.title_people");
     case "todos": return t("app.title_todos");
     case "machines": case "machine": return t("app.title_machines");
     case "space": return route.space;

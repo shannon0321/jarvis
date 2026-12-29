@@ -31,6 +31,8 @@ export type Route =
   | { name: "welcome" }
   // a chat shared with a colleague (lib/rooms.ts)
   | { name: "chat"; id: string }
+  // everybody the owner is connected with, and the groups (views/people/PeoplePage)
+  | { name: "people" }
   | { name: "routines" }
   | { name: "inbox" }
   | { name: "machines" }
@@ -82,6 +84,7 @@ export function parse(path: string, search = ""): Route {
   if (p[0] === "assistant") return { name: "profile" };
   if (p[0] === "welcome") return { name: "welcome" };
   if (p[0] === "chat" && p[1] && !p[2]) return { name: "chat", id: p[1] };
+  if (p[0] === "people" && !p[1]) return { name: "people" };
   if (p[0] === "routines") return { name: "routines" };
   if (p[0] === "inbox" && !p[1]) return { name: "inbox" };
   // the delegated tasks, also under the old addresses of the removed Outbox page (/outbox/a2a, /outbox?view=a2a)
@@ -149,6 +152,8 @@ export function routePath(r: Route): string {
       return "/welcome";
     case "chat":
       return `/chat/${encodeURIComponent(r.id)}`;
+    case "people":
+      return "/people";
     case "routines":
       return "/routines";
     case "inbox":

@@ -3,6 +3,7 @@
   "link_token_invalid": "This sign-in link is invalid. Get a new link.",
   "title_profile": "Assistant profile",
   "title_inbox": "Inbox",
+  "title_people": "People",
   "title_routines": "Scheduled tasks",
   "title_todos": "To-dos",
   "title_machines": "Machines",

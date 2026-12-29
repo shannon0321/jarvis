@@ -16,15 +16,19 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
   onEnd: () => void;
 }) {
   const stick = useRef(true);
-  const was = useRef<{ first: string; height: number }>(undefined);
+  const was = useRef<{ first: string; height: number; top: number }>(undefined);
   const latest = useRef({ older, more, onEnd });
   useLayoutEffect(() => { latest.current = { older, more, onEnd }; });
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
     if (stick.current) el.scrollTop = el.scrollHeight;
-    else if (was.current && was.current.first !== first) el.scrollTop += el.scrollHeight - was.current.height;
-    was.current = { first, height: el.scrollHeight };
+    else if (was.current) {
+      if (was.current.first !== first) el.scrollTop += el.scrollHeight - was.current.height;
+      // something came above the lines (a group's strip, the away line): what is read stays where it is on screen
+      el.scrollTop += el.offsetTop - was.current.top;
+    }
+    was.current = { first, height: el.scrollHeight, top: el.offsetTop };
   });
   // what grows after it is drawn (a picture, work that opens) keeps the end in sight
   useEffect(() => {

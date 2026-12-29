@@ -1,9 +1,9 @@
 // A chat shared with a colleague and both assistants, at /chat/{id}: its lines, what waits for the owner about it over the box,
 // and the box. A chat that ended stays readable until it is removed; one that has not opened yet is a way to connect.
 import { useState } from "react";
-import { t } from "../../i18n";
+import { formatList, t } from "../../i18n";
 import { openChatBeside } from "../../lib/panel";
-import { partnerOf, roomName, useRoom, wantsToConnect } from "../../lib/rooms";
+import { isGroup, partnerOf, personOf, readersOf, roomName, useRoom, wantsToConnect } from "../../lib/rooms";
 import { navigate } from "../../lib/router";
 import type { RoomRow } from "../../lib/types";
 import { Button, cx } from "../../ui/atoms";
@@ -12,7 +12,7 @@ import { PageHead } from "../../ui/PageHead";
 import { lazyDialog } from "../../ui/LazyOverlay";
 import { useChatColumn } from "../chat/ChatColumn";
 import { TITLE } from "../chat/ConversationTitle";
-import { RoomPair } from "./parts";
+import { GroupFaces, RoomPair } from "./parts";
 import { RoomQuestions } from "./RoomQuestions";
 import { RoomTranscript } from "./RoomTranscript";
 import { SharedComposer } from "./SharedComposer";
@@ -29,13 +29,14 @@ export function SharedChat({ id }: { id: string }) {
     <div data-shared-chat={id} data-room-state={room?.state} className="chat-layout flex h-full min-h-0 flex-col bg-page" style={column.style} id={column.id}>
       <PageHead className="gap-1.5">
         <h1 className={cx(TITLE, "flex flex-1 items-center")}>
-          {them ? (
+          {room && (them || isGroup(room)) ? (
             <button type="button" onClick={() => openChatBeside(id, "tasks")} title={t("rooms.open_tasks")} className="touch-hit -ml-2 flex max-w-full min-w-0 items-center gap-1.5 rounded-control px-2 py-1 transition-colors duration-(--dur-touch) focus-ring-inset hover:bg-hover">
-              <RoomPair room={id} person={them} /><Icon name="chevron" size={12} className="shrink-0 text-ink-3" />
+              {them ? <RoomPair room={id} person={them} /> : <><GroupFaces room={id} people={readersOf(room).slice(0, 2)} size={18} /><span className="truncate">{room.name}</span></>}
+              <Icon name="chevron" size={12} className="shrink-0 text-ink-3" />
             </button>
           ) : <span className="truncate">{room ? roomName(room) : t("app.title_chat")}</span>}
         </h1>
-        {room && them && <Audience room={room} />}
+        {room && (them || isGroup(room)) && <Audience room={room} />}
       </PageHead>
       {unopened && room ? <Unopened room={room} /> : <RoomTranscript id={id} />}
       {room && !unopened && (
@@ -49,13 +50,13 @@ export function SharedChat({ id }: { id: string }) {
 
 /** Who reads what is written here, always in sight: it is what differs from every other conversation. */
 function Audience({ room }: { room: RoomRow }) {
-  const others = room.people.filter((one) => one.side !== room.me), count = room.people.length * 2;
+  const others = readersOf(room), people = others.length + 1, count = people * 2;
   return (
     <button type="button" data-audience={count} onClick={() => openChatBeside(room.id, "tasks")}
-      title={t("rooms.read_by", { names: others.map((one) => t("rooms.pair_and", { person: one.name, assistant: one.assistant })).join(", ") })}
+      title={t("rooms.read_by", { names: formatList(others.map((one) => t("rooms.pair_and", { person: one.name, assistant: one.assistant }))) })}
       className="touch-hit flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-surface px-2.5 text-label font-medium text-ink-2 shadow-hairline transition-colors duration-(--dur-touch) focus-ring hover:bg-hover hover:text-ink">
       <Icon name="eye" size={13} />
-      <span className="max-sm:sr-only">{t("rooms.shared_with", { person: others[0]?.name ?? "" })}</span>
+      <span className="max-sm:sr-only">{isGroup(room) ? t("rooms.shared_group", { count: people }) : t("rooms.shared_with", { person: others[0]?.name ?? "" })}</span>
       <span aria-hidden className="tabular-nums sm:hidden">{count}</span>
     </button>
   );
@@ -77,10 +78,14 @@ function Unopened({ room }: { room: RoomRow }) {
 /** A chat that ended: who ended it, and the one way to remove it, which asks first. */
 function Ended({ room }: { room: RoomRow }) {
   const [asking, setAsking] = useState(false);
-  const them = partnerOf(room);
+  const group = isGroup(room);
+  const them = group ? room.host && room.host !== room.me ? personOf(room, room.host) : undefined : partnerOf(room);
+  const words = group
+    ? room.closed_by !== "me" && them ? t("rooms.ended_group_by", { person: them.name }) : t(room.host === room.me ? "rooms.ended_group_by_you" : "rooms.left_by_you")
+    : room.closed_by !== "me" && them ? t("rooms.ended_by", { person: them.name }) : t("rooms.ended_by_you");
   return (
     <div data-ended={room.closed_by} className="flex flex-wrap items-center justify-center gap-3 rounded-card bg-inset px-3 py-2.5 text-meta text-ink-2">
-      <span>{room.closed_by === "me" || !them ? t("rooms.ended_by_you") : t("rooms.ended_by", { person: them.name })}</span>
+      <span>{words}</span>
       <Button size="sm" tone="quiet" onClick={() => setAsking(true)} testId="rooms-remove">{t("rooms.remove_chat")}</Button>
       {asking && <DisconnectChat open room={room.id} person={them?.name ?? ""} closed onClose={() => setAsking(false)} onLeft={() => navigate({ name: "persona" })} />}
     </div>

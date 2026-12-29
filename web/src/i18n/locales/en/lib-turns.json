@@ -50,6 +50,8 @@
   "persona_task_update": "Update task",
   "persona_decision_ask": "Ask you to decide",
   "persona_escalate": "Escalate a question",
+  "persona_chat_answer": "Answer the chat",
+  "persona_chat_ask": "Ask the chat",
   "persona_chat_read": "Read chat",
   "persona_chat_write": "Write to chat",
   "persona_kb_search": "Search knowledge",

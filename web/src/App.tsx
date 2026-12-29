@@ -92,6 +92,7 @@ const Settings = lazyPage(() => import("./views/Settings").then((m) => m.Setting
 const Profile = lazyPage(() => import("./views/assistant/Profile").then((m) => m.Profile), { routes: ["profile"] });
 const Welcome = lazyPage(() => import("./views/names/Welcome").then((m) => m.Welcome), { routes: ["welcome"] });
 const SharedChat = lazyPage(() => import("./views/people/SharedChat").then((m) => m.SharedChat), { routes: ["chat"] });
+const PeoplePage = lazyPage(() => import("./views/people/PeoplePage").then((m) => m.PeoplePage), { routes: ["people"] });
 const Routines = lazyPage(() => import("./views/assistant/Routines").then((m) => m.Routines), { routes: ["routines"] });
 const InboxPage = lazyPage(() => import("./views/inbox/InboxPage").then((m) => m.InboxPage), { routes: ["inbox"] });
 const ExternalDelegations = lazyPage(() => import("./views/todos/ExternalDelegations").then((m) => m.ExternalDelegations));
@@ -521,6 +522,7 @@ function Shell() {
     case "profile": main = <Profile />; break;
     case "welcome": main = <Welcome />; break;
     case "chat": main = <SharedChat key={route.id} id={route.id} />; break;
+    case "people": main = <PeoplePage />; break;
     case "routines": main = <Routines />; break;
     case "inbox": main = <InboxPage />; break;
     case "agent-archives": main = <AgentArchives />; break;

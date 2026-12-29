@@ -15,7 +15,8 @@ const FIELD = "h-10 w-full scroll-mb-20 rounded-control bg-field px-3 text-readi
 const COLUMN = "flex min-w-0 flex-1 flex-col items-center gap-3 px-5 py-5";
 
 /** What a field says is wrong with it: the refusal it was saved to, else what typing it shows. */
-function said(who: "you" | "assistant", word: string, problem: NameProblem | null, refusal: Refusal | undefined): string {
+function said(who: "you" | "team" | "assistant", word: string, problem: NameProblem | null, refusal: Refusal | undefined): string {
+  if (who === "team") return refusal ? t("names.bad_team") : problem === "long" ? t("names.team_long") : problem === "characters" ? t("names.characters") : "";
   if (refusal) return refusal.code === "bad" ? t("names.bad_name") : t(who === "you" ? "names.reserved_you" : "names.reserved_assistant", { name: refusal.word });
   switch (problem) {
     case "empty": return t(who === "you" ? "names.empty_you" : "names.empty_assistant");
@@ -28,7 +29,7 @@ function said(who: "you" | "assistant", word: string, problem: NameProblem | nul
 }
 
 function NameField({ field, label, hint, placeholder, value, problem, disabled, onChange, onEnter }: {
-  field: "you" | "assistant"; label: string; hint: string; placeholder?: string; value: string; problem: string; disabled?: boolean;
+  field: "you" | "team" | "assistant"; label: string; hint: string; placeholder?: string; value: string; problem: string; disabled?: boolean;
   onChange: (value: string) => void; onEnter: () => void;
 }) {
   const note = useId();
@@ -53,8 +54,8 @@ function NameField({ field, label, hint, placeholder, value, problem, disabled, 
   );
 }
 
-/** `onEnter`: Return in a field. */
-export function NamesForm({ names, onEnter }: { names: Names; onEnter: () => void }) {
+/** `onEnter`: Return in a field. `team`: the optional team has its field too. */
+export function NamesForm({ names, onEnter, team }: { names: Names; onEnter: () => void; team?: boolean }) {
   const { value, touched, problems, refused, edit, record, hue, kept, isDefault } = names;
   const file = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
@@ -76,6 +77,9 @@ export function NamesForm({ names, onEnter }: { names: Names; onEnter: () => voi
         <NameField field="you" label={t("names.your_name")} hint={t("names.your_name_hint")} value={value.name}
           problem={said("you", value.name.trim(), touched.name === undefined ? null : problems.name, refused.name)}
           onChange={(name) => edit({ name })} onEnter={onEnter} />
+        {team && names.teams && <NameField field="team" label={t("names.team")} hint={t("names.team_hint")} placeholder={t("names.team_placeholder")} value={value.team}
+          problem={said("team", value.team.trim(), touched.team === undefined ? null : problems.team, refused.team)}
+          onChange={(value) => edit({ team: value })} onEnter={onEnter} />}
         <Button size="sm" icon={value.photo ? "x" : "image"} busy={reading} testId="names-photo" onClick={() => value.photo ? edit({ photo: "" }) : file.current?.click()}>
           {value.photo ? t("names.remove_photo") : t("names.use_photo")}
         </Button>

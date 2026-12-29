@@ -2,13 +2,13 @@
 // theirs on the left. Shapes tell who: a person speaks in a filled bubble under a round picture, an assistant writes on paper
 // under its face. What only the owner of this screen sees stands in a dashed frame or behind a lock, and nothing else does.
 import { memo, useState, type ReactNode } from "react";
-import { t } from "../../i18n";
+import { formatList, t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
 import { imageURL } from "../../lib/api";
 import { clock } from "../../lib/format";
 import { openTask } from "../../lib/handoff";
 import { entryFailure, discardOutbox, retryOutbox, sendToSession, type OutboxEntry } from "../../lib/outbox";
-import { personOf, whoseAssistant } from "../../lib/rooms";
+import { partnerOf, personOf, whoseAssistant } from "../../lib/rooms";
 import { saidText, sayAgain, sendAnyway, takeBack, type RoomCard as Card, type TalkLine } from "../../lib/room-talk";
 import { sameValue } from "../../lib/stable-lines";
 import type { RoomPerson, RoomRow } from "../../lib/types";
@@ -196,25 +196,30 @@ export function Work({ group, room, own, live }: { group: WorkGroupNode; room: s
 export function Fold({ row, room, own }: { row: Extract<Row, { kind: "fold" }>; room: RoomRow; own?: PrivateHandles }) {
   const [open, setOpen] = useState(false);
   const people = row.sides.flatMap((side) => personOf(room, side) ?? []);
-  const title = people.length > 1 ? t("rooms.talked", { first: people[0].assistant, second: people[1].assistant }) : t("rooms.went_on", { name: people[0]?.assistant ?? "" });
+  const title = people.length > 2 ? t("rooms.talked_group", { count: people.length })
+    : people.length > 1 ? t("rooms.talked", { first: people[0].assistant, second: people[1].assistant }) : t("rooms.went_on", { name: people[0]?.assistant ?? "" });
   return (
     <div data-fold className="min-w-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="group touch-hit -mx-1.5 flex w-[calc(100%+12px)] min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-left text-[length:var(--chat-secondary)] text-tool-ink focus-ring-inset">
-        <span aria-hidden className="flex shrink-0 -space-x-1">{people.map((person) => <RoomFace key={person.side} person={person} size={16} />)}</span>
+        <span aria-hidden className="flex shrink-0 -space-x-1">{people.slice(0, 5).map((person) => <RoomFace key={person.side} person={person} size={16} />)}</span>
         <span className="min-w-0 truncate transition-colors group-hover:text-ink">{title}</span>
         <span className="shrink-0 text-label tabular-nums">{row.count}</span>
         <Chevron open={open} from="down" size={12} />
       </button>
       <Collapse open={open} lazy>
         <ul className="mt-1.5 ml-2 flex flex-col gap-1.5 border-l border-line pl-4">
-          {row.rows.map((inside) => {
+          {row.rows.map((inside, i) => {
             if (inside.kind === "work") return own ? <li key={inside.key}><Work group={inside.group} room={room.id} own={own} /></li> : null;
             if (inside.kind !== "said") return null;
-            const person = personOf(room, inside.line.side);
+            const person = personOf(room, inside.line.side), before = row.rows[i - 1];
+            // a card right after its assistant's words goes under them, without saying again whose it is
+            const under = Boolean(inside.card) && before?.kind === "said" && before.line.side === inside.line.side;
             return person ? (
-              <li key={inside.key} className="flex min-w-0 gap-2 text-meta leading-relaxed text-ink-2">
-                <span className="mt-0.5 flex shrink-0"><RoomFace person={person} size={16} /></span>
-                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]"><b className="font-medium text-ink">{person.assistant}</b><Markdown text={saidText(inside.line)} small untrusted={!inside.mine} /></div>
+              <li key={inside.key} className={cx("flex min-w-0 gap-2 text-meta leading-relaxed text-ink-2", under && "-mt-0.5")}>
+                <span className="mt-0.5 flex w-4 shrink-0">{!under && <RoomFace person={person} size={16} />}</span>
+                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">{!under && <b className="font-medium text-ink">{person.assistant}</b>}{inside.card
+                  ? <div className={cx(!under && "mt-0.5")}><RoomCard title={inside.card.title} state={inside.card.state} onOpen={inside.mine && inside.line.todo_id ? () => openTask(inside.line.todo_id!) : undefined} /></div>
+                  : <Markdown text={saidText(inside.line)} small untrusted={!inside.mine} />}</div>
               </li>
             ) : null;
           })}
@@ -240,6 +245,21 @@ export function Now({ room, doing, side, live, own }: { room: RoomRow; side: str
       {live && own && <div data-now-steps className="min-w-0 flex-1"><Work group={live} room={room.id} own={own} live /></div>}
     </div>
   );
+}
+
+/** What happened in the room, in words: the chat connected, a group started, somebody left it, its assistants stopped. */
+export function eventWords(room: RoomRow, line: TalkLine): string {
+  const what = line.body.what, them = partnerOf(room);
+  const named = (side: string) => side === room.me ? t("rooms.you_object") : personOf(room, side)?.name ?? "";
+  if (what === "connected" && them) return t("rooms.connected_line", { person: them.name });
+  if (what === "stopped") return t("rooms.stopped");
+  if (what === "started") {
+    const people = formatList(room.people.filter((one) => one.side !== line.side).map((one) => named(one.side)));
+    return line.side === room.me ? t("rooms.you_started", { people }) : t("rooms.started", { person: named(line.side), people });
+  }
+  const side = line.body.side;
+  if (what === "left" && typeof side === "string") return side === room.me ? t("rooms.you_left") : t("rooms.left_group", { person: named(side) });
+  return t("rooms.newer", { name: them?.name ?? named(line.side) });
 }
 
 /** A line that says what happened, and one of a kind this version cannot show. */

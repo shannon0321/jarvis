@@ -65,6 +65,7 @@ DOMAINS = [
     "inbox_flow_mock",  # the Inbox page with its deliveries (/api/v1/inbox/items…, /mock/inbox_flow), MOCK_INBOX_FLOW
     "rooms_mock",  # shared chats with colleagues (/api/v1/rooms…, /mock/rooms), MOCK_ROOMS
     "rooms_tasks_mock",  # the tasks and questions of the chat with Bob, MOCK_ROOM_TASKS
+    "rooms_people_mock",  # twenty-six people and twelve groups, MOCK_PEOPLE
 ]
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")

@@ -291,6 +291,7 @@ const PERSONA_TOOLS: Record<string, PersonaTool> = {
   // the chats shared with colleagues
   room_read: { verb: "persona_chat_read", did: "chat" },
   room_send: { verb: "persona_chat_write", did: "chat_change", about: "text" },
+  room_confirm: { verb: "persona_chat_ask", did: "chat_change", by: ({ answer }) => answer ? { verb: "persona_chat_answer" } : {} },
   // the knowledge base
   knowledge_search: { verb: "persona_kb_search", did: "knowledge" },
   knowledge_scan: { verb: "persona_kb_search", did: "knowledge", about: "match" },

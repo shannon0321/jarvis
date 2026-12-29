@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import samples from "../../../spec/fixtures/wire/rooms.json";
 import { chooseManager, managerHeaderFor, resetManagerChoice } from "./manager-choice";
 import type { OwnerAction } from "./owner-actions";
-import { chatOfAction, chatPlaces, decodeRoomRow, roomName, roomNeeds, roomUnread, useRoomNeeds, useRoomPhoto, useRooms, wantsToConnect, whoseAssistant } from "./rooms";
+import { audienceName } from "./room-talk";
+import { chatOfAction, chatPlaces, decodeRoomRow, partnerOf, readersOf, roomName, roomNeeds, roomUnread, useRoomNeeds, useRoomPhoto, useRooms, wantsToConnect, whoseAssistant } from "./rooms";
 import { connect, reset } from "./store";
 import type { RoomRow } from "./types";
 import type { MissionNeed } from "./mission";
@@ -20,7 +21,7 @@ const OPEN = sample("room_row_open");
 
 describe("a room row", () => {
   it("reads every sample the server's types were written into", () => {
-    for (const name of ["room_row_invited", "room_row_comparing", "room_row_open", "room_row_closed"]) expect(decodeRoomRow(sample(name)), name).toBe(sample(name));
+    for (const name of ["room_row_invited", "room_row_comparing", "room_row_open", "room_row_closed", "room_row_group"]) expect(decodeRoomRow(sample(name)), name).toBe(sample(name));
     // a field a newer version adds passes; a state it adds is kept
     expect(decodeRoomRow({ ...OPEN, state: "paused", later: 1 })?.state).toBe("paused");
     // without its own side, or a person without a name, it is no room
@@ -33,6 +34,12 @@ describe("a room row", () => {
     expect(whoseAssistant(OPEN.people[1])).toBe("Bob 的助手");
     expect(roomName(sample("room_row_invited"))).toBe("邀请");
     expect(roomName({ ...OPEN, people: [OPEN.people[0], { ...OPEN.people[1], name: "王小明", assistant: "小满" }] })).toBe("王小明和小满");
+  });
+
+  it("calls a group by its name, and says who reads it: those still in it", () => {
+    const group = sample("room_row_group"); // Alice's, with Bob, and Carol who left
+    expect([roomName(group), audienceName(group), readersOf(group).map((one) => one.name), partnerOf(group)]).toEqual(["Rollout tonight", "全部 2 人", ["Bob"], undefined]);
+    expect([audienceName(OPEN), readersOf(OPEN).map((one) => one.name), partnerOf(OPEN)?.name]).toEqual(["Bob 和 Kira", ["Bob"], "Bob"]);
   });
 
   it("waits for the owner while a colleague's words are unanswered and while a question about it is open", () => {

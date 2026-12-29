@@ -8,10 +8,11 @@ import { BASE } from "./base";
 import { keepChoice, storedValue } from "./compatibility";
 import { issueScopedDevice, revokeDeviceToken } from "./devices";
 import { uuid } from "./format";
+import { isGroup, readersOf, roomName } from "./rooms";
 import { sameValue } from "./stable-lines";
 import { useStore } from "./store";
-import type { RoomLine, RoomRow } from "./types";
-import { boolean, id, record, sequence, shape, string } from "./wire-guards";
+import type { RoomAnswer, RoomAskState, RoomLine, RoomRow, RoomTop } from "./types";
+import { boolean, id, list, record, sequence, shape, string } from "./wire-guards";
 
 const PAGE = 50;
 /** How long after each failed try a line of ours is sent again by itself; then it says why and waits for the owner. */
@@ -26,15 +27,34 @@ const newId = (prefix: "room" | "line") => `${prefix}_${uuid().replaceAll("-", "
 
 // ---- lines ----
 
-const isLine = shape<RoomLine>(
+const isLine = shape<Omit<RoomLine, "ask">>(
   { id, kind: id, side: id, at: string, body: record },
   { seq: sequence, assistant: boolean, held: string, leaves_at: string, todo_id: string },
 );
 
-/** A page of lines (assistantwire.RoomLines), read at the boundary: a line that cannot be read is left out. */
-export function decodeRoomLines(value: unknown): { lines: RoomLine[]; more: boolean } | undefined {
+const isAskState = shape<RoomAskState>({
+  answers: list(shape<RoomAnswer>({ side: id, yes: boolean, at: string }, { note: string, person: boolean })),
+  missing: list(id), over: boolean, agreed: boolean,
+});
+const isTop = shape<RoomTop>({
+  ask: id, text: string, at: string, done: sequence, all: sequence,
+  cards: list(shape<RoomTop["cards"][number]>({ card: id, title: string, state: string, side: id })),
+});
+
+interface Page { lines: RoomLine[]; more: boolean; /** What was agreed last: a group's newest page. */ top?: RoomTop }
+
+/** A line, read at the boundary: what it says of its question is left out where that cannot be read. */
+function readLine(value: unknown): RoomLine | undefined {
+  if (!isLine(value)) return;
+  return value.ask === undefined || isAskState(value.ask) ? value as RoomLine : { ...value, ask: undefined };
+}
+
+/** A page of lines (assistantwire.RoomLines), read at the boundary: a line that cannot be read is left out, and so is what
+ *  a question or the strip says where that cannot. */
+export function decodeRoomLines(value: unknown): Page | undefined {
   if (!record(value) || !Array.isArray(value.lines) || !boolean(value.more)) return;
-  return { lines: value.lines.filter(isLine), more: value.more };
+  const lines = value.lines.flatMap((line) => readLine(line) ?? []);
+  return { lines, more: value.more, ...(isTop(value.top) && { top: value.top }) };
 }
 
 /** A line as a page shows it: the server's, or one of ours it does not have yet. */
@@ -47,6 +67,17 @@ export interface RoomCard { card: string; title: string; state: string }
 const isCard = shape<RoomCard>({ card: id, title: string, state: string });
 /** The task card a line writes, if it is one this version can read. */
 export const cardOf = (line: RoomLine): RoomCard | undefined => line.kind === "task" && isCard(line.body) ? line.body : undefined;
+export interface RoomQuestion {
+  question: string;
+  /** What holds when everybody says yes. */
+  if_yes?: string;
+  /** The sides asked. */
+  people: string[];
+  until?: string;
+}
+const isQuestion = shape<RoomQuestion>({ question: string, people: list(id) }, { if_yes: string, until: string });
+/** The question a line asks, if it is one this version can read; what holds of it is the line's `ask`. */
+export const questionOf = (line: RoomLine): RoomQuestion | undefined => line.kind === "ask" && isQuestion(line.body) ? line.body : undefined;
 /** The words of a said line ("" for any other). */
 export const saidText = (line: RoomLine): string => line.kind === "said" && string(line.body.text) ? line.body.text : "";
 
@@ -77,12 +108,18 @@ export function cardOfTodo(lines: readonly RoomLine[], todo: string): RoomCard |
   return line && cardOf(line);
 }
 
+/** Who reads a line to everybody, in a few words: "Bob & Kira", or "All 5 people", the owner among them. Here rather than
+ *  with the chat's name (rooms.ts): only the chat's own pages say it, so its words load with them. */
+export const audienceName = (room: RoomRow): string => isGroup(room) ? t("rooms.all_people", { count: readersOf(room).length + 1 }) : roomName(room);
+
 // ---- the lines of each room ----
 
 interface Talk {
   lines: RoomLine[];
   /** There are older ones. */
   more: boolean;
+  /** What was agreed last, as the newest page said. */
+  top?: RoomTop;
   /** The room's `rev` the newest page was asked for at; undefined before a read, or after one that failed. */
   rev?: number;
   loading: boolean;
@@ -129,8 +166,11 @@ export async function readRoom(room: string, rev?: number): Promise<void> {
       if (!page) throw unreadable();
       if (reading.get(room) !== read) return; // another login meanwhile
       const now = talks.get(room) ?? NO_TALK;
-      change(room, { ...merge(now.lines, page, now.more), error: undefined });
+      const top = page.top && sameValue(now.top, page.top) ? now.top : page.top;
+      change(room, { ...merge(now.lines, page, now.more), top, error: undefined });
       arrived(page.lines);
+      await readOpenQuestions(room, page);
+      if (reading.get(room) !== read) return;
     } while (read.again);
     reading.delete(room);
     change(room, { loading: false });
@@ -138,6 +178,19 @@ export async function readRoom(room: string, rev?: number): Promise<void> {
     if (reading.get(room) !== read) return;
     reading.delete(room);
     change(room, { loading: false, rev: undefined, error: errorText(e) });
+  }
+}
+
+/** A question further back than the newest page that still waits for answers: they are read with its own line, which the
+ *  page before the next number holds. */
+async function readOpenQuestions(room: string, newest: Page): Promise<void> {
+  const first = newest.lines.find((line) => line.seq !== undefined)?.seq;
+  if (first === undefined) return;
+  for (const held of talks.get(room)?.lines ?? []) {
+    if (held.kind !== "ask" || held.seq === undefined || held.seq >= first || held.ask?.over) continue;
+    const page = decodeRoomLines(await api<unknown>(roomPath(room, `/lines?before=${held.seq + 1}&limit=1`)));
+    const line = page?.lines.find((one) => one.id === held.id);
+    if (line && !sameValue(line, held)) place(room, line);
   }
 }
 
@@ -210,8 +263,8 @@ async function post(id: string, attempt = 0): Promise<void> {
   busy.add(id);
   setSending([...sending]);
   try {
-    const answer = await api<unknown>(roomPath(waiting.room, "/lines"), { method: "POST", json: { id, text: waiting.text } });
-    if (!isLine(answer)) throw unreadable();
+    const answer = readLine(await api<unknown>(roomPath(waiting.room, "/lines"), { method: "POST", json: { id, text: waiting.text } }));
+    if (!answer) throw unreadable();
     busy.delete(id);
     place(waiting.room, answer);
     setSending(sending.filter((line) => line.id !== id));
@@ -302,6 +355,25 @@ export async function invite(): Promise<{ id: string; invitation: string }> {
   }
 }
 
+/** The group being started: its id stays while the server does not answer, so that a second try is the same group. */
+let starting: { request: string; room: string } | undefined;
+
+/** Starts a group of the owner's with the people of `people` (their sides); answers its id. */
+export async function startGroup(group: { name: string; people: readonly string[] }): Promise<string> {
+  const request = JSON.stringify([group.name, [...group.people].sort()]);
+  if (starting?.request !== request) starting = { request, room: newId("room") };
+  const { room } = starting;
+  try {
+    const answer = await api<unknown>("/rooms/groups", { method: "POST", json: { id: room, name: group.name, people: group.people } });
+    if (!record(answer) || !id(answer.id)) throw unreadable();
+    starting = undefined;
+    return answer.id;
+  } catch (e) {
+    if (!gap(e)) starting = undefined;
+    throw e;
+  }
+}
+
 /** Takes a colleague's invitation; answers the chat's id. */
 export async function joinRoom(invitation: string): Promise<string> {
   const answer = await api<unknown>("/rooms/join", { method: "POST", json: { invitation } });
@@ -315,6 +387,7 @@ onCredentialChange(() => {
   seen.clear();
   busy.clear();
   preparing = undefined;
+  starting = undefined;
   setSending([]);
   for (const set of listeners.values()) set.forEach((listener) => listener());
 });
@@ -349,5 +422,5 @@ export function useRoomTalk(room: RoomRow | undefined) {
   }, [talk.lines, waiting, key, me]);
   const older = useCallback(() => void readOlder(key), [key]);
   const retry = useCallback(() => void readRoom(key, rev), [key, rev]);
-  return { lines, more: talk.more, loading: talk.loading, loadingOlder: talk.older, error: talk.error, older, retry };
+  return { lines, top: talk.top, more: talk.more, loading: talk.loading, loadingOlder: talk.older, error: talk.error, older, retry };
 }

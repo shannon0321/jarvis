@@ -19,7 +19,7 @@ export interface AssistantSnapshot {
 
 const key = (page: string) => scopedKey(feedCacheScope(), `${PREFIX}${fingerprint(page)}`);
 /** The owner the answer carries (lib/owner.ts reads it too). */
-export const isOwner = shape<AssistantOwner>({ name: string, hue: string, chosen: boolean }, { photo: string });
+export const isOwner = shape<AssistantOwner>({ name: string, hue: string, chosen: boolean }, { team: string, photo: string });
 const isAssistantHeader = shape<Omit<AssistantInfo, "conversations">>({ machine_id: string }, {
   manager: string, main_machine_id: string, launcher: string, cwd: string, main: string, timezone: string,
   notes: string, notes_effective: string, main_background_folded: boolean, owner: isOwner,

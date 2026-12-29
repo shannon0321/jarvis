@@ -91,6 +91,56 @@ describe("a page of lines", () => {
   });
 });
 
+describe("a group's page", () => {
+  const asking = (seq: number, patch: Partial<RoomLine["ask"]> = {}): RoomLine => ({ ...said(seq, ""), kind: "ask", assistant: true,
+    body: { question: "At 22:00?", people: [BOB] }, ask: { answers: [], missing: [BOB], over: false, agreed: false, ...patch } });
+  const top = { ask: "line_1", text: "Start at 22:00", at: "2026-01-02T03:04:05Z", cards: [], done: 0, all: 0 };
+
+  it("reads the hub's sample: what a question holds and what was agreed", () => {
+    const sample = samples.find((one) => one.name === "room_lines_group")!.input as unknown as { lines: object[]; more: boolean; top: object };
+    const page = talkOf.decodeRoomLines(sample)!;
+    const ask = page.lines.find((line) => line.kind === "ask")!;
+    expect(talkOf.questionOf(ask)).toMatchObject({ question: "Can the change start at 22:00?", if_yes: "Start at 22:00" });
+    expect([ask.ask?.over, ask.ask?.agreed, ask.ask?.answers.map((one) => one.person), page.top]).toEqual([true, true, [undefined, true], sample.top]);
+    // what cannot be read of a question or of what was agreed is left out; the lines stay
+    const broken = talkOf.decodeRoomLines({ ...sample, lines: [{ ...sample.lines[1], ask: { answers: "none" } }], top: { ask: 1 } })!;
+    expect([broken.lines.length, broken.lines[0].ask, broken.top]).toEqual([1, undefined, undefined]);
+  });
+
+  it("keeps what was agreed with the newest page, and reads an open question further back with its own line", async () => {
+    const answered = { answers: [{ side: BOB, yes: true, at: "2026-01-02T03:05:00Z" }], missing: [], over: true, agreed: true };
+    let newest: unknown = { lines: [asking(1), said(2, "two")], more: false, top };
+    answer = (call) => json(call.url.includes("before=2") ? { lines: [asking(1, answered)], more: false } : newest);
+    await show(ROOM);
+    expect([talk.top, calls.length]).toEqual([top, 1]);
+    const first = talk.top;
+    newest = { lines: [said(2, "two"), said(3, "three")], more: true, top };
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    expect(calls.at(-1)!.url).toBe(`/api/v1/rooms/${ROOM.id}/lines?before=2&limit=1`);
+    expect([talk.lines[0].ask?.over, talk.lines.length, talk.top === first]).toEqual([true, 3, true]);
+    // once over it is not asked for again; what was agreed goes when the newest page no longer says it
+    calls = [];
+    newest = { lines: [said(3, "three"), said(4, "four")], more: true };
+    await show({ ...ROOM, rev: ROOM.rev + 2 });
+    expect([calls.length, talk.top]).toEqual([1, undefined]);
+  });
+
+  it("is started under one id until the server answers, and under another after it refused", async () => {
+    let fails = true;
+    answer = (call) => { if (fails) throw new TypeError("Failed to fetch"); return json({ id: call.body!.id }); };
+    await expect(talkOf.startGroup({ name: "Rollout", people: [BOB, "side_c"] })).rejects.toThrow();
+    fails = false;
+    const first = await talkOf.startGroup({ name: "Rollout", people: ["side_c", BOB] });
+    expect(posted("/rooms/groups").map((call) => call.body)).toEqual([{ id: first, name: "Rollout", people: [BOB, "side_c"] }, { id: first, name: "Rollout", people: ["side_c", BOB] }]);
+    expect(first).toMatch(/^room_[0-9a-f]{24}$/);
+    answer = () => refused("room_people");
+    await expect(talkOf.startGroup({ name: "Rollout", people: [BOB, "side_c"] })).rejects.toThrow();
+    answer = (call) => json({ id: call.body!.id });
+    const again = await talkOf.startGroup({ name: "Rollout", people: [BOB, "side_c"] });
+    expect(new Set([first, posted("/rooms/groups").at(-2)!.body!.id, again]).size).toBe(3);
+  });
+});
+
 describe("a chat's lines", () => {
   it("are read when it is shown and again when its rev grows, older ones staying and unchanged ones the same", async () => {
     let page: { lines: RoomLine[]; more: boolean } = { lines: [said(3, "three"), said(4, "four")], more: true };

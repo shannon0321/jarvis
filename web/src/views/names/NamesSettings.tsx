@@ -19,7 +19,7 @@ export function NamesSettings() {
     <div data-names="settings">
       <Group title={t("settings-nav.group_yours")}>
         <div>
-          <NamesForm names={names} onEnter={submit} />
+          <NamesForm names={names} onEnter={submit} team />
           <Collapse open={names.dirty || names.failures.length > 0}>
             <div className="flex items-center justify-end gap-3 border-t border-line px-4 py-2.5">
               <Failures names={names} />

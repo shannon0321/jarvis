@@ -5,8 +5,8 @@ import { stateName } from "../../lib/state-labels";
 import { cx } from "../../ui/atoms";
 import { Mark, type MarkState } from "../../ui/WorkMark";
 
-/** A state a newer version writes has its mark and no word. */
-function look(state: string): [MarkState, string] {
+/** A card's mark and word. A state a newer version writes has its mark and no word. */
+export function cardLook(state: string): [MarkState, string] {
   switch (state) {
     case "working": return ["live", stateName("working")];
     case "waiting": return ["waits", stateName("waiting")];
@@ -17,7 +17,7 @@ function look(state: string): [MarkState, string] {
 }
 
 export function RoomCard({ title, state, onOpen, className }: { title: string; state: string; onOpen?: () => void; className?: string }) {
-  const [mark, word] = look(state);
+  const [mark, word] = cardLook(state);
   const inside = <>
     <Mark state={mark} inline />
     <span className="line-clamp-2 min-w-0 leading-snug font-medium text-ink [overflow-wrap:anywhere]">{title}</span>

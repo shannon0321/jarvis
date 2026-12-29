@@ -8,8 +8,8 @@ import { conversationKey, pickedLauncher, pickedModel } from "../../lib/assistan
 import { keepChoice, storedValue } from "../../lib/compatibility";
 import { sendDraft, storedDraft, storeDraft, useLeftDraft } from "../../lib/drafts";
 import { sendToSession } from "../../lib/outbox";
-import { partnerOf, roomName, useRoom } from "../../lib/rooms";
-import { say } from "../../lib/room-talk";
+import { isGroup, partnerOf, readersOf, useRoom } from "../../lib/rooms";
+import { audienceName, say } from "../../lib/room-talk";
 import { getSession, useStore } from "../../lib/store";
 import type { RoomPerson, RoomRow } from "../../lib/types";
 import { cx, Kbd } from "../../ui/atoms";
@@ -19,7 +19,7 @@ import { Composer, type Outgoing } from "../chat/Composer";
 import { ConversationBar } from "../chat/ConversationBar";
 import { useShownOffline } from "../ManagerParts";
 import { sharedDraft } from "./drafts";
-import { RoomAvatar, RoomFace } from "./parts";
+import { GroupFaces, RoomAvatar, RoomFace } from "./parts";
 import "./people.css";
 
 export interface SharedComposerProps {
@@ -32,7 +32,7 @@ export interface SharedComposerProps {
 export function SharedComposer({ room: id, narrow }: SharedComposerProps) {
   const { room } = useRoom(id);
   const them = room && partnerOf(room);
-  return room?.state === "open" && them ? <Box key={room.id} room={room} them={them} narrow={narrow} /> : null;
+  return room?.state === "open" && (them || isGroup(room)) ? <Box key={room.id} room={room} them={them} narrow={narrow} /> : null;
 }
 
 /** Whom the box writes to: everybody in the chat, or the owner's assistant alone. */
@@ -41,7 +41,7 @@ const tabKey = (room: string) => `persona.roomTab:${room}`;
 const escape = (words: string) => words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const NO_COMMANDS: never[] = [];
 
-function Box({ room, them, narrow }: { room: RoomRow; them: RoomPerson; narrow?: boolean }) {
+function Box({ room, them, narrow }: { room: RoomRow; /** The colleague of a chat of two; a group has none. */ them?: RoomPerson; narrow?: boolean }) {
   const [side, setSide] = useState<Side>(() => storedValue(tabKey(room.id)) === "own" ? "own" : "all");
   const [asking, setAsking] = useState(false);
   const me = room.people[0], session = room.session, own = side === "own";
@@ -98,7 +98,9 @@ function Box({ room, them, narrow }: { room: RoomRow; them: RoomPerson; narrow?:
   const waits = own && !session;
   const placeholder = offline ? offline.composer : own
     ? waits ? t("rooms.assistant_soon", { assistant: me.assistant }) : t("rooms.ask", { assistant: me.assistant })
-    : t("rooms.write_to", { person: them.name, assistant: them.assistant });
+    : them ? t("rooms.write_to", { person: them.name, assistant: them.assistant }) : t("rooms.write_group", { name: room.name ?? "" });
+  // who reads what is written, said to whoever cannot see the tabs
+  const reads = own ? t("rooms.only_label", { assistant: me.assistant }) : them ? t("rooms.everybody_label", { person: them.name, assistant: them.assistant }) : t("rooms.group_label", { count: readersOf(room).length + 1 });
   const note = left ? (
     <p data-left className="flex min-w-0 items-center gap-1.5 px-2 text-label text-ink-3">
       <span className="min-w-0 truncate">{t(own ? "rooms.left_everybody" : "rooms.left_own", { words: left.replace(/\s+/g, " "), assistant: me.assistant })}</span>
@@ -106,10 +108,9 @@ function Box({ room, them, narrow }: { room: RoomRow; them: RoomPerson; narrow?:
     </p>
   ) : null;
   return (
-    <div data-shared-composer data-side={side} role="group" aria-label={own ? t("rooms.only_label", { assistant: me.assistant }) : t("rooms.everybody_label", { person: them.name, assistant: them.assistant })}
-      className="relative flex min-w-0 flex-col" onKeyDownCapture={keys}>
+    <div data-shared-composer data-side={side} role="group" aria-label={reads} className="relative flex min-w-0 flex-col" onKeyDownCapture={keys}>
       <Tabs room={room} them={them} side={side} onTurn={turn} leftOn={left ? (own ? "all" : "own") : undefined} />
-      <p role="status" className="sr-only">{own ? t("rooms.only_label", { assistant: me.assistant }) : t("rooms.everybody_label", { person: them.name, assistant: them.assistant })}</p>
+      <p role="status" className="sr-only">{reads}</p>
       {asking && (
         <ul role="listbox" aria-label={t("rooms.for_whom")} className="absolute bottom-full left-0 z-20 mb-1 w-72 max-w-full rounded-card bg-surface p-1 shadow-overlay">
           <li role="option" aria-selected onMouseDown={(e) => { e.preventDefault(); choose(); }} className="flex h-9 cursor-default items-center gap-2 rounded-chip bg-hover px-2 text-meta text-ink">
@@ -136,7 +137,7 @@ function Box({ room, them, narrow }: { room: RoomRow; them: RoomPerson; narrow?:
 
 /** Who reads this: the two tabs on the edge of the box. The tab's sheet slides from one to the other; whoever does not hear
  *  what is written now sleeps. */
-function Tabs({ room, them, side, onTurn, leftOn }: { room: RoomRow; them: RoomPerson; side: Side; onTurn: (to: Side) => void; leftOn?: Side }) {
+function Tabs({ room, them, side, onTurn, leftOn }: { room: RoomRow; them?: RoomPerson; side: Side; onTurn: (to: Side) => void; leftOn?: Side }) {
   const track = useRef<HTMLDivElement>(null), { box, ready } = useThumb(track), me = room.people[0];
   const keys = (e: KeyboardEvent) => {
     if (!/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return;
@@ -155,7 +156,9 @@ function Tabs({ room, them, side, onTurn, leftOn }: { room: RoomRow; them: RoomP
   return (
     <div ref={track} role="radiogroup" aria-label={t("rooms.who_reads")} onKeyDown={keys} className="room-tabs relative z-[1] flex min-w-0">
       {box && <span aria-hidden data-ready={ready} className="room-tab-sheet" style={{ width: box.w, transform: `translateX(${box.x}px)` }} />}
-      {tab("all", <span aria-hidden className={cx("flex shrink-0 items-center gap-1", side === "own" && "opacity-60 grayscale")}><RoomAvatar room={room.id} person={them} size={18} /><RoomFace person={them} size={16} asleep={side === "own"} /></span>, roomName(room))}
+      {tab("all", them
+        ? <span aria-hidden className={cx("flex shrink-0 items-center gap-1", side === "own" && "opacity-60 grayscale")}><RoomAvatar room={room.id} person={them} size={18} /><RoomFace person={them} size={16} asleep={side === "own"} /></span>
+        : <GroupFaces room={room.id} people={readersOf(room).slice(0, 4)} size={18} asleep={side === "own"} />, audienceName(room))}
       {tab("own", <><Icon name="lock" size={12} className="shrink-0" /><span aria-hidden className={cx("flex shrink-0", side === "all" && "opacity-60 grayscale")}><RoomFace person={me} size={16} asleep={side === "all"} /></span></>, t("rooms.only", { assistant: me.assistant }))}
     </div>
   );

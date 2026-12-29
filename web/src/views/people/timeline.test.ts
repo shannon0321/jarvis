@@ -95,6 +95,24 @@ describe("the chat's rows", () => {
     expect(shape(timeline(lines, [], ME, false))).toEqual(["t1", "t3"]);
   });
 
+  it("in a group, fold three or more lines in a row by two or more assistants, their cards with them, the last left in sight", () => {
+    seq = 0;
+    const DAN = "side_d";
+    const lines = [line(1, BOB), bot(2, ME), bot(3, ME, { kind: "task", body: { card: "c", title: "Run", state: "waiting" } }), bot(4, BOB), bot(5, DAN),
+      line(6, ME), bot(7, ME), bot(8, ME), bot(9, ME), bot(10, ME), line(11, BOB), bot(12, DAN), bot(13, BOB)];
+    // three by three assistants fold; one assistant alone, or two lines, do not
+    expect(shape(timeline(lines, [], ME, false, true))).toEqual(["t1", "fold(t2,card+,t4;2)", "t5", "t6", "t7", "t8+", "t9+", "t10+", "t11", "t12", "t13"]);
+    // a chat of two folds as before: more than three lines, cards breaking the run
+    expect(shape(timeline(lines, [], ME, false)).filter((row) => row.startsWith("fold"))).toEqual(["fold(t7,t8+,t9+;3)"]);
+  });
+
+  it("show a question as its roll call, and say that it is over only on it", () => {
+    seq = 0;
+    const lines = [bot(1, ME, { kind: "ask", body: { question: "At 22:00?", people: [BOB] } }), line(2, ME, { kind: "event", body: { what: "closed", ask: "line_1" } }),
+      line(3, ME, { kind: "event", body: { what: "started" } }), bot(4, ME, { kind: "ask", body: {} })];
+    expect(timeline(lines, [], ME, false, true).map((row) => row.kind)).toEqual(["ask", "event", "newer"]);
+  });
+
   it("show a kept line of ours with the choice, a card as it reads now, and a kind from a newer version", () => {
     seq = 0;
     const lines = [bot(1, ME, { kind: "task", body: { card: "c", title: "Check", state: "working" } }), line(2, BOB, { kind: "poll_v2" }),

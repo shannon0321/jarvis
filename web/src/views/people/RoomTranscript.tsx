@@ -5,15 +5,17 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { t } from "../../i18n";
 import { clock } from "../../lib/format";
 import { markSeen, useRoomTalk, type TalkLine } from "../../lib/room-talk";
-import { partnerOf, personOf, roomName, useRoom } from "../../lib/rooms";
+import { isGroup, partnerOf, personOf, roomName, useRoom } from "../../lib/rooms";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { RoomRow } from "../../lib/types";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
 import { cx, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
-import { Fold, Kept, Note, Now, PrivateBox, Said, Unsent, Work, type PrivateHandles } from "./ChatRows";
+import { eventWords, Fold, Kept, Note, Now, PrivateBox, Said, Unsent, Work, type PrivateHandles } from "./ChatRows";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
+import { RollCall } from "./RollCall";
+import { Strip } from "./Strip";
 import { timeline, type Block, type Row } from "./timeline";
 import { useFollow } from "./use-follow";
 import "./people.css";
@@ -48,6 +50,8 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const talk = useRoomTalk(room);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
   const them = partnerOf(room), me = room.people[0];
+  // who keeps the chat moving, when it is not this side: the colleague of a chat of two, a group's host
+  const keeper = them ?? (room.host && room.host !== room.me ? personOf(room, room.host) : undefined);
   const session = room.session;
   const handles = useMemo((): PrivateHandles | undefined => own && session ? { mid: session.machine_id, sid: session.session_id, expandFold: own.expandFold } : undefined, [own?.expandFold, session?.machine_id, session?.session_id, Boolean(own)]);
   // my assistant's steps now are said by the line that says it is at work
@@ -55,7 +59,13 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const doing = room.now?.some((one) => one.side === room.me);
   const live = doing && last?.kind === "work" && last.group.live ? last : undefined;
   const blocks = own ? live ? own.blocks.slice(0, -1) : own.blocks : NO_BLOCKS;
-  const rows = useMemo(() => timeline(talk.lines, blocks, room.me, talk.more), [talk.lines, own?.blocks, live, room.me, talk.more]);
+  const group = isGroup(room);
+  const rows = useMemo(() => timeline(talk.lines, blocks, room.me, talk.more, group), [talk.lines, own?.blocks, live, room.me, talk.more, group]);
+  // what an open question's card already says of those it waits for is not said again under the lines: that they ask their
+  // person, and while the question is the latest thing said, whatever else they are at
+  const waited = new Set(rows.flatMap((row) => row.kind === "ask" && row.line.ask && !row.line.ask.over ? row.line.ask.missing : []));
+  const latest = rows.findLast((row) => row.kind === "ask" || row.kind === "said");
+  const shownByCard = (one: { side: string; doing: string }) => waited.has(one.side) && (one.doing === "asking" || latest?.kind === "ask") && !(one.side === room.me && live);
 
   // what of others is on screen is read, once the reader is at the end and looking
   const newest = useMemo(() => talk.lines.reduce((seq, line) => line.side !== room.me && line.seq ? Math.max(seq, line.seq) : seq, 0), [talk.lines, room.me]);
@@ -83,11 +93,12 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
     switch (row.kind) {
       case "event": {
         const what = row.line.body.what;
-        return <Note key={row.key} at={what === "connected" ? row.line.at : undefined}>{what === "connected" && them ? t("rooms.connected_line", { person: them.name }) : what === "stopped" ? t("rooms.stopped") : t("rooms.newer", { name: them?.name ?? "" })}</Note>;
+        return <Note key={row.key} at={what === "connected" || what === "started" ? row.line.at : undefined}>{eventWords(room, row.line)}</Note>;
       }
+      case "ask": return <RollCall key={row.key} room={room} line={row.line} />;
       case "said": {
         const person = personOf(room, row.line.side);
-        return person && <Said key={row.key} room={room.id} line={row.line as TalkLine} person={person} mine={row.mine} joins={row.joins} card={row.card} narrow={narrow} waitsFor={away && them?.name} />;
+        return person && <Said key={row.key} room={room.id} line={row.line as TalkLine} person={person} mine={row.mine} joins={row.joins} card={row.card} narrow={narrow} waitsFor={away && keeper?.name} />;
       }
       case "newer": {
         const person = personOf(room, row.line.side);
@@ -102,11 +113,12 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
 
   return (
     <>
-      {away && them && (
+      {away && keeper && (
         <p data-away role="status" className="flex shrink-0 items-center justify-center gap-1.5 border-b border-line bg-canvas px-4 py-1.5 text-center text-label text-ink-2">
-          <Icon name="clock" size={12} className="shrink-0 text-ink-3" />{t("rooms.away", { person: them.name, time: clock(away) })}
+          <Icon name="clock" size={12} className="shrink-0 text-ink-3" />{t("rooms.away", { person: keeper.name, time: clock(away) })}
         </p>
       )}
+      {talk.top && <Strip room={room} top={talk.top} narrow={narrow} />}
       <ChatContext.Provider value={context}>
         <div ref={scroller} onScroll={onScroll} data-room-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]">
           <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3.5" : "chat-column", "relative flex min-h-full flex-col justify-end gap-4 pt-5 pb-4")}>
@@ -120,7 +132,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
             {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
             {rows.map(draw)}
             {handles && own?.failed.map((entry) => <Unsent key={entry.id} room={room.id} me={me} entry={entry} own={handles} />)}
-            {room.now?.map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} live={one.side === room.me ? live?.group : undefined} own={handles} />)}
+            {room.now?.filter((one) => !shownByCard(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} live={one.side === room.me ? live?.group : undefined} own={handles} />)}
           </div>
         </div>
       </ChatContext.Provider>

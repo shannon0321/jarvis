@@ -7,7 +7,7 @@ import { errorText } from "../../lib/api";
 import { waitsForOwner, type MissionRow } from "../../lib/mission";
 import { TasksOf } from "../../lib/room-task";
 import { setRoomMuted } from "../../lib/room-talk";
-import { partnerOf, useRoom, whoseAssistant } from "../../lib/rooms";
+import { isGroup, partnerOf, readersOf, useRoom, whoseAssistant } from "../../lib/rooms";
 import { stateName } from "../../lib/state-labels";
 import type { RoomRow } from "../../lib/types";
 import { Button, Loading, toast } from "../../ui/atoms";
@@ -60,19 +60,24 @@ export function ChatTasks({ room: id, agent }: { room: string; agent?: AgentRef 
   );
 }
 
-/** Under the tasks: who reads the chat, each person beside their assistant, and what can be done about it. */
+/** Under the tasks: who reads the chat, each person beside their assistant with their team, and what can be done about it.
+ *  Who left a group reads it no more. */
 function Chat({ room }: { room: RoomRow }) {
-  const them = partnerOf(room), [asking, setAsking] = useState(false);
+  const group = isGroup(room), them = partnerOf(room), [asking, setAsking] = useState(false);
+  const readers = group ? [room.people[0], ...readersOf(room)] : room.people;
   const mute = () => void setRoomMuted(room.id, !room.muted).catch((e) => toast(errorText(e), "error"));
   return (
     <>
       <div data-chat-readers className="mt-4 border-t border-line pt-3">
-        <h3 className="flex h-7 items-center gap-1.5 px-2.5 text-label font-medium text-ink-3">{t("rooms-tasks.who_reads")}<span className="font-normal tabular-nums">{room.people.length * 2}</span></h3>
+        <h3 className="flex h-7 items-center gap-1.5 px-2.5 text-label font-medium text-ink-3">{t("rooms-tasks.who_reads")}<span className="font-normal tabular-nums">{readers.length * 2}</span></h3>
         <ul>
-          {room.people.map((person) => (
+          {readers.map((person) => (
             <li key={person.side} data-reader={person.side} className="grid grid-cols-[32px_minmax(0,1fr)_32px_minmax(0,1fr)] items-center gap-x-2.5 px-2.5 py-1.5">
               <RoomAvatar room={room.id} person={person} size={32} />
-              <span className="truncate text-meta font-medium text-ink">{person.name}{person.side === room.me && <span className="font-normal text-ink-3"> {t("rooms-tasks.you")}</span>}</span>
+              <span className="min-w-0 leading-[1.35]">
+                <span className="block truncate text-meta font-medium text-ink">{person.name}{person.side === room.me && <span className="font-normal text-ink-3"> {t("rooms-tasks.you")}</span>}</span>
+                {person.team && <span data-team="" title={person.team} className="block truncate text-label text-ink-3">{person.team}</span>}
+              </span>
               <RoomFace person={person} size={32} />
               <span className="min-w-0 leading-[1.35]">
                 <span className="block truncate text-meta font-medium text-ink">{person.assistant}</span>
@@ -83,13 +88,13 @@ function Chat({ room }: { room: RoomRow }) {
         </ul>
       </div>
       {/* an invitation and the comparing of words end on their own page, and an ended chat is removed from there too (SharedChat.tsx) */}
-      {them && room.state === "open" && (
+      {(group || them) && room.state === "open" && (
         <div className="mt-3 flex flex-wrap gap-1 border-t border-line pt-2">
           <Button size="sm" tone="quiet" icon={room.muted ? "bellOff" : "bell"} testId="chat-mute" onClick={mute}>{t(room.muted ? "rooms-tasks.unmute" : "rooms-tasks.mute")}</Button>
-          <Button size="sm" tone="quiet" icon="unlink" testId="chat-leave" onClick={() => setAsking(true)}>{t("rooms-tasks.disconnect", { person: them.name })}</Button>
+          <Button size="sm" tone="quiet" icon="unlink" testId="chat-leave" onClick={() => setAsking(true)}>{group ? t("rooms-tasks.leave_group") : t("rooms-tasks.disconnect", { person: them!.name })}</Button>
         </div>
       )}
-      {asking && them && <DisconnectChat open room={room.id} person={them.name} closed={false} onClose={() => setAsking(false)} />}
+      {asking && <DisconnectChat open room={room.id} person={them?.name} closed={false} onClose={() => setAsking(false)} />}
     </>
   );
 }
