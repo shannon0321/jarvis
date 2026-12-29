@@ -17,7 +17,7 @@ import { clearEchoes } from "../../lib/decision-echo";
 import { resetDecisionDrafts } from "../../lib/decision-drafts";
 import { resetCachedDecisions } from "../../lib/decisions";
 import { useColumn } from "../../lib/entry";
-import { t } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { closePalette, openPalette, setPaletteQuery } from "../../lib/palette";
 import { column } from "../../lib/entry";
 import { openChatBeside } from "../../lib/panel";
@@ -182,14 +182,22 @@ describe("a task that came from a chat", () => {
     expect(host.querySelector("[data-task-origin]")!.textContent).toBe("来自与 Bob 和 Kira 的聊天");
   });
 
-  it("says on its page the chat it came from and what everybody there sees of it", async () => {
-    await draw(<Column />);
-    await click(host.querySelector('[data-rail-task="t_for"]'));
-    expect(host.querySelector("[data-task-origin]")!.textContent).toBe("帮 Bob，来自与 Bob 和 Kira 的聊天");
-    const seen = host.querySelector("[data-seen-by-them]")!;
-    expect(seen.querySelector("[data-task-card]")!.textContent).toBe("Check the backfill for table locks工作中");
-    await click(host.querySelector("[data-task-origin]"));
-    expect(host.querySelector("[data-chat-peek]")).not.toBeNull();
+  it.each([
+    ["en", "For Bob, from the chat with Bob & Kira", "Working"],
+    ["zh-Hans", "帮 Bob，来自与 Bob 和 Kira 的聊天", "工作中"],
+  ] as const)("links to the chat from the task page and shows the public card in the chat (%s)", async (lang, origin, state) => {
+    await initI18n(lang);
+    try {
+      await draw(<Column />);
+      await click(host.querySelector('[data-rail-task="t_for"]'));
+      expect(host.querySelector("[data-task-origin]")?.textContent).toBe(origin);
+      expect(host.textContent).not.toContain(card.body.title);
+
+      await click(host.querySelector("[data-task-origin]"));
+      expect(host.querySelector('[data-chat-peek] [data-task-card="working"]')?.textContent).toBe(card.body.title + state);
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 });
 

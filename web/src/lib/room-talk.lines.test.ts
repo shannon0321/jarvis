@@ -25,7 +25,6 @@ describe("a page of lines", () => {
     expect(shown.map((line) => [line.id, talkOf.cardOf(line)?.state ?? talkOf.saidText(line)])).toEqual([["line_1", "done"], ["line_2", "hello"], ["line_4", "working"]]);
     // what did not change is the same object, so that it is drawn once
     expect(shown[1]).toBe(lines[1]);
-    expect(talkOf.cardOfTodo(lines, "todo_1")?.state).toBe("done");
   });
 });
 

@@ -35,8 +35,6 @@
   "from_group": "，来自群聊「{chat}」",
   "from_group_alone": "来自群聊「{chat}」",
   "open_group": "打开群聊「{chat}」",
-  "seen_by_all": "聊天里大家看到的",
-  "rest_only_you": "这一页的其他内容只有你看得到",
   "read_by": "会看到的人",
   "chat": "聊天",
   "runs_on": "在 {computer} 上"

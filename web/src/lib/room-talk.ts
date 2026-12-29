@@ -102,12 +102,6 @@ export function foldCards(lines: readonly TalkLine[]): TalkLine[] {
   });
 }
 
-/** How the card of our own task reads in the chat now. */
-export function cardOfTodo(lines: readonly RoomLine[], todo: string): RoomCard | undefined {
-  const line = lines.findLast((one) => one.todo_id === todo && cardOf(one));
-  return line && cardOf(line);
-}
-
 /** Who reads a line to everybody, in a few words: "Bob & Kira", or "All 5 people", the owner among them. Here rather than
  *  with the chat's name (rooms.ts): only the chat's own pages say it, so its words load with them. */
 export const audienceName = (room: RoomRow): string => isGroup(room) ? t("rooms.all_people", { count: readersOf(room).length + 1 }) : roomName(room);

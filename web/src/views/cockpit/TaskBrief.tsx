@@ -32,7 +32,7 @@ import { ScrollFade } from "../../ui/ScrollFade";
 import { TaskWaitInfo } from "../assistant/TaskWaitInfo";
 import { useShownOffline } from "../ManagerParts";
 import { PartBoundary } from "../PartBoundary";
-import { SeenByThem, TaskOrigin } from "../people/TaskPeer";
+import { TaskOrigin } from "../people/TaskPeer";
 import { TodoDetail, TodoDetailPending } from "../todos/TodoDetail";
 import { GateCard } from "../todos/TodoGate";
 import { useTodoDetail } from "../todos/use-todo-detail";
@@ -143,7 +143,6 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
 
   const body = (
     <div data-task-body className="flex min-w-0 flex-col gap-5 px-2.5 pt-3 pb-6">
-      {todo.room_id && <SeenByThem room={todo.room_id} todo={todo} />}
       {reminds && <div data-task-evidence><ReminderActions todo={todo} /></div>}
       {!detail.todo ? <TodoDetailPending error={detail.error} onRetry={detail.retry} /> : (
         <PartBoundary resetKey={todo.id}>

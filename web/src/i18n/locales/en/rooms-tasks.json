@@ -35,8 +35,6 @@
   "from_group": ", from the group {chat}",
   "from_group_alone": "From the group {chat}",
   "open_group": "Open the group {chat}",
-  "seen_by_all": "What everybody in the chat sees",
-  "rest_only_you": "Everything else on this page only you see",
   "read_by": "Read by",
   "chat": "Chat",
   "runs_on": "On {computer}"
