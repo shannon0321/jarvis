@@ -3037,6 +3037,9 @@
           },
           "type": "array"
         },
+        "child_only": {
+          "type": "boolean"
+        },
         "children": {
           "$ref": "#/$defs/SessionChildrenWire"
         },
@@ -3161,6 +3164,9 @@
           "$ref": "#/$defs/NativeArchiveWire"
         },
         "off_launcher": {
+          "type": "boolean"
+        },
+        "on_demand": {
           "type": "boolean"
         },
         "opened_by": {

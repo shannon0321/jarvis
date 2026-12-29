@@ -649,8 +649,13 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	// The states as the manager works them out (assistant/fleet.go).
 	sessions[0].State, sessions[1].State = proto.StateNeedsYou, proto.StateOffline
 	sessions[0].StateSince, sessions[1].StateSince = now, now
+	// The snapshot includes an offline row. The same ID later moves to on-demand history.
+	sessions[1].SetAliases([]string{"previous"})
+	sessions[1].SetChildOnly(false)
+	snapshot := sessionsMessage("m1", forDelta(encodeSessions(sessions), nil))
+	sessions[1].SetOnDemand(true)
 	add("sessions", "sessions_list", "会话列表保留状态、模式和后台任务信息。", "sessions", httpJSON(map[string]any{"sessions": sessions}),
-		map[string]any{"/sessions/0/state": "needs_you", "/sessions/0/rev": 120, "/sessions/0/permission_mode": "plan", "/sessions/0/background/0/kind": "shell", "/sessions/1/state": "offline", "/sessions/2/owner_needs_you": true},
+		map[string]any{"/sessions/0/state": "needs_you", "/sessions/0/rev": 120, "/sessions/0/permission_mode": "plan", "/sessions/0/background/0/kind": "shell", "/sessions/1/state": "offline", "/sessions/1/on_demand": true, "/sessions/1/child_only": false, "/sessions/2/owner_needs_you": true},
 		"server/internal/proto/session.go: Session", "server/internal/hub/http.go: Hub.listSessions")
 	add("items", "items_shared_chat", "What Persona brings into a shared chat's conversation carries message source room, the colleague's name its title.", "items",
 		httpJSON(itemframes.Page{Items: []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "New in the shared chat with Bob.",
@@ -662,7 +667,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 			RoomID: "room_0123456789abcdef01234567", PublicTitle: "Checking the export"}}}),
 		map[string]any{"/todos/0/room_id": "room_0123456789abcdef01234567", "/todos/0/public_title": "Checking the export"},
 		"server/internal/assistant/todo/item.go: Todo")
-	add("sessions", "sessions_event", "会话事件以信封中的机器标识为准。", "event", ws(map[string]any{"type": "sessions", "machine_id": "m1", "sessions": sessions}),
+	add("sessions", "sessions_event", "会话事件以信封中的机器标识为准。", "event", snapshot,
 		map[string]any{"/type": "sessions", "/machine_id": "m1", "/sessions/0/machine_id": "m1", "/sessions/1/status": "offline"},
 		"server/internal/hub/http.go: Hub.serveWS")
 	add("sessions", "interactive_terminals_event", "The assistant replaces the list of personad tty-exec terminals that wait for the owner, on every computer.",

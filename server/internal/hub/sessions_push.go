@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -41,8 +42,7 @@ func urlFeatures(r *http.Request) map[string]bool {
 // sentSession is one session of a list, as sent.
 type sentSession struct {
 	id string
-	// history: a Codex session known only from its rollout (codex_history). Not pushed to a delta app unless it has the
-	// session already (a live one that ended): the app fetches the history when it wants it (GET /api/v1/sessions).
+	// On-demand rows enter the delta stream only after the client has seen their live ID.
 	history bool
 	legacy  json.RawMessage // only when a typed work link needs its legacy scheme
 	raw     json.RawMessage
@@ -91,7 +91,7 @@ func legacyWorkLink(s *proto.Session) bool {
 }
 
 func sentRow(s *proto.Session, raw []byte, stamp bool, manager string) sentSession {
-	row := sentSession{id: s.SessionID, history: s.SourceKind == "codex_history", raw: raw}
+	row := sentSession{id: s.SessionID, history: harnesspolicy.OnDemand(s), raw: raw}
 	if s.Work != nil && s.Work.Link != nil {
 		session := *s
 		if legacyWorkLink(&session) {
@@ -270,11 +270,16 @@ func sessionsMessage(machine string, list []sentSession) []byte {
 	return append(b, `],"type":"sessions"}`...)
 }
 
+// eligible uses the snapshot baseline for both change detection and publication.
+func (s sentSession) eligible(known bool) bool {
+	return !s.history || known
+}
+
 // forDelta is what a delta app gets of list, given what it has.
 func forDelta(list []sentSession, have map[string][]byte) []sentSession {
 	out := make([]sentSession, 0, len(list))
 	for _, s := range list {
-		if _, had := have[s.id]; s.history && !had {
+		if _, had := have[s.id]; !s.eligible(had) {
 			continue
 		}
 		out = append(out, s)
@@ -294,7 +299,7 @@ func sessionsDelta(machine string, list []sentSession, have map[string][]byte) (
 	var upsert []json.RawMessage
 	for _, s := range list {
 		old, had := have[s.id]
-		if s.history && !had {
+		if !s.eligible(had) {
 			continue
 		}
 		next[s.id] = s.raw
@@ -320,7 +325,7 @@ func unchanged(list []sentSession, have map[string][]byte) bool {
 	n := 0
 	for _, s := range list {
 		old, had := have[s.id]
-		if s.history && !had {
+		if !s.eligible(had) {
 			continue
 		}
 		if !had || !bytes.Equal(old, s.raw) {
@@ -461,7 +466,7 @@ func (h *Hub) queueListFrame(c *client, frame []byte) {
 	}
 }
 
-// snapshotSessions sends a delta app that just connected a machine's whole list (without the Codex history), what
+// snapshotSessions sends a delta app that just connected a machine's whole list (without on-demand rows), what
 // later deltas build on. Under sessionsMu, so no delta for the machine can come between the list and the record.
 func (h *Hub) snapshotSessions(c *client, m *Machine) {
 	h.sessionsMu.Lock()

@@ -8,11 +8,11 @@ import { sameValue, stableValue } from "./stable-lines";
 import { numbered } from "./store-read";
 import { refreshAssistant } from "./store-assistant";
 import { interactionRevision, mergeInteractions } from "./store-interactions";
-import { mergeSessionRefresh, sessionRevision } from "./store-sessions";
+import { readSessionInventory } from "./store-sessions";
 import { applyPendingSessions, set, state, type State } from "./store-state";
 import { refreshTodos } from "./store-todos";
 import type { AgentMutes } from "./agent-groups";
-import type { Interaction, Machine, Session } from "./types";
+import type { Interaction, Machine } from "./types";
 
 // Each preference save sends a whole PUT. Refreshes and rollbacks apply only when their save revision still matches.
 const mutesSaves = { rev: 0, out: 0 };
@@ -122,7 +122,6 @@ export async function refresh() {
   const gen = ++refreshes.asked;
   const owner = credentialOwner();
   const machinesAt = machinesRev;
-  const sessionsAt = sessionRevision();
   interactionsRetry.reset();
   marksRetry.reset();
   const interactionsDone = refreshInteractions();
@@ -131,23 +130,24 @@ export async function refresh() {
   const assistantDone = refreshAssistant().catch(() => {});
   // By to-do (the default, #2812) can use the to-dos as soon as they answer.
   const todosDone = refreshTodos();
+  const paged = state.features.includes(SESSIONS_LIST_FEATURE);
+  const inventory = !paged && !state.loaded ? readSessionInventory() : undefined;
   const [sessions, machines] = await Promise.allSettled([
-    state.features.includes(SESSIONS_LIST_FEATURE)
-      ? runtimeSessions.load().then(() => null)
-      : state.loaded ? Promise.resolve(null) : api<{ sessions: Session[] }>("/sessions"),
+    paged ? runtimeSessions.load().then(() => null) : inventory?.answer,
     api<{ machines: Machine[] }>("/machines"),
     refreshMarks(),
     // keep the cold-start loaded gate until the main reference, or its error, and what waits for the owner are known
     assistantDone,
     interactionsDone,
   ]);
+  inventory?.finish();
   if (gen < refreshes.applied || owner !== credentialOwner()) return todosDone;
   refreshes.applied = gen;
 
   applyPendingSessions();
   const patch: Partial<State> = { loaded: true };
-  if (sessions.status === "fulfilled" && sessions.value) {
-    patch.sessions = mergeSessionRefresh(sessions.value.sessions ?? [], sessionsAt);
+  if (inventory && sessions.status === "fulfilled" && sessions.value) {
+    patch.sessions = inventory.merge(sessions.value);
   }
   if (machines.status === "fulfilled" && machinesAt === machinesRev) patch.machines = stableMachines(state.machines, machines.value.machines ?? []);
   set(patch);

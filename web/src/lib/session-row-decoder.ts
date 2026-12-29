@@ -1,5 +1,5 @@
 import { compatibleSession } from "./compatibility";
-import type { AgentState, Session } from "./types";
+import type { AgentState, Session, SessionInventory } from "./types";
 import { boolean, id, list, number, oneOf, optionalFields, record, sequence, string } from "./wire-guards";
 
 const isState = oneOf<AgentState>("needs_you", "working", "unread", "idle", "offline", "unknown");
@@ -16,6 +16,7 @@ type SessionRow = Omit<Session, LegacyFields | "state" | "folded_as"> & Partial<
 // These fields drive ownership, complete-row replacement and the collections read by the session views.
 const rowFields = {
   machine_id: string, title: string, cwd: string, status: string, state: string, folded_as: string, manager: string,
+  on_demand: boolean, child_only: boolean,
   assistant: boolean, deleted: boolean, archived: boolean, hidden_by_directory: boolean,
   started_by_persona: boolean, folded_under: string, folded_side: string, parent_agent_id: string,
   workspace_cwd: string, launcher: string, agent: string,
@@ -69,4 +70,11 @@ export function decodeSessionRows(value: unknown, machine?: string): Session[] |
     rows.push(row);
   }
   return rows;
+}
+
+/** Only a successfully decoded collection can establish absence. */
+export function decodeSessionInventory(value: unknown): SessionInventory | undefined {
+  if (!record(value) || !optionalFields(value, { complete: boolean, unlisted_machines: strings })) return;
+  const sessions = decodeSessionRows(value.sessions);
+  if (sessions) return { ...value, sessions };
 }

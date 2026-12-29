@@ -84,6 +84,11 @@
           "state_since": "2026-01-02T03:04:05Z",
           "updated_at": "2026-01-02T03:04:05Z",
           "pending_interactions": 0,
+          "on_demand": true,
+          "child_only": false,
+          "aliases": [
+            "previous"
+          ],
           "started_by_jarvis": false
         },
         {
@@ -111,6 +116,8 @@
         "/sessions/0/permission_mode": "plan",
         "/sessions/0/rev": 120,
         "/sessions/0/state": "needs_you",
+        "/sessions/1/child_only": false,
+        "/sessions/1/on_demand": true,
         "/sessions/1/state": "offline",
         "/sessions/2/owner_needs_you": true
       }
@@ -201,6 +208,10 @@
           "state_since": "2026-01-02T03:04:05Z",
           "updated_at": "2026-01-02T03:04:05Z",
           "pending_interactions": 0,
+          "child_only": false,
+          "aliases": [
+            "previous"
+          ],
           "started_by_jarvis": false
         },
         {

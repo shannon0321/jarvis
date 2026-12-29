@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import wire from "../../../spec/fixtures/wire/sessions.json";
 import { applyCompleteSessions, connect, getSession, getState, rememberSessionRow, reset, upsertSession } from "./store";
 import { archiveAgent, appArchiveDeps } from "./agent-archives";
 import { RUNTIME_HINT_WINDOW_MS, runtimeSessions } from "./runtime-list";
@@ -19,6 +20,7 @@ class Socket {
 }
 const session = (id: string, extra: Partial<Session> = {}): Session => ({ machine_id: "demo", session_id: id, title: id, cwd: "/demo", status: "idle", state: "idle", updated_at: "2026-01-01T00:00:00Z", waiting: false, ...extra });
 let requests: URL[];
+let inventory: object;
 let changed: Session[];
 let removed: string[];
 let expired: boolean;
@@ -29,6 +31,7 @@ let scopedHeld: number;
 beforeEach(() => {
   vi.useFakeTimers();
   requests = [];
+  inventory = { sessions: [session("legacy")] };
   changed = [];
   removed = [];
   expired = false;
@@ -56,7 +59,7 @@ beforeEach(() => {
           ...(scoped && scopedHeld ? { held_needs: scopedHeld } : {}),
           revision: "r2" } satisfies Partial<ListCounts> as ListCounts);
       }
-      if (!url.search) return Response.json({ sessions: [session("legacy")] });
+      if (!url.search) return Response.json(inventory);
       if (url.searchParams.has("since")) return Response.json({ sessions: changed, remove: removed, total: 8000, has_more: false, revision: "r2" });
       const full = url.searchParams.get("summary") === "0";
       return Response.json({ sessions: Array.from({ length: 50 }, (_, i) => session(`s${i}`, { waiting: full ? undefined : false, queued: full ? ["Queued demo"] : undefined })), remove: [], total: 8000, has_more: true, next_cursor: "frozen", revision: "r1" });
@@ -199,6 +202,54 @@ describe("negotiated bounded runtime lists", () => {
     expect(getState().sessions.demo.map((s) => s.session_id)).toEqual(["legacy"]);
     expect(getState().sessionSummaries).toEqual([]);
     expect(requests.some((r) => r.pathname === "/api/v1/sessions" && !r.search)).toBe(true);
+  });
+});
+
+describe("session inventory coverage", () => {
+  const history = (id: string) => session(id, { source_kind: "codex_history" });
+
+  it("replays the Hub snapshot and live-to-history delta over a delayed GET", async () => {
+    const snapshot = wire.find((sample) => sample.name === "sessions_event")!.input;
+    const past = wire.find((sample) => sample.name === "sessions_list")!.input.sessions![1];
+    inventory = { sessions: [session("s2", { machine_id: "m1" }), history("past"), history("gone")] };
+    hello(["sessions_delta"]);
+    Socket.last.push(snapshot);
+    expect(getSession("m1", "s2")?.on_demand).toBeUndefined();
+    Socket.last.push({ type: "sessions_delta", machine_id: "m1", upsert: [past] });
+    Socket.last.push({ type: "sessions_delta", machine_id: "demo", remove: ["gone"] });
+    await settle();
+    expect(getState().sessions.demo.map((s) => s.session_id)).toEqual(["past"]);
+    expect(getSession("m1", "s2")).toMatchObject({ status: "offline", aliases: ["previous"], on_demand: true });
+    Socket.last.push({ type: "sessions", machine_id: "m1", sessions: [] });
+    expect(getState().sessions.m1.map((s) => s.session_id)).toEqual(["s2"]);
+  });
+
+  it.each([true, false])("preserves unlisted rows and drops absent covered history (delta %s)", async (delta) => {
+    getState().sessions = { demo: [history("kept"), history("fresh")], other: [session("past", { machine_id: "other", on_demand: true })] };
+    inventory = { complete: false, unlisted_machines: ["demo"], sessions: [{ ...history("fresh"), title: "Updated" }] };
+    hello(delta ? ["sessions_delta"] : []);
+    await settle();
+    expect(getState().sessions.demo.map((s) => s.title)).toEqual(["kept", "Updated"]);
+    expect(getSession("other", "past")).toBeUndefined();
+  });
+
+  it("keeps newer pushes and direct questions when a partial GET lacks machine coverage", async () => {
+    getState().sessions = { demo: [history("kept")] };
+    inventory = { sessions: [history("changed"), history("gone")], complete: false };
+    hello(["sessions_delta"]);
+    Socket.last.push({ type: "sessions_delta", machine_id: "demo", remove: ["gone"],
+      upsert: [session("changed", { title: "Direct question", asking_parent_session_id: "parent", status: "blocked" })] });
+    await settle();
+    expect(getState().sessions.demo.map((s) => s.title)).toEqual(["kept", "Direct question"]);
+  });
+
+  it("uses explicit delivery even on a legacy source, and a complete GET retires unseen history", async () => {
+    getState().sessions = { demo: [history("gone")] };
+    inventory = { complete: true, sessions: [history("live"), session("another", { on_demand: true })] };
+    hello(["sessions_delta"]);
+    Socket.last.push({ type: "sessions", machine_id: "demo", sessions: [{ ...history("live"), on_demand: false, title: "Live" }] });
+    await settle();
+    expect(getState().sessions.demo.map((s) => s.title)).toEqual(["Live", "another"]);
   });
 });
 

@@ -2,22 +2,8 @@ package proto
 
 import (
 	"slices"
-	"strings"
 	"time"
 )
-
-// IsAgyRuntimeChild also recognizes the native title on older companion rows that lack lineage.
-// The runtime instance scopes that fallback so a user chat with the same title stays independent.
-func (s *Session) IsAgyRuntimeChild() bool {
-	if s.SourceKind != SourceRuntime || s.SourceInstanceID != "agy" {
-		return false
-	}
-	role, named := strings.CutPrefix(strings.TrimSpace(s.Title), "Swarm Worker (")
-	role, closed := strings.CutSuffix(role, ")")
-	return s.IsSubagent || (s.ParentSessionID != "" && s.ParentSessionID != s.SessionID) ||
-		(s.RootSessionID != "" && s.RootSessionID != s.SessionID) ||
-		(named && closed && strings.TrimSpace(role) != "")
-}
 
 // SessionHierarchy is a Session's place among the sessions that started one another (AGENTS/protocol/protocol.md
 // "Session hierarchy"), when it began, its completed task ownership, recent command outcomes, and rare lifecycle
@@ -25,6 +11,10 @@ func (s *Session) IsAgyRuntimeChild() bool {
 // member is empty): these sparse fields inline would take every row past its size class (TestSessionFitsItsSizeClass).
 // The Deleted flag describes no ancestry; it shares this storage to preserve the allocation budget for ordinary rows.
 type SessionHierarchy struct {
+	// OnDemand excludes unseen rows from delta snapshots. ChildOnly keeps a worker
+	// accessible by parent and ID without an independent root listing.
+	OnDemand  *bool `json:"on_demand,omitempty"`
+	ChildOnly *bool `json:"child_only,omitempty"`
 	// HiddenByDirectory is manager-owned visibility, not collection or archive state.
 	HiddenByDirectory bool `json:"hidden_by_directory,omitempty"`
 	// CompletedTodo is display-only task ownership. Keep this sparse reference out of every Session's hot row.
@@ -171,10 +161,30 @@ type SessionChildren struct {
 }
 
 func (h *SessionHierarchy) empty() bool {
-	return !h.HiddenByDirectory && h.ParentAgentID == "" && h.StartedAt.IsZero() && h.CreationID == "" && h.AskingParentSessionID == "" && h.FoldedUnder == "" && h.FoldedAs == "" &&
+	return h.OnDemand == nil && h.ChildOnly == nil && !h.HiddenByDirectory && h.ParentAgentID == "" && h.StartedAt.IsZero() && h.CreationID == "" && h.AskingParentSessionID == "" && h.FoldedUnder == "" && h.FoldedAs == "" &&
 		h.FoldedSide == "" &&
 		h.Children == nil && len(h.EngineHistory) == 0 && h.CompletedTodo == nil && h.TodoRole == "" && len(h.Aliases) == 0 &&
 		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && !h.Deleted && !h.ExplicitArchiveRestore
+}
+
+// SetOnDemand declares delta eligibility without changing shared row metadata.
+func (s *Session) SetOnDemand(v bool) {
+	if h := s.Hierarchy; h != nil && h.OnDemand != nil && *h.OnDemand == v {
+		return
+	}
+	h := s.hierarchy()
+	h.OnDemand = Bool(v)
+	s.setHierarchy(h)
+}
+
+// SetChildOnly declares coordinator ownership independently of the displayed title.
+func (s *Session) SetChildOnly(v bool) {
+	if h := s.Hierarchy; h != nil && h.ChildOnly != nil && *h.ChildOnly == v {
+		return
+	}
+	h := s.hierarchy()
+	h.ChildOnly = Bool(v)
+	s.setHierarchy(h)
 }
 
 // HiddenByDirectory reports the manager's directory visibility without growing every session row.
@@ -239,6 +249,12 @@ func (s *Session) hierarchy() SessionHierarchy {
 		return SessionHierarchy{}
 	}
 	h := *s.Hierarchy
+	if h.OnDemand != nil {
+		h.OnDemand = Bool(*h.OnDemand)
+	}
+	if h.ChildOnly != nil {
+		h.ChildOnly = Bool(*h.ChildOnly)
+	}
 	if h.Children != nil {
 		c := *h.Children
 		h.Children = &c

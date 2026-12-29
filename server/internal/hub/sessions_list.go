@@ -17,6 +17,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/hub/liveframes"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -191,7 +192,8 @@ func (h *Hub) indexStampedLocked(mid string, list []proto.Session, stamp bool, m
 	for k, i := range rows {
 		row := &list[i]
 		root := row.FoldedUnder()
-		if row.IsAgyRuntimeChild() && !seen[root] {
+		childOnly := harnesspolicy.ChildOnly(row)
+		if childOnly && !seen[root] {
 			// A retained row can predate the manager's fold. Keep known lineage for child lookups.
 			root = ""
 			for _, parent := range [...]string{row.RootSessionID, row.ParentSessionID, row.AskingParentSessionID(), row.FoldedUnder()} {
@@ -213,7 +215,7 @@ func (h *Hub) indexStampedLocked(mid string, list []proto.Session, stamp bool, m
 				}
 			}
 		}
-		items[k] = indexedRow(mid, ids[k], row, stamp, manager, root, full[row.SessionID], items[k])
+		items[k] = indexedRow(mid, ids[k], row, stamp, manager, root, childOnly, full[row.SessionID], items[k])
 	}
 	// The machine's manager goes with its batch (?manager=<id>, sessionsManager): the one a kept list is stamped with,
 	// else the one its rows came stamped with (stamped: every row of a machine carries its manager).
@@ -236,7 +238,7 @@ func inactiveDesktopSubagent(row *proto.Session) bool {
 // zero Item for none). When indexed's Full is raw with the same pane_source, its Summary is what row's is too: the
 // summary is cut from the fields raw encodes. Both are then kept, and the item is unchanged for Replace, rather than
 // marshalled again. The scalars are always read from row.
-func indexedRow(mid, id string, row *proto.Session, stamp bool, manager, root string, encoded *sentSession, indexed sessionlist.Item) sessionlist.Item {
+func indexedRow(mid, id string, row *proto.Session, stamp bool, manager, root string, childOnly bool, encoded *sentSession, indexed sessionlist.Item) sessionlist.Item {
 	project := row.RepoRoot
 	if project == "" {
 		project = row.WorkspaceCwd
@@ -259,7 +261,7 @@ func indexedRow(mid, id string, row *proto.Session, stamp bool, manager, root st
 		State: row.State, BackgroundWaiting: row.BackgroundWaiting, JustFinished: row.Work != nil && row.Work.JustFinished,
 		Source: row.SourceKind, Provider: row.Agent, UpdatedAt: row.UpdatedAt,
 		Fold: indexedFold(mid, row, root, todo, indexed.Fold), Private: spaceSession(row), Assistant: row.Assistant && !row.OwnerNeedsYou,
-		ChildOnly: row.IsAgyRuntimeChild(), Supervisor: row.IsSupervisor(),
+		ChildOnly: childOnly, Supervisor: row.IsSupervisor(),
 	}
 	// What q finds a row by: the fields the apps' own searches read, the branch too (#4770).
 	text := [...]string{row.Title, row.Cwd, row.RepoRoot, row.Branch, row.SpaceName, row.SlotName, row.AgentName, row.LastText}

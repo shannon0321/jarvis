@@ -1090,12 +1090,12 @@ func TestRuntimeSummaryKeepsBypassPending(t *testing.T) {
 
 func TestMainOwnerDecisionMakesTheSessionCountInNeedsYou(t *testing.T) {
 	row := proto.Session{SessionID: "main", Assistant: true, State: proto.StateNeedsYou}
-	current := indexedRow("box", "main", &row, false, "", "", &sentSession{raw: json.RawMessage(`{}`)}, sessionlist.Item{})
+	current := indexedRow("box", "main", &row, false, "", "", false, &sentSession{raw: json.RawMessage(`{}`)}, sessionlist.Item{})
 	if !current.Assistant {
 		t.Fatal("ordinary main conversation became an Agent")
 	}
 	row.OwnerNeedsYou = true
-	current = indexedRow("box", "main", &row, false, "", "", &sentSession{raw: json.RawMessage(`{}`)}, sessionlist.Item{})
+	current = indexedRow("box", "main", &row, false, "", "", false, &sentSession{raw: json.RawMessage(`{}`)}, sessionlist.Item{})
 	if current.Assistant || current.State != proto.StateNeedsYou {
 		t.Fatalf("main decision was excluded from the indexed Needs you state: %+v", current)
 	}

@@ -29,6 +29,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/deeplink"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
@@ -1053,7 +1054,7 @@ func (s *Service) describeAgentsFor(ctx context.Context, forOwner, external bool
 					folded[source] = true
 				}
 			}
-			if c.Assistant || c.FoldedUnder() != "" || c.IsAgyRuntimeChild() {
+			if c.Assistant || c.FoldedUnder() != "" || harnesspolicy.ChildOnly(&c) {
 				continue
 			}
 			c.State = c.FoldedState()

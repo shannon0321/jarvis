@@ -103,19 +103,21 @@ func TestSessionHierarchyTabTeamWire(t *testing.T) {
 func TestSessionHierarchyDecodeKeepsSharedOne(t *testing.T) {
 	var old Session
 	old.SetFold("root", "", "", &SessionChildren{Total: 1})
+	old.SetChildOnly(true)
+	old.SetOnDemand(false)
 	old.SetStartedAt(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 	copyOf := old
 	shared := old.Hierarchy
-	if err := json.Unmarshal([]byte(`{"folded_under":"other","children":{"total":5}}`), &copyOf); err != nil {
+	if err := json.Unmarshal([]byte(`{"folded_under":"other","children":{"total":5},"child_only":false,"on_demand":true}`), &copyOf); err != nil {
 		t.Fatal(err)
 	}
-	if shared.FoldedUnder != "root" || shared.Children.Total != 1 {
+	if shared.FoldedUnder != "root" || shared.Children.Total != 1 || !*shared.ChildOnly || *shared.OnDemand {
 		t.Fatalf("decoding wrote into the shared hierarchy: %+v %+v", shared, shared.Children)
 	}
-	if copyOf.FoldedUnder() != "other" || copyOf.Children().Total != 5 || !copyOf.StartedAt().Equal(old.StartedAt()) {
+	if copyOf.FoldedUnder() != "other" || copyOf.Children().Total != 5 || *copyOf.Hierarchy.ChildOnly || !*copyOf.Hierarchy.OnDemand || !copyOf.StartedAt().Equal(old.StartedAt()) {
 		t.Fatalf("decoded %+v", copyOf.Hierarchy)
 	}
-	if err := json.Unmarshal([]byte(`{"folded_under":"","children":null,"started_at":"0001-01-01T00:00:00Z"}`), &copyOf); err != nil {
+	if err := json.Unmarshal([]byte(`{"folded_under":"","children":null,"child_only":null,"on_demand":null,"started_at":"0001-01-01T00:00:00Z"}`), &copyOf); err != nil {
 		t.Fatal(err)
 	}
 	if copyOf.Hierarchy != nil {

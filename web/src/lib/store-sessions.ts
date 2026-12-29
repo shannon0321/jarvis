@@ -5,6 +5,7 @@ import { onRuntimeChanges, refreshListDisplay, runtimeIdentity, runtimeRemoval, 
 import { computerListed, onPushedSessions, pushedSession, sessionsVersion } from "./rows/sessions";
 import { rowsLoaded } from "./rows/store";
 import { isSessionSummary, sessionFromPatch, sessionFromSnapshot, sessionFromSummary } from "./session-entity";
+import { decodeSessionInventory } from "./session-row-decoder";
 import { SessionDelta, sessionRow, SESSIONS_DELTA_FEATURE, sessionRefreshed, sessionSnapshot } from "./sessions-delta";
 import { askAboutUnlisted, forgetAssistantConversation, syncAssistant } from "./store-assistant";
 import { forgetSessionStream } from "./store-session-streams";
@@ -12,7 +13,7 @@ import { send } from "./store-socket";
 import { applyPendingSessions, deferSessionDeltas, getState, set, state, type State } from "./store-state";
 import { sameValue } from "./stable-lines";
 import { makeSessionLookup, type SessionLookup } from "./todos";
-import type { AssistantInfo, Session } from "./types";
+import type { AssistantInfo, Session, SessionInventory } from "./types";
 import type { OutboxEntry } from "./outbox";
 
 const pendingSessions = new Map<string, SessionDelta>();
@@ -299,13 +300,18 @@ export function applySessionPatch(s: Session, opts: { undelivered?: boolean } = 
 }
 
 export { applySessionPatch as upsertSession };
-// Session pushes, numbered, and the last one per machine: on a hub without deltas a GET /sessions answer asked for
-// before a push to a machine must not put that machine's older list back.
-let sessionsRev = 0;
-const sessionsPushed = new Map<string, number>();
+// Keep only the IDs that overtook each outstanding inventory read. A full-list
+// peer replaces the whole machine, while a delta can change just one history row.
+type SessionPushes = Map<string, Set<string>>;
+const reading = new Set<SessionPushes>();
 
-function sessionsChanged(mid: string) {
-  sessionsPushed.set(mid, ++sessionsRev);
+function sessionsChanged(mid: string, rows: Session[], remove: string[] = []) {
+  for (const pushes of reading) {
+    let ids = pushes.get(mid);
+    if (!ids) pushes.set(mid, ids = new Set());
+    for (const row of rows) ids.add(row.session_id);
+    for (const id of remove) ids.add(id);
+  }
 }
 function deltaOn() {
   return state.features.includes(SESSIONS_DELTA_FEATURE);
@@ -313,19 +319,19 @@ function deltaOn() {
 
 export function replaceMachineSessions(mid: string, rows: Session[]) {
   refreshListDisplay();
-  sessionsChanged(mid);
+  sessionsChanged(mid, rows);
   const list = sessionSnapshot(rows, state.sessions[mid] ?? [], deltaOn());
   set({ sessions: { ...state.sessions, [mid]: list }, ...syncAssistant(mid, list) });
 }
 
 export function pushSession(row: Session) {
-  sessionsChanged(row.machine_id);
+  sessionsChanged(row.machine_id, [row]);
   applyCompleteSessions([row]);
   if (state.assistant?.machine_id === row.machine_id) askAboutUnlisted([row]);
 }
 
 export function pushSessionDelta(mid: string, upsert: Session[], remove: string[]) {
-  sessionsChanged(mid);
+  sessionsChanged(mid, upsert, remove);
   let delta = pendingSessions.get(mid);
   if (!delta) pendingSessions.set(mid, delta = new SessionDelta());
   if (state.assistant?.machine_id === mid) askAboutUnlisted(upsert);
@@ -335,16 +341,26 @@ export function pushSessionDelta(mid: string, upsert: Session[], remove: string[
   if (Object.keys(state.launches).length || Object.keys(state.seen).length) applyPendingSessions();
 }
 
-export const sessionRevision = () => sessionsRev;
+export function readSessionInventory() {
+  const pushes: SessionPushes = new Map();
+  reading.add(pushes);
+  return {
+    answer: api<unknown>("/sessions").then(decodeSessionInventory),
+    finish: () => reading.delete(pushes),
+    merge: (inventory: SessionInventory) => mergeSessionRefresh(inventory, pushes),
+  };
+}
 
-export function mergeSessionRefresh(rows: Session[], sessionsAt: number) {
+function mergeSessionRefresh({ sessions, complete, unlisted_machines }: SessionInventory, pushes: SessionPushes) {
   const by: Record<string, Session[]> = {};
-  for (const row of rows) (by[row.machine_id] ??= []).push(row);
-  if (deltaOn()) {
-    // Keep newer pushed rows and take only the Codex history missing from them.
-    for (const [mid, old] of Object.entries(state.sessions)) by[mid] = sessionRefreshed(by[mid] ?? [], old, true);
-  } else {
-    for (const [mid, rev] of sessionsPushed) if (rev > sessionsAt && state.sessions[mid]) by[mid] = state.sessions[mid];
+  for (const row of sessions) (by[row.machine_id] ??= []).push(row);
+  const delta = deltaOn();
+  for (const [mid, old] of Object.entries(state.sessions)) {
+    const changed = pushes.get(mid);
+    // The query-free endpoint omits coverage for a complete or legacy answer.
+    const covered = complete !== false || Boolean(unlisted_machines?.length && !unlisted_machines.includes(mid));
+    if (!delta && changed) by[mid] = old;
+    else if (delta || !covered) by[mid] = sessionRefreshed(by[mid] ?? [], old, delta, covered, changed);
   }
   return by;
 }
@@ -379,7 +395,7 @@ export function invalidateSessionLists() {
 export function resetSessionRows() {
   pendingSessions.clear();
   listHint = undefined;
-  sessionsPushed.clear();
+  reading.clear();
   rowHints.clear();
   resetTaskLookups();
   listedFull.clear();

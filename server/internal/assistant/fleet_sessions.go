@@ -565,9 +565,8 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	for i := range list {
 		list[i].MachineID, list[i].OwnerNeedsYou = machine, false
 		turnmodel.ApplyLegacyOverview(&list[i])
-		if list[i].IsAgyRuntimeChild() {
-			list[i].IsSubagent = true
-		}
+		harnesspolicy.ProjectHistory(&list[i])
+		harnesspolicy.ProjectChild(&list[i])
 		list[i].PendingInteractions = counts[list[i].SessionID]
 		if list[i].Assistant && list[i].Space == "" {
 			list[i].Space = identity.SpaceOf(list[i].Cwd)

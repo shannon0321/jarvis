@@ -949,6 +949,7 @@ export interface SessionWire {
   can_fork?: boolean;
   capabilities?: SessionCapabilitiesWire;
   channels?: string[];
+  child_only?: boolean;
   children?: SessionChildrenWire;
   codex_route?: string;
   codex_route_note?: string;
@@ -989,6 +990,7 @@ export interface SessionWire {
   model_restore?: ModelRestoreWire;
   native_archive?: NativeArchiveWire;
   off_launcher?: boolean;
+  on_demand?: boolean;
   opened_by?: string;
   origin?: string;
   origin_ref?: string;

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
@@ -72,7 +73,6 @@ func (p Profile) Normalize(list []proto.Session) ([]proto.Session, map[string]st
 		// node's (below), from what a daemon's own node named (daemons.go) when the row names no other.
 		asking := s.AskingParentSessionID()
 		s.SetFold("", "", "", nil)
-		s.SetAskingParentSessionID("")
 		if s.Agent == "" {
 			s.Agent = agent
 		}
@@ -114,10 +114,8 @@ func (p Profile) Normalize(list []proto.Session) ([]proto.Session, map[string]st
 		// What a runtime declared, never more: no terminal, no attach, cards always answerable (they are its own asks).
 		s.SourceKind, s.SourceInstanceID, s.SourceThreadID, s.ParentThreadID = proto.SourceRuntime, rt, p.CodexThreads[s.SessionID], ""
 		s.Host = ""
-		agyChild := agy && s.IsAgyRuntimeChild()
-		if agyChild {
-			s.IsSubagent = true
-		}
+		coordinated := harnesspolicy.ProjectChild(s)
+		s.SetAskingParentSessionID("")
 		// Rename and rewind (#6294) are for the runtime's own top-level sessions, not a sub-Agent's row: a "<session>@<id>"
 		// is an agent inside a session, not one the runtime lists, and a session another one started folds under it.
 		sub := s.IsSubagent || strings.Contains(s.SessionID, p.SubagentSeparator)
@@ -183,8 +181,8 @@ func (p Profile) Normalize(list []proto.Session) ([]proto.Session, map[string]st
 		switch s.Status {
 		case proto.StatusWorking, proto.StatusDone, proto.StatusIdle, proto.StatusOffline:
 		case proto.StatusBlocked:
-			if agyChild {
-				break // The Swarm coordinator owns the worker's interactions.
+			if coordinated {
+				break // The coordinator owns this interaction.
 			}
 			// A session another one started (is_subagent, parent_session_id) that waits for the user is a row of its
 			// own while it does (#4494): the apps that fold every child away (iOS, Android, older web) leave out no

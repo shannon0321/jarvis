@@ -7,14 +7,15 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// Completion policy uses source ancestry, never a title, workspace or task category.
+// Completion follows source ancestry and coordinator ownership, including retained worker rows.
 // Claude's native subagents are carried in Subagents; independent child sessions
 // from a runtime can carry the same explicit ancestry as Codex.
 func completionChild(sess proto.Session) bool {
-	return sess.IsSubagent || sess.ParentSessionID != "" || sess.ParentThreadID != "" ||
+	return sess.IsSubagent || harnesspolicy.ChildOnly(&sess) || sess.ParentSessionID != "" || sess.ParentThreadID != "" ||
 		(sess.RootSessionID != "" && sess.RootSessionID != sess.SessionID)
 }
 

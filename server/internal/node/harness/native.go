@@ -146,6 +146,7 @@ func (a *Native) SkillScope() skillscope.Adapter {
 }
 
 func (a *Native) ProjectSession(row *proto.Session) {
+	harnesspolicy.ProjectHistory(row)
 	if hook := a.Bridge().hooks.Session; hook != nil {
 		hook(row)
 	}

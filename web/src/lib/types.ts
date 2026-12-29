@@ -282,6 +282,13 @@ interface SessionView extends Partial<Omit<SessionSummaryStateWire, "state" | "w
 
 export type Session = WebView<Omit<Core.SessionWire, "started_by_jarvis">, SessionView>;
 
+/** The query-free session inventory. Legacy full lists omit both coverage keys. */
+export interface SessionInventory {
+  sessions: Session[];
+  complete?: boolean;
+  unlisted_machines?: string[];
+}
+
 /** Structured context window occupancy split with exact/estimated honesty marker (proto.ContextBreakdown, #12542).
  *  Omitted categories are unavailable; explicit 0 means genuinely zero. */
 interface ContextBreakdownView {
