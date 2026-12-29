@@ -446,7 +446,7 @@ export function FoldDots({ foldKey, marks, open, onToggle }: Fold) {
     if (standing.current) play(dot, [{ opacity: 0, transform: "scale(0.5)" }, { opacity: 1, transform: "scale(1)" }], { duration: 200, delay: HEAD_ANSWER_DELAY_MS, fill: "backwards" });
   };
   return (
-    <button type="button" data-rail-stop data-fold-dots={foldKey} aria-expanded={open} aria-label={words} title={words} onClick={onToggle} className="ut-fold-dots touch-hit">
+    <button type="button" data-rail-stop data-fold-dots={foldKey} aria-expanded={open} aria-label={words} title={words} onClick={onToggle} className="ut-fold-dots">
       <span data-head-lit aria-hidden />
       <span aria-hidden className="ut-fold-face">
         <span data-dots="">

@@ -4,7 +4,7 @@ import { todoView } from "../test-support/todo-view";
 import { rowAlone } from "./mission";
 import type { SessionLookup, Todo, TodoAgent } from "./todos";
 import type { Machine, Session } from "./types";
-import { dotsOf, dotsRoom, staticRunsLine, subtaskMembers, type DotState } from "./unified-tree";
+import { dotsOf, staticRunsLine, subtaskMembers, type DotState } from "./unified-tree";
 
 const at = (minsAgo: number) => new Date(Date.now() - minsAgo * 60_000).toISOString();
 const agent = (id: string, patch: Partial<TodoAgent> = {}): TodoAgent =>
@@ -139,8 +139,11 @@ describe("the dots of a fold", () => {
     expect(dotsOf(many("done", 20))).toEqual({ dots: many("done", 4), more: 16 });
   });
 
-  it("asks for the room of what it draws, not of how many it holds", () => {
-    expect([[], ["done"], many("done", 2), many("done", 3), many("done", 5), many("done", 6), many("done", 100)].map((marks) => dotsRoom(marks as DotState[])))
-      .toEqual([undefined, "1", "2", "3-5", "3-5", "many", "many"]);
+  it("keeps the visible dots and extra count together at every fold size", () => {
+    for (const size of [0, 1, 2, 3, 5, 6, 100]) {
+      const { dots, more } = dotsOf(many("done", size));
+      expect(dots.length).toBe(size > 5 ? 4 : size);
+      expect(dots.length + more).toBe(size);
+    }
   });
 });

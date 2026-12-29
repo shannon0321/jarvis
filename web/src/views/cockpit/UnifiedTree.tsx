@@ -24,7 +24,7 @@ import type { TaskTeam as Team } from "../../lib/task-tree";
 import { ownerAgent } from "../../lib/todo-members";
 import { handedIn } from "../../lib/todo-supervisor";
 import { closedUndone, todoClosedAt, type SessionLookup, type Todo } from "../../lib/todos";
-import { dotsRoom, memberAgentsList, subtaskMembers, teamMembers, workerBranches, type ClassifiedMember, type SubtaskMembers } from "../../lib/unified-tree";
+import { memberAgentsList, subtaskMembers, teamMembers, workerBranches, type ClassifiedMember, type SubtaskMembers } from "../../lib/unified-tree";
 import { waitChainOf, type WaitUpstream } from "../../lib/wait-chain";
 import { waitLine } from "../../lib/waits";
 import { cx } from "../../ui/atoms";
@@ -446,7 +446,6 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
     rootRunSig,
     shownAgents.map((a) => `${a.id}:${a.afterClose ? "c" : ""}:${a.away ? "a" : ""}`).join(","),
     rootOpen ? `W:${waiting.map((p) => rowSig(p, "wait")).join(",")};D:${over.slice(0, DONE_FIRST_BATCH).map((p) => p.group ? rowSig(p, "wait") : p.id).join(",")}` : `s:${rootHidden.length}`,
-    dotsRoom(rootMarks),
   ].join("|");
 
   const heldKeys = useMemo(() => new Set(held.keys()), [held]);
@@ -468,7 +467,6 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
           data-last={last ? "" : undefined}
           data-elbow-y="10.5"
           data-holds={hidden.length && !open ? heldIn(part.id, hidden).join(" ") : undefined}
-          data-has-dots={dotsRoom(marks)}
           className={cx("ut-u", ROW_CLASS[d], zone && d === 1 && "ut-run-row")}
         >
           {rails(spot.rails)}
@@ -608,7 +606,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
         {header}
         <div className="ut-run-wrap mx-2" data-has-below={rootSheet ? "" : undefined}>
           <div data-ground="run" data-ground-box="" aria-hidden className="ut-ground" />
-          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-holds={rootHidden.length && !rootOpen ? rootHidden.flatMap(hiddenIn).join(" ") : undefined} data-has-dots={dotsRoom(rootMarks)} className="ut-u">
+          <div data-flip="root" data-zone="run" data-d="0" data-trunk-x="15.5" data-holds={rootHidden.length && !rootOpen ? rootHidden.flatMap(hiddenIn).join(" ") : undefined} className="ut-u">
             {(running.length + shownAgents.length > 0 || rootSheet) && <span aria-hidden className="ut-root-stem" />}
             <TreeRoot supervisor={supervisor} busy={running.length > 0 || team.rows.some(({ at }) => at === "works")} selected={agent} lookup={lookup} online={online}>
               <FoldDots foldKey={rootFold} marks={rootMarks} open={rootOpen} onToggle={() => setFold(rootFold, !rootOpen)} />
@@ -813,7 +811,7 @@ export function UnifiedSingleTree({ todo, task, team, supervisor, checked, now, 
               return <Fragment key={worker.key}>
                 <div data-flip={flip} data-up={direct ? undefined : up} data-d={direct ? 0 : 1} data-zone="run"
                   data-last={!direct && last ? "" : undefined} data-holds={hidden.length && !open ? heldIn(todo.id, hidden).join(" ") : undefined}
-                  data-has-dots={dotsRoom(marks)} className="ut-u ut-worker">
+                  className="ut-u ut-worker">
                   {visible && <span aria-hidden className="ut-child-stem" />}
                   {workerRow(worker, visible || hidden.length > 0)}
                   <FoldDots foldKey={key} marks={marks} open={open} onToggle={() => setFold(key, !open)} />

@@ -648,7 +648,7 @@ div.ut-node-meta:hover {
   width: calc(100% - 32px);
   min-height: 44px;
   margin-inline-start: 28px;
-  padding: 10px calc(8px + var(--ut-dots, 0px)) 10px 0;
+  padding: 10px 8px 10px 0;
   border-radius: var(--radius-card);
   text-align: start;
   transition: background-color var(--dur-touch) var(--ease-out-strong);
@@ -692,17 +692,25 @@ div.ut-node-meta:hover {
   --focus-ring-offset: calc(var(--focus-ring-width) * -1);
 }
 
-/* ── Fold dots (FoldDots): what an owner's row holds folded, one dot each at the end of its first line. Shut, they stand on a
-   soft pill; open, they give way to an arrow that shuts them, at the same width. ──────────────────────────────── */
+/* A fold and the row it controls are separate targets. Only the row shrinks. */
+.ut-u:has(> .ut-fold-dots) {
+  display: flex;
+  align-items: flex-start;
+}
+
+.ut-u:has(> .ut-fold-dots) > :is(.ut-node, .ut-member-btn) {
+  flex: 1;
+  min-width: 0;
+}
+
 .ut-fold-dots {
-  position: absolute;
-  z-index: 2;
-  display: inline-flex;
-  height: 20px;
-  align-items: center;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  position: relative;
+  display: grid;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  place-items: center;
+  border-radius: var(--radius-control);
   color: var(--ink-3);
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
@@ -710,31 +718,15 @@ div.ut-node-meta:hover {
   transition: background-color var(--dur-touch) var(--ease-out-strong), color var(--dur-touch) var(--ease-out-strong);
 }
 
-/* on the middle of its owner's first line, where the trunk turns into it */
-.ut-u > .ut-fold-dots {
-  top: calc(var(--ut-elbow-top) - 4px);
-  right: 8px;
-}
-
-/* A task and its supervisor have room for real, separate targets beside the title. */
-:is(.ut-root-wrap, [data-task-heading]) > .ut-fold-dots {
-  position: relative;
-  display: grid;
-  min-width: 44px;
-  height: 44px;
-  place-items: center;
-  background: transparent;
-  padding: 0;
-}
-
-:is(.ut-root-wrap, [data-task-heading]) > .ut-fold-dots[aria-expanded="false"] .ut-fold-face {
-  padding-inline: 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
-}
-
+/* The same track holds the dots and the open chevron, so toggling never shifts the text. */
 .ut-fold-face {
   display: inline-grid;
+  padding-inline: 6px;
+  border-radius: 999px;
+}
+
+.ut-fold-dots[aria-expanded="false"] .ut-fold-face {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 
 .ut-fold-face > * {
@@ -803,10 +795,6 @@ div.ut-node-meta:hover {
   border-radius: 1px;
 }
 
-.ut-fold-dots[aria-expanded="true"] {
-  background: transparent;
-}
-
 .ut-fold-dots[aria-expanded="true"] [data-dots] {
   opacity: 0;
   transform: translateY(2px);
@@ -829,28 +817,6 @@ div.ut-node-meta:hover {
   .ut-root-wrap:has(> .ut-fold-dots:hover) > .ut-root-row:not([aria-current]) {
     background: var(--hover);
   }
-}
-
-/* The owner's first line makes room for them, by what they draw, shut or open alike: the widest pill of each tier and no
-   more, so that a worker's line keeps its folder on a phone. */
-[data-has-dots="1"] {
-  --ut-dots: 28px;
-}
-
-[data-has-dots="2"] {
-  --ut-dots: 30px;
-}
-
-[data-has-dots="3-5"] {
-  --ut-dots: 52px;
-}
-
-[data-has-dots="many"] {
-  --ut-dots: 76px;
-}
-
-[data-has-dots] .ut-node-head {
-  padding-inline-end: var(--ut-dots);
 }
 
 .ut-node:not([data-current]) > .ut-node-btn:active,
@@ -901,12 +867,6 @@ div.ut-node-meta:hover {
   }
   .ut-node[data-two-line] > .ut-node-action {
     margin-top: 5px;
-  }
-  /* the dots' 44 px for a finger lie within their row's first 44, so that two rows' targets never meet; the root's stand
-     44 px from its menu's, centre to centre */
-  .ut-u > .ut-fold-dots::before {
-    top: calc(4px - var(--ut-elbow-top));
-    bottom: calc(var(--ut-elbow-top) - 28px);
   }
 }
 

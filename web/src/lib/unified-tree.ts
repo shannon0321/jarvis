@@ -62,13 +62,6 @@ export function dotsOf(marks: readonly DotState[]): { dots: DotState[]; more: nu
   return { dots: [...dots, ...rest.slice(0, 4 - dots.length)].sort(byUrgency), more: all.length - 4 };
 }
 
-/** The room a fold's dots take at the end of its owner's first line (`data-has-dots`, unified-tree.css), by what is drawn. */
-export function dotsRoom(marks: readonly DotState[]): "1" | "2" | "3-5" | "many" | undefined {
-  if (!marks.length) return undefined;
-  const { dots, more } = dotsOf(marks);
-  return more ? "many" : dots.length > 2 ? "3-5" : dots.length === 2 ? "2" : "1";
-}
-
 /** Formats static `folder · model · effort` metadata without ever including live `session.activity`. */
 export function staticRunsLine(four: readonly string[], includeComputer = false): string {
   const [computer, directory, model, effort] = four;
