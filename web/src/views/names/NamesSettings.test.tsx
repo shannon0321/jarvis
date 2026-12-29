@@ -14,6 +14,9 @@ const hub = vi.hoisted(() => ({
   name: "Friday",
   unnamed: false,
   look: "persona",
+  savedFor: "",
+  manager: "assistant",
+  rosterPending: false,
   refuse: {} as Record<string, Refusal>,
   held: [] as (() => void)[],
   hold: false,
@@ -22,17 +25,19 @@ vi.mock("../../lib/api", async (original) => {
   const real = await original<typeof import("../../lib/api")>();
   return {
     ...real,
-    api: async (path: string, init?: { method?: string; json?: Record<string, unknown> }) => {
+    api: async (path: string, init?: { method?: string; json?: Record<string, unknown>; headers?: HeadersInit }) => {
       const method = init?.method ?? "GET";
       hub.calls.push({ method, path, json: init?.json });
       if (hub.hold && method !== "GET") await new Promise<void>((done) => hub.held.push(done));
       const refusal = hub.refuse[`${method} ${path}`];
       if (refusal) throw new real.ApiError(refusal.status, "refused", { code: refusal.code });
-      if (path === "/assistant") return { manager: "assistant", machine_id: "box", conversations: [], owner: { ...hub.owner } };
+      if (path === "/assistant") return { manager: hub.manager, machine_id: "box", conversations: [], owner: { ...hub.owner } };
       if (path === "/assistant/owner") {
+        hub.savedFor = new Headers(init?.headers).get(MANAGER_HEADER) ?? "";
         Object.assign(hub.owner, init!.json, init!.json && "name" in init!.json ? { chosen: true } : {});
         return { ...hub.owner };
       }
+      if (path === "/managers" && hub.rosterPending) return new Promise(() => {});
       if (path === "/managers") return { default: "assistant", managers: [{ id: "assistant", name: hub.name, online: true, default: true, ...(hub.unnamed && { unnamed: true }) }] };
       if (path === "/managers/assistant") {
         hub.name = String(init!.json!.name);
@@ -49,9 +54,9 @@ vi.mock("../../lib/api", async (original) => {
 import { t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
 import { loadPages } from "../../lib/lazy-page";
-import { resetManagerChoice } from "../../lib/manager-choice";
+import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { loadRoster, resetRoster } from "../../lib/managers";
-import { refreshAssistant, reset } from "../../lib/store";
+import { patchAssistant, refreshAssistant, reset } from "../../lib/store";
 import { choosePersona } from "../assistant/Persona";
 import { photoFrom } from "./photo";
 import { NamesSettings } from "./NamesSettings";
@@ -62,7 +67,7 @@ let host: HTMLDivElement;
 let root: Root;
 const flush = async () => { for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve(); }); };
 async function open() {
-  await act(async () => { await refreshAssistant(); await loadRoster(); });
+  await act(async () => { await refreshAssistant(); if (!hub.rosterPending) await loadRoster(); });
   root = createRoot(host);
   await act(async () => root.render(<NamesSettings />));
   await act(async () => loadPages());
@@ -91,7 +96,7 @@ beforeEach(() => {
   resetRoster();
   resetManagerChoice();
   choosePersona("persona");
-  Object.assign(hub, { calls: [], owner: { name: "Alice", hue: "orange", chosen: true }, name: "Friday", unnamed: false, look: "persona", refuse: {}, held: [], hold: false });
+  Object.assign(hub, { calls: [], manager: "assistant", savedFor: "", rosterPending: false, owner: { name: "Alice", hue: "orange", chosen: true }, name: "Friday", unnamed: false, look: "persona", refuse: {}, held: [], hold: false });
   host = document.createElement("div");
   document.body.append(host);
 });
@@ -257,6 +262,51 @@ describe("Settings › Names", () => {
     expect(host.querySelector("[data-as-seen] [data-face]")?.getAttribute("data-face")).toBe("persona");
     await press(save());
     expect(hub.owner).toMatchObject({ photo: mine, assistant_photo: "" });
+  });
+
+  it("leaves an unchanged avatar to the next profile pushed from another device", async () => {
+    Object.assign(hub.owner, { team: "", assistant_photo: "" });
+    await open();
+    await press(host.querySelector<HTMLElement>('[data-look-id="persona"]')!);
+    const photo = "data:image/jpeg;base64,AQ==";
+    act(() => patchAssistant({ owner: { name: "Alice", hue: "orange", chosen: true, team: "", assistant_photo: photo } }));
+    expect(host.querySelector("[data-as-seen] [data-assistant-photo]")?.getAttribute("src")).toBe(photo);
+    await type("team", "Billing");
+    await press(save());
+    expect(writes()).toEqual([["PUT", "/assistant/owner", { team: "Billing" }]]);
+  });
+
+  it("saves to the manager that supplied the profile even before the roster arrives", async () => {
+    hub.manager = "m-1";
+    hub.rosterPending = true;
+    await open();
+    await type("you", "Bob");
+    await press(save());
+    expect(hub.savedFor).toBe("m-1");
+    expect(field("you").value).toBe("Bob");
+    expect(offered()).toBe(false);
+  });
+
+  it("keeps both writes on the original assistant if the user switches during Save", async () => {
+    hub.owner.assistant_photo = "data:image/jpeg;base64,AQ==";
+    await open();
+    await press(host.querySelector<HTMLElement>('[data-look-id="persona-cap"]')!);
+    hub.hold = true;
+    await press(save());
+    act(() => chooseManager("m-2"));
+    hub.hold = false;
+    await act(async () => hub.held.splice(0).forEach((done) => done()));
+    expect(writes().at(-1)).toEqual(["PUT", "/assistant/owner", { assistant_photo: "" }]);
+    expect(hub.savedFor).toBe("assistant");
+  });
+
+  it("cannot clear a photo by selecting a stand-in while the looks are unavailable", async () => {
+    hub.owner.assistant_photo = "data:image/jpeg;base64,AQ==";
+    hub.refuse["GET /looks"] = { status: 503 };
+    await open();
+    await press(host.querySelector<HTMLElement>('[data-look-id="persona"]')!);
+    expect(offered()).toBe(false);
+    expect(host.querySelector("[data-as-seen] [data-assistant-photo]")).not.toBeNull();
   });
 
   it("keeps the saved photo if choosing a preset fails and clears it only after the preset sticks", async () => {

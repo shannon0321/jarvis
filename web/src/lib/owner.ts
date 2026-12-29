@@ -5,10 +5,10 @@ import { useEffect, useRef } from "react";
 import { api } from "./api";
 import { isOwner } from "./assistant-snapshot";
 import { keepChoice, storedValue } from "./compatibility";
-import { fromShownManager, shownManager, useShownManager } from "./manager-choice";
+import { fromShownManager, shownManager, stampedHeaders, useShownManager } from "./manager-choice";
 import { managerOf, useRoster } from "./managers";
 import { navigate, type Route } from "./router";
-import { onHubEvent, patchAssistant, useStore } from "./store";
+import { getState, onHubEvent, patchAssistant, useStore } from "./store";
 import type { AssistantInfo, AssistantOwner } from "./types";
 
 const HUES = ["red", "orange", "amber", "green", "teal", "blue", "purple", "pink"] as const;
@@ -21,16 +21,17 @@ export function ownerOf(answer: AssistantInfo | null | undefined): AssistantOwne
   const owner: unknown = answer?.owner;
   return isOwner(owner) ? owner : null;
 }
+/** The answer identifies its manager even when it arrives before the roster. */
+export const ownerManager = (answer: AssistantInfo | null) => answer?.manager || shownManager();
 export const useOwner = () => useStore((s) => ownerOf(s.assistant));
 /** The photo, when it is a picture the page may draw: never an address to fetch. */
 export const photoOf = (owner: AssistantOwner | null | undefined, key: "photo" | "assistant_photo" = "photo") =>
   owner?.[key]?.startsWith("data:image/") ? owner[key] : undefined;
 
 /** Changes the name, team or photos ("" clears the team or either photo); what is left out stays. */
-export async function saveOwner(patch: Partial<Pick<AssistantOwner, "name" | "team" | "photo" | "assistant_photo">>): Promise<void> {
-  const at = shownManager();
-  const owner: unknown = await api("/assistant/owner", { method: "PUT", json: patch });
-  if (isOwner(owner) && shownManager() === at) patchAssistant({ owner });
+export async function saveOwner(at: string, patch: Partial<Pick<AssistantOwner, "name" | "team" | "photo" | "assistant_photo">>): Promise<void> {
+  const owner: unknown = await api("/assistant/owner", { method: "PUT", headers: stampedHeaders(at), json: patch });
+  if (isOwner(owner) && ownerManager(getState().assistant) === at) patchAssistant({ owner });
 }
 
 // Changed on another device, or said to the assistant: the push carries the whole owner, so nothing is read again.

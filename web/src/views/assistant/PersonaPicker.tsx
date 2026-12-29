@@ -40,7 +40,7 @@ export function PersonaPicker({ value, onPick, onUploaded, onGone }: { value: st
   const lang = currentLanguage();
   // making avatars from images (#2404): only a hub that says it can
   const uploads = useStore((st) => hubHas(st.features, LOOK_UPLOADS_FEATURE));
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState(true);
   // the upload dialog, a new one each time it opens (`key`)
   const [upload, setUpload] = useState({ open: false, key: 0 });
   const [deleting, setDeleting] = useState<{ id: string; name: string; current: boolean } | null>(null);
@@ -71,7 +71,7 @@ export function PersonaPicker({ value, onPick, onUploaded, onGone }: { value: st
         <div role="radiogroup" aria-label={t("assistant-persona.avatar")} onKeyDown={arrowKeys(tiles.length, at, "data-look", (i) => onPick(tiles[i].id))} className="contents">
           {tiles.map((one, i) => (
             <span key={one.id} className="relative flex">
-              <button type="button" role="radio" aria-checked={i === at} aria-label={one.label} data-look={i} data-look-id={one.id}
+              <button type="button" role="radio" disabled={refreshing || !!s.error} aria-checked={i === at} aria-label={one.label} data-look={i} data-look-id={one.id}
                 title={one.from ? `${one.label} · ${t("assistant-persona.from_extension", { name: one.from })}` : one.label}
                 tabIndex={i === Math.max(at, 0) ? 0 : -1} onClick={() => onPick(one.id)} className={tile(i === at)}>
                 <LookPicture id={one.id} size={32} />

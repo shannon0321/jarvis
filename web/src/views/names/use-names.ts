@@ -2,9 +2,8 @@
 // was changed is sent, and a save that fails in one part says which and keeps what was typed. Settings › Names and the welcome page share it.
 import { useRef, useState } from "react";
 import { ApiError, errorText } from "../../lib/api";
-import { useShownManager } from "../../lib/manager-choice";
 import { loadRoster, managerError, managerOf, renameManager, useRoster } from "../../lib/managers";
-import { hueOf, photoOf, saveOwner, useOwner } from "../../lib/owner";
+import { hueOf, ownerManager, photoOf, saveOwner, useOwner } from "../../lib/owner";
 import { BUILTIN_PERSONA, isFacePersona } from "../../lib/persona";
 import { useStore } from "../../lib/store";
 import type { FaceId } from "../../ui/assistant-faces";
@@ -29,7 +28,8 @@ export function useNames() {
   const answered = useStore((s) => Boolean(s.assistant));
   const owner = useOwner();
   const roster = useRoster();
-  const record = managerOf(roster, useShownManager());
+  const manager = useStore((s) => ownerManager(s.assistant));
+  const record = managerOf(roster, manager);
   const look = usePersona();
   // only the hub's own assistant wears the look: another one has its monogram
   const isDefault = !record || record.id === roster?.default;
@@ -56,7 +56,7 @@ export function useNames() {
     photo: draft.photo !== undefined && draft.photo !== current.photo,
     // a hub without a roster renames nobody
     assistant: Boolean(record) && draft.assistant !== undefined && draft.assistant.trim() !== current.assistant,
-    face: isDefault && value.face !== current.face,
+    face: isDefault && draft.avatar?.face !== undefined && draft.avatar.face !== look.chosen,
     assistantPhoto: isDefault && value.assistantPhoto !== current.assistantPhoto,
   };
   const problems: { name: NameProblem | null; team: NameProblem | null; assistant: NameProblem | null } = {
@@ -80,7 +80,12 @@ export function useNames() {
     setFailures([]);
   };
   const [reading, setReading] = useState<Picture>();
-  const changePhoto = (field: Picture, photo: string) => edit(field === "photo" ? { photo } : { avatar: { photo } });
+  // Only an actual edit can take precedence over a photo pushed from another device.
+  const chooseAvatar = (photo: string, face?: string) => {
+    const changed = photo !== current.assistantPhoto || (face !== undefined && face !== look.chosen);
+    edit({ avatar: changed ? { photo, face } : undefined });
+  };
+  const changePhoto = (field: Picture, photo: string) => field === "photo" ? edit({ photo }) : chooseAvatar(photo);
   const pickPhoto = async (field: Picture, file: File) => {
     setReading(field);
     try {
@@ -124,7 +129,7 @@ export function useNames() {
     const sends = Object.keys(patch);
     if (sends.length) {
       try {
-        await saveOwner(patch);
+        await saveOwner(manager, patch);
         done(sent, "name", "team", "photo");
         if ("assistant_photo" in patch) done(sent, "avatar");
       } catch (e) {
@@ -185,7 +190,7 @@ export function useNames() {
     pickPhoto,
     removePhoto: (field: Picture) => changePhoto(field, ""),
     /** A named look uploaded through the picker is already selected on the hub. */
-    pickLook: (face?: string) => edit({ avatar: { face, photo: "" } }),
+    pickLook: (face?: string) => chooseAvatar("", face),
     /** A deleted picture is nobody's choice any more. */
     forgetLook: (id: string) => { if (draft.avatar?.face === id) edit({ avatar: undefined }); },
     save,
