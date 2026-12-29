@@ -62,7 +62,7 @@ class CommandTests(unittest.TestCase):
                 (["-count=1", "./..."], ["-count=1", *longest, "./..."]),
                 (["./internal/kb", "./internal/db/", "./cmd/x", "./internal/node"],
                  ["./internal/kb", "./internal/node", "./internal/db", "./cmd/x"]),
-                (["./internal/db/..."], ["./internal/db", "./internal/db/..."]),
+                (["./internal/db/..."], ["./internal/db", "./internal/db/managerstore", "./internal/db/..."]),
                 (["-outputdir", "./out", "./internal/kb/..."], ["-outputdir", "./out", "./internal/kb/..."]),
                 (["-outputdir", "./out", "./internal/hub"], ["-outputdir", "./out", "./internal/hub"])):
             with self.subTest(given=given):
