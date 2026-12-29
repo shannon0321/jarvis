@@ -11,9 +11,7 @@ import (
 // mcpCall is a running call of an MCP tool.
 type mcpCall struct{ server, tool string }
 
-// ownToolApproval answers Codex asking whether one of Persona's own tools of an Agent may run
-// (assistantwire.AgentOwnTools): it runs without a card, as on every start of every CLI. Codex asks it as an MCP
-// elicitation or, older, as a question, and names no tool in either: the running call does.
+// Codex identifies the tool on the running call, not on the approval.
 func ownToolApproval(s *companionSession, method string, params CardRequest) (any, bool) {
 	call, ok := s.mcpRunning[params.ItemID]
 	if !ok && params.ServerName != "" {
@@ -26,7 +24,15 @@ func ownToolApproval(s *companionSession, method string, params CardRequest) (an
 			}
 		}
 	}
-	if !ok || !compat.IsMCPServer(call.server) || !slices.Contains(assistantwire.AgentOwnTools, call.tool) {
+	if !ok {
+		return nil, false
+	}
+	return ManagerToolApproval(call.server, call.tool, method, params)
+}
+
+// ManagerToolApproval handles both forms of a Codex approval for a manager-scoped call.
+func ManagerToolApproval(server, tool, method string, params CardRequest) (any, bool) {
+	if !compat.IsMCPServer(server) || !slices.Contains(assistantwire.ManagerTools, tool) {
 		return nil, false
 	}
 	switch method {

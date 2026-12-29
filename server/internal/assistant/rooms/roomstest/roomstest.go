@@ -152,10 +152,10 @@ func (s *Side) Start() {
 			})
 			return down
 		},
-		DefaultPermissionMode: func(context.Context) (string, error) { return "default", nil },
-		Where:                 func(context.Context, string) string { return "computer-" + s.Name },
-		Manager:               assistantwire.AssistantID,
-		Logf:                  func(format string, args ...any) { s.net.t.Logf(s.Name+": "+format, args...) },
+
+		Where:   func(context.Context, string) string { return "computer-" + s.Name },
+		Manager: assistantwire.AssistantID,
+		Logf:    func(format string, args ...any) { s.net.t.Logf(s.Name+": "+format, args...) },
 	}
 	if s.Configure != nil {
 		s.Configure(&deps)

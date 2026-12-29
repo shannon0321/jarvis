@@ -100,7 +100,7 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 		}
 	}
 	delete(params, "launcher_default_effort")
-	s.setPlanThen(ctx, p.MachineID, params)
+	setPlanThen(params, false)
 	return params, nil
 }
 

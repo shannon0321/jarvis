@@ -460,7 +460,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if err := s.wireStartSpeed(ctx, m.ID, params); err != nil {
 		return "", "", err
 	}
-	s.setPlanThen(ctx, m.ID, params)
+	setPlanThen(params, t.Guarded)
 	if err := s.checkRequestStart(ctx, *t); err != nil {
 		return "", "", err
 	}

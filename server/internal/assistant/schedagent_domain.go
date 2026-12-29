@@ -128,7 +128,7 @@ func (h schedAgentHost) StartNewAgent(ctx context.Context, req schedagent.StartA
 		return proto.Session{}, "", err
 	}
 	h.s.selectNativeHost(ctx, am, fit, p)
-	h.s.setPlanThen(ctx, am.ID, p)
+	setPlanThen(p, false)
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartTimeout)
 	defer cancel()
 	prompt, told := h.s.rulesFirst(sctx, am.ID, req.Prompt, knowledge.Place{Origin: h.s.folderOrigin(am.ID, cwd), Texts: []string{title, req.Prompt}})

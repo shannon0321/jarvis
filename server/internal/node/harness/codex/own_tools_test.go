@@ -8,7 +8,7 @@ import (
 )
 
 // Codex asking whether one of an Agent's own tools may run is answered without a card, asked as an elicitation or as a
-// question; any other tool of Persona's asks the owner.
+// question. A request to execute a command still asks the owner.
 func TestAnAgentsOwnToolRunsWithoutACard(t *testing.T) {
 	t.Parallel()
 	app, cards, answers := questionServer(t)
@@ -35,6 +35,15 @@ func TestAnAgentsOwnToolRunsWithoutACard(t *testing.T) {
 	app.onThread("item/completed", map[string]any{"turnId": "active",
 		"item": map[string]any{"id": "report", "type": "mcpToolCall", "server": "persona", "tool": "report_to_supervisor", "status": "completed"}})
 
+	for _, tool := range []string{"room_read", "room_send", "room_confirm", "agent_read", "knowledge_search", "task_plan", "persona_call"} {
+		call(tool, tool)
+		approval(tool)
+		if reply := app.receive(""); !strings.Contains(string(reply.Result), `"action":"accept"`) {
+			t.Fatalf("%s: %s %v", tool, reply.Result, reply.Error)
+		}
+		app.onThread("item/completed", map[string]any{"turnId": "active",
+			"item": map[string]any{"id": tool, "type": "mcpToolCall", "server": "persona", "tool": tool, "status": "completed"}})
+	}
 	call("exec", "machine_exec")
 	approval("other")
 	if card := nextQuestionCard(t, cards); card.MCPServerName != "persona" {

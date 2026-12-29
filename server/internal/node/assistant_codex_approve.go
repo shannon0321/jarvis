@@ -175,6 +175,12 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 		return map[string]any{"permissions": granted, "scope": "turn"}, nil
 
 	case "item/tool/requestUserInput":
+		c.mu.Lock()
+		call := c.mcpCalls[r.ItemID]
+		c.mu.Unlock()
+		if reply, ok := codex.ManagerToolApproval(call.server, call.tool, method, r); ok {
+			return reply, nil
+		}
 		if !r.ValidQuestions() {
 			return r.QuestionReply(proto.Resolution{}), nil
 		}

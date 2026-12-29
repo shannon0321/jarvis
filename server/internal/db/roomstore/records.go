@@ -21,7 +21,7 @@ type Room struct {
 	Heard          int64  // the last line our assistant has read
 	Seen           int64  // the last line the owner has read
 	Muted          bool
-	PermissionMode string // This owner's choice for the local assistant. Empty inherits the conversation default.
+	PermissionMode string // This owner's choice for the local assistant. Empty asks before commands.
 	Created        time.Time
 	Closed         *time.Time
 	ClosedBy       string     // the side that ended it

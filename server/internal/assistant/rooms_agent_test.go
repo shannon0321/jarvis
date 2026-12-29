@@ -796,7 +796,7 @@ func (r *roomFixture) patchMode(mode, role string, want int) {
 	}
 }
 
-func TestRoomPermissionDefaultsReachOnlyInheritingSessions(t *testing.T) {
+func TestRoomPermissionIgnoresPrivateDefaults(t *testing.T) {
 	r := newRoomFixture(t)
 	session := r.open()
 	var modes []string
@@ -821,23 +821,23 @@ func TestRoomPermissionDefaultsReachOnlyInheritingSessions(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	r.s.roomRuns.Wait()
-	if !slices.Equal(modes, []string{proto.ModeBypass, proto.ModePlan, "auto"}) {
+	if !slices.Equal(modes, []string{"auto"}) {
 		t.Fatalf("applied %v", modes)
 	}
 }
 
-func TestRoomPermissionInheritsAndChangesTheSameSession(t *testing.T) {
+func TestRoomPermissionChangesOnlyInTheRoom(t *testing.T) {
 	r := newRoomFixture(t)
-	setSettings(t, r.s, func(v *Settings) { v.DefaultPermissionMode = proto.ModePlan })
+	setSettings(t, r.s, func(v *Settings) { v.DefaultPermissionMode = proto.ModeBypass })
 	session := r.open()
-	if got := r.f.lastSend(t)["permission_mode"]; got != proto.ModePlan {
-		t.Fatalf("start ignored the conversation default: %v", got)
+	if got := r.f.lastSend(t)["permission_mode"]; got != proto.ModeDefault {
+		t.Fatalf("start inherited the conversation default: %v", got)
 	}
-	setModel(t, r.s, "assistant", ModelBinding{PermissionMode: "auto"})
+	setModel(t, r.s, "assistant", ModelBinding{PermissionMode: proto.ModeBypass})
 	r.theirs(false, "check the schedule")
 	r.tick()
-	if got := r.f.lastSend(t)["permission_mode"]; got != "auto" {
-		t.Fatalf("send ignored the assistant model default: %v", got)
+	if got := r.f.lastSend(t)["permission_mode"]; got != proto.ModeDefault {
+		t.Fatalf("send inherited the assistant model default: %v", got)
 	}
 	var modes []string
 	r.f.answerNode("session.modes", func(machine string, raw json.RawMessage) (any, error) {
@@ -851,7 +851,7 @@ func TestRoomPermissionInheritsAndChangesTheSameSession(t *testing.T) {
 	r.patchMode(proto.ModeBypass, roleExtension, http.StatusForbidden)
 	r.patchMode(proto.ModeBypass, "read", http.StatusForbidden)
 	r.patchMode("unknown", "", http.StatusBadRequest)
-	if mode, err := r.s.chatMode(t.Context(), session); err != nil || mode != "auto" || len(modes) != 0 {
+	if mode, err := r.s.chatMode(t.Context(), session); err != nil || mode != proto.ModeDefault || len(modes) != 0 {
 		t.Fatalf("refused change: %q %v %v", mode, modes, err)
 	}
 	for _, mode := range proto.PermissionModes {
@@ -861,7 +861,7 @@ func TestRoomPermissionInheritsAndChangesTheSameSession(t *testing.T) {
 		}
 	}
 	r.patchMode("", "full", http.StatusOK)
-	if !slices.Equal(modes, append(slices.Clone(proto.PermissionModes), "auto")) || r.session() != session || r.f.sent() != 2 {
+	if !slices.Equal(modes, append(slices.Clone(proto.PermissionModes), proto.ModeDefault)) || r.session() != session || r.f.sent() != 2 {
 		t.Fatalf("mode calls %v, session %s, sends %d", modes, r.session(), r.f.sent())
 	}
 }
@@ -1000,7 +1000,7 @@ func TestACheckForAColleagueRunsGuarded(t *testing.T) {
 }
 
 func TestRoomPermissionGovernsAColleaguesWorker(t *testing.T) {
-	for _, mode := range []string{proto.ModeBypass, "auto", proto.ModeDefault} {
+	for _, mode := range proto.PermissionModes {
 		t.Run(mode, func(t *testing.T) {
 			r := newRoomFixture(t)
 			putTierProfiles(t, r.s, "economy", map[string]ModelTier{"review": {Launcher: "claude", PermissionMode: proto.ModeBypass}}, nil)
@@ -1014,8 +1014,13 @@ func TestRoomPermissionGovernsAColleaguesWorker(t *testing.T) {
 				t.Fatalf("plan: %s", out)
 			}
 			waitFor(t, "the agent", func() bool { return len(r.f.started()) > 0 })
-			if got := r.f.started()[0]["permission_mode"]; got != mode {
-				t.Fatalf("worker started in %v, room set to %s", got, mode)
+			start := r.f.started()[0]
+			want := proto.ModeDefault
+			if mode == proto.ModeBypass || mode == proto.ModePlan {
+				want = mode
+			}
+			if start["permission_mode"] != want || mode == proto.ModePlan && start["plan_then"] != proto.ModeDefault {
+				t.Fatalf("room %s, worker %v then %v", mode, start["permission_mode"], start["plan_then"])
 			}
 		})
 	}

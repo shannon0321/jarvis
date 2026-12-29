@@ -4,7 +4,7 @@ import "github.com/shannon0321/jarvis/server/internal/assistantwire"
 
 // CardState is what a to-do's card in a chat shared with a colleague says (assistantwire.RoomCard…), read off the
 // place the owner's panel gives the to-do, in fewer words: done, or gone when it was dropped or replaced; blocked when
-// its Agent failed; working while someone works on it or its work waits for its review; waiting for anything else.
+// its Agent failed. A pause for approval is part of the work.
 func CardState(v assistantwire.TodoSummary) string {
 	switch v.Phase {
 	case assistantwire.TodoPhaseDone:
@@ -18,6 +18,7 @@ func CardState(v assistantwire.TodoSummary) string {
 		if v.Reason == assistantwire.TodoReasonFailedStart || v.Reason == assistantwire.TodoReasonInterrupted {
 			return assistantwire.RoomCardBlocked
 		}
+		return assistantwire.RoomCardWorking
 	}
 	return assistantwire.RoomCardWaiting
 }

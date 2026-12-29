@@ -27,10 +27,6 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 	if err != nil {
 		return nil, next, err
 	}
-	mode, err := d.deps.DefaultPermissionMode(ctx)
-	if err != nil {
-		return nil, next, err
-	}
 	links := openLinks(rooms, me)
 	var rows []proto.Row
 	for _, r := range rooms {
@@ -42,7 +38,7 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 			return nil, next, err
 		}
 		if row.State == assistantwire.RoomStateOpen {
-			row.PermissionMode, row.DefaultPermissionMode = r.PermissionMode, mode
+			row.PermissionMode, row.DefaultPermissionMode = r.PermissionMode, proto.ModeDefault
 		}
 		raw, err := json.Marshal(row)
 		if err != nil {
@@ -188,13 +184,10 @@ func (d *Domain) PermissionMode(ctx context.Context, room string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if !found || state(r) != assistantwire.RoomStateOpen {
-		return proto.ModeDefault, nil
-	}
-	if r.PermissionMode != "" {
+	if found && state(r) == assistantwire.RoomStateOpen && r.PermissionMode != "" {
 		return r.PermissionMode, nil
 	}
-	return d.deps.DefaultPermissionMode(ctx)
+	return proto.ModeDefault, nil
 }
 
 // applyMode marks a concurrent opening before reading the bound session. Either the binding
@@ -206,31 +199,6 @@ func (d *Domain) applyMode(ctx context.Context, room string) error {
 		return err
 	}
 	return d.deps.ApplyPermissionMode(ctx, r.Session)
-}
-
-// DefaultChanged updates only conversations following the owner's settings. Model settings
-// are saved under a lock, so node calls run outside the writer.
-func (d *Domain) DefaultChanged() {
-	st := d.store()
-	if st == nil {
-		return
-	}
-	d.spawn(func() {
-		ctx := d.background()
-		rooms, err := st.Rooms(ctx)
-		if err != nil {
-			d.deps.Logf("rooms: %v", err)
-			return
-		}
-		for _, r := range rooms {
-			if r.PermissionMode == "" && state(r) == assistantwire.RoomStateOpen {
-				if err := d.applyMode(ctx, r.ID); err != nil {
-					d.deps.Logf("rooms: %s: %v", r.ID, err)
-				}
-			}
-		}
-		d.deps.Changed()
-	})
 }
 
 // patch changes the owner's local settings without sending a frame to another installation.

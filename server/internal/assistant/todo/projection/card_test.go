@@ -21,7 +21,7 @@ func TestACardSaysWhereThePanelPlacesItsToDo(t *testing.T) {
 		"in for review":         {assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseReady}, assistantwire.RoomCardWorking},
 		"the start failed":      {assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseNeedsYou, Reason: assistantwire.TodoReasonFailedStart}, assistantwire.RoomCardBlocked},
 		"the Agent was cut off": {assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseNeedsYou, Reason: assistantwire.TodoReasonInterrupted}, assistantwire.RoomCardBlocked},
-		"the owner decides":     {assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseNeedsYou, Reason: assistantwire.TodoReasonOwnerDecides}, assistantwire.RoomCardWaiting},
+		"the owner decides":     {assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseNeedsYou, Reason: assistantwire.TodoReasonOwnerDecides}, assistantwire.RoomCardWorking},
 		"parked":                {assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWaiting, Reason: assistantwire.TodoReasonParked}, assistantwire.RoomCardWaiting},
 		"not started":           {assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseTodo}, assistantwire.RoomCardWaiting},
 		"put off":               {assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseSomeday}, assistantwire.RoomCardWaiting},

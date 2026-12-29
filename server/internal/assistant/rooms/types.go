@@ -118,9 +118,9 @@ type Dependencies struct {
 	// Revoke ends the hub's credential of the link of a room this side hosts. It is called until it succeeds.
 	Revoke func(ctx context.Context, room string) error
 	// Changed says that the rows read differently.
-	Changed               func()
-	DefaultPermissionMode func(context.Context) (string, error)
-	ApplyPermissionMode   func(ctx context.Context, session string) error
+	Changed func()
+
+	ApplyPermissionMode func(ctx context.Context, session string) error
 	// Where is the computer our conversation session runs on.
 	Where func(ctx context.Context, session string) (machine string)
 	// Manager is this assistant's id on its hub, which an invitation names.

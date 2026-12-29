@@ -169,6 +169,16 @@ const WorkCardTool = "persona_triage"
 // Agents it starts (--allowedTools). The phone's tools and connectors keep their own permissions.
 var AgentOwnTools = []string{"report_to_supervisor", "task_review"}
 
+// ManagerTools are Persona MCP calls authorized by the manager. This list
+// excludes connectors, phone tools and direct command execution.
+var ManagerTools = slices.Concat(ManagedSupervisorTools(), RoomTools, ConditionTools,
+	DecisionTools, DecisionRequestTools, A2AToolNames, InboxTools, []string{
+		"tool_info", "persona_call", "knowledge_search", "knowledge_read", "knowledge_scan", "knowledge_create", "knowledge_patch",
+		"schedule_followup", "schedule_update", "schedule_state_set", "schedule_cancel", "list_followups",
+		"machines_list", "machine_redeploy", "agents_list", "agent_archive", "persona_settings",
+		"task_plan", "todo_list", "todo_create", "todo_update", "session_rollover",
+	})
+
 // AgentToolNames are the manager's tools of the agents (not the assistant's conversations), its agentToolNames:
 // reporting to the supervisor. Each acts
 // for the agent calling it, so the node names the session of the caller's pane for every one of them (CallerTools).

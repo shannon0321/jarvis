@@ -606,15 +606,6 @@ func (s *Service) newRooms(o Options) *rooms.Domain {
 			s.roomAgent.Notify(ctx, r, l)
 		},
 		Guard: roomGuard,
-		DefaultPermissionMode: func(ctx context.Context) (string, error) {
-			model, err := s.modelRecord(ctx, "assistant")
-			if err != nil {
-				return "", err
-			}
-			settings, _ := s.settingsLastGood(ctx)
-			// A shared chat with no owner preference keeps asking before commands.
-			return cmp.Or(model.Binding.PermissionMode, settings.DefaultPermissionMode, proto.ModeDefault), nil
-		},
 		ApplyPermissionMode: func(ctx context.Context, session string) error {
 			return s.call(ctx, s.conversationMachine(ctx, session, ""), "session.modes", map[string]any{"session_id": session}, nil)
 		},

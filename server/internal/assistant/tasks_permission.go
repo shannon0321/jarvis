@@ -21,6 +21,10 @@ func (s *Service) guardTaskMode(ctx context.Context, t *PlanTask, fit startAgent
 			return err
 		}
 	}
+	// Only an explicit grant in this room can waive a command prompt.
+	if mode != proto.ModePlan && mode != proto.ModeBypass {
+		mode = proto.ModeDefault
+	}
 	if !fit.supportsPermissionMode(mode) {
 		return i18n.Err("assistant-models.err_permission_mode_unsupported")
 	}
@@ -28,16 +32,17 @@ func (s *Service) guardTaskMode(ctx context.Context, t *PlanTask, fit startAgent
 	return nil
 }
 
-// setPlanThen records, on the parameters of a start in plan mode, the mode the session goes on in once its plan is
-// approved (#3784): what a writable start with no mode of its own would run in. The node applies it
-// whichever surface approves the plan (node/planthen.go). Nothing for a start in another mode, one that names it
-// already.
-func (s *Service) setPlanThen(_ context.Context, _ string, params map[string]any) {
+// Approval ends planning. A guarded check still asks before each command.
+func setPlanThen(params map[string]any, guarded bool) {
 	if mode, _ := params["permission_mode"].(string); mode != "plan" {
 		return
 	}
 	if then, _ := params["plan_then"].(string); then != "" {
 		return
 	}
-	params["plan_then"] = proto.ModeBypass
+	if guarded {
+		params["plan_then"] = proto.ModeDefault
+	} else {
+		params["plan_then"] = proto.ModeBypass
+	}
 }
