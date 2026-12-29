@@ -12,6 +12,7 @@ import (
 func TestCommandCatalogFollowsACPAndDeliversSelection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, nil)
+		defer f.close()
 		id, agent := f.started(t, nil)
 		for _, name := range []string{"review", "design"} {
 			agent.update(t, map[string]any{"sessionUpdate": acp.UpdateCommands, "availableCommands": []any{map[string]any{"name": name, "description": "Check change", "input": map[string]string{"hint": "<diff>"}}}})
@@ -39,6 +40,7 @@ func TestCommandCatalogFollowsACPAndDeliversSelection(t *testing.T) {
 func TestCommandCatalogImmediatelyAfterOpen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, nil)
+		defer f.close()
 		id := "agy-" + fixtureCascade
 		start := f.call(t, "session.start", id, map[string]any{"cwd": f.cwd})
 		agent := f.agent(t)
@@ -71,6 +73,7 @@ func TestCommandCatalogImmediatelyAfterOpen(t *testing.T) {
 func TestCommandCatalogNewSessionRequiresOwnIdentity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, nil)
+		defer f.close()
 		var s row
 		s.SessionID = "agy-" + fixtureCascade
 		s.Cwd = f.cwd
