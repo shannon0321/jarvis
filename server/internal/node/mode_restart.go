@@ -54,7 +54,8 @@ const (
 var errRestartProcessUnknown = errors.New("Persona cannot tell which Claude Code process runs this session yet, so it cannot restart it in Allow All; try again once the agent has answered")
 
 // modeRestart is a restart of a session in mode that waits for its turn to end, for the claude process pid (started
-// at start) it was picked for.
+// at start) it was picked for. mode, pid and start are immutable once queued; at, applying, retryAt and delay are
+// guarded by switchShare.mu.
 type modeRestart struct {
 	mode     string
 	at       time.Time
@@ -68,14 +69,10 @@ type modeRestart struct {
 // errRestartLater: the restart cannot go now (busy, a draft, a dialog) and waits for a later look.
 var errRestartLater = errors.New("the agent is busy: the restart waits for its turn to end")
 
-// setRestart queues a restart of session id in mode for the claude process pid / start ("" drops one).
+// setRestart queues a restart of session id in mode for the claude process pid / start.
 func (s *switchShare) setRestart(id, mode string, now time.Time, pid int, start string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if mode == "" {
-		delete(s.restarts, id)
-		return
-	}
 	if s.restarts == nil {
 		s.restarts = map[string]*modeRestart{}
 	}
@@ -108,12 +105,59 @@ func (s *switchShare) expireRestart(id string, now time.Time) string {
 	return r.mode
 }
 
-// restartApplying: session id's restart is being carried out now (taken by takeRestart, not settled yet).
-func (s *switchShare) restartApplying(id string) bool {
+// restartState returns session id's queued or running restart, whether it is being carried out now, and whether a try
+// is due now (or expired).
+func (s *switchShare) restartState(id string, now time.Time) (r *modeRestart, applying, due bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r = s.restarts[id]
+	if r == nil {
+		return nil, false, false
+	}
+	return r, r.applying, !r.applying && (!now.Before(r.retryAt) || now.Sub(r.at) > modeRestartMaxAge)
+}
+
+// isApplyingRestart reports whether want is still session id's active (applying) restart.
+func (s *switchShare) isApplyingRestart(id string, want *modeRestart) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.restarts[id]
-	return r != nil && r.applying
+	return r != nil && r == want && r.applying
+}
+
+// waitingRestart is session id's queued restart when it is not being carried out now.
+func (s *switchShare) waitingRestart(id string) *modeRestart {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.restarts[id]
+	if r == nil || r.applying {
+		return nil
+	}
+	return r
+}
+
+// dropWaitingRestart drops session id's restart only if it is still want and not being carried out now.
+func (s *switchShare) dropWaitingRestart(id string, want *modeRestart) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.restarts[id]
+	if r == nil || r != want || r.applying {
+		return false
+	}
+	delete(s.restarts, id)
+	return true
+}
+
+// clearRestart drops session id's restart and returns its mode, "" when none waited.
+func (s *switchShare) clearRestart(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.restarts[id]
+	if r == nil {
+		return ""
+	}
+	delete(s.restarts, id)
+	return r.mode
 }
 
 // restartMode is the mode session id waits to be restarted in, "" when none.
@@ -126,30 +170,31 @@ func (s *switchShare) restartMode(id string) string {
 	return ""
 }
 
-// takeRestart marks session id's restart as being tried and returns its mode, "" when none is due now.
-func (s *switchShare) takeRestart(id string, now time.Time) string {
+// takeRestartEntry marks session id's restart as being tried and returns it, nil when none is due now.
+func (s *switchShare) takeRestartEntry(id string, now time.Time) *modeRestart {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.restarts[id]
 	if r == nil || r.applying || now.Before(r.retryAt) {
-		return ""
+		return nil
 	}
 	if now.Sub(r.at) > modeRestartMaxAge {
 		delete(s.restarts, id)
-		return ""
+		return nil
 	}
 	r.applying = true
-	return r.mode
+	return r
 }
 
-// settleRestart ends a try of session id's restart in mode: done or failed drops it, errRestartLater puts it off.
-func (s *switchShare) settleRestart(id, mode string, err error, now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r := s.restarts[id]
-	if r == nil || r.mode != mode {
-		return // dropped or replaced meanwhile
+// takeRestart marks session id's restart as being tried and returns its mode, "" when none is due now.
+func (s *switchShare) takeRestart(id string, now time.Time) string {
+	if r := s.takeRestartEntry(id, now); r != nil {
+		return r.mode
 	}
+	return ""
+}
+
+func (s *switchShare) settleRestartLocked(id string, r *modeRestart, err error, now time.Time) {
 	r.applying = false
 	if !errors.Is(err, errRestartLater) {
 		delete(s.restarts, id)
@@ -157,6 +202,30 @@ func (s *switchShare) settleRestart(id, mode string, err error, now time.Time) {
 	}
 	r.delay = min(max(r.delay*2, modeRestartRetry), modeRestartMaxRetry)
 	r.retryAt = now.Add(r.delay)
+}
+
+// settleRestartEntry ends a try of session id's restart want: done or failed drops it, errRestartLater puts it off.
+// It reports whether want was still the active entry (false when dropped or replaced meanwhile).
+func (s *switchShare) settleRestartEntry(id string, want *modeRestart, err error, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.restarts[id]
+	if r == nil || r != want || !r.applying {
+		return false // dropped or replaced meanwhile
+	}
+	s.settleRestartLocked(id, r, err, now)
+	return true
+}
+
+// settleRestart ends a try of session id's restart in mode: done or failed drops it, errRestartLater puts it off.
+func (s *switchShare) settleRestart(id, mode string, err error, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.restarts[id]
+	if r == nil || r.mode != mode || !r.applying {
+		return // dropped or replaced meanwhile
+	}
+	s.settleRestartLocked(id, r, err, now)
 }
 
 // needsModeRestart: mode can reach session id's running agent only by starting it again (Allow All for a claude whose
@@ -193,14 +262,23 @@ func (n *Node) queueModeRestart(id, mode string) error {
 	n.switches().setRestart(id, mode, time.Now(), pid, start)
 	n.logf("session %s: restart in permission mode %s waits for the agent's turn to end (claude %d)", id, mode, pid)
 	n.notifySessions()
-	go n.tryModeRestart(id)
+	n.spawnModeRestart(id)
 	return nil
+}
+
+// spawnModeRestart runs tryModeRestart(id) in the background, tracked by restartsRunning for clean test teardown.
+func (n *Node) spawnModeRestart(id string) {
+	n.restartsRunning.Add(1)
+	go func() {
+		defer n.restartsRunning.Add(-1)
+		n.tryModeRestart(id)
+	}()
 }
 
 // dropModeRestart drops a restart session id waits for, as a pick of another mode, picked, does. A pick of the mode the
 // session runs in now calls it off and changes nothing else (cancelled, #11089); any other replaces it.
 func (n *Node) dropModeRestart(id, picked string) {
-	mode := n.switches().restartMode(id)
+	mode := n.switches().clearRestart(id)
 	if mode == "" {
 		return
 	}
@@ -208,7 +286,6 @@ func (n *Node) dropModeRestart(id, picked string) {
 	if now, _ := n.modesOf(id); now == picked {
 		reason = proto.ModeRestartReasonCancelled
 	}
-	n.switches().setRestart(id, "", time.Time{}, 0, "")
 	n.logf("session %s: waiting restart in permission mode %s dropped: %s picked (%s)", id, mode, picked, reason)
 	n.reportModeRestart(id, mode, proto.ModeRestartDropped, reason)
 	n.notifySessions()
@@ -243,11 +320,10 @@ func (n *Node) agentProcess(id string) (pid int, start string) {
 	return 0, ""
 }
 
-// restartGone says why session id's waiting restart no longer belongs to a running agent, "" while it does: the claude
-// process it was picked for has exited, or the hooks report the session in another process (a resume) since. code is
-// the same as a ModeRestartReason….
-func (n *Node) restartGone(id string) (why, code string) {
-	pid, start := n.switches().restartProcess(id)
+// restartGone says why a queued restart for pid/start no longer belongs to a running agent, "" while it does: the
+// claude process it was picked for has exited, or the hooks report the session in another process (a resume) since.
+// code is the same as a ModeRestartReason….
+func (n *Node) restartGone(id string, pid int, start string) (why, code string) {
 	if pid <= 0 {
 		return "it was not picked for a known claude process", proto.ModeRestartReasonProcessUnknown
 	}
@@ -260,89 +336,106 @@ func (n *Node) restartGone(id string) (why, code string) {
 	return "", ""
 }
 
+func (n *Node) dropGoneRestartEntry(id string, r *modeRestart) (gone, dropped bool) {
+	why, code := n.restartGone(id, r.pid, r.start)
+	if why == "" {
+		return false, false
+	}
+	if !n.switches().dropWaitingRestart(id, r) {
+		return true, false
+	}
+	n.reportModeRestart(id, r.mode, proto.ModeRestartDropped, code)
+	n.logf("session %s: waiting restart in another permission mode dropped: %s", id, why)
+	return true, true
+}
+
 // dropGoneRestart drops session id's waiting restart when its process is gone (restartGone), and says whether it did.
 // One being carried out is left alone: quitting that process is the restart's own first step (runModeRestart checks
 // before it).
 func (n *Node) dropGoneRestart(id string) bool {
-	if n.switches().restartApplying(id) {
+	r := n.switches().waitingRestart(id)
+	if r == nil {
 		return false
 	}
-	why, code := n.restartGone(id)
-	if why == "" {
-		return false
-	}
-	mode := n.switches().restartMode(id)
-	n.switches().setRestart(id, "", time.Time{}, 0, "")
-	n.reportModeRestart(id, mode, proto.ModeRestartDropped, code)
-	n.logf("session %s: waiting restart in another permission mode dropped: %s", id, why)
-	return true
+	_, dropped := n.dropGoneRestartEntry(id, r)
+	return dropped
 }
 
 // modeRestartRow marks a row whose agent waits for a restart in Allow All, and starts it once the row is idle.
 func (n *Node) modeRestartRow(s *proto.Session) {
-	mode := n.switches().restartMode(s.SessionID)
-	if mode == "" {
+	r, applying, due := n.switches().restartState(s.SessionID, time.Now())
+	if r == nil {
 		return
 	}
-	if s.PermissionMode == mode && s.BypassAvailable {
-		n.switches().setRestart(s.SessionID, "", time.Time{}, 0, "") // in it already (set at the computer)
-		n.reportModeRestart(s.SessionID, mode, proto.ModeRestartDone, proto.ModeRestartReasonAlreadyIn)
+	if s.PermissionMode == r.mode && s.BypassAvailable {
+		if !applying && n.switches().dropWaitingRestart(s.SessionID, r) {
+			n.reportModeRestart(s.SessionID, r.mode, proto.ModeRestartDone, proto.ModeRestartReasonAlreadyIn)
+		}
 		return
 	}
-	if n.dropGoneRestart(s.SessionID) { // the claude it was picked for is gone (#10296)
-		go n.notifySessions()
-		return
+	if !applying {
+		if gone, dropped := n.dropGoneRestartEntry(s.SessionID, r); dropped { // the claude it was picked for is gone (#10296)
+			n.notifySessionsSoon()
+			return
+		} else if gone {
+			r, _, due = n.switches().restartState(s.SessionID, time.Now())
+			if r == nil {
+				return
+			}
+		}
 	}
-	s.BypassPending = mode == proto.ModeBypass
-	if s.PaneID != "" && !s.Starting && (s.Status == proto.StatusIdle || s.Status == proto.StatusDone) {
-		go n.tryModeRestart(s.SessionID)
+	s.BypassPending = r.mode == proto.ModeBypass
+	if due && s.PaneID != "" && !s.Starting && (s.Status == proto.StatusIdle || s.Status == proto.StatusDone) {
+		n.spawnModeRestart(s.SessionID)
 	}
 }
 
-// tryModeRestart tries session id's queued restart, when one is due (takeRestart), and settles it.
+// tryModeRestart tries session id's queued restart, when one is due (takeRestartEntry), and settles it.
 func (n *Node) tryModeRestart(id string) {
 	if mode := n.switches().expireRestart(id, time.Now()); mode != "" {
 		why := fmt.Sprintf("picked over %v ago", modeRestartMaxAge)
 		n.logf("session %s: restart in permission mode %s dropped: %s", id, mode, why)
 		n.reportModeRestart(id, mode, proto.ModeRestartDropped, proto.ModeRestartReasonExpired)
-		n.notifySessions()
+		n.notifySessionsSoon()
 		return
 	}
-	mode := n.switches().takeRestart(id, time.Now())
-	if mode == "" {
+	r := n.switches().takeRestartEntry(id, time.Now())
+	if r == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), switchProbeWait)
 	defer cancel()
-	err := n.runModeRestart(ctx, id, mode)
-	n.switches().settleRestart(id, mode, err, time.Now())
+	err := n.runModeRestart(ctx, id, r)
+	if !n.switches().settleRestartEntry(id, r, err, time.Now()) {
+		return
+	}
 	var gone restartGoneError
 	switch {
 	case err == nil:
-		n.logf("session %s: restarted in permission mode %s", id, mode)
-		n.reportModeRestart(id, mode, proto.ModeRestartDone, "")
+		n.logf("session %s: restarted in permission mode %s", id, r.mode)
+		n.reportModeRestart(id, r.mode, proto.ModeRestartDone, "")
 	case errors.Is(err, errRestartLater):
 	case errors.As(err, &gone):
-		n.logf("session %s: restart in permission mode %s dropped: %v", id, mode, err)
-		n.reportModeRestart(id, mode, proto.ModeRestartDropped, gone.code)
+		n.logf("session %s: restart in permission mode %s dropped: %v", id, r.mode, err)
+		n.reportModeRestart(id, r.mode, proto.ModeRestartDropped, gone.code)
 	default:
-		n.logf("session %s: restart in permission mode %s dropped: %v", id, mode, err)
-		n.reportModeRestart(id, mode, proto.ModeRestartFailed, restartFailure(err))
+		n.logf("session %s: restart in permission mode %s dropped: %v", id, r.mode, err)
+		n.reportModeRestart(id, r.mode, proto.ModeRestartFailed, restartFailure(err))
 	}
-	n.notifySessions()
+	n.notifySessionsSoon()
 }
 
-// runModeRestart restarts session id in mode when its turn is over, holding the input as a message does.
-func (n *Node) runModeRestart(ctx context.Context, id, mode string) error {
+// runModeRestart restarts session id for r when its turn is over, holding the input as a message does.
+func (n *Node) runModeRestart(ctx context.Context, id string, r *modeRestart) error {
 	unlock, err := n.inputTurn(ctx, id)
 	if err != nil {
 		return errRestartLater
 	}
 	defer unlock()
-	if n.switches().restartMode(id) != mode {
-		return nil // dropped while it waited for the input
+	if !n.switches().isApplyingRestart(id, r) {
+		return nil // dropped or replaced while it waited for the input
 	}
-	if why, code := n.restartGone(id); why != "" {
+	if why, code := n.restartGone(id, r.pid, r.start); why != "" {
 		return restartGoneError{why, code} // the claude it was picked for is gone: a later one is never restarted by it (#10296)
 	}
 	if why := n.switchBusy(ctx, id); why != "" {
@@ -355,13 +448,17 @@ func (n *Node) runModeRestart(ctx context.Context, id, mode string) error {
 	if err := n.checkPaneFor(ctx, pane, "claude", sendOpts{}); err != nil {
 		return errRestartLater // a draft or a dialog: nothing typed over it
 	}
-	return n.restartInMode(ctx, id, mode)
+	return n.restartInMode(ctx, id, r)
 }
 
-// restartInMode quits session id's agent and resumes it in the same terminal, on its own launcher and model, in mode.
+// restartInMode quits session id's agent and resumes it in the same terminal, on its own launcher and model, in mr.mode.
 // A start that does not come up is followed by one in the mode it had, as a failed launcher switch comes back.
-func (n *Node) restartInMode(ctx context.Context, id, mode string) error {
+func (n *Node) restartInMode(ctx context.Context, id string, mr *modeRestart) error {
 	defer n.markSwitching(id)()
+	if !n.switches().isApplyingRestart(id, mr) {
+		return nil // dropped or replaced before the switch took hold
+	}
+	mode := mr.mode
 	a, h, ref, err := n.switchSession(ctx, id, false)
 	if err != nil {
 		return err

@@ -212,32 +212,33 @@ type Node struct {
 	onAgentsList map[string]bool
 	// lastPanes: the pane each session was last seen live in (it is no longer live when its agent exits or is
 	// suspended), to tell the two apart when a send finds it gone on a host that cannot resume it.
-	lastPanes map[string]string
-	launches  map[string]claudeLaunch    // herdr pane -> how Persona started its Claude, for herdr's restore (herdrresume.go)
-	resumes   keylock.Map[string]        // one resume report at a time per herdr pane (herdrresume.go reportResume)
-	panes     map[string]string          // pane id -> session id (learned from hooks)
-	layouts   map[string]layout          // host kind -> space / slot names from its last snapshot
-	procs     map[string]*assistantProc  // headless assistant conversations (assistant.go)
-	titles    map[string]string          // session id -> title given before its transcript existed (rename.go retitle)
-	akeys     map[string]*assistantProc  // the key a Codex conversation's MCP server reports until its thread exists
-	metas     map[string]quickMeta       // transcript path -> cached meta; deleted ones leave it (meta_prune.go)
-	goneDirs  map[string]time.Time       // cwd -> newest mtime of a deleted transcript pruned from metas (dirsByUse)
-	bgScans   map[string]*bgScan         // transcript path -> incremental background-task scan
-	panePIDs  map[string]panePID         // pane -> its claude pid (machines without herdr's claude integration)
-	paneSeen  map[string]time.Time       // claude pane without a host session id -> first seen (zero: there when node started)
-	modes     map[string]sessionModes    // session id -> mode / effort set from the app (modes.go)
-	terms     map[string]*termStream     // session id -> its terminal streaming to the hub (terminal.go)
-	fulls     map[string]*fullClient     // client id -> a full herdr client running for the web (fullclient.go)
-	focus     focusState                 // focus sync for the full views (focus.go)
-	suggests  map[string]*suggestState   // session id -> Claude's suggested next message (suggestion.go)
-	driving   map[string]bool            // session id -> Persona is working its TUI (a picker it opened is not "blocked")
-	blockedAt map[string]time.Time       // session id -> when host status first became blocked without clearing
-	firstWait sync.WaitGroup             // first messages being checked (terminal_first_input.go)
-	events    *herdrEvents               // herdr's event stream (herdrevents.go)
-	hostSig   map[string]*watcherSignals // change signals of the registered watcher hosts, by host kind (herdrevents.go)
-	cdirs     *claudeDirs                // Claude Code config directories in use (claudedirs.go)
-	cfiles    claudeFiles                // every claude's sessions/<pid>.json as last parsed (claudefiles.go)
-	ttft      turnTTFTTracker
+	lastPanes       map[string]string
+	launches        map[string]claudeLaunch    // herdr pane -> how Persona started its Claude, for herdr's restore (herdrresume.go)
+	resumes         keylock.Map[string]        // one resume report at a time per herdr pane (herdrresume.go reportResume)
+	panes           map[string]string          // pane id -> session id (learned from hooks)
+	layouts         map[string]layout          // host kind -> space / slot names from its last snapshot
+	procs           map[string]*assistantProc  // headless assistant conversations (assistant.go)
+	titles          map[string]string          // session id -> title given before its transcript existed (rename.go retitle)
+	akeys           map[string]*assistantProc  // the key a Codex conversation's MCP server reports until its thread exists
+	metas           map[string]quickMeta       // transcript path -> cached meta; deleted ones leave it (meta_prune.go)
+	goneDirs        map[string]time.Time       // cwd -> newest mtime of a deleted transcript pruned from metas (dirsByUse)
+	bgScans         map[string]*bgScan         // transcript path -> incremental background-task scan
+	panePIDs        map[string]panePID         // pane -> its claude pid (machines without herdr's claude integration)
+	paneSeen        map[string]time.Time       // claude pane without a host session id -> first seen (zero: there when node started)
+	modes           map[string]sessionModes    // session id -> mode / effort set from the app (modes.go)
+	terms           map[string]*termStream     // session id -> its terminal streaming to the hub (terminal.go)
+	fulls           map[string]*fullClient     // client id -> a full herdr client running for the web (fullclient.go)
+	focus           focusState                 // focus sync for the full views (focus.go)
+	suggests        map[string]*suggestState   // session id -> Claude's suggested next message (suggestion.go)
+	driving         map[string]bool            // session id -> Persona is working its TUI (a picker it opened is not "blocked")
+	blockedAt       map[string]time.Time       // session id -> when host status first became blocked without clearing
+	firstWait       sync.WaitGroup             // first messages being checked (terminal_first_input.go)
+	restartsRunning atomic.Int32               // queued permission-mode restarts running (mode_restart.go)
+	events          *herdrEvents               // herdr's event stream (herdrevents.go)
+	hostSig         map[string]*watcherSignals // change signals of the registered watcher hosts, by host kind (herdrevents.go)
+	cdirs           *claudeDirs                // Claude Code config directories in use (claudedirs.go)
+	cfiles          claudeFiles                // every claude's sessions/<pid>.json as last parsed (claudefiles.go)
+	ttft            turnTTFTTracker
 
 	recoveryDelivery keylock.Map[string] // a runtime hook reply or a message can carry the checkpoint
 
