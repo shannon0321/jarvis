@@ -14,7 +14,10 @@ import (
 )
 
 func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
-	for _, order := range []string{"held reply after result", "result before prompt settles", "prompt stays open", "result during reply", "loss during reply", "result after reply"} {
+	for _, order := range []string{
+		"held reply after result", "held reply before planner text", "result before prompt settles",
+		"prompt stays open", "result before usage", "split reply", "no usage", "result during reply", "loss during reply", "result after reply",
+	} {
 		t.Run(order, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -36,14 +39,16 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 				first := old.prompted(t, agent, id, "Build", "start", 0)
 				agent.update(t, runs("build", "make"))
 				agent.chunk(t, acp.UpdateAgentChunk, "Waiting for the build.")
-				agent.update(t, usageOf(100))
+				if order != "result before usage" && order != "split reply" && order != "no usage" {
+					agent.update(t, usageOf(100))
+				}
 				synctest.Wait()
 				reply := func() {
 					agent.reply(t, first.ID, map[string]any{"stopReason": acp.StopEndTurn, "usage": map[string]int{"totalTokens": 100}})
 					synctest.Wait()
 				}
 				switch order {
-				case "held reply after result":
+				case "held reply after result", "held reply before planner text":
 					time.Sleep(wakeQuiet)
 					old.wantIdle(t, id, "while the build runs")
 				case "result during reply", "loss during reply":
@@ -59,6 +64,20 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 				switch order {
 				case "held reply after result", "result before prompt settles":
 					reply()
+				case "held reply before planner text":
+					finish = make(chan struct{})
+					reply()
+				case "result before usage":
+					agent.update(t, usageOf(100))
+				case "split reply":
+					agent.chunk(t, acp.UpdateAgentChunk, " I will report back.")
+					agent.update(t, usageOf(100))
+					reply()
+				case "no usage":
+					idleFor(wakeSilence)
+					old.wantIdle(t, id, "after silence without usage")
+					moveAfterWake(t, old, next, id, agent, turnUnobserved)
+					return
 				case "result during reply":
 					close(finish)
 				case "loss during reply":
@@ -77,6 +96,12 @@ func TestBackgroundResultHoldsHandoffUntilThePlannerRuns(t *testing.T) {
 					t.Fatalf("handoff before planner: release=%v, stopped=%v", err, stopped(agent))
 				}
 				old.wantWorking(t, id, "waiting for the planner", proto.TurnPhaseThinking)
+				if order == "held reply before planner text" {
+					agent.chunk(t, acp.UpdateAgentChunk, "Result: ")
+					synctest.Wait()
+					close(finish)
+					old.wantWorking(t, id, "mid-reply", proto.TurnPhaseResponding)
+				}
 				agent.chunk(t, acp.UpdateAgentChunk, "The build failed.")
 				agent.update(t, usageOf(140))
 				time.Sleep(wakeQuiet)
@@ -113,7 +138,7 @@ func moveAfterWake(t *testing.T, old, next *fixture, id string, agent *fakeAgent
 }
 
 func TestBackgroundResultDuringDrain(t *testing.T) {
-	for _, outcome := range []string{"owner", "owner before planner", "cancel", "server loss", "silence", "tool", "another result"} {
+	for _, outcome := range []string{"owner", "owner before planner", "refused owner", "cancel", "server loss", "silence", "tool", "another result"} {
 		t.Run(outcome, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -164,6 +189,17 @@ func TestBackgroundResultDuringDrain(t *testing.T) {
 					if ends := old.host.of(proto.EventTurnEnded); len(ends) != 2 {
 						t.Fatalf("turn ends = %s", ends)
 					}
+				case "refused owner":
+					send := old.call(t, "session.send", id, map[string]any{"text": "What passed?", "client_msg_id": "owner"})
+					second := agent.expect(t, acp.MethodSessionPrompt)
+					agent.chunk(t, acp.UpdateAgentChunk, "Tests passed.")
+					agent.update(t, usageOf(140))
+					agent.fail(t, second.ID, acp.CodeInternal, "the model is busy")
+					if err := send.wait(t); err == nil {
+						t.Fatal("refused input was reported applied")
+					}
+					old.wantWorking(t, id, "after refusal", proto.TurnPhaseThinking)
+					reply()
 				case "cancel":
 					if err := old.call(t, "session.interrupt", id, nil).wait(t); err != nil {
 						t.Fatal(err)
@@ -231,5 +267,31 @@ func TestOnlyThePromptHeldForThisWakeCanEndItsReply(t *testing.T) {
 		old.wantWorking(t, id, "after the earlier reply", proto.TurnPhaseResponding)
 		agent.reply(t, second.ID, map[string]any{"stopReason": acp.StopEndTurn})
 		old.wantIdle(t, id, "after the matching reply")
+	})
+}
+
+func TestBackgroundResultCannotAcknowledgeUnappliedInput(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		old := newFixture(t, nil)
+		defer old.close()
+		id, agent := old.started(t, nil)
+		first := old.prompted(t, agent, id, "Build", "start", 0)
+		agent.update(t, runs("build", "make"))
+		agent.chunk(t, acp.UpdateAgentChunk, "Building.")
+		agent.update(t, usageOf(100))
+		time.Sleep(wakeQuiet)
+		old.wantIdle(t, id, "during build")
+		send := old.call(t, "session.send", id, map[string]any{"text": "What passed?", "client_msg_id": "owner"})
+		second := agent.expect(t, acp.MethodSessionPrompt)
+		agent.update(t, call(acp.UpdateToolCallUpdate, "build", acp.ToolCompleted))
+		agent.fail(t, second.ID, acp.CodeInternal, "the model is busy")
+		if err := send.wait(t); err == nil {
+			t.Fatal("background result acknowledged a refused prompt")
+		}
+		old.wantWorking(t, id, "after refusal", proto.TurnPhaseThinking)
+		agent.chunk(t, acp.UpdateAgentChunk, "Built.")
+		agent.reply(t, first.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		old.wantIdle(t, id, "completed after refusal")
 	})
 }

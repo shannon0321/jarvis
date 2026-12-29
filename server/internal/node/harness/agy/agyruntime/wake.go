@@ -61,7 +61,7 @@ func (r *Runtime) wakeLocked(s *row, n *native, prompt *turn, result, planner bo
 // CLI can answer a held prompt before its last text has a usage report.
 func (r *Runtime) wakeDoneLocked(id string, w *turn) bool {
 	work := r.liveLocked(id)
-	return (w.generation == usageReported || w.open) &&
+	return (w.generation == usageReported || w.open && w.generation != awaitingPlanner) &&
 		!work.runsInFront(w.calls) && len(work.children) == 0 && !r.hasPendingInteractionLocked(id)
 }
 
@@ -166,20 +166,12 @@ func (r *Runtime) answeredWakeLocked(id string, t *turn, resp acp.PromptResponse
 	return r.endWakeLocked(id, resp.StopReason == acp.StopCancelled, failure)
 }
 
-// resumeWakeLocked gives the work a refused prompt's turn had taken over back to the turn of the CLI's own, which
-// goes on: the CLI did not take the message. s is the session's row with that input retired.
-func (r *Runtime) resumeWakeLocked(s *row, refused *turn) {
-	wake := refused.took
-	wake.calls, wake.generation = refused.calls, refused.generation
-	wake.silent.Reset(wakeSilence)
-	r.wakes[s.SessionID] = wake
-	s.showWake(wake)
-}
-
 func (s *row) showWake(wake *turn) {
 	s.Status, s.WokeByTask = proto.StatusWorking, true
 	phase := proto.TurnPhaseThinking
-	if len(wake.calls) != 0 {
+	if wake.open {
+		phase = proto.TurnPhaseResponding
+	} else if len(wake.calls) != 0 {
 		phase = proto.TurnPhaseExecuting
 	}
 	s.SetTurnPhase(phase, "")

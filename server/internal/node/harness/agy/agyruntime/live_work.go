@@ -517,10 +517,11 @@ func (w *liveWork) runsInFront(calls map[string]bool) bool {
 	return false
 }
 
-// holdsPrompt reports that all the CLI still runs is behind the agent: timers
-// and background commands. It keeps a prompt open for them after its reply.
-func (w *liveWork) holdsPrompt() bool {
-	held := false
+// holdsPromptLocked reports that only detached work or its result is
+// keeping the prompt open after the model's reply.
+func (r *Runtime) holdsPromptLocked(id string) bool {
+	w := r.liveLocked(id)
+	held := r.wakes[id] != nil
 	for _, call := range w.calls {
 		if call.status == acp.ToolCompleted || call.status == acp.ToolFailed {
 			continue
