@@ -138,10 +138,11 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, block
       onKeyDown={key}
       className={cx(
         "group/row relative z-[1] flex w-full flex-col rounded-control px-3 text-[14px] leading-[1.43] text-ink select-none transition-[background-color,box-shadow,color] duration-150",
-        dense ? "py-1.5 [&+[data-panel-row]]:mt-px" : "py-2 [&+[data-panel-row]]:mt-1",
+        dense || saved ? "py-1.5" : "py-2",
+        dense ? "[&+[data-panel-row]]:mt-px" : "[&+[data-panel-row]]:mt-1",
         "focus-ring focus-ring-inset",
         row.current && "bg-side-on data-[glide]:bg-transparent",
-        saved && "min-h-11 justify-center",
+        saved && "min-h-8 pointer-coarse:min-h-11 justify-center",
         ariaOff || frozen ? "cursor-not-allowed" : "cursor-pointer",
         ariaOff && "opacity-50",
       )}

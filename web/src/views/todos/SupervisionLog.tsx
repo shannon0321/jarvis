@@ -86,7 +86,7 @@ function Reviewer({ by }: { by: Checker }) {
   const name = useCheckerName(by);
   const label = t("todos.verdict_from_conversation", { title: name });
   const to = sideConversationRoute(conversation);
-  const style = "ml-9 inline-flex min-h-11 items-center text-left text-label text-link [overflow-wrap:anywhere]";
+  const style = "ml-9 inline-flex min-h-8 pointer-coarse:min-h-11 items-center text-left text-label text-link [overflow-wrap:anywhere]";
   if (agent) return <button type="button" className={style} onClick={() => openAgentBeside(agent.machine_id, agent.session_id)}>{label}</button>;
   if (to) return <a href={href(to)} onClick={(e) => onLinkClick(e, to)} className={style}>{label}</a>;
   return <span className="ml-9 text-label text-ink-3">{label}</span>;

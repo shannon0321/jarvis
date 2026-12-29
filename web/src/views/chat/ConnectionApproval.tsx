@@ -42,8 +42,8 @@ export function ConnectionApproval({ ix }: { ix: Interaction }) {
   }
   return <InteractionCardFrame title={t("connections.title", { name: c.name })} kicker={t("connections.kicker")}
     cardKeys={keys} tapGuard={guard} busy={sent} footer={<>
-      <Button tone="quiet" className="min-h-11" disabled={disabled} onClick={() => submit(false)}>{t("connections.cancel")}</Button>
-      <Button testId="connection-confirm" className="min-h-11" tone={c.action === "revoke" ? "danger" : "primary"}
+      <Button tone="quiet" disabled={disabled} onClick={() => submit(false)}>{t("connections.cancel")}</Button>
+      <Button testId="connection-confirm" tone={c.action === "revoke" ? "danger" : "primary"}
         disabled={disabled || (c.credential === "choice" && !choice)} onClick={() => submit(true)}>
         {t(`connections.action_${c.action}`)}
       </Button>
@@ -60,7 +60,7 @@ export function ConnectionApproval({ ix }: { ix: Interaction }) {
         {c.credential && <><dt className="text-ink-2">{t("connections.access")}</dt>
           <dd>{t(c.credential === "new" ? "connections.new" : c.credential === "choice" ? "connections.choose" : "connections.reuse")}</dd></>}
       </dl>
-      {c.choices?.map((v) => <label key={v.digest} className="flex min-h-11 cursor-pointer items-center gap-2">
+      {c.choices?.map((v) => <label key={v.digest} className="flex min-h-8 pointer-coarse:min-h-11 cursor-pointer items-center gap-2">
         <input type="radio" name={ix.id} checked={choice === v.digest} onChange={() => choose(v.digest)} />
         {t("connections.candidate", { hint: v.hint, date: formatDate(v.created, { dateStyle: "medium", timeStyle: "short" }) })}
       </label>)}
@@ -129,8 +129,8 @@ function Handoff({ state, path, close, copy }: { state: string; path: string; cl
     copying.current = false;
   }
   return <Dialog open onClose={close} title={t(handoff ? "connections.secure" : "connections.status")} footer={<>
-    <Button className="min-h-11" onClick={close}>{t(handoff ? "connections.destroy" : "connections.close")}</Button>
-    {handoff && <Button testId="connection-copy" tone="primary" className="min-h-11" icon="copy" onClick={() => void take()}>{t("connections.copy")}</Button>}
+    <Button onClick={close}>{t(handoff ? "connections.destroy" : "connections.close")}</Button>
+    {handoff && <Button testId="connection-copy" tone="primary" icon="copy" onClick={() => void take()}>{t("connections.copy")}</Button>}
   </>}>
     <div className="space-y-3 text-meta leading-relaxed text-ink" data-connection-result={state}>
       <p role="status">{t(`connections.result_${state}`)}</p>

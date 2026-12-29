@@ -35,7 +35,7 @@ const VALID_REF = /^[^/\\\x00]+$/;
 
 // A receipt's first line, and the thin rail that holds what it folds: the text under it starts where the line's words do.
 const HEAD = "-ml-2 flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-control px-2 py-1 text-left";
-const TOGGLE = cx(HEAD, "group -my-1.5 min-h-11 pointer-coarse:my-0 cursor-pointer select-none transition-colors duration-(--dur-touch) hover:bg-hover");
+const TOGGLE = cx(HEAD, "group pointer-coarse:min-h-11 cursor-pointer select-none transition-colors duration-(--dur-touch) hover:bg-hover");
 const LABEL = "shrink-0 text-label font-medium text-ink-2 transition-colors duration-(--dur-touch) group-hover:text-ink";
 const RAIL = "ml-[6px] border-l border-tool-rail pl-[14px]";
 const BODY = "text-meta leading-[1.55] text-ink-2 [overflow-wrap:anywhere]";

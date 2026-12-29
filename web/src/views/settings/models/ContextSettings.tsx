@@ -73,7 +73,7 @@ export function ContextSettings({ manager, config, names, launchers, onChanged }
   const name = names.read(target.launcher, model, target.effort);
   return (
     <section className="mt-2 rounded-card bg-surface shadow-card" data-context-settings>
-      <button type="button" className="flex min-h-11 w-full items-center justify-between gap-2 rounded-card px-4 text-meta font-medium text-ink hover:bg-hover"
+      <button type="button" className="flex h-8 pointer-coarse:min-h-11 w-full items-center justify-between gap-2 rounded-card px-4 text-meta font-medium text-ink hover:bg-hover"
         aria-expanded={open} onClick={() => setOpen(!open)}>
         {t("context-policy.settings")}
         <Chevron open={open} size={12} />
@@ -118,7 +118,7 @@ function EditContext({ target, options, onChanged }: { target: Target; options: 
       {(problem || error) && <p role="alert" className="mt-2 text-label text-red">{problem || error}</p>}
       <div className="mt-3 flex items-center justify-between gap-3">
         <p className="text-submeta text-ink-2">{t("context-policy.future")}</p>
-        <Button tone="primary" className="min-h-11 shrink-0" disabled={Boolean(problem) || samePolicy(policy, target.saved)} busy={busy} onClick={() => void save()}>{t("common.save")}</Button>
+        <Button tone="primary" disabled={Boolean(problem) || samePolicy(policy, target.saved)} busy={busy} onClick={() => void save()}>{t("common.save")}</Button>
       </div>
     </fieldset>
   );

@@ -187,7 +187,10 @@ export function OpenRow({ id, open, onToggle, lead, title, chips, sub, trailing,
     <li data-wiring-row={id}>
       <div className="flex min-w-0 items-center">
         <button type="button" aria-expanded={open} onClick={onToggle}
-          className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 px-4 py-2 text-left transition-colors duration-(--dur-touch) hover:bg-hover active:bg-hover-2 focus-ring-inset">
+          className={cx(
+            "flex min-w-0 flex-1 items-center gap-2.5 px-4 text-left transition-colors duration-(--dur-touch) hover:bg-hover active:bg-hover-2 focus-ring-inset pointer-coarse:min-h-11",
+            sub ? "min-h-11 py-2" : "min-h-8 py-1",
+          )}>
           {lead !== undefined && <span className="flex w-3 shrink-0 justify-center">{lead}</span>}
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">

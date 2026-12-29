@@ -352,7 +352,7 @@ export function TaskEditor({
             {!isAgent && draft.repeat !== "once" && (
               <details className="mb-3">
                 <summary className="cursor-pointer">{t("assistant-taskeditor.continuity")}</summary>
-                <label className="mt-2 flex min-h-11 items-center gap-2">
+                <label className="mt-2 flex min-h-8 pointer-coarse:min-h-11 items-center gap-2">
                   <input
                     type="checkbox"
                     checked={Boolean(draft.fresh_each_run)}

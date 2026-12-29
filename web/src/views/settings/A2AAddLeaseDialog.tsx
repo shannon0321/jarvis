@@ -12,7 +12,7 @@ import { a2aErrorCode, a2aErrorText, createA2APeer, leaseEndpoints, leaseScope }
 import type { A2APeer, A2ATrustZone } from "../../lib/types";
 import { Button, copyText, cx, Dialog, IconButton, SECRET_INPUT } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
-import { A2A_INPUT, Field } from "./A2AFormParts";
+import { A2A_INPUT, A2A_TEXT_INPUT, Field } from "./A2AFormParts";
 
 const PEER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const ZONES: A2ATrustZone[] = ["paired", "external"];
@@ -102,14 +102,14 @@ export function A2AAddLeaseDialog({ open, onClose, onSaved, peer: existing }: {
           <form className="flex flex-col gap-3" onSubmit={(e) => void add(e)}>
             <p className="text-meta text-ink-2">{t("outbox.a2a_lease_intro")}</p>
             <Field label={t("outbox.a2a_std_id")} hint={t("outbox.a2a_std_id_hint")}>
-              <input className={cx(A2A_INPUT, "font-mono")} autoComplete="off" spellCheck={false} required maxLength={64} value={id}
+              <input className={cx(A2A_TEXT_INPUT, "font-mono")} autoComplete="off" spellCheck={false} required maxLength={64} value={id}
                 onChange={(e) => setId(e.target.value)} aria-invalid={id !== "" && !idOK} />
             </Field>
             <Field label={t("outbox.a2a_std_name")}>
-              <input className={A2A_INPUT} required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+              <input className={A2A_TEXT_INPUT} required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
             <Field label={t("outbox.a2a_lease_description")}>
-              <input className={A2A_INPUT} maxLength={280} value={description} onChange={(e) => setDescription(e.target.value)} />
+              <input className={A2A_TEXT_INPUT} maxLength={280} value={description} onChange={(e) => setDescription(e.target.value)} />
             </Field>
             <Field label={t("outbox.a2a_zone")} hint={t("outbox.a2a_zone_hint")}>
               <Select className="w-full" value={zone} onChange={(v) => setZone(v as A2ATrustZone)}
@@ -138,7 +138,7 @@ function IssueStep({ peer, fresh, token, issued, busy, onIssue, onCopy, onHide }
       {token ? (
         <div className="flex flex-col gap-2 rounded-control bg-inset p-2.5" data-a2a-lease-token="shown">
           <p role="status" className="text-meta text-ink-2">{t("outbox.a2a_lease_once")}</p>
-          <input className={cx(A2A_INPUT, "font-mono")} type="password" readOnly value={token} autoComplete="off"
+          <input className={cx(A2A_TEXT_INPUT, "font-mono")} type="password" readOnly value={token} autoComplete="off"
             aria-label={t("outbox.a2a_lease_token")} {...SECRET_INPUT} />
           <div className="flex flex-wrap gap-2">
             <Button tone="primary" icon="copy" busy={busy} onClick={onCopy}>{t("outbox.a2a_lease_copy")}</Button>

@@ -55,8 +55,8 @@ export function UnderlineTabs<K extends string = string>({
 }) {
   const tabSize =
     size === "xs"
-      ? "gap-1 py-1.5 text-submeta leading-none"
-      : "gap-1.5 py-2 text-label leading-none";
+      ? "h-7 gap-1 text-submeta leading-none"
+      : "h-8 gap-1.5 text-label leading-none";
 
   const { onKeyDown, radio } = radios(items, value, onChange);
   const ref = useRef<HTMLDivElement>(null);
@@ -86,7 +86,7 @@ export function UnderlineTabs<K extends string = string>({
             key={item.key}
             {...radio(i)}
             className={cx(
-              "touch-hit relative inline-flex shrink-0 items-center whitespace-nowrap transition-colors outline-none focus-visible:text-ink max-sm:min-h-11 max-sm:flex-wrap max-sm:content-end",
+              "relative inline-flex shrink-0 items-center justify-center whitespace-nowrap transition-colors outline-none focus-visible:text-ink pointer-coarse:min-h-11 pointer-coarse:min-w-11",
               tabSize,
               selected
                 ? "font-medium text-ink"

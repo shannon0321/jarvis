@@ -57,7 +57,7 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
     }
   };
 
-  const field = "flex min-h-11 items-center gap-2 rounded-control bg-inset px-3 shadow-hairline focus-within:shadow-[0_0_0_1px_var(--line-strong)]";
+  const field = "flex h-8 pointer-coarse:min-h-11 items-center gap-2 rounded-control bg-inset px-3 shadow-hairline focus-within:shadow-[0_0_0_1px_var(--line-strong)]";
   const input = "min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:font-sans placeholder:text-ink-3";
 
   if (!method) return <div className="flex min-h-full items-center justify-center bg-page"><Spinner /></div>;
@@ -69,7 +69,7 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
     setMasterError("");
     setError("");
   };
-  const option = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-control px-3 text-meta font-medium text-ink-2 enabled:hover:bg-hover enabled:hover:text-ink";
+  const option = "inline-flex h-8 pointer-coarse:min-h-11 items-center justify-center gap-1.5 rounded-control px-3 text-meta font-medium text-ink-2 enabled:hover:bg-hover enabled:hover:text-ink";
 
   return (
     <div className="flex min-h-full items-center justify-center bg-page px-5 py-10">
@@ -104,7 +104,7 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
                   className={input}
                 />
               </label>
-              <Button type="submit" tone="primary" disabled={!link.trim() || busy !== ""} aria-label={t("login.sign_in")} title={t("login.sign_in")} className="min-h-11 w-11 shrink-0 !p-0">
+              <Button type="submit" tone="primary" disabled={!link.trim() || busy !== ""} aria-label={t("login.sign_in")} title={t("login.sign_in")} className="w-8 !p-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11">
                 {busy === "link" ? <Spinner /> : <Icon name="arrowRight" size={20} />}
               </Button>
             </div>
@@ -185,7 +185,7 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
                   className={input}
                 />
               </label>
-              <Button type="submit" tone="secondary" disabled={!master.trim() || busy !== ""} className="mt-1.5 min-h-11 w-full">
+              <Button type="submit" tone="secondary" disabled={!master.trim() || busy !== ""} className="mt-1.5 w-full pointer-coarse:min-h-11">
                 {busy === "master" ? <Spinner /> : t("login.connect")}
               </Button>
             </div>

@@ -10,7 +10,7 @@ import { LookPicture, PersonaPicker } from "../assistant/PersonaPicker";
 import type { NameProblem } from "./name-rules";
 import type { Names, Picture, Refusal } from "./use-names";
 
-const FIELD = "h-10 w-full scroll-mb-20 rounded-control bg-field px-3 text-reading text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
+const FIELD = "h-8 pointer-coarse:min-h-11 w-full scroll-mb-20 rounded-control bg-field px-3 text-reading text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
 const COLUMN = "flex min-w-0 flex-1 flex-col items-center gap-3 px-5 py-5";
 
 /** What a field says is wrong with it: the refusal it was saved to, else what typing it shows. */

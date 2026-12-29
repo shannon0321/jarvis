@@ -10,7 +10,8 @@ export function ContextFields({ draft, options, onChange }: {
   onChange: (next: ContextDraft) => void;
 }) {
   const id = useId();
-  const input = "focus-ring min-h-11 w-full min-w-0 rounded-control bg-inset px-2.5 text-reading tabular-nums text-ink placeholder:text-ink-2";
+  const fieldClass = "focus-ring w-full min-w-0 rounded-control bg-inset px-2.5 text-reading tabular-nums text-ink placeholder:text-ink-2";
+  const input = cx(fieldClass, "min-h-11");
   return (
     <div className="@container/fields" data-context-fields>
       <div className="grid min-w-0 gap-3 @min-[34rem]/fields:grid-cols-2">
@@ -35,9 +36,9 @@ export function ContextFields({ draft, options, onChange }: {
                     ]} />
                 ) : (
                   <input id={field} type="text" inputMode="numeric" autoComplete="off" readOnly={!editable} aria-invalid={!valid} aria-describedby={field + "-hint"}
-                    className={cx(input, !editable && "bg-transparent px-0")} value={value} placeholder={placeholder} onChange={(e) => set(e.target.value)} />
+                    className={cx(fieldClass, "h-8 pointer-coarse:min-h-11", !editable && "bg-transparent px-0")} value={value} placeholder={placeholder} onChange={(e) => set(e.target.value)} />
                 )}
-                {value && <button type="button" className="min-h-11 min-w-11 shrink-0 rounded-control px-1 text-label whitespace-nowrap text-ink-2 hover:bg-hover"
+                {value && <button type="button" className="h-8 pointer-coarse:min-h-11 min-w-11 shrink-0 rounded-control px-1 text-label whitespace-nowrap text-ink-2 hover:bg-hover"
                   aria-label={t("context-policy.reset_field", { field: label })} onClick={() => { set(""); document.getElementById(field)?.focus(); }}>{t("context-policy.reset")}</button>}
               </div>
               <p id={field + "-hint"} className={cx("mt-1 text-submeta tabular-nums", valid ? "text-ink-2" : "text-red")}>{hint}</p>

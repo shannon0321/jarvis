@@ -36,7 +36,7 @@ export function A2APeerCard({ peer: p, open, focused, busy, onToggle, onApprove,
   return (
     <li className={cx(focused && "shadow-[inset_0_0_0_1px_var(--accent)]")} data-a2a-peer={p.id}>
       <button type="button" aria-expanded={open} onClick={onToggle}
-        className="flex min-h-11 w-full min-w-0 items-center gap-2.5 px-4 py-2 text-left transition-colors duration-(--dur-touch) hover:bg-hover active:bg-hover-2 focus-ring-inset">
+        className="flex h-8 pointer-coarse:min-h-11 w-full min-w-0 items-center gap-2.5 px-4 text-left transition-colors duration-(--dur-touch) hover:bg-hover active:bg-hover-2 focus-ring-inset">
         <span className="min-w-0 truncate text-card-title font-medium text-ink">{p.name || p.id}</span>
         <span className={cx("inline-flex h-5.5 shrink-0 items-center rounded-chip px-2 text-label leading-tight font-medium", p.enabled && review ? "bg-field text-attention" : p.enabled ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
           {t(!p.enabled ? "outbox.a2a_peer_disabled" : review ? "outbox.a2a_review_needed" : "outbox.a2a_peer_enabled")}

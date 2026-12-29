@@ -73,7 +73,7 @@ export function CloseoutLink({ supervisor }: { supervisor: TaskSupervisor }) {
   const { closing, agent, conversation } = supervisor;
   const to = closing && agent && sideConversationRoute(conversation);
   return to && conversation?.title ? <a href={href(to)} onClick={(e) => onLinkClick(e, to)}
-    className="text-link flex min-h-11 basis-full items-center text-label [overflow-wrap:anywhere]">
+    className="text-link flex min-h-8 pointer-coarse:min-h-11 basis-full items-center text-label [overflow-wrap:anywhere]">
     {t("todos.verdict_closeout_conversation", { title: conversation.title })}
   </a> : null;
 }

@@ -28,12 +28,13 @@ export function ContextChipList({ refs, onRemove }: { refs: ContextRef[]; onRemo
   // as high as the chip that takes its place, so that nothing moves when that comes
   const fallback = (
     <div className="flex flex-wrap gap-1.5 px-0.5 pt-0.5">
-      {refs.map((ref) => (
-        <span key={ref.id} className={`flex ${ref.kind === "skill" || ref.kind === "file" ? "min-h-11" : "h-7"} max-w-[280px] min-w-0 items-center gap-1.5 rounded-full bg-accent-tint pr-1 pl-2.5 text-label text-ink`}>
+      {refs.map((ref) => {
+        const tall = ref.kind === "skill" || ref.kind === "file";
+        return <span key={ref.id} className={`flex ${tall ? "h-8 pointer-coarse:min-h-11" : "h-7"} max-w-[280px] min-w-0 items-center gap-1.5 rounded-full bg-accent-tint pr-1 pl-2.5 text-label text-ink`}>
           <span className="truncate">{ref.title || ref.text}</span>
-          <button type="button" className="touch-hit flex size-5 shrink-0 items-center justify-center text-ink-3" aria-label={t("link-contextchips.remove_label")} onClick={() => onRemove(ref.id)}><Icon name="x" size={11} /></button>
-        </span>
-      ))}
+          <button type="button" className={`touch-hit flex ${tall ? "size-7 pointer-coarse:size-11" : "size-5"} shrink-0 items-center justify-center text-ink-3`} aria-label={t("link-contextchips.remove_label")} onClick={() => onRemove(ref.id)}><Icon name="x" size={11} /></button>
+        </span>;
+      })}
     </div>
   );
   return (

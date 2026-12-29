@@ -69,17 +69,17 @@ export function PasswordLogin({ method, notice, busy, disabled, onBusy, onDone }
 
   return (
     <form onSubmit={submit} aria-label={label} className="rounded-card bg-surface p-2 shadow-card">
-      <div className="flex min-h-12 items-center gap-2 rounded-control bg-inset pl-3 pr-1 shadow-hairline focus-within:ring-1 focus-within:ring-line-strong">
+      <div className="flex items-center gap-2 rounded-control bg-inset pl-3 pr-1 shadow-hairline focus-within:ring-1 focus-within:ring-line-strong">
         <Icon name="lock" size={17} className="shrink-0 text-ink-2" />
         <input autoFocus type={visible ? "text" : "password"} value={password}
           onChange={(e) => { setPassword(e.target.value); setError(""); }}
           aria-label={label} aria-describedby="login-password-error" placeholder={label}
           autoComplete="current-password" autoCapitalize="off" spellCheck={false} readOnly={busy}
-          className="min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-3" />
-        <IconButton icon={visible ? "eyeOff" : "eye"} size={44} iconSize={18} disabled={busy}
+          className="h-8 pointer-coarse:min-h-11 min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-3" />
+        <IconButton icon={visible ? "eyeOff" : "eye"} iconSize={18} className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={busy}
           label={t(visible ? "login.hide_password" : "login.show_password")} onClick={() => setVisible(!visible)} />
       </div>
-      <Button type="submit" tone="primary" busy={busy} disabled={disabled || !password || seconds > 0} className="mt-2 min-h-11 w-full">
+      <Button type="submit" tone="primary" busy={busy} disabled={disabled || !password || seconds > 0} className="mt-2 w-full">
         {t(admin ? "login.password_sign_in" : "login.sign_in")}
       </Button>
       <p role="alert" id="login-password-error" className="mt-2 px-2 pb-1 text-center text-meta leading-relaxed text-red empty:hidden">

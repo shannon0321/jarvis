@@ -36,7 +36,7 @@ function LocationRow({ label, value, onOpen, children }: {
       <dd className="flex min-w-0 flex-1 items-center justify-end gap-2 text-right text-ink [overflow-wrap:anywhere]" title={value}>
         {onOpen ? (
           <button type="button" data-rail-stop onClick={onOpen}
-            className="flex min-h-11 min-w-0 flex-1 items-center justify-end gap-1 rounded-control py-1.5 text-right hover:bg-hover focus-ring-inset">
+            className="flex min-h-8 pointer-coarse:min-h-11 min-w-0 flex-1 items-center justify-end gap-1 rounded-control py-1.5 text-right hover:bg-hover focus-ring-inset">
             <span>{value}</span>
             <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
           </button>

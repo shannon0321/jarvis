@@ -16,7 +16,7 @@ export function StartContext({ context }: { context: ReturnType<typeof useStartC
   });
   return (
     <div className="border-b border-line text-label">
-      <button type="button" data-start-context aria-expanded={open} className="flex min-h-11 w-full items-center justify-between gap-2 px-3.5 text-left text-ink-2 focus-ring-inset hover:bg-hover" onClick={() => setOpen(!open)}>
+      <button type="button" data-start-context aria-expanded={open} className="flex h-8 pointer-coarse:min-h-11 w-full items-center justify-between gap-2 px-3.5 text-left text-ink-2 focus-ring-inset hover:bg-hover" onClick={() => setOpen(!open)}>
         <span className="min-w-0 truncate tabular-nums">{t("context-policy.summary", { window, compact })}</span>
         <Chevron open={open} size={12} />
       </button>

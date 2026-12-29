@@ -42,7 +42,7 @@ export function WriteIn({ value, onChange, onEnter, placeholder, label, disabled
   // laid out as the option rows over it (Choice): mark and words stand where theirs do, and the field fills the row, so the
   // whole row takes a finger. Off, it dims as they do, unless it holds the answer that is on its way.
   return (
-    <label data-written={written || undefined} className={cx("-mx-2 flex items-start gap-2 rounded-control px-2 py-1.5 max-sm:min-h-11 max-sm:py-3 transition-colors focus-within:bg-hover hover:bg-hover", !written && "has-[:disabled]:pointer-events-none has-[:disabled]:opacity-40")}>
+    <label data-written={written || undefined} className={cx("-mx-2 flex min-h-8 items-start gap-2 rounded-control px-2 py-1.5 pointer-coarse:min-h-11 pointer-coarse:py-3 transition-colors focus-within:bg-hover hover:bg-hover", !written && "has-[:disabled]:pointer-events-none has-[:disabled]:opacity-40")}>
       {hint !== undefined && numbered ? <KeyMark n={hint} on={written} tick /> : <>
         {hint !== undefined && <DigitHint n={hint} />}
         <span aria-hidden className="size-3.5 shrink-0" />
@@ -63,7 +63,7 @@ export function WriteIn({ value, onChange, onEnter, placeholder, label, disabled
         // focused in a box that scrolls, it lands clear of the card's sticky answer row below and of a sticky title
         // above (the assistant's Pending tray), rather than under either; also as the keyboard comes up (useFieldInView)
         // A finger's screen sets 16 px in a field (styles.css): the words that only say what it is stay as small as the options'
-        className="-my-1.5 min-w-0 flex-1 scroll-my-14 bg-transparent py-1.5 text-meta leading-snug text-ink outline-none placeholder:text-meta placeholder:text-ink-3 max-sm:-my-3 max-sm:pt-2.5 max-sm:pb-3.5 max-sm:leading-5"
+        className="-my-1.5 min-w-0 flex-1 scroll-my-14 bg-transparent py-1.5 text-meta leading-snug text-ink outline-none placeholder:text-meta placeholder:text-ink-3 pointer-coarse:-my-3 pointer-coarse:pt-2.5 pointer-coarse:pb-3.5 pointer-coarse:leading-5"
       />
     </label>
   );

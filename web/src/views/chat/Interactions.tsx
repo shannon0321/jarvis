@@ -42,7 +42,7 @@ function DockedInteraction({ ix, compact }: { ix: Interaction; compact: boolean 
         onClick={() => setMinimized((value) => !value)}
         className={cx(
           "touch-hit flex items-center rounded-card text-ink-2 transition-colors hover:bg-hover hover:text-ink",
-          minimized ? "min-h-11 w-full gap-2 bg-surface px-3 text-left shadow-card"
+          minimized ? "h-8 pointer-coarse:min-h-11 w-full gap-2 bg-surface px-3 text-left shadow-card"
             : "absolute end-2 top-1 z-10 size-11 justify-center",
         )}
       >

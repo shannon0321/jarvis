@@ -68,7 +68,8 @@ export function LauncherRow({
         disabled={frozen}
         onClick={onToggle}
         className={cx(
-          "relative z-[1] flex min-h-11 w-full items-center gap-2 rounded-control px-3 py-2 text-left transition-colors duration-150 hover:bg-hover-2 focus-ring-inset",
+          "relative z-[1] flex w-full items-center gap-2 rounded-control px-3 text-left pointer-coarse:min-h-11 transition-colors duration-150 hover:bg-hover-2 focus-ring-inset",
+          detail || p.idNote || quota ? "min-h-11 py-2" : "h-8",
           why && "text-ink-3",
           frozen && "cursor-not-allowed opacity-50",
         )}

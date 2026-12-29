@@ -17,12 +17,12 @@ export function CloseBlockedAgent({ ix, disabled }: { ix: Interaction; disabled:
     setClosing(false);
     setConfirming(false);
   };
-  if (!confirming) return <Button className="min-h-11" disabled={disabled} onClick={() => setConfirming(true)}>{t("chat-interactions.close_agent")}</Button>;
+  if (!confirming) return <Button className="pointer-coarse:min-h-11" disabled={disabled} onClick={() => setConfirming(true)}>{t("chat-interactions.close_agent")}</Button>;
   return <div className="flex min-w-0 flex-col gap-2">
     <p className="text-ink-2">{t("chat-interactions.close_agent_hint")}</p>
     <div className="flex flex-wrap gap-2">
-      <Button className="min-h-11" disabled={disabled || closing} onClick={() => setConfirming(false)}>{t("chat-interactions.close_agent_cancel")}</Button>
-      <Button className="min-h-11" tone="danger" busy={closing} disabled={disabled || closing} onClick={() => void close()}>{t("chat-interactions.close_agent_confirm")}</Button>
+      <Button className="pointer-coarse:min-h-11" disabled={disabled || closing} onClick={() => setConfirming(false)}>{t("chat-interactions.close_agent_cancel")}</Button>
+      <Button tone="danger" className="pointer-coarse:min-h-11" busy={closing} disabled={disabled || closing} onClick={() => void close()}>{t("chat-interactions.close_agent_confirm")}</Button>
     </div>
   </div>;
 }

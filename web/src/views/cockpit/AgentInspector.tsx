@@ -401,7 +401,7 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
             type="button"
             data-inspector-phone-task
             onClick={() => turnColumn(task)}
-            className="touch-hit flex min-h-11 w-full items-center gap-2 rounded-control px-2 text-left text-meta text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-ring-inset"
+            className="flex h-8 pointer-coarse:min-h-11 w-full items-center gap-2 rounded-control px-2 text-left text-meta text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-ring-inset"
           >
             <Icon name="todo" size={14} className="shrink-0 text-ink-3" />
             <span className="min-w-0 flex-1 truncate">{t("chat-sessionoverview.open_task", { title: task.title || t("assistant-tasks.task_fallback") })}</span>

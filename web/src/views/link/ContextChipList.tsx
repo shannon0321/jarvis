@@ -39,7 +39,7 @@ export function ContextChipList({ refs, onRemove }: { refs: ContextRef[]; onRemo
             key={r.id}
             title={agent ? r.title : tip}
             data-context-agent={agent && `${agent.mid}/${agent.sid}`}
-            className={`flex ${tall ? "min-h-11 max-w-full" : "h-7 max-w-[280px]"} min-w-0 items-center gap-1.5 rounded-full bg-accent-tint pr-1 pl-2.5 ${agent ? "text-meta" : "text-label"} text-ink`}
+            className={`flex ${tall ? "h-8 max-w-full pointer-coarse:min-h-11" : "h-7 max-w-[280px]"} min-w-0 items-center gap-1.5 rounded-full bg-accent-tint pr-1 pl-2.5 ${agent ? "text-meta" : "text-label"} text-ink`}
             style={agent ? undefined : { animation: `pop-in 180ms ${EASE} both` }}
           >
             {agent ? <AgentWord {...agent} title={r.title} /> : <>
@@ -52,7 +52,7 @@ export function ContextChipList({ refs, onRemove }: { refs: ContextRef[]; onRemo
               aria-label={t("link-contextchips.remove_label")}
               title={t("link-contextchips.remove")}
               onClick={() => onRemove(r.id)}
-              className={`touch-hit flex ${tall ? "size-11" : "size-5"} shrink-0 items-center justify-center rounded-full text-ink-3 focus-ring-inset transition-colors duration-(--dur-touch) hover:text-ink`}
+              className={`touch-hit flex ${tall ? "size-7 pointer-coarse:size-11" : "size-5"} shrink-0 items-center justify-center rounded-full text-ink-3 focus-ring-inset transition-colors duration-(--dur-touch) hover:text-ink`}
             >
               <Icon name="x" size={11} />
             </button>

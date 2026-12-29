@@ -74,7 +74,7 @@ export function ExtensionCandidates({ setting, draft, providers, busy, problem, 
       </>}
     </fieldset>
     {setting.requested.length ? <details className="border-t border-line px-3">
-      <summary className="min-h-11 content-center cursor-pointer text-label font-medium text-ink">{t("settings-modelconfiguration.candidate_requested", { count: setting.requested.length })}</summary>
+      <summary className="min-h-8 pointer-coarse:min-h-11 content-center cursor-pointer text-label font-medium text-ink">{t("settings-modelconfiguration.candidate_requested", { count: setting.requested.length })}</summary>
       <div className="divide-y divide-line">{setting.requested.map((chain) => <section key={JSON.stringify(chain.models.map((c) => c.model))} className="space-y-1.5 py-2.5">
         <p className="text-label text-ink-3"><time dateTime={chain.last_used}>{t("settings-modelconfiguration.candidate_last", { time: formatDate(chain.last_used, { dateStyle: "medium", timeStyle: "short" }) })}</time></p>
         <ol className="list-decimal space-y-1.5 pl-5 text-label text-ink-2">{chain.models.map((c, i) => <li key={i} className="break-words [overflow-wrap:anywhere]">

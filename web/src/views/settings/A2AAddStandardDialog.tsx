@@ -22,7 +22,7 @@ import { Button, cx, Dialog, SECRET_INPUT } from "../../ui/atoms";
 import { ErrorNotice, Notice, type NoticeProps } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { A2AChip } from "../../ui/A2ABadges";
-import { A2A_INPUT, Field } from "./A2AFormParts";
+import { A2A_INPUT, A2A_TEXT_INPUT, Field } from "./A2AFormParts";
 
 const PEER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const EGRESS: A2AEgressPolicy[] = ["public_only", "allow_private", "allow_loopback"];
@@ -204,7 +204,7 @@ export function A2AAddStandardDialog({ open, onClose, onSaved }: { open: boolean
         {step === "url" && (
           <form className="flex flex-col gap-3" onSubmit={(e: FormEvent) => { e.preventDefault(); if (url.trim() && !busy) void discover(false); }}>
             <Field label={t("outbox.a2a_std_url")} hint={t("outbox.a2a_std_url_hint")}>
-              <input className={A2A_INPUT} type="url" inputMode="url" autoComplete="off" spellCheck={false} required value={url}
+              <input className={A2A_TEXT_INPUT} type="url" inputMode="url" autoComplete="off" spellCheck={false} required value={url}
                 placeholder="https://agent.example.com" onChange={(e) => setUrl(e.target.value)} />
             </Field>
             <Field label={t("outbox.a2a_std_egress")}>
@@ -216,7 +216,7 @@ export function A2AAddStandardDialog({ open, onClose, onSaved }: { open: boolean
                 options={JWS_MODES.map((m) => ({ value: m, label: t(`outbox.a2a_jws_mode_${m}`) }))} />
             </Field>
             <Field label={t("outbox.a2a_std_pin")} hint={t("outbox.a2a_std_pin_hint")}>
-              <input className={cx(A2A_INPUT, "font-mono")} autoComplete="off" spellCheck={false} value={pin} maxLength={128} onChange={(e) => setPin(e.target.value)} />
+              <input className={cx(A2A_TEXT_INPUT, "font-mono")} autoComplete="off" spellCheck={false} value={pin} maxLength={128} onChange={(e) => setPin(e.target.value)} />
             </Field>
           </form>
         )}
@@ -224,11 +224,11 @@ export function A2AAddStandardDialog({ open, onClose, onSaved }: { open: boolean
         {step === "setup" && discovery && (
           <div className="flex flex-col gap-3">
             <Field label={t("outbox.a2a_std_id")} hint={t("outbox.a2a_std_id_hint")}>
-              <input className={cx(A2A_INPUT, "font-mono")} autoComplete="off" spellCheck={false} required maxLength={64} value={id}
+              <input className={cx(A2A_TEXT_INPUT, "font-mono")} autoComplete="off" spellCheck={false} required maxLength={64} value={id}
                 disabled={peer !== null} onChange={(e) => setId(e.target.value)} aria-invalid={id !== "" && !idOK} />
             </Field>
             <Field label={t("outbox.a2a_std_name")}>
-              <input className={A2A_INPUT} maxLength={80} value={name} disabled={peer !== null} onChange={(e) => setName(e.target.value)} />
+              <input className={A2A_TEXT_INPUT} maxLength={80} value={name} disabled={peer !== null} onChange={(e) => setName(e.target.value)} />
             </Field>
             <Field label={t("outbox.a2a_zone")} hint={t("outbox.a2a_zone_hint")}>
               <Select className="w-full" value={zone} disabled={peer !== null} onChange={(v) => setZone(v as A2ATrustZone)}
@@ -393,13 +393,13 @@ function CredentialFields({ scheme, kind, draft, saved, host, confirmed, disable
   const title = schemeName(scheme);
   const secret = (field: keyof A2ACredentialDraft, label: string) => (
     <Field label={label}>
-      <input className={cx(A2A_INPUT, "font-mono")} type="password" autoComplete="new-password" value={draft?.[field] ?? ""} disabled={disabled}
+      <input className={cx(A2A_TEXT_INPUT, "font-mono")} type="password" autoComplete="new-password" value={draft?.[field] ?? ""} disabled={disabled}
         data-a2a-secret={field} onChange={(e) => onDraft({ [field]: e.target.value })} {...SECRET_INPUT} />
     </Field>
   );
   const plain = (field: keyof A2ACredentialDraft, label: string, hint?: string) => (
     <Field label={label} hint={hint}>
-      <input className={A2A_INPUT} autoComplete="off" spellCheck={false} value={draft?.[field] ?? ""} disabled={disabled}
+      <input className={A2A_TEXT_INPUT} autoComplete="off" spellCheck={false} value={draft?.[field] ?? ""} disabled={disabled}
         data-a2a-field={field} onChange={(e) => onDraft({ [field]: e.target.value })} />
     </Field>
   );
@@ -430,7 +430,7 @@ function CredentialFields({ scheme, kind, draft, saved, host, confirmed, disable
           )}
           {host !== undefined && (
             <Caution data-a2a-token-url={host} message={t("outbox.a2a_cred_token_url_unconfirmed")}
-              description={<label className="flex min-h-11 items-center gap-2 text-meta text-ink">
+              description={<label className="flex min-h-8 pointer-coarse:min-h-11 items-center gap-2 text-meta text-ink">
                 <input type="checkbox" className="focus-ring" checked={confirmed} disabled={disabled} onChange={(e) => onConfirm(e.target.checked)} />
                 {t("outbox.a2a_cred_confirm_token_url", { host })}
               </label>} />

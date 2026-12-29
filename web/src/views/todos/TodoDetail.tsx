@@ -96,9 +96,9 @@ export function TodoDetail({ todo, supervisor, answered, owner, lookup, open, on
       <RelatedTodoCards peers={subtasks} onSelect={onOpenTodo} />
     </DetailSection>}
     {parent && <button type="button" data-open-todo={parent.id} onClick={() => onOpenTodo(parent.id)}
-      className="min-h-11 text-left text-meta text-accent-ink [overflow-wrap:anywhere]">{t("cockpit.back_to_task", { title: parent.title })}</button>}
+      className="min-h-8 pointer-coarse:min-h-11 text-left text-meta text-accent-ink [overflow-wrap:anywhere]">{t("cockpit.back_to_task", { title: parent.title })}</button>}
     {root && <button type="button" data-open-todo={root.id} onClick={() => onOpenTodo(root.id)}
-      className="min-h-11 text-left text-meta text-accent-ink [overflow-wrap:anywhere]">{t("todos.supervised_by", { title: root.title })}</button>}
+      className="min-h-8 pointer-coarse:min-h-11 text-left text-meta text-accent-ink [overflow-wrap:anywhere]">{t("todos.supervised_by", { title: root.title })}</button>}
     {hasNotes(todo) && !order && (
       <DetailSection title={t("todos.detail_notes")} testId="todo-section-notes">
         <TodoNotes todo={todo} owner={owner} />
@@ -185,7 +185,7 @@ export function TodoDetail({ todo, supervisor, answered, owner, lookup, open, on
       {(supervisor?.shared || !!log?.log.length) && <DetailFold of={todo.id} title={t(supervisor?.shared ? "todos.detail_log" : "todos.supervision_history")}
         aside={supervisor?.shared ? supervisor.next : undefined} testId="todo-supervision-log">
         {supervisor?.shared && !supervisor.canOpen && <span className="text-meta">{supervisor.name}</span>}
-        {supervisor?.shared && supervisor.canOpen && <SupervisorLink supervisor={supervisor} className="flex min-h-11 items-center text-left text-meta text-accent-ink [overflow-wrap:anywhere]">
+        {supervisor?.shared && supervisor.canOpen && <SupervisorLink supervisor={supervisor} className="flex min-h-8 pointer-coarse:min-h-11 items-center text-left text-meta text-accent-ink [overflow-wrap:anywhere]">
           {t("todos.supervisor_chat", { name: supervisor.name })}<Icon name="chevronRight" size={14} className="ml-1 shrink-0" />
         </SupervisorLink>}
         {supervisor?.shared && <CloseoutLink supervisor={supervisor} />}
