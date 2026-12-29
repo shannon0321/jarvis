@@ -676,7 +676,7 @@ func (n *Node) readEcho(ctx context.Context, id, clientMsgID string) echoCheck {
 // sendUnseen checks the original attempt again after acquiring the input lock. Another send can start a turn while
 // this one waits for that lock.
 func (n *Node) sendUnseen(ctx context.Context, id, text string, images []proto.Image, opts sendOpts, previous echoRecord) error {
-	if opts.codexModelSend() {
+	if opts.modelPick != nil {
 		defer n.recovery.lock(id)()
 	}
 	unlock, err := n.inputTurn(ctx, id)

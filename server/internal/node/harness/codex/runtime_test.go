@@ -317,7 +317,12 @@ func TestCompanionStreamsAndSteers(t *testing.T) {
 			default:
 			}
 			callFixture(t, ctx, node, "session.send", map[string]string{"session_id": id, "client_msg_id": "first", "text": "start"}, nil)
-			callFixture(t, ctx, node, "session.send", map[string]string{"session_id": id, "text": "steer"}, nil)
+			callFixture(t, ctx, node, "session.send", map[string]string{"session_id": id, "text": "steer", "model": "next-model", "effort": "high"}, nil)
+			var active proto.Session
+			callFixture(t, ctx, node, "session.info", map[string]string{"session_id": id}, &active)
+			if active.Model != "fixture" || active.PendingSwitch == nil || active.PendingSwitch.Model != "next-model" || active.PendingSwitch.Effort != "high" {
+				t.Fatalf("steer changed the active model %q or lost its next turn settings: %+v", active.Model, active.PendingSwitch)
+			}
 			select {
 			case <-steer:
 			case <-ctx.Done():

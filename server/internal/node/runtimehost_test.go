@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
@@ -24,6 +25,78 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/testhome"
 )
+
+type sendAppServer struct{ *fakeAppServer }
+
+func (app sendAppServer) Spawn(context.Context, codex.Launch) (io.ReadWriteCloser, error) {
+	client, server := net.Pipe()
+	app.out = server
+	go app.serve(server)
+	return client, nil
+}
+
+func TestAgentSendResumesTheRuntimeWithItsTurnSettings(t *testing.T) {
+	for _, tc := range []struct{ name, model, effort, wantModel, wantEffort string }{
+		{"both", "next-model", "xhigh", "next-model", "xhigh"},
+		{"model", "next-model", "", "next-model", "low"},
+		{"effort", "", "xhigh", "original-model", "xhigh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, home := testNode(t)
+				host := NewRuntimeHost("fixture", filepath.Join(home, "runtime.sock"))
+				n.runtimes = host.reg
+				app := sendAppServer{&fakeAppServer{t: t, ended: make(chan struct{}), results: map[string]any{
+					"thread/resume": map[string]any{"thread": map[string]string{"id": "original-thread"}},
+					"turn/start":    map[string]any{"turn": map[string]string{"id": "follow-up"}},
+				}}}
+				driver := codex.NewRuntime(codex.Config{Spawner: app, PersonaExecutable: "personad",
+					TicketIssuer: companionTicket(func(context.Context, string) (string, error) { return "fixture", nil })})
+				const id = "resting-session"
+				record, _ := json.Marshal(map[string]string{"session_id": id, "thread": "original-thread", "cwd": home,
+					"launcher": "codex", "model": "original-model", "effort": "low"})
+				if err := driver.AdoptOffline([]harness.OfflineTransfer{{SessionID: id, Record: record}}); err != nil {
+					t.Fatal(err)
+				}
+				host.serveCompanion(t.Context(), "codex", driver.Serve)
+				synctest.Wait()
+				if _, err := request(t, n, "session.modes", map[string]any{"session_id": id, "model": "next-model"}); rpcCode(err) != proto.CodeModesUnsupported {
+					t.Fatalf("offline session.modes = %v", err)
+				}
+				send := map[string]any{"session_id": id, "client_msg_id": "repeatable", "text": "Continue",
+					"agent_send_settings": true, "model": tc.model, "effort": tc.effort}
+				for range 2 {
+					if _, err := request(t, n, "session.send", send); err != nil {
+						t.Fatal(err)
+					}
+				}
+				resume, turns := app.sent("thread/resume"), app.sent("turn/start")
+				if len(resume) != 1 || len(turns) != 1 || len(app.sent("turn/steer")) != 0 {
+					t.Fatalf("resume = %v, turns = %v", resume, turns)
+				}
+				var thread struct {
+					ThreadID, Model string
+					Config          struct {
+						Effort string `json:"model_reasoning_effort"`
+					}
+				}
+				if err := json.Unmarshal(resume[0].Params, &thread); err != nil || thread.ThreadID != "original-thread" ||
+					thread.Model != tc.wantModel || thread.Config.Effort != tc.wantEffort {
+					t.Fatalf("thread/resume = %s", resume[0].Params)
+				}
+				var turn struct {
+					ThreadID, Model, Effort, ClientUserMessageID string
+					Input                                        []struct{ Text string }
+				}
+				if err := json.Unmarshal(turns[0].Params, &turn); err != nil || turn.ThreadID != "original-thread" ||
+					turn.ClientUserMessageID != "repeatable" || len(turn.Input) != 1 || turn.Input[0].Text != "Continue" ||
+					turn.Model != tc.wantModel || turn.Effort != tc.wantEffort {
+					t.Fatalf("turn/start = %s", turns[0].Params)
+				}
+			})
+		})
+	}
+}
 
 func TestRuntimeHostReplaysAnOfflineBatchThroughTheDriverRPC(t *testing.T) {
 	t.Parallel()

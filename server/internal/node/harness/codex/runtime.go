@@ -300,7 +300,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 			"start": true, "send": true, "steer": true, "interrupt": true, "fork": true, "rewind": true, "rename": true,
 			"archive": true, "close": true, "models": true, "check": true, "readonly": true, "child_session_refs": true,
 			"tool_preparation": r.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{ModelReadback: true, ResumeExisting: true}),
-			"modes":            true, "model": true,
+			"modes":            true, "model": true, "send_model_settings": true,
 		},
 	}, nil); err != nil {
 		return err

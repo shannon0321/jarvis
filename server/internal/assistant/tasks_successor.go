@@ -631,8 +631,9 @@ func (s *Service) taskSeatIdle(ctx context.Context, a TodoAgent) bool {
 }
 
 func seatIdle(c proto.Session) bool {
-	return (c.Status == proto.StatusIdle || c.Status == proto.StatusDone) &&
-		c.PendingInteractions == 0 && !c.AwaitsReply && !c.OwnerNeedsYou && len(c.Queued) == 0
+	// A dormant runtime can resume on send but has no running turn to displace.
+	return (notRunning(c) || c.Status == proto.StatusIdle || c.Status == proto.StatusDone) &&
+		!c.Starting && !c.BackgroundWorking && c.PendingInteractions == 0 && !c.AwaitsReply && !c.OwnerNeedsYou && len(c.Queued) == 0
 }
 
 // Restore is fenced with reopening so an in-flight native archive cannot leave

@@ -19,7 +19,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
 	"github.com/shannon0321/jarvis/server/internal/node/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
-	"github.com/shannon0321/jarvis/server/internal/node/taskinput"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -425,14 +424,15 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				if caps.PriorityInput && p.MessageSource != nil && p.MessageSource.Kind == proto.SourceSupervision {
 					input["supervision_delivery"] = true
 				}
-				if !steer && p.AgentSendSettings && taskinput.SendModelSettings(caps.SendModelSettings, h.id() == agyRuntimeID) {
-					if p.Model != "" && !caps.Model || p.Effort != "" && !caps.Modes {
-						return errRuntimeUnsupported(label, "这个操作")
+				if !steer && p.AgentSendSettings {
+					if destination.sendModelSettings() {
+						if p.Effort != "" && !proto.ValidModelID(p.Effort) {
+							return unknownEffort(p.Effort)
+						}
+						input["model"], input["effort"] = p.Model, p.Effort
+					} else if _, err := destination.setModes(ctx, destinationID, "", p.Model, p.Effort); err != nil {
+						return rpc.NotSent(err)
 					}
-					if p.Effort != "" && !proto.ValidModelID(p.Effort) { // the runtime knows its models' levels, as in session.modes
-						return unknownEffort(p.Effort)
-					}
-					input["model"], input["effort"] = p.Model, p.Effort
 				}
 				sessiontools.SetRuntimeRole(input, p.ToolRole, destination.toolPreparation())
 				sentAt := time.Now()
@@ -576,16 +576,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 	case "terminal.unwatch":
 		return okResult(nil), nil, true
 	case "session.modes":
-		if !caps.Modes || p.Model != "" && !caps.Model || strings.Contains(p.SessionID, subagentSep) {
-			return nil, errRuntimeUnsupported(label, "这个操作"), true
-		}
-		if err := validModes(p.PermissionMode, ""); err != nil {
-			return nil, err, true
-		}
-		if p.Effort != "" && !proto.ValidModelID(p.Effort) {
-			return nil, unknownEffort(p.Effort), true
-		}
-		out, err := call("session.modes", map[string]any{"session_id": p.SessionID, "permission_mode": p.PermissionMode, "effort": p.Effort, "model": p.Model})
+		out, err := h.setModes(ctx, p.SessionID, p.PermissionMode, p.Model, p.Effort)
 		if row, _ := h.row(p.SessionID); err == nil && row.Capabilities != nil && row.Capabilities.Harness != nil && row.Capabilities.Harness.ModelSwitchPolicy == proto.ModelSwitchPolicyNextTurn {
 			return out, nil, true
 		}
@@ -621,6 +612,22 @@ func runtimeSendWait(s proto.Session) time.Duration {
 		return runtimeStartTimeout
 	}
 	return runtimeCallTimeout
+}
+
+func (h *runtimeConn) setModes(ctx context.Context, id, mode, model, effort string) (json.RawMessage, error) {
+	h.mu.Lock()
+	caps := h.hello.Caps
+	h.mu.Unlock()
+	if !caps.Modes || model != "" && !caps.Model || strings.Contains(id, subagentSep) {
+		return nil, errRuntimeUnsupported(h.label(), "这个操作")
+	}
+	if err := validModes(mode, ""); err != nil {
+		return nil, err
+	}
+	if effort != "" && !proto.ValidModelID(effort) {
+		return nil, unknownEffort(effort)
+	}
+	return runtimePeerCall(ctx, h, "session.modes", map[string]any{"session_id": id, "permission_mode": mode, "effort": effort, "model": model})
 }
 
 func runtimePeerCall(ctx context.Context, h *runtimeConn, method string, params any) (json.RawMessage, error) {

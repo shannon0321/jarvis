@@ -180,8 +180,8 @@ func (n *Node) setCodexEffort(ctx context.Context, id string, c *codexRemote, t 
 }
 
 type agentSendModelPick struct {
-	agent, model, effort string
-	pending              *proto.PendingSwitch
+	model, effort string
+	pending       *proto.PendingSwitch
 }
 type agentSendModelPickKey struct{}
 
@@ -222,13 +222,9 @@ func (n *Node) terminalCodexPick(ctx context.Context, id, text string, images []
 	_ = n.state.Loaded(ctx)
 	own, known := n.ownLauncher(id)
 	if ps := n.pendingSwitch(id); known && ps != nil && ps.Agent == "" && ps.Launcher == own {
-		return &agentSendModelPick{agent: "codex", model: ps.Model, effort: ps.Effort, pending: ps}
+		return &agentSendModelPick{model: ps.Model, effort: ps.Effort, pending: ps}
 	}
 	return nil
-}
-
-func (opts sendOpts) codexModelSend() bool {
-	return opts.modelPick != nil && opts.modelPick.agent == "codex"
 }
 
 func (n *Node) sendCodexModelPickLocked(ctx context.Context, id, text string, images []proto.Image, opts sendOpts) error {

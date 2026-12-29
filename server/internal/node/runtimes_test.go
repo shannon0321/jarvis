@@ -1326,6 +1326,41 @@ func TestNativeAntigravityStopRoutesBeforeTerminalIDValidation(t *testing.T) {
 	}
 }
 
+func TestRuntimeSendSettingsAreIndependentOfSessionModes(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		inline, modes bool
+		want          []string
+	}{
+		{"inline only", true, false, []string{"session.send"}},
+		{"modes only", false, true, []string{"session.modes", "session.send"}},
+		{"neither", false, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, home := testNode(t)
+			n.runtimes = newRuntimeRegistry()
+			var calls []string
+			h := switchRuntimeFixture(t, n, "fixture", func(method string, p map[string]any) (any, error) {
+				calls = append(calls, method)
+				if method == "session.modes" || tc.inline {
+					if p["model"] != "next-model" || p["effort"] != "high" {
+						t.Errorf("%s lost settings: %v", method, p)
+					}
+				}
+				return nil, nil
+			})
+			h.hello.Caps.SendModelSettings = &tc.inline
+			h.hello.Caps.Modes, h.hello.Caps.Model = tc.modes, tc.modes
+			n.runtimes.setSessions(h, []proto.Session{{SessionID: "idle-agent", Cwd: home, Status: proto.StatusIdle}})
+			_, err := request(t, n, "session.send", map[string]any{"session_id": "idle-agent", "text": "Continue",
+				"agent_send_settings": true, "model": "next-model", "effort": "high"})
+			if !slices.Equal(calls, tc.want) || (err == nil) != (len(tc.want) > 0) {
+				t.Fatalf("calls = %v, error = %v", calls, err)
+			}
+		})
+	}
+}
+
 // A message that brings an effort with it passes any well-formed level on, as a change of the running session's effort
 // does: the runtime knows the levels of its models (Antigravity's minimal is none of Claude Code's).
 func TestSendPassesTheRuntimesOwnEffort(t *testing.T) {

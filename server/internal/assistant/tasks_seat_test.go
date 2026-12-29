@@ -113,6 +113,41 @@ func requireSeat(t *testing.T, s *Service, st *db.DB, id, old, next string) time
 	return released
 }
 
+func TestTodoIDPlanCanReplaceARestingRuntime(t *testing.T) {
+	st := todoTestDB(t)
+	s, node, task, old := seatedTask(t, st)
+	old.SourceKind, old.Status, old.State = proto.SourceRuntime, proto.StatusOffline, proto.StateOffline
+	old.Capabilities = &proto.SessionCapabilities{Read: true, Send: true, StopCause: proto.StopIdle}
+	node.setSessions("box", old)
+	node.start = func(args map[string]any) (proto.Session, error) {
+		return proto.Session{MachineID: "box", SessionID: args["session_id"].(string), Cwd: old.Cwd, Agent: old.Agent}, nil
+	}
+	if _, err := giveTask(t, s, "conv1", "new: use a different model", "Check the build", map[string]any{
+		"todo_id": task.ID, "cwd": old.Cwd, "done_when": []string{"The build is checked"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	starts := startsOf(node.fakeHub)
+	if len(starts) != 1 || starts[0]["resume_session_id"] != nil {
+		t.Fatalf("expected one replacement, got %v, start error = %s", starts, todoNow(s, task.ID).StartError)
+	}
+	requireSeat(t, s, st, task.ID, old.SessionID, starts[0]["session_id"].(string))
+}
+
+func TestRestingSeatWithOutstandingWorkCannotBeReplaced(t *testing.T) {
+	for _, row := range []proto.Session{
+		{Status: proto.StatusOffline, Queued: []string{"next"}},
+		{Status: proto.StatusOffline, PendingInteractions: 1},
+		{Status: proto.StatusIdle, BackgroundWorking: true},
+		{Status: proto.StatusIdle, Starting: true},
+		{Status: proto.StatusWorking},
+	} {
+		if seatIdle(row) {
+			t.Errorf("seat is still occupied: %+v", row)
+		}
+	}
+}
+
 // An Agent that goes on with a plan through todo_id takes the plan's lineage for that turn, whether it still runs or is
 // resumed: work an untrusted message asked for stays fenced in a session the owner opened.
 func TestTodoIDPlanKeepsItsLineageOnTheAgentThatGoesOn(t *testing.T) {

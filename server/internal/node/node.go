@@ -29,6 +29,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/extension/mcprun"
 	"github.com/shannon0321/jarvis/server/internal/gitworktree"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -1042,32 +1043,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		defer harness.AddWithdrawn(&result, n.deferredInputs.Withdraw(p.SessionID))
 	}
 
-	var modelPick *agentSendModelPick
 	if sessionSend && p.AgentSendSettings && method != proto.MethodSessionSteer {
 		if p.Model != "" && !proto.ValidModelID(p.Model) || p.Model == "" && p.Effort == "" {
 			return nil, refusal(proto.CodeModesUnsupported, i18n.T(i18n.From(ctx), "rpc-errors.modes_unsupported"), nil)
 		}
 		if n.isAssistantSession(p.SessionID) || n.runtimeAssistant(p.SessionID) || strings.Contains(p.SessionID, subagentSep) {
 			return nil, refusal(proto.CodeModesUnsupported, i18n.T(i18n.From(ctx), "rpc-errors.modes_unsupported"), nil)
-		}
-		if runtime, _, _ := n.runtimes.belongs(p.SessionID); runtime != nil && runtime.sendModelSettings() {
-			// The driver applies both settings inside the queued native turn.
-		} else if a, live := n.agent(p.SessionID); live && a.Agent == "codex" && host.ParsePane(a.PaneID).Kind == host.Herdr {
-			modelPick = &agentSendModelPick{agent: "codex", model: p.Model, effort: p.Effort}
-		} else if _, _, driven := n.codexEffortThread(p.SessionID); driven {
-			modelPick = &agentSendModelPick{agent: "codex", model: p.Model, effort: p.Effort}
-		} else {
-			if _, live := n.agent(p.SessionID); !live && n.stopCause(p.SessionID) != proto.StopUnknown {
-				return nil, n.stoppedRefusal(p.SessionID)
-			}
-			// Reuse the native mode handler for Claude Code and Antigravity.
-			pick, err := json.Marshal(map[string]string{"session_id": p.SessionID, "model": p.Model, "effort": p.Effort})
-			if err != nil {
-				return nil, err
-			}
-			if _, err := n.handleMethod(ctx, "session.modes", pick); err != nil {
-				return nil, rpc.NotSent(err)
-			}
 		}
 	}
 	if method == "session.skills" {
@@ -1832,7 +1813,25 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if opts.ContextBindingFingerprint != "" {
 			return nil, rpc.NotSent(contextpolicy.Refuse(contextpolicy.StaleBinding))
 		}
-		opts.modelPick = modelPick
+		if p.AgentSendSettings {
+			a, live := n.agent(p.SessionID)
+			engine, _ := harnesspolicy.EngineOf(a.Agent)
+			if _, _, driven := n.codexEffortThread(p.SessionID); driven || live && engine.AppServer.TurnModel && host.ParsePane(a.PaneID).Kind == host.Herdr {
+				opts.modelPick = &agentSendModelPick{model: p.Model, effort: p.Effort}
+			} else {
+				if !live && n.stopCause(p.SessionID) != proto.StopUnknown {
+					return nil, n.stoppedRefusal(p.SessionID)
+				}
+				// Terminal sends without a turn-level pick use their native mode handler.
+				pick, err := json.Marshal(map[string]string{"session_id": p.SessionID, "model": p.Model, "effort": p.Effort})
+				if err != nil {
+					return nil, err
+				}
+				if _, err := n.handleMethod(ctx, "session.modes", pick); err != nil {
+					return nil, rpc.NotSent(err)
+				}
+			}
+		}
 		if opts.modelPick == nil && opts.ApplySwitch {
 			opts.modelPick = n.terminalCodexPick(ctx, p.SessionID, p.Text, p.Images)
 		}
@@ -1878,7 +1877,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 					_, err := n.assistantSend(withSkillOwner(withClientMsgID(ctx, opts.ClientMsgID), p.SkillOwner), p.SessionID, "", p.Launcher, p.Text, p.Images, "", "", modelExecution{Source: p.ModelSource, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Runtime: n.externalRuntime(p.SessionID, p.Launcher, p.Runtime), External: p.External, IsMain: p.IsMain, MainCompactWindow: p.MainCompact, FollowsSetting: p.FollowsSetting, ConfigDir: p.ConfigDir, Origin: p.Origin, OriginKnown: p.OriginKnown, OriginDecisionRequired: true, Public: p.Public, Interject: p.Interject})
 					return err
 				}
-				if opts.CompactIfFull && !opts.codexModelSend() { // Codex model sends compact inside their own turn queue.
+				if opts.CompactIfFull && opts.modelPick == nil { // Model sends compact inside their own turn queue.
 					return n.sendCompacting(ctx, p.SessionID, p.Text, p.Images, opts)
 				}
 				return n.send(ctx, p.SessionID, p.Text, p.Images, opts)

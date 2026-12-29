@@ -35,7 +35,7 @@ func (n *Node) paneFor(ctx context.Context, id string) (string, error) {
 }
 
 func (n *Node) send(ctx context.Context, id, text string, images []proto.Image, opts sendOpts) error {
-	if exitCommand(text) || opts.codexModelSend() {
+	if exitCommand(text) || opts.modelPick != nil {
 		release := n.recovery.lock(id)
 		defer release()
 	}

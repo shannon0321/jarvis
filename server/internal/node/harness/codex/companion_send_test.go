@@ -380,8 +380,8 @@ func TestCompanionDoesNotResumeOrReplayAfterLosingTheNativeSendReply(t *testing.
 }
 
 func TestCompanionSettingsAreAppliedOnTheNextNativeTurn(t *testing.T) {
-	for _, tc := range []struct{ launcher, dialect string }{
-		{"codex", "codex"}, {"codex-relay", "codex"},
+	for _, tc := range []struct{ launcher, dialect, effort, wantEffort string }{
+		{"codex", "codex", "", "future"}, {"codex-relay", "codex", "high", "high"},
 	} {
 		launcher, dialect := tc.launcher, tc.dialect
 		t.Run(launcher, func(t *testing.T) {
@@ -392,12 +392,12 @@ func TestCompanionSettingsAreAppliedOnTheNextNativeTurn(t *testing.T) {
 				app.startedThread()
 				first := app.receive("turn/start")
 				if !strings.Contains(string(first.Params), `"model":"other-model"`) ||
-					!strings.Contains(string(first.Params), `"effort":"future"`) ||
+					!strings.Contains(string(first.Params), `"effort":"`+tc.wantEffort+`"`) ||
 					dialect == "codex" && (!strings.Contains(string(first.Params), `"approvalPolicy":"never"`) ||
 						!strings.Contains(string(first.Params), `"sandboxPolicy":{"type":"dangerFullAccess"}`)) {
 					t.Errorf("turn/start params = %s", first.Params)
 				}
-				app.answer(first, map[string]any{"turn": map[string]string{"id": "next-turn"}, "model": "other-model", "reasoningEffort": "future"})
+				app.answer(first, map[string]any{"turn": map[string]string{"id": "next-turn"}, "model": "other-model", "reasoningEffort": tc.wantEffort})
 			}()
 			var started struct{ Session proto.Session }
 			callFixture(t, ctx, node, "session.start", map[string]string{"launcher": launcher}, &started)
@@ -420,10 +420,10 @@ func TestCompanionSettingsAreAppliedOnTheNextNativeTurn(t *testing.T) {
 			if row.Model != "fixture" || row.PendingSwitch == nil || dialect == "codex" && row.PermissionMode != proto.ModeBypass {
 				t.Fatalf("current turn was overwritten before the next input: %+v", row)
 			}
-			callFixture(t, ctx, node, "session.send", map[string]string{"session_id": id, "text": "Continue", "client_msg_id": "pick-1"}, nil)
+			callFixture(t, ctx, node, "session.send", map[string]string{"session_id": id, "text": "Continue", "client_msg_id": "pick-1", "effort": tc.effort}, nil)
 			row = proto.Session{}
 			callFixture(t, ctx, node, "session.info", map[string]string{"session_id": id}, &row)
-			if row.Model != "other-model" || row.Effort != "future" || row.PendingSwitch != nil {
+			if row.Model != "other-model" || row.Effort != tc.wantEffort || row.PendingSwitch != nil {
 				t.Fatalf("new model and effort not confirmed: model=%q effort=%q pending=%v", row.Model, row.Effort, row.PendingSwitch)
 			}
 		})

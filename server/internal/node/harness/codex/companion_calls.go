@@ -208,7 +208,7 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		r.mu.Unlock()
 		s.op.Unlock()
 		if resume {
-			if _, err := r.start(ctx, runtimeParams{ResumeID: p.SessionID}, ""); err != nil {
+			if _, err := r.start(ctx, runtimeParams{ResumeID: p.SessionID, Model: p.Model, Effort: p.Effort}, ""); err != nil {
 				return nil, rpc.NotSent(err)
 			}
 			r.mu.Lock()
@@ -689,8 +689,8 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 		return nil, &rpc.Error{Code: assistantwire.CodeConversationBusy, Data: notDelivered}
 	}
 	model, effort := p.Model, p.Effort
-	if pick != nil && model == "" && effort == "" {
-		model, effort = pick.Model, pick.Effort
+	if pick != nil && model == "" {
+		model, effort = pick.Model, cmp.Or(effort, pick.Effort)
 	}
 	if effort == "" && (model == "" || model == appliedModel) {
 		effort = appliedEffort
@@ -808,6 +808,12 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 	if p.MessageID != "" {
 		s.deliveries[p.MessageID] = delivery{accepted: true}
 	}
+	// A native steer takes only text and images. Keep its settings for the next turn.
+	if native == "turn/steer" && (p.Model != "" || p.Effort != "") {
+		s.row.PendingSwitch = nextModelPick(s.row, p.Model, p.Effort, r.cfg.Clock.Now().UTC())
+		r.keepLocked()
+		r.publishLocked()
+	}
 	if s.row.StartPhase() == proto.StartToolsReady {
 		s.row.SetStartPhase(proto.StartFirstInput)
 	}
@@ -830,8 +836,8 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 				s.row.Model = cmp.Or(response.Model, model)
 			}
 			s.row.Effort = cmp.Or(response.Effort, effort)
-			if pick != nil && s.row.PendingSwitch == pick && p.Model == "" && p.Effort == "" {
-				// Clear only a pick that was part of this native turn/start.
+			if pick != nil && s.row.PendingSwitch == pick {
+				// This turn used or superseded the selection it saw at admission.
 				s.row.PendingSwitch = nil
 			}
 			r.keepLocked()
