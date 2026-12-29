@@ -138,16 +138,9 @@ func (i *installation) told(session string) bool {
 	deadline := time.Now().Add(200 * time.Millisecond)
 	for {
 		i.list()
-		i.computer.mu.Lock()
-		for i.computer.read < len(i.computer.received) {
-			m := i.computer.received[i.computer.read]
-			i.computer.read++
-			if m.session == session {
-				i.computer.mu.Unlock()
-				return true
-			}
+		if _, ok := i.computer.take(func(m message) bool { return m.session == session }); ok {
+			return true
 		}
-		i.computer.mu.Unlock()
 		if time.Now().After(deadline) {
 			return false
 		}

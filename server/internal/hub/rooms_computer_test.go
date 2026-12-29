@@ -1,7 +1,8 @@
 package hub
 
-// The computer of an installation of the two-installation suite, and the turns its scripted assistant takes: the
-// manager puts messages into conversations there, and a test reads them and calls the tools as the conversation would.
+// The computer of an installation of the shared chats' suites, and the turns its scripted assistant takes: the manager
+// puts messages into conversations there, and a test takes them one by one and calls the tools as the conversation
+// would.
 
 import (
 	"context"
@@ -22,7 +23,6 @@ type computer struct {
 	mu       sync.Mutex
 	name     string
 	received []message // what was put into conversations, oldest first
-	read     int       // the messages a test has taken
 	opened   []string  // conversations and Agents started, for the computer to list
 	listed   int       // of opened, those it has listed
 	chats    int
@@ -30,7 +30,23 @@ type computer struct {
 	sessions []proto.Session // what the computer lists, its own truth whatever the hub was told back
 }
 
-type message struct{ session, text string }
+type message struct {
+	session, text string
+	taken         bool // a test has read it
+}
+
+// take marks the oldest message a test has not read that pick takes, and answers it.
+func (c *computer) take(pick func(message) bool) (message, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.received {
+		if m := &c.received[k]; !m.taken && pick(*m) {
+			m.taken = true
+			return *m, true
+		}
+	}
+	return message{}, false
+}
 
 // answer takes the computer's part of the manager's and the hub's requests.
 func (c *computer) answer(method string, p map[string]any) (any, bool) {
@@ -48,14 +64,14 @@ func (c *computer) answer(method string, p map[string]any) (any, bool) {
 			c.opened = append(c.opened, session)
 		}
 		text, _ := p["text"].(string)
-		c.received = append(c.received, message{session, text})
+		c.received = append(c.received, message{session: session, text: text})
 		return map[string]any{"session_id": session}, true
 	case "session.start":
 		c.agents++
 		session := fmt.Sprintf("agent-private-%s-%d", c.name, c.agents)
 		c.opened = append(c.opened, session)
 		text, _ := p["prompt"].(string)
-		c.received = append(c.received, message{session, text})
+		c.received = append(c.received, message{session: session, text: text})
 		return map[string]any{"session": proto.Session{SessionID: session, Status: proto.StatusWorking}}, true
 	}
 	return nil, false
@@ -83,8 +99,31 @@ func (i *installation) list() {
 	}
 }
 
-// status lists session as at work (running a tool) or idle.
+// status lists session as at work (running a tool) or idle, and waits for the hub to show it.
 func (i *installation) status(session, status string) {
+	i.node.m.setSessions(i.listedAs(session, status))
+}
+
+// reports is status without that wait, for a chat's turn: the turn waits for the chat to show it instead.
+func (i *installation) reports(session, status string) {
+	sessions := i.listedAs(session, status)
+	machine := i.node.m.cfg.ID
+	for k := range sessions {
+		sessions[k].MachineID = machine
+	}
+	d := mirrorOf(i.hub)
+	d.mu.Lock()
+	d.lists[machine] = slices.Clone(sessions)
+	d.mu.Unlock()
+	raw, err := json.Marshal(map[string]any{"sessions": sessions})
+	if err != nil {
+		i.net.t.Fatal(err)
+	}
+	i.manager.svc.NodeEvent(machine, "sessions.changed", raw)
+}
+
+// listedAs is the computer's list with session at status.
+func (i *installation) listedAs(session, status string) []proto.Session {
 	c := i.computer
 	c.mu.Lock()
 	for k := range c.sessions {
@@ -95,34 +134,33 @@ func (i *installation) status(session, status string) {
 			}
 		}
 	}
-	sessions := slices.Clone(c.sessions)
-	c.mu.Unlock()
-	i.node.m.setSessions(sessions)
+	defer c.mu.Unlock()
+	return slices.Clone(c.sessions)
 }
 
 // reads waits until a message holding words is put into a conversation of i's computer, and answers which.
 func (n *installations) reads(i *installation, words string) (session string) {
 	n.t.Helper()
-	n.until(i.name+"'s computer is told "+words, func() bool {
-		i.list()
-		i.computer.mu.Lock()
-		defer i.computer.mu.Unlock()
-		for i.computer.read < len(i.computer.received) {
-			m := i.computer.received[i.computer.read]
-			i.computer.read++
-			if strings.Contains(m.text, words) {
-				session = m.session
-				return true
-			}
-		}
-		return false
-	})
-	i.counted(session, words)
-	return session
+	return n.readsIn(i, "", words).session
 }
 
-// counted waits until the manager counts a chat's line as brought into its conversation. The computer has the words a
-// moment before, and a turn that started in between would not be theirs.
+// readsIn is reads in one conversation of i's computer, or in any with session "".
+func (n *installations) readsIn(i *installation, session, words string) (m message) {
+	n.t.Helper()
+	n.until(i.name+"'s computer is told "+words, func() bool {
+		i.list()
+		var ok bool
+		m, ok = i.computer.take(func(m message) bool {
+			return (session == "" || m.session == session) && strings.Contains(m.text, words)
+		})
+		return ok
+	})
+	i.counted(m.session, words)
+	return m
+}
+
+// counted waits until the manager counts a chat's line or question as brought into its conversation. The computer has
+// the words a moment before, and a turn that started in between would not be theirs.
 func (i *installation) counted(session, words string) {
 	i.net.t.Helper()
 	room := i.roomOf(session)
@@ -130,8 +168,9 @@ func (i *installation) counted(session, words string) {
 		return
 	}
 	var seq int64
-	for _, l := range i.lines(room) {
-		if l.Kind == assistantwire.RoomKindSaid && strings.Contains(string(l.Body), words) {
+	lines := i.lines(room)
+	for _, l := range lines {
+		if strings.Contains(lineWords(l, lines), words) {
 			seq = max(seq, l.Seq)
 		}
 	}
@@ -143,6 +182,29 @@ func (i *installation) counted(session, words string) {
 		r, there, err := rooms.Room(context.Background(), room)
 		return err == nil && there && r.Heard >= seq
 	})
+}
+
+// lineWords are the words a line brings into a conversation: what was said or asked, and for the end of a question,
+// the question.
+func lineWords(l assistantwire.RoomLineView, lines []assistantwire.RoomLineView) string {
+	switch l.Kind {
+	case assistantwire.RoomKindSaid:
+		var body assistantwire.RoomSaidBody
+		_ = json.Unmarshal(l.Body, &body)
+		return body.Text
+	case assistantwire.RoomKindAsk:
+		var body assistantwire.RoomAskBody
+		_ = json.Unmarshal(l.Body, &body)
+		return body.Question
+	case assistantwire.RoomKindEvent:
+		var body assistantwire.RoomEventBody
+		if _ = json.Unmarshal(l.Body, &body); body.What == assistantwire.RoomAskClosed {
+			if k := slices.IndexFunc(lines, func(q assistantwire.RoomLineView) bool { return q.ID == body.Ask }); k >= 0 {
+				return lineWords(lines[k], lines)
+			}
+		}
+	}
+	return ""
 }
 
 // chat is the conversation of i's assistant in the chat, as its row names it once the manager has opened it, with
@@ -157,7 +219,7 @@ func (n *installations) chat(i *installation, room string) (session string) {
 		}
 		return session != ""
 	})
-	n.reads(i, "You are "+i.assistant)
+	n.readsIn(i, session, "You are "+i.assistant)
 	i.turn(session, func() {})
 	return session
 }
@@ -169,20 +231,28 @@ func (i *installation) turn(session string, act func()) {
 	i.net.t.Helper()
 	i.list()
 	room := i.roomOf(session)
-	i.status(session, proto.StatusWorking)
+	say := i.status
+	if room != "" {
+		say = i.reports
+	}
+	say(session, proto.StatusWorking)
 	if room != "" {
 		// A computer reports its list again and again. A turn's end is handled on its own, after the list that showed it,
 		// and may clear the word of the turn that began meanwhile until the next report.
+		listed := time.Now()
 		i.net.until(i.name+"'s chat shows its turn", func() bool {
 			if i.atWork(room) {
 				return true
 			}
-			i.status(session, proto.StatusWorking)
+			if time.Since(listed) > 500*time.Millisecond {
+				say(session, proto.StatusWorking)
+				listed = time.Now()
+			}
 			return false
 		})
 	}
 	act()
-	i.status(session, proto.StatusIdle)
+	say(session, proto.StatusIdle)
 	if room != "" {
 		// A computer lists its sessions with every change, and its last word is "idle". A list that showed the turn at work
 		// may be worked off after the turn's end, so it says so again, every half second, while the chat still shows work.
@@ -193,7 +263,7 @@ func (i *installation) turn(session string, act func()) {
 				return true
 			}
 			if time.Since(listed) > 500*time.Millisecond {
-				i.status(session, proto.StatusIdle)
+				say(session, proto.StatusIdle)
 				listed = time.Now()
 			}
 			return false

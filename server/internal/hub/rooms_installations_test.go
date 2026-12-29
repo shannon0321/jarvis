@@ -1,7 +1,7 @@
 package hub
 
-// Two people's installations, each a hub with its manager, database and computer, joined only through the address each
-// hub reports: its TLS port, which a colleague reaches from an address the hub does not trust. Every request that
+// Installations of several people, each a hub with its manager, database and computer, joined only through the address
+// each hub reports: its TLS port, which a colleague reaches from an address the hub does not trust. Every request that
 // crosses and its answer are kept, and every test ends by looking for anything private in them.
 
 import (
@@ -39,10 +39,12 @@ import (
 const awayFrom = "203.0.113.7:50123"
 
 type installations struct {
-	t     *testing.T
-	clock *roomstest.Clock // the shared chats' time, moved by the test
-	wire  wireLog
-	all   []*installation
+	t        *testing.T
+	clock    *roomstest.Clock // the shared chats' time, moved by the test
+	patience time.Duration    // how long one wait may take
+	step     time.Duration    // how far a wait moves the chats' time at once
+	wire     wireLog
+	all      []*installation
 }
 
 type installation struct {
@@ -57,14 +59,35 @@ type installation struct {
 	node      *assistantNode
 	computer  *computer
 	manager   *testAssistant
-	db        *db.DB            // the manager's
-	private   map[string]string // what must never cross from here: what it is → the words
-	offline   atomic.Bool       // the TLS port refuses connections
-	id        string            // the assistant on the hub the owner's requests name, "" for the default
+	db        *db.DB                   // the manager's
+	private   map[string]string        // what must never cross from here: what it is → the words
+	offline   atomic.Bool              // the TLS port refuses connections
+	id        string                   // the assistant on the hub the owner's requests name, "" for the default
+	links     map[*installation]string // the chat of two with each colleague
+	older     sync.Map                 // rooms whose callers reach this hub as a version that knows no groups
+	hubLog    *lockedBuffer            // what the hub logged
+}
+
+// lockedBuffer is a log that is written and read from several goroutines.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func newInstallations(t *testing.T) *installations {
-	n := &installations{t: t, clock: roomstest.NewClock(time.Now())}
+	n := &installations{t: t, clock: roomstest.NewClock(time.Now()), patience: 20 * time.Second, step: 100 * time.Millisecond}
 	t.Cleanup(n.keptPrivate) // added first, so it runs after every server closed
 	return n
 }
@@ -73,14 +96,22 @@ func newInstallations(t *testing.T) *installations {
 func (n *installations) keptPrivate() {
 	crossed := n.wire.text()
 	for _, i := range n.all {
-		for what, words := range i.private {
-			if words == "" {
-				n.t.Errorf("%s's %s: no word to look for", i.name, what)
-			} else if strings.Contains(crossed, words) {
-				n.t.Errorf("%s's %s crossed: %q", i.name, what, words)
-			}
+		for _, found := range leaked(crossed, i.private) {
+			n.t.Errorf("%s's %s", i.name, found)
 		}
 	}
+}
+
+// leaked is which of private, each named by what it is, the text holds. A word that is empty finds nothing, and says so.
+func leaked(text string, private map[string]string) (found []string) {
+	for what, words := range private {
+		if words == "" {
+			found = append(found, what+": no word to look for")
+		} else if strings.Contains(text, words) {
+			found = append(found, fmt.Sprintf("%s crossed: %q", what, words))
+		}
+	}
+	return found
 }
 
 // add is one installation: name is its owner's, assistantName its assistant's.
@@ -89,8 +120,10 @@ func (n *installations) add(name, assistantName string) *installation {
 	t.Helper()
 	ctx := context.Background()
 	lower := strings.ToLower(name)
-	i := &installation{net: n, name: name, assistant: assistantName, owner: rand.Text(), secretKey: t.TempDir() + "/secret.key"}
+	i := &installation{net: n, name: name, assistant: assistantName, owner: rand.Text(), secretKey: t.TempDir() + "/secret.key",
+		links: map[*installation]string{}, hubLog: &lockedBuffer{}}
 	h := newTestHub(t)
+	h.logger.SetOutput(i.hubLog)
 	st, err := db.Open(ctx, dbtest.Path(t), db.HubSet)
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +156,7 @@ func (n *installations) add(name, assistantName string) *installation {
 	handler := idleBodies(h.routes())
 	i.app = httptest.NewServer(handler)
 	t.Cleanup(i.app.Close)
-	i.front = httptest.NewUnstartedServer(n.wire.record(fromAway(handler)))
+	i.front = httptest.NewUnstartedServer(n.wire.record(name, i.asOlder(fromAway(handler))))
 	i.front.Listener = gate{i.front.Listener, &i.offline}
 	i.front.TLS = &tls.Config{Certificates: []tls.Certificate{*h.public.certificate}}
 	i.front.Config.ErrorLog = log.New(io.Discard, "", 0)
@@ -158,6 +191,23 @@ func fromAway(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.Clone(r.Context())
 		r.RemoteAddr = awayFrom
+		next.ServeHTTP(w, r)
+	})
+}
+
+// asOlder is next as a version that knows no groups calls it: without that word in the calls on the rooms in i.older.
+func (i *installation) asOlder(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		room, sync := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/a2a/rooms/"), "/sync")
+		if _, older := i.older.Load(room); sync && older {
+			var body map[string]any
+			raw, err := io.ReadAll(r.Body)
+			if err == nil && json.Unmarshal(raw, &body) == nil {
+				delete(body, "groups")
+				raw, _ = json.Marshal(body)
+			}
+			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(raw)), int64(len(raw))
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -305,12 +355,18 @@ func (i *installation) row(room string) (assistantwire.RoomRow, bool) {
 	return assistantwire.RoomRow{}, false
 }
 
-// lines are the lines of a chat as its owner reads them.
-func (i *installation) lines(room string) []assistantwire.RoomLineView {
+// page is the newest page of a chat as its owner reads it.
+func (i *installation) page(room string) assistantwire.RoomLines {
 	i.net.t.Helper()
 	var out assistantwire.RoomLines
 	i.ok(&out, http.MethodGet, "/api/v1/rooms/"+room+"/lines?limit=100", nil)
-	return out.Lines
+	return out
+}
+
+// lines are the lines of a chat as its owner reads them.
+func (i *installation) lines(room string) []assistantwire.RoomLineView {
+	i.net.t.Helper()
+	return i.page(room).Lines
 }
 
 // said are the words of a chat's said lines, numbered ones only, each with the number.
@@ -342,11 +398,11 @@ func newRoomID(prefix string) string {
 // until moves the shared chats' time on, a step at a time, until ok.
 func (n *installations) until(what string, ok func() bool) {
 	n.t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); !ok(); {
+	for deadline := time.Now().Add(n.patience); !ok(); {
 		if time.Now().After(deadline) {
 			n.t.Fatalf("not in time: %s", what)
 		}
-		n.clock.Advance(100 * time.Millisecond)
+		n.clock.Advance(n.step)
 		time.Sleep(time.Millisecond)
 	}
 }
@@ -368,7 +424,7 @@ func (i *installation) invite(room string) (invitation, credential string) {
 	}
 	var made assistantwire.RoomInvitationText
 	i.ok(&made, http.MethodPost, "/api/v1/rooms", assistantwire.RoomCreate{ID: room, Credential: minted.Token, Addresses: addresses, Pin: reached.FP})
-	i.private["room's credential in a body"] = `"` + minted.Token + `"`
+	i.private["room "+room+"'s credential in a body"] = `"` + minted.Token + `"`
 	return made.Invitation, minted.Token
 }
 
@@ -394,6 +450,12 @@ func (n *installations) connect(host, member *installation) (room string) {
 func (n *installations) connectKeyed(host, member *installation) (room, credential string) {
 	n.t.Helper()
 	room = newRoomID("room_")
+	return room, n.connectAs(host, member, room)
+}
+
+// connectAs opens the chat room between host and member, and answers its credential.
+func (n *installations) connectAs(host, member *installation, room string) (credential string) {
+	n.t.Helper()
 	invitation, credential := host.invite(room)
 	var joined assistantwire.RoomJoined
 	member.ok(&joined, http.MethodPost, "/api/v1/rooms/join", assistantwire.RoomInvitationText{Invitation: "Kira said: " + invitation})
@@ -408,7 +470,8 @@ func (n *installations) connectKeyed(host, member *installation) (room, credenti
 		b, _ := member.row(room)
 		return a.State == assistantwire.RoomStateOpen && b.State == assistantwire.RoomStateOpen
 	})
-	return room, credential
+	host.links[member], member.links[host] = room, room
+	return credential
 }
 
 // another is a second assistant of i's owner on the same hub, with a database of its own.
@@ -428,7 +491,7 @@ func (i *installation) another(id, assistantName string) *installation {
 		o.ID, o.RoomClock, o.RoomEgress, o.SecretKey = id, i.net.clock, reach, t.TempDir()+"/secret.key"
 	})
 	second := &installation{net: i.net, name: i.name, assistant: assistantName, hub: i.hub, app: i.app, front: i.front, owner: i.owner,
-		node: i.node, computer: i.computer, private: i.private, id: id, db: store}
+		node: i.node, computer: i.computer, private: i.private, id: id, db: store, links: map[*installation]string{}, hubLog: i.hubLog}
 	second.manager = dialAssistantWithStores(t, i.hub, i.app.URL, true, store, nil, func(o *assistant.BusOptions) { o.ID, o.Token = id, token })
 	i.stop() // dialing took the default assistant's bus token: that one dials again, and keeps the computer
 	i.start()
@@ -471,46 +534,98 @@ func TestTwoInstallationsConnectAndTalk(t *testing.T) {
 // wireLog keeps every request that crossed between the installations and its answer, headers included, as text: a
 // compressed answer unpacked.
 type wireLog struct {
-	mu       sync.Mutex
-	crossed  bytes.Buffer
-	statuses []int
+	mu        sync.Mutex
+	exchanges []*exchange
+}
+
+// exchange is one request that reached the hub of an installation, and its answer once it has one.
+type exchange struct {
+	at, path, request, answer string
+	status                    int
 }
 
 // count is how many answers of status crossed.
 func (l *wireLog) count(status int) (n int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, s := range l.statuses {
-		if s == status {
+	for _, x := range l.exchanges {
+		if x.status == status {
 			n++
 		}
 	}
 	return n
 }
 
-func (l *wireLog) text() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.crossed.String()
+// text is everything that crossed.
+func (l *wireLog) text() string { return l.textOf(func(*exchange) bool { return true }) }
+
+// link is everything that crossed on the calls of one chat of two.
+func (l *wireLog) link(room string) string {
+	return l.textOf(func(x *exchange) bool { return x.path == "/api/v1/a2a/rooms/"+room+"/sync" })
 }
 
-func (l *wireLog) add(head string, headers http.Header, body []byte) {
+func (l *wireLog) textOf(pick func(*exchange) bool) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.crossed.WriteString(head + "\n")
-	_ = headers.Write(&l.crossed)
-	l.crossed.Write(body)
-	l.crossed.WriteString("\n")
+	var b strings.Builder
+	for _, x := range l.exchanges {
+		if pick(x) {
+			b.WriteString(x.request)
+			b.WriteString(x.answer)
+		}
+	}
+	return b.String()
 }
 
-func (l *wireLog) record(next http.Handler) http.Handler {
+// mark is how many exchanges there are, for answersSince.
+func (l *wireLog) mark() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.exchanges)
+}
+
+// answersSince is how many answers on the calls of one chat of two, among the exchanges after mark, hold words.
+func (l *wireLog) answersSince(mark int, room, words string) (n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, x := range l.exchanges[mark:] {
+		if x.path == "/api/v1/a2a/rooms/"+room+"/sync" && strings.Contains(x.answer, words) {
+			n++
+		}
+	}
+	return n
+}
+
+// largest is the bytes of the largest request and of the largest answer that crossed, headers included.
+func (l *wireLog) largest() (request, answer int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, x := range l.exchanges {
+		request, answer = max(request, len(x.request)), max(answer, len(x.answer))
+	}
+	return request, answer
+}
+
+func asText(head string, headers http.Header, body []byte) string {
+	var b bytes.Buffer
+	b.WriteString(head + "\n")
+	_ = headers.Write(&b)
+	b.Write(body)
+	b.WriteString("\n")
+	return b.String()
+}
+
+func (l *wireLog) record(at string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			body = append(body, "unread: "+err.Error()...)
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		l.add(r.Method+" "+r.URL.String()+" Host: "+r.Host, r.Header, body)
+		x := &exchange{at: at, path: r.URL.Path, request: asText(r.Method+" "+r.URL.String()+" Host: "+r.Host, r.Header, body)}
+		l.mu.Lock()
+		l.exchanges = append(l.exchanges, x)
+		l.mu.Unlock()
 		rec := &recorded{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
 		answer := rec.body.Bytes()
@@ -519,9 +634,9 @@ func (l *wireLog) record(next http.Handler) http.Handler {
 				answer, _ = io.ReadAll(z)
 			}
 		}
-		l.add(fmt.Sprint("answer ", rec.status), w.Header(), answer)
+		text := asText(fmt.Sprint("answer ", rec.status), w.Header(), answer)
 		l.mu.Lock()
-		l.statuses = append(l.statuses, rec.status)
+		x.answer, x.status = text, rec.status
 		l.mu.Unlock()
 	})
 }
