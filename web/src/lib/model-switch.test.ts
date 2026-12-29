@@ -76,9 +76,9 @@ describe("which sessions can switch model", () => {
     expect(sessionLauncher({ launcher: "gateway" })).toBe("gateway");
     expect(sessionLauncher({})).toBe("claude");
     expect(sessionLauncher({ agent: "claude" })).toBe("claude");
-    // an older Claude desktop session asks Claude Code's own launcher
+    // A desktop surface alone does not identify the desktop launcher. Its legacy source does.
     expect(sessionLauncher({ agent: "claude", agent_surface: "desktop" })).toBe("claude");
-    expect(sessionLauncher({ agent: "claude", source_kind: "claude_desktop", space_kind: "claude_desktop" })).toBe("claude");
+    expect(sessionLauncher({ agent: "claude", source_kind: "claude_desktop", space_kind: "claude_desktop" })).toBe("claude-desktop");
     expect(sessionLauncher({ agent: "claude", agent_surface: "desktop", launcher: "gateway" })).toBe("gateway");
   });
 

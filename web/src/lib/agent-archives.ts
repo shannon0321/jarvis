@@ -1,10 +1,7 @@
-// Archiving Agent sessions (AGENTS/protocol/protocol.md "Agent session archives"): an
-// archive takes a session out of the Agents list and keeps it under Archived, from where it is restored; its transcript
-// stays on its computer, and new activity brings it back by itself. "Archive and close" also closes the agent on its
-// computer (session.retire: its tab and process go, the next message resumes it). The manager decides; the rules here
-// only decide what the menus offer, and every refusal still comes back from the hub (409 agent_busy). The menus offer
-// it as "Close…" (#7125, closeOffer), which closes a busy agent too after saying what that interrupts.
-import { closeWithArchive } from "./harness-capabilities";
+// The manager archives the conversation and chooses how to close its agent.
+// Menus preview those operations. A busy agent may still be closed separately
+// after the dialog explains what would be interrupted.
+import { archiveCloseOperation } from "./harness-capabilities";
 import { useMemo, useSyncExternalStore } from "react";
 import { api, ApiError, errorText, onCredentialChange, sessionPath } from "./api";
 import { sessionMenuActions, sessionTitle, stateOf } from "./format";
@@ -43,19 +40,13 @@ export function closeBusyReason(s: Session): CloseBusyReason | undefined {
 /** "ok": offered; "busy": shown disabled with why; "no": not offered. */
 export type ArchiveOffer = "ok" | "busy" | "no";
 
-/** What a session's menus offer: Archive, and Archive and close.
- *  Archive: any agent but the assistant's conversations (those archive in All chats), on a hub that has archives.
- *  Archive and close: an agent running in a terminal tab that the node can bring back after closing it, as session.retire
- *  decides (node retire.go): Claude Code, and Codex or a compatible CLI that Persona started (its launcher is known);
- *  not a runtime's or a desktop app's session (their tool keeps them), and not one already closed. An Antigravity CLI
- *  conversation is closed so too (#14520), from its pane's row (session.retire) or from its own row, the companion's
- *  (its close), and a message continues it in the companion after either; Antigravity keeps no archive of its own, so
- *  Persona's is what takes it out of the list, as Close does for a Claude Code agent. */
+/** Archiving a conversation and stopping a running session are independent.
+ * The manager checks both again when the owner confirms. */
 export function archiveOffers(s: Session, features: readonly string[]): { archive: ArchiveOffer; close: ArchiveOffer } {
   if (s.assistant || s.archived || !features.includes(AGENT_ARCHIVES_FEATURE)) return { archive: "no", close: "no" };
   const archive: ArchiveOffer = archiveBusy(s) ? "busy" : "ok";
   const open = stateOf(s) !== "offline" && s.status !== "offline" && !s.start_error;
-  const closable = features.includes(AGENT_ARCHIVE_CLOSE_FEATURE) && closeWithArchive(s) && open;
+  const closable = features.includes(AGENT_ARCHIVE_CLOSE_FEATURE) && archiveCloseOperation(s) && open;
   return { archive, close: !closable ? "no" : closeBusy(s) ? "busy" : "ok" };
 }
 

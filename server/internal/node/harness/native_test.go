@@ -57,3 +57,20 @@ func TestTerminalSwitchStaysSeparateFromManagedOperations(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeModelLauncherPreservesUnknownTerminalResume(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"agy", "claude", "codex"} {
+		adapter := New(builtinProfile(id), NativeDisplay{})
+		for _, tc := range []struct{ status, launcher, want string }{
+			{proto.StatusIdle, "", id}, {proto.StatusWorking, "work", "work"},
+			{proto.StatusOffline, "", ""}, {proto.StatusInterrupted, "", ""},
+		} {
+			row := proto.Session{Agent: id, Status: tc.status, Launcher: tc.launcher}
+			adapter.ProjectSession(&row)
+			if row.Launcher != tc.want {
+				t.Errorf("%s %+v: got %q", id, tc, row.Launcher)
+			}
+		}
+	}
+}

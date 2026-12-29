@@ -1,4 +1,5 @@
-import { archiveClosesSession, runtimeQueue } from "../../lib/turn-upcast";
+import { archiveCloseOperation } from "../../lib/harness-capabilities";
+import { runtimeQueue } from "../../lib/turn-upcast";
 import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { appArchiveDeps, archiveAgent, closeBusyReason, closeOffer, type CloseBusyReason, type CloseOffer } from "../../lib/agent-archives";
@@ -91,13 +92,12 @@ export function CloseAgentDialog({ open, onClose, onClosed, session, machineName
   );
 }
 
-/** What archiving and closing row does, in the dialog's words. An Antigravity CLI conversation (#14520) is closed, from
- *  its own row (the companion's), or loses the pane it runs in, and a message brings it back from Archived agents; any
- *  other agent's tab and process close, and it comes back with Resume on its terminal page. */
 function archiveCloseText(row: Session, machine: string): string {
-  const title = sessionTitle(row);
-  if (!archiveClosesSession(row)) return t("close-agent.archive_close_detail", { title, machine });
-  return row.source_kind ? t("close-agent.archive_close_agy_detail", { title, machine }) : t("close-agent.archive_close_agy_pane_detail", { title, machine });
+  const operation = archiveCloseOperation(row);
+  const args = { title: sessionTitle(row), machine };
+  if (operation === "companion") return t("close-agent.archive_close_agy_detail", args);
+  if (operation === "pane") return t("close-agent.archive_close_agy_pane_detail", args);
+  return t("close-agent.archive_close_detail", args);
 }
 
 /** What closing a busy agent interrupts, in the dialog's words. */

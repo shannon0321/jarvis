@@ -1,6 +1,8 @@
 import type { AgentState, Interaction, Session, SessionCapabilities } from "./types";
 import { formatDate, formatRelative, t } from "../i18n";
 import { resumeProgram, sessionAgentName } from "./agent-kind";
+import { harnessCapabilities } from "./harness-capabilities";
+import { isCodexHistory } from "./sessions-delta";
 import { readableSessionTitle } from "./session-title";
 
 // Missing session metadata is not permission to write. A native row (no source_kind) that carries capabilities is held
@@ -11,7 +13,11 @@ export function sessionCan(s: Session | undefined, operation: keyof SessionCapab
   if (operation === "attach") return Boolean(s.source_kind && s.capabilities?.attach === true && !s.attached);
   if (operation === "close") return s.capabilities?.close ?? sessionCan(s, "terminal");
   if (!s.source_kind && !s.capabilities) return true;
-  return s.capabilities?.[operation] === true;
+  const c = s.capabilities;
+  if (operation === "send" && c?.terminal && c.resume_by !== undefined && (s.status === "offline" || s.status === "interrupted")) {
+    return c.send === true && c.resume_by.includes("owner");
+  }
+  return c?.[operation] === true;
 }
 
 /** Rename (#6294): the node's `capabilities.rename` where it says (a runtime's session, which has no terminal), else as
@@ -23,16 +29,22 @@ export function sessionCanRename(s: Session | undefined): boolean {
   return sessionCan(s, "send") && (Boolean(s.assistant) || !s.source_kind);
 }
 
-/** A stopped Agent (#4754): an Agent of a terminal engine that is
- *  not running. Its row keeps its conversation and its terminal and takes no messages; the one way back is Resume on its
- *  terminal page. Only a node that knows it says so (capabilities read and terminal, no send): an older node's offline
- *  row has no capabilities and keeps today's behavior. A Codex thread nothing has open is marked the same way (node
- *  codex_registry.go, #5521), though its row keeps its Codex history source. */
-export function isStoppedAgent(s: Session | undefined): boolean {
-  if (!s || s.assistant || (s.source_kind && s.source_kind !== "codex_history")) return false;
-  if (s.status !== "offline" && s.status !== "interrupted") return false;
+/** A read-only terminal after an owner stop can still be restarted explicitly.
+ * A sendable exit can also wake by message, subject to the node's actor list. */
+export function terminalRestart(s: Session | undefined): "manual" | "message" | undefined {
+  if (!s || s.assistant || s.starting || s.archived || s.deleted || s.agent_surface === "desktop") return;
+  if (s.status !== "offline" && s.status !== "interrupted") return;
   const c = s.capabilities;
-  return Boolean(c && c.read === true && c.terminal === true && !c.send);
+  if (!c?.terminal) return;
+  if (!c.send) {
+    const restart = c.harness ? c.harness.resumable_when_started : !s.source_kind || isCodexHistory(s);
+    return c.read && restart ? "manual" : undefined;
+  }
+  if (!s.pane_id && sessionCan(s, "send") && harnessCapabilities(s).resumable_when_started) return "message";
+}
+
+export function isStoppedAgent(s: Session | undefined): boolean {
+  return terminalRestart(s) === "manual";
 }
 
 /** A script request explicitly outside a session has no session-source approval

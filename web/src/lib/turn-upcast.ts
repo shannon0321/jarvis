@@ -1,6 +1,6 @@
 // Decode turn data from runtimes that predate facets. A supplied facet owns its classification.
 
-import { closesOnArchive, legacyHarness, sessionHarnessBehavior } from "./harness-capabilities";
+import { legacyHarness, sessionHarnessBehavior } from "./harness-capabilities";
 import type { Item, LoopInfo, Session } from "./types";
 import type { ItemFacets, ToolFacet } from "./turn-model-wire";
 import { describeTool } from "./tool-registry";
@@ -126,10 +126,6 @@ export function takeoverAction(session: Session): boolean {
 
 export function runtimeQueue(session: Session): boolean {
   return session.source_kind === "runtime";
-}
-
-export function archiveClosesSession(session: Session): boolean {
-  return closesOnArchive(session);
 }
 
 export function nativePermissionReason(agent: string | undefined): boolean {

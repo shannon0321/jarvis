@@ -2,9 +2,10 @@
 // as Moshi's session page does: a "Terminal | Chat" switch in the header and ⌘J. Which one shows is the address's
 // `?view=chat|term`; an address without it shows what that agent's page showed last (kept per browser), else the
 // conversation. Pure helpers here, so they are tested without a DOM; the hook is the page's side of it.
-import { harnessCapabilities, interactiveTerminalPane, legacyExternalTranscriptPresentation, terminalAliasCandidates, transcriptHost } from "./harness-capabilities";
+import { harnessCapabilities, interactiveTerminalPane, legacyExternalTranscriptPresentation, sessionHarnessBehavior, transcriptHost } from "./harness-capabilities";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isStoppedAgent, sessionCan, stateOf } from "./format";
+import { aliasOwners } from "./sessions-delta";
 import { paneRoute } from "./session-tree";
 import { navigate, useRoute, type Route, type SessionView } from "./router";
 import { isPaneAddress } from "./pane-address";
@@ -56,9 +57,10 @@ export function viewOnlyRow(s: Session | undefined): boolean {
 }
 
 /** The same agy conversation may appear under a terminal row while a managed pane owns it. */
-export function agyTerminalAlias(rows: readonly Session[], sid: string): string | undefined {
-  const matches = terminalAliasCandidates(rows, sid).filter(canShowTerminal);
-  if (matches.length === 1) return matches[0].session_id;
+export function agyTerminalAlias(rows: Session[], sid: string): string | undefined {
+  if (!sid.startsWith("agy-") || rows.some((row) => row.session_id === sid)) return;
+  const owner = aliasOwners(rows).get(sid);
+  if (owner?.pane_id && sessionHarnessBehavior(owner).companionResume && canShowTerminal(owner)) return owner.session_id;
 }
 
 /** Host-specific ways to continue a transcript-only conversation. */

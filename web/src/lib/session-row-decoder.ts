@@ -32,7 +32,7 @@ const rowFields = {
   work: record, goal: record, plan: record, facets: record,
   capabilities: (v: unknown) => record(v) && optionalFields(v, {
     read: boolean, send: boolean, interrupt: boolean, approve: boolean, terminal: boolean, attach: boolean,
-    modes: boolean, permission_modes: strings, harness: record,
+    close: boolean, resume_by: strings, modes: boolean, permission_modes: strings, harness: record,
   }),
 };
 

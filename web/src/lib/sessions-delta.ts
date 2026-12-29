@@ -50,6 +50,9 @@ export function sessionRow(rows: Session[] | undefined, id: string) {
 export function aliasOwners(rows: Session[]) {
   const owners = new Map<string, Session | null>();
   for (const row of rows) {
+    // A partial upsert cannot retire a waiting address. Its exact row has to
+    // leave through a removal or a snapshot before another row can claim it.
+    if (row.awaiting_first_message) owners.set(row.session_id, null);
     if (!row.aliases) continue;
     for (const id of row.aliases) {
       if (id === row.session_id) continue;

@@ -150,6 +150,10 @@ func (a *Native) SkillScope() skillscope.Adapter {
 func (a *Native) ProjectSession(row *proto.Session) {
 	row.ProjectHistory()
 	if hook := a.Bridge().hooks.Session; hook != nil {
+		// A stopped terminal with an unknown launch must still ask for resume parameters.
+		if row.Status != proto.StatusOffline && row.Status != proto.StatusInterrupted {
+			row.Launcher = row.ModelLauncher()
+		}
 		hook(row)
 	}
 }
